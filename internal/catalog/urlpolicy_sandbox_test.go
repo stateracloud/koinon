@@ -281,6 +281,60 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 		Expect(flaky.CheckSandboxStrict(ctx, "https://git.example.com")).To(MatchError(ContainSubstring("does not resolve as an absolute name")))
 	})
 
+	Describe("when the lookup of the absolute name does not answer (#1552)", func() {
+		// pol answers the relative name and fails the absolute one with abs, as a pod with a slow DNS does.
+		pol := func(abs error) catalog.URLPolicy {
+			return catalog.URLPolicy{Resolver: func(_ context.Context, h string) ([]netip.Addr, error) {
+				if strings.HasSuffix(h, ".") {
+					return nil, abs
+				}
+				return []netip.Addr{netip.MustParseAddr("203.0.113.9")}, nil
+			}}
+		}
+		It("refuses a short name only on a definite not-found", func(ctx SpecContext) {
+			err := pol(&net.DNSError{Err: "no such host", Name: "svc.", IsNotFound: true}).CheckSandboxStrict(ctx, "https://svc.example.org")
+			Expect(err).To(MatchError(ContainSubstring("short name")))
+			Expect(catalog.IsTemporary(err)).To(BeFalse())
+		})
+		It("returns a temporary error on a timeout or a temporary failure, not a refusal", func(ctx SpecContext) {
+			for name, abs := range map[string]error{
+				"timeout":   &net.DNSError{Err: "i/o timeout", Name: "svc.", IsTimeout: true, IsTemporary: true},
+				"temporary": &net.DNSError{Err: "server misbehaving", Name: "svc.", IsTemporary: true},
+				"deadline":  context.DeadlineExceeded,
+			} {
+				for _, check := range checks2(pol(abs)) {
+					err := check(ctx, "https://svc.example.org")
+					Expect(err).To(HaveOccurred(), name)
+					Expect(catalog.IsTemporary(err)).To(BeTrue(), name)
+					Expect(err.Error()).NotTo(ContainSubstring("short name"), name)
+					var inv *catalog.InvalidError
+					Expect(errors.As(err, &inv)).To(BeFalse(), name)
+				}
+			}
+		})
+		It("returns a temporary error when the lookup of the relative name times out", func(ctx SpecContext) {
+			p := catalog.URLPolicy{Resolver: func(context.Context, string) ([]netip.Addr, error) {
+				return nil, &net.DNSError{Err: "i/o timeout", Name: "svc.example.org", IsTimeout: true, IsTemporary: true}
+			}}
+			err := p.CheckSandboxStrict(ctx, "https://svc.example.org")
+			Expect(err).To(HaveOccurred())
+			Expect(catalog.IsTemporary(err)).To(BeTrue())
+			// Not-found on the relative name stays a refusal.
+			nf := catalog.URLPolicy{Resolver: func(context.Context, string) ([]netip.Addr, error) {
+				return nil, &net.DNSError{Err: "no such host", Name: "svc.example.org", IsNotFound: true}
+			}}
+			err = nf.CheckSandboxStrict(ctx, "https://svc.example.org")
+			Expect(err).To(HaveOccurred())
+			Expect(catalog.IsTemporary(err)).To(BeFalse())
+		})
+		It("passes a name whose absolute lookup succeeds", func(ctx SpecContext) {
+			ok := catalog.URLPolicy{Resolver: func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr("203.0.113.9")}, nil
+			}}
+			Expect(ok.CheckSandboxStrict(ctx, "https://git.example.com")).To(Succeed())
+		})
+	})
+
 	It("applies the address rules to the addresses of the absolute lookup", func(ctx SpecContext) {
 		split := catalog.URLPolicy{Resolver: func(_ context.Context, h string) ([]netip.Addr, error) {
 			if strings.HasSuffix(h, ".") { // what the sandbox resolves
@@ -391,3 +445,7 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 		Expect(err).To(MatchError(ContainSubstring("egress policy denies")))
 	})
 })
+
+func checks2(p catalog.URLPolicy) []func(context.Context, string) error {
+	return []func(context.Context, string) error{p.CheckSandboxStrict}
+}

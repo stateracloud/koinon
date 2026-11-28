@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway/route"
@@ -91,6 +92,11 @@ func (r *Reconciler) forgeWant(w *work) (forgeRow, bool) {
 		failure string
 	)
 	if w.forgeExpects {
+		if catalog.IsTemporary(w.forgeErr) {
+			// A DNS lookup did not answer (#1552): the next pass tries again. No failure row, and no
+			// revision, so the row stays unserved and koinon-agentd keeps waiting within its serve timeout.
+			return forgeRow{}, true
+		}
 		if w.forgeErr != nil || w.forge == nil {
 			cause := "no credential was made"
 			if w.forgeErr != nil {
