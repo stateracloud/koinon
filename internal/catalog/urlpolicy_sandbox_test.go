@@ -312,6 +312,21 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 				}
 			}
 		})
+		It("returns a temporary error when the lookup of the relative name times out", func(ctx SpecContext) {
+			p := catalog.URLPolicy{Resolver: func(context.Context, string) ([]netip.Addr, error) {
+				return nil, &net.DNSError{Err: "i/o timeout", Name: "svc.example.org", IsTimeout: true, IsTemporary: true}
+			}}
+			err := p.CheckSandboxStrict(ctx, "https://svc.example.org")
+			Expect(err).To(HaveOccurred())
+			Expect(catalog.IsTemporary(err)).To(BeTrue())
+			// Not-found on the relative name stays a refusal.
+			nf := catalog.URLPolicy{Resolver: func(context.Context, string) ([]netip.Addr, error) {
+				return nil, &net.DNSError{Err: "no such host", Name: "svc.example.org", IsNotFound: true}
+			}}
+			err = nf.CheckSandboxStrict(ctx, "https://svc.example.org")
+			Expect(err).To(HaveOccurred())
+			Expect(catalog.IsTemporary(err)).To(BeFalse())
+		})
 		It("passes a name whose absolute lookup succeeds", func(ctx SpecContext) {
 			ok := catalog.URLPolicy{Resolver: func(context.Context, string) ([]netip.Addr, error) {
 				return []netip.Addr{netip.MustParseAddr("203.0.113.9")}, nil

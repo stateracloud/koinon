@@ -720,6 +720,11 @@ func (p URLPolicy) check(ctx context.Context, rawURL string, strict bool) error 
 	addrs, err := p.lookup(ctx, host)
 	if err != nil {
 		if strict {
+			if isTemporaryLookup(err) {
+				// A timeout or SERVFAIL is not a verdict on the host: the caller retries. The policy still
+				// fails closed, because the error is not nil and nothing is allowed meanwhile.
+				return &TemporaryError{Msg: fmt.Sprintf("the url's host %q could not be checked, its DNS lookup failed: %v", host, err), Err: err}
+			}
 			return deny("it cannot be resolved right now, and the policy fails closed")
 		}
 		return nil
