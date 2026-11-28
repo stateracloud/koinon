@@ -76,6 +76,13 @@ rules:
     resources: [deployments]
     resourceNames: [ate-api-server, atenet-router]
     verbs: [get]
+  {{- if not .Values.execution.substrate.caSecret }}
+  # The ClusterTrustBundle of the servicedns signer (cluster scope): the pods that call ateapi verify its certificate
+  # against it, and the preflight fails when none holds a certificate (issue #1551).
+  - apiGroups: [certificates.k8s.io]
+    resources: [clustertrustbundles]
+    verbs: [list]
+  {{- end }}
   # The router Service, for its ports (the port of routerAddress must be one of them; issue #1446).
   - apiGroups: [""]
     resources: [services]
@@ -231,6 +238,10 @@ spec:
             - --substrate-router-address={{ $sub.routerAddress }}
             - --substrate-agentd-namespace={{ .Release.Namespace }}
             - --substrate-agentd-service-account={{ include "koinon.componentName" (list . "agentd") }}
+            {{- if not $sub.caSecret }}
+            # The pods verify ateapi's certificate against the ClusterTrustBundle of Substrate's servicedns signer (#1551).
+            - --substrate-trust-bundle-ca
+            {{- end }}
             # No probe pod, so the vm-tier and gVisor flags keep their defaults: the device and user-namespace
             # checks only warn that they did not run.
             - --substrate-probes=false

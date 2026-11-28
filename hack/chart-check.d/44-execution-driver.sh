@@ -97,6 +97,37 @@ lacks "an existing guest key Secret is not made" 'ed25519-key' "${sub[@]}" --set
 has "an existing guest key Secret is mounted" 'secretName: my-guest-key' "${sub[@]}" --set execution.substrate.guestKey.existingSecret=my-guest-key --show-only templates/deployments.yaml
 lacks "no guest key with the default driver" 'substrate-guest-key' --show-only templates/deployments.yaml
 has "a CA Secret is mounted and named" 'KOINON_SUBSTRATE_CA_FILE' "${sub[@]}" --set execution.substrate.caSecret=ate-ca --show-only templates/deployments.yaml
+
+# The trust in ateapi's certificate (#1551). With caSecret empty, the reconciler, agentd and the provisioner mount the
+# ClusterTrustBundle of Substrate's servicedns signer (no public root signs ateapi's certificate); a set caSecret
+# replaces it. The volume, the mount, the config and the env agree on /etc/koinon/substrate-ca/ca.crt.
+cavol() { awk '/^        - name: substrate-ca$/{p=1; print; next} p && /^        - name: /{p=0} p'; }
+for comp in reconciler agentd; do
+	d=$(render "${sub[@]}" --show-only templates/deployments.yaml | awk -v c="name: koinon-$comp\$" '/^kind: Deployment/{p=0} $0 ~ "^  "c{p=1} p')
+	grep -Fq 'mountPath: /etc/koinon/substrate-ca' <<<"$d" || fail "substrate: $comp does not mount the CA"
+	v=$(cavol <<<"$d")
+	grep -Fq 'signerName: servicedns.podcert.ate.dev/identity' <<<"$v" || fail "substrate: $comp CA is not the servicedns ClusterTrustBundle"
+	grep -Fq 'podcert.ate.dev/canarying: live' <<<"$v" || fail "substrate: $comp CA bundle must select the live bundles"
+	grep -Fq 'path: ca.crt' <<<"$v" || fail "substrate: $comp CA bundle must be the file ca.crt"
+	if grep -Eq 'secret:|secretName' <<<"$v"; then fail "substrate: $comp CA volume must hold no Secret by default"; fi
+	vs=$(render "${sub[@]}" --set execution.substrate.caSecret=ate-ca --show-only templates/deployments.yaml | awk -v c="name: koinon-$comp\$" '/^kind: Deployment/{p=0} $0 ~ "^  "c{p=1} p' | cavol)
+	grep -Fq 'secretName: ate-ca' <<<"$vs" || fail "substrate: caSecret must be the $comp CA volume"
+	if grep -Fq 'clusterTrustBundle' <<<"$vs"; then fail "substrate: a set caSecret must replace the ClusterTrustBundle in $comp"; fi
+done
+env_is KOINON_SUBSTRATE_CA_FILE '/etc/koinon/substrate-ca/ca.crt' "${sub[@]}"
+has "the reconciler config names the CA file by default" 'caFile: /etc/koinon/substrate-ca/ca.crt' "${sub[@]}" --show-only templates/config.yaml
+prov=$(render "${sub[@]}" --show-only templates/substrate-provisioner.yaml)
+grep -Fq -- '--substrate-ca-file=/etc/koinon/substrate-ca/ca.crt' <<<"$prov" || fail "substrate: the provisioner gets no CA file"
+grep -Fq 'signerName: servicedns.podcert.ate.dev/identity' <<<"$prov" || fail "substrate: the provisioner CA is not the ClusterTrustBundle"
+provs=$(render "${sub[@]}" --set execution.substrate.caSecret=ate-ca --show-only templates/substrate-provisioner.yaml)
+grep -Fq 'secretName: ate-ca' <<<"$provs" || fail "substrate: caSecret must be the provisioner CA volume"
+if grep -Fq 'clusterTrustBundle' <<<"$provs"; then fail "substrate: a set caSecret must replace the ClusterTrustBundle in the provisioner"; fi
+# The preflight hook checks the same trust: with caSecret empty it needs a live ClusterTrustBundle of the signer and
+# may list ClusterTrustBundles; with caSecret set it does neither (#1551).
+has "preflight checks the ClusterTrustBundle trust by default" '--substrate-trust-bundle-ca' "${sub[@]}" --show-only templates/preflight.yaml
+has "preflight may list ClusterTrustBundles by default" 'clustertrustbundles' "${sub[@]}" --show-only templates/preflight.yaml
+lacks "preflight skips the trust check with a caSecret" '--substrate-trust-bundle-ca' "${sub[@]}" --set execution.substrate.caSecret=ate-ca --show-only templates/preflight.yaml
+lacks "preflight needs no ClusterTrustBundle access with a caSecret" 'clustertrustbundles' "${sub[@]}" --set execution.substrate.caSecret=ate-ca --show-only templates/preflight.yaml
 # openshell.address is not required with substrate, and the OpenShell-only features are refused.
 "$HELM" template koinon "$CHART" --namespace koinon "${sub[@]}" >/dev/null 2>&1 || fail "substrate must render without openshell.address and TLS"
 for flag in sandboxObserver sandboxNetworkPolicy sandboxLimitRange; do

@@ -42,7 +42,7 @@ func newProvisionCommand() *cobra.Command {
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig for the TokenReview client; empty uses the pod's ServiceAccount")
 	fs.StringVar(&c.audience, "token-audience", "koinon-provisioner", "audience of the ServiceAccount tokens that callers send")
 	fs.StringVar(&c.controlAddress, "substrate-control-address", "", "Agent Substrate's control API (ateapi) host:port")
-	fs.StringVar(&c.caFile, "substrate-ca-file", "", "CA file that signed ateapi's certificate; empty uses the system roots")
+	fs.StringVar(&c.caFile, "substrate-ca-file", "", "CA file that signed ateapi's certificate (the chart mounts the servicedns signer's ClusterTrustBundle); read again when it changes; empty uses the system roots")
 	fs.StringVar(&c.serverName, "substrate-server-name", "", "name checked against ateapi's certificate")
 	fs.StringVar(&c.tokenFile, "substrate-token-file", "", "projected ServiceAccount token (ateapi audience) of the provisioner")
 	fs.StringSliceVar(&c.callers, "caller", nil, "username (system:serviceaccount:<ns>:<name>) that may ask; the reconciler")

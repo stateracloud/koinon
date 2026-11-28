@@ -61,7 +61,7 @@ for f in "${value_files[@]}"; do
 	fi
 	# The ClusterRole is get-only, except that in cnpg mode the CNPG operator check lists
 	# exactly validatingwebhookconfigurations and endpointslices (neither can be narrowed by
-	# resourceNames).
+	# resourceNames); a Substrate install without caSecret also lists clustertrustbundles.
 	clusterrole=$(sed -n '/kind: ClusterRole$/,/^---/p' <<<"$rendered")
 	if grep -qE '^ *verbs:' <<<"$clusterrole" && grep -E '^ *verbs:' <<<"$clusterrole" | hit -vE '^ *verbs: \[(get|list)\]$'; then
 		echo "$name: preflight ClusterRole has verbs other than get and list" >&2
@@ -70,6 +70,8 @@ for f in "${value_files[@]}"; do
 	listed=$(awk '/^ *resources:/ { res = $0; sub(/^ *resources: */, "", res) } /^ *verbs: \[list\]$/ { print res }' <<<"$clusterrole" | sort | tr '\n' ' ')
 	want_listed=""
 	[[ $name == external-* ]] || want_listed="[endpointslices] [validatingwebhookconfigurations] "
+	# The Substrate trust check (#1551, no caSecret) lists ClusterTrustBundles: one more list rule, sorted first.
+	if grep -qF -- '--substrate-trust-bundle-ca' <<<"$rendered"; then want_listed="[clustertrustbundles] $want_listed"; fi
 	if [[ $listed != "$want_listed" ]]; then
 		echo "$name: preflight ClusterRole lists '${listed}', want '${want_listed}' (get-only otherwise)" >&2
 		exit 1

@@ -875,7 +875,9 @@ execution:
     # Name checked against the router's certificate. Empty uses the host of routerAddress; the certificate names
     # atenet-router.<namespace>.svc, so use that form in routerAddress or set this.
     routerServerName: ""
-    # Secret with ca.crt, the CA that signed ateapi's certificate. Empty uses the system roots.
+    # Secret with ca.crt, the CA that signed ateapi's certificate. Empty (the default) mounts the ClusterTrustBundle of
+    # Substrate's servicedns signer (servicedns.podcert.ate.dev/identity) in the reconciler, agentd and the provisioner;
+    # it follows root rotation. Set it only for an ateapi that another CA signs.
     caSecret: ""
     # Name checked against ateapi's certificate. Empty uses the host of controlAddress.
     serverName: ""

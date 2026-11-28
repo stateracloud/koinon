@@ -55,6 +55,7 @@ type preflightConfig struct {
 	substrateRouterService   string
 	substrateAgentdNS        string
 	substrateAgentdSA        string
+	substrateTrustBundleCA   bool
 
 	netpolProbe      bool
 	netpolTimeout    time.Duration
@@ -100,6 +101,7 @@ func (c *preflightConfig) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.substrateRouterService, "substrate-router-service", "", "the router Service (default atenet-router)")
 	fs.StringVar(&c.substrateAgentdNS, "substrate-agentd-namespace", "", "namespace of Koinon's agentd: the router allow-list must hold its identity (with --substrate-agentd-service-account)")
 	fs.StringVar(&c.substrateAgentdSA, "substrate-agentd-service-account", "", "ServiceAccount of Koinon's agentd, whose pod certificate the router must allow (empty skips the check)")
+	fs.BoolVar(&c.substrateTrustBundleCA, "substrate-trust-bundle-ca", false, "the pods verify ateapi's certificate against the ClusterTrustBundle of Substrate's servicedns signer (execution.substrate.caSecret empty): a live bundle with a certificate must exist")
 	fs.StringVar(&c.substrateIssuer, "substrate-expected-issuer", "", "the service-account issuer Substrate trusts (ate-setup --ateapi-expected-jwt-issuer); empty is the issuer in the API server's discovery document")
 	fs.BoolVar(&c.substrateProbes, "substrate-probes", true, "run the issuer probe pod, the device probe pod, the user-namespace probe pods and the /var/lib/ate filesystem probe pods in --substrate-probe-namespace")
 	fs.BoolVar(&c.seccompProbe, "seccomp-probe", true, "run a pod with the sandbox RuntimeClass to check Kata guest seccomp")
@@ -123,7 +125,7 @@ func (c *preflightConfig) validate() error {
 		sub := preflight.SubstrateConfig{
 			Namespace: c.substrateNamespace, WorkerNamespace: c.substrateWorkerNamespace, ProbeNamespace: c.substrateProbeNamespace,
 			RouterService: c.substrateRouterService, AgentdNamespace: c.substrateAgentdNS, AgentdServiceAccount: c.substrateAgentdSA,
-			ExpectedIssuer: c.substrateIssuer, VMTier: c.substrateVMTier, GVisor: c.substrateGVisor, WorkerPools: map[string]string{},
+			TrustBundleCA: c.substrateTrustBundleCA, ExpectedIssuer: c.substrateIssuer, VMTier: c.substrateVMTier, GVisor: c.substrateGVisor, WorkerPools: map[string]string{},
 		}
 		if c.substrateRouterAddress != "" {
 			_, port, err := net.SplitHostPort(c.substrateRouterAddress)

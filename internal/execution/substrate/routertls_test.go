@@ -287,6 +287,42 @@ var _ = Describe("the router connection", func() {
 	})
 })
 
+// The control API (ateapi) connection reads its CA file again, so a root rotation of the servicedns signer (the
+// ClusterTrustBundle the chart mounts, issue #1551) needs no restart.
+var _ = Describe("the control API connection", func() {
+	It("trusts the CA file, refuses another CA, and loads the file again after a rotation", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		servers, clients := newPKI("servicedns"), newPKI("podidentity")
+		r := startRouter(servers.server(routerName), clients, "")
+		caFile := write(dir, "ca.crt", servers.pem)
+		c, err := substrate.ControlCredentials(routerName, caFile)
+		Expect(err).NotTo(HaveOccurred())
+		// The fake demands a client certificate; the server certificate check is what is under test, so a
+		// certificate error would say x509.
+		Expect(r.call(ctx, c)).NotTo(MatchError(ContainSubstring("x509")))
+
+		rogue, err := substrate.ControlCredentials(routerName, write(dir, "rogue.crt", newPKI("rogue").pem))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.call(ctx, rogue)).To(MatchError(ContainSubstring("x509")))
+
+		// The signer rotates: a new root issues the serving certificate and the kubelet adds it to the file.
+		newServers := newPKI("servicedns-2")
+		r2 := startRouter(newServers.server(routerName), clients, "")
+		Expect(r2.call(ctx, c)).To(MatchError(ContainSubstring("x509")))
+		Expect(os.Remove(caFile)).To(Succeed())
+		write(dir, "ca.crt", append(append([]byte{}, servers.pem...), newServers.pem...))
+		Expect(r2.call(ctx, c)).NotTo(MatchError(ContainSubstring("x509")))
+	})
+
+	It("fails at dial time on a missing or malformed CA file", func() {
+		dir := GinkgoT().TempDir()
+		_, err := substrate.ControlCredentials("", filepath.Join(dir, "missing.crt"))
+		Expect(err).To(HaveOccurred())
+		_, err = substrate.ControlCredentials("", write(dir, "junk.crt", []byte("junk")))
+		Expect(err).To(MatchError(ContainSubstring("no certificates")))
+	})
+})
+
 var _ = Describe("a router that cannot be reached", func() {
 	const routerName = "atenet-router.ate-system.svc"
 	const agentd = "spiffe://cluster.local/ns/koinon/sa/koinon-agentd"

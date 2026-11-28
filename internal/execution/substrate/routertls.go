@@ -84,10 +84,18 @@ func (c *clientCert) get() (*tls.Certificate, error) {
 // roots is the CA of the router's serving certificate, read again when its file changes.
 type roots struct {
 	file *watchedFile // nil: the system roots
+	what string       // names the CA in an error; empty is "router CA"
 
 	mu   sync.Mutex
 	from []byte
 	pool *x509.CertPool
+}
+
+func (r *roots) name() string {
+	if r.what == "" {
+		return "router CA"
+	}
+	return r.what
 }
 
 func (r *roots) get() (*x509.CertPool, error) {
@@ -96,7 +104,7 @@ func (r *roots) get() (*x509.CertPool, error) {
 	}
 	b, err := r.file.read()
 	if err != nil {
-		return nil, fmt.Errorf("read the router CA: %w", err)
+		return nil, fmt.Errorf("read the %s: %w", r.name(), err)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -105,7 +113,7 @@ func (r *roots) get() (*x509.CertPool, error) {
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(b) {
-		return nil, fmt.Errorf("substrate: no certificates in the router CA %s", r.file.path)
+		return nil, fmt.Errorf("substrate: no certificates in the %s %s", r.name(), r.file.path)
 	}
 	r.from, r.pool = b, pool
 	return pool, nil
