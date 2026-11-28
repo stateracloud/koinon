@@ -214,6 +214,12 @@ func (p URLPolicy) allowedName(host, hostport string) bool {
 	return false
 }
 
+// resolves says host resolves as given, so a search domain may be the reason.
+func (p URLPolicy) resolves(ctx context.Context, host string) bool {
+	_, err := p.lookup(ctx, host)
+	return err == nil
+}
+
 func (p URLPolicy) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	if p.Resolver != nil {
 		return p.Resolver(ctx, host)
@@ -364,6 +370,9 @@ func (p URLPolicy) dialer(d *net.Dialer, absolute bool) func(ctx context.Context
 			}
 			if addrs, err = p.lookup(ctx, name); err != nil {
 				if absolute {
+					if isTemporaryLookup(err) {
+						return nil, &TemporaryError{Msg: fmt.Sprintf("the host %q could not be checked, the DNS lookup of the absolute name failed: %v", host, err), Err: err}
+					}
 					return nil, invalid("the host %q does not resolve as an absolute name, and a name without a trailing dot may be expanded by a search domain: %s", host, p.fullNameHint(host))
 				}
 				return nil, err
@@ -446,6 +455,14 @@ func (p URLPolicy) checkSandbox(ctx context.Context, rawURL string, strict bool)
 	}
 	addrs, err := p.lookup(ctx, host+".")
 	if err != nil {
+		if isTemporaryLookup(err) {
+			// The lookup did not answer: it says nothing about the name. A short name is refused only on
+			// a definite "not found" of the absolute name, never on a timeout, so the caller retries.
+			if strict || p.resolves(ctx, host) {
+				return &TemporaryError{Msg: fmt.Sprintf("the url's host %q could not be checked, the DNS lookup of the absolute name failed: %v", host, err), Err: err}
+			}
+			return nil
+		}
 		if _, relErr := p.lookup(ctx, host); relErr == nil {
 			return invalid("the url's host %q is a short name: %s", host, p.fullNameHint(host))
 		}

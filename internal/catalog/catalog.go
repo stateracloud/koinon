@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
@@ -61,6 +62,34 @@ type InvalidError struct {
 func (e *InvalidError) Error() string { return e.Msg }
 
 func invalid(format string, a ...any) error { return &InvalidError{Msg: fmt.Sprintf(format, a...)} }
+
+// TemporaryError says a check could not decide because a dependency, a DNS lookup, did not answer in time
+// (#1552). It is not a verdict on the input: a caller that retries (a reconciler pass) retries it, and
+// a caller must not report it as a refused URL.
+type TemporaryError struct {
+	Msg string
+	Err error
+}
+
+func (e *TemporaryError) Error() string { return e.Msg }
+func (e *TemporaryError) Unwrap() error { return e.Err }
+
+// IsTemporary reports whether err, or an error it wraps, is a TemporaryError.
+func IsTemporary(err error) bool {
+	var t *TemporaryError
+	return errors.As(err, &t)
+}
+
+// isTemporaryLookup says a lookup error is a timeout or a temporary failure (SERVFAIL, no answer), not
+// the answer "no such host". Go sets DNSError.IsNotFound for NXDOMAIN and for an empty answer, and
+// IsTimeout or IsTemporary for the failures to ask; an error of another kind keeps its old meaning.
+func isTemporaryLookup(err error) bool {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return !dnsErr.IsNotFound && (dnsErr.IsTimeout || dnsErr.IsTemporary)
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}
 
 // Keys seals and opens secret values; *secretstore.Keyring is one.
 type Keys interface {

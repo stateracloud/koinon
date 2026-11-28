@@ -13,6 +13,7 @@ import (
 	"github.com/stateracloud/koinon/connectors"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
@@ -168,7 +169,11 @@ func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.R
 	w.forgeExpects = expects
 	// fail logs err and returns it as the forge cause when the agent expects a credential.
 	fail := func(what string, err error) error {
-		r.log.Error("the agent has no egress routes", "org", w.org.Slug, "agent", ref.Name, "err", err)
+		if catalog.IsTemporary(err) {
+			r.log.Warn("the agent has no egress routes yet: a DNS lookup did not answer; the next pass retries", "org", w.org.Slug, "agent", ref.Name, "err", err)
+		} else {
+			r.log.Error("the agent has no egress routes", "org", w.org.Slug, "agent", ref.Name, "err", err)
+		}
 		if expects {
 			return fmt.Errorf("%s: %w", what, err)
 		}
