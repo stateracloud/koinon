@@ -83,6 +83,8 @@ func IsTemporary(err error) bool {
 // isTemporaryLookup says a lookup error is a timeout or a temporary failure (SERVFAIL, no answer), not
 // the answer "no such host". Go sets DNSError.IsNotFound for NXDOMAIN and for an empty answer, and
 // IsTimeout or IsTemporary for the failures to ask; an error of another kind keeps its old meaning.
+// A *net.DNSError with no flag set is not temporary: it falls through to the short-name verdict. This is the
+// intended fail-closed default. Only IsTimeout or IsTemporary without IsNotFound count as temporary.
 func isTemporaryLookup(err error) bool {
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {

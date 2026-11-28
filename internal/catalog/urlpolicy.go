@@ -428,7 +428,8 @@ func (p URLPolicy) CheckSandbox(ctx context.Context, rawURL string) error {
 	return p.checkSandbox(ctx, rawURL, false)
 }
 
-// CheckSandboxStrict is CheckStrict with the rule of CheckSandbox, for rendering: any failure of the
+// CheckSandboxStrict is CheckStrict with the rule of CheckSandbox, for rendering: a timeout or a temporary
+// DNS failure of the absolute lookup returns a TemporaryError (the caller retries); any other failure of the
 // absolute lookup refuses the URL.
 func (p URLPolicy) CheckSandboxStrict(ctx context.Context, rawURL string) error {
 	return p.checkSandbox(ctx, rawURL, true)
