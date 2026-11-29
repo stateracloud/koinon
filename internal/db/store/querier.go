@@ -1546,6 +1546,11 @@ type Querier interface {
 	// Re-enable UI providers no declared provider shadows any more.
 	ReenableUIProviders(ctx context.Context, orgID pgtype.UUID) error
 	RefreshOpenRouterLimitProposal(ctx context.Context, arg RefreshOpenRouterLimitProposalParams) error
+	// Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
+	// database: its workspace and its actor belong to that install and are never addressed again. Nothing is
+	// rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
+	// the checkpoints stay, as for any sandbox that is made again.
+	RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandboxParams) (AgentSandbox, error)
 	// A failed attempt that will be tried again after @delay_seconds.
 	ReleaseHomeCheckpoint(ctx context.Context, arg ReleaseHomeCheckpointParams) (HomeCheckpoint, error)
 	// A failed try, tried again after @delay_seconds.
@@ -1939,6 +1944,8 @@ type Querier interface {
 	UpsertOpenRouterModel(ctx context.Context, arg UpsertOpenRouterModelParams) error
 	UpsertOrgSettings(ctx context.Context, arg UpsertOrgSettingsParams) (OrgSetting, error)
 	UpsertOrgTraceSettings(ctx context.Context, arg UpsertOrgTraceSettingsParams) (OrgTraceSetting, error)
+	// The name follows the install: a database restored from another install holds that install's atespace
+	// name, and this install records its own (issue #1548). The ID is the atespace UID as last observed.
 	UpsertOrgWorkspace(ctx context.Context, arg UpsertOrgWorkspaceParams) (OrgWorkspace, error)
 	// The platform destination has one writer at a time: a platform admin. A change bumps config_version.
 	// @set_test as for UpdateTraceDestination.

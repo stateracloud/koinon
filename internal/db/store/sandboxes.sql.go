@@ -738,6 +738,79 @@ func (q *Queries) RecordAgentSandbox(ctx context.Context, arg RecordAgentSandbox
 	return i, err
 }
 
+const rehomeAgentSandbox = `-- name: RehomeAgentSandbox :one
+UPDATE agent_sandboxes
+SET workspace = $1,
+    state = 'pending',
+    phase = '',
+    message = '',
+    reason = '',
+    spec_hash = '',
+    started_at = NULL,
+    stopped_at = NULL,
+    sandbox_id = NULL,
+    actor_name = NULL,
+    actor_uid = NULL
+WHERE org_id = $2 AND agent_id = $3
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+`
+
+type RehomeAgentSandboxParams struct {
+	Workspace string
+	OrgID     pgtype.UUID
+	AgentID   pgtype.UUID
+}
+
+// Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
+// database: its workspace and its actor belong to that install and are never addressed again. Nothing is
+// rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
+// the checkpoints stay, as for any sandbox that is made again.
+func (q *Queries) RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandboxParams) (AgentSandbox, error) {
+	row := q.db.QueryRow(ctx, rehomeAgentSandbox, arg.Workspace, arg.OrgID, arg.AgentID)
+	var i AgentSandbox
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.Workspace,
+		&i.SandboxName,
+		&i.ProviderName,
+		&i.KeySecretName,
+		&i.GatewayKeyID,
+		&i.GatewayKeyHash,
+		&i.State,
+		&i.Phase,
+		&i.Message,
+		&i.SpecHash,
+		&i.StartedAt,
+		&i.StoppedAt,
+		&i.ObservedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HomeGeneration,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.UnhealthyGeneration,
+		&i.WokenAt,
+		&i.SandboxID,
+		&i.RestoreCheckpointID,
+		&i.RestoreClaimedAt,
+		&i.ArchivedAt,
+		&i.Reason,
+		&i.HomeDirtiedAt,
+		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
+	)
+	return i, err
+}
+
 const setAgentSandboxActorName = `-- name: SetAgentSandboxActorName :one
 WITH forge AS (
     UPDATE gateway_agent_forge f
@@ -1101,7 +1174,8 @@ const upsertOrgWorkspace = `-- name: UpsertOrgWorkspace :one
 INSERT INTO org_workspaces (org_id, workspace, workspace_id)
 VALUES ($1, $2, $3)
 ON CONFLICT (org_id) DO UPDATE
-SET workspace_id = EXCLUDED.workspace_id
+SET workspace = EXCLUDED.workspace,
+    workspace_id = EXCLUDED.workspace_id
 RETURNING org_id, workspace, workspace_id, created_at, updated_at
 `
 
@@ -1111,6 +1185,8 @@ type UpsertOrgWorkspaceParams struct {
 	WorkspaceID string
 }
 
+// The name follows the install: a database restored from another install holds that install's atespace
+// name, and this install records its own (issue #1548). The ID is the atespace UID as last observed.
 func (q *Queries) UpsertOrgWorkspace(ctx context.Context, arg UpsertOrgWorkspaceParams) (OrgWorkspace, error) {
 	row := q.db.QueryRow(ctx, upsertOrgWorkspace, arg.OrgID, arg.Workspace, arg.WorkspaceID)
 	var i OrgWorkspace

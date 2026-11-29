@@ -17,10 +17,13 @@ SELECT * FROM org_workspaces
 WHERE org_id = @org_id;
 
 -- name: UpsertOrgWorkspace :one
+-- The name follows the install: a database restored from another install holds that install's atespace
+-- name, and this install records its own (issue #1548). The ID is the atespace UID as last observed.
 INSERT INTO org_workspaces (org_id, workspace, workspace_id)
 VALUES (@org_id, @workspace, @workspace_id)
 ON CONFLICT (org_id) DO UPDATE
-SET workspace_id = EXCLUDED.workspace_id
+SET workspace = EXCLUDED.workspace,
+    workspace_id = EXCLUDED.workspace_id
 RETURNING *;
 
 -- name: ListAgentsToReconcile :many
@@ -214,6 +217,26 @@ SET sandbox_name = @sandbox_name,
     -- reported it is not told twice; without a revert time, a new run does not report it.
     reverted_at = NULL,
     revert_snapshot_at = NULL
+WHERE org_id = @org_id AND agent_id = @agent_id
+RETURNING *;
+
+-- name: RehomeAgentSandbox :one
+-- Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
+-- database: its workspace and its actor belong to that install and are never addressed again. Nothing is
+-- rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
+-- the checkpoints stay, as for any sandbox that is made again.
+UPDATE agent_sandboxes
+SET workspace = @workspace,
+    state = 'pending',
+    phase = '',
+    message = '',
+    reason = '',
+    spec_hash = '',
+    started_at = NULL,
+    stopped_at = NULL,
+    sandbox_id = NULL,
+    actor_name = NULL,
+    actor_uid = NULL
 WHERE org_id = @org_id AND agent_id = @agent_id
 RETURNING *;
 

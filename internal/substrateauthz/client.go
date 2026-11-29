@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/stateracloud/koinon/internal/execution"
 )
 
 // Client asks the provisioner for an org atespace. It implements the substrate driver's Provisioner.
@@ -55,5 +57,8 @@ func (c *Client) EnsureAtespace(ctx context.Context, name string) error {
 		return nil
 	}
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	if resp.StatusCode == http.StatusConflict {
+		return fmt.Errorf("%w: the provisioner answered 409: %s", execution.ErrForeign, strings.TrimSpace(string(msg)))
+	}
 	return fmt.Errorf("the provisioner answered %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 }

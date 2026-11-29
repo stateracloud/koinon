@@ -5,11 +5,17 @@ package koinonapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/stateracloud/koinon/internal/preflight"
 
 	"github.com/stateracloud/koinon/internal/substrateauthz"
 	"github.com/stateracloud/koinon/internal/substrateinstall"
@@ -142,5 +148,64 @@ func newSubstrateCommand() *cobra.Command {
 	mustRequire(install, "context")
 	mustRequire(install, "storage-bucket")
 	cmd.AddCommand(install)
+	cmd.AddCommand(newSubstrateAdoptCommand())
+	return cmd
+}
+
+// newSubstrateAdoptCommand is "koinon-api substrate adopt": the explicit takeover of the atespaces of an install
+// (issue #1548, ADR 0128 amendment).
+func newSubstrateAdoptCommand() *cobra.Command {
+	var kubeconfig, kubeContext, namespace, release, markSecret, apiTokenFile, apiCAFile string
+	cmd := &cobra.Command{
+		Use:   "adopt",
+		Short: "Take over the atespaces of this install's mark: write this install's access policy over a policy of another install",
+		Long: "Each Koinon install gives its Substrate atespaces names that carry its install mark's owner ID, and its provisioner never writes over " +
+			"an access policy that names another install's ServiceAccounts. Run adopt when the install that made the atespaces is gone (deleted, not paused) and " +
+			"this install holds the same install mark (the old koinon-install-mark Secret, put back as the backup guide says). It lists the atespaces whose " +
+			"name carries the mark's owner ID and writes this release's editor (reconciler) and viewer (agentd) over their policies. It acts as the " +
+			"installer's Substrate owner, never through the provisioner's HTTP interface. Run it only after you have checked that the other install is gone: " +
+			"two installs that hold one mark and one policy fight over it.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			rc, err := restConfigContext(kubeconfig, kubeContext)
+			if err != nil {
+				return err
+			}
+			kube, err := kubernetes.NewForConfig(rc)
+			if err != nil {
+				return err
+			}
+			if markSecret == "" {
+				markSecret = substrateauthz.ComponentServiceAccount(release, "install-mark")
+			}
+			sec, err := kube.CoreV1().Secrets(namespace).Get(cmd.Context(), markSecret, metav1.GetOptions{})
+			if err != nil {
+				return fmt.Errorf("read the install mark Secret %s/%s: %w", namespace, markSecret, err)
+			}
+			mark := strings.TrimSpace(string(sec.Data["token"]))
+			inst := &substrateinstall.Installer{
+				Kube: kube, Checker: &preflight.Checker{}, Kubeconfig: kubeconfig, Context: kubeContext, Out: cmd.OutOrStdout(),
+				APITokenFile: apiTokenFile, APICAFile: apiCAFile,
+			}
+			names, err := inst.AdoptAtespaces(cmd.Context(), mark,
+				[]string{substrateauthz.Member(namespace, substrateauthz.ComponentServiceAccount(release, "reconciler"))},
+				[]string{substrateauthz.Member(namespace, substrateauthz.ComponentServiceAccount(release, "agentd"))})
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d atespace(s) adopted\n", len(names))
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig file (required: adopt does not act on the ambient current context)")
+	f.StringVar(&kubeContext, "context", "", "kubeconfig context (required)")
+	f.StringVar(&namespace, "koinon-namespace", "koinon", "namespace of the Koinon release that takes the atespaces over")
+	f.StringVar(&release, "koinon-release", "koinon", "name of the Koinon Helm release that takes the atespaces over")
+	f.StringVar(&markSecret, "install-mark-secret", "", "name of the install mark Secret; default the release's koinon-install-mark")
+	f.StringVar(&apiCAFile, "api-ca-file", "", "PEM CA that verifies ate-api-server's certificate; default is the ClusterTrustBundle of Substrate's servicedns signer")
+	f.StringVar(&apiTokenFile, "api-token-file", "", "token of a principal that holds the global owner role in Substrate; default is a token minted for ate-client")
+	mustRequire(cmd, "kubeconfig")
+	mustRequire(cmd, "context")
 	return cmd
 }

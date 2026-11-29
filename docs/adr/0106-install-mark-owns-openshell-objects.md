@@ -30,7 +30,7 @@ namespace on another cluster that shares the gateway, or a different namespace o
 
 ## Decision
 
-_(Changed by [0119](0119-agent-substrate-execution-layer.md): an atespace label replaces the install mark; superseded at phase 5 when OpenShell is removed.)_
+_(Changed by [0119](0119-agent-substrate-execution-layer.md): on Substrate the owner ID goes into the atespace name, because an atespace has no label; see the amendment of 2026-11-28 in [0128](0128-substrate-provisioner.md). Superseded at phase 5 when OpenShell is removed.)_
 
 1. **A random install mark.** The chart's ensure-secrets hook Job makes the Secret `koinon-install-mark`
    once, with a random `token` (`installMark.existingSecret` names a Secret the operator manages). The

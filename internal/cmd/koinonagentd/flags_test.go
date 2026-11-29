@@ -173,6 +173,7 @@ var _ = Describe("koinon-agentd's egress settings (#1086 part C2)", func() {
 				"KOINON_SUBSTRATE_ALLOW_UNHARDENED": "true",
 				"KOINON_SUBSTRATE_DEFAULT_TIER":     "dev",
 				"KOINON_SUBSTRATE_GUEST_KEY_FILE":   "/secrets/guest-key/seed",
+				"KOINON_INSTALL_MARK":               "koinon_test_not-a-real-mark",
 			}
 			for k, v := range env {
 				all[k] = v

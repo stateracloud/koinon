@@ -46,6 +46,9 @@ const controlFastBound = time.Second
 // front and is returned as it is.
 func (d *Driver) CheckFront(ctx context.Context, workspace, name string) error {
 	const op = "CheckFront"
+	if err := d.owned(op, workspace); err != nil {
+		return err
+	}
 	k := key{workspace, name}
 	// The gate proves that the actor runs and stops a suspend from starting under the call. A closed
 	// gate or a sandbox that does not run is no verdict on the front.
@@ -149,6 +152,9 @@ func frontUnreachable(err error) bool {
 // write, the resume, a failed wakeup probe) is execution.ErrRevertResume: the actor holds its snapshot.
 func (d *Driver) RevertSandbox(ctx context.Context, workspace, name string) (execution.Sandbox, error) {
 	const op = "RevertSandbox"
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Sandbox{}, err
+	}
 	k := key{workspace, name}
 	actor, err := d.control.GetActor(ctx, &ateapiv1.GetActorRequest{Actor: ref(workspace, name)})
 	if err != nil {

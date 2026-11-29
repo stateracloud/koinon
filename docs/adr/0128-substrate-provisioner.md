@@ -3,7 +3,7 @@ status: accepted
 date: 2026-11-26
 area: runtime-sandbox
 tags: [sandbox, security, identity, kubernetes]
-relates: ["0002", "0075", "0119", "0120"]
+relates: ["0002", "0075", "0106", "0119", "0120"]
 ---
 # 0128. A provisioner holds the global Substrate role
 
@@ -11,7 +11,7 @@ relates: ["0002", "0075", "0119", "0120"]
 - Date: 2026-11-26
 - Area: runtime-sandbox
 - Tags: sandbox, security, identity, kubernetes
-- Relates to: [0119](0119-agent-substrate-execution-layer.md) (this ADR sets the principals of its Substrate driver), [0002](0002-namespace-per-org-isolation.md), [0075](0075-isolation-tiers.md), [0120](0120-execution-hardening-defaults.md)
+- Relates to: [0119](0119-agent-substrate-execution-layer.md) (this ADR sets the principals of its Substrate driver), [0002](0002-namespace-per-org-isolation.md), [0075](0075-isolation-tiers.md), [0106](0106-install-mark-owns-openshell-objects.md), [0120](0120-execution-hardening-defaults.md)
 - Issue: #1398
 
 ## Context
@@ -120,3 +120,45 @@ rewrite the global policy, and control the atespaces of another product on a sha
   #1398. Nobody files it upstream (a human may raise it in their own words).
 - Atespace names stay stable for each org and are never reused. If Koinon ever deletes an org atespace, read
   upstream issue 3255 (a re-created name inherits grants) first.
+
+## Amendment (2026-11-28, issue #1548): the install owner is in the atespace name, and the provisioner refuses a foreign policy
+
+The maintainer decided this on 2026-11-28 (option C of the study of issue #1548). It changes decisions 2, 4, 5
+and 7 above and the threat model.
+
+**Why.** Decision 4 let the provisioner own the whole policy of an org atespace and replace it when it differs.
+Two installs on one Substrate that share a database (a restore next to the live install) then rewrote each
+other's policy on every pass, and between the rewrites each one drove the other's actors by name. Substrate
+v1.0.1 has no label on an atespace, so the install mark of [0106](0106-install-mark-owns-openshell-objects.md)
+cannot be a label there.
+
+**Decision.**
+
+1. **The owner is in the name.** An atespace is named `kw-<8 hex of OwnerID>-<16 hex of a hash of the owner and
+   the org>`: 28 characters, inside the 63-character label limit. The owner ID is the hash of the install mark
+   Secret of [0106](0106-install-mark-owns-openshell-objects.md). The mark is not in Postgres, so a restored
+   database gets other names and makes its own atespaces. The Substrate driver, the reconciler and agentd all
+   need the mark, and Substrate refuses to start without it. The driver returns `ErrForeign` for any atespace
+   whose name is not of its install, on every method (actors, snapshots, exec, upload, egress).
+2. **The provisioner refuses a foreign policy.** It still creates an atespace and owns its policy, but it does not
+   replace a policy that names a ServiceAccount principal that is not its own reconciler or agentd. It answers
+   HTTP 409, and the client maps that to `ErrForeign`. The refusal comes before every write the provisioner makes
+   for the atespace, so the actor repoint, template, token and egress writes are blocked too. A policy with other
+   members (a person) is still replaced, as before. The provisioner has no mark: the name format is the check
+   that the name is in the install-owned form (`kw-<8 hex>-<16 hex>`).
+3. **The reconciler records the refusal.** An `ErrForeign` answer marks the sandbox with the reason
+   `OwnedByAnotherInstall` ([0106](0106-install-mark-owns-openshell-objects.md) decision 3) and acts on nothing
+   else in that org. A recorded workspace name that is not of this install is replaced (the sandbox rows are
+   rehomed to fresh actors in the new atespace). A change of the recorded atespace UID is logged and recorded, not
+   refused, because a hard refusal would stop a legal re-creation.
+4. **Takeover is an explicit step.** `koinon-api substrate adopt` runs as the Substrate global owner, lists the
+   atespaces with the owner prefix of the install mark and writes this install's policy over each one. It needs
+   the old mark Secret, as in 0106. It is never done over HTTP and never by the reconciler.
+
+**Not in this amendment** (separate issues): deleting an atespace (actors, then tags, then templates, then the
+atespace), the allow-list replace in `substrateinstall.go`, the shared image cache CA ConfigMap and the borrowed
+snapshot tag delete.
+
+**Threat model.** A copied install mark is the same owner: two installs with one mark still share names, and the
+policy check is then the only guard. The provisioner and a person with the global owner role can still bypass
+both layers, as before. The name is a convention. Substrate's access policy is the enforcement.

@@ -105,6 +105,11 @@ type Endpoint struct {
 
 // Config configures a Reconciler.
 type Config struct {
+	// InstallOwner is this install's [execution.OwnerID] (issue #1548). With it, the reconciler names every
+	// org atespace with [execution.InstallWorkspaceName], uses no recorded atespace name that does not carry it,
+	// and moves a sandbox row of another install (a restored database) to its own atespace as a new sandbox.
+	// Empty (OpenShell, tests) keeps [execution.WorkspaceName] and the recorded names.
+	InstallOwner string
 	// StateRevisionDB, when set, replaces the pool for storing State stream revisions. For tests of
 	// a slow or failing store.
 	StateRevisionDB staterev.DB
@@ -1218,6 +1223,11 @@ func (r *Reconciler) prepare(ctx context.Context, org store.ListOrgsToReconcileR
 	switch {
 	case err == nil:
 		w.sb = sb
+		if r.cfg.InstallOwner != "" && !execution.OwnsWorkspace(r.cfg.InstallOwner, sb.Workspace) {
+			if err := r.rehome(ctx, w, workspaces); err != nil {
+				return nil, err
+			}
+		}
 	case errors.Is(err, pgx.ErrNoRows):
 		if a.Status != store.AgentStatusActive {
 			return nil, nil
@@ -1336,6 +1346,14 @@ func (r *Reconciler) ensureKey(ctx context.Context, w *work) (gateway.Key, strin
 	return issued.Key, issued.Material, nil
 }
 
+// workspaceOf is the atespace name this install gives an org.
+func (r *Reconciler) workspaceOf(org [16]byte) string {
+	if r.cfg.InstallOwner != "" {
+		return execution.InstallWorkspaceName(r.cfg.InstallOwner, org)
+	}
+	return execution.WorkspaceName(org)
+}
+
 // ensureWorkspace makes sure the org's workspace exists, once per pass.
 func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToReconcileRow, done map[string]string) (string, error) {
 	r.wsMu.Lock()
@@ -1344,15 +1362,29 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 	if ws, ok := done[id]; ok {
 		return ws, nil
 	}
-	name := execution.WorkspaceName(org.ID.Bytes)
-	if row, err := r.q.GetOrgWorkspace(ctx, org.ID); err == nil {
-		name = row.Workspace
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	name := r.workspaceOf(org.ID.Bytes)
+	recorded, err := r.q.GetOrgWorkspace(ctx, org.ID)
+	switch {
+	case err == nil:
+		if r.cfg.InstallOwner == "" {
+			name = recorded.Workspace
+		} else if recorded.Workspace != name {
+			// The row came from another install (a restored database): its atespace is not this install's to use.
+			r.log.Warn("the recorded atespace of an org belongs to another install; this install uses its own",
+				"org", org.Slug, "recorded", recorded.Workspace, "atespace", name)
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
 		return "", fmt.Errorf("reconciler: read workspace of org %s: %w", org.Slug, err)
 	}
 	ws, err := r.backend.EnsureWorkspace(ctx, name, ownerLabels(org.ID, pgtype.UUID{}))
 	if err != nil {
 		return "", fmt.Errorf("reconciler: ensure workspace of org %s: %w", org.Slug, err)
+	}
+	if recorded.Workspace == name && recorded.WorkspaceID != "" && ws.ID != "" && recorded.WorkspaceID != ws.ID {
+		// The atespace was deleted and made again under the same name: its actors are gone and a new atespace
+		// can inherit grants (upstream issue 3255, ADR 0128). Say so; the sandboxes that are gone are made again.
+		r.log.Warn("the atespace of an org has a new UID: it was made again", "org", org.Slug, "atespace", name,
+			"recorded_uid", recorded.WorkspaceID, "uid", ws.ID)
 	}
 	if _, err := r.q.UpsertOrgWorkspace(ctx, store.UpsertOrgWorkspaceParams{
 		OrgID: org.ID, Workspace: name, WorkspaceID: ws.ID,
@@ -2119,6 +2151,30 @@ func (r *Reconciler) recordRow(ctx context.Context, w *work, state store.Sandbox
 		return fmt.Errorf("record sandbox state: %w", err)
 	}
 	w.sb = sb
+	return nil
+}
+
+// rehome moves the row of a sandbox that another install made, in the atespace of that install (a restored
+// database), to this install's atespace as a new sandbox (issue #1548). The atespace of this install is ensured
+// first: its access policy is the second guard, and a policy of another install (the same install mark in a copy)
+// fails the call with [execution.ErrForeign] before any actor is touched. In that case the row goes to error with
+// [ForeignReason] and nothing in Substrate changes.
+func (r *Reconciler) rehome(ctx context.Context, w *work, workspaces map[string]string) error {
+	was := w.sb.Workspace
+	ws, err := r.ensureWorkspace(ctx, w.org, workspaces)
+	if err != nil {
+		if errors.Is(err, execution.ErrForeign) {
+			r.recordForeign(ctx, w, err)
+		}
+		return err
+	}
+	row, err := r.q.RehomeAgentSandbox(ctx, store.RehomeAgentSandboxParams{OrgID: w.org.ID, AgentID: w.agent.ID, Workspace: ws})
+	if err != nil {
+		return fmt.Errorf("reconciler: move the sandbox of agent %s to this install's atespace: %w", execution.UUIDString(w.agent.ID.Bytes), err)
+	}
+	w.sb = row
+	r.log.Info("moved a sandbox row of another install to this install's atespace; the sandbox starts new",
+		append(w.logAttrs(), "from", was, "atespace", ws)...)
 	return nil
 }
 

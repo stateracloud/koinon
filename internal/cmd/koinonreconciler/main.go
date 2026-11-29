@@ -274,6 +274,7 @@ func serve(ctx context.Context, cfg config) error {
 	r, err := reconciler.New(pool, backend, driver,
 		reconciler.KubeSecrets{Client: kube, Namespace: cfg.namespace},
 		reconciler.Config{
+			InstallOwner:        installOwner(cfg),
 			Gateway:             endpoint,
 			Egress:              egressEndpoint,
 			MCPGateway:          mcpEndpoint,
@@ -530,4 +531,13 @@ func mcpKeyStore(kube kubernetes.Interface, cfg config) reconciler.ProviderKeySt
 		return nil
 	}
 	return reconciler.KubeProviderKeys{Client: kube, Namespace: cfg.namespace, Name: cfg.mcpKeysSecret}
+}
+
+// installOwner is the install's owner ID for the atespace names of the Substrate driver (issue #1548). OpenShell
+// has its own owner label and keeps the name that holds no owner.
+func installOwner(cfg config) string {
+	if !cfg.execution.IsSubstrate() || cfg.installMark == "" {
+		return ""
+	}
+	return execution.OwnerID(cfg.installMark)
 }

@@ -235,8 +235,8 @@ type Execution struct {
 	Driver    string
 	OpenShell OpenShell
 	Substrate Substrate
-	// Owner is the install mark. OpenShell labels its objects with it; Substrate has no object to
-	// label (an atespace and its actors belong to the install that made the template names).
+	// Owner is the install mark. OpenShell labels its objects with it. Substrate has no label on an atespace, so
+	// the driver puts the mark's hash into the atespace name and refuses an atespace without it (issue #1548).
 	Owner string
 }
 
@@ -268,6 +268,10 @@ func (e *Execution) Flags(fs *pflag.FlagSet) {
 	fs.StringVar(&e.Substrate.BearerTokenFile, "substrate-token-file", "", "projected ServiceAccount token (ateapi audience) sent as the bearer token; read again on every call")
 }
 
+// errMissingOwner is the error of a Substrate driver with no install mark (issue #1548): the mark makes the names of
+// the install's atespaces, so without it the install cannot tell its atespaces from another install's.
+var errMissingOwner = errors.New("--install-mark is required with --execution-driver=substrate: its hash is part of every atespace name, which keeps this install apart from a restored copy on the same Substrate (issue #1548)")
+
 // Validate checks the driver name and what the chosen driver needs. openshellAddress is the
 // binary's OpenShell address setting, which only the openshell driver needs.
 func (e *Execution) Validate(openshellAddress string) error {
@@ -287,6 +291,9 @@ func (e *Execution) Validate(openshellAddress string) error {
 		cfg, err := e.Substrate.driverConfig(nil, false)
 		if err != nil {
 			return err
+		}
+		if e.Owner == "" {
+			return errMissingOwner
 		}
 		if strings.TrimSpace(e.Substrate.GuestKeyFile) == "" {
 			return errors.New("--substrate-guest-key-file is required with --execution-driver=substrate: without it the guest front of every actor refuses the driver's calls (issue #1309)")
@@ -326,6 +333,10 @@ func (e Execution) Dial() (*Connection, error) {
 		if err != nil {
 			return nil, err
 		}
+		if e.Owner == "" {
+			return nil, errMissingOwner
+		}
+		cfg.Owner = execution.OwnerID(e.Owner)
 		d, err := substrate.Dial(substrate.Endpoint{
 			ControlAddr: e.Substrate.ControlAddress, RouterAddr: e.Substrate.RouterAddress,
 			CAFile: e.Substrate.CAFile, ServerName: e.Substrate.ServerName, BearerTokenFile: e.Substrate.BearerTokenFile,

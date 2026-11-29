@@ -37,6 +37,9 @@ const digestVersion = "koinon-substrate-snapshot/v1"
 // it covers the object's bytes through [Config.ContentDigest], and the call fails closed without it.
 func (d *Driver) SnapshotSandbox(ctx context.Context, workspace, name string) (execution.Snapshot, error) {
 	const op = "SnapshotSandbox"
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Snapshot{}, err
+	}
 	k := key{workspace, name}
 	if err := d.requireContentDigest(op); err != nil {
 		return execution.Snapshot{}, err
@@ -163,6 +166,9 @@ func (d *Driver) tag(ctx context.Context, workspace, source string) (*ateapiv1.T
 // names the source in koinon_prev, which moves the pin to the new actor (issue #1309).
 func (d *Driver) RestoreSandbox(ctx context.Context, workspace string, snap execution.SnapshotRef, spec execution.SandboxSpec) (execution.Sandbox, error) {
 	const op = "RestoreSandbox"
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Sandbox{}, err
+	}
 	if err := d.requireContentDigest(op); err != nil {
 		return execution.Sandbox{}, err
 	}
