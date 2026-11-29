@@ -27,6 +27,9 @@ grep -Fq -- '--caller=system:serviceaccount:koinon:koinon-reconciler' <<<"$pdoc"
 grep -Fq -- '--editor=user:system:serviceaccount:koinon:koinon-reconciler' <<<"$pdoc" || fail "the reconciler must get editor in each org atespace"
 grep -Fq -- '--viewer=user:system:serviceaccount:koinon:koinon-agentd' <<<"$pdoc" || fail "agentd must get viewer in each org atespace"
 if grep -Eq -- '--(editor|viewer|caller)=.*(provisioner|api)$' <<<"$pdoc"; then fail "only the reconciler and agentd are granted"; fi
+# Issue #1548: it gets the install mark from its Secret, as the reconciler does, and takes only names of its owner.
+grep -Fq 'name: KOINON_INSTALL_MARK' <<<"$pdoc" || fail "the provisioner must get the install mark (KOINON_INSTALL_MARK)"
+grep -Fq 'name: koinon-install-mark' <<<"$pdoc" || fail "the provisioner must read the install mark from the koinon-install-mark Secret"
 # Its only cluster-scoped right is the TokenReview of the reconciler's token.
 rules=$(awk '/^kind: ClusterRole$/{f=1} f&&/^---$/{f=0} f' <<<"$pdoc")
 grep -Fq 'tokenreviews' <<<"$rules" || fail "the provisioner ClusterRole must create tokenreviews"

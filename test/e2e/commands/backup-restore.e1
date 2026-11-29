@@ -13,6 +13,11 @@
 # need both installs at once: test/drill runs them, in the order stop, hold, pipe-db, pipe-keys, start, compare-keys,
 # verify-keys, release (backup-restore.sh restores in place from files and cannot). With a gateway recipient key, run
 # verify-gateway-key after start too.
+# WARNING, Substrate driver: do not run release for a target on the SAME cluster as the live install yet. The
+# atespaces carry each install's mark (#1548), but the router allow-list (the target replaces the live list), the
+# imagecache-ca ConfigMap and the WorkerPool are still shared. Restore into a separate cluster, or do not run
+# release while the live install runs on that cluster. Interim warning for
+# https://github.com/stateracloud/koinon/issues/1558: remove it when that issue is closed.
 # Not here and not checked by any test: a CloudNativePG backup restore. The chart configures no CNPG backup yet
 # (ADR 0076 decision 9), so there is nothing to restore from. Tracked in https://github.com/stateracloud/koinon/issues/910.
 # The gateway recipient key (docs/dev/gateway-recipient-key.md): with gateway.mcp.driver=koinon the stored MCP

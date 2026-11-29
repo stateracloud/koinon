@@ -115,6 +115,15 @@ func (r *Reconciler) sandboxBlocked(w *work) bool {
 	return r.cfg.InstallOwner != "" && !execution.OwnsWorkspace(r.cfg.InstallOwner, w.sb.Workspace)
 }
 
+// blockedAsPlanned is sandboxBlocked of w as planAgent saw it in this pass, or sandboxBlocked now when the pass
+// has not planned w. A sandbox job writes w.sb after the submit, so a read after it must not look at the row.
+func (r *Reconciler) blockedAsPlanned(w *work) bool {
+	if w.planned {
+		return w.blocked
+	}
+	return r.sandboxBlocked(w)
+}
+
 // noteActors records, for each actor that revision rev holds, the first revision that held it, as
 // noteForge does for the forge credentials.
 func (r *Reconciler) noteActors(actors []gateway.EgressActor, rev int64) {

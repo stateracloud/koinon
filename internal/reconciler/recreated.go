@@ -21,8 +21,8 @@ func (r *Reconciler) recreatedReason(w *work, state store.SandboxState, reason s
 	if w.sb.Reason == AtespaceRecreatedReason {
 		return AtespaceRecreatedReason
 	}
-	r.wsMu.Lock()
-	defer r.wsMu.Unlock()
+	r.passMu.Lock()
+	defer r.passMu.Unlock()
 	if r.recreated[w.org.ID.Bytes] {
 		return AtespaceRecreatedReason
 	}

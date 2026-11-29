@@ -33,6 +33,8 @@ const (
 	agentd      = "system:serviceaccount:koinon:koinon-agentd"
 	bootstrap   = "system:serviceaccount:ate-system:ate-client"
 	org         = "kw-0123abcd-0123456789abcdef"
+	// owner is the install's execution.OwnerID; its first 8 characters are the owner prefix of org.
+	owner = "0123abcd4567ef89"
 )
 
 func member(id string) string { return "user:" + id }
@@ -68,6 +70,7 @@ var _ = Describe("the Substrate access grants", func() {
 		prov = &substrateauthz.Provisioner{
 			Control: ctlProv,
 			Editors: []string{member(reconciler)}, Viewers: []string{member(agentd)},
+			Owner: owner,
 		}
 	})
 
@@ -141,6 +144,19 @@ var _ = Describe("the Substrate access grants", func() {
 			Expect(substrateauthz.HasMember(p, "viewer", member(agentd))).To(BeTrue())
 		})
 
+		It("refuses a name with another install's owner prefix, with no call to Substrate", func(ctx SpecContext) {
+			calls := cl.Calls("CreateAtespace") + cl.Calls("GetAtespaceAccessPolicy") + cl.Calls("CreateAtespaceAccessPolicy")
+			for _, other := range []string{"kw-89abcdef-0123456789abcdef", "kw-0123abce-0123456789abcdef"} {
+				Expect(prov.EnsureAtespace(ctx, other)).To(MatchError(substrateauthz.ErrOwner), other)
+			}
+			Expect(cl.Calls("CreateAtespace") + cl.Calls("GetAtespaceAccessPolicy") + cl.Calls("CreateAtespaceAccessPolicy")).To(Equal(calls))
+			Expect(cl.Calls("UpdateAtespaceAccessPolicy")).To(BeZero())
+			By("a provisioner with no owner takes no name")
+			none := &substrateauthz.Provisioner{Control: ctlProv, Editors: prov.Editors, Viewers: prov.Viewers}
+			Expect(none.EnsureAtespace(ctx, org)).To(MatchError(substrateauthz.ErrOwner))
+			Expect(cl.Calls("CreateAtespace")).To(BeZero())
+		})
+
 		It("refuses a name that is not a workspace name", func(ctx SpecContext) {
 			for _, bad := range []string{"", "ate-system", "kw-", "kw-0123", "kw-0123456789ABCDEF", "kw-0123456789abcdef", "kw-0123abcd-0123456789abcde", "kw-0123abcd-0123456789abcdef0", "kw-0123ABCD-0123456789abcdef"} {
 				Expect(prov.EnsureAtespace(ctx, bad)).To(MatchError(substrateauthz.ErrName), bad)
@@ -170,6 +186,7 @@ var _ = Describe("the Substrate access grants", func() {
 			provB = &substrateauthz.Provisioner{
 				Control: ateapiv1.NewControlClient(conn),
 				Editors: []string{member(bReconciler)}, Viewers: []string{member(bAgentd)},
+				Owner: owner, // B holds a copy of A's mark
 			}
 			rc, err := cl.ControlAs(bReconciler)
 			Expect(err).NotTo(HaveOccurred())
@@ -342,6 +359,13 @@ var _ = Describe("the Substrate access grants", func() {
 		})
 		It("refuses a name that is not a workspace name", func(ctx SpecContext) {
 			Expect(client("t-rec").EnsureAtespace(ctx, "ate-system")).To(MatchError(ContainSubstring("400")))
+		})
+		It("refuses a name with another install's owner prefix as 403, with no write", func(ctx SpecContext) {
+			err := client("t-rec").EnsureAtespace(ctx, "kw-89abcdef-0123456789abcdef")
+			Expect(err).To(MatchError(ContainSubstring("403")))
+			Expect(err).To(MatchError(ContainSubstring("owner")))
+			Expect(err).NotTo(MatchError(execution.ErrForeign))
+			Expect(cl.Calls("CreateAtespace")).To(BeZero())
 		})
 
 		It("is what the reconciler's driver uses to get its workspace, without creating it", func(ctx SpecContext) {

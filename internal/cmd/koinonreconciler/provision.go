@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/substrateauthz"
 )
@@ -21,6 +22,7 @@ import (
 type provisionConfig struct {
 	listen, kubeconfig, audience                  string
 	controlAddress, caFile, serverName, tokenFile string
+	installMark                                   string
 	callers, editors, viewers                     []string
 }
 
@@ -48,7 +50,8 @@ func newProvisionCommand() *cobra.Command {
 	fs.StringSliceVar(&c.callers, "caller", nil, "username (system:serviceaccount:<ns>:<name>) that may ask; the reconciler")
 	fs.StringSliceVar(&c.editors, "editor", nil, "policy member (user:system:serviceaccount:<ns>:<name>) that gets editor in each org atespace")
 	fs.StringSliceVar(&c.viewers, "viewer", nil, "policy member that gets viewer in each org atespace")
-	for _, n := range []string{"substrate-control-address", "substrate-token-file", "caller", "editor"} {
+	fs.StringVar(&c.installMark, "install-mark", "", "this install's random mark (the chart's koinon-install-mark Secret, KOINON_INSTALL_MARK); the provisioner takes only atespace names that carry this install's owner")
+	for _, n := range []string{"substrate-control-address", "substrate-token-file", "caller", "editor", "install-mark"} {
 		if err := cmd.MarkFlagRequired(n); err != nil {
 			panic(fmt.Sprintf("%s: %v", cmd.Name(), err))
 		}
@@ -71,7 +74,7 @@ func provision(ctx context.Context, c provisionConfig) error {
 	}
 	defer func() { _ = closer.Close() }()
 	srv := &substrateauthz.Server{
-		Ensurer: &substrateauthz.Provisioner{Control: ctl, Editors: c.editors, Viewers: c.viewers},
+		Ensurer: &substrateauthz.Provisioner{Control: ctl, Editors: c.editors, Viewers: c.viewers, Owner: execution.OwnerID(c.installMark)},
 		Auth:    substrateauthz.TokenReviewer{Kube: kube, Audience: c.audience},
 		Callers: c.callers,
 		Log:     log,

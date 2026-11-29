@@ -278,13 +278,20 @@ type Reconciler struct {
 	states staterev.Publisher
 
 	mu sync.Mutex
-	// wsMu guards the per-pass workspace map, which per-sandbox jobs read concurrently, and recreated.
+	// wsMu guards the per-pass workspace map, which per-sandbox jobs read concurrently, and wsCalls. It is
+	// never held across a backend or database call: a hung call must not hold up the pass start or the prepare
+	// phase (issue #1548).
 	wsMu sync.Mutex
+	// wsCalls holds the ensureWorkspace call in progress per org (under wsMu). A second caller for the same org
+	// waits for it, bounded by its own context, instead of making a second call.
+	wsCalls map[[16]byte]*wsCall
+	// passMu guards recreated and prepFailed. It is never held across a backend or database call.
+	passMu sync.Mutex
 	// recreated holds the orgs whose atespace this pass found with a new UID (ensureWorkspace).
 	recreated map[[16]byte]bool
-	// prepFailed is the per-pass failure cache of the prepare phase (prepareWorkspace), under wsMu. It is
-	// separate from the workspaces map, which holds only definitive outcomes (see the LimitRange note in
-	// ensureWorkspace), and the sandbox jobs never read it.
+	// prepFailed is the per-pass failure cache of the prepare phase (prepareWorkspace). It is separate from the
+	// workspaces map, which holds only definitive outcomes (see the LimitRange note in ensureWorkspace), and the
+	// sandbox jobs never read it.
 	prepFailed prepFailures
 	// githubRevs is the token revision last pushed per GitHub provider record, to log refreshes.
 	githubRevs map[string]string
@@ -550,6 +557,9 @@ type work struct {
 	// this install does not own: the row is not moved and no sandbox call is made for it, until the agent is active
 	// again. The State carries no actor and no forge binding for it.
 	rehomeWaits bool
+	// planned and blocked are sandboxBlocked of the row as planAgent saw it, before the pass submits the sandbox
+	// jobs. A job writes w.sb concurrently, so what runs after the submit (recordForge) reads this copy.
+	planned, blocked bool
 	// cfg is the active version's config, for active agents.
 	cfg agentconfig.Config
 	// tools are the MCP tools the active version's grants allow.
@@ -710,10 +720,10 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 		return fmt.Errorf("reconciler: list orgs: %w", err)
 	}
 	workspaces := map[string]string{} // org ID -> workspace, ensured in this pass
-	r.wsMu.Lock()
+	r.passMu.Lock()
 	r.recreated = map[[16]byte]bool{} // the orgs whose atespace this pass found made again
 	r.prepFailed = prepFailures{orgs: map[[16]byte]error{}}
-	r.wsMu.Unlock()
+	r.passMu.Unlock()
 	var (
 		items []*work
 		errs  []error
@@ -1390,7 +1400,8 @@ func (r *Reconciler) workspaceOf(org [16]byte) string {
 // (sandboxBlocked, issue #1548) keeps its key, so the gateway does not revoke it by omission, but gets no actor
 // and no forge binding: nothing of another install's sandbox can identify the agent in this install's gateway.
 func (r *Reconciler) planAgent(w *work) gatewayplan.Agent {
-	if r.sandboxBlocked(w) {
+	w.planned, w.blocked = true, r.sandboxBlocked(w)
+	if w.blocked {
 		w.forge, w.forgeFile = nil, nil
 	}
 	w.actor = r.actorOf(w)
@@ -1427,43 +1438,98 @@ func backendDown(err error) bool {
 // cache (prepFailures) and bounds the call to min(WorkTimeout, prepWorkspaceTimeout). A failure is never stored
 // in the workspaces map, so a sandbox job of this pass still makes its own call.
 func (r *Reconciler) prepareWorkspace(ctx context.Context, org store.ListOrgsToReconcileRow, workspaces map[string]string) (string, error) {
+	// The bound starts before any wait, so a lock or a call of a sandbox job cannot hold the prepare phase longer.
+	cctx, cancel := context.WithTimeout(ctx, min(r.cfg.WorkTimeout, prepWorkspaceTimeout))
+	defer cancel()
 	r.wsMu.Lock()
+	_, ensured := workspaces[execution.UUIDString(org.ID.Bytes)]
+	r.wsMu.Unlock()
+	r.passMu.Lock()
 	if err, ok := r.prepFailed.orgs[org.ID.Bytes]; ok {
-		r.wsMu.Unlock()
+		r.passMu.Unlock()
 		return "", err
 	}
-	if down := r.prepFailed.down; down != nil {
-		if _, ok := workspaces[execution.UUIDString(org.ID.Bytes)]; !ok {
-			err := fmt.Errorf("reconciler: ensure workspace of org %s: skipped, the backend did not answer in this pass: %w", org.Slug, down)
-			r.prepFailed.orgs[org.ID.Bytes] = err
-			r.wsMu.Unlock()
-			return "", err
-		}
+	if down := r.prepFailed.down; down != nil && !ensured {
+		err := fmt.Errorf("reconciler: ensure workspace of org %s: skipped, the backend did not answer in this pass: %w", org.Slug, down)
+		r.prepFailed.orgs[org.ID.Bytes] = err
+		r.passMu.Unlock()
+		return "", err
 	}
-	r.wsMu.Unlock()
-	timeout := min(r.cfg.WorkTimeout, prepWorkspaceTimeout)
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	r.passMu.Unlock()
 	ws, err := r.ensureWorkspace(cctx, org, workspaces)
 	if err != nil {
-		r.wsMu.Lock()
+		r.passMu.Lock()
 		r.prepFailed.orgs[org.ID.Bytes] = err
 		if r.prepFailed.down == nil && backendDown(err) {
 			r.prepFailed.down = err
 		}
-		r.wsMu.Unlock()
+		r.passMu.Unlock()
 	}
 	return ws, err
 }
 
-// ensureWorkspace makes sure the org's workspace exists, once per pass.
+// wsCall is one ensureWorkspace call in progress for an org. Its fields are set before done is closed.
+type wsCall struct {
+	done chan struct{}
+	name string
+	err  error
+	// ctxEnded says the call failed because the context of its caller ended, not because of the backend.
+	ctxEnded bool
+}
+
+// ensureWorkspace makes sure the org's workspace exists, once per pass. It holds wsMu only to read and write the
+// workspaces map and the calls in progress, never across the backend call: a sandbox job whose call hangs (up to
+// WorkTimeout) must not hold up the pass start or the prepare phase, which has a shorter bound. A second caller
+// for the same org waits for the call in progress, bounded by its own context. When that call failed only
+// because its caller's context ended, a waiter with time left makes the call itself.
 func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToReconcileRow, done map[string]string) (string, error) {
-	r.wsMu.Lock()
-	defer r.wsMu.Unlock()
 	id := execution.UUIDString(org.ID.Bytes)
-	if ws, ok := done[id]; ok {
-		return ws, nil
+	for {
+		r.wsMu.Lock()
+		if ws, ok := done[id]; ok {
+			r.wsMu.Unlock()
+			return ws, nil
+		}
+		c, busy := r.wsCalls[org.ID.Bytes]
+		if !busy {
+			c = &wsCall{done: make(chan struct{})}
+			if r.wsCalls == nil {
+				r.wsCalls = map[[16]byte]*wsCall{}
+			}
+			r.wsCalls[org.ID.Bytes] = c
+			r.wsMu.Unlock()
+			name, err := r.ensureWorkspaceCall(ctx, org)
+			r.wsMu.Lock()
+			delete(r.wsCalls, org.ID.Bytes)
+			if err == nil {
+				done[id] = name
+			}
+			c.name, c.err, c.ctxEnded = name, err, err != nil && ctx.Err() != nil
+			r.wsMu.Unlock()
+			close(c.done)
+			return name, err
+		}
+		r.wsMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("reconciler: ensure workspace of org %s: wait for the call in progress: %w", org.Slug, ctx.Err())
+		case <-c.done:
+		}
+		if c.err == nil {
+			r.wsMu.Lock()
+			done[id] = c.name
+			r.wsMu.Unlock()
+			return c.name, nil
+		}
+		if !c.ctxEnded || ctx.Err() != nil {
+			return "", c.err
+		}
 	}
+}
+
+// ensureWorkspaceCall is the work of ensureWorkspace for one org: the backend call and the records after it. It
+// takes no lock across a call.
+func (r *Reconciler) ensureWorkspaceCall(ctx context.Context, org store.ListOrgsToReconcileRow) (string, error) {
 	name := r.workspaceOf(org.ID.Bytes)
 	recorded, err := r.q.GetOrgWorkspace(ctx, org.ID)
 	switch {
@@ -1489,7 +1555,9 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 		// It records the event for the operator: the log, the counter and the reason AtespaceRecreated on the
 		// org's sandboxes (recordRow), until each is ready again.
 		r.m.AtespacesRecreated.Inc()
+		r.passMu.Lock()
 		r.recreated[org.ID.Bytes] = true
+		r.passMu.Unlock()
 		r.log.Warn("the atespace of an org has a new UID: it was made again", "org", org.Slug, "atespace", name,
 			"recorded_uid", recorded.WorkspaceID, "uid", ws.ID, "reason", AtespaceRecreatedReason)
 	}
@@ -1516,7 +1584,6 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 			return "", fmt.Errorf("reconciler: sandbox LimitRange of org %s: %w", org.Slug, err)
 		}
 	}
-	done[id] = name
 	return name, nil
 }
 

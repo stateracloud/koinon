@@ -127,6 +127,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			prov := &substrateauthz.Provisioner{
 				Control: ateapiv1.NewControlClient(pc),
 				Editors: []string{member(ns, "koinon-reconciler")}, Viewers: []string{member(ns, "koinon-agentd")},
+				Owner: execution.OwnerID(mark),
 			}
 			rc, err := cl.ControlAs(principal(ns, "koinon-reconciler"))
 			Expect(err).NotTo(HaveOccurred())
@@ -536,19 +537,61 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		Expect(a.r.ReconcileAll(ctx)).To(Succeed())
 		Expect(testutil.ToFloat64(a.m.AtespacesRecreated)).To(Equal(1.0))
 	})
+
+	It("does not let a hung workspace call of a sandbox job hold up the pass start, the gateway Apply or the prepare bound", func(ctx SpecContext) {
+		a := newInstall(ctx, "koinon", markA)
+		a.prov.hangOn = execution.InstallWorkspaceName(a.owner, org.Bytes)
+		a.prov.release = make(chan struct{})
+		DeferCleanup(func() { close(a.prov.release) })
+		org2, user2 := newOrg(ctx)
+		addProvider(ctx, org2, user2, "upstream", "", "fake")
+		newAgent(ctx, org2, user2)
+
+		By("a sandbox job of org 1 waits in its workspace call, with the job bound")
+		jobCtx, cancel := context.WithTimeout(ctx, reconciler.DefaultWorkTimeout)
+		DeferCleanup(cancel)
+		jobDone := make(chan error, 1)
+		go func() { jobDone <- a.r.EnsureWorkspaceForTest(jobCtx, org) }()
+		Eventually(a.prov.calls.Load).WithContext(ctx).Should(BeNumerically(">=", 1))
+
+		By("a pass for org 2 starts, applies the gateway state and ends while that call hangs")
+		start := time.Now()
+		Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+		Expect(time.Since(start)).To(BeNumerically("<", reconciler.PrepWorkspaceTimeout))
+		Expect(a.gw.appliedCount()).To(BeNumerically(">", 0))
+
+		By("the prepare phase of org 1 waits for the call in progress no longer than its own bound")
+		calls := a.prov.calls.Load()
+		start = time.Now()
+		err := a.r.PrepareWorkspaceForTest(ctx, org)
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(time.Since(start)).To(BeNumerically("<", reconciler.PrepWorkspaceTimeout+2*time.Second))
+		Expect(a.prov.calls.Load()).To(Equal(calls), "the prepare phase made no call of its own for org 1")
+		Consistently(jobDone).ShouldNot(Receive(), "the job's call still runs")
+	})
 })
 
-// flakyProvisioner is a provisioner that is unreachable while fail is set. It counts its calls.
+// flakyProvisioner is a provisioner that is unreachable while fail is set. It counts its calls. A call for the
+// atespace hangOn does not answer until release is closed or the caller's context ends.
 type flakyProvisioner struct {
 	*substrateauthz.Provisioner
-	fail  atomic.Bool
-	calls atomic.Int64 // EnsureAtespace calls
+	fail    atomic.Bool
+	calls   atomic.Int64 // EnsureAtespace calls
+	hangOn  string
+	release chan struct{}
 }
 
 func (f *flakyProvisioner) EnsureAtespace(ctx context.Context, name string) error {
 	f.calls.Add(1)
 	if f.fail.Load() {
 		return errors.New("ask the provisioner: connection refused")
+	}
+	if f.hangOn != "" && name == f.hangOn {
+		select {
+		case <-f.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	return f.Provisioner.EnsureAtespace(ctx, name)
 }

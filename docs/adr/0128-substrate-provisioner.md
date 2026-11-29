@@ -145,8 +145,11 @@ cannot be a label there.
    replace a policy that names a ServiceAccount principal that is not its own reconciler or agentd. It answers
    HTTP 409, and the client maps that to `ErrForeign`. The refusal comes before every write the provisioner makes
    for the atespace, so the actor repoint, template, token and egress writes are blocked too. A policy with other
-   members (a person) is still replaced, as before. The provisioner has no mark: the name format is the check
-   that the name is in the install-owned form (`kw-<8 hex>-<16 hex>`).
+   members (a person) is still replaced, as before. The provisioner also gets the install mark (the same
+   `KOINON_INSTALL_MARK` that the reconciler and agentd get). It accepts only a name in the install-owned form
+   (`kw-<8 hex>-<16 hex>`) that starts with its own owner prefix. It refuses a name of another owner with HTTP 403
+   (`ErrOwner`) before any call to Substrate. The adopt step (decision 5) does not use this interface and keeps
+   its own checks.
 3. **The reconciler records the refusal.** An `ErrForeign` answer marks the sandbox with the reason
    `OwnedByAnotherInstall` ([0106](0106-install-mark-owns-openshell-objects.md) decision 3) and acts on nothing
    else in that org. A recorded workspace name that is not of this install is replaced (the sandbox rows are

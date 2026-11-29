@@ -20,13 +20,19 @@ import (
 // ErrName is returned for an atespace name that is not a Koinon workspace name.
 var ErrName = errors.New("not a Koinon workspace name")
 
+// ErrOwner is returned by [Provisioner.EnsureAtespace] for a workspace name that does not carry this install's
+// owner prefix ([execution.WorkspaceOwnerPrefix]): the atespace is another install's, or no install's, so this
+// provisioner neither creates it nor writes its policy (issue #1548).
+var ErrOwner = errors.New("the atespace name does not carry this install's owner")
+
 // workspaceName is the form of execution.InstallWorkspaceName: "kw-", 8 hex characters of the install's owner ID, "-",
 // 16 hex characters (issue #1548). A name without the owner part is not accepted: it would belong to no install.
 var workspaceName = regexp.MustCompile("^" + regexp.QuoteMeta(execution.WorkspacePrefix) + "[0-9a-f]{8}-[0-9a-f]{16}$")
 
 // Provisioner creates org atespaces and owns their access policy. Its principal holds the global owner role in
 // Substrate, so it is the only Koinon component that does (ADR 0128). It takes no input but a workspace name of
-// the form execution.InstallWorkspaceName gives, so the caller cannot make it touch any other atespace. It never takes
+// the form execution.InstallWorkspaceName gives for its own Owner, so the caller cannot make it touch any other
+// atespace. It never takes
 // over an atespace whose access policy names a ServiceAccount of another install: it refuses with
 // [execution.ErrForeign] (issue #1548, ADR 0128 amendment). [Provisioner.AdoptAtespace] is the one way to take it over.
 type Provisioner struct {
@@ -34,6 +40,9 @@ type Provisioner struct {
 	// Editors and Viewers are the policy members (see [Member]) that get editor and viewer in every org atespace:
 	// the reconciler and agentd.
 	Editors, Viewers []string
+	// Owner is this install's [execution.OwnerID] (the hash of its install mark). EnsureAtespace takes only a name
+	// that starts with [execution.WorkspaceOwnerPrefix] of it; with no Owner it takes none.
+	Owner string
 }
 
 // EnsureAtespace creates the atespace when it is missing and writes its access policy when that is missing or
@@ -41,8 +50,15 @@ type Provisioner struct {
 // drift. It never writes over a policy that names a ServiceAccount that is not one of its own Editors or Viewers:
 // that atespace belongs to another install (a restored copy that holds the same install mark, a release that was
 // renamed), and the call fails with [execution.ErrForeign] before any write. It is idempotent, so a retry after
-// any failure, a second caller and an atespace that exists from before the provisioner are all fine.
+// any failure, a second caller and an atespace that exists from before the provisioner are all fine. A name
+// without this install's owner prefix fails with [ErrOwner] before any call to Substrate.
 func (p *Provisioner) EnsureAtespace(ctx context.Context, name string) error {
+	if !workspaceName.MatchString(name) {
+		return fmt.Errorf("%w: %q", ErrName, name)
+	}
+	if !execution.OwnsWorkspace(p.Owner, name) {
+		return fmt.Errorf("%w: %q", ErrOwner, name)
+	}
 	return p.ensure(ctx, name, nil)
 }
 
@@ -60,25 +76,33 @@ func (p *Provisioner) AdoptAtespace(ctx context.Context, name string, replaces [
 	return p.ensure(ctx, name, replaces)
 }
 
-// AdoptPlan is what AdoptAtespace would do to the atespace name, with no write: the ServiceAccount members of its
-// policy that the takeover replaces (none when the policy is this install's already, or there is none), or
+// AdoptChange is what [Provisioner.AdoptPlan] finds for one atespace.
+type AdoptChange struct {
+	// NoPolicy says the atespace has no access policy: the takeover creates this install's.
+	NoPolicy bool
+	// Replace are the ServiceAccount members of the policy that the takeover replaces. It is empty when the policy
+	// is this install's already, or when there is none (NoPolicy).
+	Replace []string
+}
+
+// AdoptPlan is what AdoptAtespace would do to the atespace name, with no write (see [AdoptChange]), or
 // [execution.ErrForeign] when the policy names a ServiceAccount that is neither this install's nor exactly the
 // replaced install's.
-func (p *Provisioner) AdoptPlan(ctx context.Context, name string, replaces []string) ([]string, error) {
+func (p *Provisioner) AdoptPlan(ctx context.Context, name string, replaces []string) (AdoptChange, error) {
 	cur, err := p.Control.GetAtespaceAccessPolicy(ctx, &ateapiv1.GetAtespaceAccessPolicyRequest{Atespace: &ateapiv1.ObjectRef{Name: name}, Name: PolicyName})
 	if status.Code(err) == codes.NotFound {
-		return nil, nil
+		return AdoptChange{NoPolicy: true}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read the access policy of atespace %s: %w", name, err)
+		return AdoptChange{}, fmt.Errorf("read the access policy of atespace %s: %w", name, err)
 	}
 	if foreignMember(cur.GetBindings(), p.members()) == "" {
-		return nil, nil
+		return AdoptChange{}, nil
 	}
 	if err := adoptable(name, cur.GetBindings(), replaces); err != nil {
-		return nil, err
+		return AdoptChange{}, err
 	}
-	return serviceAccounts(cur.GetBindings()), nil
+	return AdoptChange{Replace: serviceAccounts(cur.GetBindings())}, nil
 }
 
 // adoptable checks that the ServiceAccount members of bindings are exactly replaces.

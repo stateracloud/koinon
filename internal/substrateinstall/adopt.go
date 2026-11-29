@@ -81,15 +81,17 @@ func (i *Installer) AdoptAtespaces(ctx context.Context, a Adopt) ([]string, erro
 	ours := strings.Join(append(append([]string(nil), a.Editors...), a.Viewers...), ", ")
 	var refused []error
 	for _, name := range names {
-		members, err := prov.AdoptPlan(ctx, name, a.Replaces)
+		change, err := prov.AdoptPlan(ctx, name, a.Replaces)
 		switch {
 		case err != nil:
 			refused = append(refused, err)
 			_, _ = fmt.Fprintf(i.Out, "refuse atespace %s: %v\n", name, err)
-		case len(members) == 0:
+		case change.NoPolicy:
+			_, _ = fmt.Fprintf(i.Out, "atespace %s: no access policy; create one with %s\n", name, ours)
+		case len(change.Replace) == 0:
 			_, _ = fmt.Fprintf(i.Out, "atespace %s: the policy is this install's already\n", name)
 		default:
-			_, _ = fmt.Fprintf(i.Out, "atespace %s: replace %s with %s\n", name, strings.Join(members, ", "), ours)
+			_, _ = fmt.Fprintf(i.Out, "atespace %s: replace %s with %s\n", name, strings.Join(change.Replace, ", "), ours)
 		}
 	}
 	if len(refused) > 0 {
