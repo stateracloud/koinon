@@ -130,6 +130,20 @@ func startRouter(serving []byte, clientCA *pki, allowed ...string) *fakeRouter {
 	return r
 }
 
+// startControl starts a fake control API (ateapi) that serves health and asks for no client certificate: the
+// control connection authenticates with a token, so the server certificate check is all that a spec of
+// ControlCredentials needs, and a completed call proves the handshake and the RPC.
+func startControl(serving []byte) *fakeRouter {
+	r := &fakeRouter{lis: bufconn.Listen(1 << 16), allowed: map[string]bool{}}
+	cert, err := tlsKeyPair(serving)
+	Expect(err).NotTo(HaveOccurred())
+	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})))
+	healthpb.RegisterHealthServer(srv, health.NewServer())
+	go func() { _ = srv.Serve(r.lis) }()
+	DeferCleanup(srv.Stop)
+	return r
+}
+
 func (r *fakeRouter) lastSeen() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -297,14 +311,13 @@ var _ = Describe("the router connection", func() {
 var _ = Describe("the control API connection", func() {
 	It("trusts the CA file, refuses another CA, and loads the file again after a rotation", func(ctx SpecContext) {
 		dir := GinkgoT().TempDir()
-		servers, clients := newPKI("servicedns"), newPKI("podidentity")
-		r := startRouter(servers.server(routerName), clients, "")
+		servers := newPKI("servicedns")
+		r := startControl(servers.server(routerName))
 		caFile := write(dir, "ca.crt", servers.pem)
 		c, err := substrate.ControlCredentials(routerName, caFile)
 		Expect(err).NotTo(HaveOccurred())
-		// The fake demands a client certificate; the server certificate check is what is under test, so a
-		// certificate error would say x509.
-		Expect(r.call(ctx, c)).NotTo(MatchError(ContainSubstring("x509")))
+		// The fake asks for no client certificate, so a completed health call proves trust in the server certificate.
+		Expect(r.call(ctx, c)).To(Succeed())
 
 		rogue, err := substrate.ControlCredentials(routerName, write(dir, "rogue.crt", newPKI("rogue").pem))
 		Expect(err).NotTo(HaveOccurred())
@@ -312,37 +325,37 @@ var _ = Describe("the control API connection", func() {
 
 		// The signer rotates: a new root issues the serving certificate and the kubelet adds it to the file.
 		newServers := newPKI("servicedns-2")
-		r2 := startRouter(newServers.server(routerName), clients, "")
+		r2 := startControl(newServers.server(routerName))
 		Expect(r2.call(ctx, c)).To(MatchError(ContainSubstring("x509")))
 		Expect(os.Remove(caFile)).To(Succeed())
 		write(dir, "ca.crt", append(append([]byte{}, servers.pem...), newServers.pem...))
-		Expect(r2.call(ctx, c)).NotTo(MatchError(ContainSubstring("x509")))
+		Expect(r2.call(ctx, c)).To(Succeed())
 	})
 
 	It("checks the host of the channel authority without its port when no server name is set", func(ctx SpecContext) {
 		dir := GinkgoT().TempDir()
-		servers, clients := newPKI("servicedns"), newPKI("podidentity")
-		r := startRouter(servers.server(routerName), clients, "")
+		servers := newPKI("servicedns")
+		r := startControl(servers.server(routerName))
 		c, err := substrate.ControlCredentials("", write(dir, "ca.crt", servers.pem))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.Info().ServerName).To(BeEmpty())
 		// The chart default: ControlAddr "api.ate-system.svc:443" and no serverName.
-		Expect(r.callAt(ctx, "passthrough:///"+routerName+":443", c)).NotTo(MatchError(ContainSubstring("x509")))
+		Expect(r.callAt(ctx, "passthrough:///"+routerName+":443", c)).To(Succeed())
 		// A name that the certificate does not carry still fails.
 		Expect(r.callAt(ctx, "passthrough:///wrong.ate-system.svc:443", c)).To(MatchError(ContainSubstring("x509")))
 	})
 
 	It("checks a set server name instead of the authority and reports it as the channel authority", func(ctx SpecContext) {
 		dir := GinkgoT().TempDir()
-		servers, clients := newPKI("servicedns"), newPKI("podidentity")
-		r := startRouter(servers.server(routerName), clients, "")
+		servers := newPKI("servicedns")
+		r := startControl(servers.server(routerName))
 		caFile := write(dir, "ca.crt", servers.pem)
 		c, err := substrate.ControlCredentials(routerName, caFile)
 		Expect(err).NotTo(HaveOccurred())
 		// grpc uses Info().ServerName as the :authority of the channel.
 		Expect(c.Info().ServerName).To(Equal(routerName))
 		Expect(c.Clone().Info().ServerName).To(Equal(routerName))
-		Expect(r.callAt(ctx, "passthrough:///10.0.0.1:443", c)).NotTo(MatchError(ContainSubstring("x509")))
+		Expect(r.callAt(ctx, "passthrough:///10.0.0.1:443", c)).To(Succeed())
 
 		wrong, err := substrate.ControlCredentials("wrong.ate-system.svc", caFile)
 		Expect(err).NotTo(HaveOccurred())
