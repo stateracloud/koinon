@@ -184,7 +184,7 @@ var _ = Describe("substrate worker limits", func() {
 // The CA input of the control API connection (issue #1551): the reconciler, agentd and the provisioner mount the
 // "substrate-ca" volume at /etc/koinon/substrate-ca and read ca.crt from it. The default source is the
 // ClusterTrustBundle of Substrate's servicedns signer, and execution.substrate.caSecret replaces it. The
-// reconciler and agentd get the path in KOINON_SUBSTRATE_CA_FILE and the provisioner in a flag.
+// reconciler reads the path from its config file, agentd from KOINON_SUBSTRATE_CA_FILE and the provisioner from a flag.
 var _ = Describe("substrate CA trust bundle", func() {
 	const caDir, caFile = "/etc/koinon/substrate-ca", "/etc/koinon/substrate-ca/ca.crt"
 
@@ -215,9 +215,19 @@ var _ = Describe("substrate CA trust bundle", func() {
 		ExpectWithOffset(1, mounts).To(HaveLen(1), name)
 		ExpectWithOffset(1, mounts[0].MountPath).To(Equal(caDir), name)
 		ExpectWithOffset(1, mounts[0].ReadOnly).To(BeTrue(), name)
-		if name == "koinon-provisioner" {
+		switch name {
+		case "koinon-provisioner":
 			ExpectWithOffset(1, args).To(ContainElement("--substrate-ca-file="+caFile), name)
-		} else {
+		case "koinon-reconciler":
+			// The reconciler reads its config file (the ConfigMap), not the environment.
+			var config string
+			for _, o := range r.Objects {
+				if cm, ok := o.(*corev1.ConfigMap); ok && cm.Name == "koinon-config" {
+					config = cm.Data["config.yaml"]
+				}
+			}
+			ExpectWithOffset(1, config).To(ContainSubstring("caFile: "+caFile), name)
+		default:
 			ExpectWithOffset(1, env).To(ContainElement(corev1.EnvVar{Name: "KOINON_SUBSTRATE_CA_FILE", Value: caFile}), name)
 		}
 		return *source
