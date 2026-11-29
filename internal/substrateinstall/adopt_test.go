@@ -164,3 +164,115 @@ func TestAdoptPlansAndCreatesAMissingPolicy(t *testing.T) {
 	g.Expect(substrateauthz.HasMember(f.cl.Policy(bare), "editor", restored)).To(BeTrue())
 	g.Expect(substrateauthz.HasMember(f.cl.Policy(bare), "viewer", restoredViewer)).To(BeTrue())
 }
+
+// A release installed with fullnameOverride (or nameOverride) names its ServiceAccounts with it: adopt grants the
+// names that the chart gave both releases, not names made from the release name only.
+func TestAdoptGrantsTheNamesOfAReleaseWithNameOverrides(t *testing.T) {
+	g := NewWithT(t)
+	f := grantCluster([]*ateapiv1.Binding{{Role: "owner", Members: []string{"user:alice"}}})
+	defer f.cl.Stop()
+	ctx := context.Background()
+
+	const mark = "koinon_test_not-a-real-mark"
+	owner := execution.OwnerID(mark)
+	name := execution.InstallWorkspaceName(owner, [16]byte{1})
+	from := substrateauthz.ChartNames{Release: "prod", NameOverride: "agents"}
+	to := substrateauthz.ChartNames{Release: "prod", FullnameOverride: "team-a"}
+	ctl, closeFn, err := f.dial(ctx)
+	g.Expect(err).NotTo(HaveOccurred())
+	defer closeFn()
+	liveSA := substrateauthz.Member("koinon", "prod-agents-reconciler")
+	g.Expect((&substrateauthz.Provisioner{Control: ctl, Editors: []string{liveSA}, Viewers: []string{substrateauthz.Member("koinon", "prod-agents-agentd")}, Owner: owner}).EnsureAtespace(ctx, name)).To(Succeed())
+
+	a := substrateinstall.AdoptReleases("koinon-restore", to, "koinon", from)
+	a.Mark, a.Yes = mark, true
+	var out bytes.Buffer
+	names, err := installerWith(f, &out, "koinon-restore/team-a-reconciler", "koinon-restore/team-a-agentd").AdoptAtespaces(ctx, a)
+	g.Expect(err).NotTo(HaveOccurred(), out.String())
+	g.Expect(names).To(ConsistOf(name))
+	p := f.cl.Policy(name)
+	g.Expect(substrateauthz.HasMember(p, "editor", substrateauthz.Member("koinon-restore", "team-a-reconciler"))).To(BeTrue())
+	g.Expect(substrateauthz.HasMember(p, "viewer", substrateauthz.Member("koinon-restore", "team-a-agentd"))).To(BeTrue())
+	g.Expect(substrateauthz.HasMember(p, "editor", liveSA)).To(BeFalse())
+}
+
+// Adopt refuses, before any call to Substrate, when a ServiceAccount it would grant does not exist in this
+// install's namespace (a name that the operator got wrong, such as a missed fullnameOverride): a wrong name never
+// reports success.
+func TestAdoptRefusesAMissingServiceAccountWithNoWrite(t *testing.T) {
+	g := NewWithT(t)
+	f := grantCluster([]*ateapiv1.Binding{{Role: "owner", Members: []string{"user:alice"}}})
+	defer f.cl.Stop()
+	ctx := context.Background()
+
+	const mark = "koinon_test_not-a-real-mark"
+	owner := execution.OwnerID(mark)
+	name := execution.InstallWorkspaceName(owner, [16]byte{1})
+	ctl, closeFn, err := f.dial(ctx)
+	g.Expect(err).NotTo(HaveOccurred())
+	defer closeFn()
+	live := substrateauthz.Member("koinon", "koinon-reconciler")
+	g.Expect((&substrateauthz.Provisioner{Control: ctl, Editors: []string{live}, Viewers: []string{substrateauthz.Member("koinon", "koinon-agentd")}, Owner: owner}).EnsureAtespace(ctx, name)).To(Succeed())
+	opens := f.opens
+
+	// The restored release has fullnameOverride team-a, but the operator passed only the release name.
+	a := substrateinstall.AdoptReleases("koinon-restore", substrateauthz.ChartNames{Release: "koinon"}, "koinon", substrateauthz.ChartNames{Release: "koinon"})
+	a.Mark, a.Yes = mark, true
+	var out bytes.Buffer
+	names, err := installerWith(f, &out, "koinon-restore/team-a-reconciler", "koinon-restore/team-a-agentd").AdoptAtespaces(ctx, a)
+	g.Expect(err).To(MatchError(ContainSubstring("no ServiceAccount koinon-restore/koinon-reconciler")))
+	g.Expect(names).To(BeEmpty())
+	g.Expect(f.opens).To(Equal(opens), "no call to Substrate")
+	g.Expect(f.cl.Calls("UpdateAtespaceAccessPolicy")).To(BeZero())
+	g.Expect(substrateauthz.HasMember(f.cl.Policy(name), "editor", live)).To(BeTrue())
+}
+
+// A policy that names no other install's ServiceAccount but differs from this install's (only a person in it) is
+// planned as a repair, not as this install's already, and the takeover repairs it.
+func TestAdoptPlansARepair(t *testing.T) {
+	g := NewWithT(t)
+	f := grantCluster([]*ateapiv1.Binding{{Role: "owner", Members: []string{"user:alice"}}})
+	defer f.cl.Stop()
+	ctx := context.Background()
+
+	const mark = "koinon_test_not-a-real-mark"
+	name := execution.InstallWorkspaceName(execution.OwnerID(mark), [16]byte{4})
+	ctl, closeFn, err := f.dial(ctx)
+	g.Expect(err).NotTo(HaveOccurred())
+	defer closeFn()
+	_, err = ctl.CreateAtespace(ctx, &ateapiv1.CreateAtespaceRequest{Atespace: &ateapiv1.Atespace{Metadata: &ateapiv1.ResourceMetadata{Name: name}}})
+	g.Expect(err).NotTo(HaveOccurred())
+	_, err = ctl.CreateAtespaceAccessPolicy(ctx, &ateapiv1.CreateAtespaceAccessPolicyRequest{
+		Atespace:     &ateapiv1.ObjectRef{Name: name},
+		AccessPolicy: &ateapiv1.AccessPolicy{Metadata: &ateapiv1.ResourceMetadata{Name: substrateauthz.PolicyName}, Bindings: []*ateapiv1.Binding{{Role: "owner", Members: []string{"user:alice"}}}},
+	})
+	g.Expect(err).NotTo(HaveOccurred())
+
+	restored := substrateauthz.Member("koinon-restore", "koinon-reconciler")
+	restoredViewer := substrateauthz.Member("koinon-restore", "koinon-agentd")
+	adopt := substrateinstall.Adopt{
+		Mark: mark, Editors: []string{restored}, Viewers: []string{restoredViewer},
+		Replaces: []string{substrateauthz.Member("koinon", "koinon-reconciler"), substrateauthz.Member("koinon", "koinon-agentd")},
+	}
+	var out bytes.Buffer
+	_, err = installerWith(f, &out).AdoptAtespaces(ctx, adopt)
+	g.Expect(err).To(MatchError(substrateinstall.ErrAdoptNotConfirmed))
+	g.Expect(out.String()).To(ContainSubstring("atespace " + name + ": repair the policy to " + restored))
+	g.Expect(out.String()).NotTo(ContainSubstring("this install's already"))
+	g.Expect(f.cl.Calls("UpdateAtespaceAccessPolicy")).To(BeZero(), "the plan writes nothing")
+
+	adopt.Yes = true
+	out.Reset()
+	names, err := installerWith(f, &out).AdoptAtespaces(ctx, adopt)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(names).To(ConsistOf(name))
+	p := f.cl.Policy(name)
+	g.Expect(substrateauthz.HasMember(p, "editor", restored)).To(BeTrue())
+	g.Expect(substrateauthz.HasMember(p, "viewer", restoredViewer)).To(BeTrue())
+	g.Expect(substrateauthz.HasMember(p, "owner", "user:alice")).To(BeFalse())
+
+	out.Reset()
+	_, err = installerWith(f, &out).AdoptAtespaces(ctx, substrateinstall.Adopt{Mark: mark, Editors: adopt.Editors, Viewers: adopt.Viewers, Replaces: adopt.Replaces})
+	g.Expect(err).To(MatchError(substrateinstall.ErrAdoptNotConfirmed))
+	g.Expect(out.String()).To(ContainSubstring("the policy is this install's already"))
+}

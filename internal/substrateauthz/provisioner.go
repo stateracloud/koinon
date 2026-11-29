@@ -80,12 +80,20 @@ func (p *Provisioner) AdoptAtespace(ctx context.Context, name string, replaces [
 type AdoptChange struct {
 	// NoPolicy says the atespace has no access policy: the takeover creates this install's.
 	NoPolicy bool
+	// Repair says the policy names no ServiceAccount of another install but differs from this install's (a person
+	// in it, or one of this install's members missing): the takeover writes this install's policy over it, as
+	// EnsureAtespace does.
+	Repair bool
 	// Replace are the ServiceAccount members of the policy that the takeover replaces. It is empty when the policy
-	// is this install's already, or when there is none (NoPolicy).
+	// names no ServiceAccount of another install, or when there is none (NoPolicy).
 	Replace []string
 }
 
-// AdoptPlan is what AdoptAtespace would do to the atespace name, with no write (see [AdoptChange]), or
+// None says the takeover changes nothing: the policy is this install's already.
+func (c AdoptChange) None() bool { return !c.NoPolicy && !c.Repair && len(c.Replace) == 0 }
+
+// AdoptPlan is what AdoptAtespace would do to the atespace name, with no write (see [AdoptChange]): it compares
+// the full bindings with this install's, so a policy that AdoptAtespace repairs is reported as a repair. Or it is
 // [execution.ErrForeign] when the policy names a ServiceAccount that is neither this install's nor exactly the
 // replaced install's.
 func (p *Provisioner) AdoptPlan(ctx context.Context, name string, replaces []string) (AdoptChange, error) {
@@ -97,7 +105,8 @@ func (p *Provisioner) AdoptPlan(ctx context.Context, name string, replaces []str
 		return AdoptChange{}, fmt.Errorf("read the access policy of atespace %s: %w", name, err)
 	}
 	if foreignMember(cur.GetBindings(), p.members()) == "" {
-		return AdoptChange{}, nil
+		// The full bindings, not only the ServiceAccounts: ensure writes the policy whenever they differ.
+		return AdoptChange{Repair: !sameBindings(cur.GetBindings(), p.bindings())}, nil
 	}
 	if err := adoptable(name, cur.GetBindings(), replaces); err != nil {
 		return AdoptChange{}, err
@@ -146,7 +155,7 @@ func (p *Provisioner) ensure(ctx context.Context, name string, replaces []string
 			return fmt.Errorf("create atespace %s: %w", name, err)
 		}
 	}
-	want := Bindings(map[string][]string{RoleEditor: p.Editors, RoleViewer: p.Viewers})
+	want := p.bindings()
 	parent := &ateapiv1.ObjectRef{Name: name}
 	var last error
 	for range retries {
@@ -193,6 +202,11 @@ func (p *Provisioner) ensure(ctx context.Context, name string, replaces []string
 		last = err
 	}
 	return fmt.Errorf("the access policy of atespace %s kept changing: %w", name, last)
+}
+
+// bindings is the access policy of an atespace of this install: Editors as editor, Viewers as viewer.
+func (p *Provisioner) bindings() []*ateapiv1.Binding {
+	return Bindings(map[string][]string{RoleEditor: p.Editors, RoleViewer: p.Viewers})
 }
 
 // members is every principal this provisioner's install puts in a policy.

@@ -1428,11 +1428,24 @@ type prepFailures struct {
 }
 
 // backendDown reports whether err says that the backend (or its provisioner) is not reachable, so that a call
-// for another org would fail the same way.
+// for another org would fail the same way. Only an error of the backend call itself counts (backendCallError):
+// a deadline of a per-org step (the org's LimitRange in its namespace, a database read) or of a wait behind
+// another caller's call in progress says nothing about the other orgs, so it stays with its org.
 func backendDown(err error) bool {
-	return errors.Is(err, execution.ErrUnavailable) || errors.Is(err, execution.ErrUnreachable) ||
-		errors.Is(err, context.DeadlineExceeded)
+	var call *backendCallError
+	if !errors.As(err, &call) {
+		return false
+	}
+	return errors.Is(call.err, execution.ErrUnavailable) || errors.Is(call.err, execution.ErrUnreachable) ||
+		errors.Is(call.err, context.DeadlineExceeded)
 }
+
+// backendCallError marks the error of the backend's EnsureWorkspace call in ensureWorkspaceCall, so that
+// backendDown can tell it from the errors of the per-org steps around it.
+type backendCallError struct{ err error }
+
+func (e *backendCallError) Error() string { return e.err.Error() }
+func (e *backendCallError) Unwrap() error { return e.err }
 
 // prepareWorkspace is ensureWorkspace for the prepare phase (prepare and rehome): it uses the pass's failure
 // cache (prepFailures) and bounds the call to min(WorkTimeout, prepWorkspaceTimeout). A failure is never stored
@@ -1521,8 +1534,13 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 			r.wsMu.Unlock()
 			return c.name, nil
 		}
-		if !c.ctxEnded || ctx.Err() != nil {
+		if !c.ctxEnded {
 			return "", c.err
+		}
+		if ctx.Err() != nil {
+			// The call failed because its caller's context ended, and this wait ended too: the error is the
+			// wait's, not a backend answer (backendDown must not take it as one).
+			return "", fmt.Errorf("reconciler: ensure workspace of org %s: wait for the call in progress: %w", org.Slug, ctx.Err())
 		}
 	}
 }
@@ -1546,7 +1564,7 @@ func (r *Reconciler) ensureWorkspaceCall(ctx context.Context, org store.ListOrgs
 	}
 	ws, err := r.backend.EnsureWorkspace(ctx, name, ownerLabels(org.ID, pgtype.UUID{}))
 	if err != nil {
-		return "", fmt.Errorf("reconciler: ensure workspace of org %s: %w", org.Slug, err)
+		return "", fmt.Errorf("reconciler: ensure workspace of org %s: %w", org.Slug, &backendCallError{err: err})
 	}
 	if recorded.Workspace == name && recorded.WorkspaceID != "" && ws.ID != "" && recorded.WorkspaceID != ws.ID {
 		// The atespace was deleted and made again under the same name: its actors are gone and a new atespace

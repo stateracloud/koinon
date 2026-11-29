@@ -144,6 +144,74 @@ var _ = Describe("the Substrate access grants", func() {
 			Expect(substrateauthz.HasMember(p, "viewer", member(agentd))).To(BeTrue())
 		})
 
+		It("plans a repair for a policy with no other install in it that differs from its own, and repairs it in the takeover", func(ctx SpecContext) {
+			_, err := ctlBoot.CreateAtespace(ctx, &ateapiv1.CreateAtespaceRequest{Atespace: &ateapiv1.Atespace{Metadata: &ateapiv1.ResourceMetadata{Name: org}}})
+			Expect(err).NotTo(HaveOccurred())
+			replaces := []string{member("system:serviceaccount:koinon-old:koinon-reconciler")}
+			for _, bindings := range [][]*ateapiv1.Binding{
+				{{Role: "owner", Members: []string{member("alice")}}},
+				{{Role: "editor", Members: []string{member(reconciler)}}},
+				{{Role: "editor", Members: []string{member(reconciler)}}, {Role: "viewer", Members: []string{member(reconciler)}}},
+			} {
+				cur, err := ctlBoot.GetAtespaceAccessPolicy(ctx, &ateapiv1.GetAtespaceAccessPolicyRequest{Atespace: &ateapiv1.ObjectRef{Name: org}, Name: "default"})
+				if status.Code(err) == codes.NotFound {
+					_, err = ctlBoot.CreateAtespaceAccessPolicy(ctx, &ateapiv1.CreateAtespaceAccessPolicyRequest{
+						Atespace:     &ateapiv1.ObjectRef{Name: org},
+						AccessPolicy: &ateapiv1.AccessPolicy{Metadata: &ateapiv1.ResourceMetadata{Name: "default"}, Bindings: bindings},
+					})
+				} else {
+					Expect(err).NotTo(HaveOccurred())
+					_, err = ctlBoot.UpdateAtespaceAccessPolicy(ctx, &ateapiv1.UpdateAtespaceAccessPolicyRequest{
+						Atespace: &ateapiv1.ObjectRef{Name: org},
+						AccessPolicy: &ateapiv1.AccessPolicy{
+							Metadata: &ateapiv1.ResourceMetadata{Name: "default", Uid: cur.GetMetadata().GetUid(), Version: cur.GetMetadata().GetVersion()},
+							Bindings: bindings,
+						},
+					})
+				}
+				Expect(err).NotTo(HaveOccurred())
+
+				By("the plan reports a repair, not \"this install's already\"")
+				change, err := prov.AdoptPlan(ctx, org, replaces)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(change.Repair).To(BeTrue(), "%v", bindings)
+				Expect(change.None()).To(BeFalse())
+
+				By("the takeover writes this install's policy")
+				Expect(prov.AdoptAtespace(ctx, org, replaces)).To(Succeed())
+				p := cl.Policy(org)
+				Expect(substrateauthz.HasMember(p, "editor", member(reconciler))).To(BeTrue())
+				Expect(substrateauthz.HasMember(p, "viewer", member(agentd))).To(BeTrue())
+				Expect(substrateauthz.HasMember(p, "owner", member("alice"))).To(BeFalse())
+				Expect(substrateauthz.HasMember(p, "viewer", member(reconciler))).To(BeFalse())
+				change, err = prov.AdoptPlan(ctx, org, replaces)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(change.None()).To(BeTrue(), "the repaired policy is this install's")
+			}
+		})
+
+		It("names the objects of a release as the chart's koinon.fullname does", func() {
+			for _, c := range []struct {
+				n    substrateauthz.ChartNames
+				want string
+			}{
+				{substrateauthz.ChartNames{Release: "koinon"}, "koinon-reconciler"},
+				{substrateauthz.ChartNames{Release: "prod"}, "prod-koinon-reconciler"},
+				{substrateauthz.ChartNames{Release: "prod", NameOverride: "agents"}, "prod-agents-reconciler"},
+				{substrateauthz.ChartNames{Release: "agents-prod", NameOverride: "agents"}, "agents-prod-reconciler"},
+				{substrateauthz.ChartNames{Release: "prod", NameOverride: "agents", FullnameOverride: "team-a"}, "team-a-reconciler"},
+				{substrateauthz.ChartNames{Release: "koinon", FullnameOverride: "team-a-"}, "team-a-reconciler"},
+			} {
+				Expect(c.n.Component("reconciler")).To(Equal(c.want), "%+v", c.n)
+			}
+			Expect(substrateauthz.ComponentServiceAccount("prod", "agentd")).To(Equal("prod-koinon-agentd"))
+			ns, sa, ok := substrateauthz.ServiceAccountOf(substrateauthz.Member("koinon", "koinon-agentd"))
+			Expect(ok).To(BeTrue())
+			Expect([]string{ns, sa}).To(Equal([]string{"koinon", "koinon-agentd"}))
+			_, _, ok = substrateauthz.ServiceAccountOf(member("alice"))
+			Expect(ok).To(BeFalse())
+		})
+
 		It("refuses a name with another install's owner prefix, with no call to Substrate", func(ctx SpecContext) {
 			calls := cl.Calls("CreateAtespace") + cl.Calls("GetAtespaceAccessPolicy") + cl.Calls("CreateAtespaceAccessPolicy")
 			for _, other := range []string{"kw-89abcdef-0123456789abcdef", "kw-0123abce-0123456789abcdef"} {

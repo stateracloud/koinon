@@ -6,7 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/stateracloud/koinon/internal/execution"
 	ateapiv1 "github.com/stateracloud/koinon/internal/gen/substrate/ateapi/v1"
@@ -30,6 +34,20 @@ type Adopt struct {
 	Yes bool
 }
 
+// AdoptReleases is the Adopt by the Helm release to, in namespace, of the atespaces of the release from, in
+// fromNamespace: the members are the reconciler and agentd ServiceAccounts that the chart names for each release
+// (its release name, nameOverride and fullnameOverride). The caller sets Mark and Yes.
+func AdoptReleases(namespace string, to substrateauthz.ChartNames, fromNamespace string, from substrateauthz.ChartNames) Adopt {
+	return Adopt{
+		Editors: []string{substrateauthz.Member(namespace, to.Component("reconciler"))},
+		Viewers: []string{substrateauthz.Member(namespace, to.Component("agentd"))},
+		Replaces: []string{
+			substrateauthz.Member(fromNamespace, from.Component("reconciler")),
+			substrateauthz.Member(fromNamespace, from.Component("agentd")),
+		},
+	}
+}
+
 // AdoptAtespaces is the explicit takeover of the atespaces of one install (issue #1548, ADR 0128 amendment). The
 // provisioner never writes over an access policy that names another install's ServiceAccounts, so a restored
 // install whose live install is gone cannot reach the atespaces that the live install made. An operator who
@@ -48,6 +66,9 @@ func (i *Installer) AdoptAtespaces(ctx context.Context, a Adopt) ([]string, erro
 	}
 	if len(a.Replaces) == 0 {
 		return nil, fmt.Errorf("adopt: name the install it replaces (its namespace and release)")
+	}
+	if err := i.adoptServiceAccountsExist(ctx, slices.Concat(a.Editors, a.Viewers)); err != nil {
+		return nil, err
 	}
 	prefix := execution.WorkspaceOwnerPrefix(execution.OwnerID(a.Mark))
 	dial := i.Control
@@ -88,7 +109,9 @@ func (i *Installer) AdoptAtespaces(ctx context.Context, a Adopt) ([]string, erro
 			_, _ = fmt.Fprintf(i.Out, "refuse atespace %s: %v\n", name, err)
 		case change.NoPolicy:
 			_, _ = fmt.Fprintf(i.Out, "atespace %s: no access policy; create one with %s\n", name, ours)
-		case len(change.Replace) == 0:
+		case change.Repair:
+			_, _ = fmt.Fprintf(i.Out, "atespace %s: repair the policy to %s\n", name, ours)
+		case change.None():
 			_, _ = fmt.Fprintf(i.Out, "atespace %s: the policy is this install's already\n", name)
 		default:
 			_, _ = fmt.Fprintf(i.Out, "atespace %s: replace %s with %s\n", name, strings.Join(change.Replace, ", "), ours)
@@ -109,4 +132,27 @@ func (i *Installer) AdoptAtespaces(ctx context.Context, a Adopt) ([]string, erro
 		_, _ = fmt.Fprintf(i.Out, "adopted atespace %s\n", name)
 	}
 	return done, nil
+}
+
+// adoptServiceAccountsExist checks, before any call to Substrate, that each member (see [substrateauthz.Member]) is
+// a ServiceAccount that exists in its namespace. A name that the chart did not give (a renamed release, a
+// fullnameOverride the operator did not pass) would get the atespaces, and the pods of this install could not use
+// them, so adopt refuses it.
+func (i *Installer) adoptServiceAccountsExist(ctx context.Context, members []string) error {
+	if len(members) == 0 {
+		return fmt.Errorf("adopt: no member of this install to write")
+	}
+	for _, m := range members {
+		ns, name, ok := substrateauthz.ServiceAccountOf(m)
+		if !ok {
+			return fmt.Errorf("adopt: %q is not the member of a ServiceAccount", m)
+		}
+		if _, err := i.Kube.CoreV1().ServiceAccounts(ns).Get(ctx, name, metav1.GetOptions{}); err != nil {
+			if apierrors.IsNotFound(err) {
+				return fmt.Errorf("adopt: nothing written: this install has no ServiceAccount %s/%s; check --koinon-namespace, --koinon-release, --koinon-name-override and --koinon-fullname-override", ns, name)
+			}
+			return fmt.Errorf("adopt: read the ServiceAccount %s/%s: %w", ns, name, err)
+		}
+	}
+	return nil
 }

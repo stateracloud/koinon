@@ -13,7 +13,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
@@ -58,6 +60,8 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 	var newInstall func(ctx context.Context, ns, mark string) *install
 	// checkpoints turns on the home checkpoints of the installs that newInstall starts after it is set.
 	var checkpoints bool
+	// limitRange is the sandbox LimitRange writer of the installs that newInstall starts after it is set.
+	var limitRange *reconciler.SandboxLimitRange
 
 	// atespaceOf is the policy and the actors of an atespace as the admin sees them, for a before and after.
 	type snapshot struct {
@@ -98,6 +102,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 
 	BeforeEach(func(ctx SpecContext) {
 		checkpoints = false
+		limitRange = nil
 		cl = fakeate.New()
 		cl.EnforceAuthz(bootstrap)
 		control, router, err := cl.Start()
@@ -173,6 +178,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 					MCPAckWait:       300 * time.Millisecond, MCPAckPoll: 20 * time.Millisecond,
 					KeepWarmPerOrg: 2,
 					Checkpoints:    checkpoints,
+					LimitRange:     limitRange,
 					Logger:         slog.New(slog.NewTextHandler(GinkgoWriter, &slog.HandlerOptions{Level: slog.LevelDebug})),
 				})
 			Expect(err).NotTo(HaveOccurred())
@@ -568,6 +574,37 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		Expect(time.Since(start)).To(BeNumerically("<", reconciler.PrepWorkspaceTimeout+2*time.Second))
 		Expect(a.prov.calls.Load()).To(Equal(calls), "the prepare phase made no call of its own for org 1")
 		Consistently(jobDone).ShouldNot(Receive(), "the job's call still runs")
+
+		By("that wait is not a backend outage: the prepare phase still makes the call of org 2")
+		Expect(a.r.PrepareWorkspaceForTest(ctx, org2)).To(Succeed(), "org 2 is not skipped as \"the backend did not answer\"")
+	})
+
+	It("keeps a deadline of one org's LimitRange with that org, and still makes the call of another org", func(ctx SpecContext) {
+		ws1 := execution.InstallWorkspaceName(execution.OwnerID(markA), org.Bytes)
+		kube := fake.NewClientset()
+		limitRange = &reconciler.SandboxLimitRange{Kube: kube, GatewayID: "substrate", Name: "koinon-sandbox-limitrange"}
+		ns1 := execution.WorkspaceNamespace(limitRange.GatewayID, ws1)
+		kube.PrependReactor("get", "limitranges", func(act k8stesting.Action) (bool, runtime.Object, error) {
+			if act.GetNamespace() == ns1 {
+				return true, nil, context.DeadlineExceeded
+			}
+			return false, nil, nil
+		})
+		a := newInstall(ctx, "koinon", markA)
+		org2, user2 := newOrg(ctx)
+		addProvider(ctx, org2, user2, "upstream", "", "fake")
+
+		By("org 1's namespace does not answer in time")
+		Expect(a.r.PrepareWorkspaceForTest(ctx, org)).To(MatchError(context.DeadlineExceeded))
+		calls := a.prov.calls.Load()
+
+		By("the prepare phase does not take it as a backend outage, so org 2 gets its call")
+		Expect(a.r.PrepareWorkspaceForTest(ctx, org2)).To(Succeed())
+		Expect(a.prov.calls.Load()).To(Equal(calls + 1))
+
+		By("the cached LimitRange denial of org 1 does not stop org 2 either")
+		Expect(a.r.PrepareWorkspaceForTest(ctx, org)).To(MatchError(context.DeadlineExceeded))
+		Expect(a.r.PrepareWorkspaceForTest(ctx, org2)).To(Succeed())
 	})
 })
 
