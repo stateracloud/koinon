@@ -58,8 +58,7 @@ execution:
     routerAddress: atenet-router.ate-system.svc:443
     # ate-setup makes ateapi accept tokens with this audience only (the authentication config it writes).
     tokenAudience: api.ate-system.svc
-    # The Secret that kind/substrate.sh ca makes: the roots of the pod certificate controller's service-DNS signer.
-    caSecret: ate-ca
+    # No caSecret: the chart mounts the ClusterTrustBundle of Substrate's servicedns signer (#1551).
     # The substrate overlay of the harness image has not run in a real actor with recorded probe results yet (#1087).
     allowUnhardened: true
     # The image cache is the one image source of atelet. The overlay is in the registry of the kind cluster (the local

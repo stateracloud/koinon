@@ -925,11 +925,35 @@ actor template carries only the public key.
 - name: substrate-guest-key
   mountPath: /secrets/substrate-guest-key
   readOnly: true
-{{- if .Values.execution.substrate.caSecret }}
 - name: substrate-ca
   mountPath: /etc/koinon/substrate-ca
   readOnly: true
 {{- end }}
+{{- end }}
+
+{{/*
+The volume "substrate-ca" holds ca.crt, the roots that verify ateapi's serving certificate (issue #1551). Substrate's
+servicedns signer issues that certificate (Substrate v1.0.1 manifests/ate-install/ate-api-server.yaml) and no public
+root signs it. Default: the ClusterTrustBundle of that signer, with the label selector Substrate's own pods use
+(cmd/atecontroller/internal/controllers/workerpool_apply.go:252-254; cmd/atenet/internal/router/README.md "Client in
+the cluster"). The kubelet keeps the file in step with the bundle, so a root rotation needs no chart change.
+execution.substrate.caSecret replaces it, for an ateapi behind a different CA. The reconciler, agentd and the
+provisioner mount it.
+*/}}
+{{- define "koinon.substrateCAVolumeSource" -}}
+{{- if .Values.execution.substrate.caSecret -}}
+secret:
+  secretName: {{ .Values.execution.substrate.caSecret }}
+{{- else -}}
+projected:
+  defaultMode: 0444
+  sources:
+    - clusterTrustBundle:
+        signerName: servicedns.podcert.ate.dev/identity
+        labelSelector:
+          matchLabels:
+            podcert.ate.dev/canarying: live
+        path: ca.crt
 {{- end }}
 {{- end }}
 
@@ -1020,11 +1044,8 @@ it: the allow-list has the agentd ServiceAccount and no other Koinon pod, becaus
     items:
       - key: key
         path: key
-{{- if .Values.execution.substrate.caSecret }}
 - name: substrate-ca
-  secret:
-    secretName: {{ .Values.execution.substrate.caSecret }}
-{{- end }}
+  {{- include "koinon.substrateCAVolumeSource" . | nindent 2 }}
 {{- end }}
 {{- end }}
 
@@ -1827,10 +1848,8 @@ it carries no credentials.
   value: {{ printf "%s/token" (include "koinon.substrateTokenDir" .) | quote }}
 - name: KOINON_SUBSTRATE_GUEST_KEY_FILE
   value: {{ include "koinon.substrateGuestKeyFile" . | quote }}
-{{- if .Values.execution.substrate.caSecret }}
 - name: KOINON_SUBSTRATE_CA_FILE
   value: /etc/koinon/substrate-ca/ca.crt
-{{- end }}
 {{- with .Values.execution.substrate.serverName }}
 - name: KOINON_SUBSTRATE_SERVER_NAME
   value: {{ . | quote }}

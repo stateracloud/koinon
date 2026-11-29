@@ -380,6 +380,12 @@ small pod of its own, the provisioner, holds that role. The reconciler and agent
   reconciler image in `provision` mode, its own ServiceAccount, a ClusterRole that only creates TokenReviews, a
   Service and a NetworkPolicy that admits only the reconciler. The reconciler asks it for an org atespace only when
   the atespace is missing or its policy does not give the reconciler a role yet.
+- **The CA of ateapi** (issue #1551). ateapi's certificate comes from Substrate's `servicedns.podcert.ate.dev/identity`
+  signer, so no public root signs it. With `execution.substrate.caSecret` empty (the default), the chart mounts the
+  ClusterTrustBundle of that signer (label `podcert.ate.dev/canarying: live`) as `/etc/koinon/substrate-ca/ca.crt` in
+  the reconciler, agentd and the provisioner. The kubelet keeps the file in step with the bundle, and the driver reads
+  it again when it changes, so a root rotation needs no restart. The install preflight fails when no live bundle holds
+  a certificate. Set `caSecret` (a Secret with `ca.crt`) only for an ateapi that another CA signs.
 - Substrate has no scoped create role. When a Substrate release adds one, check whether the provisioner can be
   removed (issue #1398).
 

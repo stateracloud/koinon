@@ -50,6 +50,9 @@ var RenderTemplateForTest = renderTemplate
 // RouterCredentials builds the TLS credentials of the router connection.
 var RouterCredentials = routerCredentials
 
+// ControlCredentials builds the TLS credentials of the ateapi connection from a CA file.
+var ControlCredentials = controlCredentials
+
 // CheckActorTokenEffects is checkActorTokenEffects, for the spec that the actor JWT goes only to the egress rule.
 var CheckActorTokenEffects = checkActorTokenEffects
 
@@ -72,3 +75,6 @@ var FrontUnreachable = frontUnreachable
 
 // RepointInvariants is repointInvariants, for the specs of the template invariants of issue #1482.
 var RepointInvariants = repointInvariants
+
+// DialControlConn opens the connection to the control API, as DialControl does, and returns the channel itself.
+var DialControlConn = dialControlConn

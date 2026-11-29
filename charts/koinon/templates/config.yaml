@@ -95,9 +95,7 @@ data:
           url: {{ printf "http://%s.%s.svc:%d" (include "koinon.componentName" (list . "provisioner")) .Release.Namespace (int .Values.execution.substrate.provisioner.port) | quote }}
           tokenFile: {{ printf "%s/token" (include "koinon.provisionerTokenDir" .) | quote }}
         {{- end }}
-        {{- if .Values.execution.substrate.caSecret }}
         caFile: /etc/koinon/substrate-ca/ca.crt
-        {{- end }}
         serverName: {{ .Values.execution.substrate.serverName | quote }}
       {{- end }}
     openshell:

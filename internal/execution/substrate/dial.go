@@ -5,7 +5,6 @@ package substrate
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -37,7 +36,8 @@ type Endpoint struct {
 	// key and the chain (credential-bundle.pem of a podCertificate volume), read again when it changes.
 	// Empty sends none, which the router refuses: only a binary that makes no router call leaves it empty.
 	RouterCertFile string
-	// CAFile is the CA that signed ateapi's certificate. Empty uses the system roots.
+	// CAFile is the CA that signed ateapi's certificate (the chart mounts the servicedns signer's ClusterTrustBundle).
+	// It is read again when it changes. Empty uses the system roots.
 	CAFile string
 	// ServerName overrides the name checked against ateapi's certificate.
 	ServerName string
@@ -60,19 +60,19 @@ func dialControlConn(ep Endpoint, opts ...grpc.DialOption) (*grpc.ClientConn, er
 	if ep.ControlAddr == "" {
 		return nil, errors.New("substrate: ControlAddr is required")
 	}
-	tlsCfg := &tls.Config{ServerName: ep.ServerName, MinVersion: tls.VersionTLS12}
+	// With a CA file the roots are read again when the file changes (the chart mounts a ClusterTrustBundle there).
+	creds := credentials.NewTLS(&tls.Config{ServerName: ep.ServerName, MinVersion: tls.VersionTLS12})
 	if ep.CAFile != "" {
-		ca, err := os.ReadFile(ep.CAFile)
-		if err != nil {
-			return nil, fmt.Errorf("substrate: read CA: %w", err)
+		var err error
+		if creds, err = controlCredentials(ep.ServerName, ep.CAFile); err != nil {
+			return nil, err
 		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(ca) {
-			return nil, fmt.Errorf("substrate: no certificates in %s", ep.CAFile)
-		}
-		tlsCfg.RootCAs = pool
 	}
-	copts := append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg))}, opts...)
+	copts := append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)
+	if ep.CAFile != "" && ep.ServerName != "" {
+		// A set name is the authority of the channel; the handshake checks the certificate against it too.
+		copts = append(copts, grpc.WithAuthority(ep.ServerName))
+	}
 	if ep.BearerTokenFile != "" {
 		copts = append(copts, grpc.WithPerRPCCredentials(fileToken{path: ep.BearerTokenFile}))
 	}
