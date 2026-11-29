@@ -155,7 +155,8 @@ func newSubstrateCommand() *cobra.Command {
 // newSubstrateAdoptCommand is "koinon-api substrate adopt": the explicit takeover of the atespaces of an install
 // (issue #1548, ADR 0128 amendment).
 func newSubstrateAdoptCommand() *cobra.Command {
-	var kubeconfig, kubeContext, namespace, release, markSecret, apiTokenFile, apiCAFile string
+	var kubeconfig, kubeContext, namespace, release, markSecret, apiTokenFile, apiCAFile, fromNamespace, fromRelease string
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "adopt",
 		Short: "Take over the atespaces of this install's mark: write this install's access policy over a policy of another install",
@@ -163,7 +164,10 @@ func newSubstrateAdoptCommand() *cobra.Command {
 			"an access policy that names another install's ServiceAccounts. Run adopt when the install that made the atespaces is gone (deleted, not paused) and " +
 			"this install holds the same install mark (the old koinon-install-mark Secret, put back as the backup guide says). It lists the atespaces whose " +
 			"name carries the mark's owner ID and writes this release's editor (reconciler) and viewer (agentd) over their policies. It acts as the " +
-			"installer's Substrate owner, never through the provisioner's HTTP interface. Run it only after you have checked that the other install is gone: " +
+			"installer's Substrate owner, never through the provisioner's HTTP interface. Name the install it replaces with --from-namespace and " +
+			"--from-release: adopt overwrites only a policy whose ServiceAccount members are exactly that install's reconciler and agentd, and refuses " +
+			"the whole takeover, with no write, when a policy names any other ServiceAccount. It first prints the members it will replace; without " +
+			"--yes it writes nothing and exits non-zero. It never prompts. Run it only after you have checked that the other install is gone: " +
 			"two installs that hold one mark and one policy fight over it.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -187,9 +191,19 @@ func newSubstrateAdoptCommand() *cobra.Command {
 				Kube: kube, Checker: &preflight.Checker{}, Kubeconfig: kubeconfig, Context: kubeContext, Out: cmd.OutOrStdout(),
 				APITokenFile: apiTokenFile, APICAFile: apiCAFile,
 			}
-			names, err := inst.AdoptAtespaces(cmd.Context(), mark,
-				[]string{substrateauthz.Member(namespace, substrateauthz.ComponentServiceAccount(release, "reconciler"))},
-				[]string{substrateauthz.Member(namespace, substrateauthz.ComponentServiceAccount(release, "agentd"))})
+			if fromNamespace == namespace && fromRelease == release {
+				return fmt.Errorf("adopt: --from-namespace and --from-release name this install; name the install it replaces")
+			}
+			names, err := inst.AdoptAtespaces(cmd.Context(), substrateinstall.Adopt{
+				Mark:    mark,
+				Editors: []string{substrateauthz.Member(namespace, substrateauthz.ComponentServiceAccount(release, "reconciler"))},
+				Viewers: []string{substrateauthz.Member(namespace, substrateauthz.ComponentServiceAccount(release, "agentd"))},
+				Replaces: []string{
+					substrateauthz.Member(fromNamespace, substrateauthz.ComponentServiceAccount(fromRelease, "reconciler")),
+					substrateauthz.Member(fromNamespace, substrateauthz.ComponentServiceAccount(fromRelease, "agentd")),
+				},
+				Yes: yes,
+			})
 			if err != nil {
 				return err
 			}
@@ -205,7 +219,12 @@ func newSubstrateAdoptCommand() *cobra.Command {
 	f.StringVar(&markSecret, "install-mark-secret", "", "name of the install mark Secret; default the release's koinon-install-mark")
 	f.StringVar(&apiCAFile, "api-ca-file", "", "PEM CA that verifies ate-api-server's certificate; default is the ClusterTrustBundle of Substrate's servicedns signer")
 	f.StringVar(&apiTokenFile, "api-token-file", "", "token of a principal that holds the global owner role in Substrate; default is a token minted for ate-client")
+	f.StringVar(&fromNamespace, "from-namespace", "", "namespace of the install that is gone, whose atespaces this install takes over (required)")
+	f.StringVar(&fromRelease, "from-release", "", "Helm release name of the install that is gone (required)")
+	f.BoolVar(&yes, "yes", false, "write the policies; without it adopt prints the members it would replace, writes nothing and exits non-zero")
 	mustRequire(cmd, "kubeconfig")
 	mustRequire(cmd, "context")
+	mustRequire(cmd, "from-namespace")
+	mustRequire(cmd, "from-release")
 	return cmd
 }

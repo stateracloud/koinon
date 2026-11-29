@@ -12,6 +12,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 	ateapiv1 "github.com/stateracloud/koinon/internal/gen/substrate/ateapi/v1"
 	"github.com/stateracloud/koinon/internal/substrateauthz"
+	"github.com/stateracloud/koinon/internal/substrateinstall"
 )
 
 // The adopt step (issue #1548) writes this install's policy over the atespaces whose name carries the owner ID of the
@@ -40,8 +41,23 @@ func TestAdoptTakesOverTheAtespacesOfTheMarkOnly(t *testing.T) {
 
 	restored := substrateauthz.Member("koinon-restore", "koinon-reconciler")
 	restoredViewer := substrateauthz.Member("koinon-restore", "koinon-agentd")
+	adopt := substrateinstall.Adopt{
+		Mark: mark, Editors: []string{restored}, Viewers: []string{restoredViewer}, Replaces: []string{live, liveViewer},
+	}
 	var out bytes.Buffer
-	names, err := installerWith(f, &out).AdoptAtespaces(ctx, mark, []string{restored}, []string{restoredViewer})
+
+	// Without --yes it prints the members it would replace and writes nothing.
+	_, err = installerWith(f, &out).AdoptAtespaces(ctx, adopt)
+	g.Expect(err).To(MatchError(substrateinstall.ErrAdoptNotConfirmed))
+	g.Expect(out.String()).To(ContainSubstring("atespace " + mine1 + ": replace " + liveViewer + ", " + live + " with " + restored))
+	for _, n := range []string{mine1, mine2} {
+		g.Expect(substrateauthz.HasMember(f.cl.Policy(n), "editor", live)).To(BeTrue(), n)
+	}
+	g.Expect(f.cl.Calls("UpdateAtespaceAccessPolicy")).To(BeZero())
+
+	adopt.Yes = true
+	out.Reset()
+	names, err := installerWith(f, &out).AdoptAtespaces(ctx, adopt)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(names).To(ConsistOf(mine1, mine2))
 	for _, n := range []string{mine1, mine2} {
@@ -55,10 +71,58 @@ func TestAdoptTakesOverTheAtespacesOfTheMarkOnly(t *testing.T) {
 	g.Expect(out.String()).To(ContainSubstring("adopted atespace " + mine1))
 
 	// It is repeatable.
-	again, err := installerWith(f, &out).AdoptAtespaces(ctx, mark, []string{restored}, []string{restoredViewer})
+	again, err := installerWith(f, &out).AdoptAtespaces(ctx, adopt)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(again).To(HaveLen(2))
 
-	_, err = installerWith(f, &out).AdoptAtespaces(ctx, "", nil, nil)
+	_, err = installerWith(f, &out).AdoptAtespaces(ctx, substrateinstall.Adopt{Yes: true})
 	g.Expect(err).To(HaveOccurred())
+	_, err = installerWith(f, &out).AdoptAtespaces(ctx, substrateinstall.Adopt{Mark: mark, Editors: adopt.Editors, Viewers: adopt.Viewers, Yes: true})
+	g.Expect(err).To(HaveOccurred(), "adopt needs the members of the install it replaces")
+}
+
+// Adopt overwrites only a policy whose ServiceAccount members are exactly the replaced install's: a policy that names
+// any other ServiceAccount (a third install) refuses the whole takeover, with no write, also with --yes.
+func TestAdoptRefusesAPolicyWithOtherMembers(t *testing.T) {
+	g := NewWithT(t)
+	f := grantCluster([]*ateapiv1.Binding{{Role: "owner", Members: []string{"user:alice"}}})
+	defer f.cl.Stop()
+	ctx := context.Background()
+
+	const mark = "koinon_test_not-a-real-mark"
+	owner := execution.OwnerID(mark)
+	plain := execution.InstallWorkspaceName(owner, [16]byte{1})
+	mixed := execution.InstallWorkspaceName(owner, [16]byte{2})
+	live := substrateauthz.Member("koinon", "koinon-reconciler")
+	liveViewer := substrateauthz.Member("koinon", "koinon-agentd")
+	third := substrateauthz.Member("koinon-third", "koinon-reconciler")
+
+	ctl, closeFn, err := f.dial(ctx)
+	g.Expect(err).NotTo(HaveOccurred())
+	defer closeFn()
+	g.Expect((&substrateauthz.Provisioner{Control: ctl, Editors: []string{live}, Viewers: []string{liveViewer}}).EnsureAtespace(ctx, plain)).To(Succeed())
+	g.Expect((&substrateauthz.Provisioner{Control: ctl, Editors: []string{live, third}, Viewers: []string{liveViewer}}).EnsureAtespace(ctx, mixed)).To(Succeed())
+	writes := f.cl.Calls("UpdateAtespaceAccessPolicy")
+
+	restored := substrateauthz.Member("koinon-restore", "koinon-reconciler")
+	restoredViewer := substrateauthz.Member("koinon-restore", "koinon-agentd")
+	var out bytes.Buffer
+	names, err := installerWith(f, &out).AdoptAtespaces(ctx, substrateinstall.Adopt{
+		Mark: mark, Editors: []string{restored}, Viewers: []string{restoredViewer}, Replaces: []string{live, liveViewer}, Yes: true,
+	})
+	g.Expect(err).To(MatchError(execution.ErrForeign))
+	g.Expect(names).To(BeEmpty())
+	g.Expect(out.String()).To(ContainSubstring("refuse atespace " + mixed))
+	g.Expect(f.cl.Calls("UpdateAtespaceAccessPolicy")).To(Equal(writes), "nothing is written")
+	for _, n := range []string{plain, mixed} {
+		g.Expect(substrateauthz.HasMember(f.cl.Policy(n), "editor", live)).To(BeTrue(), n)
+		g.Expect(substrateauthz.HasMember(f.cl.Policy(n), "editor", restored)).To(BeFalse(), n)
+	}
+
+	// Members of only part of the replaced install, or of another release, are refused too.
+	_, err = installerWith(f, &out).AdoptAtespaces(ctx, substrateinstall.Adopt{
+		Mark: mark, Editors: []string{restored}, Viewers: []string{restoredViewer}, Replaces: []string{live}, Yes: true,
+	})
+	g.Expect(err).To(MatchError(execution.ErrForeign))
+	g.Expect(f.cl.Calls("UpdateAtespaceAccessPolicy")).To(Equal(writes))
 }

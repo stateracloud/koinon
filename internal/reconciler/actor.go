@@ -87,15 +87,32 @@ func (r *Reconciler) recordActor(ctx context.Context, w *work, sb execution.Sand
 // actorOf is the Substrate actor of w that the State carries: one with a name and a recorded UID, on a
 // backend that names actors, of a sandbox that is not deleted or being deleted (ADR 0120 amendment for
 // #1386, item 5). It is nil otherwise. The row keeps the name and the UID of a deleted actor until the next
-// actor is named, but a token for that actor must not identify the agent.
+// actor is named, but a token for that actor must not identify the agent. It is nil too for a row that this
+// install may not run (sandboxBlocked).
 func (r *Reconciler) actorOf(w *work) *gatewayplan.Actor {
 	if _, ok := execution.ActorNamerOf(r.backend); !ok || !w.sb.ActorName.Valid || !w.sb.ActorUid.Valid || w.sb.ActorUid.String == "" {
+		return nil
+	}
+	if r.sandboxBlocked(w) {
 		return nil
 	}
 	if w.sb.State == store.SandboxStateDeleting || w.sb.State == store.SandboxStateDeleted {
 		return nil
 	}
 	return &gatewayplan.Actor{Atespace: w.sb.Workspace, Name: w.sb.ActorName.String, UID: w.sb.ActorUid.String}
+}
+
+// sandboxBlocked reports whether w's row is one this install may not run (issue #1548, ADR 0128): prepare could
+// not move it to this install's atespace (sandboxErr), it waits for its agent to be active (rehomeWaits), it still
+// names an atespace this install does not own, or a sandbox job found its objects owned by another install
+// (ForeignReason). The key of such a row stays in the gateway state (no revocation by omission), but the State
+// carries no actor and no forge binding for it: a token or a credential of the other install's sandbox must
+// never identify the agent here. prepare and runJob handle [execution.ErrForeign] the same way.
+func (r *Reconciler) sandboxBlocked(w *work) bool {
+	if w.sandboxErr != nil || w.rehomeWaits || w.sb.Reason == ForeignReason {
+		return true
+	}
+	return r.cfg.InstallOwner != "" && !execution.OwnsWorkspace(r.cfg.InstallOwner, w.sb.Workspace)
 }
 
 // noteActors records, for each actor that revision rev holds, the first revision that held it, as

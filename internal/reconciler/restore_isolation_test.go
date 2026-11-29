@@ -247,13 +247,15 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		row := sandboxRow(ctx, agent.ID)
 		Expect(row.State).To(Equal(store.SandboxStateError))
 		Expect(row.Reason).To(Equal(reconciler.ForeignReason))
+		By("as in prepare: the key stays, and after the pass that found it foreign, no actor and no forge binding")
+		Expect(keyIDs(b.gw.last())).To(ContainElement(row.GatewayKeyID.String))
+		Expect(actorsOf(b.gw.last(), agent.ID)).To(BeEmpty())
+		Expect(credentialsOf(b.gw.last(), agent.ID)).To(BeEmpty())
 	})
 
-	// makeLegacy makes the org's atespace of the form from before issue #1548, with the policy the old provisioner
-	// wrote for the install in namespace ns.
-	makeLegacy := func(ctx context.Context, ns string) string {
+	// makeAtespace makes the atespace name with the policy the provisioner writes for the install in namespace ns.
+	makeAtespace := func(ctx context.Context, name, ns string) {
 		GinkgoHelper()
-		name := execution.WorkspaceName(org.Bytes)
 		_, err := ctlAdm.CreateAtespace(ctx, &ateapiv1.CreateAtespaceRequest{Atespace: &ateapiv1.Atespace{Metadata: &ateapiv1.ResourceMetadata{Name: name}}})
 		Expect(err).NotTo(HaveOccurred())
 		_, err = ctlAdm.CreateAtespaceAccessPolicy(ctx, &ateapiv1.CreateAtespaceAccessPolicyRequest{
@@ -267,7 +269,18 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			},
 		})
 		Expect(err).NotTo(HaveOccurred())
+	}
+	// makeLegacyOf makes the atespace of org o of the form from before issue #1548, with the policy the old
+	// provisioner wrote for the install in namespace ns.
+	makeLegacyOf := func(ctx context.Context, ns string, o pgtype.UUID) string {
+		GinkgoHelper()
+		name := execution.WorkspaceName(o.Bytes)
+		makeAtespace(ctx, name, ns)
 		return name
+	}
+	makeLegacy := func(ctx context.Context, ns string) string {
+		GinkgoHelper()
+		return makeLegacyOf(ctx, ns, org)
 	}
 
 	Describe("an upgrade from the atespace name without the owner", func() {
@@ -357,6 +370,132 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(execution.InstallWorkspaceName(a.owner, org.Bytes)))
 			Expect(keyIDs(a.gw.last())).To(ContainElement(key.String))
 		})
+
+		It("gives a row whose move failed its key, but no actor and no forge binding", func(ctx SpecContext) {
+			By("the old install's State carries the legacy actor")
+			Eventually(func(g Gomega) {
+				_ = old.r.ReconcileAll(ctx)
+				g.Expect(actorsOf(old.gw.last(), agent.ID)).NotTo(BeEmpty())
+			}).WithContext(ctx).Should(Succeed())
+			key := sandboxRow(ctx, agent.ID).GatewayKeyID
+
+			a := newInstall(ctx, "koinon", markA)
+			a.prov.fail.Store(true)
+			Expect(a.r.ReconcileAll(ctx)).NotTo(Succeed())
+			state := a.gw.last()
+			Expect(keyIDs(state)).To(ContainElement(key.String), "the plan keeps the key")
+			Expect(actorsOf(state, agent.ID)).To(BeEmpty(), "no actor of the legacy atespace identifies the agent")
+			Expect(credentialsOf(state, agent.ID)).To(BeEmpty(), "no forge binding for the agent")
+		})
+
+		It("makes at most one backend call per pass for the moved rows of two orgs while the provisioner is down", func(ctx SpecContext) {
+			type moved struct{ org, agent pgtype.UUID }
+			rows := []moved{{org, agent.ID}, {org, newAgent(ctx, org, user).ID}}
+			org2, user2 := newOrg(ctx)
+			addProvider(ctx, org2, user2, "upstream", "", "fake")
+			makeLegacyOf(ctx, "koinon", org2)
+			rows = append(rows, moved{org2, newAgent(ctx, org2, user2).ID}, moved{org2, newAgent(ctx, org2, user2).ID})
+			Expect(old.r.ReconcileAll(ctx)).To(Succeed())
+			workspaceOf := func(m moved) string {
+				GinkgoHelper()
+				sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: m.org, AgentID: m.agent})
+				Expect(err).NotTo(HaveOccurred())
+				return sb.Workspace
+			}
+			for _, m := range rows {
+				Expect(workspaceOf(m)).To(Equal(execution.WorkspaceName(m.org.Bytes)))
+			}
+
+			a := newInstall(ctx, "koinon", markA)
+			a.prov.fail.Store(true)
+			for range 2 {
+				gets, provs := cl.Calls("GetAtespace"), a.prov.calls.Load()
+				Expect(a.r.ReconcileAll(ctx)).NotTo(Succeed())
+				Expect(cl.Calls("GetAtespace")-gets).To(BeNumerically("<=", 1), "at most one backend call in the pass")
+				Expect(a.prov.calls.Load()-provs).To(BeNumerically("<=", 1), "at most one provisioner call in the pass")
+			}
+			for _, m := range rows {
+				Expect(workspaceOf(m)).To(Equal(execution.WorkspaceName(m.org.Bytes)), "the rows wait for the provisioner")
+			}
+		})
+
+		It("points the restore only at a checkpoint that koinon-agentd can see", func(ctx SpecContext) {
+			older := completeCheckpoint(ctx)
+			newer := completeCheckpoint(ctx)
+			Expect(newer.ID).NotTo(Equal(older.ID))
+			By("the newer checkpoint is from a higher ownership epoch than any run of the agent (ADR 0032)")
+			_, err := pool.Exec(ctx, "UPDATE home_checkpoints SET epoch = 7 WHERE org_id = $1 AND id = $2", org, newer.ID)
+			Expect(err).NotTo(HaveOccurred())
+			visible, err := q.ListCompleteHomeCheckpoints(ctx, store.ListCompleteHomeCheckpointsParams{OrgID: org, AgentID: agent.ID, MaxRows: 5})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(visible).NotTo(BeEmpty())
+			Expect(visible[0].ID).To(Equal(older.ID))
+
+			checkpoints = true
+			a := newInstall(ctx, "koinon", markA)
+			Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+			Expect(sandboxRow(ctx, agent.ID).RestoreCheckpointID).To(Equal(older.ID), "the restore list does not hide it")
+		})
+
+		It("releases a restore claim of the old sandbox when it moves the row", func(ctx SpecContext) {
+			_, err := pool.Exec(ctx, "UPDATE agent_sandboxes SET restore_claimed_at = now() WHERE org_id = $1 AND agent_id = $2", org, agent.ID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sandboxRow(ctx, agent.ID).RestoreClaimedAt.Valid).To(BeTrue())
+			a := newInstall(ctx, "koinon", markA)
+			Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+			row := sandboxRow(ctx, agent.ID)
+			Expect(row.Workspace).To(Equal(execution.InstallWorkspaceName(a.owner, org.Bytes)))
+			Expect(row.RestoreClaimedAt.Valid).To(BeFalse())
+		})
+
+		It("leaves the row of a draft or archived agent where it is, with no provisioner call, until the agent is active", func(ctx SpecContext) {
+			drafted, err := q.ReturnAgentToDraft(ctx, store.ReturnAgentToDraftParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+			archived := newAgent(ctx, org, user)
+			Expect(old.r.ReconcileAll(ctx)).To(Succeed())
+			Expect(sandboxRow(ctx, archived.ID).Workspace).To(Equal(legacy))
+			_, err = q.ArchiveAgent(ctx, store.ArchiveAgentParams{OrgID: org, ID: archived.ID})
+			Expect(err).NotTo(HaveOccurred())
+			before := baseline(ctx, legacy)
+
+			a := newInstall(ctx, "koinon", markA)
+			for range 2 {
+				_ = a.r.ReconcileAll(ctx)
+			}
+			Expect(a.prov.calls.Load()).To(BeZero(), "no provisioner call for agents that are not active")
+			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(legacy))
+			Expect(sandboxRow(ctx, archived.ID).Workspace).To(Equal(legacy))
+			Expect(look(ctx, legacy)).To(Equal(before), "no call touches the legacy atespace")
+			Expect(actorsOf(a.gw.last(), agent.ID)).To(BeEmpty())
+
+			By("the draft agent is active again: its row moves")
+			_, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: agent.ID, VersionID: drafted.ActiveVersionID, ActivatedBy: user})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(execution.InstallWorkspaceName(a.owner, org.Bytes)))
+			Expect(sandboxRow(ctx, archived.ID).Workspace).To(Equal(legacy))
+		})
+
+		It("keeps the key of a row whose new atespace another install owns, and gives it no actor (as a sandbox job does)", func(ctx SpecContext) {
+			Eventually(func(g Gomega) {
+				_ = old.r.ReconcileAll(ctx)
+				g.Expect(actorsOf(old.gw.last(), agent.ID)).NotTo(BeEmpty())
+			}).WithContext(ctx).Should(Succeed())
+			key := sandboxRow(ctx, agent.ID).GatewayKeyID
+			By("another install holds the policy of this install's new atespace")
+			makeAtespace(ctx, execution.InstallWorkspaceName(execution.OwnerID(markA), org.Bytes), "koinon-other")
+
+			a := newInstall(ctx, "koinon", markA)
+			Expect(a.r.ReconcileAll(ctx)).NotTo(Succeed())
+			row := sandboxRow(ctx, agent.ID)
+			Expect(row.Workspace).To(Equal(legacy), "the row is not moved")
+			Expect(row.State).To(Equal(store.SandboxStateError))
+			Expect(row.Reason).To(Equal(reconciler.ForeignReason))
+			state := a.gw.last()
+			Expect(keyIDs(state)).To(ContainElement(key.String), "the key is not revoked by omission")
+			Expect(actorsOf(state, agent.ID)).To(BeEmpty())
+			Expect(credentialsOf(state, agent.ID)).To(BeEmpty())
+		})
 	})
 
 	It("goes on when the atespace was made again under its name, and records it", func(ctx SpecContext) {
@@ -399,13 +538,15 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 	})
 })
 
-// flakyProvisioner is a provisioner that is unreachable while fail is set.
+// flakyProvisioner is a provisioner that is unreachable while fail is set. It counts its calls.
 type flakyProvisioner struct {
 	*substrateauthz.Provisioner
-	fail atomic.Bool
+	fail  atomic.Bool
+	calls atomic.Int64 // EnsureAtespace calls
 }
 
 func (f *flakyProvisioner) EnsureAtespace(ctx context.Context, name string) error {
+	f.calls.Add(1)
 	if f.fail.Load() {
 		return errors.New("ask the provisioner: connection refused")
 	}
@@ -416,6 +557,28 @@ func keyIDs(s gateway.State) []string {
 	out := make([]string, 0, len(s.Keys))
 	for _, k := range s.Keys {
 		out = append(out, k.ID)
+	}
+	return out
+}
+
+// actorsOf are the actors of agent that the State s carries.
+func actorsOf(s gateway.State, agent pgtype.UUID) []gateway.EgressActor {
+	var out []gateway.EgressActor
+	for _, a := range s.EgressActors {
+		if a.Agent == execution.UUIDString(agent.Bytes) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// credentialsOf are the forge credentials of agent that the State s carries.
+func credentialsOf(s gateway.State, agent pgtype.UUID) []string {
+	var out []string
+	for _, c := range s.EgressCredentials {
+		if c.Agent == execution.UUIDString(agent.Bytes) {
+			out = append(out, c.Name)
+		}
 	}
 	return out
 }

@@ -235,13 +235,18 @@ var _ = Describe("the Substrate access grants", func() {
 
 		It("is taken over only by the explicit adopt step", func(ctx SpecContext) {
 			Expect(provB.EnsureAtespace(ctx, org)).To(MatchError(execution.ErrForeign))
-			Expect(provB.AdoptAtespace(ctx, org)).To(Succeed())
+			By("a takeover that names other members than the policy's is refused")
+			Expect(provB.AdoptAtespace(ctx, org, []string{member(reconciler)})).To(MatchError(execution.ErrForeign))
+			Expect(provB.AdoptAtespace(ctx, org, []string{member(reconciler), member(agentd), member(bAgentd)})).To(MatchError(execution.ErrForeign))
+			Expect(substrateauthz.HasMember(cl.Policy(org), "editor", member(reconciler))).To(BeTrue())
+			Expect(provB.AdoptAtespace(ctx, org, nil)).NotTo(Succeed())
+			Expect(provB.AdoptAtespace(ctx, org, []string{member(reconciler), member(agentd)})).To(Succeed())
 			Expect(substrateauthz.HasMember(cl.Policy(org), "editor", member(bReconciler))).To(BeTrue())
 			Expect(substrateauthz.HasMember(cl.Policy(org), "editor", member(reconciler))).To(BeFalse())
 			// B now owns it, and A's provisioner is the one that is refused.
 			Expect(prov.EnsureAtespace(ctx, org)).To(MatchError(execution.ErrForeign))
 			// Adopt makes no atespace: it is a takeover, not a create.
-			Expect(provB.AdoptAtespace(ctx, "kw-0123abcd-0000000000000000")).NotTo(Succeed())
+			Expect(provB.AdoptAtespace(ctx, "kw-0123abcd-0000000000000000", []string{member(reconciler), member(agentd)})).NotTo(Succeed())
 			_, err := ctlBoot.GetAtespace(ctx, &ateapiv1.GetAtespaceRequest{Atespace: &ateapiv1.ObjectRef{Name: "kw-0123abcd-0000000000000000"}})
 			Expect(status.Code(err)).To(Equal(codes.NotFound))
 		})

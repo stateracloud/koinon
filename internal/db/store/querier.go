@@ -1552,8 +1552,10 @@ type Querier interface {
 	// the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
 	// (the old one is never touched), so with @restore_home the restore pointer is written here, before the
 	// sandbox exists and in the same write as the move: an open restore stays, else the newest complete
-	// checkpoint of the home generation (as LatestCompleteHomeCheckpointOfGeneration). No checkpoint: the
-	// sandbox starts with no restore, as before.
+	// checkpoint of the home generation that koinon-agentd can restore: the visibility filters are the ones of
+	// ListCompleteHomeCheckpoints (the ownership epoch, a deleted repository), so the pointer never names a
+	// checkpoint the restore does not see. No checkpoint: the sandbox starts with no restore, as before. A restore
+	// claim of the old sandbox is released (restore_claimed_at), so the first run in the new sandbox can claim it.
 	RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandboxParams) (AgentSandbox, error)
 	// A failed attempt that will be tried again after @delay_seconds.
 	ReleaseHomeCheckpoint(ctx context.Context, arg ReleaseHomeCheckpointParams) (HomeCheckpoint, error)

@@ -3,7 +3,11 @@
 package reconciler
 
 import (
+	"errors"
+	"fmt"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
@@ -74,6 +78,58 @@ func TestForgeWantWaitsForTheActorRevision(t *testing.T) {
 	w.forgeExpects, w.forge = true, &gatewayplan.ForgeCredential{Name: cred}
 	if row, ok := r.forgeWant(w); !ok || row.rev != 4 {
 		t.Fatalf("without actor names the credential revision counts: got %+v %v", row, ok)
+	}
+}
+
+// Issue #1548: a row this install may not run keeps its key in the plan, but gets no actor and no forge binding,
+// and its forge row waits with no failure. The same holds for a failed rehome, a row that waits for its agent to be
+// active, a row that still names another install's atespace, and a row a sandbox job found foreign.
+func TestPlanAgentOfABlockedRowKeepsTheKeyOnly(t *testing.T) {
+	owner := execution.OwnerID("koinon_test_not-a-real-mark")
+	org := [16]byte{1}
+	own := execution.InstallWorkspaceName(owner, org)
+	key := gateway.Key{ID: "k1", Hash: "h1"}
+	base := func() *work {
+		return &work{
+			agent:        store.Agent{Status: store.AgentStatusActive},
+			key:          key,
+			forgeExpects: true,
+			forge:        &gatewayplan.ForgeCredential{Name: "org/acme/agent/a1/codehost", File: "f"},
+			forgeFile:    []byte("sealed"),
+			sb: store.AgentSandbox{
+				Workspace: own, State: store.SandboxStateReady,
+				ActorName: pgtype.Text{String: "ka-a1-0a1b2c3d", Valid: true}, ActorUid: pgtype.Text{String: "uid-1", Valid: true},
+			},
+		}
+	}
+	r := &Reconciler{backend: namingBackend{}, cfg: Config{InstallOwner: owner}}
+
+	if a := r.planAgent(base()); a.Actor == nil || a.Forge == nil {
+		t.Fatalf("a row of this install's atespace keeps its actor and forge: got %+v", a)
+	}
+	cases := map[string]func(w *work){
+		"failed rehome":      func(w *work) { w.sandboxErr = errors.New("the provisioner could not ensure atespace") },
+		"foreign in prepare": func(w *work) { w.sandboxErr = fmt.Errorf("atespace: %w", execution.ErrForeign) },
+		"waits for active":   func(w *work) { w.rehomeWaits = true },
+		"another atespace":   func(w *work) { w.sb.Workspace = execution.WorkspaceName(org) },
+		"foreign in a job":   func(w *work) { w.sb.Reason = ForeignReason },
+	}
+	for name, mod := range cases {
+		w := base()
+		mod(w)
+		a := r.planAgent(w)
+		if a.Key != key {
+			t.Errorf("%s: the key stays in the plan, got %+v", name, a.Key)
+		}
+		if a.Actor != nil || w.actor != nil {
+			t.Errorf("%s: no actor in the plan, got %+v", name, a.Actor)
+		}
+		if a.Forge != nil || w.forge != nil || w.forgeFile != nil {
+			t.Errorf("%s: no forge binding in the plan, got %+v", name, a.Forge)
+		}
+		if row, ok := r.forgeWant(w); !ok || row.rev != 0 || row.failure != "" {
+			t.Errorf("%s: the forge row waits with no failure, got %+v %v", name, row, ok)
+		}
 	}
 }
 

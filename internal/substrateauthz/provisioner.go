@@ -43,17 +43,74 @@ type Provisioner struct {
 // renamed), and the call fails with [execution.ErrForeign] before any write. It is idempotent, so a retry after
 // any failure, a second caller and an atespace that exists from before the provisioner are all fine.
 func (p *Provisioner) EnsureAtespace(ctx context.Context, name string) error {
-	return p.ensure(ctx, name, false)
+	return p.ensure(ctx, name, nil)
 }
 
-// AdoptAtespace makes an atespace that exists this install's: it writes the policy over a policy of another
-// install. It is the explicit takeover step of a restore after the live install is gone (issue #1548); the
+// AdoptAtespace makes an atespace that exists this install's: it writes the policy over the policy of the install
+// it replaces. It is the explicit takeover step of a restore after the live install is gone (issue #1548); the
 // installer runs it as an operator command, and the HTTP interface does not offer it. The atespace must exist.
-func (p *Provisioner) AdoptAtespace(ctx context.Context, name string) error {
-	return p.ensure(ctx, name, true)
+// replaces are the policy members (see [Member]) of the replaced install's reconciler and agentd. It overwrites only a
+// policy whose ServiceAccount members are exactly those: a policy that names any other ServiceAccount (a third
+// install, a renamed release) fails with [execution.ErrForeign] before any write. A policy that is this install's
+// already is repaired as by EnsureAtespace.
+func (p *Provisioner) AdoptAtespace(ctx context.Context, name string, replaces []string) error {
+	if len(replaces) == 0 {
+		return fmt.Errorf("adopt atespace %s: name the members of the install it replaces", name)
+	}
+	return p.ensure(ctx, name, replaces)
 }
 
-func (p *Provisioner) ensure(ctx context.Context, name string, adopt bool) error {
+// AdoptPlan is what AdoptAtespace would do to the atespace name, with no write: the ServiceAccount members of its
+// policy that the takeover replaces (none when the policy is this install's already, or there is none), or
+// [execution.ErrForeign] when the policy names a ServiceAccount that is neither this install's nor exactly the
+// replaced install's.
+func (p *Provisioner) AdoptPlan(ctx context.Context, name string, replaces []string) ([]string, error) {
+	cur, err := p.Control.GetAtespaceAccessPolicy(ctx, &ateapiv1.GetAtespaceAccessPolicyRequest{Atespace: &ateapiv1.ObjectRef{Name: name}, Name: PolicyName})
+	if status.Code(err) == codes.NotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the access policy of atespace %s: %w", name, err)
+	}
+	if foreignMember(cur.GetBindings(), p.members()) == "" {
+		return nil, nil
+	}
+	if err := adoptable(name, cur.GetBindings(), replaces); err != nil {
+		return nil, err
+	}
+	return serviceAccounts(cur.GetBindings()), nil
+}
+
+// adoptable checks that the ServiceAccount members of bindings are exactly replaces.
+func adoptable(name string, bindings []*ateapiv1.Binding, replaces []string) error {
+	have := serviceAccounts(bindings)
+	want := slices.Clone(replaces)
+	slices.Sort(want)
+	want = slices.Compact(want)
+	if !slices.Equal(have, want) {
+		return fmt.Errorf("%w: the access policy of atespace %s names %s, not exactly the members of the install it replaces (%s)",
+			execution.ErrForeign, name, strings.Join(have, ", "), strings.Join(want, ", "))
+	}
+	return nil
+}
+
+// serviceAccounts are the ServiceAccount members of bindings, sorted, each once.
+func serviceAccounts(bindings []*ateapiv1.Binding) []string {
+	var out []string
+	for _, b := range bindings {
+		for _, m := range b.GetMembers() {
+			if strings.HasPrefix(m, serviceAccountPrefix) {
+				out = append(out, m)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// ensure is EnsureAtespace with replaces nil, and AdoptAtespace with replaces set.
+func (p *Provisioner) ensure(ctx context.Context, name string, replaces []string) error {
+	adopt := replaces != nil
 	if !workspaceName.MatchString(name) {
 		return fmt.Errorf("%w: %q", ErrName, name)
 	}
@@ -79,6 +136,19 @@ func (p *Provisioner) ensure(ctx context.Context, name string, adopt bool) error
 		case err != nil:
 		case !adopt && foreignMember(cur.GetBindings(), p.members()) != "":
 			return fmt.Errorf("%w: the access policy of atespace %s names %s, a principal of another install", execution.ErrForeign, name, foreignMember(cur.GetBindings(), p.members()))
+		case adopt && foreignMember(cur.GetBindings(), p.members()) != "":
+			// The check runs on the policy this write replaces (its version guards the update), so a policy that
+			// changed after the operator's look is checked again.
+			if aerr := adoptable(name, cur.GetBindings(), replaces); aerr != nil {
+				return aerr
+			}
+			_, err = p.Control.UpdateAtespaceAccessPolicy(ctx, &ateapiv1.UpdateAtespaceAccessPolicyRequest{
+				Atespace: parent,
+				AccessPolicy: &ateapiv1.AccessPolicy{
+					Metadata: &ateapiv1.ResourceMetadata{Name: PolicyName, Uid: cur.GetMetadata().GetUid(), Version: cur.GetMetadata().GetVersion()},
+					Bindings: want,
+				},
+			})
 		case sameBindings(cur.GetBindings(), want):
 			return nil
 		default:
