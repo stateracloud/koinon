@@ -86,6 +86,7 @@ var _ = BeforeSuite(func() {
 	}
 	kube, err = drill.NewKube(os.Getenv("KOINON_DRILL_KUBECONFIG"), top.Context, filepath.Join(outDir, "bin"))
 	Expect(err).NotTo(HaveOccurred())
+	kube.Chart = top.Path(repoRoot, top.ChartPath)
 
 	res = drill.Result{RunID: runID, Commit: os.Getenv("KOINON_DRILL_COMMIT"), Topology: top.Summary(), Started: time.Now().UTC()}
 	// The full topology stays here, in the local output directory; drill-result.json carries a summary only.

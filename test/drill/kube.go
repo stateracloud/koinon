@@ -22,6 +22,9 @@ type Kube struct {
 	Context    string
 	// BinDir holds kubectl and helm wrappers pinned to the context, first on PATH for the guide's blocks.
 	BinDir string
+	// Chart is the chart the installs under test came from. The guide's release block upgrades a chart-held
+	// install with it (CHART), so the drill passes it to every block.
+	Chart string
 }
 
 // NewKube checks the kubeconfig and writes the wrappers into dir.
@@ -212,6 +215,10 @@ func (k *Kube) GuideBlockFrom(ctx context.Context, repoRoot, workdir, name, ns, 
 	}
 	c := exec.CommandContext(ctx, "bash", "-euo", "pipefail", "-c", text) //nolint:gosec // the guide block is the thing under test
 	c.Dir = workdir
+	// CHART is the chart the target was installed from: the release block upgrades a chart-held install with it.
+	if k.Chart != "" {
+		env = append(env, "CHART="+k.Chart)
+	}
 	c.Env = append(append(os.Environ(), env...), "KUBECONFIG="+k.Kubeconfig, "PATH="+k.BinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out
