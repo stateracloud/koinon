@@ -4,6 +4,7 @@
 # One block per '# e1=<name>' line; the lines up to the next marker are the block's commands.
 # Limits (hack/docs-e1.sh header): empty lines are dropped, so keep heredoc bodies free of them; a line that
 # is exactly a marker starts a block also inside a heredoc body, so never write one there.
+# CHART (release block only): the chart a chart-held install (restoreHold=true) was installed from; HELM_ARGS: extra helm flags (--version, -f).
 # Variables (each block sets its own, so a block runs alone): NS is the namespace and REL the Helm release of the
 # install the block acts on (default koinon, koinon). A restore into a fresh namespace sets both to the target's.
 # The chart names its objects <release>-api, <release>-pg, <release>-kek and so on when the release name contains
@@ -225,5 +226,14 @@ fi
 # e1=release
 NS=${NS:-koinon}
 REL=${REL:-koinon}
-kubectl -n "$NS" set env deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd KOINON_RESTORE_HOLD-
-kubectl -n "$NS" rollout status deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd --timeout=5m
+# A hold that the chart set (restoreHold=true, as in values-restore.yaml) is released by the chart: it also mounts the
+# deny-all gateway config and passes --restore-hold to koinon-gateway, and `set env` clears none of that (ADR 0107).
+# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/charts/koinon with --version in HELM_ARGS).
+# A hold that the hold block set with `set env` is cleared by unsetting the variable.
+if helm -n "$NS" get values "$REL" --all | grep -q '^restoreHold: true$'; then
+  helm upgrade "$REL" "${CHART:?set CHART to the chart this install uses: its restoreHold=true can only be released by helm}" \
+    -n "$NS" --reuse-values --set restoreHold=false ${HELM_ARGS:-} --wait --timeout 10m
+else
+  kubectl -n "$NS" set env deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd KOINON_RESTORE_HOLD-
+  kubectl -n "$NS" rollout status deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd --timeout=5m
+fi
