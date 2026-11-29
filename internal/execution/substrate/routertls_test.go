@@ -141,7 +141,12 @@ func (r *fakeRouter) lastSeen() string {
 
 // call opens a new connection with creds and makes one call.
 func (r *fakeRouter) call(ctx context.Context, creds credentials.TransportCredentials) error {
-	conn, err := grpc.NewClient("passthrough:///router",
+	return r.callAt(ctx, "passthrough:///router", creds)
+}
+
+// callAt calls the fake through a channel to target, so the authority of the channel is the address in target.
+func (r *fakeRouter) callAt(ctx context.Context, target string, creds credentials.TransportCredentials) error {
+	conn, err := grpc.NewClient(target,
 		grpc.WithTransportCredentials(creds),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return r.lis.DialContext(ctx) }))
 	Expect(err).NotTo(HaveOccurred())
@@ -312,6 +317,36 @@ var _ = Describe("the control API connection", func() {
 		Expect(os.Remove(caFile)).To(Succeed())
 		write(dir, "ca.crt", append(append([]byte{}, servers.pem...), newServers.pem...))
 		Expect(r2.call(ctx, c)).NotTo(MatchError(ContainSubstring("x509")))
+	})
+
+	It("checks the host of the channel authority without its port when no server name is set", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		servers, clients := newPKI("servicedns"), newPKI("podidentity")
+		r := startRouter(servers.server(routerName), clients, "")
+		c, err := substrate.ControlCredentials("", write(dir, "ca.crt", servers.pem))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Info().ServerName).To(BeEmpty())
+		// The chart default: ControlAddr "api.ate-system.svc:443" and no serverName.
+		Expect(r.callAt(ctx, "passthrough:///"+routerName+":443", c)).NotTo(MatchError(ContainSubstring("x509")))
+		// A name that the certificate does not carry still fails.
+		Expect(r.callAt(ctx, "passthrough:///wrong.ate-system.svc:443", c)).To(MatchError(ContainSubstring("x509")))
+	})
+
+	It("checks a set server name instead of the authority and reports it as the channel authority", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		servers, clients := newPKI("servicedns"), newPKI("podidentity")
+		r := startRouter(servers.server(routerName), clients, "")
+		caFile := write(dir, "ca.crt", servers.pem)
+		c, err := substrate.ControlCredentials(routerName, caFile)
+		Expect(err).NotTo(HaveOccurred())
+		// grpc uses Info().ServerName as the :authority of the channel.
+		Expect(c.Info().ServerName).To(Equal(routerName))
+		Expect(c.Clone().Info().ServerName).To(Equal(routerName))
+		Expect(r.callAt(ctx, "passthrough:///10.0.0.1:443", c)).NotTo(MatchError(ContainSubstring("x509")))
+
+		wrong, err := substrate.ControlCredentials("wrong.ate-system.svc", caFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.callAt(ctx, "passthrough:///"+routerName+":443", wrong)).To(MatchError(ContainSubstring("x509")))
 	})
 
 	It("fails at dial time on a missing or malformed CA file", func() {

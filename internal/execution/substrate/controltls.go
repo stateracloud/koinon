@@ -42,11 +42,14 @@ func (c *controlCreds) ClientHandshake(ctx context.Context, authority string, co
 	c.mu.RLock()
 	name := c.serverName
 	c.mu.RUnlock()
-	// A set name replaces the authority of the channel; empty checks the authority, as a plain tls.Config does.
+	// A set name replaces the authority of the channel. grpc's TLS credentials (v1.85 credentials/tls.go
+	// ClientHandshake) set tls.Config.ServerName from the name they are given, without its port: the authority
+	// "api.ate-system.svc:443" checks "api.ate-system.svc", as the plain TLS credentials of a connection without a CA
+	// file do. Pass that name, never a tls.Config.ServerName that carries a port.
 	if name == "" {
 		name = authority
 	}
-	return credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: name, RootCAs: pool}).ClientHandshake(ctx, name, conn)
+	return credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}).ClientHandshake(ctx, name, conn)
 }
 
 func (c *controlCreds) ServerHandshake(conn net.Conn) (net.Conn, credentials.AuthInfo, error) {
@@ -54,8 +57,12 @@ func (c *controlCreds) ServerHandshake(conn net.Conn) (net.Conn, credentials.Aut
 	return nil, nil, errors.New("substrate: the control credentials are client side only")
 }
 
+// Info names the set server name, so that grpc uses it as the authority of the channel (the :authority header), as
+// grpc's own TLS credentials do.
 func (c *controlCreds) Info() credentials.ProtocolInfo {
-	return credentials.ProtocolInfo{SecurityProtocol: "tls"}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return credentials.ProtocolInfo{SecurityProtocol: "tls", SecurityVersion: "1.2", ServerName: c.serverName}
 }
 
 func (c *controlCreds) Clone() credentials.TransportCredentials {
