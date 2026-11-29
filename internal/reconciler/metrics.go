@@ -77,10 +77,6 @@ type Metrics struct {
 	// name: it was deleted and made again, and its actors are gone (issue #1548). The reconciler goes on. No
 	// labels: no org is a label (ADR 0023); the log names the org.
 	AtespacesRecreated prometheus.Counter
-	// LegacyAtespaceCleanups counts the clean-ups of org atespaces of the form from before issue #1548, by result:
-	// cleaned, not_proven (the access policy does not prove this install owns it), foreign (it names another
-	// install) or error (the next pass tries again). A not_proven or foreign atespace is left for the operator.
-	LegacyAtespaceCleanups *prometheus.CounterVec
 }
 
 // NewMetrics creates the metrics and registers them with reg (nil: not registered, for tests that
@@ -157,13 +153,6 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_reconciler_atespaces_recreated_total",
 			Help: "Times an org's Substrate atespace was found with a new UID under its recorded name (it was deleted and made again; its sandboxes are made again). The reconciler log names the org.",
 		}),
-		LegacyAtespaceCleanups: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "koinon_reconciler_legacy_atespace_cleanups_total",
-			Help: "Clean-ups of org atespaces of the form from before issue #1548, by result (cleaned, not_proven, foreign or error). A not_proven or foreign atespace is left as it is; the reconciler log says why.",
-		}, []string{"result"}),
-	}
-	for _, k := range legacyResults {
-		m.LegacyAtespaceCleanups.WithLabelValues(k)
 	}
 	for _, k := range []string{"ok", "error"} {
 		m.Passes.WithLabelValues(k)
@@ -185,7 +174,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	if reg != nil {
 		reg.MustRegister(m.PassDuration, m.Passes, m.PassErrors, m.GatewayApply, m.StateRevisions, m.GatewayConfigRejected, m.Sandboxes, m.AgentsHeldBack,
 			m.SandboxRepairs, m.SandboxRepoints, m.SandboxCreationsHeld, m.AgentsUnhealthy, m.ObserverErrors, m.LimitRangeErrors, m.NetworkPolicyErrors, m.GatewayIDMismatch, m.MCPProbesSkipped,
-			m.FrontBreakerOpen, m.FrontBreakerTrips, m.AtespacesRecreated, m.LegacyAtespaceCleanups)
+			m.FrontBreakerOpen, m.FrontBreakerTrips, m.AtespacesRecreated)
 	}
 	return m
 }

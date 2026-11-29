@@ -21,7 +21,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 )
 
-// AtespacesPath is the ensure path of the provisioner's interface: POST {"name": "<workspace name>"}. The answer is
+// AtespacesPath is the one path of the provisioner's interface: POST {"name": "<workspace name>"}. The answer is
 // 200 when the atespace exists and its policy is right, 400 for a name that is no workspace name, 401 for a
 // missing or invalid token, 403 for a caller that is not allowed, 409 when the atespace belongs to another
 // install (its access policy names a ServiceAccount that is not this install's), and 502 when Substrate refused
@@ -47,24 +47,10 @@ type Server struct {
 	Log     *slog.Logger
 }
 
-// LegacyAtespacesPath cleans up one org atespace of the form from before issue #1548: POST {"name": "kw-<16 hex>"}.
-// The answer is 200 with {"outcome": "...", "reason": "..."} (the values of [execution.LegacyCleanup]), 409 when
-// the atespace's access policy names another install, and otherwise as for [AtespacesPath]. It is served only when
-// the Ensurer is a [LegacyCleaner].
-const LegacyAtespacesPath = "/v1/legacy-atespaces/cleanup"
-
-// LegacyCleaner is the clean-up the server runs for [LegacyAtespacesPath] ([Provisioner.CleanupLegacyAtespace]).
-type LegacyCleaner interface {
-	CleanupLegacyAtespace(ctx context.Context, name string) (execution.LegacyCleanup, string, error)
-}
-
-// Handler serves [AtespacesPath] and, when the Ensurer can, [LegacyAtespacesPath].
+// Handler serves [AtespacesPath].
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+AtespacesPath, s.ensure)
-	if c, ok := s.Ensurer.(LegacyCleaner); ok {
-		mux.HandleFunc("POST "+LegacyAtespacesPath, func(w http.ResponseWriter, r *http.Request) { s.cleanup(w, r, c) })
-	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	return mux
 }
@@ -76,68 +62,31 @@ func (s *Server) log() *slog.Logger {
 	return slog.Default()
 }
 
-// admit authenticates the caller and reads the request's name. It answers the error itself and returns false
-// when the request goes no further.
-func (s *Server) admit(w http.ResponseWriter, r *http.Request) (string, bool) {
+func (s *Server) ensure(w http.ResponseWriter, r *http.Request) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || strings.TrimSpace(token) == "" {
 		http.Error(w, "a bearer token is required", http.StatusUnauthorized)
-		return "", false
+		return
 	}
 	who, err := s.Auth.Authenticate(r.Context(), strings.TrimSpace(token))
 	if err != nil {
 		// The cause is logged, not answered: a TokenReview the API server forbids shows here.
 		s.log().Warn("provisioner: token not accepted", "err", err)
 		http.Error(w, "the token is not valid", http.StatusUnauthorized)
-		return "", false
+		return
 	}
 	if !slices.Contains(s.Callers, who) {
 		s.log().Warn("provisioner: caller not allowed", "caller", who)
 		http.Error(w, "this caller may not ask", http.StatusForbidden)
-		return "", false
+		return
 	}
 	var req struct {
 		Name string `json:"name"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req); err != nil {
 		http.Error(w, "the body is not the request", http.StatusBadRequest)
-		return "", false
-	}
-	return req.Name, true
-}
-
-func (s *Server) cleanup(w http.ResponseWriter, r *http.Request, c LegacyCleaner) {
-	name, ok := s.admit(w, r)
-	if !ok {
 		return
 	}
-	outcome, reason, err := c.CleanupLegacyAtespace(r.Context(), name)
-	switch {
-	case errors.Is(err, ErrName):
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	case errors.Is(err, execution.ErrForeign):
-		s.log().Warn("provisioner: legacy atespace belongs to another install; not cleaned up", "atespace", name, "err", err)
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	case err != nil:
-		s.log().Error("provisioner: clean up legacy atespace", "atespace", name, "err", err)
-		http.Error(w, "Substrate refused or was unreachable", http.StatusBadGateway)
-		return
-	}
-	if outcome == execution.LegacyCleaned || outcome == execution.LegacyNotProven {
-		s.log().Info("provisioner: legacy atespace", "atespace", name, "outcome", string(outcome), "reason", reason)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"outcome": string(outcome), "reason": reason})
-}
-
-func (s *Server) ensure(w http.ResponseWriter, r *http.Request) {
-	name, ok := s.admit(w, r)
-	if !ok {
-		return
-	}
-	req := struct{ Name string }{name}
 	if err := s.Ensurer.EnsureAtespace(r.Context(), req.Name); err != nil {
 		if errors.Is(err, ErrName) {
 			http.Error(w, err.Error(), http.StatusBadRequest)

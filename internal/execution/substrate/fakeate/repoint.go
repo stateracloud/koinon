@@ -99,6 +99,5 @@ func (s *controlServer) DeleteActorTemplate(_ context.Context, r *ateapiv1.Delet
 		return nil, notFound("template", k.name)
 	}
 	delete(c.templates, k)
-	c.deletes = append(c.deletes, "template/"+k.name)
 	return cloneTemplate(t), nil
 }

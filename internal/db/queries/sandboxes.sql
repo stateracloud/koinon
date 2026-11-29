@@ -224,9 +224,20 @@ RETURNING *;
 -- Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
 -- database: its workspace and its actor belong to that install and are never addressed again. Nothing is
 -- rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
--- the checkpoints stay, as for any sandbox that is made again.
-UPDATE agent_sandboxes
+-- the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
+-- (the old one is never touched), so with @restore_home the restore pointer is written here, before the
+-- sandbox exists and in the same write as the move: an open restore stays, else the newest complete
+-- checkpoint of the home generation (as LatestCompleteHomeCheckpointOfGeneration). No checkpoint: the
+-- sandbox starts with no restore, as before.
+UPDATE agent_sandboxes a
 SET workspace = @workspace,
+    restore_checkpoint_id = coalesce(a.restore_checkpoint_id, CASE WHEN @restore_home::bool THEN (
+        SELECT c.id FROM home_checkpoints c
+        WHERE c.org_id = a.org_id AND c.agent_id = a.agent_id AND c.generation = a.home_generation
+          AND c.status = 'complete'
+        ORDER BY c.finished_at DESC, c.id DESC
+        LIMIT 1
+    ) END),
     state = 'pending',
     phase = '',
     message = '',
@@ -237,7 +248,7 @@ SET workspace = @workspace,
     sandbox_id = NULL,
     actor_name = NULL,
     actor_uid = NULL
-WHERE org_id = @org_id AND agent_id = @agent_id
+WHERE a.org_id = @org_id AND a.agent_id = @agent_id
 RETURNING *;
 
 -- name: SetAgentSandboxActorName :one

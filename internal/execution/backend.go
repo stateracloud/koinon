@@ -162,45 +162,6 @@ func GatewayAccessSetterOf(b any) GatewayAccessSetter {
 	return s
 }
 
-// LegacyCleanup is the outcome of one [LegacyWorkspaceCleaner] call.
-type LegacyCleanup string
-
-const (
-	// LegacyGone: the atespace does not exist (it never did, or an earlier call deleted it). Nothing is left to do.
-	LegacyGone LegacyCleanup = "gone"
-	// LegacyCleaned: this call deleted the atespace.
-	LegacyCleaned LegacyCleanup = "cleaned"
-	// LegacyInProgress: this call deleted some objects of the atespace, or Substrate still holds some, and the
-	// caller calls again later.
-	LegacyInProgress LegacyCleanup = "in_progress"
-	// LegacyNotProven: the atespace exists but its access policy does not prove that this install owns it (there
-	// is no policy, or it names no principal of this install). Nothing was deleted.
-	LegacyNotProven LegacyCleanup = "not_proven"
-)
-
-// LegacyWorkspaceCleaner is an optional capability of a driver: remove an org atespace of the form that was used
-// before issue #1548 ([IsLegacyWorkspaceName]). It is the one path on which the Substrate driver addresses an
-// atespace whose name does not carry its install owner. It takes no other name, and it deletes only an atespace
-// whose access policy names this install's own ServiceAccounts and no ServiceAccount of another install; an
-// atespace of another install fails with [ErrForeign] and is left as it is. It deletes in the order Substrate
-// needs: actors, then (only when no actor is left) tags, then templates, then the atespace, so no actor loses the
-// tag that it borrows its home from (Substrate allows that delete). One call does one step; the caller calls again
-// until the outcome is [LegacyGone] or [LegacyCleaned]. reason says why for [LegacyNotProven] and
-// [LegacyInProgress].
-type LegacyWorkspaceCleaner interface {
-	CleanupLegacyWorkspace(ctx context.Context, name string) (outcome LegacyCleanup, reason string, err error)
-}
-
-// LegacyWorkspaceCleanerOf returns the [LegacyWorkspaceCleaner] of b, or nil when b has none. It looks through the
-// adapter of [WithoutEgress].
-func LegacyWorkspaceCleanerOf(b any) LegacyWorkspaceCleaner {
-	if n, ok := b.(noEgress); ok {
-		b = n.Compute
-	}
-	c, _ := b.(LegacyWorkspaceCleaner)
-	return c
-}
-
 // ActorNamer is an optional capability of a driver whose sandbox runs as an actor with its own identity (Agent
 // Substrate, issue #1386). Substrate signs a JWT for the actor, and the gateway maps the actor name to an agent run,
 // so a name must never come back for another run: a new actor gets a new name, never a reused one.

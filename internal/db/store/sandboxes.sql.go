@@ -739,8 +739,15 @@ func (q *Queries) RecordAgentSandbox(ctx context.Context, arg RecordAgentSandbox
 }
 
 const rehomeAgentSandbox = `-- name: RehomeAgentSandbox :one
-UPDATE agent_sandboxes
+UPDATE agent_sandboxes a
 SET workspace = $1,
+    restore_checkpoint_id = coalesce(a.restore_checkpoint_id, CASE WHEN $2::bool THEN (
+        SELECT c.id FROM home_checkpoints c
+        WHERE c.org_id = a.org_id AND c.agent_id = a.agent_id AND c.generation = a.home_generation
+          AND c.status = 'complete'
+        ORDER BY c.finished_at DESC, c.id DESC
+        LIMIT 1
+    ) END),
     state = 'pending',
     phase = '',
     message = '',
@@ -751,22 +758,32 @@ SET workspace = $1,
     sandbox_id = NULL,
     actor_name = NULL,
     actor_uid = NULL
-WHERE org_id = $2 AND agent_id = $3
+WHERE a.org_id = $3 AND a.agent_id = $4
 RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
 `
 
 type RehomeAgentSandboxParams struct {
-	Workspace string
-	OrgID     pgtype.UUID
-	AgentID   pgtype.UUID
+	Workspace   string
+	RestoreHome bool
+	OrgID       pgtype.UUID
+	AgentID     pgtype.UUID
 }
 
 // Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
 // database: its workspace and its actor belong to that install and are never addressed again. Nothing is
 // rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
-// the checkpoints stay, as for any sandbox that is made again.
+// the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
+// (the old one is never touched), so with @restore_home the restore pointer is written here, before the
+// sandbox exists and in the same write as the move: an open restore stays, else the newest complete
+// checkpoint of the home generation (as LatestCompleteHomeCheckpointOfGeneration). No checkpoint: the
+// sandbox starts with no restore, as before.
 func (q *Queries) RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandboxParams) (AgentSandbox, error) {
-	row := q.db.QueryRow(ctx, rehomeAgentSandbox, arg.Workspace, arg.OrgID, arg.AgentID)
+	row := q.db.QueryRow(ctx, rehomeAgentSandbox,
+		arg.Workspace,
+		arg.RestoreHome,
+		arg.OrgID,
+		arg.AgentID,
+	)
 	var i AgentSandbox
 	err := row.Scan(
 		&i.OrgID,

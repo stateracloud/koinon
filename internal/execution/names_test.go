@@ -46,14 +46,3 @@ var _ = Describe("InstallWorkspaceName", func() {
 		Expect(execution.OwnsWorkspace(a, execution.WorkspaceName(org))).To(BeFalse(), "the legacy name is nobody's")
 	})
 })
-
-var _ = Describe("IsLegacyWorkspaceName", func() {
-	It("takes only the form from before the install owner", func() {
-		org := [16]byte{1}
-		Expect(execution.IsLegacyWorkspaceName(execution.WorkspaceName(org))).To(BeTrue())
-		owner := execution.OwnerID("koinon_test_not-a-real-mark")
-		for _, n := range []string{execution.InstallWorkspaceName(owner, org), "", "kw-", "kw-0123456789ABCDEF", "kw-0123456789abcde", "kw-0123456789abcdef0", "xx-0123456789abcdef"} {
-			Expect(execution.IsLegacyWorkspaceName(n)).To(BeFalse(), n)
-		}
-	})
-})

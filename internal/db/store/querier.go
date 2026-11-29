@@ -1549,7 +1549,11 @@ type Querier interface {
 	// Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
 	// database: its workspace and its actor belong to that install and are never addressed again. Nothing is
 	// rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
-	// the checkpoints stay, as for any sandbox that is made again.
+	// the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
+	// (the old one is never touched), so with @restore_home the restore pointer is written here, before the
+	// sandbox exists and in the same write as the move: an open restore stays, else the newest complete
+	// checkpoint of the home generation (as LatestCompleteHomeCheckpointOfGeneration). No checkpoint: the
+	// sandbox starts with no restore, as before.
 	RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandboxParams) (AgentSandbox, error)
 	// A failed attempt that will be tried again after @delay_seconds.
 	ReleaseHomeCheckpoint(ctx context.Context, arg ReleaseHomeCheckpointParams) (HomeCheckpoint, error)

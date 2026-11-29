@@ -47,22 +47,6 @@ func WorkspaceName(org [16]byte) string {
 	return WorkspacePrefix + shortHash("workspace", UUIDString(org))
 }
 
-// IsLegacyWorkspaceName reports whether name has the form [WorkspaceName] gives: "kw-" and 16 lowercase hex
-// characters, with no owner part. Before issue #1548 the Substrate atespace of an org had this name. It is the
-// only form the legacy clean-up path takes ([LegacyWorkspaceCleaner]).
-func IsLegacyWorkspaceName(name string) bool {
-	rest, ok := strings.CutPrefix(name, WorkspacePrefix)
-	if !ok || len(rest) != 16 {
-		return false
-	}
-	for _, c := range rest {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
 // ownerPrefixLen is how many characters of [OwnerID] the atespace name carries.
 const ownerPrefixLen = 8
 

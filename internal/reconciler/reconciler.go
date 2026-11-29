@@ -278,14 +278,10 @@ type Reconciler struct {
 	states staterev.Publisher
 
 	mu sync.Mutex
-	// wsMu guards the per-pass workspace map, which per-sandbox jobs read concurrently, and recreated and
-	// legacyDone.
+	// wsMu guards the per-pass workspace map, which per-sandbox jobs read concurrently, and recreated.
 	wsMu sync.Mutex
 	// recreated holds the orgs whose atespace this pass found with a new UID (ensureWorkspace).
 	recreated map[[16]byte]bool
-	// legacyDone holds the orgs whose legacy atespace needs no more clean-up calls from this process
-	// (cleanupLegacyWorkspace).
-	legacyDone map[[16]byte]bool
 	// githubRevs is the token revision last pushed per GitHub provider record, to log refreshes.
 	githubRevs map[string]string
 	// forgeSeals is the sealed code-host token of each agent (under mu), so an unchanged token keeps its
@@ -446,8 +442,8 @@ func New(pool *pgxpool.Pool, backend execution.Backend, gw gateway.ModelGateway,
 	return &Reconciler{
 		cfg: cfg, log: cfg.Logger, pool: pool, db: db, q: store.New(db), states: staterev.Publisher{DB: stateDB(cfg, db)},
 		backend: backend, gw: gw, secrets: secrets, githubRevs: map[string]string{}, forgeSeals: map[agentKey]forgeSeal{}, draftGitHubDropped: map[string]bool{},
-		recreated: map[[16]byte]bool{}, legacyDone: map[[16]byte]bool{},
-		mcp: mcpservers.New(pool, nil, cfg.Logger), m: cfg.Metrics,
+		recreated: map[[16]byte]bool{},
+		mcp:       mcpservers.New(pool, nil, cfg.Logger), m: cfg.Metrics,
 		remoteAgents: remoteagents.New(pool, nil, cfg.Logger).WithOpener(cfg.Keys).WithURLPolicy(cfg.URLPolicy),
 		plan: gatewayplan.New(gatewayplan.Config{
 			KeyDir: cfg.ProviderKeyDir, MCPKeyDir: cfg.MCPKeyDir, KeySettle: cfg.ProviderKeySettle, ToolServers: cfg.ToolServers,
@@ -722,17 +718,12 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 		// granted holds the agents decided in this pass: true when granted, false when refused. An
 		// agent without an entry (prepare failed, or nothing to do) keeps its stored value.
 		granted := map[pgtype.UUID]bool{}
-		// settled is false when a row of the org may still name its legacy atespace (a failed prepare).
-		settled := true
 		for _, a := range agents {
 			w, err := r.prepare(ctx, org, a, workspaces)
 			if errors.Is(err, errAbortPass) {
 				// prepare aborts only on a database read.
 				r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 				return err
-			}
-			if err != nil || (w != nil && w.sandboxErr != nil) {
-				settled = false
 			}
 			if err != nil || w == nil {
 				if err != nil {
@@ -759,9 +750,6 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 			// The grant itself holds; only the API's view of it is late. The next pass retries.
 			r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 			errs = append(errs, err)
-		}
-		if settled {
-			r.cleanupLegacyWorkspace(ctx, org)
 		}
 	}
 
@@ -2209,13 +2197,16 @@ func (r *Reconciler) rehome(ctx context.Context, w *work, workspaces map[string]
 		}
 		return err
 	}
-	row, err := r.q.RehomeAgentSandbox(ctx, store.RehomeAgentSandboxParams{OrgID: w.org.ID, AgentID: w.agent.ID, Workspace: ws})
+	// The new sandbox is created with no home gate (the old one is another install's and is never touched), so
+	// the move itself points the restore at the newest complete checkpoint of the home generation, in the same
+	// write: a crash after the move cannot leave a moved row that starts with an empty home.
+	row, err := r.q.RehomeAgentSandbox(ctx, store.RehomeAgentSandboxParams{OrgID: w.org.ID, AgentID: w.agent.ID, Workspace: ws, RestoreHome: r.cfg.Checkpoints})
 	if err != nil {
 		return fmt.Errorf("reconciler: move the sandbox of agent %s to this install's atespace: %w", execution.UUIDString(w.agent.ID.Bytes), err)
 	}
 	w.sb = row
 	r.log.Info("moved a sandbox row of another install to this install's atespace; the sandbox starts new",
-		append(w.logAttrs(), "from", was, "atespace", ws)...)
+		append(w.logAttrs(), "from", was, "atespace", ws, "restore_checkpoint", row.RestoreCheckpointID.Valid)...)
 	return nil
 }
 

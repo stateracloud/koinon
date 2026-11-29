@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -57,6 +56,8 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 	// newInstall starts an install in namespace ns. An empty mark is an install from before issue #1548: no owner, the
 	// legacy atespace name, no provisioner (the atespace exists, see makeLegacy).
 	var newInstall func(ctx context.Context, ns, mark string) *install
+	// checkpoints turns on the home checkpoints of the installs that newInstall starts after it is set.
+	var checkpoints bool
 
 	// atespaceOf is the policy and the actors of an atespace as the admin sees them, for a before and after.
 	type snapshot struct {
@@ -81,8 +82,22 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		}
 		return s
 	}
+	// baseline is look, taken once no actor of the atespace is RESUMING any more: the fake moves an actor to
+	// RUNNING after a delay, so a snapshot taken during the move would differ from a later one with no other change.
+	baseline := func(ctx context.Context, atespace string) snapshot {
+		GinkgoHelper()
+		var s snapshot
+		Eventually(func(g Gomega) {
+			s = look(ctx, atespace)
+			for n, st := range s.states {
+				g.Expect(st).NotTo(Equal(ateapiv1.ActorState_ACTOR_STATE_RESUMING), n)
+			}
+		}).WithContext(ctx).Should(Succeed())
+		return s
+	}
 
 	BeforeEach(func(ctx SpecContext) {
+		checkpoints = false
 		cl = fakeate.New()
 		cl.EnforceAuthz(bootstrap)
 		control, router, err := cl.Start()
@@ -156,6 +171,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 					RuntimeClassName: "kata",
 					MCPAckWait:       300 * time.Millisecond, MCPAckPoll: 20 * time.Millisecond,
 					KeepWarmPerOrg: 2,
+					Checkpoints:    checkpoints,
 					Logger:         slog.New(slog.NewTextHandler(GinkgoWriter, &slog.HandlerOptions{Level: slog.LevelDebug})),
 				})
 			Expect(err).NotTo(HaveOccurred())
@@ -187,7 +203,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		agent := newAgent(ctx, org, user)
 		Expect(a.r.ReconcileAll(ctx)).To(Succeed())
 		nameA := execution.InstallWorkspaceName(a.owner, org.Bytes)
-		before := look(ctx, nameA)
+		before := baseline(ctx, nameA)
 		Expect(before.actors).To(HaveLen(1))
 		Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(nameA))
 
@@ -212,7 +228,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		agent := newAgent(ctx, org, user)
 		Expect(a.r.ReconcileAll(ctx)).To(Succeed())
 		nameA := execution.InstallWorkspaceName(a.owner, org.Bytes)
-		before := look(ctx, nameA)
+		before := baseline(ctx, nameA)
 		calls := map[string]int{}
 		for _, m := range []string{"CreateActor", "DeleteActor", "SuspendActor", "ResumeActor", "UpdateAtespaceAccessPolicy", "CreateActorTemplate"} {
 			calls[m] = cl.Calls(m)
@@ -258,52 +274,70 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		var (
 			legacy string
 			agent  store.Agent
+			old    *install
 		)
 		BeforeEach(func(ctx SpecContext) {
 			legacy = makeLegacy(ctx, "koinon")
-			old := newInstall(ctx, "koinon", "")
+			old = newInstall(ctx, "koinon", "")
 			agent = newAgent(ctx, org, user)
 			Expect(old.r.ReconcileAll(ctx)).To(Succeed())
 			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(legacy))
 			Expect(look(ctx, legacy).actors).To(HaveLen(1))
 		})
 
-		It("cleans up the legacy atespace of this install: actors first, the atespace last", func(ctx SpecContext) {
+		It("moves the row to the atespace with the owner and leaves the legacy atespace as it is (issue #1563)", func(ctx SpecContext) {
+			before := baseline(ctx, legacy)
 			a := newInstall(ctx, "koinon", markA)
-			Eventually(func(g Gomega) {
-				_ = a.r.ReconcileAll(ctx)
-				g.Expect(cl.HasAtespace(legacy)).To(BeFalse())
-			}).WithContext(ctx).Should(Succeed())
-			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(execution.InstallWorkspaceName(a.owner, org.Bytes)))
-			d := cl.Deletes()
-			Expect(d).NotTo(BeEmpty())
-			Expect(d[len(d)-1]).To(Equal("atespace/" + legacy))
-			last := map[string]int{}
-			first := map[string]int{}
-			for i, e := range d {
-				kind := e[:strings.Index(e, "/")]
-				if _, ok := first[kind]; !ok {
-					first[kind] = i
-				}
-				last[kind] = i
-			}
-			Expect(last["actor"]).To(BeNumerically("<", first["template"]), "no template goes before the last actor")
-			Expect(cl.BorrowedTagDeletes()).To(BeZero())
-			Expect(testutil.ToFloat64(a.m.LegacyAtespaceCleanups.WithLabelValues("cleaned"))).To(Equal(1.0))
-			Expect(look(ctx, execution.InstallWorkspaceName(a.owner, org.Bytes)).actors).To(HaveLen(1), "the new actor stays")
+			Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+			name := execution.InstallWorkspaceName(a.owner, org.Bytes)
+			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(name))
+			Expect(look(ctx, name).actors).To(HaveLen(1), "the sandbox is made in the new atespace")
+			Expect(look(ctx, legacy)).To(Equal(before), "no call touches the legacy atespace")
+			Expect(cl.Calls("DeleteAtespace")).To(BeZero())
 		})
 
-		It("a restored install leaves the live install's legacy atespace as it is: its policy names the live install", func(ctx SpecContext) {
-			before := look(ctx, legacy)
-			b := newInstall(ctx, "koinon-restore", markB)
-			for range 3 {
-				_ = b.r.ReconcileAll(ctx)
-			}
-			Expect(cl.HasAtespace(legacy)).To(BeTrue())
-			Expect(look(ctx, legacy)).To(Equal(before))
-			Expect(cl.Deletes()).To(BeEmpty())
-			Expect(testutil.ToFloat64(b.m.LegacyAtespaceCleanups.WithLabelValues("foreign"))).To(Equal(1.0), "once per process")
-			Expect(testutil.ToFloat64(b.m.LegacyAtespaceCleanups.WithLabelValues("cleaned"))).To(BeZero())
+		// completeCheckpoint plays koinon-agentd's writer: a complete checkpoint of the row's home generation.
+		completeCheckpoint := func(ctx context.Context) store.HomeCheckpoint {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				_ = old.r.ReconcileAll(ctx)
+				g.Expect(sandboxRow(ctx, agent.ID).State).To(Equal(store.SandboxStateReady))
+			}).WithContext(ctx).Should(Succeed())
+			sb := sandboxRow(ctx, agent.ID)
+			Expect(sb.HomeGeneration.String).NotTo(BeEmpty())
+			_, err := q.RequestHomeCheckpoint(ctx, store.RequestHomeCheckpointParams{
+				OrgID: org, AgentID: agent.ID, Reason: store.CheckpointReasonHourly, SandboxID: sb.SandboxID.String, Generation: sb.HomeGeneration.String,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			cp, err := q.ClaimHomeCheckpoint(ctx, store.ClaimHomeCheckpointParams{OrgID: org, LeaseSeconds: 60})
+			Expect(err).NotTo(HaveOccurred())
+			cp, err = q.CompleteHomeCheckpoint(ctx, store.CompleteHomeCheckpointParams{
+				OrgID: org, ID: cp.ID, SnapshotID: pgtype.Text{String: "k" + cp.ID.String(), Valid: true},
+				SizeBytes: pgtype.Int8{Int64: 10, Valid: true}, Generation: sb.HomeGeneration.String,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return cp
+		}
+
+		It("points the moved row's restore at the newest complete checkpoint of its home, before the sandbox is made", func(ctx SpecContext) {
+			cp := completeCheckpoint(ctx)
+			Expect(sandboxRow(ctx, agent.ID).RestoreCheckpointID.Valid).To(BeFalse())
+			checkpoints = true
+			a := newInstall(ctx, "koinon", markA)
+			Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+			row := sandboxRow(ctx, agent.ID)
+			Expect(row.Workspace).To(Equal(execution.InstallWorkspaceName(a.owner, org.Bytes)))
+			Expect(row.RestoreCheckpointID).To(Equal(cp.ID), "the first run in the new sandbox restores the home")
+			Expect(row.HomeGeneration.String).To(Equal(cp.Generation), "the home keeps its generation")
+		})
+
+		It("starts a moved row with no restore when its home has no complete checkpoint", func(ctx SpecContext) {
+			checkpoints = true
+			a := newInstall(ctx, "koinon", markA)
+			Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+			row := sandboxRow(ctx, agent.ID)
+			Expect(row.Workspace).To(Equal(execution.InstallWorkspaceName(a.owner, org.Bytes)))
+			Expect(row.RestoreCheckpointID.Valid).To(BeFalse())
 		})
 
 		It("keeps the agent's key in the gateway state while the provisioner is down, and moves the row when it is back", func(ctx SpecContext) {
@@ -317,8 +351,6 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			row := sandboxRow(ctx, agent.ID)
 			Expect(row.Workspace).To(Equal(legacy), "the row waits for the provisioner")
 			Expect(row.Message).To(ContainSubstring("provisioner"))
-			Expect(cl.HasAtespace(legacy)).To(BeTrue(), "no clean-up while a row may still name the legacy atespace")
-			Expect(cl.Deletes()).To(BeEmpty())
 
 			a.prov.fail.Store(false)
 			Expect(a.r.ReconcileAll(ctx)).To(Succeed())
@@ -378,13 +410,6 @@ func (f *flakyProvisioner) EnsureAtespace(ctx context.Context, name string) erro
 		return errors.New("ask the provisioner: connection refused")
 	}
 	return f.Provisioner.EnsureAtespace(ctx, name)
-}
-
-func (f *flakyProvisioner) CleanupLegacyAtespace(ctx context.Context, name string) (execution.LegacyCleanup, string, error) {
-	if f.fail.Load() {
-		return "", "", errors.New("ask the provisioner: connection refused")
-	}
-	return f.Provisioner.CleanupLegacyAtespace(ctx, name)
 }
 
 func keyIDs(s gateway.State) []string {
