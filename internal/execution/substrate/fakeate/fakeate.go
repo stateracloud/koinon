@@ -71,6 +71,9 @@ type Cluster struct {
 	tagHolds         map[key]*getHold
 	delays           map[key]*delay
 	stop             chan struct{}
+	// deletes and borrowedTagDeletes record the teardown calls (legacy.go).
+	deletes            []string
+	borrowedTagDeletes int
 
 	ctl, rtr         *grpc.Server
 	ctlLis, routerLn *bufconn.Listener

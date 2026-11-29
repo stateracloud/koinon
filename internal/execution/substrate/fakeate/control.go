@@ -509,6 +509,7 @@ func (s *controlServer) DeleteActor(_ context.Context, r *ateapiv1.DeleteActorRe
 		c.mu.Unlock()
 		return nil, notFound("actor", k.name)
 	}
+	c.deletes = append(c.deletes, "actor/"+k.name)
 	if c.AsyncDelete {
 		a.state = ateapiv1.ActorState_ACTOR_STATE_DELETING
 		time.AfterFunc(c.latency(), func() {

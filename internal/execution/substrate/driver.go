@@ -63,6 +63,38 @@ type Provisioner interface {
 	EnsureAtespace(ctx context.Context, name string) error
 }
 
+// LegacyProvisioner is a [Provisioner] that also cleans up an org atespace of the form from before issue #1548
+// (substrateauthz.Provisioner.CleanupLegacyAtespace). Only the provisioner may delete an atespace: it is the
+// global owner.
+type LegacyProvisioner interface {
+	CleanupLegacyAtespace(ctx context.Context, name string) (execution.LegacyCleanup, string, error)
+}
+
+// CleanupLegacyWorkspace implements [execution.LegacyWorkspaceCleaner]. It is the one call of the driver that takes
+// an atespace name without this install's owner: the owner guard ([Driver.owned]) refuses that name on every other
+// call. It takes only a name of the legacy form, and it sends the whole clean-up to the provisioner, which checks
+// that the atespace's access policy names this install before it deletes anything. The driver itself sends no
+// Substrate call for it.
+func (d *Driver) CleanupLegacyWorkspace(ctx context.Context, name string) (execution.LegacyCleanup, string, error) {
+	const op = "CleanupLegacyWorkspace"
+	if !execution.IsLegacyWorkspaceName(name) {
+		return "", "", fail(op, execution.ErrInvalid, "atespace %q is not of the legacy form", name)
+	}
+	p, ok := d.cfg.Provisioner.(LegacyProvisioner)
+	if !ok {
+		// A driver with no provisioner (a test, a single-principal lab) has nobody who may delete an atespace.
+		return "", "", fail(op, execution.ErrUnsupported, "no provisioner that cleans up legacy atespaces is configured")
+	}
+	outcome, reason, err := p.CleanupLegacyAtespace(ctx, name)
+	if err != nil {
+		if errors.Is(err, execution.ErrForeign) {
+			return "", "", fail(op, execution.ErrForeign, "legacy atespace %s: %v", name, err)
+		}
+		return "", "", fail(op, execution.ErrUnavailable, "the provisioner could not clean up legacy atespace %s: %v", name, err)
+	}
+	return outcome, reason, nil
+}
+
 // Config tunes the driver. The zero value is usable: every field has a default.
 type Config struct {
 	// Owner is this install's [execution.OwnerID]. When set, the driver refuses (with [execution.ErrForeign]) every

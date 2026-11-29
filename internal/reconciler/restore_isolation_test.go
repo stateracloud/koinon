@@ -4,12 +4,16 @@ package reconciler_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -17,6 +21,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/execution/substrate/actornames"
 	"github.com/stateracloud/koinon/internal/execution/substrate/fakeate"
+	"github.com/stateracloud/koinon/internal/gateway"
 	ateapiv1 "github.com/stateracloud/koinon/internal/gen/substrate/ateapi/v1"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
@@ -37,6 +42,9 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 	type install struct {
 		r     *reconciler.Reconciler
 		owner string
+		m     *reconciler.Metrics
+		gw    *fakeModelGateway
+		prov  *flakyProvisioner
 	}
 	var (
 		cl     *fakeate.Cluster
@@ -46,6 +54,8 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 	)
 	principal := func(ns, sa string) string { return "system:serviceaccount:" + ns + ":" + sa }
 	member := func(ns, sa string) string { return "user:" + principal(ns, sa) }
+	// newInstall starts an install in namespace ns. An empty mark is an install from before issue #1548: no owner, the
+	// legacy atespace name, no provisioner (the atespace exists, see makeLegacy).
 	var newInstall func(ctx context.Context, ns, mark string) *install
 
 	// atespaceOf is the policy and the actors of an atespace as the admin sees them, for a before and after.
@@ -87,8 +97,13 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		org, user = newOrg(ctx)
 		addProvider(ctx, org, user, "upstream", "", "fake")
 
+		// One Secret store per namespace: an upgrade keeps the install's key Secrets, a restore has its own.
+		secrets := map[string]*fake.Clientset{}
 		newInstall = func(ctx context.Context, ns, mark string) *install {
 			GinkgoHelper()
+			if secrets[ns] == nil {
+				secrets[ns] = fake.NewClientset()
+			}
 			pc, err := cl.ControlAs(principal(ns, "koinon-provisioner"))
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(pc.Close)
@@ -101,7 +116,15 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			rc, err := cl.ControlAs(principal(ns, "koinon-reconciler"))
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(rc.Close)
-			owner := execution.OwnerID(mark)
+			owner := ""
+			var p substrate.Provisioner
+			fp := &flakyProvisioner{Provisioner: prov}
+			if mark != "" {
+				owner = execution.OwnerID(mark)
+				p = fp
+			}
+			m := reconciler.NewMetrics(nil)
+			gw := &fakeModelGateway{}
 			d := substrate.New(rc, router, substrate.Config{
 				PollInterval: 5 * time.Millisecond, GuestReadyTimeout: 2 * time.Second, DrainTimeout: 200 * time.Millisecond,
 				GatewayRoutes: []substrate.GatewayRoute{substrate.ModelRoute(fakeate.GatewayHost, fakeate.GatewayPort)},
@@ -112,12 +135,13 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 				GuestSigner:       fakeate.Signer(),
 				RuntimeClassTiers: map[string]harness.Tier{"kata": harness.TierVM},
 				ActorNames:        actornames.New(pool),
-				Provisioner:       prov,
+				Provisioner:       p,
 				Owner:             owner,
 			})
-			r, err := reconciler.New(pool, execution.WithoutEgress(d), &fakeModelGateway{},
-				reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, reconciler.Config{
+			r, err := reconciler.New(pool, execution.WithoutEgress(d), gw,
+				reconciler.KubeSecrets{Client: secrets[ns], Namespace: namespace}, reconciler.Config{
 					InstallOwner:   owner,
+					Metrics:        m,
 					Prices:         prices.NewResolver(pricing.Embedded()),
 					Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
 					Egress:         &reconciler.Endpoint{Host: fakeate.GatewayHost, Port: fakeate.EgressPort},
@@ -135,7 +159,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 					Logger:         slog.New(slog.NewTextHandler(GinkgoWriter, &slog.HandlerOptions{Level: slog.LevelDebug})),
 				})
 			Expect(err).NotTo(HaveOccurred())
-			return &install{r: r, owner: owner}
+			return &install{r: r, owner: owner, m: m, gw: gw, prov: fp}
 		}
 	})
 
@@ -208,4 +232,165 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		Expect(row.State).To(Equal(store.SandboxStateError))
 		Expect(row.Reason).To(Equal(reconciler.ForeignReason))
 	})
+
+	// makeLegacy makes the org's atespace of the form from before issue #1548, with the policy the old provisioner
+	// wrote for the install in namespace ns.
+	makeLegacy := func(ctx context.Context, ns string) string {
+		GinkgoHelper()
+		name := execution.WorkspaceName(org.Bytes)
+		_, err := ctlAdm.CreateAtespace(ctx, &ateapiv1.CreateAtespaceRequest{Atespace: &ateapiv1.Atespace{Metadata: &ateapiv1.ResourceMetadata{Name: name}}})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = ctlAdm.CreateAtespaceAccessPolicy(ctx, &ateapiv1.CreateAtespaceAccessPolicyRequest{
+			Atespace: &ateapiv1.ObjectRef{Name: name},
+			AccessPolicy: &ateapiv1.AccessPolicy{
+				Metadata: &ateapiv1.ResourceMetadata{Name: substrateauthz.PolicyName},
+				Bindings: []*ateapiv1.Binding{
+					{Role: "editor", Members: []string{member(ns, "koinon-reconciler")}},
+					{Role: "viewer", Members: []string{member(ns, "koinon-agentd")}},
+				},
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return name
+	}
+
+	Describe("an upgrade from the atespace name without the owner", func() {
+		var (
+			legacy string
+			agent  store.Agent
+		)
+		BeforeEach(func(ctx SpecContext) {
+			legacy = makeLegacy(ctx, "koinon")
+			old := newInstall(ctx, "koinon", "")
+			agent = newAgent(ctx, org, user)
+			Expect(old.r.ReconcileAll(ctx)).To(Succeed())
+			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(legacy))
+			Expect(look(ctx, legacy).actors).To(HaveLen(1))
+		})
+
+		It("cleans up the legacy atespace of this install: actors first, the atespace last", func(ctx SpecContext) {
+			a := newInstall(ctx, "koinon", markA)
+			Eventually(func(g Gomega) {
+				_ = a.r.ReconcileAll(ctx)
+				g.Expect(cl.HasAtespace(legacy)).To(BeFalse())
+			}).WithContext(ctx).Should(Succeed())
+			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(execution.InstallWorkspaceName(a.owner, org.Bytes)))
+			d := cl.Deletes()
+			Expect(d).NotTo(BeEmpty())
+			Expect(d[len(d)-1]).To(Equal("atespace/" + legacy))
+			last := map[string]int{}
+			first := map[string]int{}
+			for i, e := range d {
+				kind := e[:strings.Index(e, "/")]
+				if _, ok := first[kind]; !ok {
+					first[kind] = i
+				}
+				last[kind] = i
+			}
+			Expect(last["actor"]).To(BeNumerically("<", first["template"]), "no template goes before the last actor")
+			Expect(cl.BorrowedTagDeletes()).To(BeZero())
+			Expect(testutil.ToFloat64(a.m.LegacyAtespaceCleanups.WithLabelValues("cleaned"))).To(Equal(1.0))
+			Expect(look(ctx, execution.InstallWorkspaceName(a.owner, org.Bytes)).actors).To(HaveLen(1), "the new actor stays")
+		})
+
+		It("a restored install leaves the live install's legacy atespace as it is: its policy names the live install", func(ctx SpecContext) {
+			before := look(ctx, legacy)
+			b := newInstall(ctx, "koinon-restore", markB)
+			for range 3 {
+				_ = b.r.ReconcileAll(ctx)
+			}
+			Expect(cl.HasAtespace(legacy)).To(BeTrue())
+			Expect(look(ctx, legacy)).To(Equal(before))
+			Expect(cl.Deletes()).To(BeEmpty())
+			Expect(testutil.ToFloat64(b.m.LegacyAtespaceCleanups.WithLabelValues("foreign"))).To(Equal(1.0), "once per process")
+			Expect(testutil.ToFloat64(b.m.LegacyAtespaceCleanups.WithLabelValues("cleaned"))).To(BeZero())
+		})
+
+		It("keeps the agent's key in the gateway state while the provisioner is down, and moves the row when it is back", func(ctx SpecContext) {
+			key := sandboxRow(ctx, agent.ID).GatewayKeyID
+			Expect(key.Valid).To(BeTrue())
+			a := newInstall(ctx, "koinon", markA)
+			a.prov.fail.Store(true)
+			_ = a.r.ReconcileAll(ctx)
+			Expect(a.gw.appliedCount()).To(BeNumerically(">", 0), "the pass applied the gateway state")
+			Expect(keyIDs(a.gw.last())).To(ContainElement(key.String), "the recorded key is not revoked by omission")
+			row := sandboxRow(ctx, agent.ID)
+			Expect(row.Workspace).To(Equal(legacy), "the row waits for the provisioner")
+			Expect(row.Message).To(ContainSubstring("provisioner"))
+			Expect(cl.HasAtespace(legacy)).To(BeTrue(), "no clean-up while a row may still name the legacy atespace")
+			Expect(cl.Deletes()).To(BeEmpty())
+
+			a.prov.fail.Store(false)
+			Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+			Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(execution.InstallWorkspaceName(a.owner, org.Bytes)))
+			Expect(keyIDs(a.gw.last())).To(ContainElement(key.String))
+		})
+	})
+
+	It("goes on when the atespace was made again under its name, and records it", func(ctx SpecContext) {
+		a := newInstall(ctx, "koinon", markA)
+		agent := newAgent(ctx, org, user)
+		Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+		name := execution.InstallWorkspaceName(a.owner, org.Bytes)
+		recorded, err := q.GetOrgWorkspace(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("an operator deletes the atespace with its actors and templates")
+		actors, err := ctlAdm.ListActors(ctx, &ateapiv1.ListActorsRequest{Atespace: name})
+		Expect(err).NotTo(HaveOccurred())
+		for _, x := range actors.GetActors() {
+			_, err := ctlAdm.DeleteActor(ctx, &ateapiv1.DeleteActorRequest{Actor: &ateapiv1.ObjectRef{Atespace: name, Name: x.GetMetadata().GetName()}})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		for _, t := range cl.Templates(name) {
+			_, err := ctlAdm.DeleteActorTemplate(ctx, &ateapiv1.DeleteActorTemplateRequest{ActorTemplate: &ateapiv1.ObjectRef{Atespace: name, Name: t}})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		_, err = ctlAdm.DeleteAtespace(ctx, &ateapiv1.DeleteAtespaceRequest{Atespace: &ateapiv1.ObjectRef{Name: name}})
+		Expect(err).NotTo(HaveOccurred())
+
+		By("the next pass makes it again and goes on")
+		Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+		again, err := q.GetOrgWorkspace(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.Workspace).To(Equal(name))
+		Expect(again.WorkspaceID).NotTo(Equal(recorded.WorkspaceID))
+		Expect(testutil.ToFloat64(a.m.AtespacesRecreated)).To(Equal(1.0))
+		row := sandboxRow(ctx, agent.ID)
+		Expect(row.State).NotTo(Equal(store.SandboxStateReady), "the new sandbox is not ready in the same pass")
+		Expect(row.Reason).To(Equal(reconciler.AtespaceRecreatedReason))
+		Expect(look(ctx, name).actors).To(HaveLen(1), "the sandbox is made again")
+
+		By("a pass with the same UID counts nothing more")
+		Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+		Expect(testutil.ToFloat64(a.m.AtespacesRecreated)).To(Equal(1.0))
+	})
 })
+
+// flakyProvisioner is a provisioner that is unreachable while fail is set.
+type flakyProvisioner struct {
+	*substrateauthz.Provisioner
+	fail atomic.Bool
+}
+
+func (f *flakyProvisioner) EnsureAtespace(ctx context.Context, name string) error {
+	if f.fail.Load() {
+		return errors.New("ask the provisioner: connection refused")
+	}
+	return f.Provisioner.EnsureAtespace(ctx, name)
+}
+
+func (f *flakyProvisioner) CleanupLegacyAtespace(ctx context.Context, name string) (execution.LegacyCleanup, string, error) {
+	if f.fail.Load() {
+		return "", "", errors.New("ask the provisioner: connection refused")
+	}
+	return f.Provisioner.CleanupLegacyAtespace(ctx, name)
+}
+
+func keyIDs(s gateway.State) []string {
+	out := make([]string, 0, len(s.Keys))
+	for _, k := range s.Keys {
+		out = append(out, k.ID)
+	}
+	return out
+}

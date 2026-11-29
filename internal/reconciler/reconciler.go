@@ -278,8 +278,14 @@ type Reconciler struct {
 	states staterev.Publisher
 
 	mu sync.Mutex
-	// wsMu guards the per-pass workspace map, which per-sandbox jobs read concurrently.
+	// wsMu guards the per-pass workspace map, which per-sandbox jobs read concurrently, and recreated and
+	// legacyDone.
 	wsMu sync.Mutex
+	// recreated holds the orgs whose atespace this pass found with a new UID (ensureWorkspace).
+	recreated map[[16]byte]bool
+	// legacyDone holds the orgs whose legacy atespace needs no more clean-up calls from this process
+	// (cleanupLegacyWorkspace).
+	legacyDone map[[16]byte]bool
 	// githubRevs is the token revision last pushed per GitHub provider record, to log refreshes.
 	githubRevs map[string]string
 	// forgeSeals is the sealed code-host token of each agent (under mu), so an unchanged token keeps its
@@ -440,6 +446,7 @@ func New(pool *pgxpool.Pool, backend execution.Backend, gw gateway.ModelGateway,
 	return &Reconciler{
 		cfg: cfg, log: cfg.Logger, pool: pool, db: db, q: store.New(db), states: staterev.Publisher{DB: stateDB(cfg, db)},
 		backend: backend, gw: gw, secrets: secrets, githubRevs: map[string]string{}, forgeSeals: map[agentKey]forgeSeal{}, draftGitHubDropped: map[string]bool{},
+		recreated: map[[16]byte]bool{}, legacyDone: map[[16]byte]bool{},
 		mcp: mcpservers.New(pool, nil, cfg.Logger), m: cfg.Metrics,
 		remoteAgents: remoteagents.New(pool, nil, cfg.Logger).WithOpener(cfg.Keys).WithURLPolicy(cfg.URLPolicy),
 		plan: gatewayplan.New(gatewayplan.Config{
@@ -533,6 +540,10 @@ type work struct {
 	key      gateway.Key
 	material string
 	keyErr   error
+	// sandboxErr, when set, skips the agent's sandbox work in this pass: prepare could not move its row to this
+	// install's atespace (issue #1548) for a reason that a later pass can fix, such as a provisioner that is not
+	// reachable. The item stays in the pass, so its recorded key stays in the gateway state.
+	sandboxErr error
 	// cfg is the active version's config, for active agents.
 	cfg agentconfig.Config
 	// tools are the MCP tools the active version's grants allow.
@@ -693,6 +704,9 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 		return fmt.Errorf("reconciler: list orgs: %w", err)
 	}
 	workspaces := map[string]string{} // org ID -> workspace, ensured in this pass
+	r.wsMu.Lock()
+	r.recreated = map[[16]byte]bool{} // the orgs whose atespace this pass found made again
+	r.wsMu.Unlock()
 	var (
 		items []*work
 		errs  []error
@@ -708,12 +722,17 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 		// granted holds the agents decided in this pass: true when granted, false when refused. An
 		// agent without an entry (prepare failed, or nothing to do) keeps its stored value.
 		granted := map[pgtype.UUID]bool{}
+		// settled is false when a row of the org may still name its legacy atespace (a failed prepare).
+		settled := true
 		for _, a := range agents {
 			w, err := r.prepare(ctx, org, a, workspaces)
 			if errors.Is(err, errAbortPass) {
 				// prepare aborts only on a database read.
 				r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 				return err
+			}
+			if err != nil || (w != nil && w.sandboxErr != nil) {
+				settled = false
 			}
 			if err != nil || w == nil {
 				if err != nil {
@@ -740,6 +759,9 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 			// The grant itself holds; only the API's view of it is late. The next pass retries.
 			r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 			errs = append(errs, err)
+		}
+		if settled {
+			r.cleanupLegacyWorkspace(ctx, org)
 		}
 	}
 
@@ -1225,7 +1247,16 @@ func (r *Reconciler) prepare(ctx context.Context, org store.ListOrgsToReconcileR
 		w.sb = sb
 		if r.cfg.InstallOwner != "" && !execution.OwnsWorkspace(r.cfg.InstallOwner, sb.Workspace) {
 			if err := r.rehome(ctx, w, workspaces); err != nil {
-				return nil, err
+				if errors.Is(err, execution.ErrForeign) {
+					// Another install owns this install's atespace: the row is in error with ForeignReason.
+					return nil, err
+				}
+				// The move can work on a later pass (the provisioner is not reachable, say). The item stays in
+				// the pass with its recorded key, so the gateway state keeps the key: an item left out would
+				// revoke it by omission. Only the sandbox work waits. An abort of the pass would keep the key
+				// too, but it would also hold every other org's gateway changes (a revoked key of an archived
+				// agent among them) for as long as the provisioner is down.
+				w.sandboxErr = err
 			}
 		}
 	case errors.Is(err, pgx.ErrNoRows):
@@ -1382,9 +1413,14 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 	}
 	if recorded.Workspace == name && recorded.WorkspaceID != "" && ws.ID != "" && recorded.WorkspaceID != ws.ID {
 		// The atespace was deleted and made again under the same name: its actors are gone and a new atespace
-		// can inherit grants (upstream issue 3255, ADR 0128). Say so; the sandboxes that are gone are made again.
+		// can inherit grants (upstream issue 3255, ADR 0128). The reconciler goes on, so a legal re-creation
+		// (an operator deleted the atespace) does not stop the org: the sandboxes that are gone are made again.
+		// It records the event for the operator: the log, the counter and the reason AtespaceRecreated on the
+		// org's sandboxes (recordRow), until each is ready again.
+		r.m.AtespacesRecreated.Inc()
+		r.recreated[org.ID.Bytes] = true
 		r.log.Warn("the atespace of an org has a new UID: it was made again", "org", org.Slug, "atespace", name,
-			"recorded_uid", recorded.WorkspaceID, "uid", ws.ID)
+			"recorded_uid", recorded.WorkspaceID, "uid", ws.ID, "reason", AtespaceRecreatedReason)
 	}
 	if _, err := r.q.UpsertOrgWorkspace(ctx, store.UpsertOrgWorkspaceParams{
 		OrgID: org.ID, Workspace: name, WorkspaceID: ws.ID,
@@ -1414,6 +1450,10 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 }
 
 func (r *Reconciler) reconcileAgent(ctx context.Context, w *work, workspaces map[string]string) error {
+	if w.sandboxErr != nil {
+		// The row still names an atespace of another form (rehome failed in prepare): no sandbox call may use it.
+		return w.sandboxErr
+	}
 	switch w.agent.Status {
 	case store.AgentStatusActive:
 		return r.reconcileActive(ctx, w, workspaces)
@@ -2142,6 +2182,7 @@ func (r *Reconciler) recordState(ctx context.Context, w *work, state store.Sandb
 // recordRow stores the observed sandbox. snapshotAt is the database clock before the call that took the
 // newest snapshot, or NULL when this observation took none (the recorded time then stays).
 func (r *Reconciler) recordRow(ctx context.Context, w *work, state store.SandboxState, phase, msg, reason, hash, generation string, snapshotAt pgtype.Timestamptz) error {
+	reason = r.recreatedReason(w, state, reason)
 	sb, err := r.q.RecordAgentSandbox(ctx, store.RecordAgentSandboxParams{
 		OrgID: w.org.ID, AgentID: w.agent.ID,
 		State: state, Phase: phase, Message: msg, Reason: reason, SpecHash: hash, HomeGeneration: generation,
