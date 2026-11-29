@@ -230,10 +230,12 @@ REL=${REL:-koinon}
 # deny-all gateway config and passes --restore-hold to koinon-gateway, and `set env` clears none of that (ADR 0107).
 # CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/charts/koinon with --version in HELM_ARGS).
 # A hold that the hold block set with `set env` is cleared by unsetting the variable.
-if helm -n "$NS" get values "$REL" --all | grep -q '^restoreHold: true$'; then
+# The values are read first: a failing `helm get values` stops the block (set -e) instead of taking the else branch.
+vals=$(helm -n "$NS" get values "$REL" --all)
+if grep -qE '^restoreHold: "?true"?$' <<<"$vals"; then
   helm upgrade "$REL" "${CHART:?set CHART to the chart this install uses: its restoreHold=true can only be released by helm}" \
     -n "$NS" --reuse-values --set restoreHold=false ${HELM_ARGS:-} --wait --timeout 10m
-else
-  kubectl -n "$NS" set env deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd KOINON_RESTORE_HOLD-
-  kubectl -n "$NS" rollout status deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd --timeout=5m
 fi
+# A hold that both routes set is released by both: unsetting an absent variable changes nothing.
+kubectl -n "$NS" set env deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd KOINON_RESTORE_HOLD-
+kubectl -n "$NS" rollout status deployment/"$REL"-api deployment/"$REL"-reconciler deployment/"$REL"-agentd --timeout=5m
