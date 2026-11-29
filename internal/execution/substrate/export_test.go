@@ -75,3 +75,6 @@ var FrontUnreachable = frontUnreachable
 
 // RepointInvariants is repointInvariants, for the specs of the template invariants of issue #1482.
 var RepointInvariants = repointInvariants
+
+// DialControlConn opens the connection to the control API, as DialControl does, and returns the channel itself.
+var DialControlConn = dialControlConn

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
@@ -137,7 +139,16 @@ func startControl(serving []byte) *fakeRouter {
 	r := &fakeRouter{lis: bufconn.Listen(1 << 16), allowed: map[string]bool{}}
 	cert, err := tlsKeyPair(serving)
 	Expect(err).NotTo(HaveOccurred())
-	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})))
+	srv := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})),
+		// seen holds the :authority of each call, to prove which name the channel sends.
+		grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+			md, _ := metadata.FromIncomingContext(ctx)
+			r.mu.Lock()
+			r.seen = append(r.seen, strings.Join(md.Get(":authority"), ","))
+			r.mu.Unlock()
+			return h(ctx, req)
+		}))
 	healthpb.RegisterHealthServer(srv, health.NewServer())
 	go func() { _ = srv.Serve(r.lis) }()
 	DeferCleanup(srv.Stop)
@@ -338,7 +349,6 @@ var _ = Describe("the control API connection", func() {
 		r := startControl(servers.server(routerName))
 		c, err := substrate.ControlCredentials("", write(dir, "ca.crt", servers.pem))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(c.Info().ServerName).To(BeEmpty())
 		// The chart default: ControlAddr "api.ate-system.svc:443" and no serverName.
 		Expect(r.callAt(ctx, "passthrough:///"+routerName+":443", c)).To(Succeed())
 		// A name that the certificate does not carry still fails.
@@ -352,9 +362,14 @@ var _ = Describe("the control API connection", func() {
 		caFile := write(dir, "ca.crt", servers.pem)
 		c, err := substrate.ControlCredentials(routerName, caFile)
 		Expect(err).NotTo(HaveOccurred())
-		// grpc uses Info().ServerName as the :authority of the channel.
-		Expect(c.Info().ServerName).To(Equal(routerName))
-		Expect(c.Clone().Info().ServerName).To(Equal(routerName))
+		// A set name is the authority of the channel (grpc.WithAuthority), whatever address the channel dials.
+		conn, err := substrate.DialControlConn(substrate.Endpoint{ControlAddr: "passthrough:///10.0.0.1:443", ServerName: routerName, CAFile: caFile},
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return r.lis.DialContext(ctx) }))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
+		_, err = healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.lastSeen()).To(Equal(routerName))
 		Expect(r.callAt(ctx, "passthrough:///10.0.0.1:443", c)).To(Succeed())
 
 		wrong, err := substrate.ControlCredentials("wrong.ate-system.svc", caFile)

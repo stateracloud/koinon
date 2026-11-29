@@ -69,6 +69,10 @@ func dialControlConn(ep Endpoint, opts ...grpc.DialOption) (*grpc.ClientConn, er
 		}
 	}
 	copts := append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)
+	if ep.CAFile != "" && ep.ServerName != "" {
+		// A set name is the authority of the channel; the handshake checks the certificate against it too.
+		copts = append(copts, grpc.WithAuthority(ep.ServerName))
+	}
 	if ep.BearerTokenFile != "" {
 		copts = append(copts, grpc.WithPerRPCCredentials(fileToken{path: ep.BearerTokenFile}))
 	}

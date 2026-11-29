@@ -57,12 +57,10 @@ func (c *controlCreds) ServerHandshake(conn net.Conn) (net.Conn, credentials.Aut
 	return nil, nil, errors.New("substrate: the control credentials are client side only")
 }
 
-// Info names the set server name, so that grpc uses it as the authority of the channel (the :authority header), as
-// grpc's own TLS credentials do.
+// Info names the protocol only. A set server name reaches the channel as its authority through grpc.WithAuthority
+// (dialControlConn), not through ProtocolInfo.ServerName, which grpc deprecates.
 func (c *controlCreds) Info() credentials.ProtocolInfo {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return credentials.ProtocolInfo{SecurityProtocol: "tls", SecurityVersion: "1.2", ServerName: c.serverName}
+	return credentials.ProtocolInfo{SecurityProtocol: "tls"}
 }
 
 func (c *controlCreds) Clone() credentials.TransportCredentials {
