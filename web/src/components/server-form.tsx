@@ -271,7 +271,7 @@ export function ServerForm({ server, actions, onDone, onSaved }: ServerFormProps
               {l.label}
             </label>
           ))}
-          <p className="text-muted-foreground text-xs">The leak guard (ADR 0084) uses this. A server nobody classified counts as every leg, so leave a leg on unless you know the server does not have it.</p>
+          <p className="text-muted-foreground text-xs">The leak guard uses this to decide what the server may receive and return. A server nobody described counts as all of them, so leave a box ticked unless you know the server does not do it.</p>
         </fieldset>
       )}
       {!editing && <p className="text-muted-foreground text-xs">The tools of a new server start in the Ask tier: a human approves each call until you set another tier.</p>}

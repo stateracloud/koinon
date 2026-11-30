@@ -51,7 +51,7 @@ describe('AgentKeepWarm', () => {
   it('says the request is not granted when the operator cap held it back', async () => {
     setup(OrgRole.OWNER, { keepWarm: true, keepWarmGranted: false })
     expect(await screen.findByLabelText('Keep warm')).toBeChecked()
-    expect(screen.getByText(/Requested, not granted\. The operator caps keep-warm sandboxes per organisation/)).toBeInTheDocument()
+    expect(screen.getByText(/Requested, not granted\. This install does not keep a sandbox ready for this agent/)).toBeInTheDocument()
     expect(screen.queryByText(/Granted\. The sandbox stays up/)).not.toBeInTheDocument()
   })
 

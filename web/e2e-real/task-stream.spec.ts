@@ -101,7 +101,7 @@ test('sign in, create an agent and a task, watch the reply stream, approve, run 
   await expect(page.getByRole('list', { name: 'Installation repositories' })).toContainText(repository)
 
   // 4. Agent from the repo-helper template, bound to the repository, activated.
-  // The overview has the "New agent" link; the Main navigation has no Agents link (#1385).
+  // The overview has the "New agent" link (the Agents page has one too).
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview' }).click()
   await page.getByRole('link', { name: 'New agent' }).click()
   // Anchored: "Repo helper (Gitea)" is a template too (old issue 370).
@@ -142,10 +142,19 @@ test('sign in, create an agent and a task, watch the reply stream, approve, run 
     timeout: 5 * 60_000,
   })
   await expect(page.getByRole('region', { name: 'Run costs' })).toContainText('succeeded')
+  // The message box stays at the bottom of the window while the history scrolls (the rc.35 UI pass).
+  await expect(page.getByTestId('composer-pin')).toBeInViewport()
+
+  // The Agents page lists the agent with its one status; the agent page opens on its activity, with this task in it.
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Agents' }).click()
+  const agents = page.getByRole('table', { name: 'Agents' })
+  await expect(agents.getByRole('link', { name: 'Repo helper', exact: true })).toBeVisible()
+  await agents.getByRole('link', { name: 'Repo helper', exact: true }).click()
+  await expect(page.getByRole('list', { name: 'Tasks of Repo helper' }).getByRole('link', { name: title })).toBeVisible()
 
   // 8. The other path (ADR 0126 section 5): a blank agent from the form, saved as an org template,
   // then activated by the admin. It comes last so that the task above has one agent to pick.
-  // The overview has the "New agent" link; the Main navigation has no Agents link (#1385).
+  // The overview has the "New agent" link (the Agents page has one too).
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview' }).click()
   await page.getByRole('link', { name: 'New agent' }).click()
   await page.getByRole('link', { name: /Blank agent/ }).click()
