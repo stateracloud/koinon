@@ -300,6 +300,11 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 			r.legacySettle(it, name, legacyUnproven, legacyResultUnproven, legacyLeftAloneRecheck,
 				"a legacy atespace is left alone: its access policy does not prove that this install owns it; remove it by hand only after you confirm that no live install uses it")
 			return true
+		case errors.Is(err, execution.ErrBorrowed):
+			// An actor was made after the provisioner listed the actors, and borrows a tag. This is not a
+			// verdict on the atespace: a later call deletes that actor first, so back off as for a failure.
+			r.legacyFailed(ctx, it, name, "clean up (a tag is borrowed)", err)
+			return true
 		case err != nil:
 			r.legacyFailed(ctx, it, name, "clean up", err)
 			return true

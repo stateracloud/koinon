@@ -67,9 +67,10 @@ const (
 // stage that still has an object: it deletes up to cleanupBatch of them and returns that stage. The call that finds
 // no object in a stage goes on to the next one in the same call. A tag is never deleted while an actor is left,
 // also one that is still being deleted, and [Provisioner.DeleteTags] checks it too: Substrate v1.0.1 deletes a tag
-// that an actor borrows, and the actor loses its home. A tag whose scope is not the atespace is left alone and
-// fails the clean-up with [execution.ErrUnproven]: another atespace may borrow it. [StepDone] means that this call deleted the atespace, [StepAbsent] that it was
-// not there when the call started. The call is idempotent.
+// that an actor borrows, and the actor loses its home. An actor made after the listing fails the step with
+// [execution.ErrBorrowed] and no tag is deleted. A tag whose scope is not the atespace is left alone and fails the
+// clean-up with [execution.ErrUnproven]: another atespace may borrow it. [StepDone] means that this call deleted the
+// atespace, [StepAbsent] that it was not there when the call started. The call is idempotent.
 //
 // The caller must know that no reconciler can still create an actor in the atespace (the reconciler's fence,
 // ADR 0128 amendment); the provisioner cannot know it, and does not check the database either.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,13 @@ type order struct {
 	ateapiv1.ControlClient
 	mu    sync.Mutex
 	calls []string
+}
+
+// cleanerFunc is a [substrateauthz.LegacyCleaner] from a function.
+type cleanerFunc func(context.Context, string) (substrateauthz.CleanupStep, error)
+
+func (f cleanerFunc) CleanLegacyAtespace(ctx context.Context, name string) (substrateauthz.CleanupStep, error) {
+	return f(ctx, name)
 }
 
 func (o *order) note(s string) { o.mu.Lock(); defer o.mu.Unlock(); o.calls = append(o.calls, s) }
@@ -367,6 +375,36 @@ var _ = Describe("the clean-up of a legacy atespace (issue #1563)", func() {
 			_, err = client("t-rec").CleanLegacyAtespace(ctx, second)
 			Expect(err).To(MatchError(execution.ErrUnproven))
 			Expect(rec.seen()).To(BeEmpty())
+		})
+		It("answers 409 with the borrowed refusal for a borrowed tag, and the client names it borrowed, not foreign", func(ctx SpecContext) {
+			// The step lists the actors before the tags, so an actor that borrows a tag shows only in a race: the
+			// cleaner here gives the error of DeleteTags for it.
+			borrowed := httptest.NewServer((&substrateauthz.Server{
+				Ensurer: prov,
+				Cleaner: cleanerFunc(func(context.Context, string) (substrateauthz.CleanupStep, error) {
+					return "", fmt.Errorf("%w: tag t1 of atespace %s is borrowed by ka-late", execution.ErrBorrowed, legacy)
+				}),
+				Auth:    authFunc(func(context.Context, string) (string, error) { return reconciler, nil }),
+				Callers: []string{reconciler},
+			}).Handler())
+			DeferCleanup(borrowed.Close)
+
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, borrowed.URL+substrateauthz.LegacyAtespacesPath,
+				strings.NewReader(`{"name":"`+legacy+`"}`))
+			Expect(err).NotTo(HaveOccurred())
+			req.Header.Set("Authorization", "Bearer t-rec")
+			resp, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			_ = resp.Body.Close()
+			Expect(resp.StatusCode).To(Equal(http.StatusConflict))
+			Expect(resp.Header.Get(substrateauthz.RefusalHeader)).To(Equal(substrateauthz.RefusalBorrowed))
+
+			c := client("t-rec")
+			c.URL = borrowed.URL
+			_, err = c.CleanLegacyAtespace(ctx, legacy)
+			Expect(err).To(MatchError(execution.ErrBorrowed))
+			Expect(err).NotTo(MatchError(execution.ErrForeign), "a borrowed tag is a short state, not another install")
+			Expect(err).To(MatchError(ContainSubstring("ka-late")))
 		})
 		It("refuses another component and a bad name", func(ctx SpecContext) {
 			fill(ctx, legacy)

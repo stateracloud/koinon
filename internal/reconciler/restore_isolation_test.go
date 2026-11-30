@@ -5,6 +5,7 @@ package reconciler_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -670,6 +671,28 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 				Expect(cl.HasAtespace(legacy)).To(BeFalse())
 			})
 
+			It("backs off a borrowed tag as a failure, not as an atespace left alone, and removes it later (#1560)", func(ctx SpecContext) {
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				a.clean.failOn = map[string]bool{legacy: true}
+				a.clean.failErr = fmt.Errorf("%w: the provisioner answered 409: tag t1 is borrowed by ka-late", execution.ErrBorrowed)
+				run := reconciler.NewLegacyRunForTest()
+				sweep(ctx, a, run)
+				Expect(cl.HasAtespace(legacy)).To(BeTrue())
+				Expect(count(a.m, "error")).To(Equal(1.0))
+				Expect(count(a.m, "foreign")).To(BeZero(), "a borrowed tag is no verdict on the owner")
+				calls := a.clean.calls.Load()
+				sweep(ctx, a, run)
+				Expect(a.clean.calls.Load()).To(Equal(calls), "the org waits for its backoff")
+
+				By("the actor is gone and the backoff has passed")
+				a.clean.failOn, a.clean.failErr = nil, nil
+				now := time.Now().Add(time.Hour)
+				a.r.SetNowForTest(func() time.Time { return now })
+				sweep(ctx, a, run)
+				Expect(cl.HasAtespace(legacy)).To(BeFalse())
+			})
+
 			It("counts and logs only an atespace that this run deleted, not an org that has none", func(ctx SpecContext) {
 				By("a second org never had a legacy atespace")
 				org2, user2 := newOrg(ctx)
@@ -1303,6 +1326,7 @@ type cleanerSpy struct {
 	inner   reconciler.LegacyCleaner
 	calls   atomic.Int64
 	failOn  map[string]bool
+	failErr error         // the error of a call that failOn fails; nil is a 502
 	block   chan struct{} // when set, a call waits for it to close (or for its context)
 	entered chan struct{} // gets one value when a call starts waiting
 	after   func()        // runs after each call that went through
@@ -1324,6 +1348,9 @@ func (c *cleanerSpy) CleanLegacyAtespace(ctx context.Context, name string) (subs
 	c.times = append(c.times, time.Now())
 	c.mu.Unlock()
 	if c.failOn[name] {
+		if c.failErr != nil {
+			return "", c.failErr
+		}
 		return "", errors.New("the provisioner answered 502: Substrate was unreachable")
 	}
 	if c.block != nil {
