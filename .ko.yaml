@@ -11,6 +11,6 @@
 # receive-pack, which are built into core git; it needs no git-http-backend, which distributions ship
 # in a split package. Its bare repositories live under TMPDIR, so the pod must mount a writable
 # emptyDir there (CH5 wiring). Re-pin with: crane digest cgr.dev/chainguard/git:latest
-defaultBaseImage: cgr.dev/chainguard/static@sha256:8658e9eaeb2294fa0e49b0667f7d66b4e21fa7690b8d2a4c30cd1d013ceb9eb7
+defaultBaseImage: cgr.dev/chainguard/static@sha256:599c3cd7597b84aa149c4282beecc8c6d4e1cb5c95dc8d982e70cd0a2a9147a2
 baseImageOverrides:
   github.com/stateracloud/koinon/cmd/koinon-fakegitea: cgr.dev/chainguard/git@sha256:afd883932dfd9fe1c105b854a5bb53e60469137b90a481249fb6633375a1ff1b
