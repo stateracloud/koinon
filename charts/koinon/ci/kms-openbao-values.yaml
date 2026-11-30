@@ -1,11 +1,3 @@
-# SPDX-License-Identifier: Apache-2.0
-# The KEKs wrapped by OpenBao transit (ADR 0085 decision 12): the key-admin Job creates the KEK
-# Secret and adds a second KEK; koinon-api and the reconciler only decrypt. The chart smoke test
-# runs an OpenBao with TLS and Kubernetes auth at this address (and makes the database external,
-# as for every values file).
-openshell:
-  address: openshell.openshell.svc:8080
-  insecure: true
 bootstrapAdmin:
   enabled: false
 secrets:
@@ -42,7 +34,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# RT1 fixtures, the base: remote MCP servers and the escape suite's gateway stand-in in namespace
+# RT1 fixtures, the base: remote MCP servers in namespace
 # koinon-fixtures. See ../README.md. Image names here are bare (rt1-motherduck:dev); an overlay
 # says where they come from, so apply one of the overlays, not this directory:
 #   overlays/kind     images pushed to the local registry, fake secrets  (hack/rt1-fixtures-kind.sh)
@@ -15,7 +15,6 @@ resources:
   - fakecicost.yaml
   - prometheus.yaml
   - searxng.yaml
-  - escape-gateway-standin.yaml
 # SearXNG's settings file, mounted by the searxng Deployment.
 configMapGenerator:
   - name: rt1-searxng-settings

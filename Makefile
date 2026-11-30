@@ -113,7 +113,7 @@ chart-check: ## Lint and render the Helm chart in every mode and validate it wit
 	hack/chart-check.sh
 
 .PHONY: generate
-# The OpenShell and Substrate clients, the agentgateway ExtMcp server and the googleapis ErrorInfo types are generated after buf.gen.yaml, whose clean step
+# The Substrate client, the agentgateway ExtMcp server and the googleapis ErrorInfo types are generated after buf.gen.yaml, whose clean step
 # empties internal/gen and web/src/gen. hack/generate.sh restores those trees when any step fails (#349).
 generate: ## Regenerate protobuf, sqlc and admin API code
 	GO=$(GO) hack/generate.sh
@@ -153,7 +153,7 @@ harness-opencode: ## Build the OpenCode harness image (koinon/sandbox:dev-<hash>
 
 # The substrate overlay (ADR 0119, issue #1087): the harness image plus koinon-guest-front as its
 # entrypoint (the guest API, #1309) and koinon-guest-launcher as the exec prefix of every command. Only the
-# substrate driver uses it; the OpenShell images above do not change.
+# substrate driver uses it; the harness image above does not change.
 .PHONY: guest-launcher
 guest-launcher: ## Build the static guest front and guest launcher for linux/amd64 and linux/arm64 into build/guest-launcher
 	for arch in amd64 arm64; do \
@@ -212,26 +212,19 @@ e2e-commands-check: ## Check the e2e command files (test/e2e/commands) and the s
 	hack/e2e-commands-check.sh
 
 .PHONY: test-e2e-kind
-test-e2e-kind: ## Quickstart e2e and the run-1 story suite on a local kind cluster koinon-e1, OpenShell driver until #1094 (KEEP=1 keeps the cluster)
-	DRIVER=openshell STORIES=1 test/e2e/run.sh
+test-e2e-kind: ## Quickstart e2e and the run-1 story suite on a local kind cluster koinon-e1 (KEEP=1 keeps the cluster)
+	STORIES=1 test/e2e/run.sh
 
 .PHONY: test-e2e-kind-substrate
-test-e2e-kind-substrate: ## Quickstart e2e on kind with execution.driver substrate on the gVisor class (issue #1091; KEEP=1 keeps the cluster; docs/dev/ci.md)
-	DRIVER=substrate ESCAPE_OPENSHELL=0 test/e2e/run.sh
+test-e2e-kind-substrate: ## Quickstart e2e on kind on the gVisor class, the same run as test-e2e-kind without the story pass (issue #1091; KEEP=1 keeps the cluster; docs/dev/ci.md)
+	test/e2e/run.sh
 
 .PHONY: test-fence-kind
 test-fence-kind: ## Prove the Substrate fence on its own throwaway kind cluster (API server ports rule; needs Docker, kind, helm 4; KEEP_CLUSTER=1 keeps it)
 	test/e2e/kind/apiserver-egress.sh
 
-.PHONY: test-e2e-web
-test-e2e-web: ## Browser e2e (Playwright, web/e2e-real) against a real install on kind koinon-e1 (KEEP=1 keeps the cluster)
-	DRIVER=openshell SUITE=web test/e2e/run.sh
-
-# The escape suite (ADR 0025, plan item E2). The admission cases need only envtest and helm; the
-# OpenShell cases need a gateway (KOINON_OPENSHELL_*, see test/escape): `make test-escape-kind` runs
-# them against the one `make dev-kind-up` installs (a bare OpenShell, no Koinon policy), `make test-escape`
-# against any other (export KOINON_ESCAPE_CLUSTER_DNS, _API and _INTERNAL from that cluster, else the DNS and deny specs skip). The kind e2e runs them too, against the chart install with its sandbox policy live
-# (test/e2e/escape-openshell.sh, #109).
+# The escape suite (ADR 0025, plan item E2). The admission cases need only envtest and helm; the live Substrate cases
+# need a cluster you point it at (`make test-escape-substrate`, docs/dev/escape-substrate.md).
 ENVTEST_K8S_VERSION ?= 1.37.0
 SETUP_ENVTEST       ?= $(GO) run sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.2
 # KOINON_ENVTEST_ASSETS=<dir> skips setup-envtest: hack/lane-gates.sh finds the assets once with
@@ -272,20 +265,11 @@ test-chart-smoke: ## Start the chart's rendered Jobs and Deployments as containe
 		$(GO) run ./hack/testverdict -reports reports/chartsmoke -name chart-smoke$(CHART_SMOKE_LABEL) -expect docker,envtest,volumecopy ./test/chartsmoke || rc=1; \
 		exit $$rc; }
 
-.PHONY: test-escape
-test-escape: ## Run the escape suite's OpenShell cases against a gateway you point it at (KOINON_OPENSHELL_*; export KOINON_ESCAPE_CLUSTER_DNS, _API and _INTERNAL from that cluster, else the DNS and deny specs skip)
-	@test -n "$$KOINON_OPENSHELL_ENDPOINT" || { echo "set KOINON_OPENSHELL_* (see test/escape)"; exit 1; }
-	$(GO) test -count=1 -v -timeout 20m ./test/escape/ -ginkgo.label-filter=openshell
-
 .PHONY: test-escape-substrate
 test-escape-substrate: ## Qualify one Substrate isolation tier (default hardened = gVisor) on a cluster you point it at (KOINON_ESCAPE_SUBSTRATE_*; runbook: docs/dev/escape-substrate.md)
 	assets="$(envtest_assets)" && test -n "$$assets" && \
 		KOINON_ESCAPE_DRIVER=substrate KOINON_REQUIRE=$${KOINON_REQUIRE:+$$KOINON_REQUIRE,}escape-cluster-ips,host-kernel,substrate-targets,substrate-snapshots,envtest KUBEBUILDER_ASSETS="$$assets" \
 		$(GO) test -count=1 -v -timeout 45m ./test/escape/ -ginkgo.label-filter=substrate -ginkgo.timeout=40m
-
-.PHONY: test-escape-kind
-test-escape-kind: ## Run the escape suite's OpenShell cases on the kind-koinon-dev gateway (after make dev-kind-up; runc, Kata cases skip; the kind e2e runs them against the chart install)
-	CLUSTER=$(DEV_KIND_CLUSTER) test/escape/kind.sh
 
 # Dev loop (ADR 0039, docs/dev/loop.md). `make dev` picks the profile from the kube context:
 # kind-koinon-dev after `make dev-kind-up`, or a cluster of yours listed in hack/dev/local.yaml.
@@ -300,8 +284,8 @@ load-gateway: ## Gateway load suite (issue 280): cloud only, never in CI or `mak
 	hack/load-gateway.sh $(LOAD_ARGS)
 
 .PHONY: dev-kind-up
-dev-kind-up: ## Create the kind cluster kind-koinon-dev with Koinon's prerequisites (CNPG, Agent Sandbox, OpenShell)
-	CLUSTER=$(DEV_KIND_CLUSTER) DRIVER=openshell test/e2e/kind/up.sh
+dev-kind-up: ## Create the kind cluster kind-koinon-dev with Koinon's prerequisites (kube-network-policies, CNPG; install Substrate next: docs/dev/substrate-install.md)
+	CLUSTER=$(DEV_KIND_CLUSTER) test/e2e/kind/up.sh
 
 .PHONY: dev-kind-down
 dev-kind-down: ## Delete the kind cluster kind-koinon-dev

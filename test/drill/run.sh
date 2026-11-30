@@ -93,10 +93,19 @@ trap cleanup EXIT
 
 step() { echo "== $(date -u +%H:%M:%SZ) $*"; }
 
+
 if [[ $SKIP_UP != 1 ]]; then
   step "prerequisites (kind/up.sh)"
-  # The drill runs two installs on one cluster, so it stays on OpenShell until #1565 and #1094.
-  CLUSTER="$CLUSTER" DRIVER=openshell "$root/test/e2e/kind/up.sh" 2>&1 | tee "$OUT/up.log"
+  # The drill ran two installs on one cluster with an OpenShell gateway each. #1094 removed that driver. The base values
+  # (test/e2e/kind/koinon-values.yaml) are Substrate values now, and two installs share one Substrate control plane (ate-system), so the
+  # drill needs its own Substrate topology: it installs Substrate once (test/e2e/kind/substrate.sh, as test/e2e/run.sh does) and
+  # gives each install its worker namespace. That redesign is not done (follow-up of #1094; #1565). Until then the run stops here
+  # instead of installing a chart that cannot start. DRILL_SUBSTRATE_READY=1 is for the redesign's own work.
+  [[ ${DRILL_SUBSTRATE_READY:-0} == 1 ]] || {
+    echo "test/drill/run.sh: the drill has no Substrate topology yet (#1094 removed the OpenShell driver it ran on; see #1565)" >&2
+    exit 1
+  }
+  CLUSTER="$CLUSTER" "$root/test/e2e/kind/up.sh" 2>&1 | tee "$OUT/up.log"
 fi
 if [[ $created_cluster == 1 ]]; then
   kind get kubeconfig --name "$CLUSTER" >"$kubeconfig"

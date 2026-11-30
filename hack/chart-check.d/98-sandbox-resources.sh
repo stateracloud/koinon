@@ -25,6 +25,8 @@ sbx=(
   --set sandbox.resources.bounds.memory.request.min=256Mi
   --set sandbox.resources.bounds.memory.limit.max=16Gi
   --set sandbox.resources.memoryRequestEqualsLimit=false
+  --set execution.substrate.workerPool.resources.limits.cpu=8
+  --set execution.substrate.workerPool.resources.limits.memory=24Gi
 )
 has "an override of the default CPU renders" 'cpu: \{request: "500m", limit: "3"\}' "${sbx[@]}" --show-only $cfg
 has "an override of the default memory renders" 'memory: \{request: "2Gi", limit: "3Gi"\}' "${sbx[@]}" --show-only $cfg
@@ -44,12 +46,12 @@ if render --set sandbox.resources.default.gpu.limit=1 >/dev/null 2>&1; then fail
 render >/dev/null 2>&1 || fail "the default sandbox.resources values must render"
 
 # Memory limit maximum above the request maximum: refused with the rule on, accepted with it off.
-if sres_msg=$(render --set sandbox.resources.bounds.memory.limit.max=16Gi --set sandbox.resources.memoryRequestEqualsLimit=true 2>&1); then
+if sres_msg=$(render --set sandbox.resources.bounds.memory.limit.max=16Gi --set sandbox.resources.memoryRequestEqualsLimit=true --set execution.substrate.workerPool.resources.limits.memory=24Gi 2>&1); then
 	fail "memory.limit.max=16Gi with memoryRequestEqualsLimit=true must fail the render"
 fi
 grep -Fq 'memoryRequestEqualsLimit=true limit.max "16Gi" is above request.max "8Gi"' <<<"$sres_msg" ||
 	fail "the memoryRequestEqualsLimit refusal does not name the values: $(head -c 300 <<<"$sres_msg")"
-render --set sandbox.resources.bounds.memory.limit.max=16Gi --set sandbox.resources.memoryRequestEqualsLimit=false >/dev/null 2>&1 ||
+render --set sandbox.resources.bounds.memory.limit.max=16Gi --set sandbox.resources.memoryRequestEqualsLimit=false --set execution.substrate.workerPool.resources.limits.memory=24Gi --set execution.substrate.workerPool.resources.limits.cpu=8 --set sandbox.resources.bounds.cpu.limit.max=6 >/dev/null 2>&1 ||
 	fail "memory.limit.max=16Gi with memoryRequestEqualsLimit=false must render"
 
 # A limit range that starts below the request minimum: refused for memory and for cpu.

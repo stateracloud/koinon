@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# The Substrate parts of the kind e2e (issue #1091, epic #1082). test/e2e/run.sh calls it with DRIVER=substrate; kind/up.sh
-# DRIVER=substrate creates the cluster without OpenShell first. Every kubectl and helm call names --context kind-$CLUSTER.
+# The Substrate parts of the kind e2e (issue #1091, epic #1082). test/e2e/run.sh calls it; kind/up.sh
+# creates the cluster first. Every kubectl and helm call names --context kind-$CLUSTER.
 #
 #   substrate.sh harness   build the substrate overlay of the harness image (make harness-substrate-opencode's
 #                          Dockerfile: the guest front and the launcher), push it to the local registry as

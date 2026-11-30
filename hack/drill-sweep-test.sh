@@ -16,8 +16,8 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 cat >"$tmp/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
-# fake kubectl: namespaces live in $FAKE_DIR/ns-run ("<name> <phase>" per line); the OpenShell label
-# selector finds nothing. `delete namespace` empties the file unless FAKE_STUCK=1 (a finalizer holds it,
+# fake kubectl: namespaces live in $FAKE_DIR/ns-run ("<name> <phase>" per line); the sweep
+# label is the drill run. `delete namespace` empties the file unless FAKE_STUCK=1 (a finalizer holds it,
 # the phase becomes Terminating); FAKE_GONE_AFTER=N makes the namespace go after N more `get` calls.
 echo "kubectl $*" >>"$FAKE_DIR/calls"
 args=" $* "
@@ -83,11 +83,11 @@ grep -q 'koinon-drill-abc1 Terminating' "$tmp/out"; check "the failure names the
 # A namespace that goes after a few polls is waited for.
 reset "koinon-drill-abc1 Active"
 FAKE_GONE_AFTER=2 SWEEP_TIMEOUT=20 "$script" abc1 --context c1 >"$tmp/out" 2>&1; check "sweep waits for a Terminating namespace that goes" $?
-# One discovery poll plus at least two wait polls of the label selector (the OpenShell lookups do not count).
+# One discovery poll plus at least two wait polls of the label selector.
 (($(grep -c 'get namespace -l koinon.dev/drill-run=' "$tmp/calls") > 2)); check "the sweep polled the label more than once" $?
 
 # One failed poll is "not gone yet": the sweep goes on and exits 0 once a later poll shows nothing.
-for on in koinon.dev/drill-run= openshell.ai/gateway-id=; do
+for on in koinon.dev/drill-run=; do
 	reset "koinon-drill-abc1 Active"
 	rc=0; FAKE_FAIL_POLLS=1 FAKE_FAIL_ON=$on SWEEP_TIMEOUT=20 "$script" abc1 --context c1 >"$tmp/out" 2>&1 || rc=$?
 	((rc == 0)); check "sweep survives one failed poll ($on)" $?

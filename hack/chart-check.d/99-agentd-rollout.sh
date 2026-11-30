@@ -17,7 +17,7 @@ done
 # One replica: no budget (it would block every node drain). Two or more: one pod unavailable at a time.
 # The agentgateway MCP driver: koinon-gateway (the default driver) has a budget of its own, checked in
 # 53-koinon-mcp-gateway.sh.
-pdb() { render --set gateway.mcp.driver=agentgateway "$@" | awk 'BEGIN{RS="\n---\n"} /kind: PodDisruptionBudget/'; }
+pdb() { render "$@" | awk 'BEGIN{RS="\n---\n"} /kind: PodDisruptionBudget/ && /component: agentd/'; }
 [[ -z $(pdb) ]] || fail "no PodDisruptionBudget with agentd.replicas=1"
 pdb2=$(pdb --set agentd.replicas=2)
 grep -q 'maxUnavailable: 1' <<<"$pdb2" || fail "agentd PodDisruptionBudget with replicas=2 sets maxUnavailable 1"

@@ -15,7 +15,7 @@ Resource limits of the Substrate worker namespace (execution.substrate.workerNam
 The chart owns the namespace (substrate-workernamespace.yaml), so the chart owns these objects.
 Cluster-scoped objects: the guard policy and its binding. Native Kubernetes objects only, no CNI or CRD feature.
 */ -}}
-{{- if and (eq (include "koinon.substrate" .) "true") .Values.execution.substrate.workerLimits.enabled }}
+{{- if .Values.execution.substrate.workerLimits.enabled }}
 {{- $l := .Values.execution.substrate.workerLimits }}
 {{- $ns := .Values.execution.substrate.workerNamespace }}
 {{- range $k, $_ := ($l.quota.hard | default dict) }}

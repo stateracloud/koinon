@@ -109,16 +109,16 @@ rewritten by koinon.imageRef.
 {{- end }}
 
 {{/*
-Harness image reference: koinon.harnessImage (list $ $f.image). Like koinon.image, but with execution.driver=substrate
-the default repository "sandbox" becomes "sandbox-substrate", the harness image with the guest server and the
-guest launcher (release job harness-substrate, issue #1087). The substrate driver runs the guest server as the
+Harness image reference: koinon.harnessImage (list $ $f.image). Like koinon.image, but the default
+repository "sandbox" becomes "sandbox-substrate", the harness image with the guest server and the
+guest launcher (release job harness-substrate, issue #1087). The Substrate driver runs the guest server as the
 actor's process, so the plain harness image cannot serve it. Any other repository is used as set. The digest of
 the entry must be the digest of the image it names.
 */}}
 {{- define "koinon.harnessImage" -}}
 {{- $ctx := index . 0 -}}
 {{- $img := index . 1 -}}
-{{- if and (eq (include "koinon.substrate" $ctx) "true") (eq $img.repository "sandbox") }}
+{{- if eq $img.repository "sandbox" }}
 {{- $img = set (deepCopy $img) "repository" "sandbox-substrate" }}
 {{- end }}
 {{- include "koinon.image" (list $ctx $img) }}
@@ -167,25 +167,6 @@ imagePullSecrets:
   - name: {{ . }}
 {{- end }}
 {{- end }}
-{{- end }}
-
-{{/*
-The images OpenShell's supervisor pods may run, as JSON (the sandbox admission policy's pin):
-sandboxPolicy.supervisorImages, or when that is empty OpenShell 0.1.7's own default, rewritten by
-koinon.imageRef so that a mirror needs no extra setting. An explicit list is used as written.
-*/}}
-{{- define "koinon.supervisorImages" -}}
-{{- if .Values.sandboxPolicy.supervisorImages -}}
-{{- .Values.sandboxPolicy.supervisorImages | toJson -}}
-{{- else -}}
-{{- list (include "koinon.imageRef" (list . "ghcr.io/nvidia/openshell/supervisor:0.1.7")) | toJson -}}
-{{- end -}}
-{{- end }}
-
-{{/* "true" when sandboxes will pull through a mirror or with credentials: the preflight then checks OpenShell's pull-secret setting. */}}
-{{- define "koinon.expectSandboxPullSecrets" -}}
-{{- $g := .Values.global | default dict -}}
-{{- if or (include "koinon.pullSecretNames" . | fromJsonArray) $g.imageRegistry $g.registryMirrors -}}true{{- end -}}
 {{- end }}
 
 {{/* Name of the CNPG Cluster. */}}
@@ -265,8 +246,8 @@ by koinon.dbVolume).
 {{- end }}
 
 {{/*
-agentgateway's Service as sandboxes reach it: fully qualified, because OpenShell's policy DNS
-resolves names without search domains (koinon-gateway.koinon.svc is NXDOMAIN there).
+koinon-gateway's Service as sandboxes reach it: fully qualified, so that it resolves without the
+search domains of the pod (the guest's resolver may have none).
 */}}
 {{- define "koinon.gatewayHost" -}}
 {{- printf "%s.%s.svc.%s" (include "koinon.componentName" (list . "gateway")) .Release.Namespace (.Values.clusterDomain | default "cluster.local") -}}
@@ -282,12 +263,10 @@ resolves names without search domains (koinon-gateway.koinon.svc is NXDOMAIN the
 {{- if eq .Values.gateway.mcp.driver "koinon" }}true{{ end -}}
 {{- end }}
 
-{{/* The model driver. gateway.model.driver when set; empty means koinon with execution.driver=substrate (only
-koinon-gateway checks the actor JWT, issue #1489, ADR 0097 amendment of 2026-11-27) and agentgateway otherwise. */}}
+{{/* The model driver. gateway.model.driver when set; empty means koinon (only koinon-gateway checks the actor
+JWT, issue #1489, ADR 0097 amendment of 2026-11-27). */}}
 {{- define "koinon.modelDriver" -}}
-{{- if .Values.gateway.model.driver }}{{ .Values.gateway.model.driver }}
-{{- else if eq (include "koinon.substrate" .) "true" }}koinon
-{{- else }}agentgateway{{ end -}}
+{{- .Values.gateway.model.driver | default "koinon" -}}
 {{- end }}
 
 {{/* True when koinon-gateway serves the model path (see koinon.modelDriver). Empty otherwise. */}}
@@ -316,42 +295,14 @@ true
 {{- printf "http://%s:%d" (include "koinon.mcpGatewayHost" .) (int .Values.gateway.mcp.koinon.egress.port) -}}
 {{- end }}
 
-{{/* The Secret with the actor token key (ensure-secrets kind ed25519-key): key, the seed (koinon-agentd only), and public.pem (koinon-gateway only). */}}
-{{- define "koinon.actorTokenKeyName" -}}
-{{- .Values.gateway.mcp.koinon.egress.actorToken.existingSecret | default (include "koinon.componentName" (list . "actor-token-key")) -}}
-{{- end }}
-
 {{/*
-Which verifier checks the actor token of the egress listener (ADR 0120, amendment of issue #1386, item 4). Until #1094
-removes the OpenShell driver, the execution driver selects it:
-- koinon.ed25519ActorToken: openshell. koinon-agentd signs with the Ed25519 seed and writes the interim token file into
-  the guest; the gateway verifies with the public key. Exit: #1386 PR B, after #1094, removes it.
-- koinon.substrateActorJWT: substrate. atenet-egress adds a token that ateapi mints, outside the guest; the gateway
-  verifies it against Substrate's issuer (ate-idp-server). No Ed25519 key exists, and agentd signs nothing.
-*/}}
-{{- define "koinon.ed25519ActorToken" -}}
-{{- if and (include "koinon.egressListener" .) (ne (include "koinon.substrate" .) "true") -}}
-true
-{{- end -}}
-{{- end }}
-
-{{/* Substrate: koinon-gateway checks the actor JWT on the model, MCP and egress listeners (issue #1489). */}}
-{{- define "koinon.substrateActorJWT" -}}
-{{- if eq (include "koinon.substrate" .) "true" -}}
-true
-{{- end -}}
-{{- end }}
-
-{{/*
-The verifier flags of a koinon-gateway pod on Substrate (issue #1489). The audience of each listener is fixed in the
-binary (actortoken.AudienceModel, AudienceMCP, AudienceEgress), so the chart names only the issuer and its CA.
+The verifier flags of a koinon-gateway pod (issue #1489): koinon-gateway checks the actor JWT on the model, MCP and
+egress listeners. The audience of each listener is fixed in the binary (actortoken.AudienceModel, AudienceMCP,
+AudienceEgress), so the chart names only the issuer and its CA.
 */}}
 {{- define "koinon.substrateActorJWTArgs" -}}
-{{- if include "koinon.substrateActorJWT" . -}}
-- --actor-token-verifier=substrate
 - {{ printf "--actor-jwt-issuer=%s" (include "koinon.substrateActorJWTIssuer" .) | quote }}
 - --actor-jwt-ca-file={{ include "koinon.substrateActorJWTCADir" . }}/ca.crt
-{{- end }}
 {{- end }}
 
 {{/*
@@ -372,7 +323,6 @@ which adds the actor JWT. A pod that skips that hop, a sandbox pod included, get
 
 {{/* The egress rule of a koinon-gateway pod to Substrate's issuer (ate-idp-server), for its key set. */}}
 {{- define "koinon.substrateIdPEgress" -}}
-{{- if include "koinon.substrateActorJWT" . -}}
 {{- $aj := .Values.execution.substrate.actorJwt }}
 {{- $idpSel := $aj.idpPodSelector | default dict }}
 {{- if not (or $idpSel.matchLabels $idpSel.matchExpressions) }}
@@ -389,7 +339,6 @@ which adds the actor JWT. A pod that skips that hop, a sandbox pod included, get
         {{- toYaml $idpSel | nindent 8 }}
   ports:
     - {port: {{ int $aj.idpPort }}, protocol: TCP}
-{{- end }}
 {{- end }}
 
 {{/* The model gateway's Service, fully qualified like koinon.gatewayHost. */}}
@@ -418,11 +367,9 @@ https://idp.<execution.substrate.namespace>.svc (ate-setup actorJWT.issuer; the 
 
 {{/* The CA bundle that verifies the issuer's TLS certificate: public certificates only, never a key. */}}
 {{- define "koinon.substrateActorJWTCAVolumeMount" -}}
-{{- if include "koinon.substrateActorJWT" . -}}
 - name: substrate-idp-ca
   mountPath: {{ include "koinon.substrateActorJWTCADir" . }}
   readOnly: true
-{{- end }}
 {{- end }}
 
 {{/*
@@ -432,7 +379,6 @@ file in step with the bundle, so a CA rotation needs no chart change. execution.
 replaces it, for an issuer that a different CA signs (an issuer outside the cluster).
 */}}
 {{- define "koinon.substrateActorJWTCAVolume" -}}
-{{- if include "koinon.substrateActorJWT" . -}}
 {{- $ca := .Values.execution.substrate.actorJwt.ca }}
 - name: substrate-idp-ca
   projected:
@@ -453,7 +399,6 @@ replaces it, for an issuer that a different CA signs (an issuer outside the clus
           {{- end }}
           path: ca.crt
       {{- end }}
-{{- end }}
 {{- end }}
 
 {{/* The URL koinon-api sends approved MCP calls to. */}}
@@ -709,14 +654,6 @@ internal/catalog/urlpolicy.go). The same value builds the full Service names els
 {{- end }}
 
 {{/*
-The OpenShell gateway's host:port. The reconciler and agentd refuse to start without it, so the
-chart refuses to render without it (the install would otherwise end in crash-looping pods).
-*/}}
-{{- define "koinon.openshellAddress" -}}
-{{- required "openshell.address is required: set it to the OpenShell gateway's host:port, for example openshell.openshell.svc:8080" .Values.openshell.address -}}
-{{- end }}
-
-{{/*
 koinon.substrate.apiServerEgress is the one egress rule that lets a fenced control pod reach the Kubernetes API
 server (ADR 0120 section 2, amendment 10, issue 1172). It names TCP ports and NO destination, so the peer is any
 address. NetworkPolicy has no CNI-neutral peer for the API server: an ipBlock for the Service address or the
@@ -731,33 +668,6 @@ render. Only the pods that call the API server use this rule; worker pods never 
 {{- range $ports }}
     - {port: {{ . }}, protocol: TCP}
 {{- end }}
-{{- end }}
-
-{{- define "koinon.substrate" -}}
-{{- eq (include "koinon.driver" .) "substrate" -}}
-{{- end }}
-
-{{/*
-The execution driver: execution.driver, or substrate when it is empty (the default since #1093). An empty value
-with openshell.address set fails in koinon.validate: it is an OpenShell install from before #1093 that must say so.
-*/}}
-{{- define "koinon.driver" -}}
-{{- .Values.execution.driver | default "substrate" -}}
-{{- end }}
-
-{{/*
-koinon.featureOn (list $ "<key>"): "true" or "false" for sandboxObserver, sandboxNetworkPolicy or sandboxLimitRange.
-An explicit <key>.enabled wins. Unset (null, the default) is on with the OpenShell driver, as before #1093, and off
-with Substrate, which refuses all three.
-*/}}
-{{- define "koinon.featureOn" -}}
-{{- $root := index . 0 -}}
-{{- $v := index (index $root.Values (index . 1) | default dict) "enabled" -}}
-{{- if kindIs "invalid" $v -}}
-{{- ne (include "koinon.substrate" $root) "true" -}}
-{{- else -}}
-{{- $v -}}
-{{- end -}}
 {{- end }}
 
 {{/*
@@ -790,7 +700,7 @@ per-actor overhead of the class. Substrate v1.0.1 (20778a6d):
 
 {{- define "koinon.substrate.workerPoolImage" -}}
 {{- $p := .Values.execution.substrate.workerPool -}}
-{{- if and (eq (include "koinon.substrate" .) "true") $p.enabled -}}
+{{- if $p.enabled -}}
 {{- $img := $p.workerImage -}}
 {{- if not $img -}}
 {{- $img = printf "%s/ateworker-%s:%s" (include "koinon.substrate.pinnedImageRepo" .) $p.sandboxClass (include "koinon.substrate.pinnedVersion" .) -}}
@@ -843,7 +753,7 @@ execution.substrate.imageCache.enabled. The cache is a Zot pull-through registry
 image source of the node agent, and the driver rewrites the registry host of every actor image to it.
 */}}
 {{- define "koinon.imageCache" -}}
-{{- if and (eq (include "koinon.substrate" .) "true") .Values.execution.substrate.imageCache.enabled -}}true{{- end -}}
+{{- if .Values.execution.substrate.imageCache.enabled -}}true{{- end -}}
 {{- end }}
 
 {{- define "koinon.imageCache.name" -}}
@@ -890,13 +800,9 @@ execution.substrate.imageMirrors. The two together fail the render, because the 
 {{- $entries | toJson -}}
 {{- end }}
 
-{{/* The namespaces whose pods may reach the gateway's model port: OpenShell's sandbox namespaces, or with the substrate driver the namespace atenet runs in. */}}
+{{/* The namespaces whose pods may reach the gateway's model port: the namespace atenet runs in. */}}
 {{- define "koinon.sandboxClientNamespaceSelector" -}}
-{{- if eq (include "koinon.substrate" .) "true" -}}
 {{- toYaml .Values.execution.substrate.gatewayClientNamespaceSelector -}}
-{{- else -}}
-{{- toYaml .Values.sandboxPolicy.namespaceSelector -}}
-{{- end -}}
 {{- end }}
 
 {{- define "koinon.substrateTokenDir" -}}
@@ -916,9 +822,8 @@ actor template carries only the public key.
 /secrets/substrate-guest-key/key
 {{- end }}
 
-{{/* ateapi's token and CA, and the guest API key, for the components that call Agent Substrate (execution.driver=substrate). */}}
+{{/* ateapi's token and CA, and the guest API key, for the components that call Agent Substrate . */}}
 {{- define "koinon.substrateVolumeMount" -}}
-{{- if eq (include "koinon.substrate" .) "true" -}}
 - name: substrate-token
   mountPath: {{ include "koinon.substrateTokenDir" . }}
   readOnly: true
@@ -928,7 +833,6 @@ actor template carries only the public key.
 - name: substrate-ca
   mountPath: /etc/koinon/substrate-ca
   readOnly: true
-{{- end }}
 {{- end }}
 
 {{/*
@@ -962,7 +866,7 @@ The provisioner (ADR 0128): "true" with execution.driver=substrate and execution
 ServiceAccount is the only Koinon principal that holds a global role in Substrate.
 */}}
 {{- define "koinon.provisioner" -}}
-{{- if and (eq (include "koinon.substrate" .) "true") .Values.execution.substrate.provisioner.enabled -}}true{{- end -}}
+{{- if .Values.execution.substrate.provisioner.enabled -}}true{{- end -}}
 {{- end }}
 
 {{- define "koinon.provisionerTokenDir" -}}
@@ -1003,15 +907,12 @@ it: the allow-list has the agentd ServiceAccount and no other Koinon pod, becaus
 {{- end }}
 
 {{- define "koinon.substrateRouterVolumeMount" -}}
-{{- if eq (include "koinon.substrate" .) "true" -}}
 - name: substrate-router
   mountPath: {{ include "koinon.substrateRouterDir" . }}
   readOnly: true
 {{- end }}
-{{- end }}
 
 {{- define "koinon.substrateRouterVolume" -}}
-{{- if eq (include "koinon.substrate" .) "true" -}}
 - name: substrate-router
   projected:
     sources:
@@ -1026,10 +927,8 @@ it: the allow-list has the agentd ServiceAccount and no other Koinon pod, becaus
               podcert.ate.dev/canarying: live
           path: router-ca.pem
 {{- end }}
-{{- end }}
 
 {{- define "koinon.substrateVolume" -}}
-{{- if eq (include "koinon.substrate" .) "true" -}}
 - name: substrate-token
   projected:
     sources:
@@ -1046,24 +945,6 @@ it: the allow-list has the agentd ServiceAccount and no other Koinon pod, becaus
         path: key
 - name: substrate-ca
   {{- include "koinon.substrateCAVolumeSource" . | nindent 2 }}
-{{- end }}
-{{- end }}
-
-{{/* OpenShell client certificate for components that call the OpenShell gateway. */}}
-{{- define "koinon.openshellVolumeMount" -}}
-{{- if .Values.openshell.clientTLSSecret -}}
-- name: openshell-tls
-  mountPath: /etc/koinon/openshell-tls
-  readOnly: true
-{{- end }}
-{{- end }}
-
-{{- define "koinon.openshellVolume" -}}
-{{- if .Values.openshell.clientTLSSecret -}}
-- name: openshell-tls
-  secret:
-    secretName: {{ .Values.openshell.clientTLSSecret }}
-{{- end }}
 {{- end }}
 
 {{/*
@@ -1114,23 +995,20 @@ koinon.ensureSecrets. Roles and the bootstrap admin that come from an existing S
 {{- if and (include "koinon.imageCache" .) (not .Values.execution.substrate.imageCache.tls.existingSecret) -}}
 {{- $specs = append $specs (dict "name" (include "koinon.imageCache.tlsSecret" .) "type" "kubernetes.io/tls" "kind" "tls" "dnsNames" (include "koinon.imageCache.dnsNames" . | fromJsonArray) "labels" (fromYaml (include "koinon.generatedLabels" (list . "imagecache")))) -}}
 {{- end -}}
-{{- if and (eq (include "koinon.substrate" .) "true") (not .Values.execution.substrate.guestKey.existingSecret) -}}
+{{- if not .Values.execution.substrate.guestKey.existingSecret -}}
 {{- $specs = append $specs (dict "name" (include "koinon.substrateGuestKeyName" .) "type" "Opaque" "kind" "ed25519-key" "labels" (fromYaml (include "koinon.generatedLabels" (list . "reconciler")))) -}}
 {{- end -}}
 {{- if not .Values.installMark.existingSecret -}}
 {{- $specs = append $specs (dict "name" (include "koinon.installMarkName" .) "type" "Opaque" "kind" "bearer-token" "labels" (fromYaml (include "koinon.generatedLabels" (list . "reconciler")))) -}}
-{{- end -}}
-{{- if and (include "koinon.ed25519ActorToken" .) (not .Values.gateway.mcp.koinon.egress.actorToken.existingSecret) -}}
-{{- $specs = append $specs (dict "name" (include "koinon.actorTokenKeyName" .) "type" "Opaque" "kind" "ed25519-key" "labels" (fromYaml (include "koinon.generatedLabels" (list . "agentd")))) -}}
 {{- end -}}
 {{- $specs | toJson -}}
 {{- end }}
 
 {{/*
 The Secret with this install's mark (issue 461): a random value, key "token", that the hook Job generates once
-and never changes. koinon-reconciler and koinon-agentd label every OpenShell object they make with a hash of it
+and never changes. koinon-reconciler and koinon-agentd label every sandbox object they make with a hash of it
 and refuse an object that carries another install's. It is deliberately not in Postgres: a restored database
-next to the live install, on the same gateway, must not share it. It is not a credential (only its hash leaves
+next to the live install, on the same Substrate, must not share it. It is not a credential (only its hash leaves
 the pod), but it is a Secret so that it is not rendered into a manifest or a ConfigMap.
 */}}
 {{- define "koinon.installMarkName" -}}
@@ -1540,32 +1418,6 @@ eks.amazonaws.com/role-arn: {{ . | quote }}
 {{- end }}
 
 {{/*
-The sandbox observer's ClusterRole (ADR 0078), named <namespace>-<fullname>-sandbox-observer like the
-sandbox policies. The reconciler's RoleBinding to it in each workspace namespace has the same name.
-*/}}
-{{- define "koinon.observerRole" -}}
-{{- printf "%s-%s-sandbox-observer" .Release.Namespace (include "koinon.fullname" .) -}}
-{{- end }}
-
-{{/*
-The sandbox default-deny NetworkPolicy (spike 8.15, ADR 0045), named
-<namespace>-<fullname>-sandbox-default-deny like the sandbox policies. The reconciler
-creates one of this name in each workspace namespace.
-*/}}
-{{- define "koinon.sandboxDefaultDeny" -}}
-{{- printf "%s-%s-sandbox-default-deny" .Release.Namespace (include "koinon.fullname" .) -}}
-{{- end }}
-
-{{/*
-The sandbox LimitRange (#76, ADR 0083 follow-up), named
-<namespace>-<fullname>-sandbox-limitrange like the sandbox policies. The reconciler
-creates one of this name in each workspace namespace.
-*/}}
-{{- define "koinon.sandboxLimitRange" -}}
-{{- printf "%s-%s-sandbox-limitrange" .Release.Namespace (include "koinon.fullname" .) -}}
-{{- end }}
-
-{{/*
 koinon.quantity turns a Kubernetes quantity (250m, 2, 1.5Gi, 512M, 1e3) into a float64 in base units, so
 koinon.validate can compare two of them. An empty string gives -1 (a bound that is not set); text that
 is not a quantity fails the render with the same view as koinon-api would give at start. The grammar is
@@ -1662,30 +1514,6 @@ that of k8s resource.ParseQuantity: a render must never refuse a value the binar
 {{- if and .Values.secrets.kek.kms.keyAdmin.activateIfNoActive (not .Values.secrets.kek.kms.keyAdmin.addKey) }}
 {{- fail "secrets.kek.kms.keyAdmin.activateIfNoActive needs secrets.kek.kms.keyAdmin.addKey: the new ID it makes active" }}
 {{- end }}
-{{- if eq (include "koinon.featureOn" (list $ "sandboxObserver")) "true" }}
-{{- if not .Values.sandboxPolicy.enabled }}
-{{- fail "sandboxObserver.enabled needs sandboxPolicy.enabled: the policy's RoleBinding rule is what limits the reconciler's right to bind the observer role to sandbox namespaces. Enable sandboxPolicy, or set sandboxObserver.enabled=false (a sandbox that cannot pull its image then stays an unknown wait cause)" }}
-{{- end }}
-{{- if not (has "Deny" .Values.sandboxPolicy.validationActions) }}
-{{- fail "sandboxObserver.enabled needs sandboxPolicy.validationActions to include Deny: without it the policy only warns or audits and does not limit where the reconciler may bind the observer role. Set sandboxObserver.enabled=false to run without the observer" }}
-{{- end }}
-{{- end }}
-{{- if eq (include "koinon.featureOn" (list $ "sandboxNetworkPolicy")) "true" }}
-{{- if not .Values.sandboxPolicy.enabled }}
-{{- fail "sandboxNetworkPolicy.enabled needs sandboxPolicy.enabled: the NetworkPolicy writer's ValidatingAdmissionPolicy uses sandboxPolicy.namespaceSelector to say which namespaces are sandbox namespaces. Enable sandboxPolicy, or set sandboxNetworkPolicy.enabled=false" }}
-{{- end }}
-{{- if not (has "Deny" .Values.sandboxPolicy.validationActions) }}
-{{- fail "sandboxNetworkPolicy.enabled needs sandboxPolicy.validationActions to include Deny: without it the writer ClusterRole can create NetworkPolicies cluster-wide while the policy only warns or audits. Set sandboxNetworkPolicy.enabled=false to run without the writer" }}
-{{- end }}
-{{- end }}
-{{- if eq (include "koinon.featureOn" (list $ "sandboxLimitRange")) "true" }}
-{{- if not .Values.sandboxPolicy.enabled }}
-{{- fail "sandboxLimitRange.enabled needs sandboxPolicy.enabled: the LimitRange writer's ValidatingAdmissionPolicy uses sandboxPolicy.namespaceSelector to say which namespaces are sandbox namespaces. Enable sandboxPolicy, or set sandboxLimitRange.enabled=false" }}
-{{- end }}
-{{- if not (has "Deny" .Values.sandboxPolicy.validationActions) }}
-{{- fail "sandboxLimitRange.enabled needs sandboxPolicy.validationActions to include Deny: without it the writer ClusterRole can create LimitRanges cluster-wide while the policy only warns or audits. Set sandboxLimitRange.enabled=false to run without the writer" }}
-{{- end }}
-{{- end }}
 {{- if .Values.checkpoints.enabled }}
 {{- if not .Values.checkpoints.s3.existingSecret }}
 {{- fail "checkpoints.s3.existingSecret is required when checkpoints.enabled is true: a Secret with AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, endpoint and region" }}
@@ -1721,37 +1549,32 @@ that of k8s resource.ParseQuantity: a render must never refuse a value the binar
 {{- if and .Values.httpRoute.enabled .Values.httpRoute.hostnames (not .Values.publicUrl) (contains "*" (first .Values.httpRoute.hostnames)) }}
 {{- fail "the first httpRoute hostname is a wildcard, so it cannot be the public URL: set publicUrl" }}
 {{- end }}
-{{- if not (has (include "koinon.driver" .) (list "openshell" "substrate")) }}
-{{- fail (printf "execution.driver %q: want openshell or substrate" .Values.execution.driver) }}
+{{- /* execution.driver is accepted only as "substrate" (or empty): Substrate is the only driver (ADR 0119, #1094). */}}
+{{- if not (has (.Values.execution.driver | default "substrate") (list "substrate")) }}
+{{- fail (printf "execution.driver %q: Substrate is the only execution driver; remove execution.driver (the OpenShell driver is gone, ADR 0119)" .Values.execution.driver) }}
 {{- end }}
-{{- /* Upgrade from an OpenShell install (#1093): before v0.1.0 the empty driver meant openshell. Such an install sets
-openshell.address, so it must name its driver: a silent switch to Substrate would drop its sandboxes. */}}
-{{- if and (not .Values.execution.driver) .Values.openshell.address }}
-{{- fail "openshell.address is set and execution.driver is not: the default driver is substrate since v0.1.0 (#1093). Set execution.driver=openshell to keep the OpenShell driver, or set execution.driver=substrate and remove openshell.address" }}
-{{- end }}
-{{- if eq (include "koinon.substrate" .) "true" }}
 {{- if or (not .Values.execution.substrate.controlAddress) (not .Values.execution.substrate.routerAddress) }}
-{{- fail "execution.substrate.controlAddress and execution.substrate.routerAddress are required with execution.driver=substrate" }}
+{{- fail "execution.substrate.controlAddress and execution.substrate.routerAddress are required" }}
 {{- end }}
 {{- if not .Values.execution.substrate.tokenAudience }}
-{{- fail "execution.substrate.tokenAudience is required with execution.driver=substrate" }}
+{{- fail "execution.substrate.tokenAudience is required" }}
 {{- end }}
 {{- /* Issue #1489, ADR 0120 amendment of 2026-11-27: the guest holds no gateway key; atenet-egress adds the actor JWT,
 and only koinon-gateway checks it. agentgateway cannot, so the model and MCP paths must be koinon-gateway's. */}}
 {{- if eq .Values.gateway.mode "kubernetes" }}
-{{- fail "gateway.mode=kubernetes is not supported with execution.driver=substrate in v0.1.0: the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to a model or MCP call, so agentgateway cannot carry them (issue #1489, ADR 0097 amendment of 2026-11-27). Use gateway.mode=standalone with gateway.model.driver=koinon and gateway.mcp.driver=koinon" }}
+{{- fail "gateway.mode=kubernetes is not supported in v0.1.0: the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to a model or MCP call, so agentgateway cannot carry them (issue #1489, ADR 0097 amendment of 2026-11-27). Use gateway.mode=standalone with gateway.model.driver=koinon and gateway.mcp.driver=koinon" }}
 {{- end }}
 {{- if not (include "koinon.modelKoinon" .) }}
-{{- fail "execution.driver=substrate needs gateway.model.driver=koinon (the default with Substrate): the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to a model call (issue #1489). Remove gateway.model.driver=agentgateway. gateway.mode=kubernetes is not supported with the Substrate driver in v0.1.0 (ADR 0097 amendment of 2026-11-27)" }}
+{{- fail "Substrate needs gateway.model.driver=koinon (the default): the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to a model call (issue #1489). Remove gateway.model.driver=agentgateway. gateway.mode=kubernetes is not supported in v0.1.0 (ADR 0097 amendment of 2026-11-27)" }}
 {{- end }}
 {{- if not (include "koinon.mcpKoinon" .) }}
-{{- fail "execution.driver=substrate needs gateway.mcp.driver=koinon: the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to an MCP call (issue #1489). Set gateway.mode=standalone: gateway.mode=kubernetes is not supported with the Substrate driver in v0.1.0 (ADR 0097 amendment of 2026-11-27)" }}
+{{- fail "Substrate needs gateway.mcp.driver=koinon: the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to an MCP call (issue #1489). Set gateway.mode=standalone: gateway.mode=kubernetes is not supported in v0.1.0 (ADR 0097 amendment of 2026-11-27)" }}
 {{- end }}
 {{- if not .Values.execution.substrate.allowUnhardened }}
-{{- fail "execution.driver=substrate needs execution.substrate.allowUnhardened=true: the substrate overlay of the harness image (guest server and guest launcher, issue #1087) has not yet run in a real Substrate actor with its probe results recorded. The gVisor tiers keep a writable root (issue #1150). Open items that the flag acknowledges are listed in docs/dev/guest-launcher.md (Open items 2, 4 and 7: probe results not recorded; the payload runs as non-root on the gVisor tiers (issue #1387) and can still run as root only on the vm tier (issue #1462); writable root on the gVisor tiers without Landlock)" }}
+{{- fail "Substrate needs execution.substrate.allowUnhardened=true: the substrate overlay of the harness image (guest server and guest launcher, issue #1087) has not yet run in a real Substrate actor with its probe results recorded. The gVisor tiers keep a writable root (issue #1150). Open items that the flag acknowledges are listed in docs/dev/guest-launcher.md (Open items 2, 4 and 7: probe results not recorded; the payload runs as non-root on the gVisor tiers (issue #1387) and can still run as root only on the vm tier (issue #1462); writable root on the gVisor tiers without Landlock)" }}
 {{- end }}
 {{- if and (not .Values.execution.substrate.defaultTier) (not .Values.execution.substrate.runtimeClassTiers) }}
-{{- fail "execution.substrate.defaultTier or execution.substrate.runtimeClassTiers is required with execution.driver=substrate: the driver starts no guest process for a sandbox without an isolation tier" }}
+{{- fail "execution.substrate.defaultTier or execution.substrate.runtimeClassTiers is required: the driver starts no guest process for a sandbox without an isolation tier" }}
 {{- end }}
 {{- range $class, $tier := .Values.execution.substrate.runtimeClassTiers }}
 {{- if not (has $tier (list "vm" "hardened" "dev")) }}
@@ -1760,18 +1583,6 @@ and only koinon-gateway checks it. agentgateway cannot, so the model and MCP pat
 {{- end }}
 {{- if and .Values.execution.substrate.defaultTier (not (has .Values.execution.substrate.defaultTier (list "vm" "hardened" "dev"))) }}
 {{- fail (printf "execution.substrate.defaultTier %q: want vm, hardened or dev" .Values.execution.substrate.defaultTier) }}
-{{- end }}
-{{- range $k := list "sandboxObserver" "sandboxNetworkPolicy" "sandboxLimitRange" }}
-{{- if eq (include "koinon.featureOn" (list $ $k)) "true" }}
-{{- fail (printf "%s.enabled acts on OpenShell's namespaces and pods: set it to false with execution.driver=substrate" $k) }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- if and (ne (include "koinon.substrate" .) "true") (not .Values.openshell.clientTLSSecret) (not .Values.openshell.insecure) }}
-{{- fail "openshell.clientTLSSecret is required: Koinon dials the OpenShell gateway (it controls every sandbox) over mTLS. Set openshell.clientTLSSecret to a Secret with the gateway's client certificate (tls.crt, tls.key, ca.crt), or set openshell.insecure=true only if a service mesh provides mTLS between Koinon and the gateway" }}
-{{- end }}
-{{- if and (ne (include "koinon.substrate" .) "true") .Values.openshell.clientTLSSecret .Values.openshell.insecure }}
-{{- fail "openshell.clientTLSSecret and openshell.insecure=true contradict each other: set the Secret for mTLS, or insecure=true for plaintext, not both" }}
 {{- end }}
 {{- if and .Values.oidc.enabled (not .Values.oidc.redirectUrl) (not (include "koinon.publicUrl" .)) }}
 {{- fail "oidc.enabled needs oidc.redirectUrl, publicUrl, an ingress or an httpRoute to build the redirect URL from" }}
@@ -1820,10 +1631,6 @@ it carries no credentials.
   valueFrom:
     fieldRef:
       fieldPath: metadata.name
-{{- /* Always named: the binaries' default is substrate since #1093, so an OpenShell install must say openshell. */}}
-- name: KOINON_EXECUTION_DRIVER
-  value: {{ include "koinon.driver" . }}
-{{- if eq (include "koinon.substrate" .) "true" }}
 - name: KOINON_SUBSTRATE_CONTROL_ADDRESS
   value: {{ .Values.execution.substrate.controlAddress | quote }}
 - name: KOINON_SUBSTRATE_ROUTER_ADDRESS
@@ -1854,38 +1661,19 @@ it carries no credentials.
 - name: KOINON_SUBSTRATE_SERVER_NAME
   value: {{ . | quote }}
 {{- end }}
-{{- else }}
-- name: KOINON_OPENSHELL_ADDRESS
-  value: {{ include "koinon.openshellAddress" . | quote }}
-{{- if .Values.openshell.clientTLSSecret }}
-- name: KOINON_OPENSHELL_TLS_DIR
-  value: /etc/koinon/openshell-tls
-{{- end }}
-{{- end }}
 {{- $gatewayURL := .Values.agentd.gatewayURL }}
-{{- if and (not $gatewayURL) (eq (include "koinon.substrate" .) "true") }}
-{{- /* Substrate (issue #1489): the agents' model calls go to koinon-gateway's model path, which checks the actor JWT. */}}
-{{- $gatewayURL = include "koinon.modelGatewayURL" . }}
-{{- end }}
 {{- if not $gatewayURL }}
-{{- $gatewayURL = printf "http://%s:%s" (include "koinon.gatewayHost" .) (include "koinon.gatewayPort" .) }}
+{{- /* Issue #1489: the agents' model calls go to koinon-gateway's model path, which checks the actor JWT. */}}
+{{- $gatewayURL = include "koinon.modelGatewayURL" . }}
 {{- end }}
 {{- with $gatewayURL }}
 - name: KOINON_GATEWAY_URL
   value: {{ . | quote }}
 {{- end }}
 {{- if include "koinon.egressListener" . }}
-{{- /* Git through the gateway's egress listener (#1086 part C2). On openshell agentd mints the actor token with the seed, outside the guest. On substrate atenet-egress adds the token, so agentd gets no key (issue #1386). */}}
+{{- /* Git through the gateway's egress listener (#1086 part C2). atenet-egress adds the actor token, so agentd gets no key (issue #1386). */}}
 - name: KOINON_EGRESS_URL
   value: {{ include "koinon.egressURL" . | quote }}
-{{- if include "koinon.ed25519ActorToken" . }}
-- name: KOINON_ACTOR_TOKEN_KEY_FILE
-  value: /secrets/actor-token/key
-- name: KOINON_ACTOR_TOKEN_KEY_ID
-  value: {{ .Values.gateway.mcp.koinon.egress.actorToken.keyId | quote }}
-- name: KOINON_ACTOR_TOKEN_ISSUER
-  value: {{ .Values.gateway.mcp.koinon.egress.actorToken.issuer | quote }}
-{{- end }}
 {{- end }}
 {{- with include "koinon.agentMCPURL" . }}
 {{- /* gateway.mcp.driver=koinon: the agents' MCP calls go to koinon-gateway; the model path stays on KOINON_GATEWAY_URL (ADR 0097 decision 5, #1239). */}}
@@ -2059,79 +1847,6 @@ exists; the chart knows nothing about providers), false is off, true is on.
 {{- if not (kindIs "bool" $e) -}}auto{{- else if $e -}}on{{- else -}}off{{- end -}}
 {{- end }}
 
-{{/*
-koinon.sandboxNamespaceSelector is the namespace selector the sandbox admission policies bind to
-(YAML): sandboxPolicy.namespaceSelector plus openshell.ai/gateway-id=<openshell.gatewayId>, so a
-release's policies cover only its own gateway's workspace namespaces and not those of another
-Koinon release's gateway on the same cluster (old issue 460). sandboxPolicy.scopeToGateway=false
-keeps the selector as set (every OpenShell namespace).
-*/}}
-{{- define "koinon.sandboxNamespaceSelector" -}}
-{{- $sel := deepCopy .Values.sandboxPolicy.namespaceSelector -}}
-{{- if .Values.sandboxPolicy.scopeToGateway -}}
-{{- $labels := $sel.matchLabels | default dict -}}
-{{- $_ := set $labels "openshell.ai/gateway-id" .Values.openshell.gatewayId -}}
-{{- $_ := set $sel "matchLabels" $labels -}}
-{{- end -}}
-{{- toYaml $sel -}}
-{{- end }}
-
-{{/*
-koinon.sandboxUnlabelledSelector is the selector of the extra bindings that keep an OpenShell
-namespace WITHOUT the openshell.ai/gateway-id label deny-by-default while the policies are scoped to
-the gateway: no release's gateway owns such a namespace, so every release covers it. It is
-sandboxPolicy.namespaceSelector plus gateway-id DoesNotExist (old issue 460).
-*/}}
-{{- define "koinon.sandboxUnlabelledSelector" -}}
-{{- $sel := deepCopy .Values.sandboxPolicy.namespaceSelector -}}
-{{- $exprs := $sel.matchExpressions | default list -}}
-{{- $_ := set $sel "matchExpressions" (append $exprs (dict "key" "openshell.ai/gateway-id" "operator" "DoesNotExist")) -}}
-{{- toYaml $sel -}}
-{{- end }}
-
-{{/*
-koinon.selectorCEL renders a label selector (a dict with matchLabels and matchExpressions) as a CEL
-condition over a map variable of labels: (list $selector "variables.oldLabels"). It is the same
-selector semantics as a namespaceSelector, for a policy that has to judge a namespace's labels
-itself (old issue 475). Operators other than In, NotIn, Exists and DoesNotExist fail the render.
-*/}}
-{{- define "koinon.selectorCEL" -}}
-{{- $sel := index . 0 -}}
-{{- $v := index . 1 -}}
-{{- $conds := list -}}
-{{- range $k, $val := ($sel.matchLabels | default dict) -}}
-{{- $conds = append $conds (printf "(%s in %s && %s[%s] == %s)" ($k | quote) $v $v ($k | quote) ($val | quote)) -}}
-{{- end -}}
-{{- range ($sel.matchExpressions | default list) -}}
-{{- $k := .key | quote -}}
-{{- if eq .operator "In" -}}
-{{- $conds = append $conds (printf "(%s in %s && %s[%s] in %s)" $k $v $v $k (.values | toJson)) -}}
-{{- else if eq .operator "NotIn" -}}
-{{- $conds = append $conds (printf "(!(%s in %s) || !(%s[%s] in %s))" $k $v $v $k (.values | toJson)) -}}
-{{- else if eq .operator "Exists" -}}
-{{- $conds = append $conds (printf "(%s in %s)" $k $v) -}}
-{{- else if eq .operator "DoesNotExist" -}}
-{{- $conds = append $conds (printf "(!(%s in %s))" $k $v) -}}
-{{- else -}}
-{{- fail (printf "sandboxPolicy.namespaceSelector.matchExpressions: operator %q is not supported by the namespace label policy (In, NotIn, Exists, DoesNotExist)" .operator) -}}
-{{- end -}}
-{{- end -}}
-{{- if $conds -}}{{- join " && " $conds -}}{{- else -}}true{{- end -}}
-{{- end }}
-
-{{/*
-koinon.sandboxGuardedLabels is the JSON list of label keys the namespace label policy protects: every
-key the sandbox policies' namespace selectors use, plus openshell.ai/managed-by and
-openshell.ai/gateway-id (old issue 475).
-*/}}
-{{- define "koinon.sandboxGuardedLabels" -}}
-{{- $sel := .Values.sandboxPolicy.namespaceSelector -}}
-{{- $keys := list "openshell.ai/managed-by" "openshell.ai/gateway-id" -}}
-{{- range $k, $_ := ($sel.matchLabels | default dict) -}}{{- $keys = append $keys $k -}}{{- end -}}
-{{- range ($sel.matchExpressions | default list) -}}{{- $keys = append $keys .key -}}{{- end -}}
-{{- $keys | uniq | sortAlpha | toJson -}}
-{{- end }}
-
 {{- /*
 The release-scoped name of the PlatformAdminRecovery admission policy and its binding (ADR 0110
 decision 6): <namespace>-<fullname>-platform-recovery, cut to 63 characters with a hash suffix. Two
@@ -2147,18 +1862,18 @@ releases on one cluster never render the same cluster-scoped name.
 {{- end }}
 
 {{/* The runtime class to tier map of the substrate driver, as JSON. The reconciler puts
-openshell.runtimeClassName on every sandbox (issue #1245), and the driver gives a command no launcher
+execution.runtimeClassName on every sandbox (issue #1245), and the driver gives a command no launcher
 policy for a class without a tier. So that cannot go wrong: the class has the tier of
 execution.substrate.runtimeClassTiers, or else the one of execution.substrate.defaultTier, or the
 render fails. */}}
 {{- define "koinon.substrateTierMap" -}}
 {{- $m := deepCopy (.Values.execution.substrate.runtimeClassTiers | default dict) -}}
-{{- $class := .Values.openshell.runtimeClassName -}}
+{{- $class := .Values.execution.runtimeClassName -}}
 {{- if and $class (not (hasKey $m $class)) -}}
 {{- if .Values.execution.substrate.defaultTier -}}
 {{- $_ := set $m $class .Values.execution.substrate.defaultTier -}}
 {{- else -}}
-{{- fail (printf "execution.substrate.runtimeClassTiers has no entry for openshell.runtimeClassName %q, and execution.substrate.defaultTier is empty: the driver would refuse every command in the sandboxes the reconciler makes. Add runtimeClassTiers.%s or set defaultTier" $class $class) -}}
+{{- fail (printf "execution.substrate.runtimeClassTiers has no entry for execution.runtimeClassName %q, and execution.substrate.defaultTier is empty: the driver would refuse every command in the sandboxes the reconciler makes. Add runtimeClassTiers.%s or set defaultTier" $class $class) -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $m -}}

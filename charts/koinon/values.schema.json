@@ -205,23 +205,6 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "activeDeadlineSeconds": {"type": "integer", "minimum": 1},
-        "openshell": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "namespace": {"$ref": "#/definitions/nonEmpty"},
-            "configMap": {"$ref": "#/definitions/nonEmpty"},
-            "workload": {"$ref": "#/definitions/nonEmpty"}
-          }
-        },
-        "agentSandbox": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "namespace": {"$ref": "#/definitions/nonEmpty"},
-            "controller": {"$ref": "#/definitions/nonEmpty"}
-          }
-        },
         "agentgateway": {
           "type": "object",
           "additionalProperties": false,
@@ -229,14 +212,6 @@
             "namespace": {"$ref": "#/definitions/nonEmpty"},
             "controller": {"$ref": "#/definitions/nonEmpty"},
             "xdsPort": {"type": "integer", "minimum": 1, "maximum": 65535}
-          }
-        },
-        "seccompProbe": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {"type": "boolean"},
-            "timeout": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"}
           }
         },
         "networkPolicyProbe": {
@@ -405,16 +380,7 @@
                   "properties": {
                     "enabled": {"type": "boolean"},
                     "port": {"type": "integer", "minimum": 1, "maximum": 65535, "not": {"enum": [15020, 15021]}},
-                    "caBundle": {"type": "string"},
-                    "actorToken": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "properties": {
-                        "issuer": {"$ref": "#/definitions/nonEmpty"},
-                        "keyId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
-                        "existingSecret": {"type": "string"}
-                      }
-                    }
+                    "caBundle": {"type": "string"}
                   }
                 },
                 "recipientKey": {
@@ -486,7 +452,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "driver": {"enum": ["", "agentgateway", "koinon"], "description": "Empty: koinon with execution.driver=substrate, agentgateway otherwise."},
+            "driver": {"enum": ["", "agentgateway", "koinon"], "description": "Empty: koinon."},
             "koinon": {
               "type": "object",
               "additionalProperties": false,
@@ -778,7 +744,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "driver": {"enum": ["", "openshell", "substrate"], "description": "Empty: substrate (#1093). Empty with openshell.address set fails to render: set openshell to keep the OpenShell driver."},
+        "driver": {"enum": ["", "substrate"], "description": "Substrate is the only driver (ADR 0119). Leave it empty."},
+        "runtimeClassName": {"type": "string"},
         "substrate": {
           "type": "object",
           "additionalProperties": false,
@@ -1022,17 +989,6 @@
         }
       }
     },
-    "openshell": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "address": {"type": "string"},
-        "clientTLSSecret": {"type": "string"},
-        "insecure": {"type": "boolean"},
-        "runtimeClassName": {"$ref": "#/definitions/nonEmpty"},
-        "gatewayId": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$"}
-      }
-    },
     "sandbox": {
       "type": "object",
       "additionalProperties": false,
@@ -1057,29 +1013,6 @@
             "memoryRequestEqualsLimit": {"type": "boolean"}
           }
         }
-      }
-    },
-    "sandboxObserver": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {"type": ["boolean", "null"]}
-      }
-    },
-    "sandboxNetworkPolicy": {
-      "description": "Default-deny NetworkPolicy for OpenShell sandbox namespaces (spike 8.15). On by default; standard networking.k8s.io/v1 only.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {"type": ["boolean", "null"]}
-      }
-    },
-    "sandboxLimitRange": {
-      "description": "LimitRange for OpenShell sandbox namespaces (#76). On by default; sizes supervisor and init containers.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {"type": ["boolean", "null"]}
       }
     },
     "restoreHold": {"type": "boolean"},
@@ -1247,59 +1180,6 @@
         "apiFrom": {"$ref": "#/definitions/peers"},
         "metricsFrom": {"$ref": "#/definitions/peers"},
         "gatewayEgressTo": {"type": "array", "items": {"type": "object"}}
-      }
-    },
-    "sandboxPolicy": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {"type": "boolean"},
-        "scopeToGateway": {"type": "boolean", "description": "Add openshell.ai/gateway-id=<openshell.gatewayId> to the namespace selector."},
-        "namespaceSelector": {
-          "description": "LabelSelector for OpenShell sandbox namespaces.",
-          "type": "object",
-          "additionalProperties": false,
-          "minProperties": 1,
-          "properties": {
-            "matchLabels": {"type": "object", "additionalProperties": {"type": "string"}},
-            "matchExpressions": {"type": "array"}
-          }
-        },
-        "runtimeClasses": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "description": "RuntimeClass names the sandbox policy admits for workload pods (ADR 0075). Any other class is refused by the policy itself.",
-          "items": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"}
-        },
-        "supervisorImages": {
-          "type": "array",
-          "items": {"type": "string", "minLength": 1}
-        },
-        "supervisorTokenMaxSeconds": {
-          "type": "integer",
-          "minimum": 600,
-          "maximum": 86400,
-          "description": "Longest expirationSeconds the policy admits for the projected openshell-gateway ServiceAccount token on supervisor pods (ADR 0006)."
-        },
-        "validationActions": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {"enum": ["Deny", "Warn", "Audit"]}
-        },
-        "identities": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["pods", "sandboxes", "secrets"],
-          "properties": {
-            "pods": {"$ref": "#/definitions/identities"},
-            "supervisorPods": {"$ref": "#/definitions/identities"},
-            "sandboxes": {"$ref": "#/definitions/identities"},
-            "secrets": {"$ref": "#/definitions/identities"},
-            "namespaces": {"$ref": "#/definitions/identities"}
-          }
-        }
       }
     }
   }

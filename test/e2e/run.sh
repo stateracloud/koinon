@@ -10,9 +10,9 @@
 #      registry, not the cluster;
 #   3. the quickstart's shell commands (plan item DOC1, ADR 0108): the blocks of
 #      test/e2e/commands/quickstart.e1, run by name through hack/docs-e1.sh. The docs site
-#      (stateracloud/koinon-docs) shows the same commands and its CI compares its page with that file. They create the namespace, copy the OpenShell client
-#      certificate, (SUITE=go) declare the model provider with a labelled Secret and `helm install`
-#      charts/koinon (runc, CNPG, the fakes as model and GitHub). SUITE=web adds the provider through
+#      (stateracloud/koinon-docs) shows the same commands and its CI compares its page with that file. They create the namespace,
+#      (SUITE=go) declare the model provider with a labelled Secret and `helm install`
+#      charts/koinon (the gVisor class, CNPG, the fakes as model and GitHub). SUITE=web adds the provider through
 #      the Providers page instead, as quickstart step 4 does. Only three things differ from a
 #      reader's run: values.yaml is test/e2e/kind/koinon-values.yaml, model-provider.yaml is
 #      test/e2e/kind/model-provider.yaml (the fake model), and kubectl/helm are wrappers that add
@@ -34,20 +34,13 @@
 #   BACKUP_RESTORE=1 (SUITE=go) adds test/e2e/backup-restore.sh after the driver: the command file
 #   test/e2e/commands/backup-restore.e1 backs up the keys and the database, the install is
 #   changed, then the file restores both and the script checks the install is the one that was backed up
-#   (ADR 0085 decision 18, #90). The nightly run sets it; a pull request's run does not. With DRIVER=substrate it
-#   runs the home restore drill instead (test/e2e/home_restore_test.go, label home-restore; issue #1090 part 3): home
+#   (ADR 0085 decision 18, #90). The nightly run sets it; a pull request's run does not. It
+#   runs the home restore drill (test/e2e/home_restore_test.go, label home-restore; issue #1090 part 3): home
 #   checkpoints on, a marker in an agent's home, idle stop, archive (the actor and its durable directory are deleted),
 #   a restore refused with a wrong recorded digest, then a verified restore that reads the marker. The database and
-#   keys drill of backup-restore.sh is not wired for Substrate yet.
-#   ESCAPE_MCP=1 (SUITE=go) also runs the escape suite's leak guard case (test/escape, label leakguard)
-#   from a real sandbox against this install, inside step 6b while write_item and fetch_url are auto
-#   (test/e2e/escape-mcp.sh calls test/escape/kind.sh; #348). e2e-kind.yml sets it. With DRIVER=substrate the
-#   case runs as a raw MCP client in the agent's own actor, inside a task (KOINON_E2E_ESCAPE_SUBSTRATE=1,
-#   test/e2e/substrate_test.go; #1428): test/escape/kind.sh is OpenShell only.
-#   ESCAPE_OPENSHELL=1 (default; SUITE=go) runs the escape suite's OpenShell cases against the install after the
-#   Go driver (test/e2e/escape-openshell.sh; #109): the chart's sandbox admission policy is live, so the
-#   real supervisor and workload pods are admitted by it and the escape cases are refused. 0 leaves it out
-#   (about 4 to 8 minutes of wall clock).
+#   keys drill of backup-restore.sh is not wired for Substrate yet (#1094 left it out of the run).
+#   ESCAPE_MCP=1 (SUITE=go) also runs the leak guard escape case as a raw MCP client in the agent's own actor, inside a
+#   task, in step 6b (KOINON_E2E_ESCAPE_SUBSTRATE=1, test/e2e/substrate_test.go; #1428). e2e-kind.yml sets it.
 #   STORIES=1 (SUITE=go, no SUITE_LABEL) adds a second driver pass after the quickstart: the run-1 story suite
 #   (test/e2e/stories_test.go, label stories; issue 992), through the generated clients with the fake model. `make
 #   test-e2e-kind` sets it, and so does e2e-kind.yml on the schedule event and on a dispatch with stories=true
@@ -62,13 +55,10 @@
 #   `helm upgrade` to this build, and checks convergence (test/e2e/upgrade.sh, issue 519). It skips (exit 0) when the
 #   tag, the chart, the images or registry.k8s.io cannot be reached; KOINON_REQUIRE=e2e-upgrade makes that a failure.
 #   UPGRADE_STORIES=0 leaves out the run-1 story suite on the upgraded install.
-#   DRIVER=substrate|openshell (default substrate since #1093; issue #1091). substrate runs the quickstart with execution.driver:
-#   substrate on the gVisor class (no KVM needed): kind/up.sh leaves out Agent Sandbox and OpenShell, kind/substrate.sh
+#   The run installs Agent Substrate (the only driver, #1094) on the gVisor class (no KVM needed): kind/substrate.sh
 #   builds the substrate overlay of the harness image and installs Substrate (`koinon-api substrate install --platform kind`,
-#   gvisor class only), the values are kind/substrate-values.yaml and the OpenShell client certificate block, the OpenShell
-#   escape cases and the OpenShell diagnostics are left out. OpenShell callers pass DRIVER=openshell (`make test-e2e-kind`,
-#   `make test-e2e-web`; UPGRADE_FROM needs it) until #1094 removes the driver. SUBSTRATE_SOURCE, SUBSTRATE_CACHE and
-#   GVISOR_MIRROR are described in kind/substrate.sh.
+#   gvisor class only); the values are kind/koinon-values.yaml. SUBSTRATE_SOURCE, SUBSTRATE_CACHE and GVISOR_MIRROR are
+#   described in kind/substrate.sh.
 #   CLUSTER=koinon-e1  SUITE=go|web  KEEP=0  SKIP_UP=0  SKIP_BUILD=0  OUT=<dir for logs and timings>
 #
 # The quickstart opens the API on localhost:8080 (the doc's port-forward block), so that port must be
@@ -87,12 +77,9 @@ FAKES=koinon-e2e-fakes
 KEEP=${KEEP:-0}
 SUITE=${SUITE:-go}
 case "$SUITE" in go | web) ;; *) echo "SUITE must be go or web" >&2; exit 2 ;; esac
-DRIVER=${DRIVER:-substrate}
-case "$DRIVER" in openshell | substrate) ;; *) echo "DRIVER must be openshell or substrate" >&2; exit 2 ;; esac
-export DRIVER
-# The browser suite has no Substrate leg yet: make test-e2e-web passes DRIVER=openshell.
-[[ $DRIVER == openshell || $SUITE != web ]] || { echo "SUITE=web needs DRIVER=openshell: the browser suite has no Substrate leg yet (the default DRIVER is substrate since #1093)" >&2; exit 2; }
-[[ $DRIVER == openshell || -z ${UPGRADE_FROM:-} ]] || { echo "UPGRADE_FROM needs DRIVER=openshell (the N-1 release has no Substrate leg)" >&2; exit 2; }
+# The browser suite and the upgrade e2e have no Substrate leg yet (#1094 removed the OpenShell leg they ran on).
+[[ $SUITE != web ]] || { echo "SUITE=web has no Substrate leg yet: #1094 removed the OpenShell driver it ran on" >&2; exit 2; }
+[[ -z ${UPGRADE_FROM:-} ]] || { echo "UPGRADE_FROM has no Substrate leg yet: #1094 removed the OpenShell driver it ran on" >&2; exit 2; }
 SKIP_UP=${SKIP_UP:-0}
 SKIP_BUILD=${SKIP_BUILD:-0}
 # The quickstart's port-forward block (docs) uses 8080; run.sh checks that this port is free.
@@ -151,7 +138,6 @@ ln -sfn "$root/charts" "$OUT/quickstart/charts"
 # localhost:5001 of the files below is rewritten to it.
 IMAGE_REPO=$(CLUSTER="$CLUSTER" "$here/kind/imagerepo.sh")
 values_src="$here/kind/koinon-values.yaml"
-[[ $DRIVER != substrate ]] || values_src="$here/kind/substrate-values.yaml"
 "$here/kind/values-rewrite.sh" "$values_src" "$IMAGE_REPO" >"$OUT/quickstart/values.yaml"
 cp "$here/kind/model-provider.yaml" "$OUT/quickstart/model-provider.yaml"
 # e1 runs one quickstart block by name; `e1 run <name>` is a plain command, so it can be backgrounded
@@ -186,36 +172,20 @@ diagnostics() {
   for c in fakemodel fakegithub fakemcp fakegitea; do
     "${K[@]}" -n "$FAKES" logs "deploy/$c" --tail=-1 >"$d/$c.log" 2>&1 || true
   done
-  if [[ $DRIVER == substrate ]]; then
-    # Substrate: its control plane and the worker pools (the worker namespace is the chart's default, ate-workers).
-    "${K[@]}" -n ate-system get pods -o wide >"$d/ate-system-pods.txt" 2>&1 || true
-    "${K[@]}" -n ate-workers get pods,deploy,workerpools.ate.dev -o yaml >"$d/ate-workers.yaml" 2>&1 || true
-    # The image cache, the provisioner and the Job that gives atelet the cache CA (the Substrate leg's own parts).
-    for c in imagecache provisioner; do
-      "${K[@]}" -n "$NS" logs "deploy/koinon-$c" --all-containers --tail=-1 >"$d/koinon-$c.log" 2>&1 || true
-    done
-    "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=imagecache-ca --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-imagecache-ca.log" 2>&1 || true
-    for c in ate-api-server ate-controller atelet; do
-      "${K[@]}" -n ate-system logs -l "app.kubernetes.io/name=$c" --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/$c.log" 2>&1 || true
-    done
-    docker exec "${CLUSTER}-control-plane" journalctl -u containerd --no-pager -n 200 >"$d/node-containerd.txt" 2>&1 || true
-  else
-    "${K[@]}" -n openshell logs statefulset/openshell --tail=-1 >"$d/openshell.log" 2>&1 || true
-  fi
-  # Sandbox namespaces (old issue 159): pod status with exit codes and termination messages. Koinon's
-  # admission policy denies pods/log there, so the containers' output is read on the kind node
-  # with crictl, below the API.
-  local ns
-  for ns in $("${K[@]}" get ns -o name 2>/dev/null | sed -n 's|^namespace/\(openshell-openshell-.*\)|\1|p'); do
-    "${K[@]}" -n "$ns" get pods,sandboxes.agents.x-k8s.io -o yaml >"$d/sandbox-$ns.yaml" 2>&1 || true
+  # Substrate: its control plane and the worker pools (the worker namespace is the chart's default, ate-workers).
+  "${K[@]}" -n ate-system get pods -o wide >"$d/ate-system-pods.txt" 2>&1 || true
+  "${K[@]}" -n ate-workers get pods,deploy,workerpools.ate.dev -o yaml >"$d/ate-workers.yaml" 2>&1 || true
+  # The image cache, the provisioner and the Job that gives atelet the cache CA (the Substrate leg's own parts).
+  for c in imagecache provisioner; do
+    "${K[@]}" -n "$NS" logs "deploy/koinon-$c" --all-containers --tail=-1 >"$d/koinon-$c.log" 2>&1 || true
   done
-  local node="${CLUSTER}-control-plane" id
+  "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=imagecache-ca --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-imagecache-ca.log" 2>&1 || true
+  for c in ate-api-server ate-controller atelet; do
+    "${K[@]}" -n ate-system logs -l "app.kubernetes.io/name=$c" --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/$c.log" 2>&1 || true
+  done
+  docker exec "${CLUSTER}-control-plane" journalctl -u containerd --no-pager -n 200 >"$d/node-containerd.txt" 2>&1 || true
+  local node="${CLUSTER}-control-plane"
   docker exec "$node" crictl ps -a >"$d/crictl-ps.txt" 2>&1 || true
-  for id in $(docker exec "$node" crictl ps -a -q 2>/dev/null); do
-    case "$(docker exec "$node" crictl inspect -o go-template --template '{{index .status.labels "io.kubernetes.pod.namespace"}}' "$id" 2>/dev/null)" in
-      openshell-openshell-*) docker exec "$node" crictl logs "$id" >"$d/container-$id.log" 2>&1 || true ;;
-    esac
-  done
   docker exec "$node" dmesg >"$d/node-dmesg.txt" 2>&1 || true
   echo "diagnostics in $d"
 }
@@ -256,8 +226,8 @@ fi
 
 if [[ "$SKIP_UP" != 1 ]]; then
   step "prerequisites (kind/up.sh)"
-  CLUSTER="$CLUSTER" DRIVER="$DRIVER" "$here/kind/up.sh" 2>&1 | tee "$OUT/up.log"
-  done_step "Prerequisites: registry, kind, kube-network-policies, CNPG$([[ $DRIVER == substrate ]] || echo ", Agent Sandbox, runc, OpenShell") (the image build ran at the same time)"
+  CLUSTER="$CLUSTER" "$here/kind/up.sh" 2>&1 | tee "$OUT/up.log"
+  done_step "Prerequisites: registry, kind, kube-network-policies, CNPG (the image build ran at the same time)"
 fi
 
 if [[ "$SKIP_BUILD" != 1 ]]; then
@@ -274,38 +244,36 @@ if [[ "$SKIP_BUILD" != 1 ]]; then
   fi
 fi
 
-if [[ $DRIVER == substrate ]]; then
-  # The substrate overlay of the harness image, pinned by digest in the values (#1192), then Substrate itself. The probe pods of
-  # the installer run the koinon-api image, so this comes after the images. Not on the quickstart clock (ADR 0049): a reader
-  # installs the prerequisites first, as for OpenShell.
-  step "Substrate: harness overlay and install (kind/substrate.sh)"
-  digest=$(OUT="$OUT" CLUSTER="$CLUSTER" "$here/kind/substrate.sh" harness | tail -n1)
-  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the substrate overlay (got '$digest')" >&2; exit 1; }
-  # The harness contract suite against the overlay image itself (it is the image the actors run), so the Substrate leg tests
-  # what it deploys. The suite starts its containers with its own entrypoint and needs no cluster.
-  step "Substrate: harness contract suite against the overlay image ($IMAGE_REPO/sandbox-substrate:e2e)"
-  (cd "$root" && KOINON_HARNESS_IMAGE_OPENCODE="$IMAGE_REPO/sandbox-substrate:e2e" make harness-suite)
-  # The CIDR of the docker network "kind" (the kind registry's range): the image cache needs an egress rule for it. The network
-  # exists only after kind/up.sh, so the values file is written again here with the range filled in.
-  KIND_CIDR=$(docker network inspect kind --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/' | head -n1 || true)
-  [[ -n $KIND_CIDR ]] || { echo "run.sh: no IPv4 subnet in docker network inspect kind" >&2; exit 1; }
-  "$here/kind/values-rewrite.sh" "$values_src" "$IMAGE_REPO" "$KIND_CIDR" >"$OUT/quickstart/values.yaml"
-  sed -i.bak "s#sha256:0\{64\}#$digest#" "$OUT/quickstart/values.yaml"
-  grep -q "$digest" "$OUT/quickstart/values.yaml" || { echo "the harness digest was not put into values.yaml" >&2; exit 1; }
-  # The quickstart's substrate-install block, with the kind values of its variables. The koinon-api build, its wrapper
-  # (gvisor class only) and the admin kubeconfig stay outside $OUT: CI uploads $OUT as an artifact (7 days).
-  substrate_tools=$(mktemp -d "${TMPDIR:-/tmp}/substrate-tools.XXXXXX")
-  # A plain command, so set -e stops the run when it fails.
-  TOOLS="$substrate_tools" OUT="$OUT" CLUSTER="$CLUSTER" "$here/kind/substrate.sh" tools >"$substrate_tools/vars"
-  mapfile -t substrate_vars <"$substrate_tools/vars"
-  # The block names the variables it needs; each must come back as NAME=<value>, so the list lives only in quickstart.e1.
-  for want in $(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e1.sh" show substrate-install | grep -oE '\$[A-Z_]+' | tr -d '$' | sort -u); do
-    grep -qE "^$want=.+" "$substrate_tools/vars" || { echo "run.sh: substrate.sh tools gives no value for $want, which the substrate-install block needs" >&2; exit 1; }
-  done
-  step "quickstart: substrate-install (koinon-api substrate install --platform kind, gvisor class only)"
-  "${e1_env[@]}" "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install.log"
-  done_step "Substrate: harness overlay pushed, koinon-api substrate install --platform kind (gvisor)"
-fi
+# The substrate overlay of the harness image, pinned by digest in the values (#1192), then Substrate itself. The probe pods of
+# the installer run the koinon-api image, so this comes after the images. Not on the quickstart clock (ADR 0049): a reader
+# installs the prerequisites first.
+step "Substrate: harness overlay and install (kind/substrate.sh)"
+digest=$(OUT="$OUT" CLUSTER="$CLUSTER" "$here/kind/substrate.sh" harness | tail -n1)
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the substrate overlay (got '$digest')" >&2; exit 1; }
+# The harness contract suite against the overlay image itself (it is the image the actors run), so the Substrate leg tests
+# what it deploys. The suite starts its containers with its own entrypoint and needs no cluster.
+step "Substrate: harness contract suite against the overlay image ($IMAGE_REPO/sandbox-substrate:e2e)"
+(cd "$root" && KOINON_HARNESS_IMAGE_OPENCODE="$IMAGE_REPO/sandbox-substrate:e2e" make harness-suite)
+# The CIDR of the docker network "kind" (the kind registry's range): the image cache needs an egress rule for it. The network
+# exists only after kind/up.sh, so the values file is written again here with the range filled in.
+KIND_CIDR=$(docker network inspect kind --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/' | head -n1 || true)
+[[ -n $KIND_CIDR ]] || { echo "run.sh: no IPv4 subnet in docker network inspect kind" >&2; exit 1; }
+"$here/kind/values-rewrite.sh" "$values_src" "$IMAGE_REPO" "$KIND_CIDR" >"$OUT/quickstart/values.yaml"
+sed -i.bak "s#sha256:0\{64\}#$digest#" "$OUT/quickstart/values.yaml"
+grep -q "$digest" "$OUT/quickstart/values.yaml" || { echo "the harness digest was not put into values.yaml" >&2; exit 1; }
+# The quickstart's substrate-install block, with the kind values of its variables. The koinon-api build, its wrapper
+# (gvisor class only) and the admin kubeconfig stay outside $OUT: CI uploads $OUT as an artifact (7 days).
+substrate_tools=$(mktemp -d "${TMPDIR:-/tmp}/substrate-tools.XXXXXX")
+# A plain command, so set -e stops the run when it fails.
+TOOLS="$substrate_tools" OUT="$OUT" CLUSTER="$CLUSTER" "$here/kind/substrate.sh" tools >"$substrate_tools/vars"
+mapfile -t substrate_vars <"$substrate_tools/vars"
+# The block names the variables it needs; each must come back as NAME=<value>, so the list lives only in quickstart.e1.
+for want in $(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e1.sh" show substrate-install | grep -oE '\$[A-Z_]+' | tr -d '$' | sort -u); do
+  grep -qE "^$want=.+" "$substrate_tools/vars" || { echo "run.sh: substrate.sh tools gives no value for $want, which the substrate-install block needs" >&2; exit 1; }
+done
+step "quickstart: substrate-install (koinon-api substrate install --platform kind, gvisor class only)"
+"${e1_env[@]}" "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install.log"
+done_step "Substrate: harness overlay pushed, koinon-api substrate install --platform kind (gvisor)"
 
 step "fakes ($FAKES)"
 # The fake MCP server serves HTTPS (ADR 0120: a credential goes only over HTTPS). One throw-away CA and
@@ -332,16 +300,14 @@ done_step "Fakes deployed"
 # The quickstart blocks (test/e2e/commands/quickstart.e1), as the docs show them. The Go suite declares the model
 # provider with a labelled Secret (the docs' GitOps alternative): model-provider.yaml declares the
 # fake model server instead of OpenRouter. The browser suite adds the same provider in the UI.
-step "quickstart: namespace, OpenShell client certificate (openshell driver only), model provider"
+step "quickstart: namespace, model provider"
 e1 namespace
-# Substrate has no OpenShell client certificate (the chart reads none with execution.driver: substrate).
-[[ $DRIVER == substrate ]] || e1 client-cert
 if [[ $SUITE == go ]]; then
   e1 model-provider
   # A second, direct Anthropic provider on the same fake server (ADR 0069): not part of the quickstart.
   "${K[@]}" apply -f "$here/kind/model-provider-anthropic.yaml"
 fi
-done_step "Namespace, client certificate and model provider (quickstart blocks)"
+done_step "Namespace and model provider (quickstart blocks)"
 
 # Build what the drivers need before the clock starts: compiling the Go driver (a cold build cache
 # after a dependency change takes minutes) or installing the browser is not part of the quickstart
@@ -405,9 +371,9 @@ go)
   new_password="${KOINON_E2E_NEW_PASSWORD:-e2e-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}"
   # driver <label filter> <junit file> <json file> <log file> <go test timeout>: one pass of the Ginkgo driver.
   # Worst cases (the job limit in e2e-kind.yml is 75 minutes on the schedule and on stories=true): set-up and image
-  # builds about 10, quickstart pass 30, stories pass 15, escape OpenShell 8, backup and restore 5 (with
+  # builds about 10, quickstart pass 30, stories pass 15, backup and restore 5 (with
   # its restore specs; the format gate's hold after the restore is about 3 of it), tear-down 5: 73 minutes. The stories pass measured about 4 minutes on kind (limit 15, about 3 times). Keep the sum below that limit when you change one of them.
-  # The Substrate leg has no escape OpenShell step, and its BACKUP_RESTORE step is the home restore drill (an idle
+  # The BACKUP_RESTORE step is the home restore drill (an idle
   # stop, an archive and two restores, about 15 minutes; spec limit 30, go test 35), which needs the 75-minute job limit too.
   driver() {
     KOINON_E2E_API_URL="http://127.0.0.1:$API_PORT" \
@@ -421,8 +387,7 @@ go)
     KOINON_E2E_FAKES="$FAKES" \
     KOINON_E2E_PASSWORD="$password" \
     KOINON_E2E_NEW_PASSWORD="$new_password" \
-    KOINON_E2E_ESCAPE_HOOK="$([[ ${ESCAPE_MCP:-0} == 1 && $DRIVER != substrate ]] && echo "$here/escape-mcp.sh" || true)" \
-    KOINON_E2E_ESCAPE_SUBSTRATE="$([[ ${ESCAPE_MCP:-0} == 1 && $DRIVER == substrate ]] && echo 1 || true)" \
+    KOINON_E2E_ESCAPE_SUBSTRATE="$([[ ${ESCAPE_MCP:-0} == 1 ]] && echo 1 || true)" \
     CLUSTER="$CLUSTER" \
     KOINON_E2E_T0="$T0" \
     KOINON_E2E_REPORT="$OUT/quickstart-timings.md" \
@@ -473,13 +438,7 @@ web)
   ;;
 esac
 
-if [[ $SUITE == go && $DRIVER == openshell && ${ESCAPE_OPENSHELL:-1} == 1 ]]; then
-  step "escape suite, OpenShell cases (test/escape, chart policy live)"
-  CLUSTER="$CLUSTER" KOINON_NAMESPACE="$NS" "$here/escape-openshell.sh" 2>&1 | tee "$OUT/escape-openshell.log"
-  done_step "Escape suite (OpenShell cases)"
-fi
-
-if [[ ${BACKUP_RESTORE:-0} == 1 && $DRIVER == substrate ]]; then
+if [[ ${BACKUP_RESTORE:-0} == 1 ]]; then
   [[ $SUITE == go ]] || { echo "BACKUP_RESTORE=1 needs SUITE=go" >&2; exit 2; }
   # The restore drill of the Substrate leg (#1090 part 3): the agent home, through Koinon's checkpoint path. It turns
   # home checkpoints on with helm upgrade, so it runs last. The database and keys drill (backup-restore.sh) is not
@@ -487,20 +446,6 @@ if [[ ${BACKUP_RESTORE:-0} == 1 && $DRIVER == substrate ]]; then
   step "home restore drill on Substrate (go test ./test/e2e, label home-restore)"
   driver home-restore "$OUT/home-restore-junit.xml" "$OUT/home-restore-report.json" "$OUT/home-restore.log" 35m
   done_step "Home restore drill (checkpoint, archive, refused wrong digest, verified restore)"
-elif [[ ${BACKUP_RESTORE:-0} == 1 ]]; then
-  [[ $SUITE == go ]] || { echo "BACKUP_RESTORE=1 needs SUITE=go" >&2; exit 2; }
-  step "backup and restore (commands/backup-restore.e1)"
-  # The drill runs the restore specs of the Go driver (label restore, #1335): they sign in as the quickstart's admin
-  # and read the fake MCP server's request log through run.sh's forward. They open their own forward to koinon-api.
-  OUT="$OUT" \
-    KOINON_E2E_API_URL="http://127.0.0.1:$API_PORT" \
-    KOINON_E2E_FAKEMCP_URL="https://127.0.0.1:$MCP_PORT" \
-    KOINON_E2E_FAKEMCP_CA="$FAKETLS/ca.crt" \
-    KOINON_E2E_PASSWORD="$password" \
-    KOINON_E2E_NEW_PASSWORD="$new_password" \
-    "$here/backup-restore.sh" 2>&1 | tee "$OUT/backup-restore.log"
-  done_step "Backup, keys export, restore and verify"
-  cat "$OUT/backup-restore/timings.md" >>"$OUT/quickstart-timings.md"
 fi
 
 status=${stories_failed:-0}

@@ -78,7 +78,6 @@ prepare_substrate_proto() {
 			|| { echo "generate: the Substrate extension number patch no longer applies (hack/generate.sh)" >&2; return 1; }; }
 }
 buf generate \
-	&& buf generate --template buf.gen.openshell.yaml \
 	&& prepare_substrate_proto \
 	&& buf generate --template buf.gen.substrate.yaml "$substrate_proto" \
 	&& buf generate --template buf.gen.agentgateway.yaml \

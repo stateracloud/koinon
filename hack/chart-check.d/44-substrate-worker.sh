@@ -6,10 +6,9 @@
 # WorkerPool. Sourced in order by
 # hack/chart-check.sh; it uses that script's helpers (render, has, lacks, ...).
 
-wsub=(--set execution.driver=substrate --set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
+wsub=(--set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
 	--set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 --set execution.substrate.tokenAudience=ateapi
-	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev
-	--set sandboxObserver.enabled=false --set sandboxNetworkPolicy.enabled=false --set sandboxLimitRange.enabled=false
+	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev 
 	# The operator image source paths below; the default in-cluster cache has its own file (45-substrate-imagecache.sh).
 	--set execution.substrate.imageCache.enabled=false)
 pol=(--show-only templates/substrate-policy.yaml)
@@ -24,10 +23,6 @@ docof() { awk -v pat="$1" '/^---$/{ if (buf ~ pat) printf "%s\n---\n", buf; buf=
 
 
 # Nothing of it renders with the default driver.
-lacks "no worker policy with the openshell driver" 'worker-(pods|connect|objects|netpol)|control-pods'
-lacks "no worker NetworkPolicy with the openshell driver" 'name: koinon-substrate-(workers|control)'
-lacks "no WorkerPool with the openshell driver" 'kind: WorkerPool'
-lacks "no worker Namespace with the openshell driver" 'ate-workers'
 
 # Policies: native ValidatingAdmissionPolicies, bound to the two Substrate namespaces and nowhere else.
 has "worker pod policy" 'name: koinon-koinon-worker-pods$' "${wsub[@]}" "${pol[@]}"
@@ -334,7 +329,6 @@ wp=(--set execution.substrate.workerPool.enabled=true --set execution.substrate.
 has "a WorkerPool by default with the substrate driver" 'kind: WorkerPool' "${wsub[@]}" "${pool[@]}"
 lacks "no WorkerPool when it is off" 'kind: WorkerPool' "${wsub[@]}" "${nopool[@]}"
 lacks "no worker ServiceAccount when it is off" 'koinon-gvisor-worker' "${wsub[@]}" "${nopool[@]}"
-lacks "no WorkerPool with the openshell driver even when it is on" 'kind: WorkerPool' --set execution.substrate.workerPool.enabled=true
 has "the default pool runs the pinned gvisor worker image" 'workerImage: ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1$' "${wsub[@]}" "${pool[@]}"
 has "the default microvm pool runs the pinned microvm worker image" 'workerImage: ghcr.io/agent-substrate/substrate/ateworker-microvm:v1.0.1$' "${wsub[@]}" --set execution.substrate.workerPool.sandboxClass=microvm "${pool[@]}"
 has "the pinned worker image follows the registry mirrors" 'workerImage: mirror.example/gh/agent-substrate/substrate/ateworker-gvisor:v1.0.1$' "${wsub[@]}" --set 'global.registryMirrors.ghcr\.io=mirror.example/gh' "${pool[@]}"
@@ -371,14 +365,14 @@ capacity_refused "resources null with a LimitRange default below the maximum" '(
 capacity_refused "resources null and no workerLimits" 'the worker pods have no cpu limit' "${wsub[@]}" --set execution.substrate.workerPool.resources=null --set execution.substrate.workerLimits.enabled=false "${pool[@]}"
 capacity_refused "a cpu limit from the LimitRange next to a pool memory limit" '(execution.substrate.workerLimits.limitRange.default.cpu) is below' "${wsub[@]}" --set execution.substrate.workerPool.resources.limits.cpu=null --set-string execution.substrate.workerLimits.limitRange.default.cpu=2 "${pool[@]}"
 # The runtime class label: Substrate copies the WorkerPool labels to its workers, and the substrate driver selects
-# workers on koinon.dev/runtime-class with the runtime class of the sandbox (openshell.runtimeClassName).
+# workers on koinon.dev/runtime-class with the runtime class of the sandbox (execution.runtimeClassName).
 has "the pool carries the runtime class of the sandboxes" '^    koinon.dev/runtime-class: "kata"$' "${wsub[@]}" "${pool[@]}"
-has "the label follows openshell.runtimeClassName" '^    koinon.dev/runtime-class: "gvisor-x"$' "${wsub[@]}" --set openshell.runtimeClassName=gvisor-x --set 'sandboxPolicy.runtimeClasses={gvisor-x}' "${pool[@]}"
+has "the label follows execution.runtimeClassName" '^    koinon.dev/runtime-class: "gvisor-x"$' "${wsub[@]}" --set execution.runtimeClassName=gvisor-x "${pool[@]}"
 capacity_refused "the vm tier on a gvisor pool" 'the vm tier needs a microVM per sandbox' "${wsub[@]}" --set execution.substrate.runtimeClassTiers.kata=vm "${pool[@]}"
 has "the vm tier on a microvm pool renders" '^    koinon.dev/runtime-class: "kata"$' "${wsub[@]}" --set execution.substrate.runtimeClassTiers.kata=vm --set execution.substrate.workerPool.sandboxClass=microvm "${pool[@]}"
 has "the hardened tier on a gvisor pool renders" '^    koinon.dev/runtime-class: "kata"$' "${wsub[@]}" --set execution.substrate.runtimeClassTiers.kata=hardened "${pool[@]}"
 long=$(printf 'k%.0s' {1..64})
-capacity_refused "a runtime class that is not a label value" 'is not a valid label value' "${wsub[@]}" --set "openshell.runtimeClassName=$long" --set "sandboxPolicy.runtimeClasses={$long}" "${pool[@]}"
+capacity_refused "a runtime class that is not a label value" 'is not a valid label value' "${wsub[@]}" --set "execution.runtimeClassName=$long" "${pool[@]}"
 # The default image is a tag: without the interim exemption of the ReplicaSet controller (#1140) the render fails.
 if render "${wsub[@]}" --set-json 'execution.substrate.workerPolicy.digestExemptIdentities=[]' "${pool[@]}" >/dev/null 2>"$out/sub.err"; then fail "a tag pool image without the digest exemption must not render"; fi
 grep -q 'has no digest' "$out/sub.err" || fail "the digest error must say that the image has no digest"
@@ -425,7 +419,7 @@ grep -Fq "variables.caMetaNew.all(k, k == 'deprecated.daemonset.template.generat
 # NOTES say when a runtime class runs at defaultTier (issue #1245). NOTES are printed by install, not by template.
 tier_notes() {
 	local out rc=0
-	out=$("$HELM" install koinon "$CHART" -n koinon --dry-run=client --set "$ADDRESS" "${wsub[@]}" "$@" 2>&1) || rc=$?
+	out=$("$HELM" install koinon "$CHART" -n koinon --dry-run=client "${wsub[@]}" "$@" 2>&1) || rc=$?
 	if [[ $rc -ne 0 ]]; then
 		fail "helm install --dry-run=client for the Substrate tier NOTES failed: $(head -1 <<<"$out")"
 		return 0
@@ -438,15 +432,15 @@ tn_entry=$(tier_notes --set "execution.substrate.runtimeClassTiers.kata=hardened
 if grep -Fq 'run at defaultTier' <<<"$tn_entry"; then fail "NOTES stay quiet when runtimeClassTiers names the runtime class"; fi
 
 # The vm tier needs a microVM pool, whether the tier comes from an entry or from defaultTier (ADR 0075, issue #1245).
-vmtier() { "$HELM" template koinon "$CHART" -n koinon --set "$ADDRESS" "${wsub[@]}" "$@" 2>&1 || true; }
+vmtier() { "$HELM" template koinon "$CHART" -n koinon "${wsub[@]}" "$@" 2>&1 || true; }
 vm_dt=$(vmtier --set execution.substrate.defaultTier=vm)
 grep -Fq 'execution.substrate.defaultTier' <<<"$vm_dt" && grep -Fq 'needs a microVM' <<<"$vm_dt" || fail "defaultTier=vm on a gvisor pool must fail the render and name defaultTier"
 vm_ok=$(vmtier --set execution.substrate.defaultTier=vm --set execution.substrate.workerPool.sandboxClass=microvm)
 grep -Fq 'kind: WorkerPool' <<<"$vm_ok" && ! grep -Fq 'needs a microVM' <<<"$vm_ok" || fail "defaultTier=vm on a microvm pool must render a WorkerPool"
 # A sandbox with no runtime class has no worker selector: defaultTier=vm needs the pool to be a microVM then too.
-vmnc=(--set openshell.runtimeClassName=null --set sandboxPolicy.enabled=false --set execution.substrate.defaultTier=vm)
+vmnc=(--set execution.runtimeClassName=null --set execution.substrate.defaultTier=vm)
 vm_nc=$(vmtier "${vmnc[@]}")
-grep -Fq 'openshell.runtimeClassName is empty' <<<"$vm_nc" && grep -Fq 'needs a microVM' <<<"$vm_nc" || fail "defaultTier=vm with no runtime class on a gvisor pool must fail the render"
+grep -Fq 'execution.runtimeClassName is empty' <<<"$vm_nc" && grep -Fq 'needs a microVM' <<<"$vm_nc" || fail "defaultTier=vm with no runtime class on a gvisor pool must fail the render"
 vm_ncok=$(vmtier "${vmnc[@]}" --set execution.substrate.workerPool.sandboxClass=microvm)
 grep -Fq 'kind: WorkerPool' <<<"$vm_ncok" && ! grep -Fq 'needs a microVM' <<<"$vm_ncok" || fail "defaultTier=vm with no runtime class on a microvm pool must render a WorkerPool"
 # One sandbox class per pool (CRD maxItems 1).

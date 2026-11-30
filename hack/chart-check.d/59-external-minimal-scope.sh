@@ -19,11 +19,9 @@ scope_cluster_objects() {
 # The objects it needs (keep in step with the file's header).
 scope_allowed="ClusterRole/koinon-koinon-platform-recovery
 ClusterRole/koinon-koinon-preflight
-ClusterRole/koinon-koinon-reconciler-openshell-config
 ClusterRole/koinon-provisioner-koinon
 ClusterRoleBinding/koinon-koinon-platform-recovery
 ClusterRoleBinding/koinon-koinon-preflight
-ClusterRoleBinding/koinon-koinon-reconciler-openshell-config
 ClusterRoleBinding/koinon-provisioner-koinon
 ValidatingAdmissionPolicy/koinon-koinon-platform-recovery
 ValidatingAdmissionPolicyBinding/koinon-koinon-platform-recovery"

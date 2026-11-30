@@ -113,8 +113,6 @@ expect "go" internal/zzz-new/x_test.go # tests of other packages are not in a bi
 expect "go generate chartsmoke" api/admin/v1/openapi.yaml       # oapi-codegen input (embedded; chartsmoke graph)
 expect "go generate chartsmoke" api/admin/v1/oapi-codegen.yaml  # oapi-codegen -config
 expect "go generate chartsmoke" internal/adminapi/api.gen.go    # oapi-codegen output (checked for drift)
-expect "go generate" third_party/openshell/proto/openshell.proto # buf.gen.openshell.yaml input
-expect "go generate" buf.gen.openshell.yaml                      # buf generate --template
 expect "go generate" third_party/substrate/proto/ateapi.proto   # buf.gen.substrate.yaml input
 expect "go generate" buf.gen.substrate.yaml                      # buf generate --template
 expect "go generate" third_party/agentgateway/proto/ext_mcp.proto # buf.gen.agentgateway.yaml input

@@ -15,8 +15,6 @@ gkeyg=templates/kek-guard.yaml
 # fallback): nothing of the gateway key renders, and no login.
 gfb=(--set gateway.mcp.driver=agentgateway)
 has "gateway key objects by default" '^  name: koinon-gateway-key-admin$' "${gkey_only[@]}"
-lacks "no gateway key objects with the agentgateway MCP driver" 'gateway-recipient-key|gateway-key-admin|gwkeyadmin|gateway-key-guard' "${gfb[@]}"
-lacks "no gateway key logins in the cluster without the koinon MCP driver" 'koinon_gwkeyadmin|koinon_reseal' "${gfb[@]}"
 lacks "no gateway key objects with the switch off" 'gateway-key-admin|gateway-key-guard|recipient-key-dir' "${gk[@]}" \
 	--set gateway.mcp.koinon.recipientKey.enabled=false
 
@@ -132,7 +130,7 @@ has "external mode reads the key-admin login URI" 'key: gwkeyadmin-uri' "${gkey_
 # NOTES are printed by install, not by template.
 gnotes() {
 	local out rc=0
-	out=$("$HELM" install koinon "$CHART" -n koinon --dry-run=client "${OPENSHELL_ARGS[@]}" --set openshell.insecure=true --set "$ADDRESS" "$@" 2>&1) || rc=$?
+	out=$("$HELM" install koinon "$CHART" -n koinon --dry-run=client --set execution.substrate.allowUnhardened=true "$@" 2>&1) || rc=$?
 	if [[ $rc -ne 0 ]]; then
 		fail "helm install --dry-run=client for the gateway key NOTES failed: $(head -1 <<<"$out")"
 		return 0
@@ -149,11 +147,9 @@ grep -Fq 'custody kms' <<<"$notes_kms" || fail "NOTES report custody kms with a 
 # agentgateway driver reads plaintext files, so it keeps v1 (ADR 0097 decision 12, 12.5 step 0).
 env_is KOINON_GATEWAY_MCP_SEAL_V2 '"true"' "${gk[@]}"
 env_is KOINON_GATEWAY_MCP_SEAL_V2 '"true"'
-lacks "koinon-api seals v1 with the agentgateway MCP driver" 'KOINON_GATEWAY_MCP_SEAL_V2' "${gfb[@]}" --show-only templates/deployments.yaml
 # The write gate counts the pods that must report the sealed format (ADR 0097 12.5 step 1, internal/formatgate).
 env_is KOINON_COMPAT_EXPECT '"api=1,reconciler=1,gateway=2"' "${gk[@]}"
 env_is KOINON_COMPAT_EXPECT '"api=3,reconciler=2,gateway=4"' "${gk[@]}" --set api.replicas=3 --set reconciler.replicas=2 --set gateway.mcp.koinon.replicas=4
-lacks "no replica expectation with the agentgateway MCP driver" 'KOINON_COMPAT_EXPECT' "${gfb[@]}" --show-only templates/deployments.yaml
 
 # The re-seal Job (slice 4): off by default, and it needs a rotationId.
 gres_only=(--show-only templates/gateway-reseal.yaml)

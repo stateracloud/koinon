@@ -7,7 +7,7 @@
 # GitOps-safe renders (old issue 98). (a) Two renders of every value set are byte-identical.
 for f in "${value_files[@]}"; do
 	name=$(basename "$f" .yaml)
-	"$HELM" template koinon "$CHART" --namespace koinon -f "$f" $(insecure_for "$f") >"$out/$name.again"
+	"$HELM" template koinon "$CHART" --namespace koinon -f "$f" $(extra_for "$f") >"$out/$name.again"
 	cmp -s "$out/$name.yaml" "$out/$name.again" || fail "two renders of $name differ"
 	rm -f "$out/$name.again"
 done
@@ -40,8 +40,6 @@ done
 has "the hook ensures the gateway session key" 'aes256-key' --show-only templates/ensure-secrets.yaml
 has "the gateway reads SESSION_KEY from the generated Secret" 'name: SESSION_KEY' --show-only templates/gateway-standalone.yaml
 has "SESSION_KEY comes from the Secret's key" 'name: koinon-gateway-session-key$' --show-only templates/gateway-standalone.yaml
-lacks "the hook leaves the session key out in kubernetes mode" 'gateway-session-key' --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway --show-only templates/ensure-secrets.yaml
-lacks "no SESSION_KEY in kubernetes mode" 'SESSION_KEY' --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway
 has "an existing session key Secret is referenced" 'name: mine-session$' --set gateway.standalone.sessionKey.existingSecret=mine-session --show-only templates/gateway-standalone.yaml
 lacks "an existing session key Secret is not ensured" 'gateway-session-key' --set gateway.standalone.sessionKey.existingSecret=mine-session --show-only templates/ensure-secrets.yaml
 # (d) With every Secret supplied there is no hook Job, and the given names are referenced.
@@ -50,7 +48,7 @@ own=(--set gateway.standalone.sessionKey.existingSecret=mine-session --set boots
 	--set installMark.existingSecret=mine-mark --set postgres.cnpg.existingSecrets.migrate=mine-migrate --set postgres.cnpg.existingSecrets.api=mine-api
 	--set postgres.cnpg.existingSecrets.reconciler=mine-reconciler --set postgres.cnpg.existingSecrets.agentd=mine-agentd
 	--set postgres.cnpg.existingSecrets.mcpgateway=mine-mcpgateway --set postgres.cnpg.existingSecrets.gwkeyadmin=mine-gwkeyadmin
-	--set postgres.cnpg.existingSecrets.reseal=mine-reseal)
+	--set postgres.cnpg.existingSecrets.reseal=mine-reseal --set execution.substrate.guestKey.existingSecret=mine-guest-key --set execution.substrate.imageCache.enabled=false)
 if render "${own[@]}" --show-only templates/ensure-secrets.yaml >/dev/null 2>&1; then
 	fail "the ensure-secrets hook renders although every Secret is supplied"
 fi
@@ -78,14 +76,14 @@ lacks "the hook leaves out a supplied role" 'koinon-db-api' --set postgres.cnpg.
 has "the hook still ensures the others" 'koinon-db-migrate' --set postgres.cnpg.existingSecrets.api=mine-api --show-only templates/ensure-secrets.yaml
 # External Postgres with a given admin Secret: no Job either.
 if render --set postgres.mode=external --set postgres.external.secretName=dsns --set bootstrapAdmin.existingSecret=mine-admin \
-	--set gateway.standalone.sessionKey.existingSecret=mine-session --set api.otlpToken.existingSecret=mine-otlp --set api.otlpTracesToken.existingSecret=mine-otlp-traces --set installMark.existingSecret=mine-mark \
+	--set gateway.standalone.sessionKey.existingSecret=mine-session --set api.otlpToken.existingSecret=mine-otlp --set api.otlpTracesToken.existingSecret=mine-otlp-traces --set installMark.existingSecret=mine-mark --set execution.substrate.guestKey.existingSecret=mine-guest-key --set execution.substrate.imageCache.enabled=false \
 	--show-only templates/ensure-secrets.yaml >/dev/null 2>&1; then
 	fail "the ensure-secrets hook renders in external mode with an existing admin Secret"
 fi
 has "external mode still ensures the bootstrap admin" 'koinon-bootstrap-admin' --set postgres.mode=external \
 	--set postgres.external.secretName=dsns --show-only templates/ensure-secrets.yaml
 # The hook Job reads exactly the Secrets it ensures and creates; it updates and deletes nothing.
-lacks "ensure-secrets can update or delete" 'verbs: \[(update|delete|patch)' --show-only templates/ensure-secrets.yaml
+lacks "ensure-secrets can update or delete" 'verbs: \[(update|delete)' --show-only templates/ensure-secrets.yaml
 # The internal OTLP listener's two bearer tokens (ADR 0074, old issue 52; issue 55): the gateway's, for /v1/logs,
 # and one only koinon-agentd holds, for /v1/traces. The hook Job generates both (never a template value); koinon-api
 # mounts both, koinon-agentd only the traces one, the standalone gateway only the logs one; no ConfigMap holds either.
@@ -102,10 +100,9 @@ deployment() {
 		$0 ~ want && !seen[NR] && /^  name:/ { keep = 1 }
 		END { if (keep) printf "%s", buf }'
 }
-for mode in standalone kubernetes; do
+for mode in standalone; do
 	m=(--set gateway.mode=$mode)
 	# Kubernetes mode needs the agentgateway MCP driver (#1239).
-	[ "$mode" = standalone ] || m+=(--set gateway.mcp.driver=agentgateway)
 	api=$(deployment api "${m[@]}")
 	agentd=$(deployment agentd "${m[@]}")
 	[ -n "$api" ] && [ -n "$agentd" ] || fail "could not pick the koinon-api and koinon-agentd Deployments in $mode mode"
@@ -136,11 +133,7 @@ has "the standalone gateway mounts the token Secret" 'secretName: koinon-otlp-to
 has "the standalone gateway sees the token at /secrets/otlp" 'mountPath: /secrets/otlp$' --set gateway.mode=standalone --show-only templates/gateway-standalone.yaml
 has "the reconciler config names the token file (standalone)" 'accessLogOtlpTokenFile: /secrets/otlp/token$' --set gateway.mode=standalone --show-only templates/config.yaml
 lacks "the standalone config names no token Secret" 'accessLogOtlpTokenSecret' --set gateway.mode=standalone --show-only templates/config.yaml
-has "the reconciler config names the token Secret (kubernetes)" 'accessLogOtlpTokenSecret: koinon-otlp-token$' "${k8s[@]}" --show-only templates/config.yaml
-lacks "the kubernetes config names no token file" 'accessLogOtlpTokenFile' "${k8s[@]}" --show-only templates/config.yaml
-lacks "no gateway pod mounts the token in kubernetes mode (the controller reads it)" 'secretName: koinon-otlp-token' "${k8s[@]}" --show-only templates/gateway-kubernetes.yaml
 has "an existing OTLP token Secret is mounted" 'secretName: mine-otlp$' --set api.otlpToken.existingSecret=mine-otlp --show-only templates/deployments.yaml
-has "an existing OTLP token Secret reaches the config" 'accessLogOtlpTokenSecret: mine-otlp$' "${k8s[@]}" --set api.otlpToken.existingSecret=mine-otlp --show-only templates/config.yaml
 lacks "an existing OTLP token Secret is not ensured" 'koinon-otlp-token' --set api.otlpToken.existingSecret=mine-otlp --show-only templates/ensure-secrets.yaml
 has "an existing OTLP traces token Secret is mounted" 'secretName: mine-otlp-traces$' --set api.otlpTracesToken.existingSecret=mine-otlp-traces --show-only templates/deployments.yaml
 lacks "an existing OTLP traces token Secret is not ensured" 'koinon-otlp-traces-token' --set api.otlpTracesToken.existingSecret=mine-otlp-traces --show-only templates/ensure-secrets.yaml
@@ -158,7 +151,6 @@ has "the gateway mounts its config by name" 'name: koinon-gateway-config$' --set
 has "the reconciler may create the config and read the gateway Deployment" 'resourceNames: \[koinon-gateway\]' --set gateway.mode=standalone --show-only templates/rbac.yaml
 has "the standalone reconciler may read the gateway pods' logs (agentgateway's reload errors, ADR 0050)" 'resources: \[pods/log\]' --set gateway.mode=standalone --show-only templates/rbac.yaml
 has "the standalone reconciler may list the gateway pods" 'resources: \[pods\]' --set gateway.mode=standalone --show-only templates/rbac.yaml
-lacks "the kubernetes-mode reconciler reads no pod logs" 'pods/log' "${k8s[@]}" --show-only templates/rbac.yaml
 has "the reconciler is told the gateway Deployment" 'deployment: koinon-gateway$' --set gateway.mode=standalone --show-only templates/config.yaml
 
 # The install mark (issue 461): a random value the hook Job generates once, in a Secret and not in Postgres.

@@ -9,22 +9,13 @@ rp=(-f "$CHART/values-restore.yaml")
 env_is KOINON_RESTORE_HOLD '"true"' "${rp[@]}"
 hold_count_p=$(render --show-only templates/deployments.yaml "${rp[@]}" | grep -c -E -- '- name: KOINON_RESTORE_HOLD$' || true)
 [[ $hold_count_p == 3 ]] || fail "values-restore.yaml holds the three Deployments, got $hold_count_p"
-has "preset names its own gateway ID" 'gatewayId: "koinon-restore"' --show-only templates/config.yaml "${rp[@]}"
-lacks "preset does not use the shared gateway ID" 'gatewayId: "openshell"' --show-only templates/config.yaml "${rp[@]}"
-# The caller's later values file wins over the preset.
-has "a later values file overrides the preset's gateway ID" 'gatewayId: "my-gw"' --show-only templates/config.yaml "${rp[@]}" --set openshell.gatewayId=my-gw
-# The preset leaves the OpenShell address to the caller: with the openshell driver and without it the chart
-# still refuses to render. (With the default driver, substrate, the preset renders, and its gateway ID has no
-# meaning for Substrate: its atespaces carry the install owner in the name, issue #1548. The preset and
-# backup-restore.e1 warn that one Substrate has one install, issue #1558.)
-if "$HELM" template koinon "$CHART" --namespace koinon --set execution.driver=openshell --set sandboxObserver.enabled=true --set sandboxNetworkPolicy.enabled=true --set sandboxLimitRange.enabled=true --set openshell.insecure=true -f "$CHART/values-restore.yaml" >/dev/null 2>&1; then
-	fail "values-restore.yaml renders without openshell.address: the new gateway's address must stay the caller's"
-fi
+# The preset is Substrate-only (#1094): its gateway ID of the OpenShell time is gone. One Substrate has one install (issue #1558).
+lacks "preset has no gateway ID" 'gatewayId' --show-only templates/config.yaml "${rp[@]}"
 
 # NOTES.txt prints the object names a restore needs (issue #517). NOTES come from install, not template.
 restore_notes() {
 	local out rc=0
-	out=$("$HELM" install koinon "$CHART" -n restored --dry-run=client "${OPENSHELL_ARGS[@]}" --set openshell.insecure=true --set "$ADDRESS" "$@" 2>&1) || rc=$?
+	out=$("$HELM" install koinon "$CHART" -n restored --dry-run=client --set execution.substrate.allowUnhardened=true "$@" 2>&1) || rc=$?
 	if [[ $rc -ne 0 ]]; then
 		fail "helm install --dry-run=client for NOTES failed: $(head -1 <<<"$out")"
 		return 0

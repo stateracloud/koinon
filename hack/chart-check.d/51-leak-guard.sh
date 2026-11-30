@@ -14,7 +14,6 @@ has "api.leakGuardByteCap is used" '"--leak-guard-byte-cap", "4096"' --set api.l
 has "koinon-api names the guard port" 'name: guard$' --show-only templates/deployments.yaml
 has "the guard has its own Service" 'name: koinon-api-guard$' --show-only templates/deployments.yaml
 has "reconciler config carries the guard URL" 'url: http://koinon-api-guard\.koinon\.svc:8083$' --show-only templates/config.yaml
-has "reconciler config carries the guard URL (gateway.mode=kubernetes)" 'url: http://koinon-api-guard\.koinon\.svc:8083$' "${k8s[@]}" --show-only templates/config.yaml
 has "api.guardPort is used" 'url: http://koinon-api-guard\.koinon\.svc:9443$' --set api.guardPort=9443 --show-only templates/config.yaml
 
 # The guard trusts the agent the gateway names in its metadata, so only the gateway may reach its
@@ -27,22 +26,14 @@ guard_from() {
 }
 from=$(guard_from)
 grep -q 'app.kubernetes.io/component: gateway$' <<<"$from" || fail "the guard port admits the standalone gateway"
-from=$(guard_from "${k8s[@]}")
-grep -q 'gateway.networking.k8s.io/gateway-name: koinon-gateway$' <<<"$from" || fail "the guard port admits the controller's proxy (gateway.mode=kubernetes)"
-for args in "" "gateway.mode=kubernetes,gateway.mcp.driver=agentgateway"; do
-	from=$(guard_from ${args:+--set "$args"})
-	n=$(grep -c -- '- podSelector:' <<<"$from" || true)
-	[ "$n" = 1 ] || fail "the guard port admits $n pod selectors with '$args', want the gateway's only"
-	if grep -Eq 'namespaceSelector|ipBlock|component: (agentd|reconciler|api)$' <<<"$from"; then
-		fail "the guard port admits more than the gateway with '$args'"
-	fi
-done
+n=$(grep -c -- '- podSelector:' <<<"$from" || true)
+[ "$n" = 1 ] || fail "the guard port admits $n pod selectors, want the gateway's only"
+if grep -Eq 'namespaceSelector|ipBlock|component: (agentd|reconciler|api)$' <<<"$from"; then
+	fail "the guard port admits more than the gateway"
+fi
 n=$(render --show-only templates/networkpolicy.yaml | grep -c -- '- port: 8083$' || true)
 [ "$n" = 1 ] || fail "the standalone gateway's egress reaches the guard port $n times, want 1"
-n=$(render --show-only templates/networkpolicy.yaml "${k8s[@]}" | grep -c -- '- port: 8083$' || true)
-[ "$n" = 1 ] || fail "the proxy's egress reaches the guard port $n times, want 1 (gateway.mode=kubernetes)"
 
 # The guard needs no Kubernetes permission: it is a gRPC listener of koinon-api, and agentd's taint
 # feed writes fingerprints to the database. Neither ServiceAccount gains a rule for it.
 lacks "no RBAC rule for the leak guard" 'guard' --show-only templates/rbac.yaml
-lacks "no RBAC rule for the leak guard (gateway.mode=kubernetes)" 'guard' "${k8s[@]}" --show-only templates/rbac.yaml
