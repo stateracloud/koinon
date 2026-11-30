@@ -32,6 +32,11 @@ import (
 // migrations that create them have not run.
 var ErrNotMigrated = errors.New("installid: the database is not migrated yet (no install_identity or kek_bound_only)")
 
+func insufficientPrivilege(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42501"
+}
+
 func undefinedTable(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "42P01"
@@ -145,8 +150,10 @@ func (m Marker) SetBoundOnly(ctx context.Context, how string) (secretstore.Bound
 
 // Wait reads the install ID, waiting while the database is not migrated yet (on a new install the
 // key-admin Job and the first migrations run side by side), until ctx ends: both the install ID and
-// the bound-only marker table must be there, since the Job may set the marker. It retries every
-// interval and logs the wait. When ctx ends, the error wraps ctx's error and the last read's.
+// the bound-only marker table must be there, since the Job may set the marker. It also waits while
+// the role may not read them yet (SQLSTATE 42501): the tables exist, but the migrations have not
+// granted them to the role. Any other error returns at once. It retries every interval and logs
+// the wait. When ctx ends, the error wraps ctx's error and the last read's.
 func Wait(ctx context.Context, db store.DBTX, interval time.Duration) (string, error) {
 	for {
 		id, err := Read(ctx, db)
@@ -159,10 +166,13 @@ func Wait(ctx context.Context, db store.DBTX, interval time.Duration) (string, e
 		case ctx.Err() != nil:
 			// The read may have failed because ctx ended in it: say so, whatever the read saw.
 			return "", fmt.Errorf("%w: %w", err, ctx.Err())
-		case !errors.Is(err, ErrNotMigrated):
+		case insufficientPrivilege(err):
+			slog.Info("waiting for the migrations that grant this role the install ID and the bound-only marker", "error", err)
+		case errors.Is(err, ErrNotMigrated):
+			slog.Info("waiting for the migrations that create the install ID and the bound-only marker")
+		default:
 			return "", err
 		}
-		slog.Info("waiting for the migrations that create the install ID and the bound-only marker")
 		select {
 		case <-ctx.Done():
 			return "", fmt.Errorf("%w: %w", err, ctx.Err())
