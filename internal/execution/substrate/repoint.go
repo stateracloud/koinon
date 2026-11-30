@@ -118,7 +118,7 @@ func (d *Driver) RepointSandbox(ctx context.Context, workspace, name string, spe
 	}
 	resp, err := d.retryResume(ctx, workspace, name)
 	if err != nil {
-		return execution.Sandbox{}, fail(op, execution.ErrRepointResume, "sandbox %s was repointed and did not resume: %v", k, err)
+		return execution.Sandbox{}, fail(op, execution.ErrRepointResume, "sandbox %s was repointed and did not resume: %w", k, err)
 	}
 	d.setOwed(k, false)
 	if sb, ok := d.sealFirstBoot(ctx, op, k); ok {

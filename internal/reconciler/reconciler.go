@@ -556,6 +556,9 @@ type work struct {
 	key      gateway.Key
 	material string
 	keyErr   error
+	// noRoom is set when a resume in this pass was refused because no worker has room. The next record of the
+	// sandbox carries the wait reason (holdForWorkerRoom, wakeForBackup).
+	noRoom bool
 	// sandboxErr, when set, skips the agent's sandbox work in this pass: prepare could not move its row to this
 	// install's atespace (issue #1548) for a reason that a later pass can fix, such as a provisioner that is not
 	// reachable, or because another install owns this install's atespace ([execution.ErrForeign]). The item stays
@@ -1768,6 +1771,11 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 			if definiteFailure(err) {
 				release()
 			}
+			if execution.NoCapacity(err) {
+				// Substrate resumes a new actor, and takes its first-boot seal, inside the create. The actor
+				// exists; the next pass starts it.
+				return r.holdForWorkerRoom(ctx, w, execution.Sandbox{Name: names.Sandbox, Workspace: ws, Phase: execution.PhaseProvisioning}, hash, err)
+			}
 			return err
 		}
 		r.log.Info("created sandbox", w.logAttrs()...)
@@ -1925,9 +1933,18 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 				release()
 				return err
 			}
+			stopped := sb
 			if sb, err = r.backend.StartSandbox(ctx, ws, names.Sandbox); err != nil {
 				if definiteFailure(err) {
 					release()
+				}
+				if execution.NoCapacity(err) {
+					return r.holdForWorkerRoom(ctx, w, stopped, hash, err)
+				}
+				// Another failure: clear a wait reason left by an earlier pass, so the badge does not stay.
+				stopped.Reason = ""
+				if rerr := r.record(ctx, w, stopped, hash, err.Error()); rerr != nil {
+					r.log.Warn("could not record the failed start", append(w.logAttrs(), "err", rerr)...)
 				}
 				return err
 			}
@@ -2009,6 +2026,18 @@ func (r *Reconciler) holdForCreationRate(ctx context.Context, w *work, tune orgs
 		return nil, true, r.record(ctx, w, *sb, hash, msg)
 	}
 	return nil, true, r.recordState(ctx, w, store.SandboxStatePending, creationHeldPhase, msg)
+}
+
+// holdForWorkerRoom records that no worker has room for the sandbox and ends the pass for the agent without an
+// error: the run stays queued and the next pass starts the sandbox again (ADR 0020 amendment 2026-11-30). The
+// reason lives on the sandbox row, which this reconciler alone writes; the API only reads it. The next record
+// of the sandbox, after it started or when nothing asks for it, clears the reason. stopped is the sandbox as it
+// was before the call (a start, a repoint or a create).
+func (r *Reconciler) holdForWorkerRoom(ctx context.Context, w *work, stopped execution.Sandbox, hash string, cause error) error {
+	r.m.SandboxWorkerRoomHeld.Inc()
+	r.log.Info("no worker has room for the sandbox; the run waits", append(w.logAttrs(), "err", cause)...)
+	w.noRoom = true
+	return r.record(ctx, w, stopped, hash, "waiting for a free worker")
 }
 
 // definiteFailure reports whether a backend call certainly did not make the sandbox, so its slot in
@@ -2347,6 +2376,9 @@ func (r *Reconciler) recordKeepWarmGrants(ctx context.Context, org pgtype.UUID, 
 // while stop and start keep both.
 func (r *Reconciler) record(ctx context.Context, w *work, sb execution.Sandbox, hash, note string) error {
 	msg, reason := sb.Message, sb.Reason
+	if w.noRoom {
+		reason = execution.NoWorkerRoomReason
+	}
 	if note != "" {
 		msg = note
 	} else if r.cfg.Observer != nil && sb.Phase == execution.PhaseProvisioning && execution.OpaqueWaitReason(sb.Reason) && sb.Workspace != "" {

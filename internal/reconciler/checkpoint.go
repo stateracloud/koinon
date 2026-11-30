@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
 	"github.com/stateracloud/koinon/internal/audit"
@@ -268,6 +269,20 @@ func (r *Reconciler) wakeForBackup(ctx context.Context, w *work, ws string, sb e
 		return nil
 	}
 	if _, err := r.backend.StartSandbox(ctx, ws, w.names().Sandbox); err != nil {
+		if execution.NoCapacity(err) {
+			// A wait, not a failure: the caller records the sandbox with the wait reason, and the next pass tries again.
+			r.m.SandboxWorkerRoomHeld.Inc()
+			r.log.Info("no worker has room to start the sandbox for its home backup; the backup waits", append(w.logAttrs(), "err", err)...)
+			w.noRoom = true
+			return nil
+		}
+		// Another failure ends the wait: the row must not keep saying "waiting for a free worker". The
+		// original error is returned, and the gate stays blocked.
+		if w.sb.Reason == execution.NoWorkerRoomReason {
+			if rerr := r.recordRow(ctx, w, w.sb.State, w.sb.Phase, "waiting for the home backup", "", w.sb.SpecHash, "", pgtype.Timestamptz{}); rerr != nil {
+				r.log.Warn("clear the worker-room wait of the sandbox", append(w.logAttrs(), "err", rerr)...)
+			}
+		}
 		return err
 	}
 	r.log.Info("started the sandbox to back up its home", w.logAttrs()...)

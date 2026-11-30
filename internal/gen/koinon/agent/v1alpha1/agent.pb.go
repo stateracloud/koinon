@@ -207,9 +207,14 @@ type Agent struct {
 	ReportsTo *AgentReportsTo `protobuf:"bytes,30,opt,name=reports_to,json=reportsTo,proto3" json:"reports_to,omitempty"`
 	// The user ID of the person who created the agent; empty when no user did. While the agent is a
 	// draft that was never activated, this person may change it with the member role (UpdateAgent).
-	CreatedBy     string `protobuf:"bytes,31,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CreatedBy string `protobuf:"bytes,31,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	// Why the agent's sandbox does not run yet, from the fixed set of sandbox wait causes (ADR 0020
+	// amendment 2026-11-30): "no_nodes" while no worker has room for it ("waiting for a free worker").
+	// Empty when nothing waits. It is not a lifecycle state: `status` never changes for it. The
+	// reconciler writes the reason on the sandbox row and the API only reads it.
+	SandboxWaitCause string `protobuf:"bytes,32,opt,name=sandbox_wait_cause,json=sandboxWaitCause,proto3" json:"sandbox_wait_cause,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Agent) Reset() {
@@ -456,6 +461,13 @@ func (x *Agent) GetReportsTo() *AgentReportsTo {
 func (x *Agent) GetCreatedBy() string {
 	if x != nil {
 		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *Agent) GetSandboxWaitCause() string {
+	if x != nil {
+		return x.SandboxWaitCause
 	}
 	return ""
 }
@@ -3520,7 +3532,7 @@ var File_koinon_agent_v1alpha1_agent_proto protoreflect.FileDescriptor
 
 const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\n" +
-	"!koinon/agent/v1alpha1/agent.proto\x12\x15koinon.agent.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dkoinon/run/v1alpha1/run.proto\x1a'koinon/template/v1alpha1/template.proto\"\xf3\v\n" +
+	"!koinon/agent/v1alpha1/agent.proto\x12\x15koinon.agent.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dkoinon/run/v1alpha1/run.proto\x1a'koinon/template/v1alpha1/template.proto\"\xa1\f\n" +
 	"\x05Agent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12!\n" +
@@ -3559,7 +3571,8 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\n" +
 	"reports_to\x18\x1e \x01(\v2%.koinon.agent.v1alpha1.AgentReportsToR\treportsTo\x12\x1d\n" +
 	"\n" +
-	"created_by\x18\x1f \x01(\tR\tcreatedBy\"u\n" +
+	"created_by\x18\x1f \x01(\tR\tcreatedBy\x12,\n" +
+	"\x12sandbox_wait_cause\x18  \x01(\tR\x10sandboxWaitCause\"u\n" +
 	"\x0eAgentReportsTo\x12\x1b\n" +
 	"\bagent_id\x18\x01 \x01(\tH\x00R\aagentId\x12\x19\n" +
 	"\auser_id\x18\x02 \x01(\tH\x00R\x06userId\x12!\n" +

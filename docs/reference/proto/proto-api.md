@@ -90,6 +90,7 @@ Agent is an agent and the definition it runs.
 | team | 29 | `string` | singular |  | The agent's team label (SetAgentPlacement); empty for no team. |
 | reports_to | 30 | `koinon.agent.v1alpha1.AgentReportsTo` | singular |  | Whom the agent reports to (SetAgentPlacement); unset for nobody. Holds the stored ID only, also of a person who left the org since; AgentSummary gives the name and leaves out such a person. |
 | created_by | 31 | `string` | singular |  | The user ID of the person who created the agent; empty when no user did. While the agent is a draft that was never activated, this person may change it with the member role (UpdateAgent). |
+| sandbox_wait_cause | 32 | `string` | singular |  | Why the agent's sandbox does not run yet, from the fixed set of sandbox wait causes (ADR 0020 amendment 2026-11-30): "no_nodes" while no worker has room for it ("waiting for a free worker"). Empty when nothing waits. It is not a lifecycle state: `status` never changes for it. The reconciler writes the reason on the sandbox row and the API only reads it. |
 
 ### Message AgentDefinition
 
