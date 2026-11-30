@@ -232,8 +232,34 @@ func (i *Installer) EnsureGVisorAssets(ctx context.Context) error {
 	if open == nil {
 		open = i.openClusterStore
 	}
-	store, closeStore, err := open(ctx)
+	// The rustfs pod may not be Running and Ready when the installer gets here (ate-setup does not wait for
+	// it): retry while it is not up, up to the wait timeout. The bucket wait below has its own budget.
+	waitTimeout := orDuration(i.WaitTimeout, 2*time.Minute)
+	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
+	defer cancel()
+	var (
+		store      AssetStore
+		closeStore func()
+		err        error
+	)
+	for {
+		store, closeStore, err = open(ctx)
+		if err == nil || !errors.Is(err, ErrStoreNotUp) || waitCtx.Err() != nil {
+			break
+		}
+		_, _ = fmt.Fprintln(i.Out, "waiting for the rustfs pod of the cluster object store (it is not Running and Ready yet)")
+		select {
+		case <-waitCtx.Done():
+		case <-time.After(orDuration(i.PollInterval, 2*time.Second)):
+		}
+	}
 	if err != nil {
+		if errors.Is(err, ErrStoreNotUp) {
+			if ctx.Err() != nil {
+				return fmt.Errorf("stage gvisor: %w: %w", err, ctx.Err())
+			}
+			return fmt.Errorf("stage gvisor: %w (waited %s)", err, waitTimeout)
+		}
 		return fmt.Errorf("stage gvisor: %w", err)
 	}
 	defer closeStore()
@@ -241,19 +267,18 @@ func (i *Installer) EnsureGVisorAssets(ctx context.Context) error {
 	if fetch == nil {
 		fetch = NewHTTPFetcher()
 	}
-	// The bucket-init Job of the object store may still run when the installer gets here (ate-setup does not
-	// wait for it): retry while the bucket is missing, up to the wait timeout.
-	waitCtx, cancel := context.WithTimeout(ctx, orDuration(i.WaitTimeout, 2*time.Minute))
-	defer cancel()
+	// The bucket-init Job of the object store may still run too: retry while the bucket is missing.
+	bucketCtx, bucketCancel := context.WithTimeout(ctx, waitTimeout)
+	defer bucketCancel()
 	var res StageResult
 	for {
-		res, err = StageGVisorWithin(ctx, waitCtx, store, fetch, i.Profile.GVisorMirror, i.Out)
-		if err == nil || !errors.Is(err, ErrNoBucket) || waitCtx.Err() != nil {
+		res, err = StageGVisorWithin(ctx, bucketCtx, store, fetch, i.Profile.GVisorMirror, i.Out)
+		if err == nil || !errors.Is(err, ErrNoBucket) || bucketCtx.Err() != nil {
 			break
 		}
 		_, _ = fmt.Fprintln(i.Out, "waiting for the bucket of the cluster object store (its bucket-init Job is still running)")
 		select {
-		case <-waitCtx.Done():
+		case <-bucketCtx.Done():
 		case <-time.After(orDuration(i.PollInterval, 2*time.Second)):
 		}
 	}

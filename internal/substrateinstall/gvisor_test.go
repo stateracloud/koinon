@@ -8,14 +8,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -506,4 +510,137 @@ func TestInstallerReportsAnObjectStoreThatIsDown(t *testing.T) {
 		return nil, nil, errors.New("no running rustfs pod")
 	}
 	g.Expect(i.EnsureGVisorAssets(t.Context())).To(MatchError(And(ContainSubstring("stage gvisor"), ContainSubstring("no running rustfs pod"))))
+}
+
+func TestInstallerWaitsForTheObjectStorePod(t *testing.T) {
+	g := NewWithT(t)
+	i, _, _ := setup("37", true, nil)
+	i.Profile.Platform = substrateinstall.PlatformGeneric
+	var out bytes.Buffer
+	i.Out = &out
+	i.WaitTimeout = 5 * time.Second
+	calls := 0
+	i.GVisorStore = func(context.Context) (substrateinstall.AssetStore, func(), error) {
+		calls++
+		if calls <= 2 {
+			return nil, nil, fmt.Errorf("%w in namespace ate-system", substrateinstall.ErrStoreNotUp)
+		}
+		return nil, nil, errors.New("store opened")
+	}
+	err := i.EnsureGVisorAssets(t.Context())
+	g.Expect(calls).To(Equal(3))
+	g.Expect(err).To(MatchError(ContainSubstring("store opened")))
+	g.Expect(strings.Count(out.String(), "waiting for the rustfs pod")).To(Equal(2))
+}
+
+func TestInstallerGivesUpWhenTheObjectStorePodNeverComes(t *testing.T) {
+	g := NewWithT(t)
+	i, _, _ := setup("37", true, nil)
+	i.Profile.Platform = substrateinstall.PlatformGeneric
+	i.WaitTimeout, i.PollInterval = 50*time.Millisecond, 10*time.Millisecond
+	i.GVisorStore = func(context.Context) (substrateinstall.AssetStore, func(), error) {
+		return nil, nil, fmt.Errorf("%w in namespace ate-system", substrateinstall.ErrStoreNotUp)
+	}
+	g.Expect(i.EnsureGVisorAssets(t.Context())).To(MatchError(And(
+		ContainSubstring("stage gvisor"), ContainSubstring("no running rustfs pod"), ContainSubstring("waited 50ms"))))
+}
+
+// timedBucketStore reports a missing bucket until its deadline.
+type timedBucketStore struct {
+	*fakeStore
+	until time.Time
+}
+
+func (s *timedBucketStore) Digest(ctx context.Context, key string) (string, bool, error) {
+	if time.Now().Before(s.until) {
+		return "", false, fmt.Errorf("the bucket %q does not exist: %w", "snapshots", substrateinstall.ErrNoBucket)
+	}
+	return s.fakeStore.Digest(ctx, key)
+}
+
+// The pod wait uses most of the budget; the bucket wait still gets its own full budget.
+func TestInstallerGivesTheBucketWaitItsOwnBudget(t *testing.T) {
+	g := NewWithT(t)
+	base, fetch := stageEnv(t)
+	i, _, _ := setup("37", true, nil)
+	i.Profile.Platform = substrateinstall.PlatformKind
+	i.WaitTimeout, i.PollInterval = 400*time.Millisecond, 5*time.Millisecond
+	i.Out = io.Discard
+	i.GVisorFetcher = fetch
+	podUp := time.Now().Add(300 * time.Millisecond)
+	i.GVisorStore = func(context.Context) (substrateinstall.AssetStore, func(), error) {
+		if time.Now().Before(podUp) {
+			return nil, nil, fmt.Errorf("%w in namespace ate-system", substrateinstall.ErrStoreNotUp)
+		}
+		// The bucket appears 250ms after the pod: past the first budget, inside the second.
+		return &timedBucketStore{fakeStore: base, until: podUp.Add(250 * time.Millisecond)}, func() {}, nil
+	}
+	dyn, _ := sandboxConfigClient()
+	i.Dynamic = dyn
+	g.Expect(i.EnsureGVisorAssets(t.Context())).To(Succeed())
+}
+
+// A cancelled parent context is reported as such, not as a timeout of the wait.
+func TestInstallerReportsACancelledContextWhileWaitingForThePod(t *testing.T) {
+	g := NewWithT(t)
+	i, _, _ := setup("37", true, nil)
+	i.Profile.Platform = substrateinstall.PlatformGeneric
+	i.WaitTimeout, i.PollInterval = time.Minute, 5*time.Millisecond
+	i.Out = io.Discard
+	ctx, cancel := context.WithCancel(t.Context())
+	calls := 0
+	i.GVisorStore = func(context.Context) (substrateinstall.AssetStore, func(), error) {
+		if calls++; calls == 2 {
+			cancel()
+		}
+		return nil, nil, fmt.Errorf("%w in namespace ate-system", substrateinstall.ErrStoreNotUp)
+	}
+	err := i.EnsureGVisorAssets(ctx)
+	g.Expect(err).To(MatchError(context.Canceled))
+	g.Expect(err).To(MatchError(substrateinstall.ErrStoreNotUp))
+	g.Expect(err.Error()).NotTo(ContainSubstring("waited"))
+}
+
+func TestInstallerDoesNotRetryOtherStoreErrors(t *testing.T) {
+	g := NewWithT(t)
+	i, _, _ := setup("37", true, nil)
+	i.Profile.Platform = substrateinstall.PlatformGeneric
+	i.WaitTimeout, i.PollInterval = time.Second, 10*time.Millisecond
+	calls := 0
+	i.GVisorStore = func(context.Context) (substrateinstall.AssetStore, func(), error) {
+		calls++
+		return nil, nil, errors.New("read Deployment ate-system/rustfs: forbidden")
+	}
+	g.Expect(i.EnsureGVisorAssets(t.Context())).To(MatchError(ContainSubstring("forbidden")))
+	g.Expect(calls).To(Equal(1))
+}
+
+// openClusterStore reports ErrStoreNotUp for a Pending pod and for a Running pod that is not Ready, and
+// goes on (to the port-forward, which fails here without a cluster) for a Running and Ready pod.
+func TestOpenClusterStoreNeedsARunningReadyPod(t *testing.T) {
+	g := NewWithT(t)
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "rustfs", Namespace: "ate-system"},
+		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{
+			Name: "rustfs", Env: []corev1.EnvVar{{Name: "RUSTFS_ACCESS_KEY", Value: "koinon_test_not-a-real-key"}, {Name: "RUSTFS_SECRET_KEY", Value: "koinon_test_not-a-real-secret"}},
+		}}}}},
+	}
+	pod := func(phase corev1.PodPhase, ready corev1.ConditionStatus) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "rustfs-0", Namespace: "ate-system", Labels: map[string]string{"app": "rustfs"}},
+			Status:     corev1.PodStatus{Phase: phase, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: ready}}},
+		}
+	}
+	try := func(p *corev1.Pod) error {
+		i, _, _ := setup("37", true, []runtime.Object{dep, p})
+		i.Profile.Platform = substrateinstall.PlatformGeneric
+		i.WaitTimeout, i.PollInterval = 20*time.Millisecond, 5*time.Millisecond
+		i.Kubeconfig = "/nonexistent/kubeconfig"
+		return i.EnsureGVisorAssets(t.Context())
+	}
+	g.Expect(try(pod(corev1.PodPending, corev1.ConditionFalse))).To(MatchError(substrateinstall.ErrStoreNotUp))
+	g.Expect(try(pod(corev1.PodRunning, corev1.ConditionFalse))).To(MatchError(substrateinstall.ErrStoreNotUp))
+	err := try(pod(corev1.PodRunning, corev1.ConditionTrue))
+	g.Expect(err).To(HaveOccurred())
+	g.Expect(errors.Is(err, substrateinstall.ErrStoreNotUp)).To(BeFalse())
 }
