@@ -860,7 +860,7 @@ The stored form is JSON in the same column. `fmt` tells the formats apart. A v1 
 - **Seal side.** `Seal(recipientPublicKey, binding, plaintext)` needs the public key only. koinon-api
   holds nothing else.
 - **No KEK ID.** A v2 envelope names no KEK, so `keys rewrap`, `keys retire` and the "values still use
-  KEK" count skip v2 values (slice 3 updates `keyscli.Columns` handling and its test).
+  KEK" count skip v2 values (slice 3 updates the registry handling of v2 values and its test; ADR 0131).
 
 #### 12.3 Where the gateway key lives
 
