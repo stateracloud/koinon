@@ -76,10 +76,13 @@ func (t *Tool) NewRepositories(ctx context.Context, all bool, agents []string) e
 	}
 	// Loaded after the question, which can stay open for minutes: the new passwords are sealed with
 	// the KEK that is active now.
-	ks, err := t.Store.Load(ctx)
+	// The key events' lock is held to the end: a key command cannot change the active KEK between this
+	// load and the last password sealed with it (#706).
+	c, ks, err := t.lockRun(ctx, "new-repositories")
 	if err != nil {
 		return err
 	}
+	defer c.Rollback(ctx)
 	ring, err := t.ring(ks)
 	if err != nil {
 		return err

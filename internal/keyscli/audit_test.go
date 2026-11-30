@@ -586,6 +586,62 @@ var _ = Describe("key events in the install audit chain", func() {
 			noKeyMaterial(ctx, es)
 		})
 
+		// Issue #706: rewrap and new-repositories read the active KEK, then work for a long time. Without
+		// the key events' lock an activate in between leaves the run on a KEK that is no longer active.
+		It("rewrap waits for a key command that holds the key events' lock", func(ctx SpecContext) {
+			a := &keyscli.Auditor{Pool: pool}
+			c, _, err := a.Baseline(ctx, ks.Load, "activate")
+			Expect(err).NotTo(HaveOccurred())
+
+			done := make(chan error, 1)
+			go func() {
+				defer GinkgoRecover()
+				done <- tool.Rewrap(ctx)
+			}()
+			Consistently(done, "700ms", "50ms").ShouldNot(Receive(), "rewrap must wait for the lock")
+
+			Expect(c.Commit(ctx)).To(Succeed())
+			Eventually(done, "10s").Should(Receive(BeNil()))
+		})
+
+		It("keeps rewrap and a concurrent activate in agreement on the active KEK", func(ctx SpecContext) {
+			// Rows are under first; kekB is active. Activate(kekC) races with rewrap.
+			Expect(tool.Add(ctx, kekC)).To(Succeed())
+			mark := auditMark(ctx)
+			errs := make(chan error, 2)
+			start := make(chan struct{})
+			go func() {
+				defer GinkgoRecover()
+				<-start
+				errs <- tool.Activate(ctx, kekC)
+			}()
+			go func() {
+				defer GinkgoRecover()
+				<-start
+				errs <- tool.Rewrap(ctx)
+			}()
+			close(start)
+			var results []error
+			for range 2 {
+				var err error
+				Eventually(errs, "20s").Should(Receive(&err))
+				results = append(results, err)
+			}
+			Expect(results).To(Equal([]error{nil, nil}))
+
+			// The run that came second started from the key set the first one left: the rewrap event
+			// names the KEK that was active in the chain when it began, and every row ends under it.
+			es := keyEventsSince(ctx, mark)
+			Expect(actions(es)).To(HaveLen(2))
+			rewrapAt, activeBefore := 0, kekB
+			if es[0].Action == keyscli.ActionActivate {
+				rewrapAt, activeBefore = 1, kekC
+			}
+			Expect(es[rewrapAt].Action).To(Equal(keyscli.ActionRewrap))
+			Expect(section(es[rewrapAt], "after")["active"]).To(Equal(activeBefore))
+			Expect(section(es[rewrapAt], "after")["kek_usage"]).To(Equal(map[string]any{activeBefore: float64(4)}))
+		})
+
 		// failuresOf runs rewrap (or run) and returns the closing event's after.
 		failuresOf := func(ctx SpecContext, run func(ctx SpecContext) error) map[string]any {
 			GinkgoHelper()
@@ -698,12 +754,13 @@ var _ = Describe("key events in the install audit chain", func() {
 		)
 
 		It("writes the closing event of a run whose rows were all done between the count and the loop", func(ctx SpecContext) {
-			other := &keyscli.Tool{Pool: pool, Store: ks, Out: io.Discard, Audit: &keyscli.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return nil }}}
 			tool.RecordStarted = true
 			tool.Audit = &keyscli.Auditor{Pool: pool, Write: func(ctx context.Context, e audit.InstallEvent) error {
 				if e.Action == keyscli.ActionRewrap+keyscli.StartedSuffix {
 					// Out of band, after the count and before the loop: the pending rows are rewrapped.
-					Expect(other.Rewrap(ctx)).To(Succeed())
+					// Not through another Rewrap: it would wait for the lock this run holds.
+					_, err := pool.Exec(ctx, `UPDATE providers SET api_key = jsonb_set(api_key, '{kek_id}', to_jsonb($1::text))`, kekB)
+					Expect(err).NotTo(HaveOccurred())
 				}
 				return writeInstall(ctx, pool, e)
 			}}

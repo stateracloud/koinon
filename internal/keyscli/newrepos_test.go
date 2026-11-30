@@ -227,6 +227,26 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 		Expect(latest(ctx, org, a2).RepositoryEpoch).To(Equal(int32(2)), "only the agent named")
 	})
 
+	// Issue #706: the new passwords are sealed with the active KEK, so a key command that is changing it
+	// must finish first.
+	It("waits for a key command that holds the key events' lock", func(ctx SpecContext) {
+		org, _, _ := pgtest.NewOrg(ctx, pool)
+		a := withRepository(ctx, org)
+		tool.Yes = true
+		held, _, err := (&keyscli.Auditor{Pool: pool}).Baseline(ctx, tool.Store.Load, "activate")
+		Expect(err).NotTo(HaveOccurred())
+
+		done := make(chan error, 1)
+		go func() {
+			defer GinkgoRecover()
+			done <- tool.NewRepositories(ctx, false, []string{a.String()})
+		}()
+		Consistently(done, "700ms", "50ms").ShouldNot(Receive(), "new-repositories must wait for the lock")
+
+		Expect(held.Commit(ctx)).To(Succeed())
+		Eventually(done, "10s").Should(Receive(BeNil()))
+	})
+
 	It("makes every older retired repository of the agent due now, and leaves deleted ones and other agents alone", func(ctx SpecContext) {
 		org, _, _ := pgtest.NewOrg(ctx, pool)
 		a, other := withRepository(ctx, org), withRepository(ctx, org)
