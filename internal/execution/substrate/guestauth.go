@@ -58,7 +58,7 @@ func (d *Driver) sign(ctx context.Context) (context.Context, error) {
 	if len(targets) != 1 {
 		return nil, status.Errorf(codes.Internal, "substrate: a guest API call names %d target actors, want 1", len(targets))
 	}
-	tok, err := d.cfg.GuestSigner.Sign(targets[0], d.lineage.prev(targets[0]))
+	tok, err := d.signerFor(targets[0]).Sign(targets[0], d.lineage.prev(targets[0]))
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
@@ -79,6 +79,68 @@ type lineages struct {
 type lineage struct {
 	uid, prev string
 	bound     bool
+	// tmpl is the template the actor runs, and kids the key IDs that its guest front accepts (the
+	// verify keys of that template). kids is nil when the template carries none the driver can read.
+	tmpl string
+	kids map[string]struct{}
+}
+
+// signerFor returns the signer for a call to the actor "<atespace>/<actor>" (issue #1326). The guest
+// front of an actor accepts only the keys of the template it started from, and a key rotation does not
+// change that template. So the driver signs with the first of Config.GuestSigner and
+// Config.GuestRetiredSigners whose key the template names. When the template is not known, or names no
+// key that the driver holds, the current key signs and the front decides: it refuses a key it does not
+// know, so this fails closed.
+func (d *Driver) signerFor(actorRef string) *guestauth.Signer {
+	d.lineage.mu.Lock()
+	kids := d.lineage.m[actorRef].kids
+	d.lineage.mu.Unlock()
+	if len(kids) == 0 {
+		return d.cfg.GuestSigner
+	}
+	for _, s := range append([]*guestauth.Signer{d.cfg.GuestSigner}, d.cfg.GuestRetiredSigners...) {
+		if _, ok := kids[s.KeyID()]; ok {
+			return s
+		}
+	}
+	return d.cfg.GuestSigner
+}
+
+// templateKeyIDs returns the key IDs in the verify keys of an actor template. Templates of derived
+// names are cached: the name is a hash of the content.
+func (d *Driver) templateKeyIDs(ctx context.Context, atespace, name string) (map[string]struct{}, error) {
+	tk := key{atespace, name}
+	d.mu.Lock()
+	kids, ok := d.keyIDs[tk]
+	d.mu.Unlock()
+	if ok {
+		return kids, nil
+	}
+	tmpl, err := d.control.GetActorTemplate(ctx, &ateapiv1.GetActorTemplateRequest{ActorTemplate: ref(atespace, name)})
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range tmpl.GetContainers() {
+		for _, e := range c.GetEnv() {
+			if e.GetName() != guestauth.VerifyKeysEnv {
+				continue
+			}
+			keys, err := guestauth.DecodeKeys(e.GetValue())
+			if err != nil {
+				return nil, nil // not a template of this driver: the current key signs
+			}
+			kids = map[string]struct{}{}
+			for _, k := range keys {
+				kids[guestauth.KeyID(k)] = struct{}{}
+			}
+		}
+	}
+	if IsDerivedTemplate(name) {
+		d.mu.Lock()
+		d.keyIDs[tk] = kids
+		d.mu.Unlock()
+	}
+	return kids, nil
 }
 
 func (l *lineages) prev(actorRef string) string {
@@ -90,10 +152,23 @@ func (l *lineages) prev(actorRef string) string {
 // learn records the source of actor, reading its source tag when the actor is new to the cache.
 func (d *Driver) learn(ctx context.Context, k key, actor *ateapiv1.Actor) error {
 	uid := actor.GetMetadata().GetUid()
+	tmplName := actor.GetActorTemplate().GetName()
 	d.lineage.mu.Lock()
 	cur, ok := d.lineage.m[k.String()]
 	d.lineage.mu.Unlock()
+	if ok && cur.uid == uid && cur.tmpl == tmplName {
+		return nil
+	}
+	// A repoint changes the template of an actor and so the keys of its front.
+	kids, err := d.templateKeyIDs(ctx, k.atespace, tmplName)
+	if err != nil {
+		return err
+	}
 	if ok && cur.uid == uid {
+		d.lineage.mu.Lock()
+		defer d.lineage.mu.Unlock()
+		cur.tmpl, cur.kids = tmplName, kids
+		d.lineage.m[k.String()] = cur
 		return nil
 	}
 	var prev string
@@ -113,7 +188,7 @@ func (d *Driver) learn(ctx context.Context, k key, actor *ateapiv1.Actor) error 
 	}
 	d.lineage.mu.Lock()
 	defer d.lineage.mu.Unlock()
-	d.lineage.m[k.String()] = lineage{uid: uid, prev: prev}
+	d.lineage.m[k.String()] = lineage{uid: uid, prev: prev, tmpl: tmplName, kids: kids}
 	return nil
 }
 
