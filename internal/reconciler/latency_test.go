@@ -651,7 +651,7 @@ func (b *noRoomCreator) CreateSandbox(ctx context.Context, ws string, spec execu
 	if err != nil || !b.full.Load() {
 		return sb, err
 	}
-	if _, err := b.Backend.StopSandbox(ctx, ws, sb.Name); err != nil {
+	if _, err := b.StopSandbox(ctx, ws, sb.Name); err != nil {
 		return execution.Sandbox{}, err
 	}
 	return execution.Sandbox{}, execution.GRPCError("ResumeActor", status.Error(codes.ResourceExhausted, "no worker has room"))
