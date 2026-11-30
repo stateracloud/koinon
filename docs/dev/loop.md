@@ -11,8 +11,8 @@ everyone, no configuration) and **remote** (a cluster of your own, configured in
 | --- | --- | --- |
 | Context | `kind-koinon-*` (`make dev-kind-up` makes `kind-koinon-dev`) | any context listed under `contexts` in `hack/dev/local.yaml` |
 | Registry | `localhost:5001`, a local registry that `make dev-kind-up` starts; ko and `docker push` push there | yours (`registry` in local.yaml); Tilt pushes there |
-| Sandbox runtime | `runc` (kind has no VM runtime) | `openshell.runtimeClassName` (for example `kata`) |
-| OpenShell | OpenShell 0.1.7, installed by `make dev-kind-up` | the one already on the cluster (`openshell.*`) |
+| Sandbox runtime | gVisor at the dev tier (kind has no VM runtime) | `substrate.runtimeClassName` (for example `kata`) |
+| Substrate | not installed by `make dev-kind-up`: install it as in [substrate-install.md](substrate-install.md) | the one already on the cluster (`substrate.*`) |
 | Model | the fake model server (model `repo-helper`) | the provider manifest named by `modelProvider`, or add one in the UI |
 | GitHub | the fake GitHub App API | not configured |
 | Values | `hack/dev/values.yaml` + `values-kind.yaml` | `hack/dev/values.yaml` + local.yaml's keys and `values` files |
@@ -31,8 +31,6 @@ The Tiltfile refuses every other context, so a stray `tilt up` cannot touch anot
   migrate`), `koinon-preflight`, `koinon-ensure-secrets` (`koinon-api ensure-secrets`: the generated database and
   bootstrap-admin passwords, created once and never overwritten), `koinon-gateway` (standalone agentgateway), `koinon-config` (the
   rest of the chart's objects).
-- `openshell-client-cert`: copies the OpenShell client certificate Secret into `koinon` (both profiles;
-  `--openshell-tls-secret=` turns it off).
 - `web-deps`, `web`: the Vite dev server for `web/` on http://localhost:5173, proxying the API.
   `tilt up -- --web=false` leaves it out.
 - The API is port-forwarded to http://localhost:8080.
@@ -51,7 +49,7 @@ Docker config uses a credential helper that is locked or hangs (a Mac with a loc
 `DOCKER_CONFIG` at a directory with an empty `config.json` for the Koinon commands: the pulls are anonymous.
 
 ```sh
-make dev-kind-up          # kind cluster kind-koinon-dev: CNPG, Agent Sandbox, runc RuntimeClass, OpenShell (about 1 minute)
+make dev-kind-up          # kind cluster kind-koinon-dev: kube-network-policies and CNPG (about 1 minute); then install Substrate
 tilt up                   # the current context is kind-koinon-dev
 # or, without the UI: tilt ci
 make dev-kind-down        # delete the cluster
@@ -79,7 +77,7 @@ and a context named `kind-koinon-foo`. A fresh `tilt ci` takes about a minute wi
   image still goes through `koinon.imageRef`. The ConfigMap `kube-public/local-registry-hosting` (KEP-1755)
   names it for tools that read it.
 - `kind-proxy-ghcr-io` and `kind-proxy-registry-k8s-io`: pull-through caches of the two hosts the install
-  pulls third-party images from (CloudNativePG, OpenShell, Agent Sandbox, kube-network-policies,
+  pulls third-party images from (CloudNativePG, kube-network-policies,
   agentgateway). Each node's containerd (`/etc/containerd/certs.d/<host>/hosts.toml`) asks the cache
   first and falls back to the upstream, without rewriting the reference: names and digests are
   the ones production uses, and no admission policy list differs. They never hold a credential and publish no
@@ -109,8 +107,8 @@ on the same machine before quoting a gain.
 ## Remote cluster
 
 For a cluster that is not kind (a dev cluster of your own, a VM runtime for the `vm` isolation tier):
-you need a container registry the cluster can pull from, an OpenShell gateway and the Agent Sandbox
-and CloudNativePG operators on it (the install preflight names anything missing), and `docker login`
+you need a container registry the cluster can pull from, Agent Substrate
+and the CloudNativePG operator on it (the install preflight names anything missing), and `docker login`
 for the registry.
 
 ```sh
@@ -127,26 +125,14 @@ tilt up --context my-dev-cluster
 | `registry` | where Tilt pushes images and the cluster pulls them (`image.registry`; required) |
 | `platform` | build platform of the nodes (default `linux/amd64`) |
 | `imagePullSecret` | name of a pull Secret you created in `koinon` |
-| `openshell.address`, `.runtimeClassName`, `.namespace`, `.clientTLSSecret` | the gateway, the sandbox runtime class, and the gateway's namespace and client certificate Secret that Tilt copies into `koinon` (`""`: no mTLS) |
-| `sandboxPolicy` | render the cluster-wide sandbox admission policies (default off on a remote cluster, because they also deny writes in other OpenShell sandbox namespaces; always on for kind) |
+| `substrate.controlAddress`, `.routerAddress`, `.tokenAudience`, `.caSecret`, `.runtimeClassName` | the Substrate control plane and router addresses, the token audience, the CA Secret and the sandbox runtime class (the chart's `execution.substrate.*` and `execution.runtimeClassName`) |
 | `modelProvider` | a manifest declaring the default org's model provider (ADR 0056) |
 | `values` | extra chart values files, for the model endpoint's network policy and egress hosts |
 | `namespaceLabels` | labels added to the `koinon` namespace |
 
-The command line overrides the file (`--helm-set`, `--openshell-tls-secret=`, `--openshell-namespace`,
-`--sandbox-policy`, `--platform`).
+The command line overrides the file (`--helm-set`, `--platform`).
 
 Tilt builds for the platform you set; images are pushed with `docker push` (harnesses) and ko (Koinon).
-With `sandboxPolicy` off, nothing at admission enforces the sandbox runtime class: that rests on
-OpenShell's default runtime class and the reconciler's `runtimeClassName`, so the escape suite's
-admission cases do not hold on that cluster. The sandbox observer (ADR 0078) needs the policies, so
-it is rendered off with them: an image pull error shows as an unknown wait cause.
-
-Cluster-scoped objects the remote profile applies even with the policies off: ClusterRole and
-ClusterRoleBinding `koinon-koinon-reconciler` (get, list, watch and delete `sandboxes.agents.x-k8s.io`,
-cluster-wide) and `koinon-koinon-preflight` (read-only: the CRDs, the Agent Sandbox controller, the
-RuntimeClass and so on that the preflight checks; in cnpg mode `list` on
-`validatingwebhookconfigurations` and `endpointslices`).
 
 A profile for your own cluster goes in `hack/dev/local.yaml`; it is not tracked.
 
@@ -164,16 +150,16 @@ server on http://localhost:5173 (see [web.md](web.md)); the API itself is on htt
 
 ## Overrides
 
-`tilt up -- --help` lists the options: `--mode`, `--harnesses`, `--platform`, `--openshell-tls-secret`,
-`--openshell-namespace`, `--sandbox-policy`, `--helm-set key=value` (repeatable), `--web`.
+`tilt up -- --help` lists the options: `--mode`, `--harnesses`, `--platform`,
+`--helm-set key=value` (repeatable), `--web`.
 
 ## Troubleshooting
 
 - `kube context ... is not a Koinon dev cluster`: switch to a `kind-koinon-*` context, or list the
   context under `contexts` in `hack/dev/local.yaml`.
 - `ImagePullBackOff` with 401 on a remote cluster: the pull Secret named by `imagePullSecret` is
-  missing or wrong. Sandbox namespaces are created by OpenShell and need their own pull access to
+  missing or wrong. The Substrate worker namespace needs its own pull access to
   `harness-*` in your registry.
-- `koinon-preflight` fails: it names the missing prerequisite (Agent Sandbox, OpenShell, the
+- `koinon-preflight` fails: it names the missing prerequisite (Agent Substrate, the
   RuntimeClass, CloudNativePG). Its Job is kept for `kubectl --context <your context> -n koinon logs job/koinon-preflight`.
 - `tilt down` deletes the release objects including the database and its volume.

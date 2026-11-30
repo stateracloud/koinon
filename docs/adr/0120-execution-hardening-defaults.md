@@ -1120,3 +1120,20 @@ that is now the fallback. The first choice keeps the home where it is.
   ListActors first. No production path calls it before v0.2.
 - **What stays.** Default-deny egress, the isolation tiers of ADR 0075 and the snapshot rules of section 5 are
   unchanged. The metric `koinon_reconciler_sandbox_repoints_total{result}` counts repoints by result.
+
+## Amendment (2026-11-30, issue #1094): the OpenShell driver profile of section 7 ends
+
+Issue #1094 removes the OpenShell driver. Section 7 (the OpenShell driver profile for the window) has no driver left to
+apply to, and its exit condition is met. Substrate is the only driver, so sections 1 to 6 hold as written, with no
+transition exception.
+
+- **Removed with the driver.** The `execution.driver` value `openshell` (the chart schema now allows `""` and
+  `substrate`), the `openshell.*` values, the OpenShell client certificate, the Agent Sandbox controller, the
+  `sandbox-policy` admission policies of the OpenShell sandbox namespaces, the gateway key path, the Ed25519 actor-token
+  verifier of koinon-gateway (the gateway always needs `--actor-jwt-issuer` and `--actor-jwt-ca-file`), the OpenShell
+  escape cases and their kind runners, and the `openshell` e2e driver option.
+- **Moved.** The runtime class value is `execution.runtimeClassName` (default `kata`). It was `openshell.runtimeClassName`.
+- **What stays.** Every rule of sections 1 to 6. The install requirements of 0048 decision 2 that guarded the OpenShell
+  vault and attachment have no object left to guard.
+- **Left open.** The restore drill (ADR 0109) has no topology on Substrate yet: one Substrate has one Koinon install
+  (#1558), and the redesign is #1565. `test/drill/run.sh` stops until then.

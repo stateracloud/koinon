@@ -364,3 +364,8 @@ an atespace or an actor, and no list filter. The maintainer decided on 2026-11-2
 with a second guard in the access policy. The decision, the name format and the adopt step are in the amendment of
 [0128](0128-substrate-provisioner.md). When Substrate adds labels, a label can replace the name prefix without a
 change of the model. The phase plan and the `amends` list above are not changed.
+
+## Amendment (2026-11-30, issue #1094): phase 5 is done, the OpenShell driver is removed
+
+Phase 5 removes the OpenShell driver and everything that only served it. Substrate is the only driver. See the amendment
+of 2026-11-30 in [0120](0120-execution-hardening-defaults.md) for the list. The phase plan above is history.

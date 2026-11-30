@@ -24,7 +24,7 @@ uses koinon-gateway:
 - koinon-api sends its approved MCP calls (`KOINON_GATEWAY_MCP_URL`) and the live check of an agent's MCP
   tools (`KOINON_GATEWAY_MCP_CHECK_URL`) to koinon-gateway.
 - The agents send their MCP calls to koinon-gateway. koinon-agentd gives the harness
-  `KOINON_AGENT_MCP_URL`, and the OpenShell sandbox profile allows `/mcp` on koinon-gateway's Service only. The model
+  `KOINON_AGENT_MCP_URL`, and the actor's egress policy allows `/mcp` on koinon-gateway's Service only. The model
   path (`/v1`) stays on agentgateway.
 - The gateway recipient key is on. When a key is active and the write gate is open, koinon-api seals new MCP
   credentials to it (envelope v2). agentgateway cannot open v2.

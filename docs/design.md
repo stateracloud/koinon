@@ -6,8 +6,9 @@ Koinon (pronounced KOY-non, after the leagues of independent Greek city-states) 
 (Apache-2.0) org-and-work layer for AI agents on Kubernetes. Orgs get their own agents, connectors
 and secrets; agents take work as tasks, from people, triggers and other agents, and the inbox shows what needs a
 person (ADR 0065, 0066). Execution, isolation,
-credential brokering and inference routing are reused from NVIDIA OpenShell on Kubernetes Agent
-Sandbox instead of being built.
+credential brokering and inference routing are reused from Agent Substrate (ADR 0119) and agentgateway
+instead of being built. Substrate is the only execution driver; OpenShell on Agent Sandbox, the first
+driver, was removed in #1094.
 
 ## Architecture at a glance
 
@@ -21,34 +22,34 @@ Web UI ─────────────┐        ┌──── Slack, 
 │                         sandbox templates         depth policy  │
 └───────────────────────────────┬─────────────────────────────────┘
                                 │ renders
-┌──────────── NVIDIA OpenShell (reused) ───────┐  ┌─ Shared services (reused) ─┐
-│ OpenShell gateway: lifecycle, providers,     │◄─│ Secret store                │
-│ policies, inference.local                    │  │                             │
-│ Sandbox per agent (Agent Sandbox, Kata):     │─►│ LiteLLM: models, budgets    │
-│  harness speaks ACP (agentd: control plane)  │  │                             │
-│  supervisor: L7 policy, placeholder swap     │─►│ MCP gateway: shared tools,  │
-│  Landlock + seccomp; no real keys inside     │  │ grants, ask tier            │
-│  home volume: memory, skills, sessions       │  │                             │
+┌──────────── Agent Substrate (reused) ────────┐  ┌─ Shared services (reused) ─┐
+│ ateapi, atenet router: actor lifecycle,      │◄─│ Secret store                │
+│ per-actor egress policy                      │  │                             │
+│ Actor per agent (gVisor or microVM):         │─►│ agentgateway: models,       │
+│  harness speaks ACP (agentd: control plane)  │  │ budgets                     │
+│  guest front and launcher: seccomp, no root  │─►│ MCP gateway: shared tools,  │
+│  no real keys inside                         │  │ grants, ask tier            │
+│  home directory: memory, skills, sessions    │  │                             │
 └───────────────────────┬──────────────────────┘  └──────────────┬──────────────┘
                         ▼                                         ▼
         External systems: AWS, Azure, Azure DevOps, Slack, GitHub, model providers
 ```
 
-Our reconciler turns orgs, grants and agents into OpenShell workspaces, policies and providers;
-the supervisor in each sandbox is the only exit, so real credentials, model keys and shared tools
+Our reconciler turns orgs, grants and agents into Substrate actors and egress policies;
+the egress policy of each actor is the only exit, so real credentials, model keys and shared tools
 stay outside the agent.
 
 ## Build vs reuse
 
 | Layer | Reuse | We build |
 | --- | --- | --- |
-| Sandbox lifecycle, warm pools, suspend and resume | Kubernetes Agent Sandbox | nothing |
-| Isolation, egress policy, credential placeholders, harness images | NVIDIA OpenShell gateway and supervisor (Kubernetes compute driver) | OpenShell policies rendered from our grants and risk tiers |
+| Sandbox lifecycle, warm pools, suspend and resume | Agent Substrate (ateapi, atelet) | the Substrate driver and the worker pool of the chart |
+| Isolation, egress policy, harness images | Agent Substrate (gVisor or microVM, atenet egress) | egress policies rendered from our grants and risk tiers |
 | Fallback execution backend | OpenSandbox credential vault, behind the same interface | the `ExecutionBackend` interface |
-| Model routing, budgets, virtual keys | LiteLLM behind OpenShell's `inference.local` | budget hierarchy and cost per task |
+| Model routing, budgets, virtual keys | agentgateway (ADR 0040) | budget hierarchy and cost per task |
 | Shared MCP servers | ToolHive operator and registry (to evaluate) | grants and the progressive per-agent endpoint |
 | Secret storage | Postgres: provider keys and connection secrets are envelope-encrypted, the KEK is a Kubernetes Secret (ADR 0056); no hard dependency on an external secret store | connection cards and secure inputs |
-| Orgs, personal orgs, roles, cross-org links | — | all of it, aligned with OpenShell workspaces (RFC 0011) |
+| Orgs, personal orgs, roles, cross-org links | — | all of it |
 | Tasks, A2A, parking, approvals, triggers | DBOS Go as a library for schedules, timers, webhook processing and per-org limits (ADR 0066) | tasks, the inbox, triggers, park and resume |
 | Connector types, setup guides, agent builder, templates | — | all of it |
 | Inbox, tasks, agents and admin UI | — | all of it (ADR 0065) |
@@ -182,38 +183,26 @@ Identity are superseded by these ADRs.
 
 ## Execution layer details
 
-OpenShell replaces the egress lock, egress proxy and escape-suite work originally planned.
+Since #1094 Agent Substrate is the only driver (ADR 0119). The OpenShell driver, with its supervisor, provider records and
+sandbox admission policies on Agent Sandbox, is removed. The ADRs that describe it (0035, 0045, 0048, 0049, 0075 and 0120
+section 7) keep their text as history; each has a status note that says what replaced it.
 
-What OpenShell provides:
-- Gateway: sandbox lifecycle and auth boundary (OIDC with roles, mTLS); its Kubernetes compute
-  driver creates `agents.x-k8s.io` `Sandbox` resources, honours `runtimeClassName`, suspends
-  instead of deleting so the workspace PVC survives.
-- Supervisor per sandbox: Landlock, seccomp, unprivileged identity, all traffic through its proxy.
-- Network policy in YAML (OPA/Rego): deny by default, matched by binary, host, method and path for
-  HTTP, GraphQL and MCP; hot-reloaded; every decision logged.
-- Credentials in gateway provider records (Vault optional); placeholders swapped only for
-  authorised endpoints.
-- Inference through `inference.local`; one provider per gateway, so point it at LiteLLM.
-- Workspaces (RFC 0011, in progress) with Platform Admin, Workspace Admin and User roles.
+What Substrate provides:
+- ateapi and the atenet router: actor lifecycle (create, run, park, snapshot, restore) and the auth boundary
+  (the reconciler and agentd use a short-lived actor identity token).
+- Isolation by actor: gVisor (tier `dev`) or a microVM (tier `vm`), with a guest front and launcher inside.
+- A per-actor egress policy: default-deny, L7 rules on inspected or credentialed routes (ADR 0120).
+- The Koinon gateway adds real credentials outside the guest; the guest holds none.
 
 What we keep:
-- Kata as default `runtimeClassName`.
-- A ValidatingAdmissionPolicy on sandbox namespaces (allowed runtime classes, no `hostNetwork`,
-  no ephemeral containers, pinned supervisor image). Never Kyverno.
+- Kata as the default `runtimeClassName` (`execution.runtimeClassName`).
+- ValidatingAdmissionPolicies on the Substrate worker namespace and the platform's own objects. Never Kyverno.
 - AWS SigV4 and CLI-only tools go through MCP servers with Pod Identity.
-- The escape suite, run against OpenShell sandboxes as an acceptance test.
-
-Verify before relying on it (OpenShell spike):
-- [ ] Credential mechanism: launch material says placeholders, README says provider values injected as env vars into agent child processes.
-- [ ] Kubernetes path is labelled experimental; AppArmor defaults to `Unconfined`.
-- [ ] Policy granularity expresses our risk tiers and exact-request approvals.
-- [ ] Gateway API covers what the reconciler needs (sandbox templates, providers, policies per agent).
+- The escape suite (admission cases in CI, the live Substrate cases on a maintainer's cluster).
 
 ## Open items
 
-- [ ] OpenShell spike on the home lab (criteria above)
 - [ ] Hands-on evaluation of Multica and LiteLLM Agent Platform; contribute vs build
-- [ ] Join OpenShell operator discussion #1719; align orgs with workspaces RFC 0011
 - [ ] Evaluate ToolHive for shared MCP servers
 - [ ] Deep dive on `agentd`: run lifecycle, ACP client, parking and resume
 - [ ] Full vendor terms-of-service review before any subscription use

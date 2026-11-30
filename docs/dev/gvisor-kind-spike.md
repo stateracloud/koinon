@@ -71,7 +71,7 @@ The substrate leg on kind is one job in a new workflow file (a local lane or mai
 edit `.github/**`). It reuses the spike steps:
 
 1. Same runner, kind version and node image as `e2e-kind.yml`. Create the cluster with `test/e2e/kind/up.sh`
-   (without the OpenShell parts once #1094 removes them).
+   (it has no OpenShell parts since #1094).
 2. Install `runsc` as in the spike: the `20261116.0` tarball, the sha512 check, `gvisor-bin/` copied with the
    binary and the shim, `runsc.toml`, the containerd runtime, a containerd restart. Put the release and its
    hash in `hack/versions.env` (ADR 0079: at least 3 days old) and read them from there.

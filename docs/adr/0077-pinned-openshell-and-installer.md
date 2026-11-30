@@ -317,3 +317,9 @@ The decisions above are unchanged. The text and the verification below describe 
 - https://github.com/NVIDIA/OpenShell/blob/v0.1.5/docs/about/support-matrix.mdx
 - https://github.com/kubernetes-sigs/agent-sandbox/tree/v1.0.7/helm
 - [`test/e2e/kind/up.sh`](../../test/e2e/kind/up.sh)
+
+## Amendment (2026-11-30, issue #1094): the OpenShell driver is removed
+
+The OpenShell driver, its pinned OpenShell and Agent Sandbox versions, and the objects that only it created are removed
+from the chart, the installer and the preflight. This ADR describes the first driver and is history. The pins of
+Substrate are in `release/versions.yaml` and ADR 0119.

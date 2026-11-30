@@ -30,7 +30,7 @@ Versions, digests and the `...` gaps are the only things that change between ima
 | Each download is one step, secret mounted there only | A token must not reach a layer, a log or the environment | `RUN --mount=type=secret,...` and `koinon-fetch` |
 | apt from `snapshot.ubuntu.com`, with retries | Same packages on any day; a 5xx is retried, and a real outage fails at `update`, not later at install | `UBUNTU_SNAPSHOT`, `Acquire::Retries=5` |
 | A licences stage | Redistributed binaries ship their licence texts | `FROM scratch AS licenses` |
-| A non-root user | OpenShell runs the sandbox as UID/GID 10001 | `groupadd` / `useradd`, `USER 10001:10001` |
+| A non-root user | The sandbox runs as UID/GID 10001 | `groupadd` / `useradd`, `USER 10001:10001` |
 
 Pin the base too: the file starts with a `# syntax=` line carrying a digest and takes the base from
 one `ARG BASE` that carries its digest.
@@ -233,7 +233,7 @@ table) and note any GPL package that ships unmodified from Ubuntu.
 
 ## 5. A non-root user
 
-**Why.** OpenShell runs the sandbox as UID/GID 10001 with the home volume at `/sandbox` (spike 1, 8;
+**Why.** The sandbox runs as UID/GID 10001 (the first driver, OpenShell, set it; the Substrate guest launcher keeps it) with the home volume at `/sandbox` (spike 1, 8;
 [ADR 0048](../adr/0048-openshell-spike-results.md); UID/GID 10001 is also recorded in
 [docs/spikes/kind.md](../spikes/kind.md) and [ADR 0052](../adr/0052-opencode-v2-flavor.md)), and the
 hardening defaults of [ADR 0045](../adr/0045-openshell-hardening-defaults.md) must not be weakened.
@@ -243,7 +243,7 @@ So the image runs as that user, the files are root-owned and not writable by it,
 
 ```dockerfile
 ARG SOURCE_DATE_EPOCH
-# OpenShell runs the sandbox as UID/GID 10001 with the home volume at /sandbox (spike 1, 8).
+# The sandbox runs as UID/GID 10001 with the home volume at /sandbox (spike 1, 8).
 RUN groupadd --gid 10001 sandbox \
  && useradd --uid 10001 --gid 10001 --home-dir /sandbox --no-create-home --shell /bin/bash sandbox \
  && install -d -o 10001 -g 10001 -m 0750 /sandbox

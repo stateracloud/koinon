@@ -413,3 +413,10 @@ virtualisation is the boundary to the host. The tier requirements above do not c
 removes every capability from the payload, sets `no_new_privs` and keeps the payload from signalling or tracing the
 Koinon processes of the guest. The details are in ADR 0120, amendment of 2026-11-27. The gVisor tiers require a
 non-root payload (ADR 0120, amendment of 2026-11-26).
+
+## Amendment (2026-11-30, issue #1094): the tiers have one driver
+
+The OpenShell driver is removed. The tiers keep their meaning. The `vm` tier needs a microVM per sandbox, and the
+`hardened` and `dev` tiers run on gVisor through Agent Substrate. The runtime class value is
+`execution.runtimeClassName`. Text above that names the OpenShell driver, its supervisor or Landlock policy describes
+the first driver and is history. ADR 0120 amendment of 2026-11-30 lists what is removed.

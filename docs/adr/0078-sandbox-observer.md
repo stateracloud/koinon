@@ -256,3 +256,9 @@ CONNECT policies of this release.
   `internal/reconciler/observer.go`. Tests: `test/escape/admission_observer_test.go`.
 
 Note (2026-11-07): private infrastructure detail removed; maintainer decision 2026-11-07.
+
+## Amendment (2026-11-30, issue #1094): the OpenShell driver is removed
+
+The OpenShell driver, its pinned OpenShell and Agent Sandbox versions, and the objects that only it created are removed
+from the chart, the installer and the preflight. This ADR describes the first driver and is history. The pins of
+Substrate are in `release/versions.yaml` and ADR 0119.
