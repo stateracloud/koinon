@@ -533,7 +533,8 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   this ID together, with a table of pinned versus new versions and the Ubuntu Security Notices that
   fix them (looked up in canonical/ubuntu-security-notices; a failed lookup says so). The security fast
   path of ADR 0079 stays a human act: for a high or critical advisory that cannot wait for the next
-  run, bump by hand with a snapshot younger than 3 days and the `dependency-age-waiver` label.
+  run, bump by hand with a snapshot younger than 3 days and the `dependency-age-waiver` label. The base is published
+  after that pull request merges (route in `docs/dev/ci.md`, "Ubuntu snapshot bump").
   The pull request is opened with `GITHUB_TOKEN`, so GitHub starts no checks for it until a
   maintainer clicks "Approve workflows to run" (or closes and reopens it); see "Ubuntu snapshot bump"
   in `docs/dev/ci.md`. It passes `hack/harness-apt-base.sh check --strict`, because the digests are in it. The new image must also pass the harness e2e, and `sizeBudget` in

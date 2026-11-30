@@ -919,7 +919,7 @@ The OpenCode harness image gets its apt packages at exact versions from one `sna
 its base image (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/base/Dockerfile`, #1578; see
 [docs/dev/images.md](images.md#3-apt-from-a-signed-base-image-not-from-the-network)). The
 `ubuntu-snapshot` workflow (`.github/workflows/ubuntu-snapshot.yml`, Mondays and `workflow_dispatch`;
-it starts the `harness-base` workflow, see below; until both exist the script is run by hand) keeps them current with `hack/ubuntu-snapshot-bump.sh`:
+it starts the `harness-base` workflow, see below) keeps them current with `hack/ubuntu-snapshot-bump.sh`:
 
 - The snapshot is midnight UTC of today minus 3 days. A snapshot holds nothing published after its
   ID, so ADR 0079's 3 days hold by construction; the script refuses an explicit younger ID, and
@@ -956,8 +956,12 @@ it starts the `harness-base` workflow, see below; until both exist the script is
   `GITHUB_TOKEN`. That pull request carries the bump (`harnesses/base/Dockerfile`, the snapshot ID in
   `harnesses/opencode/README.md`) and the new digests (`harnesses/opencode/Dockerfile`) together, so `check --strict`
   passes on it and no gate is waived. It never merges. `harness-base` also starts on a push to `main` that changes
-  the base files: it publishes only when `check --strict` fails on `main` (a hand edit of the base), and it does
-  nothing after the merge of its own pull request. CI runs `hack/harness-apt-base.sh check --strict`, which refuses a
+  the base files: it publishes only when `check --strict` fails on `main`, and it does nothing after the merge of its
+  own pull request. A hand edit of the base (the security fast path of ADR 0079 with a snapshot younger than 3 days,
+  a new package) has this route: a human pull request with the `dependency-age-waiver` label (a young snapshot) edits
+  the base, `BASE_SNAPSHOT` and `BASE_SOURCE`, and keeps the all-zero digests. It merges with the `harnesses` gate
+  waived by a human, because no signed base exists before the merge. This is the only waiver. The push to `main` then
+  publishes from `main`, and the pin pull request follows. CI runs `hack/harness-apt-base.sh check --strict`, which refuses a
   pin that is still the placeholder, a harness `Dockerfile` with an apt step and a pin that does not match
   `BASE_SNAPSHOT` or `BASE_SOURCE` (the sha256 of `harnesses/base/Dockerfile`).
 

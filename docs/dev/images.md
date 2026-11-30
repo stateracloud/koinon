@@ -165,7 +165,7 @@ cosign (keyless, from the `harness-base` workflow on `main`). A snapshot bump pu
 `ubuntu-snapshot` workflow starts `harness-base` on `main` with the new snapshot ID as an input, the workflow applies
 the bump on its runner, and builds and signs the base from `main`. Then `hack/harness-apt-base.sh pin` writes both
 digests into the harness `Dockerfile` and the workflow opens one pull request with the bump and the digests together
-(see [ci.md](ci.md#ubuntu-snapshot-bump-issue-33)). A hand edit of the base on `main` also publishes. The pin looks like this:
+(see [ci.md](ci.md#ubuntu-snapshot-bump-issue-33)). A hand edit of the base also publishes after it merges to `main` (route: [ci.md](ci.md#ubuntu-snapshot-bump-issue-33)). The pin looks like this:
 
 ```dockerfile
 ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:...
