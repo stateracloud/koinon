@@ -211,8 +211,8 @@ else
 	# Every `ko build` of a script runs on the config of that source: the script calls ko_base_setup (hack/ko-base-lib.sh).
 	# Without it, ko would build on its own unpinned default base.
 	while IFS= read -r f; do
-		grep -q 'ko_base_setup' "$f" || fail "$f runs 'ko build' without ko_base_setup (hack/ko-base-lib.sh): ko would build on its unpinned default base"
-	done < <(grep -rlE '^[^#]*(^|[^[:alnum:]_.-])(ko|"\$\{KO:-ko\}") build[[:space:]]+(-|\./)' --include='*.sh' hack test 2>/dev/null | grep -vE '(-test\.sh|_test\.sh|ko-base-lib\.sh|ko-config\.sh|versions-check\.sh)$' || true)
+		grep -qE 'ko_base_setup|ko-config\.sh' "$f" || fail "$f runs 'ko build' without ko_base_setup (hack/ko-base-lib.sh): ko would build on its unpinned default base"
+	done < <({ grep -rlE '^[^#]*(^|[^[:alnum:]_.-])(ko|"\$\{KO:-ko\}") build[[:space:]]+(-|\./)' --include='*.sh' hack test; grep -lE "ko build[[:space:]]+--" Tiltfile; } 2>/dev/null | grep -vE '(-test\.sh|_test\.sh|ko-base-lib\.sh|ko-config\.sh|versions-check\.sh)$' || true)
 fi
 
 if ((fails > 0)); then

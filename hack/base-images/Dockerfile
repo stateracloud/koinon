@@ -7,8 +7,8 @@
 #     baseImageOverrides) for every `ko build` of the repository (hack/ko-base-lib.sh).
 #   - goreleaser reads the kos base through KOINON_KOS_BASE_IMAGE (hack/ko-config.sh --kos-base; the
 #     release workflow puts the ghcr.io mirror of it there, hack/release-base-mirror.sh).
-# hack/versions-check.sh checks the form of each line (a registry, a digest) and that no other file
-# carries a digest of these images.
+# hack/ko-config-test.sh checks the form of each line (a registry, a digest) and that no other file
+# carries a digest of these images. hack/versions-check.sh checks that no config or script builds on another base.
 #
 # Re-pin by hand: crane digest cgr.dev/chainguard/static:latest ; crane digest cgr.dev/chainguard/git:latest ;
 # crane digest gcr.io/distroless/static:nonroot

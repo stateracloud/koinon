@@ -951,7 +951,7 @@ it arrives in a follow-up pull request, so until then the script is run by hand)
   new base image from `main` (`hack/harness-apt-base.sh publish`), and then a commit moves the digests in
   `harnesses/opencode/Dockerfile` (`hack/harness-apt-base.sh pin`). CI runs
   `hack/harness-apt-base.sh check --strict`, which refuses a pin that is still the placeholder, a harness
-  `Dockerfile` with an apt step and a pin that does not match `BASE_SNAPSHOT`.
+  `Dockerfile` with an apt step and a pin that does not match `BASE_SNAPSHOT` or `BASE_SOURCE` (the sha256 of `harnesses/base/Dockerfile`).
 
 Setting (an owner's): Settings, Actions, General, "Allow GitHub Actions to create and approve pull
 requests" must be on for `gh pr create` to work (nothing is auto-approved).

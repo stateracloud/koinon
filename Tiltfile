@@ -74,13 +74,17 @@ for f in harnesses:
 # `dev` is the chart's image.tag, which the preflight Job's probe pods use. On kind ko pushes to the
 # local registry that `make dev-kind-up` starts (localhost:5001, test/e2e/kind/registry.sh); on a remote
 # cluster it pushes to your registry.
+# Every ko build runs on the config written from hack/base-images/Dockerfile, the one source of the base images (#1579).
+# (Tilt runs these commands with sh, so the bash library is not sourced: the script is called directly, as ko_base_setup does.)
+KO_SETUP = 'KO_CONFIG_DIR="${TMPDIR:-/tmp}/koinon-ko-config-$(id -u)" && bash hack/ko-config.sh --dir "$KO_CONFIG_DIR" >/dev/null && export KO_CONFIG_PATH="$KO_CONFIG_DIR" && '
+
 def ko_image(name):
     # The chart's images are <image.registry>/api, /reconciler, /agentd and /gateway (#167); the binary is cmd/koinon-<name>.
     repo = registry + '/' + name
     ref_file = '.tilt-ko-' + name
     custom_build(
         repo,
-        'TAG=tilt-$(date +%s) && ' +
+        'TAG=tilt-$(date +%s) && ' + KO_SETUP +
         'KO_DOCKER_REPO="' + repo + '" ' +
         'ko build --bare --platform=' + platform + ' --tags "$TAG,dev" ./cmd/koinon-' + name +
         ' >/dev/null && echo "' + repo + ':$TAG" > "$TILT_KO_REF"',
@@ -116,7 +120,7 @@ if KIND:
     # The fakes' images are pushed to the local registry like the Koinon ones.
     custom_build(
         'localhost:5001/koinon-fakemodel',
-        'TAG=tilt-$(date +%s) && KO_DOCKER_REPO="localhost:5001/koinon-fakemodel" ' +
+        'TAG=tilt-$(date +%s) && ' + KO_SETUP + 'KO_DOCKER_REPO="localhost:5001/koinon-fakemodel" ' +
         'ko build --bare --platform=' + platform + ' --tags "$TAG" ./cmd/koinon-fakemodel >/dev/null && ' +
         'echo "localhost:5001/koinon-fakemodel:$TAG" > "$TILT_KO_REF"',
         deps=['cmd/koinon-fakemodel', 'internal', 'test/fakemodel', 'go.mod', 'go.sum'],
@@ -126,7 +130,7 @@ if KIND:
     )
     custom_build(
         'localhost:5001/koinon-fakegithub',
-        'TAG=tilt-$(date +%s) && KO_DOCKER_REPO="localhost:5001/koinon-fakegithub" ' +
+        'TAG=tilt-$(date +%s) && ' + KO_SETUP + 'KO_DOCKER_REPO="localhost:5001/koinon-fakegithub" ' +
         'ko build --bare --platform=' + platform + ' --tags "$TAG" ./cmd/koinon-fakegithub >/dev/null && ' +
         'echo "localhost:5001/koinon-fakegithub:$TAG" > "$TILT_KO_REF"',
         deps=['cmd/koinon-fakegithub', 'internal', 'go.mod', 'go.sum'],
@@ -136,7 +140,7 @@ if KIND:
     )
     custom_build(
         'localhost:5001/koinon-fakemcp',
-        'TAG=tilt-$(date +%s) && KO_DOCKER_REPO="localhost:5001/koinon-fakemcp" ' +
+        'TAG=tilt-$(date +%s) && ' + KO_SETUP + 'KO_DOCKER_REPO="localhost:5001/koinon-fakemcp" ' +
         'ko build --bare --platform=' + platform + ' --tags "$TAG" ./cmd/koinon-fakemcp >/dev/null && ' +
         'echo "localhost:5001/koinon-fakemcp:$TAG" > "$TILT_KO_REF"',
         deps=['cmd/koinon-fakemcp', 'internal', 'go.mod', 'go.sum'],

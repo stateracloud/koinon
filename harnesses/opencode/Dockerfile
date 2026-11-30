@@ -18,10 +18,12 @@
 #   BASE           the runtime target: the packages of this image
 #   FETCH_BASE     the same plus curl, for the `dl` stage that downloads release assets (never in the image)
 #   BASE_SNAPSHOT  the Ubuntu snapshot both were built from; the build fails if the image says another
+#   BASE_SOURCE    the sha256 of harnesses/base/Dockerfile that both were built from; the build fails if the image says another
 # PENDING: the all-zero digests are not published yet (hack/harness-apt-base.sh check --strict refuses them).
 ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
 ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:0000000000000000000000000000000000000000000000000000000000000000
 ARG BASE_SNAPSHOT=20261027T000000Z
+ARG BASE_SOURCE=8df98adcc2faf0554717fe84535d3b937d8165b66475470b5a69fcd72b920da8
 
 # OpenCode 2.2.6 (ADR 0052) is the compiled glibc build that npm's @opencode/cli package installs
 # as an optional dependency (@opencode/cli-linux-<arch>). The sha256 values below were computed
@@ -146,6 +148,7 @@ RUN set -eux; \
 # its digest (see the top of this file). No apt step runs here.
 FROM ${BASE}
 ARG BASE_SNAPSHOT
+ARG BASE_SOURCE
 # Our own labels (#1182). These replace any label of the base image. The release
 # script sets the version, revision and source labels on top (hack/release-harness.sh). The licenses
 # label points to the notices: the image holds Apache-2.0 and MIT code, Ubuntu packages under many
@@ -159,10 +162,12 @@ LABEL org.opencontainers.image.title="Koinon OpenCode harness" \
 # python-is-python3 at the versions of harnesses/base/Dockerfile, and no pip. The build fails when the
 # base was built from another snapshot than the one this file names.
 RUN [ "$(cat /etc/koinon/ubuntu-snapshot)" = "$BASE_SNAPSHOT" ] \
- || { echo "the base image was built from snapshot $(cat /etc/koinon/ubuntu-snapshot), but BASE_SNAPSHOT is ${BASE_SNAPSHOT}: re-pin with hack/harness-apt-base.sh pin" >&2; exit 1; }
+ || { echo "the base image was built from snapshot $(cat /etc/koinon/ubuntu-snapshot), but BASE_SNAPSHOT is ${BASE_SNAPSHOT}: re-pin with hack/harness-apt-base.sh pin" >&2; exit 1; } \
+ && [ "$(cat /etc/koinon/base-source)" = "$BASE_SOURCE" ] \
+ || { echo "the base image was built from harnesses/base/Dockerfile $(cat /etc/koinon/base-source), but BASE_SOURCE is ${BASE_SOURCE}: re-pin with hack/harness-apt-base.sh pin" >&2; exit 1; }
 # The commit time (#176): useradd writes it into /etc/shadow instead of the current day. It is
-# declared here, after the apt layer: a declared ARG is part of the cache key of every later RUN, so
-# declaring it earlier would make a build with another epoch miss the cached apt install.
+# declared here, after the base: a declared ARG is part of the cache key of every later RUN, so
+# declaring it earlier would make a build with another epoch miss the cached layers below.
 ARG SOURCE_DATE_EPOCH
 # OpenShell runs the sandbox as UID/GID 10001 with the home volume at /sandbox (spike 1, 8).
 RUN groupadd --gid 10001 sandbox \

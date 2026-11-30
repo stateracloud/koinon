@@ -51,30 +51,38 @@ snapshot() {
 	echo "$s"
 }
 
+base_source() { sha256sum "$base_df" | cut -d' ' -f1; }
+
 check() {
 	local strict=0 fails=0
 	[[ ${1:-} != --strict ]] || strict=1
 	fail() { echo "harness-apt-base: FAIL $*" >&2; fails=$((fails + 1)); }
 	[[ -f $base_df ]] || die "$base_df is missing"
 	[[ -f $harness_df ]] || die "$harness_df is missing"
-	local snap base fetch bsnap
+	local snap base fetch bsnap bsrc src
 	snap=$(snapshot)
 	base=$(arg_of "$harness_df" BASE)
 	fetch=$(arg_of "$harness_df" FETCH_BASE)
 	bsnap=$(arg_of "$harness_df" BASE_SNAPSHOT)
+	bsrc=$(arg_of "$harness_df" BASE_SOURCE)
+	src=$(base_source)
 	[[ $base =~ ^ghcr\.io/stateracloud/koinon/harness-base@sha256:[0-9a-f]{64}$ ]] || fail "$harness_df: ARG BASE is '${base:-<missing>}', want ghcr.io/stateracloud/koinon/harness-base@sha256:<64 hex>"
 	[[ $fetch =~ ^ghcr\.io/stateracloud/koinon/harness-base-fetch@sha256:[0-9a-f]{64}$ ]] || fail "$harness_df: ARG FETCH_BASE is '${fetch:-<missing>}', want ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:<64 hex>"
 	[[ $bsnap == "$snap" ]] || fail "$harness_df: ARG BASE_SNAPSHOT is '${bsnap:-<missing>}' but $base_df has UBUNTU_SNAPSHOT $snap: build and pin the new base (hack/harness-apt-base.sh publish, then pin)"
+	[[ $bsrc == "$src" ]] || fail "$harness_df: ARG BASE_SOURCE is '${bsrc:-<missing>}' but $base_df has the sha256 $src: build and pin the new base (hack/harness-apt-base.sh publish, then pin)"
 	if ((strict)); then
 		[[ $base != *"@sha256:$zero" && $fetch != *"@sha256:$zero" ]] || fail "$harness_df: the base is not published yet (all-zero digest): run hack/harness-apt-base.sh publish and pin"
 	elif [[ $base == *"@sha256:$zero" || $fetch == *"@sha256:$zero" ]]; then
 		echo "harness-apt-base: WARN the base digest is all zero: the base is not published yet (check --strict refuses it)" >&2
 	fi
 	# Hermetic: no apt step and no download from an Ubuntu host in the harness Dockerfile (comments and printf text excluded).
-	local code
-	code=$(grep -vE '^[[:space:]]*#' "$harness_df" | grep -vE "printf '" || true)
-	if grep -qE '(^|[^A-Za-z0-9_/.-])apt(-get)?[[:space:]]' <<<"$code"; then fail "$harness_df: an apt step: every apt package belongs in $base_df"; fi
-	if grep -qE '(ADD|curl|wget)[^#]*https?://[^[:space:]]*ubuntu\.com' <<<"$code"; then fail "$harness_df: a download from an ubuntu.com host: the base image holds it"; fi
+	# Comments are dropped and a line that ends in a backslash is joined to the next one, so a URL on a continuation
+	# line is seen with its ADD. The text of a printf (the GPL offer) is excluded from the host rule only.
+	local joined code
+	joined=$(grep -vE '^[[:space:]]*#' "$harness_df" | sed -e ':a' -e '/\\$/{N;s/\\\n[[:space:]]*/ /;ba' -e '}' || true)
+	code=$(grep -vE "printf '" <<<"$joined" || true)
+	if grep -qE '(^|[^A-Za-z0-9_/.-])(apt(-get)?|dpkg|aptitude)[[:space:]]' <<<"$joined"; then fail "$harness_df: an apt or dpkg step: every apt package belongs in $base_df"; fi
+	if grep -qE '(ADD|curl|wget)[^#]*https?://[^[:space:]]*ubuntu\.com' <<<"$joined"; then fail "$harness_df: a download from an ubuntu.com host: the base image holds it"; fi
 	if grep -q 'snapshot\.ubuntu\.com' <<<"$code"; then fail "$harness_df: snapshot.ubuntu.com in a build step"; fi
 	((fails == 0)) || exit 1
 	echo "harness-apt-base: check ok (snapshot $snap)"
@@ -86,9 +94,10 @@ pin() {
 	[[ $base =~ ^ghcr\.io/stateracloud/koinon/harness-base@sha256:[0-9a-f]{64}$ ]] || die "BASE_REF is not ghcr.io/stateracloud/koinon/harness-base@sha256:<64 hex>: $base"
 	[[ $fetch =~ ^ghcr\.io/stateracloud/koinon/harness-base-fetch@sha256:[0-9a-f]{64}$ ]] || die "FETCH_REF is not ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:<64 hex>: $fetch"
 	snap=$(snapshot)
-	local tmp
+	local tmp src
+	src=$(base_source)
 	tmp=$(mktemp "$harness_df.XXXXXX")
-	sed -e "s|^ARG BASE=.*|ARG BASE=$base|" -e "s|^ARG FETCH_BASE=.*|ARG FETCH_BASE=$fetch|" -e "s|^ARG BASE_SNAPSHOT=.*|ARG BASE_SNAPSHOT=$snap|" \
+	sed -e "s|^ARG BASE_SOURCE=.*|ARG BASE_SOURCE=$src|" -e "s|^ARG BASE=.*|ARG BASE=$base|" -e "s|^ARG FETCH_BASE=.*|ARG FETCH_BASE=$fetch|" -e "s|^ARG BASE_SNAPSHOT=.*|ARG BASE_SNAPSHOT=$snap|" \
 		-e '/^# PENDING: the all-zero digests/d' "$harness_df" >"$tmp"
 	cat "$tmp" >"$harness_df"
 	rm -f "$tmp"
@@ -118,7 +127,7 @@ build_one() {
 	else
 		out="type=oci,dest=${TMPDIR:-/tmp}/harness-apt-base-$target.tar,rewrite-timestamp=true"
 	fi
-	docker buildx build --target "$target" --platform "$platform" --build-arg "SOURCE_DATE_EPOCH=$epoch" \
+	docker buildx build --target "$target" --platform "$platform" --build-arg "SOURCE_DATE_EPOCH=$epoch" --build-arg "BASE_SOURCE=$(base_source)" \
 		--provenance=false --sbom=false --metadata-file "$meta" --output "$out" "$root/harnesses/base" >&2
 	jq -r '.["containerimage.digest"] // empty' "$meta" | grep -E '^sha256:[0-9a-f]{64}$' || die "no digest in the build metadata of target $target"
 	rm -f "$meta"

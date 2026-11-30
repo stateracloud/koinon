@@ -169,9 +169,10 @@ another input of the base changes. `hack/harness-apt-base.sh pin` then writes bo
 ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:...
 ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:...
 ARG BASE_SNAPSHOT=20261027T000000Z
+ARG BASE_SOURCE=<sha256 of harnesses/base/Dockerfile>
 ```
 
-The harness `Dockerfile` has no apt step and no ubuntu.com URL. The final stage checks that `BASE_SNAPSHOT` is the
+The harness `Dockerfile` has no apt step and no ubuntu.com URL. The final stage checks that `BASE_SOURCE` is the sha256 of the base `Dockerfile` that built the base (so a changed pin cannot stay unpublished), and that `BASE_SNAPSHOT` is the
 snapshot that the base image reports, so a base and a pin that disagree fail the build.
 `hack/harness-apt-base.sh check` checks these rules. `check --strict` also refuses a pin that is still the
 placeholder (all zeros). `hack/harness-apt-base.sh verify` (`make harness-base-verify`) runs `cosign verify` on both
@@ -191,8 +192,9 @@ change to this file alone is a complete base image update.
 `hack/ko-config.sh` writes the ko config from that file, and `hack/ko-base-lib.sh` points `KO_CONFIG_PATH` at it
 for every `ko build`. goreleaser reads `KOINON_KOS_BASE_IMAGE` (`hack/ko-config.sh --kos-base`; the release
 workflow uses the `ghcr.io` mirror, `hack/release-base-mirror.sh`). There is no `.ko.yaml` in the repository.
-`hack/versions-check.sh` checks the form of each line and that no other file carries one of these digests
-(`hack/versions-check-test.sh` and `hack/ko-config-test.sh` cover it).
+`hack/ko-config-test.sh` checks the form of each line and that no other file carries one of these digests.
+`hack/versions-check.sh` checks that every `ko build` (scripts and the Tiltfile) runs on the generated config and
+that `.goreleaser.yaml` has no base image of its own.
 
 ## 4. A licences stage
 

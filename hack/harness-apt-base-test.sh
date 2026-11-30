@@ -78,6 +78,15 @@ pinned "$w"
 check "re-pinned: passes" "$(rc run "$w" check --strict)" 0
 check "re-pinned: BASE_SNAPSHOT follows" "$(sed -n 's/^ARG BASE_SNAPSHOT=//p' "$w/harnesses/opencode/Dockerfile")" 20261103T000000Z
 
+# --- a change of a package pin that keeps the snapshot fails until the base is re-pinned (BASE_SOURCE)
+w=$(fresh)
+pinned "$w"
+printf '# one more line\n' >>"$w/harnesses/base/Dockerfile"
+check "base Dockerfile changed, same snapshot: fails" "$(rc run "$w" check)" 1
+check "...names BASE_SOURCE" "$(grep -c 'BASE_SOURCE' "$tmp/out")" 1
+pinned "$w"
+check "re-pinned: passes" "$(rc run "$w" check --strict)" 0
+
 # --- hermetic checks
 w=$(fresh)
 pinned "$w"
@@ -87,6 +96,14 @@ w=$(fresh)
 pinned "$w"
 printf 'ADD https://snapshot.ubuntu.com/ubuntu/1/pool/x.deb /tmp/x.deb\n' >>"$w/harnesses/opencode/Dockerfile"
 check "an Ubuntu download in the harness fails" "$(rc run "$w" check)" 1
+w=$(fresh)
+pinned "$w"
+printf 'RUN dpkg -i /tmp/x.deb\n' >>"$w/harnesses/opencode/Dockerfile"
+check "a dpkg step in the harness fails" "$(rc run "$w" check)" 1
+w=$(fresh)
+pinned "$w"
+printf 'ADD --checksum=sha256:%s \\\n    https://archive.ubuntu.com/pool/x.deb /tmp/x.deb\n' "$da" >>"$w/harnesses/opencode/Dockerfile"
+check "an Ubuntu URL on a continuation line fails" "$(rc run "$w" check)" 1
 w=$(fresh)
 pinned "$w"
 printf '# apt-get is only in a comment, and snapshot.ubuntu.com too\n' >>"$w/harnesses/opencode/Dockerfile"

@@ -48,10 +48,17 @@ case ${1:-} in
 --dir)
 	[[ -n ${2:-} ]] || { echo "usage: ko-config.sh --dir DIR" >&2; exit 2; }
 	mkdir -p "$2"
-	config >"$2/.ko.yaml.new"
-	mv "$2/.ko.yaml.new" "$2/.ko.yaml"
+	# A temporary file of its own, then a rename: two processes that write at once never see a half file.
+	tmp=$(mktemp "$2/.ko.yaml.XXXXXX")
+	config >"$tmp"
+	mv "$tmp" "$2/.ko.yaml"
 	;;
---kos-base) stage_ref goreleaser-kos | sed -E 's#^(gcr\.io/distroless/static)@#\1:nonroot@#' ;;
+--kos-base)
+	# The tag is dropped from the digest pin and put back here, so the stage must carry the tag nonroot.
+	grep -qE '^FROM[[:space:]]+gcr\.io/distroless/static:nonroot@sha256:[0-9a-f]{64}[[:space:]]+AS[[:space:]]+goreleaser-kos$' "$src" ||
+		{ echo "ko-config: stage goreleaser-kos of $src must be gcr.io/distroless/static:nonroot@sha256:..." >&2; exit 1; }
+	stage_ref goreleaser-kos | sed -E 's#^(gcr\.io/distroless/static)@#\1:nonroot@#'
+	;;
 --default-base) stage_ref ko-default ;;
 --stage) stage_ref "${2:?usage: ko-config.sh --stage NAME}" ;;
 *) echo "usage: ko-config.sh [--dir DIR | --kos-base | --default-base]" >&2; exit 2 ;;

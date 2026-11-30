@@ -82,10 +82,16 @@ RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
 # The snapshot this base was built from. The harness Dockerfile reads it for the GPL source offer and
 # fails its build when it is not the snapshot it pins (ARG BASE_SNAPSHOT), so a digest and its snapshot
 # cannot drift. The label is for tools that read the registry.
+# BASE_SOURCE is the sha256 of this file. hack/harness-apt-base.sh publish sets it, the harness Dockerfile pins it
+# (ARG BASE_SOURCE) and its build fails when the base was built from another version of this file, so a change of
+# a package pin cannot stay unpublished.
+ARG BASE_SOURCE=unset
 RUN mkdir -p /etc/koinon \
  && printf '%s\n' "$UBUNTU_SNAPSHOT" > /etc/koinon/ubuntu-snapshot \
- && chmod 0644 /etc/koinon/ubuntu-snapshot
-LABEL dev.koinon.ubuntu-snapshot="${UBUNTU_SNAPSHOT}"
+ && printf '%s\n' "$BASE_SOURCE" > /etc/koinon/base-source \
+ && chmod 0644 /etc/koinon/ubuntu-snapshot /etc/koinon/base-source
+LABEL dev.koinon.ubuntu-snapshot="${UBUNTU_SNAPSHOT}" \
+      dev.koinon.base-source="${BASE_SOURCE}"
 
 # The build stage of the harness Dockerfile that downloads release assets needs curl (harnesses/common/koinon-fetch).
 # The snapshot's package lists are gone from the runtime layer, so this target fetches them again from the same

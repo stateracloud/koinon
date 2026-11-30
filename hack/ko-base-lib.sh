@@ -8,7 +8,7 @@
 #   . "$root/hack/ko-base-lib.sh"; ko_base_setup
 #
 # The directory is fixed per user (no cleanup, no trap, so the caller's own EXIT trap stays); each
-# call rewrites the file atomically with the same content.
+# call rewrites the file (a temporary file, then a rename) with the same content.
 # A KO_CONFIG_PATH that is already set is kept: the caller chose the config.
 # shellcheck shell=bash
 

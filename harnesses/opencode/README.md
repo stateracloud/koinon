@@ -465,7 +465,7 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   digest in `ARG BASE` (and `harness-base-fetch` in `ARG FETCH_BASE`, for the download stages). No build of this
   image calls `snapshot.ubuntu.com`. The base takes a security update when `UBUNTU_SNAPSHOT` and the pins in
   `harnesses/base/Dockerfile` change on purpose, the `harness-base` workflow publishes the new image, and
-  `hack/harness-apt-base.sh pin` moves both digests here. `ARG BASE_SNAPSHOT` must equal the snapshot of the base,
+  `hack/harness-apt-base.sh pin` moves both digests here. `ARG BASE_SNAPSHOT` and `ARG BASE_SOURCE` (the sha256 of `harnesses/base/Dockerfile`) must equal those of the base,
   and the build checks it.
 - **OpenCode and Bun (#63).** The npm tarball holds only `package.json` (MIT) and the compiled
   binary, with no `LICENSE` file, so OpenCode's MIT text is fetched from the tagged source
