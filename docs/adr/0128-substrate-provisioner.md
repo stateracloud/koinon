@@ -262,11 +262,17 @@ cannot be a label there.
      key never waits for it, and a failure never fails a pass.
 
    The lab proof found two facts that the clean-up keeps: `DeleteAtespace` answers "not empty" while an actor, a tag
-   or a template is left, and Substrate deletes a tag that an actor still borrows. The borrowed-tag guard of #1560
-   is not changed or implemented here.
+   or a template is left, and Substrate deletes a tag that an actor still borrows.
 
-**Not in this amendment** (separate issues): a guard in Substrate against the delete of a borrowed snapshot tag
-(#1560).
+   **Amendment (2026-11-30, issue #1560): one path deletes tags, and it refuses a borrowed tag.** Only
+   `Provisioner.DeleteTags` (`internal/substrateauthz/tags.go`) deletes a Substrate tag in Koinon. An actor borrows a
+   tag when its `source_tag` names the tag and it has no snapshot with owner `ACTOR` (it was not suspended since it
+   was made). The pinned Substrate (v1.0.1, 20778a6d; `ateapi` `workflow_tag.go` `DeleteTag`, `actor.go`
+   `CreateActor`) has no in-use check on a tag delete. So `DeleteTags` lists the actors of the atespace first and
+   deletes no tag of the batch when one is borrowed (`ErrBorrowed`). The legacy clean-up answers that as HTTP 409
+   with `Koinon-Refusal: borrowed`; the reconciler retries it with its backoff and does not leave the atespace
+   alone. An actor made after the listing is not seen, as in Substrate itself; the fence of the reconciler covers
+   the legacy path. A guard inside Substrate is not in this amendment.
 
 **Known limits (issue #1558).** One Substrate has one Koinon install for now. The installer (`koinon-api substrate
 install`) merges the router allow-list `--ingress-allowed-spiffe-ids`: it keeps every identity in the live flag and adds

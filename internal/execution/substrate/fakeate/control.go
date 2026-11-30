@@ -49,9 +49,13 @@ type snapState struct {
 
 // actor is an actor and its guest.
 type actor struct {
-	meta      *ateapiv1.ResourceMetadata
-	template  string
-	sourceTag string
+	meta *ateapiv1.ResourceMetadata
+	// template and sourceTag carry the atespace of the ref, which may be another atespace (a PUBLISHED tag, or a
+	// template of another atespace). The zero sourceTag means that the actor was not made from a tag.
+	template  key
+	sourceTag key
+	// homeLost is set when the tag that the actor borrows was deleted (DeleteTag): the actor is unrecoverable.
+	homeLost  bool
 	state     ateapiv1.ActorState
 	crash     string
 	snapshots []*ateapiv1.Snapshot
@@ -134,6 +138,18 @@ func cloneTemplate(t *ateapiv1.ActorTemplate) *ateapiv1.ActorTemplate {
 	return proto.Clone(t).(*ateapiv1.ActorTemplate)
 }
 
+// borrows reports whether the actor still reads the snapshot of its source tag: it was made from a tag and has not
+// been suspended since (Substrate actor.go: the snapshot it is born with is owned by the tag, and its first suspend
+// writes one of its own). The caller holds c.mu.
+func (a *actor) borrows() bool {
+	if a.sourceTag.name == "" {
+		return false
+	}
+	return !slices.ContainsFunc(a.snapshots, func(s *ateapiv1.Snapshot) bool {
+		return s.GetOwner() == ateapiv1.SnapshotOwner_SNAPSHOT_OWNER_ACTOR
+	})
+}
+
 // pb renders the actor. The caller holds c.mu.
 func (a *actor) pb() *ateapiv1.Actor {
 	st := &ateapiv1.ActorStatus{State: a.state, Snapshots: a.snapshots}
@@ -149,11 +165,11 @@ func (a *actor) pb() *ateapiv1.Actor {
 	}
 	out := &ateapiv1.Actor{
 		Metadata:      proto.Clone(a.meta).(*ateapiv1.ResourceMetadata),
-		ActorTemplate: &ateapiv1.ObjectRef{Atespace: a.meta.Atespace, Name: a.template},
+		ActorTemplate: &ateapiv1.ObjectRef{Atespace: a.template.atespace, Name: a.template.name},
 		Status:        proto.Clone(st).(*ateapiv1.ActorStatus),
 	}
-	if a.sourceTag != "" {
-		out.SourceTag = &ateapiv1.ObjectRef{Atespace: a.meta.Atespace, Name: a.sourceTag}
+	if a.sourceTag.name != "" {
+		out.SourceTag = &ateapiv1.ObjectRef{Atespace: a.sourceTag.atespace, Name: a.sourceTag.name}
 	}
 	return out
 }
@@ -276,14 +292,14 @@ func (s *controlServer) CreateActor(_ context.Context, r *ateapiv1.CreateActorRe
 	if _, ok := c.actors[k]; ok {
 		return nil, status.Errorf(codes.AlreadyExists, "actor %q exists", k.name)
 	}
-	tk := key{k.atespace, in.GetActorTemplate().GetName()}
+	tk := refKey(in.GetActorTemplate(), k.atespace)
 	tmpl, ok := c.templates[tk]
 	if !ok {
 		return nil, notFound("template", tk.name)
 	}
 	a := &actor{
 		meta:     &ateapiv1.ResourceMetadata{Atespace: k.atespace, Name: k.name, Uid: c.newUID("act"), CreateTime: timestamppb.Now()},
-		template: tk.name,
+		template: tk,
 		// Substrate v1.0.0 starts a new actor suspended; ResumeActor boots it (lab, 2026-11-26,
 		// issue #1092). A tag-seeded actor is suspended too: UNVERIFIED, the lab has not shown it;
 		// the driver resumes either way.
@@ -291,10 +307,16 @@ func (s *controlServer) CreateActor(_ context.Context, r *ateapiv1.CreateActorRe
 		procs: map[string]*fproc{},
 		files: map[string][]byte{},
 	}
-	if src := in.GetSourceTag().GetName(); src != "" {
-		tag, ok := c.tags[key{k.atespace, src}]
+	if in.GetSourceTag().GetName() != "" {
+		// Substrate (actor.go resolveTagSource) reads the tag at the atespace of the ref: a tag of another atespace
+		// is allowed when it is PUBLISHED.
+		src := refKey(in.GetSourceTag(), k.atespace)
+		tag, ok := c.tags[src]
 		if !ok {
-			return nil, notFound("tag", src)
+			return nil, notFound("tag", src.name)
+		}
+		if tag.GetScope() != ateapiv1.TagScope_TAG_SCOPE_PUBLISHED && src.atespace != k.atespace {
+			return nil, status.Error(codes.FailedPrecondition, "Tag is not published outside its Atespace")
 		}
 		if tag.GetStatus().GetActorTemplateUid() != tmpl.GetMetadata().GetUid() {
 			return nil, status.Error(codes.FailedPrecondition, "an actor can only be seeded from a tag of its own template")
@@ -302,7 +324,7 @@ func (s *controlServer) CreateActor(_ context.Context, r *ateapiv1.CreateActorRe
 		a.sourceTag = src
 		a.snapshots = []*ateapiv1.Snapshot{proto.Clone(tag.GetStatus().GetSnapshot()).(*ateapiv1.Snapshot)}
 		// A memory snapshot holds the front's pin: the restored guest starts with the source's.
-		if v := c.tagAuth[key{k.atespace, src}]; v != nil {
+		if v := c.tagAuth[src]; v != nil {
 			a.auth = v.Clone()
 		}
 	}
@@ -374,7 +396,7 @@ func (s *controlServer) SuspendActor(_ context.Context, r *ateapiv1.SuspendActor
 		// A dead front is suspended like any other: the snapshot holds the broken state and passes.
 		// Nobody may suspend before a revert (a spec checks the home and the front after it).
 		a.state = ateapiv1.ActorState_ACTOR_STATE_SUSPENDED
-		tmpl := c.templates[key{k.atespace, a.template}]
+		tmpl := c.templates[a.template]
 		fid := tmpl.GetSnapshotConfig().GetPreferredFidelity()
 		if fid == ateapiv1.SnapshotFidelity_SNAPSHOT_FIDELITY_UNSPECIFIED {
 			fid = ateapiv1.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
@@ -385,7 +407,8 @@ func (s *controlServer) SuspendActor(_ context.Context, r *ateapiv1.SuspendActor
 		}
 		a.snapState[snapUID] = snapState{files: maps.Clone(a.files), dead: a.frontDead}
 		a.snapshots = append(a.snapshots, &ateapiv1.Snapshot{
-			Uuid: snapUID, Generation: int32(len(a.snapshots) + 1), //nolint:gosec // a few snapshots in a test Owner: ateapiv1.SnapshotOwner_SNAPSHOT_OWNER_ACTOR,
+			Uuid: snapUID, Generation: int32(len(a.snapshots) + 1), //nolint:gosec // a few snapshots in a test
+			Owner:    ateapiv1.SnapshotOwner_SNAPSHOT_OWNER_ACTOR,
 			Fidelity: fid, ActorTemplateUid: tmpl.GetMetadata().GetUid(),
 			DurableSnapshot: &ateapiv1.SnapshotStorage{
 				State:  ateapiv1.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED,
@@ -463,6 +486,9 @@ func (s *controlServer) ResumeActor(_ context.Context, r *ateapiv1.ResumeActorRe
 	a, ok := c.actors[k]
 	if !ok {
 		return nil, notFound("actor", k.name)
+	}
+	if a.homeLost {
+		return nil, status.Errorf(codes.DataLoss, "actor %q borrowed the snapshot of tag %q, which was deleted", k.name, a.sourceTag.atespace+"/"+a.sourceTag.name)
 	}
 	a.smu.Lock()
 	failRes := false
@@ -563,7 +589,7 @@ func (s *controlServer) CreateTag(_ context.Context, r *ateapiv1.CreateTagReques
 		Metadata:    &ateapiv1.ResourceMetadata{Atespace: k.atespace, Name: k.name, Uid: c.newUID("tag"), CreateTime: timestamppb.Now()},
 		Scope:       in.GetScope(),
 		SourceActor: &ateapiv1.ObjectRef{Atespace: k.atespace, Name: src.meta.Name},
-		Status:      &ateapiv1.TagStatus{Snapshot: snap, ActorTemplateUid: c.templates[key{k.atespace, src.template}].GetMetadata().GetUid()},
+		Status:      &ateapiv1.TagStatus{Snapshot: snap, ActorTemplateUid: c.templates[src.template].GetMetadata().GetUid()},
 	}
 	c.tags[k] = t
 	if src.auth != nil {

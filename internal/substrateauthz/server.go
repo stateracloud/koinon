@@ -34,10 +34,18 @@ const AtespacesPath = "/v1/atespaces"
 // has an object after the call, "done" when this call deleted the atespace, or "absent" when the atespace was not
 // there (never made, or deleted before). It is 400 for a name that is not of the old form, 401 and 403 as for
 // [AtespacesPath], 409 when the access policy names a ServiceAccount of another install (the atespace is left
-// alone), 422 when the policy does not prove that this install owns it (also left alone), and 502 when Substrate
-// refused or was unreachable. The caller repeats the call until "done" or "absent"; it decides when a call is safe
-// (the fence of the reconciler, ADR 0128 amendment).
+// alone), 409 with the header [RefusalHeader] set to [RefusalBorrowed] when an actor borrows a tag that the step
+// would delete (a short state: the caller retries with a backoff), 422 when the policy does not prove that this
+// install owns it (also left alone), and 502 when Substrate refused or was unreachable. The caller repeats the call
+// until "done" or "absent"; it decides when a call is safe (the fence of the reconciler, ADR 0128 amendment).
 const LegacyAtespacesPath = "/v1/legacy-atespaces"
+
+// RefusalHeader names why the provisioner answered 409 when the cause is not another install. Its one value is
+// [RefusalBorrowed]; a 409 without it is [execution.ErrForeign].
+const RefusalHeader = "Koinon-Refusal"
+
+// RefusalBorrowed is the [RefusalHeader] value for [execution.ErrBorrowed].
+const RefusalBorrowed = "borrowed"
 
 // Ensurer is what the server runs.
 type Ensurer interface {
@@ -130,6 +138,11 @@ func (s *Server) cleanLegacy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, execution.ErrForeign):
 		s.log().Warn("provisioner: legacy atespace belongs to another install, left alone", "atespace", name, "err", err)
+		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, execution.ErrBorrowed):
+		// An actor was made after the step listed the actors. The tags stay; the next call deletes that actor first.
+		s.log().Warn("provisioner: a tag of a legacy atespace is borrowed by an actor, deleted no tag", "atespace", name, "err", err)
+		w.Header().Set(RefusalHeader, RefusalBorrowed)
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, execution.ErrUnproven):
 		s.log().Warn("provisioner: ownership of a legacy atespace is not proven, left alone", "atespace", name, "err", err)

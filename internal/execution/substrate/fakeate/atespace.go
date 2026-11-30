@@ -73,8 +73,10 @@ func (s *controlServer) ListTags(_ context.Context, r *ateapiv1.ListTagsRequest)
 	return resp, nil
 }
 
-// DeleteTag deletes a tag. Like Substrate v1.0.1 it has no in-use check: an actor that borrows the tag loses its
-// home (the lab, 2026-11-29). The caller of the real thing must delete the actors first (issue #1563).
+// DeleteTag deletes a tag. Like Substrate v1.0.1 it has no in-use check: it deletes a tag that an actor borrows,
+// and that actor loses its home and cannot resume (workflow_tag.go DeleteTag: "do not delete a tag while clones of
+// it exist"; the lab, 2026-11-29). The fake marks such an actor (HomeLost); the caller must not delete the tag
+// while an actor borrows it (issue #1560).
 func (s *controlServer) DeleteTag(_ context.Context, r *ateapiv1.DeleteTagRequest) (*ateapiv1.Tag, error) {
 	c := s.c
 	c.count("DeleteTag")
@@ -84,6 +86,11 @@ func (s *controlServer) DeleteTag(_ context.Context, r *ateapiv1.DeleteTagReques
 	t, ok := c.tags[k]
 	if !ok {
 		return nil, notFound("tag", k.name)
+	}
+	for _, a := range c.actors {
+		if a.sourceTag == k && a.borrows() {
+			a.homeLost = true
+		}
 	}
 	delete(c.tags, k)
 	delete(c.tagAuth, k)
@@ -135,4 +142,13 @@ func (c *Cluster) HasAtespace(name string) bool {
 	defer c.mu.Unlock()
 	_, ok := c.atespaces[name]
 	return ok
+}
+
+// HomeLost reports whether the actor borrowed a tag that was deleted before the actor was suspended once: real
+// Substrate then collects the snapshot that the actor reads, and the actor cannot resume.
+func (c *Cluster) HomeLost(atespace, name string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a, ok := c.actors[key{atespace, name}]
+	return ok && a.homeLost
 }

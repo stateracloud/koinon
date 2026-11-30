@@ -34,7 +34,8 @@ func (c *Client) EnsureAtespace(ctx context.Context, name string) error {
 
 // CleanLegacyAtespace asks the provisioner for one bounded step of the removal of an atespace of the old form
 // (issue #1563). The error is [execution.ErrForeign] for HTTP 409 and [execution.ErrUnproven] for 422: the
-// atespace is left alone, and the caller reports it. Any other error is for the caller to retry with a backoff.
+// atespace is left alone, and the caller reports it. A 409 with [RefusalBorrowed] is [execution.ErrBorrowed]: an
+// actor borrows a tag, and the caller retries with a backoff as for any other error.
 func (c *Client) CleanLegacyAtespace(ctx context.Context, name string) (CleanupStep, error) {
 	body, err := c.post(ctx, LegacyAtespacesPath, name, 2*time.Minute)
 	if err != nil {
@@ -81,6 +82,9 @@ func (c *Client) post(ctx context.Context, path, name string, bound time.Duratio
 	case http.StatusOK:
 		return msg, nil
 	case http.StatusConflict:
+		if resp.Header.Get(RefusalHeader) == RefusalBorrowed {
+			return nil, fmt.Errorf("%w: the provisioner answered 409: %s", execution.ErrBorrowed, strings.TrimSpace(string(msg)))
+		}
 		return nil, fmt.Errorf("%w: the provisioner answered 409: %s", execution.ErrForeign, strings.TrimSpace(string(msg)))
 	case http.StatusUnprocessableEntity:
 		return nil, fmt.Errorf("%w: the provisioner answered 422: %s", execution.ErrUnproven, strings.TrimSpace(string(msg)))
