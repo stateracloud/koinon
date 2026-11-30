@@ -127,6 +127,9 @@ grep -Fq 'helm.sh/hook-weight: "-14"' <<<"$icajob" || fail "the CA Job runs afte
 grep -Fq -- '- "--tls-secret=koinon-imagecache-tls"' <<<"$icajob" || fail "the CA Job reads the generated TLS Secret"
 grep -Fq -- '- "--substrate-namespace=ate-system"' <<<"$icajob" || fail "the CA Job writes to the Substrate namespace"
 grep -Fq -- '- "--cache-deployment=koinon-imagecache"' <<<"$icajob" || fail "the CA Job stamps the cache Deployment"
+# One Substrate has one Koinon install (issue #1558): the Job writes its owner on the ConfigMap and refuses another owner's.
+grep -Fq -- '- "--owner=koinon/koinon"' <<<"$icajob" || fail "the CA Job names its install (release namespace/release name) as the owner of the ConfigMap"
+has "the CA Job owner follows the release namespace" '--owner=other-ns/koinon' "${isub[@]}" --namespace other-ns "${icaf[@]}"
 grep -Fq 'readOnlyRootFilesystem: true' <<<"$icajob" || fail "the CA Job must have a read-only root"
 grep -Fq 'runAsNonRoot: true' <<<"$icajob" || fail "the CA Job must run as non-root"
 has "the CA Job reads an existing TLS Secret" '--tls-secret=my-tls' "${isub[@]}" --set execution.substrate.imageCache.tls.existingSecret=my-tls "${icaf[@]}"

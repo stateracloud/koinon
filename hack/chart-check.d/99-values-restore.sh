@@ -16,7 +16,7 @@ has "a later values file overrides the preset's gateway ID" 'gatewayId: "my-gw"'
 # The preset leaves the OpenShell address to the caller: with the openshell driver and without it the chart
 # still refuses to render. (With the default driver, substrate, the preset renders, and its gateway ID has no
 # meaning for Substrate: its atespaces carry the install owner in the name, issue #1548. The preset and
-# backup-restore.e1 warn about the objects that are still shared, issue #1558.)
+# backup-restore.e1 warn that one Substrate has one install, issue #1558.)
 if "$HELM" template koinon "$CHART" --namespace koinon --set execution.driver=openshell --set sandboxObserver.enabled=true --set sandboxNetworkPolicy.enabled=true --set sandboxLimitRange.enabled=true --set openshell.insecure=true -f "$CHART/values-restore.yaml" >/dev/null 2>&1; then
 	fail "values-restore.yaml renders without openshell.address: the new gateway's address must stay the caller's"
 fi
@@ -43,8 +43,10 @@ n_ext=$(restore_notes --set postgres.mode=external --set postgres.external.secre
 grep -q 'Database:    CloudNativePG' <<<"$n_ext" && fail "NOTES name a CloudNativePG cluster for an external database"
 n_full=$(restore_notes --set fullnameOverride=other)
 grep -q 'named after other, not the release' <<<"$n_full" || fail "NOTES do not warn when the fullname differs from the release"
-# Issue #1558 interim: the preset and the backup guide warn that a held restore on the same cluster still
-# shares cluster-wide Substrate objects. Remove these two checks with the warnings when #1558 closes.
+# Issue #1558: a second install on one Substrate is refused (single-owner shared objects). The preset and the backup
+# guide keep a warning that says so. Remove the checks with the warnings when a later issue gives full multi-install
+# support.
 for w in "$CHART/values-restore.yaml" test/e2e/commands/backup-restore.e1; do
 	hit 'issues/1558' "$w" || fail "$w lost the #1558 warning (same-cluster restore on Substrate)"
+	hit 'REFUSED\|is refused' "$w" || fail "$w does not say that a second install on one Substrate is refused"
 done

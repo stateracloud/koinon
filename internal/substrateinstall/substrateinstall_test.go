@@ -726,3 +726,38 @@ func atelet() *appsv1.DaemonSet {
 		}}},
 	}
 }
+
+// A second install on one Substrate adds its agentd to the router allow-list and keeps the live one (issue #1558).
+// ate-setup writes the flag whole, so the flag it gets must list the identity of the first install too.
+func TestSecondInstallKeepsTheLiveRouterIdentities(t *testing.T) {
+	g := NewWithT(t)
+	client := preflight.SubstrateRouterSPIFFEID("ate-system")
+	a := preflight.SubstrateAgentdSPIFFEID("koinon", "koinon-agentd")
+	b := preflight.SubstrateAgentdSPIFFEID("koinon-restore", "koinon-agentd")
+	var crds []runtime.Object
+	for _, n := range preflight.SubstrateCRDs {
+		crds = append(crds, crd(n, true))
+	}
+	i, r, kube := setup("37", true, []runtime.Object{router("--ingress-allowed-spiffe-ids=" + client + "," + a), atelet()}, crds...)
+	i.Checker.Config.Substrate.AgentdNamespace, i.Checker.Config.Substrate.AgentdServiceAccount = "koinon-restore", "koinon-agentd"
+	_ = i.Install(t.Context()) // the preflight after the install fails here: no Substrate API server
+	calls := r.setupCalls()
+	g.Expect(calls).To(HaveLen(1))
+	g.Expect(calls[0]).To(ContainElement("--ingress-allowed-spiffe-ids=" + client + "," + a + "," + b))
+
+	// The router as ate-setup leaves it. The installer's own step keeps all three, and a re-run changes nothing.
+	d, err := kube.AppsV1().Deployments("ate-system").Get(t.Context(), "atenet-router", metav1.GetOptions{})
+	g.Expect(err).NotTo(HaveOccurred())
+	d.Spec.Template.Spec.Containers[1].Args = []string{"--ingress-allowed-spiffe-ids=" + client + "," + a + "," + b}
+	_, err = kube.AppsV1().Deployments("ate-system").Update(t.Context(), d, metav1.UpdateOptions{})
+	g.Expect(err).NotTo(HaveOccurred())
+	kube.ClearActions()
+	g.Expect(i.EnsureRouterSPIFFE(t.Context())).To(Succeed())
+	g.Expect(i.EnsureRouterSPIFFE(t.Context())).To(Succeed())
+	for _, act := range kube.Actions() {
+		g.Expect(act.GetVerb()).To(Equal("get"), "a re-run only reads")
+	}
+	d, err = kube.AppsV1().Deployments("ate-system").Get(t.Context(), "atenet-router", metav1.GetOptions{})
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(d.Spec.Template.Spec.Containers[1].Args).To(Equal([]string{"--ingress-allowed-spiffe-ids=" + client + "," + a + "," + b}))
+}

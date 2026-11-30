@@ -610,7 +610,13 @@ func (i *Installer) Install(ctx context.Context) error {
 			return err
 		}
 	}
-	args := append(profile.SetupArgs(i.Checker.Config.SubstrateOrDefault().Namespace, i.routerIDs()...),
+	// ate-setup writes the flag whole, so it gets every identity the router already allows (issue #1558): a second
+	// install on this Substrate adds its own and never drops the live install's.
+	liveIDs, err := i.liveRouterIDs(ctx)
+	if err != nil {
+		return err
+	}
+	args := append(profile.SetupArgs(i.Checker.Config.SubstrateOrDefault().Namespace, i.mergeRouterIDs(liveIDs)...),
 		"--kubeconfig="+i.Kubeconfig, "--context="+i.Context)
 	if err := i.Runner.Run(ctx, setup.Dir(), setup.Binary(), args, setupEnv, i.Out); err != nil {
 		keepBuild = true
@@ -809,6 +815,50 @@ func (i *Installer) routerIDs() []string {
 		return nil
 	}
 	return []string{preflight.SubstrateAgentdSPIFFEID(sub.AgentdNamespace, sub.AgentdServiceAccount)}
+}
+
+// liveRouterIDs are the identities in the --ingress-allowed-spiffe-ids flag of the live router, in flag order. It is
+// empty when the router does not exist yet (the first install on this Substrate).
+func (i *Installer) liveRouterIDs(ctx context.Context) ([]string, error) {
+	sub := i.Checker.Config.SubstrateOrDefault()
+	d, err := i.Kube.AppsV1().Deployments(sub.Namespace).Get(ctx, sub.RouterDeployment, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read router Deployment %s/%s: %w", sub.Namespace, sub.RouterDeployment, err)
+	}
+	const prefix = preflight.SubstrateRouterSPIFFEFlag + "="
+	var ids []string
+	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name != routerContainer {
+			continue
+		}
+		for _, arg := range append(slices.Clone(c.Command), c.Args...) {
+			if v, ok := strings.CutPrefix(arg, prefix); ok {
+				for _, id := range strings.Split(v, ",") {
+					if id = strings.TrimSpace(id); id != "" {
+						ids = append(ids, id)
+					}
+				}
+			}
+		}
+	}
+	return ids, nil
+}
+
+// mergeRouterIDs is the extra identities for ate-setup: those the router has now (the atenet client, which SetupArgs
+// puts first, left out), then this install's own, without duplicates. The order depends only on the live flag and this
+// install, so a second run gives the same flag.
+func (i *Installer) mergeRouterIDs(live []string) []string {
+	client := preflight.SubstrateRouterSPIFFEID(i.Checker.Config.SubstrateOrDefault().Namespace)
+	var out []string
+	for _, id := range append(slices.Clone(live), i.routerIDs()...) {
+		if id != client && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // addSPIFFEID makes the flag of the container allow id, in its command or its arguments, and reports
