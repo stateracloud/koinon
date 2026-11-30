@@ -418,8 +418,9 @@ for the archive only.
   (retention `retain`) or deletes it (retention `delete`).
 - **A failed final backup depends on the retention.**
   - `retain`: the archive goes on and the sandbox is stopped, because the suspended actor keeps the
-    home. The reconciler records the audit event `agent.archive_without_final_backup` and a note that
-    the newest checkpoint is older than the home. The agent is not marked unhealthy for this.
+    home. The reconciler records the audit event `agent.archive_without_final_backup` with the state
+    of the newest complete checkpoint, read at that time: `fresh`, `stale` (with its time) or `none`.
+    The agent is not marked unhealthy for this.
   - `delete`: the archive blocks and shows the reason, because nothing else would hold the home.
 - **Override: `ArchiveAgentWithoutBackup`.** Platform admins only. It is one-shot for one agent,
   it sets `agents.archive_forced_at` (migration 00124) so the reconciler reads it, and it is audited.
@@ -427,7 +428,10 @@ for the archive only.
   refused.
 - **Read-only export: `koinon-agentd home export`.** It reads the bucket only, opens the repository
   read-only, applies the same run-ownership-epoch filter as a restore to a named checkpoint, and
-  verifies the content digest before it writes the tar to stdout.
+  verifies the content digest before it writes the tar to stdout. It records the audit event
+  `home.export_started` before the first byte (no event, no byte) and `home.exported` after the
+  last, with the byte count and the result. A file output is published with a link, which never
+  replaces an existing file.
 - **Scratch space:** the default `checkpoints.scratchSize` is 18Gi:
   (2 backups + 1 restore + 1 `home export`) * 4 GiB + 2 GiB of kopia caches. This replaces the 14Gi
   figure of the 2026-10-27 review fixes.

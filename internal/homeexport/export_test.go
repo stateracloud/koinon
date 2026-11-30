@@ -8,9 +8,12 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -234,15 +237,47 @@ var _ = Describe("koinon-agentd home export", func() {
 		Expect(n).To(BeZero())
 	})
 
-	It("refuses a snapshot that does not match its recorded digest: nothing is written and nothing is audited as an export", func(ctx SpecContext) {
+	It("refuses a snapshot that does not match its recorded digest: nothing is written, and the end event says corrupt", func(ctx SpecContext) {
 		backup(ctx, tarOf("tampered", 0), 0, "sha256:"+strings.Repeat("0", 64))
 		res, err := tool.Export(ctx, org, agent, pgtype.UUID{}, dst)
 		Expect(err).To(MatchError(checkpoint.ErrDigestMismatch))
 		Expect(err.Error()).To(ContainSubstring("corrupt"))
 		Expect(dst.Len()).To(BeZero())
 		Expect(res.Bytes).To(BeZero())
-		n, _ := audits(ctx)
-		Expect(n).To(BeZero())
+		n, summary := audits(ctx)
+		Expect(n).To(Equal(1))
+		Expect(summary).To(And(ContainSubstring(`"bytes": 0`), ContainSubstring(`"complete": false`), ContainSubstring(`"result": "corrupt"`)))
+	})
+
+	It("writes the start event before the first byte and the end event after the last, in that order", func(ctx SpecContext) {
+		cp := backup(ctx, tarOf("x", 0), 0, "")
+		var seen []string
+		tool.Store = watchFirstWrite{Store: tool.Store, onWrite: func() { seen = actions(ctx, org) }}
+		res, err := tool.Export(ctx, org, agent, pgtype.UUID{}, dst)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(seen).To(Equal([]string{homeexport.StartAction}), "the start is audited before any byte goes out")
+		Expect(actions(ctx, org)).To(Equal([]string{homeexport.StartAction, homeexport.Action}))
+		var start, end string
+		Expect(pool.QueryRow(ctx, `SELECT summary::text FROM audit_events WHERE org_id = $1 AND action = $2`, org, homeexport.StartAction).Scan(&start)).To(Succeed())
+		Expect(pool.QueryRow(ctx, `SELECT summary::text FROM audit_events WHERE org_id = $1 AND action = $2`, org, homeexport.Action).Scan(&end)).To(Succeed())
+		Expect(start).To(ContainSubstring(cp.ID.String()))
+		Expect(start).NotTo(ContainSubstring(`"bytes"`))
+		Expect(end).To(And(ContainSubstring(fmt.Sprintf(`"bytes": %d`, res.Bytes)), ContainSubstring(`"result": "complete"`)))
+		for _, s := range []string{start, end} {
+			Expect(s).NotTo(ContainSubstring(password))
+		}
+	})
+
+	It("writes no byte when the start of the export cannot be audited", func(ctx SpecContext) {
+		backup(ctx, tarOf("secret notes", 0), 0, "")
+		tool.DB = noAudit{DBTX: pool}
+		restores := &countRestores{Store: tool.Store}
+		tool.Store = restores
+		_, err := tool.Export(ctx, org, agent, pgtype.UUID{}, dst)
+		Expect(err).To(MatchError(ContainSubstring("could not be audited, so nothing was written")))
+		Expect(dst.Len()).To(BeZero())
+		Expect(restores.n).To(BeZero(), "the store is not read")
+		Expect(actions(ctx, org)).To(BeEmpty())
 	})
 
 	It("names a lost repository password", func(ctx SpecContext) {
@@ -252,6 +287,74 @@ var _ = Describe("koinon-agentd home export", func() {
 		Expect(err).To(MatchError(checkpoint.ErrRepositoryLost))
 	})
 })
+
+// actions lists the org's home export audit actions, oldest first.
+func actions(ctx context.Context, org pgtype.UUID) []string {
+	GinkgoHelper()
+	rows, err := pool.Query(ctx, `SELECT action FROM audit_events WHERE org_id = $1 AND action LIKE 'home.%' ORDER BY created_at, id`, org)
+	Expect(err).NotTo(HaveOccurred())
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	Expect(err).NotTo(HaveOccurred())
+	return out
+}
+
+// watchFirstWrite calls onWrite before the first byte of the restore reaches its writer.
+type watchFirstWrite struct {
+	homeexport.Store
+	onWrite func()
+}
+
+func (s watchFirstWrite) Restore(ctx context.Context, prefix, pw, snapshotID, digest string, dst io.Writer) error {
+	return s.Store.Restore(ctx, prefix, pw, snapshotID, digest, &firstWrite{w: dst, f: s.onWrite})
+}
+
+type firstWrite struct {
+	w    io.Writer
+	f    func()
+	done bool
+}
+
+func (f *firstWrite) Write(p []byte) (int, error) {
+	if !f.done {
+		f.done = true
+		f.f()
+	}
+	return f.w.Write(p)
+}
+
+// countRestores counts the restores.
+type countRestores struct {
+	homeexport.Store
+	n int
+}
+
+func (c *countRestores) Restore(ctx context.Context, prefix, pw, snapshotID, digest string, dst io.Writer) error {
+	c.n++
+	return c.Store.Restore(ctx, prefix, pw, snapshotID, digest, dst)
+}
+
+// noAudit is the database with its audit log refusing every write.
+type noAudit struct{ store.DBTX }
+
+func (d noAudit) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "INSERT INTO audit_events") {
+		return errRow{}
+	}
+	return d.DBTX.QueryRow(ctx, sql, args...)
+}
+
+func (d noAudit) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "INSERT INTO audit_events") {
+		return pgconn.CommandTag{}, errAuditDown
+	}
+	return d.DBTX.Exec(ctx, sql, args...)
+}
+
+var errAuditDown = errors.New("the audit log is down")
+
+type errRow struct{}
+
+func (errRow) Scan(...any) error { return errAuditDown }
 
 type lost struct{}
 

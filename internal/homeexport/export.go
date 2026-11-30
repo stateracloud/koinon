@@ -7,9 +7,10 @@
 // It reads the bucket only. The writer is read-only (checkpoint.Writer.ReadOnly), the repository
 // password comes from koinon-api (checkpoint.Remote, which opens retired epochs too), and the
 // checkpoint is restored through Writer.Restore, which stages the snapshot, checks its content
-// digest and writes the tar only when it matches. One audit event records each export: the org,
-// the agent, the checkpoint and the number of bytes written, never the contents and never the
-// repository password or the storage keys.
+// digest and writes the tar only when it matches. Two audit events record each export: StartAction
+// before any byte leaves (no audit, no bytes: stdout cannot take bytes back), and Action after, with
+// the number of bytes written and whether the archive is complete. They hold the org, the agent and
+// the checkpoint, never the contents and never the repository password or the storage keys.
 //
 // Platform administrators run it with kubectl exec in the koinon-agentd pod. Which agents it can
 // export is a question of the database and the bucket, not of the agent's status or of where its
@@ -33,8 +34,14 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 )
 
-// Action is the audit action of one export, in the agent's org.
-const Action = "home.exported"
+const (
+	// StartAction is the audit action written before an export releases its first byte, in the
+	// agent's org. An export whose start cannot be audited writes nothing.
+	StartAction = "home.export_started"
+	// Action is the audit action that ends each started export: the bytes written and whether the
+	// archive is complete.
+	Action = "home.exported"
+)
 
 // actor names the command in the audit log (actor kind cli).
 var actor = audit.CLI("koinon-agentd home export")
@@ -81,10 +88,11 @@ type Result struct {
 }
 
 // Export writes the agent's home as a tar archive to dst: the checkpoint named by checkpointID, or
-// the newest complete one when it is not valid. It returns an error, and writes no audit event,
-// when it wrote no byte. It writes the audit event after the archive; when that fails Export fails
-// too, so a caller that keeps the output only on success (the command's file) never keeps an
-// export that the audit log lacks.
+// the newest complete one when it is not valid. It writes the StartAction audit event before the
+// first byte, and writes no byte when that fails. After the restore, success or not, it writes the
+// Action event with the bytes written; when that fails Export fails too, so a caller that keeps
+// the output only on success (the command's file) never keeps an export without its end event.
+// It writes no audit event when it fails before the start (no agent, no checkpoint, no repository).
 func (t *Tool) Export(ctx context.Context, org, agent, checkpointID pgtype.UUID, dst io.Writer) (Result, error) {
 	if !t.Checkpoints {
 		return Result{}, ErrNoCheckpoints
@@ -109,26 +117,32 @@ func (t *Tool) Export(ctx context.Context, org, agent, checkpointID pgtype.UUID,
 	case err != nil:
 		return Result{}, fmt.Errorf("checkpoint %s: %w", cp.ID, err)
 	}
+	res := Result{
+		CheckpointID: cp.ID.String(), SnapshotID: cp.SnapshotID.String, TakenAt: cp.FinishedAt.Time.UTC(),
+		Verified: cp.ContentDigest.String != "",
+	}
+	// The start is audited before any byte can leave: with -o - the bytes go to the operator at
+	// once, and an audit failure after them could not take them back.
+	if err := t.audit(ctx, org, agent, StartAction, res, nil); err != nil {
+		return res, err
+	}
 	w := &counter{w: dst}
 	// Restore stages the snapshot, checks the digest and only then writes: a mismatch writes nothing.
 	rerr := t.Store.Restore(ctx, repo.Prefix, repo.Password, cp.SnapshotID.String, cp.ContentDigest.String, w)
-	res := Result{
-		CheckpointID: cp.ID.String(), SnapshotID: cp.SnapshotID.String, TakenAt: cp.FinishedAt.Time.UTC(),
-		Bytes: w.n, Verified: cp.ContentDigest.String != "",
-	}
+	res.Bytes = w.n
+	// The end is audited even when the operator stopped the export (a cancelled context).
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	if rerr != nil {
-		if w.n > 0 {
-			// Bytes left the store before the failure (the reader went away, say): that is audited too.
-			if aerr := t.audit(ctx, org, agent, res, rerr); aerr != nil {
-				rerr = errors.Join(rerr, aerr)
-			}
+		if aerr := t.audit(actx, org, agent, Action, res, rerr); aerr != nil {
+			rerr = errors.Join(rerr, aerr)
 		}
 		if errors.Is(rerr, checkpoint.ErrDigestMismatch) {
 			return res, fmt.Errorf("checkpoint %s is corrupt, nothing was written; export an older one with --checkpoint: %w", cp.ID, rerr)
 		}
 		return res, fmt.Errorf("exporting checkpoint %s: %w", cp.ID, rerr)
 	}
-	if err := t.audit(ctx, org, agent, res, nil); err != nil {
+	if err := t.audit(actx, org, agent, Action, res, nil); err != nil {
 		return res, err
 	}
 	if t.Log != nil {
@@ -173,17 +187,32 @@ func (t *Tool) pick(ctx context.Context, q *store.Queries, org, agent, id pgtype
 	return cps[0], nil
 }
 
-func (t *Tool) audit(ctx context.Context, org, agent pgtype.UUID, res Result, cause error) error {
+// audit writes one event of the export: action is StartAction (before any byte, no byte count) or
+// Action (the end: the bytes written, and the result, from cause). Never the contents, the password
+// or the storage keys.
+func (t *Tool) audit(ctx context.Context, org, agent pgtype.UUID, action string, res Result, cause error) error {
 	after := map[string]any{
-		"checkpoint": res.CheckpointID, "snapshot": res.SnapshotID, "bytes": res.Bytes,
+		"checkpoint": res.CheckpointID, "snapshot": res.SnapshotID,
 		"verified": res.Verified, "taken_at": res.TakenAt.Format(time.RFC3339),
 	}
-	if cause != nil {
-		after["complete"] = false
+	if action == Action {
+		after["bytes"] = res.Bytes
+		after["complete"] = cause == nil
+		switch {
+		case cause == nil:
+			after["result"] = "complete"
+		case errors.Is(cause, checkpoint.ErrDigestMismatch):
+			after["result"] = "corrupt"
+		default:
+			after["result"] = "failed"
+		}
 	}
 	if err := audit.RecordAfter(ctx, t.DB, audit.Event{
-		Org: org, Actor: actor, Action: Action, TargetKind: "agent", TargetID: agent.String(), After: after,
+		Org: org, Actor: actor, Action: action, TargetKind: "agent", TargetID: agent.String(), After: after,
 	}); err != nil {
+		if action == StartAction {
+			return fmt.Errorf("the export could not be audited, so nothing was written: %w", err)
+		}
 		return fmt.Errorf("the export could not be audited: %w", err)
 	}
 	return nil
