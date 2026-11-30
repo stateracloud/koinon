@@ -67,6 +67,13 @@ policy of the sandbox allows only Koinon's gateway listeners
    - `setup_step`: an idempotent command that is replayed (decision 7).
    The result is `applied`, `pending` (with a request id) or `denied` (with a fixed reason code). A request for
    a credential is not a kind: credentials come only from org grants, never from a request.
+   The tool is a built-in target of the Koinon MCP gateway ([0123](0123-a2a-external-edge.md)):
+   the target `environment` with the tool `request`, which an agent sees as `environment_request`. It is a
+   platform target, not an org target, and the reconciler grants it to every active agent when the gateway
+   serves the MCP path. The gateway runs the tool and asks koinon-api over a route on the internal listener
+   (`GatewayEnvironmentService`, behind the gateway bearer token, like the approval route). The gateway database
+   login has no right on the spec or approval tables. koinon-api reads the org and the agent itself and refuses a
+   request for an agent that is not active.
 5. **The Koinon API decides, never the guest** (ADR 0120 section 3). The policy is a pure function of the
    request, the agent's [0113](0113-agent-package-access.md) level and the platform ceiling:
    - auto: a preset or an exact host or suffix glob inside the level (Default: the default list; Default plus
@@ -75,7 +82,13 @@ policy of the sandbox allows only Koinon's gateway listeners
      on a routine call is a bug. Auto decisions are audited, not prompted.
    - ask: a host or glob outside the ceiling when the level allows custom hosts; any write method; **any request
      for `*`, always**. An ask parks as an ask-tier call and uses the approval flow and `ApprovalScope`
-     (once, task, agent) with the usual expiry.
+     (once, task, agent) with the usual expiry. In detail: one approval request per host pattern, with the
+     connector `koinon-environment`, the tool `environment_request` and the pattern as its target, so a scope
+     that a human gave once matches the same pattern later (`approvalscope.Match` is exact on agent, connector,
+     tool and target). A scope of `once` makes the entry a task entry that ends with the task; `task` does the
+     same; `agent` makes an agent entry that ends at the scope expiry. The human decides in the usual approval
+     view, and there is no second approval UI. A denied, expired or failed approval ends the pending entry.
+     An ask needs a running run to park; a request without one is refused with a fixed reason code.
    - The Unrestricted level counts only when the platform admin enabled it. An agent row that says Unrestricted
      while the ceiling does not allow it is treated as Default plus custom, for a new request and for every
      reconcile pass. A host of an active entry that the ceiling denies later (a block list entry, Unrestricted
@@ -83,9 +96,17 @@ policy of the sandbox allows only Koinon's gateway listeners
    - deny: the Off level; an IP literal, a private or metadata name; a pattern that the platform block list
      covers; `*` when the platform admin did not enable Unrestricted; a value that looks like a secret in an
      `env_var` or a setup step; any request that would put a credential in the sandbox.
+   The platform ceiling is install config, not a hard-coded list: the chart values `agentEnvironment.allowedHosts`,
+   `agentEnvironment.blockedHosts` and `agentEnvironment.unrestrictedEnabled` become flags of koinon-api and of the
+   reconciler (platform settings of ADR 0100 are Helm-set flags, so the flags are recorded there). The values are
+   validated by the chart schema and again at start. Only a platform admin changes them.
 6. **Operator settings per agent.** An org admin edits the same record by hand: host patterns, non-secret
    environment variables and one setup script. This is a human decision, so it needs no ask, but it is bound by
    the ceiling of decision 5 (an operator sets `*` only when the platform enabled Unrestricted) and it is audited.
+   The RPCs are `GetAgentEnvironment`, `SetAgentEnvironment` (the operator's entries become equal to the request;
+   the agent's own requests stay), `DecideAgentEnvironmentEntry` (only for a pending entry that has no approval
+   request) and `RevokeAgentEnvironmentEntry`, for admins and owners. The audit rows carry names and hosts, never
+   a variable value.
 7. **A server-side environment spec persists the approved changes.** The spec is a versioned record per agent:
    host patterns, tools, environment variables, setup steps, each with its source (operator or request), scope
    and expiry. The record is the authority; the agent home never holds policy and no file in the home opens
@@ -93,7 +114,14 @@ policy of the sandbox allows only Koinon's gateway listeners
    `package-lock.json`). On create and on restore of a sandbox, agentd replays the spec: it sets the
    environment variables, runs `mise install --locked` and then the setup steps, as the agent user, with the
    same network rules as the agent. Home checkpoints exclude caches and `node_modules` ([0032](0032-agent-home-checkpoints.md)),
-   so the replay is what makes a restored sandbox equal.
+   so the replay is what makes a restored sandbox equal. The variables and the package manager settings go in the
+   environment of the harness process (an `env` prefix of the launch command), so nothing is written to the home.
+   For each registry preset that the agent may reach, the package manager points at the gateway egress base URL
+   (`<egress>/egress/<host>/`): `PIP_INDEX_URL` and `UV_DEFAULT_INDEX`, `npm_config_registry`, `GOPROXY` and
+   `GOSUMDB`. A replay marker (the hash of the replayed spec) lives in the sandbox's `/tmp`, not in the home, so a
+   new or restored sandbox replays and a running one does not. A failed replay fails the run with a reason.
+   A refusal of a host without a route (`Koinon-Egress-Refusal: no_route`) names the tool `environment_request`
+   and no host, so the agent can ask and learns nothing about the routes of others.
 8. **Applied live.** An approved pattern becomes a route of that agent in the State stream and the gateway
    applies it without a sandbox restart. The actor egress policy does not change, because it already allows the
    gateway. A route that fails to compile closes the org routes, as before (ADR 0120 section 2 item 2).
@@ -155,6 +183,9 @@ policy of the sandbox allows only Koinon's gateway listeners
 - Negative: the replay makes the start of a restored sandbox slower, in proportion to the spec.
 - Negative: a glob route needs a match rule at the gateway that an exact map lookup did not need (a linear
   scan of the agent's routes, which are few).
+- Negative: the package managers send no actor token header by themselves. On Substrate the egress layer outside
+  the guest replaces the placeholder in that header; whether it also adds the header when the client sent none,
+  and how pip follows the links of its index to `files.pythonhosted.org`, are not proven. A lab run must show it.
 - Follow-ups: the full UI pass (#1594); a per-path block list on a pattern route (decision 12); promotion of a spec to a template.
 
 ## Open questions
