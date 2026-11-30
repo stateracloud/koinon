@@ -18681,7 +18681,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "True on a run's cost when it can no longer grow: the run has ended, the gateway's usage\nrecords have had time to arrive (ledger.IngestSettleWindow), and no request waits for its\nprovider bill. Clients that show or store the final cost of a run wait for it. A cost that\nis not settled is a lower bound. Set on the cost of a run only; false on a task's cost."
+              "description": "True on a run's cost when the run has ended, the gateway's usage records have had time to\narrive (ledger.CostSettledAfter), and no request waits for its provider bill. The time is a\nbound, not a proof: when the gateway's usage export is delayed by more than that time (for\nexample koinon-api is down), a record can still arrive later and the cost grows. A cost that\nis not settled is a lower bound. Set on the cost of a run only; false on a task's cost."
             }
           ]
         },

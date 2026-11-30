@@ -217,9 +217,10 @@ export type Cost = Message<"koinon.run.v1alpha1.Cost"> & {
   reasoningTokens: bigint;
 
   /**
-   * True on a run's cost when it can no longer grow: the run has ended, the gateway's usage
-   * records have had time to arrive (ledger.IngestSettleWindow), and no request waits for its
-   * provider bill. Clients that show or store the final cost of a run wait for it. A cost that
+   * True on a run's cost when the run has ended, the gateway's usage records have had time to
+   * arrive (ledger.CostSettledAfter), and no request waits for its provider bill. The time is a
+   * bound, not a proof: when the gateway's usage export is delayed by more than that time (for
+   * example koinon-api is down), a record can still arrive later and the cost grows. A cost that
    * is not settled is a lower bound. Set on the cost of a run only; false on a task's cost.
    *
    * @generated from field: bool settled = 10;

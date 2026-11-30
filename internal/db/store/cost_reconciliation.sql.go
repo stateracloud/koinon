@@ -72,7 +72,7 @@ SELECT r.provider_id, p.name AS provider_name, r.provider_type, r.day::date AS d
 FROM provider_cost_reconciliations r
 JOIN providers p ON p.org_id = r.org_id AND p.id = r.provider_id
 WHERE r.org_id = $1 AND r.day >= $2::date AND p.removed_at IS NULL
-ORDER BY p.name, r.day DESC
+ORDER BY p.name, r.provider_id, r.day DESC
 `
 
 type ListOrgCostReconciliationsParams struct {

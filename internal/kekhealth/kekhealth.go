@@ -34,7 +34,7 @@ type Metrics struct {
 	// are not bound to the install ID. Local KEKs are not counted (they are not wrapped). No labels.
 	Unbound prometheus.Gauge
 	// LastGoodReload is the Unix time of the last load that read the key set and unwrapped every KEK
-	// (the start load included). No labels. The alert KoinonKeyReloadFailing reads its age: a reload
+	// (the start load included). No labels. It stays 0 when the process has no key source. The alert KoinonKeyReloadStale reads its age: a reload
 	// that keeps failing leaves it behind, and the process keeps the previous keys (issue #683).
 	LastGoodReload prometheus.Gauge
 }

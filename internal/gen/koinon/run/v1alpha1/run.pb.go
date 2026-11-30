@@ -453,9 +453,10 @@ type Cost struct {
 	CacheReadTokens  int64 `protobuf:"varint,7,opt,name=cache_read_tokens,json=cacheReadTokens,proto3" json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int64 `protobuf:"varint,8,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
 	ReasoningTokens  int64 `protobuf:"varint,9,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
-	// True on a run's cost when it can no longer grow: the run has ended, the gateway's usage
-	// records have had time to arrive (ledger.IngestSettleWindow), and no request waits for its
-	// provider bill. Clients that show or store the final cost of a run wait for it. A cost that
+	// True on a run's cost when the run has ended, the gateway's usage records have had time to
+	// arrive (ledger.CostSettledAfter), and no request waits for its provider bill. The time is a
+	// bound, not a proof: when the gateway's usage export is delayed by more than that time (for
+	// example koinon-api is down), a record can still arrive later and the cost grows. A cost that
 	// is not settled is a lower bound. Set on the cost of a run only; false on a task's cost.
 	Settled       bool `protobuf:"varint,10,opt,name=settled,proto3" json:"settled,omitempty"`
 	unknownFields protoimpl.UnknownFields
