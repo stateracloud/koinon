@@ -80,7 +80,7 @@ describe('agent cards', () => {
     expect(c.getByText('Reports to Ada')).toBeInTheDocument()
     expect(c.getByText('$1.25 of $5.00 today')).toBeInTheDocument()
     expect(c.getByRole('meter', { name: 'Spend today of Repo helper' })).toHaveAttribute('aria-valuenow', '25')
-    expect(c.getByText('Last run succeeded 2 hours ago')).toBeInTheDocument()
+    expect(c.getByText('Last run completed 2 hours ago')).toBeInTheDocument()
     expect(c.getByText('Next run in 3 hours')).toBeInTheDocument()
     expect(c.getByRole('link', { name: '2 waiting on you' })).toHaveAttribute('href', '/inbox')
     expect(c.queryByRole('link', { name: /Review and activate/ })).not.toBeInTheDocument()
@@ -89,7 +89,7 @@ describe('agent cards', () => {
   it('shows running now, no daily limit and no next run', async () => {
     renderApp(transport({ pages: [[summary('a-1', 'Repo helper', { runningRuns: 1, lastRunState: RunState.RUNNING, spentTodayUsd: '0.5' })]] }), '/')
     const c = within(await card('Repo helper'))
-    expect(c.getByText('Running now')).toBeInTheDocument()
+    expect(c.getAllByText('Working')[1]).toBeInTheDocument()
     expect(c.getByText('$0.50 today, no daily limit')).toBeInTheDocument()
     expect(c.queryByRole('meter')).not.toBeInTheDocument()
     expect(c.queryByText(/Next run/)).not.toBeInTheDocument()
@@ -165,7 +165,7 @@ describe('the poll of the agent cards', () => {
     await vi.advanceTimersByTimeAsync(inboxPollMs)
     // One poll, one request.
     expect(asked).toEqual([''])
-    await waitFor(() => expect(within(screen.getByRole('article', { name: 'Bot 0' })).getByText('Running now')).toBeInTheDocument())
+    await waitFor(() => expect(within(screen.getByRole('article', { name: 'Bot 0' })).getAllByText('Working')[1]).toBeInTheDocument())
     expect(screen.getAllByRole('article')).toHaveLength(6)
   })
 

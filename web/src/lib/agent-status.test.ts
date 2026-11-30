@@ -3,7 +3,10 @@
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { describe, expect, it } from 'vitest'
 import { RunState } from '@/gen/koinon/run/v1alpha1/run_pb'
-import { agentActivity, agentActivityLabels } from '@/lib/agent-status'
+import { TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
+import { agentActivity, agentActivityLabels, runStatusLabel, taskStatusLabel } from '@/lib/agent-status'
+import { runText } from '@/lib/overview'
+import { movedText } from '@/lib/timeline'
 
 const now = Date.UTC(2026, 10, 30, 12)
 const base = { unhealthyAt: undefined, waitingOnYou: 0, lastRunState: RunState.UNSPECIFIED, lastRunAt: undefined, runningRuns: 0 }
@@ -26,5 +29,22 @@ describe('agentActivity', () => {
 
   it('names the statuses with the one vocabulary', () => {
     expect(Object.values(agentActivityLabels)).toEqual(['Starting', 'Ready', 'Idle', 'Working', 'Waiting for a free worker', 'Waiting on you', 'Stalled', 'Failed'])
+  })
+})
+
+describe('one word for one moment', () => {
+  // The agent card badge, the card's run line, the task pill, the run line of the task page and the timeline note.
+  it.each([
+    ['starting', RunState.STARTING, TaskState.SUBMITTED, 'submitted', 'Starting'],
+    ['working', RunState.RUNNING, TaskState.WORKING, 'working', 'Working'],
+    ['waiting-you', RunState.PARKED, TaskState.INPUT_REQUIRED, 'input_required', 'Waiting on you'],
+  ] as const)('says %s the same on every surface', (activity, run, task, taskName, word) => {
+    const summary = { ...base, lastRunState: run, runningRuns: run === RunState.PARKED ? 0 : 1 }
+    expect(agentActivityLabels[agentActivity(summary, now)]).toBe(word)
+    expect(runText(summary, now)).toBe(word)
+    expect(taskStatusLabel(task)).toBe(word)
+    expect(runStatusLabel(run)).toBe(word)
+    expect(movedText('', taskName)).toBe(`Task is now ${word}`)
+    expect(agentActivity(summary, now)).toBe(activity)
   })
 })

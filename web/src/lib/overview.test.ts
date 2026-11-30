@@ -97,8 +97,8 @@ describe('card fields', () => {
   })
 
   it('shows running now, else the last run, else no runs', () => {
-    expect(runText(summary('a', { runningRuns: 1, lastRunState: RunState.RUNNING }), now)).toBe('Running now')
-    expect(runText(summary('a', { runningRuns: 3 }), now)).toBe('Running now (3 runs)')
+    expect(runText(summary('a', { runningRuns: 1, lastRunState: RunState.RUNNING }), now)).toBe('Working')
+    expect(runText(summary('a', { runningRuns: 3 }), now)).toBe('Working (3 runs)')
     expect(runText(summary('a', { lastRunState: RunState.FAILED, lastRunAt: timestampFromMs(now - 3 * 3_600_000) }), now)).toBe('Last run failed 3 hours ago')
     expect(runText(summary('a'), now)).toBe('No runs yet')
   })

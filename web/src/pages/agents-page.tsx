@@ -62,7 +62,7 @@ export function AgentsPage() {
       ) : rows.length === 0 ? (
         <p className="text-muted-foreground text-sm">{query ? 'No agent matches.' : 'No agents yet. Create one to start.'}</p>
       ) : (
-        <div className="bg-card overflow-x-auto rounded-md border">
+        <div className="bg-card relative overflow-x-auto rounded-md border">
           <table aria-label="Agents" className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="text-muted-foreground text-left text-xs">

@@ -423,7 +423,7 @@ describe('a spend limit', () => {
       [taskEvent(1, 100, moved('submitted', 'input_required')), taskEvent(2, 200, moved('', 'completed')), taskEvent(3, 300, { case: 'taskCreated', value: { title: 'New' } })],
       {},
     )
-    expect(items.map((i) => (i.type === 'note' ? i.text : ''))).toEqual(['Moved from Submitted to Waiting on you', 'Task is now Completed', 'Task created: New'])
+    expect(items.map((i) => (i.type === 'note' ? i.text : ''))).toEqual(['Moved from Starting to Waiting on you', 'Task is now Completed', 'Task created: New'])
   })
 
   it('shows the kind of an event that the server cannot type, and not its payload', () => {

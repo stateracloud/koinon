@@ -11,11 +11,12 @@ import { ApprovalScopeSchema, ApprovalService, ScopeKind, type RevokeApprovalSco
 import { AuthService, OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { BudgetService, type SetAgentContinuationLimitsRequest, type SetAgentRunLimitsRequest } from '@/gen/koinon/budget/v1alpha1/budget_pb'
 import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_pb'
-import { CostSchema } from '@/gen/koinon/run/v1alpha1/run_pb'
-import { TaskSchema, TaskService, TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
+import { CostSchema, RunSchema, RunService, RunState } from '@/gen/koinon/run/v1alpha1/run_pb'
+import { ActorKind, TaskEventSchema, TaskSchema, TaskService, TaskState, type AppendMessageRequest } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; tab?: string; tasks?: { id: string; title: string; agentId: string; state: TaskState; usd?: string }[]; instructions?: string } = {}) {
+function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; tab?: string; tasks?: { id: string; title: string; agentId: string; state: TaskState; usd?: string }[]; instructions?: string; runs?: { id: string; taskId: string; state: RunState }[] } = {}) {
+  const appends: AppendMessageRequest[] = []
   const resumes: ResumeAgentRequest[] = []
   const archives: { agentId: string }[] = []
   const revokes: RevokeApprovalScopeRequest[] = []
@@ -73,7 +74,40 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
   const transport = createRouterTransport(({ service }) => {
     service(AuthService, { whoAmI: () => whoAmI({ role: opts.role }) })
     service(ConnectionService, { listConnections: () => ({ connections: [] }) })
-    service(TaskService, { listTasks: () => ({ tasks: (opts.tasks ?? []).map((t) => create(TaskSchema, { ...t, orgId, cost: create(CostSchema, { usd: t.usd ?? '0.50', priced: true }) })) }) })
+    const taskOf = (t: NonNullable<typeof opts.tasks>[number]) => create(TaskSchema, { ...t, orgId, cost: create(CostSchema, { usd: t.usd ?? '0.50', priced: true }) })
+    service(TaskService, {
+      listTasks: () => ({ tasks: (opts.tasks ?? []).map(taskOf) }),
+      getTask: (req) => {
+        const t = (opts.tasks ?? []).find((x) => x.id === req.taskId)
+        const base = Date.now() - 3_600_000
+        const runs = (opts.runs ?? [])
+          .filter((r) => r.taskId === req.taskId)
+          .map((r, i) =>
+            create(RunSchema, {
+              id: r.id,
+              ticketId: r.taskId,
+              state: r.state,
+              createdAt: timestampFromMs(base + i * 1000),
+              startedAt: timestampFromMs(base + i * 1000),
+              finishedAt: r.state === RunState.SUCCEEDED ? timestampFromMs(base + i * 1000 + 125_000) : undefined,
+              cost: create(CostSchema, { usd: '0.50', priced: true }),
+            }),
+          )
+        const events = [
+          create(TaskEventSchema, { seq: 1n, kind: 'message', actorKind: ActorKind.USER, event: { event: { case: 'message', value: { text: `Hello from ${req.taskId}` } } }, createdAt: timestampFromMs(base + 500) }),
+        ]
+        return { task: t ? taskOf(t) : undefined, events, runs }
+      },
+      appendMessage: (req) => {
+        appends.push(req)
+        return {}
+      },
+    })
+    service(RunService, {
+      async *watchRun() {
+        // No live events: the stored timeline is enough.
+      },
+    })
     service(BudgetService, {
       getAgentContinuationLimits: () => ({ limits: contView() }),
       setAgentContinuationLimits: (req) => {
@@ -119,7 +153,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
     })
   })
   renderApp(transport, `/agents/a-1?tab=${opts.tab ?? 'settings'}`)
-  return { archives, resumes, activates, revokes, runLimitSets, contSets }
+  return { appends, archives, resumes, activates, revokes, runLimitSets, contSets }
 }
 
 describe('AgentPage unhealthy', () => {
@@ -296,18 +330,49 @@ describe('AgentPage tabs', () => {
     expect(screen.getAllByTestId('status-badge')[0]).toHaveTextContent('Working')
   })
 
-  it('lists only this agent\'s tasks on the Activity tab, each opening its history', async () => {
+  it('lists the runs of this agent only, with state, length and cost', async () => {
     setup({
       tab: 'activity',
       tasks: [
         { id: 't-1', title: 'Fix the login bug', agentId: 'a-1', state: TaskState.COMPLETED, usd: '0.004' },
         { id: 't-2', title: 'Other agent task', agentId: 'a-2', state: TaskState.WORKING },
       ],
+      runs: [
+        { id: 'r-1', taskId: 't-1', state: RunState.SUCCEEDED },
+        { id: 'r-2', taskId: 't-2', state: RunState.RUNNING },
+      ],
     })
-    const list = await screen.findByRole('list', { name: 'Tasks of Repo helper' })
-    expect(within(list).getByRole('link', { name: 'Fix the login bug' })).toHaveAttribute('href', '/tasks/t-1')
-    expect(within(list).getByText(/<\$0.01/)).toBeInTheDocument()
+    const list = await screen.findByRole('list', { name: 'Runs of Repo helper' })
+    const items = within(list).getAllByRole('listitem')
+    expect(items).toHaveLength(1)
+    expect(items[0]).toHaveTextContent('Fix the login bug')
+    expect(within(items[0]).getByTestId('run-status')).toHaveTextContent('Completed')
+    expect(items[0]).toHaveTextContent('2m 5s')
+    expect(items[0]).toHaveTextContent('$0.50')
     expect(within(list).queryByText('Other agent task')).not.toBeInTheDocument()
+  })
+
+  it('shows the timeline of the selected run and sends a message from the pinned box', async () => {
+    const { appends } = setup({
+      tab: 'activity',
+      tasks: [
+        { id: 't-1', title: 'Fix the login bug', agentId: 'a-1', state: TaskState.WORKING },
+        { id: 't-3', title: 'Write the notes', agentId: 'a-1', state: TaskState.WORKING },
+      ],
+      runs: [
+        { id: 'r-1', taskId: 't-1', state: RunState.RUNNING },
+        { id: 'r-3', taskId: 't-3', state: RunState.RUNNING },
+      ],
+    })
+    const list = await screen.findByRole('list', { name: 'Runs of Repo helper' })
+    await userEvent.click(within(list).getByRole('button', { name: /Fix the login bug/ }))
+    expect(within(list).getByRole('button', { name: /Fix the login bug/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByText('Hello from t-1')).toBeInTheDocument()
+    expect(screen.queryByText('Hello from t-3')).not.toBeInTheDocument()
+    expect(screen.getByTestId('composer-pin')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Message'), 'Please hurry')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(appends).toEqual([expect.objectContaining({ taskId: 't-1', text: 'Please hurry' })]))
   })
 
   it('shows the instructions as rendered Markdown on the Instructions tab, also for an active agent', async () => {

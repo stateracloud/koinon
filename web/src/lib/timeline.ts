@@ -9,7 +9,8 @@ import type { RunEvent } from '@/gen/koinon/run/v1alpha1/run_pb'
 import { ActorKind, TaskState, type TaskEvent } from '@/gen/koinon/task/v1alpha1/task_pb'
 import type { ApprovalChanged, ApprovalRequested, ApprovalScope, RunEnded } from '@/gen/koinon/task/v1alpha1/timeline_pb'
 import { arr, obj, str } from '@/lib/json'
-import { stateLabel, taskStateFromName } from '@/lib/labels'
+import { taskStatusLabel } from '@/lib/agent-status'
+import { taskStateFromName } from '@/lib/labels'
 
 export type TimelineItem =
   | {
@@ -143,7 +144,7 @@ function approvalText(e: ApprovalBody): { text: string; url?: string } {
 export function movedText(from: string, to: string): string {
   const name = (n: string) => {
     const s = taskStateFromName(n)
-    return s === TaskState.UNSPECIFIED ? undefined : s === TaskState.INPUT_REQUIRED ? 'Waiting on you' : stateLabel(s)
+    return s === TaskState.UNSPECIFIED ? undefined : taskStatusLabel(s)
   }
   const f = name(from)
   const t = name(to)

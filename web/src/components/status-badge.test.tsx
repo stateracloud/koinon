@@ -8,9 +8,9 @@ import { AgentStatusBadge, StatusBadge, TokenStatusBadge } from './status-badge'
 
 // ADR 0126 section 3: the six task states, each with its name as text and a dot.
 const cases: [TaskState, string, string][] = [
-  [TaskState.SUBMITTED, 'Submitted', 'submitted'],
+  [TaskState.SUBMITTED, 'Starting', 'submitted'],
   [TaskState.WORKING, 'Working', 'working'],
-  [TaskState.INPUT_REQUIRED, 'Blocked on you', 'attention'],
+  [TaskState.INPUT_REQUIRED, 'Waiting on you', 'attention'],
   [TaskState.COMPLETED, 'Completed', 'completed'],
   [TaskState.FAILED, 'Failed', 'failed'],
   [TaskState.CANCELED, 'Canceled', 'neutral'],
@@ -43,7 +43,7 @@ describe('StatusBadge', () => {
     expect(screen.getByTestId('status-badge')).toHaveTextContent('Working')
   })
 
-  it('uses the attention fill with dark text for Blocked on you', () => {
+  it('uses the attention fill with dark text for Waiting on you', () => {
     render(<StatusBadge state={TaskState.INPUT_REQUIRED} />)
     expect(screen.getByTestId('status-badge').className).toContain('bg-attention text-attention-foreground')
   })

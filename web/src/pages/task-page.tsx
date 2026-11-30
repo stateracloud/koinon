@@ -19,8 +19,8 @@ import { useAllAgents } from '@/hooks/use-all-agents'
 import { useTaskConversation } from '@/hooks/use-task-conversation'
 import { describeError } from '@/lib/api-error'
 import { costDetail, costLabel, estimateNote, runProgress } from '@/lib/cost'
-import { activeRunLabel } from '@/lib/agent-status'
-import { isEnded, runFinished, runStateLabel } from '@/lib/labels'
+import { activeRunLabel, runStatusLabel } from '@/lib/agent-status'
+import { isEnded, runFinished } from '@/lib/labels'
 import { useOrg } from '@/lib/org-context'
 import { workspaceWidth } from '@/lib/layout'
 
@@ -167,7 +167,7 @@ function RunCosts({ runs }: { runs: { id: string; state: RunState; cost?: Cost; 
       <ul className="grid gap-0.5">
         {runs.map((r) => (
           <li key={r.id}>
-            Run {r.id.slice(0, 8)} · {runStateLabel(r.state)} ·{' '}
+            Run {r.id.slice(0, 8)} · {runStatusLabel(r.state)} ·{' '}
             {r.cost ? <span title={costDetail(r.cost)}>{costLabel(r.cost)}{estimateNote(r.cost) && ` (${estimateNote(r.cost)})`}</span> : 'no cost recorded'}
             {/* The run's use of its limits (ADR 0081): the first one reached ends it. */}
             {runProgress(r.run, r.cost, now).length > 0 && (

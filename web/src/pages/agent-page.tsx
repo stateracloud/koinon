@@ -242,7 +242,7 @@ export function AgentPage() {
           <TabsTrigger value="access">Access</TabsTrigger>
         </TabsList>
         <TabsContent value="activity">
-          <AgentActivity tasks={tasks} isPending={tasksPending} error={tasksError} agentName={a.displayName} />
+          <AgentActivity orgId={orgId} agent={a} tasks={tasks} canEdit={org.role >= OrgRole.MEMBER && a.status === AgentStatus.ACTIVE} isPending={tasksPending} error={tasksError} />
         </TabsContent>
         <TabsContent value="instructions" className="grid gap-4">
           <AgentDraftEdit agent={a} canEdit={canEditDraft} />

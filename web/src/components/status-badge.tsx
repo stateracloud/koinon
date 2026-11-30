@@ -2,8 +2,8 @@
 
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
-import { type AgentActivity, agentActivityLabels } from '@/lib/agent-status'
-import { agentStatusLabel, stateLabel } from '@/lib/labels'
+import { type AgentActivity, agentActivityLabels, taskStatusLabel } from '@/lib/agent-status'
+import { agentStatusLabel } from '@/lib/labels'
 import type { TokenStatus } from '@/lib/providers'
 import { cn } from '@/lib/utils'
 
@@ -45,13 +45,12 @@ function Pill({ tone, label, testId }: { tone: Tone; label: string; testId?: str
 }
 
 /**
- * StatusBadge shows one task state: its name as text, a dot and the colour of ADR 0126 section 3. For input required it
- * shows the ADR name "Blocked on you" (the board column keeps its title). When `onViewer` is false, the task waits on
+ * StatusBadge shows one task state: its name as text, a dot and the colour of ADR 0126 section 3. The words are the one
+ * status vocabulary (taskStatusLabel); the board column keeps its own title. When `onViewer` is false, the task waits on
  * someone else: the badge then shows the general name ("Input required") and keeps the attention tone.
  */
 export function StatusBadge({ state, onViewer = true }: { state: TaskState; onViewer?: boolean }) {
-  const label = state === TaskState.INPUT_REQUIRED && onViewer ? 'Blocked on you' : stateLabel(state)
-  return <Pill tone={taskTones[state] ?? 'neutral'} label={label} testId="status-badge" />
+  return <Pill tone={taskTones[state] ?? 'neutral'} label={taskStatusLabel(state, onViewer)} testId="status-badge" />
 }
 
 const activityTones: Record<AgentActivity, Tone> = {

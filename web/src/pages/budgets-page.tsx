@@ -140,7 +140,7 @@ function AgentLimits({ loading, list, actions }: { loading: boolean; list: Agent
       ) : list.length === 0 ? (
         <p className="text-muted-foreground text-sm">No agents yet.</p>
       ) : (
-        <div className="bg-card overflow-x-auto rounded-md border">
+        <div className="bg-card relative overflow-x-auto rounded-md border">
           <table aria-label="Agent daily limits" className="w-full min-w-[640px] text-sm tabular-nums">
             <thead>
               <tr className="text-muted-foreground text-left text-xs">

@@ -77,3 +77,40 @@ export function activeRunLabel(s: RunState): string {
       return agentActivityLabels.idle
   }
 }
+
+/** runStatusLabel is the status word of any run, finished or not, from the same vocabulary as the card and the task. */
+export function runStatusLabel(s: RunState): string {
+  switch (s) {
+    case RunState.SUCCEEDED:
+      return 'Completed'
+    case RunState.FAILED:
+      return agentActivityLabels.failed
+    case RunState.CANCELED:
+      return 'Canceled'
+    default:
+      return activeRunLabel(s)
+  }
+}
+
+/**
+ * taskStatusLabel is the status word of a task: the same words as the agent card and the run line. A task waiting on
+ * its viewer says "Waiting on you"; waiting on someone else it says "Input required".
+ */
+export function taskStatusLabel(s: TaskState, onViewer = true): string {
+  switch (s) {
+    case TaskState.SUBMITTED:
+      return agentActivityLabels.starting
+    case TaskState.WORKING:
+      return agentActivityLabels.working
+    case TaskState.INPUT_REQUIRED:
+      return onViewer ? agentActivityLabels['waiting-you'] : 'Input required'
+    case TaskState.COMPLETED:
+      return 'Completed'
+    case TaskState.CANCELED:
+      return 'Canceled'
+    case TaskState.FAILED:
+      return agentActivityLabels.failed
+    default:
+      return 'Unknown'
+  }
+}
