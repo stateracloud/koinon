@@ -18,13 +18,17 @@ org it acts in; IDs from another org are not found.
 | ArchiveAgentWithoutBackup | `koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest` | `koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse` | - | ArchiveAgentWithoutBackup lets an archived agent's sandbox go on without its final home backup (#1568). With home retention "delete" the archive waits for that backup, and a failed backup keeps it waiting; this one-shot request makes the reconciler delete the sandbox anyway, so the home is lost unless an older checkpoint holds it. Audited. Platform admins only: an org owner or admin is refused. |
 | CreateAgent | `koinon.agent.v1alpha1.CreateAgentRequest` | `koinon.agent.v1alpha1.CreateAgentResponse` | - | CreateAgent creates a draft agent without a template: the "Blank agent" form (ADR 0126 section 5). The definition goes through the checks a template and CreateAgentFromTemplate apply. The result is a draft: it does not run, and its grants and triggers have no effect, until an admin or owner activates it with ActivateAgent (ADR 0020). Its daily spend limit starts at the platform's blank-agent default; admins change it with BudgetService. Audited. Members and above. |
 | CreateAgentFromTemplate | `koinon.agent.v1alpha1.CreateAgentFromTemplateRequest` | `koinon.agent.v1alpha1.CreateAgentFromTemplateResponse` | - | CreateAgentFromTemplate creates a draft agent from a template. Members and above. |
+| DecideAgentEnvironmentEntry | `koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest` | `koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse` | - | DecideAgentEnvironmentEntry approves or denies a pending entry that has no approval request (an entry whose agent had no run to park). An entry that waits in the approval flow is decided there: this call refuses it with FAILED_PRECONDITION. Audited. Admins and owners only. |
 | GetAgent | `koinon.agent.v1alpha1.GetAgentRequest` | `koinon.agent.v1alpha1.GetAgentResponse` | - | GetAgent returns one agent. Viewers and above. |
+| GetAgentEnvironment | `koinon.agent.v1alpha1.GetAgentEnvironmentRequest` | `koinon.agent.v1alpha1.GetAgentEnvironmentResponse` | - | GetAgentEnvironment returns the agent's environment (ADR 0129): its network access level, the entries (host patterns, tools, non-secret variables, setup steps) with their state, and the platform ceiling. Admins and owners only. |
 | GetAgentModel | `koinon.agent.v1alpha1.GetAgentModelRequest` | `koinon.agent.v1alpha1.GetAgentModelResponse` | - | GetAgentModel says which model the agent's next run uses and where that choice comes from, and lists the models an admin may pick. Admins and owners only. |
 | GetAgentSandboxResources | `koinon.agent.v1alpha1.GetAgentSandboxResourcesRequest` | `koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse` | - | GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override, the template's values, what the next sandbox gets, and the platform bounds an override must stay inside (ADR 0083). Admins and owners only. |
 | ListAgentSummaries | `koinon.agent.v1alpha1.ListAgentSummariesRequest` | `koinon.agent.v1alpha1.ListAgentSummariesResponse` | - | ListAgentSummaries returns one page of the org's agents that are not archived, as cards (ADR 0126 section 4): the state, the team, "reports to", the runs, today's spend and what waits on the caller. The page comes from one database query. Ordered by team (agents with no team last), then oldest first. Viewers and above. |
 | ListAgents | `koinon.agent.v1alpha1.ListAgentsRequest` | `koinon.agent.v1alpha1.ListAgentsResponse` | - | ListAgents returns one page of the org's agents, oldest first. Viewers and above. |
 | ResumeAgent | `koinon.agent.v1alpha1.ResumeAgentRequest` | `koinon.agent.v1alpha1.ResumeAgentResponse` | - | ResumeAgent clears the unhealthy state of an agent whose sandbox got stuck again and again (ADR 0054), so it takes runs again; its stuck sandbox is recreated. Audited. Admins and owners only. |
+| RevokeAgentEnvironmentEntry | `koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest` | `koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse` | - | RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only. |
 | RunAgentTrigger | `koinon.agent.v1alpha1.RunAgentTriggerRequest` | `koinon.agent.v1alpha1.RunAgentTriggerResponse` | - | RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited. Admins and owners only. |
+| SetAgentEnvironment | `koinon.agent.v1alpha1.SetAgentEnvironmentRequest` | `koinon.agent.v1alpha1.SetAgentEnvironmentResponse` | - | SetAgentEnvironment sets what an operator wants: the level, the host patterns ("*" means all hosts, an empty list means no network), the non-secret environment variables and the setup script. It makes the operator's entries equal to the request and leaves the entries an agent requested alone. The policy still refuses a private host, a blocked host, "*" while the platform did not enable it and a value that looks like a secret, with INVALID_ARGUMENT and a reason code. Audited, with the old and the new value. Admins and owners only. |
 | SetAgentKeepWarm | `koinon.agent.v1alpha1.SetAgentKeepWarmRequest` | `koinon.agent.v1alpha1.SetAgentKeepWarmResponse` | - | SetAgentKeepWarm asks for the agent's sandbox to stay up (it is never idle-stopped and starts when found stopped), or withdraws the request. A request, not a promise: the operator caps the keep-warm sandboxes per org (reconciler.keepWarmPerOrg) and the reconciler grants requests oldest agent first; Agent.keep_warm_granted says whether this one was. Like the model it is a setting of the agent, not a new version. Audited, with the old and the new value. Fails with FailedPrecondition on an archived agent. Admins and owners only (ADR 0049 amendment 2026-11-01). |
 | SetAgentModel | `koinon.agent.v1alpha1.SetAgentModelRequest` | `koinon.agent.v1alpha1.SetAgentModelResponse` | - | SetAgentModel sets the agent's model, or clears it with "default". It is a setting of the agent, not a new version: it applies to the agent's next run. The model must be one the org serves and has a price for. Audited, with the old and the new value. Admins and owners only. |
 | SetAgentPlacement | `koinon.agent.v1alpha1.SetAgentPlacementRequest` | `koinon.agent.v1alpha1.SetAgentPlacementResponse` | - | SetAgentPlacement sets the agent's team and whom it reports to (ADR 0126 section 4). An agent parent must be an agent of the same org that is not archived, and must not make a cycle; a person must be a member of the org. Audited as agent.placement.set. Admins and owners only. |
@@ -106,6 +110,16 @@ changes.
 | grants | 5 | `koinon.template.v1alpha1.Grant` | repeated |  | The grants the agent proposes, one per connector type, each with its connection and targets in connection_id and repositories. A grant names a connector type, scopes that the type has, and a preset. targets_min and targets_max are ignored. ActivateAgent approves them. |
 | triggers | 6 | `koinon.template.v1alpha1.Trigger` | repeated |  | The complete list of triggers. They fire nothing until ActivateAgent activates the version. |
 | run_limits | 7 | `koinon.template.v1alpha1.RunLimits` | singular |  | The limits of one run; a zero or empty value takes the platform default. |
+
+### Message AgentEnvironment
+
+AgentEnvironment is the agent's environment as the agent page shows it.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| level | 1 | `string` | singular |  | level is "off", "default", "custom" or "unrestricted". |
+| entries | 2 | `koinon.agent.v1alpha1.EnvironmentEntry` | repeated |  |  |
+| ceiling | 3 | `koinon.agent.v1alpha1.EnvironmentCeiling` | singular |  |  |
 
 ### Message AgentReportsTo
 
@@ -215,6 +229,86 @@ CreateAgentResponse holds the new draft.
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | agent | 1 | `koinon.agent.v1alpha1.Agent` | singular |  |  |
+
+### Message DecideAgentEnvironmentEntryRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+| entry_id | 3 | `string` | singular |  |  |
+| approve | 4 | `bool` | singular |  |  |
+| note | 5 | `string` | singular |  |  |
+
+### Message DecideAgentEnvironmentEntryResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| environment | 1 | `koinon.agent.v1alpha1.AgentEnvironment` | singular |  |  |
+
+### Message EnvironmentCeiling
+
+EnvironmentCeiling is the platform ceiling, read only (install config, ADR 0129 decision 5).
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| allowed_hosts | 1 | `string` | repeated |  |  |
+| blocked_hosts | 2 | `string` | repeated |  |  |
+| unrestricted_enabled | 3 | `bool` | singular |  |  |
+| presets | 4 | `map<string, koinon.agent.v1alpha1.EnvironmentPreset>` | map |  | presets maps a preset name (pypi, npm, ...) to the hosts it fills in. |
+
+### Message EnvironmentEntry
+
+EnvironmentEntry is one row of the agent's environment spec.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| id | 1 | `string` | singular |  |  |
+| kind | 2 | `string` | singular |  | kind is "network", "tool", "env_var" or "setup_step". |
+| source | 3 | `string` | singular |  | source is "operator" or "request" (the agent asked). |
+| state | 4 | `string` | singular |  | state is "pending", "active", "denied" or "revoked". |
+| host | 5 | `string` | singular |  | host is the host pattern of a network entry. |
+| methods | 6 | `string` | repeated |  | methods are the methods of a network entry beyond GET and HEAD. |
+| name | 7 | `string` | singular |  | name and value hold a tool (name, version) or an environment variable. The value of a denied entry is never stored. |
+| value | 8 | `string` | singular |  |  |
+| command | 9 | `string` | singular |  | command is the command of a setup step. |
+| purpose | 10 | `string` | singular |  | purpose is why the agent asked, in its own words. Untrusted text. |
+| decision_reason | 11 | `string` | singular |  | decision_reason is a fixed reason code or a short note. |
+| approval_id | 12 | `string` | singular |  | approval_id is the approval request that holds a pending entry, if any. |
+| scope | 13 | `string` | singular |  | scope is "agent" or "task". |
+| expires_at | 14 | `google.protobuf.Timestamp` | singular |  |  |
+| created_at | 15 | `google.protobuf.Timestamp` | singular |  |  |
+
+### Message EnvironmentPreset
+
+EnvironmentPreset is the list of hosts of one preset.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| hosts | 1 | `string` | repeated |  |  |
+
+### Message EnvironmentVar
+
+EnvironmentVar is one non-secret environment variable of an agent's sandbox. A value that looks like a
+secret is refused (ADR 0129): credentials stay in the gateway.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| name | 1 | `string` | singular |  |  |
+| value | 2 | `string` | singular |  |  |
+
+### Message GetAgentEnvironmentRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+
+### Message GetAgentEnvironmentResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| environment | 1 | `koinon.agent.v1alpha1.AgentEnvironment` | singular |  |  |
 
 ### Message GetAgentModelRequest
 
@@ -340,6 +434,21 @@ ResumeAgentResponse holds the agent, healthy again.
 | --- | --- | --- | --- | --- | --- |
 | agent | 1 | `koinon.agent.v1alpha1.Agent` | singular |  |  |
 
+### Message RevokeAgentEnvironmentEntryRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+| entry_id | 3 | `string` | singular |  |  |
+| note | 4 | `string` | singular |  |  |
+
+### Message RevokeAgentEnvironmentEntryResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| environment | 1 | `koinon.agent.v1alpha1.AgentEnvironment` | singular |  |  |
+
 ### Message RunAgentTriggerRequest
 
 RunAgentTriggerRequest names the trigger to fire.
@@ -410,6 +519,23 @@ ServedModel is a model the org serves and has a price for.
 | --- | --- | --- | --- | --- | --- |
 | name | 1 | `string` | singular |  |  |
 | provider | 2 | `string` | singular |  |  |
+
+### Message SetAgentEnvironmentRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+| level | 3 | `string` | singular |  |  |
+| hosts | 4 | `string` | repeated |  |  |
+| env | 5 | `koinon.agent.v1alpha1.EnvironmentVar` | repeated |  |  |
+| setup_script | 6 | `string` | singular |  |  |
+
+### Message SetAgentEnvironmentResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| environment | 1 | `koinon.agent.v1alpha1.AgentEnvironment` | singular |  |  |
 
 ### Message SetAgentKeepWarmRequest
 

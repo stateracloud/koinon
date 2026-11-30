@@ -85,6 +85,30 @@ service AgentService {
   // override. Admins and owners only.
   rpc SetAgentSandboxResources(SetAgentSandboxResourcesRequest) returns (SetAgentSandboxResourcesResponse);
 
+  // GetAgentEnvironment returns the agent's environment (ADR 0129): its network access level, the
+  // entries (host patterns, tools, non-secret variables, setup steps) with their state, and the
+  // platform ceiling. Admins and owners only.
+  rpc GetAgentEnvironment(GetAgentEnvironmentRequest) returns (GetAgentEnvironmentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // SetAgentEnvironment sets what an operator wants: the level, the host patterns ("*" means all
+  // hosts, an empty list means no network), the non-secret environment variables and the setup
+  // script. It makes the operator's entries equal to the request and leaves the entries an agent
+  // requested alone. The policy still refuses a private host, a blocked host, "*" while the platform
+  // did not enable it and a value that looks like a secret, with INVALID_ARGUMENT and a reason code.
+  // Audited, with the old and the new value. Admins and owners only.
+  rpc SetAgentEnvironment(SetAgentEnvironmentRequest) returns (SetAgentEnvironmentResponse);
+
+  // DecideAgentEnvironmentEntry approves or denies a pending entry that has no approval request
+  // (an entry whose agent had no run to park). An entry that waits in the approval flow is decided
+  // there: this call refuses it with FAILED_PRECONDITION. Audited. Admins and owners only.
+  rpc DecideAgentEnvironmentEntry(DecideAgentEnvironmentEntryRequest) returns (DecideAgentEnvironmentEntryResponse);
+
+  // RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit
+  // trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only.
+  rpc RevokeAgentEnvironmentEntry(RevokeAgentEnvironmentEntryRequest) returns (RevokeAgentEnvironmentEntryResponse);
+
   // RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would
   // at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.
   // Admins and owners only.
@@ -656,4 +680,109 @@ message UpdateAgentRequest {
 // UpdateAgentResponse holds the agent with its new latest version.
 message UpdateAgentResponse {
   Agent agent = 1;
+}
+
+// EnvironmentVar is one non-secret environment variable of an agent's sandbox. A value that looks like a
+// secret is refused (ADR 0129): credentials stay in the gateway.
+message EnvironmentVar {
+  string name = 1;
+  string value = 2;
+}
+
+// EnvironmentEntry is one row of the agent's environment spec.
+message EnvironmentEntry {
+  string id = 1;
+  // kind is "network", "tool", "env_var" or "setup_step".
+  string kind = 2;
+  // source is "operator" or "request" (the agent asked).
+  string source = 3;
+  // state is "pending", "active", "denied" or "revoked".
+  string state = 4;
+  // host is the host pattern of a network entry.
+  string host = 5;
+  // methods are the methods of a network entry beyond GET and HEAD.
+  repeated string methods = 6;
+  // name and value hold a tool (name, version) or an environment variable. The value of a denied entry is
+  // never stored.
+  string name = 7;
+  string value = 8;
+  // command is the command of a setup step.
+  string command = 9;
+  // purpose is why the agent asked, in its own words. Untrusted text.
+  string purpose = 10;
+  // decision_reason is a fixed reason code or a short note.
+  string decision_reason = 11;
+  // approval_id is the approval request that holds a pending entry, if any.
+  string approval_id = 12;
+  // scope is "agent" or "task".
+  string scope = 13;
+  google.protobuf.Timestamp expires_at = 14;
+  google.protobuf.Timestamp created_at = 15;
+}
+
+// EnvironmentCeiling is the platform ceiling, read only (install config, ADR 0129 decision 5).
+message EnvironmentCeiling {
+  repeated string allowed_hosts = 1;
+  repeated string blocked_hosts = 2;
+  bool unrestricted_enabled = 3;
+  // presets maps a preset name (pypi, npm, ...) to the hosts it fills in.
+  map<string, EnvironmentPreset> presets = 4;
+}
+
+// EnvironmentPreset is the list of hosts of one preset.
+message EnvironmentPreset {
+  repeated string hosts = 1;
+}
+
+// AgentEnvironment is the agent's environment as the agent page shows it.
+message AgentEnvironment {
+  // level is "off", "default", "custom" or "unrestricted".
+  string level = 1;
+  repeated EnvironmentEntry entries = 2;
+  EnvironmentCeiling ceiling = 3;
+}
+
+message GetAgentEnvironmentRequest {
+  string org_id = 1;
+  string agent_id = 2;
+}
+
+message GetAgentEnvironmentResponse {
+  AgentEnvironment environment = 1;
+}
+
+message SetAgentEnvironmentRequest {
+  string org_id = 1;
+  string agent_id = 2;
+  string level = 3;
+  repeated string hosts = 4;
+  repeated EnvironmentVar env = 5;
+  string setup_script = 6;
+}
+
+message SetAgentEnvironmentResponse {
+  AgentEnvironment environment = 1;
+}
+
+message DecideAgentEnvironmentEntryRequest {
+  string org_id = 1;
+  string agent_id = 2;
+  string entry_id = 3;
+  bool approve = 4;
+  string note = 5;
+}
+
+message DecideAgentEnvironmentEntryResponse {
+  AgentEnvironment environment = 1;
+}
+
+message RevokeAgentEnvironmentEntryRequest {
+  string org_id = 1;
+  string agent_id = 2;
+  string entry_id = 3;
+  string note = 4;
+}
+
+message RevokeAgentEnvironmentEntryResponse {
+  AgentEnvironment environment = 1;
 }

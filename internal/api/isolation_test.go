@@ -205,6 +205,26 @@ var isolationCases = map[string]isolationCase{
 			return c.agents.SetAgentKeepWarm(ctx, &agentv1alpha1.SetAgentKeepWarmRequest{OrgId: org, AgentId: f.agent.GetId(), KeepWarm: false})
 		},
 	},
+	agentv1alpha1connect.AgentServiceGetAgentEnvironmentProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.GetAgentEnvironment(ctx, &agentv1alpha1.GetAgentEnvironmentRequest{OrgId: org, AgentId: f.agent.GetId()})
+		},
+	},
+	agentv1alpha1connect.AgentServiceSetAgentEnvironmentProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.SetAgentEnvironment(ctx, &agentv1alpha1.SetAgentEnvironmentRequest{OrgId: org, AgentId: f.agent.GetId(), Level: "default"})
+		},
+	},
+	agentv1alpha1connect.AgentServiceDecideAgentEnvironmentEntryProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.DecideAgentEnvironmentEntry(ctx, &agentv1alpha1.DecideAgentEnvironmentEntryRequest{OrgId: org, AgentId: f.agent.GetId(), EntryId: "019a0000-0000-7000-8000-00000000ffff", Approve: true})
+		},
+	},
+	agentv1alpha1connect.AgentServiceRevokeAgentEnvironmentEntryProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.RevokeAgentEnvironmentEntry(ctx, &agentv1alpha1.RevokeAgentEnvironmentEntryRequest{OrgId: org, AgentId: f.agent.GetId(), EntryId: "019a0000-0000-7000-8000-00000000ffff"})
+		},
+	},
 	agentv1alpha1connect.AgentServiceGetAgentSandboxResourcesProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.agents.GetAgentSandboxResources(ctx, &agentv1alpha1.GetAgentSandboxResourcesRequest{OrgId: org, AgentId: f.agent.GetId()})
