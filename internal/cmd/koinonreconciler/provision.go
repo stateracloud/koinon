@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -38,6 +39,9 @@ func newProvisionCommand() *cobra.Command {
 			if err := cmd.ValidateRequiredFlags(); err != nil {
 				return err
 			}
+			if err := c.validateInstallMark(); err != nil {
+				return err
+			}
 			return c.validateMembers()
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error { return provision(cmd.Context(), c) },
@@ -60,6 +64,16 @@ func newProvisionCommand() *cobra.Command {
 		}
 	}
 	return cmd
+}
+
+// validateInstallMark refuses an empty --install-mark (KOINON_INSTALL_MARK=""). A required flag accepts an empty
+// value, and OwnerID("") is a hash like any other, so the provisioner would start and take every atespace name that
+// carries it (issue #1564). The chart always sets a mark; an install outside the chart must too.
+func (c provisionConfig) validateInstallMark() error {
+	if strings.TrimSpace(c.installMark) == "" {
+		return errors.New("--install-mark must not be empty: its hash is part of every atespace name that this provisioner takes (KOINON_INSTALL_MARK)")
+	}
+	return nil
 }
 
 // validateMembers refuses an --editor or a --viewer that is not the policy member of a ServiceAccount. The members are

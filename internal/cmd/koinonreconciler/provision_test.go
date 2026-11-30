@@ -40,3 +40,27 @@ var _ = Describe("koinon-reconciler provision members", func() {
 		Expect(provisionConfig{editors: []string{rec}, viewers: []string{agd}}.validateMembers()).To(Succeed())
 	})
 })
+
+// Issue #1564: OwnerID("") is a hash, so a provisioner with an empty mark would start and take names with it.
+var _ = Describe("koinon-reconciler provision install mark", func() {
+	run := func(mark string) error {
+		cmd := newProvisionCommand()
+		cmd.SetArgs([]string{
+			"--substrate-control-address=ateapi.invalid:443", "--substrate-token-file=/dev/null",
+			"--caller=system:serviceaccount:koinon:koinon-reconciler", "--install-mark=" + mark,
+			"--editor=user:system:serviceaccount:koinon:koinon-reconciler",
+		})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		return cmd.Execute()
+	}
+
+	It("refuses an empty or blank --install-mark before it dials anything", func() {
+		Expect(run("")).To(MatchError(ContainSubstring("--install-mark must not be empty")))
+		Expect(run("  ")).To(MatchError(ContainSubstring("--install-mark must not be empty")))
+	})
+
+	It("takes a mark", func() {
+		Expect(provisionConfig{installMark: "koinon_test_not-a-real-mark"}.validateInstallMark()).To(Succeed())
+	})
+})

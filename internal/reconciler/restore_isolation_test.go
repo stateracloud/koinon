@@ -1168,6 +1168,51 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		Expect(time.Since(start)).To(BeNumerically("<", time.Second))
 	})
 
+	// Issue #1564: the two other paths of the per-org call in progress (ensureWorkspace).
+	It("lets a waiter with time left make its own call when the leader's context ended", func(ctx SpecContext) {
+		a := newInstall(ctx, "koinon", markA)
+		a.prov.hangOn = map[string]bool{execution.InstallWorkspaceName(a.owner, org.Bytes): true}
+		a.prov.release = make(chan struct{})
+
+		By("a leader waits in the backend call with a context that its test ends")
+		leaderCtx, endLeader := context.WithCancel(ctx)
+		DeferCleanup(endLeader)
+		leaderDone := make(chan error, 1)
+		go func() { leaderDone <- a.r.EnsureWorkspaceForTest(leaderCtx, org) }()
+		Eventually(a.prov.calls.Load).WithContext(ctx).Should(Equal(int64(1)))
+
+		By("a waiter with its own, longer context waits for that call")
+		waiterDone := make(chan error, 1)
+		go func() { waiterDone <- a.r.EnsureWorkspaceForTest(ctx, org) }()
+		Consistently(waiterDone, 300*time.Millisecond).ShouldNot(Receive())
+		Expect(a.prov.calls.Load()).To(Equal(int64(1)), "the waiter makes no call while the leader's call runs")
+
+		By("the leader's context ends: the leader fails with it, and the waiter makes the call itself")
+		endLeader()
+		Expect(<-leaderDone).To(MatchError(ContainSubstring("context canceled")))
+		Eventually(a.prov.calls.Load).WithContext(ctx).Should(Equal(int64(2)))
+		close(a.prov.release)
+		Eventually(waiterDone).WithContext(ctx).Should(Receive(BeNil()))
+	})
+
+	It("lets parallel callers for one org share one successful call", func(ctx SpecContext) {
+		a := newInstall(ctx, "koinon", markA)
+		a.prov.hangOn = map[string]bool{execution.InstallWorkspaceName(a.owner, org.Bytes): true}
+		a.prov.release = make(chan struct{})
+		const callers = 3
+		done := make(chan error, callers)
+		for range callers {
+			go func() { done <- a.r.EnsureWorkspaceForTest(ctx, org) }()
+		}
+		Eventually(a.prov.calls.Load).WithContext(ctx).Should(Equal(int64(1)))
+		Consistently(done, 300*time.Millisecond).ShouldNot(Receive())
+		close(a.prov.release)
+		for range callers {
+			Eventually(done).WithContext(ctx).Should(Receive(BeNil()))
+		}
+		Expect(a.prov.calls.Load()).To(Equal(int64(1)), "one call served every caller")
+	})
+
 	It("keeps a wait behind another caller's LimitRange step with that org, and still makes the call of another org", func(ctx SpecContext) {
 		ws1 := execution.InstallWorkspaceName(execution.OwnerID(markA), org.Bytes)
 		// The fake clientset holds its lock while a reactor runs, so the hang is in a wrapper, outside that lock.
