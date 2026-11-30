@@ -961,7 +961,8 @@ it starts the `harness-base` workflow, see below) keeps them current with `hack/
   a new package) has this route: a human pull request with the `dependency-age-waiver` label (a young snapshot) edits
   the base, `BASE_SNAPSHOT` and `BASE_SOURCE`, and keeps the all-zero digests. It merges with the `harnesses` gate
   waived by a human, because no signed base exists before the merge. This is the only waiver. The push to `main` then
-  publishes from `main`, and the pin pull request follows. CI runs `hack/harness-apt-base.sh check --strict`, which refuses a
+  publishes from `main`, and the pin pull request follows. Until that pull request merges, `main` has the all-zero digests, so the `harnesses` job of other pull requests and the
+  nightly `harness-repro` run fail `check --strict`; merge the pin pull request first. CI runs `hack/harness-apt-base.sh check --strict`, which refuses a
   pin that is still the placeholder, a harness `Dockerfile` with an apt step and a pin that does not match
   `BASE_SNAPSHOT` or `BASE_SOURCE` (the sha256 of `harnesses/base/Dockerfile`).
 
