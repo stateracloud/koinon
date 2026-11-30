@@ -233,8 +233,9 @@ func (i *Installer) EnsureGVisorAssets(ctx context.Context) error {
 		open = i.openClusterStore
 	}
 	// The rustfs pod may not be Running and Ready when the installer gets here (ate-setup does not wait for
-	// it): retry while it is not up, up to the wait timeout. The same budget covers the bucket wait below.
-	waitCtx, cancel := context.WithTimeout(ctx, orDuration(i.WaitTimeout, 2*time.Minute))
+	// it): retry while it is not up, up to the wait timeout. The bucket wait below has its own budget.
+	waitTimeout := orDuration(i.WaitTimeout, 2*time.Minute)
+	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 	var (
 		store      AssetStore
@@ -254,7 +255,10 @@ func (i *Installer) EnsureGVisorAssets(ctx context.Context) error {
 	}
 	if err != nil {
 		if errors.Is(err, ErrStoreNotUp) {
-			return fmt.Errorf("stage gvisor: %w (waited %s)", err, orDuration(i.WaitTimeout, 2*time.Minute))
+			if ctx.Err() != nil {
+				return fmt.Errorf("stage gvisor: %w: %w", err, ctx.Err())
+			}
+			return fmt.Errorf("stage gvisor: %w (waited %s)", err, waitTimeout)
 		}
 		return fmt.Errorf("stage gvisor: %w", err)
 	}
@@ -264,15 +268,17 @@ func (i *Installer) EnsureGVisorAssets(ctx context.Context) error {
 		fetch = NewHTTPFetcher()
 	}
 	// The bucket-init Job of the object store may still run too: retry while the bucket is missing.
+	bucketCtx, bucketCancel := context.WithTimeout(ctx, waitTimeout)
+	defer bucketCancel()
 	var res StageResult
 	for {
-		res, err = StageGVisorWithin(ctx, waitCtx, store, fetch, i.Profile.GVisorMirror, i.Out)
-		if err == nil || !errors.Is(err, ErrNoBucket) || waitCtx.Err() != nil {
+		res, err = StageGVisorWithin(ctx, bucketCtx, store, fetch, i.Profile.GVisorMirror, i.Out)
+		if err == nil || !errors.Is(err, ErrNoBucket) || bucketCtx.Err() != nil {
 			break
 		}
 		_, _ = fmt.Fprintln(i.Out, "waiting for the bucket of the cluster object store (its bucket-init Job is still running)")
 		select {
-		case <-waitCtx.Done():
+		case <-bucketCtx.Done():
 		case <-time.After(orDuration(i.PollInterval, 2*time.Second)):
 		}
 	}

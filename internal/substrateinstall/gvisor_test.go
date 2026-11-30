@@ -545,6 +545,62 @@ func TestInstallerGivesUpWhenTheObjectStorePodNeverComes(t *testing.T) {
 		ContainSubstring("stage gvisor"), ContainSubstring("no running rustfs pod"), ContainSubstring("waited 50ms"))))
 }
 
+// timedBucketStore reports a missing bucket until its deadline.
+type timedBucketStore struct {
+	*fakeStore
+	until time.Time
+}
+
+func (s *timedBucketStore) Digest(ctx context.Context, key string) (string, bool, error) {
+	if time.Now().Before(s.until) {
+		return "", false, fmt.Errorf("the bucket %q does not exist: %w", "snapshots", substrateinstall.ErrNoBucket)
+	}
+	return s.fakeStore.Digest(ctx, key)
+}
+
+// The pod wait uses most of the budget; the bucket wait still gets its own full budget.
+func TestInstallerGivesTheBucketWaitItsOwnBudget(t *testing.T) {
+	g := NewWithT(t)
+	base, fetch := stageEnv(t)
+	i, _, _ := setup("37", true, nil)
+	i.Profile.Platform = substrateinstall.PlatformKind
+	i.WaitTimeout, i.PollInterval = 400*time.Millisecond, 5*time.Millisecond
+	i.Out = io.Discard
+	i.GVisorFetcher = fetch
+	podUp := time.Now().Add(300 * time.Millisecond)
+	i.GVisorStore = func(context.Context) (substrateinstall.AssetStore, func(), error) {
+		if time.Now().Before(podUp) {
+			return nil, nil, fmt.Errorf("%w in namespace ate-system", substrateinstall.ErrStoreNotUp)
+		}
+		// The bucket appears 250ms after the pod: past the first budget, inside the second.
+		return &timedBucketStore{fakeStore: base, until: podUp.Add(250 * time.Millisecond)}, func() {}, nil
+	}
+	dyn, _ := sandboxConfigClient()
+	i.Dynamic = dyn
+	g.Expect(i.EnsureGVisorAssets(t.Context())).To(Succeed())
+}
+
+// A cancelled parent context is reported as such, not as a timeout of the wait.
+func TestInstallerReportsACancelledContextWhileWaitingForThePod(t *testing.T) {
+	g := NewWithT(t)
+	i, _, _ := setup("37", true, nil)
+	i.Profile.Platform = substrateinstall.PlatformGeneric
+	i.WaitTimeout, i.PollInterval = time.Minute, 5*time.Millisecond
+	i.Out = io.Discard
+	ctx, cancel := context.WithCancel(t.Context())
+	calls := 0
+	i.GVisorStore = func(context.Context) (substrateinstall.AssetStore, func(), error) {
+		if calls++; calls == 2 {
+			cancel()
+		}
+		return nil, nil, fmt.Errorf("%w in namespace ate-system", substrateinstall.ErrStoreNotUp)
+	}
+	err := i.EnsureGVisorAssets(ctx)
+	g.Expect(err).To(MatchError(context.Canceled))
+	g.Expect(err).To(MatchError(substrateinstall.ErrStoreNotUp))
+	g.Expect(err.Error()).NotTo(ContainSubstring("waited"))
+}
+
 func TestInstallerDoesNotRetryOtherStoreErrors(t *testing.T) {
 	g := NewWithT(t)
 	i, _, _ := setup("37", true, nil)

@@ -231,6 +231,7 @@ type Installer struct {
 	Profile    Profile
 	Out        io.Writer
 	// PollInterval and WaitTimeout bound the wait for the CRDs and for the probe namespace (defaults 2s and 2m).
+	// The gVisor staging gives the rustfs pod wait and the bucket wait one WaitTimeout each.
 	PollInterval time.Duration
 	WaitTimeout  time.Duration
 	// GVisorStore and GVisorFetcher are for the tests. Nil means the cluster object store reached through a
