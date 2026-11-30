@@ -103,6 +103,9 @@ type config struct {
 	checkpointsReadOnly                   bool
 	// restoreHold starts the process without converging anything (issue #462).
 	restoreHold bool
+	// legacyHold and legacyGrace configure the clean-up of the legacy atespaces (issue #1563): how long an old
+	// atespace stays after no row names it (0 only when set so), and the wait after the start of a lead.
+	legacyHold, legacyGrace time.Duration
 	// recoveryPolicy and recoveryBinding name this release's ValidatingAdmissionPolicy and binding for
 	// PlatformAdminRecovery requests (issue #512, ADR 0110 decision 6); both empty turns the handler off.
 	recoveryPolicy, recoveryBinding string

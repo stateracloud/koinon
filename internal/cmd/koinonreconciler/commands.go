@@ -19,6 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/metrics"
 	"github.com/stateracloud/koinon/internal/project"
+	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 )
@@ -63,6 +64,8 @@ var configKeys = map[string]string{ //nolint:gosec // flag and config key names,
 	"substrate-token-file":                 "execution.substrate.tokenFile",
 	"substrate-provisioner-url":            "execution.substrate.provisioner.url",
 	"substrate-provisioner-token-file":     "execution.substrate.provisioner.tokenFile",
+	"legacy-cleanup-hold":                  "execution.substrate.legacyCleanup.holdAfter",
+	"legacy-cleanup-grace":                 "execution.substrate.legacyCleanup.grace",
 	"substrate-guest-key-file":             "execution.substrate.guestKeyFile",
 	"substrate-runtime-class-tiers":        "execution.substrate.runtimeClassTiers",
 	"substrate-default-tier":               "execution.substrate.defaultTier",
@@ -192,6 +195,9 @@ func (c *config) finish(v *viper.Viper) error {
 		if _, _, err := c.substrateGatewayRoutes(); err != nil {
 			return err
 		}
+	}
+	if c.legacyHold < 0 || c.legacyGrace < 0 {
+		return errors.New("--legacy-cleanup-hold and --legacy-cleanup-grace must not be negative (a hold of 0 deletes an old atespace as soon as no row and no unfinished run from before needs it)")
 	}
 	if err := catalog.ValidateClusterDomain(c.clusterDomain); err != nil {
 		return fmt.Errorf("--cluster-domain: %w", err)
@@ -330,6 +336,10 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.keySettle, "provider-key-settle", 0,
 		"how long to wait after writing a new provider key file before applying a gateway config that names it (default 90s in standalone mode: kubelet updates a mounted Secret within about a minute; 2s in kubernetes mode: the controller reads the Secret through the API)")
 	fs.DurationVar(&c.archiveAfter, "archive-after", 0, "archive a sandbox (delete it and its volume, home checkpointed) after this long stopped (default 168h; negative turns it off; needs checkpoints)")
+	fs.DurationVar(&c.legacyHold, "legacy-cleanup-hold", reconciler.DefaultLegacyHold,
+		"how long a legacy kw-<hex> atespace stays after no row names it, so an operator can copy an old home out (issue #1563); 0 turns the hold off and must be set explicitly")
+	fs.DurationVar(&c.legacyGrace, "legacy-cleanup-grace", 0,
+		"wait after the start of a lead before the first legacy atespace call; set it longer than koinon-agentd's drain deadline plus 30s (default 6m)")
 	fs.DurationVar(&c.idleTimeout, "idle-timeout", 0, "stop a sandbox after this long without an active run (default 10m)")
 	fs.DurationVar(&c.parkWarm, "park-warm", 0, "keep a sandbox up this long after its run parked on a2a or input_required (default 15m)")
 	fs.IntVar(&c.keepWarmPerOrg, "keep-warm-per-org", 0, "keep-warm sandboxes an org may have (default 0: none; a negative value grants none too)")

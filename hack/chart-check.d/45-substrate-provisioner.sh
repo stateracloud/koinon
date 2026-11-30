@@ -48,3 +48,12 @@ grep -Fq 'provisioner-token' <<<"$(docof 'name: koinon-reconciler\n' <<<"$recdoc
 # A custom audience reaches both sides.
 has "the provisioner audience is configurable" 'audience: "prov-x"' "${psub[@]}" --set execution.substrate.provisioner.tokenAudience=prov-x --show-only templates/deployments.yaml
 has "the provisioner checks the configured audience" '--token-audience=prov-x' "${psub[@]}" --set execution.substrate.provisioner.tokenAudience=prov-x "${pfile[@]}"
+# Issue #1563: the clean-up of the legacy atespaces keeps each one for 7 days by default, an explicit "0s" turns the
+# hold off, and the grace after a new leader outlasts the drain of an old agentd plus 30 s.
+has "the legacy atespace hold is 7 days by default" 'holdAfter: "168h"' "${psub[@]}" --show-only templates/config.yaml
+has "an explicit 0s turns the legacy atespace hold off" 'holdAfter: "0s"' "${psub[@]}" --set execution.substrate.legacyCleanup.holdAfter=0s --show-only templates/config.yaml
+has "the legacy clean-up grace is agentd's drain plus 60 s" 'grace: "360s"' "${psub[@]}" --show-only templates/config.yaml
+has "the legacy clean-up grace follows agentd's drain" 'grace: "660s"' "${psub[@]}" --set agentd.drainDeadlineSeconds=600 --show-only templates/config.yaml
+if render "${psub[@]}" --set execution.substrate.legacyCleanup.holdAfter=-1h --show-only templates/config.yaml >/dev/null 2>&1; then
+	fail "a negative legacy atespace hold must fail the schema"
+fi

@@ -799,6 +799,13 @@
                 "resources": {"type": "object"}
               }
             },
+            "legacyCleanup": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "holdAfter": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$", "description": "How long an old kw-<hex> atespace stays after no row names it (issue #1563). \"0s\" turns the hold off; it is never negative."}
+              }
+            },
             "guestKey": {
               "type": "object",
               "additionalProperties": false,

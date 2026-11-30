@@ -337,9 +337,42 @@ WHERE id > @after
 ORDER BY id
 LIMIT @page_size;
 
--- name: CountAgentSandboxesInWorkspace :one
--- How many sandbox rows of the org name the atespace, in any state and of an agent in any status (issue #1563).
--- A row that names a legacy atespace keeps it: a draft or archived agent keeps its old row until it is active
--- again, and a retained home is a row too.
-SELECT count(*) FROM agent_sandboxes
-WHERE org_id = @org_id AND workspace = @workspace;
+-- name: LegacyAtespaceNamed :one
+-- Whether a row of the org names the atespace (issue #1563): a sandbox row in any state and of an agent in any
+-- status, or the org_workspaces row. A row that names a legacy atespace keeps it: a draft or archived agent keeps
+-- its old row until it is active again, a retained home is a row too, and a reconciler of an older release reads
+-- the atespace name of the org from org_workspaces.
+SELECT (EXISTS (SELECT 1 FROM agent_sandboxes s WHERE s.org_id = @org_id AND s.workspace = @workspace)
+    OR EXISTS (SELECT 1 FROM org_workspaces w WHERE w.org_id = @org_id AND w.workspace = @workspace))::boolean AS named;
+
+-- name: StartLegacyAtespaceHold :one
+-- Records the start of the hold of the org's legacy atespace once, and returns the recorded start (issue #1563).
+-- A start that is there already stays: a new lead does not start the hold again. The statement writes only a new
+-- record (no update of an old one), and the SELECT does not see the row that the INSERT makes in the same
+-- statement, so exactly one of the two gives the start.
+WITH made AS (
+    INSERT INTO legacy_atespace_holds (org_id, workspace, empty_since)
+    VALUES (@org_id, @workspace, @now)
+    ON CONFLICT (org_id) DO NOTHING
+    RETURNING empty_since
+)
+SELECT empty_since FROM made
+UNION ALL
+SELECT h.empty_since FROM legacy_atespace_holds h WHERE h.org_id = @org_id
+LIMIT 1;
+
+-- name: EndLegacyAtespaceHold :exec
+-- A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563).
+DELETE FROM legacy_atespace_holds WHERE org_id = @org_id;
+
+-- name: HasUnfinishedRunBefore :one
+-- Whether the org has a run that is not finished and that was made before @before (issue #1563). A koinon-agentd of
+-- an older release fixes the atespace of a run at the start of its turn and can drain for minutes after the row
+-- moved: such a run is not finished yet. The creation time is not later than the start, so the check also keeps
+-- the atespace for a run that was made before the move and started after it, which is safe.
+SELECT EXISTS (
+    SELECT 1 FROM runs
+    WHERE org_id = @org_id
+      AND state NOT IN ('succeeded', 'failed', 'canceled')
+      AND created_at < @before
+)::boolean AS unfinished;

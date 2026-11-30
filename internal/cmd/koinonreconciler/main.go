@@ -542,7 +542,15 @@ func legacyAtespaces(cfg config) reconciler.LegacyAtespaces {
 	if installOwner(cfg) == "" || s.ProvisionerURL == "" || s.ProvisionerTokenFile == "" {
 		return reconciler.LegacyAtespaces{}
 	}
-	return reconciler.LegacyAtespaces{Cleaner: &substrateauthz.Client{URL: s.ProvisionerURL, TokenFile: s.ProvisionerTokenFile}}
+	hold := cfg.legacyHold
+	if hold == 0 {
+		hold = -1 // an explicit 0: no hold (the zero value of LegacyAtespaces.Hold is the default)
+	}
+	return reconciler.LegacyAtespaces{
+		Cleaner: &substrateauthz.Client{URL: s.ProvisionerURL, TokenFile: s.ProvisionerTokenFile},
+		Hold:    hold,
+		Grace:   cfg.legacyGrace,
+	}
 }
 
 // installOwner is the install's owner ID for the atespace names of the Substrate driver (issue #1548). OpenShell

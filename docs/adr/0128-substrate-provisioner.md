@@ -201,16 +201,41 @@ cannot be a label there.
      fixed label `result` (`deleted`, `retained`, `foreign`, `unproven`, `error`; no org or agent ID,
      [0023](0023-observability-and-audit.md)).
    - **Retained homes stay.** An atespace that any sandbox row of the org names stays, whatever the row state and
-     the agent status. This includes draft and archived agents, whose rows `rehome` does not move. The reconciler
-     counts the rows before every call, so a row made between two calls stops the clean-up.
+     the agent status. This includes draft and archived agents, whose rows `rehome` does not move. An atespace that
+     the `org_workspaces` row of the org names also stays: a reconciler of an older release reads the name there.
+     The reconciler reads these rows before every call, so a row made between two calls stops the clean-up.
+   - **Hold (decision of 2026-11-30).** The old actor is the only copy of the home work since the last complete
+     checkpoint (ADR 0032). So the reconciler keeps each legacy atespace for a hold period:
+     `execution.substrate.legacyCleanup.holdAfter`, 168h by default. The hold starts at the first time the clean-up
+     sees no row that names the atespace. The clean-up reads the rows first, so this time is after the move of the
+     last row. The reconciler writes this time once to `legacy_atespace_holds` in the database. A new leader or a
+     restart reads it and does not start the hold again or skip it. A row that names the atespace again removes the
+     record, and the hold starts again when that row leaves. A hold of `0s` is allowed, but only when the operator
+     sets it. During the hold the reconciler makes no call for the atespace, so the old actor and its home stay as
+     they are. To keep work from an old home, an operator finds the atespace and the start of its hold in
+     `legacy_atespace_holds`, sets a longer `holdAfter` if it is necessary, and copies the files out of the old
+     actor with the Substrate admin access of the operator. Koinon v0.1 has no command that copies a home out of an
+     actor, and `kubectl-ate` v1.0.1 can resume an actor and forward a port to it but cannot copy files.
+   - **Runs from before the move.** A koinon-agentd of an older release fixes the atespace of a run at the start of
+     its turn (`internal/agentd/run.go`) and drains for up to `agentd.drainDeadlineSeconds` (300 s by default) after
+     the row moved. So an atespace also stays while the org has a run that is not finished (not `succeeded`,
+     `failed` or `canceled`) and that was made before the start of the hold. This applies after the hold too, and
+     with a hold of `0s`. The check uses `created_at`, which is not later than the start of the run, so it also
+     keeps the atespace for a run that was made before the move and started after it. That is safe: such a run uses
+     the new atespace, and it ends.
+   - **Trade-off.** After the hold, the reconciler deletes the old actor and its home. Work in it that no complete
+     checkpoint holds is then lost. A longer hold keeps the old actors (and the resources they use in Substrate)
+     longer. The default of 7 days gives an operator time to see the release note and copy what is necessary.
    - **Order.** Actors first, then tags, then templates, then the atespace, one bounded step per call (50 objects,
      20 s per Substrate call). The provisioner never goes past the actors while one is left, also one in the state
      deleting: Substrate deletes a tag that an actor borrows and the actor loses its home. `DeleteAtespace`
      answers "not empty" while an object is left, so a late object is never lost.
    - **Fence.** No reconciler of an older release may still create an actor in the atespace. Every release takes
      the same Postgres advisory lock as leader, so while this process leads, no other reconciler passes. The
-     clean-up runs only inside one lead, starts two minutes after it (longer than the heartbeat plus ping timeout of
-     the previous leader, 8 s by default) and ends with the lead. It gets the fenced context of the lead and checks
+     clean-up runs only inside one lead, starts after a grace and ends with the lead. The chart sets the grace to
+     `agentd.drainDeadlineSeconds` plus 60 s (360 s by default); the reconciler's own default is 6 minutes. The
+     grace is longer than the heartbeat plus ping timeout of the previous leader (8 s by default) and longer than
+     the drain of an old koinon-agentd plus 30 s. It gets the fenced context of the lead and checks
      the fence (issue 635) before every call: a lead whose lock connection is not confirmed within that bound makes
      no call, and its sweep stops. It keeps nothing across leads. The provisioner is
      stateless and does not read the database. A pod of an old release that waits in the rollout only waits for the
@@ -224,7 +249,11 @@ cannot be a label there.
      with the same name, made by someone else, thus gets no grant of the old one. Check this again at each
      Substrate update.
    - **Not in the pass.** The clean-up is its own goroutine with bounded calls, a per-org backoff (30 s, doubled, 1 h
-     cap) and a state of a few words per org (cap 100,000 orgs). A pass, a gateway State or the revocation of a
+     cap) and a state of a few words per org (cap 100,000 orgs). Every call waits at least one second after the
+     previous call, also a call for an org that has no legacy atespace, because each call costs the provisioner a
+     TokenReview. A new leader with many orgs thus does not burst the Kubernetes API server. A failed call does not
+     change the recorded state of the org, so the counter does not count a `retained`, `foreign` or `unproven`
+     atespace again after the failure. A pass, a gateway State or the revocation of a
      key never waits for it, and a failure never fails a pass.
 
    The lab proof found two facts that the clean-up keeps: `DeleteAtespace` answers "not empty" while an actor, a tag

@@ -25,7 +25,17 @@ import (
 //     ServiceAccounts and no other member. A policy of another install is "foreign", any other policy is
 //     "unproven": both are left alone and reported (a log line and koinon_reconciler_legacy_atespaces_total).
 //   - Retained homes. An atespace that any sandbox row of the org names stays, whatever the state of the row and
-//     the status of its agent. The check is made again before every call.
+//     the status of its agent, and so does one that the org_workspaces row names (a reconciler of an older
+//     release reads the name there). The check is made again before every call.
+//   - The hold (decision of 2026-11-30). The old actor is the only copy of the home work since its last complete
+//     checkpoint, so the atespace stays for Hold after the clean-up first saw it with no row that names it. That
+//     time is in the database (legacy_atespace_holds), so a new leader or a restart does not start the hold again
+//     or skip it. It is later than the move of the last row, because the rows were checked first. An operator
+//     copies an old home out during the hold (ADR 0128 decision 6). A Hold of zero is set only explicitly.
+//   - Runs from before the move. A koinon-agentd of an older release fixes the atespace of a run when its turn
+//     starts and drains for up to its drain deadline, so a run that is not finished and that was made before the
+//     start of the hold keeps the atespace (HasUnfinishedRunBefore), after the hold too. Grace is also longer than
+//     that drain plus 30 s (the chart sets it from agentd.drainDeadlineSeconds).
 //   - The fence. The goroutine gets the fenced context of the lead (gateway.WithFence, issue 635), and every call
 //     to the provisioner comes after gateway.CheckFence: a lead whose lock connection is not confirmed within the
 //     detection bound makes no call, and the sweep stops until the next one.
@@ -47,9 +57,13 @@ import (
 const (
 	// DefaultLegacyGrace is how long after the start of a lead the clean-up waits before its first call. It is
 	// longer than the time a deposed leader can still work after it lost its lock connection (a heartbeat of 4 s
-	// and a ping timeout of 4 s by default).
-	DefaultLegacyGrace = 2 * time.Minute
-	// DefaultLegacyPace is the wait between two calls to the provisioner.
+	// and a ping timeout of 4 s by default), and longer than the default drain of koinon-agentd (300 s) plus 30 s.
+	// The chart sets it from agentd.drainDeadlineSeconds.
+	DefaultLegacyGrace = 6 * time.Minute
+	// DefaultLegacyHold is how long a legacy atespace stays after the clean-up first saw no row that names it.
+	DefaultLegacyHold = 7 * 24 * time.Hour
+	// DefaultLegacyPace is the least time between two calls to the provisioner. Every call waits for it, also a
+	// call for an org that has no legacy atespace: each call costs the provisioner a TokenReview.
 	DefaultLegacyPace = time.Second
 	// DefaultLegacySweep is the time between two walks over the orgs.
 	DefaultLegacySweep = time.Minute
@@ -65,6 +79,8 @@ const (
 
 	legacyRetainedRecheck  = time.Hour
 	legacyLeftAloneRecheck = 6 * time.Hour
+	legacyHeldRecheck      = time.Hour
+	legacyRunsRecheck      = 5 * time.Minute
 	legacyBackoffBase      = 30 * time.Second
 	legacyBackoffCap       = time.Hour
 	legacyCallTimeout      = 2*time.Minute + 10*time.Second
@@ -83,7 +99,10 @@ type LegacyAtespaces struct {
 	Cleaner LegacyCleaner
 	// Grace is the wait after the start of a lead before the first call. Zero is DefaultLegacyGrace; negative is none.
 	Grace time.Duration
-	// Pace is the wait between two calls. Zero is DefaultLegacyPace.
+	// Hold is how long a legacy atespace stays after the clean-up first saw no row that names it. Zero is
+	// DefaultLegacyHold; negative is none (an explicit zero in the chart).
+	Hold time.Duration
+	// Pace is the least time between two calls. Zero is DefaultLegacyPace.
 	Pace time.Duration
 	// Sweep is the time between two walks over the orgs. Zero is DefaultLegacySweep.
 	Sweep time.Duration
@@ -95,7 +114,8 @@ type legacyState uint8
 const (
 	legacyOpen     legacyState = iota // work is left, or the last call failed
 	legacyDone                        // the atespace is gone
-	legacyRetained                    // a sandbox row names it
+	legacyRetained                    // a sandbox row or the org_workspaces row names it
+	legacyHeld                        // the hold is not over, or a run from before the hold is not finished
 	legacyForeign                     // the policy of another install: left alone
 	legacyUnproven                    // the policy does not prove it is ours: left alone
 )
@@ -113,13 +133,15 @@ type legacyItem struct {
 	state    legacyState
 	next     time.Time // no call before this time
 	failures int
-	worked   bool // a call of this run found objects to delete
+	worked   bool      // a call of this run found objects to delete
+	held     time.Time // the start of the hold as the database holds it; zero: not read in this run
 }
 
 // legacyRun is the memory of one lead's clean-up: one small item per org that was visited.
 type legacyRun struct {
-	items map[[16]byte]*legacyItem
-	full  bool
+	items    map[[16]byte]*legacyItem
+	full     bool
+	lastCall time.Time // the end of the last call to the provisioner (the monotonic clock)
 }
 
 func (r *Reconciler) legacyOn() bool {
@@ -130,6 +152,11 @@ func (r *Reconciler) legacyOn() bool {
 // ends with the lead (see the fence above).
 func (r *Reconciler) RunLegacyCleanup(ctx context.Context) {
 	if !r.legacyOn() {
+		return
+	}
+	if !gateway.HasFence(ctx) {
+		// CheckFence passes a context with no fence, so without one no call would be fenced.
+		r.log.Error("legacy atespace clean-up: the context of the lead carries no fence; the clean-up does not run")
 		return
 	}
 	c := r.cfg.LegacyAtespaces
@@ -144,6 +171,8 @@ func (r *Reconciler) RunLegacyCleanup(ctx context.Context) {
 	if sweep <= 0 {
 		sweep = DefaultLegacySweep
 	}
+	r.log.Info("legacy atespace clean-up starts: each legacy atespace stays for the hold after no row names it, and while a run from before the hold is not finished",
+		"hold", r.legacyHold())
 	run := &legacyRun{items: map[[16]byte]*legacyItem{}}
 	for {
 		r.legacySweep(ctx, run)
@@ -214,16 +243,38 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 	}
 	name := execution.WorkspaceName(org.Bytes)
 	for range legacyCallsPerVisit {
-		// A row that names the atespace keeps it. The check comes before every call, so a row made between two
-		// calls (a restored database, a move that was undone) stops the clean-up at once.
-		n, err := r.q.CountAgentSandboxesInWorkspace(ctx, store.CountAgentSandboxesInWorkspaceParams{OrgID: org, Workspace: name})
-		if err != nil {
-			r.legacyFailed(ctx, it, name, "count the sandbox rows", err)
+		// Every call waits for the pace, so a new lead with many orgs does not burst the provisioner (and its
+		// TokenReviews). The checks below come after the wait, so they are fresh when the call starts.
+		if !r.legacyPaceWait(ctx, run) {
 			return true
 		}
-		if n > 0 {
+		// A row that names the atespace keeps it. The check comes before every call, so a row made between two
+		// calls (a restored database, a move that was undone) stops the clean-up at once.
+		named, err := r.q.LegacyAtespaceNamed(ctx, store.LegacyAtespaceNamedParams{OrgID: org, Workspace: name})
+		if err != nil {
+			r.legacyFailed(ctx, it, name, "read the rows that name the atespace", err)
+			return true
+		}
+		if named {
+			if it.state != legacyRetained {
+				// The hold starts again when the row leaves.
+				if err := r.q.EndLegacyAtespaceHold(ctx, org); err != nil {
+					r.legacyFailed(ctx, it, name, "end the hold", err)
+					return true
+				}
+			}
+			it.held = time.Time{}
 			r.legacySettle(it, name, legacyRetained, legacyResultRetained, legacyRetainedRecheck,
-				"a legacy atespace is kept: a sandbox row of the org names it (a retained home)")
+				"a legacy atespace is kept: a sandbox row of the org names it (a retained home), or the org_workspaces row does")
+			return true
+		}
+		wait, err := r.legacyHeldUntil(ctx, it, org, name)
+		if err != nil {
+			r.legacyFailed(ctx, it, name, "read the hold", err)
+			return true
+		}
+		if !wait.IsZero() {
+			it.state, it.failures, it.next = legacyHeld, 0, wait
 			return true
 		}
 		// Every call can delete, so the fence of the lead comes first (gateway/fence.go, issue 635): a lead that is
@@ -237,6 +288,7 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 		cctx, cancel := context.WithTimeout(ctx, legacyCallTimeout)
 		step, err := r.cfg.LegacyAtespaces.Cleaner.CleanLegacyAtespace(cctx, name)
 		cancel()
+		run.lastCall = time.Now()
 		switch {
 		case ctx.Err() != nil:
 			return true
@@ -262,19 +314,74 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 			return true
 		}
 		it.state, it.failures, it.worked = legacyOpen, 0, true
-		if !r.legacySleep(ctx, r.legacyPace()) {
-			return true
-		}
 	}
 	it.next = r.cfg.Now() // more work: the next sweep goes on
 	return true
 }
 
-func (r *Reconciler) legacyPace() time.Duration {
-	if p := r.cfg.LegacyAtespaces.Pace; p > 0 {
-		return p
+// legacyHeldUntil reads (and records, the first time) the start of the hold of the org's legacy atespace, and
+// returns when the next check is due while the atespace must stay: the hold is not over, or the org has a run
+// that is not finished and that was made before the start of the hold. Zero: the atespace may go.
+//
+// The start of the hold is the first time this install saw no row that names the atespace, so it is after the
+// move of the last row; it is in the database, so a new lead keeps it. A run made before it may have fixed the
+// legacy atespace at the start of its turn (an agentd of an older release), so it keeps the atespace until it ends.
+// The start comes from the reconciler's clock and created_at from the database's: the first start is at least
+// Grace after the move, which covers a usual clock difference.
+func (r *Reconciler) legacyHeldUntil(ctx context.Context, it *legacyItem, org pgtype.UUID, name string) (time.Time, error) {
+	if it.held.IsZero() {
+		start, err := r.q.StartLegacyAtespaceHold(ctx, store.StartLegacyAtespaceHoldParams{
+			OrgID: org, Workspace: name, Now: pgtype.Timestamptz{Time: r.cfg.Now(), Valid: true},
+		})
+		if err != nil {
+			return time.Time{}, err
+		}
+		it.held = start.Time
 	}
-	return DefaultLegacyPace
+	now := r.cfg.Now()
+	if end := it.held.Add(r.legacyHold()); now.Before(end) {
+		return minTime(end, now.Add(legacyHeldRecheck)), nil
+	}
+	open, err := r.q.HasUnfinishedRunBefore(ctx, store.HasUnfinishedRunBeforeParams{
+		OrgID: org, Before: pgtype.Timestamptz{Time: it.held, Valid: true},
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	if open {
+		return now.Add(legacyRunsRecheck), nil
+	}
+	return time.Time{}, nil
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func (r *Reconciler) legacyHold() time.Duration {
+	switch h := r.cfg.LegacyAtespaces.Hold; {
+	case h == 0:
+		return DefaultLegacyHold
+	case h < 0:
+		return 0
+	default:
+		return h
+	}
+}
+
+// legacyPaceWait waits until Pace has passed since the last call of this run. It returns false when ctx ended.
+func (r *Reconciler) legacyPaceWait(ctx context.Context, run *legacyRun) bool {
+	pace := r.cfg.LegacyAtespaces.Pace
+	if pace <= 0 {
+		pace = DefaultLegacyPace
+	}
+	if run.lastCall.IsZero() {
+		return ctx.Err() == nil
+	}
+	return r.legacySleep(ctx, pace-time.Since(run.lastCall))
 }
 
 // legacySettle records that the atespace is left as it is for a while. The counter and the log line are for the
@@ -288,12 +395,12 @@ func (r *Reconciler) legacySettle(it *legacyItem, name string, s legacyState, re
 	it.next = r.cfg.Now().Add(recheck)
 }
 
-// legacyFailed records a failed call and backs off for this org only.
+// legacyFailed records a failed call and backs off for this org only. The state stays as it was, so an org that was
+// retained, foreign or unproven before the failure is not counted and logged again when it is found so again.
 func (r *Reconciler) legacyFailed(ctx context.Context, it *legacyItem, name, what string, err error) {
 	if ctx.Err() != nil {
 		return
 	}
-	it.state = legacyOpen
 	d := legacyBackoffBase
 	for i := 0; i < it.failures && d < legacyBackoffCap; i++ {
 		d *= 2

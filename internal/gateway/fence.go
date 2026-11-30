@@ -21,6 +21,14 @@ func WithFence(ctx context.Context, check func() error) context.Context {
 	return context.WithValue(ctx, fenceKey{}, check)
 }
 
+// HasFence reports whether ctx carries a fence. Work that deletes for a lead outside of the pass (the legacy
+// atespace clean-up of the reconciler) refuses to start without one, so a context with no fence cannot pass
+// CheckFence by default.
+func HasFence(ctx context.Context) bool {
+	check, ok := ctx.Value(fenceKey{}).(func() error)
+	return ok && check != nil
+}
+
 // CheckFence returns the error of the fence on ctx, or nil when ctx has no fence or the fence holds.
 // A driver calls it before each step that deletes. It also returns ctx's own error.
 func CheckFence(ctx context.Context) error {

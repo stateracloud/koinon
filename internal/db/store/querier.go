@@ -223,10 +223,6 @@ type Querier interface {
 	// Platform-wide, for the reconciler's koinon_reconciler_sandboxes gauge. It returns counts only,
 	// no org-owned row, so it takes no @org_id.
 	CountAgentSandboxesByState(ctx context.Context) ([]CountAgentSandboxesByStateRow, error)
-	// How many sandbox rows of the org name the atespace, in any state and of an agent in any status (issue #1563).
-	// A row that names a legacy atespace keeps it: a draft or archived agent keeps its old row until it is active
-	// again, and a retained home is a row too.
-	CountAgentSandboxesInWorkspace(ctx context.Context, arg CountAgentSandboxesInWorkspaceParams) (int64, error)
 	CountAutoAppliedPriceProposalsSince(ctx context.Context, arg CountAutoAppliedPriceProposalsSinceParams) (int64, error)
 	// A destination whose credentials were lost (#85) receives nothing, so it does not count.
 	CountEnabledTraceDestinations(ctx context.Context, orgID pgtype.UUID) (int64, error)
@@ -431,6 +427,8 @@ type Querier interface {
 	// Nothing was restored (an ephemeral agent starts empty): no mark.
 	DropSandboxRestore(ctx context.Context, arg DropSandboxRestoreParams) error
 	EnableModel(ctx context.Context, arg EnableModelParams) error
+	// A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563).
+	EndLegacyAtespaceHold(ctx context.Context, orgID pgtype.UUID) error
 	EndRunTurn(ctx context.Context, arg EndRunTurnParams) (RunTurn, error)
 	// Ends a task with its run's outcome (completed, or failed), only if it is in one of from_states and
 	// no run of it is queued (a follow-up message already asked for another turn). No row: the task is
@@ -773,6 +771,11 @@ type Querier interface {
 	// Whether the task already has a queued run, which will see every message
 	// appended before it starts (plan item A4).
 	HasQueuedRunForTask(ctx context.Context, arg HasQueuedRunForTaskParams) (bool, error)
+	// Whether the org has a run that is not finished and that was made before @before (issue #1563). A koinon-agentd of
+	// an older release fixes the atespace of a run at the start of its turn and can drain for minutes after the row
+	// moved: such a run is not finished yet. The creation time is not later than the start, so the check also keeps
+	// the atespace for a run that was made before the move and started after it, which is safe.
+	HasUnfinishedRunBefore(ctx context.Context, arg HasUnfinishedRunBeforeParams) (bool, error)
 	// Extends the owner's lease. No row: the caller is no longer the owner and
 	// must stop (ADR 0030).
 	HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (Run, error)
@@ -886,6 +889,11 @@ type Querier interface {
 	// A claimed settlement is not due again until @until, so the provider is asked outside any
 	// transaction and another settler does not ask it at the same time.
 	LeaseSpendSettlement(ctx context.Context, arg LeaseSpendSettlementParams) error
+	// Whether a row of the org names the atespace (issue #1563): a sandbox row in any state and of an agent in any
+	// status, or the org_workspaces row. A row that names a legacy atespace keeps it: a draft or archived agent keeps
+	// its old row until it is active again, a retained home is a row too, and a reconciler of an older release reads
+	// the atespace name of the org from org_workspaces.
+	LegacyAtespaceNamed(ctx context.Context, arg LegacyAtespaceNamedParams) (bool, error)
 	ListAPITokens(ctx context.Context, orgID pgtype.UUID) ([]ApiToken, error)
 	// The active version of each active agent, for the triggers they define (ADR 0066). A draft
 	// agent, an archived one and a proposed version are not included.
@@ -1847,6 +1855,11 @@ type Querier interface {
 	// worker read and never recorded is gone with it (the harness's replay reports it again). No row:
 	// a newer epoch already owns the feed.
 	StartLeakGuardFeed(ctx context.Context, arg StartLeakGuardFeedParams) (int64, error)
+	// Records the start of the hold of the org's legacy atespace once, and returns the recorded start (issue #1563).
+	// A start that is there already stays: a new lead does not start the hold again. The statement writes only a new
+	// record (no update of an old one), and the SELECT does not see the row that the INSERT makes in the same
+	// statement, so exactly one of the two gives the start.
+	StartLegacyAtespaceHold(ctx context.Context, arg StartLegacyAtespaceHoldParams) (pgtype.Timestamptz, error)
 	// The questions became visible: their recipients start waiting now.
 	StartQuestionRecipientsWaiting(ctx context.Context, arg StartQuestionRecipientsWaitingParams) error
 	// The same sums for one home generation of an agent, over every run that was in it.
