@@ -25,7 +25,7 @@ import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_p
 import type { Grant } from '@/gen/koinon/template/v1alpha1/template_pb'
 import { describeError } from '@/lib/api-error'
 import { runLimitsLabel } from '@/lib/cost'
-import { agentStatusLabel, harnessLabel, presetLabel } from '@/lib/labels'
+import { agentStatusLabel, harnessLabel, presetLabel, sandboxWaitLabel } from '@/lib/labels'
 import { isApprover } from '@/lib/approvals'
 import { useOrg } from '@/lib/org-context'
 
@@ -41,7 +41,12 @@ export function AgentPage() {
   const { org } = useOrg()
   const orgId = org.orgId
   const queryClient = useQueryClient()
-  const get = useQuery(AgentService.method.getAgent, { orgId, agentId })
+  // While the sandbox waits for a worker the page asks again, so the reason clears when the agent is placed.
+  const get = useQuery(
+    AgentService.method.getAgent,
+    { orgId, agentId },
+    { refetchInterval: (q) => (q.state.data?.agent?.sandboxWaitCause ? 5000 : false) },
+  )
   const who = useQuery(AuthService.method.whoAmI, {})
   const connections = useQuery(ConnectionService.method.listConnections, { orgId })
   const connName = (id: string) => connections.data?.connections.find((c) => c.id === id)?.displayName ?? id
@@ -65,6 +70,7 @@ export function AgentPage() {
   }
   const a = get.data.agent
   const draft = a.status === AgentStatus.DRAFT
+  const waitLabel = sandboxWaitLabel(a.sandboxWaitCause)
   const pendingVersion = a.latestVersion !== a.activeVersion
   // A new draft has no tasks yet. An agent that ran before (and went back to draft for a grant
   // change, ADR 0020) can have open tasks, so it gets "Apply to open tasks".
@@ -83,6 +89,7 @@ export function AgentPage() {
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{a.displayName}</h1>
         <Badge variant={draft ? 'outline' : 'secondary'}>{agentStatusLabel(a.status)}</Badge>
+        {waitLabel && <Badge variant="outline">{waitLabel}</Badge>}
       </div>
       {a.unhealthyAt && (
         <section aria-label="Agent health" className="grid gap-2">

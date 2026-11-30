@@ -2,7 +2,12 @@
 
 package execution
 
-import "strings"
+import (
+	"strings"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
 
 // SandboxWaitCause names why a sandbox never became ready (ADR 0066 amendment 2026-10-28; crash_loop and the sandbox observer, ADR 0078). A fixed
 // set: it is a metric label.
@@ -18,6 +23,11 @@ const (
 	WaitCauseContainerCreate SandboxWaitCause = "container_create"
 	WaitCauseUnknown         SandboxWaitCause = "unknown"
 )
+
+// NoWorkerRoomReason is the sandbox row's reason while no Substrate worker has room for the sandbox
+// (Substrate refuses ResumeActor with ResourceExhausted, ADR 0020 amendment 2026-11-30). The reconciler is
+// the only writer of the row and of this reason; it clears with the next record of the sandbox.
+const NoWorkerRoomReason = "NoWorkerRoom"
 
 // WaitCauses lists every cause, for pre-initialising metric labels.
 var WaitCauses = []SandboxWaitCause{WaitCauseImagePull, WaitCauseAdmission, WaitCauseNoNodes, WaitCauseCrashLoop, WaitCauseContainerCreate, WaitCauseUnknown}
@@ -52,7 +62,7 @@ func ClassifySandboxWait(reason, message string) SandboxWaitCause {
 		return WaitCauseImagePull
 	case containsAny(m, admissionText):
 		return WaitCauseAdmission
-	case r == "unschedulable" || containsAny(m, noNodesText):
+	case r == strings.ToLower(NoWorkerRoomReason) || r == "unschedulable" || containsAny(m, noNodesText):
 		return WaitCauseNoNodes
 	case containsExact(crashLoopReasons, r) || containsAny(m, crashLoopText):
 		return WaitCauseCrashLoop
@@ -95,4 +105,19 @@ func containsAny(s string, subs []string) bool {
 		}
 	}
 	return false
+}
+
+// RowWaitCause is the cause that the API shows for an agent from its sandbox row's reason, or "" when the
+// row says nothing to show. Only the no-worker-room reason is shown today; another cause joins here.
+func RowWaitCause(reason string) SandboxWaitCause {
+	if reason == NoWorkerRoomReason {
+		return WaitCauseNoNodes
+	}
+	return ""
+}
+
+// NoCapacity reports whether a backend error says that no worker has room now: Substrate answers
+// ResourceExhausted. The error still matches [ErrUnavailable] (retrying later may succeed).
+func NoCapacity(err error) bool {
+	return err != nil && status.Code(err) == codes.ResourceExhausted
 }

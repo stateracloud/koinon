@@ -13,7 +13,7 @@ import { BudgetService, type SetAgentContinuationLimitsRequest, type SetAgentRun
 import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean } = {}) {
+function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; waitCause?: string } = {}) {
   const resumes: ResumeAgentRequest[] = []
   const revokes: RevokeApprovalScopeRequest[] = []
   let scopes = opts.scopes
@@ -46,6 +46,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       status,
       latestVersion: 2,
       activeVersion: opts.draft ? 1 : 2,
+      sandboxWaitCause: opts.waitCause ?? '',
       sandboxArchivedAt: opts.archived ? timestampFromMs(Date.now() - 60_000) : undefined,
       unhealthyAt,
       unhealthyReason: unhealthyAt ? 'its sandbox was recreated three times in a row' : '',
@@ -110,6 +111,20 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
   renderApp(transport, '/agents/a-1')
   return { resumes, activates, revokes, runLimitSets, contSets }
 }
+
+describe('AgentPage sandbox wait', () => {
+  it('shows "Waiting for a free worker" next to the lifecycle status', async () => {
+    setup({ waitCause: 'no_nodes' })
+    expect(await screen.findByText('Waiting for a free worker')).toBeInTheDocument()
+    expect(screen.getByText('Active')).toBeInTheDocument()
+  })
+
+  it('shows nothing when the agent does not wait, or the cause is not known', async () => {
+    setup({ waitCause: 'a_cause_of_a_newer_server' })
+    await screen.findByText('Repo helper')
+    expect(screen.queryByText(/Waiting for a free worker/)).not.toBeInTheDocument()
+  })
+})
 
 describe('AgentPage unhealthy', () => {
   it('shows the reason and lets an admin resume the agent, then refreshes', async () => {

@@ -77,6 +77,24 @@ stateDiagram-v2
 - `CreateAgent` makes an agent without a template ([0126](0126-web-ui-v2.md) section 5). Its definition goes through the checks of a template: the schema bounds, the connector catalog, grant binding, trigger rules and the served-model check. It starts as a draft with the lowest daily spend limit of the shipped templates. The same admin-only `ActivateAgent` puts it in effect.
 - `UpdateAgent` writes a new proposed version (field mask, `base_version`). On an active agent, the running version does not change until an admin or owner activates the new one. A member can change only a draft that they created and that was never activated. A new display name takes effect at once and adds no version. A harness change is allowed only before the first activation, and it adds a version, so an admin cannot activate a version number that they reviewed before the change.
 
+## Amendment 2026-11-30 (who writes what an agent shows, and "waiting for a free worker", #1544)
+
+Context. The issue asked for "waiting for a free worker" in the agent status, and noted that more than one function touches the status. An audit of the writers found three different things under that word:
+
+- **Lifecycle status** (`agents.status`: draft, active, archived). Only the API writes it, through `ActivateAgent`, `DraftAgent` and `ArchiveAgent` in `internal/db/queries/agents.sql`. No reconciler, provisioner or agentd code writes it.
+- **Agent health** (`agents.unhealthy_at`, `unhealthy_reason`). agentd sets it after the loop guard; the API clears it in `ResumeAgent` ([0054](0054-unkillable-sandbox-process.md)).
+- **Sandbox condition** (`agent_sandboxes.state`, `phase`, `message`, `reason`). Only the reconciler writes it, through `record` and `RecordAgentSandbox` (and the reset of `RehomeAgentSandbox`). agentd and the API read it.
+
+Decision.
+
+1. **One owner for each field, and no mixing.** The lifecycle status stays the API's, and nothing else writes it. A wait for capacity is a condition of the sandbox, not a lifecycle state, so it never goes into `agents.status` and never adds an enum value. This is the model of a Kubernetes pod: `phase` stays `Pending` and the `PodScheduled=False` condition with reason `Unschedulable` says why, written by the scheduler alone.
+2. **The reconciler owns the wait condition.** When Substrate refuses `ResumeActor` with `ResourceExhausted` ("no worker has room", after the driver's own retries), the reconciler records `agent_sandboxes.reason = NoWorkerRoom` and the message "waiting for a free worker", ends the pass without an error, and keeps the run queued. The next pass tries again. The next record of the sandbox after a successful start, or an idle pass that starts nothing, writes an empty reason: the condition clears. `ClassifySandboxWait` maps the reason to the existing cause `no_nodes`, so the run's sandbox wait cap reports the real cause. The error stays `ErrUnavailable` for every caller that retries on it; `execution.NoCapacity` tells it apart.
+3. **The API only reads it.** `Agent.sandbox_wait_cause` (new field 32, add-only) holds the cause (`no_nodes`) while the row's reason says so, and is empty otherwise and for an archived agent. `GetAgent` and `ListAgents` fill it from the row they already read. `status` is not changed.
+4. **The web agent page** shows the badge "Waiting for a free worker" next to the lifecycle badge, and reads the agent again every 5 seconds while the cause is set, so the badge clears when the agent is placed.
+5. **Metrics.** `koinon_reconciler_sandbox_worker_room_held_total` has no labels (ADR 0023). No agent, org or run ID is a label.
+
+Rule for later work. A new reason an agent should show (an image that cannot be pulled, a crash loop) is a new case of `execution.RowWaitCause` and a new label in `web/src/lib/labels.ts`. It is never a new writer of `agents.status`.
+
 ## Upstream verification
 
 None needed. Checked 2026-10-21.

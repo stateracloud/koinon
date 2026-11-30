@@ -923,6 +923,9 @@ type Querier interface {
 	ListAgentRemoteAgents(ctx context.Context, orgID pgtype.UUID) ([]AgentRemoteAgent, error)
 	ListAgentRemoteAgentsOfAgent(ctx context.Context, arg ListAgentRemoteAgentsOfAgentParams) ([]AgentRemoteAgent, error)
 	ListAgentRunLimits(ctx context.Context, orgID pgtype.UUID) ([]ListAgentRunLimitsRow, error)
+	// What a list of agents shows from the sandbox rows of an org, in one read: the archive time (plan item AR1)
+	// and the reason of a sandbox that waits (issue #1544). Rows with neither are left out.
+	ListAgentSandboxNotes(ctx context.Context, orgID pgtype.UUID) ([]ListAgentSandboxNotesRow, error)
 	// Every agent's recorded USD spend since @since, for the budgets list.
 	ListAgentSpendSince(ctx context.Context, arg ListAgentSpendSinceParams) ([]ListAgentSpendSinceRow, error)
 	// One page of agent cards (ADR 0126 section 4) in one query: the agents that are not archived,
@@ -943,8 +946,6 @@ type Querier interface {
 	// cleaned up yet.
 	ListAgentsToReconcile(ctx context.Context, orgID pgtype.UUID) ([]Agent, error)
 	ListApprovalRequestsForTask(ctx context.Context, arg ListApprovalRequestsForTaskParams) ([]ApprovalRequest, error)
-	// Which of an org's agents have their sandbox archived (plan item AR1), for one read of a list.
-	ListArchivedAgentSandboxes(ctx context.Context, orgID pgtype.UUID) ([]ListArchivedAgentSandboxesRow, error)
 	// Members who can answer questions (member or higher), highest role per user.
 	ListAskableMembers(ctx context.Context, orgID pgtype.UUID) ([]ListAskableMembersRow, error)
 	// Every org's chain head, a plain read of committed rows (an in-flight org write holds its head row
