@@ -356,6 +356,19 @@ var _ = Describe("koinon-api keys forget", func() {
 			if e.org == org {
 				Expect(string(e.summary)).To(And(ContainSubstring(`"retentionDays": 3`), ContainSubstring("newRepositoryEpochs"),
 					ContainSubstring(checkpoint.EpochRow(agent2.String(), 3))))
+				// The audit event lists the lost rows by the summary key each column declares (ADR 0131):
+				// a renamed key or a row named another way would break the readers of the event.
+				var summary struct {
+					After struct {
+						Lost map[string][]string `json:"lost"`
+					} `json:"after"`
+				}
+				Expect(json.Unmarshal(e.summary, &summary)).To(Succeed())
+				after := summary.After
+				Expect(after.Lost).To(And(HaveKey("providers"), HaveKey("connections"), HaveKey("savedWork"),
+					HaveKey("mcpServers"), HaveKey("remoteAgents"), HaveKey("homeRepositories"), HaveKey("traceDestinations")))
+				Expect(after.Lost["homeRepositories"]).To(ContainElement(checkpoint.EpochRow(agent1.String(), 0)),
+					"a home repository of epoch 0 is named by its binding row, not by the agent")
 			}
 		}
 
