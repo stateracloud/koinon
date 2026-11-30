@@ -442,6 +442,9 @@ go)
       if [[ ${STORIES_ADVISORY:-0} == 1 ]]; then
         echo "::warning::the run-1 story suite is red (advisory: the quickstart result is not changed); see stories.log"
         : >"$OUT/stories-red"
+        # Keep the cluster evidence now: the cleanup trap collects it only when the run status is non-zero
+        # (issue 1556). The run status does not change.
+        diagnostics
       else
         stories_failed=1
       fi
