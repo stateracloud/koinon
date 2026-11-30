@@ -46,6 +46,11 @@ subst() { # subst <file> <from> <to>: first occurrence, portable (no sed -i)
 	[[ $content == *"$2"* ]] || { echo "test setup: '$2' not in $f" >&2; exit 1; }
 	printf '%s\n' "${content/"$2"/$3}" >"$f"
 }
+flip_digest() { # flip_digest <file> <image ref without digest>: change the last hex digit of its pin
+	local f=$1 pin
+	pin=$(grep -o -m1 -- "$2@sha256:[0-9a-f]*" "$f") || { echo "test setup: '$2@sha256:' not in $f" >&2; exit 1; }
+	subst "$f" "$pin" "${pin%?}$([[ ${pin: -1} == 0 ]] && echo 1 || echo 0)"
+}
 expect_fail() { # expect_fail <name> <dir> <message fragment>
 	local rc=0
 	run "$2" || rc=$?
@@ -284,10 +289,10 @@ w=$(fresh)
 subst "$w/.goreleaser.yaml" "static:nonroot@sha256:" "static:nonroot:"
 expect_fail ".goreleaser.yaml: base_image default as a tag" "$w" "is not the pinned"
 w=$(fresh)
-subst "$w/hack/base-images/Dockerfile" "gcr.io/distroless/static:nonroot@sha256:8" "gcr.io/distroless/static:nonroot@sha256:9"
+flip_digest "$w/hack/base-images/Dockerfile" "gcr.io/distroless/static:nonroot"
 expect_fail ".goreleaser.yaml: base_image differs from the mirror" "$w" "is not the pinned"
 w=$(fresh)
-subst "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/static:latest@sha256:8" "cgr.dev/chainguard/static:latest@sha256:9"
+flip_digest "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/static:latest"
 expect_fail ".ko.yaml: default base differs from the mirror" "$w" "differs from hack/base-images/Dockerfile"
 w=$(fresh)
 rm "$w/hack/base-images/Dockerfile"
