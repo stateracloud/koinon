@@ -35,7 +35,10 @@ func newProvisionCommand() *cobra.Command {
 		Short: "Create the Substrate atespace of an org and write its access policy for the reconciler (ADR 0128)",
 		Args:  cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.ValidateRequiredFlags()
+			if err := cmd.ValidateRequiredFlags(); err != nil {
+				return err
+			}
+			return c.validateMembers()
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error { return provision(cmd.Context(), c) },
 	}
@@ -57,6 +60,23 @@ func newProvisionCommand() *cobra.Command {
 		}
 	}
 	return cmd
+}
+
+// validateMembers refuses an --editor or a --viewer that is not the policy member of a ServiceAccount. The members are
+// the reconciler and agentd of this install; a person in their place would be written into every org atespace, and
+// the clean-up of a legacy atespace takes only ServiceAccounts as the proof of an install (issue #1563).
+func (c provisionConfig) validateMembers() error {
+	for _, f := range []struct {
+		flag    string
+		members []string
+	}{{"editor", c.editors}, {"viewer", c.viewers}} {
+		for _, m := range f.members {
+			if _, _, ok := substrateauthz.ServiceAccountOf(m); !ok {
+				return fmt.Errorf("--%s %q is not a ServiceAccount member (user:system:serviceaccount:<ns>:<name>)", f.flag, m)
+			}
+		}
+	}
+	return nil
 }
 
 func provision(ctx context.Context, c provisionConfig) error {

@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -754,6 +756,46 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 					sweep(ctx, a, reconciler.NewLegacyRunForTest())
 					Expect(cl.HasAtespace(legacy)).To(BeFalse())
 				})
+
+				It("starts a new hold after the end of the hold committed but answered an error, and deletes nothing", func(ctx SpecContext) {
+					legacyHold = time.Hour
+					t0 := time.Now()
+					now := t0
+					a := newInstall(ctx, "koinon", markA)
+					a.r.SetNowForTest(func() time.Time { return now })
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest() // one lead: its memory stays over all sweeps
+					sweep(ctx, a, run)
+					Expect(a.clean.calls.Load()).To(BeZero(), "the hold has started")
+
+					By("a row names the atespace, and the DELETE of the hold commits but answers an error")
+					_, err := pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					a.r.WrapQueriesForTest(func(db store.DBTX) store.DBTX { return lostAck{DBTX: db, match: "DELETE FROM legacy_atespace_holds"} })
+					now = t0.Add(2 * time.Hour)
+					sweep(ctx, a, run)
+					a.r.WrapQueriesForTest(nil)
+					Expect(count(a.m, "error")).To(Equal(1.0))
+					var n int
+					Expect(pool.QueryRow(ctx, "SELECT count(*) FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&n)).To(Succeed())
+					Expect(n).To(BeZero(), "the end of the hold committed")
+
+					By("the row leaves after the backoff: the next visit starts a new hold and does not delete")
+					_, err = pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, execution.InstallWorkspaceName(a.owner, org.Bytes))
+					Expect(err).NotTo(HaveOccurred())
+					now = t0.Add(3 * time.Hour)
+					sweep(ctx, a, run)
+					Expect(a.clean.calls.Load()).To(BeZero(), "the start from before the row is not used: the new hold is not over")
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+					var since time.Time
+					Expect(pool.QueryRow(ctx, "SELECT empty_since FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&since)).To(Succeed())
+					Expect(since).To(BeTemporally("~", now, time.Millisecond), "a new hold")
+
+					By("the new hold is over")
+					now = t0.Add(4*time.Hour + time.Minute)
+					sweep(ctx, a, run)
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				})
 			})
 
 			It("does not count a foreign atespace again after a failed call", func(ctx SpecContext) {
@@ -1204,6 +1246,21 @@ func (c *cleanerSpy) CleanLegacyAtespace(ctx context.Context, name string) (subs
 		c.after()
 	}
 	return step, err
+}
+
+// lostAck runs every statement, but answers an error for the one that contains match after it has committed: the
+// connection broke before the answer came back.
+type lostAck struct {
+	store.DBTX
+	match string
+}
+
+func (l lostAck) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tag, err := l.DBTX.Exec(ctx, sql, args...)
+	if err == nil && strings.Contains(sql, l.match) {
+		return tag, errors.New("the connection broke after the commit")
+	}
+	return tag, err
 }
 
 // fenceProbe is a provisioner clean-up that records whether its context carries the fence of the lead, then waits

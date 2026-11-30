@@ -44,17 +44,31 @@ func keysOf[V any](m map[key]V) []key {
 	return out
 }
 
-// ListTags lists the tags of an atespace in one page.
+// maxPageSize is the page size that Substrate coerces a larger value to (ListOptions).
+const maxPageSize = 1000
+
+// ListTags lists the tags of an atespace a page at a time, sorted by name so the pages are stable. It honours
+// Options.PageSize (at most maxPageSize; none is one page of all) and Options.PageToken, the name of the last tag of
+// the page before.
 func (s *controlServer) ListTags(_ context.Context, r *ateapiv1.ListTagsRequest) (*ateapiv1.ListTagsResponse, error) {
 	c := s.c
 	c.count("ListTags")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	resp := &ateapiv1.ListTagsResponse{}
-	for k, t := range c.tags {
-		if k.atespace == r.GetAtespace() {
-			resp.Tags = append(resp.Tags, proto.Clone(t).(*ateapiv1.Tag))
+	var names []string
+	for k := range c.tags {
+		if k.atespace == r.GetAtespace() && k.name > r.GetOptions().GetPageToken() {
+			names = append(names, k.name)
 		}
+	}
+	slices.Sort(names)
+	resp := &ateapiv1.ListTagsResponse{}
+	if size := int(min(r.GetOptions().GetPageSize(), maxPageSize)); size > 0 && len(names) > size {
+		names = names[:size]
+		resp.NextPageToken = names[size-1]
+	}
+	for _, n := range names {
+		resp.Tags = append(resp.Tags, proto.Clone(c.tags[key{r.GetAtespace(), n}]).(*ateapiv1.Tag))
 	}
 	return resp, nil
 }

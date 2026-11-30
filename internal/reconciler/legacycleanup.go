@@ -256,6 +256,9 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 			return true
 		}
 		if named {
+			// The start in memory goes first: a DELETE that commits and still returns an error must not leave a stale
+			// start, or the next visit after the row leaves could delete with no new hold.
+			it.held = time.Time{}
 			if it.state != legacyRetained {
 				// The hold starts again when the row leaves.
 				if err := r.q.EndLegacyAtespaceHold(ctx, org); err != nil {
@@ -263,7 +266,6 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 					return true
 				}
 			}
-			it.held = time.Time{}
 			r.legacySettle(it, name, legacyRetained, legacyResultRetained, legacyRetainedRecheck,
 				"a legacy atespace is kept: a sandbox row of the org names it (a retained home), or the org_workspaces row does")
 			return true

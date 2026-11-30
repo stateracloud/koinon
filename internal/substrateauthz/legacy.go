@@ -146,6 +146,13 @@ func (p *Provisioner) proveLegacy(ctx context.Context, name string) error {
 		return fmt.Errorf("%w: the access policy of atespace %s names %s, a principal of another install", execution.ErrForeign, name, m)
 	}
 	have := policyMembers(bindings)
+	// Only a ServiceAccount proves an install. A person in the policy (also one that this provisioner was given as
+	// an editor or a viewer) is no proof: the policy then is not the one that the provisioner of an install writes.
+	for _, m := range have {
+		if _, _, ok := ServiceAccountOf(m); !ok {
+			return fmt.Errorf("%w: the access policy of atespace %s names %s, which is not a ServiceAccount", execution.ErrUnproven, name, m)
+		}
+	}
 	if !slices.Equal(have, own) {
 		return fmt.Errorf("%w: the access policy of atespace %s has the members %s, not exactly this install's (%s)",
 			execution.ErrUnproven, name, strings.Join(have, ", "), strings.Join(own, ", "))

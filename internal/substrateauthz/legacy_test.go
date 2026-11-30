@@ -4,10 +4,12 @@ package substrateauthz_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -156,6 +158,35 @@ var _ = Describe("the clean-up of a legacy atespace (issue #1563)", func() {
 		Expect(cl.Tags(legacy)).To(HaveLen(2), "no tag was touched in the call that deleted the actors")
 	})
 
+	It("deletes many tags in bounded batches, one page of 50 per call, across calls", func(ctx SpecContext) {
+		const batch = 50 // cleanupBatch
+		fill(ctx, legacy)
+		for i := range 2*batch + 20 {
+			cl.SeedTag(legacy, fmt.Sprintf("snap-%03d", i), ateapiv1.TagScope_TAG_SCOPE_ATESPACE)
+		}
+		step, err := prov.CleanLegacyAtespace(ctx, legacy)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(step).To(Equal(substrateauthz.StepActors))
+		tagDeletes := func(calls []string) int {
+			return len(slices.DeleteFunc(slices.Clone(calls), func(s string) bool { return s != "tag" }))
+		}
+		left := len(cl.Tags(legacy))
+		Expect(left).To(Equal(2*batch + 22))
+		for left > 0 {
+			before := len(rec.seen())
+			step, err = prov.CleanLegacyAtespace(ctx, legacy)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(step).To(Equal(substrateauthz.StepTags))
+			n := tagDeletes(rec.seen()[before:])
+			Expect(n).To(Equal(min(left, batch)), "one call deletes one page of tags at most")
+			left -= n
+			Expect(cl.Tags(legacy)).To(HaveLen(left))
+		}
+		Expect(cl.Calls("ListTags")).To(Equal(3), "three calls, each with one page of tags")
+		finish(ctx, legacy, 10)
+		Expect(cl.HasAtespace(legacy)).To(BeFalse())
+	})
+
 	It("deletes no tag while an actor is left, one that is still going away too", func(ctx SpecContext) {
 		cl.AsyncDelete, cl.Latency = true, 400*time.Millisecond
 		fill(ctx, legacy)
@@ -256,6 +287,19 @@ var _ = Describe("the clean-up of a legacy atespace (issue #1563)", func() {
 
 		Expect(rec.seen()).To(BeEmpty())
 		Expect(cl.HasAtespace(third)).To(BeTrue())
+	})
+
+	It("leaves an atespace alone whose policy names a person, also when the provisioner was given that person (unproven)", func(ctx SpecContext) {
+		person := member("alice")
+		prov.Editors = append(prov.Editors, person)
+		fill(ctx, legacy,
+			&ateapiv1.Binding{Role: "editor", Members: []string{member(reconciler), person}},
+			&ateapiv1.Binding{Role: "viewer", Members: []string{member(agentd)}})
+		_, err := prov.CleanLegacyAtespace(ctx, legacy)
+		Expect(err).To(MatchError(execution.ErrUnproven), "the members equal the configured ones, but a person proves no install")
+		Expect(err).To(MatchError(ContainSubstring(person)))
+		Expect(rec.seen()).To(BeEmpty(), "nothing was deleted")
+		Expect(cl.HasAtespace(legacy)).To(BeTrue())
 	})
 
 	It("leaves a tag alone that is not scoped to the atespace: another atespace may borrow it", func(ctx SpecContext) {

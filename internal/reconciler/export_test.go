@@ -58,5 +58,14 @@ func NewLegacyRunForTest() *LegacyRunForTest {
 	return &LegacyRunForTest{items: map[[16]byte]*legacyItem{}}
 }
 
+// WrapQueriesForTest puts wrap between the reconciler's queries and its database; nil puts the database back.
+func (r *Reconciler) WrapQueriesForTest(wrap func(store.DBTX) store.DBTX) {
+	if wrap == nil {
+		r.q = store.New(r.db)
+		return
+	}
+	r.q = store.New(wrap(r.db))
+}
+
 // SetNowForTest replaces the clock of the reconciler.
 func (r *Reconciler) SetNowForTest(now func() time.Time) { r.cfg.Now = now }
