@@ -34,16 +34,16 @@ func (s *controlServer) UpdateActor(_ context.Context, r *ateapiv1.UpdateActorRe
 	if in.GetMetadata().GetUid() != a.meta.Uid || in.GetMetadata().GetVersion() != a.meta.Version {
 		return nil, status.Errorf(codes.Aborted, "actor %q: uid or version does not match", k.name)
 	}
-	tk := key{k.atespace, in.GetActorTemplate().GetName()}
+	tk := refKey(in.GetActorTemplate(), k.atespace)
 	next, ok := c.templates[tk]
 	if !ok {
 		return nil, notFound("template", tk.name)
 	}
-	prev := c.templates[key{k.atespace, a.template}]
+	prev := c.templates[a.template]
 	if !sameContainerNames(prev, next) {
 		a.files = map[string][]byte{}
 	}
-	a.template = tk.name
+	a.template = tk
 	a.auth = verifierOf(next)
 	a.meta.Version++
 	return a.pb(), nil

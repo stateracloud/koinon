@@ -125,6 +125,46 @@ var _ = Describe("the delete of a tag (issue #1560)", func() {
 		Expect(prov.DeleteTag(ctx, space, "snap")).To(Succeed())
 	})
 
+	It("is not a borrower: an actor made from the PUBLISHED tag of the same name in another atespace", func(ctx SpecContext) {
+		const other = "kw-fedcba9876543210"
+		_, err := ctl.CreateAtespace(ctx, &ateapiv1.CreateAtespaceRequest{Atespace: &ateapiv1.Atespace{Metadata: &ateapiv1.ResourceMetadata{Name: other}}})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = ctl.CreateActorTemplate(ctx, &ateapiv1.CreateActorTemplateRequest{ActorTemplate: &ateapiv1.ActorTemplate{
+			Metadata: &ateapiv1.ResourceMetadata{Atespace: other, Name: "tpl"}, Resources: &ateapiv1.ResourceRequirements{},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = ctl.CreateActor(ctx, &ateapiv1.CreateActorRequest{Actor: &ateapiv1.Actor{
+			Metadata:      &ateapiv1.ResourceMetadata{Atespace: other, Name: "src"},
+			ActorTemplate: &ateapiv1.ObjectRef{Atespace: other, Name: "tpl"},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		ref := &ateapiv1.ObjectRef{Atespace: other, Name: "src"}
+		_, err = ctl.ResumeActor(ctx, &ateapiv1.ResumeActorRequest{Actor: ref})
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(func() ateapiv1.ActorState { return cl.State(other, "src") }).WithContext(ctx).
+			WithPolling(5 * time.Millisecond).Should(Equal(ateapiv1.ActorState_ACTOR_STATE_RUNNING))
+		_, err = ctl.SuspendActor(ctx, &ateapiv1.SuspendActorRequest{Actor: ref})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = ctl.CreateTag(ctx, &ateapiv1.CreateTagRequest{Tag: &ateapiv1.Tag{
+			Metadata:    &ateapiv1.ResourceMetadata{Atespace: other, Name: "snap"},
+			Scope:       ateapiv1.TagScope_TAG_SCOPE_PUBLISHED,
+			SourceActor: ref,
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		// An actor of this atespace, made from the template and the PUBLISHED tag of the other atespace.
+		_, err = ctl.CreateActor(ctx, &ateapiv1.CreateActorRequest{Actor: &ateapiv1.Actor{
+			Metadata:      &ateapiv1.ResourceMetadata{Atespace: space, Name: "foreign"},
+			ActorTemplate: &ateapiv1.ObjectRef{Atespace: other, Name: "tpl"},
+			SourceTag:     &ateapiv1.ObjectRef{Atespace: other, Name: "snap"},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(prov.DeleteTag(ctx, space, "snap")).To(Succeed())
+		Expect(cl.Tags(space)).To(BeEmpty())
+		Expect(cl.Tags(other)).To(Equal([]string{"snap"}))
+		Expect(cl.HomeLost(space, "foreign")).To(BeFalse(), "the tag of the other atespace is still there")
+	})
+
 	It("takes a tag that is already gone as done", func(ctx SpecContext) {
 		Expect(prov.DeleteTag(ctx, space, "nothing")).To(Succeed())
 	})

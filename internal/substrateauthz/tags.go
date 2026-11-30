@@ -59,7 +59,7 @@ func (p *Provisioner) DeleteTags(ctx context.Context, atespace string, tags []*a
 		return err
 	}
 	for _, t := range tags {
-		if b := borrowers[t.GetMetadata().GetName()]; len(b) > 0 {
+		if b := borrowers[tagKey{atespace, t.GetMetadata().GetName()}]; len(b) > 0 {
 			return fmt.Errorf("%w: tag %s of atespace %s is borrowed by %s, which was never suspended after it was made",
 				execution.ErrBorrowed, t.GetMetadata().GetName(), atespace, strings.Join(b, ", "))
 		}
@@ -75,10 +75,16 @@ func (p *Provisioner) DeleteTags(ctx context.Context, atespace string, tags []*a
 	return nil
 }
 
+// tagKey names a tag across atespaces: an actor of the atespace may be made from a PUBLISHED tag of another
+// atespace, and that tag is not the tag of the same name in this atespace.
+type tagKey struct{ atespace, name string }
+
 // borrowers lists every actor of the atespace, all pages, and returns the names of the actors that borrow each
-// source tag, sorted.
-func (p *Provisioner) borrowers(ctx context.Context, atespace string) (map[string][]string, error) {
-	out := map[string][]string{}
+// source tag, keyed by the atespace and name of that tag, sorted. Substrate v1.0.1 requires the atespace of a
+// source_tag (apivalidation Actor.SourceTag: RequiredValue) and reads the tag there (actor.go resolveTagSource);
+// a ref with no atespace is taken as the atespace of the actor, as a guard.
+func (p *Provisioner) borrowers(ctx context.Context, atespace string) (map[tagKey][]string, error) {
+	out := map[tagKey][]string{}
 	token := ""
 	for {
 		got, err := bounded(ctx, func(c context.Context) (*ateapiv1.ListActorsResponse, error) {
@@ -88,9 +94,15 @@ func (p *Provisioner) borrowers(ctx context.Context, atespace string) (map[strin
 			return nil, fmt.Errorf("list the actors of atespace %s: %w", atespace, err)
 		}
 		for _, a := range got.GetActors() {
-			if tag := a.GetSourceTag().GetName(); tag != "" && borrowsSource(a) {
-				out[tag] = append(out[tag], a.GetMetadata().GetName())
+			src := a.GetSourceTag()
+			if src.GetName() == "" || !borrowsSource(a) {
+				continue
 			}
+			k := tagKey{src.GetAtespace(), src.GetName()}
+			if k.atespace == "" {
+				k.atespace = atespace
+			}
+			out[k] = append(out[k], a.GetMetadata().GetName())
 		}
 		if token = got.GetNextPageToken(); token == "" {
 			break

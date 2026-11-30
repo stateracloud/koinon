@@ -87,8 +87,8 @@ func (s *controlServer) DeleteTag(_ context.Context, r *ateapiv1.DeleteTagReques
 	if !ok {
 		return nil, notFound("tag", k.name)
 	}
-	for ak, a := range c.actors {
-		if ak.atespace == k.atespace && a.sourceTag == k.name && a.borrows() {
+	for _, a := range c.actors {
+		if a.sourceTag == k && a.borrows() {
 			a.homeLost = true
 		}
 	}

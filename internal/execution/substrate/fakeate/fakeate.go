@@ -38,6 +38,14 @@ import (
 
 type key struct{ atespace, name string }
 
+// refKey is the key of a ref; a ref with no atespace names one in own, the atespace of the caller's resource.
+func refKey(r *ateapiv1.ObjectRef, own string) key {
+	if s := r.GetAtespace(); s != "" {
+		return key{s, r.GetName()}
+	}
+	return key{own, r.GetName()}
+}
+
 // Cluster is one fake Substrate.
 type Cluster struct {
 	// Latency is how long an actor takes to boot or resume. Zero means 1 ms.
@@ -318,7 +326,7 @@ func (c *Cluster) TemplateOf(atespace, name string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if a, ok := c.actors[key{atespace, name}]; ok {
-		return a.template
+		return a.template.name
 	}
 	return ""
 }
