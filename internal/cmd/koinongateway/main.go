@@ -37,12 +37,14 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/db/migrations"
+	"github.com/stateracloud/koinon/internal/envtools"
 	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
+	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
@@ -349,6 +351,14 @@ func run(ctx context.Context, cfg config) error {
 		if err != nil {
 			return err
 		}
+		// The environment_request tool (ADR 0129 decision 4) asks koinon-api over the same route and token.
+		envRoute, err := environmentroute.NewClient(environmentroute.ClientConfig{
+			URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) },
+		})
+		if err != nil {
+			return err
+		}
+		gopts.Builtins = map[string]mcpgateway.Builtin{gateway.BuiltinEnvironment: envtools.New(envRoute)}
 		guard, audit, pool, err := openGuard(ctx, cfg.databaseURLFile, approvals.Approve, log, reg)
 		if err != nil {
 			return err

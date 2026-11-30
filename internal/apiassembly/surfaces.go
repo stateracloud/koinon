@@ -11,6 +11,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/a2aedge"
 	"github.com/stateracloud/koinon/internal/adminapi"
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/api"
 	"github.com/stateracloud/koinon/internal/approvals"
 	"github.com/stateracloud/koinon/internal/catalog"
@@ -42,14 +43,16 @@ type Assembly struct {
 
 	Admin     *adminapi.Server
 	Approvals *approvals.Service
-	Tokens    *tokens.Service
-	Catalog   *catalog.Service
-	MCP       *mcpservers.Service
-	Traces    *tracedest.Service
-	Scope     *scopesync.Syncer
-	Hold      *restorehold.Guard
-	Hosts     *codehost.Registry
-	URLPolicy catalog.URLPolicy
+	// Environment decides the environment requests of agents (ADR 0129).
+	Environment agentenv.Service
+	Tokens      *tokens.Service
+	Catalog     *catalog.Service
+	MCP         *mcpservers.Service
+	Traces      *tracedest.Service
+	Scope       *scopesync.Syncer
+	Hold        *restorehold.Guard
+	Hosts       *codehost.Registry
+	URLPolicy   catalog.URLPolicy
 	// Opener opens connection secrets; nil without a keyring.
 	Opener connections.Opener
 
@@ -107,7 +110,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		return nil, err
 	}
 	return &Assembly{
-		Handler: handler, Server: svc, Admin: admin, Approvals: d.approvals, Tokens: d.tokens, Catalog: d.catalog, MCP: d.mcp,
+		Handler: handler, Server: svc, Admin: admin, Approvals: d.approvals, Environment: d.env, Tokens: d.tokens, Catalog: d.catalog, MCP: d.mcp,
 		Traces: d.traces, Scope: d.scope, Hold: d.hold, Hosts: d.hosts, URLPolicy: d.urlPolicy, Opener: d.opener,
 		Guard: d.guard, GuardMetrics: d.guardMetrics, Ask: d.ask, ExecuteAllowed: d.executeAllowed,
 	}, nil

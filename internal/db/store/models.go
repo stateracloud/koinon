@@ -1849,6 +1849,7 @@ type AgentEnvironmentEntry struct {
 	Scope          string
 	TaskID         pgtype.UUID
 	ExpiresAt      pgtype.Timestamptz
+	ApprovalID     pgtype.UUID
 	DecisionReason string
 	DecidedBy      pgtype.UUID
 	CreatedBy      pgtype.UUID

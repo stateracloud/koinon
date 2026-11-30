@@ -36,6 +36,9 @@ CREATE TABLE agent_environment_entries (
     scope           text        NOT NULL DEFAULT 'agent' CHECK (scope IN ('agent', 'task')),
     task_id         uuid,
     expires_at      timestamptz,
+    -- The approval request of an ask decision (ADR 0129 decision 5): the human decides it in the usual
+    -- approval flow, with its scope (once, task, agent) and expiry. NULL for an entry that needed none.
+    approval_id     uuid,
     decision_reason text        NOT NULL DEFAULT '' CHECK (length(decision_reason) <= 300),
     -- The human who decided or revoked; NULL for an automatic decision.
     decided_by      uuid        REFERENCES users (id),
@@ -45,6 +48,7 @@ CREATE TABLE agent_environment_entries (
     PRIMARY KEY (org_id, id),
     FOREIGN KEY (org_id, agent_id) REFERENCES agents (org_id, id),
     FOREIGN KEY (org_id, task_id) REFERENCES tasks (org_id, id),
+    FOREIGN KEY (org_id, approval_id) REFERENCES approval_requests (org_id, id),
     CHECK ((scope = 'task') = (task_id IS NOT NULL))
 );
 

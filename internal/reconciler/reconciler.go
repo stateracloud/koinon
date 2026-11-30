@@ -111,6 +111,9 @@ type Config struct {
 	// the same source as agentenv.Service.Ceiling. The reconciler checks every active host pattern against
 	// it on each pass. Nil means the empty ceiling: no "*" and no block list.
 	EnvironmentCeiling func() agentenv.Ceiling
+	// EnvironmentTool offers the MCP tool environment_request to every active agent (ADR 0129 decision 4).
+	// Only the Koinon MCP gateway serves it: set it when koinon-gateway serves the MCP path.
+	EnvironmentTool bool
 	// InstallOwner is this install's [execution.OwnerID] (issue #1548). With it, the reconciler names every
 	// org atespace with [execution.InstallWorkspaceName], uses no recorded atespace name that does not carry it,
 	// and moves a sandbox row of another install (a restored database) to its own atespace as a new sandbox.
@@ -467,7 +470,7 @@ func New(pool *pgxpool.Pool, backend execution.Backend, gw gateway.ModelGateway,
 		remoteAgents: remoteagents.New(pool, nil, cfg.Logger).WithOpener(cfg.Keys).WithURLPolicy(cfg.URLPolicy),
 		plan: gatewayplan.New(gatewayplan.Config{
 			KeyDir: cfg.ProviderKeyDir, MCPKeyDir: cfg.MCPKeyDir, KeySettle: cfg.ProviderKeySettle, ToolServers: cfg.ToolServers,
-			MCPAskURL: cfg.MCPAskURL, Logger: cfg.Logger, Wake: wake,
+			MCPAskURL: cfg.MCPAskURL, EnvironmentTool: cfg.EnvironmentTool, Logger: cfg.Logger, Wake: wake,
 		}),
 	}, nil
 }

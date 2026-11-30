@@ -150,3 +150,29 @@ var _ = Describe("the routes of a spec", func() {
 		Expect(err).To(HaveOccurred())
 	})
 })
+
+var _ = Describe("CeilingFromConfig", func() {
+	It("reads lists of exact hosts and suffix globs, sorted and without duplicates", func() {
+		c, err := agentenv.CeilingFromConfig([]string{"*.Example.org", "docs.example.net", "docs.example.net", " "}, []string{"paste.example.com"}, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Patterns).To(Equal([]string{"*.example.org", "docs.example.net"}))
+		Expect(c.Blocked).To(Equal([]string{"paste.example.com"}))
+		Expect(c.UnrestrictedEnabled).To(BeTrue())
+	})
+	It("accepts an empty config: no extra host, the presets still count", func() {
+		c, err := agentenv.CeilingFromConfig(nil, nil, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Patterns).To(BeEmpty())
+	})
+	DescribeTable("refuses a bad entry, so a typo never widens the ceiling",
+		func(allowed, blocked []string) {
+			_, err := agentenv.CeilingFromConfig(allowed, blocked, false)
+			Expect(err).To(HaveOccurred())
+		},
+		Entry("star in the allowed list", []string{"*"}, nil),
+		Entry("a path", []string{"example.org/x"}, nil),
+		Entry("an IP literal", []string{"10.0.0.1"}, nil),
+		Entry("a bare TLD glob", []string{"*.com"}, nil),
+		Entry("a bad blocked entry", nil, []string{"exa mple.org"}),
+	)
+})

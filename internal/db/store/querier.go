@@ -475,6 +475,9 @@ type Querier interface {
 	ExpireRetiredHomeRepositoryEpochs(ctx context.Context, arg ExpireRetiredHomeRepositoryEpochsParams) (int64, error)
 	// Saved work is kept for 14 days; the sealed files go with it.
 	ExpireSavedWork(ctx context.Context, orgID pgtype.UUID) ([]ExpireSavedWorkRow, error)
+	// A pending entry whose approval ran out (ADR 0049: seven days) or was cancelled never becomes active; it
+	// is ended so that it does not count against the cap of pending entries.
+	ExpireStaleAgentEnvironmentEntries(ctx context.Context, arg ExpireStaleAgentEnvironmentEntriesParams) (int64, error)
 	// Running requests whose writer died (past @lease_seconds) and that nobody took over for
 	// @wait_seconds more, because the sandbox was not ready (ClaimHomeCheckpoint takes over only then):
 	// failed, so they do not sit as running and the agent can be checkpointed again.
@@ -566,6 +569,8 @@ type Querier interface {
 	// An agent may only read its own requests.
 	GetApprovalRequestForAgent(ctx context.Context, arg GetApprovalRequestForAgentParams) (ApprovalRequest, error)
 	GetApprovalScope(ctx context.Context, arg GetApprovalScopeParams) (ApprovalScope, error)
+	// The scope that a human's approval granted, if it widened the approval beyond once.
+	GetApprovalScopeBySourceApproval(ctx context.Context, arg GetApprovalScopeBySourceApprovalParams) (ApprovalScope, error)
 	GetAuditChainHead(ctx context.Context, orgID pgtype.UUID) (AuditChainHead, error)
 	// The p90 of provider-reported input tokens per request byte over the newest 500 real
 	// (not estimated) requests of a model, and how many there were.
@@ -932,6 +937,7 @@ type Querier interface {
 	ListAgentBudgets(ctx context.Context, orgID pgtype.UUID) ([]ListAgentBudgetsRow, error)
 	// Every entry of one agent, oldest first, for the agent page and the audit trail.
 	ListAgentEnvironmentEntries(ctx context.Context, arg ListAgentEnvironmentEntriesParams) ([]AgentEnvironmentEntry, error)
+	ListAgentEnvironmentEntriesByApproval(ctx context.Context, arg ListAgentEnvironmentEntriesByApprovalParams) ([]AgentEnvironmentEntry, error)
 	ListAgentMCPServers(ctx context.Context, orgID pgtype.UUID) ([]AgentMcpServer, error)
 	ListAgentMCPServersOfAgent(ctx context.Context, arg ListAgentMCPServersOfAgentParams) ([]AgentMcpServer, error)
 	ListAgentRemoteAgents(ctx context.Context, orgID pgtype.UUID) ([]AgentRemoteAgent, error)
@@ -1698,6 +1704,8 @@ type Querier interface {
 	SetAgentBudget(ctx context.Context, arg SetAgentBudgetParams) (SetAgentBudgetRow, error)
 	// Replaces the agent's continuation overrides only; the run-limit overrides stay. NULL clears one.
 	SetAgentContinuationLimits(ctx context.Context, arg SetAgentContinuationLimitsParams) error
+	// Links a pending entry to the approval request that a human decides.
+	SetAgentEnvironmentEntryApproval(ctx context.Context, arg SetAgentEnvironmentEntryApprovalParams) error
 	SetAgentEnvironmentLevel(ctx context.Context, arg SetAgentEnvironmentLevelParams) (Agent, error)
 	// Whether an org admin asks for the agent's sandbox to stay up (old issue 315). The operator's per-org cap
 	// decides how many of the requests the reconciler grants. Not a new version.

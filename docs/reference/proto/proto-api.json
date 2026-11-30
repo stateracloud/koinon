@@ -10371,6 +10371,7 @@
       "name": "koinon.gateway.v1alpha1",
       "files": [
         "koinon/gateway/v1alpha1/approval.proto",
+        "koinon/gateway/v1alpha1/environment.proto",
         "koinon/gateway/v1alpha1/state.proto"
       ],
       "services": [
@@ -10386,6 +10387,24 @@
               "description": "RequestApproval records the approval request for exactly this call, or returns the one already\nrecorded for the same call in the same run. The gateway refuses the call with the returned text\n(the agent reads \"approval requested: id=...\"); Koinon's executor sends it once a person approves.\nAny error fails the call closed.",
               "requestType": "koinon.gateway.v1alpha1.RequestApprovalRequest",
               "responseType": "koinon.gateway.v1alpha1.RequestApprovalResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            }
+          ]
+        },
+        {
+          "name": "GatewayEnvironmentService",
+          "fullName": "koinon.gateway.v1alpha1.GatewayEnvironmentService",
+          "file": "koinon/gateway/v1alpha1/environment.proto",
+          "description": "GatewayEnvironmentService is the environment route of Koinon's own gateway (ADR 0129 decision 4): the\ngateway runs the MCP tool environment_request for an agent and asks koinon-api to decide it. koinon-api\nowns the environment spec and the approval tables; the gateway's database login has no right on them. It\nis internal: only a gateway copy calls it, on the listener of the State stream and with the same token.\n\nkoinon-api does not trust the names in the request: it reads the org and the agent itself, and refuses a\nrequest for an agent that is not active.",
+          "deprecated": false,
+          "methods": [
+            {
+              "name": "RequestEnvironment",
+              "description": "RequestEnvironment decides one request for a change of the agent's environment: applied, pending (a\nhuman decides it in the approval flow) or denied with a fixed reason code. Any error fails the call\nclosed.",
+              "requestType": "koinon.gateway.v1alpha1.RequestEnvironmentRequest",
+              "responseType": "koinon.gateway.v1alpha1.RequestEnvironmentResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -10876,6 +10895,60 @@
               "oneof": "",
               "deprecated": false,
               "description": "actors are Koinon's record of the Agent Substrate actors (issue #1386, ADR 0120 amendment item 5):\nthe gateway finds the org and the agent of an actor JWT here, never in the token. An actor that is\nnot here, or a UID that is not equal, is refused."
+            }
+          ]
+        },
+        {
+          "name": "EnvironmentItem",
+          "fullName": "koinon.gateway.v1alpha1.EnvironmentItem",
+          "file": "koinon/gateway/v1alpha1/environment.proto",
+          "description": "EnvironmentItem is the decision on one part of a request (one host pattern, one preset, one tool).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "subject",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "status",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "status is \"applied\", \"pending\" or \"denied\"."
+            },
+            {
+              "name": "reason",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "reason is a fixed reason code (agentenv.Reason), empty for an applied request."
+            },
+            {
+              "name": "detail",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "detail names the offending pattern or name; never a value that looked like a secret."
+            },
+            {
+              "name": "approval_id",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "approval_id is set for a pending item."
             }
           ]
         },
@@ -11578,6 +11651,60 @@
               "oneof": "",
               "deprecated": false,
               "description": "text is what the agent reads, for example \"approval requested: id=...\"."
+            }
+          ]
+        },
+        {
+          "name": "RequestEnvironmentRequest",
+          "fullName": "koinon.gateway.v1alpha1.RequestEnvironmentRequest",
+          "file": "koinon/gateway/v1alpha1/environment.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org is the org slug of the calling agent, as the agent identity names it."
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "agent_id is the calling agent's id (a UUID)."
+            },
+            {
+              "name": "arguments",
+              "number": 3,
+              "type": "bytes",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "arguments is the tool's JSON arguments object, as the agent sent it."
+            }
+          ]
+        },
+        {
+          "name": "RequestEnvironmentResponse",
+          "fullName": "koinon.gateway.v1alpha1.RequestEnvironmentResponse",
+          "file": "koinon/gateway/v1alpha1/environment.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "items",
+              "number": 1,
+              "type": "koinon.gateway.v1alpha1.EnvironmentItem",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },

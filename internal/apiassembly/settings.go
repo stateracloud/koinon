@@ -3,6 +3,7 @@
 package apiassembly
 
 import (
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"time"
 
 	"github.com/stateracloud/koinon/internal/catalog"
@@ -24,6 +25,9 @@ type Settings struct {
 	ClusterDomain string
 	// Namespace is the namespace of the secrets Koinon reads and writes.
 	Namespace string
+	// AgentEnvironment is the platform ceiling of the agent environment requests (ADR 0129 decision 5): the
+	// install config of the chart, never a hard-coded list.
+	AgentEnvironment agentenv.Ceiling
 	// GatewayMCPURL is agentgateway's MCP endpoint as koinon-api reaches it, for approved MCP calls.
 	GatewayMCPURL string
 	// GatewayURL is agentgateway's LLM listener, for the provider echo check.

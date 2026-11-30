@@ -57,6 +57,8 @@ type Service struct {
 	Ceiling func() Ceiling
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// ApprovalTTL is how long a parked request waits for a human; zero means DefaultApprovalTTL.
+	ApprovalTTL time.Duration
 }
 
 func (s Service) ceiling() Ceiling {

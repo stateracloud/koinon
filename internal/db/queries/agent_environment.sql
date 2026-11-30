@@ -35,8 +35,9 @@ ORDER BY e.agent_id, e.created_at, e.id;
 -- name: DecideAgentEnvironmentEntry :one
 -- A human decides a pending entry: active (with an optional expiry) or denied.
 UPDATE agent_environment_entries
-SET state = @state, decided_by = @decided_by, decision_reason = @decision_reason,
-    expires_at = sqlc.narg(expires_at)
+SET state = @state, decided_by = sqlc.narg(decided_by), decision_reason = @decision_reason,
+    expires_at = sqlc.narg(expires_at),
+    scope = COALESCE(sqlc.narg(scope)::text, scope), task_id = COALESCE(sqlc.narg(task_id)::uuid, task_id)
 WHERE org_id = @org_id AND id = @id AND state = 'pending'
 RETURNING *;
 
@@ -56,3 +57,23 @@ RETURNING *;
 SELECT count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'pending') AS pending
 FROM agent_environment_entries
 WHERE org_id = @org_id AND agent_id = @agent_id;
+
+-- name: SetAgentEnvironmentEntryApproval :exec
+-- Links a pending entry to the approval request that a human decides.
+UPDATE agent_environment_entries SET approval_id = @approval_id
+WHERE org_id = @org_id AND id = @id AND state = 'pending';
+
+-- name: ListAgentEnvironmentEntriesByApproval :many
+SELECT * FROM agent_environment_entries
+WHERE org_id = @org_id AND approval_id = @approval_id
+ORDER BY created_at, id;
+
+-- name: ExpireStaleAgentEnvironmentEntries :execrows
+-- A pending entry whose approval ran out (ADR 0049: seven days) or was cancelled never becomes active; it
+-- is ended so that it does not count against the cap of pending entries.
+UPDATE agent_environment_entries e
+SET state = 'revoked', decision_reason = 'approval_expired'
+WHERE e.org_id = @org_id AND e.agent_id = @agent_id AND e.state = 'pending'
+  AND (e.approval_id IS NULL OR EXISTS (
+        SELECT 1 FROM approval_requests a
+        WHERE a.org_id = e.org_id AND a.id = e.approval_id AND a.status NOT IN ('pending', 'approved')));

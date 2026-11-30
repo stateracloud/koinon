@@ -38,9 +38,10 @@ func (q *Queries) CountAgentEnvironmentEntries(ctx context.Context, arg CountAge
 const decideAgentEnvironmentEntry = `-- name: DecideAgentEnvironmentEntry :one
 UPDATE agent_environment_entries
 SET state = $1, decided_by = $2, decision_reason = $3,
-    expires_at = $4
-WHERE org_id = $5 AND id = $6 AND state = 'pending'
-RETURNING org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, decision_reason, decided_by, created_by, created_at, updated_at
+    expires_at = $4,
+    scope = COALESCE($5::text, scope), task_id = COALESCE($6::uuid, task_id)
+WHERE org_id = $7 AND id = $8 AND state = 'pending'
+RETURNING org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, approval_id, decision_reason, decided_by, created_by, created_at, updated_at
 `
 
 type DecideAgentEnvironmentEntryParams struct {
@@ -48,6 +49,8 @@ type DecideAgentEnvironmentEntryParams struct {
 	DecidedBy      pgtype.UUID
 	DecisionReason string
 	ExpiresAt      pgtype.Timestamptz
+	Scope          pgtype.Text
+	TaskID         pgtype.UUID
 	OrgID          pgtype.UUID
 	ID             pgtype.UUID
 }
@@ -59,6 +62,8 @@ func (q *Queries) DecideAgentEnvironmentEntry(ctx context.Context, arg DecideAge
 		arg.DecidedBy,
 		arg.DecisionReason,
 		arg.ExpiresAt,
+		arg.Scope,
+		arg.TaskID,
 		arg.OrgID,
 		arg.ID,
 	)
@@ -75,6 +80,7 @@ func (q *Queries) DecideAgentEnvironmentEntry(ctx context.Context, arg DecideAge
 		&i.Scope,
 		&i.TaskID,
 		&i.ExpiresAt,
+		&i.ApprovalID,
 		&i.DecisionReason,
 		&i.DecidedBy,
 		&i.CreatedBy,
@@ -84,8 +90,32 @@ func (q *Queries) DecideAgentEnvironmentEntry(ctx context.Context, arg DecideAge
 	return i, err
 }
 
+const expireStaleAgentEnvironmentEntries = `-- name: ExpireStaleAgentEnvironmentEntries :execrows
+UPDATE agent_environment_entries e
+SET state = 'revoked', decision_reason = 'approval_expired'
+WHERE e.org_id = $1 AND e.agent_id = $2 AND e.state = 'pending'
+  AND (e.approval_id IS NULL OR EXISTS (
+        SELECT 1 FROM approval_requests a
+        WHERE a.org_id = e.org_id AND a.id = e.approval_id AND a.status NOT IN ('pending', 'approved')))
+`
+
+type ExpireStaleAgentEnvironmentEntriesParams struct {
+	OrgID   pgtype.UUID
+	AgentID pgtype.UUID
+}
+
+// A pending entry whose approval ran out (ADR 0049: seven days) or was cancelled never becomes active; it
+// is ended so that it does not count against the cap of pending entries.
+func (q *Queries) ExpireStaleAgentEnvironmentEntries(ctx context.Context, arg ExpireStaleAgentEnvironmentEntriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, expireStaleAgentEnvironmentEntries, arg.OrgID, arg.AgentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAgentEnvironmentEntry = `-- name: GetAgentEnvironmentEntry :one
-SELECT org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, decision_reason, decided_by, created_by, created_at, updated_at FROM agent_environment_entries WHERE org_id = $1 AND id = $2
+SELECT org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, approval_id, decision_reason, decided_by, created_by, created_at, updated_at FROM agent_environment_entries WHERE org_id = $1 AND id = $2
 `
 
 type GetAgentEnvironmentEntryParams struct {
@@ -108,6 +138,7 @@ func (q *Queries) GetAgentEnvironmentEntry(ctx context.Context, arg GetAgentEnvi
 		&i.Scope,
 		&i.TaskID,
 		&i.ExpiresAt,
+		&i.ApprovalID,
 		&i.DecisionReason,
 		&i.DecidedBy,
 		&i.CreatedBy,
@@ -124,7 +155,7 @@ INSERT INTO agent_environment_entries (org_id, agent_id, kind, source, state, va
                                        expires_at, decision_reason, decided_by, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
         $10, $11, $12, $13)
-RETURNING org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, decision_reason, decided_by, created_by, created_at, updated_at
+RETURNING org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, approval_id, decision_reason, decided_by, created_by, created_at, updated_at
 `
 
 type InsertAgentEnvironmentEntryParams struct {
@@ -175,6 +206,7 @@ func (q *Queries) InsertAgentEnvironmentEntry(ctx context.Context, arg InsertAge
 		&i.Scope,
 		&i.TaskID,
 		&i.ExpiresAt,
+		&i.ApprovalID,
 		&i.DecisionReason,
 		&i.DecidedBy,
 		&i.CreatedBy,
@@ -185,7 +217,7 @@ func (q *Queries) InsertAgentEnvironmentEntry(ctx context.Context, arg InsertAge
 }
 
 const listActiveAgentEnvironmentEntries = `-- name: ListActiveAgentEnvironmentEntries :many
-SELECT e.org_id, e.id, e.agent_id, e.kind, e.source, e.state, e.value, e.purpose, e.scope, e.task_id, e.expires_at, e.decision_reason, e.decided_by, e.created_by, e.created_at, e.updated_at FROM agent_environment_entries e
+SELECT e.org_id, e.id, e.agent_id, e.kind, e.source, e.state, e.value, e.purpose, e.scope, e.task_id, e.expires_at, e.approval_id, e.decision_reason, e.decided_by, e.created_by, e.created_at, e.updated_at FROM agent_environment_entries e
 LEFT JOIN tasks t ON t.org_id = e.org_id AND t.id = e.task_id
 WHERE e.org_id = $1
   AND ($2::uuid IS NULL OR e.agent_id = $2::uuid)
@@ -223,6 +255,7 @@ func (q *Queries) ListActiveAgentEnvironmentEntries(ctx context.Context, arg Lis
 			&i.Scope,
 			&i.TaskID,
 			&i.ExpiresAt,
+			&i.ApprovalID,
 			&i.DecisionReason,
 			&i.DecidedBy,
 			&i.CreatedBy,
@@ -240,7 +273,7 @@ func (q *Queries) ListActiveAgentEnvironmentEntries(ctx context.Context, arg Lis
 }
 
 const listAgentEnvironmentEntries = `-- name: ListAgentEnvironmentEntries :many
-SELECT org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, decision_reason, decided_by, created_by, created_at, updated_at FROM agent_environment_entries
+SELECT org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, approval_id, decision_reason, decided_by, created_by, created_at, updated_at FROM agent_environment_entries
 WHERE org_id = $1 AND agent_id = $2
 ORDER BY created_at, id
 LIMIT 500
@@ -273,6 +306,56 @@ func (q *Queries) ListAgentEnvironmentEntries(ctx context.Context, arg ListAgent
 			&i.Scope,
 			&i.TaskID,
 			&i.ExpiresAt,
+			&i.ApprovalID,
+			&i.DecisionReason,
+			&i.DecidedBy,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentEnvironmentEntriesByApproval = `-- name: ListAgentEnvironmentEntriesByApproval :many
+SELECT org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, approval_id, decision_reason, decided_by, created_by, created_at, updated_at FROM agent_environment_entries
+WHERE org_id = $1 AND approval_id = $2
+ORDER BY created_at, id
+`
+
+type ListAgentEnvironmentEntriesByApprovalParams struct {
+	OrgID      pgtype.UUID
+	ApprovalID pgtype.UUID
+}
+
+func (q *Queries) ListAgentEnvironmentEntriesByApproval(ctx context.Context, arg ListAgentEnvironmentEntriesByApprovalParams) ([]AgentEnvironmentEntry, error) {
+	rows, err := q.db.Query(ctx, listAgentEnvironmentEntriesByApproval, arg.OrgID, arg.ApprovalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentEnvironmentEntry
+	for rows.Next() {
+		var i AgentEnvironmentEntry
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.ID,
+			&i.AgentID,
+			&i.Kind,
+			&i.Source,
+			&i.State,
+			&i.Value,
+			&i.Purpose,
+			&i.Scope,
+			&i.TaskID,
+			&i.ExpiresAt,
+			&i.ApprovalID,
 			&i.DecisionReason,
 			&i.DecidedBy,
 			&i.CreatedBy,
@@ -293,7 +376,7 @@ const revokeAgentEnvironmentEntry = `-- name: RevokeAgentEnvironmentEntry :one
 UPDATE agent_environment_entries
 SET state = 'revoked', decided_by = $1, decision_reason = $2
 WHERE org_id = $3 AND id = $4 AND state IN ('pending', 'active')
-RETURNING org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, decision_reason, decided_by, created_by, created_at, updated_at
+RETURNING org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, approval_id, decision_reason, decided_by, created_by, created_at, updated_at
 `
 
 type RevokeAgentEnvironmentEntryParams struct {
@@ -323,6 +406,7 @@ func (q *Queries) RevokeAgentEnvironmentEntry(ctx context.Context, arg RevokeAge
 		&i.Scope,
 		&i.TaskID,
 		&i.ExpiresAt,
+		&i.ApprovalID,
 		&i.DecisionReason,
 		&i.DecidedBy,
 		&i.CreatedBy,
@@ -330,6 +414,23 @@ func (q *Queries) RevokeAgentEnvironmentEntry(ctx context.Context, arg RevokeAge
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const setAgentEnvironmentEntryApproval = `-- name: SetAgentEnvironmentEntryApproval :exec
+UPDATE agent_environment_entries SET approval_id = $1
+WHERE org_id = $2 AND id = $3 AND state = 'pending'
+`
+
+type SetAgentEnvironmentEntryApprovalParams struct {
+	ApprovalID pgtype.UUID
+	OrgID      pgtype.UUID
+	ID         pgtype.UUID
+}
+
+// Links a pending entry to the approval request that a human decides.
+func (q *Queries) SetAgentEnvironmentEntryApproval(ctx context.Context, arg SetAgentEnvironmentEntryApprovalParams) error {
+	_, err := q.db.Exec(ctx, setAgentEnvironmentEntryApproval, arg.ApprovalID, arg.OrgID, arg.ID)
+	return err
 }
 
 const setAgentEnvironmentLevel = `-- name: SetAgentEnvironmentLevel :one

@@ -2483,7 +2483,7 @@ Tier is a scope's risk tier (ADR 0008).
 
 ## koinon.gateway.v1alpha1
 
-Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/state.proto`
+Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/state.proto`
 
 ### Service GatewayApprovalService
 
@@ -2499,6 +2499,20 @@ agent's allowance and the published tool itself, and refuses a call that does no
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | RequestApproval | `koinon.gateway.v1alpha1.RequestApprovalRequest` | `koinon.gateway.v1alpha1.RequestApprovalResponse` | - | RequestApproval records the approval request for exactly this call, or returns the one already recorded for the same call in the same run. The gateway refuses the call with the returned text (the agent reads "approval requested: id=..."); Koinon's executor sends it once a person approves. Any error fails the call closed. |
+
+### Service GatewayEnvironmentService
+
+GatewayEnvironmentService is the environment route of Koinon's own gateway (ADR 0129 decision 4): the
+gateway runs the MCP tool environment_request for an agent and asks koinon-api to decide it. koinon-api
+owns the environment spec and the approval tables; the gateway's database login has no right on them. It
+is internal: only a gateway copy calls it, on the listener of the State stream and with the same token.
+
+koinon-api does not trust the names in the request: it reads the org and the agent itself, and refuses a
+request for an agent that is not active.
+
+| Method | Request | Response | Streaming | Description |
+| --- | --- | --- | --- | --- |
+| RequestEnvironment | `koinon.gateway.v1alpha1.RequestEnvironmentRequest` | `koinon.gateway.v1alpha1.RequestEnvironmentResponse` | - | RequestEnvironment decides one request for a change of the agent's environment: applied, pending (a human decides it in the approval flow) or denied with a fixed reason code. Any error fails the call closed. |
 
 ### Service GatewayStateService
 
@@ -2618,6 +2632,18 @@ route file. A route that fails to load closes all org routes; it never opens one
 | routes | 1 | `koinon.gateway.v1alpha1.EgressRoute` | repeated |  |  |
 | credentials | 2 | `koinon.gateway.v1alpha1.EgressCredential` | repeated |  | credentials say where the gateway reads each credential that a route names, and how it sends it (#1086 part C). A route whose credential is not here is refused (503 credential_unavailable). |
 | actors | 3 | `koinon.gateway.v1alpha1.EgressActor` | repeated |  | actors are Koinon's record of the Agent Substrate actors (issue #1386, ADR 0120 amendment item 5): the gateway finds the org and the agent of an actor JWT here, never in the token. An actor that is not here, or a UID that is not equal, is refused. |
+
+### Message EnvironmentItem
+
+EnvironmentItem is the decision on one part of a request (one host pattern, one preset, one tool).
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| subject | 1 | `string` | singular |  |  |
+| status | 2 | `string` | singular |  | status is "applied", "pending" or "denied". |
+| reason | 3 | `string` | singular |  | reason is a fixed reason code (agentenv.Reason), empty for an applied request. |
+| detail | 4 | `string` | singular |  | detail names the offending pattern or name; never a value that looked like a secret. |
+| approval_id | 5 | `string` | singular |  | approval_id is set for a pending item. |
 
 ### Message Key
 
@@ -2759,6 +2785,20 @@ RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decis
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | text | 1 | `string` | singular |  | text is what the agent reads, for example "approval requested: id=...". |
+
+### Message RequestEnvironmentRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org | 1 | `string` | singular |  | org is the org slug of the calling agent, as the agent identity names it. |
+| agent_id | 2 | `string` | singular |  | agent_id is the calling agent's id (a UUID). |
+| arguments | 3 | `bytes` | singular |  | arguments is the tool's JSON arguments object, as the agent sent it. |
+
+### Message RequestEnvironmentResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| items | 1 | `koinon.gateway.v1alpha1.EnvironmentItem` | repeated |  |  |
 
 ### Message StateUpdate
 
