@@ -38,6 +38,7 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -1428,9 +1429,10 @@ type prepFailures struct {
 }
 
 // backendDown reports whether err says that the backend (or its provisioner) is not reachable, so that a call
-// for another org would fail the same way. Only an error of the backend call itself counts (backendCallError):
-// a deadline of a per-org step (the org's LimitRange in its namespace, a database read) or of a wait behind
-// another caller's call in progress says nothing about the other orgs, so it stays with its org.
+// for another org would fail the same way. Only an error of the backend call itself counts (backendCallError),
+// also for a caller that waited for another caller's call while that call was in the backend: a deadline of a
+// per-org step (the org's LimitRange in its namespace, a database read), or of a wait behind one, says nothing
+// about the other orgs, so it stays with its org.
 func backendDown(err error) bool {
 	var call *backendCallError
 	if !errors.As(err, &call) {
@@ -1488,6 +1490,9 @@ type wsCall struct {
 	err  error
 	// ctxEnded says the call failed because the context of its caller ended, not because of the backend.
 	ctxEnded bool
+	// inBackend is true while the call waits in the backend's EnsureWorkspace (not in a database or LimitRange step).
+	// A waiter whose bound ends then has waited for the backend, so its error counts in backendDown.
+	inBackend atomic.Bool
 }
 
 // ensureWorkspace makes sure the org's workspace exists, once per pass. It holds wsMu only to read and write the
@@ -1511,7 +1516,7 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 			}
 			r.wsCalls[org.ID.Bytes] = c
 			r.wsMu.Unlock()
-			name, err := r.ensureWorkspaceCall(ctx, org)
+			name, err := r.ensureWorkspaceCall(ctx, org, c)
 			r.wsMu.Lock()
 			delete(r.wsCalls, org.ID.Bytes)
 			if err == nil {
@@ -1525,7 +1530,13 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 		r.wsMu.Unlock()
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("reconciler: ensure workspace of org %s: wait for the call in progress: %w", org.Slug, ctx.Err())
+			err := ctx.Err()
+			if c.inBackend.Load() {
+				// The call in progress waits in the backend: this wait is a backend call that did not answer in
+				// the bound, as for a call of its own (backendDown). A wait behind a per-org step stays per org.
+				err = &backendCallError{err: err}
+			}
+			return "", fmt.Errorf("reconciler: ensure workspace of org %s: wait for the call in progress: %w", org.Slug, err)
 		case <-c.done:
 		}
 		if c.err == nil {
@@ -1534,20 +1545,17 @@ func (r *Reconciler) ensureWorkspace(ctx context.Context, org store.ListOrgsToRe
 			r.wsMu.Unlock()
 			return c.name, nil
 		}
-		if !c.ctxEnded {
+		// The error of the call says which step failed (backendCallError for the backend call), so a waiter gets it
+		// as it is.
+		if !c.ctxEnded || ctx.Err() != nil {
 			return "", c.err
-		}
-		if ctx.Err() != nil {
-			// The call failed because its caller's context ended, and this wait ended too: the error is the
-			// wait's, not a backend answer (backendDown must not take it as one).
-			return "", fmt.Errorf("reconciler: ensure workspace of org %s: wait for the call in progress: %w", org.Slug, ctx.Err())
 		}
 	}
 }
 
 // ensureWorkspaceCall is the work of ensureWorkspace for one org: the backend call and the records after it. It
 // takes no lock across a call.
-func (r *Reconciler) ensureWorkspaceCall(ctx context.Context, org store.ListOrgsToReconcileRow) (string, error) {
+func (r *Reconciler) ensureWorkspaceCall(ctx context.Context, org store.ListOrgsToReconcileRow, c *wsCall) (string, error) {
 	name := r.workspaceOf(org.ID.Bytes)
 	recorded, err := r.q.GetOrgWorkspace(ctx, org.ID)
 	switch {
@@ -1562,7 +1570,9 @@ func (r *Reconciler) ensureWorkspaceCall(ctx context.Context, org store.ListOrgs
 	case !errors.Is(err, pgx.ErrNoRows):
 		return "", fmt.Errorf("reconciler: read workspace of org %s: %w", org.Slug, err)
 	}
+	c.inBackend.Store(true)
 	ws, err := r.backend.EnsureWorkspace(ctx, name, ownerLabels(org.ID, pgtype.UUID{}))
+	c.inBackend.Store(false)
 	if err != nil {
 		return "", fmt.Errorf("reconciler: ensure workspace of org %s: %w", org.Slug, &backendCallError{err: err})
 	}
