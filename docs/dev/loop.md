@@ -85,9 +85,9 @@ and a context named `kind-koinon-foo`. A fresh `tilt ci` takes about a minute wi
 
 None of the three authenticates, and `kind-registry` accepts pushes from anything on the kind network, which
 includes every pod (the nodes are on it). That is fine for a disposable dev or CI cluster and is why this
-setup is not for anything else. What is tested: a sandbox cannot connect to them, by name or by address on the
-kind network (the escape case "cannot reach the kind local registry or its caches", whose targets
-`test/escape/kind.sh` reads from Docker, so the e2e's escape step runs it). The platform's own pods can reach
+setup is not for anything else. An actor cannot connect to them: its egress policy allows the Koinon gateway and nothing else
+(ADR 0120). No spec reaches them from an actor on kind; the escape case that did ran on the OpenShell driver
+(removed in #1094, see `docs/dev/escape-substrate.md`). The platform's own pods can reach
 them; nothing tests or prevents that.
 
 The registries outlive the cluster (`make dev-kind-down` keeps them, so the next cluster starts warm).

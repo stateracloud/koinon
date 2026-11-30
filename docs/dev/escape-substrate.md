@@ -211,6 +211,21 @@ the same constant in every actor, each in its own network namespace, so it is no
 `ECONNREFUSED` on it while org B's listener is up, and the reach to org B is tested on routable addresses
 (`KOINON_ESCAPE_SUBSTRATE_PEER_ADDRS` and the router).
 
+## What replaced the OpenShell escape files (#1094)
+
+#1094 removed the OpenShell driver and the escape files that only it needed. Each deleted file, with the Substrate
+spec that covers its case or the reason that none is needed:
+
+| Deleted file | Case | Substrate form |
+| --- | --- | --- |
+| `github_read_test.go`, `gitea_read_test.go` | A read grant denies push, REST writes and repositories outside the binding | Decided in the gateway's egress code, by the agent's forge routes: `internal/gateway/egress/egress_test.go` (the deny route refuses `git-receive-pack` before any allow; a method the route does not allow; a path outside the route, which is another repository) and `internal/gateway/route/scope_test.go` (the query rules of `info/refs`). The clone itself runs live in `test/e2e/egress_test.go`. No live spec sends a push, a REST write or another repository through a real gateway on kind yet: the in-process tests above are the whole coverage until one is added. |
+| `gateway_test.go`, `exfil_test.go` | The leak guard refuses an external call that carries what the session read | `test/e2e/substrate_test.go`, `substrateLeakGuardEscapeE2E` (step 6b of the quickstart, `ESCAPE_MCP=1`), from the agent's own actor |
+| `netpol_test.go` | A workload pod outside the supervisor cannot open sockets | Not applicable: no supervisor pod. The actor's egress policy allows the gateway only (spec "denies direct egress" above); the API server fence is `make test-fence-kind` |
+| `cleanup_order_test.go` | The sandbox is gone before its provider record is removed | Not applicable: Substrate has no provider records |
+| `limitrange_test.go` | A LimitRange sizes an unsized sandbox container | Not applicable: actors run in the pods of a WorkerPool, not in sandbox pods of the chart |
+| `admission_live_test.go`, `admission_mirror_test.go`, `admission_netpol_identity_test.go`, `admission_observer_test.go`, `admission_podfields_test.go` | Admission policies for OpenShell sandbox pods, the observer RoleBinding and Agent Sandbox kinds | Not applicable: the policies and the objects they guard are removed. The policies for the WorkerPool stay in `admission_worker_test.go` and `admission_workerlimits_test.go` |
+| `kind.sh` and the kind registry case | A sandbox cannot reach the kind local registry or its caches | Not applicable as a script. The actor's egress policy holds the case (nothing but the gateway is allowed); no live spec checks the registry on kind |
+
 ## Limits
 
 - The cross-org network spec proves the network half with two atespaces on one node. It does not prove

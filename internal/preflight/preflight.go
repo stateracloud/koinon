@@ -32,13 +32,10 @@ import (
 
 // Supported prerequisite versions.
 const (
-	// AgentSandboxAPIVersion is the agents.x-k8s.io version Koinon's objects use.
-	AgentSandboxAPIVersion = "v1beta1"
 	// CNPGAPIVersion is the postgresql.cnpg.io version of the chart's Cluster.
 	CNPGAPIVersion = "v1"
 
-	sandboxCRD = "sandboxes.agents.x-k8s.io"
-	cnpgCRD    = "clusters.postgresql.cnpg.io"
+	cnpgCRD = "clusters.postgresql.cnpg.io"
 )
 
 // AgentgatewayAPIVersion is the agentgateway.dev version Koinon's objects use, and

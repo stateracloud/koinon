@@ -4,7 +4,7 @@
 // `run=<id> url=<url>` (issue 1488). It replaces the chain `gh workflow run ... && sleep && gh run list`,
 // which the sleep hook refuses and which can pick the wrong run.
 //
-//	e2edispatch --ref REF [--suite go|web|drill] [--backup-restore] [--stories]
+//	e2edispatch --ref REF [--suite go|drill] [--backup-restore] [--stories]
 //	            [--commit SHA --bisect-id ID] [--timeout 2m] [--dry-run]
 //
 // It finds the run in this order: the run URL that `gh workflow run` prints (newer gh and GitHub
@@ -83,7 +83,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.SetOutput(stderr)
 	var o options
 	fs.StringVar(&o.ref, "ref", "", "the branch or tag to run the workflow on (required)")
-	fs.StringVar(&o.suite, "suite", "go", "go, web or drill")
+	fs.StringVar(&o.suite, "suite", "go", "go or drill")
 	fs.BoolVar(&o.backupRestore, "backup-restore", false, "also run the backup-and-restore step (go suite only)")
 	fs.BoolVar(&o.stories, "stories", false, "also run the story suite (go suite only)")
 	fs.StringVar(&o.commit, "commit", "", "run on this full commit sha instead of the ref (hack/e2e-bisect.sh)")
@@ -99,8 +99,10 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	case o.ref == "":
 		return o, errors.New("--ref is required")
-	case o.suite != "go" && o.suite != "web" && o.suite != "drill":
-		return o, fmt.Errorf("--suite must be go, web or drill, not %q", o.suite)
+	case o.suite == "web":
+		return o, errors.New("--suite web has no Substrate leg yet (the Substrate leg of the browser e2e: #TBD)")
+	case o.suite != "go" && o.suite != "drill":
+		return o, fmt.Errorf("--suite must be go or drill, not %q", o.suite)
 	case (o.backupRestore || o.stories) && o.suite != "go":
 		return o, errors.New("--backup-restore and --stories need --suite go")
 	case o.bisectID != "" && o.commit == "":

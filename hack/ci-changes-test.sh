@@ -157,9 +157,7 @@ expect "go chartsmoke harnesses" templates/agent.yaml
 expect "go harnesses opencodeplugin" harnesses/opencode/Dockerfile
 expect "go harnesses" test/harnesses/contract_test.go
 expect "go harnesses" hack/harness-tag.sh
-expect "harnesses" hack/probe-tag.sh
 expect "" hack/harness-repro-check.sh # its own advisory workflow (harness-repro.yml), not a ci.yml job
-expect "go harnesses" hack/spike/probe/Dockerfile
 # Negative: a package neither suite imports.
 expect "go" internal/zzz-not-imported/x.go
 
@@ -242,8 +240,6 @@ expect_gates "" docs/dev/ci-rules.md # a docs-only change does not
 expect_gates "vuln shell scripts" hack/govulncheck.sh # the check itself
 expect_gates "vuln shell scripts" .github/workflows/govulncheck.yml
 expect_gates "vuln shell scripts" hack/versions.env # accepted cost: every tool bump runs govulncheck
-expect_gates "scripts" hack/spike/approver/go.mod # nested spike modules are not scanned
-expect_gates "scripts" hack/spike/approver/go.sum
 expect_gates "shell scripts" hack/govulncheck-test.sh
 expect_gates "shell scripts" docs/design.md hack/ship.sh # the union: one trigger is enough
 # fuzz (#684): the fuzzed packages and the script, not every Go file.

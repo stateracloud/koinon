@@ -8,8 +8,7 @@
 //
 // Two tiers of rules:
 //
-//   - Always, at every level including full: Koinon gateway keys (kgw_...) and the OpenShell
-//     placeholder that stands for one in a sandbox, Authorization and cookie header values,
+//   - Always, at every level including full: Koinon gateway keys (kgw_...), Authorization and cookie header values,
 //     bearer tokens, JWT-shaped strings, vendor API key shapes (the rule set of gitleaks, pinned
 //     by version; see gitleaks.go), and the verbatim values
 //     of the org's known secrets (its secret store and provider records, passed in as a Secrets set).
@@ -73,26 +72,25 @@ type Kind string
 
 // The kinds. A replacement reads [redacted:<kind>].
 const (
-	KindSecret      Kind = "secret"      // verbatim value of a known org secret
-	KindGatewayKey  Kind = "gateway-key" // kgw_...
-	KindPlaceholder Kind = "placeholder" // openshell:resolve:env:NAME
-	KindAuthHeader  Kind = "auth-header" // Authorization and similar header values
-	KindCookie      Kind = "cookie"      // Cookie and Set-Cookie header values
-	KindBearer      Kind = "bearer"      // Bearer <token>
-	KindJWT         Kind = "jwt"
-	KindAPIKey      Kind = "api-key" // well-known vendor key shapes
-	KindEmail       Kind = "email"
-	KindPhone       Kind = "phone"
-	KindIBAN        Kind = "iban"
-	KindCard        Kind = "card"
-	KindToken       Kind = "token"       // high-entropy token
-	KindPrivateKey  Kind = "private-key" // a PEM private key block
-	KindCredential  Kind = "credential"  // the value of a key named password, token, secret ...
+	KindSecret     Kind = "secret"      // verbatim value of a known org secret
+	KindGatewayKey Kind = "gateway-key" // kgw_...
+	KindAuthHeader Kind = "auth-header" // Authorization and similar header values
+	KindCookie     Kind = "cookie"      // Cookie and Set-Cookie header values
+	KindBearer     Kind = "bearer"      // Bearer <token>
+	KindJWT        Kind = "jwt"
+	KindAPIKey     Kind = "api-key" // well-known vendor key shapes
+	KindEmail      Kind = "email"
+	KindPhone      Kind = "phone"
+	KindIBAN       Kind = "iban"
+	KindCard       Kind = "card"
+	KindToken      Kind = "token"       // high-entropy token
+	KindPrivateKey Kind = "private-key" // a PEM private key block
+	KindCredential Kind = "credential"  // the value of a key named password, token, secret ...
 )
 
 // Kinds lists every kind, for tests and metric pre-registration.
 var Kinds = []Kind{
-	KindSecret, KindGatewayKey, KindPlaceholder, KindAuthHeader, KindCookie, KindBearer,
+	KindSecret, KindGatewayKey, KindAuthHeader, KindCookie, KindBearer,
 	KindJWT, KindAPIKey, KindEmail, KindPhone, KindIBAN, KindCard, KindToken, KindPrivateKey, KindCredential,
 }
 

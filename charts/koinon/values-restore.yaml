@@ -4,8 +4,7 @@
 # ADR 0107, ADR 0109). Use it with your own values file after it, so yours win:
 #
 #   helm install <release> koinon/koinon -n <namespace> --create-namespace \
-#     -f values-restore.yaml -f my-values.yaml \
-#     --set openshell.address=<gateway host:port> --set openshell.clientTLSSecret=<client TLS Secret>
+#     -f values-restore.yaml -f my-values.yaml
 #
 # Then follow the backup and restore guide (test/e2e/commands/backup-restore.e1 shows its commands, with
 # NS=<namespace> REL=<release>). The install starts held: nothing acts outward until you release it.

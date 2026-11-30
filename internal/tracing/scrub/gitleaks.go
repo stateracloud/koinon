@@ -22,7 +22,7 @@ import (
 //
 // What stays ours is what gitleaks does not model for a trace: exact matching of the org's own
 // secrets in every encoding, JSON-aware cleaning, header and credential key names, PEM and JWT,
-// Koinon's own key shape (kgw_) and the OpenShell placeholder, and the false-positive exemptions.
+// Koinon's own key shape (kgw_), and the false-positive exemptions.
 
 // gitleaksExcluded lists rules of the pinned set that are not applied, with the reason.
 var gitleaksExcluded = map[string]string{

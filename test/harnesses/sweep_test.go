@@ -13,9 +13,8 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
 
-// koinon-agentd's sweep script (internal/agentd/sweep.sh) on four PID 1s: the OpenShell
-// supervisor, whose first child is the sandbox's main process; the Substrate guest front,
-// whose PID 1 is; the contract suite's stand-in, whose PID 1 is; and one it does not know,
+// koinon-agentd's sweep script (internal/agentd/sweep.sh) on three PID 1s: the Substrate guest front,
+// whose PID 1 is the main process; the contract suite's stand-in, whose PID 1 is; and one it does not know,
 // where it must end nothing.
 var _ = Describe("koinon-agentd's sandbox sweep", func() {
 	var script string
@@ -54,19 +53,6 @@ var _ = Describe("koinon-agentd's sandbox sweep", func() {
 		_, _, code := tryExec(ctx, name, "grep", "-qE", `^State:\s+[^Z]`, "/proc/"+pid+"/status")
 		return code == 0
 	}
-
-	It("keeps the OpenShell supervisor's main process and ends the rest", func(ctx SpecContext) {
-		// PID 1 named openshell-sandbox, with the main process (sleep) as its first child.
-		name, job := container(ctx, `cp /bin/dash /tmp/openshell-sandbox && exec /tmp/openshell-sandbox -c "sleep 100000 & wait"`)
-		main := strings.TrimSpace(docker(ctx, "exec", name, "sh", "-c",
-			`for d in /proc/[0-9]*; do grep -q '^PPid:\s*1$' $d/status && grep -q sleep $d/comm && echo ${d#/proc/}; done; true`))
-		stdout, stderr, code := tryExec(ctx, name, "/bin/sh", "-c", script, "sweep")
-		Expect(code).To(BeZero(), stderr)
-		Expect(stdout).To(ContainSubstring("main: " + main + "\n"))
-		Expect(stdout).To(MatchRegexp(`ended: .*\b` + job + `\b`))
-		Expect(running(ctx, name, main)).To(BeTrue(), "the main process runs")
-		Expect(running(ctx, name, job)).To(BeFalse(), "the job is ended")
-	})
 
 	It("keeps the Substrate guest front's PID 1 and ends the rest", func(ctx SpecContext) {
 		// PID 1 named koinon-guest-front, with a child (an exec the front started) beside the job.

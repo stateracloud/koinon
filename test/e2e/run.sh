@@ -78,8 +78,9 @@ KEEP=${KEEP:-0}
 SUITE=${SUITE:-go}
 case "$SUITE" in go | web) ;; *) echo "SUITE must be go or web" >&2; exit 2 ;; esac
 # The browser suite and the upgrade e2e have no Substrate leg yet (#1094 removed the OpenShell leg they ran on).
-[[ $SUITE != web ]] || { echo "SUITE=web has no Substrate leg yet: #1094 removed the OpenShell driver it ran on" >&2; exit 2; }
-[[ -z ${UPGRADE_FROM:-} ]] || { echo "UPGRADE_FROM has no Substrate leg yet: #1094 removed the OpenShell driver it ran on" >&2; exit 2; }
+# Exit condition: the Substrate leg of both, tracked in #TBD. Remove these two lines when it lands.
+[[ $SUITE != web ]] || { echo "SUITE=web has no Substrate leg yet (#TBD)" >&2; exit 2; }
+[[ -z ${UPGRADE_FROM:-} ]] || { echo "UPGRADE_FROM has no Substrate leg yet (#TBD)" >&2; exit 2; }
 SKIP_UP=${SKIP_UP:-0}
 SKIP_BUILD=${SKIP_BUILD:-0}
 # The quickstart's port-forward block (docs) uses 8080; run.sh checks that this port is free.

@@ -260,7 +260,7 @@ after the driver: it runs the commands of `test/e2e/commands/backup-restore.e1` 
 `make test-e2e-kind` and `make test-e2e-kind-substrate` (`test/e2e/run.sh`) run the quickstart pass on kind. Substrate is
 the only driver since #1094 (the `DRIVER` option and the OpenShell run are gone). The run uses the gVisor class (tier `dev`;
 a standard runner has no KVM, ADR 0119 D10). `SUITE=web` and `UPGRADE_FROM` have no Substrate leg yet and refuse to run
-(follow-up of #1094). The steps that are special to Substrate:
+(#TBD). The steps that are special to Substrate:
 
 - `kind/up.sh` makes the cluster with kube-network-policies and CloudNativePG only.
 - `kind/substrate.sh harness` builds the substrate overlay of the harness image (guest front and launcher) and pushes it as
@@ -287,15 +287,14 @@ entrypoint, so the overlay's guest-front entrypoint does not get in the way. The
 
 The leg is advisory (a comment in `hack/ci-required.txt`, not a listed name: it is a driver of the `quickstart` job and
 runs on dispatch only). Issue #1091 is done when the quickstart and the contract suite on the overlay image are green on
-this leg, the `harnesses` job is green and the leg is listed as advisory. Not covered here: the missing-image step
-(skipped until its Substrate form is proven). Two specs cover the security of the actor (#1428, `test/e2e/substrate_test.go`):
+this leg, the `harnesses` job is green and the leg is listed as advisory. The missing-image step (spec 9 of the quickstart, issue #1534) runs on this leg: a digest-pinned harness image that is not in the registry, a 2-minute sandbox wait cap, and the cause `image_pull` read from the actor in `run.failed`. Two specs cover the security of the actor (#1428, `test/e2e/substrate_test.go`):
 step 8 checks that every WorkerPool runs the `gvisor` class only, and that the agent's shell in the actor of a run reads a
 gVisor kernel (`uname -r` ends in `-gvisor`) and the launcher's controls (uid 10001, `NoNewPrivs` 1, `Seccomp` 2, `CapEff` 0);
-step 6b runs the leak guard escape case as a raw MCP client in that actor (`ESCAPE_MCP=1`, see the leak guard cases above). The CI wiring is already in `e2e-kind.yml` as the `driver` dispatch input; the leg
+step 6b runs the leak guard escape case as a raw MCP client in that actor (`ESCAPE_MCP=1`, see the leak guard cases above). The CI wiring is `e2e-kind.yml` itself: Substrate is its only driver; the leg
 becomes a required leg at the switch (#1093, no soak).
 
 The restore drill of this leg is the home restore drill (#1090 part 3): `BACKUP_RESTORE=1 make test-e2e-kind-substrate`,
-or a dispatch with `driver=substrate` and `backup_restore=true`. After the quickstart pass, `test/e2e/run.sh` runs the
+or a dispatch with `backup_restore=true`. After the quickstart pass, `test/e2e/run.sh` runs the
 spec `test/e2e/home_restore_test.go` (label `home-restore`). It starts the S3 server of the ADR 0109 drill in the fakes
 namespace and turns home checkpoints on with `helm upgrade --reuse-values` (idle timeout 2m, archive delay 1m). An agent
 writes a marker into its home, goes idle, takes its stop checkpoint and is archived: the actor and its durable directory
@@ -305,6 +304,8 @@ upload path, records `run.home_restored` with `verified: true`, loads the task's
 database and keys drill (`test/e2e/backup-restore.sh`) does not run on this leg yet.
 
 ### The N-1 to N upgrade e2e (issue #519)
+
+This e2e has no Substrate leg yet: `test/e2e/run.sh` refuses `UPGRADE_FROM` with exit 2 until the leg exists (#TBD). The text below describes the script as it was; the same follow-up covers the browser suite (`SUITE=web`).
 
 `UPGRADE_FROM=<release tag> make test-e2e-kind` (for example `UPGRADE_FROM=v0.1.0-rc.27`, `SUITE=go`) runs
 `test/e2e/upgrade.sh` instead of the quickstart pass. The script installs that release from its published chart and
@@ -360,6 +361,8 @@ source's executor is recovered by the target; the report has its own `dbosRecove
 waits about 5 minutes for the source to archive an idle agent (`reconciler.idleTimeout: 2m`, `archiveAfter: 1m`).
 
 Status after #1094: `test/drill/run.sh` stops with exit 1 on a kind cluster it makes (`DRILL_SUBSTRATE_READY=1` is for the redesign), because the OpenShell topology it ran on is gone and two installs would share one Substrate control plane (#1558, #1565). The drill needs its own Substrate topology: that redesign is a follow-up.
+
+Release consequence: `hack/release-gate.sh` needs a green `drill-result.json` for the commit of every tag, so no rc or final tag can pass the gate while the drill stops here. #1094 must land after #1565, or the maintainer decides how the gate treats the drill until then. The nightly `drill` job is red until #1565 lands.
 
 Phase 3 (#518, reshaped by #1039) is the profile and the release gate. A topology file has a `profile` (`kind` for
 project CI, or `cluster` for a real cluster of your own), and `drill-result.json` carries a summary of the topology:

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-10-29
 area: runtime-sandbox
 tags: [sandbox, openshell, kubernetes, metrics]
@@ -8,7 +8,7 @@ relates: ["0002", "0023", "0061"]
 ---
 # 0078. Sandbox observer: get-only reads of sandbox pods to explain why a sandbox never became ready
 
-- Status: Accepted (delivery in rc.7)
+- Status: Superseded by [0119](0119-agent-substrate-execution-layer.md) (was: Accepted (delivery in rc.7))
 - Amended by: [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer)
 - Date: 2026-10-29
 - Area: runtime-sandbox
@@ -257,8 +257,12 @@ CONNECT policies of this release.
 
 Note (2026-11-07): private infrastructure detail removed; maintainer decision 2026-11-07.
 
-## Amendment (2026-11-30, issue #1094): the OpenShell driver is removed
+## Amendment (2026-11-30, issue #1094): superseded, the actor reports the cause
 
-The OpenShell driver, its pinned OpenShell and Agent Sandbox versions, and the objects that only it created are removed
-from the chart, the installer and the preflight. This ADR describes the first driver and is history. The pins of
-Substrate are in `release/versions.yaml` and ADR 0119.
+[0119](0119-agent-substrate-execution-layer.md) supersedes this ADR. The reconciler no longer reads sandbox pods:
+the observer, its RoleBinding, the chart ClusterRole, the admission policy for it and `sandboxObserver.enabled` are
+removed. The Substrate driver names the cause of a sandbox that never became ready from the state and the message of the
+actor (`Observe` in `internal/execution/substrate/phase.go`). The wait causes (`image_pull` and the others), the
+`sandboxCause` field of `run.failed` and the metric `koinon_agentd_sandbox_wait_cap_total` stay. The quickstart e2e
+checks the cause `image_pull` for a digest-pinned image that does not exist (spec 9, `test/e2e/quickstart_test.go`).
+This text is history.

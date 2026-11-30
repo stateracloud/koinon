@@ -76,9 +76,9 @@ var _ = Describe("e2edispatch", func() {
 	It("takes the run URL that gh workflow run prints", func() {
 		gh.lists = [][]Run{{{ID: 5, CreatedAt: t0.Add(-time.Hour)}}}
 		gh.dispatchOut = "✓ Created workflow_dispatch event for e2e-kind.yml at main\n" + url("777") + "\n"
-		Expect(do("--ref", "main", "--suite", "web")).To(Equal(0))
+		Expect(do("--ref", "main", "--suite", "go")).To(Equal(0))
 		Expect(stdout.String()).To(Equal("run=777 url=" + url("777") + "\n"))
-		Expect(gh.calls).To(ContainElement("workflow run e2e-kind.yml --ref main -f suite=web"))
+		Expect(gh.calls).To(ContainElement("workflow run e2e-kind.yml --ref main -f suite=go"))
 	})
 
 	It("passes every input", func() {
@@ -161,7 +161,8 @@ var _ = Describe("e2edispatch", func() {
 		},
 		Entry("no ref"),
 		Entry("an unknown suite", "--ref", "main", "--suite", "lab"),
-		Entry("backup-restore outside the go suite", "--ref", "main", "--suite", "web", "--backup-restore"),
+		Entry("the web suite, which has no Substrate leg", "--ref", "main", "--suite", "web"),
+		Entry("backup-restore outside the go suite", "--ref", "main", "--suite", "drill", "--backup-restore"),
 		Entry("stories outside the go suite", "--ref", "main", "--suite", "drill", "--stories"),
 		Entry("a bisect id without a commit", "--ref", "main", "--bisect-id", "1"),
 		Entry("an argument", "--ref", "main", "extra"),

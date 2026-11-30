@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-10-28
 area: install-operations
 tags: [install, openshell, helm-chart, release]
@@ -8,7 +8,7 @@ relates: ["0027", "0048", "0061", "0075", "0076"]
 ---
 # 0077. Koinon pins OpenShell and Agent Sandbox per release, and ships an installer
 
-- Status: Accepted (delivery after v0.1.0, in v0.1.x)
+- Status: Superseded by [0119](0119-agent-substrate-execution-layer.md) (was: Accepted (delivery after v0.1.0, in v0.1.x))
 - Amended by: [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer)
 - Date: 2026-10-28
 - Area: install-operations
@@ -318,8 +318,10 @@ The decisions above are unchanged. The text and the verification below describe 
 - https://github.com/kubernetes-sigs/agent-sandbox/tree/v1.0.7/helm
 - [`test/e2e/kind/up.sh`](../../test/e2e/kind/up.sh)
 
-## Amendment (2026-11-30, issue #1094): the OpenShell driver is removed
+## Amendment (2026-11-30, issue #1094): superseded, the OpenShell driver is removed
 
-The OpenShell driver, its pinned OpenShell and Agent Sandbox versions, and the objects that only it created are removed
-from the chart, the installer and the preflight. This ADR describes the first driver and is history. The pins of
-Substrate are in `release/versions.yaml` and ADR 0119.
+[0119](0119-agent-substrate-execution-layer.md) supersedes this ADR. The OpenShell driver is removed, and with it the
+pins of OpenShell and Agent Sandbox in `release/versions.yaml`, the vendored Agent Sandbox chart, the OpenShell parts of
+the installer and the preflight. What stays of the two install paths (`helm install` in a documented order, and a CLI
+that runs only those steps) is `koinon-api substrate install` and `docs/dev/substrate-install.md`. The pins of Substrate
+are in `release/versions.yaml`. This text is history.

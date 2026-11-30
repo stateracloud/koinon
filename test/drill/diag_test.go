@@ -44,8 +44,6 @@ var _ = JustAfterEach(func() {
 			section("logs "+ns+" "+p, out, err)
 		}
 	}
-	out, err := kube.Kubectl(ctx, "get", "sandboxes.agents.x-k8s.io", "-A", "-o", "wide")
-	section("sandboxes", out, err)
 	if src.in.Namespace != "" {
 		for _, q := range []string{
 			"SELECT to_jsonb(r) FROM (SELECT * FROM runs ORDER BY id DESC LIMIT 5) r",
