@@ -165,4 +165,68 @@ var _ = Describe("the install ID", func() {
 		Expect(err).To(MatchError(context.DeadlineExceeded))
 		Expect(id).To(BeEmpty())
 	})
+
+	Describe("waiting as a login role", func() {
+		const password = "koinon_test_not-a-real-password"
+		// asRole makes a login role without grants on a migrated database and returns a pool for it.
+		asRole := func(ctx SpecContext) (admin, role *pgxpool.Pool) {
+			GinkgoHelper()
+			admin = pgtest.Start(ctx)
+			_, err := admin.Exec(ctx, `CREATE ROLE waiter LOGIN PASSWORD '`+password+`'`)
+			Expect(err).NotTo(HaveOccurred())
+			cfg, err := pgxpool.ParseConfig(admin.Config().ConnString())
+			Expect(err).NotTo(HaveOccurred())
+			cfg.ConnConfig.User, cfg.ConnConfig.Password = "waiter", password
+			role, err = pgxpool.NewWithConfig(ctx, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(role.Close)
+			return admin, role
+		}
+
+		It("waits for the grants while the tables exist, then returns the install ID", func(ctx SpecContext) {
+			admin, role := asRole(ctx)
+			want, err := installid.Read(ctx, admin)
+			Expect(err).NotTo(HaveOccurred())
+
+			type result struct {
+				id  string
+				err error
+			}
+			got := make(chan result, 1)
+			go func() {
+				defer GinkgoRecover()
+				id, err := installid.Wait(ctx, role, 20*time.Millisecond)
+				got <- result{id, err}
+			}()
+			Consistently(got).WithTimeout(300 * time.Millisecond).ShouldNot(Receive())
+
+			By("granting the role the two tables")
+			_, err = admin.Exec(ctx, `GRANT SELECT ON install_identity, kek_bound_only TO waiter`)
+			Expect(err).NotTo(HaveOccurred())
+			var r result
+			Eventually(got).WithTimeout(30 * time.Second).Should(Receive(&r))
+			Expect(r.err).NotTo(HaveOccurred())
+			Expect(r.id).To(Equal(want))
+		})
+
+		It("gives up with the privilege error when its context ends first", func(ctx SpecContext) {
+			_, role := asRole(ctx)
+			short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			defer cancel()
+			id, err := installid.Wait(short, role, 20*time.Millisecond)
+			Expect(err).To(MatchError(context.DeadlineExceeded))
+			Expect(id).To(BeEmpty())
+		})
+
+		It("returns at once on any other error", func(ctx SpecContext) {
+			_, role := asRole(ctx)
+			role.Close() // a closed pool fails with a non-retryable error
+			start := time.Now()
+			id, err := installid.Wait(ctx, role, time.Minute)
+			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(MatchError(installid.ErrNotMigrated))
+			Expect(id).To(BeEmpty())
+			Expect(time.Since(start)).To(BeNumerically("<", 10*time.Second))
+		})
+	})
 })
