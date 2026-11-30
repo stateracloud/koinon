@@ -177,6 +177,12 @@ function Shell() {
           <Link to="/agents" className={navLink} activeProps={navActive}>
             Agents
           </Link>
+          <Link to="/teams" className={navLink} activeProps={navActive}>
+            Teams
+          </Link>
+          <Link to="/skills" className={navLink} activeProps={navActive}>
+            Skills
+          </Link>
           <Link to="/connections" className={navLink} activeProps={navActive}>
             Connections
           </Link>
