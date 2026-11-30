@@ -14,6 +14,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/sealed"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -250,7 +251,7 @@ func (t *Tool) moveOne(ctx context.Context, o SealMCPOptions, r rowRef, ring *se
 	if (f == secretstore.FormatV2) != o.ToV1 {
 		return moveNone, nil // already in the target format
 	}
-	b := secretstore.Binding{OrgID: r.org, Table: mcpservers.ServersTable, RowID: r.id, Column: mcpservers.CredentialColumn}
+	b := mcpColumn().Binding(r.org, r.id)
 	var plain []byte
 	if o.ToV1 {
 		var env secretstore.EnvelopeV2
@@ -364,4 +365,14 @@ func (t *Tool) mcpUsage(ctx context.Context) {
 		_, _ = fmt.Fprintf(t.Out, ", %d in v2 under gateway key %s", v2[id], id)
 	}
 	_, _ = fmt.Fprintln(t.Out, ".")
+}
+
+// mcpColumn is the sealed column of the remote MCP server credentials, found by its table name.
+func mcpColumn() sealed.Column {
+	for _, c := range mcpservers.SealedColumns() {
+		if c.Table == mcpservers.ServersTable {
+			return c
+		}
+	}
+	panic("keyscli: mcpservers declares no column of " + mcpservers.ServersTable)
 }

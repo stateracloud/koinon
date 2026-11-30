@@ -14,17 +14,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/audit"
-	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/checkpoint"
 	"github.com/stateracloud/koinon/internal/cli"
-	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/orgsettings"
-	"github.com/stateracloud/koinon/internal/remoteagents"
-	"github.com/stateracloud/koinon/internal/savedwork"
+	"github.com/stateracloud/koinon/internal/sealed"
 	"github.com/stateracloud/koinon/internal/secretstore"
-	"github.com/stateracloud/koinon/internal/tracedest"
 )
 
 // ForgetAction is the audit action of keys forget, one event per org it changed.
@@ -32,42 +27,6 @@ const ForgetAction = "keys.forget"
 
 // forgetActor names the command in the audit log (actor kind cli).
 var forgetActor = audit.CLI("keys forget")
-
-// lostRule is what keys forget does to a row sealed with the forgotten KEK: besides clearing the
-// envelope, the mark it sets, and the key the audit summary lists the row under.
-type lostRule struct {
-	mark, summary string
-}
-
-// markLost is the mark of a credential that can be entered again.
-const markLost = "credential_lost_at = now()"
-
-// set is the SET clause of a row of c.
-func (r lostRule) set(c Column) string { return c.Column + " = NULL, " + r.mark }
-
-// lostRules covers every column of Columns. A credential becomes lost (credential_lost_at,
-// migration 00052; the home repositories, 00054): the UI asks for it again and nothing serves it.
-// Saved work cannot be entered again, so it expires as it does after its retention (status
-// expired, the envelope dropped).
-//
-// Seam for ADR 0096 (MCP sign-in, draft #248), not built here: its sealed values (the access and
-// refresh tokens, the pending PKCE verifier, admin-entered and dynamically registered client
-// secrets) join [Columns] and get a rule here: a lost sign-in parks the runs that need it and
-// posts "Sign in again"; a lost admin-entered client secret is entered again, a dynamically
-// registered one registered again, and a pending flow started again (ADR 0096 section 4). TestColumnsListEveryBinding fails for a binding missing from Columns,
-// and TestForgetHasARuleForEveryColumn for a column with no rule here.
-var lostRules = map[Column]lostRule{
-	{catalog.ProvidersTable, catalog.KeyColumn}:                {markLost, "providers"},
-	{catalog.ProvidersTable, catalog.CostKeyColumn}:            {"cost_api_key_lost_at = now()", "providerCostKeys"},
-	{connections.Table, connections.Column}:                    {markLost, "connections"},
-	{savedwork.Table, savedwork.Column}:                        {"status = 'expired'", "savedWork"},
-	{mcpservers.ServersTable, mcpservers.CredentialColumn}:     {markLost, "mcpServers"},
-	{remoteagents.Table, remoteagents.CredentialColumn}:        {markLost, "remoteAgents"},
-	{checkpoint.Table, checkpoint.Column}:                      {markLost, "homeRepositories"},
-	{checkpoint.EpochsTable, checkpoint.Column}:                {markLost, "homeRepositories"},
-	{tracedest.DestinationsTable, tracedest.CredentialsColumn}: {markLost, "traceDestinations"},
-	{tracedest.PlatformTable, tracedest.CredentialsColumn}:     {markLost, "platformTraceDestination"},
-}
 
 // ForgetResult is what Forget changed.
 type ForgetResult struct {
@@ -122,9 +81,6 @@ func (t *Tool) Forget(ctx context.Context, id string) error {
 	if n == 0 {
 		_, _ = fmt.Fprintf(t.Out, "No stored value is sealed with KEK %s; nothing to forget.\n", id)
 		return nil
-	}
-	if err := checkLostRules(); err != nil {
-		return err
 	}
 	if err := t.checkForgetPool(); err != nil {
 		return err
@@ -225,16 +181,6 @@ func (t *Tool) confirmForget(ctx context.Context, id string, n int) error {
 	return nil
 }
 
-// checkLostRules refuses a run when a column of Columns has no rule in lostRules.
-func checkLostRules() error {
-	for _, c := range Columns {
-		if _, ok := lostRules[c]; !ok {
-			return fmt.Errorf("keys forget has no rule for %s.%s", c.Table, c.Column)
-		}
-	}
-	return nil
-}
-
 // forget runs the org parts and then the platform part, all while c holds the key events' lock, and
 // ends c. The lock order is the one of ADR 0100 decision 1.7 across the whole run: c's transaction
 // holds only the advisory lock while the orgs change (it has written nothing yet, so it holds no
@@ -269,7 +215,10 @@ func (t *Tool) forget(ctx context.Context, c *Change, ring *secretstore.Keyring,
 // own event. It needs no platform admin, because the install chain has none to name (decision 1.4).
 // Each org's part is audited in that org's own chain by forgetOrg.
 func (t *Tool) forgetPlatform(ctx context.Context, c *Change, id string, res *ForgetResult) error {
-	platform := Column{tracedest.PlatformTable, tracedest.CredentialsColumn}
+	platform, ok := t.platformColumn()
+	if !ok {
+		return c.Commit(ctx)
+	}
 	changed, err := t.markPlatformLost(ctx, c, platform, id)
 	if err != nil {
 		// Only the update and its event are undone, in their savepoint; the keys.observed this command
@@ -281,9 +230,19 @@ func (t *Tool) forgetPlatform(ctx context.Context, c *Change, id string, res *Fo
 	}
 	if changed {
 		res.Platform = true
-		res.Lost["platformTraceDestination"]++
+		res.Lost[platform.Lost.Summary]++
 	}
 	return nil
+}
+
+// platformColumn is the set's platform column: the one row that belongs to no org.
+func (t *Tool) platformColumn() (sealed.Column, bool) {
+	for _, c := range t.set().Columns() {
+		if c.Platform {
+			return c, true
+		}
+	}
+	return sealed.Column{}, false
 }
 
 // markPlatformLost updates the platform row and records keys.forget in one savepoint of c's
@@ -291,7 +250,7 @@ func (t *Tool) forgetPlatform(ctx context.Context, c *Change, id string, res *Fo
 // transaction, and the pending keys.observed written after it and before the savepoint opens: the
 // order of decision 1.7 (a row lock, then the install head, as SetPlatformDestination takes them), and
 // a failure in the savepoint leaves the keys.observed alone.
-func (t *Tool) markPlatformLost(ctx context.Context, c *Change, platform Column, id string) (changed bool, err error) {
+func (t *Tool) markPlatformLost(ctx context.Context, c *Change, platform sealed.Column, id string) (changed bool, err error) {
 	rows, err := c.tx.Query(ctx, fmt.Sprintf(`SELECT 1 FROM %s WHERE %s->>'kek_id' = $1 FOR UPDATE`, platform.Table, platform.Column), id)
 	if err != nil {
 		return false, err
@@ -317,7 +276,7 @@ func (t *Tool) markPlatformLost(ctx context.Context, c *Change, platform Column,
 		}
 	}()
 	tag, err := sp.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s WHERE %s->>'kek_id' = $1`,
-		platform.Table, lostRules[platform].set(platform), platform.Column), id)
+		platform.Table, platform.LostSet(), platform.Column), id)
 	if err != nil {
 		return false, err
 	}
@@ -326,7 +285,7 @@ func (t *Tool) markPlatformLost(ctx context.Context, c *Change, platform Column,
 	}
 	if err = c.Record(ctx, Event{
 		Command: "forget", Action: ForgetAction, TargetKind: "kek", TargetID: id,
-		After: map[string]any{"lost": map[string][]string{"platformTraceDestination": {"platform"}}},
+		After: map[string]any{"lost": map[string][]string{platform.Lost.Summary: {sealed.PlatformName}}},
 	}); err != nil {
 		return false, err
 	}
@@ -335,17 +294,7 @@ func (t *Tool) markPlatformLost(ctx context.Context, c *Change, platform Column,
 
 // orgsSealedWith lists the orgs with a value sealed with id.
 func (t *Tool) orgsSealedWith(ctx context.Context, id string) ([]pgtype.UUID, error) {
-	var parts []string
-	for _, c := range Columns {
-		if !c.singleton() {
-			parts = append(parts, fmt.Sprintf(`SELECT org_id FROM %s WHERE %s->>'kek_id' = $1`, c.Table, c.Column))
-		}
-	}
-	rows, err := t.Pool.Query(ctx, strings.Join(parts, " UNION ")+" ORDER BY 1", id)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
+	return t.set().Orgs(ctx, t.Pool, id)
 }
 
 // forgetOrg marks the org's values sealed with id lost, starts a new repository epoch for each
@@ -371,42 +320,18 @@ func (t *Tool) forgetOrg(ctx context.Context, ring *secretstore.Keyring, setting
 	_, err = audit.InPgTx(ctx, t.Pool, func(tx pgx.Tx, b audit.Batch) error {
 		lost, epochs = map[string][]string{}, nil
 		agents := map[string]pgtype.UUID{}
-		for _, c := range Columns {
-			if c.singleton() {
-				continue
-			}
-			rule := lostRules[c]
-			agentCol := c.rowKey()
-			if c.Table == checkpoint.Table || c.Table == checkpoint.EpochsTable {
-				agentCol = "agent_id"
-			}
-			rows, err := tx.Query(ctx, fmt.Sprintf(`UPDATE %[1]s SET %[3]s WHERE org_id = $1 AND %[2]s->>'kek_id' = $2 RETURNING %[4]s::text, %[5]s::text`,
-				c.Table, c.Column, rule.set(c), c.rowKey(), agentCol), org, id)
-			if err != nil {
-				return fmt.Errorf("%s: %w", c.Table, err)
-			}
-			for rows.Next() {
-				var row, agent string
-				if err := rows.Scan(&row, &agent); err != nil {
-					rows.Close()
+		marked, err := t.set().Forget(ctx, tx, org, id)
+		if err != nil {
+			return err
+		}
+		for _, m := range marked {
+			lost[m.Column.Lost.Summary] = append(lost[m.Column.Lost.Summary], m.Name)
+			if m.Agent != "" {
+				var a pgtype.UUID
+				if err := a.Scan(m.Agent); err != nil {
 					return err
 				}
-				if c.Table == checkpoint.Table {
-					row = checkpoint.EpochRow(agent, 0)
-				}
-				lost[rule.summary] = append(lost[rule.summary], row)
-				if agentCol == "agent_id" {
-					var a pgtype.UUID
-					if err := a.Scan(agent); err != nil {
-						rows.Close()
-						return err
-					}
-					agents[agent] = a
-				}
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return fmt.Errorf("%s: %w", c.Table, err)
+				agents[m.Agent] = a
 			}
 		}
 		q := store.New(tx)

@@ -36,6 +36,7 @@ import (
 	"github.com/stateracloud/koinon/internal/kekhealth"
 	"github.com/stateracloud/koinon/internal/keyscli"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -368,7 +369,7 @@ var _ = Describe("koinon-api keys", func() {
 	It("refuses to make a new KEK Secret when the database holds encrypted values", func(ctx SpecContext) {
 		seed(ctx, 1)
 		fresh := fake.NewClientset() // the Secret was deleted
-		used := func(ctx context.Context) (bool, error) { return keyscli.AnyEnvelope(ctx, pool) }
+		used := func(ctx context.Context) (bool, error) { return registry.Set().Any(ctx, pool) }
 		created, err := keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, used)
 		Expect(err).To(MatchError(keyscli.ErrKEKMissing))
 		Expect(err.Error()).To(ContainSubstring("restore the Secret from your backup"))
@@ -414,7 +415,7 @@ var _ = Describe("koinon-api keys", func() {
 		for _, n := range usage(ctx) {
 			Expect(n).To(BeZero(), "a v2 value is sealed to no KEK")
 		}
-		used, err := keyscli.AnyEnvelope(ctx, pool)
+		used, err := registry.Set().Any(ctx, pool)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(used).To(BeFalse())
 
