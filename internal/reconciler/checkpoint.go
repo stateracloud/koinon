@@ -97,6 +97,23 @@ func (r *Reconciler) requestCheckpoint(ctx context.Context, w *work, sb executio
 // returns the note to record while the recreation waits. since is when the home was last written
 // (homeDirtiedSince); zero means no harness ever ran in the sandbox.
 func (r *Reconciler) homeGate(ctx context.Context, w *work, ws string, sb execution.Sandbox, since time.Time) (proceed bool, note string, err error) {
+	return r.gateHome(ctx, w, ws, sb, since, recreation)
+}
+
+// gateWords is how a gate names what it holds back in the notes and reasons it records.
+type gateWords struct{ ing, ed string }
+
+var (
+	// recreation is the gate of a recreation (a changed spec, a stuck or failed sandbox).
+	recreation = gateWords{ing: "recreating", ed: "recreated"}
+	// deletion is the gate of the archive of an agent (reconcileArchived), which ends in a deletion
+	// (retention delete) or a stop (retain) of the sandbox.
+	deletion = gateWords{ing: "deleting", ed: "deleted"}
+)
+
+// gateHome is homeGate with the words of the act it guards. The archive of an agent uses the same
+// gate as a recreation, bound included: a failed backup blocks until an admin resumes the agent.
+func (r *Reconciler) gateHome(ctx context.Context, w *work, ws string, sb execution.Sandbox, since time.Time, act gateWords) (proceed bool, note string, err error) {
 	if !r.checkpointsOn(w) {
 		return true, "", nil
 	}
@@ -110,10 +127,10 @@ func (r *Reconciler) homeGate(ctx context.Context, w *work, ws string, sb execut
 		return true, "", r.restoreUntouched(ctx, w)
 	}
 	if r.cfg.CheckpointsReadOnly {
-		return r.unreadableGate(ctx, w, sb, since)
+		return r.unreadableGate(ctx, w, sb, since, act)
 	}
 	if sb.Phase == execution.PhaseError || sb.Phase == execution.PhaseCompleted {
-		return r.unreadableGate(ctx, w, sb, since)
+		return r.unreadableGate(ctx, w, sb, since, act)
 	}
 	cp, err := r.q.LatestHomeCheckpointOfSandbox(ctx, store.LatestHomeCheckpointOfSandboxParams{OrgID: w.org.ID, AgentID: w.agent.ID, SandboxID: sb.ID})
 	hasCP := err == nil
@@ -128,10 +145,10 @@ func (r *Reconciler) homeGate(ctx context.Context, w *work, ws string, sb execut
 		return true, "", nil
 	case hasCP && (cp.Status == store.CheckpointStatusRequested || cp.Status == store.CheckpointStatusRunning):
 		// Waiting. A stopped sandbox is started so that agentd can read it.
-		return false, "waiting for the home backup before recreating the sandbox", r.wakeForBackup(ctx, w, ws, sb)
+		return false, "waiting for the home backup before " + act.ing + " the sandbox", r.wakeForBackup(ctx, w, ws, sb)
 	case hasCP && cp.Status == store.CheckpointStatusFailed && cp.Reason == store.CheckpointReasonRecreate &&
 		!cp.SnapshotMissingAt.Valid && !resumedSince(w.agent, cp):
-		return false, "the home backup failed, so the sandbox is not recreated: " + cp.Error.String, r.blockRecreate(ctx, w, sb, cp)
+		return false, "the home backup failed, so the sandbox is not " + act.ed + ": " + cp.Error.String, r.blockRecreate(ctx, w, sb, cp, act)
 	}
 	// Otherwise a new backup is asked for. That includes a recreate checkpoint that checkpoints
 	// resync marked failed because its snapshot is gone from the bucket (#263): the backup did not
@@ -139,8 +156,8 @@ func (r *Reconciler) homeGate(ctx context.Context, w *work, ws string, sb execut
 	if err := r.requestCheckpoint(ctx, w, sb, store.CheckpointReasonRecreate); err != nil {
 		return false, "", fmt.Errorf("request a home checkpoint: %w", err)
 	}
-	r.log.Info("requested a home checkpoint before recreating the sandbox", w.logAttrs()...)
-	return false, "waiting for the home backup before recreating the sandbox", r.wakeForBackup(ctx, w, ws, sb)
+	r.log.Info("requested a home checkpoint before "+act.ing+" the sandbox", w.logAttrs()...)
+	return false, "waiting for the home backup before " + act.ing + " the sandbox", r.wakeForBackup(ctx, w, ws, sb)
 }
 
 // unreadableGate is the gate for a sandbox in phase Error or Completed. agentd reads a home only
@@ -149,7 +166,7 @@ func (r *Reconciler) homeGate(ctx context.Context, w *work, ws string, sb execut
 // home was last written, and otherwise the recreation is blocked at once: the home is kept and
 // the agent is marked unhealthy with the reason. Stopgap until the fallback pod that reads the
 // volume directly exists (ADR 0032).
-func (r *Reconciler) unreadableGate(ctx context.Context, w *work, sb execution.Sandbox, since time.Time) (bool, string, error) {
+func (r *Reconciler) unreadableGate(ctx context.Context, w *work, sb execution.Sandbox, since time.Time, act gateWords) (bool, string, error) {
 	cp, err := r.q.LatestCompleteHomeCheckpointOfSandbox(ctx, store.LatestCompleteHomeCheckpointOfSandboxParams{OrgID: w.org.ID, AgentID: w.agent.ID, SandboxID: sb.ID})
 	hasCP := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -161,9 +178,9 @@ func (r *Reconciler) unreadableGate(ctx context.Context, w *work, sb execution.S
 		}
 		return true, "", nil
 	}
-	reason := fmt.Sprintf("the sandbox is in phase %s, so its home cannot be read and has no backup since the home was last written; it is not recreated and its home is kept", sb.Phase)
+	reason := fmt.Sprintf("the sandbox is in phase %s, so its home cannot be read and has no backup since the home was last written; it is not %s and its home is kept", sb.Phase, act.ed)
 	if r.cfg.CheckpointsReadOnly {
-		reason = checkpoint.ReadOnlyError + ", and the home has no backup since it was last written; the sandbox is not recreated and its home is kept"
+		reason = checkpoint.ReadOnlyError + ", and the home has no backup since it was last written; the sandbox is not " + act.ed + " and its home is kept"
 	}
 	if hasCP {
 		reason += fmt.Sprintf(" (the last backup is from %s)", cp.FinishedAt.Time.UTC().Format(time.RFC3339))
@@ -186,8 +203,8 @@ func (r *Reconciler) wakeForBackup(ctx context.Context, w *work, ws string, sb e
 
 // blockRecreate marks the agent unhealthy with the failed backup as the reason, once. An admin
 // resumes it (ResumeAgent), which makes the next pass request a new backup.
-func (r *Reconciler) blockRecreate(ctx context.Context, w *work, sb execution.Sandbox, cp store.HomeCheckpoint) error {
-	return r.markBlocked(ctx, w, sb, "the home backup failed, so the sandbox is not recreated and its home is kept: "+cp.Error.String, cp.ID.String())
+func (r *Reconciler) blockRecreate(ctx context.Context, w *work, sb execution.Sandbox, cp store.HomeCheckpoint, act gateWords) error {
+	return r.markBlocked(ctx, w, sb, "the home backup failed, so the sandbox is not "+act.ed+" and its home is kept: "+cp.Error.String, cp.ID.String())
 }
 
 // markBlocked marks the agent unhealthy with reason, once, and audits it.

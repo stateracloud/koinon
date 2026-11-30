@@ -153,6 +153,81 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
 	})
 
+	Describe("the archive of an agent (#1568)", func() {
+		archive := func(ctx context.Context) {
+			GinkgoHelper()
+			_, err := q.ArchiveAgent(ctx, store.ArchiveAgentParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		It("waits for the final home backup before it deletes the sandbox", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
+			Expect(open(ctx).Reason).To(Equal(store.CheckpointReasonRecreate))
+			Expect(row(ctx).Message).To(Equal("archived; waiting for the home backup before deleting the sandbox"))
+			Expect(osg.Sandbox(row(ctx).Workspace, names.Sandbox)).NotTo(BeNil())
+
+			finish(ctx, true)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+			pass(ctx)
+			Expect(row(ctx).State).To(Equal(store.SandboxStateDeleted))
+		})
+
+		It("waits for the final home backup before it stops a retained sandbox", func(ctx SpecContext) {
+			cfg.HomeRetention = reconciler.RetentionRetain
+			var err error
+			r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("StopSandbox")).To(Equal(0))
+			Expect(open(ctx)).NotTo(BeZero())
+
+			finish(ctx, true)
+			pass(ctx)
+			pass(ctx)
+			Expect(row(ctx).State).To(Equal(store.SandboxStateRetained))
+		})
+
+		It("blocks, as a recreation does, when the backup fails, and keeps the sandbox", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			finish(ctx, false)
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
+			Expect(row(ctx).Message).To(ContainSubstring("the home backup failed, so the sandbox is not deleted: S3 said no"))
+		})
+
+		It("goes on at once for an agent with no checkpointing", func(ctx SpecContext) {
+			cfg.Checkpoints = false
+			var err error
+			r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+			_, err = q.GetOpenHomeCheckpoint(ctx, store.GetOpenHomeCheckpointParams{OrgID: org, AgentID: agent.ID})
+			Expect(err).To(HaveOccurred(), "no request is filed")
+		})
+
+		It("goes on at once for a sandbox no harness wrote in", func(ctx SpecContext) {
+			archive(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+		})
+	})
+
 	It("starts at most MaxRecreatesPerPass home checkpoints at once after a supervisor change", func(ctx SpecContext) {
 		sup := &fakeSupervisor{image: "ghcr.io/nvidia/openshell/supervisor:0.1.5"}
 		cfg.Supervisor = sup
