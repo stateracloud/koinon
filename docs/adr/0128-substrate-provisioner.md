@@ -185,6 +185,14 @@ cannot be a label there.
 6. **The legacy atespaces are removed when ownership is proven (issue #1563, amendment of 2026-11-29).** An org
    atespace of the old form (`kw-<16 hex>`) is removed by the install of this release, in the background, and
    only under the rules below. The driver still refuses its name, so no other Koinon component touches it.
+   - **Interface.** This adds a second path to decision 4: `POST /v1/legacy-atespaces` with
+     `{"name": "kw-<16 hex>"}`, with the same token, TokenReview and NetworkPolicy, and only for the reconciler.
+     One call is one bounded step. The answer is 200 with `{"step": "<stage>"}`: `actors`, `tags`, `templates` or
+     `atespace` while that stage still has an object, `done` when this call deleted the atespace, and `absent` when
+     the atespace was not there (never made, or deleted before). The reconciler counts `deleted` only when its own
+     run deleted something. The other answers are 400 for a name that is not of the old form, 401 and 403 for the
+     caller, 409 for a foreign policy, 422 for an unproven one and 502 when Substrate refuses or is not reachable.
+     `POST /v1/atespaces` does not accept the old form, so no Koinon call makes a `kw-<16 hex>` atespace again.
    - **Ownership.** The provisioner removes an atespace only when its access policy names exactly this install's
      reconciler and agentd ServiceAccounts and no other member. A policy with a ServiceAccount of another install
      is `foreign` (HTTP 409, `ErrForeign`). Any other policy is `unproven` (HTTP 422, `ErrUnproven`): no policy, a
@@ -202,9 +210,19 @@ cannot be a label there.
    - **Fence.** No reconciler of an older release may still create an actor in the atespace. Every release takes
      the same Postgres advisory lock as leader, so while this process leads, no other reconciler passes. The
      clean-up runs only inside one lead, starts two minutes after it (longer than the heartbeat plus ping timeout of
-     the previous leader, 8 s by default) and ends with the lead. It keeps nothing across leads. The provisioner is
+     the previous leader, 8 s by default) and ends with the lead. It gets the fenced context of the lead and checks
+     the fence (issue 635) before every call: a lead whose lock connection is not confirmed within that bound makes
+     no call, and its sweep stops. It keeps nothing across leads. The provisioner is
      stateless and does not read the database. A pod of an old release that waits in the rollout only waits for the
      lock; if it takes the lock after this lead ended, the next lead starts the clean-up again.
+   - **A re-created name (upstream issue 3255).** Read for Substrate v1.0.1: `DeleteAtespace` deletes the access
+     policy row (foreign key `ON DELETE CASCADE`) and the authorization tuples of the atespace object in the same
+     Postgres transaction as the atespace (`atepg/atespace.go`, `authz/policy_manager.go`
+     `DeleteAtespacePolicies`). Actors, tags and templates have no tuples of their own; their access comes from the
+     atespace object. So no grant of the deleted atespace stays. Only the global policy stays, and it never named
+     the atespace. Also, no Koinon component makes a name of the old form again (see Interface). A new atespace
+     with the same name, made by someone else, thus gets no grant of the old one. Check this again at each
+     Substrate update.
    - **Not in the pass.** The clean-up is its own goroutine with bounded calls, a per-org backoff (30 s, doubled, 1 h
      cap) and a state of a few words per org (cap 100,000 orgs). A pass, a gateway State or the revocation of a
      key never waits for it, and a failure never fails a pass.
@@ -224,4 +242,9 @@ the live install on one Substrate can still disturb the live install through the
 
 **Threat model.** A copied install mark is the same owner: two installs with one mark still share names, and the
 policy check is then the only guard. The provisioner and a person with the global owner role can still bypass
-both layers, as before. The name is a convention. Substrate's access policy is the enforcement.
+both layers, as before. The name is a convention. Substrate's access policy is the enforcement. With decision 6,
+a compromised reconciler can also make the provisioner delete a legacy atespace (`kw-<16 hex>`) whose policy names
+only this install's reconciler and agentd ServiceAccounts, and the actors, tags and templates in it. It cannot
+delete an atespace of the new form, one with a foreign or unproven policy, or anything else. The provisioner does
+not read the database, so the retained-home and fence checks are the reconciler's, and a compromised reconciler
+can skip them for those atespaces only.

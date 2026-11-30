@@ -178,8 +178,9 @@ func (r *Reconciler) lead(ctx context.Context) (led bool, _ error) {
 	// The remote agent health check runs while this replica leads, so one replica reads each card.
 	safego.Go(lctx, r.log, "remote-agent-checker", func(ctx context.Context) { r.RunRemoteAgentChecker(ctx) })
 	// The clean-up of the legacy atespaces runs only inside this lead: the lock keeps every other reconciler,
-	// of any release, from creating an actor there (legacycleanup.go). It never delays a pass.
-	safego.Go(lctx, r.log, "legacy-atespace-cleanup", func(ctx context.Context) { r.RunLegacyCleanup(ctx) })
+	// of any release, from creating an actor there (legacycleanup.go). It never delays a pass. It gets fctx:
+	// every call deletes, so it checks the fence first (gateway/fence.go, issue 635).
+	safego.Go(fctx, r.log, "legacy-atespace-cleanup", func(ctx context.Context) { r.RunLegacyCleanup(ctx) })
 
 	for {
 		pctx, pcancel := context.WithTimeout(fctx, passTimeout)

@@ -32,14 +32,20 @@ const (
 	StepTags      CleanupStep = "tags"
 	StepTemplates CleanupStep = "templates"
 	StepAtespace  CleanupStep = "atespace"
-	// StepDone says the atespace is gone (also when it was gone before the call).
+	// StepDone says that this call deleted the atespace.
 	StepDone CleanupStep = "done"
+	// StepAbsent says that the atespace was not there when the call started: it was never made, or an earlier
+	// call deleted it. The call deleted nothing.
+	StepAbsent CleanupStep = "absent"
 )
 
 // Valid reports whether s is one of the stages above.
 func (s CleanupStep) Valid() bool {
-	return slices.Contains([]CleanupStep{StepActors, StepTags, StepTemplates, StepAtespace, StepDone}, s)
+	return slices.Contains([]CleanupStep{StepActors, StepTags, StepTemplates, StepAtespace, StepDone, StepAbsent}, s)
 }
+
+// Gone reports whether the atespace is gone after the call (StepDone or StepAbsent).
+func (s CleanupStep) Gone() bool { return s == StepDone || s == StepAbsent }
 
 const (
 	// cleanupBatch bounds the objects that one call deletes, and the page of one list: a legacy atespace with
@@ -62,7 +68,8 @@ const (
 // no object in a stage goes on to the next one in the same call. A tag is never deleted while an actor is left,
 // also one that is still being deleted: Substrate v1.0.1 deletes a tag that an actor borrows, and the actor loses
 // its home. A tag whose scope is not the atespace is left alone and fails the clean-up with [execution.ErrUnproven]:
-// another atespace may borrow it. [StepDone] means the atespace is gone. The call is idempotent.
+// another atespace may borrow it. [StepDone] means that this call deleted the atespace, [StepAbsent] that it was
+// not there when the call started. The call is idempotent.
 //
 // The caller must know that no reconciler can still create an actor in the atespace (the reconciler's fence,
 // ADR 0128 amendment); the provisioner cannot know it, and does not check the database either.
@@ -75,7 +82,7 @@ func (p *Provisioner) CleanLegacyAtespace(ctx context.Context, name string) (Cle
 		return p.Control.GetAtespace(c, &ateapiv1.GetAtespaceRequest{Atespace: ref})
 	}); err != nil {
 		if status.Code(err) == codes.NotFound {
-			return StepDone, nil
+			return StepAbsent, nil
 		}
 		return "", fmt.Errorf("read atespace %s: %w", name, err)
 	}
@@ -100,7 +107,8 @@ func (p *Provisioner) CleanLegacyAtespace(ctx context.Context, name string) (Cle
 	}); err != nil {
 		switch status.Code(err) {
 		case codes.NotFound:
-			return StepDone, nil
+			// Another call deleted it after the read: this call did not.
+			return StepAbsent, nil
 		case codes.FailedPrecondition:
 			// An object was made after the listings: the next call lists it. Substrate refuses the delete of an
 			// atespace that is not empty, so nothing is lost.

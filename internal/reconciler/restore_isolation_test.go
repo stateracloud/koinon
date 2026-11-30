@@ -32,6 +32,7 @@ import (
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/substrateauthz"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -651,7 +652,54 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 				Expect(cl.HasAtespace(legacy)).To(BeFalse())
 			})
 
+			It("counts and logs only an atespace that this run deleted, not an org that has none", func(ctx SpecContext) {
+				By("a second org never had a legacy atespace")
+				org2, user2 := newOrg(ctx)
+				addProvider(ctx, org2, user2, "upstream", "", "fake")
+				Expect(cl.HasAtespace(execution.WorkspaceName(org2.Bytes))).To(BeFalse())
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				sweep(ctx, a, reconciler.NewLegacyRunForTest())
+				Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				Expect(count(a.m, "deleted")).To(Equal(1.0), "the absent atespace of the second org is not counted")
+
+				By("the next lead finds both absent and counts nothing")
+				sweep(ctx, a, reconciler.NewLegacyRunForTest())
+				Expect(count(a.m, "deleted")).To(Equal(1.0))
+			})
+
 			Describe("the fence: no old reconciler may still make an actor there", func() {
+				It("makes no call while the fence of the lead does not hold (issue 635)", func(ctx SpecContext) {
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest()
+					var stale atomic.Bool
+					stale.Store(true)
+					fctx := gateway.WithFence(ctx, func() error {
+						if stale.Load() {
+							return errors.New("the leader lock connection is stale")
+						}
+						return nil
+					})
+					sweep(fctx, a, run)
+					Expect(a.clean.calls.Load()).To(BeZero(), "a stale fence stops the calls")
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+					Expect(cl.Calls("DeleteActor")).To(BeZero())
+
+					By("the fence holds, and goes stale after the first call: no second call")
+					stale.Store(false)
+					a.clean.after = func() { stale.Store(true) }
+					sweep(fctx, a, run)
+					Expect(a.clean.calls.Load()).To(Equal(int64(1)))
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+
+					By("the fence holds again: the next sweep removes the atespace")
+					a.clean.after = nil
+					stale.Store(false)
+					sweep(fctx, a, run)
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				})
+
 				It("makes no call before the grace of the lead has passed, and none after the lead ended", func(ctx SpecContext) {
 					legacyGrace = time.Hour
 					a := newInstall(ctx, "koinon", markA)
@@ -685,7 +733,8 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 					runCtx, cancel := context.WithCancel(ctx)
 					defer cancel()
 					go a.r.RunLegacyCleanup(runCtx)
-					Eventually(func() bool { return cl.HasAtespace(legacy) }, "5s", "20ms").Should(BeFalse())
+					Eventually(func() bool { return cl.HasAtespace(legacy) }).WithTimeout(racescale.D(5 * time.Second)).
+						WithPolling(20 * time.Millisecond).Should(BeFalse())
 				})
 			})
 
@@ -709,7 +758,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 				Expect(err).NotTo(HaveOccurred())
 				pass := make(chan error, 1)
 				go func() { pass <- a.r.ReconcileAll(ctx) }()
-				Eventually(pass, "5s").Should(Receive(Not(HaveOccurred())), "the pass does not wait for the clean-up")
+				Eventually(pass).WithTimeout(racescale.D(5*time.Second)).Should(Receive(Not(HaveOccurred())), "the pass does not wait for the clean-up")
 				Expect(keyIDs(a.gw.last())).NotTo(ContainElement(key.String), "the key is revoked while the clean-up is stuck")
 				close(a.clean.block)
 			})

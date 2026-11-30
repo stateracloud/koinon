@@ -11,6 +11,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
+	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/substrateauthz"
 )
 
@@ -25,7 +26,10 @@ import (
 //     "unproven": both are left alone and reported (a log line and koinon_reconciler_legacy_atespaces_total).
 //   - Retained homes. An atespace that any sandbox row of the org names stays, whatever the state of the row and
 //     the status of its agent. The check is made again before every call.
-//   - The fence. No reconciler of an older release may still create an actor in the atespace. The reconciler
+//   - The fence. The goroutine gets the fenced context of the lead (gateway.WithFence, issue 635), and every call
+//     to the provisioner comes after gateway.CheckFence: a lead whose lock connection is not confirmed within the
+//     detection bound makes no call, and the sweep stops until the next one.
+//   - The lock. No reconciler of an older release may still create an actor in the atespace. The reconciler
 //     leader holds a Postgres session advisory lock with the same key in every release (loop.go), so while this
 //     process holds it, no other reconciler, old or new, passes or runs sandbox work. The clean-up runs only inside
 //     one lead, starts only after Grace, and stops when the lead ends; it keeps nothing across leads. After Grace
@@ -109,6 +113,7 @@ type legacyItem struct {
 	state    legacyState
 	next     time.Time // no call before this time
 	failures int
+	worked   bool // a call of this run found objects to delete
 }
 
 // legacyRun is the memory of one lead's clean-up: one small item per org that was visited.
@@ -178,7 +183,9 @@ func (r *Reconciler) legacySweep(ctx context.Context, run *legacyRun) {
 			if ctx.Err() != nil {
 				return
 			}
-			r.legacyVisit(ctx, run, id)
+			if !r.legacyVisit(ctx, run, id) {
+				return
+			}
 		}
 		if len(ids) < legacyPage {
 			return
@@ -187,8 +194,9 @@ func (r *Reconciler) legacySweep(ctx context.Context, run *legacyRun) {
 	}
 }
 
-// legacyVisit makes the calls for the legacy atespace of one org, at most legacyCallsPerVisit of them.
-func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype.UUID) {
+// legacyVisit makes the calls for the legacy atespace of one org, at most legacyCallsPerVisit of them. It returns
+// false when the sweep must stop: the fence of the lead does not hold.
+func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype.UUID) bool {
 	it := run.items[org.Bytes]
 	if it == nil {
 		if len(run.items) >= legacyMaxItems {
@@ -196,13 +204,13 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 				run.full = true
 				r.log.Warn("legacy atespace clean-up: more orgs than it can follow; the rest wait for a restart", "orgs", legacyMaxItems)
 			}
-			return
+			return true
 		}
 		it = &legacyItem{}
 		run.items[org.Bytes] = it
 	}
 	if it.state == legacyDone || r.cfg.Now().Before(it.next) {
-		return
+		return true
 	}
 	name := execution.WorkspaceName(org.Bytes)
 	for range legacyCallsPerVisit {
@@ -211,45 +219,55 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 		n, err := r.q.CountAgentSandboxesInWorkspace(ctx, store.CountAgentSandboxesInWorkspaceParams{OrgID: org, Workspace: name})
 		if err != nil {
 			r.legacyFailed(ctx, it, name, "count the sandbox rows", err)
-			return
+			return true
 		}
 		if n > 0 {
 			r.legacySettle(it, name, legacyRetained, legacyResultRetained, legacyRetainedRecheck,
 				"a legacy atespace is kept: a sandbox row of the org names it (a retained home)")
-			return
+			return true
+		}
+		// Every call can delete, so the fence of the lead comes first (gateway/fence.go, issue 635): a lead that is
+		// stale makes no call.
+		if err := gateway.CheckFence(ctx); err != nil {
+			if ctx.Err() == nil {
+				r.log.Warn("legacy atespace clean-up: the fence of the lead does not hold; the sweep stops", "atespace", name, "err", err)
+			}
+			return false
 		}
 		cctx, cancel := context.WithTimeout(ctx, legacyCallTimeout)
 		step, err := r.cfg.LegacyAtespaces.Cleaner.CleanLegacyAtespace(cctx, name)
 		cancel()
 		switch {
 		case ctx.Err() != nil:
-			return
+			return true
 		case errors.Is(err, execution.ErrForeign):
 			r.legacySettle(it, name, legacyForeign, legacyResultForeign, legacyLeftAloneRecheck,
 				"a legacy atespace is left alone: its access policy names a principal of another install; remove it by hand only after you confirm that no live install uses it")
-			return
+			return true
 		case errors.Is(err, execution.ErrUnproven):
 			r.legacySettle(it, name, legacyUnproven, legacyResultUnproven, legacyLeftAloneRecheck,
 				"a legacy atespace is left alone: its access policy does not prove that this install owns it; remove it by hand only after you confirm that no live install uses it")
-			return
+			return true
 		case err != nil:
 			r.legacyFailed(ctx, it, name, "clean up", err)
-			return
-		case step == substrateauthz.StepDone:
-			it.failures = 0
-			if it.state != legacyDone {
-				it.state = legacyDone
+			return true
+		case step.Gone():
+			// Counted and logged only when this run removed something of it: an org that never had a legacy
+			// atespace (most of them), or one that an earlier lead removed, is quiet.
+			if step == substrateauthz.StepDone || it.worked {
 				r.m.LegacyAtespaces.WithLabelValues(legacyResultDeleted).Inc()
-				r.log.Info("a legacy atespace is gone or was never there", "atespace", name)
+				r.log.Info("a legacy atespace is deleted", "atespace", name)
 			}
-			return
+			it.state, it.failures = legacyDone, 0
+			return true
 		}
-		it.state, it.failures = legacyOpen, 0
+		it.state, it.failures, it.worked = legacyOpen, 0, true
 		if !r.legacySleep(ctx, r.legacyPace()) {
-			return
+			return true
 		}
 	}
 	it.next = r.cfg.Now() // more work: the next sweep goes on
+	return true
 }
 
 func (r *Reconciler) legacyPace() time.Duration {

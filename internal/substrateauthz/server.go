@@ -31,11 +31,12 @@ const AtespacesPath = "/v1/atespaces"
 
 // LegacyAtespacesPath is the path of the clean-up of an atespace of the old form (issue #1563): POST {"name":
 // "<kw-16 hex>"}. One call is one bounded step. The answer is 200 with {"step": "<stage>"}: the stage that still
-// has an object after the call, or "done" when the atespace is gone. It is 400 for a name that is not of the old
-// form, 401 and 403 as for [AtespacesPath], 409 when the access policy names a ServiceAccount of another install
-// (the atespace is left alone), 422 when the policy does not prove that this install owns it (also left alone),
-// and 502 when Substrate refused or was unreachable. The caller repeats the call until "done"; it decides when a
-// call is safe (the fence of the reconciler, ADR 0128 amendment).
+// has an object after the call, "done" when this call deleted the atespace, or "absent" when the atespace was not
+// there (never made, or deleted before). It is 400 for a name that is not of the old form, 401 and 403 as for
+// [AtespacesPath], 409 when the access policy names a ServiceAccount of another install (the atespace is left
+// alone), 422 when the policy does not prove that this install owns it (also left alone), and 502 when Substrate
+// refused or was unreachable. The caller repeats the call until "done" or "absent"; it decides when a call is safe
+// (the fence of the reconciler, ADR 0128 amendment).
 const LegacyAtespacesPath = "/v1/legacy-atespaces"
 
 // Ensurer is what the server runs.

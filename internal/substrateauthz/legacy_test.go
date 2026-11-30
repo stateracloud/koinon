@@ -200,11 +200,19 @@ var _ = Describe("the clean-up of a legacy atespace (issue #1563)", func() {
 		finish(ctx, legacy, 10)
 	})
 
-	It("is done at once for an atespace that is not there, and for a second call", func(ctx SpecContext) {
+	It("answers absent, not done, for an atespace that is not there, and for a second call", func(ctx SpecContext) {
 		step, err := prov.CleanLegacyAtespace(ctx, legacy)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(step).To(Equal(substrateauthz.StepDone))
+		Expect(step).To(Equal(substrateauthz.StepAbsent), "nothing was deleted")
+		Expect(step.Gone()).To(BeTrue())
 		Expect(cl.Calls("DeleteAtespace")).To(BeZero())
+
+		By("the call that deletes it answers done, the call after it absent")
+		fill(ctx, legacy)
+		finish(ctx, legacy, 10)
+		step, err = prov.CleanLegacyAtespace(ctx, legacy)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(step).To(Equal(substrateauthz.StepAbsent))
 	})
 
 	It("leaves an atespace alone whose policy names a ServiceAccount of another install (foreign)", func(ctx SpecContext) {

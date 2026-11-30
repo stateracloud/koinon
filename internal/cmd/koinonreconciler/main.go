@@ -535,8 +535,6 @@ func mcpKeyStore(kube kubernetes.Interface, cfg config) reconciler.ProviderKeySt
 	return reconciler.KubeProviderKeys{Client: kube, Namespace: cfg.namespace, Name: cfg.mcpKeysSecret}
 }
 
-// installOwner is the install's owner ID for the atespace names of the Substrate driver (issue #1548). OpenShell
-// has its own owner label and keeps the name that holds no owner.
 // legacyAtespaces turns on the clean-up of the legacy atespaces (issue #1563) when the install has an owner and a
 // provisioner to ask: the provisioner holds the right to delete an atespace, the reconciler does not.
 func legacyAtespaces(cfg config) reconciler.LegacyAtespaces {
@@ -547,6 +545,8 @@ func legacyAtespaces(cfg config) reconciler.LegacyAtespaces {
 	return reconciler.LegacyAtespaces{Cleaner: &substrateauthz.Client{URL: s.ProvisionerURL, TokenFile: s.ProvisionerTokenFile}}
 }
 
+// installOwner is the install's owner ID for the atespace names of the Substrate driver (issue #1548). OpenShell
+// has its own owner label and keeps the name that holds no owner.
 func installOwner(cfg config) string {
 	if !cfg.execution.IsSubstrate() || cfg.installMark == "" {
 		return ""
