@@ -80,6 +80,7 @@ func (r *Reconciler) ephemeralTurn(ctx context.Context, w *work, ws string, act 
 				if err != nil {
 					return false, err
 				}
+				w.noRoom = w.noRoom || pw.noRoom // the gate works on a copy: keep a wait it found
 				if !ok {
 					return true, r.record(ctx, w, sb, w.sb.SpecHash, note)
 				}

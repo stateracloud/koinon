@@ -108,6 +108,16 @@ export function agentStatusLabel(s: AgentStatus): string {
   return agentStatusLabels[s] ?? 'Unknown'
 }
 
+// What an agent shows while its sandbox waits (Agent.sandbox_wait_cause, ADR 0020 amendment 2026-11-30). The
+// lifecycle status is not changed for it. An unknown cause shows nothing, so a newer server never breaks the page.
+const sandboxWaitLabels: Record<string, string> = {
+  no_nodes: 'Waiting for a free worker',
+}
+
+export function sandboxWaitLabel(cause: string): string | undefined {
+  return sandboxWaitLabels[cause]
+}
+
 const approvalStatusLabels: Record<ApprovalStatus, string> = {
   [ApprovalStatus.UNSPECIFIED]: 'Unknown',
   [ApprovalStatus.PENDING]: 'Waiting for a decision',

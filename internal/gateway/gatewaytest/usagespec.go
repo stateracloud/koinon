@@ -28,7 +28,7 @@ type usageCase struct {
 	stream bool
 	script fakemodel.Script
 	want   wantUsage
-	// wantReasoning is the thinking split the provider reported; see the #78 case.
+	// wantReasoning is the thinking split the provider reported; see the #1464 case.
 	wantReasoning int64
 	// cancel makes the client read the first bytes of the stream and then give up.
 	cancel bool
@@ -71,7 +71,7 @@ const gapAgentgatewayFailed = "#550"
 // routes (chat completions and Messages; streamed and not; cache read and write; reasoning; a stream
 // cut mid-way, ended by an error event or given up by the client; an event split across reads), the
 // usage record the gateway keeps, the one the spend ledger reads, matches the fixture. The ledger
-// prices that record, so a gateway bump that changes a count changes a bill (#47, #78).
+// prices that record, so a gateway bump that changes a count changes a bill (#47, #1464).
 func usageSpec(env Env) {
 	// The provider answers; the record carries disjoint buckets: Input excludes the cache buckets
 	// and Output excludes the reasoning, which the cases below add back before they compare (the
@@ -178,7 +178,7 @@ func usageSpec(env Env) {
 	const thinkingSuffix = " (thinking split)"
 	all := append(append([]usageCase{}, cases...), cut...)
 
-	Describe(env.Name+": the usage record per API format and dialect (ADR 0097; koinon #47, #78)", Ordered, ContinueOnFailure, func() {
+	Describe(env.Name+": the usage record per API format and dialect (ADR 0097; koinon #47, #1464)", Ordered, ContinueOnFailure, func() {
 		var (
 			gw   *Gateway
 			keys = map[string]gateway.IssuedKey{}

@@ -33,6 +33,10 @@ type Metrics struct {
 	// Unbound is the number of KEKs in the loaded key set that a KMS wrapped before old issue 615, so they
 	// are not bound to the install ID. Local KEKs are not counted (they are not wrapped). No labels.
 	Unbound prometheus.Gauge
+	// LastGoodReload is the Unix time of the last load that read the key set and unwrapped every KEK
+	// (the start load included). No labels. It stays 0 when the process has no key source. The alert KoinonKeyReloadStale reads its age: a reload
+	// that keeps failing leaves it behind, and the process keeps the previous keys (issue #683).
+	LastGoodReload prometheus.Gauge
 }
 
 // NewMetrics creates the metrics and registers them with reg (nil: not registered).
@@ -46,6 +50,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_kek_unbound",
 			Help: "KEKs in the loaded key set wrapped by a KMS but not bound to the install ID (wrapped before old issue 615); local KEKs are not counted.",
 		}),
+		LastGoodReload: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "koinon_kek_last_good_reload_timestamp_seconds",
+			Help: "Unix time of the last load that read the key set and unwrapped every KEK. The age of this time grows while reloads fail and the process keeps its previous keys.",
+		}),
 	}
 	if reg != nil {
 		reg.MustRegister(m.Collectors()...)
@@ -55,7 +63,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 
 // Collectors are all the KEK metrics, for a registry made after NewMetrics.
 func (m *Metrics) Collectors() []prometheus.Collector {
-	return []prometheus.Collector{m.ActiveReachable, m.Unbound}
+	return []prometheus.Collector{m.ActiveReachable, m.Unbound, m.LastGoodReload}
 }
 
 // Mismatch is a KEK whose fingerprint differs from the one recorded for its ID.
@@ -155,6 +163,9 @@ func (m *Monitor) Observe(ctx context.Context, l secretstore.Loaded) {
 		log = slog.Default()
 	}
 	m.observeUnbound(l, log)
+	if m.Metrics != nil && l.Err == nil && l.Stored != nil {
+		m.Metrics.LastGoodReload.SetToCurrentTime()
+	}
 	active, ok := l.Stored[l.Active]
 	if !ok {
 		return

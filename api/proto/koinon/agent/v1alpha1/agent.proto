@@ -203,6 +203,11 @@ message Agent {
   // The user ID of the person who created the agent; empty when no user did. While the agent is a
   // draft that was never activated, this person may change it with the member role (UpdateAgent).
   string created_by = 31;
+  // Why the agent's sandbox does not run yet, from the fixed set of sandbox wait causes (ADR 0020
+  // amendment 2026-11-30): "no_nodes" while no worker has room for it ("waiting for a free worker").
+  // Empty when nothing waits. It is not a lifecycle state: `status` never changes for it. The
+  // reconciler writes the reason on the sandbox row and the API only reads it.
+  string sandbox_wait_cause = 32;
 }
 
 // AgentReportsTo is whom an agent reports to: one agent of the same org or one org member.

@@ -573,5 +573,30 @@ var _ = Describe("TaskService and run scheduling", func() {
 			t2, _ := member.createTask(ctx, org, agent.GetId(), "free")
 			Expect(member.getTask(ctx, org, t2.GetId()).GetTask().GetCost().GetUsd()).To(Equal("0.00"))
 		})
+
+		// The cost of a run can grow after the run ends: its last requests are exported in batches (#1059).
+		// Cost.settled says that it cannot grow any more.
+		It("marks the cost of a run settled only after its late requests could arrive", func(ctx SpecContext) {
+			_, r := member.createTask(ctx, org, agent.GetId(), "settling")
+			run := ad.mustClaim(ctx, org)
+			Expect(member.getRun(ctx, org, r.GetId()).GetCost().GetSettled()).To(BeFalse(), "a running run")
+
+			finish := func(ago string) {
+				_, err := e.pool.Exec(ctx, `UPDATE runs SET state = 'canceled', outcome_reason = 'test', finished_at = now() - $2::interval, ready_at = NULL, owner_id = NULL, lease_expires_at = NULL WHERE id = $1`, r.GetId(), ago)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			finish("10 seconds")
+			Expect(member.getRun(ctx, org, r.GetId()).GetCost().GetSettled()).To(BeFalse(), "inside the grace for late requests")
+
+			finish("5 minutes")
+			Expect(member.getRun(ctx, org, r.GetId()).GetCost().GetSettled()).To(BeTrue(), "a run with no spend is settled once the grace has passed")
+
+			_, err := e.pool.Exec(ctx, `INSERT INTO spend_entries (org_id, agent_id, run_id, task_id, request_id,
+				key_id, model, input_tokens, output_tokens, cost_usd, priced, provisional, occurred_at)
+				VALUES ($1, $2, $3, $4, $5, 'k-1', 'm', 100, 20, 0.01, true, true, now())`,
+				run.OrgID, run.AgentID, run.ID, run.TaskID, "req-"+r.GetId()+"-late")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(member.getRun(ctx, org, r.GetId()).GetCost().GetSettled()).To(BeFalse(), "a request waits for its provider's bill")
+		})
 	})
 })
