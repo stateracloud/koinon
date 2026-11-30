@@ -19,7 +19,7 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/tracedest"
 	"github.com/stateracloud/koinon/internal/tracing/export"
 	"github.com/stateracloud/koinon/internal/tracing/router"
@@ -356,23 +356,26 @@ var _ = Describe("Hostile or repeated input", func() {
 })
 
 var _ = Describe("The secret columns", func() {
-	It("cover every envelope Koinon stores, saved work and the platform's own destination excepted", func() {
+	It("are the registry's org columns that declare their secrets: saved work and the platform's destination are left out", func() {
 		have := map[[2]string]bool{}
 		for _, c := range router.SecretColumnNames() {
 			have[c] = true
 		}
-		// Saved work is files, not credentials; the platform destination has no org.
+		// Saved work is files, not credentials; the platform destination has no org. The registry test of
+		// internal/sealed/registry fails for any other org column without Secrets.
 		except := map[[2]string]bool{
 			{"saved_work", "envelope"}:                             true,
 			{tracedest.PlatformTable, tracedest.CredentialsColumn}: true,
 		}
-		for _, c := range keyscli.Columns {
+		for _, c := range registry.Columns() {
 			k := [2]string{c.Table, c.Column}
 			if except[k] {
+				Expect(have).NotTo(HaveKey(k))
 				continue
 			}
-			Expect(have).To(HaveKey(k), "%s.%s holds an org's envelopes: the router must scrub them", c.Table, c.Column)
+			Expect(have).To(HaveKey(k), "%s holds an org's envelopes: the router must scrub them", c)
 		}
+		Expect(have).To(HaveLen(len(registry.Columns()) - len(except)))
 	})
 })
 
