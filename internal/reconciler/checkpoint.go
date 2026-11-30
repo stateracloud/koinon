@@ -268,6 +268,13 @@ func (r *Reconciler) wakeForBackup(ctx context.Context, w *work, ws string, sb e
 		return nil
 	}
 	if _, err := r.backend.StartSandbox(ctx, ws, w.names().Sandbox); err != nil {
+		if execution.NoCapacity(err) {
+			// A wait, not a failure: the caller records the sandbox with the wait reason, and the next pass tries again.
+			r.m.SandboxWorkerRoomHeld.Inc()
+			r.log.Info("no worker has room to start the sandbox for its home backup; the backup waits", append(w.logAttrs(), "err", err)...)
+			w.noRoom = true
+			return nil
+		}
 		return err
 	}
 	r.log.Info("started the sandbox to back up its home", w.logAttrs()...)

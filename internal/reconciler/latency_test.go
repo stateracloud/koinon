@@ -301,6 +301,28 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(reasonOf()).To(Equal(""))
 	})
 
+	// Issue #1544: a repoint that cannot resume the actor for lack of a worker is the same wait, and the sandbox
+	// that the repoint kept is not deleted.
+	It("records that it waits for a free worker when the resume after a repoint finds no room", func(ctx SpecContext) {
+		repointing := &noRoomRepointer{Backend: backend}
+		var err error
+		r, err = reconciler.New(pool, repointing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		agent := newAgent(ctx, org, user)
+		pass(ctx)
+		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(repointing.repoints.Load()).To(BeZero())
+
+		repointing.changed.Store(true) // the spec of the sandbox changed
+		pass(ctx)
+		Expect(repointing.repoints.Load()).To(BeEquivalentTo(1))
+		var reason, message string
+		Expect(pool.QueryRow(ctx, `SELECT reason, message FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason, &message)).To(Succeed())
+		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
+		Expect(message).To(Equal("waiting for a free worker"))
+		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "the repointed sandbox is kept")
+	})
+
 	It("starts a stopped sandbox while the gateway is still reloading", func(ctx SpecContext) {
 		agent := newAgent(ctx, org, user)
 		pass(ctx)
@@ -579,4 +601,25 @@ func (b *noRoomBackend) StartSandbox(ctx context.Context, ws, name string) (exec
 		return execution.Sandbox{}, execution.GRPCError("StartSandbox", status.Error(codes.ResourceExhausted, "no worker has room"))
 	}
 	return b.Backend.StartSandbox(ctx, ws, name)
+}
+
+// noRoomRepointer is a Substrate-like backend for one repoint: once changed is set, its spec identity differs
+// from the sandbox's, and the repoint worked but the resume found no worker with room.
+type noRoomRepointer struct {
+	execution.Backend
+	changed  atomic.Bool
+	repoints atomic.Int32
+}
+
+func (b *noRoomRepointer) SpecID(string, execution.SandboxSpec) (string, error) {
+	if b.changed.Load() {
+		return "changed", nil
+	}
+	return "", nil
+}
+
+func (b *noRoomRepointer) RepointSandbox(_ context.Context, _, _ string, _ execution.SandboxSpec) (execution.Sandbox, error) {
+	b.repoints.Add(1)
+	cause := execution.GRPCError("ResumeActor", status.Error(codes.ResourceExhausted, "no worker has room"))
+	return execution.Sandbox{}, &execution.Error{Op: "RepointSandbox", Kind: execution.ErrRepointResume, Err: cause}
 }

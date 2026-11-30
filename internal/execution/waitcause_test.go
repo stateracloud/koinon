@@ -3,6 +3,8 @@
 package execution_test
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -84,5 +86,7 @@ var _ = Describe("the wait that the API shows", func() {
 		Expect(full).To(MatchError(execution.ErrUnavailable), "callers that retry on unavailable still match")
 		Expect(execution.NoCapacity(execution.GRPCError("StartSandbox", status.Error(codes.Unavailable, "down")))).To(BeFalse())
 		Expect(execution.NoCapacity(nil)).To(BeFalse())
+		wrapped := &execution.Error{Op: "RepointSandbox", Kind: execution.ErrRepointResume, Err: fmt.Errorf("did not resume: %w", full)}
+		Expect(execution.NoCapacity(wrapped)).To(BeTrue(), "the repoint keeps the answer of the resume")
 	})
 })
