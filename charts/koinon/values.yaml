@@ -163,6 +163,9 @@ reconciler:
   resyncInterval: 30s
   # Home volume of an archived agent: delete (with its sandbox) or retain (the stopped sandbox,
   # and so its OpenShell workspace PVC, is kept; its key and provider record are deleted).
+  # Either way the archive waits for a final home checkpoint (checkpoints.enabled). A platform
+  # admin copies a retained or deleted home out of the checkpoint bucket with kubectl exec in the
+  # koinon-agentd pod: koinon-agentd home export --org <uuid> --agent <uuid> -o - > home.tar (#1568).
   homeRetention: delete
   resources:
     requests: {cpu: 50m, memory: 64Mi}

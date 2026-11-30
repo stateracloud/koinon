@@ -138,8 +138,9 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.pool.SessionCwd, "session-cwd", "/sandbox/work", "harness session directory in the sandbox")
 }
 
-// NewRootCommand is koinon-agentd's command (ADR 0088). It has no subcommands: the Deployment runs
-// it with flags and environment variables only. The chart's contract test (test/chartsmoke) builds
+// NewRootCommand is koinon-agentd's command (ADR 0088). Without a subcommand it drives runs: the
+// Deployment runs it with flags and environment variables only. Its one subcommand, "home export"
+// (#1568), is the operator's tool and runs with kubectl exec in that pod. The chart's contract test (test/chartsmoke) builds
 // it to check what the rendered container passes.
 func NewRootCommand() *cobra.Command {
 	var c config
@@ -160,6 +161,7 @@ func NewRootCommand() *cobra.Command {
 	c.flags(cmd.Flags())
 	cli.EnvAlias(cmd, "database-url", "DATABASE_URL")
 	cli.EnvAlias(cmd, "owner-id", "POD_NAME")
+	cmd.AddCommand(newHomeCommand())
 	for _, n := range []string{"database-url", "gateway-url"} {
 		if err := cmd.MarkFlagRequired(n); err != nil {
 			panic(fmt.Sprintf("koinon-agentd: %v", err))
@@ -392,20 +394,11 @@ func holdWork(ctx context.Context, gate schemaHolder, work func(context.Context)
 // checkpointsFrom builds the home checkpoint writer: the S3 bucket, the scratch space and the
 // address of koinon-api, which hands out the repositories' passwords.
 func checkpointsFrom(cfg config) (*agentd.Checkpoints, error) {
-	s3 := checkpoint.S3{
-		Endpoint: cfg.s3Endpoint, Region: cfg.s3Region, Bucket: cfg.s3Bucket,
-		AccessKeyID: os.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+	s3, err := cfg.storage()
+	if err != nil {
+		return nil, err
 	}
-	if err := s3.Validate(); err != nil {
-		return nil, fmt.Errorf("checkpoint storage: %w", err)
-	}
-	// Never the key: its ID's fingerprint, to check a rotation took (the secret keys page of the docs site, project.SecretKeysDocURL).
-	slog.Info("checkpoint storage", "bucket", s3.Bucket, "access_key", s3.AccessKeyFingerprint(), "read_only", cfg.checkpointReadOnly)
-	if err := os.MkdirAll(cfg.checkpointScratch, 0o700); err != nil {
-		return nil, fmt.Errorf("checkpoint scratch directory: %w", err)
-	}
-	// kopia keeps a few files under the user's cache directory; the root file system is read-only.
-	if err := os.Setenv("XDG_CACHE_HOME", cfg.checkpointScratch); err != nil {
+	if err := cfg.prepareScratch(); err != nil {
 		return nil, err
 	}
 	return &agentd.Checkpoints{
@@ -417,6 +410,29 @@ func checkpointsFrom(cfg config) (*agentd.Checkpoints, error) {
 		Interval: cfg.checkpointInterval,
 		ReadOnly: cfg.checkpointReadOnly,
 	}, nil
+}
+
+// storage is the checkpoint bucket (credentials: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
+func (c config) storage() (checkpoint.S3, error) {
+	s3 := checkpoint.S3{
+		Endpoint: c.s3Endpoint, Region: c.s3Region, Bucket: c.s3Bucket,
+		AccessKeyID: os.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+	}
+	if err := s3.Validate(); err != nil {
+		return s3, fmt.Errorf("checkpoint storage: %w", err)
+	}
+	// Never the key: its ID's fingerprint, to check a rotation took (the secret keys page of the docs site, project.SecretKeysDocURL).
+	slog.Info("checkpoint storage", "bucket", s3.Bucket, "access_key", s3.AccessKeyFingerprint(), "read_only", c.checkpointReadOnly)
+	return s3, nil
+}
+
+// prepareScratch makes the scratch directory and points kopia's cache into it.
+func (c config) prepareScratch() error {
+	if err := os.MkdirAll(c.checkpointScratch, 0o700); err != nil {
+		return fmt.Errorf("checkpoint scratch directory: %w", err)
+	}
+	// kopia keeps a few files under the user's cache directory; the root file system is read-only.
+	return os.Setenv("XDG_CACHE_HOME", c.checkpointScratch)
 }
 
 // serveHealth serves /healthz and /readyz on addr and returns the address it listens on (empty
