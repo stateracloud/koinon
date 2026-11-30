@@ -4,15 +4,19 @@ package installid_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -228,7 +232,20 @@ var _ = Describe("the install ID", func() {
 			defer cancel()
 			id, err := installid.Wait(short, role, 20*time.Millisecond)
 			Expect(err).To(MatchError(context.DeadlineExceeded))
+			var pgErr *pgconn.PgError
+			Expect(errors.As(err, &pgErr)).To(BeTrue(), "the last read's error is wrapped: %v", err)
+			Expect(pgErr.Code).To(Equal("42501"))
 			Expect(id).To(BeEmpty())
+		})
+
+		It("returns at once on a server error that is neither a missing table nor a missing privilege", func(ctx SpecContext) {
+			start := time.Now()
+			id, err := installid.Wait(ctx, failingDB{&pgconn.PgError{Code: "57P01"}}, time.Minute)
+			var pgErr *pgconn.PgError
+			Expect(errors.As(err, &pgErr)).To(BeTrue(), "%v", err)
+			Expect(pgErr.Code).To(Equal("57P01"))
+			Expect(id).To(BeEmpty())
+			Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second))
 		})
 
 		It("returns at once on any other error", func(ctx SpecContext) {
@@ -243,3 +260,20 @@ var _ = Describe("the install ID", func() {
 		})
 	})
 })
+
+// failingDB is a store.DBTX whose every query fails with err.
+type failingDB struct{ err error }
+
+var _ store.DBTX = failingDB{}
+
+func (f failingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, f.err
+}
+
+func (f failingDB) Query(context.Context, string, ...any) (pgx.Rows, error) { return nil, f.err }
+
+func (f failingDB) QueryRow(context.Context, string, ...any) pgx.Row { return errRow{f.err} }
+
+type errRow struct{ err error }
+
+func (r errRow) Scan(...any) error { return r.err }
