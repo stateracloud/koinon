@@ -164,10 +164,10 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
 describe('AgentPage sandbox wait', () => {
   afterEach(() => vi.useRealTimers())
 
-  it('shows "Waiting for a free worker" next to the lifecycle status', async () => {
+  it('shows "Waiting for a free worker" as the one status word', async () => {
     setup({ waitCause: 'no_nodes' })
     expect(await screen.findByText('Waiting for a free worker')).toBeInTheDocument()
-    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.getAllByTestId('status-badge')).toHaveLength(1)
   })
 
   it('reads the agent again every 5 seconds while it waits, and drops the badge when it is placed', async () => {
@@ -176,7 +176,7 @@ describe('AgentPage sandbox wait', () => {
     expect(await screen.findByText('Waiting for a free worker')).toBeInTheDocument()
     await vi.advanceTimersByTimeAsync(5000)
     await waitFor(() => expect(screen.queryByText('Waiting for a free worker')).not.toBeInTheDocument())
-    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.getByText('Idle')).toBeInTheDocument()
   })
 
   it('reads an active agent every 30 seconds, so a wait that begins later shows', async () => {
