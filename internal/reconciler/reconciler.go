@@ -798,6 +798,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	}
 	r.m.PassErrors.WithLabelValues(errKindMCP).Add(float64(len(mcpErrs)))
 	errs = append(errs, mcpErrs...)
+	r.recordMCPNotServed(ctx, mcpServed.notServed)
 
 	// The gateway side is decided by the plan (internal/reconciler/gatewayplan): one state for every
 	// agent, keys of archived agents revoked by omission. The reconciler loads its inputs and runs its

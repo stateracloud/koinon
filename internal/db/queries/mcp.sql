@@ -164,6 +164,20 @@ SET consecutive_failures = CASE WHEN @ok::boolean THEN 0 ELSE consecutive_failur
 WHERE org_id = @org_id AND id = @id
 RETURNING *;
 
+-- name: RecordMCPServerNotServed :execrows
+-- The reconciler left an enabled server out of the gateway state (its URL breaks the policy, its credential cannot be
+-- opened, ...). The reason becomes the server's health, so the API and the UI show it and the agent notices name it
+-- (#1594). It runs every pass, so it writes only when the reason is new. The prober sets the health again when the
+-- server is served and a probe runs.
+UPDATE mcp_servers
+SET health = 'unhealthy'::mcp_health,
+    health_reason = @reason::text,
+    consecutive_failures = GREATEST(consecutive_failures, 1),
+    health_since = CASE WHEN health <> 'unhealthy' THEN now() ELSE health_since END,
+    health_checked_at = now()
+WHERE org_id = @org_id AND id = @id
+  AND (health <> 'unhealthy' OR health_reason IS DISTINCT FROM @reason::text);
+
 -- name: ListMCPTools :many
 SELECT * FROM mcp_tools
 WHERE org_id = @org_id

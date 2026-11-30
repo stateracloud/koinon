@@ -415,6 +415,18 @@ func (p URLPolicy) CheckStrict(ctx context.Context, rawURL string) error {
 	return p.check(ctx, rawURL, true)
 }
 
+// CheckResolvable is Check for a write: a host whose name does not exist (NXDOMAIN) is refused, so a typo shows when a
+// server is saved and not as a silent "not served" later (#1594). A timeout or SERVFAIL stays a soft failure: the host
+// passes, as for Check, and the check runs again at render. Every other rule is CheckStrict's.
+func (p URLPolicy) CheckResolvable(ctx context.Context, rawURL string) error {
+	err := p.CheckStrict(ctx, rawURL)
+	var temp *TemporaryError
+	if errors.As(err, &temp) {
+		return nil
+	}
+	return err
+}
+
 // CheckSandbox is Check for a URL that also becomes sandbox egress, such as a connector's base URL (#1054).
 // The guest resolves a name with the search list and ndots of URLPolicy.Search (default SubstrateSearch,
 // measured in a Substrate guest on kind), while the API pod resolves it with its own search domains. A name
@@ -726,7 +738,12 @@ func (p URLPolicy) check(ctx context.Context, rawURL string, strict bool) error 
 				// fails closed, because the error is not nil and nothing is allowed meanwhile.
 				return &TemporaryError{Msg: fmt.Sprintf("the url's host %q could not be checked, its DNS lookup failed: %v", host, err), Err: err}
 			}
-			return deny("it cannot be resolved right now, and the policy fails closed")
+			if isNoSuchHost(err) {
+				// A definite answer, not a policy verdict: the name does not exist. No hint about
+				// egress.allowedInternalHosts, which cannot help (#1594).
+				return invalid("the url's host %q does not exist: the DNS lookup found no such name. Check the spelling of the host", host)
+			}
+			return deny("it cannot be resolved, and the policy fails closed")
 		}
 		return nil
 	}

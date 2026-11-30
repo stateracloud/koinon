@@ -275,6 +275,7 @@ func newEnvOn(ctx context.Context, base *env, opts envOptions) *env {
 	set.WatchPoll, set.WatchHeartbeat, set.WatchCancelGrace = opts.watchPoll, opts.watchHeartbeat, opts.watchCancelGrace
 	set.TrustedOrigins = opts.trustedOrigins
 	set.Namespace = "koinon"
+	set.Resolver = pgtest.PublicResolver
 	set.SandboxResources = sandboxres.DefaultPolicy()
 	if opts.settings != nil {
 		opts.settings(&set)

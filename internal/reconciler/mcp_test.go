@@ -831,6 +831,18 @@ var _ = Describe("Org MCP servers", func() {
 		Expect(ok).To(BeTrue())
 		_, ok = targetOf(mg.last(), slug+"-bad")
 		Expect(ok).To(BeFalse())
+
+		// The reason is the server's health after the same pass (#1594): the API and the UI show it, and it counts as
+		// a failure, so the agent notices name the server. The good server stays unknown until a probe runs.
+		var health string
+		var reason *string
+		Expect(pool.QueryRow(ctx, `SELECT health::text, health_reason FROM mcp_servers WHERE id = $1`, bad.ID).Scan(&health, &reason)).To(Succeed())
+		Expect(health).To(Equal("unhealthy"))
+		Expect(reason).NotTo(BeNil())
+		Expect(*reason).To(HavePrefix("Not served: "))
+		Expect(*reason).To(ContainSubstring("127.0.0.1"))
+		Expect(pool.QueryRow(ctx, `SELECT health::text FROM mcp_servers WHERE name = 'good' AND org_id = $1`, org).Scan(&health)).To(Succeed())
+		Expect(health).To(Equal("unknown"))
 	})
 
 	// A row saved before ValidateRemote refused '$' (#668) can hold one in its credential header or

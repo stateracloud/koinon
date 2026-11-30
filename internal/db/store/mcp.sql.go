@@ -1456,6 +1456,35 @@ func (q *Queries) NotifyMCPProbe(ctx context.Context, arg NotifyMCPProbeParams) 
 	return err
 }
 
+const recordMCPServerNotServed = `-- name: RecordMCPServerNotServed :execrows
+UPDATE mcp_servers
+SET health = 'unhealthy'::mcp_health,
+    health_reason = $1::text,
+    consecutive_failures = GREATEST(consecutive_failures, 1),
+    health_since = CASE WHEN health <> 'unhealthy' THEN now() ELSE health_since END,
+    health_checked_at = now()
+WHERE org_id = $2 AND id = $3
+  AND (health <> 'unhealthy' OR health_reason IS DISTINCT FROM $1::text)
+`
+
+type RecordMCPServerNotServedParams struct {
+	Reason string
+	OrgID  pgtype.UUID
+	ID     pgtype.UUID
+}
+
+// The reconciler left an enabled server out of the gateway state (its URL breaks the policy, its credential cannot be
+// opened, ...). The reason becomes the server's health, so the API and the UI show it and the agent notices name it
+// (#1594). It runs every pass, so it writes only when the reason is new. The prober sets the health again when the
+// server is served and a probe runs.
+func (q *Queries) RecordMCPServerNotServed(ctx context.Context, arg RecordMCPServerNotServedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordMCPServerNotServed, arg.Reason, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordMCPServerProbe = `-- name: RecordMCPServerProbe :one
 UPDATE mcp_servers
 SET consecutive_failures = CASE WHEN $1::boolean THEN 0 ELSE consecutive_failures + 1 END,

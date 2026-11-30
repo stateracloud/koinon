@@ -877,7 +877,7 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		}
 		in.Class = &d
 	}
-	if err := s.policy.Check(ctx, in.URL); err != nil {
+	if err := s.policy.CheckResolvable(ctx, in.URL); err != nil {
 		return Server{}, err
 	}
 	if err := s.runPreflight(ctx, in.URL, in.Transport, in.CABundle, in.InsecureSkipVerify); err != nil {
@@ -1011,7 +1011,7 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		if err := s.checkTargetTLS(caBundle, insecure); err != nil {
 			return err
 		}
-		if err := s.policy.Check(ctx, u); err != nil {
+		if err := s.policy.CheckResolvable(ctx, u); err != nil {
 			return err
 		}
 		if u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify {

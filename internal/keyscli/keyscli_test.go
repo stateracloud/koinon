@@ -116,7 +116,7 @@ var _ = Describe("koinon-api keys", func() {
 	// seedMCP adds a remote MCP server whose credential is sealed under the active KEK.
 	seedMCP := func(ctx SpecContext) pgtype.UUID {
 		GinkgoHelper()
-		svc := mcpservers.New(pool, ring(ctx), nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns})
+		svc := mcpservers.New(pool, ring(ctx), nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver})
 		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{
 			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp", CredentialPrefix: "Bearer ", CredentialValue: "fake-mcp-token",
 		})
@@ -400,7 +400,7 @@ var _ = Describe("koinon-api keys", func() {
 			_, _ = gatewaykeys.Move(ctx, pool, gk.ID(), gatewaykeys.Active, gatewaykeys.Retiring)
 			_, _ = gatewaykeys.Move(ctx, pool, gk.ID(), gatewaykeys.Retiring, gatewaykeys.Retired)
 		})
-		svc := mcpservers.New(pool, ring(ctx), nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns}).WithRecipient(activeRecipient{gk.Public()})
+		svc := mcpservers.New(pool, ring(ctx), nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver}).WithRecipient(activeRecipient{gk.Public()})
 		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{
 			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp", CredentialPrefix: "Bearer ", CredentialValue: "fake-mcp-token",
 		})

@@ -48,7 +48,7 @@ var _ = Describe("Service", func() {
 		actor audit.Actor
 	)
 	BeforeEach(func(ctx SpecContext) {
-		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon"})
+		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
 		org, user, _ = pgtest.NewOrg(ctx, pool)
 		actor = audit.User(user)
 	})

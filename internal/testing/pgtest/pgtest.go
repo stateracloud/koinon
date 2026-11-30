@@ -38,6 +38,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -563,4 +564,10 @@ func TruncateOrgs(ctx context.Context, pool *pgxpool.Pool) {
 		return err
 	})
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+}
+
+// PublicResolver resolves every name to one public address. A test that saves a server whose URL names a host passes it
+// as catalog.URLPolicy.Resolver, so the spec depends neither on real DNS nor on a name that does not exist (#1594).
+func PublicResolver(context.Context, string) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 }

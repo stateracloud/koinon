@@ -72,7 +72,7 @@ func buildDomain(out Outside, set Settings) (*domain, error) {
 	// remote MCP servers.
 	// The guest's resolver follows the cluster's DNS domain (#1054).
 	search := catalog.SubstrateSearchFor(set.ClusterDomain)
-	d.urlPolicy = catalog.URLPolicy{Namespace: set.Namespace, AllowedHosts: set.EgressAllowedHosts, Search: &search}
+	d.urlPolicy = catalog.URLPolicy{Namespace: set.Namespace, AllowedHosts: set.EgressAllowedHosts, Search: &search, Resolver: set.Resolver}
 	// One GitHub client, so connection checks and approved calls share its token cache. It and the
 	// Gitea provider dial Connection base URLs through the egress policy.
 	gh := out.GitHub

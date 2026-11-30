@@ -80,7 +80,7 @@ var _ = Describe("the ask-tier proxy behind koinon-gateway", func() {
 		Expect(err).NotTo(HaveOccurred())
 		agentRef = gateway.AgentRef{Org: slug, Name: agent.ID.String()}
 
-		svc := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon"})
+		svc := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
 		server, err := svc.Create(ctx, org, audit.System("koinon-test:spec"), user, mcpservers.Input{
 			Name: "tracker", URL: "https://mcp.example.com/mcp", CredentialHeader: "X-Api-Key", CredentialValue: "koinon_test_not-a-real-token",
 		})
