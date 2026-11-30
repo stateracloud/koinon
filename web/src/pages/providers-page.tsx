@@ -19,11 +19,12 @@ import { describeError } from '@/lib/api-error'
 import { closeOnly } from '@/lib/editing'
 import { useOrg } from '@/lib/org-context'
 import { servingPollInterval, savedNotice, servingBadge, modelsOf, providerDeletable, providerEditable, providerTypeLabel, scopedModelName, formatLabelOf } from '@/lib/providers'
+import { settingsWidth } from '@/lib/layout'
 
 /** ProvidersPage is where org admins and owners manage the org's model providers and models (ADR 0056). */
 export function ProvidersPage() {
   return (
-    <div className="mx-auto grid max-w-3xl gap-4">
+    <div className={settingsWidth}>
       <RequireAdmin what="model providers">
         <ProvidersContent />
       </RequireAdmin>

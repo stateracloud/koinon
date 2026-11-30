@@ -26,6 +26,7 @@ import { tokenRoleLabel } from '@/lib/labels'
 import { useOrg } from '@/lib/org-context'
 import { createdByLabel, daysToSeconds, defaultTokenDays, formatTime, maxTokenDays, tokenDaysError, tokenStatus } from '@/lib/providers'
 import { toast } from '@/lib/toast'
+import { settingsWidth } from '@/lib/layout'
 
 const col = dataTableColumns<Token>()
 
@@ -37,7 +38,7 @@ function timeMs(ts: Timestamp | undefined): number {
 /** TokensPage manages the org's admin API tokens (ADR 0056): create, see once, list, revoke. */
 export function TokensPage() {
   return (
-    <div className="mx-auto grid max-w-4xl grid-cols-[minmax(0,1fr)] gap-4">
+    <div className={settingsWidth}>
       <RequireAdmin what="API tokens">
         <TokensContent />
       </RequireAdmin>
@@ -157,7 +158,7 @@ function CreateTokenForm({
     <form onSubmit={(e) => void submit(e)} aria-label="Create API token" className="bg-card grid gap-4 rounded-md border p-4" noValidate>
       <h2 className="text-base font-semibold">Create a token</h2>
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="grid gap-1.5">
+        <div className="grid content-start gap-1.5">
           <Label htmlFor="token-name">Name</Label>
           <Input id="token-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="CI pipeline" autoComplete="off" aria-invalid={touched && !!nameError} aria-describedby={touched && nameError ? 'token-name-error' : undefined} />
           {touched && nameError && (
@@ -166,7 +167,7 @@ function CreateTokenForm({
             </p>
           )}
         </div>
-        <div className="grid gap-1.5">
+        <div className="grid content-start gap-1.5">
           <Label htmlFor="token-role">Role</Label>
           <NativeSelect id="token-role" value={String(role)} onChange={(e) => setRole(Number(e.target.value) as OrgRole)} aria-describedby="token-role-help">
             <option value={OrgRole.ADMIN}>Admin</option>
@@ -176,7 +177,7 @@ function CreateTokenForm({
             Never more than your own role.
           </p>
         </div>
-        <div className="grid gap-1.5">
+        <div className="grid content-start gap-1.5">
           <Label htmlFor="token-days">Expires in (days)</Label>
           <Input id="token-days" type="number" min={1} max={maxTokenDays} value={days} onChange={(e) => setDays(e.target.value)} aria-invalid={touched && !!daysError} aria-describedby={touched && daysError ? 'token-days-help token-days-error' : 'token-days-help'} />
           <p id="token-days-help" className="text-muted-foreground text-xs">

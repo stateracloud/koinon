@@ -61,3 +61,19 @@ export function activityFromTasks(tasks: readonly { state: TaskState }[]): Agent
   if (tasks.some((t) => t.state === TaskState.SUBMITTED)) return 'starting'
   return 'idle'
 }
+
+/** activeRunLabel is the status word of an unfinished run, from the same vocabulary as the agent card and the task. */
+export function activeRunLabel(s: RunState): string {
+  switch (s) {
+    case RunState.QUEUED:
+      return agentActivityLabels['waiting-worker']
+    case RunState.STARTING:
+      return agentActivityLabels.starting
+    case RunState.RUNNING:
+      return agentActivityLabels.working
+    case RunState.PARKED:
+      return agentActivityLabels['waiting-you']
+    default:
+      return agentActivityLabels.idle
+  }
+}

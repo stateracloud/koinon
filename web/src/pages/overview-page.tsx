@@ -18,6 +18,7 @@ import { useInbox } from '@/hooks/use-inbox'
 import { orgName, useOrg } from '@/lib/org-context'
 import { groupByTeam, parseOverviewTab } from '@/lib/overview'
 import { BoardView } from '@/pages/board-view'
+import { workspaceWidth } from '@/lib/layout'
 
 /**
  * OverviewPage is the org home at "/" (ADR 0126 section 4): the "Waiting on you" strip, then the Agents tab (cards by
@@ -30,7 +31,7 @@ export function OverviewPage() {
   const navigate = useNavigate()
   const { items } = useInbox()
   return (
-    <div className="mx-auto grid max-w-6xl gap-4">
+    <div className={workspaceWidth}>
       <PageHeader title="Overview" description={orgName(org)} actions={<NewAgentButton />} />
       <WaitingStrip items={items} />
       <Tabs

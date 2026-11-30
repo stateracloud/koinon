@@ -11,6 +11,7 @@ import { describeError } from '@/lib/api-error'
 import { isApprover } from '@/lib/approvals'
 import { connectionStatusLabel } from '@/lib/labels'
 import { useOrg } from '@/lib/org-context'
+import { settingsWidth } from '@/lib/layout'
 
 const route = getRouteApi('/app/org/connections')
 
@@ -22,7 +23,7 @@ export function ConnectionsPage() {
   const { github_link: linkResult } = route.useSearch()
 
   return (
-    <div className="mx-auto grid max-w-3xl gap-4">
+    <div className={settingsWidth}>
       <div className="flex items-center gap-3">
         <h1 className="text-xl font-semibold">Connections</h1>
         {admin && (

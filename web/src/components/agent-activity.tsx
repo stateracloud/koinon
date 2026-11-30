@@ -1,24 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { timestampMs } from '@bufbuild/protobuf/wkt'
-import { useQuery } from '@connectrpc/connect-query'
 import { Link } from '@tanstack/react-router'
-import { useMemo } from 'react'
 import { StatusBadge } from '@/components/status-badge'
-import { TaskService, type Task } from '@/gen/koinon/task/v1alpha1/task_pb'
+import type { Task } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { describeError } from '@/lib/api-error'
 import { costLabel } from '@/lib/cost'
 import { age } from '@/lib/time'
-
-/** The tasks of one agent, newest first. ListTasks has no agent filter, so the page filters the org's list. */
-export function useAgentTasks(orgId: string, agentId: string) {
-  const q = useQuery(TaskService.method.listTasks, { orgId }, { refetchInterval: 10_000 })
-  const tasks = useMemo(
-    () => (q.data?.tasks ?? []).filter((t) => t.agentId === agentId).sort((a, b) => (b.updatedAt ? timestampMs(b.updatedAt) : 0) - (a.updatedAt ? timestampMs(a.updatedAt) : 0)),
-    [q.data, agentId],
-  )
-  return { tasks, isPending: q.isPending, error: q.error }
-}
 
 /** AgentActivity is the Activity tab of the agent page: the agent's tasks with their state, cost and age, each opening its history. */
 export function AgentActivity({ tasks, isPending, error, agentName }: { tasks: readonly Task[]; isPending: boolean; error: Error | null; agentName: string }) {

@@ -5,7 +5,7 @@ import { createConnectQueryKey, useMutation, useQuery } from '@connectrpc/connec
 import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
-import { AgentActivity, useAgentTasks } from '@/components/agent-activity'
+import { AgentActivity } from '@/components/agent-activity'
 import { ConfirmAction } from '@/components/confirm-action'
 import { AgentApprovalScopes } from '@/components/agent-approval-scopes'
 import { AgentDraftEdit } from '@/components/agent-draft-edit'
@@ -34,6 +34,8 @@ import { modelText } from '@/lib/agent-model'
 import { harnessLabel, presetLabel } from '@/lib/labels'
 import { isApprover } from '@/lib/approvals'
 import { useOrg } from '@/lib/org-context'
+import { useAgentTasks } from '@/hooks/use-agent-tasks'
+import { workspaceWidth } from '@/lib/layout'
 
 const route = getRouteApi('/app/org/agents/$agentId')
 
@@ -131,7 +133,7 @@ export function AgentPage() {
   const tab = search.tab ?? (draft ? 'instructions' : 'activity')
 
   return (
-    <div className="mx-auto grid max-w-3xl gap-4">
+    <div className={workspaceWidth}>
       <Link to="/" className="text-muted-foreground text-sm hover:underline">
         ← Agents
       </Link>

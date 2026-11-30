@@ -35,11 +35,12 @@ import {
 } from '@/lib/prices'
 import { formatUSD } from '@/lib/cost'
 import { overrideForm, rowFromModel, type PriceRow } from '@/lib/price-table'
+import { workspaceWidth } from '@/lib/layout'
 
 /** PricesPage is where org admins and owners see the default prices and manage their own (ADR 0056, plan item PV2). */
 export function PricesPage() {
   return (
-    <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6">
+    <div className={workspaceWidth}>
       <RequireAdmin what="prices">
         <PricesContent />
       </RequireAdmin>

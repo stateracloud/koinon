@@ -2,7 +2,7 @@
 
 import { createConnectQueryKey, useMutation, useQuery, useTransport } from '@connectrpc/connect-query'
 import { useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { getRouteApi, Link, useCanGoBack, useRouter } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { AgentNotes } from '@/components/agent-notes'
 import { ApprovalView } from '@/components/approval-view'
@@ -19,8 +19,10 @@ import { useAllAgents } from '@/hooks/use-all-agents'
 import { useTaskConversation } from '@/hooks/use-task-conversation'
 import { describeError } from '@/lib/api-error'
 import { costDetail, costLabel, estimateNote, runProgress } from '@/lib/cost'
+import { activeRunLabel } from '@/lib/agent-status'
 import { isEnded, runFinished, runStateLabel } from '@/lib/labels'
 import { useOrg } from '@/lib/org-context'
+import { workspaceWidth } from '@/lib/layout'
 
 const route = getRouteApi('/app/org/tasks/$taskId')
 
@@ -32,6 +34,8 @@ export function TaskPage() {
   const { org } = useOrg()
   const orgId = org.orgId
   const canEdit = org.role >= OrgRole.MEMBER
+  const router = useRouter()
+  const canGoBack = useCanGoBack()
   const transport = useTransport()
   const queryClient = useQueryClient()
 
@@ -72,12 +76,18 @@ export function TaskPage() {
   const active = runs.filter((r) => !runFinished(r.state))
 
   return (
-    <div className="mx-auto grid max-w-3xl gap-6">
+    <div className={workspaceWidth}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="grid gap-1">
-          <Link to="/inbox" className="text-muted-foreground text-sm hover:underline">
-            ← Inbox
-          </Link>
+          {canGoBack ? (
+            <button type="button" onClick={() => router.history.back()} className="text-muted-foreground w-fit text-sm hover:underline">
+              ← Back
+            </button>
+          ) : (
+            <Link to="/inbox" className="text-muted-foreground text-sm hover:underline">
+              ← Inbox
+            </Link>
+          )}
           <h1 className="text-xl font-semibold">{t?.title}</h1>
           <p className="text-muted-foreground text-sm">
             <StatusBadge state={t?.state ?? TaskState.UNSPECIFIED} /> {agentName && <>· {agentName}</>}
@@ -119,18 +129,21 @@ export function TaskPage() {
         </Alert>
       )}
 
-      <RunStatus runs={active.map((r) => ({ id: r.id, state: runStateLabel(r.state), watch: watches[r.id] }))} />
+      <RunStatus runs={active.map((r) => ({ id: r.id, state: activeRunLabel(r.state), watch: watches[r.id] }))} />
 
       <AgentNotes summary={t?.agentSummary ?? ''} at={t?.agentSummaryAt} />
 
       <Timeline items={items} meUserId={who.data?.user?.id} renderApproval={(id) => <ApprovalView approvalId={id} showPermalink />} />
 
       {canEdit && (
-        <Composer
-          pending={append.isPending}
-          error={append.error ? describeError(append.error).message : undefined}
-          onSend={(text) => append.mutateAsync({ orgId, taskId, text })}
-        />
+        // Pinned to the bottom of the window, so the box is in reach on a long task (the page scrolls, the box stays).
+        <div data-testid="composer-pin" className="bg-background sticky bottom-0 z-10 -mx-4 border-t px-4 pt-3 pb-4 md:-mx-6 md:px-6">
+          <Composer
+            pending={append.isPending}
+            error={append.error ? describeError(append.error).message : undefined}
+            onSend={(text) => append.mutateAsync({ orgId, taskId, text })}
+          />
+        </div>
       )}
       {cancel.error && (
         <Alert variant="destructive" role="alert">
