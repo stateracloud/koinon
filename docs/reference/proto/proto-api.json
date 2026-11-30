@@ -18673,6 +18673,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "settled",
+              "number": 10,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "True on a run's cost when it can no longer grow: the run has ended, the gateway's usage\nrecords have had time to arrive (ledger.IngestSettleWindow), and no request waits for its\nprovider bill. Clients that show or store the final cost of a run wait for it. A cost that\nis not settled is a lower bound. Set on the cost of a run only; false on a task's cost."
             }
           ]
         },

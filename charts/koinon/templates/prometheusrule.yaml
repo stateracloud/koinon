@@ -32,6 +32,14 @@ Provider key echo (ADR 0097 section 15, issue #1332): with gateway.model.driver=
 holds KoinonModelKeyEcho. It fires when the model path saw a provider key in a response (header or body) that
 went back to an agent (koinon_gateway_model_key_echo_total). The body is not changed in v0.2, so the key must be rotated.
 The window is 1h, so the alert stays on for an hour after one echo and an operator can see it.
+
+Spend ledger and gateway config (issue #683): the koinon-gateway group always renders. With gateway.model.driver=koinon
+it holds KoinonLedgerIngestSilent: model requests passed the gateway (koinon_gateway_model_requests_total) and the
+ledger took no record (koinon_api_ledger_records_ingested_total), so spend goes unrecorded. GatewayConfigRejected fires
+while the gateway refuses the whole config of the last apply and serves the previous one
+(koinon_reconciler_gateway_config_rejected). KoinonKeyReloadStale fires when the age of the last good key reload
+(koinon_kek_last_good_reload_timestamp_seconds) is over 10 minutes: a load that fails keeps the previous keys, so
+nothing else shows it. Every series has a fixed label set (ADR 0023).
 */ -}}
 {{- $pr := .Values.metrics.prometheusRule }}
 {{- if $pr.enabled }}
@@ -123,9 +131,9 @@ spec:
               reconciler log ("guest fronts are silent across the fleet"). A real crash of guests on two workers at the same
               time also holds back their reverts until this alert clears.
     {{- end }}
-    {{- if include "koinon.modelKoinon" . }}
     - name: koinon-gateway
       rules:
+    {{- if include "koinon.modelKoinon" . }}
         - alert: KoinonModelKeyEcho
           expr: sum by (answer) (increase(koinon_gateway_model_key_echo_total[1h])) > 0
           labels:
@@ -137,7 +145,43 @@ spec:
               answer, in a header or the body). The response went to the agent unchanged (ADR 0097 section 15), so the agent and its sandbox
               may hold the key. Rotate the provider key now, then find the provider in the koinon-gateway log
               ("provider key echoed in a model response").
+        - alert: KoinonLedgerIngestSilent
+          expr: |
+            sum(increase(koinon_gateway_model_requests_total[15m])) > 0
+            unless
+            sum(increase(koinon_api_ledger_records_ingested_total[15m])) > 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: Model requests pass the gateway, but the spend ledger records none of them
+            description: >-
+              koinon-gateway served model requests in the last 15 minutes, and koinon-api recorded no usage record in
+              the same time. Spend is not counted, so budgets and the cost view are too low. Check that koinon-gateway
+              can reach koinon-api, the koinon-gateway log for usage export errors, and the reconciliation view
+              (GET /admin/v1/cost-reconciliations) for the days that miss spend.
     {{- end }}
+        - alert: GatewayConfigRejected
+          expr: max(koinon_reconciler_gateway_config_rejected) == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: The gateway refused the whole config of the last apply and serves the previous one
+            description: >-
+              The reconciler applied a gateway config and the gateway refused all of it. The gateway keeps the
+              config it had, so a new route, provider or limit is not live. The reason is in the reconciler log.
+        - alert: KoinonKeyReloadStale
+          expr: time() - min(koinon_kek_last_good_reload_timestamp_seconds) > 600
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: A Koinon component has not reloaded its encryption keys for over 10 minutes
+            description: >-
+              A component keeps the keys it loaded last when a reload fails, so it works until the key store or a
+              rotated key becomes the problem. The last good reload is more than 10 minutes old. Read the
+              koinon-api and reconciler logs for the failed key load, and check the key store and its access.
     - name: koinon-restore
       rules:
         - alert: KoinonRestoreHoldOn

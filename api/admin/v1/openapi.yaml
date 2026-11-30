@@ -147,6 +147,40 @@ paths:
                 $ref: "#/components/schemas/EchoCheck"
         default:
           $ref: "#/components/responses/Error"
+  /cost-reconciliations:
+    get:
+      tags: [providers]
+      operationId: listCostReconciliations
+      summary: Read how the ledger compares with the provider's own cost report, per provider and day.
+      description: |
+        Once a day, Koinon compares the ledger's cost of each direct provider key that has a cost API
+        key with the provider's cost report for the same UTC day (ADR 0056, amendment 2026-11-06).
+        This route returns the last days of that comparison for the providers of the token's org that have a reconciled day,
+        by provider name, newest day first. It changes nothing.
+
+        A day is `ok` when the ledger is within the tolerance of the provider's figure,
+        `out_of_tolerance` when it is not, and `error` when the provider's report could not be read
+        (`error` then says why, and `providerUsd` and `diffUsd` are absent). `diffUsd` is the
+        ledger's figure minus the provider's. A day is read again for a few days, because providers
+        revise their reports, so a later `checkedAt` can replace an earlier outcome.
+
+        It needs a token whose root user is a platform admin, checked on every request; any other
+        token gets 403.
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: How many UTC days back to return, including today. The default is 7; the most is 31.
+          schema: {type: integer, minimum: 1, maximum: 31, default: 7}
+      responses:
+        "200":
+          description: The reconciled days, by provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CostReconciliationList"
+        default:
+          $ref: "#/components/responses/Error"
   /mcp-servers:
     get:
       tags: [mcp]
@@ -1257,6 +1291,42 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    CostReconciliationList:
+      type: object
+      required: [days, providers]
+      properties:
+        days:
+          type: integer
+          description: How many UTC days back the list covers.
+        providers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderCostReconciliation"
+    ProviderCostReconciliation:
+      type: object
+      required: [providerId, name, type, days]
+      properties:
+        providerId: {type: string, format: uuid}
+        name: {type: string, description: "The provider's name."}
+        type: {type: string, description: "The provider's type, for example `anthropic` or `openai`."}
+        days:
+          type: array
+          description: The reconciled days, newest first.
+          items:
+            $ref: "#/components/schemas/CostReconciliationDay"
+    CostReconciliationDay:
+      type: object
+      required: [day, status, ledgerUsd, entries, attempts, checkedAt]
+      properties:
+        day: {type: string, format: date, description: The UTC day.}
+        status: {type: string, enum: [ok, out_of_tolerance, error]}
+        ledgerUsd: {type: string, description: "The ledger's cost of the provider's entries for the day, as an exact decimal string."}
+        entries: {type: integer, format: int64, description: How many ledger entries the day has.}
+        providerUsd: {type: string, description: "The provider's cost for the day. Absent when status is `error`."}
+        diffUsd: {type: string, description: "`ledgerUsd` minus `providerUsd`. Absent when status is `error`."}
+        error: {type: string, description: "Why the provider's report could not be read. Present when status is `error`."}
+        attempts: {type: integer, description: How many times the day was read.}
+        checkedAt: {type: string, format: date-time}
     Error:
       type: object
       required: [error]

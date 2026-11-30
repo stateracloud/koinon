@@ -66,6 +66,70 @@ func (q *Queries) ListCostReportProviders(ctx context.Context, types []string) (
 	return items, nil
 }
 
+const listOrgCostReconciliations = `-- name: ListOrgCostReconciliations :many
+SELECT r.provider_id, p.name AS provider_name, r.provider_type, r.day::date AS day,
+       r.ledger_usd::text AS ledger_usd, r.entries, r.provider_usd, r.diff_usd, r.status, r.error, r.attempts, r.checked_at
+FROM provider_cost_reconciliations r
+JOIN providers p ON p.org_id = r.org_id AND p.id = r.provider_id
+WHERE r.org_id = $1 AND r.day >= $2::date AND p.removed_at IS NULL
+ORDER BY p.name, r.day DESC
+`
+
+type ListOrgCostReconciliationsParams struct {
+	OrgID pgtype.UUID
+	Since pgtype.Date
+}
+
+type ListOrgCostReconciliationsRow struct {
+	ProviderID   pgtype.UUID
+	ProviderName string
+	ProviderType string
+	Day          pgtype.Date
+	LedgerUsd    string
+	Entries      int64
+	ProviderUsd  pgtype.Numeric
+	DiffUsd      pgtype.Numeric
+	Status       string
+	Error        pgtype.Text
+	Attempts     int32
+	CheckedAt    pgtype.Timestamptz
+}
+
+// The reconciled days of every provider of the org from @since (a date), by provider name, newest
+// day first. A removed provider is left out. Read by the admin API (issue #683).
+func (q *Queries) ListOrgCostReconciliations(ctx context.Context, arg ListOrgCostReconciliationsParams) ([]ListOrgCostReconciliationsRow, error) {
+	rows, err := q.db.Query(ctx, listOrgCostReconciliations, arg.OrgID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOrgCostReconciliationsRow
+	for rows.Next() {
+		var i ListOrgCostReconciliationsRow
+		if err := rows.Scan(
+			&i.ProviderID,
+			&i.ProviderName,
+			&i.ProviderType,
+			&i.Day,
+			&i.LedgerUsd,
+			&i.Entries,
+			&i.ProviderUsd,
+			&i.DiffUsd,
+			&i.Status,
+			&i.Error,
+			&i.Attempts,
+			&i.CheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProviderCostReconciliations = `-- name: ListProviderCostReconciliations :many
 SELECT org_id, provider_id, day, provider_type, ledger_usd, entries, provider_usd, diff_usd, status, error, attempts, checked_at FROM provider_cost_reconciliations
 WHERE org_id = $1 AND provider_id = $2 AND day >= $3

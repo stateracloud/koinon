@@ -4481,6 +4481,7 @@ log (plan item L1).
 | cache_read_tokens | 7 | `int64` | singular |  | input_tokens is the total input, cache reads and writes included. The split by type: the uncached input is input_tokens - cache_read_tokens - cache_write_tokens. reasoning_tokens is part of output_tokens where the provider reports it. |
 | cache_write_tokens | 8 | `int64` | singular |  |  |
 | reasoning_tokens | 9 | `int64` | singular |  |  |
+| settled | 10 | `bool` | singular |  | True on a run's cost when it can no longer grow: the run has ended, the gateway's usage records have had time to arrive (ledger.IngestSettleWindow), and no request waits for its provider bill. Clients that show or store the final cost of a run wait for it. A cost that is not settled is a lower bound. Set on the cost of a run only; false on a task's cost. |
 
 ### Message GetRunRequest
 
