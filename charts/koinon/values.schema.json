@@ -812,7 +812,16 @@
               "properties": {
                 "existingSecret": {
                   "type": "string"
-                }
+                },
+                "next": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {"type": "boolean"},
+                    "existingSecret": {"type": "string"}
+                  }
+                },
+                "retired": {"type": "array", "items": {"type": "string", "minLength": 1}}
               }
             },
             "guestImage": {"type": "string"},

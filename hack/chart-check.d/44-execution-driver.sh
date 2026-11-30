@@ -90,12 +90,24 @@ lacks "no router server name by default" 'KOINON_SUBSTRATE_ROUTER_SERVER_NAME' "
 # agentd's env name the file, and both components mount the Secret. No sandbox template sees it.
 has "the guest key file is in the reconciler config" 'guestKeyFile: "/secrets/substrate-guest-key/key"' "${sub[@]}" --show-only templates/config.yaml
 env_is KOINON_SUBSTRATE_GUEST_KEY_FILE '"/secrets/substrate-guest-key/key"' "${sub[@]}"
-has "the guest key Secret is mounted by name" 'secretName: koinon-substrate-guest-key' "${sub[@]}" --show-only templates/deployments.yaml
+has "the guest key Secret is mounted by name" 'name: koinon-substrate-guest-key' "${sub[@]}" --show-only templates/deployments.yaml
 has "the ensure-secrets Job makes the guest key with substrate" '\\"kind\\":\\"ed25519-key\\"' "${sub[@]}" --show-only templates/ensure-secrets.yaml
 lacks "no guest key Secret is made with the default driver" 'ed25519-key' --show-only templates/ensure-secrets.yaml
 lacks "an existing guest key Secret is not made" 'ed25519-key' "${sub[@]}" --set execution.substrate.guestKey.existingSecret=my-guest-key --show-only templates/ensure-secrets.yaml
-has "an existing guest key Secret is mounted" 'secretName: my-guest-key' "${sub[@]}" --set execution.substrate.guestKey.existingSecret=my-guest-key --show-only templates/deployments.yaml
+has "an existing guest key Secret is mounted" 'name: my-guest-key' "${sub[@]}" --set execution.substrate.guestKey.existingSecret=my-guest-key --show-only templates/deployments.yaml
 lacks "no guest key with the default driver" 'substrate-guest-key' --show-only templates/deployments.yaml
+# Guest key rotation (#1362): a next key and retired keys go in the same projected volume. The driver
+# signs with the current key and the template names the next one, so a rotation breaks no sandbox.
+has "the next guest key file is in the reconciler config" 'guestNextKeyFile: "/secrets/substrate-guest-key/next"' "${sub[@]}" --set execution.substrate.guestKey.next.enabled=true --show-only templates/config.yaml
+lacks "no next guest key by default" 'guestNextKeyFile: "/' "${sub[@]}" --show-only templates/config.yaml
+env_is KOINON_SUBSTRATE_GUEST_NEXT_KEY_FILE '"/secrets/substrate-guest-key/next"' "${sub[@]}" --set execution.substrate.guestKey.next.enabled=true
+has "the next guest key Secret is mounted" 'name: koinon-substrate-guest-key-next' "${sub[@]}" --set execution.substrate.guestKey.next.enabled=true --show-only templates/deployments.yaml
+has "the ensure-secrets Job makes the next guest key" 'koinon-substrate-guest-key-next' "${sub[@]}" --set execution.substrate.guestKey.next.enabled=true --show-only templates/ensure-secrets.yaml
+lacks "an existing next guest key Secret is not made" 'koinon-substrate-guest-key-next' "${sub[@]}" --set execution.substrate.guestKey.next.existingSecret=my-next --show-only templates/ensure-secrets.yaml
+has "an existing next guest key Secret is mounted" 'name: my-next' "${sub[@]}" --set execution.substrate.guestKey.next.existingSecret=my-next --show-only templates/deployments.yaml
+has "a retired guest key Secret is mounted" 'name: old-guest-key' "${sub[@]}" --set 'execution.substrate.guestKey.retired[0]=old-guest-key' --show-only templates/deployments.yaml
+env_is KOINON_SUBSTRATE_GUEST_RETIRED_KEY_FILE '"/secrets/substrate-guest-key/retired-0"' "${sub[@]}" --set 'execution.substrate.guestKey.retired[0]=old-guest-key'
+if render "${sub[@]}" --set execution.substrate.guestKey.existingSecret=same --set execution.substrate.guestKey.next.existingSecret=same >/dev/null 2>"$out/next.err"; then fail "the next guest key Secret must differ from the current one"; fi
 has "a CA Secret is mounted and named" 'KOINON_SUBSTRATE_CA_FILE' "${sub[@]}" --set execution.substrate.caSecret=ate-ca --show-only templates/deployments.yaml
 
 # The trust in ateapi's certificate (#1551). With caSecret empty, the reconciler, agentd and the provisioner mount the
