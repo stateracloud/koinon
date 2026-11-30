@@ -13,13 +13,18 @@ profile: kind
 # The release gate demands the browser-signin check on every tag (#1039): web/e2e-drill signs in through the web UI of
 # the restored copy. The drill job installs Node, pnpm and Chromium for it.
 browserSignin: true
+# Two clusters (ADR 0109, amendment 2026-11-30): Agent Substrate holds one Koinon install per cluster (#1558), so the
+# restored copy lives on its own kind cluster with its own Substrate. run.sh makes both and replaces the two contexts.
 context: kind-koinon-e1
 source:
   namespace: koinon-drill-src-{run}
   release: koinon-drill-src-{run}
 target:
+  context: kind-koinon-e1-dst
   namespace: koinon-drill-dst-{run}
   release: koinon-drill-dst-{run}
+# Made on both clusters under this name: the issuer URL of the drill's OIDC provider carries it, and the restored copy
+# must see the issuer that its restored users were made with.
 fakesNamespace: koinon-drill-fakes-{run}
 chartPath: charts/koinon
 valuesFile: test/e2e/kind/koinon-values.yaml

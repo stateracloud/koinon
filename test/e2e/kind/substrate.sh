@@ -15,6 +15,8 @@
 #                          printed as NAME=value lines (the pinned commit of a clone, this cluster's kubeconfig).
 #
 #   CLUSTER=koinon-e1  OUT=<dir for the binary, the kubeconfig and the digest>
+#   IMAGE_REPO=<repo>  the image repository of the build (default: this cluster's, imagerepo.sh); the restore drill's second cluster
+#     pulls from the first one's
 #   SUBSTRATE_SOURCE=<clone of github.com/agent-substrate/substrate that holds the pinned commit>. Unset: a shallow
 #     fetch of the pinned commit into $SUBSTRATE_CACHE (default ~/.cache/koinon/substrate).
 #   GVISOR_MIRROR=<base url>  passed as --gvisor-mirror when the installer host cannot reach storage.googleapis.com
@@ -34,7 +36,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 OUT=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/substrate.XXXXXX")}
 mkdir -p "$OUT/bin"
-REPO=$("$here/imagerepo.sh")
+REPO=${IMAGE_REPO:-$("$here/imagerepo.sh")}
 # kind create cluster names the bucket of its own object store; the installer needs it to exist (docs/dev/substrate-install.md).
 BUCKET=ate-snapshots
 

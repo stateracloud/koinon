@@ -39,6 +39,10 @@ const RunLabel = project.Domain + "/drill-run"
 type Install struct {
 	Namespace string `yaml:"namespace" json:"namespace"`
 	Release   string `yaml:"release" json:"release"`
+	// Context is the kube context of the cluster this install lives on. Empty means the topology's `context`. The
+	// target names its own: Agent Substrate holds one Koinon install per cluster (#1558), so the restore goes into a
+	// second cluster with a Substrate of its own (ADR 0109, amendment 2026-11-30).
+	Context string `yaml:"context,omitempty" json:"context,omitempty"`
 }
 
 // The fixed local ports of the OIDC flow's forwards. The redirect URL of each install is
@@ -75,8 +79,8 @@ type Topology struct {
 	// restored copy (web/e2e-drill). Needs pnpm and a Chromium for Playwright on the machine that runs the
 	// drill. The kind topology turns it on (the release gate demands the check); a cluster of your own may.
 	BrowserSignin bool `yaml:"browserSignin,omitempty" json:"browserSignin,omitempty"`
-	// Context is the kube context. The kubeconfig is never read from here: the run takes KUBECONFIG
-	// from its environment (run.sh refuses an empty one).
+	// Context is the kube context of the source cluster (and of every install without a context of its own). The
+	// kubeconfig is never read from here: the run takes KUBECONFIG from its environment (run.sh refuses an empty one).
 	Context string  `yaml:"context" json:"context"`
 	Source  Install `yaml:"source" json:"source"`
 	Target  Install `yaml:"target" json:"target"`
@@ -119,6 +123,31 @@ type Topology struct {
 	HeldObserve time.Duration `yaml:"heldObserve" json:"heldObserve"`
 	// ReleasedWait bounds each wait of the released checks.
 	ReleasedWait time.Duration `yaml:"releasedWait" json:"releasedWait"`
+}
+
+// SourceContext is the kube context the source install and the fakes of the source cluster live on.
+func (t *Topology) SourceContext() string {
+	if t.Source.Context != "" {
+		return t.Source.Context
+	}
+	return t.Context
+}
+
+// TargetContext is the kube context the restored copy lives on: its own cluster, or the source's when the topology
+// names none (a cluster that can hold two installs).
+func (t *Topology) TargetContext() string {
+	if t.Target.Context != "" {
+		return t.Target.Context
+	}
+	return t.Context
+}
+
+// Contexts lists the distinct kube contexts of the run, the source's first. The sweep visits each.
+func (t *Topology) Contexts() []string {
+	if t.TargetContext() == t.SourceContext() {
+		return []string{t.SourceContext()}
+	}
+	return []string{t.SourceContext(), t.TargetContext()}
 }
 
 // Summary is the part of the topology that goes into drill-result.json.

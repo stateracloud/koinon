@@ -332,3 +332,26 @@ func TestTheBaseValuesGetTheRunsEgressCA(t *testing.T) {
 		t.Fatalf("an own base file changed: %q, %v", b, err)
 	}
 }
+
+func TestTheKindTopologyRestoresIntoItsOwnCluster(t *testing.T) {
+	top, err := drill.LoadTopology("topology/kind.yaml", "a1b2c3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if top.SourceContext() == top.TargetContext() {
+		t.Errorf("source and target share the context %q: one Substrate holds one install (#1558)", top.SourceContext())
+	}
+	if got := top.Contexts(); len(got) != 2 || got[0] != top.SourceContext() || got[1] != top.TargetContext() {
+		t.Errorf("Contexts() = %v", got)
+	}
+}
+
+func TestATargetWithoutAContextSharesTheSourceCluster(t *testing.T) {
+	top, err := drill.LoadTopology("topology/cluster.example.yaml", "a1b2c3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if top.TargetContext() != top.Context || len(top.Contexts()) != 1 {
+		t.Errorf("target %q contexts %v, want the one context %q", top.TargetContext(), top.Contexts(), top.Context)
+	}
+}

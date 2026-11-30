@@ -34,11 +34,10 @@
 #   BACKUP_RESTORE=1 (SUITE=go) adds test/e2e/backup-restore.sh after the driver: the command file
 #   test/e2e/commands/backup-restore.e1 backs up the keys and the database, the install is
 #   changed, then the file restores both and the script checks the install is the one that was backed up
-#   (ADR 0085 decision 18, #90). The nightly run sets it; a pull request's run does not. It
+#   (ADR 0085 decision 18, #90). The nightly run sets it; a pull request's run does not. After it the run
 #   runs the home restore drill (test/e2e/home_restore_test.go, label home-restore; issue #1090 part 3): home
 #   checkpoints on, a marker in an agent's home, idle stop, archive (the actor and its durable directory are deleted),
-#   a restore refused with a wrong recorded digest, then a verified restore that reads the marker. The database and
-#   keys drill of backup-restore.sh is not wired for Substrate yet (#1094 left it out of the run).
+#   a restore refused with a wrong recorded digest, then a verified restore that reads the marker.
 #   ESCAPE_MCP=1 (SUITE=go) also runs the leak guard escape case as a raw MCP client in the agent's own actor, inside a
 #   task, in step 6b (KOINON_E2E_ESCAPE_SUBSTRATE=1, test/e2e/substrate_test.go; #1428). e2e-kind.yml sets it.
 #   STORIES=1 (SUITE=go, no SUITE_LABEL) adds a second driver pass after the quickstart: the run-1 story suite
@@ -77,10 +76,6 @@ FAKES=koinon-e2e-fakes
 KEEP=${KEEP:-0}
 SUITE=${SUITE:-go}
 case "$SUITE" in go | web) ;; *) echo "SUITE must be go or web" >&2; exit 2 ;; esac
-# The browser suite and the upgrade e2e have no Substrate leg yet (#1094 removed the OpenShell leg they ran on).
-# Exit condition: the Substrate leg of both, tracked in #TBD. Remove these two lines when it lands.
-[[ $SUITE != web ]] || { echo "SUITE=web has no Substrate leg yet (#TBD)" >&2; exit 2; }
-[[ -z ${UPGRADE_FROM:-} ]] || { echo "UPGRADE_FROM has no Substrate leg yet (#TBD)" >&2; exit 2; }
 SKIP_UP=${SKIP_UP:-0}
 SKIP_BUILD=${SKIP_BUILD:-0}
 # The quickstart's port-forward block (docs) uses 8080; run.sh checks that this port is free.
@@ -441,9 +436,21 @@ esac
 
 if [[ ${BACKUP_RESTORE:-0} == 1 ]]; then
   [[ $SUITE == go ]] || { echo "BACKUP_RESTORE=1 needs SUITE=go" >&2; exit 2; }
-  # The restore drill of the Substrate leg (#1090 part 3): the agent home, through Koinon's checkpoint path. It turns
-  # home checkpoints on with helm upgrade, so it runs last. The database and keys drill (backup-restore.sh) is not
-  # wired for Substrate yet.
+  # The database and keys drill (backup-restore.sh) runs first: it restores the install in place and does not depend on the
+  # driver. The home restore drill (#1090 part 3: the agent home, through Koinon's checkpoint path) turns home checkpoints
+  # on with helm upgrade, so it runs last.
+  step "backup and restore (commands/backup-restore.e1)"
+  # The drill runs the restore specs of the Go driver (label restore, #1335): they sign in as the quickstart's admin
+  # and read the fake MCP server's request log through run.sh's forward. They open their own forward to koinon-api.
+  OUT="$OUT" \
+    KOINON_E2E_API_URL="http://127.0.0.1:$API_PORT" \
+    KOINON_E2E_FAKEMCP_URL="https://127.0.0.1:$MCP_PORT" \
+    KOINON_E2E_FAKEMCP_CA="$FAKETLS/ca.crt" \
+    KOINON_E2E_PASSWORD="$password" \
+    KOINON_E2E_NEW_PASSWORD="$new_password" \
+    "$here/backup-restore.sh" 2>&1 | tee "$OUT/backup-restore.log"
+  done_step "Backup, keys export, restore and verify"
+  cat "$OUT/backup-restore/timings.md" >>"$OUT/quickstart-timings.md"
   step "home restore drill on Substrate (go test ./test/e2e, label home-restore)"
   driver home-restore "$OUT/home-restore-junit.xml" "$OUT/home-restore-report.json" "$OUT/home-restore.log" 35m
   done_step "Home restore drill (checkpoint, archive, refused wrong digest, verified restore)"

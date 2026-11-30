@@ -219,6 +219,10 @@ test-e2e-kind: ## Quickstart e2e and the run-1 story suite on a local kind clust
 test-e2e-kind-substrate: ## Quickstart e2e on kind on the gVisor class, the same run as test-e2e-kind without the story pass (issue #1091; KEEP=1 keeps the cluster; docs/dev/ci.md)
 	test/e2e/run.sh
 
+.PHONY: test-e2e-web
+test-e2e-web: ## Browser e2e (Playwright, web/e2e-real) against a real install on kind koinon-e1 on the gVisor class (KEEP=1 keeps the cluster)
+	SUITE=web test/e2e/run.sh
+
 .PHONY: test-fence-kind
 test-fence-kind: ## Prove the Substrate fence on its own throwaway kind cluster (API server ports rule; needs Docker, kind, helm 4; KEEP_CLUSTER=1 keeps it)
 	test/e2e/kind/apiserver-egress.sh

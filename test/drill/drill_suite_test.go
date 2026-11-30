@@ -49,7 +49,6 @@ func TestDrill(t *testing.T) {
 var (
 	runID    string
 	top      *drill.Topology
-	kube     *drill.Kube
 	repoRoot string
 	outDir   string
 	workDir  string
@@ -84,9 +83,18 @@ var _ = BeforeSuite(func() {
 	if top.BrowserSignin {
 		testenv.Require(testenv.BinaryNamed("drill", "pnpm"))
 	}
-	kube, err = drill.NewKube(os.Getenv("KOINON_DRILL_KUBECONFIG"), top.Context, filepath.Join(outDir, "bin"))
-	Expect(err).NotTo(HaveOccurred())
-	kube.Chart = top.Path(repoRoot, top.ChartPath)
+	// One client per cluster, each with its own pinned kubectl and helm wrappers (the guide's blocks run with them
+	// first on PATH). The source and the restored copy are on two clusters when the topology names two contexts.
+	src.role, dst.role = "source", "target"
+	for _, c := range []struct {
+		s   *side
+		ctx string
+		dir string
+	}{{&src, top.SourceContext(), "bin-source"}, {&dst, top.TargetContext(), "bin-target"}} {
+		c.s.kube, err = drill.NewKube(os.Getenv("KOINON_DRILL_KUBECONFIG"), c.ctx, filepath.Join(outDir, c.dir))
+		Expect(err).NotTo(HaveOccurred())
+		c.s.kube.Chart = top.Path(repoRoot, top.ChartPath)
+	}
 
 	res = drill.Result{RunID: runID, Commit: os.Getenv("KOINON_DRILL_COMMIT"), Topology: top.Summary(), Started: time.Now().UTC()}
 	// The full topology stays here, in the local output directory; drill-result.json carries a summary only.
