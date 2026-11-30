@@ -523,7 +523,8 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   current and the new snapshot: a package that is not pinned but newer (python3.12, curl, expat, ...)
   moves the snapshot ID on its own, since apt takes it from the snapshot. When a pin or such a
   dependency changes, the workflow opens or updates one
-  draft pull request from `bot/ubuntu-snapshot` that moves `UBUNTU_SNAPSHOT`, the changed pins and
+  draft pull request from `bot/ubuntu-snapshot` that moves `UBUNTU_SNAPSHOT`, the changed pins, the
+  URL and sha256 of the bootstrap `ca-certificates` .deb (`ca-bootstrap` stage, #1577) and
   this ID together, with a table of pinned versus new versions and the Ubuntu Security Notices that
   fix them (looked up in canonical/ubuntu-security-notices; a failed lookup says so). The security fast
   path of ADR 0079 stays a human act: for a high or critical advisory that cannot wait for the next

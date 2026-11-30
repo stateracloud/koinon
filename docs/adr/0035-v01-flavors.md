@@ -122,7 +122,10 @@ The harness images are built on plain `docker.io/library/ubuntu` (24.04), pinned
 no licence for it and its NGC terms may not allow public redistribution. We chose it only because it was
 OpenShell's default, and OpenShell leaves in v0.1 ([#1094](https://github.com/stateracloud/koinon/issues/1094)).
 The image adds an `apt-get upgrade` from the pinned Ubuntu snapshot and keeps the `ca-bootstrap` stage (plain
-Ubuntu has no CA bundle). The image sets its own title, vendor, description and licenses labels; the
+Ubuntu has no CA bundle). No apt call of the build reaches the live archive (#1577): `ca-bootstrap` fetches the
+pinned `ca-certificates` .deb from the snapshot with `ADD --checksum` and unpacks it with `dpkg-deb`, and the `dl`
+stage installs curl from the snapshot. `hack/ubuntu-snapshot-bump.sh` moves the .deb checksum with the snapshot
+and the pin. The image sets its own title, vendor, description and licenses labels; the
 licenses label points to the notices in `/usr/share/doc/koinon-tools`. See
 [0015](0015-agent-environment-and-browser.md).
 

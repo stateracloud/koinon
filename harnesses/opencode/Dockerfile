@@ -13,6 +13,12 @@
 # index digest of the tag noble-20260917 (published 2026-09-17), read from the registry on 2026-11-20.
 ARG BASE=docker.io/library/ubuntu:noble-20260917@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
 
+# Every apt package and the bootstrap CA .deb come from one Ubuntu snapshot (snapshot.ubuntu.com), so a
+# build on any day gets the same versions. Global, so the stages that need it redeclare it
+# (`ARG UBUNTU_SNAPSHOT`). hack/ubuntu-snapshot-bump.sh moves this line, the apt pins and the
+# ca-bootstrap checksum together. Bump it on purpose to take security updates.
+ARG UBUNTU_SNAPSHOT=20261027T000000Z
+
 # OpenCode 2.2.6 (ADR 0052) is the compiled glibc build that npm's @opencode/cli package installs
 # as an optional dependency (@opencode/cli-linux-<arch>). The sha256 values below were computed
 # from the registry tarballs after checking them against npm's published sha512 integrity:
@@ -36,6 +42,22 @@ RUN tar -xzf /tmp/opencode.tgz -C /tmp package/bin/opencode \
  && install -m 0755 /tmp/package/bin/opencode /opencode \
  && /opencode --version | grep -qx 'opencode v2.2.6'
 
+# Plain Ubuntu has no CA bundle, which the snapshot's HTTPS needs (#1577). No apt call reaches the
+# live archive: BuildKit's ADD fetches the pinned ca-certificates .deb (arch:all, one file for both
+# platforms) from the snapshot with the builder's own CAs and checks its sha256, and dpkg-deb
+# unpacks it. The sha256 comes from the Packages index that hack/ubuntu-snapshot-bump.sh verified
+# against the signed InRelease, and the script moves it with the snapshot and the pin. The bundle is
+# the Mozilla roots the package ships, concatenated. Stages `dl` and the final image use it to reach
+# the snapshot; the final image's pinned ca-certificates then regenerates it.
+FROM ${BASE} AS ca-bootstrap
+ARG UBUNTU_SNAPSHOT
+ADD --checksum=sha256:8a0a754aaafed72cc8efb8c1731808133284a84fbfc76a4fcc73fce9e01b4187 \
+    https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_20260816ubuntu0.24.04.1_all.deb /tmp/ca-certificates.deb
+RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
+ && mkdir -p /out \
+ && cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt \
+ && grep -q 'BEGIN CERTIFICATE' /out/ca-certificates.crt
+
 # Data and code tools for the agent (ADR 0052, amendment 2026-10-28): small release binaries, one
 # fetch stage per architecture like OpenCode's. Each sha256 is the GitHub release asset's `digest`
 # (release API, checked 2026-10-28), and the assets were also hashed locally; yq's value matches
@@ -48,10 +70,17 @@ RUN tar -xzf /tmp/opencode.tgz -C /tmp package/bin/opencode \
 #   DuckDB CLI 2.0.0  MIT                glibc build; reached through the koinon-duckdb wrapper
 # The downloader for the GitHub release assets below (harnesses/common/koinon-fetch): curl with the
 # build's optional github_token secret (#145), then a sha256sum check against the pin. The base has
-# no curl or CA bundle; like ca-bootstrap this stage takes both from the archive over HTTP, and it
-# never reaches the final image, so its apt state does not matter to the result.
+# no curl or CA bundle; this stage takes the bundle from ca-bootstrap and curl from the Ubuntu
+# snapshot (no live archive call, #1577). It never reaches the final image, so its apt state does
+# not matter to the result.
 FROM ${BASE} AS dl
-RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o APT::Update::Error-Mode=any update \
+ARG UBUNTU_SNAPSHOT
+COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
+ && printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$UBUNTU_SNAPSHOT" \
+      > /etc/apt/sources.list.d/koinon-snapshot.sources \
+ && { apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o APT::Update::Error-Mode=any update \
+      || { echo "package index update from snapshot.ubuntu.com (snapshot ${UBUNTU_SNAPSHOT}) failed after retries: snapshot.ubuntu.com unreachable or UBUNTU_SNAPSHOT wrong" >&2; exit 1; }; } \
  && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 # "common" is a named build context (--build-context common=harnesses/common), not a stage
@@ -140,16 +169,8 @@ RUN set -eux; \
 # security updates, and the versions below with it (apt-cache policy shows the candidate).
 # apt's own --snapshot flag is not used: it leaves the arm64 mirror (ports.ubuntu.com), which has
 # no snapshots, unchanged. The snapshot service serves both architectures under /ubuntu/.
-# Plain Ubuntu has no CA bundle, which the snapshot's HTTPS needs: this stage borrows one from the
-# archive over HTTP (apt checks it against the archive keyring) and the final image takes only
-# the bundle file, which the pinned ca-certificates below then regenerates.
-FROM ${BASE} AS ca-bootstrap
-RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o APT::Update::Error-Mode=any update \
- && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-
 FROM ${BASE}
-ARG UBUNTU_SNAPSHOT=20261027T000000Z
+ARG UBUNTU_SNAPSHOT
 # Our own labels (#1182). These replace any label of the base image. The release
 # script sets the version, revision and source labels on top (hack/release-harness.sh). The licenses
 # label points to the notices: the image holds Apache-2.0 and MIT code, Ubuntu packages under many
@@ -159,7 +180,7 @@ LABEL org.opencontainers.image.title="Koinon OpenCode harness" \
       org.opencontainers.image.description="OpenCode driven over ACP by koinon-agentd, on Ubuntu 24.04 (Koinon sandbox harness image)." \
       org.opencontainers.image.version="dev" \
       org.opencontainers.image.licenses="LicenseRef-koinon-image-notices"
-COPY --from=ca-bootstrap /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # git for the repository the agent works on, ca-certificates for TLS through the OpenShell proxy. The
 # data tools: jq, sqlite3, poppler-utils (pdftotext, pdfinfo; GPL, shipped unmodified from Ubuntu
 # like git and bash), file, tree, unzip, zstd and xz-utils; python3 is the standard library only

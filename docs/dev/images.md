@@ -170,21 +170,31 @@ RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
       /var/cache/ldconfig/aux-cache /var/cache/debconf/*-old
 ```
 
-Plain Ubuntu has no CA bundle, which the snapshot's HTTPS needs. A throwaway stage fetches one from
-the archive over HTTP (apt checks it against the archive keyring), and the final image copies only
-that file; the pinned `ca-certificates` then regenerates it:
+Plain Ubuntu has no CA bundle, which the snapshot's HTTPS needs. No apt call may reach the live archive
+(`archive.ubuntu.com`, `security.ubuntu.com`; #1577): they are unpinned, so a layer from them would be a
+supply-chain input outside the snapshot. A throwaway stage fetches the pinned `ca-certificates` .deb from the
+snapshot with `ADD --checksum` (BuildKit uses the builder's own CAs; the package is `arch:all`, so it is one file
+and one checksum for both platforms) and unpacks it with `dpkg-deb`. The final image copies only the bundle file;
+the pinned `ca-certificates` then regenerates it. The `dl` stage copies the same bundle and installs curl from the
+snapshot:
 
 ```dockerfile
+ARG UBUNTU_SNAPSHOT=20261027T000000Z
 FROM ${BASE} AS ca-bootstrap
-RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o APT::Update::Error-Mode=any update \
- && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ARG UBUNTU_SNAPSHOT
+ADD --checksum=sha256:... \
+    https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_<version>_all.deb /tmp/ca-certificates.deb
+RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
+ && mkdir -p /out \
+ && cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt
 ...
-COPY --from=ca-bootstrap /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ```
 
-Stages that never reach the final image (`dl`, `ca-bootstrap`) still carry the retry options
-(the `dl` and `ca-bootstrap` stages above), because the checker applies to every apt call. A step that runs apt through another
+`hack/ubuntu-snapshot-bump.sh` reads the .deb's `Filename` and `SHA256` from the signed, verified index and
+moves the URL and the checksum together with the `ca-certificates` pin; `hack/ubuntu-snapshot-bump_test.sh`
+checks this. Stages that never reach the final image (`dl`) still carry the retry options, because the checker
+applies to every apt call. A step that runs apt through another
 tool writes an `apt.conf.d` snippet with the same settings instead (see `hack/e2e-toolchain/web.Dockerfile`).
 
 ## 4. A licences stage

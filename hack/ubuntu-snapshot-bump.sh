@@ -22,8 +22,13 @@
 #      alternative, highest version, from the same indexes) in the current and in the new snapshot, and
 #      a dependency that is newer in the new one counts as a change on its own: the ARG moves even when
 #      no pin does. The closure over-approximates (what the base image has is included).
-#   4. --check prints pinned vs candidate; --write rewrites UBUNTU_SNAPSHOT and the changed pins in
-#      the Dockerfile and the snapshot ID in harnesses/opencode/README.md, and nothing else.
+#      The Dockerfile's ca-bootstrap stage (#1577) fetches the pinned ca-certificates .deb with
+#      `ADD --checksum=sha256:... https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/...`, so the
+#      script also reads Filename and SHA256 of the new ca-certificates pin from the verified index
+#      (amd64 and arm64 must agree: the package is arch:all) and moves that URL and checksum with the
+#      pin. A Dockerfile whose ADD does not match the apt pin counts as a change, so the two cannot drift.
+#   4. --check prints pinned vs candidate; --write rewrites UBUNTU_SNAPSHOT, the changed pins and the
+#      ca-bootstrap ADD in the Dockerfile and the snapshot ID in harnesses/opencode/README.md, and nothing else.
 #   5. Best effort: for each changed package it lists the Ubuntu Security Notices that fix a binary
 #      version in (pinned, candidate] from canonical/ubuntu-security-notices (osv/usn/*.json, the
 #      Ubuntu:24.04:LTS records, matched on ecosystem_specific.binaries). A package in noble-security
@@ -174,6 +179,39 @@ index_records() {
 		/^Provides: / { prov = substr($0, index($0, ": ") + 2); next }
 		/^$/ { flush() }
 		END { flush() }'
+}
+
+# deb_info IDX NAME VERSION: "Filename<TAB>SHA256" of that exact package version in a Packages index.
+deb_info() {
+	awk -v n="$2" -v v="$3" '
+		function flush() {
+			if (!done && p == n && ver == v && fn != "" && sha != "") { print fn "\t" sha; done = 1 }
+			p = ""; ver = ""; fn = ""; sha = ""
+		}
+		/^Package: / { flush(); p = $2; next }
+		/^Version: / { ver = $2; next }
+		/^Filename: / { fn = $2; next }
+		/^SHA256: / { sha = $2; next }
+		/^$/ { flush() }
+		END { flush() }' "$1"
+}
+
+# parse_ca_bootstrap FILE: "sha256<TAB>pool path<TAB>version" of the ca-certificates .deb that the
+# Dockerfile's ADD fetches: `ADD --checksum=sha256:<64 hex> \` and, on the next line, the snapshot URL
+# `https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/<pool path>/ca-certificates_<version>_all.deb`.
+parse_ca_bootstrap() {
+	local line sum=''
+	local add_re='^ADD --checksum=sha256:([0-9a-f]{64}) \\$'
+	local url_re='^[[:space:]]+https://snapshot\.ubuntu\.com/ubuntu/\$\{UBUNTU_SNAPSHOT\}/(pool/[^[:space:]]*/ca-certificates_([^[:space:]_]+)_all\.deb)[[:space:]]'
+	while IFS= read -r line; do
+		if [[ -n $sum && $line =~ $url_re ]]; then
+			printf '%s\t%s\t%s\n' "$sum" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+			return 0
+		fi
+		sum=''
+		[[ $line =~ $add_re ]] && sum=${BASH_REMATCH[1]}
+	done <"$1"
+	return 1
 }
 
 dpkg_gt() { dpkg --compare-versions "$1" gt "$2"; }
@@ -457,6 +495,21 @@ for n in "${names[@]}"; do
 done
 ((bad == 0)) || exit 1
 
+# The ca-bootstrap stage fetches the ca-certificates .deb by URL and sha256 (#1577): both come from the
+# verified index for the candidate version, and the .deb is one file for both architectures.
+ca_line=$(parse_ca_bootstrap "$dockerfile") || { echo "ubuntu-snapshot-bump: $dockerfile has no 'ADD --checksum=sha256:... https://snapshot.ubuntu.com/ubuntu/\${UBUNTU_SNAPSHOT}/pool/.../ca-certificates_<version>_all.deb' (the ca-bootstrap stage)" >&2; exit 1; }
+IFS=$'\t' read -r ca_sum_old ca_path_old _ <<<"$ca_line"
+[[ -n ${cand[ca-certificates]:-} ]] || { echo "ubuntu-snapshot-bump: ca-certificates is not an apt pin in $dockerfile, but the ca-bootstrap stage fetches it" >&2; exit 1; }
+ca_amd64=$(deb_info "$work/idx.$snapshot.amd64" ca-certificates "${cand[ca-certificates]}")
+ca_arm64=$(deb_info "$work/idx.$snapshot.arm64" ca-certificates "${cand[ca-certificates]}")
+if [[ -z $ca_amd64 || $ca_amd64 != "$ca_arm64" ]]; then
+	echo "ubuntu-snapshot-bump: ca-certificates ${cand[ca-certificates]} has no Filename and SHA256 in the index, or amd64 and arm64 disagree (amd64: ${ca_amd64:-none}, arm64: ${ca_arm64:-none}); the bootstrap .deb must be one file" >&2
+	exit 1
+fi
+IFS=$'\t' read -r ca_path_new ca_sum_new <<<"$ca_amd64"
+ca_changed=0
+[[ $ca_path_new == "$ca_path_old" && $ca_sum_new == "$ca_sum_old" ]] || ca_changed=1
+
 # The dependencies the pins pull in (any other source package: python3.12 behind python3, curl and
 # expat behind git, ...) are not pinned: apt takes them from whatever snapshot the ARG names. So a
 # dependency that is newer in the new snapshot than in the current one is a change on its own, and the
@@ -495,6 +548,11 @@ printf '%-18s %-34s %-34s\n' package pinned candidate
 for n in "${names[@]}"; do
 	printf '%-18s %-34s %-34s%s\n' "$n" "${pinned[$n]}" "${cand[$n]}" "$([[ ${cand[$n]} == "${pinned[$n]}" ]] || echo '  *')"
 done
+
+if ((ca_changed)); then
+	echo
+	echo "ca-bootstrap .deb: ${ca_path_old##*/} sha256:${ca_sum_old:0:12}... -> ${ca_path_new##*/} sha256:${ca_sum_new:0:12}..."
+fi
 
 if ((${#dep_changed[@]} > 0)); then
 	echo
@@ -597,13 +655,13 @@ if [[ -n $report ]]; then
 	} >"$report"
 fi
 
-if ((${#changed[@]} == 0 && ${#dep_changed[@]} == 0)); then
+if ((${#changed[@]} == 0 && ${#dep_changed[@]} == 0 && ca_changed == 0)); then
 	echo "no pin changes and no newer dependency: the snapshot stays $cur_snapshot."
 	exit 0
 fi
 
 if [[ $mode == check ]]; then
-	echo "${#changed[@]} pin(s) and ${#dep_changed[@]} dependenc(ies) would change; pins: ${changed[*]:-none}"
+	echo "${#changed[@]} pin(s) and ${#dep_changed[@]} dependenc(ies) would change; pins: ${changed[*]:-none}; ca-bootstrap .deb: $( ((ca_changed)) && echo changes || echo unchanged)"
 	exit 10
 fi
 
@@ -615,6 +673,10 @@ rewrite_dockerfile() {
 	while IFS= read -r line || [[ -n $line ]]; do
 		if [[ $line == "ARG UBUNTU_SNAPSHOT=$cur_snapshot" ]]; then
 			line="ARG UBUNTU_SNAPSHOT=$snapshot"
+		elif [[ $line == "ADD --checksum=sha256:$ca_sum_old \\" ]]; then
+			line="ADD --checksum=sha256:$ca_sum_new \\"
+		elif [[ $line == *"/$ca_path_old"[[:space:]]* ]]; then
+			line=${line/"$ca_path_old"/"$ca_path_new"}
 		else
 			for n in "${changed[@]}"; do
 				if [[ $line =~ ^([[:space:]]+)"$n"=([^[:space:]\\]+)(.*)$ && ${BASH_REMATCH[2]} == "${pinned[$n]}" ]]; then
@@ -641,5 +703,5 @@ rewrite_readme() {
 
 rewrite_readme
 rewrite_dockerfile
-echo "wrote $dockerfile and $readme: snapshot $snapshot; pins: ${changed[*]:-none}; ${#dep_changed[@]} dependency change(s)"
+echo "wrote $dockerfile and $readme: snapshot $snapshot; pins: ${changed[*]:-none}; ${#dep_changed[@]} dependency change(s); ca-bootstrap .deb: ${ca_path_new##*/}"
 exit 10

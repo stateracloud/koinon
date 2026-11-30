@@ -1,6 +1,8 @@
 Package: ca-certificates
 Version: 20260816ubuntu0.24.04.2
 Architecture: all
+Filename: pool/main/c/ca-certificates/ca-certificates_20260816ubuntu0.24.04.2_all.deb
+SHA256: 2222222222222222222222222222222222222222222222222222222222222222
 
 Package: git
 Version: 1:2.43.0-1ubuntu7.5

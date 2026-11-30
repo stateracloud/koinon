@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixture for hack/ubuntu-snapshot-bump_test.sh: the shape of harnesses/opencode/Dockerfile.
-FROM ubuntu:24.04
 ARG UBUNTU_SNAPSHOT=20261027T000000Z
+FROM ubuntu:24.04 AS ca-bootstrap
+ARG UBUNTU_SNAPSHOT
+ADD --checksum=sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+    https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_20260816ubuntu0.24.04.1_all.deb /tmp/ca-certificates.deb
+FROM ubuntu:24.04
+ARG UBUNTU_SNAPSHOT
 RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
  && printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$UBUNTU_SNAPSHOT" \
       > /etc/apt/sources.list.d/koinon-snapshot.sources \
