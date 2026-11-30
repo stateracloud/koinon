@@ -272,7 +272,7 @@ func (f failingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, err
 
 func (f failingDB) Query(context.Context, string, ...any) (pgx.Rows, error) { return nil, f.err }
 
-func (f failingDB) QueryRow(context.Context, string, ...any) pgx.Row { return errRow{f.err} }
+func (f failingDB) QueryRow(context.Context, string, ...any) pgx.Row { return errRow(f) }
 
 type errRow struct{ err error }
 
