@@ -27,9 +27,11 @@ var (
 
 	items = sealed.Column{Table: "sealed_items", Column: "envelope", Lost: sealed.Lost{Mark: "lost_at = now()", Summary: "items"}}
 	// others is keyed by a text slot and names its agent; its lost rows are named after both.
-	others = sealed.Column{Table: "sealed_others", Column: "envelope", Key: "slot", Agent: "agent",
+	others = sealed.Column{
+		Table: "sealed_others", Column: "envelope", Key: "slot", Agent: "agent",
 		Lost:     sealed.Lost{Mark: "state = 'lost'", Summary: "others"},
-		LostName: func(row, agent string) string { return agent + "/" + row }}
+		LostName: func(row, agent string) string { return agent + "/" + row },
+	}
 	platform = sealed.Column{Table: "sealed_platform", Column: "envelope", Platform: true, Lost: sealed.Lost{Mark: "lost_at = now()", Summary: "platform"}}
 )
 

@@ -10,8 +10,10 @@ import "github.com/stateracloud/koinon/internal/sealed"
 func SealedColumns() []sealed.Column {
 	lost := sealed.Lost{Mark: sealed.MarkLost, Summary: "homeRepositories"}
 	return []sealed.Column{
-		{Table: Table, Column: Column, Key: "agent_id", Agent: "agent_id", Lost: lost, Secrets: sealed.WholeSecret,
-			LostName: func(_, agent string) string { return EpochRow(agent, 0) }},
+		{
+			Table: Table, Column: Column, Key: "agent_id", Agent: "agent_id", Lost: lost, Secrets: sealed.WholeSecret,
+			LostName: func(_, agent string) string { return EpochRow(agent, 0) },
+		},
 		{Table: EpochsTable, Column: Column, Key: "binding_row", Agent: "agent_id", Lost: lost, Secrets: sealed.WholeSecret},
 	}
 }
