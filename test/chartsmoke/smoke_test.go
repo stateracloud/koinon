@@ -52,7 +52,7 @@ const (
 // image cache (issue #1170); the chart-check assertions and the substrate spec cover its render.
 var thirdPartyDeployments = []string{"koinon-gateway", "koinon-imagecache"}
 
-// platformJobs are Jobs that inspect the cluster platform (Agent Sandbox, OpenShell, Kata, the
+// platformJobs are Jobs that inspect the cluster platform (Agent Substrate, the
 // gateway controller), which envtest does not have. They must run their checks and report: exit 1
 // with the report is the expected outcome here, a crash before the report (a flag or config error)
 // or a permission error is not.

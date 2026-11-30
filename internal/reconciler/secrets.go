@@ -38,7 +38,7 @@ type SecretStore interface {
 
 // Keys of the Secret.
 var (
-	secretDataKey     = keyCredential
+	secretDataKey     = "api_key"
 	annotationKeyID   = project.Domain + "/key-id"
 	annotationKeyHash = project.Domain + "/key-hash"
 )

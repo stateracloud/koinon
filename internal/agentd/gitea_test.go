@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/stateracloud/koinon/internal/approvals"
 	"github.com/stateracloud/koinon/internal/codehost"
@@ -82,10 +81,7 @@ func newGiteaEnv(ctx context.Context) *ghEnv {
 func (g *ghEnv) everythingInTheSandbox() string {
 	var b strings.Builder
 	for _, x := range g.gw.Execs() {
-		raw, err := protojson.Marshal(x)
-		Expect(err).NotTo(HaveOccurred())
-		b.Write(raw)
-		b.WriteByte('\n')
+		b.WriteString(strings.Join(x.Command, " ") + " (" + x.Workdir + ")\n")
 	}
 	g.files.mu.Lock()
 	for path, data := range g.files.data {
@@ -102,7 +98,7 @@ func (g *ghEnv) everythingInTheSandbox() string {
 	for _, a := range args {
 		b.WriteString(strings.Join(a, " ") + "\n")
 	}
-	raw, err := protojson.Marshal(g.gw.Sandbox(g.workspace, g.sandbox))
+	raw, err := json.Marshal(g.gw.Sandbox(g.workspace, g.sandbox))
 	Expect(err).NotTo(HaveOccurred())
 	b.Write(raw)
 	return b.String()

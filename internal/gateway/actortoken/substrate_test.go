@@ -5,7 +5,6 @@ package actortoken_test
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -550,9 +549,9 @@ var _ = Describe("Substrate actor token verifier", func() {
 		})
 
 		It("refuses the Ed25519 audience and an audience that is not a listener's", func() {
-			_, err := v.Verify(withClaims(func(m map[string]any) { m["aud"] = []string{actortoken.Audience} }))
+			_, err := v.Verify(withClaims(func(m map[string]any) { m["aud"] = []string{"koinon-gateway"} }))
 			Expect(err).To(MatchError(actortoken.ErrAudience))
-			for _, bad := range []string{"", actortoken.Audience, "other"} {
+			for _, bad := range []string{"", "koinon-gateway", "other"} {
 				_, err = v.WithAudience(bad)
 				Expect(err).To(MatchError(ContainSubstring("not a gateway listener audience")), bad)
 				_, err = actortoken.NewSubstrateVerifier(context.Background(), actortoken.SubstrateConfig{
@@ -643,15 +642,6 @@ var _ = Describe("Substrate actor token verifier", func() {
 			Expect(errors.Is(err, actortoken.ErrInvalid)).To(BeTrue())
 			Expect(actortoken.Reason(err)).To(Equal("placeholder"))
 			Expect(idp.discoveryHits.Load()).To(BeZero())
-		})
-
-		It("is refused by the Ed25519 verifier too", func() {
-			pub, _, err := ed25519.GenerateKey(rand.Reader)
-			Expect(err).NotTo(HaveOccurred())
-			ev, err := actortoken.NewVerifier("koinon-test-issuer", map[string]ed25519.PublicKey{"k1": pub})
-			Expect(err).NotTo(HaveOccurred())
-			_, err = ev.Verify(actortoken.Placeholder)
-			Expect(err).To(MatchError(actortoken.ErrInvalid))
 		})
 
 		It("refuses an oversized token before it parses it", func() {

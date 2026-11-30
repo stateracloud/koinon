@@ -39,9 +39,6 @@ func (d *Driver) RepointSandbox(ctx context.Context, workspace, name string, spe
 		return execution.Sandbox{}, err
 	}
 	k := key{workspace, name}
-	if err := checkSpec(op, spec); err != nil {
-		return execution.Sandbox{}, err
-	}
 	if err := d.requireSigner(op); err != nil {
 		return execution.Sandbox{}, err
 	}

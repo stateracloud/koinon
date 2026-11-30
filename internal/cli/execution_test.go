@@ -18,35 +18,23 @@ import (
 )
 
 var _ = Describe("Execution", func() {
-	It("takes an empty driver as substrate (#1093), the same as execution.ParseDriver", func() {
+	It("needs both Substrate addresses, the install mark, the guest key and a tier", func() {
 		e := cli.Execution{}
-		Expect(e.IsSubstrate()).To(BeTrue())
-		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-control-address")))
-		Expect(e.Driver).To(Equal(cli.DriverSubstrate))
-	})
-	It("needs its address for openshell", func() {
-		e := cli.Execution{Driver: cli.DriverOpenShell}
-		Expect(e.Validate("")).To(MatchError(ContainSubstring("--openshell-address")))
-		Expect(e.Validate("gw:8080")).To(Succeed())
-		Expect(e.IsSubstrate()).To(BeFalse())
-	})
-	It("needs both Substrate addresses and no OpenShell address for substrate", func() {
-		e := cli.Execution{Driver: cli.DriverSubstrate}
-		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-control-address")))
+		Expect(e.Validate()).To(MatchError(ContainSubstring("--substrate-control-address")))
 		e.Substrate = cli.Substrate{ControlAddress: "api:443", RouterAddress: "router:443"}
-		Expect(e.Validate("")).To(MatchError(ContainSubstring("--install-mark is required")))
+		Expect(e.Validate()).To(MatchError(ContainSubstring("--install-mark is required")))
 		e.Owner = "koinon_test_not-a-real-mark"
-		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-guest-key-file is required")))
+		Expect(e.Validate()).To(MatchError(ContainSubstring("--substrate-guest-key-file is required")))
 		e.Substrate.GuestKeyFile = guestKeyFile()
-		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-allow-unhardened")))
+		Expect(e.Validate()).To(MatchError(ContainSubstring("--substrate-allow-unhardened")))
 		e.Substrate.AllowUnhardened = true
-		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-default-tier")))
+		Expect(e.Validate()).To(MatchError(ContainSubstring("--substrate-default-tier")))
 		e.Substrate.DefaultTier = "dev"
-		Expect(e.Validate("")).To(Succeed())
+		Expect(e.Validate()).To(Succeed())
 		// Validate does not read the key: the startup check runs where the Secret is not mounted.
 		// Dial reads it (the next spec).
 		e.Substrate.GuestKeyFile = GinkgoT().TempDir() + "/missing"
-		Expect(e.Validate("")).To(Succeed())
+		Expect(e.Validate()).To(Succeed())
 	})
 	It("refuses a tier it does not know, a malformed entry and a class listed twice", func() {
 		ok := cli.Substrate{ControlAddress: "api:443", RouterAddress: "router:443", AllowUnhardened: true, GuestKeyFile: guestKeyFile()}
@@ -63,8 +51,8 @@ var _ = Describe("Execution", func() {
 		} {
 			s := ok
 			c.s(&s)
-			e := cli.Execution{Driver: cli.DriverSubstrate, Substrate: s}
-			Expect(e.Validate("")).To(MatchError(ContainSubstring(c.want)))
+			e := cli.Execution{Substrate: s}
+			Expect(e.Validate()).To(MatchError(ContainSubstring(c.want)))
 		}
 	})
 	It("reads the image source rewrite into the driver config", func() {
@@ -167,11 +155,8 @@ var _ = Describe("Execution", func() {
 			}))
 		}
 	})
-	It("refuses an unknown driver", func() {
-		Expect((&cli.Execution{Driver: "nomad"}).Validate("x")).To(MatchError(ContainSubstring("nomad")))
-	})
 	It("dials substrate lazily and exposes its collectors", func() {
-		c, err := cli.Execution{Driver: cli.DriverSubstrate, Owner: "koinon_test_not-a-real-mark", Substrate: cli.Substrate{ControlAddress: "127.0.0.1:1", RouterAddress: "127.0.0.1:2", AllowUnhardened: true, DefaultTier: "dev"}}.Dial()
+		c, err := cli.Execution{Owner: "koinon_test_not-a-real-mark", Substrate: cli.Substrate{ControlAddress: "127.0.0.1:1", RouterAddress: "127.0.0.1:2", AllowUnhardened: true, DefaultTier: "dev"}}.Dial()
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(c.Close)
 		Expect(c.Backend).NotTo(BeNil())

@@ -37,11 +37,7 @@ var _ = Describe("the chart and the gateway config", func() {
 		Expect(err).NotTo(HaveOccurred())
 		cmd := exec.Command(helm, append([]string{
 			"template", "koinon", chart, "--namespace", "koinon",
-			"--set", "gateway.mode=standalone", "--set", "openshell.insecure=true",
-			"--set", "openshell.address=openshell.openshell.svc:8080",
-			// The OpenShell driver, named: the default is substrate since #1093.
-			"--set", "execution.driver=openshell", "--set", "sandboxObserver.enabled=true",
-			"--set", "sandboxNetworkPolicy.enabled=true", "--set", "sandboxLimitRange.enabled=true",
+			"--set", "gateway.mode=standalone", "--set", "execution.substrate.allowUnhardened=true",
 		}, args...)...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -91,10 +87,8 @@ var _ = Describe("the held gateway config", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var stderr bytes.Buffer
 		cmd := exec.Command(helm, "template", "koinon", filepath.Join("..", "..", "..", "charts", "koinon"),
-			"--namespace", "koinon", "--set", "gateway.mode=standalone", "--set", "openshell.insecure=true",
-			"--set", "openshell.address=openshell.openshell.svc:8080", "--set", "restoreHold=true",
-			"--set", "execution.driver=openshell", "--set", "sandboxObserver.enabled=true",
-			"--set", "sandboxNetworkPolicy.enabled=true", "--set", "sandboxLimitRange.enabled=true",
+			"--namespace", "koinon", "--set", "gateway.mode=standalone", "--set", "execution.substrate.allowUnhardened=true",
+			"--set", "restoreHold=true",
 			"--show-only", "templates/gateway-standalone.yaml")
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()

@@ -13,18 +13,13 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
 
-	"github.com/stateracloud/koinon/internal/execution"
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	approvalv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/approval/v1alpha1"
 	authv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/auth/v1alpha1"
@@ -34,7 +29,6 @@ import (
 	templatev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/template/v1alpha1"
 	tokenv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/token/v1alpha1"
 	"github.com/stateracloud/koinon/internal/harness"
-	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/thinking"
 	"github.com/stateracloud/koinon/test/e2e/e2eclient"
 	"github.com/stateracloud/koinon/test/scenarios"
@@ -445,50 +439,19 @@ var _ = Describe("the quickstart", Ordered, func() {
 		Expect(repo.Pulls).To(BeEmpty())
 		Expect(repo.Refs).NotTo(HaveKey(prBranch))
 
-		By("the reconciler-owned LimitRange sized the supervisor and its init containers (#76)")
-		if substrateDriver() {
-			// Substrate has no supervisor pod and no reconciler LimitRange. Its form (issue #1091): the chart makes the worker
-			// namespace with a LimitRange and the default WorkerPool.
-			By("on Substrate: the chart's LimitRange and WorkerPool exist in the worker namespace (the form of #76)")
-			kcs := func(args ...string) string {
-				GinkgoHelper()
-				out, err := exec.CommandContext(ctx, kubectl, args...).CombinedOutput()
-				Expect(err).NotTo(HaveOccurred(), "kubectl %s: %s", strings.Join(args, " "), out)
-				return strings.TrimSpace(string(out))
-			}
-			Expect(kcs("-n", substrateWorkerNamespace, "get", "limitrange", "-o", "name")).To(ContainSubstring("worker-limits"))
-			Expect(kcs("-n", substrateWorkerNamespace, "get", "workerpools.ate.dev", "-o", "name")).NotTo(BeEmpty())
-			t.end("4. Task → run streamed → approval pending")
-			return
-		}
-		kc := func(args ...string) string {
+		By("the chart made the worker namespace with a LimitRange and the default WorkerPool (the form of #76)")
+		// Substrate has no supervisor pod and no reconciler LimitRange. Its form (issue #1091): the chart makes the worker
+		// namespace with a LimitRange and the default WorkerPool.
+		By("on Substrate: the chart's LimitRange and WorkerPool exist in the worker namespace (the form of #76)")
+		kcs := func(args ...string) string {
 			GinkgoHelper()
 			out, err := exec.CommandContext(ctx, kubectl, args...).CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), "kubectl %s: %s", strings.Join(args, " "), out)
 			return strings.TrimSpace(string(out))
 		}
-		orgID, err := uuid.Parse(org)
-		Expect(err).NotTo(HaveOccurred())
-		ws := execution.WorkspaceName(orgID)
-		ns := kc("get", "ns", "-l", "openshell.ai/managed-by=openshell,openshell.ai/sandbox-workspace="+ws, "-o", "jsonpath={.items[0].metadata.name}")
-		Expect(ns).To(Equal("openshell-openshell-" + ws))
-		Expect(kc("-n", ns, "get", "limitrange", "koinon-koinon-sandbox-limitrange", "-o", "jsonpath={.metadata.name}")).
-			To(Equal("koinon-koinon-sandbox-limitrange"))
-		var supervisors corev1.PodList
-		Expect(json.Unmarshal([]byte(kc("-n", ns, "get", "pods", "-l", "openshell.ai/boundary-role=supervisor", "-o", "json")), &supervisors)).To(Succeed())
-		Expect(supervisors.Items).NotTo(BeEmpty(), "OpenShell created at least one supervisor pod")
-		for _, p := range supervisors.Items {
-			for _, c := range append(slices.Clone(p.Spec.InitContainers), p.Spec.Containers...) {
-				Expect(c.Resources.Requests).NotTo(BeEmpty(), p.Name+"/"+c.Name+": LimitRange requests")
-				Expect(c.Resources.Limits).NotTo(BeEmpty(), p.Name+"/"+c.Name+": LimitRange limits")
-				cpuReq, memReq := c.Resources.Requests[corev1.ResourceCPU], c.Resources.Requests[corev1.ResourceMemory]
-				cpuLim, memLim := c.Resources.Limits[corev1.ResourceCPU], c.Resources.Limits[corev1.ResourceMemory]
-				Expect((&cpuReq).Cmp(reconciler.LimitRangeCPURequest)).To(Equal(0), p.Name+"/"+c.Name)
-				Expect((&memReq).Cmp(reconciler.LimitRangeMemoryRequest)).To(Equal(0), p.Name+"/"+c.Name)
-				Expect((&cpuLim).Cmp(reconciler.LimitRangeCPULimit)).To(Equal(0), p.Name+"/"+c.Name)
-				Expect((&memLim).Cmp(reconciler.LimitRangeMemoryLimit)).To(Equal(0), p.Name+"/"+c.Name)
-			}
-		}
+		Expect(kcs("-n", substrateWorkerNamespace, "get", "limitrange", "-o", "name")).To(ContainSubstring("worker-limits"))
+		Expect(kcs("-n", substrateWorkerNamespace, "get", "workerpools.ate.dev", "-o", "name")).NotTo(BeEmpty())
+		t.end("4. Task → run streamed → approval pending")
 		t.end("4. Task → run streamed → approval pending")
 	})
 
@@ -846,9 +809,6 @@ var _ = Describe("the quickstart", Ordered, func() {
 	})
 
 	It("8. (not part of the quickstart, after its time check) on Substrate, the actor of a run is a gVisor guest with the guest launcher's hardening on (#1428)", func(ctx SpecContext) {
-		if !substrateDriver() {
-			Skip("Substrate only: the OpenShell leg proves its runtime in test/escape (make test-escape-kind)")
-		}
 		substrateGVisorE2E(ctx, c, os.Getenv("KOINON_E2E_KUBECTL"), org, agent.GetId())
 	})
 
@@ -1135,182 +1095,6 @@ var _ = Describe("the quickstart", Ordered, func() {
 		// The stream stays open after the terminal state; give it a moment to deliver the last events.
 		Eventually(delivered.seqs).WithTimeout(time.Minute).WithPolling(time.Second).Should(Equal(want))
 		t.end("8. agentd pod killed mid-run: takeover under a new epoch, no duplicate events")
-	})
-
-	// Not part of the quickstart, and after its time check: the harness image is broken while the spec
-	// runs, and the spec puts the config back at its end (the story suite runs next in the same cluster).
-	It("8. a harness image that cannot be pulled fails the run with the cause image_pull, read from the pod by the sandbox observer", func(ctx SpecContext) {
-		t.begin()
-		if substrateDriver() {
-			// The Substrate driver refuses an image that is not pinned by digest before any pull (internal/execution/substrate/
-			// imageref.go RequireDigest, #1192), so a tag-only broken image fails at a different place than this spec checks. The
-			// pod reason (ErrImagePull) and the sandbox observer metrics are OpenShell-only: sandboxObserver is off on this leg and
-			// the driver reports the cause from the actor (phase.go Observe). Whether the run.failed payload then carries
-			// sandboxCause image_pull on Substrate is not proven. Exit condition: a digest-pinned missing image on Substrate is
-			// proven to reach the sandbox wait with the cause image_pull; then port this spec (issue #1534 keeps it open).
-			Skip("issue #1534: the missing-image spec needs a Substrate form (digest-pinned broken image, actor cause); not ported yet")
-		}
-		kubectl := os.Getenv("KOINON_E2E_KUBECTL")
-		Expect(kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL")
-		kc := func(args ...string) string {
-			GinkgoHelper()
-			out, err := exec.CommandContext(ctx, kubectl, args...).CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), "kubectl %s: %s", strings.Join(args, " "), out)
-			return strings.TrimSpace(string(out))
-		}
-
-		By("the reconciler bound the observer role in the workspace namespace, to itself only")
-		orgID, err := uuid.Parse(org)
-		Expect(err).NotTo(HaveOccurred())
-		// This org's own workspace, not any OpenShell namespace: other suites (the escape hook of step 6b)
-		// make workspaces of their own in the same cluster.
-		ws := execution.WorkspaceName(orgID)
-		ns := kc("get", "ns", "-l", "openshell.ai/managed-by=openshell,openshell.ai/sandbox-workspace="+ws, "-o", "jsonpath={.items[0].metadata.name}")
-		Expect(ns).To(Equal("openshell-openshell-" + ws))
-		Expect(kc("-n", ns, "get", "rolebinding", "koinon-koinon-sandbox-observer", "-o",
-			"jsonpath={.roleRef.kind}/{.roleRef.name} {range .subjects[*]}{.kind}:{.namespace}/{.name} {end}")).
-			To(Equal("ClusterRole/koinon-koinon-sandbox-observer ServiceAccount:koinon/koinon-reconciler"))
-
-		By("pointing the harness at an image nobody can pull, and shortening the sandbox wait cap")
-		// Read without kc, which trims the output: the restore below must write the original bytes back,
-		// trailing newline included.
-		rawCfg, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "cm", "koinon-config", "-o", "jsonpath={.data.config\\.yaml}").Output()
-		Expect(err).NotTo(HaveOccurred(), "kubectl get cm koinon-config")
-		cfgYAML := string(rawCfg)
-		broken := regexp.MustCompile(`(?m)^(\s+image: ).*/sandbox[:@].*$`).ReplaceAllString(cfgYAML, "${1}localhost:5001/koinon-escape/agent:nope")
-		Expect(broken).NotTo(Equal(cfgYAML), "the harness image line")
-		patch, err := json.Marshal(map[string]any{"data": map[string]string{"config.yaml": broken}})
-		Expect(err).NotTo(HaveOccurred())
-		// Put the config and the wait cap back when the spec ends (issue 1190). The story suite runs in
-		// the same cluster after this pass; with the broken image left in place, its first run never got a
-		// sandbox (ImagePullBackOff on the broken image). The spec's own context is canceled when the spec
-		// ends, so the cleanup runs kubectl with its own.
-		restore, err := json.Marshal(map[string]any{"data": map[string]string{"config.yaml": cfgYAML}})
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func(ctx context.Context) {
-			for _, args := range [][]string{
-				{"-n", "koinon", "patch", "cm", "koinon-config", "--type", "merge", "-p", string(restore)},
-				{"-n", "koinon", "rollout", "restart", "deploy/koinon-reconciler"},
-			} {
-				out, err := exec.CommandContext(ctx, kubectl, args...).CombinedOutput()
-				Expect(err).NotTo(HaveOccurred(), "kubectl %s: %s", strings.Join(args, " "), out)
-			}
-			// The chart sets no KOINON_SANDBOX_WAIT_CAP, so removing the variable restores the default. The
-			// spec sets it later than the patch, so it may be absent when the spec failed early. That kubectl
-			// documentation does not say that removing an absent variable exits 0, so this one call
-			// tolerates an error (nothing to remove is the goal state).
-			if out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "set", "env", "deploy/koinon-agentd", "KOINON_SANDBOX_WAIT_CAP-").CombinedOutput(); err != nil {
-				GinkgoWriter.Printf("kubectl set env KOINON_SANDBOX_WAIT_CAP- (tolerated): %v: %s\n", err, out)
-			}
-			for _, args := range [][]string{
-				{"-n", "koinon", "rollout", "status", "deploy/koinon-reconciler", "--timeout=3m"},
-				{"-n", "koinon", "rollout", "status", "deploy/koinon-agentd", "--timeout=3m"},
-			} {
-				out, err := exec.CommandContext(ctx, kubectl, args...).CombinedOutput()
-				Expect(err).NotTo(HaveOccurred(), "kubectl %s: %s", strings.Join(args, " "), out)
-			}
-			// Read back: the broken image is gone from the config the story suite will use.
-			now, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "cm", "koinon-config", "-o", "jsonpath={.data.config\\.yaml}").Output()
-			Expect(err).NotTo(HaveOccurred(), "kubectl get cm koinon-config")
-			Expect(string(now)).NotTo(ContainSubstring("agent:nope"), "the harness image is restored")
-			Expect(string(now)).To(Equal(cfgYAML), "the config is byte-identical to the original")
-		})
-		kc("-n", "koinon", "patch", "cm", "koinon-config", "--type", "merge", "-p", string(patch))
-		kc("-n", "koinon", "rollout", "restart", "deploy/koinon-reconciler")
-		// 2 minutes, the value with evidence. The cap counts from the run's first claim
-		// (internal/agentd/sandbox.go) and the cause is named from the last pod reason the observer read.
-		// A 30 s cap failed in CI twice (#572 run 43091299950, #573 run 43134423089): the run ended with
-		// "the sandbox was never rendered" after 30 s. Proven from the second run's logs: the new
-		// reconciler led 0.8 s after it started, but its first pass had begun before the new agent
-		// existed, and in that pass the job of the OLD agent called OpenShell DeleteSandbox (the
-		// spec-change recreate, because the harness image had just changed). That call did not return
-		// within the 30 s (the old pods were Terminating with a 30 s grace period). A pass ends only
-		// when all its jobs end (startJobs(...).wait()), so the next pass, the first that could see
-		// the new agent, started after the cap. The leader hand-over and the gateway Apply were not
-		// the gate. PR 870 made sandbox work per agent, so that pass no longer waits. Exit condition:
-		// lower the cap once the "named the cause image_pull N s" line below stays well under 30 s in
-		// the merge queue (issue 573). The terminal-state line is always about the cap: the run fails
-		// only when the cap runs out.
-		kc("-n", "koinon", "set", "env", "deploy/koinon-agentd", "KOINON_SANDBOX_WAIT_CAP=2m")
-		kc("-n", "koinon", "rollout", "status", "deploy/koinon-reconciler", "--timeout=3m")
-		kc("-n", "koinon", "rollout", "status", "deploy/koinon-agentd", "--timeout=3m")
-
-		missingImageStart := time.Now()
-		By("a task for a new agent: its sandbox is rendered with the broken image")
-		ts, err := c.Templates.ListTemplates(ctx, &templatev1alpha1.ListTemplatesRequest{})
-		Expect(err).NotTo(HaveOccurred())
-		var tmpl string
-		for _, tp := range ts.GetTemplates() {
-			if tp.GetSlug() == "repo-helper" {
-				tmpl = tp.GetId()
-			}
-		}
-		Expect(tmpl).NotTo(BeEmpty())
-		created, err := c.Agents.CreateAgentFromTemplate(ctx, &agentv1alpha1.CreateAgentFromTemplateRequest{
-			OrgId: org, TemplateId: tmpl, DisplayName: "Missing image", Harness: harness.OpenCode,
-			Grants: []*agentv1alpha1.GrantBinding{{Connector: "github", ConnectionId: conn.GetId(), Repositories: []string{repository}}},
-		})
-		Expect(err).NotTo(HaveOccurred())
-		bad := created.GetAgent()
-		// Archive the agent before the config is restored (cleanups run last in, first out): otherwise the
-		// reconciler recreates its sandbox with the good image while the story suite runs.
-		DeferCleanup(func(ctx context.Context) {
-			_, err := c.Agents.ArchiveAgent(ctx, &agentv1alpha1.ArchiveAgentRequest{OrgId: org, AgentId: bad.GetId()})
-			Expect(err).NotTo(HaveOccurred(), "archive the Missing image agent")
-		})
-		_, err = c.Agents.ActivateAgent(ctx, &agentv1alpha1.ActivateAgentRequest{OrgId: org, AgentId: bad.GetId(), Version: bad.GetLatestVersion()})
-		Expect(err).NotTo(HaveOccurred())
-		res, err := c.Tasks.CreateTask(ctx, &taskv1alpha1.CreateTaskRequest{
-			OrgId: org, AgentId: bad.GetId(), Title: "Never starts", Message: "Say hello.",
-		})
-		Expect(err).NotTo(HaveOccurred())
-		var seq int64
-		var evKinds []string
-		bw := watchRun(context.WithoutCancel(ctx), c, org, res.GetRun().GetId(), 0)
-		failed := bw.until(ctx, c, org, res.GetRun().GetId(), 8*time.Minute, &seq, &evKinds, func(r *runv1alpha1.Run) bool {
-			return terminal(r.GetState())
-		})
-
-		// The whole wait, which is the cap; the time to the cause is printed further down.
-		By(fmt.Sprintf("the run reached its terminal state %.1f s after the task was created (wait cap 2 minutes)", time.Since(missingImageStart).Seconds()))
-		Expect(failed.GetState()).To(Equal(runv1alpha1.RunState_RUN_STATE_FAILED))
-		Expect(failed.GetFailureClass()).To(Equal(runv1alpha1.FailureClass_FAILURE_CLASS_SANDBOX_UNAVAILABLE))
-		Expect(failed.GetOutcomeReason()).To(ContainSubstring("the image could not be pulled"))
-		// The kubelet alternates between ErrImagePull and ImagePullBackOff while it retries.
-		Expect(failed.GetOutcomeReason()).To(MatchRegexp(`ErrImagePull|ImagePullBackOff`), "the pod's reason is in the detail")
-		Expect(failed.GetOutcomeReason()).NotTo(ContainSubstring("ConfigurationPending"), "not OpenShell's opaque reason")
-		got, err := c.Tasks.GetTask(ctx, &taskv1alpha1.GetTaskRequest{OrgId: org, TaskId: res.GetTask().GetId()})
-		Expect(err).NotTo(HaveOccurred())
-		var cause string
-		var causeSeenMs float64
-		seen := false
-		for _, ev := range got.GetEvents() {
-			if ev.GetKind() == "run.failed" {
-				p := ev.GetPayload().AsMap()
-				cause, _ = p["sandboxCause"].(string)
-				causeSeenMs, seen = p["causeSeenMs"].(float64)
-			}
-		}
-		Expect(cause).To(Equal("image_pull"))
-		// The run fails only when the cap runs out, so the terminal-state time above is the cap. This is
-		// the number that decides when the cap can go down (issue 573): how long the observer took to
-		// name the cause.
-		Expect(seen).To(BeTrue(), "the run.failed payload says when the cause was first seen")
-		By(fmt.Sprintf("the sandbox row named the cause image_pull %.1f s after the wait began", causeSeenMs/1000))
-
-		By("the metrics count it, by cause")
-		metrics := func(target, port string) string {
-			GinkgoHelper()
-			res, err := http.Get("http://" + portForward(ctx, kubectl, target, port) + "/metrics")
-			Expect(err).NotTo(HaveOccurred())
-			defer func() { _ = res.Body.Close() }()
-			b, _ := io.ReadAll(res.Body)
-			return string(b)
-		}
-		Expect(metrics("deploy/koinon-agentd", "9090")).To(MatchRegexp(`(?m)^koinon_agentd_sandbox_wait_cap_total\{cause="image_pull"\} [1-9]`))
-		Expect(metrics("deploy/koinon-reconciler", "9090")).To(MatchRegexp(`(?m)^koinon_reconciler_sandbox_observer_errors_total\{reason="forbidden"\} 0$`),
-			"the observer read the pod without being refused")
-		t.end("8. Missing harness image: image_pull from the pod, through the observer")
 	})
 })
 
@@ -1607,7 +1391,3 @@ func leakGuardURLInTask(ctx context.Context, c *e2eclient.Client, admin func(con
 
 // substrateWorkerNamespace is the chart's default execution.substrate.workerNamespace.
 const substrateWorkerNamespace = "ate-workers"
-
-// substrateDriver is true when test/e2e/run.sh runs with DRIVER=substrate (issue #1091): the OpenShell objects that some
-// steps read do not exist then, and each such step reads its Substrate form instead.
-func substrateDriver() bool { return os.Getenv("DRIVER") == "substrate" }

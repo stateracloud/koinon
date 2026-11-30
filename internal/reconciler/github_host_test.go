@@ -19,11 +19,10 @@ import (
 	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/pricing"
 	"github.com/stateracloud/koinon/templates"
 )
@@ -64,11 +63,6 @@ var _ = Describe("The repo.read grant on a connection's own host", func() {
 		))
 		Expect(e.Deny).To(ContainElement(execution.L7Rule{Method: "POST", Path: "/api/v3/**"}))
 
-		// The provider profile and the policy entry carry the same endpoints, so the token is
-		// only ever sent to the connection's host.
-		profile := reconciler.GitHubProfile("p", read, reconciler.DefaultGitBinaries)
-		Expect(profile.Endpoints).To(Equal(read.Endpoints))
-		Expect(reconciler.GitHubRule(read, reconciler.DefaultGitBinaries).Endpoints).To(Equal(read.Endpoints))
 	})
 
 	It("keeps the port of the base URL", func() {
@@ -105,10 +99,7 @@ func (fixedTokens) ReadToken(_ context.Context, _ store.Connection, scope codeho
 
 var _ = Describe("The repo.read grant of a stored GitHub Enterprise Server connection", func() {
 	DescribeTable("renders nothing for a connection whose host is a private address or a short name (#1054)", func(ctx SpecContext, baseURL string) {
-		osg := fakegateway.New()
-		cc, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
+		osg := fakebackend.New()
 		org, user := newOrg(ctx)
 		id := pgtype.UUID{Bytes: uuid.New(), Valid: true}
 		envelope, err := connections.SealFields(ring, org, id, map[string][]byte{connections.GitHubPrivateKeyField: []byte("unused")})
@@ -133,97 +124,24 @@ var _ = Describe("The repo.read grant of a stored GitHub Enterprise Server conne
 		agent, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: agent.ID, VersionID: version.ID, ActivatedBy: user})
 		Expect(err).NotTo(HaveOccurred())
 		keepWarm(ctx, org, agent.ID)
-		r, err := reconciler.New(pool, openshell.New(cc), &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, reconciler.Config{
+		r, err := reconciler.New(pool, osg, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			GitHub: fixedTokens{}, URLPolicy: testPolicy,
 			Logger: slog.New(slog.NewTextHandler(&syncBuffer{}, nil)),
 		})
 		Expect(err).NotTo(HaveOccurred())
 		_ = r.ReconcileAll(ctx)
-		n := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-		Expect(osg.Profile(execution.WorkspaceName(org.Bytes), n.GitHubProfile)).To(BeNil(), "no egress to a private host")
-		Expect(osg.Calls("CreateSandbox")).To(BeZero())
+		Expect(osg.Calls("CreateSandbox")).To(BeZero(), "no egress to a private host")
 	},
 		Entry("a private address", "https://10.0.0.1"),
 		Entry("a search-path Service name", "https://gitea.ns.svc"),
 		Entry("a single-label name", "https://intranet"),
 	)
-
-	It("reads the host from the connection and renders only it, in the profile and the policy", func(ctx SpecContext) {
-		osg := fakegateway.New()
-		cc, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
-
-		org, user := newOrg(ctx)
-		id := pgtype.UUID{Bytes: uuid.New(), Valid: true}
-		envelope, err := connections.SealFields(ring, org, id, map[string][]byte{connections.GitHubPrivateKeyField: []byte("unused")})
-		Expect(err).NotTo(HaveOccurred())
-		config, err := json.Marshal(map[string]any{"appId": 1, "installationId": 2, "baseUrl": "https://ghes.example.com"})
-		Expect(err).NotTo(HaveOccurred())
-		conn, err := q.CreateConnectionWithEnvelope(ctx, store.CreateConnectionWithEnvelopeParams{
-			OrgID: org, ID: id, Connector: "github", DisplayName: "ghes", Config: config,
-			SecretEnvelope: envelope, Source: store.ConfigSourceUi, CreatedBy: user,
-		})
-		Expect(err).NotTo(HaveOccurred())
-
-		raw, err := agentconfig.Config{
-			Instructions: "help",
-			Grants:       []templates.Grant{{Connector: "github", Scopes: []string{"repo.read"}, Preset: templates.PresetStandard}},
-			Bindings:     []agentconfig.Binding{{Connector: "github", ConnectionID: uuidOf(conn.ID), Targets: []string{"acme/widgets"}}},
-		}.Marshal()
-		Expect(err).NotTo(HaveOccurred())
-		agent, err := q.CreateAgent(ctx, store.CreateAgentParams{OrgID: org, DisplayName: "GHES helper", Harness: harness.OpenCode, CreatedBy: user})
-		Expect(err).NotTo(HaveOccurred())
-		version, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{OrgID: org, AgentID: agent.ID, Config: raw, CreatedBy: user})
-		Expect(err).NotTo(HaveOccurred())
-		agent, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: agent.ID, VersionID: version.ID, ActivatedBy: user})
-		Expect(err).NotTo(HaveOccurred())
-		keepWarm(ctx, org, agent.ID)
-
-		r, err := reconciler.New(pool, openshell.New(cc), &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, reconciler.Config{
-			KeepWarmPerOrg: 2,
-			Prices:         prices.NewResolver(pricing.Embedded()),
-			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
-			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
-			},
-			GitHub: fixedTokens{}, URLPolicy: testPolicy,
-			Logger: slog.New(slog.NewTextHandler(&syncBuffer{}, nil)),
-		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(r.ReconcileAll(ctx)).To(Succeed())
-
-		n := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-		ws := execution.WorkspaceName(org.Bytes)
-
-		profile := osg.Profile(ws, n.GitHubProfile)
-		Expect(profile).NotTo(BeNil())
-		Expect(profile.GetEndpoints()).To(HaveLen(1))
-		ep := profile.GetEndpoints()[0]
-		Expect(ep.GetHost()).To(Equal("ghes.example.com"))
-		var paths []string
-		for _, rule := range ep.GetRules() {
-			paths = append(paths, rule.GetAllow().GetPath())
-		}
-		Expect(paths).To(ContainElement("/api/v3/repos/acme/widgets"))
-		Expect(paths).To(ContainElement("/acme/widgets.git/git-upload-pack"))
-
-		revs := osg.Policies(ws, n.Sandbox)
-		Expect(revs).NotTo(BeEmpty())
-		rule := revs[len(revs)-1].GetNetworkPolicies()["github_read"]
-		Expect(rule).NotTo(BeNil())
-		Expect(rule.GetEndpoints()).To(HaveLen(1))
-		Expect(rule.GetEndpoints()[0].GetHost()).To(Equal("ghes.example.com"))
-		for _, e := range rule.GetEndpoints() {
-			for _, r := range e.GetRules() {
-				Expect(r.GetAllow().GetPath()).NotTo(HavePrefix("/repos/"), "no github.com API paths")
-			}
-		}
-	})
 })
+
+func uuidOf(u pgtype.UUID) string { return uuid.UUID(u.Bytes).String() }

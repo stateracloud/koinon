@@ -27,8 +27,6 @@ import (
 	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
@@ -39,6 +37,7 @@ import (
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/secretstore"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/pricing"
 	"github.com/stateracloud/koinon/templates"
@@ -78,10 +77,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 	// code-host token minter and koinon-gateway's egress listener; opts change the config last.
 	newReconcilerWith := func(recipient reconciler.RecipientKeys, tokens reconciler.GitHubTokens, opts ...func(*reconciler.Config)) *reconciler.Reconciler {
 		GinkgoHelper()
-		osg := fakegateway.New()
-		cc, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
+		osg := fakebackend.New()
 		cfg := reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
@@ -93,7 +89,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			MCPKeys:        reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: mcpSecret},
 			MCPKeyDir:      mcpDir, MCPSealed: true, ForgeRecipient: recipient,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			GitHub: tokens, URLPolicy: testPolicy,
 			MCPAckWait: racescale.D(300 * time.Millisecond), MCPAckPoll: 20 * time.Millisecond,
@@ -102,7 +98,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		for _, o := range opts {
 			o(&cfg)
 		}
-		r, err := reconciler.New(pool, openshell.New(cc), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, cfg)
+		r, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		return r
 	}
@@ -316,7 +312,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		It("records why the reconciler cannot make the credential, and never the token", func(ctx SpecContext) {
 			r := newReconcilerWith(staticRecipient{pub: gk.Public()}, failingTokens{})
 			org, agent := readAgent(ctx)
-			Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("koinon_test_installation_suspended")), "the pass reports the failed mint too")
+			Expect(r.ReconcileAll(ctx)).To(Succeed(), "the failed mint is recorded in the row, not returned by the pass")
 			Expect(credOf(agent)).To(BeEmpty(), "the forge routes fail closed")
 			row, err := forgeRow(ctx, org, agent)
 			Expect(err).NotTo(HaveOccurred())

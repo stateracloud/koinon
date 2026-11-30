@@ -30,7 +30,7 @@ var _ = JustAfterEach(func() {
 			fmt.Fprintf(&b, "(error: %v)\n", err)
 		}
 	}
-	for _, ns := range []string{top.Source.Namespace, top.Target.Namespace, top.FakesNamespace, top.Source.GatewayNamespace, top.Target.GatewayNamespace} {
+	for _, ns := range []string{top.Source.Namespace, top.Target.Namespace, top.FakesNamespace} {
 		if out, err := kube.Kubectl(ctx, "get", "namespace", ns, "-o", "name"); err != nil || out == "" {
 			continue // not created yet
 		}

@@ -365,17 +365,10 @@ func (d *Driver) EnsureWorkspace(ctx context.Context, name string, _ map[string]
 	return execution.Workspace{Name: name, ID: as.GetMetadata().GetUid(), Active: as.GetMetadata().GetDeleteTime() == nil}, nil
 }
 
-// CreateSandbox implements execution.Compute. It refuses a spec that carries provider records,
-// network rules or a filesystem policy. The production path never sends them: the adapter
-// (execution.WithoutEgress, noegress.go) drops these fields, because the gateway owns egress and the
-// guest launcher holds one fixed policy (decisions D1 and D2 of epic #1082). The refusal guards a
-// caller that goes around the adapter.
+// CreateSandbox implements execution.Compute.
 func (d *Driver) CreateSandbox(ctx context.Context, workspace string, spec execution.SandboxSpec) (execution.Sandbox, error) {
 	const op = "CreateSandbox"
 	if err := d.owned(op, workspace); err != nil {
-		return execution.Sandbox{}, err
-	}
-	if err := checkSpec(op, spec); err != nil {
 		return execution.Sandbox{}, err
 	}
 	if err := d.requireSigner(op); err != nil {
@@ -443,22 +436,6 @@ func (d *Driver) SpecID(workspace string, spec execution.SandboxSpec) (string, e
 }
 
 var _ execution.SpecIdentifier = (*Driver)(nil)
-
-// checkSpec refuses what the driver cannot carry out: provider records, network rules and filesystem
-// paths. It is a guard against a caller that goes around the adapter (noegress.go), which drops these
-// fields on purpose under decisions D1 and D2 of epic #1082 (egress belongs to the gateway, ADR 0097;
-// the guest launcher applies one fixed policy, ADR 0119).
-func checkSpec(op string, spec execution.SandboxSpec) error {
-	if len(spec.Providers) > 0 || len(spec.Policy.Network) > 0 {
-		return fail(op, execution.ErrUnsupported,
-			"the Substrate driver has no provider records or network rules: egress belongs to the gateway (ADR 0097, ADR 0119)")
-	}
-	if fs := spec.Policy.Filesystem; fs.IncludeWorkdir || len(fs.ReadOnly) > 0 || len(fs.ReadWrite) > 0 {
-		return fail(op, execution.ErrUnsupported,
-			"the Substrate driver cannot carry a filesystem policy until the guest launcher config does (ADR 0045, ADR 0119, #1087)")
-	}
-	return nil
-}
 
 // GetSandbox implements execution.Compute.
 func (d *Driver) GetSandbox(ctx context.Context, workspace, name string) (execution.Sandbox, error) {

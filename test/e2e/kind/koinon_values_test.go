@@ -24,15 +24,15 @@ import (
 	"github.com/stateracloud/koinon/test/e2e/kindvalues"
 )
 
-// filledSubstrateValues writes a copy of substrate-values.yaml with the egress CA placeholder filled with a throwaway
+// filledValues writes a copy of koinon-values.yaml with the egress CA placeholder filled with a throwaway
 // test CA, as test/e2e/run.sh does with a real one (fill-egress-ca), and returns its path.
-func filledSubstrateValues() string {
+func filledValues() string {
 	GinkgoHelper()
-	raw, err := os.ReadFile("substrate-values.yaml")
+	raw, err := os.ReadFile("koinon-values.yaml")
 	Expect(err).NotTo(HaveOccurred())
 	filled, err := kindvalues.FillEgressCA(raw, testCAPEM())
 	Expect(err).NotTo(HaveOccurred())
-	out := filepath.Join(GinkgoT().TempDir(), "substrate-values.yaml")
+	out := filepath.Join(GinkgoT().TempDir(), "koinon-values.yaml")
 	Expect(os.WriteFile(out, filled, 0o600)).To(Succeed())
 	return out
 }
@@ -77,23 +77,17 @@ func workerPoolLimits(candidates ...map[string]any) map[string]any {
 	return nil
 }
 
-// The substrate leg of the kind e2e (issue #1091) installs substrate-values.yaml in place of koinon-values.yaml. What the
-// quickstart needs from the fakes must stay the same in both, and run.sh must find its two placeholders.
-var _ = Describe("substrate-values.yaml", func() {
-	var sub, osh map[string]any
+// The kind e2e installs koinon-values.yaml (issues #1091 and #1094). run.sh must find its two placeholders.
+var _ = Describe("koinon-values.yaml", func() {
+	var sub map[string]any
 
 	BeforeEach(func() {
-		sub = readValues("substrate-values.yaml")
-		osh = readValues("koinon-values.yaml")
+		sub = readValues("koinon-values.yaml")
 	})
 
-	It("selects the substrate driver at the dev tier with the OpenShell-only features off", func() {
-		driver := sub["execution"].(map[string]any)
-		Expect(driver["driver"]).To(Equal("substrate"))
-		Expect(driver["substrate"].(map[string]any)["defaultTier"]).To(Equal("dev"))
-		for _, k := range []string{"sandboxObserver", "sandboxNetworkPolicy", "sandboxLimitRange"} {
-			Expect(sub[k].(map[string]any)["enabled"]).To(BeFalse(), k)
-		}
+	It("selects the dev tier", func() {
+		exec := sub["execution"].(map[string]any)
+		Expect(exec["substrate"].(map[string]any)["defaultTier"]).To(Equal("dev"))
 		Expect(sub).NotTo(HaveKey("openshell"))
 	})
 
@@ -112,14 +106,8 @@ var _ = Describe("substrate-values.yaml", func() {
 		Expect(mem.Value()*8 + reserve.Value()).To(BeNumerically("<=", workerMem.Value()))
 	})
 
-	It("keeps the fakes and the image settings of the OpenShell values", func() {
-		for _, k := range []string{"image", "postgres", "gateway", "egress", "networkPolicy", "github"} {
-			Expect(sub[k]).To(Equal(osh[k]), k)
-		}
-	})
-
 	It("carries the placeholders that test/e2e/run.sh replaces", func() {
-		raw, err := os.ReadFile("substrate-values.yaml")
+		raw, err := os.ReadFile("koinon-values.yaml")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(raw)).To(ContainSubstring("localhost:5001"))
 		Expect(regexp.MustCompile(`digest: sha256:0{64}\n`).Match(raw)).To(BeTrue(), "the all-zero harness digest")
@@ -128,7 +116,7 @@ var _ = Describe("substrate-values.yaml", func() {
 	// A KIND_REGISTRY other than localhost:5001 moves the image repository. The cache upstream host moves with it, or the
 	// cache misses the harness image reference (issue #1530). The upstream url stays: it is the registry on the docker network.
 	It("moves the cache upstream host with the image repository", func() {
-		rewritten, err := exec.Command("bash", "values-rewrite.sh", "substrate-values.yaml", "registry.test:5002/koinon-e1").CombinedOutput()
+		rewritten, err := exec.Command("bash", "values-rewrite.sh", "koinon-values.yaml", "registry.test:5002/koinon-e1").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(rewritten))
 		Expect(string(rewritten)).To(ContainSubstring("registry: registry.test:5002/koinon-e1"))
 		Expect(string(rewritten)).To(ContainSubstring("{host: registry.test:5002, url: \"http://kind-registry:5000\""))
@@ -139,7 +127,7 @@ var _ = Describe("substrate-values.yaml", func() {
 		if _, err := exec.LookPath("helm"); err != nil {
 			Skip("helm is not installed")
 		}
-		out, err := exec.Command("helm", "template", "koinon", "../../../charts/koinon", "-n", "koinon", "-f", filledSubstrateValues()).CombinedOutput()
+		out, err := exec.Command("helm", "template", "koinon", "../../../charts/koinon", "-n", "koinon", "-f", filledValues()).CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
 		Expect(string(out)).To(ContainSubstring("ate-workers"))
 	})
@@ -151,7 +139,7 @@ var _ = Describe("substrate-values.yaml", func() {
 			Skip("helm is not installed")
 		}
 		out := filepath.Join(GinkgoT().TempDir(), "values.yaml")
-		rewritten, err := exec.Command("bash", "values-rewrite.sh", "substrate-values.yaml", "localhost:5001/koinon-e1", "10.9.0.0/16").CombinedOutput()
+		rewritten, err := exec.Command("bash", "values-rewrite.sh", "koinon-values.yaml", "localhost:5001/koinon-e1", "10.9.0.0/16").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(rewritten))
 		filled, err := kindvalues.FillEgressCA(rewritten, testCAPEM())
 		Expect(err).NotTo(HaveOccurred())

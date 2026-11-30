@@ -22,9 +22,8 @@ import (
 	"github.com/stateracloud/koinon/internal/agentd"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/pricing"
@@ -67,8 +66,8 @@ const (
 type env struct {
 	org, user pgtype.UUID
 	agent     store.Agent
-	gw        *fakegateway.Gateway
-	backend   *openshell.Backend
+	gw        *fakebackend.Backend
+	backend   *fakebackend.Backend
 	harness   *fakeHarness
 	// backendOverride, if set, is the backend the pools use (a wrapper of backend).
 	backendOverride agentd.Backend
@@ -317,12 +316,8 @@ func newEnvWith(ctx context.Context, harness string, configFor func(*env) string
 	})
 	Expect(err).NotTo(HaveOccurred())
 
-	e.gw = fakegateway.New()
-	conn, err := e.gw.Start()
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(e.gw.Stop)
-	DeferCleanup(conn.Close)
-	e.backend = openshell.New(conn)
+	e.gw = fakebackend.New()
+	e.backend = e.gw
 	e.workspace, e.sandbox = execution.WorkspaceName(e.org.Bytes), execution.AgentSandboxName(e.org.Bytes, e.agent.ID.Bytes)
 	_, err = e.backend.EnsureWorkspace(ctx, e.workspace, nil)
 	Expect(err).NotTo(HaveOccurred())
@@ -360,7 +355,7 @@ func (e *env) recordSandbox(ctx context.Context, state store.SandboxState, messa
 func (e *env) recordSandboxWith(ctx context.Context, state store.SandboxState, reason, message string) {
 	_, err := q.RecordAgentSandbox(ctx, store.RecordAgentSandboxParams{
 		OrgID: e.org, AgentID: e.agent.ID, State: state, Phase: "", Message: message, Reason: reason,
-		HomeGeneration: e.gw.Sandbox(e.workspace, e.sandbox).GetMetadata().GetId(),
+		HomeGeneration: e.gw.Sandbox(e.workspace, e.sandbox).ID,
 	})
 	Expect(err).NotTo(HaveOccurred())
 }

@@ -47,7 +47,6 @@ import (
 // side is one Koinon install the drill talks to.
 type side struct {
 	in    drill.Install
-	gw    drill.Gateway
 	org   string
 	agent string
 	token string // an admin token, once made
@@ -67,8 +66,6 @@ var (
 	done = map[string]bool{}
 	// enqueued are the workflows the source had ENQUEUED when the backup began.
 	enqueued []string
-	// baseline is the source gateway's objects when the source was declared lost.
-	baseline []drill.Object
 	// markers records when each RPO marker was written: days value -> time.
 	markers sync.Map
 	// dstBefore are the dst's counters when the held window began.
@@ -194,39 +191,7 @@ func ensureNamespace(ctx context.Context, ns string) {
 	})
 }
 
-// gatewayChartRef pins the gateway chart to the digest test/e2e/kind/up.sh installs, so the digest has
-// one home (and one dependency-age check) in the repository.
-func gatewayChartRef() string {
-	GinkgoHelper()
-	b, err := os.ReadFile(filepath.Join(repoRoot, "test/e2e/kind/up.sh"))
-	must(err, "read test/e2e/kind/up.sh for the OpenShell chart digest")
-	for _, l := range strings.Split(string(b), "\n") {
-		if d, ok := strings.CutPrefix(l, "OS_DIGEST="); ok && strings.HasPrefix(d, "sha256:") {
-			return top.GatewayChart + "@" + d
-		}
-	}
-	Fail("no OS_DIGEST in test/e2e/kind/up.sh")
-	return ""
-}
-
-func installGateway(ctx context.Context, in drill.Install) drill.Gateway {
-	GinkgoHelper()
-	ensureNamespace(ctx, in.GatewayNamespace)
-	_, err := kube.Helm(ctx, "upgrade", "--install", in.GatewayRelease, gatewayChartRef(), "--version", top.GatewayVersion,
-		// The OpenShell chart has no top-level gatewayId; its gateway_id comes from server.sandboxJwt.gatewayId (default: the release name).
-		"--namespace", in.GatewayNamespace, "-f", top.Path(repoRoot, top.GatewayValues), "--set", "server.sandboxJwt.gatewayId="+in.GatewayID, "--wait", "--timeout", "8m")
-	must(err, "install the OpenShell gateway "+in.GatewayRelease)
-	onSuiteEnd(func(ctx context.Context) {
-		if os.Getenv("KOINON_DRILL_KEEP") != "1" {
-			_, _ = kube.Helm(ctx, "uninstall", in.GatewayRelease, "--namespace", in.GatewayNamespace, "--wait=false")
-		}
-	})
-	gw, err := drill.DiscoverGateway(ctx, kube, in.GatewayNamespace)
-	must(err, "find the gateway of "+in.GatewayNamespace)
-	return gw
-}
-
-// installKoinon installs the chart under test into a fresh namespace with the install's own gateway.
+// installKoinon installs the chart under test into a fresh namespace.
 // A source that is archived within minutes: the sandbox stops after 2 minutes without activity and is deleted
 // 1 minute later, once its stop checkpoint is complete. The target keeps the chart's defaults.
 var sourceCheckpoints = &drill.Checkpoints{ArchiveAfter: "1m", IdleTimeout: "2m"}
@@ -235,22 +200,11 @@ func installKoinon(ctx context.Context, s *side, hold bool, cp *drill.Checkpoint
 	GinkgoHelper()
 	in := s.in
 	ensureNamespace(ctx, in.Namespace)
-	// The gateway's client certificate, copied into the install's namespace (the quickstart's client-cert block).
-	raw, err := kube.Kubectl(ctx, "-n", s.gw.Namespace, "get", "secret", s.gw.ClientTLSSecret, "-o", "json")
-	must(err, "read the gateway client certificate")
-	var sec map[string]any
-	must(json.Unmarshal([]byte(raw), &sec), "parse the client certificate Secret")
-	sec["metadata"] = map[string]any{"name": s.gw.ClientTLSSecret, "namespace": in.Namespace, "labels": map[string]string{drill.RunLabel: runID}}
-	b, err := json.Marshal(sec)
-	must(err, "marshal")
-	_, err = kube.KubectlStdin(ctx, string(b), "apply", "-f", "-")
-	must(err, "copy the client certificate")
-
 	// Home checkpoints (phase 2): the Secret of the object store's endpoint and fake keys, before the chart needs it.
-	_, err = kube.KubectlStdin(ctx, drill.CheckpointSecretManifest(in.Namespace, runID, top.FakesNamespace), "apply", "-f", "-")
+	_, err := kube.KubectlStdin(ctx, drill.CheckpointSecretManifest(in.Namespace, runID, top.FakesNamespace), "apply", "-f", "-")
 	must(err, "create the checkpoint storage Secret")
 
-	overlay, err := drill.ValuesOverlay(top.FakesNamespace, s.gw, s.in.GatewayID, hold, top.StorageClass, cp, s.oidcPort)
+	overlay, err := drill.ValuesOverlay(top.FakesNamespace, hold, top.StorageClass, cp, s.oidcPort)
 	must(err, "values overlay")
 	overlayFile := filepath.Join(workDir, in.Release+"-values.yaml")
 	must(os.WriteFile(overlayFile, []byte(overlay), 0o600), "write values")
@@ -487,16 +441,13 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 	})
 
-	step("gateways: one OpenShell gateway for each install", func(ctx SpecContext) {
+	step("installs: the source and the target", func(ctx SpecContext) {
 		src.in, dst.in = top.Source, top.Target
 		src.oidcPort, dst.oidcPort = drill.OIDCSourcePort, drill.OIDCTargetPort
-		src.gw = installGateway(ctx, top.Source)
-		dst.gw = installGateway(ctx, top.Target)
-		Expect(src.gw.Namespace).NotTo(Equal(dst.gw.Namespace))
 	})
 
 	step("source: install the Koinon under test", func(ctx SpecContext) {
-		needs("gateways")
+		needs("installs")
 		installKoinon(ctx, &src, false, sourceCheckpoints)
 	})
 
@@ -770,7 +721,7 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		marks.DumpEnd = time.Now()
 		Expect(filepath.Join(workDir, "koinon.dump")).To(BeARegularFile())
 
-		// t_disaster: the source is lost. Its components stop; its gateway and its objects stay, for the isolation check.
+		// t_disaster: the source is lost. Its components stop.
 		close(stopMarkers)
 		wg.Wait()
 		marks.Disaster = time.Now()
@@ -784,19 +735,9 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		}
 
 		stopHold()
-		var err2 error
-		baseline, err2 = drill.SnapshotGateway(ctx, kube, src.gw, os.Getenv("KOINON_DRILL_OPENSHELL_SERVERNAME"))
-		must(err2, "snapshot the source gateway")
-		kinds := map[string]int{}
-		for _, o := range baseline {
-			kinds[o.Kind]++
-		}
-		Expect(kinds["sandbox"]).To(BeNumerically(">=", 1), "the seed left no sandbox on the source gateway: %v", kinds)
-		Expect(kinds["provider"]).To(BeNumerically(">=", 1), "the seed left no provider on the source gateway: %v", kinds)
-		AddReportEntry("source gateway objects", kinds)
 	})
 
-	step("target: a fresh namespace, its own gateway, held", func(ctx SpecContext) {
+	step("target: a fresh namespace, held", func(ctx SpecContext) {
 		needs("backup")
 		installKoinon(ctx, &dst, true, &drill.Checkpoints{})
 		marks.TargetInstalled = time.Now()
@@ -868,7 +809,7 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 			b := secretValue(ctx, dst.in.Namespace, dst.name("install-mark"), "token")
 			Expect(a).NotTo(BeEmpty())
 			Expect(b).NotTo(BeEmpty())
-			Expect(b).NotTo(Equal(a), "the target must not own the source's OpenShell objects (ADR 0106)")
+			Expect(b).NotTo(Equal(a), "the target must not own the source's install mark (ADR 0106)")
 		})
 
 		It("only reports what its importer finds while held", Label("hold", "importer"), func(ctx SpecContext) {
@@ -1380,16 +1321,6 @@ spec:
 			Expect(sql(ctx, &dst, fmt.Sprintf("SELECT harness_session_id FROM tasks WHERE id = '%s'", archive.task))).To(Equal(archive.session), "the run loaded the task's session, not a new one")
 			Expect(sqlInt(ctx, &dst, fmt.Sprintf("SELECT count(*) FROM agent_sandboxes WHERE agent_id = '%s' AND archived_at IS NOT NULL", archive.agent))).To(BeZero(), "the agent is no longer archived")
 		}, NodeTimeout(30*time.Minute))
-
-		It("keeps the source's sandboxes and providers as they were", Label("isolation"), func(ctx SpecContext) {
-			needs("backup", "release")
-			// Self-check: the cleanups run at the end of the container, so the gateway is still there.
-			_, err := kube.Kubectl(ctx, "get", "namespace", src.gw.Namespace)
-			must(err, "the source gateway's namespace is gone before the isolation check: cleanup ran too early")
-			after, err := drill.SnapshotGateway(ctx, kube, src.gw, os.Getenv("KOINON_DRILL_OPENSHELL_SERVERNAME"))
-			must(err, "snapshot the source gateway again")
-			Expect(drill.DiffObjects(baseline, after)).To(BeEmpty(), "the target changed objects of the source's gateway")
-		})
 
 		It("refuses a session token of the source", Label("isolation", "quarantine"), func(ctx SpecContext) {
 			needs("release")

@@ -20,7 +20,7 @@ import (
 //
 // A persistent agent has one sandbox, named from the agent, for good. An ephemeral agent has one
 // sandbox per task, named from the agent and the task (execution.TaskSandboxName), with the
-// workspace volume OpenShell 0.1.5 gives every sandbox and deletes with it (see sandboxSpec). The
+// home volume the driver gives every sandbox and deletes with it (see sandboxSpec). The
 // agent keeps its single agent_sandboxes row, which points at the sandbox of the task that needs
 // one: the task of the run that holds the agent, else of the run claimed next, else of a parked
 // run, else of the latest run of a task that is still open (GetEphemeralFocusTask). When that task

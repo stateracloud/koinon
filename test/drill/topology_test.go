@@ -140,12 +140,11 @@ func TestTheHookInputsAreChecked(t *testing.T) {
 }
 
 func TestTheOIDCValuesPointTheChartAtTheDrillsOwnProvider(t *testing.T) {
-	gw := drill.Gateway{Namespace: "koinon-drill-os-src-abc123", Service: "openshell", ClientTLSSecret: "c"}
 	for port, redirect := range map[int]string{
 		drill.OIDCSourcePort: "redirectUrl: http://127.0.0.1:18181/auth/oidc/callback",
 		drill.OIDCTargetPort: "redirectUrl: http://127.0.0.1:18182/auth/oidc/callback",
 	} {
-		on, err := drill.ValuesOverlay("koinon-drill-fakes-abc123", gw, "drill-src-abc123", false, "", nil, port)
+		on, err := drill.ValuesOverlay("koinon-drill-fakes-abc123", false, "", nil, port)
 		if err != nil {
 			t.Fatal(err)
 		}

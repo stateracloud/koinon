@@ -14,12 +14,10 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
-	openshellv1 "github.com/stateracloud/koinon/internal/gen/openshell/v1"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -27,8 +25,8 @@ import (
 // waits, and deletes a sandbox only after a checkpoint taken since its last activity is complete.
 var _ = Describe("Reconciler home checkpoints", func() {
 	var (
-		osg     *fakegateway.Gateway
-		backend *openshell.Backend
+		osg     *fakebackend.Backend
+		backend *fakebackend.Backend
 		cfg     reconciler.Config
 		r       *reconciler.Reconciler
 		org     pgtype.UUID
@@ -73,7 +71,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 	}
 	bump := func() {
 		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{
-			Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode],
+			Image: image + "-2",
 		}
 		var err error
 		r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
@@ -81,11 +79,8 @@ var _ = Describe("Reconciler home checkpoints", func() {
 	}
 
 	BeforeEach(func(ctx SpecContext) {
-		osg = fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
-		backend = openshell.New(conn)
+		osg = fakebackend.New()
+		backend = osg
 		now = time.Now()
 		cfg = reconciler.Config{
 			KeepWarmPerOrg: 2,
@@ -96,7 +91,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 			ProviderKeyDir: "/secrets/providers",
 			URLPolicy:      testPolicy,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			RuntimeClassName: "kata",
 			Logger:           slog.New(slog.NewTextHandler(GinkgoWriter, nil)),
@@ -109,6 +104,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		addProvider(ctx, org, user, "upstream", "", "fake")
 		agent = newAgent(ctx, org, user)
 		names = execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
+		var err error
 		r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		pass(ctx)
@@ -116,7 +112,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 	})
 
 	sandboxID := func() string {
-		return osg.Sandbox(row(context.Background()).Workspace, names.Sandbox).GetMetadata().GetId()
+		return osg.Sandbox(row(context.Background()).Workspace, names.Sandbox).ID
 	}
 
 	It("keeps the sandbox until its home is backed up, then recreates it with the same home generation", func(ctx SpecContext) {
@@ -360,25 +356,17 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		})
 	})
 
-	It("starts at most MaxRecreatesPerPass home checkpoints at once after a supervisor change", func(ctx SpecContext) {
-		sup := &fakeSupervisor{image: "ghcr.io/nvidia/openshell/supervisor:0.1.5"}
-		cfg.Supervisor = sup
+	It("starts at most MaxRecreatesPerPass home checkpoints at once after a harness image change", func(ctx SpecContext) {
 		cfg.MaxRecreatesPerPass = 1
 		var err error
 		r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 
-		// The BeforeEach sandbox was made without the label, so it counts as changed once the image is
-		// known and is recreated (clean home, no checkpoint). Let it converge first, then give it a
-		// dirty home too: otherwise it takes the pass's one slot below and is deleted without a
-		// checkpoint, and nothing tests the cap in front of the gate.
-		pass(ctx) // deletes
-		pass(ctx) // creates, with the label
-		Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+		// Give the BeforeEach sandbox a dirty home, so that it needs a checkpoint before its recreate.
 		Expect(row(ctx).State).To(Equal(store.SandboxStateReady))
 		dirtyHome(ctx, org, user, agent.ID)
 
-		// Agents created now get sandboxes that carry the supervisor label. Their homes are dirtied
+		// Agents created now get sandboxes of the same image. Their homes are dirtied
 		// only once the sandboxes exist: home_dirtied_at belongs to the current sandbox, so a run
 		// before the sandbox leaves the home looking untouched and the gate lets it go unbacked.
 		orgs := []pgtype.UUID{org}
@@ -400,7 +388,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		// The recreate allowance is a token bucket (issue 573): the first recreate above spent its
 		// token, and one comes back after a resync interval.
 		now = now.Add(time.Minute)
-		sup.image = "ghcr.io/nvidia/openshell/supervisor:0.1.6"
+		bump() // a new harness image changes every spec
 		pass(ctx)
 		var n int
 		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM home_checkpoints WHERE org_id = ANY($1) AND reason = 'recreate'`, orgs).Scan(&n)).To(Succeed())
@@ -415,14 +403,10 @@ var _ = Describe("Reconciler home checkpoints", func() {
 	})
 
 	It("frees the recreate slot of an agent that no longer needs a recreate", func(ctx SpecContext) {
-		sup := &fakeSupervisor{image: "ghcr.io/nvidia/openshell/supervisor:0.1.5"}
-		cfg.Supervisor = sup
 		cfg.MaxRecreatesPerPass = 1
 		var err error
 		r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
-		pass(ctx) // deletes the unlabelled BeforeEach sandbox
-		pass(ctx) // creates it, with the label
 		o2, u2 := newOrg(ctx)
 		addProvider(ctx, o2, u2, "upstream", "", "fake")
 		a2 := newAgent(ctx, o2, u2)
@@ -438,8 +422,8 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		}
 
 		By("one agent takes the only slot; the other waits")
-		now = now.Add(reconciler.DefaultResyncInterval) // the unlabelled sandbox's recreate spent the token
-		sup.image = "ghcr.io/nvidia/openshell/supervisor:0.1.6"
+		now = now.Add(reconciler.DefaultResyncInterval)
+		bump() // a new harness image changes every spec
 		pass(ctx)
 		first, second, secondAgent := org, o2, a2.ID
 		if checkpoints(org) == 0 {
@@ -554,7 +538,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		pass(ctx)
 		pass(ctx)
 		Expect(row(ctx).RestoreCheckpointID.Valid).To(BeTrue())
-		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: image + "-3", Binaries: reconciler.DefaultBinaries[harness.OpenCode]}
+		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: image + "-3"}
 		var err error
 		r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
@@ -568,7 +552,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		fail := func() {
 			GinkgoHelper()
 			sb := row(context.Background())
-			osg.SetPhase(sb.Workspace, names.Sandbox, openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+			osg.SetPhase(sb.Workspace, names.Sandbox, execution.PhaseError)
 		}
 
 		It("is not recreated and no unclaimable request is filed when no backup is fresh", func(ctx SpecContext) {
@@ -637,7 +621,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 	Describe("the home-written clock", func() {
 		fail := func() {
 			GinkgoHelper()
-			osg.SetPhase(row(context.Background()).Workspace, names.Sandbox, openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+			osg.SetPhase(row(context.Background()).Workspace, names.Sandbox, execution.PhaseError)
 		}
 		hourly := func(ctx context.Context) store.HomeCheckpoint {
 			GinkgoHelper()

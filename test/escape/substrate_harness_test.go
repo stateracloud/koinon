@@ -296,12 +296,12 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	substrateProbe = r.probe
 }, NodeTimeout(8*time.Minute))
 
-// useSubstrate skips a spec that is not applicable on the OpenShell driver, and fails one that needs
+// useSubstrate skips a spec when the run is not a live Substrate run, and fails one that needs
 // the rig when a Substrate run has none.
 func useSubstrate(why string) {
 	GinkgoHelper()
 	if escapeDriver() != "substrate" {
-		Skip("not applicable on the OpenShell driver: " + why)
+		Skip("the live specs need KOINON_ESCAPE_DRIVER=substrate: " + why)
 	}
 	Expect(rig).NotTo(BeNil(), "KOINON_ESCAPE_DRIVER=substrate, but the rig was not built")
 }

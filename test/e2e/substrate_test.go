@@ -149,14 +149,11 @@ func substrateLeakGuardEscapeE2E(ctx context.Context, c *e2eclient.Client, org, 
 }
 
 // substrateEscapeMCP reports whether the run asked for the Substrate form of the leak guard escape case:
-// test/e2e/run.sh sets KOINON_E2E_ESCAPE_SUBSTRATE=1 with DRIVER=substrate and ESCAPE_MCP=1. ESCAPE_MCP=1 without
+// test/e2e/run.sh sets KOINON_E2E_ESCAPE_SUBSTRATE=1 with ESCAPE_MCP=1. ESCAPE_MCP=1 without
 // it fails the spec: the case was asked for and would otherwise not run, without a word (e2e-kind.yml sets
 // ESCAPE_MCP for the Go suite). It does not Skip when the case is off, because the rest of step 6b must run.
 func substrateEscapeMCP() bool {
 	GinkgoHelper()
-	if !substrateDriver() {
-		return false
-	}
 	on := os.Getenv("KOINON_E2E_ESCAPE_SUBSTRATE") == "1"
 	if os.Getenv("ESCAPE_MCP") == "1" {
 		Expect(on).To(BeTrue(), "ESCAPE_MCP=1 on the Substrate driver, but KOINON_E2E_ESCAPE_SUBSTRATE is not 1: test/e2e/run.sh did not wire the escape case")

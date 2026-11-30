@@ -47,8 +47,8 @@ var _ = Describe("kind-config.yaml", func() {
 
 	It("is not copied into the escape suite or its runner as a fixed Service IP", func() {
 		// The escape suite reads the cluster's kube-dns and kubernetes Service IPs from the cluster it
-		// targets (test/escape/kind.sh), so a fixed IP would silently probe nothing elsewhere.
-		for _, f := range []string{"../../escape/sandbox_test.go", "../../escape/kind.sh"} {
+		// targets (test/escape/sandbox_test.go), so a fixed IP would silently probe nothing elsewhere.
+		for _, f := range []string{"../../escape/sandbox_test.go"} {
 			src, err := os.ReadFile(f)
 			Expect(err).NotTo(HaveOccurred())
 			for _, p := range []string{"10.96.", svc.Masked().Addr().String()[:strings.LastIndex(svc.Masked().Addr().String(), ".")+1]} {
@@ -101,8 +101,8 @@ var _ = Describe("kind-config.yaml registry wiring", func() {
 
 	// #601: every kind flow gets its images from the registry. The RT1 overlay names it, and neither script
 	// copies an image into a node.
-	It("has no `kind load` and no kind.local image name in the escape suite and the RT1 fixtures", func() {
-		for _, f := range []string{"../../escape/kind.sh", "../../../hack/rt1-fixtures-kind.sh", "../../fixtures/rt1/overlays/kind/kustomization.yaml"} {
+	It("has no `kind load` and no kind.local image name in the RT1 fixtures", func() {
+		for _, f := range []string{"../../../hack/rt1-fixtures-kind.sh", "../../fixtures/rt1/overlays/kind/kustomization.yaml"} {
 			b, err := os.ReadFile(f)
 			Expect(err).NotTo(HaveOccurred())
 			for _, line := range strings.Split(string(b), "\n") {

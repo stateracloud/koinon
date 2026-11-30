@@ -93,14 +93,6 @@ type config struct {
 	// egressAddr serves the forge and registry routes (#1086, package egress) on a listener of their
 	// own. Empty: no egress listener.
 	egressAddr string
-	// actorTokenVerifier selects how the egress listener checks the actor token: verifierEd25519 (the
-	// OpenShell driver) or verifierSubstrate (ADR 0120, amendment for issue #1386, item 4).
-	actorTokenVerifier string
-	// actorTokenIssuer and actorTokenKeysDir check the Ed25519 actor token: the issuer the minter writes and
-	// a directory of Ed25519 public keys, one <kid>.pub file each. The gateway holds no minting key.
-	// exit: #1386 PR B, after #1094.
-	actorTokenIssuer  string
-	actorTokenKeysDir string
 	// actorJWTIssuer and actorJWTCAFile check the Substrate actor JWT: the one issuer the gateway trusts and
 	// the PEM bundle that verifies the issuer's TLS certificate.
 	actorJWTIssuer string
@@ -146,12 +138,6 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.podName, "pod-name", "", "base of this process's copy id on the State stream (the pod name); a random boot nonce is appended")
 	fs.StringVar(&c.egressAddr, "egress-addr", "",
 		"address of the egress listener that serves the forge and registry routes at "+egress.PathPrefix+"<host>[:port]/<path>; empty disables it")
-	fs.StringVar(&c.actorTokenVerifier, "actor-token-verifier", verifierEd25519,
-		"how the egress routes check the actor token: "+verifierEd25519+" (the OpenShell driver: --actor-token-issuer and --actor-token-keys-dir) or "+
-			verifierSubstrate+" (the Substrate driver: --actor-jwt-issuer and --actor-jwt-ca-file)")
-	fs.StringVar(&c.actorTokenIssuer, "actor-token-issuer", "", "issuer of the Ed25519 actor identity tokens that the egress routes accept")
-	fs.StringVar(&c.actorTokenKeysDir, "actor-token-keys-dir", "",
-		"directory of the Ed25519 public keys that check actor tokens, one <key id>.pub PEM file each (a mounted ConfigMap or Secret)")
 	fs.StringVar(&c.actorJWTIssuer, "actor-jwt-issuer", "",
 		"the one issuer of Substrate actor JWTs that the egress routes trust (an https URL, for example https://idp.ate-system.svc); never taken from a token")
 	fs.StringVar(&c.actorJWTCAFile, "actor-jwt-ca-file", "",
@@ -187,17 +173,12 @@ func (c *config) validate() error {
 	if !c.mcpPath && !c.modelPath {
 		return errors.New("--mcp-path=false needs --model-path: the gateway would serve nothing")
 	}
-	// On Agent Substrate the model and MCP listeners check the actor JWT too (issue #1489), so the
-	// Substrate verifier needs its flags also in a pod without the egress listener.
-	if c.egressAddr == "" && c.actorTokenVerifier == verifierSubstrate {
-		if err := c.validateActorToken(); err != nil {
-			return err
-		}
+	// The model and MCP listeners check the actor JWT too (issue #1489), so the check needs its flags also
+	// in a pod without the egress listener.
+	if err := c.validateActorToken(); err != nil {
+		return err
 	}
 	if c.egressAddr != "" {
-		if err := c.validateActorToken(); err != nil {
-			return err
-		}
 		if c.namespace == "" {
 			return errors.New("--egress-addr needs --namespace: the egress dialer refuses Koinon's own Services")
 		}
@@ -223,31 +204,10 @@ func (c *config) validate() error {
 	return nil
 }
 
-// The values of --actor-token-verifier.
-const (
-	verifierEd25519   = "ed25519"
-	verifierSubstrate = "substrate"
-)
-
-// validateActorToken checks the flags of the actor token check that the egress listener needs.
+// validateActorToken checks the flags of the Substrate actor JWT check (ADR 0120, amendment for issue #1386).
 func (c *config) validateActorToken() error {
-	switch c.actorTokenVerifier {
-	case verifierEd25519:
-		if c.actorTokenIssuer == "" || c.actorTokenKeysDir == "" {
-			return errors.New("--egress-addr needs --actor-token-issuer and --actor-token-keys-dir: the egress routes check the actor token")
-		}
-		if c.actorJWTIssuer != "" || c.actorJWTCAFile != "" {
-			return errors.New("--actor-jwt-issuer and --actor-jwt-ca-file need --actor-token-verifier=" + verifierSubstrate)
-		}
-	case verifierSubstrate:
-		if c.actorJWTIssuer == "" || c.actorJWTCAFile == "" {
-			return errors.New("--actor-token-verifier=" + verifierSubstrate + " needs --actor-jwt-issuer and --actor-jwt-ca-file: the gateway trusts one issuer and checks its TLS with that CA bundle")
-		}
-		if c.actorTokenIssuer != "" || c.actorTokenKeysDir != "" {
-			return errors.New("--actor-token-issuer and --actor-token-keys-dir are for --actor-token-verifier=" + verifierEd25519 + ", not " + verifierSubstrate)
-		}
-	default:
-		return fmt.Errorf("--actor-token-verifier must be %s or %s, not %q", verifierEd25519, verifierSubstrate, c.actorTokenVerifier)
+	if c.actorJWTIssuer == "" || c.actorJWTCAFile == "" {
+		return errors.New("--actor-jwt-issuer and --actor-jwt-ca-file are required: the gateway trusts one issuer and checks its TLS with that CA bundle")
 	}
 	return nil
 }
@@ -562,10 +522,14 @@ func newEgress(ctx context.Context, cfg config, sub *substrateIdentity, reg prom
 	if cfg.egressAddr == "" {
 		return nil, nil, nil
 	}
-	ident, actors, keys, err := newIdentifier(cfg, sub)
+	if sub == nil {
+		return nil, nil, errors.New("the Substrate actor token check is not set up")
+	}
+	ident, err := sub.identifier(actortoken.AudienceEgress)
 	if err != nil {
 		return nil, nil, err
 	}
+	actors := sub.actors
 	// GatewayDialContext resolves each route host once, as an absolute name, and refuses Koinon's own
 	// namespace by name and internal addresses by address.
 	roots, err := egressRoots(cfg.egressCAFile)
@@ -599,40 +563,8 @@ func newEgress(ctx context.Context, cfg config, sub *substrateIdentity, reg prom
 		st.Platform = t
 		eg.Apply(t)
 	}
-	// keys is the count of Ed25519 public keys; the Substrate verifier reads its keys from the issuer
-	// on the first token, so it has none at start.
-	log.Info("egress routes loaded", "actor_token_verifier", cfg.actorTokenVerifier, "keys", keys, "platform_routes", cfg.egressRoutesFile != "")
+	log.Info("egress routes loaded", "platform_routes", cfg.egressRoutesFile != "")
 	return eg, st, nil
-}
-
-// newIdentifier returns the egress listener's actor token check that cfg selects. For the Substrate
-// verifier it is sub's identifier of the egress audience, with sub's actor table; the table is nil for
-// the Ed25519 verifier. keys is the count of Ed25519 public keys it loaded (0 for the Substrate
-// verifier).
-func newIdentifier(cfg config, sub *substrateIdentity) (_ route.Identifier, _ *route.ActorTable, keys int, _ error) {
-	switch cfg.actorTokenVerifier {
-	case verifierEd25519:
-		// exit: #1386 PR B, after #1094 (the OpenShell driver and the Ed25519 path go away).
-		pub, err := actortoken.LoadPublicKeys(cfg.actorTokenKeysDir)
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		ver, err := actortoken.NewVerifier(cfg.actorTokenIssuer, pub)
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		return ver, nil, len(pub), nil
-	case verifierSubstrate:
-		if sub == nil {
-			return nil, nil, 0, errors.New("the Substrate actor token check is not set up")
-		}
-		id, err := sub.identifier(actortoken.AudienceEgress)
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		return id, sub.actors, 0, nil
-	}
-	return nil, nil, 0, fmt.Errorf("--actor-token-verifier must be %s or %s, not %q", verifierEd25519, verifierSubstrate, cfg.actorTokenVerifier)
 }
 
 // substrateIdentity is the Substrate actor JWT check of the process (issue #1489): one verifier, whose
@@ -643,7 +575,7 @@ type substrateIdentity struct {
 	actors   *route.ActorTable
 }
 
-// newSubstrateIdentity returns the Substrate check, or nil when cfg selects another verifier. It does not
+// newSubstrateIdentity returns the Substrate check. It does not
 // contact the issuer: the verifier reads the issuer's keys on the first token, and ctx bounds those reads.
 //
 // The key policy (ADR 0120 amendment of 2026-11-27): the verifier refetches the issuer's keys at most once
@@ -651,9 +583,6 @@ type substrateIdentity struct {
 // When the issuer is down for longer, every actor JWT is refused with 503 on every listener until it
 // is back. That is fail closed by design: a key the issuer has withdrawn must not stay valid.
 func newSubstrateIdentity(ctx context.Context, cfg config) (*substrateIdentity, error) {
-	if cfg.actorTokenVerifier != verifierSubstrate {
-		return nil, nil
-	}
 	ver, err := actortoken.NewSubstrateVerifier(ctx, actortoken.SubstrateConfig{
 		Issuer: cfg.actorJWTIssuer, CAFile: cfg.actorJWTCAFile, Audience: actortoken.AudienceEgress,
 	})

@@ -348,7 +348,7 @@ var _ = Describe("the egress listener in the actor egress policy", func() {
 
 	It("is reached through the adapter of the production wiring", func() {
 		d, _ := newDriver()
-		Expect(execution.GatewayAccessSetterOf(execution.WithoutEgress(d))).To(BeIdenticalTo(d))
+		Expect(execution.GatewayAccessSetterOf(d)).To(BeIdenticalTo(d))
 		Expect(execution.GatewayAccessSetterOf(struct{}{})).To(BeNil())
 	})
 })

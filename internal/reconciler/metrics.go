@@ -50,18 +50,6 @@ type Metrics struct {
 	// SandboxCreationsHeld counts creations deferred by an org's creation rate (issue #27). No org label (ADR 0023).
 	SandboxCreationsHeld prometheus.Counter
 	AgentsUnhealthy      prometheus.Counter
-	// ObserverErrors counts failures of the sandbox observer (ADR 0078), by reason: forbidden,
-	// not_found or other.
-	ObserverErrors *prometheus.CounterVec
-	// LimitRangeErrors counts failures of the sandbox LimitRange writer (#76), by reason: forbidden,
-	// not_found or other.
-	LimitRangeErrors *prometheus.CounterVec
-	// NetworkPolicyErrors counts failures of the sandbox default-deny NetworkPolicy writer (#993), by
-	// reason: forbidden, not_found or other.
-	NetworkPolicyErrors *prometheus.CounterVec
-	// GatewayIDMismatch is 1 while the OpenShell gateway's gateway_id differs from openshell.gatewayId,
-	// which leaves the sandbox admission policies matching none of its namespaces (old issue 475).
-	GatewayIDMismatch prometheus.Gauge
 	// MCPProbesSkipped counts the MCP probes held back because a live koinon-gateway copy did not ack the
 	// revision they need, or no stored revision holds their key yet (#1260, #1347). A copy whose apply
 	// keeps failing makes this grow every probe interval.
@@ -127,24 +115,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		AgentsUnhealthy: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "koinon_reconciler_agents_marked_unhealthy_total", Help: "Agents marked unhealthy because their sandbox kept failing.",
 		}),
-		ObserverErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "koinon_reconciler_sandbox_observer_errors_total",
-			Help: "Failed reads or RoleBindings of the sandbox observer (ADR 0078), by reason (forbidden, not_found or other).",
-		}, []string{"reason"}),
-		LimitRangeErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "koinon_reconciler_sandbox_limit_range_errors_total",
-			Help: "Failed Applies of the sandbox LimitRange (#76), by reason (forbidden, not_found or other).",
-		}, []string{"reason"}),
-		NetworkPolicyErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "koinon_reconciler_sandbox_network_policy_errors_total",
-			Help: "Failed Applies of the sandbox default-deny NetworkPolicy (#993), by reason (forbidden, not_found or other).",
-		}, []string{"reason"}),
 		MCPProbesSkipped: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "koinon_reconciler_mcp_probes_skipped_total", Help: "MCP probes held back because a live koinon-gateway copy did not ack the State revision they need in time, or no stored revision holds their key yet (the State could not be stored). A count that keeps growing means a copy cannot apply the revision and serves an old one (the copy turns unready after its stale bound), or the State store fails.",
-		}),
-		GatewayIDMismatch: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "koinon_reconciler_openshell_gateway_id_mismatch",
-			Help: "1 while the OpenShell gateway's gateway_id differs from openshell.gatewayId, so the sandbox admission policies match none of its namespaces and fail open, else 0.",
 		}),
 		FrontBreakerOpen: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "koinon_reconciler_front_breaker_open",
@@ -175,17 +147,12 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	} {
 		m.PassErrors.WithLabelValues(k)
 	}
-	for _, k := range observerReasons {
-		m.ObserverErrors.WithLabelValues(k)
-		m.LimitRangeErrors.WithLabelValues(k)
-		m.NetworkPolicyErrors.WithLabelValues(k)
-	}
 	for _, s := range sandboxStates {
 		m.Sandboxes.WithLabelValues(string(s))
 	}
 	if reg != nil {
 		reg.MustRegister(m.PassDuration, m.Passes, m.PassErrors, m.GatewayApply, m.StateRevisions, m.GatewayConfigRejected, m.Sandboxes, m.AgentsHeldBack,
-			m.SandboxRepairs, m.SandboxRepoints, m.SandboxCreationsHeld, m.AgentsUnhealthy, m.ObserverErrors, m.LimitRangeErrors, m.NetworkPolicyErrors, m.GatewayIDMismatch, m.MCPProbesSkipped,
+			m.SandboxRepairs, m.SandboxRepoints, m.SandboxCreationsHeld, m.AgentsUnhealthy, m.MCPProbesSkipped,
 			m.FrontBreakerOpen, m.FrontBreakerTrips, m.AtespacesRecreated, m.LegacyAtespaces)
 	}
 	return m

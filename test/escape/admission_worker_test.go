@@ -872,7 +872,7 @@ func renderWorkerPolicy(ctx context.Context) ([]*admissionv1.ValidatingAdmission
 		"--set", "execution.substrate.workerPool.enabled=false",
 		"--set", "execution.substrate.workerPolicy.workerShapes.gvisor.images={"+workerDigest+"}",
 		"--set", "execution.substrate.workerPolicy.workerShapes.microvm.images={"+microvmDigest+"}",
-		"--set", "sandboxObserver.enabled=false", "--set", "sandboxNetworkPolicy.enabled=false", "--set", "sandboxLimitRange.enabled=false",
+
 		"--show-only", workerPolicyTemplate)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {

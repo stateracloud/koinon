@@ -16,7 +16,7 @@ package agentd
 // the recreation.
 //
 // Restore runs in the first run that finds a recreated sandbox (restoreHome): it streams the
-// newest checkpoint back in through OpenShell's flow-controlled upload channel before the harness
+// newest checkpoint back in through the driver's upload command before the harness
 // starts, trying older ones when a restore fails. The backup reads the home as a tar stream over
 // exec; the restore cannot write one over exec (see restoreOne).
 

@@ -18,7 +18,7 @@ import (
 func TestKindValuesDialTheNameOfTheAteapiCertificate(t *testing.T) {
 	line := regexp.MustCompile(`(?m)^\s*controlAddress:\s*(\S+)\s*$`)
 	for _, file := range []string{
-		"../../test/e2e/kind/substrate-values.yaml",
+		"../../test/e2e/kind/koinon-values.yaml",
 		"../../charts/koinon/ci/substrate-values.yaml",
 	} {
 		g := NewWithT(t)

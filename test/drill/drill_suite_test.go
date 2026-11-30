@@ -2,7 +2,7 @@
 
 // The restore drill (ADR 0109, issue #514): a Ginkgo suite that seeds a source Koinon install, backs
 // it up with the guide's own commands, declares it lost, restores into a fresh namespace with its own
-// OpenShell gateway, holds it, checks it, releases it and checks it again. It runs with
+// Substrate worker namespace, holds it, checks it, releases it and checks it again. It runs with
 // test/drill/run.sh, which makes the cluster, loads the images and passes:
 //
 //	KOINON_DRILL_KUBECONFIG  the cluster's kubeconfig file (explicit; the ambient context is never used)
