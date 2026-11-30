@@ -69,7 +69,7 @@ for (const scheme of ['dark', 'light'] as const) {
       await expect(platform.getByRole('article')).toHaveCount(3)
       await expect(platform.getByRole('article', { name: 'Repo helper' })).toContainText('Running now')
       await expect(platform.getByRole('link', { name: 'Review and activate Docs writer' })).toBeVisible()
-      await expect(platform.getByRole('article', { name: 'Release bot' })).toContainText('Unhealthy')
+      await expect(platform.getByRole('article', { name: 'Release bot' })).toContainText('Failed')
       await expect(page.getByRole('region', { name: 'No team · 1 agent' })).toBeVisible()
       await expectAccessible(page)
 

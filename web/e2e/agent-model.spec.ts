@@ -65,6 +65,7 @@ function api() {
           createdAt: at(-3_600_000),
         },
       }),
+      'koinon.task.v1alpha1.TaskService/ListTasks': () => ({ tasks: [] }),
       'koinon.agent.v1alpha1.AgentService/GetAgentModel': () => model(),
       'koinon.agent.v1alpha1.AgentService/SetAgentModel': (req) => {
         seen.setModel.push(req)
@@ -118,7 +119,7 @@ for (const vp of viewports) {
     test('agent page: pick the model, see where it comes from, and run a schedule trigger now', async ({ page }) => {
       const { handlers, seen } = api()
       await mockApi(page, handlers)
-      await page.goto(`/agents/${agentId}`)
+      await page.goto(`/agents/${agentId}?tab=settings`)
 
       const section = page.getByRole('region', { name: 'Model' })
       await expect(section).toContainText("Next run: vendor/b-model, from the agent's version")

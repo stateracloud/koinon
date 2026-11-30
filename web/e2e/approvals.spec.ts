@@ -234,7 +234,7 @@ test('connect GitHub, create and activate an agent, then approve its pull reques
   await expect(files.getByRole('note')).toContainText('GitHub answered 502')
 
   // 4. The inbox lists it; approve from the standalone view.
-  await page.getByRole('link', { name: '← Inbox' }).click()
+  await page.getByRole('button', { name: '← Back' }).click()
   const waiting = page.getByRole('list', { name: 'Waiting on you' })
   await waiting.getByRole('link', { name: 'Review create_pull_request on acme/widgets' }).click()
   await expect(page.getByRole('heading', { name: 'Approval request' })).toBeVisible()
