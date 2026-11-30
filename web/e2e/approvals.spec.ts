@@ -190,7 +190,8 @@ test('connect GitHub, create and activate an agent, then approve its pull reques
 
   // 1. Connect GitHub through the setup guide.
   await page.goto('/connections')
-  await page.getByRole('link', { name: 'Connect GitHub' }).click()
+  await page.getByRole('button', { name: 'Add connection' }).click()
+  await page.getByRole('link', { name: 'Add GitHub' }).click()
   await expect(page.getByRole('heading', { name: '2. Generate a private key' })).toBeVisible()
   await page.getByLabel('Name', { exact: true }).fill('Acme GitHub')
   await page.getByLabel('App ID').fill('12')

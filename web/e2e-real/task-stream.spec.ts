@@ -52,6 +52,7 @@ test('sign in, create an agent and a task, watch the reply stream, approve, run 
   // 2b. The model's price is an org price (the fake model is in no default list); an org cap is set and shown.
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Prices' }).click()
   await expect(page.getByRole('heading', { name: 'Prices', level: 1 })).toBeVisible()
+  await page.getByRole('tab', { name: 'Add price' }).click()
   await page.getByRole('button', { name: 'Add price' }).first().click()
   const priceForm = page.getByRole('form', { name: 'Add a price' })
   await priceForm.getByLabel('Name', { exact: true }).fill('fake-repo-helper')
@@ -91,7 +92,8 @@ test('sign in, create an agent and a task, watch the reply stream, approve, run 
     privateKey: string
   }
   await page.goto('/connections')
-  await page.getByRole('link', { name: 'Connect GitHub' }).click()
+  await page.getByRole('button', { name: 'Add connection' }).click()
+  await page.getByRole('link', { name: 'Add GitHub' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Fake GitHub')
   await page.getByLabel('App ID').fill(String(app.appId))
   await page.getByLabel('Installation ID').fill(String(app.installationId))

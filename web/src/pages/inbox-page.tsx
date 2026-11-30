@@ -43,7 +43,7 @@ export function InboxPage() {
   const counts: Record<InboxTab, number> = { blocked: items.length, open: byTab.open.length, done: byTab.done.length, all: byTab.all.length }
   const [kind, setKind] = useState<InboxFilter>('all')
   const [agentFilter, setAgentFilter] = useState('')
-  const [oldestFirst, setOldestFirst] = useState(true)
+  const [oldestFirst, setOldestFirst] = useState(false)
   const kindCounts = useMemo(() => inboxFilterCounts(items), [items])
   const shownItems = useMemo(() => filterInbox(items, { kind, agentId: agentFilter, oldestFirst }), [items, kind, agentFilter, oldestFirst])
   const waitingAgents = useMemo(() => {
@@ -177,8 +177,8 @@ export function InboxPage() {
                         ))}
                       </NativeSelect>
                       <NativeSelect aria-label="Sort by waiting time" className="w-auto" value={oldestFirst ? 'oldest' : 'newest'} onChange={(e) => setOldestFirst(e.target.value === 'oldest')}>
-                        <option value="oldest">Oldest first</option>
                         <option value="newest">Newest first</option>
+                        <option value="oldest">Oldest first</option>
                       </NativeSelect>
                     </div>
                   )}
