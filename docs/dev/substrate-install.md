@@ -645,8 +645,12 @@ and only to the upstreams in `imageCache.upstreams` (default `ghcr.io`, `docker.
     the one annotation). The RBAC is a hook object: Helm
     deletes it after the Job. `helm uninstall` leaves the ConfigMap `koinon-imagecache-ca`: delete it by hand.
   - **One Substrate install per cluster.** The ConfigMap name is fixed, because the installer does not know the release
-    name and one Substrate install has one atelet. Two releases that use the cache on one cluster share the ConfigMap:
-    do not do that. This limit is on purpose.
+    name and one Substrate install has one atelet. The hook Job stamps the ConfigMap with the annotation
+    `koinon.dev/install-owner: <namespace>/<release>`. A second install is refused: its Job fails before it writes
+    anything, and the message names the owner. After you uninstall the first install, delete the ConfigMap
+    (`kubectl -n ate-system delete cm koinon-imagecache-ca`), because `helm uninstall` leaves it. Then the second
+    install can run. The refusal runs only in a `helm install` or `helm upgrade` with hooks. Full support for more
+    than one install is issue #1565. This limit is on purpose.
 - **Air gap.** Set `imageCache.enabled=false`. Name your mirror with `imageMirrors` (a map from host to mirror
   prefix) or `imageRegistry`, and allow it with `workerNetworkPolicy.imageSource`. The chart refuses the cache and
   an operator source together.
@@ -815,7 +819,11 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   `kube-controller-manager` without `--use-service-account-credentials` must set `workerPolicy.podCreators` and
   adjust the node agent rule to match.
 - `kubectl ate proxy` needs the router flag `--ingress-allowed-spiffe-ids`. If Koinon's gateway path needs
-  the same, add the gateway's SPIFFE ID to that list.
+  the same, add the gateway's SPIFFE ID to that list. The installer merges this list and never drops a live
+  identity: it keeps every ID of the live flag and adds the ID of this install. It prints the IDs it kept and the
+  IDs it added. A stale ID of an uninstalled install stays until you remove it: run
+  `koinon-api substrate install --remove-router-id <spiffe id>` (repeat the flag for more IDs). The installer
+  refuses to remove the atenet client and the agentd ID of this install (ADR 0120: keep the grant small).
 
 ## Snapshot bucket: encryption, credential, checksums
 

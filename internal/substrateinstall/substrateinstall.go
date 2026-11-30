@@ -244,6 +244,9 @@ type Installer struct {
 	// APITokenFile is a token of a principal that holds the global owner role, for an install whose bootstrap
 	// owners are not ate-client. Empty mints a token for ate-client.
 	APITokenFile string
+	// RemoveRouterIDs are identities to drop from the router allow-list (--remove-router-id). The installer keeps
+	// every live identity otherwise, so a stale one leaves only by this explicit list (ADR 0120: keep the grant small).
+	RemoveRouterIDs []string
 	// APICAFile is a PEM CA file that verifies ate-api-server's serving certificate. Empty reads the CA from
 	// Substrate's ClusterTrustBundle.
 	APICAFile string
@@ -490,6 +493,9 @@ func (i *Installer) Install(ctx context.Context) error {
 	if err := i.Profile.Validate(); err != nil {
 		return err
 	}
+	if err := i.checkRemoveRouterIDs(); err != nil {
+		return err
+	}
 	// The issuer probe checks the issuer ate-setup is about to write.
 	sub := i.Checker.Config.SubstrateOrDefault()
 	sub.ExpectedIssuer = i.Profile.ExpectedJWTIssuer
@@ -610,7 +616,22 @@ func (i *Installer) Install(ctx context.Context) error {
 			return err
 		}
 	}
-	args := append(profile.SetupArgs(i.Checker.Config.SubstrateOrDefault().Namespace, i.routerIDs()...),
+	// ate-setup writes the flag whole, so it gets every identity the router already allows (issue #1558): a second
+	// install on this Substrate adds its own and never drops the live install's.
+	liveIDs, err := i.liveRouterIDs(ctx)
+	if err != nil {
+		return err
+	}
+	merged, kept, added := i.mergeRouterIDs(liveIDs)
+	for _, id := range i.RemoveRouterIDs {
+		if !slices.Contains(liveIDs, id) {
+			_, _ = fmt.Fprintf(i.Out, "router identity %s is not in the live allow-list: nothing to remove\n", id)
+		} else {
+			_, _ = fmt.Fprintf(i.Out, "router identity removed: %s\n", id)
+		}
+	}
+	_, _ = fmt.Fprintf(i.Out, "router allow-list: kept from the live flag: %s; added by this install: %s\n", listOrNone(kept), listOrNone(added))
+	args := append(profile.SetupArgs(i.Checker.Config.SubstrateOrDefault().Namespace, merged...),
 		"--kubeconfig="+i.Kubeconfig, "--context="+i.Context)
 	if err := i.Runner.Run(ctx, setup.Dir(), setup.Binary(), args, setupEnv, i.Out); err != nil {
 		keepBuild = true
@@ -809,6 +830,80 @@ func (i *Installer) routerIDs() []string {
 		return nil
 	}
 	return []string{preflight.SubstrateAgentdSPIFFEID(sub.AgentdNamespace, sub.AgentdServiceAccount)}
+}
+
+// liveRouterIDs are the identities in the --ingress-allowed-spiffe-ids flag of the live router, in flag order. It is
+// empty when the router does not exist yet (the first install on this Substrate).
+func (i *Installer) liveRouterIDs(ctx context.Context) ([]string, error) {
+	sub := i.Checker.Config.SubstrateOrDefault()
+	d, err := i.Kube.AppsV1().Deployments(sub.Namespace).Get(ctx, sub.RouterDeployment, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read router Deployment %s/%s: %w", sub.Namespace, sub.RouterDeployment, err)
+	}
+	const prefix = preflight.SubstrateRouterSPIFFEFlag + "="
+	var ids []string
+	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name != routerContainer {
+			continue
+		}
+		for _, arg := range append(slices.Clone(c.Command), c.Args...) {
+			if v, ok := strings.CutPrefix(arg, prefix); ok {
+				for _, id := range strings.Split(v, ",") {
+					if id = strings.TrimSpace(id); id != "" {
+						ids = append(ids, id)
+					}
+				}
+			}
+		}
+	}
+	return ids, nil
+}
+
+// listOrNone joins identities for a message.
+func listOrNone(ids []string) string {
+	if len(ids) == 0 {
+		return "none"
+	}
+	return strings.Join(ids, ", ")
+}
+
+// checkRemoveRouterIDs refuses a removal that would break an install: the atenet client (the router needs it) and
+// this install's own agentd identity.
+func (i *Installer) checkRemoveRouterIDs() error {
+	client := preflight.SubstrateRouterSPIFFEID(i.Checker.Config.SubstrateOrDefault().Namespace)
+	for _, id := range i.RemoveRouterIDs {
+		if id == client {
+			return fmt.Errorf("--remove-router-id %s: this is the atenet client of the router; it always stays", id)
+		}
+		if slices.Contains(i.routerIDs(), id) {
+			return fmt.Errorf("--remove-router-id %s: this is the agentd identity of this install; it always stays", id)
+		}
+	}
+	return nil
+}
+
+// mergeRouterIDs is the extra identities for ate-setup: those the router has now (the atenet client, which SetupArgs
+// puts first, left out) minus the ones the operator removed, then this install's own, without duplicates. kept are
+// the live identities that stay and added are this install's own that the live flag lacks. The order depends only on
+// the live flag and this install, so a second run gives the same flag.
+func (i *Installer) mergeRouterIDs(live []string) (merged, kept, added []string) {
+	client := preflight.SubstrateRouterSPIFFEID(i.Checker.Config.SubstrateOrDefault().Namespace)
+	for _, id := range live {
+		if id != client && !slices.Contains(i.RemoveRouterIDs, id) && !slices.Contains(kept, id) {
+			kept = append(kept, id)
+		}
+	}
+	merged = slices.Clone(kept)
+	for _, id := range i.routerIDs() {
+		if id != client && !slices.Contains(merged, id) {
+			merged = append(merged, id)
+			added = append(added, id)
+		}
+	}
+	return merged, kept, added
 }
 
 // addSPIFFEID makes the flag of the container allow id, in its command or its arguments, and reports

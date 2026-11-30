@@ -194,11 +194,21 @@ cannot be a label there.
 **Not in this amendment** (separate issues): the clean-up of the legacy atespaces (#1563) and a guard in Substrate
 against the delete of a borrowed snapshot tag.
 
-**Known limits (issue #1558).** This amendment does not make a restored copy harmless to the live install on the
-same Substrate. Issue #1558 is open for the paths that the atespace name and the policy check do not cover: the
-installer replaces the router allow-list (`substrateinstall.go`) instead of adding to it, the two installs share
-the image cache CA ConfigMap, and a WorkerPool of one name collides. Until #1558 is fixed, a restored copy next to
-the live install on one Substrate can still disturb the live install through these paths.
+**Known limits (issue #1558).** One Substrate has one Koinon install for now. The installer (`koinon-api substrate
+install`) merges the router allow-list `--ingress-allowed-spiffe-ids`: it keeps every identity in the live flag and adds
+the ones of this install, in a stable order, so a second install never drops the live agentd. A stale identity of an
+uninstalled install stays in the flag, because the installer never drops a live one by itself. It prints the IDs kept
+and added, and the operator removes a stale ID with the repeatable flag `--remove-router-id <spiffe id>`; the installer
+refuses to remove the atenet client and the agentd ID of this install. The shared objects stay
+single-owner: the WorkerPool, the `ate-workers` Namespace and the ConfigMap `ate-system/koinon-imagecache-ca`. The
+chart refuses a second install. The `imagecache-ca` hook Job stamps the ConfigMap with `koinon.dev/install-owner:
+<namespace>/<release>` and fails, before it writes anything, when another install owns it; the message names the owner. A
+ConfigMap without the stamp (from an earlier chart) is adopted by the first install that runs. Without the image cache,
+Helm's own ownership check refuses the Namespace and the WorkerPool of another release. Limits: the refusal needs
+`helm install` or `helm upgrade` with hooks, so it does not run under `helm template`, a plain `kubectl apply` or
+`--no-hooks`; Argo CD runs hooks, but renders the chart with `helm template`, so it does not get Helm's ownership
+check. A copied install mark does not change this. Full multi-install support (per-install pools, namespaces and CA)
+is a later issue; until then restore into a separate Substrate.
 
 **Threat model.** A copied install mark is the same owner: two installs with one mark still share names, and the
 policy check is then the only guard. The provisioner and a person with the global owner role can still bypass

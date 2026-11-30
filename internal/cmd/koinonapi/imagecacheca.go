@@ -32,6 +32,7 @@ func newImageCacheCACommand() *cobra.Command {
 	cmd.Flags().StringVar(&p.Namespace, "namespace", "", "release namespace")
 	cmd.Flags().StringVar(&p.SubstrateNamespace, "substrate-namespace", "", "namespace of Substrate (ate-system)")
 	cmd.Flags().StringVar(&p.Deployment, "cache-deployment", "", "Deployment of the image cache in the release namespace; empty skips its restart stamp")
+	cmd.Flags().StringVar(&p.Owner, "owner", "", "this install as <release namespace>/<release name>; a ConfigMap that another install owns is refused (issue #1558)")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig file; empty uses the in-cluster config")
 	cli.EnvAlias(cmd, "namespace", "POD_NAMESPACE")
 	mustRequire(cmd, "tls-secret", "namespace", "substrate-namespace")

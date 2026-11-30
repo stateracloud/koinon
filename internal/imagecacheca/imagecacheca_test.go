@@ -306,3 +306,50 @@ var _ = Describe("EnsureTrust", func() {
 		Expect(imagecacheca.EnsureTrust(ctx, fake.NewClientset(), subNS, io.Discard)).To(HaveOccurred())
 	})
 })
+
+var _ = Describe("Publish with two installs on one Substrate (issue #1558)", func() {
+	first := imagecacheca.Params{Secret: "koinon-imagecache-tls", Namespace: relNS, SubstrateNamespace: subNS, Deployment: "koinon-imagecache", Owner: "koinon/koinon"}
+	second := first
+	second.Owner = "koinon-restore/koinon"
+
+	It("stores the owner and refuses a second install, with the first install's ConfigMap and atelet unchanged", func(ctx SpecContext) {
+		ca, leaf, key := pki("cache")
+		ca2, leaf2, key2 := pki("other")
+		c := fake.NewClientset(tlsSecret(ca, leaf, key), ateletDS(), cacheDeploy())
+		Expect(imagecacheca.Publish(ctx, c, first, io.Discard)).To(Succeed())
+		cm, err := c.CoreV1().ConfigMaps(subNS).Get(ctx, imagecacheca.ConfigMapName, metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cm.Annotations).To(HaveKeyWithValue(imagecacheca.OwnerAnnotation, "koinon/koinon"))
+
+		// The second install has its own CA in its own namespace.
+		s2 := tlsSecret(ca2, leaf2, key2)
+		s2.Namespace = "koinon-restore"
+		_, err = c.CoreV1().Secrets("koinon-restore").Create(ctx, s2, metav1.CreateOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		second.Namespace = "koinon-restore"
+		c.ClearActions()
+		err = imagecacheca.Publish(ctx, c, second, io.Discard)
+		Expect(err).To(MatchError(imagecacheca.ErrOwned))
+		Expect(err).To(MatchError(ContainSubstring("koinon/koinon")), "the message names the owner install")
+		Expect(err).To(MatchError(ContainSubstring("delete ConfigMap "+subNS+"/"+imagecacheca.ConfigMapName+" (helm uninstall leaves it) and run again")),
+			"the message covers a stale owner")
+		for _, a := range c.Actions() {
+			Expect(a.GetVerb()).To(BeElementOf("get"), "a refused install writes nothing: %v", a)
+		}
+		after, err := c.CoreV1().ConfigMaps(subNS).Get(ctx, imagecacheca.ConfigMapName, metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).To(Equal(cm))
+		Expect(after.Data["ca.crt"]).To(Equal(string(ca)))
+	})
+
+	It("lets the owner run again and adopts a ConfigMap that has no owner yet", func(ctx SpecContext) {
+		ca, leaf, key := pki("cache")
+		c := fake.NewClientset(tlsSecret(ca, leaf, key), ateletDS(), cacheDeploy())
+		Expect(imagecacheca.Publish(ctx, c, params, io.Discard)).To(Succeed())
+		Expect(imagecacheca.Publish(ctx, c, first, io.Discard)).To(Succeed())
+		cm, err := c.CoreV1().ConfigMaps(subNS).Get(ctx, imagecacheca.ConfigMapName, metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cm.Annotations).To(HaveKeyWithValue(imagecacheca.OwnerAnnotation, "koinon/koinon"))
+		Expect(imagecacheca.Publish(ctx, c, first, io.Discard)).To(Succeed())
+	})
+})

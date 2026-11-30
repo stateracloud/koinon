@@ -61,6 +61,12 @@ const (
 	// the cache pod, which reads its certificate at start.
 	CacheAnnotation = project.Domain + "/imagecache-tls-sha256"
 
+	// OwnerAnnotation is the annotation of the ConfigMap that names the install that owns it, as
+	// <release namespace>/<release name> (issue #1558). The ConfigMap is one object of the Substrate namespace, so
+	// one install owns it: a second install is refused instead of overwriting the CA that the first one made atelet
+	// trust.
+	OwnerAnnotation = project.Domain + "/install-owner"
+
 	tlsCertKey = "tls.crt"
 )
 
@@ -77,7 +83,13 @@ type Params struct {
 	SubstrateNamespace string
 	// Deployment is the cache Deployment in Namespace. It is optional: it does not exist on the first install.
 	Deployment string
+	// Owner names the install, as <release namespace>/<release name>. It is stored on the ConfigMap. A ConfigMap
+	// that another owner made is refused. Empty skips the check (a ConfigMap without an owner is adopted).
+	Owner string
 }
+
+// ErrOwned is returned when the ConfigMap in the Substrate namespace belongs to another install.
+var ErrOwned = errors.New("the image cache CA ConfigMap belongs to another install")
 
 // Publish copies the public CA of the cache TLS Secret into the ConfigMap of the Substrate namespace and stamps the
 // atelet DaemonSet and the cache Deployment with the hashes of the certificates. It writes only certificates: the
@@ -109,7 +121,7 @@ func Publish(ctx context.Context, client kubernetes.Interface, p Params, out io.
 		return fmt.Errorf("%w: DaemonSet %s/%s does not trust the image cache CA (no volume %s, mount or %s): run koinon-api substrate install, which adds it on every route",
 			ErrCA, p.SubstrateNamespace, DaemonSetName, VolumeName, EnvName)
 	}
-	if err := upsertConfigMap(ctx, client, p.SubstrateNamespace, ca, out); err != nil {
+	if err := upsertConfigMap(ctx, client, p.SubstrateNamespace, p.Owner, ca, out); err != nil {
 		return err
 	}
 	// atelet must exist: the installer (koinon-api substrate install) runs before helm install. A missing one is an
@@ -184,16 +196,17 @@ func Sum(parts ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func upsertConfigMap(ctx context.Context, client kubernetes.Interface, ns string, ca []byte, out io.Writer) error {
+func upsertConfigMap(ctx context.Context, client kubernetes.Interface, ns, owner string, ca []byte, out io.Writer) error {
 	cms := client.CoreV1().ConfigMaps(ns)
 	want := map[string]string{CAKey: string(ca)}
 	cm, err := cms.Get(ctx, ConfigMapName, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
-		_, err = cms.Create(ctx, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: ConfigMapName, Namespace: ns, Labels: map[string]string{"app.kubernetes.io/part-of": "koinon"}},
-			Data:       want,
-		}, metav1.CreateOptions{})
+		meta := metav1.ObjectMeta{Name: ConfigMapName, Namespace: ns, Labels: map[string]string{"app.kubernetes.io/part-of": "koinon"}}
+		if owner != "" {
+			meta.Annotations = map[string]string{OwnerAnnotation: owner}
+		}
+		_, err = cms.Create(ctx, &corev1.ConfigMap{ObjectMeta: meta, Data: want}, metav1.CreateOptions{})
 		if err != nil {
 			return fmt.Errorf("create ConfigMap %s/%s: %w", ns, ConfigMapName, err)
 		}
@@ -202,11 +215,22 @@ func upsertConfigMap(ctx context.Context, client kubernetes.Interface, ns string
 	case err != nil:
 		return fmt.Errorf("read ConfigMap %s/%s: %w", ns, ConfigMapName, err)
 	}
-	if len(cm.Data) == 1 && cm.Data[CAKey] == want[CAKey] && len(cm.BinaryData) == 0 {
+	if have := cm.Annotations[OwnerAnnotation]; owner != "" && have != "" && have != owner {
+		return fmt.Errorf("%w: ConfigMap %s/%s is owned by the install %s, and this install is %s. One Substrate has one Koinon install for now (issue #1558): "+
+			"remove the install %s, or install on a separate Substrate. If that install is already uninstalled, delete ConfigMap %s/%s (helm uninstall leaves it) and run again",
+			ErrOwned, ns, ConfigMapName, have, owner, have, ns, ConfigMapName)
+	}
+	if len(cm.Data) == 1 && cm.Data[CAKey] == want[CAKey] && len(cm.BinaryData) == 0 && (owner == "" || cm.Annotations[OwnerAnnotation] == owner) {
 		_, _ = fmt.Fprintf(out, "ConfigMap %s/%s is current\n", ns, ConfigMapName)
 		return nil
 	}
 	cm.Data, cm.BinaryData = want, nil
+	if owner != "" {
+		if cm.Annotations == nil {
+			cm.Annotations = map[string]string{}
+		}
+		cm.Annotations[OwnerAnnotation] = owner
+	}
 	if _, err := cms.Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update ConfigMap %s/%s: %w", ns, ConfigMapName, err)
 	}

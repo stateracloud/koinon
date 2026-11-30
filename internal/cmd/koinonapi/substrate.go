@@ -59,6 +59,8 @@ func newSubstrateCommand() *cobra.Command {
 		// platform is the value of --platform; kind is the deprecated --kind.
 		platform string
 		kind     bool
+		// removeRouterIDs is --remove-router-id.
+		removeRouterIDs []string
 	)
 	cmd := &cobra.Command{Use: "substrate", Short: "Install Agent Substrate, Koinon's execution layer (ADR 0119)"}
 	install := &cobra.Command{
@@ -116,14 +118,16 @@ func newSubstrateCommand() *cobra.Command {
 				Kube: kube, Dynamic: checker.Dynamic, Checker: checker, Runner: execRunner{env: []string{"KUBECONFIG=" + c.kubeconfig}},
 				SourceRepo: source, Kubeconfig: c.kubeconfig, Context: c.kubeContext, Profile: profile, Out: cmd.OutOrStdout(),
 				ProvisionerNamespace: koinonNamespace, ProvisionerServiceAccount: koinon.Component("provisioner"),
-				APITokenFile: apiTokenFile,
-				APICAFile:    apiCAFile,
+				APITokenFile:    apiTokenFile,
+				APICAFile:       apiCAFile,
+				RemoveRouterIDs: removeRouterIDs,
 			}).Install(cmd.Context())
 		},
 	}
 	c.flags(install.Flags())
 	f := install.Flags()
 	f.StringVar(&source, "substrate-source", "", "git repository (a clone of Substrate) that holds the pinned commit "+substrateinstall.PinnedCommit+" ("+substrateinstall.PinnedVersion+"); the installer exports it and builds ate-setup from the export")
+	f.StringArrayVar(&removeRouterIDs, "remove-router-id", nil, "SPIFFE ID to drop from the router allow-list (repeatable). The installer keeps every identity that the live router allows, so a stale one from an uninstalled install leaves only by this flag. The atenet client and this install's agentd ID cannot be removed")
 	f.StringVar(&profile.StorageBucket, "storage-bucket", "", "object-storage bucket for snapshots")
 	f.StringVar(&profile.SandboxClasses, "sandbox-classes", "", "ate-setup --sandbox-classes (default gvisor,microvm)")
 	f.StringVar(&profile.ImageRepo, "image-repo", "", "registry path of the Substrate release images (default the pinned public path)")
