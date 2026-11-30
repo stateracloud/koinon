@@ -91,7 +91,7 @@ describe('card fields', () => {
   })
 
   it('shows the spend against the daily limit, or that there is no limit', () => {
-    expect(spendToday(summary('a', { spentTodayUsd: '1.2', dailyLimitUsd: '5' }))).toEqual({ text: '$1.2 of $5.00 today', percent: 24 })
+    expect(spendToday(summary('a', { spentTodayUsd: '1.2', dailyLimitUsd: '5' }))).toEqual({ text: '$1.20 of $5.00 today', percent: 24 })
     expect(spendToday(summary('a', { spentTodayUsd: '6', dailyLimitUsd: '5' })).percent).toBe(120)
     expect(spendToday(summary('a'))).toEqual({ text: '$0.00 today, no daily limit' })
   })

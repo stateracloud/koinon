@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { RunEventSchema } from '@/gen/koinon/run/v1alpha1/run_pb'
 import { ActorKind, ExternalActorSchema, TaskEventSchema } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { TimelineEventSchema, type TimelineEvent } from '@/gen/koinon/task/v1alpha1/timeline_pb'
-import { buildTimeline } from '@/lib/timeline'
+import { buildTimeline, movedText } from '@/lib/timeline'
 
 const run = 'r-1234567890'
 
@@ -119,6 +119,25 @@ describe('buildTimeline', () => {
     ])
   })
 
+  it('names what a run waits for: the code-host credential or only the sandbox identity', () => {
+    const items = buildTimeline([], {
+      [run]: [
+        runEvent(1, 'run.waiting_for_forge', { reason: "waiting for koinon-gateway to serve the agent's code-host credential" }),
+        runEvent(2, 'run.waiting_for_forge', { reason: "waiting for koinon-gateway to serve the agent's sandbox identity" }),
+      ],
+    })
+    expect(items.map((i) => ('text' in i ? i.text : ''))).toEqual([
+      "Run r-123456 is waiting for the agent's code-host credential to be ready",
+      "Run r-123456 is waiting for the agent's sandbox identity to be ready",
+    ])
+  })
+
+  it('never says "Unknown" for a task state it cannot name', () => {
+    expect(movedText('working', 'completed')).toBe('Moved from Working to Completed')
+    expect(movedText('', 'completed')).toBe('Task is now Completed')
+    expect(movedText('x', 'y')).toBe('Task state changed')
+  })
+
   it('shows a missing MCP server and its recovery as notes', () => {
     const items = buildTimeline([], {
       [run]: [
@@ -183,10 +202,10 @@ describe('buildTimeline', () => {
       {},
     )
     expect(items.map((i) => ('text' in i ? i.text : ''))).toEqual([
-      'Moved from Working to Input required: the task used all its continuation runs',
-      'Moved from Working to Input required: the task reached its spend cap, so it was not continued',
-      'Moved from Working to Input required: the agent cannot take runs (it is not active or is marked unhealthy)',
-      'Moved from Working to Input required',
+      'Moved from Working to Waiting on you: the task used all its continuation runs',
+      'Moved from Working to Waiting on you: the task reached its spend cap, so it was not continued',
+      'Moved from Working to Waiting on you: the agent cannot take runs (it is not active or is marked unhealthy)',
+      'Moved from Working to Waiting on you',
     ])
   })
 
@@ -211,7 +230,7 @@ describe('buildTimeline', () => {
     expect(items.map((i) => ('text' in i ? i.text : ''))).toEqual([
       'Approval requested: create_pull_request on Acme/Widgets',
       'Run r-123456 parked for 1 approval',
-      'Moved from Working to Input required',
+      'Moved from Working to Waiting on you',
       'Approved create_pull_request on Acme/Widgets: ship it',
       'Done: create_pull_request on Acme/Widgets',
       'Failed: create_pull_request on Acme/Widgets: base branch gone',
@@ -404,7 +423,7 @@ describe('a spend limit', () => {
       [taskEvent(1, 100, moved('submitted', 'input_required')), taskEvent(2, 200, moved('', 'completed')), taskEvent(3, 300, { case: 'taskCreated', value: { title: 'New' } })],
       {},
     )
-    expect(items.map((i) => (i.type === 'note' ? i.text : ''))).toEqual(['Moved from Submitted to Input required', 'Moved from Unknown to Completed', 'Task created: New'])
+    expect(items.map((i) => (i.type === 'note' ? i.text : ''))).toEqual(['Moved from Submitted to Waiting on you', 'Task is now Completed', 'Task created: New'])
   })
 
   it('shows the kind of an event that the server cannot type, and not its payload', () => {

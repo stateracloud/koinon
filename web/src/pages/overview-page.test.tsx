@@ -76,7 +76,7 @@ describe('agent cards', () => {
     expect(c.getByTestId('agent-avatar')).toHaveTextContent('R')
     expect(c.getByTestId('agent-avatar')).toHaveAttribute('aria-hidden')
     expect(c.getByText('claude-sonnet-5-5')).toBeInTheDocument()
-    expect(c.getByText('Active')).toBeInTheDocument()
+    expect(c.getByText('Waiting on you')).toBeInTheDocument()
     expect(c.getByText('Reports to Ada')).toBeInTheDocument()
     expect(c.getByText('$1.25 of $5.00 today')).toBeInTheDocument()
     expect(c.getByRole('meter', { name: 'Spend today of Repo helper' })).toHaveAttribute('aria-valuenow', '25')
@@ -90,7 +90,7 @@ describe('agent cards', () => {
     renderApp(transport({ pages: [[summary('a-1', 'Repo helper', { runningRuns: 1, lastRunState: RunState.RUNNING, spentTodayUsd: '0.5' })]] }), '/')
     const c = within(await card('Repo helper'))
     expect(c.getByText('Running now')).toBeInTheDocument()
-    expect(c.getByText('$0.5 today, no daily limit')).toBeInTheDocument()
+    expect(c.getByText('$0.50 today, no daily limit')).toBeInTheDocument()
     expect(c.queryByRole('meter')).not.toBeInTheDocument()
     expect(c.queryByText(/Next run/)).not.toBeInTheDocument()
     expect(c.queryByText(/waiting on you/)).not.toBeInTheDocument()
@@ -105,10 +105,10 @@ describe('agent cards', () => {
     await waitFor(() => expect(history.location.pathname).toBe('/agents/a-1'))
   })
 
-  it('shows an unhealthy agent as Unhealthy', async () => {
+  it('shows an unhealthy agent as Failed', async () => {
     renderApp(transport({ pages: [[summary('a-1', 'Repo helper', { unhealthyAt: timestampFromMs(Date.now()), lastRunState: RunState.FAILED })]] }), '/')
     const c = within(await card('Repo helper'))
-    expect(c.getByText('Unhealthy')).toBeInTheDocument()
+    expect(c.getByText('Failed')).toBeInTheDocument()
     expect(c.queryByText('Active')).not.toBeInTheDocument()
   })
 

@@ -174,9 +174,9 @@ describe('TaskPage', () => {
 
     renderApp(transport, '/tasks/t-1')
     expect(await screen.findByRole('heading', { name: 'Say hello' })).toBeInTheDocument()
-    expect(screen.getByText('Cost at least $1,234.5021')).toHaveAttribute('title', '2 model requests, 1500 input and 90 output tokens; some requests had no price')
+    expect(screen.getByText('Cost at least $1,234.50')).toHaveAttribute('title', '2 model requests, 1500 input and 90 output tokens; some requests had no price')
     const list = screen.getByRole('region', { name: 'Run costs' })
-    expect(list).toHaveTextContent('Run r-1aaaaa · succeeded · $0.0021')
+    expect(list).toHaveTextContent('Run r-1aaaaa · succeeded · <$0.01')
     expect(list).toHaveTextContent('Run r-2bbbbb · failed · at least $1,234.50')
   })
 

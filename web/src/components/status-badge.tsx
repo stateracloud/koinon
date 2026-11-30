@@ -2,6 +2,7 @@
 
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
+import { type AgentActivity, agentActivityLabels } from '@/lib/agent-status'
 import { agentStatusLabel, stateLabel } from '@/lib/labels'
 import type { TokenStatus } from '@/lib/providers'
 import { cn } from '@/lib/utils'
@@ -51,6 +52,22 @@ function Pill({ tone, label, testId }: { tone: Tone; label: string; testId?: str
 export function StatusBadge({ state, onViewer = true }: { state: TaskState; onViewer?: boolean }) {
   const label = state === TaskState.INPUT_REQUIRED && onViewer ? 'Blocked on you' : stateLabel(state)
   return <Pill tone={taskTones[state] ?? 'neutral'} label={label} testId="status-badge" />
+}
+
+const activityTones: Record<AgentActivity, Tone> = {
+  starting: 'submitted',
+  ready: 'completed',
+  idle: 'neutral',
+  working: 'working',
+  'waiting-worker': 'neutral',
+  'waiting-you': 'attention',
+  stalled: 'failed',
+  failed: 'failed',
+}
+
+/** AgentActivityBadge shows the one status of an agent (Starting, Ready, Idle, Working, Waiting for a free worker, Waiting on you, Stalled, Failed): the same word on every page. */
+export function AgentActivityBadge({ activity }: { activity: AgentActivity }) {
+  return <Pill tone={activityTones[activity]} label={agentActivityLabels[activity]} testId="status-badge" />
 }
 
 /** AgentStatusBadge shows an agent's status for the cards: Active (green), Draft (hollow) or Unhealthy (red). */

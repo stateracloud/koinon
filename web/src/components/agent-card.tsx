@@ -3,10 +3,12 @@
 import { Link } from '@tanstack/react-router'
 import { memo } from 'react'
 import { AgentAvatar } from '@/components/agent-avatar'
-import { AgentStatusBadge } from '@/components/status-badge'
+import { AgentActivityBadge, AgentStatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Meter } from '@/components/ui/meter'
 import type { AgentSummary } from '@/gen/koinon/agent/v1alpha1/agent_pb'
+import { agentActivity } from '@/lib/agent-status'
+import { modelText } from '@/lib/agent-model'
 import { cardState, nextRunText, reportsToText, runText, spendToday, waitingText } from '@/lib/overview'
 
 /**
@@ -32,12 +34,12 @@ export const AgentCard = memo(function AgentCard({ agent: a, now }: { agent: Age
             {a.displayName}
           </Link>
         </h3>
-        <AgentStatusBadge status={a.status} unhealthy={state === 'unhealthy'} />
+        {state === 'draft' ? <AgentStatusBadge status={a.status} /> : <AgentActivityBadge activity={agentActivity(a, now)} />}
       </header>
       <dl className="text-muted-foreground grid gap-1">
         <div>
           <dt className="sr-only">Model</dt>
-          <dd className="font-mono text-xs break-all">{a.model || 'No model'}</dd>
+          <dd className="text-xs break-all">{modelText(a.model)}</dd>
         </div>
         {reportsTo && (
           <div>

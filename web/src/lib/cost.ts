@@ -4,11 +4,23 @@ import type { Cost, Run } from '@/gen/koinon/run/v1alpha1/run_pb'
 import type { RunLimits } from '@/gen/koinon/template/v1alpha1/template_pb'
 
 /**
- * formatUSD shows a ledger amount, an exact decimal string such as "0.0021",
- * in US dollars: "$0.0021", "$1,234.50". The digits are kept as they are, so
- * no rounding hides a small spend.
+ * formatUSD shows a ledger amount, an exact decimal string such as "0.0021", in US dollars rounded to cents:
+ * "$1,234.50". A positive amount below one cent shows as "<$0.01", so a small spend is not hidden as "$0.00". It is the
+ * one money format of every page; formatUSDExact has the full value for a tooltip.
  */
 export function formatUSD(usd: string): string {
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(usd.trim())
+  if (!m) return usd.trim() ? `$${usd.trim()}` : '$0.00'
+  const [, sign, int, frac = ''] = m
+  let cents = BigInt(int) * 100n + BigInt((frac + '00').slice(0, 2))
+  if (cents === 0n && /[1-9]/.test(frac)) return `${sign}<$0.01`
+  if (frac.charCodeAt(2) - 48 >= 5) cents += 1n
+  const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return `${cents === 0n ? '' : sign}$${whole}.${(cents % 100n).toString().padStart(2, '0')}`
+}
+
+/** formatUSDExact shows the amount with all its digits ("$0.0021"), for the tooltip beside a rounded figure. */
+export function formatUSDExact(usd: string): string {
   const m = /^(-?)(\d+)(\.\d+)?$/.exec(usd.trim())
   if (!m) return usd.trim() ? `$${usd.trim()}` : '$0.00'
   const [, sign, int, frac = '.00'] = m

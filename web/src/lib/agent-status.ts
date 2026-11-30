@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import type { AgentSummary } from '@/gen/koinon/agent/v1alpha1/agent_pb'
+import { RunState } from '@/gen/koinon/run/v1alpha1/run_pb'
+import { timestampMs } from '@bufbuild/protobuf/wkt'
+
+/**
+ * AgentActivity is the one status vocabulary of the UI (the rc.35 UI pass): the same word on the Overview card, the
+ * agent page and the task page, for one moment. "ready" (a sandbox is up with no task) and "stalled" (a run with no
+ * output) need facts the API does not send yet (#573 sends the start steps); the type has them so a card can show
+ * them without a rename.
+ */
+export type AgentActivity = 'starting' | 'ready' | 'idle' | 'working' | 'waiting-worker' | 'waiting-you' | 'stalled' | 'failed'
+
+export const agentActivityLabels: Record<AgentActivity, string> = {
+  starting: 'Starting',
+  ready: 'Ready',
+  idle: 'Idle',
+  working: 'Working',
+  'waiting-worker': 'Waiting for a free worker',
+  'waiting-you': 'Waiting on you',
+  stalled: 'Stalled',
+  failed: 'Failed',
+}
+
+/** A failed last run shows as the agent's status for this long; after that the agent is idle again. */
+const failedStaysMs = 24 * 60 * 60 * 1000
+
+/**
+ * agentActivity derives the one status of an agent from its summary. Precedence: an unhealthy agent is Failed; a person's
+ * pending answer or approval is Waiting on you; then the newest run decides (queued, starting, running, parked, failed
+ * within a day); else Idle.
+ */
+export function agentActivity(a: Pick<AgentSummary, 'unhealthyAt' | 'waitingOnYou' | 'lastRunState' | 'lastRunAt' | 'runningRuns'>, now: number = Date.now()): AgentActivity {
+  if (a.unhealthyAt) return 'failed'
+  if (a.waitingOnYou > 0 || a.lastRunState === RunState.PARKED) return 'waiting-you'
+  switch (a.lastRunState) {
+    case RunState.QUEUED:
+      return 'waiting-worker'
+    case RunState.STARTING:
+      return 'starting'
+    case RunState.RUNNING:
+      return 'working'
+    case RunState.FAILED: {
+      const at = a.lastRunAt ? timestampMs(a.lastRunAt) : undefined
+      return at !== undefined && now - at <= failedStaysMs ? 'failed' : 'idle'
+    }
+    default:
+      return a.runningRuns > 0 ? 'working' : 'idle'
+  }
+}

@@ -6,7 +6,7 @@
 
 import { timestampDate, timestampMs, type Timestamp } from '@bufbuild/protobuf/wkt'
 import type { RunEvent } from '@/gen/koinon/run/v1alpha1/run_pb'
-import { ActorKind, type TaskEvent } from '@/gen/koinon/task/v1alpha1/task_pb'
+import { ActorKind, TaskState, type TaskEvent } from '@/gen/koinon/task/v1alpha1/task_pb'
 import type { ApprovalChanged, ApprovalRequested, ApprovalScope, RunEnded } from '@/gen/koinon/task/v1alpha1/timeline_pb'
 import { arr, obj, str } from '@/lib/json'
 import { stateLabel, taskStateFromName } from '@/lib/labels'
@@ -136,6 +136,21 @@ function approvalText(e: ApprovalBody): { text: string; url?: string } {
   }
 }
 
+/**
+ * movedText says a task state change in the words of the status vocabulary. A name the UI does not know (an event from an
+ * older install) is left out: "Task is now Completed", never "Moved from Unknown to Completed".
+ */
+export function movedText(from: string, to: string): string {
+  const name = (n: string) => {
+    const s = taskStateFromName(n)
+    return s === TaskState.UNSPECIFIED ? undefined : s === TaskState.INPUT_REQUIRED ? 'Waiting on you' : stateLabel(s)
+  }
+  const f = name(from)
+  const t = name(to)
+  if (!t) return 'Task state changed'
+  return f ? `Moved from ${f} to ${t}` : `Task is now ${t}`
+}
+
 // blockedReason says why a task waits on its owner after a run hit its time limit and could not be
 // continued (issue #99): the reason of the status.changed event the scheduler writes.
 function blockedReason(reason: string): string | undefined {
@@ -217,7 +232,7 @@ function taskItem(ev: TaskEvent): TimelineItem {
     case 'statusChanged': {
       const s = e.value
       const why = blockedReason(s.reason)
-      return { key, at, type: 'note', text: `Moved from ${stateLabel(taskStateFromName(s.from))} to ${stateLabel(taskStateFromName(s.to))}${why ? `: ${why}` : ''}` }
+      return { key, at, type: 'note', text: `${movedText(s.from, s.to)}${why ? `: ${why}` : ''}` }
     }
     case 'runQueued':
       return note(`Run ${shortId(ev.runId)} queued`)
@@ -339,7 +354,9 @@ function runItem(ev: RunEvent, retentionDays?: number): TimelineItem | undefined
     case 'run.waiting_for_forge': {
       // agentd waits before it starts the harness until koinon-gateway serves the agent's forge
       // credential: a new credential is still reaching the gateway (#1086 part C2). {reason}.
-      return { key, at, type: 'note', text: `Run ${shortId(runId)} is waiting for the gateway to serve the agent's code-host credential`, runId }
+      // The reason names what the run waits for: the code-host credential, or only the sandbox identity (agentd whatEvent).
+      const what = (str(p.reason) ?? '').includes('sandbox identity') ? "the agent's sandbox identity" : "the agent's code-host credential"
+      return { key, at, type: 'note', text: `Run ${shortId(runId)} is waiting for ${what} to be ready`, runId }
     }
     case 'run.mcp_server_missing': {
       // agentd found an MCP server the agent may use not serving tools before it started the harness
