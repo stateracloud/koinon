@@ -2605,6 +2605,7 @@ EgressRoute is one org route (gateway route.Route). It names a credential, never
 | any_query | 12 | `bool` | singular |  |  |
 | deny | 13 | `bool` | singular |  | deny makes the route a refusal that wins over every allow of its scope. |
 | credential | 14 | `string` | singular |  | credential is the name of the secret the gateway attaches. Empty means none. |
+| host_pattern | 15 | `string` | singular |  | host_pattern is "*.example.com" or "*" instead of host (ADR 0129). It needs org and agent, takes port 443 and carries no credential. |
 
 ### Message EgressState
 

@@ -246,7 +246,7 @@ var _ = Describe("secret material", func() {
 		// The org egress routes (#1086 part B), reviewed 2026-11-24. Credential is the name of the
 		// credential the gateway attaches (#1086 part C resolves it), never its value.
 		"EgressRoutes[].Agent", "EgressRoutes[].AnyQuery", "EgressRoutes[].Class", "EgressRoutes[].Credential",
-		"EgressRoutes[].Deny", "EgressRoutes[].Host", "EgressRoutes[].Methods[]", "EgressRoutes[].Name",
+		"EgressRoutes[].Deny", "EgressRoutes[].Host", "EgressRoutes[].HostPattern", "EgressRoutes[].Methods[]", "EgressRoutes[].Name",
 		"EgressRoutes[].Org", "EgressRoutes[].PathPrefixes[]", "EgressRoutes[].Paths[]", "EgressRoutes[].Port",
 		"EgressRoutes[].QueryKeys[]", "EgressRoutes[].QueryValues{}", "EgressRoutes[].QueryValues{}~key",
 		// The egress credentials (#1086 part C), reviewed 2026-11-24. File is the path of a sealed

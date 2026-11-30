@@ -10822,6 +10822,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "credential is the name of the secret the gateway attaches. Empty means none."
+            },
+            {
+              "name": "host_pattern",
+              "number": 15,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "host_pattern is \"*.example.com\" or \"*\" instead of host (ADR 0129). It needs org and agent, takes port\n443 and carries no credential."
             }
           ]
         },

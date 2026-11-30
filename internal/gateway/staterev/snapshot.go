@@ -82,7 +82,7 @@ func FromProto(u *gwv1.StateUpdate) gateway.State {
 	for _, r := range u.GetEgress().GetRoutes() {
 		s.EgressRoutes = append(s.EgressRoutes, route.Route{
 			Name: r.GetName(), Class: route.Class(r.GetClass()), Org: r.GetOrg(), Agent: r.GetAgent(),
-			Host: r.GetHost(), Port: int(r.GetPort()), Methods: slices.Clone(r.GetMethods()),
+			Host: r.GetHost(), HostPattern: r.GetHostPattern(), Port: int(r.GetPort()), Methods: slices.Clone(r.GetMethods()),
 			PathPrefixes: slices.Clone(r.GetPathPrefixes()), Paths: slices.Clone(r.GetPaths()),
 			QueryKeys: slices.Clone(r.GetQueryKeys()), QueryValues: maps.Clone(r.GetQueryValues()),
 			AnyQuery: r.GetAnyQuery(), Deny: r.GetDeny(), Credential: r.GetCredential(),
@@ -110,7 +110,7 @@ func egressToProto(e gateway.EgressState) *gwv1.EgressState {
 	out := &gwv1.EgressState{}
 	for _, r := range e.EgressRoutes {
 		out.Routes = append(out.Routes, &gwv1.EgressRoute{
-			Name: r.Name, Class: string(r.Class), Org: r.Org, Agent: r.Agent, Host: r.Host,
+			Name: r.Name, Class: string(r.Class), Org: r.Org, Agent: r.Agent, Host: r.Host, HostPattern: r.HostPattern,
 			Port:    int32(r.Port), //nolint:gosec // route.Compile bounds the port to 0..65535
 			Methods: sortedCopy(r.Methods), PathPrefixes: sortedCopy(r.PathPrefixes), Paths: sortedCopy(r.Paths),
 			QueryKeys: sortedCopy(r.QueryKeys), QueryValues: maps.Clone(r.QueryValues),

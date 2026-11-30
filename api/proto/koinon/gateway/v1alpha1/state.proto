@@ -285,4 +285,7 @@ message EgressRoute {
   bool deny = 13;
   // credential is the name of the secret the gateway attaches. Empty means none.
   string credential = 14;
+  // host_pattern is "*.example.com" or "*" instead of host (ADR 0129). It needs org and agent, takes port
+  // 443 and carries no credential.
+  string host_pattern = 15;
 }
