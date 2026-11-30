@@ -211,7 +211,7 @@ restore 7.2 s on a 186 MB home.
   - *Restore claim and scratch space.* The restore claim lasts as long as the run waits for it
     (`Timeout * (tries * (1 + fallbacks) + 1)`), so a second run never extracts into the same
     home. Restores take one slot each (`RestoreConcurrency`, default 1), and the default
-    `checkpoints.scratchSize` is 14Gi: (2 backups + 1 restore) * 4 GiB + 2 GiB of kopia caches.
+    `checkpoints.scratchSize` is 18Gi: (2 backups + 1 restore + 1 `home export`) * 4 GiB + 2 GiB of kopia caches.
   - *Hard links:* the backup runs GNU tar with `--hard-dereference`, and Stage copies a link to an
     already staged file, so no name of a linked file is lost.
 

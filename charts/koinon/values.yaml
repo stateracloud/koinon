@@ -786,9 +786,11 @@ checkpoints:
   # Size limit of the emptyDir where koinon-agentd stages a home while it is saved or restored.
   # A home stages up to 4Gi (checkpoint.DefaultLimits); 2 backups and 1 restore run at once
   # (agentd Checkpoints.Concurrency and RestoreConcurrency), plus about 2Gi for kopia's caches:
-  # (2 + 1) * 4Gi + 2Gi. Going over the limit evicts the agentd pod, so lower it only together
-  # with the per-home limit.
-  scratchSize: 14Gi
+  # (2 + 1) * 4Gi + 2Gi, plus one more 4Gi for a "koinon-agentd home export" (it stages one home in
+  # its own directory of this volume): (2 + 1 + 1) * 4Gi + 2Gi. Going over the limit evicts the agentd
+  # pod, so lower it only together with the per-home limit. An export also needs about 512Mi of memory
+  # more in agentd.resources (the same as one backup).
+  scratchSize: 18Gi
 
 # Run-evidence export (#966, ADR 0121). One Job that exports a recorded run's scrubbed evidence (JSON
 # Lines, the same as "koinon-api run-evidence export") to an S3 prefix, so an operator needs no exec

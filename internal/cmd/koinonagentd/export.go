@@ -51,7 +51,10 @@ func newHomeExportCommand() *cobra.Command {
 			"For platform administrators: the command uses the pod's own database, bucket and koinon-api settings (they " +
 			"are the pod's environment), so run it with kubectl exec in the koinon-agentd pod. With stdout, " +
 			"kubectl exec streams the archive to your terminal: redirect it to a file (kubectl exec ... -- koinon-agentd " +
-			"home export ... -o - > home.tar), and do not pass -t.",
+			"home export ... -o - > home.tar), and do not pass -t.\n\n" +
+			"Cost: the export stages the whole home in a directory of its own under --checkpoints-scratch-dir (the run " +
+			"driver's emptyDir, which checkpoints.scratchSize sizes with room for one export) and its kopia restore needs " +
+			"about 512Mi of memory more than the running pod uses. Run one export at a time, and not while many backups run.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var orgID, agentID, cpUUID pgtype.UUID
@@ -86,6 +89,17 @@ func newHomeExportCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The export gets its own directory (and with it its own kopia cache, XDG_CACHE_HOME), apart from
+			// the run driver's staging in the same emptyDir, and removes it on exit.
+			if err := os.MkdirAll(scratchDir, 0o700); err != nil {
+				return fmt.Errorf("checkpoint scratch directory: %w", err)
+			}
+			exportScratch, err := os.MkdirTemp(scratchDir, "home-export-")
+			if err != nil {
+				return fmt.Errorf("export scratch directory: %w", err)
+			}
+			defer func() { _ = os.RemoveAll(exportScratch) }()
+			c.checkpointScratch = exportScratch
 			if err := c.prepareScratch(); err != nil {
 				return err
 			}
