@@ -95,7 +95,8 @@ step() { echo "== $(date -u +%H:%M:%SZ) $*"; }
 
 if [[ $SKIP_UP != 1 ]]; then
   step "prerequisites (kind/up.sh)"
-  CLUSTER="$CLUSTER" "$root/test/e2e/kind/up.sh" 2>&1 | tee "$OUT/up.log"
+  # The drill runs two installs on one cluster, so it stays on OpenShell until #1565 and #1094.
+  CLUSTER="$CLUSTER" DRIVER=openshell "$root/test/e2e/kind/up.sh" 2>&1 | tee "$OUT/up.log"
 fi
 if [[ $created_cluster == 1 ]]; then
   kind get kubeconfig --name "$CLUSTER" >"$kubeconfig"
