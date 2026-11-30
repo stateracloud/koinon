@@ -52,6 +52,8 @@ type actor struct {
 	meta      *ateapiv1.ResourceMetadata
 	template  string
 	sourceTag string
+	// homeLost is set when the tag that the actor borrows was deleted (DeleteTag): the actor is unrecoverable.
+	homeLost  bool
 	state     ateapiv1.ActorState
 	crash     string
 	snapshots []*ateapiv1.Snapshot
@@ -132,6 +134,18 @@ func (a *actor) addStream(cancel context.CancelFunc) (remove func()) {
 
 func cloneTemplate(t *ateapiv1.ActorTemplate) *ateapiv1.ActorTemplate {
 	return proto.Clone(t).(*ateapiv1.ActorTemplate)
+}
+
+// borrows reports whether the actor still reads the snapshot of its source tag: it was made from a tag and has not
+// been suspended since (Substrate actor.go: the snapshot it is born with is owned by the tag, and its first suspend
+// writes one of its own). The caller holds c.mu.
+func (a *actor) borrows() bool {
+	if a.sourceTag == "" {
+		return false
+	}
+	return !slices.ContainsFunc(a.snapshots, func(s *ateapiv1.Snapshot) bool {
+		return s.GetOwner() == ateapiv1.SnapshotOwner_SNAPSHOT_OWNER_ACTOR
+	})
 }
 
 // pb renders the actor. The caller holds c.mu.
@@ -385,7 +399,8 @@ func (s *controlServer) SuspendActor(_ context.Context, r *ateapiv1.SuspendActor
 		}
 		a.snapState[snapUID] = snapState{files: maps.Clone(a.files), dead: a.frontDead}
 		a.snapshots = append(a.snapshots, &ateapiv1.Snapshot{
-			Uuid: snapUID, Generation: int32(len(a.snapshots) + 1), //nolint:gosec // a few snapshots in a test Owner: ateapiv1.SnapshotOwner_SNAPSHOT_OWNER_ACTOR,
+			Uuid: snapUID, Generation: int32(len(a.snapshots) + 1), //nolint:gosec // a few snapshots in a test
+			Owner:    ateapiv1.SnapshotOwner_SNAPSHOT_OWNER_ACTOR,
 			Fidelity: fid, ActorTemplateUid: tmpl.GetMetadata().GetUid(),
 			DurableSnapshot: &ateapiv1.SnapshotStorage{
 				State:  ateapiv1.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED,
@@ -463,6 +478,9 @@ func (s *controlServer) ResumeActor(_ context.Context, r *ateapiv1.ResumeActorRe
 	a, ok := c.actors[k]
 	if !ok {
 		return nil, notFound("actor", k.name)
+	}
+	if a.homeLost {
+		return nil, status.Errorf(codes.DataLoss, "actor %q borrowed the snapshot of tag %q, which was deleted", k.name, a.sourceTag)
 	}
 	a.smu.Lock()
 	failRes := false

@@ -66,9 +66,9 @@ const (
 // The order is fixed: all actors, then all tags, then all templates, then the atespace. A call works on the first
 // stage that still has an object: it deletes up to cleanupBatch of them and returns that stage. The call that finds
 // no object in a stage goes on to the next one in the same call. A tag is never deleted while an actor is left,
-// also one that is still being deleted: Substrate v1.0.1 deletes a tag that an actor borrows, and the actor loses
-// its home. A tag whose scope is not the atespace is left alone and fails the clean-up with [execution.ErrUnproven]:
-// another atespace may borrow it. [StepDone] means that this call deleted the atespace, [StepAbsent] that it was
+// also one that is still being deleted, and [Provisioner.DeleteTags] checks it too: Substrate v1.0.1 deletes a tag
+// that an actor borrows, and the actor loses its home. A tag whose scope is not the atespace is left alone and
+// fails the clean-up with [execution.ErrUnproven]: another atespace may borrow it. [StepDone] means that this call deleted the atespace, [StepAbsent] that it was
 // not there when the call started. The call is idempotent.
 //
 // The caller must know that no reconciler can still create an actor in the atespace (the reconciler's fence,
@@ -197,7 +197,8 @@ func (p *Provisioner) cleanActors(ctx context.Context, name string) (left bool, 
 	return len(actors) > 0, nil
 }
 
-// cleanTags deletes up to cleanupBatch tags and reports whether any tag was listed. The caller has seen no actor.
+// cleanTags deletes up to cleanupBatch tags and reports whether any tag was listed. The delete is the one of
+// [Provisioner.DeleteTags], which refuses a tag that an actor borrows (issue #1560).
 func (p *Provisioner) cleanTags(ctx context.Context, name string) (left bool, _ error) {
 	got, err := bounded(ctx, func(c context.Context) (*ateapiv1.ListTagsResponse, error) {
 		return p.Control.ListTags(c, &ateapiv1.ListTagsRequest{Atespace: name, Options: firstPage()})
@@ -206,20 +207,7 @@ func (p *Provisioner) cleanTags(ctx context.Context, name string) (left bool, _ 
 		return false, fmt.Errorf("list the tags of atespace %s: %w", name, err)
 	}
 	tags := got.GetTags()
-	for _, t := range tags {
-		if t.GetScope() != ateapiv1.TagScope_TAG_SCOPE_ATESPACE {
-			return true, fmt.Errorf("%w: tag %s of atespace %s is not scoped to the atespace and may be borrowed from outside",
-				execution.ErrUnproven, t.GetMetadata().GetName(), name)
-		}
-	}
-	for _, t := range tags {
-		if _, err := bounded(ctx, func(c context.Context) (*ateapiv1.Tag, error) {
-			return p.Control.DeleteTag(c, &ateapiv1.DeleteTagRequest{Tag: &ateapiv1.ObjectRef{Atespace: name, Name: t.GetMetadata().GetName()}})
-		}); err != nil && status.Code(err) != codes.NotFound {
-			return true, fmt.Errorf("delete tag %s of atespace %s: %w", t.GetMetadata().GetName(), name, err)
-		}
-	}
-	return len(tags) > 0, nil
+	return len(tags) > 0, p.DeleteTags(ctx, name, tags)
 }
 
 // cleanTemplates deletes up to cleanupBatch templates and reports whether any template was listed.
