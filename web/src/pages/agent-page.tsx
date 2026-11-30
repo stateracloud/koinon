@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { AgentApprovalScopes } from '@/components/agent-approval-scopes'
+import { AgentEnvironment } from '@/components/agent-environment/agent-environment'
 import { AgentDraftEdit } from '@/components/agent-draft-edit'
 import { AgentSaveAsTemplate } from '@/components/save-as-template'
 import { AgentKeepWarm } from '@/components/agent-keep-warm'
@@ -216,6 +217,7 @@ export function AgentPage() {
       {isApprover(org.role) && <AgentModel agent={a} />}
       {isApprover(org.role) && <AgentSandboxResources agent={a} />}
       {isApprover(org.role) && <AgentKeepWarm agent={a} />}
+      {isApprover(org.role) && <AgentEnvironment agent={a} />}
       {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentRunLimits agent={a} />}
       {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentContinuationLimits agent={a} />}
       <AgentTriggers agent={a} canEdit={isApprover(org.role)} />
