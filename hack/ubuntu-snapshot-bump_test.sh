@@ -173,6 +173,7 @@ mkrepo "$tmp/repo-nosha" "$CUR" "$data/repo-cur"
 fresh_files "$tmp/nosha"
 run --check --base-url "$tmp/repo-nosha" --no-gpg --today "$TODAY" --dockerfile "$tmp/nosha/Dockerfile" --readme "$tmp/nosha/README.md"
 eq "an index without SHA256 for the .deb fails" "$rc" 1
+has "an index without SHA256 for the .deb says why" "$out" "has no Filename and SHA256 in the index"
 
 # A newer snapshot in the Dockerfile than the picked one: nothing to do, nothing fetched.
 fresh_files "$tmp/n"

@@ -927,8 +927,9 @@ it arrives in a follow-up pull request, so until then the script is run by hand)
 - It verifies `InRelease` with `gpgv` and the Ubuntu archive keyring, checks each `Packages` index
   against the SHA256 `InRelease` lists, takes the highest version per pin across the three pockets
   (`dpkg --compare-versions`), and fails when amd64 and arm64 differ or a pin would go backwards.
-  `--check` exits 10 when a pin changes; `--write` edits only the snapshot ARG, the changed pins and
-  the snapshot ID in `harnesses/opencode/README.md`.
+  `--check` exits 10 when a pin changes, or when the `ca-bootstrap` `ADD` of the ca-certificates .deb
+  does not match the ca-certificates pin (#1577). `--write` edits only the snapshot ARG, the changed
+  pins, the URL and `--checksum` of that `ADD`, and the snapshot ID in `harnesses/opencode/README.md`.
 - Unpinned dependencies count too. Most of the image's security surface is not in the pin list
   (python3.12 behind python3, curl and expat behind git, oniguruma behind jq): apt takes those from
   whatever snapshot the ARG names. The script resolves the dependency closure of the pins (Depends and

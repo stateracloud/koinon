@@ -186,7 +186,7 @@ ADD --checksum=sha256:... \
     https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_<version>_all.deb /tmp/ca-certificates.deb
 RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
  && mkdir -p /out \
- && LC_ALL=C cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt
+ && cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt
 ...
 COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ```

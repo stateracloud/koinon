@@ -55,7 +55,7 @@ ADD --checksum=sha256:8a0a754aaafed72cc8efb8c1731808133284a84fbfc76a4fcc73fce9e0
     https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_20260816ubuntu0.24.04.1_all.deb /tmp/ca-certificates.deb
 RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
  && mkdir -p /out \
- && LC_ALL=C cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt \
+ && cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt \
  && grep -q 'BEGIN CERTIFICATE' /out/ca-certificates.crt
 
 # Data and code tools for the agent (ADR 0052, amendment 2026-10-28): small release binaries, one
