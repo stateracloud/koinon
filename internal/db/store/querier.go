@@ -365,6 +365,8 @@ type Querier interface {
 	// it). restored_at and the checkpoint times come from this clock too, so the crash path compares times
 	// of one clock only.
 	DatabaseClock(ctx context.Context) (pgtype.Timestamptz, error)
+	// A human decides a pending entry: active or denied.
+	DecideAgentEnvironmentEntry(ctx context.Context, arg DecideAgentEnvironmentEntryParams) (AgentEnvironmentEntry, error)
 	// pending -> approved | denied by a human. No row: already decided, or expires_at has passed
 	// (a decision is refused from then on, whether or not the sweeper has marked it expired yet).
 	DecideApprovalRequest(ctx context.Context, arg DecideApprovalRequestParams) (ApprovalRequest, error)
@@ -531,6 +533,7 @@ type Querier interface {
 	GetAgentBudget(ctx context.Context, arg GetAgentBudgetParams) (GetAgentBudgetRow, error)
 	// The agent's continuation overrides (issue #99); NULL follows the template and the org.
 	GetAgentContinuationLimits(ctx context.Context, arg GetAgentContinuationLimitsParams) (GetAgentContinuationLimitsRow, error)
+	GetAgentEnvironmentEntry(ctx context.Context, arg GetAgentEnvironmentEntryParams) (AgentEnvironmentEntry, error)
 	// Locks the agent row for the rest of the transaction (serialises read-check-write on versions).
 	GetAgentForUpdate(ctx context.Context, arg GetAgentForUpdateParams) (Agent, error)
 	GetAgentMCPServer(ctx context.Context, arg GetAgentMCPServerParams) (AgentMcpServer, error)
@@ -788,6 +791,10 @@ type Querier interface {
 	HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (Run, error)
 	// Gives a new agent its template's limit as its own editable limit.
 	InsertAgentBudgetDefault(ctx context.Context, arg InsertAgentBudgetDefaultParams) error
+	// SPDX-License-Identifier: Apache-2.0
+	// The agent environment spec (ADR 0129, issue #616). Rows are never deleted: a revoked or denied entry
+	// stays as the audit trail.
+	InsertAgentEnvironmentEntry(ctx context.Context, arg InsertAgentEnvironmentEntryParams) (AgentEnvironmentEntry, error)
 	InsertAgentMCPServer(ctx context.Context, arg InsertAgentMCPServerParams) error
 	InsertAgentRemoteAgent(ctx context.Context, arg InsertAgentRemoteAgentParams) error
 	// A call a person approved has run through the gateway (internal/approvals). The guard's own record
@@ -902,6 +909,9 @@ type Querier interface {
 	// the atespace name of the org from org_workspaces.
 	LegacyAtespaceNamed(ctx context.Context, arg LegacyAtespaceNamedParams) (bool, error)
 	ListAPITokens(ctx context.Context, orgID pgtype.UUID) ([]ApiToken, error)
+	// The entries that count now: active, not expired. A task-scoped entry counts only while its task is
+	// not finished. The reconciler reads this for every agent of an org; agentd reads it for one agent.
+	ListActiveAgentEnvironmentEntries(ctx context.Context, arg ListActiveAgentEnvironmentEntriesParams) ([]AgentEnvironmentEntry, error)
 	// The active version of each active agent, for the triggers they define (ADR 0066). A draft
 	// agent, an archived one and a proposed version are not included.
 	ListActiveAgentVersions(ctx context.Context, orgID pgtype.UUID) ([]ListActiveAgentVersionsRow, error)
@@ -918,6 +928,8 @@ type Querier interface {
 	// trigger fires nothing that was due before the version took effect (ADR 0066, TR2).
 	ListAgentActivationsAllOrgs(ctx context.Context) ([]ListAgentActivationsAllOrgsRow, error)
 	ListAgentBudgets(ctx context.Context, orgID pgtype.UUID) ([]ListAgentBudgetsRow, error)
+	// Every entry of one agent, oldest first, for the agent page and the audit trail.
+	ListAgentEnvironmentEntries(ctx context.Context, arg ListAgentEnvironmentEntriesParams) ([]AgentEnvironmentEntry, error)
 	ListAgentMCPServers(ctx context.Context, orgID pgtype.UUID) ([]AgentMcpServer, error)
 	ListAgentMCPServersOfAgent(ctx context.Context, arg ListAgentMCPServersOfAgentParams) ([]AgentMcpServer, error)
 	ListAgentRemoteAgents(ctx context.Context, orgID pgtype.UUID) ([]AgentRemoteAgent, error)
@@ -1663,6 +1675,7 @@ type Querier interface {
 	ReturnAgentToDraft(ctx context.Context, arg ReturnAgentToDraftParams) (Agent, error)
 	// Revokes the token and every token descended from it.
 	RevokeAPITokenTree(ctx context.Context, arg RevokeAPITokenTreeParams) ([]ApiToken, error)
+	RevokeAgentEnvironmentEntry(ctx context.Context, arg RevokeAgentEnvironmentEntryParams) (AgentEnvironmentEntry, error)
 	// No row: unknown, or already revoked.
 	RevokeApprovalScope(ctx context.Context, arg RevokeApprovalScopeParams) (ApprovalScope, error)
 	RevokeOtherUserSessions(ctx context.Context, arg RevokeOtherUserSessionsParams) error
@@ -1682,6 +1695,7 @@ type Querier interface {
 	SetAgentBudget(ctx context.Context, arg SetAgentBudgetParams) (SetAgentBudgetRow, error)
 	// Replaces the agent's continuation overrides only; the run-limit overrides stay. NULL clears one.
 	SetAgentContinuationLimits(ctx context.Context, arg SetAgentContinuationLimitsParams) error
+	SetAgentEnvironmentLevel(ctx context.Context, arg SetAgentEnvironmentLevelParams) (Agent, error)
 	// Whether an org admin asks for the agent's sandbox to stay up (old issue 315). The operator's per-org cap
 	// decides how many of the requests the reconciler grants. Not a new version.
 	// Clearing the request clears the grant with it; a new request starts not granted until the next pass.

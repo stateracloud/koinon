@@ -1826,6 +1826,7 @@ type Agent struct {
 	ReportsToAgentID     pgtype.UUID
 	ReportsToUserID      pgtype.UUID
 	ArchiveForcedAt      pgtype.Timestamptz
+	EnvironmentLevel     string
 }
 
 type AgentBudget struct {
@@ -1834,6 +1835,25 @@ type AgentBudget struct {
 	DailyLimit pgtype.Numeric
 	UpdatedBy  string
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type AgentEnvironmentEntry struct {
+	OrgID          pgtype.UUID
+	ID             pgtype.UUID
+	AgentID        pgtype.UUID
+	Kind           string
+	Source         string
+	State          string
+	Value          []byte
+	Purpose        string
+	Scope          string
+	TaskID         pgtype.UUID
+	ExpiresAt      pgtype.Timestamptz
+	DecisionReason string
+	DecidedBy      pgtype.UUID
+	CreatedBy      pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type AgentMcpServer struct {
