@@ -31,7 +31,7 @@ import { runLimitsLabel } from '@/lib/cost'
 import { parseAgentTab } from '@/lib/agent-tab'
 import { activityFromTasks } from '@/lib/agent-status'
 import { modelText } from '@/lib/agent-model'
-import { harnessLabel, presetLabel } from '@/lib/labels'
+import { harnessLabel, presetLabel, sandboxWaitLabel } from '@/lib/labels'
 import { isApprover } from '@/lib/approvals'
 import { useOrg } from '@/lib/org-context'
 import { useAgentTasks } from '@/hooks/use-agent-tasks'
@@ -49,7 +49,20 @@ export function AgentPage() {
   const { org } = useOrg()
   const orgId = org.orgId
   const queryClient = useQueryClient()
-  const get = useQuery(AgentService.method.getAgent, { orgId, agentId })
+  // The page asks again every 5 seconds while the sandbox waits for a worker, so the badge clears when the agent
+  // is placed. An active agent that is not archived can receive a run, so it is read every 30 seconds too: a
+  // wait that begins later shows without a user action.
+  const get = useQuery(
+    AgentService.method.getAgent,
+    { orgId, agentId },
+    {
+      refetchInterval: (q) => {
+        const a = q.state.data?.agent
+        if (a?.sandboxWaitCause) return 5000
+        return a?.status === AgentStatus.ACTIVE && !a.sandboxArchivedAt ? 30_000 : false
+      },
+    },
+  )
   const who = useQuery(AuthService.method.whoAmI, {})
   const connections = useQuery(ConnectionService.method.listConnections, { orgId })
   const model = useQuery(AgentService.method.getAgentModel, { orgId, agentId })
@@ -80,6 +93,7 @@ export function AgentPage() {
   }
   const a = get.data.agent
   const draft = a.status === AgentStatus.DRAFT
+  const waitLabel = sandboxWaitLabel(a.sandboxWaitCause)
   const pendingVersion = a.latestVersion !== a.activeVersion
   // A new draft has no tasks yet. An agent that ran before (and went back to draft for a grant
   // change, ADR 0020) can have open tasks, so it gets "Apply to open tasks".
@@ -142,7 +156,11 @@ export function AgentPage() {
           <h1 className="text-xl font-semibold">{a.displayName}</h1>
           <p className="text-muted-foreground text-sm">{modelText(model.data?.effective || a.model)}</p>
         </div>
-        {a.status === AgentStatus.ACTIVE ? <AgentActivityBadge activity={a.unhealthyAt ? 'failed' : activityFromTasks(tasks)} /> : <AgentStatusBadge status={a.status} />}
+        {a.status === AgentStatus.ACTIVE ? (
+          <AgentActivityBadge activity={a.unhealthyAt ? 'failed' : waitLabel ? 'waiting-worker' : activityFromTasks(tasks)} />
+        ) : (
+          <AgentStatusBadge status={a.status} />
+        )}
       </div>
       {a.unhealthyAt && (
         <section aria-label="Agent health" className="grid gap-2">

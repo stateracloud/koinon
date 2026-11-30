@@ -3,8 +3,13 @@
 package execution_test
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/stateracloud/koinon/internal/execution"
 )
@@ -21,6 +26,7 @@ var _ = DescribeTable("ClassifySandboxWait",
 	Entry("a quota", "", "exceeded quota: compute", execution.WaitCauseAdmission),
 	Entry("an unschedulable pod", "Unschedulable", "", execution.WaitCauseNoNodes),
 	Entry("no node has the memory", "", "0/3 nodes are available: 3 Insufficient memory.", execution.WaitCauseNoNodes),
+	Entry("no worker has room (issue #1544)", execution.NoWorkerRoomReason, "waiting for a free worker", execution.WaitCauseNoNodes),
 	Entry("nothing", "", "", execution.WaitCauseUnknown),
 	Entry("a reason that says nothing", "Pending", "waiting", execution.WaitCauseUnknown),
 	Entry("a reason in other case", "errimagepull", "", execution.WaitCauseImagePull),
@@ -66,3 +72,21 @@ var _ = DescribeTable("SandboxWaitCause.Describe",
 	Entry("container_create", execution.WaitCauseContainerCreate, "a container in the sandbox could not be created"),
 	Entry("unknown", execution.WaitCauseUnknown, "the cause is unknown"),
 )
+
+var _ = Describe("the wait that the API shows", func() {
+	It("shows the no-worker-room reason as no_nodes and nothing else", func() {
+		Expect(execution.RowWaitCause(execution.NoWorkerRoomReason)).To(Equal(execution.WaitCauseNoNodes))
+		Expect(execution.RowWaitCause("")).To(BeEmpty())
+		Expect(execution.RowWaitCause("ActorCrashed")).To(BeEmpty())
+	})
+
+	It("tells a refusal for capacity from another unavailable error, through the wrapper", func() {
+		full := execution.GRPCError("StartSandbox", status.Error(codes.ResourceExhausted, "no worker has room"))
+		Expect(execution.NoCapacity(full)).To(BeTrue())
+		Expect(full).To(MatchError(execution.ErrUnavailable), "callers that retry on unavailable still match")
+		Expect(execution.NoCapacity(execution.GRPCError("StartSandbox", status.Error(codes.Unavailable, "down")))).To(BeFalse())
+		Expect(execution.NoCapacity(nil)).To(BeFalse())
+		wrapped := &execution.Error{Op: "RepointSandbox", Kind: execution.ErrRepointResume, Err: fmt.Errorf("did not resume: %w", full)}
+		Expect(execution.NoCapacity(wrapped)).To(BeTrue(), "the repoint keeps the answer of the resume")
+	})
+})
