@@ -145,6 +145,41 @@ describe('agent cards', () => {
 })
 
 // Issue #1411: a poll refetched every loaded page (100 sequential requests every 15 s at 10,000 agents).
+describe('status chips, glow and spinner (rc.35 UI pass)', () => {
+  const mixed = [
+    summary('w', 'Worker bot', { runningRuns: 1, lastRunState: RunState.RUNNING, spentTodayUsd: '2.58', dailyLimitUsd: '3' }),
+    summary('s', 'Starter bot', { lastRunState: RunState.STARTING }),
+    summary('q', 'Queued bot', { lastRunState: RunState.QUEUED }),
+    summary('y', 'Asking bot', { waitingOnYou: 1 }),
+    summary('i', 'Idle bot'),
+    summary('d', 'Draft bot', { status: AgentStatus.DRAFT }),
+  ]
+
+  it('counts the agents of each status, filters the cards by a chip and shows the totals', async () => {
+    renderApp(transport({ pages: [mixed] }), '/')
+    await card('Worker bot')
+    expect(screen.getByTestId('overview-summary')).toHaveTextContent('6 agents · 1 need you · $2.58 spent today')
+    const chips = screen.getByRole('group', { name: 'Filter by status' })
+    expect(within(chips).getByRole('button', { name: 'All 6' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(chips).getByRole('button', { name: 'Working 1' })).toBeInTheDocument()
+    expect(within(chips).queryByRole('button', { name: /^Ready/ })).not.toBeInTheDocument()
+    await userEvent.click(within(chips).getByRole('button', { name: 'Waiting for a worker 1' }))
+    expect(within(chips).getByRole('button', { name: 'Waiting for a worker 1' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByTestId('agent-card')).toHaveLength(1)
+    expect(screen.getByRole('article', { name: 'Queued bot' })).toBeInTheDocument()
+  })
+
+  it('glows only the working card, spins only the starting badge and warns the spend bar from 80%', async () => {
+    renderApp(transport({ pages: [mixed] }), '/')
+    const working = await card('Worker bot')
+    expect(working).toHaveClass('agent-glow')
+    expect(await card('Idle bot')).not.toHaveClass('agent-glow')
+    expect(within(await card('Starter bot')).getByTestId('status-spinner')).toBeInTheDocument()
+    expect(within(working).queryByTestId('status-spinner')).not.toBeInTheDocument()
+    expect(within(working).getByRole('meter')).toHaveAttribute('data-tone', 'warning')
+  })
+})
+
 describe('the poll of the agent cards', () => {
   beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
   afterEach(() => vi.useRealTimers())
@@ -281,9 +316,9 @@ describe('Chart tab', () => {
     const items = within(tree).getAllByRole('treeitem')
     expect(items.map((i) => [i.textContent, i.getAttribute('aria-level'), i.getAttribute('aria-posinset'), i.getAttribute('aria-setsize')])).toEqual([
       // The first letter is the avatar (aria-hidden, so not in the row's name).
-      ['LLead botActiveReports to Ada', '1', '1', '1'],
-      ['DDev botActive', '2', '1', '2'],
-      ['QQA botActive', '2', '2', '2'],
+      ['LLead botIdleReports to Ada', '1', '1', '1'],
+      ['DDev botIdle', '2', '1', '2'],
+      ['QQA botIdle', '2', '2', '2'],
     ])
     expect(within(items[0]).getByTestId('agent-avatar')).toHaveAttribute('aria-hidden')
     expect(items[0]).toHaveAccessibleName(/^Lead bot/)

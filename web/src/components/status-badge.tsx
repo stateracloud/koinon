@@ -30,7 +30,7 @@ const taskTones: Partial<Record<TaskState, Tone>> = {
   [TaskState.CANCELED]: 'neutral',
 }
 
-function Pill({ tone, label, testId }: { tone: Tone; label: string; testId?: string }) {
+function Pill({ tone, label, testId, spinner = false }: { tone: Tone; label: string; testId?: string; spinner?: boolean }) {
   return (
     <span
       data-slot="status-badge"
@@ -38,7 +38,11 @@ function Pill({ tone, label, testId }: { tone: Tone; label: string; testId?: str
       data-testid={testId}
       className={cn('inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap', tones[tone])}
     >
-      <span aria-hidden className="size-1.5 rounded-full bg-current" />
+      {spinner ? (
+        <span aria-hidden data-testid="status-spinner" className="size-2.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
+      ) : (
+        <span aria-hidden className="size-1.5 rounded-full bg-current" />
+      )}
       {label}
     </span>
   )
@@ -66,7 +70,7 @@ const activityTones: Record<AgentActivity, Tone> = {
 
 /** AgentActivityBadge shows the one status of an agent (Starting, Ready, Idle, Working, Waiting for a free worker, Waiting on you, Stalled, Failed): the same word on every page. */
 export function AgentActivityBadge({ activity }: { activity: AgentActivity }) {
-  return <Pill tone={activityTones[activity]} label={agentActivityLabels[activity]} testId="status-badge" />
+  return <Pill tone={activityTones[activity]} label={agentActivityLabels[activity]} testId="status-badge" spinner={activity === 'starting'} />
 }
 
 /** AgentStatusBadge shows an agent's status for the cards: Active (green), Draft (hollow) or Unhealthy (red). */

@@ -8,7 +8,7 @@ import { OutwardSwitch } from '@/components/outward-switch'
 import { RequireAdmin } from '@/components/require-admin'
 import { ServerClass } from '@/components/server-class'
 import { ServerForm } from '@/components/server-form'
-import { HealthBadge, ServerStateBadges, ToolRow, ToolsWaiting } from '@/components/server-tools'
+import { HealthBadge, isNotServed, ServerStateBadges, ToolRow, ToolsWaiting } from '@/components/server-tools'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
@@ -91,7 +91,7 @@ function ServerContent() {
         breadcrumb={<ServersBreadcrumb name={s.name} />}
         description={
           <div className="flex flex-wrap items-center gap-2">
-            <HealthBadge health={s.health} />
+            <HealthBadge health={s.health} reason={s.healthReason} />
             <ServerStateBadges server={s} />
             <span>{sourceLabel(s)}</span>
           </div>
@@ -191,7 +191,9 @@ function ServerNotices({ server: s, editable }: { server: Server; editable: bool
       {s.health === Health.UNHEALTHY && (
         <Alert variant="destructive" role="note">
           <AlertDescription>
-            Unhealthy{s.healthReason ? `: ${s.healthReason}` : ''}. Its tools are withdrawn from agents until it recovers.
+            {isNotServed(s)
+              ? `${s.healthReason}. Koinon checks again on every pass; its tools are withdrawn from agents until it is served and healthy.`
+              : `Unhealthy${s.healthReason ? `: ${s.healthReason}` : ''}. Its tools are withdrawn from agents until it recovers.`}
           </AlertDescription>
         </Alert>
       )}

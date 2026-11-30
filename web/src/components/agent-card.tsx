@@ -9,6 +9,7 @@ import { Meter } from '@/components/ui/meter'
 import type { AgentSummary } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { agentActivity } from '@/lib/agent-status'
 import { modelText } from '@/lib/agent-model'
+import { cn } from '@/lib/utils'
 import { cardState, nextRunText, reportsToText, runText, spendToday, waitingText } from '@/lib/overview'
 
 /**
@@ -20,13 +21,19 @@ import { cardState, nextRunText, reportsToText, runText, spendToday, waitingText
  */
 export const AgentCard = memo(function AgentCard({ agent: a, now }: { agent: AgentSummary; now: number }) {
   const state = cardState(a)
+  const activity = agentActivity(a, now)
   const reportsTo = reportsToText(a)
   const spend = spendToday(a)
   const next = nextRunText(a, now)
   const waiting = waitingText(a.waitingOnYou)
   const titleId = `agent-card-${a.agentId}`
   return (
-    <article aria-labelledby={titleId} data-testid="agent-card" className="bg-card grid content-start gap-2 rounded-lg border p-4 text-sm">
+    <article
+      aria-labelledby={titleId}
+      data-testid="agent-card"
+      data-activity={state === 'draft' ? 'draft' : activity}
+      className={cn('bg-card grid content-start gap-2 rounded-lg border p-4 text-sm', state === 'active' && activity === 'working' && 'agent-glow', state === 'draft' && 'border-dashed')}
+    >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <h3 id={titleId} className="flex min-w-0 items-center gap-2 font-medium break-words">
           <AgentAvatar agentId={a.agentId} name={a.displayName} />
@@ -34,7 +41,7 @@ export const AgentCard = memo(function AgentCard({ agent: a, now }: { agent: Age
             {a.displayName}
           </Link>
         </h3>
-        {state === 'draft' ? <AgentStatusBadge status={a.status} /> : <AgentActivityBadge activity={agentActivity(a, now)} />}
+        {state === 'draft' ? <AgentStatusBadge status={a.status} /> : <AgentActivityBadge activity={activity} />}
       </header>
       <dl className="text-muted-foreground grid gap-1">
         <div>

@@ -13,7 +13,16 @@ import { absentUnreviewed, healthLabel, suggestsAuto, tiers, waitsForReview } fr
 
 // The parts of the MCP server pages that show a server's state and decide its tools (ADR 0057, ADR 0125).
 
-export function HealthBadge({ health }: { health: Health }) {
+/** notServedPrefix starts the health reason that the reconciler writes for a server it left out of the gateway (#1594). */
+export const notServedPrefix = 'Not served: '
+
+/** isNotServed says whether the health reason is the reconciler's: the server never reached the gateway, so no probe ran. */
+export function isNotServed(s: Pick<Server, 'health' | 'healthReason'>): boolean {
+  return s.health === Health.UNHEALTHY && s.healthReason.startsWith(notServedPrefix)
+}
+
+export function HealthBadge({ health, reason = '' }: { health: Health; reason?: string }) {
+  if (health === Health.UNHEALTHY && reason.startsWith(notServedPrefix)) return <Badge variant="destructive">Not served</Badge>
   return <Badge variant={health === Health.UNHEALTHY ? 'destructive' : health === Health.HEALTHY ? 'secondary' : 'outline'}>{healthLabel(health)}</Badge>
 }
 

@@ -60,6 +60,17 @@ const issues = create(ServerSchema, {
   healthCheckedAt: checked,
   gatewayTarget: 'default-issues',
 })
+const unserved = create(ServerSchema, {
+  id: 's-typo',
+  name: 'typo',
+  url: 'https://mcp.exmaple.com/mcp',
+  transport: 'streamable-http',
+  source: 'ui',
+  health: Health.UNHEALTHY,
+  healthReason: 'Not served: the url\'s host "mcp.exmaple.com" does not exist: the DNS lookup found no such name. Check the spelling of the host',
+  healthCheckedAt: checked,
+  gatewayTarget: 'default-typo',
+})
 const managed = create(ServerSchema, {
   id: 's-sec',
   name: 'wiki',
@@ -281,6 +292,15 @@ describe('Servers page', () => {
     expect(d.getByText('default-docs')).toBeInTheDocument()
     expect(d.getByText(/public roots/)).toBeInTheDocument()
     expect(d.getByRole('button', { name: 'Edit server docs' })).toBeInTheDocument()
+  })
+
+  it('says why a server was left out of the gateway, in place of "Unhealthy" (#1594)', async () => {
+    setup({ path: '/mcp-servers/s-typo', extraServers: [unserved] })
+    const i = await serverPage('typo')
+    expect(i.getByText('Not served', { selector: '[data-slot=badge]' })).toBeInTheDocument()
+    expect(i.queryByText('Unhealthy', { selector: '[data-slot=badge]' })).not.toBeInTheDocument()
+    expect(i.getByText(/does not exist: the DNS lookup found no such name/)).toBeInTheDocument()
+    expect(i.getByText(/Koinon checks again on every pass/)).toBeInTheDocument()
   })
 
   it('says why an unhealthy server has no tools for agents', async () => {

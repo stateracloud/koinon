@@ -66,7 +66,7 @@ function ServersContent() {
         header: 'State',
         cell: (c) => (
           <div className="flex flex-wrap gap-1">
-            <HealthBadge health={c.row.original.server.health} />
+            <HealthBadge health={c.row.original.server.health} reason={c.row.original.server.healthReason} />
             <ServerStateBadges server={c.row.original.server} />
           </div>
         ),

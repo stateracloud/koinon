@@ -15,6 +15,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { useAgentSummaries } from '@/hooks/use-agent-summaries'
 import { useInbox } from '@/hooks/use-inbox'
+import { formatUSD } from '@/lib/cost'
+import { type AgentFilter, agentFilterLabels, agentFilterOrder, filterCounts, matchesFilter } from '@/lib/agent-filter'
+import { cn } from '@/lib/utils'
 import { orgName, useOrg } from '@/lib/org-context'
 import { groupByTeam, parseOverviewTab } from '@/lib/overview'
 import { BoardView } from '@/pages/board-view'
@@ -87,32 +90,72 @@ function useNow() {
   return now
 }
 
-/** AgentsTab is the agent cards grouped by team, one server page at a time ("Show more agents"). */
+/** spentTodayText adds up today's spend of the loaded agents; the total is partial while more pages remain. */
+export function spentTodayTotal(agents: readonly { spentTodayUsd: string }[]): string {
+  const cents = agents.reduce((n, a) => n + Number(a.spentTodayUsd || '0'), 0)
+  return formatUSD(cents.toFixed(4))
+}
+
+/** AgentFilterChips filters the cards by status. The chip of a status nobody has is left out; All always shows. */
+function AgentFilterChips({ counts, value, onChange }: { counts: Record<AgentFilter, number>; value: AgentFilter; onChange: (f: AgentFilter) => void }) {
+  return (
+    <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-2">
+      {agentFilterOrder
+        .filter((f) => f === 'all' || counts[f] > 0 || f === value)
+        .map((f) => (
+          <button
+            key={f}
+            type="button"
+            aria-pressed={value === f}
+            onClick={() => onChange(f)}
+            className={cn(
+              'focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:outline-none',
+              value === f ? 'border-primary bg-state-working-bg text-foreground' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {agentFilterLabels[f]} <span className="tabular-nums">{counts[f]}</span>
+          </button>
+        ))}
+    </div>
+  )
+}
+
+/** AgentsTab is the agent cards grouped by team, one server page at a time ("Show more agents"), under the status chips. */
 function AgentsTab() {
   const { org } = useOrg()
   const list = useAgentSummaries(org.orgId)
-  const teams = useMemo(() => groupByTeam(list.agents ?? []), [list.agents])
   const now = useNow()
+  const [filter, setFilter] = useState<AgentFilter>('all')
+  const counts = useMemo(() => filterCounts(list.agents ?? [], now), [list.agents, now])
+  const shown = useMemo(() => (list.agents ?? []).filter((a) => matchesFilter(a, filter, now)), [list.agents, filter, now])
+  const teams = useMemo(() => groupByTeam(shown), [shown])
   return (
     <div className="grid gap-6">
       <QueryError error={list.isError ? list.error : undefined} />
       {list.isPending ? (
         <SkeletonRows label="Loading agents…" />
-      ) : list.isError && !list.agents ? null : teams.length === 0 ? (
+      ) : list.isError && !list.agents ? null : (list.agents ?? []).length === 0 ? (
         <NoAgents />
       ) : (
-        teams.map((t, i) => (
-          <section key={t.team} aria-labelledby={`team-${t.team === '' ? 'none' : encodeURIComponent(t.team)}`} className="grid gap-3">
-            <h2 id={`team-${t.team === '' ? 'none' : encodeURIComponent(t.team)}`} className="text-sm font-semibold">
-              {t.label} <span className="text-muted-foreground font-normal">· {teamCount(t.agents.length, list.hasMore && i === teams.length - 1)}</span>
-            </h2>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {t.agents.map((a) => (
-                <AgentCard key={a.agentId} agent={a} now={now} />
-              ))}
-            </div>
-          </section>
-        ))
+        <>
+          <p className="text-muted-foreground text-sm" data-testid="overview-summary">
+            {(list.agents?.length ?? 0) === 1 ? '1 agent' : `${list.agents?.length} agents`}{list.hasMore ? ' so far' : ''} · {counts['waiting-you']} need you · {spentTodayTotal(list.agents ?? [])} spent today
+          </p>
+          <AgentFilterChips counts={counts} value={filter} onChange={setFilter} />
+          {teams.length === 0 && <p className="text-muted-foreground text-sm">No agent has this status.</p>}
+          {teams.map((t, i) => (
+            <section key={t.team} aria-labelledby={`team-${t.team === '' ? 'none' : encodeURIComponent(t.team)}`} className="grid gap-3">
+              <h2 id={`team-${t.team === '' ? 'none' : encodeURIComponent(t.team)}`} className="text-sm font-semibold">
+                {t.label} <span className="text-muted-foreground font-normal">· {teamCount(t.agents.length, list.hasMore && filter === 'all' && i === teams.length - 1)}</span>
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {t.agents.map((a) => (
+                  <AgentCard key={a.agentId} agent={a} now={now} />
+                ))}
+              </div>
+            </section>
+          ))}
+        </>
       )}
       {list.hasMore && !list.isError && (
         <Button variant="outline" size="sm" className="w-fit" disabled={list.isFetchingMore} onClick={list.loadMore}>
