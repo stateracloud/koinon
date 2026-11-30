@@ -41,11 +41,19 @@ export function AgentPage() {
   const { org } = useOrg()
   const orgId = org.orgId
   const queryClient = useQueryClient()
-  // While the sandbox waits for a worker the page asks again, so the reason clears when the agent is placed.
+  // The page asks again every 5 seconds while the sandbox waits for a worker, so the badge clears when the agent
+  // is placed. An active agent that is not archived can receive a run, so it is read every 30 seconds too: a
+  // wait that begins later shows without a user action.
   const get = useQuery(
     AgentService.method.getAgent,
     { orgId, agentId },
-    { refetchInterval: (q) => (q.state.data?.agent?.sandboxWaitCause ? 5000 : false) },
+    {
+      refetchInterval: (q) => {
+        const a = q.state.data?.agent
+        if (a?.sandboxWaitCause) return 5000
+        return a?.status === AgentStatus.ACTIVE && !a.sandboxArchivedAt ? 30_000 : false
+      },
+    },
   )
   const who = useQuery(AuthService.method.whoAmI, {})
   const connections = useQuery(ConnectionService.method.listConnections, { orgId })

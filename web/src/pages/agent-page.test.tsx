@@ -13,7 +13,7 @@ import { BudgetService, type SetAgentContinuationLimitsRequest, type SetAgentRun
 import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; waitCause?: string; waitClears?: boolean } = {}) {
+function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; waitCause?: string; waitClears?: boolean; waitAppears?: boolean } = {}) {
   const resumes: ResumeAgentRequest[] = []
   const revokes: RevokeApprovalScopeRequest[] = []
   let scopes = opts.scopes
@@ -47,7 +47,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       status,
       latestVersion: 2,
       activeVersion: opts.draft ? 1 : 2,
-      sandboxWaitCause: opts.waitClears && reads > 1 ? '' : (opts.waitCause ?? ''),
+      sandboxWaitCause: opts.waitAppears && reads > 1 ? 'no_nodes' : opts.waitClears && reads > 1 ? '' : (opts.waitCause ?? ''),
       sandboxArchivedAt: opts.archived ? timestampFromMs(Date.now() - 60_000) : undefined,
       unhealthyAt,
       unhealthyReason: unhealthyAt ? 'its sandbox was recreated three times in a row' : '',
@@ -132,6 +132,23 @@ describe('AgentPage sandbox wait', () => {
     await vi.advanceTimersByTimeAsync(5000)
     await waitFor(() => expect(screen.queryByText('Waiting for a free worker')).not.toBeInTheDocument())
     expect(screen.getByText('Active')).toBeInTheDocument()
+  })
+
+  it('reads an active agent every 30 seconds, so a wait that begins later shows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    setup({ waitAppears: true })
+    await screen.findByText('Repo helper')
+    expect(screen.queryByText('Waiting for a free worker')).not.toBeInTheDocument()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await screen.findByText('Waiting for a free worker')).toBeInTheDocument()
+  })
+
+  it('does not read a draft agent again on a timer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    setup({ draft: true, waitAppears: true })
+    await screen.findByText('Repo helper')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(screen.queryByText('Waiting for a free worker')).not.toBeInTheDocument()
   })
 
   it('shows nothing when the agent does not wait, or the cause is not known', async () => {

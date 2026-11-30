@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -143,6 +145,29 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		Expect(osg.Calls("DeleteSandbox")).To(BeZero())
 		Expect(osg.Calls("StopSandbox")).To(Equal(stops))
 		Expect(open(ctx).Reason).To(Equal(store.CheckpointReasonRecreate), "the backup is still requested")
+	})
+
+	It("clears the wait for a free worker when the next wake for the backup fails for another reason", func(ctx SpecContext) {
+		dirtyHome(ctx, org, user, agent.ID)
+		_, err := backend.StopSandbox(ctx, row(ctx).Workspace, names.Sandbox)
+		Expect(err).NotTo(HaveOccurred())
+		full := &atomic.Bool{}
+		full.Store(true)
+		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{
+			Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode],
+		}
+		r, err = reconciler.New(pool, &noRoomBackend{Backend: backend, full: full}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		pass(ctx)
+		pass(ctx)
+		Expect(row(ctx).Reason).To(Equal(execution.NoWorkerRoomReason))
+
+		By("the next wake fails with another error")
+		r, err = reconciler.New(pool, &failingStartBackend{Backend: backend}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("router down")), "the error is kept")
+		Expect(row(ctx).Reason).To(BeEmpty(), "no stale wait for a free worker")
+		Expect(open(ctx).Reason).To(Equal(store.CheckpointReasonRecreate), "the gate stays blocked")
 	})
 
 	It("keeps the sandbox until its home is backed up, then recreates it with the same home generation", func(ctx SpecContext) {
@@ -958,3 +983,10 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		})
 	})
 })
+
+// failingStartBackend refuses a sandbox start as an unreachable router does: Unavailable, not ResourceExhausted.
+type failingStartBackend struct{ execution.Backend }
+
+func (b *failingStartBackend) StartSandbox(context.Context, string, string) (execution.Sandbox, error) {
+	return execution.Sandbox{}, execution.GRPCError("StartSandbox", status.Error(codes.Unavailable, "router down"))
+}
