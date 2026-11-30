@@ -141,8 +141,12 @@ build checks. The base is the only place that holds the `name=version` pins and 
 `UBUNTU_SNAPSHOT` is the source of the snapshot ID. The harness `Dockerfile` repeats the ID and the sha256 of the base
 file (`BASE_SNAPSHOT`, `BASE_SOURCE`) only to check the base against them. `hack/ubuntu-snapshot-bump.sh` edits `harnesses/base/Dockerfile`. A build with no network to
 `*.ubuntu.com` now passes. The gain: the harness build no longer fails when the snapshot service fails, and a
-reviewer can verify the base with `cosign verify` and its digest. The cost: a security update needs two steps (a
-snapshot bump, then a publish and a pin) and the image registry becomes a build input. The base must pass the age
+reviewer can verify the base with `cosign verify` and its digest. A snapshot bump publishes first: the `ubuntu-snapshot`
+workflow does not open a pull request that changes the base alone. It starts the `harness-base` workflow on `main` with
+the new snapshot as an input. That workflow applies the bump on its runner, builds and signs the base from `main`
+(the signature identity stays `refs/heads/main` only), and then opens one pull request that carries the bump and the
+new digests together. So `harness-apt-base.sh check --strict` passes on that pull request and no gate is waived. The
+cost: a security update goes through a publish before review, and the image registry becomes a build input. The base must pass the age
 check of [0079](0079-dependency-cooldown.md): its Ubuntu base image and its snapshot ID are checked, and its own
 timestamps are the snapshot date.
 

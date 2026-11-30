@@ -526,16 +526,17 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   (it fails if the two architectures disagree). It also resolves the dependency closure of the pins in the
   current and the new snapshot: a package that is not pinned but newer (python3.12, curl, expat, ...)
   moves the snapshot ID on its own, since apt takes it from the snapshot. When a pin or such a
-  dependency changes, the workflow opens or updates one
-  draft pull request from `bot/ubuntu-snapshot` that moves `UBUNTU_SNAPSHOT`, the changed pins, the
-  URL and sha256 of the bootstrap `ca-certificates` .deb (`ca-bootstrap` stage, #1577) and
+  dependency changes, the workflow starts `harness-base` on `main` with the new snapshot ID
+  (the base is published and signed first, #1578), and that workflow opens or updates one
+  draft pull request from `bot/harness-base-pin` that moves `UBUNTU_SNAPSHOT`, the changed pins, the
+  URL and sha256 of the bootstrap `ca-certificates` .deb (`ca-bootstrap` stage, #1577), the new base digests and
   this ID together, with a table of pinned versus new versions and the Ubuntu Security Notices that
   fix them (looked up in canonical/ubuntu-security-notices; a failed lookup says so). The security fast
   path of ADR 0079 stays a human act: for a high or critical advisory that cannot wait for the next
   run, bump by hand with a snapshot younger than 3 days and the `dependency-age-waiver` label.
   The pull request is opened with `GITHUB_TOKEN`, so GitHub starts no checks for it until a
   maintainer clicks "Approve workflows to run" (or closes and reopens it); see "Ubuntu snapshot bump"
-  in `docs/dev/ci.md`. The new image must also pass the harness e2e, and `sizeBudget` in
+  in `docs/dev/ci.md`. It passes `hack/harness-apt-base.sh check --strict`, because the digests are in it. The new image must also pass the harness e2e, and `sizeBudget` in
   `test/harnesses` reports its headroom on every run if a bump grows the image.
 - **python3** is the standard library only (json, csv, sqlite3, re, gzip, zipfile, statistics,
   decimal, ...). No pip, `ensurepip`, `python3-venv`, uv or ruff; the build fails if pip appears.

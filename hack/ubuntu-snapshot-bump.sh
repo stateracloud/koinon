@@ -3,8 +3,11 @@
 #
 # Ubuntu snapshot bump (issue 33): moves UBUNTU_SNAPSHOT and the exact apt pins of the harness apt base
 # image (harnesses/base/Dockerfile, #1578) to the newest versions of a snapshot.ubuntu.com snapshot. A bump
-# needs a new base image: hack/harness-apt-base.sh publish builds and signs it, and pin points the harness
-# Dockerfile (harnesses/opencode/Dockerfile) at it. Until then hack/harness-apt-base.sh check fails.
+# needs a new base image, and the signature of the base accepts only the harness-base workflow on main. So the
+# bump does not become a pull request alone: harness-base runs this script with --write --snapshot ID on its
+# runner, publishes and signs the base from main, runs hack/harness-apt-base.sh pin, and opens one pull request
+# with the bump and the new digests together. A bump on a branch without the digests fails
+# hack/harness-apt-base.sh check --strict.
 #
 # What it does
 #   1. Picks the snapshot ID: midnight UTC of (today - 3 days), YYYYMMDDT000000Z. A snapshot ID

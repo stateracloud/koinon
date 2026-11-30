@@ -161,9 +161,11 @@ has two published targets:
 
 `hack/harness-apt-base.sh publish` builds both targets for `linux/amd64` and `linux/arm64`, pushes them with
 `SOURCE_DATE_EPOCH` set to the snapshot date (so the same inputs give the same bytes), and signs each digest with
-cosign (keyless, from the `harness-base` workflow on `main`). The workflow runs only when `UBUNTU_SNAPSHOT` or
-another input of the base changes. `hack/harness-apt-base.sh pin` then writes both digests into the harness
-`Dockerfile`:
+cosign (keyless, from the `harness-base` workflow on `main`). A snapshot bump publishes first: the
+`ubuntu-snapshot` workflow starts `harness-base` on `main` with the new snapshot ID as an input, the workflow applies
+the bump on its runner, and builds and signs the base from `main`. Then `hack/harness-apt-base.sh pin` writes both
+digests into the harness `Dockerfile` and the workflow opens one pull request with the bump and the digests together
+(see [ci.md](ci.md#ubuntu-snapshot-bump-issue-33)). A hand edit of the base on `main` also publishes. The pin looks like this:
 
 ```dockerfile
 ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:...
