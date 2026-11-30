@@ -146,7 +146,9 @@ Steps:
 2. **Promote.** Make the next Secret the current key (`existingSecret=<next name>`), put the old current
    Secret in `retired`, and clear `next` (or set a new next key). Upgrade. A sandbox of a new template
    gets calls signed with the new key. A sandbox of an old template gets calls signed with the old key
-   from `retired`, so no running sandbox breaks.
+   from `retired`, so no running sandbox breaks. During the rolling upgrade, an old pod (it does not know
+   the new key) cannot call a sandbox that a new pod made from a template with the new key only. Keep the
+   old key as `next` until the rollout ends, and do not roll back after this step.
 3. **Retire.** Remove a Secret from `retired` only when no sandbox and no memory snapshot was made
    with it. A sandbox that needs a removed key gets `Unauthenticated`. The Secret names must differ:
    the chart refuses a next key with the same Secret name as the current key, and the reconciler

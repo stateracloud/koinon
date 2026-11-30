@@ -167,6 +167,10 @@ func (d *Driver) learn(ctx context.Context, k key, actor *ateapiv1.Actor) error 
 	if ok && cur.uid == uid {
 		d.lineage.mu.Lock()
 		defer d.lineage.mu.Unlock()
+		// Read the entry again: a Bind may have set bound since the first read. Change only the template.
+		if now, ok := d.lineage.m[k.String()]; ok && now.uid == uid {
+			cur = now
+		}
 		cur.tmpl, cur.kids = tmplName, kids
 		d.lineage.m[k.String()] = cur
 		return nil
