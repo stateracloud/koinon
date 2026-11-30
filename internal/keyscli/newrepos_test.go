@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -484,6 +485,22 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 				ContainSubstring("older checkpoints are deleted"),
 			))
 			Expect(latest(ctx, org, a).RepositoryEpoch).To(Equal(int32(1)))
+		})
+
+		It("refuses a pool of one connection before it asks", func(ctx SpecContext) {
+			org, _, _ := pgtest.NewOrg(ctx, pool)
+			withRepository(ctx, org)
+			cfg := pool.Config().Copy()
+			cfg.MaxConns = 1
+			small, err := pgxpool.NewWithConfig(ctx, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(small.Close)
+			tool.Pool = small
+			ask("replace\n")
+			Expect(tool.NewRepositories(ctx, true, nil)).To(MatchError(And(
+				ContainSubstring("at least 2 connections"), ContainSubstring("pool_max_conns=1"))))
+			Expect(asked.String()).To(BeEmpty())
+			Expect(epochs(ctx)).To(BeZero())
 		})
 	})
 })

@@ -63,6 +63,9 @@ func (t *Tool) NewRepositories(ctx context.Context, all bool, agents []string) e
 	if t.Pool == nil {
 		return errors.New("keys new-repositories needs --database-url")
 	}
+	if err := t.checkLockPool("new-repositories"); err != nil {
+		return err
+	}
 	targets, err := t.homeTargets(ctx, all, agents)
 	if err != nil {
 		return err

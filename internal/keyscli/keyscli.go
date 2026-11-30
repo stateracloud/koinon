@@ -244,10 +244,8 @@ func (t *Tool) beginWith(ctx context.Context, command string, load KeyLoader) (c
 // a nil Change does nothing). A chain the key-admin Job cannot read (AuditOptional) is no lock either.
 // With a lock the Change keeps one pool connection for the whole run, so the pool needs a second one.
 func (t *Tool) lockRun(ctx context.Context, command string) (*Change, KeySet, error) {
-	if t.Pool != nil && t.auditor() != nil {
-		if n := t.Pool.Config().MaxConns; n < lockRunMinConns {
-			return nil, KeySet{}, fmt.Errorf("keys %s needs a database pool of at least %d connections, and this one allows %d: remove pool_max_conns=%d from the database URL or raise it", command, lockRunMinConns, n, n)
-		}
+	if err := t.checkLockPool(command); err != nil {
+		return nil, KeySet{}, err
 	}
 	c, ks, _, err := t.begin(ctx, command)
 	if err != nil {
@@ -262,6 +260,17 @@ func (t *Tool) lockRun(ctx context.Context, command string) (*Change, KeySet, er
 		}
 	}
 	return c, ks, nil
+}
+
+// checkLockPool refuses a pool that is too small for lockRun. A command that asks a question calls it
+// before the question, so nobody answers and is then refused.
+func (t *Tool) checkLockPool(command string) error {
+	if t.Pool != nil && t.auditor() != nil {
+		if n := t.Pool.Config().MaxConns; n < lockRunMinConns {
+			return fmt.Errorf("keys %s needs a database pool of at least %d connections, and this one allows %d: remove pool_max_conns=%d from the database URL or raise it", command, lockRunMinConns, n, n)
+		}
+	}
+	return nil
 }
 
 // lockRunMinConns is the pool size lockRun needs: the Change keeps one connection and the work needs another.
