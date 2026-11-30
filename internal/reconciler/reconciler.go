@@ -2238,7 +2238,7 @@ func (r *Reconciler) dropDraftGitHub(ctx context.Context, w *work) error {
 //     snapshot that is gone from the bucket is backed up again (#263). A platform admin can end the
 //     wait (ArchiveAgentWithoutBackup): the archive goes on and an audit event records it;
 //   - a failed backup, retention retain: the archive goes on (the stop keeps the home) with an audit
-//     event that says the newest checkpoint is older than the home; the agent is not marked
+//     event that gives the state of the newest complete checkpoint (fresh, stale or none); the agent is not marked
 //     unhealthy (maintainer decision 2026-11-30).
 func (r *Reconciler) reconcileArchived(ctx context.Context, w *work) error {
 	ws, name := w.sb.Workspace, w.sb.ActorRef()

@@ -210,6 +210,15 @@ func (r *Reconciler) unreadableGate(ctx context.Context, w *work, sb execution.S
 // (ArchiveAgentWithoutBackup, agents.archive_forced_at) skips it, with an audit event when a backup
 // was due. The request is one-shot because an agent is archived once.
 func (r *Reconciler) archiveGate(ctx context.Context, w *work, ws string, sb execution.Sandbox, act gateWords) (bool, string, error) {
+	if r.cfg.Checkpoints {
+		// prepare loads the config of an active agent only. Without it, checkpointsOn would take an
+		// ephemeral agent for a checkpointed one and hold its archive for a backup that never comes.
+		cfg, err := r.activeConfig(ctx, w.agent)
+		if err != nil {
+			return false, "", err
+		}
+		w.cfg = cfg
+	}
 	since := homeDirtiedSince(w.sb)
 	if !w.agent.ArchiveForcedAt.Valid {
 		return r.gateHome(ctx, w, ws, sb, since, act)
@@ -220,16 +229,35 @@ func (r *Reconciler) archiveGate(ctx context.Context, w *work, ws string, sb exe
 	return true, "", nil
 }
 
-// finalBackupSkipped audits that the archive of an agent goes on without a final home backup: the
-// newest checkpoint of the home, if any, is older than the home.
+// finalBackupSkipped audits that the archive of an agent goes on without waiting for a final home
+// backup. checkpointID is the checkpoint the reason is about (a failed one, say), if any. The event
+// also records the state of the newest complete checkpoint of the sandbox, read now: "fresh" (taken
+// since the home was last written; a forced archive can race one), "stale" (older than the home,
+// with its time) or "none".
 func (r *Reconciler) finalBackupSkipped(ctx context.Context, w *work, sb execution.Sandbox, reason, checkpointID string) error {
-	r.log.Warn("the archive goes on without a final home backup", append(w.logAttrs(), "reason", reason)...)
+	after := map[string]any{"sandbox": w.names().Sandbox, "reason": reason, "checkpoint": checkpointID}
+	cp, err := r.q.LatestCompleteHomeCheckpointOfSandbox(ctx, store.LatestCompleteHomeCheckpointOfSandboxParams{OrgID: w.org.ID, AgentID: w.agent.ID, SandboxID: sb.ID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		after["backup"] = "none"
+		after["note"] = "the home has no complete checkpoint"
+	case err != nil:
+		return fmt.Errorf("read the latest complete home checkpoint: %w", err)
+	default:
+		at := cp.FinishedAt.Time.UTC().Format(time.RFC3339)
+		after["newest_checkpoint"], after["newest_checkpoint_at"] = cp.ID.String(), at
+		if fresh(cp, homeDirtiedSince(w.sb)) {
+			after["backup"] = "fresh"
+			after["note"] = "the newest checkpoint of the home (" + at + ") is as new as the home"
+		} else {
+			after["backup"] = "stale"
+			after["note"] = "the newest checkpoint of the home (" + at + ") is older than the home"
+		}
+	}
+	r.log.Warn("the archive goes on without waiting for a final home backup", append(w.logAttrs(), "reason", reason, "backup", after["backup"])...)
 	return audit.RecordAfter(ctx, r.db, audit.Event{
 		Org: w.org.ID, Actor: audit.System("koinon-reconciler:archive"), Action: "agent.archive_without_final_backup", TargetKind: "agent", TargetID: w.agent.ID.String(),
-		After: map[string]any{
-			"sandbox": w.names().Sandbox, "reason": reason, "checkpoint": checkpointID,
-			"note": "the newest checkpoint of the home is older than the home",
-		},
+		After: after,
 	})
 }
 
