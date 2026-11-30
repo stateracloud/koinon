@@ -9,6 +9,8 @@
 --   * workspace: the legacy atespace name, for an operator who reads the table.
 --   * empty_since: when the clean-up first saw no row that names the atespace (the reconciler's clock). A row
 --     that names it again removes the record, so the hold starts again when that row leaves.
+--   * recorded_at: the same moment on the database clock. The check for runs made before the hold compares it with
+--     runs.created_at, so both times come from one clock.
 --
 -- Growth: at most one row per org. A row stays after the atespace is gone; it is a few bytes.
 --
@@ -19,5 +21,6 @@
 CREATE TABLE legacy_atespace_holds (
     org_id      uuid        PRIMARY KEY REFERENCES orgs (id),
     workspace   text        NOT NULL CHECK (length(workspace) BETWEEN 1 AND 253),
-    empty_since timestamptz NOT NULL
+    empty_since timestamptz NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT now()
 );

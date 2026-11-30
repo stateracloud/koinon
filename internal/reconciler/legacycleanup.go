@@ -34,7 +34,7 @@ import (
 //     copies an old home out during the hold (ADR 0128 decision 6). A Hold of zero is set only explicitly.
 //   - Runs from before the move. A koinon-agentd of an older release fixes the atespace of a run when its turn
 //     starts and drains for up to its drain deadline, so a run that is not finished and that was made before the
-//     start of the hold keeps the atespace (HasUnfinishedRunBefore), after the hold too. Grace is also longer than
+//     start of the hold keeps the atespace (HasUnfinishedRunBeforeHold), after the hold too. Grace is also longer than
 //     that drain plus 30 s (the chart sets it from agentd.drainDeadlineSeconds).
 //   - The fence. The goroutine gets the fenced context of the lead (gateway.WithFence, issue 635), and every call
 //     to the provisioner comes after gateway.CheckFence: a lead whose lock connection is not confirmed within the
@@ -326,8 +326,7 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 // The start of the hold is the first time this install saw no row that names the atespace, so it is after the
 // move of the last row; it is in the database, so a new lead keeps it. A run made before it may have fixed the
 // legacy atespace at the start of its turn (an agentd of an older release), so it keeps the atespace until it ends.
-// The start comes from the reconciler's clock and created_at from the database's: the first start is at least
-// Grace after the move, which covers a usual clock difference.
+// The run check compares runs.created_at with the time the database recorded the hold, so both come from one clock.
 func (r *Reconciler) legacyHeldUntil(ctx context.Context, it *legacyItem, org pgtype.UUID, name string) (time.Time, error) {
 	if it.held.IsZero() {
 		start, err := r.q.StartLegacyAtespaceHold(ctx, store.StartLegacyAtespaceHoldParams{
@@ -342,9 +341,7 @@ func (r *Reconciler) legacyHeldUntil(ctx context.Context, it *legacyItem, org pg
 	if end := it.held.Add(r.legacyHold()); now.Before(end) {
 		return minTime(end, now.Add(legacyHeldRecheck)), nil
 	}
-	open, err := r.q.HasUnfinishedRunBefore(ctx, store.HasUnfinishedRunBeforeParams{
-		OrgID: org, Before: pgtype.Timestamptz{Time: it.held, Valid: true},
-	})
+	open, err := r.q.HasUnfinishedRunBeforeHold(ctx, org)
 	if err != nil {
 		return time.Time{}, err
 	}

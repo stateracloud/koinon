@@ -2404,6 +2404,7 @@ type LegacyAtespaceHold struct {
 	OrgID      pgtype.UUID
 	Workspace  string
 	EmptySince pgtype.Timestamptz
+	RecordedAt pgtype.Timestamptz
 }
 
 type LocalCredential struct {

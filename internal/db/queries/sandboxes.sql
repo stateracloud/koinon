@@ -365,14 +365,17 @@ LIMIT 1;
 -- A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563).
 DELETE FROM legacy_atespace_holds WHERE org_id = @org_id;
 
--- name: HasUnfinishedRunBefore :one
--- Whether the org has a run that is not finished and that was made before @before (issue #1563). A koinon-agentd of
--- an older release fixes the atespace of a run at the start of its turn and can drain for minutes after the row
--- moved: such a run is not finished yet. The creation time is not later than the start, so the check also keeps
--- the atespace for a run that was made before the move and started after it, which is safe.
+-- name: HasUnfinishedRunBeforeHold :one
+-- Whether the org has a run that is not finished and that was made before its legacy atespace hold was recorded
+-- (issue #1563). A koinon-agentd of an older release fixes the atespace of a run at the start of its turn and can
+-- drain for minutes after the row moved: such a run is not finished yet. Both times come from the database clock
+-- (created_at and recorded_at), so a clock difference to the reconciler does not matter. The creation time is not
+-- later than the start, so the check also keeps the atespace for a run that was made before the move and started
+-- after it, which is safe. With no hold record, every unfinished run counts.
 SELECT EXISTS (
-    SELECT 1 FROM runs
-    WHERE org_id = @org_id
-      AND state NOT IN ('succeeded', 'failed', 'canceled')
-      AND created_at < @before
+    SELECT 1 FROM runs r
+    WHERE r.org_id = @org_id
+      AND r.state NOT IN ('succeeded', 'failed', 'canceled')
+      AND r.created_at < COALESCE(
+          (SELECT h.recorded_at FROM legacy_atespace_holds h WHERE h.org_id = @org_id), 'infinity'::timestamptz)
 )::boolean AS unfinished;

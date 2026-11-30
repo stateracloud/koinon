@@ -771,11 +771,13 @@ type Querier interface {
 	// Whether the task already has a queued run, which will see every message
 	// appended before it starts (plan item A4).
 	HasQueuedRunForTask(ctx context.Context, arg HasQueuedRunForTaskParams) (bool, error)
-	// Whether the org has a run that is not finished and that was made before @before (issue #1563). A koinon-agentd of
-	// an older release fixes the atespace of a run at the start of its turn and can drain for minutes after the row
-	// moved: such a run is not finished yet. The creation time is not later than the start, so the check also keeps
-	// the atespace for a run that was made before the move and started after it, which is safe.
-	HasUnfinishedRunBefore(ctx context.Context, arg HasUnfinishedRunBeforeParams) (bool, error)
+	// Whether the org has a run that is not finished and that was made before its legacy atespace hold was recorded
+	// (issue #1563). A koinon-agentd of an older release fixes the atespace of a run at the start of its turn and can
+	// drain for minutes after the row moved: such a run is not finished yet. Both times come from the database clock
+	// (created_at and recorded_at), so a clock difference to the reconciler does not matter. The creation time is not
+	// later than the start, so the check also keeps the atespace for a run that was made before the move and started
+	// after it, which is safe. With no hold record, every unfinished run counts.
+	HasUnfinishedRunBeforeHold(ctx context.Context, orgID pgtype.UUID) (bool, error)
 	// Extends the owner's lease. No row: the caller is no longer the owner and
 	// must stop (ADR 0030).
 	HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (Run, error)
