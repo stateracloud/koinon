@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/stateracloud/koinon/internal/execution/substrate/fakeate"
@@ -51,8 +54,19 @@ func (f *grantFake) dial(context.Context) (ateapiv1.ControlClient, func(), error
 	return ateapiv1.NewControlClient(c), func() { _ = c.Close() }, nil
 }
 
-func installerWith(f *grantFake, out *bytes.Buffer) *substrateinstall.Installer {
-	i, _, _ := setup("37", true, nil)
+// installerWith is an installer on the fake Substrate f. Its cluster holds the ServiceAccounts serviceAccounts
+// ("<namespace>/<name>"); with none, the reconciler and agentd of the release koinon in koinon-restore (the
+// install that the adopt tests restore).
+func installerWith(f *grantFake, out *bytes.Buffer, serviceAccounts ...string) *substrateinstall.Installer {
+	if len(serviceAccounts) == 0 {
+		serviceAccounts = []string{"koinon-restore/koinon-reconciler", "koinon-restore/koinon-agentd"}
+	}
+	var objs []runtime.Object
+	for _, sa := range serviceAccounts {
+		ns, name, _ := strings.Cut(sa, "/")
+		objs = append(objs, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}})
+	}
+	i, _, _ := setup("37", true, objs)
 	i.Out = out
 	i.Control = f.dial
 	return i

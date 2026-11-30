@@ -11,6 +11,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	"github.com/stateracloud/koinon/internal/execution/substrate"
@@ -127,7 +129,10 @@ var _ = Describe("substrate worker namespace", func() {
 	})
 
 	It("renders no WorkerPool with the OpenShell driver", func(ctx SpecContext) {
-		r := helmRender(ctx, filepath.Join(chartDir, "ci", "external-standalone-values.yaml"))
+		r := helmRenderWith(ctx, filepath.Join(chartDir, "ci", "external-standalone-values.yaml"), append([]string{
+			"--set", "execution.driver=openshell", "--set", "sandboxObserver.enabled=true", "--set", "sandboxNetworkPolicy.enabled=true",
+			"--set", "sandboxLimitRange.enabled=true", "--set", "openshell.insecure=true", "--set", "openshell.address=openshell.openshell.svc:8080",
+		}, externalDatabase...)...)
 		Expect(r.Ignored).NotTo(HaveKey("WorkerPool"))
 	})
 
@@ -173,5 +178,87 @@ var _ = Describe("substrate worker limits", func() {
 		Expect(limits.Ignored).To(HaveKeyWithValue("ResourceQuota", 1))
 		Expect(limits.Ignored).To(HaveKeyWithValue("ValidatingAdmissionPolicy", 1))
 		Expect(limits.Ignored).To(HaveKeyWithValue("ValidatingAdmissionPolicyBinding", 1))
+	})
+})
+
+// The CA input of the control API connection (issue #1551): the reconciler, agentd and the provisioner mount the
+// "substrate-ca" volume at /etc/koinon/substrate-ca and read ca.crt from it. The default source is the
+// ClusterTrustBundle of Substrate's servicedns signer, and execution.substrate.caSecret replaces it. The
+// reconciler reads the path from its config file, agentd from KOINON_SUBSTRATE_CA_FILE and the provisioner from a flag.
+var _ = Describe("substrate CA trust bundle", func() {
+	const caDir, caFile = "/etc/koinon/substrate-ca", "/etc/koinon/substrate-ca/ca.crt"
+
+	// caInput checks the mount and the path of one component and returns the source of its substrate-ca volume.
+	caInput := func(r *rendered, name string) corev1.VolumeSource {
+		d := r.deployment(name)
+		ExpectWithOffset(1, d).NotTo(BeNil(), name)
+		spec := d.Spec.Template.Spec
+		var source *corev1.VolumeSource
+		for i := range spec.Volumes {
+			if spec.Volumes[i].Name == "substrate-ca" {
+				source = &spec.Volumes[i].VolumeSource
+			}
+		}
+		ExpectWithOffset(1, source).NotTo(BeNil(), name+" has no substrate-ca volume")
+		var mounts []corev1.VolumeMount
+		var env []corev1.EnvVar
+		var args []string
+		for _, c := range spec.Containers {
+			for _, m := range c.VolumeMounts {
+				if m.Name == "substrate-ca" {
+					mounts = append(mounts, m)
+				}
+			}
+			env = append(env, c.Env...)
+			args = append(args, c.Args...)
+		}
+		ExpectWithOffset(1, mounts).To(HaveLen(1), name)
+		ExpectWithOffset(1, mounts[0].MountPath).To(Equal(caDir), name)
+		ExpectWithOffset(1, mounts[0].ReadOnly).To(BeTrue(), name)
+		switch name {
+		case "koinon-provisioner":
+			ExpectWithOffset(1, args).To(ContainElement("--substrate-ca-file="+caFile), name)
+		case "koinon-reconciler":
+			// The reconciler reads its config file (the ConfigMap), not the environment.
+			var config string
+			for _, o := range r.Objects {
+				if cm, ok := o.(*corev1.ConfigMap); ok && cm.Name == "koinon-config" {
+					config = cm.Data["config.yaml"]
+				}
+			}
+			ExpectWithOffset(1, config).To(ContainSubstring("caFile: "+caFile), name)
+		default:
+			ExpectWithOffset(1, env).To(ContainElement(corev1.EnvVar{Name: "KOINON_SUBSTRATE_CA_FILE", Value: caFile}), name)
+		}
+		return *source
+	}
+	components := []string{"koinon-reconciler", "koinon-agentd", "koinon-provisioner"}
+
+	It("projects the ClusterTrustBundle of the servicedns signer by default", func(ctx SpecContext) {
+		values := filepath.Join(chartDir, "ci", "substrate-values.yaml")
+		r := helmRenderWith(ctx, values, externalDatabase...)
+		for _, name := range components {
+			source := caInput(r, name)
+			Expect(source.Secret).To(BeNil(), name)
+			Expect(source.Projected).NotTo(BeNil(), name)
+			Expect(source.Projected.Sources).To(HaveLen(1), name)
+			ctb := source.Projected.Sources[0].ClusterTrustBundle
+			Expect(ctb).NotTo(BeNil(), name)
+			Expect(ctb.SignerName).To(Equal(ptr.To("servicedns.podcert.ate.dev/identity")), name)
+			Expect(ctb.Path).To(Equal("ca.crt"), name)
+			Expect(ctb.LabelSelector).NotTo(BeNil(), name)
+			Expect(ctb.LabelSelector.MatchLabels).To(HaveKeyWithValue("podcert.ate.dev/canarying", "live"), name)
+		}
+	})
+
+	It("replaces the ClusterTrustBundle with execution.substrate.caSecret", func(ctx SpecContext) {
+		values := filepath.Join(chartDir, "ci", "substrate-values.yaml")
+		r := helmRenderWith(ctx, values, append([]string{"--set", "execution.substrate.caSecret=ateapi-ca"}, externalDatabase...)...)
+		for _, name := range components {
+			source := caInput(r, name)
+			Expect(source.Projected).To(BeNil(), name)
+			Expect(source.Secret).NotTo(BeNil(), name)
+			Expect(source.Secret.SecretName).To(Equal("ateapi-ca"), name)
+		}
 	})
 })

@@ -37,6 +37,7 @@ import (
 	"github.com/stateracloud/koinon/internal/connectors/github"
 	"github.com/stateracloud/koinon/internal/db/migrations"
 	"github.com/stateracloud/koinon/internal/execution"
+	"github.com/stateracloud/koinon/internal/execution/substrate/actornames"
 	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gateway"
 	gwk8s "github.com/stateracloud/koinon/internal/gateway/kubernetes"
@@ -57,6 +58,7 @@ import (
 	"github.com/stateracloud/koinon/internal/schemagate"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
+	"github.com/stateracloud/koinon/internal/substrateauthz"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -116,6 +118,17 @@ func serve(ctx context.Context, cfg config) error {
 	// value the chart keeps in a Secret, not in Postgres, so a restored database does not share it.
 	if cfg.installMark == "" && !cfg.execution.IsSubstrate() {
 		log.Warn("no install mark: OpenShell objects are not marked with this install and a second install on the gateway can adopt them (set --install-mark)")
+	}
+	if cfg.execution.IsSubstrate() {
+		// Every actor's egress policy allows these gateway listeners and nothing else (issue #1444); the
+		// egress listener only for an agent with a code-host grant.
+		sub := &cfg.execution.Substrate
+		if sub.GatewayRoutes, sub.CodeHostEgressRoute, err = cfg.substrateGatewayRoutes(); err != nil {
+			return err
+		}
+		// The driver claims each actor name in the database before it creates the actor, and refuses a name
+		// that a deleted actor used (issue #1092). Every replica shares the record, also after a restart.
+		sub.ActorNames = actornames.New(pool)
 	}
 	conn, err := cfg.execution.Dial()
 	if err != nil {
@@ -262,6 +275,8 @@ func serve(ctx context.Context, cfg config) error {
 	r, err := reconciler.New(pool, backend, driver,
 		reconciler.KubeSecrets{Client: kube, Namespace: cfg.namespace},
 		reconciler.Config{
+			InstallOwner:        installOwner(cfg),
+			LegacyAtespaces:     legacyAtespaces(cfg),
 			Gateway:             endpoint,
 			Egress:              egressEndpoint,
 			MCPGateway:          mcpEndpoint,
@@ -518,4 +533,31 @@ func mcpKeyStore(kube kubernetes.Interface, cfg config) reconciler.ProviderKeySt
 		return nil
 	}
 	return reconciler.KubeProviderKeys{Client: kube, Namespace: cfg.namespace, Name: cfg.mcpKeysSecret}
+}
+
+// legacyAtespaces turns on the clean-up of the legacy atespaces (issue #1563) when the install has an owner and a
+// provisioner to ask: the provisioner holds the right to delete an atespace, the reconciler does not.
+func legacyAtespaces(cfg config) reconciler.LegacyAtespaces {
+	s := cfg.execution.Substrate
+	if installOwner(cfg) == "" || s.ProvisionerURL == "" || s.ProvisionerTokenFile == "" {
+		return reconciler.LegacyAtespaces{}
+	}
+	hold := cfg.legacyHold
+	if hold == 0 {
+		hold = -1 // an explicit 0: no hold (the zero value of LegacyAtespaces.Hold is the default)
+	}
+	return reconciler.LegacyAtespaces{
+		Cleaner: &substrateauthz.Client{URL: s.ProvisionerURL, TokenFile: s.ProvisionerTokenFile},
+		Hold:    hold,
+		Grace:   cfg.legacyGrace,
+	}
+}
+
+// installOwner is the install's owner ID for the atespace names of the Substrate driver (issue #1548). OpenShell
+// has its own owner label and keeps the name that holds no owner.
+func installOwner(cfg config) string {
+	if !cfg.execution.IsSubstrate() || cfg.installMark == "" {
+		return ""
+	}
+	return execution.OwnerID(cfg.installMark)
 }

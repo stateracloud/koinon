@@ -18,8 +18,14 @@ import (
 )
 
 var _ = Describe("Execution", func() {
-	It("defaults to OpenShell, which needs its address", func() {
+	It("takes an empty driver as substrate (#1093), the same as execution.ParseDriver", func() {
 		e := cli.Execution{}
+		Expect(e.IsSubstrate()).To(BeTrue())
+		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-control-address")))
+		Expect(e.Driver).To(Equal(cli.DriverSubstrate))
+	})
+	It("needs its address for openshell", func() {
+		e := cli.Execution{Driver: cli.DriverOpenShell}
 		Expect(e.Validate("")).To(MatchError(ContainSubstring("--openshell-address")))
 		Expect(e.Validate("gw:8080")).To(Succeed())
 		Expect(e.IsSubstrate()).To(BeFalse())
@@ -28,6 +34,8 @@ var _ = Describe("Execution", func() {
 		e := cli.Execution{Driver: cli.DriverSubstrate}
 		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-control-address")))
 		e.Substrate = cli.Substrate{ControlAddress: "api:443", RouterAddress: "router:443"}
+		Expect(e.Validate("")).To(MatchError(ContainSubstring("--install-mark is required")))
+		e.Owner = "koinon_test_not-a-real-mark"
 		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-guest-key-file is required")))
 		e.Substrate.GuestKeyFile = guestKeyFile()
 		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-allow-unhardened")))
@@ -68,6 +76,14 @@ var _ = Describe("Execution", func() {
 		Expect(cfg.ImageRegistry).To(Equal("mirror.example.com/all"))
 		Expect(cfg.ImageMirrors).To(Equal(map[string]string{"ghcr.io": "cache.koinon.svc/ghcr.io", "docker.io": "cache.koinon.svc/docker.io"}))
 	})
+	It("leaves golden snapshots off unless the setting is on (#1492)", func() {
+		cfg, err := cli.Substrate{DefaultTier: "dev"}.DriverConfig(nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.GoldenSnapshots).To(BeFalse())
+		cfg, err = cli.Substrate{DefaultTier: "dev", GoldenSnapshots: true}.DriverConfig(nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.GoldenSnapshots).To(BeTrue())
+	})
 	It("builds the content digest from the snapshot store flags, or fails closed without them", func() {
 		cfg, err := cli.Substrate{DefaultTier: "dev"}.DriverConfig(nil)
 		Expect(err).NotTo(HaveOccurred())
@@ -85,6 +101,17 @@ var _ = Describe("Execution", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.ContentDigest).NotTo(BeNil())
 	})
+	It("copies valid gateway routes into the driver config, and refuses invalid ones (#1444)", func() {
+		cfg, err := cli.Substrate{}.DriverConfig(nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.GatewayRoutes).To(BeEmpty(), "agentd sets none: it creates no sandbox")
+		routes := []substrate.GatewayRoute{substrate.ModelRoute("koinon-gateway.koinon.svc", 8080)}
+		cfg, err = cli.Substrate{GatewayRoutes: routes}.DriverConfig(nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.GatewayRoutes).To(Equal(routes))
+		_, err = cli.Substrate{GatewayRoutes: []substrate.GatewayRoute{substrate.ModelRoute("10.0.0.1", 8080)}}.DriverConfig(nil)
+		Expect(err).To(MatchError(ContainSubstring("IP address")))
+	})
 	It("reads the guest API signing key, or refuses a malformed one", func() {
 		cfg, err := cli.Substrate{GuestKeyFile: guestKeyFile()}.DriverConfig(nil)
 		Expect(err).NotTo(HaveOccurred())
@@ -101,8 +128,11 @@ var _ = Describe("Execution", func() {
 		cfg, err := cli.Substrate{
 			GuestKeyFile:      guestKeyFile(),
 			RuntimeClassTiers: []string{"kata=vm", "gvisor=hardened"}, DefaultTier: "dev",
+			GatewayRoutes: []substrate.GatewayRoute{substrate.ModelRoute(fakeate.GatewayHost, fakeate.GatewayPort)},
+			ActorNames:    fakeate.NewActorNames(),
 		}.DriverConfig(nil)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.ActorNames).NotTo(BeNil(), "the ledger reaches the driver")
 		cfg.PollInterval, cfg.GuestReadyTimeout = 5*time.Millisecond, 2*time.Second
 		cl := fakeate.New()
 		control, router, err := cl.Start()
@@ -115,6 +145,9 @@ var _ = Describe("Execution", func() {
 		Expect(err).NotTo(HaveOccurred())
 		for class, policy := range map[string]string{"kata": "policy-vm.json", "gvisor": "policy-gvisor.json", "": "policy-gvisor.json"} {
 			name := "sb-" + class
+			if class == "" {
+				name = "sb-default" // the fake control plane needs a DNS-1123 label
+			}
 			_, err = d.CreateSandbox(ctx, "ws", execution.SandboxSpec{
 				Name: name, Image: "img@sha256:" + strings.Repeat("0", 64), RuntimeClassName: class,
 				CPULimit: "500m", MemoryLimit: "512Mi",
@@ -138,7 +171,7 @@ var _ = Describe("Execution", func() {
 		Expect((&cli.Execution{Driver: "nomad"}).Validate("x")).To(MatchError(ContainSubstring("nomad")))
 	})
 	It("dials substrate lazily and exposes its collectors", func() {
-		c, err := cli.Execution{Driver: cli.DriverSubstrate, Substrate: cli.Substrate{ControlAddress: "127.0.0.1:1", RouterAddress: "127.0.0.1:2", AllowUnhardened: true, DefaultTier: "dev"}}.Dial()
+		c, err := cli.Execution{Driver: cli.DriverSubstrate, Owner: "koinon_test_not-a-real-mark", Substrate: cli.Substrate{ControlAddress: "127.0.0.1:1", RouterAddress: "127.0.0.1:2", AllowUnhardened: true, DefaultTier: "dev"}}.Dial()
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(c.Close)
 		Expect(c.Backend).NotTo(BeNil())

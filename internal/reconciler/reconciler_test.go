@@ -1898,6 +1898,24 @@ var _ = Describe("Reconciler", func() {
 			Expect(holders(ctx)).To(Equal(1))
 		})
 
+		It("runs the legacy atespace clean-up in the lead with its fenced context, and ends its call with the lead (#1563)", func(ctx SpecContext) {
+			cfg.ResyncInterval = time.Hour
+			newOrg(ctx) // an org to visit; it has no rows and no runs
+			probe := &fenceProbe{entered: make(chan bool, 1), ended: make(chan struct{})}
+			cfg.InstallOwner = execution.OwnerID("koinon_test_not-a-real-mark-lead")
+			cfg.LegacyAtespaces = reconciler.LegacyAtespaces{Cleaner: probe, Grace: -1, Hold: -1, Pace: time.Millisecond}
+			stop := run(newReconciler())
+			var fenced bool
+			Eventually(probe.entered).WithTimeout(racescale.D(10*time.Second)).Should(Receive(&fenced), "a call is in the provisioner")
+			Expect(fenced).To(BeTrue(), "the clean-up got the fenced context of the lead (loop.go)")
+			Consistently(probe.ended, "200ms", "20ms").ShouldNot(BeClosed(), "the call waits while the lead holds")
+
+			By("the lead ends: the call in flight ends with it")
+			stop()
+			Eventually(probe.ended).WithTimeout(racescale.D(2 * time.Second)).Should(BeClosed())
+			Expect(probe.calls.Load()).To(Equal(int64(1)), "no call after the lead ended")
+		})
+
 		It("refuses the writes of a leader whose term a newer leader took, and ends its lead (#635)", func(ctx SpecContext) {
 			cfg.ResyncInterval = time.Hour
 			run(newReconciler())

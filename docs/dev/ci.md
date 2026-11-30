@@ -250,7 +250,12 @@ Both use only the fake MCP server (`koinon-fakemcp`) as the receiver, and canari
   the port-forwarded fake server; a skip is a failure there. No extra job and no model call, so
   `hack/ci-required.txt` is unchanged (the `e2e result` status covers it). `make test-escape-kind`
   alone still skips the case (`make dev-kind-up` installs OpenShell only). Locally:
-  `ESCAPE_MCP=1 test/e2e/run.sh`.
+  `DRIVER=openshell ESCAPE_MCP=1 test/e2e/run.sh`. With `DRIVER=substrate` (the default since #1093) the hook is
+  not set: `run.sh` sets
+  `KOINON_E2E_ESCAPE_SUBSTRATE=1`, and step 6b runs the same attack from a raw MCP client in the agent's own actor,
+  inside a task (the fake model's `raw mcp exfil` turn). The gateway knows an actor only by the JWT that atenet-egress
+  adds, so a probe sandbox is not the agent. Inside a task the guard holds the sends for approval; the case denies them
+  and checks that the fake server saw the read and no `write_item` or `fetch_url` (#1428).
 
 Both fail when the guard is bypassed: make `write_item` pass the guard (declare its sink class `none`)
 and the call reaches the server. The escape case sends the canary in `title`, the one argument the fake
@@ -284,11 +289,63 @@ e2e (`test/e2e`, ~12-15 min) runs on a PR only when the PR carries the `e2e` lab
 amendment, issue #572), fork PRs included once a maintainer adds the label. The merge queue applies
 `hack/needs-e2e.sh` to every entry and is the only e2e proof. A PR without the label does not run it. It also runs batched on main (each push that changed something
 e2e-relevant, one running and the newest pending) and nightly, always, to catch drift no commit
-explains. The nightly run (and a dispatch with `backup_restore: true`) also runs `test/e2e/backup-restore.sh`
+explains. To start a run by hand, use `hack/e2e-dispatch.sh --ref <branch or tag> [--suite go|web|drill] [--backup-restore]`:
+it dispatches, finds the new run on that ref and prints `run=<id> url=<url>` (issue 1488). Do not chain `gh workflow run`, a
+sleep and `gh run list`: the sleep hook refuses that chain, and the list can return another person's run.
+The nightly run (and a dispatch with `backup_restore: true`) also runs `test/e2e/backup-restore.sh`
 after the driver: it runs the commands of `test/e2e/commands/backup-restore.e1` (key export,
 `pg_dump`, stop, restore, start, `checkpoints resync`) and checks the install is the one that was backed up
 (ADR 0085 decision 18). `hack/e2e-commands-check.sh` (in the `scripts` job) checks that the file parses and that the script runs exactly its blocks; the docs repository compares its guide with the file (ADR 0108). `go test ./internal/declarative -run TestDocumented` is the entry point for the docs repository: with `KOINON_PAGES_DIR` set to a directory of pages it parses their manifests; it skips without it. The docs repository uses it from the first release that has it (#505, ADR 0108). The bold UI labels in `web/e2e-real/*.spec.ts`, the chart values and the tool version pins that the pages show are checked in `koinon-docs` (`hack/pages-check.sh`) against each release tag, so a rename here shows up there at the next release; a feature's page change goes to the `docs/next-release` branch of `koinon-docs`. Locally:
 `BACKUP_RESTORE=1 make test-e2e-kind`.
+
+### The Substrate leg of the kind e2e (issue #1091)
+
+`make test-e2e-kind-substrate` (`DRIVER=substrate test/e2e/run.sh`) runs the quickstart pass with `execution.driver:
+substrate` on kind. `substrate` is the default of `run.sh` since #1093. The OpenShell callers (`make test-e2e-kind`,
+`make test-e2e-web`, `UPGRADE_FROM`) pass `DRIVER=openshell` until #1094. The leg runs on the gVisor class (tier `dev`; a standard runner has no KVM, ADR 0119 D10). What differs from the
+OpenShell run:
+
+- `kind/up.sh` leaves out Agent Sandbox, the `runc` RuntimeClass and OpenShell.
+- `kind/substrate.sh harness` builds the substrate overlay of the harness image (guest front and launcher) and pushes it as
+  `<registry>/<cluster>/sandbox-substrate:e2e`; its digest goes into `values.yaml` (Substrate runs only an image pinned by
+  digest, #1192).
+- run.sh runs the quickstart's `substrate-install` block (`koinon-api substrate install --platform kind`).
+  `kind/substrate.sh tools` gives the block its variables and a `koinon-api` wrapper that adds `--sandbox-classes
+  gvisor`. The source is a clone at the pinned commit (`SUBSTRATE_SOURCE`, else a shallow fetch into
+  `~/.cache/koinon/substrate`). `GVISOR_MIRROR` is for a host that cannot reach `storage.googleapis.com`.
+- The values are `kind/substrate-values.yaml`. The OpenShell client certificate block and the OpenShell escape cases are not run.
+
+What the leg proves: Substrate installs on kind, the provisioner creates the atespace of an org, an actor of the gVisor class
+starts from the digest-pinned overlay through the image cache, and the quickstart reaches an approved pull request (the
+gateway routes and the actor token of #1086 are merged). The image cache is the one image source on this leg too: the
+registry of the kind cluster is its upstream (`imageCache.upstreams` with `allowHTTP`, and `imageCache.egress.extra` for
+the range of the docker network `kind`, which run.sh reads with `docker network inspect`). `kind/values-rewrite.sh` fills the
+placeholders of `kind/substrate-values.yaml`; the registry host `localhost:5001` of the cache upstream stays as it is.
+
+The harness contract tests (`make harness-suite`, `./test/harnesses/...`) are a step of this leg: after
+`kind/substrate.sh harness`, `test/e2e/run.sh` runs them with `KOINON_HARNESS_IMAGE_OPENCODE` set to the Substrate overlay
+image, so the leg tests the image the actors run. The suite needs no cluster and starts its containers with its own
+entrypoint, so the overlay's guest-front entrypoint does not get in the way. The OpenShell leg does not run them. The
+`harnesses` job of `ci.yml` (required, merge queue and main) still runs them against the plain OpenCode image.
+
+The leg is advisory (a comment in `hack/ci-required.txt`, not a listed name: it is a driver of the `quickstart` job and
+runs on dispatch only). Issue #1091 is done when the quickstart and the contract suite on the overlay image are green on
+this leg, the `harnesses` job is green and the leg is listed as advisory. Not covered here: the missing-image step
+(skipped until its Substrate form is proven). Two specs cover the security of the actor (#1428, `test/e2e/substrate_test.go`):
+step 8 checks that every WorkerPool runs the `gvisor` class only, and that the agent's shell in the actor of a run reads a
+gVisor kernel (`uname -r` ends in `-gvisor`) and the launcher's controls (uid 10001, `NoNewPrivs` 1, `Seccomp` 2, `CapEff` 0);
+step 6b runs the leak guard escape case as a raw MCP client in that actor (`ESCAPE_MCP=1`, see the escape suite above). The CI wiring is already in `e2e-kind.yml` as the `driver` dispatch input; the leg
+becomes a required leg at the switch (#1093, no soak).
+
+The restore drill of this leg is the home restore drill (#1090 part 3): `BACKUP_RESTORE=1 make test-e2e-kind-substrate`,
+or a dispatch with `driver=substrate` and `backup_restore=true`. After the quickstart pass, `test/e2e/run.sh` runs the
+spec `test/e2e/home_restore_test.go` (label `home-restore`). It starts the S3 server of the ADR 0109 drill in the fakes
+namespace and turns home checkpoints on with `helm upgrade --reuse-values` (idle timeout 2m, archive delay 1m). An agent
+writes a marker into its home, goes idle, takes its stop checkpoint and is archived: the actor and its durable directory
+are deleted. With every recorded digest of the agent's checkpoints made wrong, the next run fails before the harness
+starts and names the digest mismatch. With the digests put back, the next run restores the home through the Substrate
+upload path, records `run.home_restored` with `verified: true`, loads the task's session and reads the marker. The
+database and keys drill (`test/e2e/backup-restore.sh`) does not run on this leg yet.
 
 ### The N-1 to N upgrade e2e (issue #519)
 
@@ -330,7 +387,7 @@ kind: `test/drill/run.sh` (`KEEP=1` leaves the cluster; `test/drill/sweep.sh <ru
 `koinon.dev/drill-run=<id>` and refuses anything without it). In CI it is the `drill` job of
 `e2e-kind.yml` (`continue-on-error: true`, its main step has its own `timeout-minutes: 55` so a hang counts as red, so a red drill never changes the run conclusion that `hack/e2e-bisect.sh`
 reads; it sits in that file because GitHub starts a dispatch or a schedule only from a workflow on the default
-branch): nightly, on every release tag (rc and final) and on `gh workflow run e2e-kind.yml -f suite=drill --ref <tag>`, which runs only the
+branch): nightly, on every release tag (rc and final) and on `hack/e2e-dispatch.sh --ref <tag> --suite drill`, which runs only the
 drill job (`decide`, `quickstart` and `result` skip on a tag push and on that dispatch); never a pull request or
 merge queue check: it is not a merge check, it is a release check (`hack/release-gate.sh` demands it for every tag; listed in `hack/ci-required.txt` in that sense). A check the product cannot pass yet
 fails with `known gap: #N` and the label `known-gap`; those stay red in the report and do not turn the job red,
@@ -352,7 +409,7 @@ topology stays in the output directory as `topology.json`). The kind topology tu
 the check `browser-signin`: `web/e2e-drill/signin.spec.ts` signs in through the web UI
 that the restored API serves (`pnpm --dir web run test:e2e-drill`; the suite passes the address and the password in the
 environment of that process). The `drill` job installs Node and pnpm (`pnpm --dir web install --frozen-lockfile`) and runs the spec in the pinned
-Playwright image (the digest of `web-e2e`) through `go tool drillwebrun` (`hack/cmd/drillwebrun`, ADR 0118), which `test/drill` calls when
+Playwright image (the pin in `hack/playwright-image.env`, the same as `web-e2e`) through `go tool drillwebrun` (`hack/cmd/drillwebrun`, ADR 0118), which `test/drill` calls when
 `KOINON_DRILL_PLAYWRIGHT_IMAGE` is set. The tool mounts the parent of `PLAYWRIGHT_OUTPUT_DIR`, because Playwright removes its output directory and a mount point cannot be removed; its Docker spec runs as non-root in `go-test` on every pull request (#1072); the job installs no browser or OS package from a live mirror (#569). Without
 that image the spec runs through pnpm on the machine, which then needs its own Chromium. Behind an egress proxy, set `HTTPS_PROXY` (or `https_proxy`) and optionally `NO_PROXY`
 (or `no_proxy`) for the drill: `web/playwright.drill.config.ts` maps them to Playwright's `use.proxy` (Playwright
@@ -820,7 +877,10 @@ poisoning"). `e2e-kind` therefore calls `hack/fetch-pinned.sh` directly, without
 step is not enough: code in a job can write cache entries itself with the runner's cache token. So
 `e2e-kind` also refuses an `inputs.commit` that is not a first-parent commit of the dispatch ref
 (the head or a merge; a step before the checkout, issue 1365). Any ancestor is not enough: the
-inner commits of a merged pull request were never reviewed as a tree. `ci.yml`
+inner commits of a merged pull request were never reviewed as a tree. The checkout takes the sha that the guard
+step matched in the commit graph (`steps.dispatchrev.outputs.rev`), not the raw input. CodeQL does not model a `run` step as
+a control check: it flags the first run step after the checkout that matches its poisonable commands (`pnpm store path`,
+`make`), alerts 53 and 58, so the alert can stay open while the guard holds (issue 1365). `ci.yml`
 (`pull_request` has its own cache scope; pushes and queue builds are trusted refs), `secrets.yml` and
 `g2-kind.yml` (the dispatched ref's own scope) keep the action and save. Any new caller on an
 untrusted ref passes `save: 'false'` and takes the action from a trusted checkout. `hack/pinned-download-lint.sh` (the `scripts` job) fails on a
@@ -1235,3 +1295,11 @@ only when it changes Go or web code (a `paths` filter, allowed because the check
 and query suite are the default setup's (actions, go, javascript-typescript, python; `default`). Not in
 `hack/ci-required.txt`. Switching over: merge the workflow, switch the default setup off in Settings right after
 (both cannot upload for one language), then run the workflow once by hand.
+
+## Playwright bump
+
+The Playwright image of `web-e2e` and of the restore drill is one pin: `PLAYWRIGHT_IMAGE` in `hack/playwright-image.env`
+(tag and digest). The one reader is `hack/playwright-image.sh`; it fails closed and nothing sources the file. The `changes` job of `ci.yml` and a step of the drill job in `e2e-kind.yml` call it. A bump is one pull
+request with no `.github` path. It changes only these three places: `web/package.json` (with `web/pnpm-lock.yaml`),
+`hack/e2e-toolchain/web.Dockerfile` (`ARG PLAYWRIGHT_VERSION`) and `hack/playwright-image.env`.
+`hack/ci-playwright-image-test.sh` and `hack/e2e-remote-test.sh` fail when they disagree. A drill of a commit from before the pin file existed has no file to read.

@@ -33,7 +33,21 @@ const (
 // Member is the policy member of a Kubernetes ServiceAccount, as Substrate's authenticator names the caller of a
 // ServiceAccount token (docs/guides/authorization.md, Principals).
 func Member(namespace, serviceAccount string) string {
-	return "user:system:serviceaccount:" + namespace + ":" + serviceAccount
+	return serviceAccountPrefix + namespace + ":" + serviceAccount
+}
+
+// ServiceAccountOf is the namespace and name of the ServiceAccount of a policy member that [Member] made; ok is false
+// for any other member.
+func ServiceAccountOf(member string) (namespace, serviceAccount string, ok bool) {
+	rest, ok := strings.CutPrefix(member, serviceAccountPrefix)
+	if !ok {
+		return "", "", false
+	}
+	namespace, serviceAccount, ok = strings.Cut(rest, ":")
+	if !ok || namespace == "" || serviceAccount == "" || strings.Contains(serviceAccount, ":") {
+		return "", "", false
+	}
+	return namespace, serviceAccount, true
 }
 
 // AddMember adds member to the binding of role and reports whether the policy changed. Every other binding and
@@ -147,20 +161,48 @@ func EnsureGlobalMember(ctx context.Context, ctl ateapiv1.ControlClient, role, m
 	return false, fmt.Errorf("the global access policy kept changing: %w", last)
 }
 
-// ComponentServiceAccount is the ServiceAccount name that the chart gives a component of release (the chart's
-// koinon.componentName with the default names: the full name is the release when it holds "koinon", else
-// "<release>-koinon").
+// ComponentServiceAccount is the ServiceAccount name that the chart gives a component of release with the default
+// names (no nameOverride, no fullnameOverride): see [ChartNames].
 func ComponentServiceAccount(release, component string) string {
-	full := release
-	if !strings.Contains(release, "koinon") {
-		full = release + "-koinon"
+	return ChartNames{Release: release}.Component(component)
+}
+
+// ChartNames are the values of a Koinon Helm release that name its objects: the release name and the chart's
+// nameOverride and fullnameOverride values.
+type ChartNames struct {
+	Release, NameOverride, FullnameOverride string
+}
+
+// chartName is the chart's name (.Chart.Name), the default of nameOverride.
+const chartName = "koinon"
+
+// Fullname is the chart's koinon.fullname: fullnameOverride when it is set; else the release name when it holds
+// the name (nameOverride, default "koinon"); else "<release>-<name>". Each is cut to 63 characters, less one
+// trailing "-".
+func (n ChartNames) Fullname() string {
+	if n.FullnameOverride != "" {
+		return trunc63(n.FullnameOverride)
 	}
-	if len(full) > 63 {
-		full = strings.TrimSuffix(full[:63], "-")
+	name := n.NameOverride
+	if name == "" {
+		name = chartName
 	}
-	name := full + "-" + component
-	if len(name) > 63 {
-		name = strings.TrimSuffix(name[:63], "-")
+	if strings.Contains(n.Release, name) {
+		return trunc63(n.Release)
 	}
-	return name
+	return trunc63(n.Release + "-" + name)
+}
+
+// Component is the chart's koinon.componentName: the name of a component's objects ("<fullname>-<component>", cut
+// as Fullname is). The chart gives a component's ServiceAccount this name.
+func (n ChartNames) Component(component string) string {
+	return trunc63(n.Fullname() + "-" + component)
+}
+
+// trunc63 is the chart's `trunc 63 | trimSuffix "-"`.
+func trunc63(s string) string {
+	if len(s) > 63 {
+		s = s[:63]
+	}
+	return strings.TrimSuffix(s, "-")
 }

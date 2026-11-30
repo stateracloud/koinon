@@ -55,6 +55,7 @@ type preflightConfig struct {
 	substrateRouterService   string
 	substrateAgentdNS        string
 	substrateAgentdSA        string
+	substrateTrustBundleCA   bool
 
 	netpolProbe      bool
 	netpolTimeout    time.Duration
@@ -87,7 +88,7 @@ func (c *preflightConfig) flags(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.check.SandboxObserverDisabled, "sandbox-observer-disabled", false, "sandboxObserver.enabled is false: warn that pull failures will show an unknown cause")
 	fs.StringVar(&c.supervisorImages, "supervisor-images", "", "comma-separated sandboxPolicy.supervisorImages: warn when the OpenShell gateway's supervisor image is not one of them")
 	fs.IntVar(&c.check.SupervisorTokenMaxSeconds, "supervisor-token-max-seconds", 0, "sandboxPolicy.supervisorTokenMaxSeconds: fail when the OpenShell gateway's supervisor token lifetime is above it")
-	fs.StringVar(&c.driver, "driver", "openshell", "execution.driver: openshell or substrate (substrate replaces the OpenShell and Agent Sandbox checks)")
+	fs.StringVar(&c.driver, "driver", cli.DriverSubstrate, "execution.driver: openshell or substrate (substrate replaces the OpenShell and Agent Sandbox checks)")
 	fs.StringVar(&c.substrateNamespace, "substrate-namespace", "ate-system", "namespace of Agent Substrate")
 	fs.StringVar(&c.substrateWorkerNamespace, "substrate-worker-namespace", "ate-workers", "namespace of the WorkerPools (execution.substrate.workerNamespace)")
 	fs.StringVar(&c.substrateProbeNamespace, "substrate-probe-namespace", preflight.DefaultSubstrateProbeNamespace,
@@ -100,8 +101,9 @@ func (c *preflightConfig) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.substrateRouterService, "substrate-router-service", "", "the router Service (default atenet-router)")
 	fs.StringVar(&c.substrateAgentdNS, "substrate-agentd-namespace", "", "namespace of Koinon's agentd: the router allow-list must hold its identity (with --substrate-agentd-service-account)")
 	fs.StringVar(&c.substrateAgentdSA, "substrate-agentd-service-account", "", "ServiceAccount of Koinon's agentd, whose pod certificate the router must allow (empty skips the check)")
+	fs.BoolVar(&c.substrateTrustBundleCA, "substrate-trust-bundle-ca", false, "the pods verify ateapi's certificate against the ClusterTrustBundle of Substrate's servicedns signer (execution.substrate.caSecret empty): a live bundle with a certificate must exist")
 	fs.StringVar(&c.substrateIssuer, "substrate-expected-issuer", "", "the service-account issuer Substrate trusts (ate-setup --ateapi-expected-jwt-issuer); empty is the issuer in the API server's discovery document")
-	fs.BoolVar(&c.substrateProbes, "substrate-probes", true, "run the issuer probe pod, the device probe pod and the user-namespace probe pods in --substrate-probe-namespace")
+	fs.BoolVar(&c.substrateProbes, "substrate-probes", true, "run the issuer probe pod, the device probe pod, the user-namespace probe pods and the /var/lib/ate filesystem probe pods in --substrate-probe-namespace")
 	fs.BoolVar(&c.seccompProbe, "seccomp-probe", true, "run a pod with the sandbox RuntimeClass to check Kata guest seccomp")
 	fs.StringVar(&c.probeImage, "probe-image", "", "image of the seccomp probe pod (this binary's image)")
 	fs.StringVar(&c.probePullSecrets, "probe-image-pull-secrets", "", "comma-separated image pull Secrets of the probe pod")
@@ -123,7 +125,7 @@ func (c *preflightConfig) validate() error {
 		sub := preflight.SubstrateConfig{
 			Namespace: c.substrateNamespace, WorkerNamespace: c.substrateWorkerNamespace, ProbeNamespace: c.substrateProbeNamespace,
 			RouterService: c.substrateRouterService, AgentdNamespace: c.substrateAgentdNS, AgentdServiceAccount: c.substrateAgentdSA,
-			ExpectedIssuer: c.substrateIssuer, VMTier: c.substrateVMTier, GVisor: c.substrateGVisor, WorkerPools: map[string]string{},
+			TrustBundleCA: c.substrateTrustBundleCA, ExpectedIssuer: c.substrateIssuer, VMTier: c.substrateVMTier, GVisor: c.substrateGVisor, WorkerPools: map[string]string{},
 		}
 		if c.substrateRouterAddress != "" {
 			_, port, err := net.SplitHostPort(c.substrateRouterAddress)
@@ -216,6 +218,18 @@ func newPreflightCommand() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), preflight.UserNamespacesLine(n))
+			return err
+		},
+	}, &cobra.Command{
+		Use:   "atefs-probe",
+		Short: "Run inside the Substrate /var/lib/ate probe pod: report whether /var/lib/ate shares the filesystem of the node root or of kubelet",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			shared, missing, err := preflight.SharedFilesystems()
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), preflight.AteFSLine(shared, missing))
 			return err
 		},
 	}, &cobra.Command{
@@ -318,6 +332,7 @@ func buildChecker(cfg preflightConfig) (*preflight.Checker, kubernetes.Interface
 	if sub := cfg.check.Substrate; sub != nil && cfg.substrateProbes {
 		prober := substrateProber(cfg, kube, *sub)
 		checker.Issuer, checker.IssuerProbe, checker.Devices, checker.UserNS = preflight.NewIssuerResolver(kube), prober, prober, prober
+		checker.AteFS = prober
 	}
 	if cfg.check.OpenShellAddress != "" && cfg.check.Substrate == nil {
 		gw, err := cli.OpenShell{Address: cfg.check.OpenShellAddress, TLSDir: cfg.tlsDir}.Dial()

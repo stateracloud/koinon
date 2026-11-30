@@ -150,3 +150,12 @@ a state in the data, for the reasons above.
   GitHub tool server is reachable only from such a sandbox.)
 - A forgotten hold is an outage; the alert is the guard.
 - ADR 0085: the flag changes no schema and adds no migration, so it is allowed within a shipped patch line.
+
+## Amendment 2026-11-29: the release block follows the hold's source (issue #1559)
+
+The guide's `release` block only ran `set env KOINON_RESTORE_HOLD-`. That clears a hold set with `set env` (the `hold`
+block). It does not release a hold that the chart set with `restoreHold=true`: the chart still renders the variable,
+the deny-all gateway config and `--restore-hold`. The block now reads the release's computed values. When
+`restoreHold` is true it runs `helm upgrade --reuse-values --set restoreHold=false --wait` with the chart in `CHART`
+(and fails with a message when `CHART` is unset). Otherwise it unsets the variable. The chart value stays the single
+source of truth for a chart-held install, and the guide needs no second release path.

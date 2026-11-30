@@ -94,6 +94,42 @@ pinned commit in `KOINON_SUBSTRATE_SOURCE`, and `kubectl`. Without them it skips
 The storage preflight of `generic` fails, before anything is created, when a named StorageClass does not
 exist, or when a volume has no named class and the cluster has no default class.
 
+## Egress gateway corrections
+
+The egress gateway of Substrate (`atenet-egress`, Envoy) is the same on every platform. The installer edits its
+manifest in the exported tree before `ate-setup` reads it (`internal/substrateinstall/egress.go`). Each edit fails
+the install when the pinned text is not there the expected number of times.
+
+1. **No upstream TLS session reuse** (always on, issue [#1486](https://github.com/stateracloud/koinon/issues/1486)).
+   Envoy keeps one upstream TLS session cache for each forward-proxy cluster. The cache is not keyed by SNI and keeps
+   only the newest session. Cloudflare can resume a session of one host under the SNI of another host. Envoy checks
+   the certificate again and refuses the call with `expected SAN api.anthropic.com, got npmjs.org`. A failed resume
+   stores no new session, so every later call to that host fails for all actors until the pod restarts. The cache is
+   also shared by all actors. The installer sets `max_session_keys: 0` in the `UpstreamTlsContext` of
+   `egress_forward_proxy` and `egress_forward_proxy_grpc`. Exit condition: remove the edit when a Substrate release sets
+   it, or keys the sessions by SNI.
+2. **IPv4-first DNS** (`--egress-dns-v4-preferred`, default off). Substrate resolves with `dns_lookup_family: ALL`.
+   On a cluster without an IPv6 route, a call can fail at random with `503 Network is unreachable`. The option sets
+   `V4_PREFERRED`. It is a setting of the installer: Substrate is not part of the chart, so the chart has no value for it.
+
+`TestEgressCorrectionFitsThePinnedTree` checks the real pinned manifest. It needs a clone of Substrate in
+`KOINON_SUBSTRATE_SOURCE`, like the generic overlay test.
+
+### Koinon's own gateways (issue #1486 item 3)
+
+No Koinon gateway reuses an upstream TLS session across hosts:
+
+- Go gateways (`koinon-gateway`: egress, model and MCP paths): none sets `tls.Config.ClientSessionCache`, and Go
+  resumes a client session only when that field is set. `internal/gateway/egress/egress.go:184` and
+  `internal/gateway/actortoken/substrate.go:293` build the `tls.Config` with `MinVersion` and `RootCAs` only.
+  `internal/mcpgateway/upstream.go:298` and `:315` copy a transport and set roots, `MinVersion` or
+  `InsecureSkipVerify` only. `internal/modelgateway/gateway.go:107` clones `http.DefaultTransport`, which has no
+  `TLSClientConfig` session cache. A test would have to set a cache first: the code has none.
+- agentgateway fallback (v1.7.x): the backend TLS client (`crates/agentgateway/src/http/backendtls.rs:322`) is a
+  rustls `ClientConfig` with default resumption. The rustls session store keys sessions by server name, so a session
+  of one host is never offered to another. This was read in the agentgateway `v1.7.0` source, not run against
+  Cloudflare. agentgateway is deleted in ADR 0097 step 3.
+
 ## Options
 
 Options passed to `ate-setup` under the names the pinned `ate-setup` defines:
@@ -106,6 +142,7 @@ Options passed to `ate-setup` under the names the pinned `ate-setup` defines:
 | `--gcp-project-id`, `--snapshot-transfer-gsa-name` | the same names | `gke` only. |
 | `--setup-csi nfs\|none` | `--setup-csi` | A CSI driver should be installed with Substrate (default `none`). `hostpath` and `both` are for kind only; `generic` refuses them. |
 | `--gvisor-mirror <base-url>` | none (Koinon step) | The installer host cannot reach `storage.googleapis.com`. See [gVisor tarball in the cluster object store](#gvisor-tarball-in-the-cluster-object-store). |
+| `--egress-dns-v4-preferred` | none (Koinon edit) | The cluster has no IPv6 route and egress calls fail at random with 503. See [Egress gateway corrections](#egress-gateway-corrections). |
 | `--expected-jwt-issuer <url>` | `--ateapi-expected-jwt-issuer` | See [Service-account issuer](#service-account-issuer). |
 
 `--kubeconfig` and `--context` are required. The installer uses them for its own API calls and for every
@@ -159,6 +196,11 @@ Order of the step:
    a client certificate on this list, so set `execution.substrate.routerAddress` to
    `atenet-router.<substrate namespace>.svc:443` (issue #1446, ADR 0120 amendment). The preflight fails when the
    list lacks the agentd identity or the router Service has no such port.
+   The driver fails a run at once with "TLS identity check with the atenet router failed" when the router sends a
+   TLS alert or the driver rejects the router certificate. Known limit: on a real TCP connection, a router that
+   closes the connection with unread client bytes can send a TCP reset, and the reset can hide the TLS alert. The
+   driver cannot read the alert then. The error stays Unavailable and the driver retries until
+   `GuestReadyTimeout`. If runs wait that long with no error, check the router log and the allow-list.
 9. Stage the gVisor tarball (kind and generic platforms, gvisor class). See "gVisor tarball in the cluster
    object store" below.
 10. Run the full preflight, without the NetworkPolicy probe. That probe starts two pods in the release
@@ -173,6 +215,29 @@ it did not create. How the probe namespace pulls the probe image is part of S2 (
 
 `koinon-api preflight --driver substrate` runs only the checks. It creates and removes the probe namespace in
 the same way, so it also runs after `helm install`.
+
+### Golden snapshots
+
+Golden snapshots are off by default in every tier (issue #1492). The Koinon template sets
+`GOLDEN_SNAPSHOT_MODE_DISABLED`. To turn them on, set `execution.substrate.goldenSnapshots=true` in the chart
+(the reconciler flag is `--substrate-golden-snapshots`). The setting is part of the template hash, so a
+change makes new templates. An upgrade to this version, and each change of the setting, make the reconciler
+recreate every Substrate sandbox, because the sandbox spec hash changes.
+
+Turn it on only with a reason. A golden snapshot clones memory from one sandbox to another. ADR 0120
+section 5.2 forbids that, and an admin who turns it on makes an exception to that rule.
+
+Cost, from the koinon-lab experiment of 2026-11-27 (lab-notes `experiments/2026-11-27-substrate-edges`,
+sections O8 and O8 vm tier). Time from create to the first successful Exec, 20 sandboxes per arm, 0 failures:
+
+| Tier | Golden off p50 / p95 | Golden on p50 / p95 |
+|---|---|---|
+| gVisor | 1.03 s / 1.42 s | 1.05 s / 1.58 s |
+| vm (microVM) | 2.65 s / 2.78 s | 3.50 s / 3.64 s |
+
+- Golden mode was not faster in these runs. On the vm tier it was slower.
+- A golden build takes 36-38 s. It holds a pool slot for about 21-23 s each time a template changes.
+- All runs used the 40 MB/s lab disk cap. The times include an extra chmod call, so they are an upper bound.
 
 ### Permissions of the installer
 
@@ -207,6 +272,10 @@ The kubeconfig of the installer needs these rules:
   the nodes that are Ready, not cordoned and without a `NoSchedule` or `NoExecute` taint (so not the control
   plane), and lists the others as not probed. With the selector it probes the selected nodes that are Ready.
   See "Talos: user namespaces for gVisor".
+- `/var/lib/ate` has a filesystem of its own on each worker node (a read-only probe pod per node, the same
+  node selection as the user-namespace check). The check only warns: a node where `/var/lib/ate` shares the
+  filesystem of the node root or of `/var/lib/kubelet` gets a warning. A node without `/var/lib/ate` gets a
+  warning too. See "Node protection: /var/lib/ate on its own filesystem".
 - Substrate's api server can validate service-account tokens. The probe pod runs in the probe namespace. See below.
 - The Substrate CRDs (`workerpools.ate.dev`, `sandboxconfigs.ate.dev`, `csidriverconfigs.ate.dev`),
   a ready `ate-api-server` of exactly the pinned release, the `atenet-router` allow-list, and per tier a
@@ -225,17 +294,64 @@ With `execution.driver: substrate`, the chart's pre-install and pre-upgrade hook
 It also runs the NetworkPolicy probe in the release namespace when `preflight.networkPolicyProbe.enabled` is
 true, as with the OpenShell driver.
 
-The hook does not run the probe pods (issuer, node devices, user namespaces). These pods need a probe namespace
-with Pod Security `privileged`, and a hook must not create a namespace. The hook reports these three checks as
+The hook does not run the probe pods (issuer, node devices, user namespaces, `/var/lib/ate` filesystem). These pods need a probe namespace
+with Pod Security `privileged`, and a hook must not create a namespace. The hook reports these four checks as
 warnings. `koinon-api substrate install` runs them, and `koinon-api preflight --driver substrate` runs them
 again on request. The hook does not check the WorkerPools: at pre-install the chart's own pool does not exist
 yet.
 
 The ClusterRole of the hook is read-only: `get` on the three Substrate CRDs and on the Deployments
 `ate-api-server` and `atenet-router` by name (a ClusterRole, because Substrate's namespace may not exist yet),
-plus the CNPG and GatewayClass reads of the chosen modes (in kubernetes mode also agentgateway's controller
-Deployment). The NetworkPolicy probe adds a Role in the release namespace only: create, get and delete pods,
+plus the CNPG read of the chosen mode. The NetworkPolicy probe adds a Role in the release namespace only: create, get and delete pods,
 get pod logs, and create and delete NetworkPolicies.
+
+## Node protection: /var/lib/ate on its own filesystem
+
+**v0.1 has no hard per-home cap.** A sandbox home has no size limit of its own in v0.1. The tracking issue for
+per-sandbox volumes and a hard cap is [#1495](https://github.com/stateracloud/koinon/issues/1495). Until it is
+done, Koinon protects the node and not the single home: a full home must fill a filesystem that only sandbox
+homes use.
+
+Why the node needs this:
+
+- The gVisor home is a tmpfs that a file under `/var/lib/ate/actors/<uid>` backs. The microVM home is a host
+  directory in the same place. `/var/lib/ate` is a hostPath that kubelet does not see.
+- A write of 3 GiB into a home lands on the node filesystem. Kubelet reports 0 bytes for it in the pod stats of
+  the sandbox. When `/var/lib/ate` shares the node filesystem, kubelet sees the free space fall and sets disk
+  pressure. The sandbox pods report no use for the home, so the eviction does not target the large home.
+- Substrate sets the hostPath of the worker in its own code, and one worker can hold up to 1000 actors. A volume
+  for each worker therefore cannot cap one home.
+
+What to do on each worker node:
+
+1. Mount a separate disk or partition at `/var/lib/ate` before kubelet starts. Then a full home fills that
+   filesystem. The root filesystem and the kubelet filesystem stay free.
+2. You can also mount a separate disk at `/var/lib/ate/snapshots`. Snapshot data then cannot fill the home
+   filesystem. See Substrate `docs/guides/node-storage.md`.
+3. Make the filesystem large enough for the homes that you expect, plus a margin, because no cap limits one home.
+   How you mount it depends on the node OS. On kubeadm nodes, use an `/etc/fstab` entry or a systemd mount unit.
+   There is no tested method for Talos yet. On Talos, `/var` is the only writable filesystem, and a Talos user
+   volume mounts under `/var/mnt`. Do not use a kubelet `extraMounts` entry for this: it changes the mount
+   namespace of the kubelet only, and the data of the home stays on `/var`.
+
+The check compares device numbers. A btrfs subvolume or a ZFS dataset has its own device number, but it shares
+the space of its pool. The preflight does not see this case, so it reports no warning for it.
+
+How Koinon helps you check it:
+
+- **Preflight.** `koinon-api preflight --driver substrate` and `koinon-api substrate install` warn on each node
+  where `/var/lib/ate` is on the same filesystem as the node root or as `/var/lib/kubelet`. The warning does not stop the install.
+  The chart's pre-install hook does not run the probe pod, as for the other probe checks.
+- **Alert.** With `metrics.prometheusRule.enabled` and `execution.driver: substrate`, the rule
+  `KoinonSandboxHomeFilesystemFilling` fires when less than 15 percent of the filesystem at `/var/lib/ate` is free
+  for 10 minutes (`metrics.prometheusRule.ateFilesystem`). It reads the series `node_filesystem_avail_bytes` and
+  `node_filesystem_size_bytes` of node-exporter for the mount point `/var/lib/ate`. So it needs node-exporter on the
+  worker nodes, and it stays silent on a node where `/var/lib/ate` is not a mount point of its own. That is the case
+  that the preflight warns about. The preflight runs at install and on request only. Run
+  `koinon-api preflight --driver substrate` again after you add a worker node.
+- **The leak-guard byte alert does not cover this.** The byte cap of ADR 0091 (issue #1058) counts the bytes of
+  MCP calls that leave a run. It does not see the disk of a node. It cannot fire on a full home, so the node-disk
+  alert above is a separate rule.
 
 ## Access in Substrate: the provisioner
 
@@ -264,6 +380,12 @@ small pod of its own, the provisioner, holds that role. The reconciler and agent
   reconciler image in `provision` mode, its own ServiceAccount, a ClusterRole that only creates TokenReviews, a
   Service and a NetworkPolicy that admits only the reconciler. The reconciler asks it for an org atespace only when
   the atespace is missing or its policy does not give the reconciler a role yet.
+- **The CA of ateapi** (issue #1551). ateapi's certificate comes from Substrate's `servicedns.podcert.ate.dev/identity`
+  signer, so no public root signs it. With `execution.substrate.caSecret` empty (the default), the chart mounts the
+  ClusterTrustBundle of that signer (label `podcert.ate.dev/canarying: live`) as `/etc/koinon/substrate-ca/ca.crt` in
+  the reconciler, agentd and the provisioner. The kubelet keeps the file in step with the bundle, and the driver reads
+  it again when it changes, so a root rotation needs no restart. The install preflight fails when no live bundle holds
+  a certificate. Set `caSecret` (a Secret with `ca.crt`) only for an ateapi that another CA signs.
 - Substrate has no scoped create role. When a Substrate release adds one, check whether the provisioner can be
   removed (issue #1398).
 
@@ -523,8 +645,12 @@ and only to the upstreams in `imageCache.upstreams` (default `ghcr.io`, `docker.
     the one annotation). The RBAC is a hook object: Helm
     deletes it after the Job. `helm uninstall` leaves the ConfigMap `koinon-imagecache-ca`: delete it by hand.
   - **One Substrate install per cluster.** The ConfigMap name is fixed, because the installer does not know the release
-    name and one Substrate install has one atelet. Two releases that use the cache on one cluster share the ConfigMap:
-    do not do that. This limit is on purpose.
+    name and one Substrate install has one atelet. The hook Job stamps the ConfigMap with the annotation
+    `koinon.dev/install-owner: <namespace>/<release>`. A second install is refused: its Job fails before it writes
+    anything, and the message names the owner. After you uninstall the first install, delete the ConfigMap
+    (`kubectl -n ate-system delete cm koinon-imagecache-ca`), because `helm uninstall` leaves it. Then the second
+    install can run. The refusal runs only in a `helm install` or `helm upgrade` with hooks. Full support for more
+    than one install is issue #1565. This limit is on purpose.
 - **Air gap.** Set `imageCache.enabled=false`. Name your mirror with `imageMirrors` (a map from host to mirror
   prefix) or `imageRegistry`, and allow it with `workerNetworkPolicy.imageSource`. The chart refuses the cache and
   an operator source together.
@@ -606,6 +732,14 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   may mount a hostPath there. Set `workerPolicy.nodeAgent.allowedHostPaths` to what your atelet needs.
 - The control-plane NetworkPolicy selects pods by an explicit list of `app` labels
   (`workerNetworkPolicy.controlPlaneApps`). Confirm the list against your Substrate manifests.
+- Each actor gets one Substrate `EgressPolicy` (issue #1444). The driver writes it while the actor is suspended,
+  before each create, restore, start and resume: one `http` rule for each gateway host. Every actor gets the ports
+  of `--gateway-url` and `--gateway-mcp-url`. Only an actor whose agent has a code-host grant also gets the port of
+  `--gateway-egress-url`. When the grant changes, the reconciler changes the policy in place on its next pass, and
+  the sandbox is not replaced. There is no other rule, so an actor reaches the gateway and nothing else. The gateway
+  URLs must be `http://` URLs with a DNS name (no IP address), and the egress listener must not be on the host and
+  port of another gateway URL: the reconciler refuses to start otherwise. `DeleteActor` also deletes the policy.
+  The chart NetworkPolicy of the atenet-egress pods is the second fence.
 - The control-plane namespace has one default-deny egress policy for every pod, and per-app policies allow what each
   pod needs. So no pod of `ate-system` is unfenced. `ate-idp-server`, `postgres` and `rustfs` call nothing and have
   no egress. `apiOnlyApps` (`k8s-credential-provider`) get DNS and the API server ports only (to any address). The `rustfs-bucket-init`
@@ -685,7 +819,73 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   `kube-controller-manager` without `--use-service-account-credentials` must set `workerPolicy.podCreators` and
   adjust the node agent rule to match.
 - `kubectl ate proxy` needs the router flag `--ingress-allowed-spiffe-ids`. If Koinon's gateway path needs
-  the same, add the gateway's SPIFFE ID to that list.
+  the same, add the gateway's SPIFFE ID to that list. The installer merges this list and never drops a live
+  identity: it keeps every ID of the live flag and adds the ID of this install. It prints the IDs it kept and the
+  IDs it added. A stale ID of an uninstalled install stays until you remove it: run
+  `koinon-api substrate install --remove-router-id <spiffe id>` (repeat the flag for more IDs). The installer
+  refuses to remove the atenet client and the agentd ID of this install (ADR 0120: keep the grant small).
+
+## Snapshot bucket: encryption, credential, checksums
+
+Substrate stores the snapshot of each sandbox in the snapshot bucket (`--storage-bucket`). Substrate does not
+encrypt these objects. Per-org encryption is planned for v0.2 (ADR 0120 section 5.3). In v0.1 there is no
+install check for any point in this section. The operator must do each point.
+
+1. **Turn on server-side encryption (SSE) for the bucket.** Without it, the plain text of every file in a
+   home, also a file with mode 0600, is readable in the snapshot objects. The lab bucket had no SSE, and the
+   objects `fs/pages.img.zstd` (gVisor), `durable-dir-home.tar.zstd` and `memory-ranges.zstd` (vm tier) held
+   plain data. Set the default encryption of the bucket before the first sandbox starts:
+   - AWS S3: S3 applies `SSE-S3` to new objects by default. To use `SSE-KMS`, set the default encryption of
+     the bucket (`aws s3api put-bucket-encryption`).
+   - Google Cloud Storage: a default customer-managed key on the bucket (`gcloud storage buckets update
+     --default-encryption-key`). Google encrypts at rest with its own key when you set none.
+   - MinIO: bucket encryption with a KMS key (`mc encrypt set`).
+   - rustfs (the bundled store): put the `rustfs-data` volume on an encrypted StorageClass or an encrypted
+     disk. Also check the rustfs documentation for server-side encryption; this page does not verify it.
+
+   Encryption at rest protects the stored object against loss of a disk or a bucket export. It does not
+   protect against a holder of the bucket credential: the store decrypts for that holder (point 2).
+2. **Limit who holds the bucket credential.** The credential reads every home, including 0600 files, and
+   the root key can also write and delete every snapshot. Give the Koinon reconciler its own read-only key
+   (see [What `generic` corrects](#what-generic-corrects)). Keep the root key out of CI, out of sandboxes and
+   out of the Koinon namespace. Limit who can read the Secret `koinon-rustfs-credentials` in the Substrate
+   namespace.
+3. **Substrate has no snapshot checksums.** Substrate does not check a snapshot when it restores it. A
+   damaged or changed object in the bucket is not found. Use the object versioning of your store when you need
+   to find a change. Do not use object lock on the bucket: it can block the deletes that Substrate makes.
+   The snapshot store is therefore trusted. Write access to it gives control of the suspended agents.
+4. **Size the snapshot store.** The default is 10Gi (`--rustfs-storage-size`). That option sizes only the
+   bundled rustfs store. For an external bucket, set the size or the quota in that store. Calculate the sum
+   of the memory in use of all agents that can be suspended at one time, plus the home size of each of these
+   agents. Use the memory limit of each agent as the worst case. Each suspend replaces the old snapshot of
+   that agent, and deleting the agent empties its prefix. A snapshot is about the size of the touched memory
+   that does not compress, plus the home. It is not the limit. A tag adds one more full copy, but Koinon
+   makes no tag in v0.1. Lab values (Substrate v1.0.0, gVisor class, issue #1090): idle 3.4 MB; 0.5 GiB in
+   use, 541 MB; 1 GiB in use, 1.08 GB; 4 GiB in use, about 4.2 GB. The case of a full store is not tested
+   yet. Until it is, make the store larger than the sum from this rule, and keep free space in it.
+
+## Substrate database: not in the Koinon backup
+
+Substrate keeps its own state in its own database: the StatefulSet `ate-system/postgres`, database
+`atepg`. The Koinon CNPG backup does not include this database. The Koinon backup restores homes only from
+kopia, not from the snapshots in the Substrate bucket.
+
+- To keep the Substrate state, the operator must back up `atepg` and the snapshot bucket, and restore
+  them together. A restore of one without the other gives a mismatch between the actors and their
+  snapshots. Use `pg_dump` of `atepg` or a volume snapshot of the `postgres` claim.
+- Without such a backup, a lost Substrate database loses the actors and their snapshots. Koinon can still
+  restore the homes from kopia and create new sandboxes.
+
+### Storage of the Substrate database
+
+Put the Substrate PostgreSQL on storage that does not share a disk with the snapshot store. Substrate ends
+an actor lease when one PostgreSQL commit stalls for more than about 10 s. The lease renews every 10 s and
+has a fixed deadline of 20 s (`lease.go`). A suspend that loses its lease fails after 20.9 s with a
+`Canceled` error and writes no log line. On koinon-lab, the snapshot upload loaded the same disk as the
+PostgreSQL write-ahead log. Commits stalled for 8 to 9.1 s, and the margin was 0.4 s. Use `--postgres-storage-class`
+for a class that maps to a different disk than the class of `rustfs-data` (`--rustfs-storage-class`). A
+class name alone does not prove this: for example, `local-path` can place both claims on one node disk.
+See [Options](#options).
 
 ## Verified and unverified
 

@@ -54,7 +54,7 @@ type runner struct {
 	existed bool
 	// built is the binary path "go build" wrote.
 	built string
-	// cloneErr is what "git clone" returns.
+	// cloneErr is what "git fetch" of the pinned commit returns.
 	cloneErr error
 }
 
@@ -64,13 +64,20 @@ func (r *runner) Run(_ context.Context, dir, name string, args, env []string, _ 
 	r.dirs = append(r.dirs, dir)
 	switch {
 	case name == "git":
-		if slices.Contains(args, "clone") {
+		if slices.Contains(args, "init") {
+			return nil
+		}
+		if slices.Contains(args, "fetch") {
 			return r.cloneErr
 		}
 		for _, a := range args {
 			if out, ok := strings.CutPrefix(a, "--output="); ok {
 				if r.tarFiles != nil {
 					return writeFilesTar(out, r.tarFiles)
+				}
+				if r.tarEntries == nil {
+					// The default export is one source file and the egress manifest the installer edits on every platform.
+					return writeFilesTar(out, map[string]string{"cmd/ate-setup/main.go": "main", egressPath: egressFixture})
 				}
 				return writeTar(out, r.tarEntries)
 			}
@@ -309,12 +316,14 @@ func TestBuildsAteSetupFromTheExportOfThePinnedCommit(t *testing.T) {
 	b, err := i.BuildSetup(t.Context())
 	g.Expect(err).NotTo(HaveOccurred())
 	defer b.Cleanup()
-	// The source repository is only cloned: its config, attributes and replace refs never reach the export.
-	g.Expect(r.calls[0][:6]).To(Equal([]string{"git", "--no-replace-objects", "-c", "core.fsmonitor=", "clone", "--quiet"}))
-	g.Expect(r.calls[0]).To(ContainElements("--bare", "/src/substrate"))
+	// The source repository only supplies the commit, fetched by its id into a fresh bare repository: its
+	// config, attributes and replace refs never reach the export.
+	g.Expect(r.calls[0][:6]).To(Equal([]string{"git", "--no-replace-objects", "-c", "core.fsmonitor=", "init", "--quiet"}))
+	g.Expect(r.calls[0]).To(ContainElement("--bare"))
 	clone := r.calls[0][len(r.calls[0])-1]
 	g.Expect(filepath.Base(clone)).To(Equal("repo.git"))
-	g.Expect(r.calls[1]).To(Equal([]string{"git", "--no-replace-objects", "-c", "core.fsmonitor=", "-C", clone, "rev-parse", "--verify", substrateinstall.PinnedCommit + "^{commit}"}))
+	g.Expect(r.calls[1]).To(Equal([]string{"git", "--no-replace-objects", "-c", "core.fsmonitor=", "-C", clone, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", "/src/substrate", substrateinstall.PinnedCommit}))
+	g.Expect(r.calls[2]).To(Equal([]string{"git", "--no-replace-objects", "-c", "core.fsmonitor=", "-C", clone, "rev-parse", "--verify", substrateinstall.PinnedCommit + "^{commit}"}))
 	var archive, build []string
 	for _, c := range r.calls {
 		switch {
@@ -715,5 +724,85 @@ func atelet() *appsv1.DaemonSet {
 		Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "atelet", Image: "atelet@sha256:0"}},
 		}}},
+	}
+}
+
+// A second install on one Substrate adds its agentd to the router allow-list and keeps the live one (issue #1558).
+// ate-setup writes the flag whole, so the flag it gets must list the identity of the first install too.
+func TestSecondInstallKeepsTheLiveRouterIdentities(t *testing.T) {
+	g := NewWithT(t)
+	client := preflight.SubstrateRouterSPIFFEID("ate-system")
+	a := preflight.SubstrateAgentdSPIFFEID("koinon", "koinon-agentd")
+	b := preflight.SubstrateAgentdSPIFFEID("koinon-restore", "koinon-agentd")
+	var crds []runtime.Object
+	for _, n := range preflight.SubstrateCRDs {
+		crds = append(crds, crd(n, true))
+	}
+	i, r, kube := setup("37", true, []runtime.Object{router("--ingress-allowed-spiffe-ids=" + client + "," + a), atelet()}, crds...)
+	i.Checker.Config.Substrate.AgentdNamespace, i.Checker.Config.Substrate.AgentdServiceAccount = "koinon-restore", "koinon-agentd"
+	_ = i.Install(t.Context()) // the preflight after the install fails here: no Substrate API server
+	calls := r.setupCalls()
+	g.Expect(calls).To(HaveLen(1))
+	g.Expect(calls[0]).To(ContainElement("--ingress-allowed-spiffe-ids=" + client + "," + a + "," + b))
+
+	// The router as ate-setup leaves it. The installer's own step keeps all three, and a re-run changes nothing.
+	d, err := kube.AppsV1().Deployments("ate-system").Get(t.Context(), "atenet-router", metav1.GetOptions{})
+	g.Expect(err).NotTo(HaveOccurred())
+	d.Spec.Template.Spec.Containers[1].Args = []string{"--ingress-allowed-spiffe-ids=" + client + "," + a + "," + b}
+	_, err = kube.AppsV1().Deployments("ate-system").Update(t.Context(), d, metav1.UpdateOptions{})
+	g.Expect(err).NotTo(HaveOccurred())
+	kube.ClearActions()
+	g.Expect(i.EnsureRouterSPIFFE(t.Context())).To(Succeed())
+	g.Expect(i.EnsureRouterSPIFFE(t.Context())).To(Succeed())
+	for _, act := range kube.Actions() {
+		g.Expect(act.GetVerb()).To(Equal("get"), "a re-run only reads")
+	}
+	d, err = kube.AppsV1().Deployments("ate-system").Get(t.Context(), "atenet-router", metav1.GetOptions{})
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(d.Spec.Template.Spec.Containers[1].Args).To(Equal([]string{"--ingress-allowed-spiffe-ids=" + client + "," + a + "," + b}))
+}
+
+// The installer prints the live identities it keeps and the ones it adds, and --remove-router-id drops one stale
+// identity and leaves the others (issue #1558, ADR 0120: keep the grant small).
+func TestRouterIdentitiesKeptAddedAndRemoved(t *testing.T) {
+	g := NewWithT(t)
+	client := preflight.SubstrateRouterSPIFFEID("ate-system")
+	a := preflight.SubstrateAgentdSPIFFEID("koinon", "koinon-agentd")
+	stale := preflight.SubstrateAgentdSPIFFEID("koinon-old", "koinon-agentd")
+	b := preflight.SubstrateAgentdSPIFFEID("koinon-restore", "koinon-agentd")
+	var crds []runtime.Object
+	for _, n := range preflight.SubstrateCRDs {
+		crds = append(crds, crd(n, true))
+	}
+	flag := "--ingress-allowed-spiffe-ids=" + client + "," + a + "," + stale
+
+	// Without the flag: nothing leaves, and the output names kept and added.
+	i, r, _ := setup("37", true, []runtime.Object{router(flag), atelet()}, crds...)
+	var out strings.Builder
+	i.Out = &out
+	i.Checker.Config.Substrate.AgentdNamespace, i.Checker.Config.Substrate.AgentdServiceAccount = "koinon-restore", "koinon-agentd"
+	_ = i.Install(t.Context())
+	g.Expect(out.String()).To(ContainSubstring("kept from the live flag: " + a + ", " + stale))
+	g.Expect(out.String()).To(ContainSubstring("added by this install: " + b))
+	g.Expect(r.setupCalls()[0]).To(ContainElement("--ingress-allowed-spiffe-ids=" + client + "," + a + "," + stale + "," + b))
+
+	// With the flag: the stale identity is gone and the others stay.
+	i, r, _ = setup("37", true, []runtime.Object{router(flag), atelet()}, crds...)
+	out.Reset()
+	i.Out = &out
+	i.Checker.Config.Substrate.AgentdNamespace, i.Checker.Config.Substrate.AgentdServiceAccount = "koinon-restore", "koinon-agentd"
+	i.RemoveRouterIDs = []string{stale}
+	_ = i.Install(t.Context())
+	g.Expect(out.String()).To(ContainSubstring("router identity removed: " + stale))
+	g.Expect(r.setupCalls()[0]).To(ContainElement("--ingress-allowed-spiffe-ids=" + client + "," + a + "," + b))
+
+	// The atenet client and this install's own agentd identity are refused before anything runs.
+	for _, id := range []string{client, b} {
+		i, r, _ = setup("37", true, []runtime.Object{router(flag), atelet()}, crds...)
+		i.Checker.Config.Substrate.AgentdNamespace, i.Checker.Config.Substrate.AgentdServiceAccount = "koinon-restore", "koinon-agentd"
+		i.RemoveRouterIDs = []string{id}
+		err := i.Install(t.Context())
+		g.Expect(err).To(MatchError(ContainSubstring("--remove-router-id " + id)))
+		g.Expect(r.setupCalls()).To(BeEmpty())
 	}
 }

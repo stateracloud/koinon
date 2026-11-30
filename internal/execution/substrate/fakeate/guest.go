@@ -41,6 +41,10 @@ type fproc struct {
 	exited  bool
 	code    int32
 	started time.Time
+	// lag, when set, delays the published exit: the stdin pipe closes at exit (pipeGone) and exited
+	// follows lag later, as in the real guest's reaper (LagNextExits).
+	lag      time.Duration
+	pipeGone bool
 }
 
 func (p *fproc) update(f func()) {
@@ -52,6 +56,21 @@ func (p *fproc) update(f func()) {
 }
 
 func (p *fproc) exit(code int32) {
+	if p.lag > 0 {
+		p.mu.Lock()
+		gone := p.pipeGone
+		p.pipeGone = true
+		p.mu.Unlock()
+		if gone {
+			return
+		}
+		time.AfterFunc(p.lag, func() { p.publishExit(code) })
+		return
+	}
+	p.publishExit(code)
+}
+
+func (p *fproc) publishExit(code int32) {
 	p.update(func() {
 		if !p.exited {
 			p.exited, p.code = true, code
@@ -71,8 +90,8 @@ func (p *fproc) pb() *ateenvv1alpha.Process {
 
 type guestServer struct {
 	ateenvv1alpha.UnimplementedProcessServiceServer
-	ateenvv1alpha.UnimplementedFileSystemServiceServer
-	c *Cluster
+	ateenvv1alpha.UnimplementedFileSystemServiceServer // the real guest has none either (#1478)
+	c                                                  *Cluster
 }
 
 // target resolves the router header to a running actor. A suspended actor is resumed, as the real
@@ -108,8 +127,22 @@ func (g *guestServer) target(ctx context.Context, method string) (*actor, error)
 	if !ok {
 		return nil, status.Errorf(codes.NotFound, "no actor %s", v[0])
 	}
+	if a.routerRefuse { // the router answers itself, as its ext_proc does for a failure of its own
+		return nil, status.Errorf(codes.Unavailable, "actor %s unavailable", v[0])
+	}
 	switch a.state {
 	case ateapiv1.ActorState_ACTOR_STATE_RUNNING:
+		if a.frontDead && a.frontHang { // the guest accepts the call and never answers: the caller's deadline ends it
+			g.c.mu.Unlock()
+			<-ctx.Done()
+			g.c.mu.Lock()
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		if a.frontDead { // pid 1 exited: the actor still runs and nothing answers
+			// The real router's dataplane (Envoy) answers a failed upstream CONNECT to the worker's atunnel
+			// with this local reply, and a gRPC request gets it as Unavailable.
+			return nil, status.Error(codes.Unavailable, FrontDownMessage)
+		}
 	case ateapiv1.ActorState_ACTOR_STATE_SUSPENDED:
 		g.c.resumes[k]++
 		a.state = ateapiv1.ActorState_ACTOR_STATE_RUNNING
@@ -143,6 +176,12 @@ func (g *guestServer) StartProcess(ctx context.Context, r *ateenvv1alpha.StartPr
 	p := &fproc{id: "p" + itoa(a.nextPID), argv: argv, changed: make(chan struct{}), started: time.Now()}
 	a.procs[p.id] = p
 	g.c.mu.Unlock()
+	a.smu.Lock()
+	if a.lagExits > 0 {
+		a.lagExits--
+		p.lag = a.exitLag
+	}
+	a.smu.Unlock()
 	if d := r.GetTimeout().AsDuration(); d > 0 {
 		time.AfterFunc(d, func() { p.exit(137) })
 	}
@@ -225,7 +264,7 @@ func (g *guestServer) tarc(a *actor, p *fproc, args []string) {
 	p.exit(0)
 }
 
-// untar is `tar -x -f FILE -C DIR`.
+// untar is `tar -x -f - -C DIR`: the archive is the standard input, and tar waits for its end.
 func (g *guestServer) untar(a *actor, p *fproc, args []string) {
 	var file, dir string
 	for i := 0; i+1 < len(args); i++ {
@@ -236,16 +275,37 @@ func (g *guestServer) untar(a *actor, p *fproc, args []string) {
 			dir = args[i+1]
 		}
 	}
-	g.c.mu.Lock()
-	data, ok := a.files[file]
-	g.c.mu.Unlock()
 	fail := func(msg string) {
 		p.update(func() { p.stderr = append(p.stderr, []byte("tar: "+msg+"\n")...) })
 		p.exit(2)
 	}
-	if !ok {
-		fail(file + ": no such file")
+	if file != "-" {
+		fail(file + ": only standard input is supported")
 		return
+	}
+	a.smu.Lock()
+	early := a.tarEarly > 0
+	if early {
+		a.tarEarly--
+	}
+	a.smu.Unlock()
+	if early {
+		fail(dir + ": Cannot open: Permission denied")
+		return
+	}
+	var data []byte
+	for {
+		p.mu.Lock()
+		closed, exited, ch := p.inClose, p.exited, p.changed
+		data = append([]byte(nil), p.stdin...)
+		p.mu.Unlock()
+		if exited {
+			return // killed
+		}
+		if closed {
+			break
+		}
+		<-ch
 	}
 	tr := tar.NewReader(bytes.NewReader(data))
 	for {
@@ -330,19 +390,42 @@ func (g *guestServer) WriteProcessInput(stream ateenvv1alpha.ProcessService_Writ
 			}
 		}
 		p.mu.Lock()
-		exited, closed := p.exited, p.inClose
+		exited, closed, gone := p.exited, p.inClose, p.pipeGone
 		p.mu.Unlock()
 		switch {
 		case exited:
 			return status.Errorf(codes.FailedPrecondition, "process %q has exited", p.id)
 		case closed:
 			return status.Errorf(codes.FailedPrecondition, "stdin of process %q is closed", p.id)
+		case gone && len(req.GetData()) > 0:
+			// The real guest between cmd.Wait and its mark of the exit: the pipe is closed already.
+			return status.Error(codes.Internal, "writing stdin: write |1: file already closed")
+		case gone && req.GetClose():
+			// Its CloseInput marks stdin closed first, then the close of the pipe fails.
+			p.update(func() { p.inClose = true })
+			return status.Error(codes.Internal, "closing stdin: close |1: file already closed")
 		}
 		if d := req.GetData(); len(d) > 0 {
 			p.update(func() { p.stdin = append(p.stdin, d...) })
 			total += int64(len(d))
 		}
 		if req.GetClose() {
+			a.smu.Lock()
+			fail := a.failWrite > 0 && p.argv[0] == "tar"
+			if fail {
+				a.failWrite--
+			}
+			failClose := !fail && a.failClose > 0
+			if failClose {
+				a.failClose--
+			}
+			a.smu.Unlock()
+			if failClose {
+				return status.Error(codes.Unavailable, "the stream broke at close")
+			}
+			if fail {
+				return status.Error(codes.Unavailable, "the stream broke before close")
+			}
 			p.update(func() { p.inClose = true })
 		}
 	}
@@ -412,67 +495,4 @@ func (g *guestServer) StreamProcessOutput(r *ateenvv1alpha.StreamProcessOutputRe
 			}
 		}
 	}
-}
-
-func (g *guestServer) WriteFile(stream ateenvv1alpha.FileSystemService_WriteFileServer) error {
-	a, err := g.target(stream.Context(), "WriteFile")
-	if err != nil {
-		return err
-	}
-	var (
-		name string
-		buf  []byte
-	)
-	for {
-		req, err := stream.Recv()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err // a cancelled stream stores nothing
-		}
-		if name == "" {
-			if name = req.GetPath(); name == "" {
-				return status.Error(codes.InvalidArgument, "file path cannot be empty")
-			}
-		}
-		buf = append(buf, req.GetChunk()...)
-	}
-	if name == "" {
-		return status.Error(codes.InvalidArgument, "no file data received")
-	}
-	a.smu.Lock()
-	fail := a.failWrite > 0
-	if fail {
-		a.failWrite--
-	}
-	a.smu.Unlock()
-	if fail {
-		return status.Error(codes.Unavailable, "the guest daemon is not listening yet")
-	}
-	g.c.mu.Lock()
-	a.files[path.Clean(name)] = buf
-	g.c.mu.Unlock()
-	return stream.SendAndClose(&ateenvv1alpha.WriteFileResponse{BytesWritten: int64(len(buf))})
-}
-
-func (g *guestServer) ReadFile(r *ateenvv1alpha.ReadFileRequest, stream ateenvv1alpha.FileSystemService_ReadFileServer) error {
-	a, err := g.target(stream.Context(), "ReadFile")
-	if err != nil {
-		return err
-	}
-	g.c.mu.Lock()
-	b, ok := a.files[path.Clean(r.GetPath())]
-	g.c.mu.Unlock()
-	if !ok {
-		return status.Errorf(codes.NotFound, "file %q not found", r.GetPath())
-	}
-	for len(b) > 0 {
-		n := min(len(b), outputChunk)
-		if err := stream.Send(&ateenvv1alpha.ReadFileResponse{Chunk: b[:n]}); err != nil {
-			return err
-		}
-		b = b[n:]
-	}
-	return nil
 }

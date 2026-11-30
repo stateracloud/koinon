@@ -78,6 +78,36 @@ done
 printf '```sh e1=page\necho page\n```\n' >"$work/page.md"
 is "E1_DOC is ignored" "first second" "$(E1_DOC=$work/page.md E1_FILE=$work/cmds.e1 "$e1" names | tr '\n' ' ' | sed 's/ $//')"
 
+# The release block of the backup guide (issue #1559): a chart-held install (restoreHold=true) is released by
+# `helm upgrade --set restoreHold=false`, never by `set env`; a hold set with `set env` is released by `set env`.
+mkdir "$work/bin"
+cat >"$work/bin/helm" <<'X'
+#!/bin/sh
+if [ "$1 $2 $3" = "-n koinon get" ]; then [ -z "$FAKE_HELM_FAIL" ] || exit 1; printf 'COMPUTED VALUES:\nrestoreHold: %s\n' "$FAKE_HOLD"; exit 0; fi
+echo "helm $*" >>"$FAKE_LOG"
+X
+cat >"$work/bin/kubectl" <<'X'
+#!/bin/sh
+echo "kubectl $*" >>"$FAKE_LOG"
+X
+chmod +x "$work/bin/helm" "$work/bin/kubectl"
+release() { # release <restoreHold value> [CHART]
+  : >"$work/fake.log"
+  PATH="$work/bin:$PATH" FAKE_LOG=$work/fake.log FAKE_HOLD=$1 CHART=${2:-} \
+    E1_FILE=$here/../test/e2e/commands/backup-restore.e1 "$e1" run release >/dev/null 2>&1 || return 1
+}
+release true charts/koinon || bad "release of a chart-held install fails"
+if grep -q 'helm upgrade koinon charts/koinon .*--set restoreHold=false' "$work/fake.log" && grep -q 'set env .*KOINON_RESTORE_HOLD-' "$work/fake.log"; then
+  ok "release upgrades a chart-held install with restoreHold=false and also clears set env"
+else bad "release upgrades a chart-held install with restoreHold=false"; fi
+if FAKE_HELM_FAIL=1 release false; then bad "release stops when helm get values fails"; else ok "release stops when helm get values fails"; fi
+if grep -q 'set env' "$work/fake.log"; then bad "failed helm get values runs no set env"; else ok "failed helm get values runs no set env"; fi
+if release true ""; then bad "release of a chart-held install without CHART fails"; else ok "release of a chart-held install without CHART fails"; fi
+release false || bad "release of a set-env hold fails"
+if grep -q 'set env .*KOINON_RESTORE_HOLD-' "$work/fake.log" && ! grep -q 'helm upgrade' "$work/fake.log"; then
+  ok "release clears a set-env hold with set env"
+else bad "release clears a set-env hold with set env"; fi
+
 # The checked-in command files: names, and every block is valid shell.
 for f in "$here"/../test/e2e/commands/*.e1; do
   n=$(E1_FILE=$f "$e1" names | wc -l | tr -d ' ')

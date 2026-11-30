@@ -14,8 +14,10 @@ import (
 )
 
 const (
-	codeNotFound      = codes.NotFound
-	codeAlreadyExists = codes.AlreadyExists
+	codeNotFound           = codes.NotFound
+	codeAlreadyExists      = codes.AlreadyExists
+	codeAborted            = codes.Aborted
+	codeFailedPrecondition = codes.FailedPrecondition
 )
 
 func isCode(err error, c codes.Code) bool { return err != nil && status.Code(err) == c }
@@ -90,6 +92,9 @@ type Observation struct {
 // actor, and is safe to call while the actor is suspended. A crashed actor's message goes through
 // [execution.ClassifySandboxWait], so an image that cannot be pulled is image_pull and not unknown.
 func (d *Driver) Observe(ctx context.Context, workspace, name string) (Observation, error) {
+	if err := d.owned("Observe", workspace); err != nil {
+		return Observation{}, err
+	}
 	actor, err := d.control.GetActor(ctx, &ateapiv1.GetActorRequest{Actor: ref(workspace, name)})
 	if err != nil {
 		if isCode(err, codeNotFound) {

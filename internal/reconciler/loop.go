@@ -125,6 +125,8 @@ func (r *Reconciler) lead(ctx context.Context) (led bool, _ error) {
 	}
 	r.log.Info("reconciler is leading", "waited", time.Since(start).Round(time.Millisecond),
 		"resync", r.cfg.ResyncInterval, "idle_timeout", r.cfg.IdleTimeout, "term", term)
+	// Registered first, so it runs last: after the work queue stops, no front check adds a mark.
+	defer r.endLeadFleet()
 
 	lctx, cancel := context.WithCancelCause(ctx)
 	// A refused term ends the whole lead, as a lost lock connection does: a newer leader works now.
@@ -175,6 +177,10 @@ func (r *Reconciler) lead(ctx context.Context) (led bool, _ error) {
 	fctx := gateway.WithFence(lctx, fence)
 	// The remote agent health check runs while this replica leads, so one replica reads each card.
 	safego.Go(lctx, r.log, "remote-agent-checker", func(ctx context.Context) { r.RunRemoteAgentChecker(ctx) })
+	// The clean-up of the legacy atespaces runs only inside this lead: the lock keeps every other reconciler,
+	// of any release, from creating an actor there (legacycleanup.go). It never delays a pass. It gets fctx:
+	// every call deletes, so it checks the fence first (gateway/fence.go, issue 635).
+	safego.Go(fctx, r.log, "legacy-atespace-cleanup", func(ctx context.Context) { r.RunLegacyCleanup(ctx) })
 
 	for {
 		pctx, pcancel := context.WithTimeout(fctx, passTimeout)

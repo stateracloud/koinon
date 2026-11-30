@@ -44,6 +44,11 @@ data:
       # agentgateway (ADR 0097 decision 5, #1239).
       mcpUrl: http://{{ include "koinon.mcpGatewayHost" . }}:{{ int .Values.gateway.mcp.koinon.port }}
       {{- end }}
+      {{- if eq (include "koinon.substrate" .) "true" }}
+      # koinon-gateway's model listener as sandboxes reach it. On Substrate (which needs gateway.model.driver=koinon) the
+      # agents' model calls go there, and the driver adds the actor JWT for the model audience on that host and port (issue #1489).
+      modelUrl: {{ include "koinon.modelGatewayURL" . }}
+      {{- end }}
       {{- else }}
       # Koinon's own Gateway; the controller names the proxy's Service after it.
       name: {{ include "koinon.componentName" (list . "gateway") }}
@@ -58,12 +63,13 @@ data:
       providerKeysDir: /secrets/providers
       {{- end }}
     execution:
-      driver: {{ .Values.execution.driver }}
+      driver: {{ include "koinon.driver" . }}
       {{- if eq (include "koinon.substrate" .) "true" }}
       substrate:
         controlAddress: {{ .Values.execution.substrate.controlAddress | quote }}
         routerAddress: {{ .Values.execution.substrate.routerAddress | quote }}
         allowUnhardened: {{ .Values.execution.substrate.allowUnhardened | default false }}
+        goldenSnapshots: {{ .Values.execution.substrate.goldenSnapshots | default false }}
         {{- with .Values.execution.substrate.defaultTier }}
         defaultTier: {{ . | quote }}
         {{- end }}
@@ -88,10 +94,13 @@ data:
         provisioner:
           url: {{ printf "http://%s.%s.svc:%d" (include "koinon.componentName" (list . "provisioner")) .Release.Namespace (int .Values.execution.substrate.provisioner.port) | quote }}
           tokenFile: {{ printf "%s/token" (include "koinon.provisionerTokenDir" .) | quote }}
+        # The clean-up of the legacy kw-<hex> atespaces (issue #1563, ADR 0128 decision 6). The grace after each new
+        # leader outlasts the drain of an old koinon-agentd (drainDeadlineSeconds) plus 30 s, with a margin.
+        legacyCleanup:
+          holdAfter: {{ .Values.execution.substrate.legacyCleanup.holdAfter | default "168h" | quote }}
+          grace: {{ printf "%ds" (add (int (.Values.agentd.drainDeadlineSeconds | default 300)) 60) | quote }}
         {{- end }}
-        {{- if .Values.execution.substrate.caSecret }}
         caFile: /etc/koinon/substrate-ca/ca.crt
-        {{- end }}
         serverName: {{ .Values.execution.substrate.serverName | quote }}
       {{- end }}
     openshell:
@@ -109,19 +118,19 @@ data:
       binding: {{ include "koinon.recoveryPolicyName" . | quote }}
     {{- end }}
     sandboxObserver:
-      enabled: {{ .Values.sandboxObserver.enabled }}
-      {{- if .Values.sandboxObserver.enabled }}
+      enabled: {{ include "koinon.featureOn" (list $ "sandboxObserver") }}
+      {{- if eq (include "koinon.featureOn" (list $ "sandboxObserver")) "true" }}
       clusterRole: {{ include "koinon.observerRole" . }}
       serviceAccount: {{ include "koinon.componentName" (list . "reconciler") }}
       {{- end }}
     sandboxNetworkPolicy:
-      enabled: {{ .Values.sandboxNetworkPolicy.enabled }}
-      {{- if .Values.sandboxNetworkPolicy.enabled }}
+      enabled: {{ include "koinon.featureOn" (list $ "sandboxNetworkPolicy") }}
+      {{- if eq (include "koinon.featureOn" (list $ "sandboxNetworkPolicy")) "true" }}
       name: {{ include "koinon.sandboxDefaultDeny" . | quote }}
       {{- end }}
     sandboxLimitRange:
-      enabled: {{ .Values.sandboxLimitRange.enabled }}
-      {{- if .Values.sandboxLimitRange.enabled }}
+      enabled: {{ include "koinon.featureOn" (list $ "sandboxLimitRange") }}
+      {{- if eq (include "koinon.featureOn" (list $ "sandboxLimitRange")) "true" }}
       name: {{ include "koinon.sandboxLimitRange" . | quote }}
       {{- end }}
     reconciler:

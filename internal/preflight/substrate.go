@@ -125,6 +125,11 @@ type SubstrateConfig struct {
 	// GVisor is true when the gVisor sandbox class is in use: the nodes need user namespaces. NodeSelector
 	// picks the nodes that are probed.
 	GVisor bool
+	// TrustBundleCA is true when Koinon's pods verify ateapi's certificate against the ClusterTrustBundle of the
+	// servicedns signer (the chart default, execution.substrate.caSecret empty; issue #1551). The check then needs
+	// a live bundle with a certificate: without it every ateapi call of the reconciler, agentd and the provisioner
+	// fails TLS. False skips the check (a caSecret names the CA).
+	TrustBundleCA bool
 	// ExpectedIssuer is the issuer the installer passes to ate-setup (--ateapi-expected-jwt-issuer). Empty
 	// means ate-setup reads the issuer from the API server's discovery document, as the probe does.
 	ExpectedIssuer string
@@ -246,6 +251,9 @@ func (c *Checker) runSubstrate(ctx context.Context) []Result {
 	c.defaultSubstrate()
 	results := c.SubstratePrerequisites(ctx)
 	results = append(results, c.checkSubstrate(ctx), c.checkSubstrateRouter(ctx))
+	if c.Config.Substrate.TrustBundleCA {
+		results = append(results, c.checkSubstrateCA(ctx))
+	}
 	results = append(results, c.checkWorkerPools(ctx)...)
 	if c.Config.PostgresMode == project.PostgresCNPG {
 		results = append(results, c.checkCNPG(ctx))
@@ -302,7 +310,7 @@ func (c *Checker) SubstrateProbePrerequisites(ctx context.Context) []Result {
 	if c.Config.Substrate.VMTier {
 		results = append(results, c.checkSubstrateDevices(ctx))
 	}
-	results = append(results, c.checkUserNamespaces(ctx))
+	results = append(results, c.checkUserNamespaces(ctx), c.checkAteFS(ctx))
 	return append(results, c.checkIssuer(ctx))
 }
 
@@ -450,6 +458,42 @@ func (c *Checker) checkSubstrateRouter(ctx context.Context) Result {
 		}
 	}
 	return Result{Check: check, Status: Pass, Message: "router allows " + strings.Join(want, ", ")}
+}
+
+// SubstrateCASigner and SubstrateCABundleLabel select the ClusterTrustBundle that holds the roots of the servicedns
+// signer, which signs the serving certificate of ateapi and of the router (Substrate v1.0.1
+// cmd/podcertcontroller/internal/servicednssigner/servicednssigner.go Name; label cmd/atecontroller/internal/controllers/workerpool_apply.go).
+// The chart mounts the same bundle (koinon.substrateCAVolumeSource).
+const (
+	SubstrateCASigner      = "servicedns.podcert.ate.dev/identity"
+	SubstrateCABundleLabel = "podcert.ate.dev/canarying=live"
+)
+
+// checkSubstrateCA fails when the live ClusterTrustBundle of the servicedns signer is missing or holds no
+// certificate: the projected volume of the reconciler, agentd and the provisioner would then hold no ca.crt.
+func (c *Checker) checkSubstrateCA(ctx context.Context) Result {
+	const check = "Substrate API trust"
+	dctx, cancel := c.callCtx(ctx)
+	defer cancel()
+	list, err := c.Kube.CertificatesV1().ClusterTrustBundles().List(dctx, metav1.ListOptions{LabelSelector: SubstrateCABundleLabel})
+	if err != nil {
+		return apiFailure(check, "ClusterTrustBundles", err)
+	}
+	pool := x509.NewCertPool()
+	n := 0
+	for i := range list.Items {
+		if list.Items[i].Spec.SignerName == SubstrateCASigner && pool.AppendCertsFromPEM([]byte(list.Items[i].Spec.TrustBundle)) {
+			n++
+		}
+	}
+	if n == 0 {
+		return Result{
+			Check: check, Status: Fail,
+			Message: fmt.Sprintf("no ClusterTrustBundle of signer %s with label %s holds a certificate: the pods that call ateapi cannot verify its certificate", SubstrateCASigner, SubstrateCABundleLabel),
+			Fix:     "install Agent Substrate (its pod certificate controller publishes the bundle), or set execution.substrate.caSecret to a Secret with ca.crt; " + substrateInstallDoc,
+		}
+	}
+	return Result{Check: check, Status: Pass, Message: fmt.Sprintf("%d live ClusterTrustBundle(s) of %s hold the roots that verify ateapi", n, SubstrateCASigner)}
 }
 
 // routerAllowedIDs are the SPIFFE IDs of the router's allow-list flag, in its command and arguments.

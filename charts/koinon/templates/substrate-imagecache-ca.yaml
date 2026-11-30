@@ -11,6 +11,12 @@ This hook Job fills the ConfigMap ("koinon-api imagecache-ca"):
 - It stamps a hash of the certificates on the pod template of atelet (the CA) and of the cache (the certificate and the
   CA). A rotated CA or leaf rolls both pods on the next helm upgrade: a pod reads its roots and its certificate at start.
   Helm and kubectl never write the stamp, so their next apply keeps it and does not restart the pods again.
+Owner (issue #1558): the ConfigMap is one object of the Substrate namespace, so one install owns it. The Job writes
+"koinon.dev/install-owner: <release namespace>/<release name>" on it and refuses, before it changes anything, a ConfigMap
+that another install owns, with a message that names that install. A ConfigMap without the annotation (made by an
+earlier chart) is adopted. This check runs only where hooks run: not under helm template and not under a plain kubectl
+apply. The WorkerPool and the worker Namespace are single-owner through Helm's own ownership check (an object of another
+release is refused at install).
 Order: the installer runs before helm install (atelet exists), ensure-secrets (weight -15) made the Secret, this Job
 (weight -14) publishes. The Job fails with the way out when atelet does not exist or has no trust patch.
 The Role in the Substrate namespace can only touch the one ConfigMap, create ConfigMaps and patch the atelet DaemonSet.
@@ -142,6 +148,7 @@ spec:
             - {{ printf "--tls-secret=%s" (include "koinon.imageCache.tlsSecret" .) | quote }}
             - {{ printf "--substrate-namespace=%s" $sub | quote }}
             - {{ printf "--cache-deployment=%s" (include "koinon.imageCache.name" .) | quote }}
+            - {{ printf "--owner=%s/%s" .Release.Namespace .Release.Name | quote }}
           env:
             - name: POD_NAMESPACE
               valueFrom:

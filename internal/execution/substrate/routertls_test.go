@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,9 +25,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
@@ -131,6 +132,29 @@ func startRouter(serving []byte, clientCA *pki, allowed ...string) *fakeRouter {
 	return r
 }
 
+// startControl starts a fake control API (ateapi) that serves health and asks for no client certificate: the
+// control connection authenticates with a token, so the server certificate check is all that a spec of
+// ControlCredentials needs, and a completed call proves the handshake and the RPC.
+func startControl(serving []byte) *fakeRouter {
+	r := &fakeRouter{lis: bufconn.Listen(1 << 16), allowed: map[string]bool{}}
+	cert, err := tlsKeyPair(serving)
+	Expect(err).NotTo(HaveOccurred())
+	srv := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})),
+		// seen holds the :authority of each call, to prove which name the channel sends.
+		grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+			md, _ := metadata.FromIncomingContext(ctx)
+			r.mu.Lock()
+			r.seen = append(r.seen, strings.Join(md.Get(":authority"), ","))
+			r.mu.Unlock()
+			return h(ctx, req)
+		}))
+	healthpb.RegisterHealthServer(srv, health.NewServer())
+	go func() { _ = srv.Serve(r.lis) }()
+	DeferCleanup(srv.Stop)
+	return r
+}
+
 func (r *fakeRouter) lastSeen() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -142,7 +166,12 @@ func (r *fakeRouter) lastSeen() string {
 
 // call opens a new connection with creds and makes one call.
 func (r *fakeRouter) call(ctx context.Context, creds credentials.TransportCredentials) error {
-	conn, err := grpc.NewClient("passthrough:///router",
+	return r.callAt(ctx, "passthrough:///router", creds)
+}
+
+// callAt calls the fake through a channel to target, so the authority of the channel is the address in target.
+func (r *fakeRouter) callAt(ctx context.Context, target string, creds credentials.TransportCredentials) error {
+	conn, err := grpc.NewClient(target,
 		grpc.WithTransportCredentials(creds),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return r.lis.DialContext(ctx) }))
 	Expect(err).NotTo(HaveOccurred())
@@ -178,7 +207,8 @@ func startFakeControl() (*fakeate.Cluster, *grpc.ClientConn) {
 func testConfig(guestReady time.Duration) substrate.Config {
 	return substrate.Config{
 		PollInterval: 5 * time.Millisecond, GuestReadyTimeout: guestReady, DrainTimeout: 200 * time.Millisecond,
-		DefaultTier: harness.TierDev, GuestSigner: fakeate.Signer(),
+		DefaultTier: harness.TierDev, GuestSigner: fakeate.Signer(), GatewayRoutes: gatewayRoutes,
+		ActorNames: fakeate.NewActorNames(),
 	}
 }
 
@@ -287,24 +317,135 @@ var _ = Describe("the router connection", func() {
 	})
 })
 
+// The control API (ateapi) connection reads its CA file again, so a root rotation of the servicedns signer (the
+// ClusterTrustBundle the chart mounts, issue #1551) needs no restart.
+var _ = Describe("the control API connection", func() {
+	It("trusts the CA file, refuses another CA, and loads the file again after a rotation", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		servers := newPKI("servicedns")
+		r := startControl(servers.server(routerName))
+		caFile := write(dir, "ca.crt", servers.pem)
+		c, err := substrate.ControlCredentials(routerName, caFile)
+		Expect(err).NotTo(HaveOccurred())
+		// The fake asks for no client certificate, so a completed health call proves trust in the server certificate.
+		Expect(r.call(ctx, c)).To(Succeed())
+
+		rogue, err := substrate.ControlCredentials(routerName, write(dir, "rogue.crt", newPKI("rogue").pem))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.call(ctx, rogue)).To(MatchError(ContainSubstring("x509")))
+
+		// The signer rotates: a new root issues the serving certificate and the kubelet adds it to the file.
+		newServers := newPKI("servicedns-2")
+		r2 := startControl(newServers.server(routerName))
+		Expect(r2.call(ctx, c)).To(MatchError(ContainSubstring("x509")))
+		Expect(os.Remove(caFile)).To(Succeed())
+		write(dir, "ca.crt", append(append([]byte{}, servers.pem...), newServers.pem...))
+		Expect(r2.call(ctx, c)).To(Succeed())
+	})
+
+	It("checks the host of the channel authority without its port when no server name is set", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		servers := newPKI("servicedns")
+		r := startControl(servers.server(routerName))
+		c, err := substrate.ControlCredentials("", write(dir, "ca.crt", servers.pem))
+		Expect(err).NotTo(HaveOccurred())
+		// The chart default: ControlAddr "api.ate-system.svc:443" and no serverName.
+		Expect(r.callAt(ctx, "passthrough:///"+routerName+":443", c)).To(Succeed())
+		// A name that the certificate does not carry still fails.
+		Expect(r.callAt(ctx, "passthrough:///wrong.ate-system.svc:443", c)).To(MatchError(ContainSubstring("x509")))
+	})
+
+	It("checks a set server name instead of the authority and reports it as the channel authority", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		servers := newPKI("servicedns")
+		r := startControl(servers.server(routerName))
+		caFile := write(dir, "ca.crt", servers.pem)
+		c, err := substrate.ControlCredentials(routerName, caFile)
+		Expect(err).NotTo(HaveOccurred())
+		// A set name is the authority of the channel (grpc.WithAuthority), whatever address the channel dials.
+		conn, err := substrate.DialControlConn(substrate.Endpoint{ControlAddr: "passthrough:///10.0.0.1:443", ServerName: routerName, CAFile: caFile},
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return r.lis.DialContext(ctx) }))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
+		_, err = healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.lastSeen()).To(Equal(routerName))
+		Expect(r.callAt(ctx, "passthrough:///10.0.0.1:443", c)).To(Succeed())
+
+		wrong, err := substrate.ControlCredentials("wrong.ate-system.svc", caFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.callAt(ctx, "passthrough:///"+routerName+":443", wrong)).To(MatchError(ContainSubstring("x509")))
+	})
+
+	It("fails at dial time on a missing or malformed CA file", func() {
+		dir := GinkgoT().TempDir()
+		_, err := substrate.ControlCredentials("", filepath.Join(dir, "missing.crt"))
+		Expect(err).To(HaveOccurred())
+		_, err = substrate.ControlCredentials("", write(dir, "junk.crt", []byte("junk")))
+		Expect(err).To(MatchError(ContainSubstring("no certificates")))
+	})
+})
+
 var _ = Describe("a router that cannot be reached", func() {
-	It("fails an Exec at once with ErrUnreachable and the dial error, not after the guest's start-up time", func(ctx SpecContext) {
-		cl, control := startFakeControl()
-		// The router address has no listener: the connection never opens.
-		router, err := grpc.NewClient("127.0.0.1:1", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	const routerName = "atenet-router.ate-system.svc"
+	const agentd = "spiffe://cluster.local/ns/koinon/sa/koinon-agentd"
+
+	// driverOn returns a driver on a router connection of Dial's kind, with an extra dial option.
+	driverOn := func(ctx context.Context, ep substrate.Endpoint, guestReady time.Duration, opts ...grpc.DialOption) *substrate.Driver {
+		_, control := startFakeControl()
+		router, refusal, err := substrate.DialRouter(ep, opts...)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(router.Close)
-		d := substrate.New(control, router, testConfig(30*time.Second))
+		d := substrate.NewWithRouterRefusal(control, router, refusal, testConfig(guestReady))
 		_, err = d.EnsureWorkspace(ctx, ws, nil)
 		Expect(err).NotTo(HaveOccurred())
 		ready(ctx, d, "sb")
+		return d
+	}
+
+	It("keeps ErrUnavailable and retries for a router that refuses the connection, also in a new process", func(ctx SpecContext) {
+		servers := newPKI("servicedns")
+		dir := GinkgoT().TempDir()
+		// The router address has no listener: the connection never opens (an outage, not an install error).
+		d := driverOn(ctx, substrate.Endpoint{
+			RouterAddr: "127.0.0.1:1", RouterServerName: routerName, RouterCAFile: write(dir, "ca.pem", servers.pem),
+		}, 600*time.Millisecond)
 		started := time.Now()
-		_, err = d.Exec(ctx, ws, "sb", execution.ExecRequest{Command: []string{"true"}})
+		_, err := d.Exec(ctx, ws, "sb", execution.ExecRequest{Command: []string{"true"}})
+		Expect(err).To(HaveOccurred())
+		Expect(err).NotTo(MatchError(execution.ErrUnreachable))
+		Expect(err).To(MatchError(execution.ErrUnavailable))
+		Expect(time.Since(started)).To(BeNumerically(">=", 500*time.Millisecond), "the driver waits for the router")
+	})
+
+	It("fails an Exec at once with ErrUnreachable and the TLS error when the router refuses the client certificate", func(ctx SpecContext) {
+		servers, clients, other := newPKI("servicedns"), newPKI("podidentity"), newPKI("another")
+		dir := GinkgoT().TempDir()
+		r := startRouter(servers.server(routerName), clients, agentd)
+		d := driverOn(ctx, substrate.Endpoint{
+			RouterAddr: "passthrough:///router", RouterServerName: routerName,
+			RouterCAFile: write(dir, "ca.pem", servers.pem), RouterCertFile: write(dir, "bundle.pem", other.client(agentd)),
+		}, 30*time.Second, grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return r.lis.DialContext(ctx) }))
+		started := time.Now()
+		_, err := d.Exec(ctx, ws, "sb", execution.ExecRequest{Command: []string{"true"}})
 		Expect(err).To(MatchError(execution.ErrUnreachable))
 		Expect(err).NotTo(MatchError(execution.ErrUnavailable))
-		Expect(err).To(MatchError(ContainSubstring("cannot connect to the atenet router")))
+		Expect(err).To(MatchError(ContainSubstring("tls:")))
 		Expect(time.Since(started)).To(BeNumerically("<", 10*time.Second), "GuestReadyTimeout is 30 s")
-		Expect(cl.Started(ws, "sb")).To(BeEmpty())
+		Expect(r.lastSeen()).To(BeEmpty(), "no call reached the router")
+	})
+
+	It("fails an Exec at once with ErrUnreachable when the driver does not trust the router certificate", func(ctx SpecContext) {
+		servers, clients := newPKI("servicedns"), newPKI("podidentity")
+		dir := GinkgoT().TempDir()
+		r := startRouter(servers.server(routerName), clients, agentd)
+		d := driverOn(ctx, substrate.Endpoint{
+			RouterAddr: "passthrough:///router", RouterServerName: routerName,
+			RouterCAFile: write(dir, "ca.pem", newPKI("rogue").pem), RouterCertFile: write(dir, "bundle.pem", clients.client(agentd)),
+		}, 30*time.Second, grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return r.lis.DialContext(ctx) }))
+		_, err := d.Exec(ctx, ws, "sb", execution.ExecRequest{Command: []string{"true"}})
+		Expect(err).To(MatchError(execution.ErrUnreachable))
+		Expect(err).To(MatchError(ContainSubstring("x509")))
 	})
 
 	It("keeps ErrUnavailable for a router that served a call and then went away", func(ctx SpecContext) {

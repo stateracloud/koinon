@@ -19,6 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/metrics"
 	"github.com/stateracloud/koinon/internal/project"
+	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 )
@@ -63,9 +64,12 @@ var configKeys = map[string]string{ //nolint:gosec // flag and config key names,
 	"substrate-token-file":                 "execution.substrate.tokenFile",
 	"substrate-provisioner-url":            "execution.substrate.provisioner.url",
 	"substrate-provisioner-token-file":     "execution.substrate.provisioner.tokenFile",
+	"legacy-cleanup-hold":                  "execution.substrate.legacyCleanup.holdAfter",
+	"legacy-cleanup-grace":                 "execution.substrate.legacyCleanup.grace",
 	"substrate-guest-key-file":             "execution.substrate.guestKeyFile",
 	"substrate-runtime-class-tiers":        "execution.substrate.runtimeClassTiers",
 	"substrate-default-tier":               "execution.substrate.defaultTier",
+	"substrate-golden-snapshots":           "execution.substrate.goldenSnapshots",
 	"substrate-image-mirrors":              "execution.substrate.imageMirrors",
 	"substrate-image-registry":             "execution.substrate.imageRegistry",
 	"substrate-snapshot-endpoint":          "execution.substrate.snapshotStore.endpoint",
@@ -89,6 +93,7 @@ var configKeys = map[string]string{ //nolint:gosec // flag and config key names,
 	"gateway-mode":                         "gateway.mode",
 	"gateway-url":                          "gateway.url",
 	"gateway-mcp-url":                      "gateway.mcpUrl",
+	"gateway-model-url":                    "gateway.modelUrl",
 	"gateway-config-map":                   "gateway.configMap",
 	"gateway-deployment":                   "gateway.deployment",
 	"gateway-stats-url":                    "gateway.statsUrl",
@@ -163,7 +168,7 @@ func (c *config) finish(v *viper.Viper) error {
 	// An empty value (the chart renders an unset one that way) takes the default.
 	orDefault(&c.openshellGateway, execution.DefaultGatewayID)
 	// An empty value (the chart renders an unset one that way) takes the default driver.
-	orDefault(&c.execution.Driver, cli.DriverOpenShell)
+	orDefault(&c.execution.Driver, cli.DriverSubstrate)
 	c.execution.OpenShell = cli.OpenShell{Address: c.openshellAddress, TLSDir: c.openshellTLSDir}
 	c.execution.Owner = c.installMark
 	if err := c.execution.Validate(c.openshellAddress); err != nil {
@@ -185,6 +190,14 @@ func (c *config) finish(v *viper.Viper) error {
 				return fmt.Errorf("%s acts on OpenShell's namespaces and needs --execution-driver=openshell", flag)
 			}
 		}
+		// Every actor's egress policy allows the gateway URLs and nothing else (issue #1444): refuse at
+		// start a URL that the policy cannot carry, not at the first sandbox.
+		if _, _, err := c.substrateGatewayRoutes(); err != nil {
+			return err
+		}
+	}
+	if c.legacyHold < 0 || c.legacyGrace < 0 {
+		return errors.New("--legacy-cleanup-hold and --legacy-cleanup-grace must not be negative (a hold of 0 deletes an old atespace as soon as no row and no unfinished run from before needs it)")
 	}
 	if err := catalog.ValidateClusterDomain(c.clusterDomain); err != nil {
 		return fmt.Errorf("--cluster-domain: %w", err)
@@ -292,6 +305,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	c.gatewayMode = project.GatewayStandalone
 	fs.Var(&c.gatewayMode, "gateway-mode", "standalone or kubernetes")
 	fs.StringVar(&c.gatewayURL, "gateway-url", "", "agentgateway's LLM listener URL as sandboxes reach it; the reconciler also sends its reload probe there")
+	fs.StringVar(&c.gatewayModelURL, "gateway-model-url", "", "koinon-gateway's model listener URL as sandboxes reach it (gateway.model.driver=koinon); required with --execution-driver=substrate, where agent model calls go there and the listener checks the actor JWT (issue #1489)")
 	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "koinon-gateway's MCP listener URL as sandboxes reach it (gateway.mcp.driver=koinon): agent sandboxes may send /mcp there and not to agentgateway, and the MCP prober lists tools there; empty: agentgateway serves /mcp")
 	fs.StringVar(&c.gatewayConfigMap, "gateway-config-map", "", "ConfigMap holding the standalone agentgateway config; created when missing")
 	fs.StringVar(&c.gatewayDeployment, "gateway-deployment", "", "standalone agentgateway Deployment that owns the ConfigMap when the reconciler creates it")
@@ -322,6 +336,10 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.keySettle, "provider-key-settle", 0,
 		"how long to wait after writing a new provider key file before applying a gateway config that names it (default 90s in standalone mode: kubelet updates a mounted Secret within about a minute; 2s in kubernetes mode: the controller reads the Secret through the API)")
 	fs.DurationVar(&c.archiveAfter, "archive-after", 0, "archive a sandbox (delete it and its volume, home checkpointed) after this long stopped (default 168h; negative turns it off; needs checkpoints)")
+	fs.DurationVar(&c.legacyHold, "legacy-cleanup-hold", reconciler.DefaultLegacyHold,
+		"how long a legacy kw-<hex> atespace stays after no row names it, so an operator can copy an old home out (issue #1563); 0 turns the hold off and must be set explicitly")
+	fs.DurationVar(&c.legacyGrace, "legacy-cleanup-grace", 0,
+		"wait after the start of a lead before the first legacy atespace call; set it longer than koinon-agentd's drain deadline plus 30s (default 6m)")
 	fs.DurationVar(&c.idleTimeout, "idle-timeout", 0, "stop a sandbox after this long without an active run (default 10m)")
 	fs.DurationVar(&c.parkWarm, "park-warm", 0, "keep a sandbox up this long after its run parked on a2a or input_required (default 15m)")
 	fs.IntVar(&c.keepWarmPerOrg, "keep-warm-per-org", 0, "keep-warm sandboxes an org may have (default 0: none; a negative value grants none too)")

@@ -5,7 +5,6 @@ package substrate
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -22,7 +21,8 @@ import (
 // router (TLS on 443 with a client certificate: the router serves no plain listener and allows a client
 // by the SPIFFE ID of its certificate, ADR 0119 amendment, issue #1446).
 type Endpoint struct {
-	// ControlAddr is ateapi's host:port, for example api.ate-system.svc.cluster.local:443.
+	// ControlAddr is ateapi's host:port, for example api.ate-system.svc:443 (the
+	// ateapi certificate names that host only).
 	ControlAddr string
 	// RouterAddr is the router's host:port, for example atenet-router.ate-system.svc:443.
 	RouterAddr string
@@ -36,7 +36,8 @@ type Endpoint struct {
 	// key and the chain (credential-bundle.pem of a podCertificate volume), read again when it changes.
 	// Empty sends none, which the router refuses: only a binary that makes no router call leaves it empty.
 	RouterCertFile string
-	// CAFile is the CA that signed ateapi's certificate. Empty uses the system roots.
+	// CAFile is the CA that signed ateapi's certificate (the chart mounts the servicedns signer's ClusterTrustBundle).
+	// It is read again when it changes. Empty uses the system roots.
 	CAFile string
 	// ServerName overrides the name checked against ateapi's certificate.
 	ServerName string
@@ -59,19 +60,19 @@ func dialControlConn(ep Endpoint, opts ...grpc.DialOption) (*grpc.ClientConn, er
 	if ep.ControlAddr == "" {
 		return nil, errors.New("substrate: ControlAddr is required")
 	}
-	tlsCfg := &tls.Config{ServerName: ep.ServerName, MinVersion: tls.VersionTLS12}
+	// With a CA file the roots are read again when the file changes (the chart mounts a ClusterTrustBundle there).
+	creds := credentials.NewTLS(&tls.Config{ServerName: ep.ServerName, MinVersion: tls.VersionTLS12})
 	if ep.CAFile != "" {
-		ca, err := os.ReadFile(ep.CAFile)
-		if err != nil {
-			return nil, fmt.Errorf("substrate: read CA: %w", err)
+		var err error
+		if creds, err = controlCredentials(ep.ServerName, ep.CAFile); err != nil {
+			return nil, err
 		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(ca) {
-			return nil, fmt.Errorf("substrate: no certificates in %s", ep.CAFile)
-		}
-		tlsCfg.RootCAs = pool
 	}
-	copts := append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg))}, opts...)
+	copts := append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)
+	if ep.CAFile != "" && ep.ServerName != "" {
+		// A set name is the authority of the channel; the handshake checks the certificate against it too.
+		copts = append(copts, grpc.WithAuthority(ep.ServerName))
+	}
 	if ep.BearerTokenFile != "" {
 		copts = append(copts, grpc.WithPerRPCCredentials(fileToken{path: ep.BearerTokenFile}))
 	}
@@ -91,20 +92,30 @@ func Dial(ep Endpoint, cfg Config, opts ...grpc.DialOption) (*Driver, error) {
 	if err != nil {
 		return nil, err
 	}
-	creds, err := routerCredentials(ep)
+	router, refusal, err := dialRouter(ep, opts...)
 	if err != nil {
 		_ = control.Close()
 		return nil, err
 	}
+	d := New(control, router, cfg)
+	d.routerRefusal = refusal
+	d.closers = []io.Closer{control, router}
+	return d, nil
+}
+
+// dialRouter connects to the atenet router. The second result returns the identity refusal that a router
+// call error carries, or nil.
+func dialRouter(ep Endpoint, opts ...grpc.DialOption) (*grpc.ClientConn, func(error) error, error) {
+	creds, err := routerCredentials(ep)
+	if err != nil {
+		return nil, nil, err
+	}
 	ropts := append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)
 	router, err := grpc.NewClient(ep.RouterAddr, ropts...)
 	if err != nil {
-		_ = control.Close()
-		return nil, fmt.Errorf("substrate: connect to %s: %w", ep.RouterAddr, err)
+		return nil, nil, fmt.Errorf("substrate: connect to %s: %w", ep.RouterAddr, err)
 	}
-	d := New(control, router, cfg)
-	d.closers = []io.Closer{control, router}
-	return d, nil
+	return router, creds.(*routerCreds).refused.matches, nil
 }
 
 // fileToken sends the contents of a file as a bearer token.

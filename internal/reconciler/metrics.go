@@ -46,6 +46,7 @@ type Metrics struct {
 	Sandboxes             *prometheus.GaugeVec
 	AgentsHeldBack        prometheus.Gauge
 	SandboxRepairs        prometheus.Counter
+	SandboxRepoints       *prometheus.CounterVec
 	// SandboxCreationsHeld counts creations deferred by an org's creation rate (issue #27). No org label (ADR 0023).
 	SandboxCreationsHeld prometheus.Counter
 	AgentsUnhealthy      prometheus.Counter
@@ -66,6 +67,21 @@ type Metrics struct {
 	// keeps failing makes this grow every probe interval.
 	// No labels: no copy, org or revision is a label (ADR 0023).
 	MCPProbesSkipped prometheus.Counter
+	// FrontBreakerOpen is 1 while the fleet breaker of the front check is open (issue #1481): the guest
+	// fronts are silent on more than one worker, or on a large share of the fleet, so no sandbox is
+	// reverted for a silent front. FrontBreakerTrips counts the openings. No labels: no org, agent,
+	// sandbox or worker is a label (ADR 0023).
+	FrontBreakerOpen  prometheus.Gauge
+	FrontBreakerTrips prometheus.Counter
+	// AtespacesRecreated counts the times the reconciler found an org atespace with a new UID under its recorded
+	// name: it was deleted and made again, and its actors are gone (issue #1548). The reconciler goes on. No
+	// labels: no org is a label (ADR 0023); the log names the org.
+	AtespacesRecreated prometheus.Counter
+	// LegacyAtespaces counts what the clean-up of the legacy atespaces found, by result (issue #1563): deleted, or
+	// left alone as retained (a sandbox row names it), foreign (the policy names another install), unproven (the
+	// policy does not prove this install owns it), and error (a call failed and is retried). One count per org
+	// and result change, not per sweep. No org is a label (ADR 0023); the log names the atespace.
+	LegacyAtespaces *prometheus.CounterVec
 }
 
 // NewMetrics creates the metrics and registers them with reg (nil: not registered, for tests that
@@ -101,6 +117,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		SandboxRepairs: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "koinon_reconciler_sandbox_repairs_total", Help: "Stuck, failed or completed sandboxes deleted to be recreated (ADR 0054).",
 		}),
+		SandboxRepoints: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_reconciler_sandbox_repoints_total",
+			Help: "Sandboxes given a changed spec in place, with the home kept (issue #1482), by result (repointed, refused or resume_failed). A refused repoint goes on with a delete and a restore.",
+		}, []string{"result"}),
 		SandboxCreationsHeld: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "koinon_reconciler_sandbox_creations_held_total", Help: "Reconciler passes that deferred a sandbox creation or start (counted per pass, not per sandbox) because the org was at its sandbox creations per minute (issue #27, ADR 0066).",
 		}),
@@ -126,9 +146,28 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_reconciler_openshell_gateway_id_mismatch",
 			Help: "1 while the OpenShell gateway's gateway_id differs from openshell.gatewayId, so the sandbox admission policies match none of its namespaces and fail open, else 0.",
 		}),
+		FrontBreakerOpen: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "koinon_reconciler_front_breaker_open",
+			Help: "1 while the guest fronts of the sandboxes are silent on more than one worker, or on a large share of the fleet, in one window, so the reconciler reverts no sandbox for a silent front (a router or network failure is the likely cause), else 0.",
+		}),
+		FrontBreakerTrips: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "koinon_reconciler_front_breaker_trips_total",
+			Help: "Times the fleet breaker of the front check opened because guest fronts were silent across the fleet.",
+		}),
+		AtespacesRecreated: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "koinon_reconciler_atespaces_recreated_total",
+			Help: "Times an org's Substrate atespace was found with a new UID under its recorded name (it was deleted and made again; its sandboxes are made again). The reconciler log names the org.",
+		}),
+		LegacyAtespaces: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_reconciler_legacy_atespaces_total",
+			Help: "What the clean-up of the legacy Substrate atespaces (kw-<16 hex>) found, by result: deleted, retained (a sandbox row names it), foreign or unproven (left alone: the access policy does not prove that this install owns it), error (retried).",
+		}, []string{"result"}),
 	}
 	for _, k := range []string{"ok", "error"} {
 		m.Passes.WithLabelValues(k)
+	}
+	for _, k := range []string{legacyResultDeleted, legacyResultRetained, legacyResultForeign, legacyResultUnproven, legacyResultError} {
+		m.LegacyAtespaces.WithLabelValues(k)
 	}
 	for _, k := range []string{
 		errKindDatabase, errKindAgentPrepare, errKindProvider, errKindMCP, errKindSpendLimit,
@@ -146,7 +185,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.PassDuration, m.Passes, m.PassErrors, m.GatewayApply, m.StateRevisions, m.GatewayConfigRejected, m.Sandboxes, m.AgentsHeldBack,
-			m.SandboxRepairs, m.SandboxCreationsHeld, m.AgentsUnhealthy, m.ObserverErrors, m.LimitRangeErrors, m.NetworkPolicyErrors, m.GatewayIDMismatch, m.MCPProbesSkipped)
+			m.SandboxRepairs, m.SandboxRepoints, m.SandboxCreationsHeld, m.AgentsUnhealthy, m.ObserverErrors, m.LimitRangeErrors, m.NetworkPolicyErrors, m.GatewayIDMismatch, m.MCPProbesSkipped,
+			m.FrontBreakerOpen, m.FrontBreakerTrips, m.AtespacesRecreated, m.LegacyAtespaces)
 	}
 	return m
 }

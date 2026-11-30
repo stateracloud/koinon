@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -20,8 +21,8 @@ import (
 	"github.com/stateracloud/koinon/internal/substrateauthz"
 )
 
-// Execution drivers, the values of execution.driver (ADR 0119). OpenShell stays the default until
-// the epic flips it (#1082).
+// Execution drivers, the values of execution.driver (ADR 0119). Substrate is the default since #1093
+// (execution.DefaultDriver); OpenShell stays selectable until #1094 removes it.
 const (
 	DriverOpenShell = "openshell"
 	DriverSubstrate = "substrate"
@@ -56,6 +57,10 @@ type Substrate struct {
 	// substrate driver without it, so no install gets an unhardened guest by accident. Exit condition:
 	// the overlay's microVM and gVisor probe results are recorded on issue #1087; then the flag and chart value are removed.
 	AllowUnhardened bool
+	// GoldenSnapshots turns on Substrate's golden snapshot of each template. Off by default in every
+	// tier (issue #1492): a golden clone copies memory from one sandbox to another, which ADR 0120
+	// section 5.2 forbids, and a golden build holds a pool slot. Setting it is an admin's exception.
+	GoldenSnapshots bool
 	// ImageMirrors are "host=target" entries: the registry host of an actor image and the image source
 	// of the node agent that replaces it (issue #1170). The path, tag and digest are kept.
 	ImageMirrors []string
@@ -75,6 +80,17 @@ type Substrate struct {
 	// turn on the object content digest of every snapshot; without them snapshots fail closed (issue
 	// #1088 slice e). The keys are files, never flags or values.
 	SnapshotStore SnapshotStore
+	// GatewayRoutes are the gateway listeners that the driver writes into the egress policy of every actor
+	// (issue #1444): the model and MCP listeners. Only the reconciler sets them, from its gateway URLs: it is
+	// the only binary that creates, starts or resumes sandboxes, and without routes those calls fail closed.
+	GatewayRoutes []substrate.GatewayRoute
+	// CodeHostEgressRoute is the gateway's egress listener, or nil. The driver adds it to the policy of an
+	// actor whose agent has a code-host grant only (execution.GatewayAccess).
+	CodeHostEgressRoute *substrate.GatewayRoute
+	// ActorNames is the durable ledger of the actor names the driver created (issue #1092). Only the reconciler
+	// sets it, on its database (package actornames): it is the only binary that creates sandboxes, and without a
+	// ledger every create and restore fails closed.
+	ActorNames substrate.ActorNameLedger
 }
 
 // SnapshotStore reaches Substrate's snapshot bucket for the content digest. It only reads, so give it a read-only key (see docs/dev/substrate-install.md).
@@ -122,6 +138,16 @@ func (s Substrate) DriverConfig(logger *slog.Logger) (substrate.Config, error) {
 // checks only that the flag is set, and Dial reads and parses the key.
 func (s Substrate) driverConfig(logger *slog.Logger, readKey bool) (substrate.Config, error) {
 	cfg := substrate.Config{Logger: logger}
+	if len(s.GatewayRoutes) > 0 || s.CodeHostEgressRoute != nil {
+		if err := substrate.ValidateGatewayRoutes(s.GatewayRoutes, s.CodeHostEgressRoute); err != nil {
+			return cfg, fmt.Errorf("substrate egress policy: %w", err)
+		}
+		cfg.GatewayRoutes = slices.Clone(s.GatewayRoutes)
+		if s.CodeHostEgressRoute != nil {
+			e := *s.CodeHostEgressRoute
+			cfg.CodeHostEgressRoute = &e
+		}
+	}
 	if readKey && s.GuestKeyFile != "" {
 		b, err := os.ReadFile(s.GuestKeyFile)
 		if err != nil {
@@ -135,6 +161,8 @@ func (s Substrate) driverConfig(logger *slog.Logger, readKey bool) (substrate.Co
 			return cfg, fmt.Errorf("--substrate-guest-key-file: %w", err)
 		}
 	}
+	cfg.GoldenSnapshots = s.GoldenSnapshots
+	cfg.ActorNames = s.ActorNames
 	if s.SnapshotStore.set() {
 		o, err := s.SnapshotStore.objectStore()
 		if err != nil {
@@ -207,21 +235,21 @@ type Execution struct {
 	Driver    string
 	OpenShell OpenShell
 	Substrate Substrate
-	// Owner is the install mark. OpenShell labels its objects with it; Substrate has no object to
-	// label (an atespace and its actors belong to the install that made the template names).
+	// Owner is the install mark. OpenShell labels its objects with it. Substrate has no label on an atespace, so
+	// the driver puts the mark's hash into the atespace name and refuses an atespace without it (issue #1548).
 	Owner string
 }
 
 // Flags registers the flags that select the driver and reach Substrate. The OpenShell flags stay
 // with each binary, which has its own names for them.
 func (e *Execution) Flags(fs *pflag.FlagSet) {
-	fs.StringVar(&e.Driver, "execution-driver", DriverOpenShell, "execution.driver: openshell or substrate (ADR 0119)")
+	fs.StringVar(&e.Driver, "execution-driver", DriverSubstrate, "execution.driver: openshell or substrate (ADR 0119)")
 	fs.StringVar(&e.Substrate.ControlAddress, "substrate-control-address", "", "Agent Substrate's control API (ateapi) host:port, with --execution-driver=substrate")
 	fs.StringVar(&e.Substrate.RouterAddress, "substrate-router-address", "", "Agent Substrate's atenet router host:port, with --execution-driver=substrate")
 	fs.StringVar(&e.Substrate.RouterCAFile, "substrate-router-ca-file", "", "CA file of the atenet router's serving certificate (the servicedns signer's trust bundle); empty uses --substrate-ca-file. Read again when it changes")
 	fs.StringVar(&e.Substrate.RouterServerName, "substrate-router-server-name", "", "name checked against the router's certificate; empty uses the host of --substrate-router-address")
 	fs.StringVar(&e.Substrate.RouterCertFile, "substrate-router-cert-file", "", "client certificate of the router connection: one PEM file with the key and the chain (the credential bundle of a podCertificate volume). Read again when it changes; the router refuses a client without one")
-	fs.StringVar(&e.Substrate.CAFile, "substrate-ca-file", "", "CA file that signed ateapi's certificate; empty uses the system roots")
+	fs.StringVar(&e.Substrate.CAFile, "substrate-ca-file", "", "CA file that signed ateapi's certificate (the chart mounts the servicedns signer's ClusterTrustBundle); read again when it changes; empty uses the system roots")
 	fs.StringVar(&e.Substrate.ServerName, "substrate-server-name", "", "name checked against ateapi's certificate")
 	fs.BoolVar(&e.Substrate.AllowUnhardened, "substrate-allow-unhardened", false, "acknowledge that the substrate path may run the harness without the guest launcher until the overlay image of issue #1087 has run in a real actor (the gVisor tiers keep a writable root, issue #1150); required with --execution-driver=substrate")
 	fs.StringVar(&e.Substrate.SnapshotStore.Endpoint, "substrate-snapshot-endpoint", "", "S3 endpoint (host:port or URL) of Substrate's snapshot bucket; with --substrate-snapshot-bucket and the two key files it turns on snapshots (without it they fail closed)")
@@ -230,6 +258,7 @@ func (e *Execution) Flags(fs *pflag.FlagSet) {
 	fs.StringVar(&e.Substrate.SnapshotStore.AccessKeyFile, "substrate-snapshot-access-key-file", "", "file with the read-only access key id of the snapshot bucket")
 	fs.StringVar(&e.Substrate.SnapshotStore.SecretKeyFile, "substrate-snapshot-secret-key-file", "", "file with the read-only secret key of the snapshot bucket")
 	fs.StringSliceVar(&e.Substrate.RuntimeClassTiers, "substrate-runtime-class-tiers", nil, "class=tier entries (tier: vm, hardened or dev) that give each runtime class its isolation tier, with --execution-driver=substrate")
+	fs.BoolVar(&e.Substrate.GoldenSnapshots, "substrate-golden-snapshots", false, "build a golden snapshot for each template, with --execution-driver=substrate. Off by default in every tier: a golden clone copies memory from one sandbox to another (ADR 0120 section 5.2) and a golden build holds a pool slot. Turning it on is an exception to the no-memory-clone rule")
 	fs.StringVar(&e.Substrate.DefaultTier, "substrate-default-tier", "", "isolation tier (vm, hardened or dev) of a sandbox with no runtime class, with --execution-driver=substrate")
 	fs.StringSliceVar(&e.Substrate.ImageMirrors, "substrate-image-mirrors", nil, "host=target entries that rewrite the registry host of an actor image to the one image source of the node agent (the path, tag and digest are kept), with --execution-driver=substrate")
 	fs.StringVar(&e.Substrate.ImageRegistry, "substrate-image-registry", "", "registry that replaces the host of an actor image with no --substrate-image-mirrors entry, with --execution-driver=substrate")
@@ -239,11 +268,19 @@ func (e *Execution) Flags(fs *pflag.FlagSet) {
 	fs.StringVar(&e.Substrate.BearerTokenFile, "substrate-token-file", "", "projected ServiceAccount token (ateapi audience) sent as the bearer token; read again on every call")
 }
 
+// errMissingOwner is the error of a Substrate driver with no install mark (issue #1548): the mark makes the names of
+// the install's atespaces, so without it the install cannot tell its atespaces from another install's.
+var errMissingOwner = errors.New("--install-mark is required with --execution-driver=substrate: its hash is part of every atespace name, which keeps this install apart from a restored copy on the same Substrate (issue #1548)")
+
 // Validate checks the driver name and what the chosen driver needs. openshellAddress is the
 // binary's OpenShell address setting, which only the openshell driver needs.
 func (e *Execution) Validate(openshellAddress string) error {
+	// Empty means substrate, as in execution.ParseDriver (the default since #1093).
+	if e.Driver == "" {
+		e.Driver = DriverSubstrate
+	}
 	switch e.Driver {
-	case "", DriverOpenShell:
+	case DriverOpenShell:
 		if openshellAddress == "" {
 			return errors.New("--openshell-address is required with --execution-driver=openshell")
 		}
@@ -254,6 +291,9 @@ func (e *Execution) Validate(openshellAddress string) error {
 		cfg, err := e.Substrate.driverConfig(nil, false)
 		if err != nil {
 			return err
+		}
+		if e.Owner == "" {
+			return errMissingOwner
 		}
 		if strings.TrimSpace(e.Substrate.GuestKeyFile) == "" {
 			return errors.New("--substrate-guest-key-file is required with --execution-driver=substrate: without it the guest front of every actor refuses the driver's calls (issue #1309)")
@@ -271,7 +311,7 @@ func (e *Execution) Validate(openshellAddress string) error {
 }
 
 // IsSubstrate reports whether the substrate driver is selected.
-func (e Execution) IsSubstrate() bool { return e.Driver == DriverSubstrate }
+func (e Execution) IsSubstrate() bool { return e.Driver == DriverSubstrate || e.Driver == "" }
 
 // Connection is a dialed execution driver.
 type Connection struct {
@@ -293,6 +333,10 @@ func (e Execution) Dial() (*Connection, error) {
 		if err != nil {
 			return nil, err
 		}
+		if e.Owner == "" {
+			return nil, errMissingOwner
+		}
+		cfg.Owner = execution.OwnerID(e.Owner)
 		d, err := substrate.Dial(substrate.Endpoint{
 			ControlAddr: e.Substrate.ControlAddress, RouterAddr: e.Substrate.RouterAddress,
 			CAFile: e.Substrate.CAFile, ServerName: e.Substrate.ServerName, BearerTokenFile: e.Substrate.BearerTokenFile,

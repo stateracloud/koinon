@@ -169,6 +169,13 @@ type Querier interface {
 	// One run restores at a time; a claim older than @lease_seconds is taken over. No row: nothing
 	// to restore, or another run is restoring.
 	ClaimSandboxRestore(ctx context.Context, arg ClaimSandboxRestoreParams) (AgentSandbox, error)
+	// SPDX-License-Identifier: Apache-2.0
+	//
+	// The ledger of Substrate actor names (issue #1092), written by the Substrate driver in koinon-reconciler
+	// through package actornames.
+	// Claims a Substrate actor name before the driver creates the actor. One row: the name is new. No row: a
+	// create claimed it before, and the driver refuses it.
+	ClaimSubstrateActorName(ctx context.Context, arg ClaimSubstrateActorNameParams) (int64, error)
 	// Clears the agent's run-limit overrides and leaves its continuation overrides.
 	ClearAgentRunLimits(ctx context.Context, arg ClearAgentRunLimitsParams) error
 	ClearAgentSandboxKey(ctx context.Context, arg ClearAgentSandboxKeyParams) (AgentSandbox, error)
@@ -180,7 +187,13 @@ type Querier interface {
 	// Clears the org's default model when no model of that name is left (it was deleted); the old value
 	// comes back for the audit event. No row: the default stays (or there was none).
 	ClearOrgDefaultModelIfGone(ctx context.Context, orgID pgtype.UUID) (string, error)
+	// The restore is done. The restored-home mark says no snapshot of the sandbox holds the home yet
+	// (issue #1481); the reconciler clears it after the stop that takes the snapshot. The checkpoint ID
+	// is a flag with a usable ID: a restore takes the newest complete checkpoint of the home.
 	ClearSandboxRestore(ctx context.Context, arg ClearSandboxRestoreParams) error
+	// A stop of this sandbox took the snapshot that holds the restored home. The sandbox ID keeps a clear
+	// from touching the mark of another sandbox.
+	ClearSandboxRestoredMark(ctx context.Context, arg ClearSandboxRestoredMarkParams) error
 	// The agent's sandbox was found ready (by any of its runs), or an admin resumed the agent: every
 	// run of the agent starts a fresh wait the next time it finds the sandbox not ready. Uses
 	// runs_sandbox_waiting. Locks the runs in id order (see CancelOpenRunsForAgent).
@@ -347,6 +360,11 @@ type Querier interface {
 	// (TestQueriesAreOrgScoped).
 	CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	// The database clock now (issue #1481). The reconciler reads it just before a backend call that can take
+	// a snapshot and records it as the snapshot time (a lower bound: the snapshot holds every write before
+	// it). restored_at and the checkpoint times come from this clock too, so the crash path compares times
+	// of one clock only.
+	DatabaseClock(ctx context.Context) (pgtype.Timestamptz, error)
 	// pending -> approved | denied by a human. No row: already decided, or expires_at has passed
 	// (a decision is refused from then on, whether or not the sweeper has marked it expired yet).
 	DecideApprovalRequest(ctx context.Context, arg DecideApprovalRequestParams) (ApprovalRequest, error)
@@ -406,7 +424,13 @@ type Querier interface {
 	DeleteTraceDestination(ctx context.Context, arg DeleteTraceDestinationParams) (int64, error)
 	DisableModelsOfDisabledProviders(ctx context.Context, arg DisableModelsOfDisabledProvidersParams) error
 	DisableModelsOfProvider(ctx context.Context, arg DisableModelsOfProviderParams) error
+	// Nothing was restored (an ephemeral agent starts empty): no mark.
+	DropSandboxRestore(ctx context.Context, arg DropSandboxRestoreParams) error
 	EnableModel(ctx context.Context, arg EnableModelParams) error
+	// A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563). The triggers of
+	// migration 00123 end the hold in the transaction that changes the row; this delete only removes a record that a
+	// visit wrote while the row came, and the end of the hold does not depend on it.
+	EndLegacyAtespaceHold(ctx context.Context, orgID pgtype.UUID) error
 	EndRunTurn(ctx context.Context, arg EndRunTurnParams) (RunTurn, error)
 	// Ends a task with its run's outcome (completed, or failed), only if it is in one of from_states and
 	// no run of it is queued (a follow-up message already asked for another turn). No row: the task is
@@ -749,6 +773,13 @@ type Querier interface {
 	// Whether the task already has a queued run, which will see every message
 	// appended before it starts (plan item A4).
 	HasQueuedRunForTask(ctx context.Context, arg HasQueuedRunForTaskParams) (bool, error)
+	// Whether the org has a run that is not finished and that was made before its legacy atespace hold was recorded
+	// (issue #1563). A koinon-agentd of an older release fixes the atespace of a run at the start of its turn and can
+	// drain for minutes after the row moved: such a run is not finished yet. Both times come from the database clock
+	// (created_at and recorded_at), so a clock difference to the reconciler does not matter. The creation time is not
+	// later than the start, so the check also keeps the atespace for a run that was made before the move and started
+	// after it, which is safe. With no hold record, every unfinished run counts.
+	HasUnfinishedRunBeforeHold(ctx context.Context, orgID pgtype.UUID) (bool, error)
 	// Extends the owner's lease. No row: the caller is no longer the owner and
 	// must stop (ADR 0030).
 	HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (Run, error)
@@ -835,6 +866,9 @@ type Querier interface {
 	// the row with FOR UPDATE (SetConnectionSecret via GetConnectionForUpdate, and the declared update,
 	// which locks the row the same way before its UPDATE); a plain UPDATE would not block this lock.
 	KeyShareConnection(ctx context.Context, arg KeyShareConnectionParams) (KeyShareConnectionRow, error)
+	// The newest revert count the run reported with a run.sandbox_reverted event, over every epoch (0: none).
+	// A new owner after a takeover starts from it, so a revert is never reported twice (issue #1526).
+	LastRunSandboxRevertReported(ctx context.Context, arg LastRunSandboxRevertReportedParams) (int32, error)
 	// The newest complete checkpoint of the home's lineage, whichever sandbox took it. A sandbox no
 	// harness ever ran in (home_dirtied_at NULL) holds exactly what this checkpoint holds, so it is
 	// the restore of a recreation or archive of that sandbox.
@@ -859,6 +893,11 @@ type Querier interface {
 	// A claimed settlement is not due again until @until, so the provider is asked outside any
 	// transaction and another settler does not ask it at the same time.
 	LeaseSpendSettlement(ctx context.Context, arg LeaseSpendSettlementParams) error
+	// Whether a row of the org names the atespace (issue #1563): a sandbox row in any state and of an agent in any
+	// status, or the org_workspaces row. A row that names a legacy atespace keeps it: a draft or archived agent keeps
+	// its old row until it is active again, a retained home is a row too, and a reconciler of an older release reads
+	// the atespace name of the org from org_workspaces.
+	LegacyAtespaceNamed(ctx context.Context, arg LegacyAtespaceNamedParams) (bool, error)
 	ListAPITokens(ctx context.Context, orgID pgtype.UUID) ([]ApiToken, error)
 	// The active version of each active agent, for the triggers they define (ADR 0066). A draft
 	// agent, an archived one and a proposed version are not included.
@@ -997,6 +1036,10 @@ type Querier interface {
 	ListFlaggedPrices(ctx context.Context, arg ListFlaggedPricesParams) ([]ListFlaggedPricesRow, error)
 	ListGitHubUserLinks(ctx context.Context, orgID pgtype.UUID) ([]ListGitHubUserLinksRow, error)
 	ListGitHubUserLinksOfUser(ctx context.Context, arg ListGitHubUserLinksOfUserParams) ([]GithubUserLink, error)
+	// The complete checkpoints that ListCompleteHomeCheckpoints hides and that are newer than the one a
+	// restore used (@used_finished_at, @used_id): newest first, each with why it is hidden. A restore
+	// that uses an older checkpoint reports them, so the loss of newer work is never silent (issue #1538).
+	ListHiddenNewerHomeCheckpoints(ctx context.Context, arg ListHiddenNewerHomeCheckpointsParams) ([]ListHiddenNewerHomeCheckpointsRow, error)
 	// Every repository epoch of the agent, epoch 0 first, with whether it still opens (a deleted one
 	// has no blobs, a lost one no password) and whether the sweeper may have deleted its blobs (retired
 	// and past its deadline: after a database restore, deleted_at can predate the sweep). A taken one's
@@ -1088,6 +1131,10 @@ type Querier interface {
 	// Every live org, for control-plane sweeps and workers that then work org by org. The run
 	// claim loop of koinon-agentd uses ListOrgIDsWithRunWork instead.
 	ListOrgIDs(ctx context.Context) ([]pgtype.UUID, error)
+	// The clean-up of the legacy atespaces (issue #1563) walks every org, a deleted one too, because the atespace of
+	// an org outlives its soft delete. It returns org IDs only, one page of @page_size after @after (the zero UUID
+	// starts), so the walk holds one page in memory.
+	ListOrgIDsAfter(ctx context.Context, arg ListOrgIDsAfterParams) ([]pgtype.UUID, error)
 	// The remote-agent health check: finds the orgs that have a remote agent to check, returning org ids only;
 	// every read and write after it is scoped by @org_id.
 	ListOrgIDsWithCheckableRemoteAgents(ctx context.Context) ([]pgtype.UUID, error)
@@ -1359,7 +1406,8 @@ type Querier interface {
 	MarkApprovalRequestsDelivered(ctx context.Context, arg MarkApprovalRequestsDeliveredParams) (int64, error)
 	// The declaring Secret was deleted: keep the row (agents are bound to it, the audit log names it).
 	MarkConnectionRemoved(ctx context.Context, arg MarkConnectionRemovedParams) error
-	// Every live copy acked the revision that holds the agent's credential.
+	// Every live copy acked the revision that holds the agent's credential or actor. A row with a failure may be
+	// marked too: it then proves only the actor revision (agentd ignores the failure when the run needs no credential).
 	MarkGatewayAgentForgeServed(ctx context.Context, arg MarkGatewayAgentForgeServedParams) error
 	// The checkpoint's snapshot is not in the bucket: it is failed, not deleted, so its history stays
 	// (the snapshot ID goes into @error; a complete checkpoint is one with a snapshot).
@@ -1418,6 +1466,11 @@ type Querier interface {
 	// The earliest next_poll_at over every org's pollers, NULL when there are none: how long the
 	// leader may sleep. A time only, no org.
 	NextCodeHostPollAt(ctx context.Context) (pgtype.Timestamptz, error)
+	// Records that the reconciler reverted the agent's sandbox to its last snapshot (issue #1526). The
+	// reconciler does not own a run, so it writes this fact and the run's owner turns it into a run event.
+	// The count goes up once per accepted revert; the snapshot time is the one known at the revert (NULL:
+	// not known).
+	NoteSandboxRevert(ctx context.Context, arg NoteSandboxRevertParams) (AgentSandbox, error)
 	NotifyGatewayStateRevision(ctx context.Context, payload string) error
 	// The gateway asks the prober to sync one server now (#1173). The channel is
 	// mcpservers.ProbeWakeChannel and the payload mcpservers.ProbeWakePayload: IDs only, no tool text.
@@ -1513,6 +1566,17 @@ type Querier interface {
 	// Re-enable UI providers no declared provider shadows any more.
 	ReenableUIProviders(ctx context.Context, orgID pgtype.UUID) error
 	RefreshOpenRouterLimitProposal(ctx context.Context, arg RefreshOpenRouterLimitProposalParams) error
+	// Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
+	// database: its workspace and its actor belong to that install and are never addressed again. Nothing is
+	// rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
+	// the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
+	// (the old one is never touched), so with @restore_home the restore pointer is written here, before the
+	// sandbox exists and in the same write as the move: an open restore stays, else the newest complete
+	// checkpoint of the home generation that koinon-agentd can restore: the visibility filters are the ones of
+	// ListCompleteHomeCheckpoints (the ownership epoch, a deleted repository), so the pointer never names a
+	// checkpoint the restore does not see. No checkpoint: the sandbox starts with no restore, as before. A restore
+	// claim of the old sandbox is released (restore_claimed_at), so the first run in the new sandbox can claim it.
+	RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandboxParams) (AgentSandbox, error)
 	// A failed attempt that will be tried again after @delay_seconds.
 	ReleaseHomeCheckpoint(ctx context.Context, arg ReleaseHomeCheckpointParams) (HomeCheckpoint, error)
 	// A failed try, tried again after @delay_seconds.
@@ -1578,6 +1642,12 @@ type Querier interface {
 	// Makes a parked run claimable again (approval decided, input given). It
 	// stays parked until an owner claims it: parked -> starting.
 	ResolveRunPark(ctx context.Context, arg ResolveRunParkParams) (Run, error)
+	// A crash may revert the sandbox to a snapshot that lacks the restored home. This points the next run
+	// at the restore again. It is written BEFORE the revert, in one statement that reads the row itself
+	// (not a cached copy): a leader change or a failed write after the revert then cannot leave a mark
+	// with no restore pending. It writes only for a sandbox with a mark and no restore pending. No row:
+	// nothing to do.
+	RestoreFromMark(ctx context.Context, arg RestoreFromMarkParams) (AgentSandbox, error)
 	// Clears the unhealthy mark and starts a new count of recreations. No row: not unhealthy.
 	ResumeAgent(ctx context.Context, arg ResumeAgentParams) (Agent, error)
 	// Epoch 0 was superseded: its blobs may be deleted after @delete_after.
@@ -1618,6 +1688,16 @@ type Querier interface {
 	SetAgentPlacement(ctx context.Context, arg SetAgentPlacementParams) (Agent, error)
 	// Replaces the agent's overrides. A NULL argument clears that override.
 	SetAgentRunLimits(ctx context.Context, arg SetAgentRunLimitsParams) (SetAgentRunLimitsRow, error)
+	// Records the name of a new actor before the driver creates it (issue #1386, ADR 0120 amendment item 6).
+	// The name is new and never used again; the new actor has no observed UID yet. It also resets the agent's
+	// forge row, so no run passes waitForge on a State revision of the old actor before the new UID is
+	// recorded (SetAgentSandboxActorUID resets it again).
+	SetAgentSandboxActorName(ctx context.Context, arg SetAgentSandboxActorNameParams) (AgentSandbox, error)
+	// Records the UID of the observed actor actor_name (issue #1386). A new UID also resets the agent's forge
+	// row: its run waits again until every live koinon-gateway copy acked a State revision that holds the
+	// actor (gateway_agent_forge, agentd waitForge). No row: the name is not the recorded one, or the UID is
+	// recorded already.
+	SetAgentSandboxActorUID(ctx context.Context, arg SetAgentSandboxActorUIDParams) (AgentSandbox, error)
 	// The network enforcement mode observed in the sandbox's policy (ADR 0045): enforce, audit, none or
 	// unknown. Kept apart from RecordAgentSandbox, which many paths call without an observed sandbox.
 	SetAgentSandboxEnforcement(ctx context.Context, arg SetAgentSandboxEnforcementParams) error
@@ -1779,6 +1859,11 @@ type Querier interface {
 	// worker read and never recorded is gone with it (the harness's replay reports it again). No row:
 	// a newer epoch already owns the feed.
 	StartLeakGuardFeed(ctx context.Context, arg StartLeakGuardFeedParams) (int64, error)
+	// Records the start of the hold of the org's legacy atespace once, and returns the recorded start (issue #1563).
+	// A start that is there already stays: a new lead does not start the hold again. The statement writes only a new
+	// record (no update of an old one), and the SELECT does not see the row that the INSERT makes in the same
+	// statement, so exactly one of the two gives the start.
+	StartLegacyAtespaceHold(ctx context.Context, arg StartLegacyAtespaceHoldParams) (pgtype.Timestamptz, error)
 	// The questions became visible: their recipients start waiting now.
 	StartQuestionRecipientsWaiting(ctx context.Context, arg StartQuestionRecipientsWaitingParams) error
 	// The same sums for one home generation of an agent, over every run that was in it.
@@ -1890,6 +1975,8 @@ type Querier interface {
 	UpsertOpenRouterModel(ctx context.Context, arg UpsertOpenRouterModelParams) error
 	UpsertOrgSettings(ctx context.Context, arg UpsertOrgSettingsParams) (OrgSetting, error)
 	UpsertOrgTraceSettings(ctx context.Context, arg UpsertOrgTraceSettingsParams) (OrgTraceSetting, error)
+	// The name follows the install: a database restored from another install holds that install's atespace
+	// name, and this install records its own (issue #1548). The ID is the atespace UID as last observed.
 	UpsertOrgWorkspace(ctx context.Context, arg UpsertOrgWorkspaceParams) (OrgWorkspace, error)
 	// The platform destination has one writer at a time: a platform admin. A change bumps config_version.
 	// @set_test as for UpdateTraceDestination.

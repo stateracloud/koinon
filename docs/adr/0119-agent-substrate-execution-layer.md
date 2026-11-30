@@ -194,7 +194,7 @@ The text of an older ADR is not rewritten: it stays as the record of its time.
 | 0045 | Amended; superseded by "Execution hardening defaults" (#1084) |
 | 0048 | Amended: its execution, install and reconciler decisions go with #1084; its gateway decisions stay with 0040 and 0097 |
 | 0075 | Amended: tier map of D3, on top of the PR 1081 amendment (the `vm` tier is any microVM) |
-| 0077, 0106 | Amended: pin Substrate; an atespace label replaces the install mark. Both become superseded at phase 5 when OpenShell is removed |
+| 0077, 0106 | Amended: pin Substrate; the install owner goes into the atespace name (Substrate v1.0.1 has no atespace label; see the amendment of 2026-11-28 below). Both become superseded at phase 5 when OpenShell is removed |
 | 0078 | Amended: an actor-state observer replaces the pod observer. Superseded at phase 5 |
 | 0002 | Amended: an org is an atespace; worker pools shared or per org (D6) |
 | 0006, 0040, 0097 | Amended: actor token identity; forge and registry L7 routes join the gateway (D1, D11) |
@@ -355,3 +355,12 @@ by the maintainer after a plan that cites these sources.
 - Epic [#1082](https://github.com/stateracloud/koinon/issues/1082); related [#1080](https://github.com/stateracloud/koinon/issues/1080),
   [#67](https://github.com/stateracloud/koinon/issues/67), watch issue [#53](https://github.com/stateracloud/koinon/issues/53),
   hardening ADR [#1084](https://github.com/stateracloud/koinon/issues/1084).
+
+## Amendment (2026-11-28, issue #1548): the install owner is in the atespace name, not in a label
+
+The line "an atespace label replaces the install mark" cannot be done: Substrate v1.0.1 has no label or annotation on
+an atespace or an actor, and no list filter. The maintainer decided on 2026-11-28 that the install mark of
+[0106](0106-install-mark-owns-openshell-objects.md) stays the source of the owner and goes into the atespace name,
+with a second guard in the access policy. The decision, the name format and the adopt step are in the amendment of
+[0128](0128-substrate-provisioner.md). When Substrate adds labels, a label can replace the name prefix without a
+change of the model. The phase plan and the `amends` list above are not changed.

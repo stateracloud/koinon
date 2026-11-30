@@ -123,6 +123,8 @@ ADR 0119 phase 1 gateway routes for OpenShell exist.
    reach the guest.
 5. A guest runs as a non-root user once the launcher can drop to one. Until then the payload runs as
    root with a reduced capability set and the same controls (see Open questions).
+   On the gVisor tiers the amendment of 2026-11-26 (#1387) supersedes this: the payload must run as a
+   non-root user, or it does not start.
 6. Org isolation does not rely on the guest controls. The boundary between two orgs is the VM or
    sandbox boundary plus the actor identity and the rules of sections 1 and 2.
 7. The guest API is closed to agent code (decision of 2026-11-25, issue
@@ -149,9 +151,17 @@ driver. A driver may enable the `MEMORY` fidelity only when all of them are met 
    a snapshot cannot hold them. A restore always gets a fresh actor token. An old token is never
    restored. The 0044 exception is refused for a sandbox with snapshots on, or its path is excluded
    from the snapshot.
-2. **Short lifetime.** A snapshot has an expiry. A memory snapshot restores once: a restore consumes it,
-   and a second restore needs a new snapshot. This stops two clones with the same memory and the same
-   random state. Tokens stay short-lived for the same reason.
+2. **Short lifetime.** A snapshot has an expiry. Substrate resumes a suspended actor from its own
+   snapshot. It does not make a second actor from that snapshot, so no two sandboxes share one memory
+   state. Single use (a restore consumes the snapshot) is a Koinon rule: the snapshot record of the
+   v0.2 design enforces it (amendment of 2026-11-25). Substrate does not enforce it. Tokens stay
+   short-lived for the same reason.
+   **Golden snapshots are off by default in every tier** (issue #1492, amendment of 2026-11-27). A golden snapshot clones the memory
+   of one sandbox into many, which this item forbids. The Koinon template sets
+   `GOLDEN_SNAPSHOT_MODE_DISABLED`. An admin can turn golden mode on (`execution.substrate.goldenSnapshots`).
+   That is an explicit exception to the no-memory-clone rule: the admin accepts that sandboxes of one
+   template start from the same memory and the same random state. Golden mode is not needed for speed
+   (see the numbers in [the Substrate install document](../dev/substrate-install.md#golden-snapshots)).
 3. **Encryption at rest.** Every snapshot object is encrypted at rest under a key scoped to one org,
    with a key that Koinon controls (the envelope scheme of the secret keys, with a DEK per org and a
    KEK from the secret store). If the driver's own store does not give that, Koinon encrypts the
@@ -405,7 +415,8 @@ spec needs a new ADR.
 - gVisor: Landlock, seccomp and capability drop have not run in the `hardened` guest. Phase 0 did only the
   microVM. Until it runs, the `hardened` tier's guest controls (section 4.2) are a requirement, not a proof. Tracked in [#1092](https://github.com/stateracloud/koinon/issues/1092).
 - The guest runs payloads as root without `CAP_SETUID` or `CAP_SETGID`, so the launcher cannot drop to
-  a non-root user ([#1087](https://github.com/stateracloud/koinon/issues/1087), an upstream request).
+  a non-root user ([#1087](https://github.com/stateracloud/koinon/issues/1087), an upstream request). Closed for the gVisor tiers by
+  the amendment of 2026-11-26 (#1387); open for the `vm` tier ([#1462](https://github.com/stateracloud/koinon/issues/1462)).
 - Snapshot expiry values and the retention of the digest record: set when the first snapshot feature
   lands. Tracked in [#1090](https://github.com/stateracloud/koinon/issues/1090).
 
@@ -524,16 +535,23 @@ Maintainer decision of 2026-11-26 (PR 1295). It is an INTERIM. Issue #1386 is it
 
 Accepted (2026-11-26). The maintainer decided on 2026-11-26 that #1386 ships before the v0.1.0 final tag.
 The maintainer reviewed this amendment before the code and accepted it on 2026-11-26, with items 5 and 6.
-The interim amendment above (#1086 part C2) stays until the code of #1386 merges. That code removes it.
+The interim amendment above (#1086 part C2) stays until the second pull request of #1386 merges. That pull
+request removes it.
 
 **Scope and order.** This amendment covers the Substrate driver only. The code of #1386 comes after three
 other issues:
 
-- #1094 removes the OpenShell driver. So #1386 writes no OpenShell code.
+- #1094 removes the OpenShell driver. So #1386 writes no OpenShell code. Main's decision of 2026-11-26 (issue
+  #1386) splits #1386 in two pull requests. The first does the Substrate path before #1094: the header rule, the
+  Substrate verifier, the actor record, the chart fences and the escape spec. OpenShell keeps the interim token file.
+  The second comes after #1094. It removes the token file, its writer, the Ed25519 path and the interim amendment.
 - #1446 puts the agentd leg to the Substrate router on TLS. Today every Exec through the router fails.
-- #1444 makes the Substrate driver write the actor's `EgressPolicy`: default deny plus the route to the
-  gateway. #1444 owns the policy. #1386 adds the identity header to the gateway rule of that policy. It does
-  not write the policy itself.
+- #1444 makes the Substrate driver write the actor's `EgressPolicy`: default deny plus the routes to the
+  gateway. Every actor gets the model and MCP listeners. Only an actor whose agent has a code-host grant gets
+  the egress listener, as on the OpenShell path. The policy is a separate object under the actor, not part of
+  the template: the driver writes it before each create, restore, start and resume, and changes it in place
+  when the grant changes. #1444 owns the policy. #1386 adds the identity header to the gateway rules of that
+  policy. It does not write the policy itself.
 
 ### What section 1.2 means
 
@@ -551,18 +569,34 @@ it (`no_token`).
    `expiration_seconds: 900`. The rule holds no org host and no credential. The gateway still owns the L7
    rules and the credentials.
 2. **atenet-egress finds the actor from the transport.** In the worker pod, atunnel presents a certificate for the
-   actor. atenet-egress accepts it only for an actor that is placed on a worker (running or resuming). So the identity
-   comes from the connection, not from a value that the guest sets. For a request that carries the header, atenet-egress
-   gets a token from ateapi (`MintActorJwt`). It writes the token over the value of the guest
+   actor. Its SAN is `spiffe://substrate-actor.local/worker-for-actor/<atespace>/<name>`: it names the actor, with no
+   UID. It is valid for 1 hour, and ateapi checks the UID only when it issues it
+   (`cmd/ateapi/internal/workerservice/certificate.go`). atenet-egress accepts the certificate only for an actor that
+   is placed on a worker (running or resuming). It checks this once for each tunnel connection (CONNECT), not for each
+   request (`egress.go`, `validateActor`), and `MintActorJwt` does not check the state of the actor. So the identity
+   comes from the connection, not from a value that the guest sets, but only Koinon's record (item 5) checks each
+   request. For a request that carries the header, atenet-egress gets a token from ateapi (`MintActorJwt`). A request
+   without the header goes out unchanged, with no token. It writes the token over the value of the guest
    (`OVERWRITE_IF_EXISTS_OR_ADD`). It keeps each token until a third of its lifetime remains. Each failure refuses the
-   request (403, 503 or 500, `mapActorJWTError`). Source: `cmd/atenet/internal/router/egress/credentials.go`
-   (`applyEffects`, `actorJWT`) and `actorjwt/actorjwt.go`.
-3. **The gateway URL of a Substrate guest is `http`.** `replace_headers` works on an `HttpRule`, and an
-   `HttpRule` does not match TLS. To replace a header in TLS, Substrate needs an `HttpsRule`. That rule
-   decrypts the request with a gateway CA that the guest must trust, and Koinon does not use it. The chart
-   URL is `http` already. Today `CheckEgressURL` (`internal/agentd/actortoken.go`) accepts `https`. #1386
-   changes it to refuse an `https` egress URL with a clear error.
-4. **The gateway verifies the Substrate token.** The Substrate verifier replaces the Ed25519 verifier:
+   request: 403 for an actor that is not found, 503 when ateapi is unavailable, and 500 for all other errors, the
+   4-second injection timeout and a canceled request included (`mapActorJWTError`). Source:
+   `cmd/atenet/internal/router/egress/credentials.go` (`applyEffects`, `actorJWT`) and `actorjwt/actorjwt.go`.
+   - atenet-egress can also read the certificate from the `x-forwarded-client-cert` header (`SANITIZE_SET`). Upstream
+     has an open `TODO(identity)` to audit that the actor cannot set this header (`egress.go`). A control spec proves
+     that a guest that sends its own `x-forwarded-client-cert` does not change the actor that the gateway sees. If it
+     fails, the code of #1386 does not ship.
+3. **The actor JWT goes only to the gateway egress listener, and its URL is `http`.** `replace_headers` works on
+   an `HttpRule` and also on an `HttpsRule` (MITM): the lab test of 2026-11-27 showed that an `HttpsRule` replaces
+   the header too, and then the upstream host, or the guest through an echo, sees the token. So the driver puts
+   `actor_jwt` on exactly one rule: the clear-text `HttpRule` of the code-host egress route, with its one host and
+   its one port. It refuses to write a policy where any other rule, of any kind, has `replace_headers`
+   (`checkActorTokenEffects`, `internal/execution/substrate/egresspolicy.go`). The driver writes no `HttpsRule`.
+   An `https` egress URL would not match that one rule, so `CheckEgressURL` (`internal/agentd/actortoken.go`)
+   refuses it on Substrate with a clear error. The chart URL is `http` already.
+4. **The gateway verifies the Substrate token.** The Substrate verifier replaces the Ed25519 verifier. Until #1094
+   removes the OpenShell driver, the execution driver of the install selects the verifier: Substrate gets this
+   verifier, and OpenShell keeps the Ed25519 verifier and the interim token file. The second PR of #1386 deletes the
+   Ed25519 path.
    - It trusts exactly one issuer: the `--actor-jwt-issuer` of the Substrate install (the installer default is
      `https://idp.<substrate namespace>.svc`). The value comes from the chart values, never from the `iss` of
      a token. The gateway reads `<issuer>/.well-known/openid-configuration`. The `issuer` of that document
@@ -573,25 +607,32 @@ it (`no_token`).
    - The gateway verifies the TLS certificate of the issuer with a CA bundle from the chart values (the CA of
      the Substrate install, which signs the certificate of `ate-idp-server`). There is no option to skip the
      check. Without the CA bundle, the gateway does not start the Substrate verifier.
-   - The gateway accepts only `ES256` and `RS256`, which the installer uses. It refuses all other values of
-     `alg`, `none` and `HS*` included.
+   - The gateway accepts only `ES256`: ate-idp-server signs `ES256` only (lab test of 2026-11-27). It refuses
+     all other values of `alg`, `RS256`, `none` and `HS*` included, with an error that names the `alg`, and
+     it does not use a published key with another `alg`.
    - The token must have the gateway audience in `aud`, a valid `exp` and `nbf`, and a lifetime of 300 to
-     3600 seconds (section 1.2). Its `sub` must be `actor/<atespace>/<name>`, and the claim `actor.ate.dev`
+     3600 seconds (section 1.2). The lifetime is `exp - iat`. ateapi sets `nbf` to 5 minutes before `iat`
+     (`cmd/ateapi/internal/controlapi/actor.go`), so `exp - nbf` is the lifetime plus 300 seconds. Its `sub` must be `actor/<atespace>/<name>`, and the claim `actor.ate.dev`
      must name the same actor. The gateway refuses a `worker-for-actor` token.
    - The gateway refuses a request that has more than one value of `Koinon-Actor-Token`. Today
      `route.Request` reads only the first value (`Header.Get`, `internal/gateway/route/route.go`).
 5. **Koinon's own record names the agent.** The gateway does not trust the token for the org or the agent.
    It finds them in Koinon's record of the actor, for each request:
    - The driver creates the actor in the org's workspace (the atespace, ADR 0002). The actor name is the
-     sandbox name plus a generation part (item 6). `agent_sandboxes` records the workspace next to the org and
+     sandbox name plus a random part (item 6). `agent_sandboxes` records the workspace next to the org and
      the agent. #1386 adds two columns: `actor_name` and `actor_uid`. The driver writes both for each actor
      that it creates. A new column is necessary, because the CHECK of `sandbox_name` allows at most 19
      characters, and `ka-` plus 16 hex characters already uses all 19.
    - The gateway gets this map through the State stream, as it gets the routes. The map gives the org slug,
      because `actortoken.Actor.Org` is the slug, not `org_id`. The `actorUID` of the token must be equal to the
-     recorded UID. An actor that is not in the map, or a UID that is not equal, is refused. So an archived or
+     recorded UID. An actor that is not in the map, or a UID that is not equal, is refused. As in kagent, the
+     check is on the row: the workspace, the actor name, the actor UID, and a sandbox that is not deleted or
+     archived. So an archived or
      deleted sandbox loses its identity at the next State update. The route check (`route.inScope`) does
      not change.
+   - A bad row in the map (a missing field, or two rows with one identity) is skipped and reported, and the
+     other rows stay (issue #1485). The actor of a skipped row is refused. Two rows with one identity are both
+     dropped, because the gateway cannot know which is right.
    - A new actor is not in the map until the next State update. So its first request can be refused. This
      fails closed. koinon-agentd waits until the gateway knows the actor before it starts the run, as
      `forgewait.go` waits for the forge credential.
@@ -601,11 +642,13 @@ it (`no_token`).
    for up to two thirds of its lifetime. Sandbox names come from a hash of the org and the agent (and the
    task, for an ephemeral agent, `internal/execution/names.go`). So a new actor can have the name of an old
    one and get a token with the old UID. Item 5 refuses that token, so it fails closed, but the new actor
-   cannot reach the gateway for up to 10 minutes. To prevent this, the driver gives each new actor a name
-   that no earlier actor had: the sandbox name plus a short generation part, recorded in
-   `agent_sandboxes.actor_name` (item 5).
+   cannot reach the gateway for up to 10 minutes. To prevent this, each new actor gets a name that no earlier
+   actor had: `<sandbox name>-<16 random hex characters>` (64 bits; issue #1485: with 8 hex characters, a lab test on 2026-11-27 got the UID of a deleted actor for a reused name), recorded in `agent_sandboxes.actor_name` (item 5).
+   A new name is made for each new actor and is never used again. Kagent does the same with `session-<uuid>`.
 7. **Network and install.** The gateway needs a route to the issuer and to its `jwks_uri`. The chart adds
-   one NetworkPolicy egress rule from the gateway for this route, and a chart check asserts it. This rule is
+   one NetworkPolicy egress rule from the gateway for this route, and a chart check asserts it. The rule
+   allows the pod port of `ate-idp-server` (8443, named `https`), not the Service port 443, because a
+   NetworkPolicy matches the port after the Service maps it. This rule is
    for the verifier. It is not the guest's route to the gateway, which #1444 owns. Substrate's own
    `ate-idp-server` policy admits any source on its `https` port (`ate-system-networkpolicies.yaml`). The
    preflight checks that the gateway can read the discovery document. The gateway does not get a route to
@@ -676,6 +719,8 @@ it (`no_token`).
 - **New trust:** the gateway trusts atenet-egress, ateapi and the signing key of the Substrate issuer. A
   holder of that key can act as any actor. ADR 0119 already trusts Substrate's control plane with the guest
   itself. So this adds no new party. The gateway maps an actor only through Koinon's own record (item 5).
+  Two pods hold the signing keys: ate-api-server signs with them, and ate-idp-server mounts the same Secret
+  `actor-id-jwt-pool`, with the private keys, to publish the key set (`manifests/ate-install/ate-idp-server.yaml`).
 - **What is left:**
   - The leg from atenet-egress to the gateway is HTTP inside the cluster, as the leg from the guest is today.
     A reader of the pod network can see the token while it is valid (15 minutes). TLS to the gateway is not
@@ -685,13 +730,32 @@ it (`no_token`).
 
 ### Open points for the code
 
-- Where ate-idp-server gets the public keys of ateapi, and how it publishes a new key at a rotation. The
-  upstream NetworkPolicy comment says that it serves the discovery document and the key set. The code of
-  #1386 proves this with a spec before it depends on it.
+- Where ate-idp-server gets the public keys of ateapi, and how it publishes a new key at a rotation.
+  Answered from the source (v1.0.1): it serves `/.well-known/openid-configuration` and `/openid/v1/jwks`
+  (`cmd/ate-idp-server/internal/server/server.go`). It reads the key pool from the Secret that ateapi signs
+  with, again at most once each minute, and publishes the active and the inactive keys
+  (`internal/localjwtauthority/localjwtauthority.go`). A rotation is `kubectl ate admin add-jwt-key`, then
+  `activate-jwt-key`, then `remove-jwt-key`. So a new key is in the key set before ateapi signs with it. The
+  code of #1386 still proves the discovery path with a spec before it depends on it.
 - Where the key of the actor certificate is on the microVM tier (ADR 0075). It must be outside the guest
-  kernel. The upstream source puts it in the `BrokerCertificateSource` of atunnel, in the ateworker-microvm
-  process on the host side (`internal/atunnel/tunnel.go`). A spec confirms this before the amendment is
-  accepted.
+  kernel. The upstream source puts it in the `BrokerCertificateSource` of atunnel, which makes the key and
+  sends only the CSR (`internal/atunnel/egress/credential.go`). ateworker-microvm runs atunnel in its own
+  process on the host side (`cmd/ateworker-microvm/main.go`). This is confirmed in the source only. A spec
+  confirms it before the code of #1386 depends on it.
+- **Corrections of 2026-11-26.** Lane c1386 read the Substrate source and corrected items 2, 4, 5, 6 and 7,
+  the threat model and these open points. Main approved the corrections (issue #1386).
+- **Corrections of 2026-11-27.** The lab test and maintainer decision D4 (PR #1480; the maintainer's research store,
+  `2026-11-27-substrate-verified-reference.md`, section 1.3, C7, C8, N6, I5) corrected item 3: an `HttpsRule`
+  also replaces the header, so "clear-text `HttpRule` only" was false, and the driver now enforces the one rule in
+  code. They confirmed item 6: the atenet-egress token cache is keyed by actor name
+  (`cmd/atenet/internal/router/egress/actorjwt/actorjwt.go`), and a new actor with a reused name got a token with
+  the UID of a deleted actor for up to a third of the lifetime, also after its atespace was made again. So a name
+  is never used again, and the gateway keys an actor by atespace, name and UID together, never by UID alone. The
+  JWT is ES256 only in the lab, with `exp - iat` = 900 s, so the gateway now accepts ES256 only (main's
+  decision). The guest cannot steer the identity with fake XFCC or `Ate-Target-Actor` headers. The lane review added
+  two rules: the State carries no actor of a sandbox that is deleted or being deleted (item 5), and the
+  reconciler recreates an actor that runs under its sandbox name (made before this amendment), so that the
+  new actor gets its own name and its UID.
 
 ### Prior art
 
@@ -745,3 +809,314 @@ Maintainer decision of 2026-11-26.
 - **Failure behaviour.** When the router connection fails before a stream opens, agentd fails the run at once with
   the dial error. It does not treat the failure as a lost harness and does not take over the lease: a retry cannot
   help until an operator fixes the install.
+
+## Amendment (2026-11-27, issue #1489): the actor JWT on every gateway listener
+
+Maintainer decisions of 2026-11-27 (issue #1489, comments 7220445863 and 7221191962). This amendment changes items 1,
+3, 5 and 8 of the #1386 amendment for the Substrate driver. The OpenShell driver does not change until #1094.
+
+- **Fact.** The #1386 amendment put `actor_jwt` on the egress listener only. The model and MCP listeners read the
+  agent's gateway key from the guest (`KOINON_MODEL_KEY`). That is a credential inside the guest, against section 1.1.
+- **One rule for each listener.** The driver writes one `HttpRule` for each gateway host and port: the model, the MCP
+  and (with a code-host grant) the egress listener. Each rule has `replace_headers` with `actor_jwt`,
+  `expiration_seconds: 900`, and exactly one audience: `koinon-gateway-model`, `koinon-gateway-mcp` or
+  `koinon-gateway-egress`. A token for one listener is refused on every other listener. Two listeners on one host and
+  port are refused (`ValidateGatewayRoutes`, `internal/execution/substrate/egresspolicy.go`). The rule of item 3 stays:
+  only these `HttpRule`s carry `replace_headers`, and the driver writes no `HttpsRule`.
+- **The header.** The model and MCP listeners read the JWT from `Authorization`, with the prefix `Bearer `, where the
+  harness client sends its key. The egress listener keeps `Koinon-Actor-Token`: the git and HTTP clients of the guest
+  set `Authorization` for the upstream host, and the OpenShell Ed25519 gate uses the same header until #1094. This is
+  a deviation from decision 1 of comment 7220445863. Main can change it when #1094 removes the Ed25519 path.
+- **Section 1.2 and 1.3 on Substrate.** The guest gets the fixed public placeholder `koinon-actor-placeholder` in
+  `KOINON_MODEL_KEY` (`actortoken.Placeholder`). It is the same in every sandbox and it is not a secret. atenet-egress
+  writes over it. The guest holds no gateway key.
+- **The verifier on every listener.** koinon-gateway has one Substrate verifier, with one key cache, and a verifier
+  for each audience (`WithAudience`). On each listener:
+  - It accepts `ES256` only.
+  - It refuses the placeholder, an empty bearer, a token it cannot verify and no token with 401 and the do-not-retry
+    marker. There is no fallback to a gateway key for these values. A real gateway key still works on the model
+    listener for koinon-api.
+  - It checks `iss`, `exp`, `iat`, `nbf` and `jti`, a lifetime of 300 to 3600 seconds, and an `aud` that is exactly
+    the audience of the listener.
+  - The actor must be in the actor table of the State and its UID must be equal to the recorded UID (item 5). An
+    unknown actor gets 403.
+  - When the issuer keys are not available, the listener answers 503 without the do-not-retry marker.
+  - The gateway never sends the JWT upstream.
+- **Key policy.** The verifier uses fetched keys for at most 10 minutes (`KeyMaxAge`). When the issuer is down for more
+  than 10 minutes, every call on every listener gets 503 until the issuer is back. This fails closed. We accept it: an
+  older key set could still accept a key that Substrate removed.
+- **Model calls on Substrate go to koinon-gateway.** Only koinon-gateway checks the actor JWT. So the chart refuses
+  `execution.driver=substrate` without `gateway.model.driver=koinon` (the default with Substrate, ADR 0097 section 16)
+  and `gateway.mcp.driver=koinon`, with a message that names the value. The koinon model driver needs `gateway.mode=standalone`, so Substrate needs it too. The chart
+  sets the agentd gateway URL and the reconciler `gateway.modelUrl` to the model listener. agentgateway keeps its
+  own policy for the OpenShell driver.
+- **Item 8 on every listener.** The chart NetworkPolicy admits the model, MCP and egress listener ports from the
+  Substrate namespace only for the atenet-egress pods (a `namespaceSelector` and a `podSelector`). It does not admit
+  the whole namespace. An empty `workerNetworkPolicy.atenetEgressSelector` fails the render. The model gateway also gets the egress rule to
+  the `ate-idp-server` pod port (item 7). A chart check asserts each rule.
+- **The run waits for its actor.** koinon-reconciler writes a `gateway_agent_forge` row for every active agent on
+  Substrate, also without a forge grant. The row waits for the later of the credential's revision and the first State
+  revision that holds the actor's UID. koinon-agentd starts the harness only when every live gateway copy acked that
+  revision (`waitForge`). The wait goes through the database and the State stream. No kubelet ConfigMap or volume sync
+  is on its path. Kind has no Substrate agent path, so the added start time is not measured there. Main measures it
+  in the lab.
+- **Restore.** A restore can keep the old token. The token cache is in atenet-egress, keyed by actor name, not in the
+  guest. When the restored actor keeps its name and its UID, its cached token stays valid for it. When it gets a new
+  actor, item 6 gives it a new name, so no old token applies. The guest and its
+  snapshot hold no token (section 5.1).
+- **The #1386 rule for this amendment.** No listener trusts a value that the guest sets for the identity. Each
+  listener trusts only the JWT that atenet-egress adds, checked against Koinon's own record.
+- **Lab risks.** These are not proven in this amendment. Main proves them in the lab.
+  - A reused actor name gets a token with the old UID for up to about 9 minutes (two thirds of 900 seconds, less the
+    time since the mint). Item 6 makes each name new, and the UID check refuses the old token, so this fails closed.
+  - A deleted actor's token passes the signature check for up to about 10 minutes. The actor table drops the actor at
+    the next State update, and then the UID check refuses the token.
+
+## Amendment (2026-11-26, issue #1387): a non-root payload on the gVisor tiers
+
+Accepted (2026-11-26). The maintainer decided on 2026-11-26 to replace the root payload of 2026-11-18 with a
+required non-root payload in v0.1, on the gVisor tiers (`hardened` and `dev`). The `vm` tier follows in
+[#1462](https://github.com/stateracloud/koinon/issues/1462).
+
+**What it supersedes.** Section 4, item 5 ("Until then the payload runs as root with a reduced capability set")
+and the open question on `CAP_SETUID` and `CAP_SETGID` ([#1087](https://github.com/stateracloud/koinon/issues/1087))
+no longer apply to the gVisor tiers. They stay for the `vm` tier until #1462 closes.
+
+### Decision
+
+1. **The template gives the launcher what the drop needs, and nothing more.** On the gVisor tiers the actor
+   template of the Substrate driver drops every capability of the agent container (`drop: [ALL]`) and adds only
+   `SETUID`, `SETGID`, `SETPCAP` and `KILL`. The launcher uses `SETUID` and `SETGID` for the drop and `SETPCAP` to
+   shrink the bounding set before it. The guest front uses `KILL` to signal the processes that it starts. The set
+   is part of the template hash, so a sandbox of an older template gets a new template.
+2. **The payload runs as uid and gid 10001.** The launcher policy of the gVisor tiers (`policy-gvisor.json`) and
+   the built-in default policy set `user.mode` to `require` with uid and gid 10001. The capability allowlist of
+   the payload stays empty: after the drop the payload has no capability in any set, and `no_new_privs` is set.
+3. **No drop, no start.** When the drop fails, the launcher exits 70 and does not start the payload. This is the
+   fail-closed rule of section 4.3, now for the user drop on the gVisor tiers too. A spec in
+   `internal/guestlaunch` proves it: the gVisor policy in a guest without `CAP_SETUID` exits 70 and starts no
+   payload.
+4. **The `vm` tier keeps its current set.** Its template keeps the Substrate default set and `policy-vm.json`
+   keeps `user.mode: best_effort`. Nobody has proved the drop or the front listener on the microVM guest with the
+   new set. #1462 does that and then changes the `vm` tier to `require`.
+
+This amendment weakens no control of this ADR or the tiers of [0075](0075-isolation-tiers.md): it removes the
+root payload from two tiers and leaves the third as it was.
+
+### Proof
+
+- **Lab, 2026-11-26 01:50Z (koinon-lab, gVisor worker).** With the template set above and `user.mode=require`,
+  the launcher drops the payload to uid 10001. `CapEff` is 0. `NoNewPrivs` is 1. `setuid(0)` returns `EPERM`, also
+  in child processes.
+- **The guest front on port 80.** The front keeps its listener on port 80 without `NET_BIND_SERVICE`. The gVisor
+  netstack has no privileged-port check (gVisor commit `84708bc9b0a3ceeee1357c3621ae25f9d9ba3c5f`, read on
+  2026-11-26: `pkg/sentry/socket/netstack` and `pkg/tcpip/stack` do not test the capability or
+  `ip_unprivileged_port_start`). The lab run above started the front with this set. This is true only when runsc
+  uses its own netstack (`--network=sandbox`, the runsc default). With `--network=host` the host kernel checks the
+  port, and this set is not sufficient.
+- **Upload with a non-root payload** ([#1478](https://github.com/stateracloud/koinon/issues/1478)). The front stays
+  root but has no `CAP_DAC_OVERRIDE`. Upload under the Substrate driver failed on main before #1478. Lab,
+  2026-11-26: `WriteFile` failed with `PermissionDenied: path "/tmp/koinon-upload-..." is outside sandbox root
+  directory "/sandbox"`, and the root front wrote the archive with mode 0600, so `tar` as uid 10001 could not read
+  it. The fix of #1478: the driver runs `mkdir -p`, then `tar -x -f - -C DIR` as the payload user (behind the
+  launcher), and sends the archive on the stdin of `tar`. The guest front starts with the file service off
+  (`EnableFileSystem: false`). The root front never writes into a path that the payload can write. A staging
+  directory that the payload owns would let the payload swap a symlink while the root front writes, so there is
+  none. The command reads every byte of stdin, so the exec stdin cap (about 4 MiB that the command does not read)
+  does not apply. The home restore in `internal/agentd/checkpoint.go` uses the same Upload path. The `-log-dir` of
+  the front must not be a directory that the payload can write.
+- **Lab proof run, 2026-11-26 21:00Z (koinon-lab, gVisor worker).** Head `41a2400b5`, through the real Substrate
+  driver and the real front image. The run showed:
+  - runsc network mode `--network=sandbox`;
+  - Exec in `/sandbox` as uid 10001 with `CapEff` 0;
+  - `/sandbox` at run time is `0:0` mode 777, so the front enters it without `CAP_DAC_READ_SEARCH`;
+  - the escape suite: 14 of 18 specs pass (13 of 18 on main). The 4 network failures are the same on main.
+    Their cause in the lab setup is not confirmed.
+- **Not proved here.** The lab run above used the staging design that #1478 replaced, so it does not cover the
+  current Upload and checkpoint restore code. A lab run of the tar stream (uid 10001 owner on gVisor, a 1 GiB
+  archive, a suspend in the middle of an upload) is still open.
+  The maintainer has not yet accepted the 4 network failures in writing, so this change does not close #1387.
+  It uses `Refs #1387`.
+
+### Prior art
+
+- **Kubernetes `runAsNonRoot`.** The kubelet refuses to start a container whose user resolves to uid 0, and it
+  refuses a non-numeric image user that it cannot check. We take the same rule: a payload that would run as root
+  does not start. We differ in where the check runs: the launcher in the guest does the drop and the check,
+  because Substrate has no field for the payload user.
+- **Docker and the Kubernetes "restricted" Pod Security Standard.** Both use `drop: [ALL]` and then add back a
+  small list. The restricted profile allows only `NET_BIND_SERVICE` to be added. We add `SETUID`, `SETGID` and
+  `SETPCAP` because the drop happens inside the container, after the start, and not in the runtime.
+- **gVisor (runsc).** runsc runs the container process with the user and capabilities of the OCI spec, and the
+  sentry checks capabilities against its own user namespace. A drop inside the sandbox through `setresuid` is the
+  normal Linux behaviour in the sentry.
+
+## Amendment (2026-11-27, issue #1492): golden snapshots off by default, admin exception
+
+The maintainer decided on 2026-11-27: golden snapshots are an option that is off by default in every tier.
+
+- **Text fix, section 5 item 2.** Substrate resumes a suspended actor from its own snapshot. It does not make a
+  second actor from it. Single use of a snapshot is a Koinon rule that the snapshot record of the v0.2 design
+  enforces. Substrate does not enforce it.
+- **Default.** The Koinon template sets `GOLDEN_SNAPSHOT_MODE_DISABLED`. Golden mode clones the memory of one
+  sandbox into many, which section 5 item 2 forbids.
+- **Exception.** An admin can turn golden mode on with `execution.substrate.goldenSnapshots`. The admin then accepts
+  that sandboxes of one template start from the same memory and the same random state.
+- **Evidence.** In the lab, golden mode was not faster: cold start to the first Exec was p50 1.03 s (off) and 1.05 s
+  (on) on gVisor, and 2.65 s (off) and 3.50 s (on) on the vm tier. A golden build takes 36-38 s. The numbers are
+  in [the Substrate install document](../dev/substrate-install.md#golden-snapshots).
+
+## Amendment (2026-11-27, issue #1496): a root payload on the `vm` tier in v0.1
+
+Accepted (2026-11-27). The maintainer decided on 2026-11-27 that the payload may run as root in the microVM
+guest of the `vm` tier in v0.1. A non-root option can come later ([#1462](https://github.com/stateracloud/koinon/issues/1462)).
+The amendment of 2026-11-26 (#1387) stays: the gVisor tiers require a non-root payload.
+
+**What it changes.** Section 4, item 5 ("the payload runs as root with a reduced capability set and the same
+controls") is the accepted state of the `vm` tier in v0.1, and not an open gap. This amendment names the reduced set
+and adds one control.
+
+### Decision
+
+1. **The VM is the host boundary.** The guest has its own kernel under hardware virtualisation (ADR 0075). Egress is
+   enforced outside the guest (section 2), and the guest holds no secret (amendment of 2026-11-26, #1386). Root in the
+   guest gives no route to the host, to the credentials or to the network.
+2. **The payload holds no capability.** `policy-vm.json` keeps an empty allowlist. The launcher removes every
+   capability from the permitted, effective, inheritable and ambient sets, and from the bounding set when the guest
+   gives it `CAP_SETPCAP`. `no_new_privs` is set, so no later `execve` gives a capability back. The launcher reads the
+   sets back after `capset` and does not start the payload when a capability outside the allowlist remains.
+3. **A policy can give a root payload only two capabilities.** A policy whose user drop is not `require` fails
+   validation when its allowlist names any capability except `CAP_NET_BIND_SERVICE` and `CAP_AUDIT_WRITE`. The rule
+   is an allowlist, so `CAP_MKNOD`, `CAP_NET_ADMIN`, `CAP_BPF`, `CAP_PERFMON`, `CAP_SETPCAP`, `CAP_SYS_CHROOT` and
+   every capability that a later kernel adds are refused by default.
+4. **The payload cannot signal the Koinon processes of the guest.** A uid 0 process needs no capability to signal
+   another uid 0 process, and the guest front runs as root. So `policy-vm.json` adds the Landlock signal scope
+   (`landlock.scoped: ["signal"]`, ABI 6): no signal reaches a process outside the payload's Landlock domain. The
+   mode is `require`, so a guest kernel below ABI 6 does not start the payload. Landlock also refuses a `ptrace` of a
+   process outside the domain, and the seccomp filter denies `ptrace`, `process_vm_readv`, `process_vm_writev`,
+   `pidfd_getfd`, `mount`, the module calls and `reboot` in every tier.
+5. **The home owner differs between tiers.** The home files are owned by uid 0 in the Substrate guest of v0.1 (the
+   guest has no `CAP_SETUID`, [#1462](https://github.com/stateracloud/koinon/issues/1462)). They are owned by uid
+   10001 when the drop succeeds, and on the gVisor tiers.
+6. **The job log directory is out of the payload's reach** (issue
+   [#1503](https://github.com/stateracloud/koinon/issues/1503)). The guest front runs as root and writes the job logs.
+   See "The root front writes only where the payload cannot write" below.
+
+The harnesses need none of the removed capabilities: OpenCode, git and package installs into the home (npm, pip, go)
+run without one. The table in `docs/dev/guest-launcher.md` ("Root on the `vm` tier") gives each capability, the
+control that removes it and the harness need.
+
+This amendment weakens no control of this ADR or the tiers of [0075](0075-isolation-tiers.md): the `vm` tier keeps
+its microVM, its default-deny egress, Landlock in `require` mode and seccomp, and it gets two more controls: the Landlock signal scope and the job log directory rule (consequences).
+
+### Consequences
+
+- A process of one exec cannot signal a process of another exec on the `vm` tier: each launcher run makes its own
+  Landlock domain. The payload and its children share one domain. An agent that starts a server in one exec and stops
+  it from another exec must keep both in one exec (or one process tree).
+- The guest kernel of the `vm` tier must offer Landlock ABI 6 (Linux 6.12). Phase 0 measured ABI 7 in the Substrate
+  guest.
+- **The root front writes only where the payload cannot write** (issue #1503). The upstream process tracker opens
+  each job log with `os.OpenFile` (`O_CREATE` and `O_TRUNC`) and makes the directory with `MkdirAll`. Both follow
+  symlinks. The upstream default directory, `/var/log/ate-jobs`, is under `/var/log`, and the payload can write
+  there (`read_write` in `policy-vm.json`). A root payload could plant a symlink with the name of a job log, and the
+  front would then truncate or create the target file. The rule is: every path that the root front opens for writing
+  is under a directory that the payload cannot write. The front uses `/run/koinon/ate-jobs`. On the `vm` tier, Landlock
+  (mode `require`) is the control: `/run` is in `read_exec`, so Landlock refuses create, symlink, rename and remove
+  beneath it. On the gVisor tiers, Landlock is best effort. There the control is the non-root payload (uid 10001) and a
+  directory that root owns, with mode 0750, under a `/run` that root owns. The front makes the directory before the
+  payload exists. It walks the path from `/` with `openat` and `O_NOFOLLOW`, and makes a missing part with `mkdirat`
+  on the open parent. So it never follows a symlink and has no gap between a check and an open. It refuses a part
+  that is not a directory, that another user than root or the front owns, or that group or others can write (a parent
+  with the sticky bit excepted). For the last part it also refuses any access for others and any group write (mode
+  0750 or stricter), so a directory made earlier with mode 0755 is refused. It also refuses a group other than the front's group. A new path that the front writes needs a
+  policy spec that no `read_write` entry covers it.
+- **The payload cannot read the job logs** (issue #1516). `/run` is in `read_exec`, so a root payload on the `vm` tier
+  could read the job logs in `/run/koinon/ate-jobs`. We close this with Landlock and not with a note. Landlock has no
+  deny rule, so the policy has a `hidden` list (both image policies hold `/run/koinon`). The launcher replaces a
+  `read_exec` entry that holds a hidden path with its entries, and goes down to the hidden path. It leaves symlinks
+  out, because Landlock would grant their targets. The launcher reads the directories when it starts the payload,
+  after the front has made `/run/koinon`. A file that a service makes later in `/run` is not readable for the payload.
+  `/run` itself is not granted any more, so a tool that lists `/run` fails, and a symlink in `/run` that points
+  outside the granted paths does not work. The payload makes no file in `/run` itself (it cannot write there). The
+  front is not under Landlock, so it is not affected. The policy refuses a `hidden` path that is inside a `read_write`, `devices` or `list_dirs` entry, because
+  Landlock cannot take back a right of a parent. A read error of a directory stops the start. Reads under `/var/log`
+  stay open on purpose: `/var/log` is `read_write` for the payload, and the front writes no log there.
+
+### Proof
+
+- **Docker, `internal/guestlaunch` (container specs).** `policy-vm.json` in the capability shape of the Substrate
+  guest (root with only `KILL`, `NET_BIND_SERVICE` and `AUDIT_WRITE`): the payload runs as uid 0 with `CapPrm`,
+  `CapEff` and `CapAmb` 0 and `NoNewPrivs` 1. Signal 0 to an outside root process (`kill` and
+  `pidfd_send_signal`), `ptrace` of that process, `mount`, `finit_module`, `reboot` and a raw socket are refused. A
+  signal to its own child works. No committed spec clears the signal scope. The review ran that case by hand and saw both signal attempts open.
+- **Docker, issue #1503.** In the container specs, with the image policies, a write of a file and a symlink under `/run`
+  are refused, and the control run without the launcher shows both open. The policy specs check that no `read_write`
+  entry of either image policy covers `/run/koinon/ate-jobs`. The unit specs of `guestfront.PrepareLogDir` refuse a
+  symlink as the directory or in its path, a directory that others can write or read (0755), a file, a relative path
+  and `/`. The policy specs also check `hidden` in both image policies, and `ReadExecVisible` on a temporary tree.
+  The container probe lists `/run/koinon/ate-jobs` (a directory that anyone can read in the test image) and expects
+  `EACCES` with both image policies; the control run without the launcher shows it open.
+- **Not proved here.** The run in a microVM guest needs KVM. The lab runs it on a `vm` worker, with a normal agent
+  run (clone, build, push).
+
+### Prior art
+
+- **Landlock scopes (Linux 6.12, ABI 6).** `LANDLOCK_SCOPE_SIGNAL` limits signals to the sandbox's own domain and its
+  children. It is the same rule as the Landlock `ptrace` restriction since ABI 1. We use it because it covers every
+  signal path (`kill`, `tgkill`, `pidfd_send_signal`, `SIGIO`) in one place. A seccomp filter on the pid argument
+  cannot cover `kill(-1)`, process groups or a pidfd.
+- **Kata Containers.** The kata-agent runs as root in the guest, next to the container processes, and Kata treats the
+  VM as the boundary to the host. We keep the VM as the boundary too, and we add the capability drop and the signal
+  scope so that the payload cannot stop or trace the guest front.
+- **Firecracker jailer and the Kata agent.** Both make the directories of the privileged process before the
+  untrusted workload starts, and give the workload no write access to them. We do the same for the job log
+  directory, and we move it from `/var/log` to `/run`, which the payload cannot write.
+- **Docker's default capability set.** Docker keeps `KILL`, `NET_RAW` and `SETUID` for a root container. We remove
+  every capability, because the harnesses need none.
+
+## Amendment (2026-11-27, issue #1515): on Substrate the deny comes after the CONNECT, not at the TCP handshake
+
+Section 2 item 1 says that the egress layer denies all traffic by default. The sentence "L4 denies all traffic" does
+not mean that a TCP handshake fails on Substrate. This amendment says where the deny happens. It changes no control.
+
+- **What happens.** Each actor has its own network namespace. The nftables rules there send every TCP connect to a
+  local atunnel listener. The listener accepts the connection first. Then it opens a CONNECT tunnel to atenet-egress.
+  atenet-egress decides on the Host or the SNI, and it never dials the IP address that the guest chose. So on
+  Substrate the TCP handshake always completes. The CONNECT is accepted. The deny comes after atenet-egress reads the Host or
+  the SNI: the tunnel closes, or the gateway answers 403 `address_denied`, and no byte comes back from the destination.
+- **What follows for a test.** A `connect()` proves nothing about a deny or an allow on Substrate. A deny spec sends
+  bytes (a TLS ClientHello or an HTTP request) and expects no byte from the destination. It runs a positive control in
+  the same probe: a request to a gateway route that must get an answer. The specs of issue #1515 do this.
+- **What stays.** Default-deny egress in every tier, the enforced L7 rules, the isolation tiers of ADR 0075 and the
+  positive control are unchanged. The address `169.254.17.2` is the same constant in every actor. Each actor has it in
+  its own network namespace. It is not a collision, and it is not a route to another actor.
+- **Open until the lab run.** The 4 specs of issue #1515 fail on a lab run of 2026-11-27 because they probed with
+  `connect()`. This amendment does not claim that the product holds on these 4 targets. A lab run of the new specs,
+  with the positive control passing, is the evidence. Until then, "no product hole" is a hypothesis.
+- **Docs.** [escape-substrate.md](../dev/escape-substrate.md#a-connect-proves-nothing-on-substrate) gives the
+  denial results that a spec accepts.
+
+## Amendment (2026-11-28, issue #1482): a spec change on a suspended actor repoints it, the home stays
+
+Section 5.4 says that a changed sandbox spec deletes the sandbox and restores the home from kopia. On Substrate
+that is now the fallback. The first choice keeps the home where it is.
+
+- **Repoint.** A spec change on the same tier gives a new template. The driver suspends the actor with synchronous
+  durability, calls UpdateActor with the new template, and resumes the actor. The actor name, the home and the
+  snapshot stay. The driver then takes one more synchronous suspend, so a revert does not go back to a snapshot of
+  the old template. The seal is best effort. When it or the resume fails, the driver keeps a mark in memory and takes
+  the seal at the next resume. A restart of the driver loses the mark. A repoint resumes an idle sandbox too. The
+  recreate cap limits how many repoints one pass makes.
+- **Invariants.** A repoint is legal only when these stay equal: the container names, the volumes, the volume
+  mounts of every container, the snapshot storage location, the isolation tier and the runtime class. On gVisor the home checkpoint
+  is keyed by the container name. A rename leaves the home empty, and Substrate gives no error. Golden tests in
+  `internal/execution/substrate` fail when one of these changes in a rendered template.
+- **Fallback.** A tier change, a Substrate refusal (FailedPrecondition or InvalidArgument) or a lost old template
+  gives `ErrRepointRefused`. The reconciler then deletes the actor and restores the home from kopia, as before.
+  A failed resume after the repoint gives `ErrRepointResume`. The actor names the new template and holds its home,
+  so the reconciler does not delete it.
+- **Templates.** The driver never deletes a template that an actor names. `DeleteUnusedTemplate` checks
+  ListActors first. No production path calls it before v0.2.
+- **What stays.** Default-deny egress, the isolation tiers of ADR 0075 and the snapshot rules of section 5 are
+  unchanged. The metric `koinon_reconciler_sandbox_repoints_total{result}` counts repoints by result.

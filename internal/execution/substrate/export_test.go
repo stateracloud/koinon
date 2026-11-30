@@ -2,7 +2,12 @@
 
 package substrate
 
-import "github.com/prometheus/client_golang/prometheus/testutil"
+import (
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"google.golang.org/grpc"
+)
 
 // GateCount is the number of suspend gates the driver holds, for the tests that check they do not leak.
 func (d *Driver) GateCount() int {
@@ -26,6 +31,9 @@ func (d *Driver) RouterCallsStarted(workspace, name string) uint64 {
 	return g.next
 }
 
+// SetExitGrace sets how long stdin.Close waits for the exit of a command whose close the guest failed.
+func (d *Driver) SetExitGrace(grace time.Duration) { d.exitGrace = grace }
+
 // Resuspends is the value of koinon_substrate_resuspends_total for one outcome.
 func (d *Driver) Resuspends(outcome string) float64 {
 	return testutil.ToFloat64(d.resuspends.WithLabelValues(outcome))
@@ -41,3 +49,32 @@ var RenderTemplateForTest = renderTemplate
 
 // RouterCredentials builds the TLS credentials of the router connection.
 var RouterCredentials = routerCredentials
+
+// ControlCredentials builds the TLS credentials of the ateapi connection from a CA file.
+var ControlCredentials = controlCredentials
+
+// CheckActorTokenEffects is checkActorTokenEffects, for the spec that the actor JWT goes only to the egress rule.
+var CheckActorTokenEffects = checkActorTokenEffects
+
+// RulesEqual is rulesEqual, for the spec that the same routes give the same rules.
+var RulesEqual = rulesEqual
+
+// DialRouter is dialRouter, for the specs of a router that refuses the identity of the driver.
+var DialRouter = dialRouter
+
+// NewWithRouterRefusal is New with the refusal reader of a dialRouter connection.
+func NewWithRouterRefusal(control, router grpc.ClientConnInterface, refusal func(error) error, cfg Config) *Driver {
+	d := New(control, router, cfg)
+	d.routerRefusal = refusal
+	return d
+}
+
+// FrontUnreachable is frontUnreachable, for the specs of the router's two reports of a guest it could not
+// reach.
+var FrontUnreachable = frontUnreachable
+
+// RepointInvariants is repointInvariants, for the specs of the template invariants of issue #1482.
+var RepointInvariants = repointInvariants
+
+// DialControlConn opens the connection to the control API, as DialControl does, and returns the channel itself.
+var DialControlConn = dialControlConn

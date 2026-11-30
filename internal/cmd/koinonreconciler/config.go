@@ -10,6 +10,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/codehost/providers"
+	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/reconciler"
@@ -52,7 +53,11 @@ type config struct {
 	gatewayURL  string
 	// gatewayMCPURL is koinon-gateway's MCP listener as sandboxes reach it (gateway.mcp.driver=koinon):
 	// the sandbox profile allows /mcp there and not on agentgateway. Empty: agentgateway serves /mcp.
-	gatewayMCPURL      string
+	gatewayMCPURL string
+	// gatewayModelURL is koinon-gateway's model listener as sandboxes reach it (gateway.model.driver=koinon).
+	// On Agent Substrate the guest's model calls go there and not to agentgateway, so the listener checks the
+	// actor JWT (issue #1489, ADR 0097). Required with --execution-driver=substrate.
+	gatewayModelURL    string
 	gatewayConfigMap   string
 	gatewayDeployment  string
 	gatewayStatsURL    string
@@ -98,6 +103,9 @@ type config struct {
 	checkpointsReadOnly                   bool
 	// restoreHold starts the process without converging anything (issue #462).
 	restoreHold bool
+	// legacyHold and legacyGrace configure the clean-up of the legacy atespaces (issue #1563): how long an old
+	// atespace stays after no row names it (0 only when set so), and the wait after the start of a lead.
+	legacyHold, legacyGrace time.Duration
 	// recoveryPolicy and recoveryBinding name this release's ValidatingAdmissionPolicy and binding for
 	// PlatformAdminRecovery requests (issue #512, ADR 0110 decision 6); both empty turns the handler off.
 	recoveryPolicy, recoveryBinding string
@@ -139,6 +147,56 @@ func (c *config) egressEndpoint() (*reconciler.Endpoint, error) {
 		return nil, err
 	}
 	return &e, nil
+}
+
+// substrateGatewayRoutes are the gateway listeners of the Substrate actor egress policy (issues #1444 and #1489):
+// routes for every actor (koinon-gateway's model and MCP listeners), and egress, the egress listener, which only an
+// actor of an agent with a code-host grant gets (nil without --gateway-egress-url). Each listener checks the actor
+// JWT of its own audience, so the guest calls only koinon-gateway: agentgateway (--gateway-url) is not a route, and
+// --gateway-model-url and --gateway-mcp-url are required. The guest calls them over cleartext HTTP (ADR 0120), and
+// the policy has HTTP rules only, so an https URL is refused.
+func (c *config) substrateGatewayRoutes() (routes []substrate.GatewayRoute, egress *substrate.GatewayRoute, err error) {
+	routeOf := func(flag, raw string, mk func(string, uint32) substrate.GatewayRoute) (substrate.GatewayRoute, error) {
+		if raw == "" {
+			return substrate.GatewayRoute{}, fmt.Errorf("%s is required with --execution-driver=substrate: the guest calls koinon-gateway's listeners, which check the actor JWT (issue #1489)", flag)
+		}
+		if u, err := url.Parse(raw); err == nil && u.Scheme != "http" {
+			return substrate.GatewayRoute{}, fmt.Errorf("%s %q: the Substrate egress policy allows cleartext HTTP to the gateway only; use an http:// URL", flag, raw)
+		}
+		e, err := endpointOf(flag, raw)
+		if err != nil {
+			return substrate.GatewayRoute{}, err
+		}
+		r := mk(e.Host, e.Port)
+		if err := substrate.ValidateGatewayRoutes([]substrate.GatewayRoute{r}, nil); err != nil {
+			return substrate.GatewayRoute{}, fmt.Errorf("%s %q: the Substrate egress policy cannot allow it: %w", flag, raw, err)
+		}
+		return r, nil
+	}
+	for _, f := range []struct {
+		flag, raw string
+		mk        func(string, uint32) substrate.GatewayRoute
+	}{
+		{"--gateway-model-url", c.gatewayModelURL, substrate.ModelRoute},
+		{"--gateway-mcp-url", c.gatewayMCPURL, substrate.MCPRoute},
+	} {
+		r, err := routeOf(f.flag, f.raw, f.mk)
+		if err != nil {
+			return nil, nil, err
+		}
+		routes = append(routes, r)
+	}
+	if c.egressURL != "" {
+		r, err := routeOf("--gateway-egress-url", c.egressURL, substrate.EgressRoute)
+		if err != nil {
+			return nil, nil, err
+		}
+		egress = &r
+	}
+	if err := substrate.ValidateGatewayRoutes(routes, egress); err != nil {
+		return nil, nil, fmt.Errorf("substrate egress policy: %w", err)
+	}
+	return routes, egress, nil
 }
 
 // endpointOf parses an http(s)://host[:port] URL, named flag in errors, into a host and a port.

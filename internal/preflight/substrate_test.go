@@ -4,14 +4,22 @@ package preflight_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	certsv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,6 +36,20 @@ import (
 )
 
 var workerPoolGVR = schema.GroupVersionResource{Group: "ate.dev", Version: "v1", Resource: "workerpools"}
+
+// testCAPEM is a self-signed CA certificate, as the PEM of a ClusterTrustBundle.
+func testCAPEM() []byte {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	Expect(err).NotTo(HaveOccurred())
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "servicedns"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	Expect(err).NotTo(HaveOccurred())
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
 
 type fakeIssuer struct {
 	issuer string
@@ -93,6 +115,7 @@ type substrateCluster struct {
 	probe   *fakeIssuerProbe
 	devices fakeDevices
 	userns  preflight.UserNamespacesProber
+	atefs   preflight.AteFSProber
 	config  preflight.Config
 }
 
@@ -101,6 +124,7 @@ func healthySubstrate() *substrateCluster {
 		minor:  "37",
 		issuer: fakeIssuer{issuer: "https://issuer.example.com"},
 		probe:  &fakeIssuerProbe{res: IssuerResult{Reachable: true, TokenIssuer: "https://issuer.example.com", Detail: "HTTP 200 OK"}},
+		atefs:  fakeAteFS{nodes: []preflight.NodeAteFS{{Node: "w"}}},
 	}
 	c.kube = []runtime.Object{
 		deployment("ate-api-server", "ghcr.io/agent-substrate/substrate/ateapi:v1.0.1", nil, 1),
@@ -124,7 +148,7 @@ func (c *substrateCluster) run(ctx context.Context) []preflight.Result {
 		map[schema.GroupVersionResource]string{crdGVR: "CustomResourceDefinitionList", workerPoolGVR: "WorkerPoolList"}, c.dynamic...)
 	checker := &preflight.Checker{
 		Kube: kube, Dynamic: dyn, Config: c.config,
-		Issuer: c.issuer, IssuerProbe: c.probe, Devices: c.devices, UserNS: c.userns,
+		Issuer: c.issuer, IssuerProbe: c.probe, Devices: c.devices, UserNS: c.userns, AteFS: c.atefs,
 	}
 	return checker.Run(ctx)
 }
@@ -133,7 +157,7 @@ var _ = Describe("Substrate checks", func() {
 	It("passes on a complete cluster and runs no OpenShell or Agent Sandbox check", func(ctx SpecContext) {
 		results := healthySubstrate().run(ctx)
 		Expect(checks(results)).To(Equal([]string{
-			"Kubernetes version", "Substrate node devices", "Substrate gVisor user namespaces", "Service-account issuer", "Agent Substrate", "Substrate router",
+			"Kubernetes version", "Substrate node devices", "Substrate gVisor user namespaces", "Substrate /var/lib/ate filesystem", "Service-account issuer", "Agent Substrate", "Substrate router",
 			"Substrate worker pool (vm tier)", "NetworkPolicy enforcement",
 		}))
 		for _, r := range results {
@@ -142,6 +166,34 @@ var _ = Describe("Substrate checks", func() {
 			}
 			Expect(r.Status).To(Equal(preflight.Pass), "%s: %s", r.Check, r.Message)
 		}
+	})
+
+	It("checks the ClusterTrustBundle of the servicedns signer when the pods trust it, and only then", func(ctx SpecContext) {
+		pem := string(testCAPEM())
+		bundle := func(signer string, labels map[string]string, body string) *certsv1.ClusterTrustBundle {
+			return &certsv1.ClusterTrustBundle{
+				ObjectMeta: metav1.ObjectMeta{Name: "b", Labels: labels},
+				Spec:       certsv1.ClusterTrustBundleSpec{SignerName: signer, TrustBundle: body},
+			}
+		}
+		live := map[string]string{"podcert.ate.dev/canarying": "live"}
+		c := healthySubstrate()
+		Expect(checks(c.run(ctx))).NotTo(ContainElement("Substrate API trust"), "a caSecret names the CA: no check")
+
+		c.config.Substrate.TrustBundleCA = true
+		r := find(c.run(ctx), "Substrate API trust")
+		Expect(r.Status).To(Equal(preflight.Fail))
+		Expect(r.Message).To(ContainSubstring("servicedns.podcert.ate.dev/identity"))
+		Expect(r.Fix).To(ContainSubstring("caSecret"))
+
+		c.kube = append(c.kube, bundle("other.example/signer", live, pem))
+		Expect(find(c.run(ctx), "Substrate API trust").Status).To(Equal(preflight.Fail), "another signer does not count")
+		c.kube[len(c.kube)-1] = bundle(preflight.SubstrateCASigner, map[string]string{"podcert.ate.dev/canarying": "canary"}, pem)
+		Expect(find(c.run(ctx), "Substrate API trust").Status).To(Equal(preflight.Fail), "only live bundles count")
+		c.kube[len(c.kube)-1] = bundle(preflight.SubstrateCASigner, live, "junk")
+		Expect(find(c.run(ctx), "Substrate API trust").Status).To(Equal(preflight.Fail), "a bundle with no certificate does not count")
+		c.kube[len(c.kube)-1] = bundle(preflight.SubstrateCASigner, live, pem)
+		Expect(find(c.run(ctx), "Substrate API trust").Status).To(Equal(preflight.Pass))
 	})
 
 	It("fails on Kubernetes below 1.37 and passes on a managed 37+ minor", func(ctx SpecContext) {

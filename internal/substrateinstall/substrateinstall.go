@@ -85,6 +85,9 @@ type Profile struct {
 	// SNAPSHOT_TRANSFER_GSA_NAME). They are refused on other platforms.
 	GCPProjectID            string
 	SnapshotTransferGSAName string
+	// EgressDNSV4Preferred sets dns_lookup_family V4_PREFERRED on the egress gateway (egress.go) instead of
+	// Substrate's ALL. Off by default. Turn it on for a cluster without an IPv6 route.
+	EgressDNSV4Preferred bool
 }
 
 // csiDrivers are the values of ate-setup --setup-csi (cmd/ate-setup/internal/steps/csi.go ValidateCSIDriver).
@@ -117,6 +120,24 @@ func (p Profile) UsesGVisor() bool {
 	}
 	for _, class := range strings.Split(p.SandboxClasses, ",") {
 		if strings.TrimSpace(class) == "gvisor" {
+			return true
+		}
+	}
+	return false
+}
+
+// UsesMicroVM says whether the install has the microvm sandbox class, which needs /dev/kvm and the other microVM
+// devices on a node: the default classes (gvisor,microvm) or a list that names microvm. The generic platform
+// installs gvisor only.
+func (p Profile) UsesMicroVM() bool {
+	if p.Platform == PlatformGeneric {
+		return false
+	}
+	if p.SandboxClasses == "" {
+		return true
+	}
+	for _, class := range strings.Split(p.SandboxClasses, ",") {
+		if strings.TrimSpace(class) == "microvm" {
 			return true
 		}
 	}
@@ -223,6 +244,9 @@ type Installer struct {
 	// APITokenFile is a token of a principal that holds the global owner role, for an install whose bootstrap
 	// owners are not ate-client. Empty mints a token for ate-client.
 	APITokenFile string
+	// RemoveRouterIDs are identities to drop from the router allow-list (--remove-router-id). The installer keeps
+	// every live identity otherwise, so a stale one leaves only by this explicit list (ADR 0120: keep the grant small).
+	RemoveRouterIDs []string
 	// APICAFile is a PEM CA file that verifies ate-api-server's serving certificate. Empty reads the CA from
 	// Substrate's ClusterTrustBundle.
 	APICAFile string
@@ -271,29 +295,58 @@ func (b *Build) Cleanup() { _ = os.RemoveAll(b.tmp) }
 
 // exportPin exports PinnedCommit from SourceRepo into dst. Scratch files go into tmp.
 func (i *Installer) exportPin(ctx context.Context, tmp, dst string) error {
-	// The export comes from a fresh bare clone, not from SourceRepo itself: a local clone copies the
-	// objects but not the source's config, hooks, info/attributes or replace refs, so no filter driver
-	// of the source runs in git archive and no replace ref substitutes the pinned objects.
+	return i.exportCommit(ctx, tmp, dst, PinnedCommit)
+}
+
+// exportCommit exports the commit with this id from SourceRepo into dst.
+func (i *Installer) exportCommit(ctx context.Context, tmp, dst, commit string) error {
+	// The export comes from a fresh bare repository that fetches the commit by its id, not from SourceRepo
+	// itself: a fetch copies the objects but not the source's config, hooks, info/attributes or replace refs,
+	// so no filter driver of the source runs in git archive and no replace ref substitutes the pinned objects.
+	// The fetch names the id, so the source needs no ref that points at it (a cache that holds the commit
+	// only as FETCH_HEAD works), and no other history is copied.
 	repo := filepath.Join(tmp, "repo.git")
-	clone := []string{"--no-replace-objects", "-c", "core.fsmonitor=", "clone", "--quiet", "--bare", "--", i.SourceRepo, repo}
-	if err := i.Runner.Run(ctx, "", "git", clone, nil, i.Out); err != nil {
-		return fmt.Errorf("%w: clone %s: %w", ErrPin, i.SourceRepo, err)
-	}
-	got, err := i.Runner.Output(ctx, "", "git", gitArgs(repo, "rev-parse", "--verify", PinnedCommit+"^{commit}"))
+	// The fetch runs under git -C <repo>, so a relative local path would resolve inside the temporary
+	// repository. A local path is made absolute against the working directory of the caller first.
+	source, err := absoluteLocalSource(i.SourceRepo)
 	if err != nil {
-		return fmt.Errorf("%w: commit %s is not in %s: %w", ErrPin, PinnedCommit, i.SourceRepo, err)
+		return fmt.Errorf("%w: %s: %w", ErrPin, i.SourceRepo, err)
 	}
-	if strings.TrimSpace(got) != PinnedCommit {
+	if err := i.Runner.Run(ctx, "", "git", []string{"--no-replace-objects", "-c", "core.fsmonitor=", "init", "--quiet", "--bare", "--", repo}, nil, i.Out); err != nil {
+		return fmt.Errorf("%w: init %s: %w", ErrPin, repo, err)
+	}
+	fetch := gitArgs(repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", source, commit)
+	if err := i.Runner.Run(ctx, "", "git", fetch, nil, i.Out); err != nil {
+		return fmt.Errorf("%w: commit %s is not in %s: %w", ErrPin, commit, i.SourceRepo, err)
+	}
+	got, err := i.Runner.Output(ctx, "", "git", gitArgs(repo, "rev-parse", "--verify", commit+"^{commit}"))
+	if err != nil {
+		return fmt.Errorf("%w: commit %s is not in %s: %w", ErrPin, commit, i.SourceRepo, err)
+	}
+	if strings.TrimSpace(got) != commit {
 		return fmt.Errorf("%w: %s resolves the pinned commit to %q", ErrPin, i.SourceRepo, strings.TrimSpace(got))
 	}
 	archive := filepath.Join(tmp, "src.tar")
-	if err := i.Runner.Run(ctx, "", "git", gitArgs(repo, "archive", "--format=tar", "--output="+archive, PinnedCommit), nil, i.Out); err != nil {
-		return fmt.Errorf("%w: git archive %s: %w", ErrPin, PinnedCommit, err)
+	if err := i.Runner.Run(ctx, "", "git", gitArgs(repo, "archive", "--format=tar", "--output="+archive, commit), nil, i.Out); err != nil {
+		return fmt.Errorf("%w: git archive %s: %w", ErrPin, commit, err)
 	}
 	if err := extractTar(archive, dst); err != nil {
 		return fmt.Errorf("%w: %w", ErrPin, err)
 	}
 	return nil
+}
+
+// absoluteLocalSource makes a relative local path absolute. A remote URL (scheme://, or the scp form host:path)
+// and an absolute path stay as they are.
+func absoluteLocalSource(src string) (string, error) {
+	if strings.Contains(src, "://") || filepath.IsAbs(src) {
+		return src, nil
+	}
+	// scp form: a colon before the first slash names a host.
+	if c := strings.Index(src, ":"); c > 0 && !strings.Contains(src[:c], "/") {
+		return src, nil
+	}
+	return filepath.Abs(src)
 }
 
 // BuildSetup exports the pinned commit from SourceRepo into a fresh temporary directory, builds
@@ -440,6 +493,9 @@ func (i *Installer) Install(ctx context.Context) error {
 	if err := i.Profile.Validate(); err != nil {
 		return err
 	}
+	if err := i.checkRemoveRouterIDs(); err != nil {
+		return err
+	}
 	// The issuer probe checks the issuer ate-setup is about to write.
 	sub := i.Checker.Config.SubstrateOrDefault()
 	sub.ExpectedIssuer = i.Profile.ExpectedJWTIssuer
@@ -465,11 +521,15 @@ func (i *Installer) Install(ctx context.Context) error {
 	// The installed classes decide whether the gVisor node check applies.
 	sub.GVisor = i.Profile.UsesGVisor()
 	i.Checker.Config.Substrate = &sub
-	if platform == PlatformGeneric {
-		// Only the gvisor class is installed, so the node devices of the vm tier are not needed.
+	if !i.Profile.UsesMicroVM() {
+		// No microvm class is installed, so the node devices of the vm tier are not needed.
 		sub.VMTier = false
 		i.Checker.Config.Substrate = &sub
-		_, _ = fmt.Fprintln(i.Out, "platform generic: the vm tier (microVM) is not installed; the sandbox class is gvisor")
+		if platform == PlatformGeneric {
+			_, _ = fmt.Fprintln(i.Out, "platform generic: the vm tier (microVM) is not installed; the sandbox class is gvisor")
+		} else {
+			_, _ = fmt.Fprintf(i.Out, "sandbox classes %q: the vm tier (microVM) is not installed, so the node devices are not checked\n", i.Profile.SandboxClasses)
+		}
 	}
 	setup, err := i.BuildSetup(ctx)
 	if err != nil {
@@ -482,6 +542,10 @@ func (i *Installer) Install(ctx context.Context) error {
 			setup.Cleanup()
 		}
 	}()
+	// Corrections of the egress gateway apply on every platform (egress.go, issue #1486). File work only.
+	if err := i.Profile.ApplyEgressCorrections(setup.Dir()); err != nil {
+		return err
+	}
 	var setupEnv []string
 	switch platform {
 	case PlatformGeneric:
@@ -552,7 +616,22 @@ func (i *Installer) Install(ctx context.Context) error {
 			return err
 		}
 	}
-	args := append(profile.SetupArgs(i.Checker.Config.SubstrateOrDefault().Namespace, i.routerIDs()...),
+	// ate-setup writes the flag whole, so it gets every identity the router already allows (issue #1558): a second
+	// install on this Substrate adds its own and never drops the live install's.
+	liveIDs, err := i.liveRouterIDs(ctx)
+	if err != nil {
+		return err
+	}
+	merged, kept, added := i.mergeRouterIDs(liveIDs)
+	for _, id := range i.RemoveRouterIDs {
+		if !slices.Contains(liveIDs, id) {
+			_, _ = fmt.Fprintf(i.Out, "router identity %s is not in the live allow-list: nothing to remove\n", id)
+		} else {
+			_, _ = fmt.Fprintf(i.Out, "router identity removed: %s\n", id)
+		}
+	}
+	_, _ = fmt.Fprintf(i.Out, "router allow-list: kept from the live flag: %s; added by this install: %s\n", listOrNone(kept), listOrNone(added))
+	args := append(profile.SetupArgs(i.Checker.Config.SubstrateOrDefault().Namespace, merged...),
 		"--kubeconfig="+i.Kubeconfig, "--context="+i.Context)
 	if err := i.Runner.Run(ctx, setup.Dir(), setup.Binary(), args, setupEnv, i.Out); err != nil {
 		keepBuild = true
@@ -751,6 +830,80 @@ func (i *Installer) routerIDs() []string {
 		return nil
 	}
 	return []string{preflight.SubstrateAgentdSPIFFEID(sub.AgentdNamespace, sub.AgentdServiceAccount)}
+}
+
+// liveRouterIDs are the identities in the --ingress-allowed-spiffe-ids flag of the live router, in flag order. It is
+// empty when the router does not exist yet (the first install on this Substrate).
+func (i *Installer) liveRouterIDs(ctx context.Context) ([]string, error) {
+	sub := i.Checker.Config.SubstrateOrDefault()
+	d, err := i.Kube.AppsV1().Deployments(sub.Namespace).Get(ctx, sub.RouterDeployment, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read router Deployment %s/%s: %w", sub.Namespace, sub.RouterDeployment, err)
+	}
+	const prefix = preflight.SubstrateRouterSPIFFEFlag + "="
+	var ids []string
+	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name != routerContainer {
+			continue
+		}
+		for _, arg := range append(slices.Clone(c.Command), c.Args...) {
+			if v, ok := strings.CutPrefix(arg, prefix); ok {
+				for _, id := range strings.Split(v, ",") {
+					if id = strings.TrimSpace(id); id != "" {
+						ids = append(ids, id)
+					}
+				}
+			}
+		}
+	}
+	return ids, nil
+}
+
+// listOrNone joins identities for a message.
+func listOrNone(ids []string) string {
+	if len(ids) == 0 {
+		return "none"
+	}
+	return strings.Join(ids, ", ")
+}
+
+// checkRemoveRouterIDs refuses a removal that would break an install: the atenet client (the router needs it) and
+// this install's own agentd identity.
+func (i *Installer) checkRemoveRouterIDs() error {
+	client := preflight.SubstrateRouterSPIFFEID(i.Checker.Config.SubstrateOrDefault().Namespace)
+	for _, id := range i.RemoveRouterIDs {
+		if id == client {
+			return fmt.Errorf("--remove-router-id %s: this is the atenet client of the router; it always stays", id)
+		}
+		if slices.Contains(i.routerIDs(), id) {
+			return fmt.Errorf("--remove-router-id %s: this is the agentd identity of this install; it always stays", id)
+		}
+	}
+	return nil
+}
+
+// mergeRouterIDs is the extra identities for ate-setup: those the router has now (the atenet client, which SetupArgs
+// puts first, left out) minus the ones the operator removed, then this install's own, without duplicates. kept are
+// the live identities that stay and added are this install's own that the live flag lacks. The order depends only on
+// the live flag and this install, so a second run gives the same flag.
+func (i *Installer) mergeRouterIDs(live []string) (merged, kept, added []string) {
+	client := preflight.SubstrateRouterSPIFFEID(i.Checker.Config.SubstrateOrDefault().Namespace)
+	for _, id := range live {
+		if id != client && !slices.Contains(i.RemoveRouterIDs, id) && !slices.Contains(kept, id) {
+			kept = append(kept, id)
+		}
+	}
+	merged = slices.Clone(kept)
+	for _, id := range i.routerIDs() {
+		if id != client && !slices.Contains(merged, id) {
+			merged = append(merged, id)
+			added = append(added, id)
+		}
+	}
+	return merged, kept, added
 }
 
 // addSPIFFEID makes the flag of the container allow id, in its command or its arguments, and reports

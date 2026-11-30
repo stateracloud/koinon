@@ -85,15 +85,16 @@ spec:
             - --token-audience={{ $p.tokenAudience }}
             - --substrate-control-address={{ $s.controlAddress }}
             - --substrate-token-file={{ include "koinon.substrateTokenDir" . }}/token
-            {{- if $s.caSecret }}
             - --substrate-ca-file=/etc/koinon/substrate-ca/ca.crt
-            {{- end }}
             {{- with $s.serverName }}
             - --substrate-server-name={{ . }}
             {{- end }}
             - --caller=system:serviceaccount:{{ .Release.Namespace }}:{{ $rec }}
             - --editor=user:system:serviceaccount:{{ .Release.Namespace }}:{{ $rec }}
             - --viewer=user:system:serviceaccount:{{ .Release.Namespace }}:{{ $agd }}
+          env:
+            # The install mark (issue #1548): the provisioner takes only atespace names with this install's owner.
+            {{- include "koinon.installMarkEnv" . | nindent 12 }}
           ports:
             - name: http
               containerPort: {{ int $p.port }}
@@ -109,11 +110,9 @@ spec:
             - name: substrate-token
               mountPath: {{ include "koinon.substrateTokenDir" . }}
               readOnly: true
-            {{- if $s.caSecret }}
             - name: substrate-ca
               mountPath: /etc/koinon/substrate-ca
               readOnly: true
-            {{- end }}
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -125,11 +124,9 @@ spec:
                   audience: {{ required "execution.substrate.tokenAudience is required with execution.driver=substrate" $s.tokenAudience | quote }}
                   expirationSeconds: 3600
                   path: token
-        {{- if $s.caSecret }}
+        # The roots that verify ateapi's certificate: Substrate's ClusterTrustBundle, or execution.substrate.caSecret.
         - name: substrate-ca
-          secret:
-            secretName: {{ $s.caSecret }}
-        {{- end }}
+          {{- include "koinon.substrateCAVolumeSource" . | nindent 10 }}
         - name: tmp
           emptyDir:
             sizeLimit: 16Mi

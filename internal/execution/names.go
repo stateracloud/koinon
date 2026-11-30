@@ -5,6 +5,7 @@ package execution
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 
 	"github.com/stateracloud/koinon/internal/project"
 )
@@ -44,6 +45,35 @@ const WorkspacePrefix = "kw-"
 // short.
 func WorkspaceName(org [16]byte) string {
 	return WorkspacePrefix + shortHash("workspace", UUIDString(org))
+}
+
+// ownerPrefixLen is how many characters of [OwnerID] the atespace name carries.
+const ownerPrefixLen = 8
+
+// InstallWorkspaceName is the Substrate atespace of an org of one install (issue #1548): "kw-", 8 hex
+// characters of the install's [OwnerID], "-" and 16 hex characters of a hash of the owner and the org. It
+// is 28 characters, inside Substrate's 63-character label limit. Substrate gives an atespace no label, so
+// the owner goes into the name: a database restored next to the live install, which has the same org IDs
+// but its own install mark, derives other names and never addresses the live install's atespaces. owner is
+// the value of [OwnerID], never the mark itself.
+func InstallWorkspaceName(owner string, org [16]byte) string {
+	return WorkspaceOwnerPrefix(owner) + shortHash("workspace", owner, UUIDString(org))
+}
+
+// WorkspaceOwnerPrefix starts every name that [InstallWorkspaceName] returns for owner. An owner that is
+// too short has no prefix: [OwnsWorkspace] is false for it.
+func WorkspaceOwnerPrefix(owner string) string {
+	if len(owner) < ownerPrefixLen {
+		return ""
+	}
+	return WorkspacePrefix + owner[:ownerPrefixLen] + "-"
+}
+
+// OwnsWorkspace reports whether the atespace name belongs to the install with this [OwnerID]. It checks the
+// name only: Substrate's access policy of the atespace is the second guard (ADR 0128 amendment).
+func OwnsWorkspace(owner, name string) bool {
+	p := WorkspaceOwnerPrefix(owner)
+	return p != "" && strings.HasPrefix(name, p)
 }
 
 // AgentNames are the per-agent object names, all derived from (org_id, agent_id).

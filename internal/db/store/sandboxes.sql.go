@@ -15,7 +15,7 @@ const clearAgentSandboxKey = `-- name: ClearAgentSandboxKey :one
 UPDATE agent_sandboxes
 SET gateway_key_id = NULL, gateway_key_hash = NULL
 WHERE org_id = $1 AND agent_id = $2
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
 `
 
 type ClearAgentSandboxKeyParams struct {
@@ -56,6 +56,15 @@ func (q *Queries) ClearAgentSandboxKey(ctx context.Context, arg ClearAgentSandbo
 		&i.Reason,
 		&i.HomeDirtiedAt,
 		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
 	)
 	return i, err
 }
@@ -94,7 +103,7 @@ func (q *Queries) CountAgentSandboxesByState(ctx context.Context) ([]CountAgentS
 const createAgentSandbox = `-- name: CreateAgentSandbox :one
 INSERT INTO agent_sandboxes (org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
 `
 
 type CreateAgentSandboxParams struct {
@@ -146,8 +155,44 @@ func (q *Queries) CreateAgentSandbox(ctx context.Context, arg CreateAgentSandbox
 		&i.Reason,
 		&i.HomeDirtiedAt,
 		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
 	)
 	return i, err
+}
+
+const databaseClock = `-- name: DatabaseClock :one
+SELECT clock_timestamp()::timestamptz AS now
+`
+
+// The database clock now (issue #1481). The reconciler reads it just before a backend call that can take
+// a snapshot and records it as the snapshot time (a lower bound: the snapshot holds every write before
+// it). restored_at and the checkpoint times come from this clock too, so the crash path compares times
+// of one clock only.
+func (q *Queries) DatabaseClock(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, databaseClock)
+	var now pgtype.Timestamptz
+	err := row.Scan(&now)
+	return now, err
+}
+
+const endLegacyAtespaceHold = `-- name: EndLegacyAtespaceHold :exec
+DELETE FROM legacy_atespace_holds WHERE org_id = $1
+`
+
+// A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563). The triggers of
+// migration 00123 end the hold in the transaction that changes the row; this delete only removes a record that a
+// visit wrote while the row came, and the end of the hold does not depend on it.
+func (q *Queries) EndLegacyAtespaceHold(ctx context.Context, orgID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, endLegacyAtespaceHold, orgID)
+	return err
 }
 
 const getAgentRunActivity = `-- name: GetAgentRunActivity :one
@@ -201,7 +246,7 @@ func (q *Queries) GetAgentRunActivity(ctx context.Context, arg GetAgentRunActivi
 }
 
 const getAgentSandbox = `-- name: GetAgentSandbox :one
-SELECT org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement FROM agent_sandboxes
+SELECT org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at FROM agent_sandboxes
 WHERE org_id = $1 AND agent_id = $2
 `
 
@@ -243,6 +288,15 @@ func (q *Queries) GetAgentSandbox(ctx context.Context, arg GetAgentSandboxParams
 		&i.Reason,
 		&i.HomeDirtiedAt,
 		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
 	)
 	return i, err
 }
@@ -304,6 +358,50 @@ func (q *Queries) GetOrgWorkspace(ctx context.Context, orgID pgtype.UUID) (OrgWo
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const hasUnfinishedRunBeforeHold = `-- name: HasUnfinishedRunBeforeHold :one
+SELECT EXISTS (
+    SELECT 1 FROM runs r
+    WHERE r.org_id = $1
+      AND r.state NOT IN ('succeeded', 'failed', 'canceled')
+      AND r.created_at < COALESCE(
+          (SELECT h.recorded_at FROM legacy_atespace_holds h WHERE h.org_id = $1), 'infinity'::timestamptz)
+)::boolean AS unfinished
+`
+
+// Whether the org has a run that is not finished and that was made before its legacy atespace hold was recorded
+// (issue #1563). A koinon-agentd of an older release fixes the atespace of a run at the start of its turn and can
+// drain for minutes after the row moved: such a run is not finished yet. Both times come from the database clock
+// (created_at and recorded_at), so a clock difference to the reconciler does not matter. The creation time is not
+// later than the start, so the check also keeps the atespace for a run that was made before the move and started
+// after it, which is safe. With no hold record, every unfinished run counts.
+func (q *Queries) HasUnfinishedRunBeforeHold(ctx context.Context, orgID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnfinishedRunBeforeHold, orgID)
+	var unfinished bool
+	err := row.Scan(&unfinished)
+	return unfinished, err
+}
+
+const legacyAtespaceNamed = `-- name: LegacyAtespaceNamed :one
+SELECT (EXISTS (SELECT 1 FROM agent_sandboxes s WHERE s.org_id = $1 AND s.workspace = $2)
+    OR EXISTS (SELECT 1 FROM org_workspaces w WHERE w.org_id = $1 AND w.workspace = $2))::boolean AS named
+`
+
+type LegacyAtespaceNamedParams struct {
+	OrgID     pgtype.UUID
+	Workspace string
+}
+
+// Whether a row of the org names the atespace (issue #1563): a sandbox row in any state and of an agent in any
+// status, or the org_workspaces row. A row that names a legacy atespace keeps it: a draft or archived agent keeps
+// its old row until it is active again, a retained home is a row too, and a reconciler of an older release reads
+// the atespace name of the org from org_workspaces.
+func (q *Queries) LegacyAtespaceNamed(ctx context.Context, arg LegacyAtespaceNamedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, legacyAtespaceNamed, arg.OrgID, arg.Workspace)
+	var named bool
+	err := row.Scan(&named)
+	return named, err
 }
 
 const listAgentsToReconcile = `-- name: ListAgentsToReconcile :many
@@ -399,6 +497,41 @@ func (q *Queries) ListArchivedAgentSandboxes(ctx context.Context, orgID pgtype.U
 	return items, nil
 }
 
+const listOrgIDsAfter = `-- name: ListOrgIDsAfter :many
+SELECT id FROM orgs
+WHERE id > $1
+ORDER BY id
+LIMIT $2
+`
+
+type ListOrgIDsAfterParams struct {
+	After    pgtype.UUID
+	PageSize int32
+}
+
+// The clean-up of the legacy atespaces (issue #1563) walks every org, a deleted one too, because the atespace of
+// an org outlives its soft delete. It returns org IDs only, one page of @page_size after @after (the zero UUID
+// starts), so the walk holds one page in memory.
+func (q *Queries) ListOrgIDsAfter(ctx context.Context, arg ListOrgIDsAfterParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listOrgIDsAfter, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrgsToReconcile = `-- name: ListOrgsToReconcile :many
 
 SELECT id, slug FROM orgs
@@ -443,7 +576,7 @@ const markSandboxArchived = `-- name: MarkSandboxArchived :one
 UPDATE agent_sandboxes
 SET archived_at = now()
 WHERE org_id = $1 AND agent_id = $2
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
 `
 
 type MarkSandboxArchivedParams struct {
@@ -486,6 +619,79 @@ func (q *Queries) MarkSandboxArchived(ctx context.Context, arg MarkSandboxArchiv
 		&i.Reason,
 		&i.HomeDirtiedAt,
 		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
+	)
+	return i, err
+}
+
+const noteSandboxRevert = `-- name: NoteSandboxRevert :one
+UPDATE agent_sandboxes
+SET revert_count = revert_count + 1,
+    reverted_at = clock_timestamp(),
+    revert_snapshot_at = last_snapshot_at
+WHERE org_id = $1 AND agent_id = $2
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+`
+
+type NoteSandboxRevertParams struct {
+	OrgID   pgtype.UUID
+	AgentID pgtype.UUID
+}
+
+// Records that the reconciler reverted the agent's sandbox to its last snapshot (issue #1526). The
+// reconciler does not own a run, so it writes this fact and the run's owner turns it into a run event.
+// The count goes up once per accepted revert; the snapshot time is the one known at the revert (NULL:
+// not known).
+func (q *Queries) NoteSandboxRevert(ctx context.Context, arg NoteSandboxRevertParams) (AgentSandbox, error) {
+	row := q.db.QueryRow(ctx, noteSandboxRevert, arg.OrgID, arg.AgentID)
+	var i AgentSandbox
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.Workspace,
+		&i.SandboxName,
+		&i.ProviderName,
+		&i.KeySecretName,
+		&i.GatewayKeyID,
+		&i.GatewayKeyHash,
+		&i.State,
+		&i.Phase,
+		&i.Message,
+		&i.SpecHash,
+		&i.StartedAt,
+		&i.StoppedAt,
+		&i.ObservedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HomeGeneration,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.UnhealthyGeneration,
+		&i.WokenAt,
+		&i.SandboxID,
+		&i.RestoreCheckpointID,
+		&i.RestoreClaimedAt,
+		&i.ArchivedAt,
+		&i.Reason,
+		&i.HomeDirtiedAt,
+		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
 	)
 	return i, err
 }
@@ -524,6 +730,12 @@ SET state = $1::sandbox_state,
     home_dirtied_at = CASE WHEN nullif($6::text, '') IS NOT NULL
                             AND $6::text IS DISTINCT FROM sandbox_id
                            THEN NULL ELSE home_dirtied_at END,
+    -- The snapshot clock belongs to one sandbox too (issue #1481). A snapshot time never goes back; an
+    -- unknown one (NULL) keeps the recorded time.
+    last_snapshot_at = CASE WHEN nullif($6::text, '') IS NOT NULL
+                             AND $6::text IS DISTINCT FROM sandbox_id
+                            THEN $7::timestamptz
+                            ELSE GREATEST(last_snapshot_at, $7::timestamptz) END,
     started_at = CASE WHEN $1::sandbox_state = 'ready' AND agent_sandboxes.state <> 'ready'
                       THEN now() ELSE agent_sandboxes.started_at END,
     stopped_at = CASE WHEN $1::sandbox_state = 'stopped' AND agent_sandboxes.state <> 'stopped'
@@ -542,8 +754,8 @@ SET state = $1::sandbox_state,
     archived_at = CASE WHEN $1::sandbox_state IN ('starting', 'ready', 'stopping', 'stopped', 'error')
                        THEN NULL ELSE archived_at END,
     observed_at = now()
-WHERE org_id = $7 AND agent_id = $8
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement
+WHERE org_id = $8 AND agent_id = $9
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
 `
 
 type RecordAgentSandboxParams struct {
@@ -553,6 +765,7 @@ type RecordAgentSandboxParams struct {
 	Reason         string
 	SpecHash       string
 	HomeGeneration string
+	SnapshotAt     pgtype.Timestamptz
 	OrgID          pgtype.UUID
 	AgentID        pgtype.UUID
 }
@@ -568,6 +781,7 @@ func (q *Queries) RecordAgentSandbox(ctx context.Context, arg RecordAgentSandbox
 		arg.Reason,
 		arg.SpecHash,
 		arg.HomeGeneration,
+		arg.SnapshotAt,
 		arg.OrgID,
 		arg.AgentID,
 	)
@@ -602,6 +816,261 @@ func (q *Queries) RecordAgentSandbox(ctx context.Context, arg RecordAgentSandbox
 		&i.Reason,
 		&i.HomeDirtiedAt,
 		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
+	)
+	return i, err
+}
+
+const rehomeAgentSandbox = `-- name: RehomeAgentSandbox :one
+UPDATE agent_sandboxes a
+SET workspace = $1,
+    restore_checkpoint_id = coalesce(a.restore_checkpoint_id, CASE WHEN $2::bool THEN (
+        SELECT c.id FROM home_checkpoints c
+        WHERE c.org_id = a.org_id AND c.agent_id = a.agent_id AND c.generation = a.home_generation
+          AND c.status = 'complete'
+          AND c.epoch <= coalesce((SELECT max(r.epoch) FROM runs r WHERE r.org_id = c.org_id AND r.agent_id = c.agent_id), 0)
+          AND NOT EXISTS (SELECT 1 FROM home_repositories h
+                          WHERE h.org_id = c.org_id AND h.agent_id = c.agent_id AND c.repository_epoch = 0 AND h.deleted_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM home_repository_epochs e
+                          WHERE e.org_id = c.org_id AND e.agent_id = c.agent_id AND e.repository_epoch = c.repository_epoch
+                            AND e.deleted_at IS NOT NULL)
+        ORDER BY c.finished_at DESC, c.id DESC
+        LIMIT 1
+    ) END),
+    restore_claimed_at = NULL,
+    state = 'pending',
+    phase = '',
+    message = '',
+    reason = '',
+    spec_hash = '',
+    started_at = NULL,
+    stopped_at = NULL,
+    sandbox_id = NULL,
+    actor_name = NULL,
+    actor_uid = NULL
+WHERE a.org_id = $3 AND a.agent_id = $4
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+`
+
+type RehomeAgentSandboxParams struct {
+	Workspace   string
+	RestoreHome bool
+	OrgID       pgtype.UUID
+	AgentID     pgtype.UUID
+}
+
+// Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
+// database: its workspace and its actor belong to that install and are never addressed again. Nothing is
+// rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
+// the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
+// (the old one is never touched), so with @restore_home the restore pointer is written here, before the
+// sandbox exists and in the same write as the move: an open restore stays, else the newest complete
+// checkpoint of the home generation that koinon-agentd can restore: the visibility filters are the ones of
+// ListCompleteHomeCheckpoints (the ownership epoch, a deleted repository), so the pointer never names a
+// checkpoint the restore does not see. No checkpoint: the sandbox starts with no restore, as before. A restore
+// claim of the old sandbox is released (restore_claimed_at), so the first run in the new sandbox can claim it.
+func (q *Queries) RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandboxParams) (AgentSandbox, error) {
+	row := q.db.QueryRow(ctx, rehomeAgentSandbox,
+		arg.Workspace,
+		arg.RestoreHome,
+		arg.OrgID,
+		arg.AgentID,
+	)
+	var i AgentSandbox
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.Workspace,
+		&i.SandboxName,
+		&i.ProviderName,
+		&i.KeySecretName,
+		&i.GatewayKeyID,
+		&i.GatewayKeyHash,
+		&i.State,
+		&i.Phase,
+		&i.Message,
+		&i.SpecHash,
+		&i.StartedAt,
+		&i.StoppedAt,
+		&i.ObservedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HomeGeneration,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.UnhealthyGeneration,
+		&i.WokenAt,
+		&i.SandboxID,
+		&i.RestoreCheckpointID,
+		&i.RestoreClaimedAt,
+		&i.ArchivedAt,
+		&i.Reason,
+		&i.HomeDirtiedAt,
+		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
+	)
+	return i, err
+}
+
+const setAgentSandboxActorName = `-- name: SetAgentSandboxActorName :one
+WITH forge AS (
+    UPDATE gateway_agent_forge f
+    SET state_revision = NULL, served_at = NULL, updated_at = now()
+    WHERE f.org_id = $2 AND f.agent_id = $3
+)
+UPDATE agent_sandboxes a
+SET actor_name = $1::text,
+    actor_uid = NULL
+WHERE a.org_id = $2 AND a.agent_id = $3
+RETURNING a.org_id, a.agent_id, a.workspace, a.sandbox_name, a.provider_name, a.key_secret_name, a.gateway_key_id, a.gateway_key_hash, a.state, a.phase, a.message, a.spec_hash, a.started_at, a.stopped_at, a.observed_at, a.created_at, a.updated_at, a.home_generation, a.unhealthy_at, a.unhealthy_reason, a.unhealthy_generation, a.woken_at, a.sandbox_id, a.restore_checkpoint_id, a.restore_claimed_at, a.archived_at, a.reason, a.home_dirtied_at, a.enforcement, a.actor_name, a.actor_uid, a.restored_sandbox_id, a.restored_checkpoint_id, a.restored_at, a.last_snapshot_at, a.revert_count, a.reverted_at, a.revert_snapshot_at
+`
+
+type SetAgentSandboxActorNameParams struct {
+	ActorName string
+	OrgID     pgtype.UUID
+	AgentID   pgtype.UUID
+}
+
+// Records the name of a new actor before the driver creates it (issue #1386, ADR 0120 amendment item 6).
+// The name is new and never used again; the new actor has no observed UID yet. It also resets the agent's
+// forge row, so no run passes waitForge on a State revision of the old actor before the new UID is
+// recorded (SetAgentSandboxActorUID resets it again).
+func (q *Queries) SetAgentSandboxActorName(ctx context.Context, arg SetAgentSandboxActorNameParams) (AgentSandbox, error) {
+	row := q.db.QueryRow(ctx, setAgentSandboxActorName, arg.ActorName, arg.OrgID, arg.AgentID)
+	var i AgentSandbox
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.Workspace,
+		&i.SandboxName,
+		&i.ProviderName,
+		&i.KeySecretName,
+		&i.GatewayKeyID,
+		&i.GatewayKeyHash,
+		&i.State,
+		&i.Phase,
+		&i.Message,
+		&i.SpecHash,
+		&i.StartedAt,
+		&i.StoppedAt,
+		&i.ObservedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HomeGeneration,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.UnhealthyGeneration,
+		&i.WokenAt,
+		&i.SandboxID,
+		&i.RestoreCheckpointID,
+		&i.RestoreClaimedAt,
+		&i.ArchivedAt,
+		&i.Reason,
+		&i.HomeDirtiedAt,
+		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
+	)
+	return i, err
+}
+
+const setAgentSandboxActorUID = `-- name: SetAgentSandboxActorUID :one
+WITH forge AS (
+    UPDATE gateway_agent_forge f
+    SET state_revision = NULL, served_at = NULL, updated_at = now()
+    FROM agent_sandboxes s
+    WHERE f.org_id = $2 AND f.agent_id = $3
+      AND s.org_id = f.org_id AND s.agent_id = f.agent_id
+      AND s.actor_name = $4::text AND s.actor_uid IS DISTINCT FROM $1::text
+)
+UPDATE agent_sandboxes a
+SET actor_uid = $1::text
+WHERE a.org_id = $2 AND a.agent_id = $3
+  AND a.actor_name = $4::text AND a.actor_uid IS DISTINCT FROM $1::text
+RETURNING a.org_id, a.agent_id, a.workspace, a.sandbox_name, a.provider_name, a.key_secret_name, a.gateway_key_id, a.gateway_key_hash, a.state, a.phase, a.message, a.spec_hash, a.started_at, a.stopped_at, a.observed_at, a.created_at, a.updated_at, a.home_generation, a.unhealthy_at, a.unhealthy_reason, a.unhealthy_generation, a.woken_at, a.sandbox_id, a.restore_checkpoint_id, a.restore_claimed_at, a.archived_at, a.reason, a.home_dirtied_at, a.enforcement, a.actor_name, a.actor_uid, a.restored_sandbox_id, a.restored_checkpoint_id, a.restored_at, a.last_snapshot_at, a.revert_count, a.reverted_at, a.revert_snapshot_at
+`
+
+type SetAgentSandboxActorUIDParams struct {
+	ActorUid  string
+	OrgID     pgtype.UUID
+	AgentID   pgtype.UUID
+	ActorName string
+}
+
+// Records the UID of the observed actor actor_name (issue #1386). A new UID also resets the agent's forge
+// row: its run waits again until every live koinon-gateway copy acked a State revision that holds the
+// actor (gateway_agent_forge, agentd waitForge). No row: the name is not the recorded one, or the UID is
+// recorded already.
+func (q *Queries) SetAgentSandboxActorUID(ctx context.Context, arg SetAgentSandboxActorUIDParams) (AgentSandbox, error) {
+	row := q.db.QueryRow(ctx, setAgentSandboxActorUID,
+		arg.ActorUid,
+		arg.OrgID,
+		arg.AgentID,
+		arg.ActorName,
+	)
+	var i AgentSandbox
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.Workspace,
+		&i.SandboxName,
+		&i.ProviderName,
+		&i.KeySecretName,
+		&i.GatewayKeyID,
+		&i.GatewayKeyHash,
+		&i.State,
+		&i.Phase,
+		&i.Message,
+		&i.SpecHash,
+		&i.StartedAt,
+		&i.StoppedAt,
+		&i.ObservedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HomeGeneration,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.UnhealthyGeneration,
+		&i.WokenAt,
+		&i.SandboxID,
+		&i.RestoreCheckpointID,
+		&i.RestoreClaimedAt,
+		&i.ArchivedAt,
+		&i.Reason,
+		&i.HomeDirtiedAt,
+		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
 	)
 	return i, err
 }
@@ -610,7 +1079,7 @@ const setAgentSandboxKey = `-- name: SetAgentSandboxKey :one
 UPDATE agent_sandboxes
 SET gateway_key_id = $1, gateway_key_hash = $2
 WHERE org_id = $3 AND agent_id = $4
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
 `
 
 type SetAgentSandboxKeyParams struct {
@@ -659,6 +1128,15 @@ func (q *Queries) SetAgentSandboxKey(ctx context.Context, arg SetAgentSandboxKey
 		&i.Reason,
 		&i.HomeDirtiedAt,
 		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
 	)
 	return i, err
 }
@@ -667,7 +1145,7 @@ const setAgentSandboxMessage = `-- name: SetAgentSandboxMessage :one
 UPDATE agent_sandboxes
 SET message = $1
 WHERE org_id = $2 AND agent_id = $3
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
 `
 
 type SetAgentSandboxMessageParams struct {
@@ -712,6 +1190,15 @@ func (q *Queries) SetAgentSandboxMessage(ctx context.Context, arg SetAgentSandbo
 		&i.Reason,
 		&i.HomeDirtiedAt,
 		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
 	)
 	return i, err
 }
@@ -732,9 +1219,16 @@ SET sandbox_name = $1,
     restore_claimed_at = NULL,
     sandbox_id = NULL,
     home_generation = NULL,
-    home_dirtied_at = NULL
+    home_dirtied_at = NULL,
+    -- The task sandbox is a new actor: it gets a new actor name (issue #1386).
+    actor_name = NULL,
+    actor_uid = NULL,
+    -- A revert belonged to the previous sandbox (issue #1526). The count only goes up, so an owner that
+    -- reported it is not told twice; without a revert time, a new run does not report it.
+    reverted_at = NULL,
+    revert_snapshot_at = NULL
 WHERE org_id = $2 AND agent_id = $3
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
 `
 
 type SetAgentSandboxNameParams struct {
@@ -780,15 +1274,55 @@ func (q *Queries) SetAgentSandboxName(ctx context.Context, arg SetAgentSandboxNa
 		&i.Reason,
 		&i.HomeDirtiedAt,
 		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
 	)
 	return i, err
+}
+
+const startLegacyAtespaceHold = `-- name: StartLegacyAtespaceHold :one
+WITH made AS (
+    INSERT INTO legacy_atespace_holds (org_id, workspace, empty_since)
+    VALUES ($1, $2, $3)
+    ON CONFLICT (org_id) DO NOTHING
+    RETURNING empty_since
+)
+SELECT empty_since FROM made
+UNION ALL
+SELECT h.empty_since FROM legacy_atespace_holds h WHERE h.org_id = $1
+LIMIT 1
+`
+
+type StartLegacyAtespaceHoldParams struct {
+	OrgID     pgtype.UUID
+	Workspace string
+	Now       pgtype.Timestamptz
+}
+
+// Records the start of the hold of the org's legacy atespace once, and returns the recorded start (issue #1563).
+// A start that is there already stays: a new lead does not start the hold again. The statement writes only a new
+// record (no update of an old one), and the SELECT does not see the row that the INSERT makes in the same
+// statement, so exactly one of the two gives the start.
+func (q *Queries) StartLegacyAtespaceHold(ctx context.Context, arg StartLegacyAtespaceHoldParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, startLegacyAtespaceHold, arg.OrgID, arg.Workspace, arg.Now)
+	var empty_since pgtype.Timestamptz
+	err := row.Scan(&empty_since)
+	return empty_since, err
 }
 
 const upsertOrgWorkspace = `-- name: UpsertOrgWorkspace :one
 INSERT INTO org_workspaces (org_id, workspace, workspace_id)
 VALUES ($1, $2, $3)
 ON CONFLICT (org_id) DO UPDATE
-SET workspace_id = EXCLUDED.workspace_id
+SET workspace = EXCLUDED.workspace,
+    workspace_id = EXCLUDED.workspace_id
 RETURNING org_id, workspace, workspace_id, created_at, updated_at
 `
 
@@ -798,6 +1332,8 @@ type UpsertOrgWorkspaceParams struct {
 	WorkspaceID string
 }
 
+// The name follows the install: a database restored from another install holds that install's atespace
+// name, and this install records its own (issue #1548). The ID is the atespace UID as last observed.
 func (q *Queries) UpsertOrgWorkspace(ctx context.Context, arg UpsertOrgWorkspaceParams) (OrgWorkspace, error) {
 	row := q.db.QueryRow(ctx, upsertOrgWorkspace, arg.OrgID, arg.Workspace, arg.WorkspaceID)
 	var i OrgWorkspace

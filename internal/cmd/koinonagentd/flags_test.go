@@ -23,7 +23,8 @@ const (
 	endpoint = "http://koinon-api.koinon.svc"
 )
 
-var baseEnv = map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OPENSHELL_ADDRESS": "o:1", "KOINON_GATEWAY_URL": "http://g:8080"}
+// baseEnv names the OpenShell driver: the default is substrate since #1093.
+var baseEnv = map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OPENSHELL_ADDRESS": "o:1", "KOINON_GATEWAY_URL": "http://g:8080", "KOINON_EXECUTION_DRIVER": "openshell"}
 
 // start runs koinon-agentd's startup, without its work, with the base environment plus env.
 func start(env map[string]string, args ...string) error {
@@ -44,20 +45,20 @@ func start(env map[string]string, args ...string) error {
 var _ = Describe("koinon-agentd's startup", func() {
 	It("starts with its three required settings, from the environment or flags", func() {
 		Expect(start(nil)).To(Succeed())
-		Expect(cli.Check(NewRootCommand(), []string{"--database-url", db, "--openshell-address", "o:1", "--gateway-url", "http://g:8080"}, nil)).To(Succeed())
+		Expect(cli.Check(NewRootCommand(), []string{"--database-url", db, "--openshell-address", "o:1", "--gateway-url", "http://g:8080", "--execution-driver", "openshell"}, nil)).To(Succeed())
 	})
 
 	It("takes the database URL from DATABASE_URL and the owner from POD_NAME", func() {
 		Expect(cli.Check(NewRootCommand(), []string{}, map[string]string{
 			"DATABASE_URL": db, "POD_NAME": "koinon-agentd-0",
-			"KOINON_OPENSHELL_ADDRESS": "o:1", "KOINON_GATEWAY_URL": "http://g:8080",
+			"KOINON_OPENSHELL_ADDRESS": "o:1", "KOINON_GATEWAY_URL": "http://g:8080", "KOINON_EXECUTION_DRIVER": "openshell",
 		})).To(Succeed())
 	})
 
 	It("names each missing required setting", func() {
 		all := []string{"database-url", "openshell-address", "gateway-url"}
 		for _, missing := range all {
-			var args []string
+			args := []string{"--execution-driver=openshell"}
 			for _, f := range all {
 				if f != missing {
 					args = append(args, "--"+f+"=x:1")
@@ -160,5 +161,40 @@ var _ = Describe("koinon-agentd's egress settings (#1086 part C2)", func() {
 			Expect(start(nil, "--egress-url", bad, "--actor-token-key-file", keyFile)).To(MatchError(ContainSubstring("--egress-url")), bad)
 		}
 		Expect(start(nil, "--egress-url", egress, "--actor-token-key-file", keyFile, "--actor-token-key-id", "")).To(MatchError(ContainSubstring("must not be empty")))
+	})
+
+	// On Agent Substrate the egress layer adds the actor identity outside the guest (issue #1386).
+	Describe("on Agent Substrate", func() {
+		substrate := func(env map[string]string, args ...string) error {
+			all := map[string]string{
+				"KOINON_EXECUTION_DRIVER":           cli.DriverSubstrate,
+				"KOINON_SUBSTRATE_CONTROL_ADDRESS":  "api.ate-system.svc:443",
+				"KOINON_SUBSTRATE_ROUTER_ADDRESS":   "atenet-router.ate-system.svc:443",
+				"KOINON_SUBSTRATE_ALLOW_UNHARDENED": "true",
+				"KOINON_SUBSTRATE_DEFAULT_TIER":     "dev",
+				"KOINON_SUBSTRATE_GUEST_KEY_FILE":   "/secrets/guest-key/seed",
+				"KOINON_INSTALL_MARK":               "koinon_test_not-a-real-mark",
+			}
+			for k, v := range env {
+				all[k] = v
+			}
+			return start(all, args...)
+		}
+
+		It("starts with the egress URL and no actor token key", func() {
+			Expect(substrate(nil)).To(Succeed())
+			Expect(substrate(map[string]string{"KOINON_EGRESS_URL": egress})).To(Succeed())
+		})
+
+		It("refuses an actor token key: koinon-agentd holds no signing key there", func() {
+			Expect(substrate(map[string]string{"KOINON_EGRESS_URL": egress, "KOINON_ACTOR_TOKEN_KEY_FILE": keyFile})).
+				To(MatchError(ContainSubstring("--actor-token-key-file must not be set")))
+		})
+
+		It("refuses an https egress URL: the egress layer replaces the header only on clear text", func() {
+			Expect(substrate(map[string]string{"KOINON_EGRESS_URL": "https://koinon-mcp-gateway.koinon.svc:8081"})).
+				To(MatchError(And(ContainSubstring("--egress-url"), ContainSubstring("http"))))
+			Expect(substrate(map[string]string{"KOINON_EGRESS_URL": "http://u:p@gw:8081"})).To(MatchError(ContainSubstring("--egress-url")))
+		})
 	})
 })

@@ -17,10 +17,13 @@ SELECT * FROM org_workspaces
 WHERE org_id = @org_id;
 
 -- name: UpsertOrgWorkspace :one
+-- The name follows the install: a database restored from another install holds that install's atespace
+-- name, and this install records its own (issue #1548). The ID is the atespace UID as last observed.
 INSERT INTO org_workspaces (org_id, workspace, workspace_id)
 VALUES (@org_id, @workspace, @workspace_id)
 ON CONFLICT (org_id) DO UPDATE
-SET workspace_id = EXCLUDED.workspace_id
+SET workspace = EXCLUDED.workspace,
+    workspace_id = EXCLUDED.workspace_id
 RETURNING *;
 
 -- name: ListAgentsToReconcile :many
@@ -61,6 +64,13 @@ SET gateway_key_id = NULL, gateway_key_hash = NULL
 WHERE org_id = @org_id AND agent_id = @agent_id
 RETURNING *;
 
+-- name: DatabaseClock :one
+-- The database clock now (issue #1481). The reconciler reads it just before a backend call that can take
+-- a snapshot and records it as the snapshot time (a lower bound: the snapshot holds every write before
+-- it). restored_at and the checkpoint times come from this clock too, so the crash path compares times
+-- of one clock only.
+SELECT clock_timestamp()::timestamptz AS now;
+
 -- name: RecordAgentSandbox :one
 -- Records the observed sandbox. started_at and stopped_at are stamped on the
 -- transition into ready and stopped. An empty home_generation (no sandbox
@@ -86,6 +96,12 @@ SET state = @state::sandbox_state,
     home_dirtied_at = CASE WHEN nullif(@home_generation::text, '') IS NOT NULL
                             AND @home_generation::text IS DISTINCT FROM sandbox_id
                            THEN NULL ELSE home_dirtied_at END,
+    -- The snapshot clock belongs to one sandbox too (issue #1481). A snapshot time never goes back; an
+    -- unknown one (NULL) keeps the recorded time.
+    last_snapshot_at = CASE WHEN nullif(@home_generation::text, '') IS NOT NULL
+                             AND @home_generation::text IS DISTINCT FROM sandbox_id
+                            THEN sqlc.narg('snapshot_at')::timestamptz
+                            ELSE GREATEST(last_snapshot_at, sqlc.narg('snapshot_at')::timestamptz) END,
     started_at = CASE WHEN @state::sandbox_state = 'ready' AND agent_sandboxes.state <> 'ready'
                       THEN now() ELSE agent_sandboxes.started_at END,
     stopped_at = CASE WHEN @state::sandbox_state = 'stopped' AND agent_sandboxes.state <> 'stopped'
@@ -193,9 +209,91 @@ SET sandbox_name = @sandbox_name,
     restore_claimed_at = NULL,
     sandbox_id = NULL,
     home_generation = NULL,
-    home_dirtied_at = NULL
+    home_dirtied_at = NULL,
+    -- The task sandbox is a new actor: it gets a new actor name (issue #1386).
+    actor_name = NULL,
+    actor_uid = NULL,
+    -- A revert belonged to the previous sandbox (issue #1526). The count only goes up, so an owner that
+    -- reported it is not told twice; without a revert time, a new run does not report it.
+    reverted_at = NULL,
+    revert_snapshot_at = NULL
 WHERE org_id = @org_id AND agent_id = @agent_id
 RETURNING *;
+
+-- name: RehomeAgentSandbox :one
+-- Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
+-- database: its workspace and its actor belong to that install and are never addressed again. Nothing is
+-- rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
+-- the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
+-- (the old one is never touched), so with @restore_home the restore pointer is written here, before the
+-- sandbox exists and in the same write as the move: an open restore stays, else the newest complete
+-- checkpoint of the home generation that koinon-agentd can restore: the visibility filters are the ones of
+-- ListCompleteHomeCheckpoints (the ownership epoch, a deleted repository), so the pointer never names a
+-- checkpoint the restore does not see. No checkpoint: the sandbox starts with no restore, as before. A restore
+-- claim of the old sandbox is released (restore_claimed_at), so the first run in the new sandbox can claim it.
+UPDATE agent_sandboxes a
+SET workspace = @workspace,
+    restore_checkpoint_id = coalesce(a.restore_checkpoint_id, CASE WHEN @restore_home::bool THEN (
+        SELECT c.id FROM home_checkpoints c
+        WHERE c.org_id = a.org_id AND c.agent_id = a.agent_id AND c.generation = a.home_generation
+          AND c.status = 'complete'
+          AND c.epoch <= coalesce((SELECT max(r.epoch) FROM runs r WHERE r.org_id = c.org_id AND r.agent_id = c.agent_id), 0)
+          AND NOT EXISTS (SELECT 1 FROM home_repositories h
+                          WHERE h.org_id = c.org_id AND h.agent_id = c.agent_id AND c.repository_epoch = 0 AND h.deleted_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM home_repository_epochs e
+                          WHERE e.org_id = c.org_id AND e.agent_id = c.agent_id AND e.repository_epoch = c.repository_epoch
+                            AND e.deleted_at IS NOT NULL)
+        ORDER BY c.finished_at DESC, c.id DESC
+        LIMIT 1
+    ) END),
+    restore_claimed_at = NULL,
+    state = 'pending',
+    phase = '',
+    message = '',
+    reason = '',
+    spec_hash = '',
+    started_at = NULL,
+    stopped_at = NULL,
+    sandbox_id = NULL,
+    actor_name = NULL,
+    actor_uid = NULL
+WHERE a.org_id = @org_id AND a.agent_id = @agent_id
+RETURNING *;
+
+-- name: SetAgentSandboxActorName :one
+-- Records the name of a new actor before the driver creates it (issue #1386, ADR 0120 amendment item 6).
+-- The name is new and never used again; the new actor has no observed UID yet. It also resets the agent's
+-- forge row, so no run passes waitForge on a State revision of the old actor before the new UID is
+-- recorded (SetAgentSandboxActorUID resets it again).
+WITH forge AS (
+    UPDATE gateway_agent_forge f
+    SET state_revision = NULL, served_at = NULL, updated_at = now()
+    WHERE f.org_id = @org_id AND f.agent_id = @agent_id
+)
+UPDATE agent_sandboxes a
+SET actor_name = @actor_name::text,
+    actor_uid = NULL
+WHERE a.org_id = @org_id AND a.agent_id = @agent_id
+RETURNING a.*;
+
+-- name: SetAgentSandboxActorUID :one
+-- Records the UID of the observed actor actor_name (issue #1386). A new UID also resets the agent's forge
+-- row: its run waits again until every live koinon-gateway copy acked a State revision that holds the
+-- actor (gateway_agent_forge, agentd waitForge). No row: the name is not the recorded one, or the UID is
+-- recorded already.
+WITH forge AS (
+    UPDATE gateway_agent_forge f
+    SET state_revision = NULL, served_at = NULL, updated_at = now()
+    FROM agent_sandboxes s
+    WHERE f.org_id = @org_id AND f.agent_id = @agent_id
+      AND s.org_id = f.org_id AND s.agent_id = f.agent_id
+      AND s.actor_name = @actor_name::text AND s.actor_uid IS DISTINCT FROM @actor_uid::text
+)
+UPDATE agent_sandboxes a
+SET actor_uid = @actor_uid::text
+WHERE a.org_id = @org_id AND a.agent_id = @agent_id
+  AND a.actor_name = @actor_name::text AND a.actor_uid IS DISTINCT FROM @actor_uid::text
+RETURNING a.*;
 
 -- name: WakeAgentSandbox :one
 -- The pre-wake signal (LT1, B5): a task was created, a person is typing, or a cron is about to
@@ -217,3 +315,69 @@ SELECT pg_notify('koinon_reconcile', CAST(sqlc.arg(org_id)::uuid AS text));
 -- Platform-wide, for the reconciler's koinon_reconciler_sandboxes gauge. It returns counts only,
 -- no org-owned row, so it takes no @org_id.
 SELECT state, count(*)::bigint AS n FROM agent_sandboxes GROUP BY state;
+
+-- name: NoteSandboxRevert :one
+-- Records that the reconciler reverted the agent's sandbox to its last snapshot (issue #1526). The
+-- reconciler does not own a run, so it writes this fact and the run's owner turns it into a run event.
+-- The count goes up once per accepted revert; the snapshot time is the one known at the revert (NULL:
+-- not known).
+UPDATE agent_sandboxes
+SET revert_count = revert_count + 1,
+    reverted_at = clock_timestamp(),
+    revert_snapshot_at = last_snapshot_at
+WHERE org_id = @org_id AND agent_id = @agent_id
+RETURNING *;
+
+-- name: ListOrgIDsAfter :many
+-- The clean-up of the legacy atespaces (issue #1563) walks every org, a deleted one too, because the atespace of
+-- an org outlives its soft delete. It returns org IDs only, one page of @page_size after @after (the zero UUID
+-- starts), so the walk holds one page in memory.
+SELECT id FROM orgs
+WHERE id > @after
+ORDER BY id
+LIMIT @page_size;
+
+-- name: LegacyAtespaceNamed :one
+-- Whether a row of the org names the atespace (issue #1563): a sandbox row in any state and of an agent in any
+-- status, or the org_workspaces row. A row that names a legacy atespace keeps it: a draft or archived agent keeps
+-- its old row until it is active again, a retained home is a row too, and a reconciler of an older release reads
+-- the atespace name of the org from org_workspaces.
+SELECT (EXISTS (SELECT 1 FROM agent_sandboxes s WHERE s.org_id = @org_id AND s.workspace = @workspace)
+    OR EXISTS (SELECT 1 FROM org_workspaces w WHERE w.org_id = @org_id AND w.workspace = @workspace))::boolean AS named;
+
+-- name: StartLegacyAtespaceHold :one
+-- Records the start of the hold of the org's legacy atespace once, and returns the recorded start (issue #1563).
+-- A start that is there already stays: a new lead does not start the hold again. The statement writes only a new
+-- record (no update of an old one), and the SELECT does not see the row that the INSERT makes in the same
+-- statement, so exactly one of the two gives the start.
+WITH made AS (
+    INSERT INTO legacy_atespace_holds (org_id, workspace, empty_since)
+    VALUES (@org_id, @workspace, @now)
+    ON CONFLICT (org_id) DO NOTHING
+    RETURNING empty_since
+)
+SELECT empty_since FROM made
+UNION ALL
+SELECT h.empty_since FROM legacy_atespace_holds h WHERE h.org_id = @org_id
+LIMIT 1;
+
+-- name: EndLegacyAtespaceHold :exec
+-- A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563). The triggers of
+-- migration 00123 end the hold in the transaction that changes the row; this delete only removes a record that a
+-- visit wrote while the row came, and the end of the hold does not depend on it.
+DELETE FROM legacy_atespace_holds WHERE org_id = @org_id;
+
+-- name: HasUnfinishedRunBeforeHold :one
+-- Whether the org has a run that is not finished and that was made before its legacy atespace hold was recorded
+-- (issue #1563). A koinon-agentd of an older release fixes the atespace of a run at the start of its turn and can
+-- drain for minutes after the row moved: such a run is not finished yet. Both times come from the database clock
+-- (created_at and recorded_at), so a clock difference to the reconciler does not matter. The creation time is not
+-- later than the start, so the check also keeps the atespace for a run that was made before the move and started
+-- after it, which is safe. With no hold record, every unfinished run counts.
+SELECT EXISTS (
+    SELECT 1 FROM runs r
+    WHERE r.org_id = @org_id
+      AND r.state NOT IN ('succeeded', 'failed', 'canceled')
+      AND r.created_at < COALESCE(
+          (SELECT h.recorded_at FROM legacy_atespace_holds h WHERE h.org_id = @org_id), 'infinity'::timestamptz)
+)::boolean AS unfinished;

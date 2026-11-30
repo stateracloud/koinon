@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/substrateauthz"
 )
@@ -21,6 +22,7 @@ import (
 type provisionConfig struct {
 	listen, kubeconfig, audience                  string
 	controlAddress, caFile, serverName, tokenFile string
+	installMark                                   string
 	callers, editors, viewers                     []string
 }
 
@@ -33,27 +35,48 @@ func newProvisionCommand() *cobra.Command {
 		Short: "Create the Substrate atespace of an org and write its access policy for the reconciler (ADR 0128)",
 		Args:  cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.ValidateRequiredFlags()
+			if err := cmd.ValidateRequiredFlags(); err != nil {
+				return err
+			}
+			return c.validateMembers()
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error { return provision(cmd.Context(), c) },
 	}
 	fs := cmd.Flags()
-	fs.StringVar(&c.listen, "listen", ":8086", "address of the HTTP interface (POST /v1/atespaces, GET /healthz)")
+	fs.StringVar(&c.listen, "listen", ":8086", "address of the HTTP interface (POST /v1/atespaces, POST /v1/legacy-atespaces, GET /healthz)")
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig for the TokenReview client; empty uses the pod's ServiceAccount")
 	fs.StringVar(&c.audience, "token-audience", "koinon-provisioner", "audience of the ServiceAccount tokens that callers send")
 	fs.StringVar(&c.controlAddress, "substrate-control-address", "", "Agent Substrate's control API (ateapi) host:port")
-	fs.StringVar(&c.caFile, "substrate-ca-file", "", "CA file that signed ateapi's certificate; empty uses the system roots")
+	fs.StringVar(&c.caFile, "substrate-ca-file", "", "CA file that signed ateapi's certificate (the chart mounts the servicedns signer's ClusterTrustBundle); read again when it changes; empty uses the system roots")
 	fs.StringVar(&c.serverName, "substrate-server-name", "", "name checked against ateapi's certificate")
 	fs.StringVar(&c.tokenFile, "substrate-token-file", "", "projected ServiceAccount token (ateapi audience) of the provisioner")
 	fs.StringSliceVar(&c.callers, "caller", nil, "username (system:serviceaccount:<ns>:<name>) that may ask; the reconciler")
 	fs.StringSliceVar(&c.editors, "editor", nil, "policy member (user:system:serviceaccount:<ns>:<name>) that gets editor in each org atespace")
 	fs.StringSliceVar(&c.viewers, "viewer", nil, "policy member that gets viewer in each org atespace")
-	for _, n := range []string{"substrate-control-address", "substrate-token-file", "caller", "editor"} {
+	fs.StringVar(&c.installMark, "install-mark", "", "this install's random mark (the chart's koinon-install-mark Secret, KOINON_INSTALL_MARK); the provisioner takes only atespace names that carry this install's owner")
+	for _, n := range []string{"substrate-control-address", "substrate-token-file", "caller", "editor", "install-mark"} {
 		if err := cmd.MarkFlagRequired(n); err != nil {
 			panic(fmt.Sprintf("%s: %v", cmd.Name(), err))
 		}
 	}
 	return cmd
+}
+
+// validateMembers refuses an --editor or a --viewer that is not the policy member of a ServiceAccount. The members are
+// the reconciler and agentd of this install; a person in their place would be written into every org atespace, and
+// the clean-up of a legacy atespace takes only ServiceAccounts as the proof of an install (issue #1563).
+func (c provisionConfig) validateMembers() error {
+	for _, f := range []struct {
+		flag    string
+		members []string
+	}{{"editor", c.editors}, {"viewer", c.viewers}} {
+		for _, m := range f.members {
+			if _, _, ok := substrateauthz.ServiceAccountOf(m); !ok {
+				return fmt.Errorf("--%s %q is not a ServiceAccount member (user:system:serviceaccount:<ns>:<name>)", f.flag, m)
+			}
+		}
+	}
+	return nil
 }
 
 func provision(ctx context.Context, c provisionConfig) error {
@@ -70,8 +93,10 @@ func provision(ctx context.Context, c provisionConfig) error {
 		return err
 	}
 	defer func() { _ = closer.Close() }()
+	prov := &substrateauthz.Provisioner{Control: ctl, Editors: c.editors, Viewers: c.viewers, Owner: execution.OwnerID(c.installMark)}
 	srv := &substrateauthz.Server{
-		Ensurer: &substrateauthz.Provisioner{Control: ctl, Editors: c.editors, Viewers: c.viewers},
+		Ensurer: prov,
+		Cleaner: prov,
 		Auth:    substrateauthz.TokenReviewer{Kube: kube, Audience: c.audience},
 		Callers: c.callers,
 		Log:     log,

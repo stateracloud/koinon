@@ -486,7 +486,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "driver": {"enum": ["agentgateway", "koinon"]},
+            "driver": {"enum": ["", "agentgateway", "koinon"], "description": "Empty: koinon with execution.driver=substrate, agentgateway otherwise."},
             "koinon": {
               "type": "object",
               "additionalProperties": false,
@@ -778,7 +778,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "driver": {"enum": ["openshell", "substrate"]},
+        "driver": {"enum": ["", "openshell", "substrate"], "description": "Empty: substrate (#1093). Empty with openshell.address set fails to render: set openshell to keep the OpenShell driver."},
         "substrate": {
           "type": "object",
           "additionalProperties": false,
@@ -799,6 +799,13 @@
                 "resources": {"type": "object"}
               }
             },
+            "legacyCleanup": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "holdAfter": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$", "description": "How long an old kw-<hex> atespace stays after no row names it (issue #1563). \"0s\" turns the hold off; it is never negative."}
+              }
+            },
             "guestKey": {
               "type": "object",
               "additionalProperties": false,
@@ -810,6 +817,7 @@
             },
             "guestImage": {"type": "string"},
             "allowUnhardened": {"type": "boolean"},
+            "goldenSnapshots": {"type": "boolean"},
             "runtimeClassTiers": {"type": "object", "additionalProperties": {"enum": ["vm", "hardened", "dev"]}},
             "defaultTier": {"enum": ["", "vm", "hardened", "dev"]},
             "imageMirrors": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -836,7 +844,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["host", "url"],
-                    "properties": {"host": {"$ref": "#/definitions/nonEmpty"}, "url": {"type": "string", "pattern": "^https://"}}
+                    "properties": {"host": {"$ref": "#/definitions/nonEmpty"}, "url": {"type": "string", "pattern": "^https?://"}, "allowHTTP": {"type": "boolean"}}
                   }
                 },
                 "clusterDomain": {"$ref": "#/definitions/nonEmpty"},
@@ -849,7 +857,7 @@
                 "egress": {
                   "type": "object",
                   "additionalProperties": false,
-                  "properties": {"cidrs": {"type": "array", "items": {"type": "string"}}, "exceptCIDRs": {"type": "array", "items": {"type": "string"}}}
+                  "properties": {"cidrs": {"type": "array", "items": {"type": "string"}}, "exceptCIDRs": {"type": "array", "items": {"type": "string"}}, "extra": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["cidr", "port"], "properties": {"cidr": {"type": "string", "minLength": 1}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}}}}}
                 },
                 "resources": {"type": "object"},
                 "nodeSelector": {"type": "object"},
@@ -857,6 +865,25 @@
               }
             },
             "gatewayClientNamespaceSelector": {"type": "object"},
+            "actorJwt": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "issuer": {"type": "string", "pattern": "^(https://[^/?#]+)?$"},
+                "ca": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "signerName": {"type": "string"},
+                    "labelSelector": {"type": "object"},
+                    "configMap": {"type": "string"},
+                    "configMapKey": {"$ref": "#/definitions/nonEmpty"}
+                  }
+                },
+                "idpPodSelector": {"type": "object"},
+                "idpPort": {"type": "integer", "minimum": 1, "maximum": 65535}
+              }
+            },
             "namespace": {"$ref": "#/definitions/nonEmpty"},
             "workerNamespace": {"$ref": "#/definitions/nonEmpty"},
             "workerObserver": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
@@ -1036,7 +1063,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"}
+        "enabled": {"type": ["boolean", "null"]}
       }
     },
     "sandboxNetworkPolicy": {
@@ -1044,7 +1071,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"}
+        "enabled": {"type": ["boolean", "null"]}
       }
     },
     "sandboxLimitRange": {
@@ -1052,7 +1079,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"}
+        "enabled": {"type": ["boolean", "null"]}
       }
     },
     "restoreHold": {"type": "boolean"},
@@ -1190,7 +1217,16 @@
             "enabled": {"type": "boolean"},
             "skipCapabilityCheck": {"type": "boolean"},
             "labels": {"type": "object", "additionalProperties": {"type": "string"}},
-            "durableStrandedFor": {"type": "string", "pattern": "^([0-9]+(ms|s|m|h))+$"}
+            "durableStrandedFor": {"type": "string", "pattern": "^([0-9]+(ms|s|m|h))+$"},
+            "ateFilesystem": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "freeBelowPercent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+                "for": {"type": "string", "pattern": "^([0-9]+(ms|s|m|h))+$"}
+              }
+            }
           }
         },
         "grafanaDashboard": {

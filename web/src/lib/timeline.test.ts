@@ -141,6 +141,37 @@ describe('buildTimeline', () => {
     ])
   })
 
+  it('shows a sandbox revert as a note, with and without the snapshot time', () => {
+    const items = buildTimeline([], {
+      [run]: [
+        runEvent(1, 'run.sandbox_reverted', { revert: 1, snapshot_at: '2026-11-28T01:00:00Z' }),
+        runEvent(2, 'run.sandbox_reverted', { revert: 2 }),
+      ],
+    })
+    expect(items.map((i) => ('text' in i ? i.text : ''))).toEqual([
+      'Run r-123456: the sandbox crashed and was reverted to its last snapshot; the writes after 2026-11-28T01:00:00Z are lost',
+      'Run r-123456: the sandbox crashed and was reverted to its last snapshot; the writes after its last snapshot are lost',
+    ])
+  })
+
+  it('shows a home restore that fell back to an older checkpoint as a note', () => {
+    const items = buildTimeline([], {
+      [run]: [
+        runEvent(1, 'run.home_fell_back', {
+          checkpoint: 'c-old',
+          taken_at: '2026-11-28T01:00:00Z',
+          skipped: [{ checkpoint: 'c-new', taken_at: '2026-11-28T02:00:00Z', reason: 'its files do not match the recorded digest' }],
+          lost: 'the writes after 2026-11-28T01:00:00Z',
+        }),
+        runEvent(2, 'run.home_fell_back', {}),
+      ],
+    })
+    expect(items.map((i) => ('text' in i ? i.text : ''))).toEqual([
+      'Run r-123456: the home restore skipped the checkpoint of 2026-11-28T02:00:00Z (its files do not match the recorded digest) and used the checkpoint of 2026-11-28T01:00:00Z; the writes after 2026-11-28T01:00:00Z are lost',
+      'Run r-123456: the home restore used an older checkpoint; the writes after it are lost',
+    ])
+  })
+
   it('says why a task waits on its owner after a run hit its time limit', () => {
     const items = buildTimeline(
       [

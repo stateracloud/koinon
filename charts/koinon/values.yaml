@@ -506,11 +506,13 @@ gateway:
               memory: 32Mi
             limits:
               memory: 128Mi
-  # The model path (ADR 0097 step 2, issue #279). agentgateway: agentgateway serves it (the default).
+  # The model path (ADR 0097 step 2, issue #279). Empty (the default): koinon with execution.driver=substrate,
+  # agentgateway otherwise. agentgateway: agentgateway serves it; the chart refuses it with Substrate.
   # koinon: also run koinon-gateway's model path, in pods of its own. It meters, stops a key at its
-  # budget and charges after each call (slice 2). It has no retry rule. No agent is routed to it yet.
+  # budget and charges after each call (slice 2). It has no retry rule. Substrate needs it (issue #1489): only
+  # koinon-gateway checks the actor JWT, so gateway.mode=kubernetes is not supported with Substrate in v0.1.0.
   model:
-    driver: agentgateway
+    driver: ""
     koinon:
       image:
         repository: gateway
@@ -849,30 +851,39 @@ harnessPrepull:
 
 # The execution layer that runs the agents' sandboxes (ADR 0119, epic #1082).
 execution:
-  # openshell (the default until the epic flips it) or substrate (Agent Substrate). Install Substrate
-  # first with `koinon-api substrate install`, which also runs its preflight. With substrate the
-  # openshell section, sandboxObserver, sandboxNetworkPolicy and sandboxLimitRange are not used (the
-  # chart refuses the last three when they are on), and the install preflight Job runs the Substrate
-  # checks (Kubernetes 1.37, the CRDs, the pinned api server, the router) without the Substrate probe pods.
-  driver: openshell
+  # substrate (Agent Substrate, the default since v0.1.0, ADR 0119) or openshell (until #1094 removes it).
+  # Install Substrate first with `koinon-api substrate install`, which also runs its preflight. With
+  # substrate the openshell section, sandboxObserver, sandboxNetworkPolicy and sandboxLimitRange are not
+  # used (the chart refuses the last three when they are on; unset, they are off with substrate), and the
+  # install preflight Job runs the Substrate checks (Kubernetes 1.37, the CRDs, the pinned api server, the
+  # router) without the Substrate probe pods. With openshell, set openshell.address; the three OpenShell
+  # features (sandboxObserver, sandboxNetworkPolicy, sandboxLimitRange) are then on unless you set them false.
+  # Empty means substrate. Upgrade from an OpenShell install: an empty driver with openshell.address set fails to
+  # render (before v0.1.0 empty meant openshell), so set execution.driver=openshell to keep the OpenShell driver.
+  driver: ""
   substrate:
-    # ateapi's host:port, for example api.ate-system.svc.cluster.local:443. Required with substrate.
-    controlAddress: ""
-    # The atenet router's host:port, for example atenet-router.ate-system.svc:443. The router serves TLS on 443
+    # ateapi's host:port: the in-cluster address of a default Substrate install. Required with substrate. Use that
+    # exact name: the ateapi certificate names api.ate-system.svc only, so api.ate-system.svc.cluster.local fails the
+    # TLS handshake.
+    controlAddress: api.ate-system.svc:443
+    # The atenet router's host:port of a default Substrate install. The router serves TLS on 443
     # only (Substrate v1.0.1 has no plain listener) and requires a client certificate: koinon-agentd, the one
     # component that calls it, gets a pod certificate (a podCertificate projected volume) and the CA of the
     # router's certificate (a clusterTrustBundle volume), and the installer puts agentd's SPIFFE ID on the router
     # allow-list (koinon-api substrate install --koinon-namespace and --koinon-release; issue #1446).
-    routerAddress: ""
+    routerAddress: atenet-router.ate-system.svc:443
     # Name checked against the router's certificate. Empty uses the host of routerAddress; the certificate names
     # atenet-router.<namespace>.svc, so use that form in routerAddress or set this.
     routerServerName: ""
-    # Secret with ca.crt, the CA that signed ateapi's certificate. Empty uses the system roots.
+    # Secret with ca.crt, the CA that signed ateapi's certificate. Empty (the default) mounts the ClusterTrustBundle of
+    # Substrate's servicedns signer (servicedns.podcert.ate.dev/identity) in the reconciler, agentd and the provisioner;
+    # it follows root rotation. Set it only for an ateapi that another CA signs.
     caSecret: ""
     # Name checked against ateapi's certificate. Empty uses the host of controlAddress.
     serverName: ""
-    # Audience of the projected ServiceAccount token that the reconciler and agentd send to ateapi.
-    tokenAudience: ""
+    # Audience of the projected ServiceAccount token that the reconciler and agentd send to ateapi. Keep
+    # api.ate-system.svc: ate-setup makes ateapi accept that audience only, and any other gives "invalid bearer token".
+    tokenAudience: api.ate-system.svc
     # The provisioner (ADR 0128). Substrate lets only its global owner create an atespace, and the reconciler must
     # not hold that role. The provisioner is a small pod of its own with its own ServiceAccount: it creates the
     # atespace of each org and writes its access policy (the reconciler gets editor, agentd gets viewer). The
@@ -887,6 +898,14 @@ execution:
       resources:
         requests: {cpu: 10m, memory: 32Mi}
         limits: {memory: 128Mi}
+    # The automatic clean-up of the atespaces of the old form kw-<16 hex> (issue #1563, ADR 0128 decision 6). It
+    # needs the provisioner. The reconciler keeps an old atespace for holdAfter after it first saw no row that names
+    # it, and while a run from before that time is not finished. The old actor is the only copy of the home work
+    # since its last complete checkpoint: copy an old home out during the hold (docs/releases/v0.1.md). "0s" deletes
+    # it as soon as no row and no such run needs it; set it only on purpose. The wait after each new reconciler
+    # leader is agentd.drainDeadlineSeconds plus 60 s.
+    legacyCleanup:
+      holdAfter: 168h
     # Not used. The guest server now runs inside koinon-guest-front, in the harness image's substrate
     # overlay (issue #1309), and the chart reads no separate guest image. Kept so that existing values
     # files still pass the schema; remove it from your values.
@@ -915,17 +934,51 @@ execution:
     # and for a sandbox with no class (openshell.runtimeClassName empty; such a sandbox has no worker
     # selector, so it can land on any pool). It cannot see a pool that you make yourself
     # (workerPool.enabled=false or a pool outside the chart): check that one.
-    defaultTier: ""
+    defaultTier: hardened
     # Required true with substrate until the substrate overlay of the harness image (sandbox-substrate,
     # issue #1087) has run in a real Substrate actor and its probe results are recorded. Remove then. A read-only root is not a reason:
     # the gVisor tiers keep a writable root by decision (issue #1150).
     allowUnhardened: false
+    # Golden snapshots of a template (Substrate builds one actor per template and clones it). Off by default
+    # in every tier (issue #1492, ADR 0120 section 5.2): a clone copies memory from one sandbox to another,
+    # and a golden build holds a pool slot for about 20 s each time a template changes. Cold start is
+    # about the same without it (p50 1.0 s gVisor, 2.7 s vm). Setting true is an exception to the
+    # no-memory-clone rule; see docs/dev/substrate-install.md.
+    goldenSnapshots: false
     # Namespaces whose pods may reach the gateway's model port with substrate: the actors' traffic
     # comes through atenet from Substrate's namespace. Replaces sandboxPolicy.namespaceSelector in the
     # gateway NetworkPolicy under substrate.
     gatewayClientNamespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: ate-system
+    # The actor token of the egress listener (ADR 0120, amendment of issue #1386; used with
+    # gateway.mcp.koinon.egress.enabled). On substrate no actor token is in the guest: atenet-egress adds a token
+    # that ateapi mints, and koinon-gateway verifies it against Substrate's issuer, ate-idp-server. Then the
+    # chart makes no Ed25519 actor token key, and koinon-agentd gets none.
+    actorJwt:
+      # The one issuer the gateway trusts, as ate-api-server's --actor-jwt-issuer: https://<host>, no path. The
+      # gateway never reads it from a token. Empty: Substrate's installer default, https://idp.<namespace>.svc
+      # (the Service idp of ate-idp-server in execution.substrate.namespace).
+      issuer: ""
+      # The CA bundle that verifies the issuer's TLS certificate, mounted read-only into koinon-gateway. Default:
+      # the ClusterTrustBundle of Substrate's servicedns signer, which signs ate-idp-server's certificate (the
+      # same bundle that koinon-agentd trusts for the router). The kubelet updates the file when the CA rotates.
+      ca:
+        signerName: servicedns.podcert.ate.dev/identity
+        labelSelector:
+          matchLabels:
+            podcert.ate.dev/canarying: live
+        # A ConfigMap in Koinon's namespace (key configMapKey, PEM) replaces the ClusterTrustBundle, for an issuer
+        # that another CA signs (an issuer outside the cluster). Public certificates only.
+        configMap: ""
+        configMapKey: ca.crt
+      # The NetworkPolicy egress rule of the gateway to the issuer: the ate-idp-server pods in
+      # execution.substrate.namespace, on their pod port (8443, named https; the Service port 443 maps to it).
+      # From Substrate v1.0.1 manifests/ate-install/ate-idp-server.yaml.
+      idpPodSelector:
+        matchLabels:
+          app: ate-idp-server
+      idpPort: 8443
     # Substrate's control-plane namespace (ate-api, ate-controller, atenet, atelet, the object store and
     # the database). It must exist (koinon-api substrate install creates it) and holds nothing but
     # Substrate (ADR 0120 section 6.2). Worker pods do not run here: see workerNamespace.
@@ -1169,6 +1222,8 @@ execution:
       # url is where the cache pulls it. A reference whose host is not listed is not rewritten, so atelet (which has no
       # route to it) cannot pull it: add the host here, or leave it out on purpose. Docker Hub redirects blob downloads
       # to a CDN, and the cache follows the redirect itself; atelet never sees the redirect host.
+      # A plain http url (a private registry) is refused unless the entry sets allowHTTP: true; add its range and port to
+      # egress.extra as well.
       upstreams:
         - {host: ghcr.io, url: "https://ghcr.io"}
         - {host: docker.io, url: "https://registry-1.docker.io"}
@@ -1193,6 +1248,10 @@ execution:
       egress:
         cidrs: []
         exceptCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, fc00::/7, fe80::/10]
+        # Off by default. One more egress rule for each entry: TCP <port> to <cidr>. Use it for an upstream on another port
+        # or in a private range (an operator registry, the registry of a kind test cluster); also add it to upstreams.
+        # Example: extra: [{cidr: 172.18.0.0/16, port: 5000}]
+        extra: []
       resources:
         requests: {cpu: 50m, memory: 128Mi}
         limits: {memory: 512Mi}
@@ -1508,6 +1567,14 @@ metrics:
     # It covers a rolling upgrade, where the new pods carry the old version's workflows over within
     # a sweep (a minute).
     durableStrandedFor: 15m
+    # With execution.driver=substrate: the alert on a filling /var/lib/ate filesystem on a worker node (issue #1494).
+    # It reads node-exporter's node_filesystem_* series of the mount point /var/lib/ate, so it needs node-exporter and
+    # a filesystem of its own for that path. The byte-cap alert of the leak guard does not cover disk.
+    ateFilesystem:
+      enabled: true
+      # The alert fires when the free space of that filesystem is below this percent for the time in `for`.
+      freeBelowPercent: 15
+      for: 10m
   grafanaDashboard:
     # Grafana dashboards as a ConfigMap for the Grafana dashboard sidecar (templates/grafana-dashboard.yaml;
     # today one row, the leak guard). Needs no CRD. Every query uses only fixed label sets (ADR 0023).
@@ -1518,7 +1585,8 @@ metrics:
 
 # The sandbox observer (ADR 0078): when OpenShell says only "ConfigurationPending" about a sandbox
 # that never became ready, the reconciler reads the sandbox's pod (get only, by name) to find out why:
-# an image that cannot be pulled, a container that keeps crashing, a refused pod. On by default.
+# an image that cannot be pulled, a container that keeps crashing, a refused pod. On by default with
+# execution.driver=openshell, off with substrate (the chart refuses it there).
 # Cluster-scoped objects it renders (templates/sandbox-observer.yaml): a ClusterRole with get on pods
 # and agents.x-k8s.io sandboxes, a ClusterRole that lets the reconciler create RoleBindings and bind
 # that one ClusterRole, and a ValidatingAdmissionPolicy that limits those bindings to OpenShell
@@ -1527,19 +1595,22 @@ metrics:
 # error stays an "unknown" wait cause (the preflight warns). Planned to go away once OpenShell
 # surfaces pod failures itself.
 sandboxObserver:
-  enabled: true
+  # Unset (null): on with execution.driver=openshell, off with substrate (#1093). true or false overrides it.
+  enabled: null
 
 # Default-deny NetworkPolicy for OpenShell sandbox namespaces (spike 8.15, ADR 0045).
-# On by default. Standard networking.k8s.io/v1 only (no CNI-specific features). The chart
+# On by default with execution.driver=openshell, off with substrate (the chart refuses it there). Standard networking.k8s.io/v1 only (no CNI-specific features). The chart
 # renders a ClusterRole, binding and ValidatingAdmissionPolicy (templates/sandbox-networkpolicy.yaml);
 # the reconciler applies a NetworkPolicy named <namespace>-<fullname>-sandbox-default-deny in each
 # workspace namespace of openshell.gatewayId: empty podSelector, policyTypes [Ingress, Egress], no
 # allow rules. OpenShell's own workload and supervisor policies are additive with it. Off, the
 # chart renders none of it and the reconciler applies nothing.
 sandboxNetworkPolicy:
-  enabled: true
+  # Unset (null): on with execution.driver=openshell, off with substrate (#1093). true or false overrides it.
+  enabled: null
 
-# LimitRange for OpenShell sandbox namespaces (#76, ADR 0083 follow-up). On by default. OpenShell
+# LimitRange for OpenShell sandbox namespaces (#76, ADR 0083 follow-up). On by default with execution.driver=openshell,
+# off with substrate (the chart refuses it there). OpenShell
 # cannot size the supervisor or its init containers; the reconciler applies a LimitRange named
 # <namespace>-<release>-sandbox-limitrange in each workspace namespace of openshell.gatewayId
 # (defaultRequest 50m/64Mi, default 250m/256Mi for type Container, covering init containers too). The chart renders
@@ -1548,7 +1619,8 @@ sandboxNetworkPolicy:
 # removed (`kubectl delete limitrange -A -l koinon.dev/sandbox-limit-range=true`). Needs
 # sandboxPolicy.enabled.
 sandboxLimitRange:
-  enabled: true
+  # Unset (null): on with execution.driver=openshell, off with substrate (#1093). true or false overrides it.
+  enabled: null
 
 # Size of every agent sandbox (ADR 0083): CPU and memory requests and limits on the agent container.
 # A template may set its own (spec.resources); a value it leaves out takes the default below, and

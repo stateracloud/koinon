@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/cli"
+	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/reconciler"
@@ -22,8 +23,11 @@ import (
 	"github.com/stateracloud/koinon/templates"
 )
 
-// chartConfig is config.yaml as charts/koinon renders it (standalone gateway).
+// chartConfig is config.yaml as charts/koinon renders it for an OpenShell install (standalone gateway,
+// execution.driver=openshell: the default driver is substrate since #1093).
 const chartConfig = `
+execution:
+  driver: openshell
 gateway:
   mode: standalone
   configMap: koinon-gateway-config
@@ -228,6 +232,8 @@ gateway:
   accessLogOtlpTokenSecret: koinon-otlp-token
   providerKeysSecret: koinon-gateway-providers
   providerKeysDir: /secrets/providers
+execution:
+  driver: openshell
 openshell:
   address: openshell.openshell.svc:8080
 `
@@ -247,6 +253,7 @@ openshell:
 		delete(env, "KOINON_CONFIG")
 		env["KOINON_GATEWAY_MODE"], env["KOINON_GATEWAY_URL"] = "kubernetes", "http://g:4000"
 		env["KOINON_OPENSHELL_ADDRESS"], env["KOINON_PROVIDER_KEYS_SECRET"], env["KOINON_PROVIDER_KEYS_DIR"] = "o:1", "s", "/d"
+		env["KOINON_EXECUTION_DRIVER"] = "openshell"
 		_, err = parseConfig(nil, env)
 		Expect(err).To(MatchError(ContainSubstring("--gateway-name is required in kubernetes mode")))
 	})
@@ -289,7 +296,7 @@ openshell:
 		base := map[string]string{"DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"}
 		write := func(archiveAfter string) map[string]string {
 			path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-			cfg := "gateway:\n  mode: kubernetes\n  name: g\n  url: http://g:8080\n  port: 8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nopenshell:\n  address: o:1\n"
+			cfg := "gateway:\n  mode: kubernetes\n  name: g\n  url: http://g:8080\n  port: 8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\nopenshell:\n  address: o:1\n"
 			if archiveAfter != "" {
 				cfg += "reconciler:\n  archiveAfter: " + archiveAfter + "\n"
 			}
@@ -308,6 +315,31 @@ openshell:
 		Expect(parse(write("-1h")).archiveAfter).To(BeNumerically("<", 0))
 		Expect(parse(write("-1h"), "--archive-after=48h").archiveAfter).To(Equal(48 * time.Hour))
 		Expect(parse(write("")).archiveAfter).To(BeZero())
+	})
+
+	It("reads the legacy atespace hold: 7 days unless set, 0 only when set so, never negative (issue #1563)", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		write := func(legacy string) map[string]string {
+			cfg := "gateway:\n  mode: kubernetes\n  name: g\n  url: http://g:8080\n  port: 8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\n"
+			if legacy != "" {
+				cfg += "  substrate:\n    legacyCleanup:\n" + legacy
+			}
+			cfg += "openshell:\n  address: o:1\n"
+			Expect(os.WriteFile(path, []byte(cfg), 0o600)).To(Succeed())
+			return map[string]string{"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"}
+		}
+		c, err := parseConfig(nil, write(""))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.legacyHold).To(Equal(reconciler.DefaultLegacyHold))
+		Expect(c.legacyGrace).To(BeZero(), "the reconciler's default")
+
+		c, err = parseConfig(nil, write("      holdAfter: 0s\n      grace: 330s\n"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.legacyHold).To(BeZero(), "an explicit 0")
+		Expect(c.legacyGrace).To(Equal(330 * time.Second))
+
+		_, err = parseConfig(nil, write("      holdAfter: -1h\n"))
+		Expect(err).To(MatchError(ContainSubstring("--legacy-cleanup-hold")))
 	})
 
 	It("requires the database, namespace, OpenShell and gateway settings", func() {
@@ -490,6 +522,8 @@ var _ = Describe("parseConfig with the substrate driver (#1192)", func() {
 			"--execution-driver=" + driver,
 			"--substrate-control-address=api.ate-system.svc:443", "--substrate-router-address=atenet-router.ate-system.svc:443",
 			"--substrate-allow-unhardened", "--substrate-default-tier=dev", "--substrate-guest-key-file=" + key,
+			"--install-mark=koinon_test_not-a-real-mark",
+			"--gateway-model-url=http://koinon-model-gateway.koinon.svc:8080", "--gateway-mcp-url=http://koinon-mcp-gateway.koinon.svc:8080",
 		}, env)
 	}
 
@@ -515,4 +549,56 @@ var _ = Describe("parseConfig with the substrate driver (#1192)", func() {
 		_, err := parse(chartConfig, cli.DriverOpenShell)
 		Expect(err).NotTo(HaveOccurred())
 	})
+
+	It("allows koinon-gateway's listeners in the actor egress policy, each with its audience, keeps the egress listener apart, and refuses a URL it cannot carry (#1444, #1489)", func() {
+		c, err := parse(substrateConfig(pinned), cli.DriverSubstrate)
+		Expect(err).NotTo(HaveOccurred())
+		routes, egress, err := c.substrateGatewayRoutes()
+		Expect(err).NotTo(HaveOccurred())
+		// agentgateway (--gateway-url) is not a route: the guest calls only koinon-gateway, which checks the actor JWT.
+		Expect(routes).To(Equal([]substrate.GatewayRoute{
+			substrate.ModelRoute("koinon-model-gateway.koinon.svc", 8080),
+			substrate.MCPRoute("koinon-mcp-gateway.koinon.svc", 8080),
+		}))
+		Expect(egress).To(BeNil())
+
+		c.egressURL = "http://koinon-mcp-gateway.koinon.svc:8081"
+		_, egress, err = c.substrateGatewayRoutes()
+		Expect(err).NotTo(HaveOccurred())
+		// The egress listener is not a route of every actor: only an agent with a code-host grant gets it.
+		Expect(egress).To(Equal(ptrTo(substrate.EgressRoute("koinon-mcp-gateway.koinon.svc", 8081))))
+
+		// An egress listener on the port of a route of every actor cannot be gated, so it is refused.
+		c.egressURL = "http://koinon-mcp-gateway.koinon.svc:8080"
+		_, _, err = c.substrateGatewayRoutes()
+		Expect(err).To(MatchError(ContainSubstring("cannot gate it")))
+
+		for _, bad := range []string{"https://koinon-model-gateway.koinon.svc:8443", "http://10.96.0.10:8080", "http://Gateway.koinon.svc:8080", ""} {
+			c.gatewayModelURL, c.egressURL = bad, ""
+			_, _, err = c.substrateGatewayRoutes()
+			Expect(err).To(MatchError(ContainSubstring("--gateway-model-url")), bad)
+		}
+		c.gatewayModelURL, c.gatewayMCPURL = "http://koinon-model-gateway.koinon.svc:8080", ""
+		_, _, err = c.substrateGatewayRoutes()
+		Expect(err).To(MatchError(ContainSubstring("--gateway-mcp-url is required")))
+		c.gatewayMCPURL, c.egressURL = "http://koinon-mcp-gateway.koinon.svc:8080", "https://koinon-mcp-gateway.koinon.svc:8443"
+		_, _, err = c.substrateGatewayRoutes()
+		Expect(err).To(MatchError(ContainSubstring("--gateway-egress-url")))
+	})
+
+	It("refuses to start without koinon-gateway's model listener (#1489)", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(path, []byte(substrateConfig(pinned)), 0o600)).To(Succeed())
+		key := filepath.Join(GinkgoT().TempDir(), "guest-key")
+		Expect(os.WriteFile(key, []byte(strings.Repeat("11", 32)), 0o600)).To(Succeed())
+		_, err := parseConfig([]string{
+			"--execution-driver=" + cli.DriverSubstrate,
+			"--substrate-control-address=api.ate-system.svc:443", "--substrate-router-address=atenet-router.ate-system.svc:443",
+			"--substrate-allow-unhardened", "--substrate-default-tier=dev", "--substrate-guest-key-file=" + key,
+			"--gateway-mcp-url=http://koinon-mcp-gateway.koinon.svc:8080", "--install-mark=koinon_test_not-a-real-mark",
+		}, map[string]string{"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"})
+		Expect(err).To(MatchError(ContainSubstring("--gateway-model-url is required with --execution-driver=substrate")))
+	})
 })
+
+func ptrTo[T any](v T) *T { return &v }

@@ -37,6 +37,9 @@ const digestVersion = "koinon-substrate-snapshot/v1"
 // it covers the object's bytes through [Config.ContentDigest], and the call fails closed without it.
 func (d *Driver) SnapshotSandbox(ctx context.Context, workspace, name string) (execution.Snapshot, error) {
 	const op = "SnapshotSandbox"
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Snapshot{}, err
+	}
 	k := key{workspace, name}
 	if err := d.requireContentDigest(op); err != nil {
 		return execution.Snapshot{}, err
@@ -163,6 +166,9 @@ func (d *Driver) tag(ctx context.Context, workspace, source string) (*ateapiv1.T
 // names the source in koinon_prev, which moves the pin to the new actor (issue #1309).
 func (d *Driver) RestoreSandbox(ctx context.Context, workspace string, snap execution.SnapshotRef, spec execution.SandboxSpec) (execution.Sandbox, error) {
 	const op = "RestoreSandbox"
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Sandbox{}, err
+	}
 	if err := d.requireContentDigest(op); err != nil {
 		return execution.Sandbox{}, err
 	}
@@ -170,6 +176,9 @@ func (d *Driver) RestoreSandbox(ctx context.Context, workspace string, snap exec
 		return execution.Sandbox{}, fail(op, execution.ErrInvalid, "sandbox name is empty")
 	}
 	if err := checkSpec(op, spec); err != nil {
+		return execution.Sandbox{}, err
+	}
+	if err := d.requireGatewayRoutes(op); err != nil {
 		return execution.Sandbox{}, err
 	}
 	tag, err := d.control.GetTag(ctx, &ateapiv1.GetTagRequest{Tag: ref(workspace, snap.ID)})
@@ -190,6 +199,12 @@ func (d *Driver) RestoreSandbox(ctx context.Context, workspace string, snap exec
 	if err != nil {
 		return execution.Sandbox{}, err
 	}
+	// The name is claimed as in CreateSandbox (issue #1092). A restore never returns an existing actor.
+	if existing, err := d.claimActorName(ctx, op, key{workspace, spec.Name}); err != nil {
+		return execution.Sandbox{}, err
+	} else if existing != nil {
+		return execution.Sandbox{}, fail(op, execution.ErrAlreadyExists, "sandbox %s exists", spec.Name)
+	}
 	actor, err := d.control.CreateActor(ctx, &ateapiv1.CreateActorRequest{Actor: &ateapiv1.Actor{
 		Metadata:      &ateapiv1.ResourceMetadata{Atespace: workspace, Name: spec.Name},
 		ActorTemplate: ref(workspace, tmpl),
@@ -202,6 +217,9 @@ func (d *Driver) RestoreSandbox(ctx context.Context, workspace string, snap exec
 	// must become ready too (issue #1092). Harmless when the actor already boots.
 	if actor.GetStatus().GetState() == ateapiv1.ActorState_ACTOR_STATE_SUSPENDED {
 		return d.resume(ctx, op, workspace, spec.Name)
+	}
+	if err := d.ensureEgressPolicy(ctx, op, key{workspace, spec.Name}); err != nil {
+		return execution.Sandbox{}, err
 	}
 	return sandboxFrom(workspace, actor), nil
 }
