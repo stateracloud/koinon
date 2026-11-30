@@ -100,7 +100,8 @@ deployment() {
 		$0 ~ want && !seen[NR] && /^  name:/ { keep = 1 }
 		END { if (keep) printf "%s", buf }'
 }
-for mode in standalone; do
+mode=standalone
+{
 	m=(--set gateway.mode=$mode)
 	# Kubernetes mode needs the agentgateway MCP driver (#1239).
 	api=$(deployment api "${m[@]}")
@@ -125,7 +126,7 @@ for mode in standalone; do
 	# The otlp ingress rule lists two senders: the gateway (or its proxy) and agentd.
 	n=$(render "${m[@]}" --show-only templates/networkpolicy.yaml | grep -A14 -E '^        - port: otlp$' | grep -c 'app.kubernetes.io/component: agentd' || true)
 	[ "$n" = 1 ] || fail "the OTLP ingress admits agentd $n times in $mode mode, want 1"
-done
+}
 # The token file is mode 0440 and group-readable by the pod's fsGroup, so the non-root gateway, api and agentd read it.
 has "the token volume is group-readable (0440)" 'defaultMode: 0440' --show-only templates/gateway-standalone.yaml
 has "the gateway pod's fsGroup is set, to read the 0440 token" 'fsGroup: 65532' --show-only templates/gateway-standalone.yaml

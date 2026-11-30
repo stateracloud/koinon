@@ -5,7 +5,6 @@ package reconciler_test
 import (
 	"log/slog"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/client-go/kubernetes/fake"
@@ -106,9 +105,3 @@ var _ = Describe("Reconciler with the GitHub tool server", func() {
 		Expect(state.Tools).NotTo(HaveKey(ref(readOnly)))
 	})
 })
-
-func orgWorkspace(ctx SpecContext, org pgtype.UUID) string {
-	row, err := q.GetOrgWorkspace(ctx, org)
-	Expect(err).NotTo(HaveOccurred())
-	return row.Workspace
-}

@@ -87,12 +87,11 @@ FAKE_GONE_AFTER=2 SWEEP_TIMEOUT=20 "$script" abc1 --context c1 >"$tmp/out" 2>&1;
 (($(grep -c 'get namespace -l koinon.dev/drill-run=' "$tmp/calls") > 2)); check "the sweep polled the label more than once" $?
 
 # One failed poll is "not gone yet": the sweep goes on and exits 0 once a later poll shows nothing.
-for on in koinon.dev/drill-run=; do
-	reset "koinon-drill-abc1 Active"
-	rc=0; FAKE_FAIL_POLLS=1 FAKE_FAIL_ON=$on SWEEP_TIMEOUT=20 "$script" abc1 --context c1 >"$tmp/out" 2>&1 || rc=$?
-	((rc == 0)); check "sweep survives one failed poll ($on)" $?
-	[[ $(cat "$tmp/failed") == 1 ]]; check "the poll really failed once ($on)" $?
-done
+on=koinon.dev/drill-run=
+reset "koinon-drill-abc1 Active"
+rc=0; FAKE_FAIL_POLLS=1 FAKE_FAIL_ON=$on SWEEP_TIMEOUT=20 "$script" abc1 --context c1 >"$tmp/out" 2>&1 || rc=$?
+((rc == 0)); check "sweep survives one failed poll ($on)" $?
+[[ $(cat "$tmp/failed") == 1 ]]; check "the poll really failed once ($on)" $?
 
 # Polls that keep failing end at the timeout with exit 1 and the error, not a silent abort.
 reset "koinon-drill-abc1 Active"

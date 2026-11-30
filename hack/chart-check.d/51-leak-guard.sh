@@ -7,7 +7,6 @@
 # koinon-api serves the guard on its own port and Service; the reconciler renders that Service's
 # address into every org MCP route's mcpGuardrails (failClosed). Without the address the gateway
 # refuses every org MCP call, so the chart must always pass it.
-k8s=(--set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway)
 has "koinon-api serves the leak guard" '"--guard-addr", ":8083"' --show-only templates/deployments.yaml
 has "koinon-api passes the byte threshold" '"--leak-guard-byte-cap", "16384"' --show-only templates/deployments.yaml
 has "api.leakGuardByteCap is used" '"--leak-guard-byte-cap", "4096"' --set api.leakGuardByteCap=4096 --show-only templates/deployments.yaml
@@ -21,7 +20,7 @@ has "api.guardPort is used" 'url: http://koinon-api-guard\.koinon\.svc:9443$' --
 # gateway's egress reaches the port (the private ranges are carved out of its internet egress).
 guard_from() {
 	local out
-	out=$(render --show-only templates/networkpolicy.yaml "$@")
+	out=$(render --show-only templates/networkpolicy.yaml)
 	awk '/- port: guard$/{on=1; next} on && /^    (#|- ports:)/{exit} on' <<<"$out"
 }
 from=$(guard_from)

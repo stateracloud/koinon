@@ -6,7 +6,6 @@
 
 eg=(--set gateway.mcp.driver=koinon --set gateway.mcp.koinon.egress.enabled=true)
 eg_gw=(--show-only templates/gateway-koinon-mcp.yaml)
-eg_agentd=(--show-only templates/deployments.yaml)
 
 # Off by default, and off with the koinon driver alone: no listener, no key, no agentd setting.
 lacks "no egress listener by default" '--egress-addr' --set gateway.mcp.driver=koinon "${eg_gw[@]}"

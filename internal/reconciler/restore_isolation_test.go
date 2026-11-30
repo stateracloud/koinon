@@ -1157,7 +1157,6 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		Expect(err).To(MatchError(ContainSubstring("the backend did not answer in this pass")))
 		Expect(time.Since(start)).To(BeNumerically("<", time.Second))
 	})
-
 })
 
 // flakyProvisioner is a provisioner that is unreachable while fail is set. It counts its calls. A call for the

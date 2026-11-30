@@ -106,13 +106,6 @@ type files struct {
 	gitHistory map[string][][]byte
 }
 
-// history returns the writes and removals (nil) of the git file at path, in order.
-func (f *files) history(path string) [][]byte {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([][]byte(nil), f.gitHistory[path]...)
-}
-
 // sweepCount is how many times agentd ran the sweep script.
 func (f *files) sweepCount() int {
 	f.mu.Lock()

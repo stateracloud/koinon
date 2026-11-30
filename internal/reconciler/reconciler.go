@@ -287,14 +287,6 @@ type Reconciler struct {
 	remoteAgents *remoteagents.Service
 	m            *Metrics
 
-	// supMu guards the supervisor image read from the gateway (supervisor.go).
-	supMu    sync.Mutex
-	supImage string
-	supKnown bool
-	supErr   error
-	// gwMu guards gwMismatch, the last result of the gateway ID check (gatewayid.go).
-	gwMu       sync.Mutex
-	gwMismatch bool
 	// bucketMu guards the recreate token bucket (takeRecreate).
 	bucketMu     sync.Mutex
 	bucketTokens float64
@@ -1570,8 +1562,6 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	if err != nil {
 		return err
 	}
-	names := w.names()
-
 	// The grant of a code host: the sandbox reaches the gateway's egress listener only with it. The
 	// credential never enters the sandbox (ADR 0097).
 	baseURL, err := r.baseURLOf(ctx, w)
@@ -1591,7 +1581,7 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	if done, err := r.ephemeralTurn(ctx, w, ws, act); err != nil || done {
 		return err
 	}
-	names = w.names()
+	names := w.names()
 
 	spec, hash := r.sandboxSpec(w.org.ID, w.agent.ID, names, harness, r.sandboxResources(w))
 	// The sandbox's gateway access (issue #1444), for a driver with a per-sandbox allow list (Substrate):

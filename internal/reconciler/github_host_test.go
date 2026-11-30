@@ -62,7 +62,6 @@ var _ = Describe("The repo.read grant on a connection's own host", func() {
 			execution.L7Rule{Method: "GET", Path: "/api/v3/repos/acme/widgets"},
 		))
 		Expect(e.Deny).To(ContainElement(execution.L7Rule{Method: "POST", Path: "/api/v3/**"}))
-
 	})
 
 	It("keeps the port of the base URL", func() {

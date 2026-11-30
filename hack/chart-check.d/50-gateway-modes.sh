@@ -8,7 +8,6 @@
 # reconciler writes provider keys into; a standard NetworkPolicy selects the controller's proxy pods
 # by their gateway-name label; the reconciler may manage the agentgateway objects in the release
 # namespace and nothing cluster-wide. Kubernetes mode needs the agentgateway MCP driver (#1239).
-k8s=(--set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway)
 lacks "no agentgateway rules in standalone mode" 'agentgatewaymodels' --show-only templates/rbac.yaml
 # The reconciler never talks to the agents.x-k8s.io API (sandboxes go through Substrate),
 # so no rule in any mode grants it Sandbox permissions, and the chart has no ClusterRole for it.
@@ -26,7 +25,7 @@ env_is KOINON_GATEWAY_URL '"http://koinon-gateway.koinon.svc.cluster.local:8080"
 # call without it in internal/githubtools.
 tools_from() { # prints the 'from' selectors of the ingress rule on the tools port
   local np
-  np=$(render "$@" --show-only templates/networkpolicy.yaml)
+  np=$(render --show-only templates/networkpolicy.yaml)
   awk '/^  ingress:/{i=1} i&&/^    - ports:/{blk=""; grab=1} grab{blk=blk $0 "\n"} /^    # /{if(grab&&blk ~ /- port: tools/){printf "%s", blk; exit} grab=0}' <<<"$np"
 }
 tf=$(tools_from)

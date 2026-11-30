@@ -35,7 +35,6 @@ mcpsel=$(render "${sm[@]}" --show-only templates/metrics.yaml | awk 'BEGIN{RS="\
 [ "$mcpsel" = 1 ] || fail "mcp-gateway ServiceMonitor must select app.kubernetes.io/component=mcp-gateway and scrape port stats at /metrics"
 lacks "no mcp-gateway ServiceMonitor with monitoring off" 'name: koinon-mcp-gateway$' --show-only templates/metrics.yaml
 lacks "no PodMonitor in standalone mode" 'kind: PodMonitor' "${sm[@]}"
-pm=(--api-versions monitoring.coreos.com/v1/PodMonitor)
 has "ServiceMonitor interval and labels" 'interval: "30s"' "${sm[@]}" --set metrics.serviceMonitor.interval=30s --set metrics.serviceMonitor.labels.release=prom --show-only templates/metrics.yaml
 has "ServiceMonitor extra labels" 'release: prom$' "${sm[@]}" --set metrics.serviceMonitor.labels.release=prom --show-only templates/metrics.yaml
 if render --set metrics.serviceMonitor.enabled=true >/dev/null 2>&1; then

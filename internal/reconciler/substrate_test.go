@@ -938,7 +938,14 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 			cl.Crash(ws, actor, "wakeup probe: GET /readyz: connection refused")
 			pass(ctx)
 			Expect(cl.Calls("RevertActor")).To(Equal(3), "the cap is reached")
-			time.Sleep(20 * time.Millisecond) // the database clock moves past the last revert
+			// The database clock moves past the last revert (the reconciler stamps reverts with its own clock,
+			// ResumeAgent with the database's; a VM may keep them apart by some milliseconds).
+			lastRevert := time.Now()
+			Eventually(func() bool {
+				var dbNow time.Time
+				Expect(pool.QueryRow(ctx, "SELECT now()").Scan(&dbNow)).To(Succeed())
+				return dbNow.After(lastRevert)
+			}).Should(BeTrue())
 			_, err := q.ResumeAgent(ctx, store.ResumeAgentParams{OrgID: org, ID: agent.ID})
 			Expect(err).NotTo(HaveOccurred())
 			pass(ctx)

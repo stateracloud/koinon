@@ -67,10 +67,6 @@ var _ = Describe("names", func() {
 	})
 })
 
-// testGatewayID is the OpenShell gateway ID every wiring in this suite shares, so the namespaces the
-// specs compute and the ones the writers use cannot drift apart.
-const testGatewayID = "openshell"
-
 var _ = Describe("Reconciler", func() {
 	var (
 		osg     *fakebackend.Backend

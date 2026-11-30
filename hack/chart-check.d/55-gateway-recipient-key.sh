@@ -13,7 +13,6 @@ gkeyg=templates/kek-guard.yaml
 
 # On by default (the koinon MCP driver is the default since #1239). Off with the agentgateway MCP driver (the
 # fallback): nothing of the gateway key renders, and no login.
-gfb=(--set gateway.mcp.driver=agentgateway)
 has "gateway key objects by default" '^  name: koinon-gateway-key-admin$' "${gkey_only[@]}"
 lacks "no gateway key objects with the switch off" 'gateway-key-admin|gateway-key-guard|recipient-key-dir' "${gk[@]}" \
 	--set gateway.mcp.koinon.recipientKey.enabled=false
