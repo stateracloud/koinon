@@ -65,6 +65,10 @@ type Provisioner interface {
 
 // Config tunes the driver. The zero value is usable: every field has a default.
 type Config struct {
+	// Owner is this install's [execution.OwnerID]. When set, the driver refuses (with [execution.ErrForeign]) every
+	// call on an atespace whose name does not carry it, so a database restored next to a live install cannot drive
+	// the live install's actors (issue #1548). Empty turns the check off, for a test; the binaries require it.
+	Owner string
 	// Provisioner, when set, creates the atespace of an org. EnsureWorkspace then never calls CreateAtespace:
 	// the reconciler holds no global owner role (ADR 0128). Nil keeps the old behaviour, for a caller that is
 	// itself a global owner (a test, a single-principal lab).
@@ -329,12 +333,20 @@ func ref(atespace, name string) *ateapiv1.ObjectRef {
 // labels are dropped and the returned workspace has none.
 func (d *Driver) EnsureWorkspace(ctx context.Context, name string, _ map[string]string) (execution.Workspace, error) {
 	const op = "EnsureWorkspace"
+	if err := d.owned(op, name); err != nil {
+		return execution.Workspace{}, err
+	}
 	as, err := d.control.GetAtespace(ctx, &ateapiv1.GetAtespaceRequest{Atespace: ref("", name)})
 	if p := d.cfg.Provisioner; p != nil {
 		// A caller without a role on a missing atespace gets PermissionDenied, not NotFound (the check runs
 		// before the handler), and one whose policy is not written yet gets it too. Both go to the provisioner.
 		if isCode(err, codeNotFound) || isCode(err, codes.PermissionDenied) {
 			if perr := p.EnsureAtespace(ctx, name); perr != nil {
+				if errors.Is(perr, execution.ErrForeign) {
+					// Another install's access policy is on the atespace: the provisioner refuses to take it over
+					// (ADR 0128 amendment, issue #1548). The reconciler records the org as owned by another install.
+					return execution.Workspace{}, fail(op, execution.ErrForeign, "atespace %s: %v", name, perr)
+				}
 				return execution.Workspace{}, fail(op, execution.ErrUnavailable, "the provisioner could not ensure atespace %s: %v", name, perr)
 			}
 			as, err = d.control.GetAtespace(ctx, &ateapiv1.GetAtespaceRequest{Atespace: ref("", name)})
@@ -360,6 +372,9 @@ func (d *Driver) EnsureWorkspace(ctx context.Context, name string, _ map[string]
 // caller that goes around the adapter.
 func (d *Driver) CreateSandbox(ctx context.Context, workspace string, spec execution.SandboxSpec) (execution.Sandbox, error) {
 	const op = "CreateSandbox"
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Sandbox{}, err
+	}
 	if err := checkSpec(op, spec); err != nil {
 		return execution.Sandbox{}, err
 	}
@@ -447,6 +462,9 @@ func checkSpec(op string, spec execution.SandboxSpec) error {
 
 // GetSandbox implements execution.Compute.
 func (d *Driver) GetSandbox(ctx context.Context, workspace, name string) (execution.Sandbox, error) {
+	if err := d.owned("GetSandbox", workspace); err != nil {
+		return execution.Sandbox{}, err
+	}
 	actor, err := d.control.GetActor(ctx, &ateapiv1.GetActorRequest{Actor: ref(workspace, name)})
 	if err != nil {
 		if isCode(err, codeNotFound) {
@@ -474,6 +492,9 @@ func (d *Driver) StopSandbox(ctx context.Context, workspace, name string) (execu
 // record may outlive the call in state DELETING: the outcome is then [execution.DeleteAccepted].
 func (d *Driver) DeleteSandbox(ctx context.Context, workspace, name string) (execution.DeleteOutcome, error) {
 	const op = "DeleteSandbox"
+	if err := d.owned(op, workspace); err != nil {
+		return "", err
+	}
 	k := key{workspace, name}
 	g := d.pauseGate(k) // no guest traffic while the actor goes away
 	g.cancelAll()       // nothing to keep: the actor's work ends with it
@@ -549,6 +570,9 @@ const suspendRetries = 3
 // sent reports whether a SuspendActor was sent: after it, a failed suspend can leave the actor
 // suspended, and a caller that wants it running must resume it.
 func (d *Driver) suspend(ctx context.Context, op, workspace, name string) (sb execution.Sandbox, sent bool, err error) {
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Sandbox{}, false, err
+	}
 	k := key{workspace, name}
 	g := d.pauseGate(k)
 	defer g.unpause()
@@ -624,6 +648,9 @@ func (d *Driver) settledWithin(ctx context.Context, op string, k key, bound time
 // resume writes the actor's egress policy and then resumes the actor. When the policy write fails, the
 // actor stays suspended: it does not run with a policy the driver did not write (issue #1444).
 func (d *Driver) resume(ctx context.Context, op, workspace, name string) (execution.Sandbox, error) {
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Sandbox{}, err
+	}
 	if err := d.ensureEgressPolicy(ctx, op, key{workspace, name}); err != nil {
 		return execution.Sandbox{}, err
 	}
@@ -722,6 +749,17 @@ func (d *Driver) requireSigner(op string) error {
 }
 
 // fail builds an *execution.Error of a given kind.
+// owned refuses a call on an atespace that another install owns (issue #1548): the name of an install's atespace
+// carries its owner ID, so a recorded workspace of another install (a restored database) is refused here, before any
+// Substrate call, for every actor read and write. It is the first guard; the access policy of the atespace is the
+// second, because the provisioner refuses to write a policy over another install's. With no Owner the check is off.
+func (d *Driver) owned(op, workspace string) error {
+	if d.cfg.Owner == "" || execution.OwnsWorkspace(d.cfg.Owner, workspace) {
+		return nil
+	}
+	return fail(op, execution.ErrForeign, "atespace %q is not an atespace of this install", workspace)
+}
+
 func fail(op string, kind error, format string, args ...any) error {
 	return &execution.Error{Op: op, Kind: kind, Err: fmt.Errorf(format, args...)}
 }

@@ -46,6 +46,9 @@ const uploadTimeout = 30 * time.Minute
 // A read error of the archive stops the upload and is returned in the error chain.
 func (d *Driver) Upload(ctx context.Context, workspace, sandbox, destDir string, archive io.Reader) error {
 	const op = "Upload"
+	if err := d.owned(op, workspace); err != nil {
+		return err
+	}
 	k := key{workspace, sandbox}
 	if !strings.HasPrefix(destDir, "/") {
 		return fail(op, execution.ErrInvalid, "destination %q is not absolute", destDir)

@@ -17,12 +17,16 @@ import (
 	authnv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/stateracloud/koinon/internal/execution"
 )
 
 // AtespacesPath is the one path of the provisioner's interface: POST {"name": "<workspace name>"}. The answer is
 // 200 when the atespace exists and its policy is right, 400 for a name that is no workspace name, 401 for a
-// missing or invalid token, 403 for a caller that is not allowed, and 502 when Substrate refused or was
-// unreachable. The call is idempotent: the caller retries any non-200 answer on its next pass.
+// missing or invalid token, 403 for a caller that is not allowed or a name without this install's owner prefix
+// ([ErrOwner]), 409 when the atespace belongs to another
+// install (its access policy names a ServiceAccount that is not this install's), and 502 when Substrate refused
+// or was unreachable. The call is idempotent: the caller retries any non-200 answer on its next pass.
 const AtespacesPath = "/v1/atespaces"
 
 // Ensurer is what the server runs.
@@ -87,6 +91,20 @@ func (s *Server) ensure(w http.ResponseWriter, r *http.Request) {
 	if err := s.Ensurer.EnsureAtespace(r.Context(), req.Name); err != nil {
 		if errors.Is(err, ErrName) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if errors.Is(err, ErrOwner) {
+			// The name carries another install's owner (or none): this provisioner never acts on it. The
+			// reconciler asks only for its own names, so this is a caller with another install mark.
+			s.log().Warn("provisioner: atespace name of another install", "atespace", req.Name)
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, execution.ErrForeign) {
+			// A policy of another install is on the atespace: a retry gives the same answer until an operator
+			// adopts the atespace (issue #1548). The cause is logged and answered: it names no secret.
+			s.log().Warn("provisioner: atespace belongs to another install", "atespace", req.Name, "err", err)
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		s.log().Error("provisioner: ensure atespace", "atespace", req.Name, "err", err)

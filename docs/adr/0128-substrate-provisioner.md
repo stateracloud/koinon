@@ -3,7 +3,7 @@ status: accepted
 date: 2026-11-26
 area: runtime-sandbox
 tags: [sandbox, security, identity, kubernetes]
-relates: ["0002", "0075", "0119", "0120"]
+relates: ["0002", "0075", "0106", "0119", "0120"]
 ---
 # 0128. A provisioner holds the global Substrate role
 
@@ -11,7 +11,7 @@ relates: ["0002", "0075", "0119", "0120"]
 - Date: 2026-11-26
 - Area: runtime-sandbox
 - Tags: sandbox, security, identity, kubernetes
-- Relates to: [0119](0119-agent-substrate-execution-layer.md) (this ADR sets the principals of its Substrate driver), [0002](0002-namespace-per-org-isolation.md), [0075](0075-isolation-tiers.md), [0120](0120-execution-hardening-defaults.md)
+- Relates to: [0119](0119-agent-substrate-execution-layer.md) (this ADR sets the principals of its Substrate driver), [0002](0002-namespace-per-org-isolation.md), [0075](0075-isolation-tiers.md), [0106](0106-install-mark-owns-openshell-objects.md), [0120](0120-execution-hardening-defaults.md)
 - Issue: #1398
 
 ## Context
@@ -120,3 +120,86 @@ rewrite the global policy, and control the atespaces of another product on a sha
   #1398. Nobody files it upstream (a human may raise it in their own words).
 - Atespace names stay stable for each org and are never reused. If Koinon ever deletes an org atespace, read
   upstream issue 3255 (a re-created name inherits grants) first.
+
+## Amendment (2026-11-28, issue #1548): the install owner is in the atespace name, and the provisioner refuses a foreign policy
+
+The maintainer decided this on 2026-11-28 (option C of the study of issue #1548). It changes decisions 2, 4, 5
+and 7 above and the threat model. Items 4 and 6 below, and the rehome failure in item 3, follow maintainer
+decisions of 2026-11-29, after a lab proof on two installs and of the delete order.
+
+**Why.** Decision 4 let the provisioner own the whole policy of an org atespace and replace it when it differs.
+Two installs on one Substrate that share a database (a restore next to the live install) then rewrote each
+other's policy on every pass, and between the rewrites each one drove the other's actors by name. Substrate
+v1.0.1 has no label on an atespace, so the install mark of [0106](0106-install-mark-owns-openshell-objects.md)
+cannot be a label there.
+
+**Decision.**
+
+1. **The owner is in the name.** An atespace is named `kw-<8 hex of OwnerID>-<16 hex of a hash of the owner and
+   the org>`: 28 characters, inside the 63-character label limit. The owner ID is the hash of the install mark
+   Secret of [0106](0106-install-mark-owns-openshell-objects.md). The mark is not in Postgres, so a restored
+   database gets other names and makes its own atespaces. The Substrate driver, the reconciler and agentd all
+   need the mark, and Substrate refuses to start without it. The driver returns `ErrForeign` for any atespace
+   whose name is not of its install, on every method (actors, snapshots, exec, upload, egress).
+2. **The provisioner refuses a foreign policy.** It still creates an atespace and owns its policy, but it does not
+   replace a policy that names a ServiceAccount principal that is not its own reconciler or agentd. It answers
+   HTTP 409, and the client maps that to `ErrForeign`. The refusal comes before every write the provisioner makes
+   for the atespace, so the actor repoint, template, token and egress writes are blocked too. A policy with other
+   members (a person) is still replaced, as before. The provisioner also gets the install mark (the same
+   `KOINON_INSTALL_MARK` that the reconciler and agentd get). It accepts only a name in the install-owned form
+   (`kw-<8 hex>-<16 hex>`) that starts with its own owner prefix. It refuses a name of another owner with HTTP 403
+   (`ErrOwner`) before any call to Substrate. The adopt step (decision 5) does not use this interface and keeps
+   its own checks.
+3. **The reconciler records the refusal.** An `ErrForeign` answer marks the sandbox with the reason
+   `OwnedByAnotherInstall` ([0106](0106-install-mark-owns-openshell-objects.md) decision 3) and acts on nothing
+   else in that org. A recorded workspace name that is not of this install is replaced (the sandbox rows are
+   rehomed to fresh actors in the new atespace). Only the row of an active agent moves: a draft or archived
+   agent gets no provisioner call, and its row waits, untouched, until the agent is active again. The move points
+   the restore of the new sandbox at the newest complete checkpoint of the row's home generation that the restore
+   can see (the epoch and deleted-repository filters of the restore list), in the same write, because no home gate
+   runs for a sandbox of another install; with no checkpoint, the new sandbox starts with no restore. The same
+   write releases a restore claim of the old sandbox. A row that this install may not run (its rehome failed, it
+   waits for its agent, it still names an atespace of another form, or it has `OwnedByAnotherInstall`) keeps its
+   recorded gateway key in the gateway state, so the key is not revoked by omission, but the State carries no actor
+   and no forge credential for it: a token or a credential of another install's sandbox never identifies the agent.
+   The rehome in the reconciler's prepare phase and a sandbox job handle `ErrForeign` the same way (the key stays;
+   the actor and the forge credential go; the row records `OwnedByAnotherInstall`). A sandbox job that finds the
+   refusal acts after the State of its pass is published, so the actor goes from the next pass. The prepare phase
+   keeps a failure cache per pass: an org whose atespace could not be ensured is not asked again in that pass, and
+   after the first answer that the provisioner or Substrate is not reachable, no other org is asked either. Each
+   call there has its own timeout (at most 10 seconds). So a provisioner that is down costs one call per pass, not
+   one per row.
+4. **A re-created atespace is recorded, not refused.** When the atespace UID differs from the recorded one under
+   the same name, the atespace was deleted and made again and its actors are gone. A hard refusal would stop a
+   legal re-creation (an operator deleted the atespace), so the reconciler goes on and makes the sandboxes again.
+   It records the event: a warning in its log that names the org, the counter
+   `koinon_reconciler_atespaces_recreated_total` (no labels, [0023](0023-observability-and-audit.md)), and the reason
+   `AtespaceRecreated` on the org's sandboxes until each one is ready again.
+5. **Takeover is an explicit step.** `koinon-api substrate adopt` runs as the Substrate global owner, lists the
+   atespaces with the owner prefix of the install mark and writes this install's policy over each one. It needs
+   the old mark Secret, as in 0106. It is never done over HTTP and never by the reconciler. The operator names the
+   install it replaces (`--from-namespace`, `--from-release`). Adopt overwrites only a policy whose ServiceAccount
+   members are exactly that install's reconciler and agentd. When one policy names any other ServiceAccount, it
+   refuses the whole takeover and writes nothing. It first prints the members it will replace. Without `--yes` it
+   writes nothing and exits non-zero; it never prompts. The provisioner checks each policy again in the write.
+6. **The legacy atespaces stay until issue #1563.** An org atespace of the old form (`kw-<16 hex>`) is not
+   deleted by this amendment. The driver refuses its name with `ErrForeign` on every call, so no Koinon component
+   touches it after the upgrade. The automatic clean-up (the provisioner deletes it only when its access policy
+   proves that this install owns it, in the order actors, then tags, then templates, then the atespace) is
+   issue #1563. Until then, an operator removes an old atespace by hand, and only after they identify it as
+   abandoned and confirm that no live install uses it. The lab proof found two facts that the clean-up must keep:
+   `DeleteAtespace` answers "not empty" while an actor, a tag or a template is left, and Substrate deletes a tag
+   that an actor still borrows (the actor loses its home), so a tag must never go while an actor uses it.
+
+**Not in this amendment** (separate issues): the clean-up of the legacy atespaces (#1563) and a guard in Substrate
+against the delete of a borrowed snapshot tag.
+
+**Known limits (issue #1558).** This amendment does not make a restored copy harmless to the live install on the
+same Substrate. Issue #1558 is open for the paths that the atespace name and the policy check do not cover: the
+installer replaces the router allow-list (`substrateinstall.go`) instead of adding to it, the two installs share
+the image cache CA ConfigMap, and a WorkerPool of one name collides. Until #1558 is fixed, a restored copy next to
+the live install on one Substrate can still disturb the live install through these paths.
+
+**Threat model.** A copied install mark is the same owner: two installs with one mark still share names, and the
+policy check is then the only guard. The provisioner and a person with the global owner role can still bypass
+both layers, as before. The name is a convention. Substrate's access policy is the enforcement.

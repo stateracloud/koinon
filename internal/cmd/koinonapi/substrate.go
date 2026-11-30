@@ -5,11 +5,18 @@ package koinonapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/stateracloud/koinon/internal/preflight"
 
 	"github.com/stateracloud/koinon/internal/substrateauthz"
 	"github.com/stateracloud/koinon/internal/substrateinstall"
@@ -46,7 +53,9 @@ func newSubstrateCommand() *cobra.Command {
 		source  string
 		// koinonNamespace, koinonRelease and apiTokenFile name the provisioner's ServiceAccount and the token of the
 		// grant (ADR 0128).
-		koinonNamespace, koinonRelease, apiTokenFile, apiCAFile string
+		koinonNamespace, apiTokenFile, apiCAFile string
+		// koinon names the release's objects (its name and the chart's name overrides).
+		koinon substrateauthz.ChartNames
 		// platform is the value of --platform; kind is the deprecated --kind.
 		platform string
 		kind     bool
@@ -93,7 +102,7 @@ func newSubstrateCommand() *cobra.Command {
 			// The router allow-list gets agentd's identity, the only Koinon pod with one (issue #1446).
 			if c.substrateAgentdSA == "" {
 				c.substrateAgentdNS = koinonNamespace
-				c.substrateAgentdSA = substrateauthz.ComponentServiceAccount(koinonRelease, "agentd")
+				c.substrateAgentdSA = koinon.Component("agentd")
 			}
 			return c.validate()
 		},
@@ -106,7 +115,7 @@ func newSubstrateCommand() *cobra.Command {
 			return (&substrateinstall.Installer{
 				Kube: kube, Dynamic: checker.Dynamic, Checker: checker, Runner: execRunner{env: []string{"KUBECONFIG=" + c.kubeconfig}},
 				SourceRepo: source, Kubeconfig: c.kubeconfig, Context: c.kubeContext, Profile: profile, Out: cmd.OutOrStdout(),
-				ProvisionerNamespace: koinonNamespace, ProvisionerServiceAccount: substrateauthz.ComponentServiceAccount(koinonRelease, "provisioner"),
+				ProvisionerNamespace: koinonNamespace, ProvisionerServiceAccount: koinon.Component("provisioner"),
 				APITokenFile: apiTokenFile,
 				APICAFile:    apiCAFile,
 			}).Install(cmd.Context())
@@ -133,8 +142,9 @@ func newSubstrateCommand() *cobra.Command {
 	f.StringVar(&profile.GCPProjectID, "gcp-project-id", "", "gke platform: Google Cloud project (ate-setup --gcp-project-id); default PROJECT_ID of the environment")
 	f.StringVar(&profile.SnapshotTransferGSAName, "snapshot-transfer-gsa-name", "", "gke platform: Google service account that snapshot transfers run as (ate-setup --snapshot-transfer-gsa-name); default SNAPSHOT_TRANSFER_GSA_NAME of the environment")
 	f.BoolVar(&profile.EgressDNSV4Preferred, "egress-dns-v4-preferred", false, "resolve upstream names IPv4-first in the egress gateway (dns_lookup_family V4_PREFERRED instead of ALL). Use it on a cluster without an IPv6 route, where calls can fail at random with 503 \"Network is unreachable\"")
-	f.StringVar(&koinonNamespace, "koinon-namespace", "koinon", "namespace of the Koinon release: the installer makes its provisioner an owner in Substrate's global access policy (ADR 0128) and puts agentd's SPIFFE ID (this namespace, <release>-agentd) on the atenet router's allow-list (issue #1446)")
-	f.StringVar(&koinonRelease, "koinon-release", "koinon", "name of the Koinon Helm release, which names the ServiceAccounts of the provisioner (<release>-provisioner, or <release>-koinon-provisioner when the release name has no \"koinon\" in it) and of agentd, whose SPIFFE ID goes on the atenet router's allow-list (issue #1446)")
+	f.StringVar(&koinonNamespace, "koinon-namespace", "koinon", "namespace of the Koinon release: the installer makes its provisioner an owner in Substrate's global access policy (ADR 0128) and puts agentd's SPIFFE ID (this namespace, <fullname>-agentd) on the atenet router's allow-list (issue #1446)")
+	// The release names the ServiceAccounts of the provisioner and of agentd (issue #1446).
+	chartNameFlags(f, &koinon, "koinon", "koinon", "the Koinon Helm release")
 	f.StringVar(&apiCAFile, "api-ca-file", "", "PEM CA that verifies ate-api-server's certificate; default is the ClusterTrustBundle of Substrate's servicedns signer")
 	f.StringVar(&apiTokenFile, "api-token-file", "", "token of a principal that holds the global owner role in Substrate, for an install whose bootstrap owners are not ate-client; default is a token minted for ate-client")
 	mustRequire(install, "substrate-source")
@@ -142,5 +152,95 @@ func newSubstrateCommand() *cobra.Command {
 	mustRequire(install, "context")
 	mustRequire(install, "storage-bucket")
 	cmd.AddCommand(install)
+	cmd.AddCommand(newSubstrateAdoptCommand())
 	return cmd
+}
+
+// newSubstrateAdoptCommand is "koinon-api substrate adopt": the explicit takeover of the atespaces of an install
+// (issue #1548, ADR 0128 amendment).
+func newSubstrateAdoptCommand() *cobra.Command {
+	var kubeconfig, kubeContext, namespace, markSecret, apiTokenFile, apiCAFile, fromNamespace string
+	// to and from name the objects of this install's release and of the release it replaces.
+	var to, from substrateauthz.ChartNames
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "adopt",
+		Short: "Take over the atespaces of this install's mark: write this install's access policy over a policy of another install",
+		Long: "Each Koinon install gives its Substrate atespaces names that carry its install mark's owner ID, and its provisioner never writes over " +
+			"an access policy that names another install's ServiceAccounts. Run adopt when the install that made the atespaces is gone (deleted, not paused) and " +
+			"this install holds the same install mark (the old koinon-install-mark Secret, put back as the backup guide says). It lists the atespaces whose " +
+			"name carries the mark's owner ID and writes this release's editor (reconciler) and viewer (agentd) over their policies. It acts as the " +
+			"installer's Substrate owner, never through the provisioner's HTTP interface. Name the install it replaces with --from-namespace and " +
+			"--from-release: adopt overwrites only a policy whose ServiceAccount members are exactly that install's reconciler and agentd, and refuses " +
+			"the whole takeover, with no write, when a policy names any other ServiceAccount. A release installed with the chart's nameOverride or " +
+			"fullnameOverride needs the same value in --koinon-name-override or --koinon-fullname-override (and --from-name-override or " +
+			"--from-fullname-override for the install it replaces). Adopt refuses, with no write, when this install's reconciler or agentd " +
+			"ServiceAccount does not exist. It first prints the members it will replace; without " +
+			"--yes it writes nothing and exits non-zero. It never prompts. Run it only after you have checked that the other install is gone: " +
+			"two installs that hold one mark and one policy fight over it.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			rc, err := restConfigContext(kubeconfig, kubeContext)
+			if err != nil {
+				return err
+			}
+			kube, err := kubernetes.NewForConfig(rc)
+			if err != nil {
+				return err
+			}
+			if markSecret == "" {
+				markSecret = to.Component("install-mark")
+			}
+			sec, err := kube.CoreV1().Secrets(namespace).Get(cmd.Context(), markSecret, metav1.GetOptions{})
+			if err != nil {
+				return fmt.Errorf("read the install mark Secret %s/%s: %w", namespace, markSecret, err)
+			}
+			mark := strings.TrimSpace(string(sec.Data["token"]))
+			inst := &substrateinstall.Installer{
+				Kube: kube, Checker: &preflight.Checker{}, Kubeconfig: kubeconfig, Context: kubeContext, Out: cmd.OutOrStdout(),
+				APITokenFile: apiTokenFile, APICAFile: apiCAFile,
+			}
+			if fromNamespace == namespace && from.Fullname() == to.Fullname() {
+				return fmt.Errorf("adopt: --from-namespace and --from-release name this install; name the install it replaces")
+			}
+			a := substrateinstall.AdoptReleases(namespace, to, fromNamespace, from)
+			a.Mark, a.Yes = mark, yes
+			names, err := inst.AdoptAtespaces(cmd.Context(), a)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d atespace(s) adopted\n", len(names))
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig file (required: adopt does not act on the ambient current context)")
+	f.StringVar(&kubeContext, "context", "", "kubeconfig context (required)")
+	f.StringVar(&namespace, "koinon-namespace", "koinon", "namespace of the Koinon release that takes the atespaces over")
+	chartNameFlags(f, &to, "koinon", "koinon", "the Koinon Helm release that takes the atespaces over")
+	f.StringVar(&markSecret, "install-mark-secret", "", "name of the install mark Secret (the chart's installMark.existingSecret, if set); default the release's <fullname>-install-mark")
+	f.StringVar(&apiCAFile, "api-ca-file", "", "PEM CA that verifies ate-api-server's certificate; default is the ClusterTrustBundle of Substrate's servicedns signer")
+	f.StringVar(&apiTokenFile, "api-token-file", "", "token of a principal that holds the global owner role in Substrate; default is a token minted for ate-client")
+	f.StringVar(&fromNamespace, "from-namespace", "", "namespace of the install that is gone, whose atespaces this install takes over (required)")
+	chartNameFlags(f, &from, "from", "", "the Koinon Helm release of the install that is gone")
+	f.BoolVar(&yes, "yes", false, "write the policies; without it adopt prints the members it would replace, writes nothing and exits non-zero")
+	mustRequire(cmd, "kubeconfig")
+	mustRequire(cmd, "context")
+	mustRequire(cmd, "from-namespace")
+	mustRequire(cmd, "from-release")
+	return cmd
+}
+
+// chartNameFlags adds --<prefix>-release, --<prefix>-name-override and --<prefix>-fullname-override, the values
+// that name the objects of a Helm release of the Koinon chart (substrateauthz.ChartNames). Pass the overrides that
+// the release was installed with (its nameOverride and fullnameOverride values), or the names do not match its
+// ServiceAccounts.
+func chartNameFlags(f *pflag.FlagSet, n *substrateauthz.ChartNames, prefix, release, what string) {
+	usage := "name of " + what + "; with the chart's default names its objects are <release>-<component>, or <release>-koinon-<component> when the release name has no \"koinon\" in it"
+	if release == "" {
+		usage += " (required)"
+	}
+	f.StringVar(&n.Release, prefix+"-release", release, usage)
+	f.StringVar(&n.NameOverride, prefix+"-name-override", "", "the nameOverride value of "+what+", if it has one")
+	f.StringVar(&n.FullnameOverride, prefix+"-fullname-override", "", "the fullnameOverride value of "+what+", if it has one: its objects are then <fullnameOverride>-<component>")
 }

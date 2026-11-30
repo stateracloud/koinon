@@ -6,6 +6,7 @@ import (
 	"context"
 	"maps"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -190,6 +191,24 @@ func (s *controlServer) GetAtespace(_ context.Context, r *ateapiv1.GetAtespaceRe
 		return nil, notFound("atespace", name)
 	}
 	return &ateapiv1.Atespace{Metadata: &ateapiv1.ResourceMetadata{Name: name, Uid: uid}}, nil
+}
+
+// ListAtespaces returns every atespace in name order in one page, so a spec for the adopt step can list them.
+func (s *controlServer) ListAtespaces(context.Context, *ateapiv1.ListAtespacesRequest) (*ateapiv1.ListAtespacesResponse, error) {
+	c := s.c
+	c.count("ListAtespaces")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	names := make([]string, 0, len(c.atespaces))
+	for n := range c.atespaces {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	out := &ateapiv1.ListAtespacesResponse{}
+	for _, n := range names {
+		out.Atespaces = append(out.Atespaces, &ateapiv1.Atespace{Metadata: &ateapiv1.ResourceMetadata{Name: n, Uid: c.atespaces[n]}})
+	}
+	return out, nil
 }
 
 func (s *controlServer) CreateActorTemplate(_ context.Context, r *ateapiv1.CreateActorTemplateRequest) (*ateapiv1.ActorTemplate, error) {

@@ -17,10 +17,13 @@ SELECT * FROM org_workspaces
 WHERE org_id = @org_id;
 
 -- name: UpsertOrgWorkspace :one
+-- The name follows the install: a database restored from another install holds that install's atespace
+-- name, and this install records its own (issue #1548). The ID is the atespace UID as last observed.
 INSERT INTO org_workspaces (org_id, workspace, workspace_id)
 VALUES (@org_id, @workspace, @workspace_id)
 ON CONFLICT (org_id) DO UPDATE
-SET workspace_id = EXCLUDED.workspace_id
+SET workspace = EXCLUDED.workspace,
+    workspace_id = EXCLUDED.workspace_id
 RETURNING *;
 
 -- name: ListAgentsToReconcile :many
@@ -215,6 +218,46 @@ SET sandbox_name = @sandbox_name,
     reverted_at = NULL,
     revert_snapshot_at = NULL
 WHERE org_id = @org_id AND agent_id = @agent_id
+RETURNING *;
+
+-- name: RehomeAgentSandbox :one
+-- Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
+-- database: its workspace and its actor belong to that install and are never addressed again. Nothing is
+-- rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
+-- the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
+-- (the old one is never touched), so with @restore_home the restore pointer is written here, before the
+-- sandbox exists and in the same write as the move: an open restore stays, else the newest complete
+-- checkpoint of the home generation that koinon-agentd can restore: the visibility filters are the ones of
+-- ListCompleteHomeCheckpoints (the ownership epoch, a deleted repository), so the pointer never names a
+-- checkpoint the restore does not see. No checkpoint: the sandbox starts with no restore, as before. A restore
+-- claim of the old sandbox is released (restore_claimed_at), so the first run in the new sandbox can claim it.
+UPDATE agent_sandboxes a
+SET workspace = @workspace,
+    restore_checkpoint_id = coalesce(a.restore_checkpoint_id, CASE WHEN @restore_home::bool THEN (
+        SELECT c.id FROM home_checkpoints c
+        WHERE c.org_id = a.org_id AND c.agent_id = a.agent_id AND c.generation = a.home_generation
+          AND c.status = 'complete'
+          AND c.epoch <= coalesce((SELECT max(r.epoch) FROM runs r WHERE r.org_id = c.org_id AND r.agent_id = c.agent_id), 0)
+          AND NOT EXISTS (SELECT 1 FROM home_repositories h
+                          WHERE h.org_id = c.org_id AND h.agent_id = c.agent_id AND c.repository_epoch = 0 AND h.deleted_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM home_repository_epochs e
+                          WHERE e.org_id = c.org_id AND e.agent_id = c.agent_id AND e.repository_epoch = c.repository_epoch
+                            AND e.deleted_at IS NOT NULL)
+        ORDER BY c.finished_at DESC, c.id DESC
+        LIMIT 1
+    ) END),
+    restore_claimed_at = NULL,
+    state = 'pending',
+    phase = '',
+    message = '',
+    reason = '',
+    spec_hash = '',
+    started_at = NULL,
+    stopped_at = NULL,
+    sandbox_id = NULL,
+    actor_name = NULL,
+    actor_uid = NULL
+WHERE a.org_id = @org_id AND a.agent_id = @agent_id
 RETURNING *;
 
 -- name: SetAgentSandboxActorName :one

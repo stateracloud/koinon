@@ -36,6 +36,9 @@ const stdinChunk = 64 << 10
 // guest took it: it fails the write, and the caller (the ACP client) owns recovery.
 func (d *Driver) Exec(ctx context.Context, workspace, sandbox string, req execution.ExecRequest) (execution.Process, error) {
 	const op = "Exec"
+	if err := d.owned(op, workspace); err != nil {
+		return nil, err
+	}
 	k := key{workspace, sandbox}
 	if len(req.Command) == 0 {
 		return nil, fail(op, execution.ErrInvalid, "command is empty")

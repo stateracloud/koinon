@@ -738,6 +738,105 @@ func (q *Queries) RecordAgentSandbox(ctx context.Context, arg RecordAgentSandbox
 	return i, err
 }
 
+const rehomeAgentSandbox = `-- name: RehomeAgentSandbox :one
+UPDATE agent_sandboxes a
+SET workspace = $1,
+    restore_checkpoint_id = coalesce(a.restore_checkpoint_id, CASE WHEN $2::bool THEN (
+        SELECT c.id FROM home_checkpoints c
+        WHERE c.org_id = a.org_id AND c.agent_id = a.agent_id AND c.generation = a.home_generation
+          AND c.status = 'complete'
+          AND c.epoch <= coalesce((SELECT max(r.epoch) FROM runs r WHERE r.org_id = c.org_id AND r.agent_id = c.agent_id), 0)
+          AND NOT EXISTS (SELECT 1 FROM home_repositories h
+                          WHERE h.org_id = c.org_id AND h.agent_id = c.agent_id AND c.repository_epoch = 0 AND h.deleted_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM home_repository_epochs e
+                          WHERE e.org_id = c.org_id AND e.agent_id = c.agent_id AND e.repository_epoch = c.repository_epoch
+                            AND e.deleted_at IS NOT NULL)
+        ORDER BY c.finished_at DESC, c.id DESC
+        LIMIT 1
+    ) END),
+    restore_claimed_at = NULL,
+    state = 'pending',
+    phase = '',
+    message = '',
+    reason = '',
+    spec_hash = '',
+    started_at = NULL,
+    stopped_at = NULL,
+    sandbox_id = NULL,
+    actor_name = NULL,
+    actor_uid = NULL
+WHERE a.org_id = $3 AND a.agent_id = $4
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+`
+
+type RehomeAgentSandboxParams struct {
+	Workspace   string
+	RestoreHome bool
+	OrgID       pgtype.UUID
+	AgentID     pgtype.UUID
+}
+
+// Moves a row to this install's atespace (issue #1548). The row came from another install, in a restored
+// database: its workspace and its actor belong to that install and are never addressed again. Nothing is
+// rendered in the new atespace yet, so the row starts over as pending with no actor; the home lineage and
+// the checkpoints stay, as for any sandbox that is made again. The new sandbox is made with no home gate
+// (the old one is never touched), so with @restore_home the restore pointer is written here, before the
+// sandbox exists and in the same write as the move: an open restore stays, else the newest complete
+// checkpoint of the home generation that koinon-agentd can restore: the visibility filters are the ones of
+// ListCompleteHomeCheckpoints (the ownership epoch, a deleted repository), so the pointer never names a
+// checkpoint the restore does not see. No checkpoint: the sandbox starts with no restore, as before. A restore
+// claim of the old sandbox is released (restore_claimed_at), so the first run in the new sandbox can claim it.
+func (q *Queries) RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandboxParams) (AgentSandbox, error) {
+	row := q.db.QueryRow(ctx, rehomeAgentSandbox,
+		arg.Workspace,
+		arg.RestoreHome,
+		arg.OrgID,
+		arg.AgentID,
+	)
+	var i AgentSandbox
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.Workspace,
+		&i.SandboxName,
+		&i.ProviderName,
+		&i.KeySecretName,
+		&i.GatewayKeyID,
+		&i.GatewayKeyHash,
+		&i.State,
+		&i.Phase,
+		&i.Message,
+		&i.SpecHash,
+		&i.StartedAt,
+		&i.StoppedAt,
+		&i.ObservedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HomeGeneration,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.UnhealthyGeneration,
+		&i.WokenAt,
+		&i.SandboxID,
+		&i.RestoreCheckpointID,
+		&i.RestoreClaimedAt,
+		&i.ArchivedAt,
+		&i.Reason,
+		&i.HomeDirtiedAt,
+		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
+	)
+	return i, err
+}
+
 const setAgentSandboxActorName = `-- name: SetAgentSandboxActorName :one
 WITH forge AS (
     UPDATE gateway_agent_forge f
@@ -1101,7 +1200,8 @@ const upsertOrgWorkspace = `-- name: UpsertOrgWorkspace :one
 INSERT INTO org_workspaces (org_id, workspace, workspace_id)
 VALUES ($1, $2, $3)
 ON CONFLICT (org_id) DO UPDATE
-SET workspace_id = EXCLUDED.workspace_id
+SET workspace = EXCLUDED.workspace,
+    workspace_id = EXCLUDED.workspace_id
 RETURNING org_id, workspace, workspace_id, created_at, updated_at
 `
 
@@ -1111,6 +1211,8 @@ type UpsertOrgWorkspaceParams struct {
 	WorkspaceID string
 }
 
+// The name follows the install: a database restored from another install holds that install's atespace
+// name, and this install records its own (issue #1548). The ID is the atespace UID as last observed.
 func (q *Queries) UpsertOrgWorkspace(ctx context.Context, arg UpsertOrgWorkspaceParams) (OrgWorkspace, error) {
 	row := q.db.QueryRow(ctx, upsertOrgWorkspace, arg.OrgID, arg.Workspace, arg.WorkspaceID)
 	var i OrgWorkspace

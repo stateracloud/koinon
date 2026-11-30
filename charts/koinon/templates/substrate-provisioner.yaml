@@ -92,6 +92,9 @@ spec:
             - --caller=system:serviceaccount:{{ .Release.Namespace }}:{{ $rec }}
             - --editor=user:system:serviceaccount:{{ .Release.Namespace }}:{{ $rec }}
             - --viewer=user:system:serviceaccount:{{ .Release.Namespace }}:{{ $agd }}
+          env:
+            # The install mark (issue #1548): the provisioner takes only atespace names with this install's owner.
+            {{- include "koinon.installMarkEnv" . | nindent 12 }}
           ports:
             - name: http
               containerPort: {{ int $p.port }}

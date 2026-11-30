@@ -87,6 +87,12 @@ func (r *Reconciler) forgeWant(w *work) (forgeRow, bool) {
 	if w.agent.Status != store.AgentStatusActive || !w.forgeExpects && !names {
 		return forgeRow{}, false
 	}
+	if r.blockedAsPlanned(w) {
+		// The State carries no forge binding and no actor for a row this install may not run (issue #1548): the
+		// row stays unserved and koinon-agentd waits, as for a sandbox that is not made yet. No failure row: the
+		// credential is not broken, the sandbox is not this install's yet.
+		return forgeRow{}, true
+	}
 	var (
 		rev     int64
 		failure string

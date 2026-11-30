@@ -497,6 +497,7 @@ var _ = Describe("parseConfig with the substrate driver (#1192)", func() {
 			"--execution-driver=" + driver,
 			"--substrate-control-address=api.ate-system.svc:443", "--substrate-router-address=atenet-router.ate-system.svc:443",
 			"--substrate-allow-unhardened", "--substrate-default-tier=dev", "--substrate-guest-key-file=" + key,
+			"--install-mark=koinon_test_not-a-real-mark",
 			"--gateway-model-url=http://koinon-model-gateway.koinon.svc:8080", "--gateway-mcp-url=http://koinon-mcp-gateway.koinon.svc:8080",
 		}, env)
 	}
@@ -569,7 +570,7 @@ var _ = Describe("parseConfig with the substrate driver (#1192)", func() {
 			"--execution-driver=" + cli.DriverSubstrate,
 			"--substrate-control-address=api.ate-system.svc:443", "--substrate-router-address=atenet-router.ate-system.svc:443",
 			"--substrate-allow-unhardened", "--substrate-default-tier=dev", "--substrate-guest-key-file=" + key,
-			"--gateway-mcp-url=http://koinon-mcp-gateway.koinon.svc:8080",
+			"--gateway-mcp-url=http://koinon-mcp-gateway.koinon.svc:8080", "--install-mark=koinon_test_not-a-real-mark",
 		}, map[string]string{"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"})
 		Expect(err).To(MatchError(ContainSubstring("--gateway-model-url is required with --execution-driver=substrate")))
 	})

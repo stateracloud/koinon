@@ -259,6 +259,9 @@ func (d *Driver) requireGatewayRoutes(op string) error {
 // recorded access; the gateway checks each call again (ADR 0097). DeleteSandbox drops the record.
 func (d *Driver) SetGatewayAccess(ctx context.Context, workspace, name string, access execution.GatewayAccess) error {
 	const op = "SetGatewayAccess"
+	if err := d.owned(op, workspace); err != nil {
+		return err
+	}
 	k := key{workspace, name}
 	d.mu.Lock()
 	d.access[k] = access

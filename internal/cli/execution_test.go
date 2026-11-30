@@ -34,6 +34,8 @@ var _ = Describe("Execution", func() {
 		e := cli.Execution{Driver: cli.DriverSubstrate}
 		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-control-address")))
 		e.Substrate = cli.Substrate{ControlAddress: "api:443", RouterAddress: "router:443"}
+		Expect(e.Validate("")).To(MatchError(ContainSubstring("--install-mark is required")))
+		e.Owner = "koinon_test_not-a-real-mark"
 		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-guest-key-file is required")))
 		e.Substrate.GuestKeyFile = guestKeyFile()
 		Expect(e.Validate("")).To(MatchError(ContainSubstring("--substrate-allow-unhardened")))
@@ -169,7 +171,7 @@ var _ = Describe("Execution", func() {
 		Expect((&cli.Execution{Driver: "nomad"}).Validate("x")).To(MatchError(ContainSubstring("nomad")))
 	})
 	It("dials substrate lazily and exposes its collectors", func() {
-		c, err := cli.Execution{Driver: cli.DriverSubstrate, Substrate: cli.Substrate{ControlAddress: "127.0.0.1:1", RouterAddress: "127.0.0.1:2", AllowUnhardened: true, DefaultTier: "dev"}}.Dial()
+		c, err := cli.Execution{Driver: cli.DriverSubstrate, Owner: "koinon_test_not-a-real-mark", Substrate: cli.Substrate{ControlAddress: "127.0.0.1:1", RouterAddress: "127.0.0.1:2", AllowUnhardened: true, DefaultTier: "dev"}}.Dial()
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(c.Close)
 		Expect(c.Backend).NotTo(BeNil())

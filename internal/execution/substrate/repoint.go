@@ -35,6 +35,9 @@ import (
 // The driver never deletes the old template: other actors can name it (see [Driver.DeleteUnusedTemplate]).
 func (d *Driver) RepointSandbox(ctx context.Context, workspace, name string, spec execution.SandboxSpec) (execution.Sandbox, error) {
 	const op = "RepointSandbox"
+	if err := d.owned(op, workspace); err != nil {
+		return execution.Sandbox{}, err
+	}
 	k := key{workspace, name}
 	if err := checkSpec(op, spec); err != nil {
 		return execution.Sandbox{}, err
@@ -206,6 +209,9 @@ func tierOfTemplate(t *ateapiv1.ActorTemplate, cfg Config) harness.Tier {
 // waits for v0.2.
 func (d *Driver) DeleteUnusedTemplate(ctx context.Context, workspace, template string) error {
 	const op = "DeleteUnusedTemplate"
+	if err := d.owned(op, workspace); err != nil {
+		return err
+	}
 	if !IsDerivedTemplate(template) {
 		return fail(op, execution.ErrInvalid, "template %q was not made by the driver", template)
 	}
