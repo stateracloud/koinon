@@ -183,6 +183,18 @@ func (q *Queries) DatabaseClock(ctx context.Context) (pgtype.Timestamptz, error)
 	return now, err
 }
 
+const endLegacyAtespaceHold = `-- name: EndLegacyAtespaceHold :exec
+DELETE FROM legacy_atespace_holds WHERE org_id = $1
+`
+
+// A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563). The triggers of
+// migration 00123 end the hold in the transaction that changes the row; this delete only removes a record that a
+// visit wrote while the row came, and the end of the hold does not depend on it.
+func (q *Queries) EndLegacyAtespaceHold(ctx context.Context, orgID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, endLegacyAtespaceHold, orgID)
+	return err
+}
+
 const getAgentRunActivity = `-- name: GetAgentRunActivity :one
 SELECT
     coalesce(bool_or(state IN ('starting', 'running')), false)::boolean AS has_active,
@@ -348,6 +360,50 @@ func (q *Queries) GetOrgWorkspace(ctx context.Context, orgID pgtype.UUID) (OrgWo
 	return i, err
 }
 
+const hasUnfinishedRunBeforeHold = `-- name: HasUnfinishedRunBeforeHold :one
+SELECT EXISTS (
+    SELECT 1 FROM runs r
+    WHERE r.org_id = $1
+      AND r.state NOT IN ('succeeded', 'failed', 'canceled')
+      AND r.created_at < COALESCE(
+          (SELECT h.recorded_at FROM legacy_atespace_holds h WHERE h.org_id = $1), 'infinity'::timestamptz)
+)::boolean AS unfinished
+`
+
+// Whether the org has a run that is not finished and that was made before its legacy atespace hold was recorded
+// (issue #1563). A koinon-agentd of an older release fixes the atespace of a run at the start of its turn and can
+// drain for minutes after the row moved: such a run is not finished yet. Both times come from the database clock
+// (created_at and recorded_at), so a clock difference to the reconciler does not matter. The creation time is not
+// later than the start, so the check also keeps the atespace for a run that was made before the move and started
+// after it, which is safe. With no hold record, every unfinished run counts.
+func (q *Queries) HasUnfinishedRunBeforeHold(ctx context.Context, orgID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnfinishedRunBeforeHold, orgID)
+	var unfinished bool
+	err := row.Scan(&unfinished)
+	return unfinished, err
+}
+
+const legacyAtespaceNamed = `-- name: LegacyAtespaceNamed :one
+SELECT (EXISTS (SELECT 1 FROM agent_sandboxes s WHERE s.org_id = $1 AND s.workspace = $2)
+    OR EXISTS (SELECT 1 FROM org_workspaces w WHERE w.org_id = $1 AND w.workspace = $2))::boolean AS named
+`
+
+type LegacyAtespaceNamedParams struct {
+	OrgID     pgtype.UUID
+	Workspace string
+}
+
+// Whether a row of the org names the atespace (issue #1563): a sandbox row in any state and of an agent in any
+// status, or the org_workspaces row. A row that names a legacy atespace keeps it: a draft or archived agent keeps
+// its old row until it is active again, a retained home is a row too, and a reconciler of an older release reads
+// the atespace name of the org from org_workspaces.
+func (q *Queries) LegacyAtespaceNamed(ctx context.Context, arg LegacyAtespaceNamedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, legacyAtespaceNamed, arg.OrgID, arg.Workspace)
+	var named bool
+	err := row.Scan(&named)
+	return named, err
+}
+
 const listAgentsToReconcile = `-- name: ListAgentsToReconcile :many
 SELECT a.org_id, a.id, a.display_name, a.status, a.harness, a.template_id, a.active_version_id, a.latest_version, a.epoch, a.created_by, a.activated_by, a.activated_at, a.archived_at, a.created_at, a.updated_at, a.unhealthy_at, a.unhealthy_reason, a.resumed_at, a.model, a.thinking, a.keep_warm, a.sandbox_cpu_request, a.sandbox_cpu_limit, a.sandbox_memory_request, a.sandbox_memory_limit, a.keep_warm_granted, a.team, a.reports_to_agent_id, a.reports_to_user_id FROM agents a
 WHERE a.org_id = $1
@@ -434,6 +490,41 @@ func (q *Queries) ListArchivedAgentSandboxes(ctx context.Context, orgID pgtype.U
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrgIDsAfter = `-- name: ListOrgIDsAfter :many
+SELECT id FROM orgs
+WHERE id > $1
+ORDER BY id
+LIMIT $2
+`
+
+type ListOrgIDsAfterParams struct {
+	After    pgtype.UUID
+	PageSize int32
+}
+
+// The clean-up of the legacy atespaces (issue #1563) walks every org, a deleted one too, because the atespace of
+// an org outlives its soft delete. It returns org IDs only, one page of @page_size after @after (the zero UUID
+// starts), so the walk holds one page in memory.
+func (q *Queries) ListOrgIDsAfter(ctx context.Context, arg ListOrgIDsAfterParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listOrgIDsAfter, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1194,6 +1285,36 @@ func (q *Queries) SetAgentSandboxName(ctx context.Context, arg SetAgentSandboxNa
 		&i.RevertSnapshotAt,
 	)
 	return i, err
+}
+
+const startLegacyAtespaceHold = `-- name: StartLegacyAtespaceHold :one
+WITH made AS (
+    INSERT INTO legacy_atespace_holds (org_id, workspace, empty_since)
+    VALUES ($1, $2, $3)
+    ON CONFLICT (org_id) DO NOTHING
+    RETURNING empty_since
+)
+SELECT empty_since FROM made
+UNION ALL
+SELECT h.empty_since FROM legacy_atespace_holds h WHERE h.org_id = $1
+LIMIT 1
+`
+
+type StartLegacyAtespaceHoldParams struct {
+	OrgID     pgtype.UUID
+	Workspace string
+	Now       pgtype.Timestamptz
+}
+
+// Records the start of the hold of the org's legacy atespace once, and returns the recorded start (issue #1563).
+// A start that is there already stays: a new lead does not start the hold again. The statement writes only a new
+// record (no update of an old one), and the SELECT does not see the row that the INSERT makes in the same
+// statement, so exactly one of the two gives the start.
+func (q *Queries) StartLegacyAtespaceHold(ctx context.Context, arg StartLegacyAtespaceHoldParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, startLegacyAtespaceHold, arg.OrgID, arg.Workspace, arg.Now)
+	var empty_since pgtype.Timestamptz
+	err := row.Scan(&empty_since)
+	return empty_since, err
 }
 
 const upsertOrgWorkspace = `-- name: UpsertOrgWorkspace :one

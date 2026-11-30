@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	ateapiv1 "github.com/stateracloud/koinon/internal/gen/substrate/ateapi/v1"
 )
@@ -41,4 +42,97 @@ func keysOf[V any](m map[key]V) []key {
 		out = append(out, k)
 	}
 	return out
+}
+
+// maxPageSize is the page size that Substrate coerces a larger value to (ListOptions).
+const maxPageSize = 1000
+
+// ListTags lists the tags of an atespace a page at a time, sorted by name so the pages are stable. It honours
+// Options.PageSize (at most maxPageSize; none is one page of all) and Options.PageToken, the name of the last tag of
+// the page before.
+func (s *controlServer) ListTags(_ context.Context, r *ateapiv1.ListTagsRequest) (*ateapiv1.ListTagsResponse, error) {
+	c := s.c
+	c.count("ListTags")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var names []string
+	for k := range c.tags {
+		if k.atespace == r.GetAtespace() && k.name > r.GetOptions().GetPageToken() {
+			names = append(names, k.name)
+		}
+	}
+	slices.Sort(names)
+	resp := &ateapiv1.ListTagsResponse{}
+	if size := int(min(r.GetOptions().GetPageSize(), maxPageSize)); size > 0 && len(names) > size {
+		names = names[:size]
+		resp.NextPageToken = names[size-1]
+	}
+	for _, n := range names {
+		resp.Tags = append(resp.Tags, proto.Clone(c.tags[key{r.GetAtespace(), n}]).(*ateapiv1.Tag))
+	}
+	return resp, nil
+}
+
+// DeleteTag deletes a tag. Like Substrate v1.0.1 it has no in-use check: an actor that borrows the tag loses its
+// home (the lab, 2026-11-29). The caller of the real thing must delete the actors first (issue #1563).
+func (s *controlServer) DeleteTag(_ context.Context, r *ateapiv1.DeleteTagRequest) (*ateapiv1.Tag, error) {
+	c := s.c
+	c.count("DeleteTag")
+	k := key{r.GetTag().GetAtespace(), r.GetTag().GetName()}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tags[k]
+	if !ok {
+		return nil, notFound("tag", k.name)
+	}
+	delete(c.tags, k)
+	delete(c.tagAuth, k)
+	return proto.Clone(t).(*ateapiv1.Tag), nil
+}
+
+// SeedTag adds a tag to an atespace with the given scope, with no source actor. It stands for a tag that an
+// earlier release made.
+func (c *Cluster) SeedTag(atespace, name string, scope ateapiv1.TagScope) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tags[key{atespace, name}] = &ateapiv1.Tag{
+		Metadata: &ateapiv1.ResourceMetadata{Atespace: atespace, Name: name, Uid: c.newUID("tag")},
+		Scope:    scope,
+	}
+}
+
+// Tags are the tag names of an atespace, sorted.
+func (c *Cluster) Tags(atespace string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for k := range c.tags {
+		if k.atespace == atespace {
+			out = append(out, k.name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Actors are the actor names of an atespace, sorted, with those that are going away.
+func (c *Cluster) Actors(atespace string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for k := range c.actors {
+		if k.atespace == atespace {
+			out = append(out, k.name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// HasAtespace reports whether the atespace exists.
+func (c *Cluster) HasAtespace(name string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.atespaces[name]
+	return ok
 }

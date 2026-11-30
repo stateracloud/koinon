@@ -77,6 +77,11 @@ type Metrics struct {
 	// name: it was deleted and made again, and its actors are gone (issue #1548). The reconciler goes on. No
 	// labels: no org is a label (ADR 0023); the log names the org.
 	AtespacesRecreated prometheus.Counter
+	// LegacyAtespaces counts what the clean-up of the legacy atespaces found, by result (issue #1563): deleted, or
+	// left alone as retained (a sandbox row names it), foreign (the policy names another install), unproven (the
+	// policy does not prove this install owns it), and error (a call failed and is retried). One count per org
+	// and result change, not per sweep. No org is a label (ADR 0023); the log names the atespace.
+	LegacyAtespaces *prometheus.CounterVec
 }
 
 // NewMetrics creates the metrics and registers them with reg (nil: not registered, for tests that
@@ -153,9 +158,16 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_reconciler_atespaces_recreated_total",
 			Help: "Times an org's Substrate atespace was found with a new UID under its recorded name (it was deleted and made again; its sandboxes are made again). The reconciler log names the org.",
 		}),
+		LegacyAtespaces: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_reconciler_legacy_atespaces_total",
+			Help: "What the clean-up of the legacy Substrate atespaces (kw-<16 hex>) found, by result: deleted, retained (a sandbox row names it), foreign or unproven (left alone: the access policy does not prove that this install owns it), error (retried).",
+		}, []string{"result"}),
 	}
 	for _, k := range []string{"ok", "error"} {
 		m.Passes.WithLabelValues(k)
+	}
+	for _, k := range []string{legacyResultDeleted, legacyResultRetained, legacyResultForeign, legacyResultUnproven, legacyResultError} {
+		m.LegacyAtespaces.WithLabelValues(k)
 	}
 	for _, k := range []string{
 		errKindDatabase, errKindAgentPrepare, errKindProvider, errKindMCP, errKindSpendLimit,
@@ -174,7 +186,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	if reg != nil {
 		reg.MustRegister(m.PassDuration, m.Passes, m.PassErrors, m.GatewayApply, m.StateRevisions, m.GatewayConfigRejected, m.Sandboxes, m.AgentsHeldBack,
 			m.SandboxRepairs, m.SandboxRepoints, m.SandboxCreationsHeld, m.AgentsUnhealthy, m.ObserverErrors, m.LimitRangeErrors, m.NetworkPolicyErrors, m.GatewayIDMismatch, m.MCPProbesSkipped,
-			m.FrontBreakerOpen, m.FrontBreakerTrips, m.AtespacesRecreated)
+			m.FrontBreakerOpen, m.FrontBreakerTrips, m.AtespacesRecreated, m.LegacyAtespaces)
 	}
 	return m
 }

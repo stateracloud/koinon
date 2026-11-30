@@ -22,6 +22,9 @@ var (
 	// ErrForeign: the object exists but another install owns it (its install label differs from
 	// this install's). Koinon neither adopts nor changes nor deletes it (issue 461).
 	ErrForeign = errors.New("owned by another install")
+	// ErrUnproven: nothing proves that this install owns the object, so Koinon leaves it alone. It is not
+	// ErrForeign: the object may be this install's, but its access policy does not show it (issue #1563).
+	ErrUnproven = errors.New("ownership of the object is not proven")
 	// ErrInvalid: the request was rejected as invalid, including policies that break the
 	// hardening defaults.
 	ErrInvalid = errors.New("invalid")

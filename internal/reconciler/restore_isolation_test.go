@@ -6,9 +6,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -32,6 +35,7 @@ import (
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/substrateauthz"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -50,6 +54,8 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		m     *reconciler.Metrics
 		gw    *fakeModelGateway
 		prov  *flakyProvisioner
+		// clean is the provisioner's clean-up of legacy atespaces as the install's reconciler calls it (issue #1563).
+		clean *cleanerSpy
 	}
 	var (
 		cl     *fakeate.Cluster
@@ -66,6 +72,10 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 	var checkpoints bool
 	// limitRange is the sandbox LimitRange writer of the installs that newInstall starts after it is set.
 	var limitRange *reconciler.SandboxLimitRange
+	// legacyGrace is the grace of the legacy atespace clean-up of the installs that newInstall starts after it is set.
+	var legacyGrace time.Duration
+	// legacyHold and legacyPace are the hold and the pace of that clean-up, set the same way.
+	var legacyHold, legacyPace time.Duration
 
 	// atespaceOf is the policy and the actors of an atespace as the admin sees them, for a before and after.
 	type snapshot struct {
@@ -107,6 +117,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 	BeforeEach(func(ctx SpecContext) {
 		checkpoints = false
 		limitRange = nil
+		legacyGrace, legacyHold, legacyPace = -1, -1, time.Millisecond
 		cl = fakeate.New()
 		cl.EnforceAuthz(bootstrap)
 		control, router, err := cl.Start()
@@ -144,6 +155,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			owner := ""
 			var p substrate.Provisioner
 			fp := &flakyProvisioner{Provisioner: prov}
+			spy := &cleanerSpy{inner: prov}
 			if mark != "" {
 				owner = execution.OwnerID(mark)
 				p = fp
@@ -165,16 +177,17 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			})
 			r, err := reconciler.New(pool, execution.WithoutEgress(d), gw,
 				reconciler.KubeSecrets{Client: secrets[ns], Namespace: namespace}, reconciler.Config{
-					InstallOwner:   owner,
-					Metrics:        m,
-					Prices:         prices.NewResolver(pricing.Embedded()),
-					Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
-					Egress:         &reconciler.Endpoint{Host: fakeate.GatewayHost, Port: fakeate.EgressPort},
-					GitHub:         fixedTokens{},
-					Keys:           ring,
-					ProviderKeys:   reconciler.KubeProviderKeys{Client: fake.NewClientset(), Namespace: namespace, Name: "koinon-gateway-providers"},
-					ProviderKeyDir: "/secrets/providers",
-					URLPolicy:      testPolicy,
+					InstallOwner:    owner,
+					LegacyAtespaces: reconciler.LegacyAtespaces{Cleaner: spy, Grace: legacyGrace, Hold: legacyHold, Pace: legacyPace},
+					Metrics:         m,
+					Prices:          prices.NewResolver(pricing.Embedded()),
+					Gateway:         reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
+					Egress:          &reconciler.Endpoint{Host: fakeate.GatewayHost, Port: fakeate.EgressPort},
+					GitHub:          fixedTokens{},
+					Keys:            ring,
+					ProviderKeys:    reconciler.KubeProviderKeys{Client: fake.NewClientset(), Namespace: namespace, Name: "koinon-gateway-providers"},
+					ProviderKeyDir:  "/secrets/providers",
+					URLPolicy:       testPolicy,
 					Harnesses: map[string]reconciler.Harness{
 						harness.OpenCode: {Image: substrateImage, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
 					},
@@ -186,7 +199,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 					Logger:         slog.New(slog.NewTextHandler(GinkgoWriter, &slog.HandlerOptions{Level: slog.LevelDebug})),
 				})
 			Expect(err).NotTo(HaveOccurred())
-			return &install{r: r, owner: owner, m: m, gw: gw, prov: fp}
+			return &install{r: r, owner: owner, m: m, gw: gw, prov: fp, clean: spy}
 		}
 	})
 
@@ -507,6 +520,547 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			Expect(actorsOf(state, agent.ID)).To(BeEmpty())
 			Expect(credentialsOf(state, agent.ID)).To(BeEmpty())
 		})
+
+		// The clean-up of the legacy atespaces (issue #1563): the install of this release removes the atespace of the
+		// old form when its policy proves that it owns it, no sandbox row names it, and no old reconciler can still make
+		// an actor in it.
+		Describe("the clean-up of the legacy atespace (issue #1563)", func() {
+			count := func(m *reconciler.Metrics, result string) float64 {
+				return testutil.ToFloat64(m.LegacyAtespaces.WithLabelValues(result))
+			}
+			// sweep walks the orgs once, as a lead does every minute.
+			sweep := func(ctx context.Context, a *install, run *reconciler.LegacyRunForTest) {
+				GinkgoHelper()
+				a.r.LegacySweepForTest(ctx, run)
+			}
+			// holds counts the hold records of the org; holdStart reads the start of its hold.
+			holds := func(ctx context.Context) int {
+				GinkgoHelper()
+				var n int
+				Expect(pool.QueryRow(ctx, "SELECT count(*) FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&n)).To(Succeed())
+				return n
+			}
+			holdStart := func(ctx context.Context) time.Time {
+				GinkgoHelper()
+				var since time.Time
+				Expect(pool.QueryRow(ctx, "SELECT empty_since FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&since)).To(Succeed())
+				return since
+			}
+
+			It("removes the atespace and its actors once the row moved, and leaves the new atespace as it is", func(ctx SpecContext) {
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				name := execution.InstallWorkspaceName(a.owner, org.Bytes)
+				Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(name))
+				fresh := baseline(ctx, name)
+
+				run := reconciler.NewLegacyRunForTest()
+				sweep(ctx, a, run)
+				Expect(cl.HasAtespace(legacy)).To(BeFalse(), "the legacy atespace is gone with its actor, tags and templates")
+				Expect(cl.Actors(legacy)).To(BeEmpty())
+				Expect(cl.Templates(legacy)).To(BeEmpty())
+				Expect(look(ctx, name)).To(Equal(fresh), "the atespace of this install is as it was")
+				Expect(count(a.m, "deleted")).To(Equal(1.0))
+
+				By("a second sweep makes no call for it")
+				calls := a.clean.calls.Load()
+				sweep(ctx, a, run)
+				Expect(a.clean.calls.Load()).To(Equal(calls))
+				Expect(count(a.m, "deleted")).To(Equal(1.0))
+			})
+
+			It("keeps an atespace that a sandbox row names, a retained home, with no call to the provisioner", func(ctx SpecContext) {
+				By("the row of a draft agent and the row of an archived agent stay in the legacy atespace")
+				_, err := q.ReturnAgentToDraft(ctx, store.ReturnAgentToDraftParams{OrgID: org, ID: agent.ID})
+				Expect(err).NotTo(HaveOccurred())
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				Expect(sandboxRow(ctx, agent.ID).Workspace).To(Equal(legacy))
+				before := baseline(ctx, legacy)
+
+				run := reconciler.NewLegacyRunForTest()
+				sweep(ctx, a, run)
+				sweep(ctx, a, run)
+				Expect(a.clean.calls.Load()).To(BeZero(), "the check of the rows comes before any call")
+				Expect(cl.HasAtespace(legacy)).To(BeTrue())
+				Expect(look(ctx, legacy)).To(Equal(before), "the actor, which holds the home, is not touched")
+				Expect(count(a.m, "retained")).To(Equal(1.0), "counted once, not per sweep")
+				Expect(count(a.m, "deleted")).To(BeZero())
+			})
+
+			It("stops at once when a row names the atespace between two calls", func(ctx SpecContext) {
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				By("a restored database brings the row back to the legacy atespace after the first call")
+				a.clean.after = func() {
+					_, err := pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = $3 WHERE org_id = $1 AND agent_id = $2", org, agent.ID, legacy)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				run := reconciler.NewLegacyRunForTest()
+				sweep(ctx, a, run)
+				Expect(a.clean.calls.Load()).To(Equal(int64(1)), "one call, then the row check stopped it")
+				Expect(cl.HasAtespace(legacy)).To(BeTrue())
+				Expect(count(a.m, "retained")).To(Equal(1.0))
+			})
+
+			It("leaves the atespace of another install alone, and reports it (foreign)", func(ctx SpecContext) {
+				org2, user2 := newOrg(ctx)
+				addProvider(ctx, org2, user2, "upstream", "", "fake")
+				other := execution.WorkspaceName(org2.Bytes)
+				makeAtespace(ctx, other, "koinon-other")
+				_, err := ctlAdm.CreateActorTemplate(ctx, &ateapiv1.CreateActorTemplateRequest{ActorTemplate: &ateapiv1.ActorTemplate{
+					Metadata: &ateapiv1.ResourceMetadata{Atespace: other, Name: "tpl"}, Resources: &ateapiv1.ResourceRequirements{},
+				}})
+				Expect(err).NotTo(HaveOccurred())
+				_, err = ctlAdm.CreateActor(ctx, &ateapiv1.CreateActorRequest{Actor: &ateapiv1.Actor{
+					Metadata: &ateapiv1.ResourceMetadata{Atespace: other, Name: "ka-foreign"}, ActorTemplate: &ateapiv1.ObjectRef{Atespace: other, Name: "tpl"},
+				}})
+				Expect(err).NotTo(HaveOccurred())
+				policyBefore := look(ctx, other).policyVersion
+
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				run := reconciler.NewLegacyRunForTest()
+				sweep(ctx, a, run)
+				sweep(ctx, a, run)
+				Expect(cl.HasAtespace(other)).To(BeTrue())
+				Expect(cl.Actors(other)).To(Equal([]string{"ka-foreign"}))
+				Expect(cl.Templates(other)).To(Equal([]string{"tpl"}))
+				Expect(look(ctx, other).policyVersion).To(Equal(policyBefore))
+				Expect(count(a.m, "foreign")).To(Equal(1.0), "reported once")
+				Expect(cl.HasAtespace(legacy)).To(BeFalse(), "this install's own legacy atespace is still cleaned")
+			})
+
+			It("leaves an atespace alone whose policy does not prove the owner, and reports it (unproven)", func(ctx SpecContext) {
+				org2, user2 := newOrg(ctx)
+				addProvider(ctx, org2, user2, "upstream", "", "fake")
+				odd := execution.WorkspaceName(org2.Bytes)
+				_, err := ctlAdm.CreateAtespace(ctx, &ateapiv1.CreateAtespaceRequest{Atespace: &ateapiv1.Atespace{Metadata: &ateapiv1.ResourceMetadata{Name: odd}}})
+				Expect(err).NotTo(HaveOccurred())
+
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				run := reconciler.NewLegacyRunForTest()
+				sweep(ctx, a, run)
+				Expect(cl.HasAtespace(odd)).To(BeTrue(), "an atespace with no policy proves nothing")
+				Expect(count(a.m, "unproven")).To(Equal(1.0))
+			})
+
+			It("backs off a failing org alone and goes on with the others", func(ctx SpecContext) {
+				org2, user2 := newOrg(ctx)
+				addProvider(ctx, org2, user2, "upstream", "", "fake")
+				second := makeLegacyOf(ctx, "koinon", org2)
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				a.clean.failOn = map[string]bool{legacy: true}
+				run := reconciler.NewLegacyRunForTest()
+				sweep(ctx, a, run)
+				Expect(cl.HasAtespace(second)).To(BeFalse())
+				Expect(cl.HasAtespace(legacy)).To(BeTrue())
+				Expect(count(a.m, "error")).To(Equal(1.0))
+				calls := a.clean.calls.Load()
+				sweep(ctx, a, run)
+				Expect(a.clean.calls.Load()).To(Equal(calls), "the org waits for its backoff, the sweep makes no call for it")
+
+				By("the cause is gone and the backoff has passed")
+				a.clean.failOn = nil
+				now := time.Now().Add(time.Hour)
+				a.r.SetNowForTest(func() time.Time { return now })
+				sweep(ctx, a, run)
+				Expect(cl.HasAtespace(legacy)).To(BeFalse())
+			})
+
+			It("counts and logs only an atespace that this run deleted, not an org that has none", func(ctx SpecContext) {
+				By("a second org never had a legacy atespace")
+				org2, user2 := newOrg(ctx)
+				addProvider(ctx, org2, user2, "upstream", "", "fake")
+				Expect(cl.HasAtespace(execution.WorkspaceName(org2.Bytes))).To(BeFalse())
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				sweep(ctx, a, reconciler.NewLegacyRunForTest())
+				Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				Expect(count(a.m, "deleted")).To(Equal(1.0), "the absent atespace of the second org is not counted")
+
+				By("the next lead finds both absent and counts nothing")
+				sweep(ctx, a, reconciler.NewLegacyRunForTest())
+				Expect(count(a.m, "deleted")).To(Equal(1.0))
+			})
+
+			// The decision of 2026-11-30: an agentd of an older release fixes the atespace at the start of a turn and
+			// drains for minutes, and the old actor is the only copy of the home work since its last checkpoint.
+			Describe("the hold and the runs from before it (data loss)", func() {
+				It("keeps the atespace while a run made before the move is not finished, also with no hold", func(ctx SpecContext) {
+					By("a run of the agent is queued before the move, as one that an old agentd holds")
+					pre := queueRun(ctx, org, user, agent.ID)
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest()
+					sweep(ctx, a, run)
+					sweep(ctx, a, reconciler.NewLegacyRunForTest()) // a new lead too
+					Expect(a.clean.calls.Load()).To(BeZero(), "no call while the run from before is open")
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+
+					By("the run ends: a run made after the hold started does not keep the atespace")
+					_, err := q.CancelRun(ctx, store.CancelRunParams{OrgID: org, ID: pre.ID, OutcomeReason: "test"})
+					Expect(err).NotTo(HaveOccurred())
+					queueRun(ctx, org, user, agent.ID)
+					now := time.Now().Add(10 * time.Minute)
+					a.r.SetNowForTest(func() time.Time { return now })
+					sweep(ctx, a, run)
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+					Expect(count(a.m, "deleted")).To(Equal(1.0))
+				})
+
+				It("keeps the atespace for the hold, counted from a time in the database that a new lead keeps", func(ctx SpecContext) {
+					legacyHold = 7 * 24 * time.Hour
+					t0 := time.Now()
+					a := newInstall(ctx, "koinon", markA)
+					a.r.SetNowForTest(func() time.Time { return t0 })
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					sweep(ctx, a, reconciler.NewLegacyRunForTest())
+					Expect(a.clean.calls.Load()).To(BeZero(), "the hold has started: no call")
+					var since time.Time
+					Expect(pool.QueryRow(ctx, "SELECT empty_since FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&since)).To(Succeed())
+					Expect(since).To(BeTemporally("~", t0, time.Millisecond))
+
+					By("six days on, a new leader starts its clean-up: the hold does not start again")
+					now := t0.Add(6 * 24 * time.Hour)
+					next := newInstall(ctx, "koinon", markA)
+					next.r.SetNowForTest(func() time.Time { return now })
+					sweep(ctx, next, reconciler.NewLegacyRunForTest())
+					Expect(next.clean.calls.Load()).To(BeZero(), "the hold is not over")
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+
+					By("the hold is over")
+					now = t0.Add(7*24*time.Hour + time.Minute)
+					sweep(ctx, next, reconciler.NewLegacyRunForTest())
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+					var after time.Time
+					Expect(pool.QueryRow(ctx, "SELECT empty_since FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&after)).To(Succeed())
+					Expect(after).To(Equal(since), "no lead moved the start")
+				})
+
+				It("starts the hold again when a row names the atespace again", func(ctx SpecContext) {
+					legacyHold = time.Hour
+					t0 := time.Now()
+					now := t0
+					a := newInstall(ctx, "koinon", markA)
+					a.r.SetNowForTest(func() time.Time { return now })
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					sweep(ctx, a, reconciler.NewLegacyRunForTest())
+
+					By("the org_workspaces row names the legacy atespace (a reconciler of an older release reads it there)")
+					_, err := pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					now = t0.Add(2 * time.Hour)
+					sweep(ctx, a, reconciler.NewLegacyRunForTest())
+					Expect(a.clean.calls.Load()).To(BeZero(), "a row names it")
+					Expect(count(a.m, "retained")).To(Equal(1.0))
+					var n int
+					Expect(pool.QueryRow(ctx, "SELECT count(*) FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&n)).To(Succeed())
+					Expect(n).To(BeZero(), "the hold ends")
+
+					By("the row leaves: a new hold starts")
+					_, err = pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, execution.InstallWorkspaceName(a.owner, org.Bytes))
+					Expect(err).NotTo(HaveOccurred())
+					sweep(ctx, a, reconciler.NewLegacyRunForTest())
+					Expect(a.clean.calls.Load()).To(BeZero(), "the new hold is not over")
+					now = t0.Add(3*time.Hour + time.Minute)
+					sweep(ctx, a, reconciler.NewLegacyRunForTest())
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				})
+
+				It("starts a new hold after the end of the hold committed but answered an error, and deletes nothing", func(ctx SpecContext) {
+					legacyHold = time.Hour
+					t0 := time.Now()
+					now := t0
+					a := newInstall(ctx, "koinon", markA)
+					a.r.SetNowForTest(func() time.Time { return now })
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest() // one lead: its memory stays over all sweeps
+					sweep(ctx, a, run)
+					Expect(a.clean.calls.Load()).To(BeZero(), "the hold has started")
+
+					By("a row names the atespace, and the DELETE of the hold commits but answers an error")
+					_, err := pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					a.r.WrapQueriesForTest(func(db store.DBTX) store.DBTX { return lostAck{DBTX: db, match: "DELETE FROM legacy_atespace_holds"} })
+					now = t0.Add(2 * time.Hour)
+					sweep(ctx, a, run)
+					a.r.WrapQueriesForTest(nil)
+					Expect(count(a.m, "error")).To(Equal(1.0))
+					var n int
+					Expect(pool.QueryRow(ctx, "SELECT count(*) FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&n)).To(Succeed())
+					Expect(n).To(BeZero(), "the end of the hold committed")
+
+					By("the row leaves after the backoff: the next visit starts a new hold and does not delete")
+					_, err = pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, execution.InstallWorkspaceName(a.owner, org.Bytes))
+					Expect(err).NotTo(HaveOccurred())
+					now = t0.Add(3 * time.Hour)
+					sweep(ctx, a, run)
+					Expect(a.clean.calls.Load()).To(BeZero(), "the start from before the row is not used: the new hold is not over")
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+					var since time.Time
+					Expect(pool.QueryRow(ctx, "SELECT empty_since FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&since)).To(Succeed())
+					Expect(since).To(BeTemporally("~", now, time.Millisecond), "a new hold")
+
+					By("the new hold is over")
+					now = t0.Add(4*time.Hour + time.Minute)
+					sweep(ctx, a, run)
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				})
+
+				It("starts a new hold after the end of the hold failed before it committed, for this lead and a new one", func(ctx SpecContext) {
+					legacyHold = time.Hour
+					t0 := time.Now()
+					now := t0
+					a := newInstall(ctx, "koinon", markA)
+					a.r.SetNowForTest(func() time.Time { return now })
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest()
+					sweep(ctx, a, run)
+					Expect(holds(ctx)).To(Equal(1), "the hold has started")
+
+					By("a row names the atespace, and the DELETE of the visit fails before it commits")
+					_, err := pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					a.r.WrapQueriesForTest(func(db store.DBTX) store.DBTX {
+						return failBefore{DBTX: db, match: "DELETE FROM legacy_atespace_holds"}
+					})
+					now = t0.Add(2 * time.Hour)
+					sweep(ctx, a, run)
+					a.r.WrapQueriesForTest(nil)
+					Expect(count(a.m, "error")).To(Equal(1.0), "the visit's write was lost")
+					Expect(holds(ctx)).To(BeZero(), "the database ended the hold when the row came")
+
+					By("the row leaves after the backoff: no call from this lead or from a new one")
+					_, err = pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, execution.InstallWorkspaceName(a.owner, org.Bytes))
+					Expect(err).NotTo(HaveOccurred())
+					now = t0.Add(3 * time.Hour)
+					sweep(ctx, a, run)
+					next := newInstall(ctx, "koinon", markA)
+					next.r.SetNowForTest(func() time.Time { return now })
+					sweep(ctx, next, reconciler.NewLegacyRunForTest())
+					Expect(a.clean.calls.Load()+next.clean.calls.Load()).To(BeZero(), "the new hold is not over")
+					Expect(holdStart(ctx)).To(BeTemporally("~", now, time.Millisecond), "a new full hold")
+
+					By("the new hold is over")
+					now = t0.Add(4*time.Hour + time.Minute)
+					sweep(ctx, next, reconciler.NewLegacyRunForTest())
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				})
+
+				It("starts a new hold when a row names the atespace and leaves again between two visits", func(ctx SpecContext) {
+					legacyHold = time.Hour
+					t0 := time.Now()
+					now := t0
+					a := newInstall(ctx, "koinon", markA)
+					a.r.SetNowForTest(func() time.Time { return now })
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest() // one lead: no visit sees the row
+					sweep(ctx, a, run)
+
+					By("the sandbox row moves back to the legacy atespace and away again, with no visit between")
+					_, err := pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = $3 WHERE org_id = $1 AND agent_id = $2", org, agent.ID, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					_, err = pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = $3 WHERE org_id = $1 AND agent_id = $2",
+						org, agent.ID, execution.InstallWorkspaceName(a.owner, org.Bytes))
+					Expect(err).NotTo(HaveOccurred())
+					now = t0.Add(2 * time.Hour)
+					sweep(ctx, a, run)
+					Expect(a.clean.calls.Load()).To(BeZero(), "the start from before the row is not kept in memory")
+					Expect(holdStart(ctx)).To(BeTemporally("~", now, time.Millisecond))
+				})
+
+				It("ends the hold in the database when a write of an older release changes the workspace column", func(ctx SpecContext) {
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					sweep(ctx, a, reconciler.NewLegacyRunForTest())
+					Expect(holds(ctx)).To(Equal(1))
+
+					By("an update that keeps the name, and an update of another column, keep the hold")
+					_, err := pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = workspace, revert_count = revert_count WHERE org_id = $1", org)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(holds(ctx)).To(Equal(1))
+
+					By("an UPDATE of the column to the legacy name, as an older release writes it, ends the hold")
+					_, err = pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = $3 WHERE org_id = $1 AND agent_id = $2", org, agent.ID, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(holds(ctx)).To(BeZero())
+
+					By("a hold written while the row names it ends when the row is deleted")
+					_, err = pool.Exec(ctx, "INSERT INTO legacy_atespace_holds (org_id, workspace, empty_since) VALUES ($1, $2, now())", org, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					_, err = pool.Exec(ctx, "DELETE FROM agent_sandboxes WHERE org_id = $1 AND agent_id = $2", org, agent.ID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(holds(ctx)).To(BeZero())
+				})
+			})
+
+			It("does not count a foreign atespace again after a failed call", func(ctx SpecContext) {
+				org2, user2 := newOrg(ctx)
+				addProvider(ctx, org2, user2, "upstream", "", "fake")
+				other := execution.WorkspaceName(org2.Bytes)
+				makeAtespace(ctx, other, "koinon-other")
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				run := reconciler.NewLegacyRunForTest()
+				sweep(ctx, a, run)
+				Expect(count(a.m, "foreign")).To(Equal(1.0))
+
+				now := time.Now()
+				a.clean.failOn = map[string]bool{other: true}
+				now = now.Add(7 * time.Hour)
+				a.r.SetNowForTest(func() time.Time { return now })
+				sweep(ctx, a, run)
+				Expect(count(a.m, "error")).To(Equal(1.0))
+
+				a.clean.failOn = nil
+				now = now.Add(2 * time.Hour)
+				sweep(ctx, a, run)
+				Expect(cl.HasAtespace(other)).To(BeTrue())
+				Expect(count(a.m, "foreign")).To(Equal(1.0), "still the same state: not counted again")
+			})
+
+			It("waits for the pace before every call, also for an org with no legacy atespace", func(ctx SpecContext) {
+				legacyPace = 100 * time.Millisecond
+				for range 3 {
+					newOrg(ctx)
+				}
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				sweep(ctx, a, reconciler.NewLegacyRunForTest())
+				starts := a.clean.starts()
+				Expect(len(starts)).To(BeNumerically(">=", 4))
+				for i := 1; i < len(starts); i++ {
+					Expect(starts[i].Sub(starts[i-1])).To(BeNumerically(">=", legacyPace), "call %d", i)
+				}
+			})
+
+			Describe("the fence: no old reconciler may still make an actor there", func() {
+				It("makes no call while the fence of the lead does not hold (issue 635)", func(ctx SpecContext) {
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest()
+					var stale atomic.Bool
+					stale.Store(true)
+					fctx := gateway.WithFence(ctx, func() error {
+						if stale.Load() {
+							return errors.New("the leader lock connection is stale")
+						}
+						return nil
+					})
+					sweep(fctx, a, run)
+					Expect(a.clean.calls.Load()).To(BeZero(), "a stale fence stops the calls")
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+					Expect(cl.Calls("DeleteActor")).To(BeZero())
+
+					By("the fence holds, and goes stale after the first call: no second call")
+					stale.Store(false)
+					a.clean.after = func() { stale.Store(true) }
+					sweep(fctx, a, run)
+					Expect(a.clean.calls.Load()).To(Equal(int64(1)))
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+
+					By("the fence holds again: the next sweep removes the atespace")
+					a.clean.after = nil
+					stale.Store(false)
+					sweep(fctx, a, run)
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				})
+
+				It("makes no call before the grace of the lead has passed, and none after the lead ended", func(ctx SpecContext) {
+					legacyGrace = time.Hour
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					runCtx, cancel := context.WithCancel(leadCtx(ctx))
+					done := make(chan struct{})
+					go func() { defer close(done); a.r.RunLegacyCleanup(runCtx) }()
+					Consistently(a.clean.calls.Load, "300ms", "20ms").Should(BeZero())
+					cancel()
+					Eventually(done).Should(BeClosed(), "the clean-up ends with the lead")
+					Expect(a.clean.calls.Load()).To(BeZero())
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+					Expect(cl.Calls("DeleteTag")).To(BeZero())
+					Expect(cl.Calls("DeleteActor")).To(BeZero())
+				})
+
+				It("ends a call in flight when the lead ends, and makes no other call", func(ctx SpecContext) {
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					a.clean.block = make(chan struct{})
+					a.clean.entered = make(chan struct{}, 1)
+					a.clean.ended = make(chan error, 1)
+					DeferCleanup(func() { close(a.clean.block) })
+					runCtx, cancel := context.WithCancel(leadCtx(ctx))
+					done := make(chan struct{})
+					go func() { defer close(done); a.r.RunLegacyCleanup(runCtx) }()
+					Eventually(a.clean.entered).Should(Receive(), "a call is in the provisioner")
+
+					By("the lead ends")
+					cancel()
+					Eventually(a.clean.ended).Should(Receive(MatchError(context.Canceled)), "the call ends with the lead")
+					Eventually(done).Should(BeClosed(), "the clean-up ends with the lead")
+					Expect(a.clean.calls.Load()).To(Equal(int64(1)))
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+					Expect(count(a.m, "error")).To(BeZero(), "the end of the lead is not a failure")
+				})
+
+				It("does not run with a context that carries no fence", func(ctx SpecContext) {
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					a.r.RunLegacyCleanup(ctx) // returns at once
+					Expect(a.clean.calls.Load()).To(BeZero())
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+				})
+
+				It("the pass alone never calls the provisioner or deletes anything in the legacy atespace", func(ctx SpecContext) {
+					a := newInstall(ctx, "koinon", markA)
+					for range 3 {
+						Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					}
+					Expect(a.clean.calls.Load()).To(BeZero())
+					Expect(cl.Calls("DeleteAtespace")).To(BeZero())
+					Expect(cl.HasAtespace(legacy)).To(BeTrue())
+				})
+
+				It("runs after the grace, inside the lead, and removes the atespace", func(ctx SpecContext) {
+					legacyGrace = 50 * time.Millisecond
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					runCtx, cancel := context.WithCancel(leadCtx(ctx))
+					defer cancel()
+					go a.r.RunLegacyCleanup(runCtx)
+					Eventually(func() bool { return cl.HasAtespace(legacy) }).WithTimeout(racescale.D(5 * time.Second)).
+						WithPolling(20 * time.Millisecond).Should(BeFalse())
+				})
+			})
+
+			It("does not delay the pass, the gateway State or the revocation of a key", func(ctx SpecContext) {
+				a := newInstall(ctx, "koinon", markA)
+				Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+				key := sandboxRow(ctx, agent.ID).GatewayKeyID
+				Expect(keyIDs(a.gw.last())).To(ContainElement(key.String))
+
+				By("the provisioner does not answer")
+				a.clean.block = make(chan struct{})
+				a.clean.entered = make(chan struct{}, 1)
+				runCtx, cancel := context.WithCancel(leadCtx(ctx))
+				defer cancel()
+				legacyGrace = -1
+				go a.r.RunLegacyCleanup(runCtx)
+				Eventually(a.clean.entered).Should(Receive(), "a call is in the provisioner and does not return")
+
+				By("the agent is archived: its key must leave the gateway State in the next pass")
+				_, err := q.ArchiveAgent(ctx, store.ArchiveAgentParams{OrgID: org, ID: agent.ID})
+				Expect(err).NotTo(HaveOccurred())
+				pass := make(chan error, 1)
+				go func() { pass <- a.r.ReconcileAll(ctx) }()
+				Eventually(pass).WithTimeout(racescale.D(5*time.Second)).Should(Receive(Not(HaveOccurred())), "the pass does not wait for the clean-up")
+				Expect(keyIDs(a.gw.last())).NotTo(ContainElement(key.String), "the key is revoked while the clean-up is stuck")
+				close(a.clean.block)
+			})
+		})
 	})
 
 	It("goes on when the atespace was made again under its name, and records it", func(ctx SpecContext) {
@@ -742,4 +1296,105 @@ func credentialsOf(s gateway.State, agent pgtype.UUID) []string {
 		}
 	}
 	return out
+}
+
+// cleanerSpy counts and steers the calls of the reconciler to the provisioner's clean-up of legacy atespaces.
+type cleanerSpy struct {
+	inner   reconciler.LegacyCleaner
+	calls   atomic.Int64
+	failOn  map[string]bool
+	block   chan struct{} // when set, a call waits for it to close (or for its context)
+	entered chan struct{} // gets one value when a call starts waiting
+	after   func()        // runs after each call that went through
+	ended   chan error    // when set, gets the error of a call that ended while blocked
+
+	mu    sync.Mutex
+	times []time.Time // the start of each call
+}
+
+func (c *cleanerSpy) starts() []time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]time.Time(nil), c.times...)
+}
+
+func (c *cleanerSpy) CleanLegacyAtespace(ctx context.Context, name string) (substrateauthz.CleanupStep, error) {
+	c.calls.Add(1)
+	c.mu.Lock()
+	c.times = append(c.times, time.Now())
+	c.mu.Unlock()
+	if c.failOn[name] {
+		return "", errors.New("the provisioner answered 502: Substrate was unreachable")
+	}
+	if c.block != nil {
+		select {
+		case c.entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-c.block:
+		case <-ctx.Done():
+			if c.ended != nil {
+				c.ended <- ctx.Err()
+			}
+			return "", ctx.Err()
+		}
+	}
+	step, err := c.inner.CleanLegacyAtespace(ctx, name)
+	if c.after != nil {
+		c.after()
+	}
+	return step, err
+}
+
+// lostAck runs every statement, but answers an error for the one that contains match after it has committed: the
+// connection broke before the answer came back.
+type lostAck struct {
+	store.DBTX
+	match string
+}
+
+func (l lostAck) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tag, err := l.DBTX.Exec(ctx, sql, args...)
+	if err == nil && strings.Contains(sql, l.match) {
+		return tag, errors.New("the connection broke after the commit")
+	}
+	return tag, err
+}
+
+// failBefore answers an error for the statement that contains match and does not run it: the connection broke
+// before the statement reached the database, so nothing of it committed.
+type failBefore struct {
+	store.DBTX
+	match string
+}
+
+func (f failBefore) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, f.match) {
+		return pgconn.CommandTag{}, errors.New("the connection broke before the statement")
+	}
+	return f.DBTX.Exec(ctx, sql, args...)
+}
+
+// fenceProbe is a provisioner clean-up that records whether its context carries the fence of the lead, then waits
+// for the context to end (issue #1563).
+type fenceProbe struct {
+	calls   atomic.Int64
+	entered chan bool     // gets gateway.HasFence of the first call
+	ended   chan struct{} // closed when the first call ends
+}
+
+func (p *fenceProbe) CleanLegacyAtespace(ctx context.Context, _ string) (substrateauthz.CleanupStep, error) {
+	if p.calls.Add(1) > 1 {
+		return "", errors.New("only one call is expected")
+	}
+	p.entered <- gateway.HasFence(ctx) && gateway.CheckFence(ctx) == nil
+	<-ctx.Done()
+	close(p.ended)
+	return "", ctx.Err()
+}
+
+// leadCtx is ctx with a fence that holds, as the lead gives the clean-up (loop.go).
+func leadCtx(ctx context.Context) context.Context {
+	return gateway.WithFence(ctx, func() error { return nil })
 }

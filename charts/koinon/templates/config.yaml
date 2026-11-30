@@ -94,6 +94,11 @@ data:
         provisioner:
           url: {{ printf "http://%s.%s.svc:%d" (include "koinon.componentName" (list . "provisioner")) .Release.Namespace (int .Values.execution.substrate.provisioner.port) | quote }}
           tokenFile: {{ printf "%s/token" (include "koinon.provisionerTokenDir" .) | quote }}
+        # The clean-up of the legacy kw-<hex> atespaces (issue #1563, ADR 0128 decision 6). The grace after each new
+        # leader outlasts the drain of an old koinon-agentd (drainDeadlineSeconds) plus 30 s, with a margin.
+        legacyCleanup:
+          holdAfter: {{ .Values.execution.substrate.legacyCleanup.holdAfter | default "168h" | quote }}
+          grace: {{ printf "%ds" (add (int (.Values.agentd.drainDeadlineSeconds | default 300)) 60) | quote }}
         {{- end }}
         caFile: /etc/koinon/substrate-ca/ca.crt
         serverName: {{ .Values.execution.substrate.serverName | quote }}

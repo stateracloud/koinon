@@ -2400,6 +2400,13 @@ type LeakGuardSession struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type LegacyAtespaceHold struct {
+	OrgID      pgtype.UUID
+	Workspace  string
+	EmptySince pgtype.Timestamptz
+	RecordedAt pgtype.Timestamptz
+}
+
 type LocalCredential struct {
 	UserID             pgtype.UUID
 	Username           string

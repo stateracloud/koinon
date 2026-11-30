@@ -4,6 +4,7 @@ package reconciler
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -42,3 +43,29 @@ const PrepWorkspaceTimeout = prepWorkspaceTimeout
 
 // EndLeadForTest runs what the end of a lead does to the crash path state (lead needs a lock connection).
 func (r *Reconciler) EndLeadForTest() { r.endLeadFleet() }
+
+// LegacySweepForTest runs one walk of the legacy atespace clean-up, with no grace wait, on a run that keeps its
+// memory between calls (a lead's).
+func (r *Reconciler) LegacySweepForTest(ctx context.Context, run *LegacyRunForTest) {
+	r.legacySweep(ctx, (*legacyRun)(run))
+}
+
+// LegacyRunForTest is the memory of one lead's clean-up.
+type LegacyRunForTest legacyRun
+
+// NewLegacyRunForTest starts a lead's clean-up memory.
+func NewLegacyRunForTest() *LegacyRunForTest {
+	return &LegacyRunForTest{items: map[[16]byte]*legacyItem{}}
+}
+
+// WrapQueriesForTest puts wrap between the reconciler's queries and its database; nil puts the database back.
+func (r *Reconciler) WrapQueriesForTest(wrap func(store.DBTX) store.DBTX) {
+	if wrap == nil {
+		r.q = store.New(r.db)
+		return
+	}
+	r.q = store.New(wrap(r.db))
+}
+
+// SetNowForTest replaces the clock of the reconciler.
+func (r *Reconciler) SetNowForTest(now func() time.Time) { r.cfg.Now = now }

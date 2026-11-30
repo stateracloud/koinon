@@ -317,6 +317,31 @@ openshell:
 		Expect(parse(write("")).archiveAfter).To(BeZero())
 	})
 
+	It("reads the legacy atespace hold: 7 days unless set, 0 only when set so, never negative (issue #1563)", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		write := func(legacy string) map[string]string {
+			cfg := "gateway:\n  mode: kubernetes\n  name: g\n  url: http://g:8080\n  port: 8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\n"
+			if legacy != "" {
+				cfg += "  substrate:\n    legacyCleanup:\n" + legacy
+			}
+			cfg += "openshell:\n  address: o:1\n"
+			Expect(os.WriteFile(path, []byte(cfg), 0o600)).To(Succeed())
+			return map[string]string{"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"}
+		}
+		c, err := parseConfig(nil, write(""))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.legacyHold).To(Equal(reconciler.DefaultLegacyHold))
+		Expect(c.legacyGrace).To(BeZero(), "the reconciler's default")
+
+		c, err = parseConfig(nil, write("      holdAfter: 0s\n      grace: 330s\n"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.legacyHold).To(BeZero(), "an explicit 0")
+		Expect(c.legacyGrace).To(Equal(330 * time.Second))
+
+		_, err = parseConfig(nil, write("      holdAfter: -1h\n"))
+		Expect(err).To(MatchError(ContainSubstring("--legacy-cleanup-hold")))
+	})
+
 	It("requires the database, namespace, OpenShell and gateway settings", func() {
 		_, err := parseConfig(nil, nil)
 		Expect(err).To(HaveOccurred())

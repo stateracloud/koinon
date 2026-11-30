@@ -58,6 +58,7 @@ import (
 	"github.com/stateracloud/koinon/internal/schemagate"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
+	"github.com/stateracloud/koinon/internal/substrateauthz"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -275,6 +276,7 @@ func serve(ctx context.Context, cfg config) error {
 		reconciler.KubeSecrets{Client: kube, Namespace: cfg.namespace},
 		reconciler.Config{
 			InstallOwner:        installOwner(cfg),
+			LegacyAtespaces:     legacyAtespaces(cfg),
 			Gateway:             endpoint,
 			Egress:              egressEndpoint,
 			MCPGateway:          mcpEndpoint,
@@ -531,6 +533,24 @@ func mcpKeyStore(kube kubernetes.Interface, cfg config) reconciler.ProviderKeySt
 		return nil
 	}
 	return reconciler.KubeProviderKeys{Client: kube, Namespace: cfg.namespace, Name: cfg.mcpKeysSecret}
+}
+
+// legacyAtespaces turns on the clean-up of the legacy atespaces (issue #1563) when the install has an owner and a
+// provisioner to ask: the provisioner holds the right to delete an atespace, the reconciler does not.
+func legacyAtespaces(cfg config) reconciler.LegacyAtespaces {
+	s := cfg.execution.Substrate
+	if installOwner(cfg) == "" || s.ProvisionerURL == "" || s.ProvisionerTokenFile == "" {
+		return reconciler.LegacyAtespaces{}
+	}
+	hold := cfg.legacyHold
+	if hold == 0 {
+		hold = -1 // an explicit 0: no hold (the zero value of LegacyAtespaces.Hold is the default)
+	}
+	return reconciler.LegacyAtespaces{
+		Cleaner: &substrateauthz.Client{URL: s.ProvisionerURL, TokenFile: s.ProvisionerTokenFile},
+		Hold:    hold,
+		Grace:   cfg.legacyGrace,
+	}
 }
 
 // installOwner is the install's owner ID for the atespace names of the Substrate driver (issue #1548). OpenShell

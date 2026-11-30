@@ -111,6 +111,9 @@ type Config struct {
 	// and moves a sandbox row of another install (a restored database) to its own atespace as a new sandbox.
 	// Empty (OpenShell, tests) keeps [execution.WorkspaceName] and the recorded names.
 	InstallOwner string
+	// LegacyAtespaces removes the Substrate atespaces of the old name form once this install no longer uses them
+	// (issue #1563, legacycleanup.go). Off by default.
+	LegacyAtespaces LegacyAtespaces
 	// StateRevisionDB, when set, replaces the pool for storing State stream revisions. For tests of
 	// a slow or failing store.
 	StateRevisionDB staterev.DB
