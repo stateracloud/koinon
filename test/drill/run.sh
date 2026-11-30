@@ -133,6 +133,12 @@ if [[ $SKIP_BUILD != 1 ]]; then
 fi
 if [[ $created_cluster == 1 ]]; then
   # The substrate overlay of the harness image, pinned by digest in the values (#1192), then Substrate on each cluster.
+  # The installer allows agentd's identity of the install that will use the Substrate, so it needs that install's names:
+  # the kind topology's (koinon-drill-src-{run}, koinon-drill-dst-{run}).
+  if ! { grep -q '^  namespace: koinon-drill-src-{run}$' "$topology" && grep -q '^  namespace: koinon-drill-dst-{run}$' "$topology"; }; then
+    echo "run.sh: the kind topology does not name koinon-drill-src-{run} and koinon-drill-dst-{run}" >&2
+    exit 2
+  fi
   # SKIP_UP=1 SKIP_BUILD=1 leaves both to the caller, who had them made already; the digest is read from the registry then.
   if [[ $SKIP_BUILD != 1 ]]; then
     step "Substrate: harness overlay (kind/substrate.sh harness)"
@@ -149,9 +155,11 @@ if [[ $created_cluster == 1 ]]; then
   grep -q "$harness_digest" "$base_values" || { echo "the harness digest was not put into $base_values" >&2; exit 1; }
   if [[ $SKIP_UP != 1 ]]; then
     step "Substrate on the source's cluster (kind/substrate-install.sh)"
-    OUT="$OUT" CLUSTER="$CLUSTER" "$root/test/e2e/kind/substrate-install.sh"
+    OUT="$OUT" CLUSTER="$CLUSTER" KOINON_NAMESPACE="koinon-drill-src-$RUN" KOINON_RELEASE="koinon-drill-src-$RUN" \
+      "$root/test/e2e/kind/substrate-install.sh"
     step "Substrate on the restore's cluster (kind/substrate-install.sh)"
-    OUT="$OUT" CLUSTER="$CLUSTER_DST" IMAGE_REPO="$image_repo" "$root/test/e2e/kind/substrate-install.sh"
+    OUT="$OUT" CLUSTER="$CLUSTER_DST" IMAGE_REPO="$image_repo" KOINON_NAMESPACE="koinon-drill-dst-$RUN" KOINON_RELEASE="koinon-drill-dst-$RUN" \
+      "$root/test/e2e/kind/substrate-install.sh"
   fi
 fi
 

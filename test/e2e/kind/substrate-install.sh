@@ -10,6 +10,10 @@
 #   OUT=<dir>             logs (substrate-install-<cluster>.log); the binary and the admin kubeconfig stay outside it
 #   IMAGE_REPO=<repo>     the image repository the probe pods pull koinon-api from (default: this cluster's, kind/imagerepo.sh);
 #                         a second cluster of one run uses the first one's, where the build pushed
+#   KOINON_NAMESPACE, KOINON_RELEASE  the namespace and release of the Koinon install that will use this Substrate, when they
+#                         are not the quickstart's (koinon, koinon): the installer puts agentd's identity of that
+#                         namespace on the router's allow-list, and the install preflight checks it. The restore drill sets
+#                         them: its installs are koinon-drill-src-<run> and koinon-drill-dst-<run>.
 # SUBSTRATE_SOURCE, SUBSTRATE_CACHE and GVISOR_MIRROR are described in kind/substrate.sh.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -34,5 +38,12 @@ mapfile -t vars <"$tools/vars"
 for want in $(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e1.sh" show substrate-install | grep -oE '\$[A-Z_]+' | tr -d '$' | sort -u); do
   grep -qE "^$want=.+" "$tools/vars" || { echo "substrate-install.sh: substrate.sh tools gives no value for $want, which the substrate-install block needs" >&2; exit 1; }
 done
-env "PATH=$tools:$PATH" "E1_WORKDIR=$tools" "E1_FILE=$root/test/e2e/commands/quickstart.e1" "${vars[@]}" \
-  "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install-$CLUSTER.log"
+if [[ -n ${KOINON_NAMESPACE:-} || -n ${KOINON_RELEASE:-} ]]; then
+  # The quickstart's block, with the flags that name the other install. The block itself stays the one that the guide shows.
+  block=$(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e1.sh" show substrate-install)
+  block="$block --koinon-namespace \"${KOINON_NAMESPACE:-koinon}\" --koinon-release \"${KOINON_RELEASE:-koinon}\""
+  (cd "$tools" && env "PATH=$tools:$PATH" "${vars[@]}" bash -euo pipefail -c "$block") 2>&1 | tee "$OUT/substrate-install-$CLUSTER.log"
+else
+  env "PATH=$tools:$PATH" "E1_WORKDIR=$tools" "E1_FILE=$root/test/e2e/commands/quickstart.e1" "${vars[@]}" \
+    "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install-$CLUSTER.log"
+fi
