@@ -8,7 +8,7 @@ relates: ["0032", "0042", "0065", "0075", "0080", "0091", "0119"]
 ---
 # 0129. Agent environment requests and network patterns
 
-- Status: Accepted (the maintainer decided on 2026-11-30, issue #616). Amends [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md) and [0120](0120-execution-hardening-defaults.md) section 2, item 5
+- Status: Accepted (the maintainer decided on 2026-11-30, issue #616). Amends [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md) and [0120](0120-execution-hardening-defaults.md) section 2, items 1 and 5
 - Date: 2026-11-30
 - Area: runtime-sandbox
 - Tags: egress, sandbox, mcp, approvals, agent-home, registry
@@ -72,6 +72,10 @@ policy of the sandbox allows only Koinon's gateway listeners
    - ask: a host or glob outside the ceiling when the level allows custom hosts; any write method; **any request
      for `*`, always**. An ask parks as an ask-tier call and uses the approval flow and `ApprovalScope`
      (once, task, agent) with the usual expiry.
+   - The Unrestricted level counts only when the platform admin enabled it. An agent row that says Unrestricted
+     while the ceiling does not allow it is treated as Default plus custom, for a new request and for every
+     reconcile pass. A host of an active entry that the ceiling denies later (a block list entry, Unrestricted
+     switched off) gets no route; the reconciler drops it and logs it.
    - deny: the Off level; an IP literal, a private or metadata name; a pattern that the platform block list
      covers; `*` when the platform admin did not enable Unrestricted; a value that looks like a secret in an
      `env_var` or a setup step; any request that would put a credential in the sandbox.
@@ -96,6 +100,23 @@ policy of the sandbox allows only Koinon's gateway listeners
 10. **Promotion.** An org admin can promote an agent's spec into a template or the org default (ADR 0015 keeps
     this), and sees which requests were auto-approved most.
 
+11. **The default list** (the presets of decision 4) is kept in code, in `internal/agentenv`: `pypi`, `npm`,
+    `crates`, `go`, `mise` and `github`, each a fixed set of hosts with GET and HEAD. A maintainer changes it in
+    a normal pull request, with the dependency-age and review rules of any code change; a preset names hosts,
+    never a path and never a credential. A request for a preset that is not in the list is denied with the
+    reason `unknown_preset`. A platform setting for extra presets is not part of this ADR; the platform ceiling
+    (decision 5) is the way to extend it.
+12. **Block list by path per registry is not a v0.1 control.** The platform block list names hosts and host
+    globs only (decision 5, `ReasonBlocked`). A route that allows a whole registry host cannot hide one
+    package or one path on it. An operator who needs that keeps the registry out of the ceiling and uses an
+    exact route with explicit path prefixes (the route classes of [0080](0080-tool-set-matches-egress-and-escape-hosts.md)
+    already enforce paths). A per-path block list on a pattern route is deferred to a follow-up issue.
+13. **No reference proxy ships with Koinon.** The gateway is the only enforcement point and it already logs and
+    enforces L7 rules. An org that runs its own mirror (Artifactory, Nexus, devpi) adds its host as an exact
+    pattern (decision 1) or an exact route with a credential (decision 3); the platform allows its internal
+    address through `--egress-allowed-hosts`. That allowance never reaches a pattern route: a route that only a
+    pattern allowed dials with a URL policy that has no allowed internal hosts (decision 2).
+
 ### Amendments to earlier ADRs
 
 - [0113](0113-agent-package-access.md): the four levels are the ceiling of the request policy. Decision 1 holds
@@ -104,7 +125,7 @@ policy of the sandbox allows only Koinon's gateway listeners
   Open question 1 (where `environment.lock` lives) is answered by decision 7.
 - [0015](0015-agent-environment-and-browser.md): `environment.lock` in the home becomes the server-side spec plus
   the standard lock files in the home, replayed on restore.
-- [0120](0120-execution-hardening-defaults.md) section 2 item 5: the grant record also holds approved agent
+- [0120](0120-execution-hardening-defaults.md) section 2 items 1 and 5: the grant record also holds approved agent
   requests and operator patterns, with scope and expiry. Item 1 changes as decision 2 says. No control
   weakens: default-deny, enforced L7 on every route and the isolation tiers of
   [0075](0075-isolation-tiers.md) stay.
@@ -130,7 +151,7 @@ policy of the sandbox allows only Koinon's gateway listeners
 - Negative: the replay makes the start of a restored sandbox slower, in proportion to the spec.
 - Negative: a glob route needs a match rule at the gateway that an exact map lookup did not need (a linear
   scan of the agent's routes, which are few).
-- Follow-ups: the full UI pass (#1594); the default list as presets; promotion of a spec to a template.
+- Follow-ups: the full UI pass (#1594); a per-path block list on a pattern route (decision 12); promotion of a spec to a template.
 
 ## Open questions
 

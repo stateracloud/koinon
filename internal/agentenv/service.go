@@ -291,7 +291,7 @@ func (s Service) recheck(row store.AgentEnvironmentEntry, agent store.Agent) err
 		return ErrPolicyDenies
 	}
 	c := s.ceiling()
-	if _, err := SpecOf(LevelDefault, []store.AgentEnvironmentEntry{{ID: row.ID, Kind: row.Kind, State: "active", Value: row.Value}}); err != nil {
+	if _, err := SpecOf(LevelDefault, c, []store.AgentEnvironmentEntry{{ID: row.ID, Kind: row.Kind, State: "active", Value: row.Value}}); err != nil {
 		return fmt.Errorf("%w: %w", ErrPolicyDenies, err)
 	}
 	if row.Kind == "network" {
@@ -318,7 +318,7 @@ func (s Service) Active(ctx context.Context, agent store.Agent) (Spec, error) {
 	if err != nil {
 		return Spec{}, err
 	}
-	return SpecOf(Level(agent.EnvironmentLevel), rows)
+	return SpecOf(Level(agent.EnvironmentLevel), s.ceiling(), rows)
 }
 
 func (s Service) inTx(ctx context.Context, f func(q *store.Queries) error) error {

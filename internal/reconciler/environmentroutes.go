@@ -26,14 +26,26 @@ func (r *Reconciler) environmentRoutes(ctx context.Context, w *work) ([]route.Ro
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	spec, err := agentenv.SpecOf(agentenv.Level(w.agent.EnvironmentLevel), rows)
+	spec, err := agentenv.SpecOf(agentenv.Level(w.agent.EnvironmentLevel), r.environmentCeiling(), rows)
 	if err != nil {
 		return nil, err
+	}
+	if len(spec.Dropped) > 0 {
+		// A host that the platform ceiling denies now gets no route, and an operator can see why.
+		r.m.PassErrors.WithLabelValues(errKindAgentPrepare).Inc()
+		r.log.Warn("agent environment hosts denied by the platform ceiling get no route", "org", w.org.Slug, "agent", agentRef(w.org, w.agent.ID).Name, "hosts", spec.Dropped)
 	}
 	if len(spec.Patterns) == 0 {
 		return nil, nil
 	}
 	return agentenv.Routes(agentRef(w.org, w.agent.ID), spec.Patterns)
+}
+
+func (r *Reconciler) environmentCeiling() agentenv.Ceiling {
+	if r.cfg.EnvironmentCeiling == nil {
+		return agentenv.Ceiling{}
+	}
+	return r.cfg.EnvironmentCeiling()
 }
 
 // withEnvironmentRoutes adds the agent's pattern routes to its egress routes. A fault is logged and counted

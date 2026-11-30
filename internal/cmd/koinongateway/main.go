@@ -577,8 +577,10 @@ func newEgress(ctx context.Context, cfg config, sub *substrateIdentity, reg prom
 		Identifier: ident,
 		RootCAs:    roots,
 		Dial:       policy.GatewayDialContext(&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}),
-		Metrics:    egress.NewMetrics(reg),
-		Log:        log,
+		// A host pattern route never gets the allowed internal hosts (ADR 0129 decision 2).
+		PatternDial: catalog.URLPolicy{Namespace: cfg.namespace}.GatewayDialContext(&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}),
+		Metrics:     egress.NewMetrics(reg),
+		Log:         log,
 		// Each credential the gateway attaches is masked in its log lines too.
 		Scrub: scrub,
 		// A held gateway is deny-all on the egress listener too (ADR 0107, issue #1390).

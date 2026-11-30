@@ -48,6 +48,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -106,6 +107,10 @@ type Endpoint struct {
 
 // Config configures a Reconciler.
 type Config struct {
+	// EnvironmentCeiling returns the platform ceiling for agent environment requests (ADR 0129 decision 5),
+	// the same source as agentenv.Service.Ceiling. The reconciler checks every active host pattern against
+	// it on each pass. Nil means the empty ceiling: no "*" and no block list.
+	EnvironmentCeiling func() agentenv.Ceiling
 	// InstallOwner is this install's [execution.OwnerID] (issue #1548). With it, the reconciler names every
 	// org atespace with [execution.InstallWorkspaceName], uses no recorded atespace name that does not carry it,
 	// and moves a sandbox row of another install (a restored database) to its own atespace as a new sandbox.

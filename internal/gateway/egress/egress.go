@@ -127,6 +127,12 @@ type Options struct {
 	// Dial opens the upstream connection. It is required: the binary passes the dialer of the URL
 	// policy, so an allowed host that resolves to an internal address is still refused.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// PatternDial opens the upstream connection of a request that only a host pattern route allowed
+	// (ADR 0129 decision 2). The binary passes the dialer of a URL policy with no allowed internal hosts:
+	// a pattern such as "*" must not reach an in-cluster or on-prem host that the platform allowed for
+	// an exact route. Nil means Dial. A pattern request uses its own transport, so no pooled connection
+	// of an exact route serves it.
+	PatternDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// RootCAs verify the upstream. Nil means the system roots.
 	RootCAs *x509.CertPool
 	// ResponseHeaderTimeout bounds the wait for the upstream's response headers. Zero means 60 s.
@@ -177,24 +183,31 @@ func New(opts Options) (*Gateway, error) {
 	if opts.Credentials != nil {
 		g.SetCredentials(opts.Credentials)
 	}
-	t := &http.Transport{
-		// Never an environment proxy: the route names the host the gateway connects to.
-		Proxy:                 nil,
-		DialContext:           opts.Dial,
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: opts.RootCAs},
-		ForceAttemptHTTP2:     true,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
-		ExpectContinueTimeout: time.Second,
-		IdleConnTimeout:       90 * time.Second,
-		MaxIdleConns:          256,
-		// Go's default of 2 idle connections per host is too small for a forge or registry that many
-		// sandboxes share (ADR 0097 step 2 design notes).
-		MaxIdleConnsPerHost: 32,
+	newTransport := func(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Transport {
+		return &http.Transport{
+			// Never an environment proxy: the route names the host the gateway connects to.
+			Proxy:                 nil,
+			DialContext:           dial,
+			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: opts.RootCAs},
+			ForceAttemptHTTP2:     true,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
+			ExpectContinueTimeout: time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConns:          256,
+			// Go's default of 2 idle connections per host is too small for a forge or registry that many
+			// sandboxes share (ADR 0097 step 2 design notes).
+			MaxIdleConnsPerHost: 32,
+		}
+	}
+	t := newTransport(opts.Dial)
+	var pt http.RoundTripper = t
+	if opts.PatternDial != nil {
+		pt = newTransport(opts.PatternDial)
 	}
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite:        g.rewrite,
-		Transport:      t,
+		Transport:      patternTransport{exact: t, pattern: pt},
 		ModifyResponse: g.modifyResponse,
 		ErrorHandler:   g.upstreamError,
 		ErrorLog:       slog.NewLogLogger(opts.Log.Handler(), slog.LevelWarn),
@@ -202,6 +215,16 @@ func New(opts Options) (*Gateway, error) {
 		FlushInterval: -1,
 	}
 	return g, nil
+}
+
+// patternTransport sends a request that a host pattern route allowed through the strict transport.
+type patternTransport struct{ exact, pattern http.RoundTripper }
+
+func (p patternTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t, _ := r.Context().Value(targetKey{}).(target); t.route.HostPattern != "" {
+		return p.pattern.RoundTrip(r)
+	}
+	return p.exact.RoundTrip(r)
 }
 
 // Apply installs the route table with no credentials. Nil removes it, and then every request is

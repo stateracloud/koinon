@@ -15,8 +15,27 @@ var _ = Describe("the effective spec", func() {
 		return store.AgentEnvironmentEntry{Kind: kind, State: state, Value: []byte(value)}
 	}
 
+	open := agentenv.Ceiling{UnrestrictedEnabled: true, Blocked: []string{"*.exfil.example.org"}}
+
+	It("drops an active host that the ceiling denies now, and keeps the rest", func() {
+		s, err := agentenv.SpecOf(agentenv.LevelUnrestricted, open, []store.AgentEnvironmentEntry{
+			row("network", "active", `{"host":"*.exfil.example.org"}`),
+			row("network", "active", `{"host":"pypi.org"}`),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Patterns).To(Equal([]agentenv.Pattern{{Host: "pypi.org"}}))
+		Expect(s.Dropped).To(Equal([]string{"*.exfil.example.org"}))
+	})
+
+	It("gives no route for * when the platform did not enable Unrestricted", func() {
+		s, err := agentenv.SpecOf(agentenv.LevelUnrestricted, agentenv.Ceiling{}, []store.AgentEnvironmentEntry{row("network", "active", `{"host":"*"}`)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Patterns).To(BeEmpty())
+		Expect(s.Dropped).To(Equal([]string{"*"}))
+	})
+
 	It("collects the active entries of every kind and ignores the others", func() {
-		s, err := agentenv.SpecOf(agentenv.LevelDefault, []store.AgentEnvironmentEntry{
+		s, err := agentenv.SpecOf(agentenv.LevelDefault, open, []store.AgentEnvironmentEntry{
 			row("network", "active", `{"host":"*.pythonhosted.org"}`),
 			row("network", "pending", `{"host":"*"}`),
 			row("tool", "active", `{"name":"python","version":"3.13.1"}`),
@@ -32,14 +51,14 @@ var _ = Describe("the effective spec", func() {
 	})
 
 	It("is empty at the off level", func() {
-		s, err := agentenv.SpecOf(agentenv.LevelOff, []store.AgentEnvironmentEntry{row("network", "active", `{"host":"pypi.org"}`)})
+		s, err := agentenv.SpecOf(agentenv.LevelOff, open, []store.AgentEnvironmentEntry{row("network", "active", `{"host":"pypi.org"}`)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s).To(Equal(agentenv.Spec{}))
 	})
 
 	DescribeTable("refuses a row that the policy would deny, with an error and no spec",
 		func(kind, value string) {
-			s, err := agentenv.SpecOf(agentenv.LevelUnrestricted, []store.AgentEnvironmentEntry{row("tool", "active", `{"name":"go"}`), row(kind, "active", value)})
+			s, err := agentenv.SpecOf(agentenv.LevelUnrestricted, open, []store.AgentEnvironmentEntry{row("tool", "active", `{"name":"go"}`), row(kind, "active", value)})
 			Expect(err).To(HaveOccurred())
 			Expect(s).To(Equal(agentenv.Spec{}))
 		},

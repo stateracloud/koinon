@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -290,7 +291,9 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		}
 
 		It("serves an active pattern as a route of that agent, with no credential, and nothing for a pending or denied one", func(ctx SpecContext) {
-			r := newReconciler(staticRecipient{pub: gk.Public()})
+			r := newReconcilerWith(staticRecipient{pub: gk.Public()}, fixedTokens{}, func(c *reconciler.Config) {
+				c.EnvironmentCeiling = func() agentenv.Ceiling { return agentenv.Ceiling{UnrestrictedEnabled: true} }
+			})
 			org, agent := readAgent(ctx)
 			entry(ctx, org, agent, "active", `{"host":"*"}`)
 			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
@@ -308,6 +311,30 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			}
 			By("the agent's forge routes and credential are unchanged")
 			Expect(credOf(agent)).To(HaveLen(1))
+		})
+
+		It("gives no route for * or a blocked host when the platform ceiling denies it now", func(ctx SpecContext) {
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			org, agent := readAgent(ctx)
+			entry(ctx, org, agent, "active", `{"host":"*"}`)
+			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			rs := envRoutes(agent)
+			Expect(rs).To(HaveLen(1))
+			Expect(rs[0].Host).To(Equal("pypi.org"))
+
+			By("a block list entry closes a glob that was active")
+			r = newReconcilerWith(staticRecipient{pub: gk.Public()}, fixedTokens{}, func(c *reconciler.Config) {
+				c.EnvironmentCeiling = func() agentenv.Ceiling {
+					return agentenv.Ceiling{UnrestrictedEnabled: true, Blocked: []string{"pypi.org"}}
+				}
+			})
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			hosts := []string{}
+			for _, rt := range envRoutes(agent) {
+				hosts = append(hosts, rt.Host+rt.HostPattern)
+			}
+			Expect(hosts).To(ConsistOf("*"))
 		})
 
 		It("closes the patterns, and only them, on a row the policy never saw", func(ctx SpecContext) {

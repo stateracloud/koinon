@@ -42,12 +42,15 @@ type Spec struct {
 	Tools    []ToolValue
 	Env      []EnvVarValue
 	Steps    []string
+	// Dropped are network hosts of active rows that the platform ceiling denies now (a block list entry,
+	// Unrestricted switched off). They give no route: the spec fails closed for them (ADR 0129 decision 5).
+	Dropped []string
 }
 
 // SpecOf builds the spec from the active rows of one agent. Every value is checked again, whatever the
 // policy decided when the row was written: a row that does not pass is an error, never skipped, so the
 // caller can fail closed and say why. level is the agent's level; at the off level the spec is empty.
-func SpecOf(level Level, rows []store.AgentEnvironmentEntry) (Spec, error) {
+func SpecOf(level Level, c Ceiling, rows []store.AgentEnvironmentEntry) (Spec, error) {
 	var s Spec
 	if level == LevelOff {
 		return s, nil
@@ -64,7 +67,14 @@ func SpecOf(level Level, rows []store.AgentEnvironmentEntry) (Spec, error) {
 			if err := dec.Decode(&v); err != nil {
 				return Spec{}, fmt.Errorf("agent environment entry %x: %w", r.ID.Bytes, err)
 			}
-			if d := Decide(Request{Kind: KindNetwork, Patterns: []string{v.Host}, Methods: v.Methods}, LevelUnrestricted, Ceiling{UnrestrictedEnabled: true}); d.Outcome == Deny {
+			// The row was approved (by policy or by a human), so only the always-deny rules apply now. The
+			// level is taken as custom: a human approval has taken over the ask rules.
+			d := Decide(Request{Kind: KindNetwork, Patterns: []string{v.Host}, Methods: v.Methods}, LevelCustom, c)
+			if d.Outcome == Deny {
+				if d.Reason == ReasonBlocked || d.Reason == ReasonNotEnabled {
+					s.Dropped = append(s.Dropped, v.Host)
+					continue
+				}
 				return Spec{}, fmt.Errorf("agent environment entry %x: network: %s", r.ID.Bytes, d.Reason)
 			}
 			s.Patterns = append(s.Patterns, Pattern{Host: v.Host, Methods: slices.Clone(v.Methods)})

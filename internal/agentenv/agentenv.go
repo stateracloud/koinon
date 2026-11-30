@@ -206,6 +206,11 @@ func decideNetwork(req Request, level Level, c Ceiling) Decision {
 	if level == LevelOff {
 		return Decision{Deny, ReasonLevelOff, ""}
 	}
+	// The platform admin enables Unrestricted (ADR 0113 decision 4): an agent row that says unrestricted
+	// while the ceiling does not allow it counts as custom.
+	if level == LevelUnrestricted && !c.UnrestrictedEnabled {
+		level = LevelCustom
+	}
 	// Deny wins over ask: look at every pattern for a deny first, then for an ask.
 	out := Decision{Auto, ReasonInLevel, ""}
 	for _, p := range req.Patterns {

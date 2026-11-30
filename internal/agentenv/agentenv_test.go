@@ -21,6 +21,12 @@ var _ = Describe("the request policy", func() {
 		return agentenv.Request{Kind: agentenv.KindNetwork, Patterns: ps}
 	}
 
+	It("treats the unrestricted level as custom when the platform did not enable it", func() {
+		d := agentenv.Decide(net("example.com"), agentenv.LevelUnrestricted, agentenv.Ceiling{})
+		Expect(d.Outcome).To(Equal(agentenv.Ask))
+		Expect(d.Reason).To(Equal(agentenv.ReasonOutsideCeiling))
+	})
+
 	DescribeTable("decides a network request from the level and the ceiling",
 		func(level agentenv.Level, req agentenv.Request, outcome agentenv.Outcome, reason agentenv.Reason) {
 			d := agentenv.Decide(req, level, ceiling)

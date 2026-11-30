@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -465,6 +466,42 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal("upstream_error"))
 			Expect(upstreamCalls()).To(BeEmpty())
 		})
+	})
+
+	It("refuses a platform-allowed internal host through a host pattern route (ADR 0129 decision 2)", func() {
+		resolve := func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+		}
+		const internal = "forge.corp.example"
+		var exactDials atomic.Int32
+		allowed := catalog.URLPolicy{Namespace: "koinon", AllowedHosts: []string{internal}, Resolver: resolve}
+		exactDial := allowed.GatewayDialContext(&net.Dialer{Timeout: time.Second})
+		eg, err := egress.New(egress.Options{
+			Identifier: ver, Metrics: egress.NewMetrics(nil),
+			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				exactDials.Add(1)
+				return exactDial(ctx, network, addr)
+			},
+			PatternDial: catalog.URLPolicy{Namespace: "koinon", Resolver: resolve}.GatewayDialContext(&net.Dialer{Timeout: time.Second}),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		table, err := route.Compile([]route.Route{{
+			Name: "org/acme/agent/builder/env-0", Class: route.ClassRegistry, Org: "acme", Agent: "builder", HostPattern: "*",
+			Methods: []string{"GET", "HEAD"}, PathPrefixes: []string{"/"}, AnyQuery: true,
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		eg.Apply(table)
+		srv := httptest.NewServer(eg.Handler())
+		defer srv.Close()
+		req, err := http.NewRequestWithContext(context.Background(), "GET", srv.URL+"/egress/"+internal+":443/x", nil)
+		Expect(err).NotTo(HaveOccurred())
+		req.Header.Set(route.TokenHeader, token(minter, acme))
+		resp, err := srv.Client().Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = resp.Body.Close() }()
+		Expect(resp.StatusCode).To(Equal(http.StatusBadGateway))
+		Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal("upstream_error"))
+		Expect(exactDials.Load()).To(BeZero(), "the pattern request never uses the dialer with the allowed hosts")
 	})
 
 	Context("org routes from the State stream (#1086 part B)", func() {
