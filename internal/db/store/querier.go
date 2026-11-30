@@ -223,6 +223,10 @@ type Querier interface {
 	// Platform-wide, for the reconciler's koinon_reconciler_sandboxes gauge. It returns counts only,
 	// no org-owned row, so it takes no @org_id.
 	CountAgentSandboxesByState(ctx context.Context) ([]CountAgentSandboxesByStateRow, error)
+	// How many sandbox rows of the org name the atespace, in any state and of an agent in any status (issue #1563).
+	// A row that names a legacy atespace keeps it: a draft or archived agent keeps its old row until it is active
+	// again, and a retained home is a row too.
+	CountAgentSandboxesInWorkspace(ctx context.Context, arg CountAgentSandboxesInWorkspaceParams) (int64, error)
 	CountAutoAppliedPriceProposalsSince(ctx context.Context, arg CountAutoAppliedPriceProposalsSinceParams) (int64, error)
 	// A destination whose credentials were lost (#85) receives nothing, so it does not count.
 	CountEnabledTraceDestinations(ctx context.Context, orgID pgtype.UUID) (int64, error)
@@ -1115,6 +1119,10 @@ type Querier interface {
 	// Every live org, for control-plane sweeps and workers that then work org by org. The run
 	// claim loop of koinon-agentd uses ListOrgIDsWithRunWork instead.
 	ListOrgIDs(ctx context.Context) ([]pgtype.UUID, error)
+	// The clean-up of the legacy atespaces (issue #1563) walks every org, a deleted one too, because the atespace of
+	// an org outlives its soft delete. It returns org IDs only, one page of @page_size after @after (the zero UUID
+	// starts), so the walk holds one page in memory.
+	ListOrgIDsAfter(ctx context.Context, arg ListOrgIDsAfterParams) ([]pgtype.UUID, error)
 	// The remote-agent health check: finds the orgs that have a remote agent to check, returning org ids only;
 	// every read and write after it is scoped by @org_id.
 	ListOrgIDsWithCheckableRemoteAgents(ctx context.Context) ([]pgtype.UUID, error)

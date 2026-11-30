@@ -182,17 +182,39 @@ cannot be a label there.
    members are exactly that install's reconciler and agentd. When one policy names any other ServiceAccount, it
    refuses the whole takeover and writes nothing. It first prints the members it will replace. Without `--yes` it
    writes nothing and exits non-zero; it never prompts. The provisioner checks each policy again in the write.
-6. **The legacy atespaces stay until issue #1563.** An org atespace of the old form (`kw-<16 hex>`) is not
-   deleted by this amendment. The driver refuses its name with `ErrForeign` on every call, so no Koinon component
-   touches it after the upgrade. The automatic clean-up (the provisioner deletes it only when its access policy
-   proves that this install owns it, in the order actors, then tags, then templates, then the atespace) is
-   issue #1563. Until then, an operator removes an old atespace by hand, and only after they identify it as
-   abandoned and confirm that no live install uses it. The lab proof found two facts that the clean-up must keep:
-   `DeleteAtespace` answers "not empty" while an actor, a tag or a template is left, and Substrate deletes a tag
-   that an actor still borrows (the actor loses its home), so a tag must never go while an actor uses it.
+6. **The legacy atespaces are removed when ownership is proven (issue #1563, amendment of 2026-11-29).** An org
+   atespace of the old form (`kw-<16 hex>`) is removed by the install of this release, in the background, and
+   only under the rules below. The driver still refuses its name, so no other Koinon component touches it.
+   - **Ownership.** The provisioner removes an atespace only when its access policy names exactly this install's
+     reconciler and agentd ServiceAccounts and no other member. A policy with a ServiceAccount of another install
+     is `foreign` (HTTP 409, `ErrForeign`). Any other policy is `unproven` (HTTP 422, `ErrUnproven`): no policy, a
+     missing member, a person as member, or a tag that is not scoped to the atespace. The reconciler leaves both
+     alone. It writes one warning per atespace and counts it in `koinon_reconciler_legacy_atespaces_total` with the
+     fixed label `result` (`deleted`, `retained`, `foreign`, `unproven`, `error`; no org or agent ID,
+     [0023](0023-observability-and-audit.md)).
+   - **Retained homes stay.** An atespace that any sandbox row of the org names stays, whatever the row state and
+     the agent status. This includes draft and archived agents, whose rows `rehome` does not move. The reconciler
+     counts the rows before every call, so a row made between two calls stops the clean-up.
+   - **Order.** Actors first, then tags, then templates, then the atespace, one bounded step per call (50 objects,
+     20 s per Substrate call). The provisioner never goes past the actors while one is left, also one in the state
+     deleting: Substrate deletes a tag that an actor borrows and the actor loses its home. `DeleteAtespace`
+     answers "not empty" while an object is left, so a late object is never lost.
+   - **Fence.** No reconciler of an older release may still create an actor in the atespace. Every release takes
+     the same Postgres advisory lock as leader, so while this process leads, no other reconciler passes. The
+     clean-up runs only inside one lead, starts two minutes after it (longer than the heartbeat plus ping timeout of
+     the previous leader, 8 s by default) and ends with the lead. It keeps nothing across leads. The provisioner is
+     stateless and does not read the database. A pod of an old release that waits in the rollout only waits for the
+     lock; if it takes the lock after this lead ended, the next lead starts the clean-up again.
+   - **Not in the pass.** The clean-up is its own goroutine with bounded calls, a per-org backoff (30 s, doubled, 1 h
+     cap) and a state of a few words per org (cap 100,000 orgs). A pass, a gateway State or the revocation of a
+     key never waits for it, and a failure never fails a pass.
 
-**Not in this amendment** (separate issues): the clean-up of the legacy atespaces (#1563) and a guard in Substrate
-against the delete of a borrowed snapshot tag.
+   The lab proof found two facts that the clean-up keeps: `DeleteAtespace` answers "not empty" while an actor, a tag
+   or a template is left, and Substrate deletes a tag that an actor still borrows. The borrowed-tag guard of #1560
+   is not changed or implemented here.
+
+**Not in this amendment** (separate issues): a guard in Substrate against the delete of a borrowed snapshot tag
+(#1560).
 
 **Known limits (issue #1558).** This amendment does not make a restored copy harmless to the live install on the
 same Substrate. Issue #1558 is open for the paths that the atespace name and the policy check do not cover: the

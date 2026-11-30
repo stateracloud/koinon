@@ -327,3 +327,19 @@ SET revert_count = revert_count + 1,
     revert_snapshot_at = last_snapshot_at
 WHERE org_id = @org_id AND agent_id = @agent_id
 RETURNING *;
+
+-- name: ListOrgIDsAfter :many
+-- The clean-up of the legacy atespaces (issue #1563) walks every org, a deleted one too, because the atespace of
+-- an org outlives its soft delete. It returns org IDs only, one page of @page_size after @after (the zero UUID
+-- starts), so the walk holds one page in memory.
+SELECT id FROM orgs
+WHERE id > @after
+ORDER BY id
+LIMIT @page_size;
+
+-- name: CountAgentSandboxesInWorkspace :one
+-- How many sandbox rows of the org name the atespace, in any state and of an agent in any status (issue #1563).
+-- A row that names a legacy atespace keeps it: a draft or archived agent keeps its old row until it is active
+-- again, and a retained home is a row too.
+SELECT count(*) FROM agent_sandboxes
+WHERE org_id = @org_id AND workspace = @workspace;

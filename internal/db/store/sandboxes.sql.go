@@ -100,6 +100,26 @@ func (q *Queries) CountAgentSandboxesByState(ctx context.Context) ([]CountAgentS
 	return items, nil
 }
 
+const countAgentSandboxesInWorkspace = `-- name: CountAgentSandboxesInWorkspace :one
+SELECT count(*) FROM agent_sandboxes
+WHERE org_id = $1 AND workspace = $2
+`
+
+type CountAgentSandboxesInWorkspaceParams struct {
+	OrgID     pgtype.UUID
+	Workspace string
+}
+
+// How many sandbox rows of the org name the atespace, in any state and of an agent in any status (issue #1563).
+// A row that names a legacy atespace keeps it: a draft or archived agent keeps its old row until it is active
+// again, and a retained home is a row too.
+func (q *Queries) CountAgentSandboxesInWorkspace(ctx context.Context, arg CountAgentSandboxesInWorkspaceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAgentSandboxesInWorkspace, arg.OrgID, arg.Workspace)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAgentSandbox = `-- name: CreateAgentSandbox :one
 INSERT INTO agent_sandboxes (org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -434,6 +454,41 @@ func (q *Queries) ListArchivedAgentSandboxes(ctx context.Context, orgID pgtype.U
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrgIDsAfter = `-- name: ListOrgIDsAfter :many
+SELECT id FROM orgs
+WHERE id > $1
+ORDER BY id
+LIMIT $2
+`
+
+type ListOrgIDsAfterParams struct {
+	After    pgtype.UUID
+	PageSize int32
+}
+
+// The clean-up of the legacy atespaces (issue #1563) walks every org, a deleted one too, because the atespace of
+// an org outlives its soft delete. It returns org IDs only, one page of @page_size after @after (the zero UUID
+// starts), so the walk holds one page in memory.
+func (q *Queries) ListOrgIDsAfter(ctx context.Context, arg ListOrgIDsAfterParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listOrgIDsAfter, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

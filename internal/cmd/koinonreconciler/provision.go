@@ -40,7 +40,7 @@ func newProvisionCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error { return provision(cmd.Context(), c) },
 	}
 	fs := cmd.Flags()
-	fs.StringVar(&c.listen, "listen", ":8086", "address of the HTTP interface (POST /v1/atespaces, GET /healthz)")
+	fs.StringVar(&c.listen, "listen", ":8086", "address of the HTTP interface (POST /v1/atespaces, POST /v1/legacy-atespaces, GET /healthz)")
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig for the TokenReview client; empty uses the pod's ServiceAccount")
 	fs.StringVar(&c.audience, "token-audience", "koinon-provisioner", "audience of the ServiceAccount tokens that callers send")
 	fs.StringVar(&c.controlAddress, "substrate-control-address", "", "Agent Substrate's control API (ateapi) host:port")
@@ -73,8 +73,10 @@ func provision(ctx context.Context, c provisionConfig) error {
 		return err
 	}
 	defer func() { _ = closer.Close() }()
+	prov := &substrateauthz.Provisioner{Control: ctl, Editors: c.editors, Viewers: c.viewers, Owner: execution.OwnerID(c.installMark)}
 	srv := &substrateauthz.Server{
-		Ensurer: &substrateauthz.Provisioner{Control: ctl, Editors: c.editors, Viewers: c.viewers, Owner: execution.OwnerID(c.installMark)},
+		Ensurer: prov,
+		Cleaner: prov,
 		Auth:    substrateauthz.TokenReviewer{Kube: kube, Audience: c.audience},
 		Callers: c.callers,
 		Log:     log,
