@@ -139,7 +139,7 @@ func (s SnapshotStore) objectStore() (substrate.ObjectStore, error) {
 // readGuestKey reads a guest API key file: the seed as 64 hex characters. The error names the flag and
 // the file, never the seed.
 func readGuestKey(flag, file string) (ed25519.PrivateKey, error) {
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(file) //nolint:gosec // G304: the operator names the mounted key file by flag
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", flag, err)
 	}
