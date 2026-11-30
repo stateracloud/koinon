@@ -5,11 +5,13 @@ package kekhealth_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -87,6 +89,21 @@ var _ = Describe("the KEK monitor", func() {
 		Expect(db.rows).To(HaveKey("kek-1"))
 		Expect(db.rows["kek-1"].Fingerprint).To(Equal(secretstore.Fingerprint(key(1))))
 		Expect(testutil.ToFloat64(m.Unbound)).To(Equal(0.0), "a local KEK is never counted as unbound")
+	})
+
+	It("stamps the time of the last good reload, and not a load that failed to unwrap (issue #683)", func(ctx SpecContext) {
+		mon := &kekhealth.Monitor{Metrics: m, Recorder: &kekhealth.Recorder{Q: db}, Log: log}
+		Expect(testutil.ToFloat64(m.LastGoodReload)).To(BeZero(), "no load yet")
+
+		mon.Observe(ctx, loadedLocal(key(1)))
+		good := testutil.ToFloat64(m.LastGoodReload)
+		Expect(good).To(BeNumerically("~", float64(time.Now().Unix()), 5))
+
+		failed := loadedLocal(key(1))
+		failed.Err = errors.New("the KMS did not answer")
+		failed.Fingerprints = nil
+		mon.Observe(ctx, failed)
+		Expect(testutil.ToFloat64(m.LastGoodReload)).To(Equal(good), "a failed load leaves the old time, so its age grows")
 	})
 
 	It("counts the KMS KEKs wrapped before the install binding on every load, and warns while there are any (old issue 615)", func(ctx SpecContext) {
@@ -260,15 +277,16 @@ var _ = Describe("the KEK monitor", func() {
 		for _, mf := range mfs {
 			names = append(names, mf.GetName())
 		}
-		Expect(names).To(ConsistOf("koinon_kek_active_reachable", "koinon_kek_unbound"))
+		Expect(names).To(ConsistOf("koinon_kek_active_reachable", "koinon_kek_last_good_reload_timestamp_seconds", "koinon_kek_unbound"))
 
 		By("a registry made later gets the same collectors")
 		late := prometheus.NewRegistry()
 		late.MustRegister(kekhealth.NewMetrics(nil).Collectors()...)
 		got, err := late.Gather()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(HaveLen(1), "the unlabelled gauge is gathered; a vector without series is not")
-		Expect(got[0].GetName()).To(Equal("koinon_kek_unbound"))
+		Expect(got).To(HaveLen(2), "the unlabelled gauges are gathered; a vector without series is not")
+		Expect(got[0].GetName()).To(Equal("koinon_kek_last_good_reload_timestamp_seconds"))
+		Expect(got[1].GetName()).To(Equal("koinon_kek_unbound"))
 	})
 
 	It("warns about an unreachable key once, not on every retry", func(ctx SpecContext) {

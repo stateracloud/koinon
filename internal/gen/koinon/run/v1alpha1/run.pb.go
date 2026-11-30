@@ -453,8 +453,14 @@ type Cost struct {
 	CacheReadTokens  int64 `protobuf:"varint,7,opt,name=cache_read_tokens,json=cacheReadTokens,proto3" json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int64 `protobuf:"varint,8,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
 	ReasoningTokens  int64 `protobuf:"varint,9,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// True on a run's cost when the run has ended, the gateway's usage records have had time to
+	// arrive (ledger.CostSettledAfter), and no request waits for its provider bill. The time is a
+	// bound, not a proof: when the gateway's usage export is delayed by more than that time (for
+	// example koinon-api is down), a record can still arrive later and the cost grows. A cost that
+	// is not settled is a lower bound. Set on the cost of a run only; false on a task's cost.
+	Settled       bool `protobuf:"varint,10,opt,name=settled,proto3" json:"settled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Cost) Reset() {
@@ -548,6 +554,13 @@ func (x *Cost) GetReasoningTokens() int64 {
 		return x.ReasoningTokens
 	}
 	return 0
+}
+
+func (x *Cost) GetSettled() bool {
+	if x != nil {
+		return x.Settled
+	}
+	return false
 }
 
 // RunEvent is one session update or lifecycle note of a run.
@@ -1205,7 +1218,7 @@ const file_koinon_run_v1alpha1_run_proto_rawDesc = "" +
 	"\x04cost\x18\x10 \x01(\v2\x19.koinon.run.v1alpha1.CostR\x04cost\x12F\n" +
 	"\rfailure_class\x18\x11 \x01(\x0e2!.koinon.run.v1alpha1.FailureClassR\ffailureClass\x12,\n" +
 	"\x12max_model_requests\x18\x12 \x01(\x03R\x10maxModelRequests\x12\"\n" +
-	"\rmax_spend_usd\x18\x13 \x01(\tR\vmaxSpendUsd\"\xc8\x02\n" +
+	"\rmax_spend_usd\x18\x13 \x01(\tR\vmaxSpendUsd\"\xe2\x02\n" +
 	"\x04Cost\x12\x1a\n" +
 	"\brequests\x18\x01 \x01(\x03R\brequests\x12!\n" +
 	"\finput_tokens\x18\x02 \x01(\x03R\vinputTokens\x12#\n" +
@@ -1215,7 +1228,9 @@ const file_koinon_run_v1alpha1_run_proto_rawDesc = "" +
 	"\x12estimated_requests\x18\x06 \x01(\x03R\x11estimatedRequests\x12*\n" +
 	"\x11cache_read_tokens\x18\a \x01(\x03R\x0fcacheReadTokens\x12,\n" +
 	"\x12cache_write_tokens\x18\b \x01(\x03R\x10cacheWriteTokens\x12)\n" +
-	"\x10reasoning_tokens\x18\t \x01(\x03R\x0freasoningTokens\"\xdc\x01\n" +
+	"\x10reasoning_tokens\x18\t \x01(\x03R\x0freasoningTokens\x12\x18\n" +
+	"\asettled\x18\n" +
+	" \x01(\bR\asettled\"\xdc\x01\n" +
 	"\bRunEvent\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x03R\x03seq\x12\x12\n" +

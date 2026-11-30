@@ -98,7 +98,9 @@ SELECT run_id::uuid AS run_id,
        coalesce(sum(reasoning_tokens), 0)::bigint AS reasoning_tokens,
        coalesce(sum(cost_usd), 0)::text AS cost_usd,
        bool_and(priced) AS priced,
-       count(*) FILTER (WHERE estimated)::bigint AS estimated_requests
+       count(*) FILTER (WHERE estimated)::bigint AS estimated_requests,
+       -- Requests whose provider bill is pending: the run's cost is not settled while one exists.
+       count(*) FILTER (WHERE provisional)::bigint AS provisional_requests
 FROM spend_entries
 WHERE org_id = @org_id AND run_id = ANY(@run_ids::uuid[])
 GROUP BY run_id;

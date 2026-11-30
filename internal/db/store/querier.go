@@ -1130,6 +1130,9 @@ type Querier interface {
 	// still be fresh, but the credential behind them is gone, so a repository is not internal through it.
 	// A repository counts only through a reading taken with the connection's current secret (#244).
 	ListOrgCodeHostRepos(ctx context.Context, orgID pgtype.UUID) ([]OrgCodeHostRepo, error)
+	// The reconciled days of every provider of the org from @since (a date), by provider name, newest
+	// day first. A removed provider is left out. Read by the admin API (issue #683).
+	ListOrgCostReconciliations(ctx context.Context, arg ListOrgCostReconciliationsParams) ([]ListOrgCostReconciliationsRow, error)
 	// The org's fetch-trusted host list (ADR 0084 decision 5). Empty for a new org.
 	ListOrgFetchTrustedHosts(ctx context.Context, orgID pgtype.UUID) ([]OrgFetchTrustedHost, error)
 	// Every live org, for control-plane sweeps and workers that then work org by org. The run

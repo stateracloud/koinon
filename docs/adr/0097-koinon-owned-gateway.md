@@ -85,7 +85,7 @@ From the dependency review of 2026-11-06 (Links):
   keys from other headers ([#54](https://github.com/stateracloud/koinon/issues/54)). Key-stage refusals
   carry no do-not-retry marker ([#112](https://github.com/stateracloud/koinon/issues/112)).
 - **Usage Koinon cannot see.** v1.7.0 drops the Anthropic thinking-token split
-  ([#78](https://github.com/stateracloud/koinon/issues/78)), and the log rule that no expression reads a
+  ([#1464](https://github.com/stateracloud/koinon/issues/1464)), and the log rule that no expression reads a
   response body means Koinon cannot read it itself.
 - **MCP sign-in and the passport sit on open upstream bugs.** Per-target outbound auth (#3583) and the
   500-instead-of-401 on token exchange (#3907) are open upstream, and both ADR 0073 and ADR 0096 need a
@@ -713,9 +713,9 @@ Note (maintainer decision 2026-11-08, #374): the agentgateway config helpers dup
   v0.2.
 - **#112** (do-not-retry markers): the suite records today's markers in step 1; both paths' markers are
   Koinon's in step 2. Moves to v0.2.
-- **#78** (thinking-token split): an expected failure in the suite from step 1; fixed by an upstream
+- **#78, now #1464** (thinking-token split): an expected failure in the suite from step 1; fixed by an upstream
   release that passes the case, or in step 2 by Koinon's parser. Moves to v0.2 unless upstream fixes it
-  first. Built (#78): Koinon's model path records the split in the ledger; the agentgateway driver keeps
+  first. Built (#1464): Koinon's model path records the split in the ledger; the agentgateway driver keeps
   the gap.
 - **#238** (upstream registry outage): step 1, as above; unchanged by the later steps while the
   agentgateway driver lives.
