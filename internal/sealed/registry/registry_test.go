@@ -113,7 +113,10 @@ func scan(g Gomega, root, pkgPath, typeName, skip string) map[string]ref {
 			return err
 		}
 		switch d.Name() {
-		case ".git", "node_modules", "gen", "secretstore", "testdata", skip:
+		case ".git", "node_modules", "gen", "secretstore", "testdata":
+			return filepath.SkipDir
+		}
+		if rel, _ := filepath.Rel(root, dir); rel == filepath.Join("internal", skip) || rel == filepath.Join("internal", "sealed", skip) {
 			return filepath.SkipDir
 		}
 		files, err := parseDir(fset, dir)

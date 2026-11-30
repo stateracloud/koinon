@@ -46,7 +46,7 @@ a trace. Tests caught only some of these.
    under a KEK), `Rewrite` (walk the rows, one transaction and one row lock each, for rewrap and reencrypt), `Read`
    (walk without a lock, for verify), `Orgs` (orgs with a value sealed under a KEK) and `Forget` (mark the values of one
    org lost). The Set never opens or seals: the caller passes the function that does. A failed row is recorded and the
-   walk goes on; a row that was deleted or cleared during the walk, and a v2 envelope (ADR 0097), are skipped.
+   walk goes on. When the walk cannot list the rows of a column, it records one failure and stops; a row that was deleted or cleared during the walk, and a v2 envelope (ADR 0097), are skipped.
 4. **The checks move from lists to the registry.** `sealed.NewSet` refuses a name that is not a plain SQL identifier, a
    column listed twice, and a column with no `Lost` rule. The registry tests fail for a declared column that is not
    listed, for a `secretstore.Binding` in the code that names an unlisted column, and for an org-owned column other than
@@ -55,7 +55,7 @@ a trace. Tests caught only some of these.
 5. **Facts that stay.** The behaviour of the key commands, the audit events, the `lost` map of the `keys.forget` event and
    the column order do not change. Saved work has no `Secrets`: it is files, not a credential. The platform trace
    destination is a platform column (one row, no org): the router does not scrub it.
-6. **`keyset` is a separate package.** The key set, its stores and the key-admin and audit code that `koinon-api serve`
+6. **`keyset` is a separate package** (delivered by #833, in a later pull request). The key set, its stores and the key-admin and audit code that `koinon-api serve`
    uses move from `internal/keyscli` to `internal/keyset`. The commands stay in `keyscli`.
 
 ## Alternatives considered
