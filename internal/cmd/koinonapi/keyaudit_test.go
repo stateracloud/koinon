@@ -18,7 +18,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
@@ -35,7 +35,7 @@ var _ = Describe("koinon-api's key events", func() {
 			Data:       map[string][]byte{"value": []byte("koinon_test_not-a-real-secret")},
 		}
 		if labelled {
-			s.Labels = map[string]string{keyscli.GeneratedLabel: "true"}
+			s.Labels = map[string]string{keyset.GeneratedLabel: "true"}
 		}
 		return s
 	}
@@ -62,7 +62,7 @@ var _ = Describe("koinon-api's key events", func() {
 			Data:       map[string][]byte{"kek-20261107-aaaa": secretstore.EncodeKey(raw), secretstore.ActiveFile: []byte("kek-20261107-aaaa")},
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		keyAud.keySet = keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
+		keyAud.keySet = keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
 	})
 
 	It("records a generated key as keys.generated under koinon-api:keys", func(ctx SpecContext) {
@@ -130,7 +130,7 @@ var _ = Describe("koinon-api's key events", func() {
 		copy(raw, "koinon_test_not-a-real-kek-dir")
 		Expect(os.WriteFile(filepath.Join(dir, "kek-20261107-dddd"), secretstore.EncodeKey(raw), 0o600)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, secretstore.ActiveFile), []byte("kek-20261107-dddd"), 0o600)).To(Succeed())
-		keyAud.keySet = keyscli.DirStore{Dir: dir}
+		keyAud.keySet = keyset.DirStore{Dir: dir}
 		_, err := kube.CoreV1().Secrets(ns).Create(ctx, secretOf("koinon-saved-work", "uid-1", false), metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		m := mark(ctx)
@@ -282,13 +282,13 @@ var _ = Describe("koinon-api's key events", func() {
 		It("write one keys.generated for the new KEK and no keys.observed", func(ctx SpecContext) {
 			fresh := fake.NewClientset()
 			mirror := fake.NewClientset()
-			store := keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}
+			store := keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}
 			a := newKeyAudit(keyAud.pool, fresh, ns, "", "koinon-kek", "koinon-saved-work")
 			a.keySet = store
 			// The second replica's start-up check reads the mirror: the fake clientset holds its lock
 			// while a reactor runs.
 			b := newKeyAudit(keyAud.pool, mirror, ns, "", "koinon-kek", "koinon-saved-work")
-			b.keySet = keyscli.KubeStore{Client: mirror, Namespace: ns, Name: "koinon-kek"}
+			b.keySet = keyset.KubeStore{Client: mirror, Namespace: ns, Name: "koinon-kek"}
 
 			observed := make(chan error, 1)
 			var once sync.Once

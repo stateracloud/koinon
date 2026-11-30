@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli_test
+package keyset_test
 
 import (
 	"bytes"
@@ -29,7 +29,7 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/remoteagents"
@@ -47,8 +47,8 @@ var _ = Describe("koinon-api keys forget", func() {
 	var (
 		nextKEK string
 		kube    *fake.Clientset
-		ks      keyscli.KubeStore
-		tool    *keyscli.Tool
+		ks      keyset.KubeStore
+		tool    *keyset.Tool
 		out     *bytes.Buffer
 		now     time.Time
 		// lostKey is the lost KEK's bytes, for a spec that restores it from "escrow".
@@ -168,10 +168,10 @@ var _ = Describe("koinon-api keys forget", func() {
 			Data:       map[string][]byte{lostKEK: secretstore.EncodeKey(lostKey), "active": []byte(lostKEK)},
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		ks = keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
+		ks = keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
 		out = &bytes.Buffer{}
 		nextKEK = freshKEK("n")
-		tool = &keyscli.Tool{Pool: pool, Store: ks, Out: out, Now: func() time.Time { return now }, ProbeTimeout: 5 * time.Second, ProbePoll: 10 * time.Millisecond}
+		tool = &keyset.Tool{Pool: pool, Store: ks, Out: out, Now: func() time.Time { return now }, ProbeTimeout: 5 * time.Second, ProbePoll: 10 * time.Millisecond}
 		freeStorage()
 	})
 
@@ -339,7 +339,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			kind, id, actor string
 			summary         []byte
 		}
-		rows, err := pool.Query(ctx, `SELECT org_id, actor_kind, actor_id, target_id, summary FROM audit_events WHERE action = $1 AND org_id IN ($2, $3) ORDER BY org_id`, keyscli.ForgetAction, org, other)
+		rows, err := pool.Query(ctx, `SELECT org_id, actor_kind, actor_id, target_id, summary FROM audit_events WHERE action = $1 AND org_id IN ($2, $3) ORDER BY org_id`, keyset.ForgetAction, org, other)
 		Expect(err).NotTo(HaveOccurred())
 		var events []event
 		for rows.Next() {
@@ -377,7 +377,7 @@ var _ = Describe("koinon-api keys forget", func() {
 		var platformSummary []byte
 		var kind, actorID string
 		Expect(pool.QueryRow(ctx, `SELECT actor_kind, actor_id, summary FROM install_audit_events WHERE action = $1 AND target_id = $2 ORDER BY chain_seq DESC LIMIT 1`,
-			keyscli.ForgetAction, lostKEK).Scan(&kind, &actorID, &platformSummary)).To(Succeed())
+			keyset.ForgetAction, lostKEK).Scan(&kind, &actorID, &platformSummary)).To(Succeed())
 		Expect(kind).To(Equal(audit.KindCLI))
 		Expect(actorID).To(Equal("keys forget"))
 		Expect(string(platformSummary)).To(ContainSubstring("platformTraceDestination"))
@@ -410,7 +410,7 @@ var _ = Describe("koinon-api keys forget", func() {
 				got = append(got, action)
 			}
 			Expect(rows.Err()).NotTo(HaveOccurred())
-			Expect(got).To(Equal([]string{keyscli.ActionObserved, keyscli.ForgetAction}))
+			Expect(got).To(Equal([]string{keyset.ActionObserved, keyset.ForgetAction}))
 		})
 
 		It("holds the key events' advisory lock from before the first change, the orgs' included", func(ctx SpecContext) {
@@ -458,9 +458,9 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(tool.Forget(ctx, lostKEK)).To(MatchError(And(
 				ContainSubstring("platform trace destination"), ContainSubstring("platform update refused"))))
 
-			Expect(keyEventsSince(ctx, mark)).To(ConsistOf(HaveField("Action", keyscli.ActionObserved)), "the keys.observed it found is kept")
+			Expect(keyEventsSince(ctx, mark)).To(ConsistOf(HaveField("Action", keyset.ActionObserved)), "the keys.observed it found is kept")
 			var forgets int
-			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM install_audit_events WHERE chain_seq > $1 AND action = $2`, mark, keyscli.ForgetAction).Scan(&forgets)).To(Succeed())
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM install_audit_events WHERE chain_seq > $1 AND action = $2`, mark, keyset.ForgetAction).Scan(&forgets)).To(Succeed())
 			Expect(forgets).To(BeZero(), "no keys.forget without its change")
 			var after []byte
 			var lostAt *time.Time
@@ -670,8 +670,8 @@ var _ = Describe("koinon-api keys forget", func() {
 		// chains of orgs.
 		forgetEvents := func(ctx SpecContext, mark int64, orgs ...pgtype.UUID) (install, org int) {
 			GinkgoHelper()
-			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM install_audit_events WHERE chain_seq > $1 AND action = $2`, mark, keyscli.ForgetAction).Scan(&install)).To(Succeed())
-			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = $1 AND org_id = ANY($2)`, keyscli.ForgetAction, orgs).Scan(&org)).To(Succeed())
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM install_audit_events WHERE chain_seq > $1 AND action = $2`, mark, keyset.ForgetAction).Scan(&install)).To(Succeed())
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = $1 AND org_id = ANY($2)`, keyset.ForgetAction, orgs).Scan(&org)).To(Succeed())
 			return install, org
 		}
 
@@ -739,7 +739,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(err).NotTo(HaveOccurred())
 			count := func() (n int) {
 				Expect(pool.QueryRow(ctx, `SELECT count(*) FROM install_audit_events WHERE action = $1 AND target_id = $2 AND actor_kind = 'cli'`,
-					keyscli.ForgetAction, lostKEK).Scan(&n)).To(Succeed())
+					keyset.ForgetAction, lostKEK).Scan(&n)).To(Succeed())
 				return n
 			}
 			before := count()
@@ -770,10 +770,10 @@ var _ = Describe("koinon-api keys forget", func() {
 			admin, err := secretstore.NewKeyAdminWrappers(secretstoretest.BoundOnlyUnset, kms)
 			Expect(err).NotTo(HaveOccurred())
 			admin = admin.WithInstallID(secretstore.StaticInstallID(secretstoretest.InstallA))
-			adminStore := keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
-			probe := func(ctx context.Context, id string) (bool, error) { return keyscli.AddableID(ctx, pool, id) }
-			job := func(add string, recovery bool, used func(context.Context, string) (bool, error)) keyscli.KeyAdmin {
-				return keyscli.KeyAdmin{Store: adminStore, AddID: add, ActivateIfNoActive: recovery, UsedID: used, Out: out, Now: func() time.Time { return now }}
+			adminStore := keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
+			probe := func(ctx context.Context, id string) (bool, error) { return keyset.AddableID(ctx, pool, id) }
+			job := func(add string, recovery bool, used func(context.Context, string) (bool, error)) keyset.KeyAdmin {
+				return keyset.KeyAdmin{Store: adminStore, AddID: add, ActivateIfNoActive: recovery, UsedID: used, Out: out, Now: func() time.Time { return now }}
 			}
 			snapshot := func() map[string][]byte {
 				sec, err := kube.CoreV1().Secrets(ns).Get(ctx, "koinon-kek", metav1.GetOptions{})
@@ -794,7 +794,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(kms.Wraps()).To(BeZero(), "nothing was wrapped")
 
 			By("keys add fails closed without a database")
-			Expect((&keyscli.Tool{Store: ks, Out: out, Now: func() time.Time { return now }}).Add(ctx, addedKEK)).To(MatchError(ContainSubstring("check that KEK ID")))
+			Expect((&keyset.Tool{Store: ks, Out: out, Now: func() time.Time { return now }}).Add(ctx, addedKEK)).To(MatchError(ContainSubstring("check that KEK ID")))
 			Expect(snapshot()).To(Equal(before))
 
 			By("an unused ID still adds")
@@ -820,10 +820,10 @@ var _ = Describe("koinon-api keys forget", func() {
 			admin, err := secretstore.NewKeyAdminWrappers(secretstoretest.BoundOnlyUnset, kms)
 			Expect(err).NotTo(HaveOccurred())
 			admin = admin.WithInstallID(secretstore.StaticInstallID(secretstoretest.InstallA))
-			adminStore := keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
-			probe := func(ctx context.Context, id string) (bool, error) { return keyscli.AddableID(ctx, pool, id) }
-			job := func(recovery bool) keyscli.KeyAdmin {
-				return keyscli.KeyAdmin{Store: adminStore, AddID: retiredID, ActivateIfNoActive: recovery, UsedID: probe, Out: out, Now: func() time.Time { return now }}
+			adminStore := keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
+			probe := func(ctx context.Context, id string) (bool, error) { return keyset.AddableID(ctx, pool, id) }
+			job := func(recovery bool) keyset.KeyAdmin {
+				return keyset.KeyAdmin{Store: adminStore, AddID: retiredID, ActivateIfNoActive: recovery, UsedID: probe, Out: out, Now: func() time.Time { return now }}
 			}
 			snapshot := func() map[string][]byte {
 				sec, err := kube.CoreV1().Secrets(ns).Get(ctx, "koinon-kek", metav1.GetOptions{})
@@ -869,7 +869,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			tool.Yes = true
 			Expect(tool.Forget(ctx, forgotten)).To(Succeed())
 			Expect(usedID(ctx, pool, forgotten)).To(BeFalse(), "no envelope carries it")
-			retired, err := keyscli.RetiredID(ctx, pool, forgotten)
+			retired, err := keyset.RetiredID(ctx, pool, forgotten)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(retired).To(BeFalse(), "no keys.retire event")
 
@@ -877,10 +877,10 @@ var _ = Describe("koinon-api keys forget", func() {
 			admin, err := secretstore.NewKeyAdminWrappers(secretstoretest.BoundOnlyUnset, kms)
 			Expect(err).NotTo(HaveOccurred())
 			admin = admin.WithInstallID(secretstore.StaticInstallID(secretstoretest.InstallA))
-			adminStore := keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
-			probe := func(ctx context.Context, id string) (bool, error) { return keyscli.AddableID(ctx, pool, id) }
-			job := func(recovery bool) keyscli.KeyAdmin {
-				return keyscli.KeyAdmin{Store: adminStore, AddID: forgotten, ActivateIfNoActive: recovery, UsedID: probe, Out: out, Now: func() time.Time { return now }}
+			adminStore := keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
+			probe := func(ctx context.Context, id string) (bool, error) { return keyset.AddableID(ctx, pool, id) }
+			job := func(recovery bool) keyset.KeyAdmin {
+				return keyset.KeyAdmin{Store: adminStore, AddID: forgotten, ActivateIfNoActive: recovery, UsedID: probe, Out: out, Now: func() time.Time { return now }}
 			}
 			snapshot := func() map[string][]byte {
 				sec, err := kube.CoreV1().Secrets(ns).Get(ctx, "koinon-kek", metav1.GetOptions{})
@@ -954,7 +954,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			admin, err := secretstore.NewKeyAdminWrappers(secretstoretest.BoundOnlyUnset, kms)
 			Expect(err).NotTo(HaveOccurred())
 			admin = admin.WithInstallID(secretstore.StaticInstallID(secretstoretest.InstallA))
-			ks = keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
+			ks = keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
 
 			By("it refuses the ID of another removed KEK that still seals a value and is not the active one")
 			const otherRemoved = "kek-20251201-eeee"
@@ -965,9 +965,9 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(err).NotTo(HaveOccurred())
 			before, err := kube.CoreV1().Secrets(ns).Get(ctx, "koinon-kek", metav1.GetOptions{})
 			Expect(err).NotTo(HaveOccurred())
-			Expect((keyscli.KeyAdmin{
+			Expect((keyset.KeyAdmin{
 				Store: ks, AddID: otherRemoved, ActivateIfNoActive: true, Out: out,
-				UsedID: func(ctx context.Context, id string) (bool, error) { return keyscli.AddableID(ctx, pool, id) }, Now: func() time.Time { return now },
+				UsedID: func(ctx context.Context, id string) (bool, error) { return keyset.AddableID(ctx, pool, id) }, Now: func() time.Time { return now },
 			}).Run(ctx)).To(MatchError(ContainSubstring("seals values in the database")))
 			after, err := kube.CoreV1().Secrets(ns).Get(ctx, "koinon-kek", metav1.GetOptions{})
 			Expect(err).NotTo(HaveOccurred())
@@ -979,16 +979,16 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			By("with a new ID the recovery goes through")
-			Expect((keyscli.KeyAdmin{
+			Expect((keyset.KeyAdmin{
 				Store: ks, AddID: nextKEK, ActivateIfNoActive: true, Out: out,
-				UsedID: func(ctx context.Context, id string) (bool, error) { return keyscli.AddableID(ctx, pool, id) }, Now: func() time.Time { return now },
+				UsedID: func(ctx context.Context, id string) (bool, error) { return keyset.AddableID(ctx, pool, id) }, Now: func() time.Time { return now },
 			}).Run(ctx)).To(Succeed())
 			set, err := ks.Load(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(set.Active).To(Equal(nextKEK))
 
 			By("keys status and keys forget now run")
-			tool = &keyscli.Tool{Pool: pool, Store: ks, Out: out, Now: func() time.Time { return now }, Yes: true, ProbeTimeout: 5 * time.Second, ProbePoll: 10 * time.Millisecond}
+			tool = &keyset.Tool{Pool: pool, Store: ks, Out: out, Now: func() time.Time { return now }, Yes: true, ProbeTimeout: 5 * time.Second, ProbePoll: 10 * time.Millisecond}
 			Expect(tool.Status(ctx)).To(Succeed())
 			Expect(tool.Forget(ctx, lostKEK)).To(Succeed())
 			Expect(usage(ctx)).To(BeEmpty())
