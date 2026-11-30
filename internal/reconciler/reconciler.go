@@ -1935,6 +1935,11 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 				if execution.NoCapacity(err) {
 					return r.holdForWorkerRoom(ctx, w, stopped, hash, err)
 				}
+				// Another failure: clear a wait reason left by an earlier pass, so the badge does not stay.
+				stopped.Reason = ""
+				if rerr := r.record(ctx, w, stopped, hash, err.Error()); rerr != nil {
+					r.log.Warn("could not record the failed start", append(w.logAttrs(), "err", rerr)...)
+				}
 				return err
 			}
 			r.log.Info("started sandbox for a run", w.logAttrs()...)

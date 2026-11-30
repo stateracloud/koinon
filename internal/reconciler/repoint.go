@@ -59,7 +59,9 @@ func (r *Reconciler) repoint(ctx context.Context, w *work, ws string, spec execu
 		sb.NewSnapshot = sb.Phase == execution.PhaseReady // a running sandbox was suspended (sync) before the repoint
 		if execution.NoCapacity(err) {
 			// No worker has room for the resume: a wait, not a failure (ADR 0020 amendment 2026-11-30).
-			return true, r.holdForWorkerRoom(ctx, w, sb, hash, err)
+			held := sb
+			held.Phase = execution.PhaseSuspended // the repoint suspended the actor
+			return true, r.holdForWorkerRoom(ctx, w, held, hash, err)
 		}
 		r.log.Warn("the sandbox was repointed and did not resume", append(w.logAttrs(), "err", err)...)
 		return true, r.record(ctx, w, sb, hash, "repointed to the new spec; the resume did not work yet")

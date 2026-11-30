@@ -29,6 +29,9 @@ const (
 // the only writer of the row and of this reason; it clears with the next record of the sandbox.
 const NoWorkerRoomReason = "NoWorkerRoom"
 
+// noWorkerRoomLower is NoWorkerRoomReason as ClassifySandboxWait compares it (lowercase).
+const noWorkerRoomLower = "noworkerroom"
+
 // WaitCauses lists every cause, for pre-initialising metric labels.
 var WaitCauses = []SandboxWaitCause{WaitCauseImagePull, WaitCauseAdmission, WaitCauseNoNodes, WaitCauseCrashLoop, WaitCauseContainerCreate, WaitCauseUnknown}
 
@@ -62,7 +65,7 @@ func ClassifySandboxWait(reason, message string) SandboxWaitCause {
 		return WaitCauseImagePull
 	case containsAny(m, admissionText):
 		return WaitCauseAdmission
-	case r == strings.ToLower(NoWorkerRoomReason) || r == "unschedulable" || containsAny(m, noNodesText):
+	case r == noWorkerRoomLower || r == "unschedulable" || containsAny(m, noNodesText):
 		return WaitCauseNoNodes
 	case containsExact(crashLoopReasons, r) || containsAny(m, crashLoopText):
 		return WaitCauseCrashLoop

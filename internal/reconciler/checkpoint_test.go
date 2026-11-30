@@ -5,6 +5,7 @@ package reconciler_test
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -118,6 +119,31 @@ var _ = Describe("Reconciler home checkpoints", func() {
 	sandboxID := func() string {
 		return osg.Sandbox(row(context.Background()).Workspace, names.Sandbox).GetMetadata().GetId()
 	}
+
+	// Issue #1544: the wake for a home backup is a resume too. When no worker has room, the sandbox row says
+	// so, and the stopped sandbox is neither stopped again nor deleted.
+	It("records that it waits for a free worker when the wake for the home backup finds no room", func(ctx SpecContext) {
+		dirtyHome(ctx, org, user, agent.ID)
+		_, err := backend.StopSandbox(ctx, row(ctx).Workspace, names.Sandbox)
+		Expect(err).NotTo(HaveOccurred())
+		stops := osg.Calls("StopSandbox")
+		full := &atomic.Bool{}
+		full.Store(true)
+		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{
+			Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode],
+		}
+		r, err = reconciler.New(pool, &noRoomBackend{Backend: backend, full: full}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		Expect(err).NotTo(HaveOccurred())
+
+		pass(ctx)
+		pass(ctx)
+		got := row(ctx)
+		Expect(got.Reason).To(Equal(execution.NoWorkerRoomReason))
+		Expect(got.Message).To(Equal("waiting for the home backup before recreating the sandbox"), "the gate note stays")
+		Expect(osg.Calls("DeleteSandbox")).To(BeZero())
+		Expect(osg.Calls("StopSandbox")).To(Equal(stops))
+		Expect(open(ctx).Reason).To(Equal(store.CheckpointReasonRecreate), "the backup is still requested")
+	})
 
 	It("keeps the sandbox until its home is backed up, then recreates it with the same home generation", func(ctx SpecContext) {
 		lineage, oldID := row(ctx).HomeGeneration.String, sandboxID()

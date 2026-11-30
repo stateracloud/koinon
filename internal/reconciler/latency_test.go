@@ -301,6 +301,41 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(reasonOf()).To(Equal(""))
 	})
 
+	// Issue #1544: Substrate resumes a new actor inside the create. When no worker has room, the actor exists but
+	// stays stopped: the create is a wait, not a failure, and the next pass starts it (no second create).
+	It("records that it waits for a free worker when the first-boot resume of a create finds no room", func(ctx SpecContext) {
+		full := &atomic.Bool{}
+		full.Store(true)
+		refusing := &noRoomCreator{noRoomBackend: noRoomBackend{Backend: backend, full: full}}
+		var err error
+		r, err = reconciler.New(pool, refusing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		agent := newAgent(ctx, org, user)
+		pass(ctx)
+		var reason, message string
+		Expect(pool.QueryRow(ctx, `SELECT reason, message FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason, &message)).To(Succeed())
+		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
+		Expect(message).To(Equal("waiting for a free worker"))
+		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		var st string
+		Expect(pool.QueryRow(ctx, `SELECT status::text FROM agents WHERE id = $1`, agent.ID).Scan(&st)).To(Succeed())
+		Expect(st).To(Equal("active"))
+		var failed int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE org_id = $1 AND state = 'failed'`, org).Scan(&failed)).To(Succeed())
+		Expect(failed).To(BeZero())
+		var uid pgtype.Text
+		Expect(pool.QueryRow(ctx, `SELECT actor_uid FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&uid)).To(Succeed())
+		Expect(uid.Valid).To(BeFalse(), "no actor UID is written for a sandbox that did not start")
+
+		By("a pass with room starts the sandbox, without a second create")
+		full.Store(false)
+		pass(ctx)
+		Expect(refusing.creates.Load()).To(BeEquivalentTo(1))
+		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(pool.QueryRow(ctx, `SELECT reason FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason)).To(Succeed())
+		Expect(reason).To(Equal(""))
+	})
+
 	// Issue #1544: a repoint that cannot resume the actor for lack of a worker is the same wait, and the sandbox
 	// that the repoint kept is not deleted.
 	It("records that it waits for a free worker when the resume after a repoint finds no room", func(ctx SpecContext) {
@@ -601,6 +636,25 @@ func (b *noRoomBackend) StartSandbox(ctx context.Context, ws, name string) (exec
 		return execution.Sandbox{}, execution.GRPCError("StartSandbox", status.Error(codes.ResourceExhausted, "no worker has room"))
 	}
 	return b.Backend.StartSandbox(ctx, ws, name)
+}
+
+// noRoomCreator makes the sandbox as Substrate does and, while full is set, leaves it stopped and refuses the
+// first-boot resume of the create with ResourceExhausted.
+type noRoomCreator struct {
+	noRoomBackend
+	creates atomic.Int32
+}
+
+func (b *noRoomCreator) CreateSandbox(ctx context.Context, ws string, spec execution.SandboxSpec) (execution.Sandbox, error) {
+	b.creates.Add(1)
+	sb, err := b.Backend.CreateSandbox(ctx, ws, spec)
+	if err != nil || !b.full.Load() {
+		return sb, err
+	}
+	if _, err := b.Backend.StopSandbox(ctx, ws, sb.Name); err != nil {
+		return execution.Sandbox{}, err
+	}
+	return execution.Sandbox{}, execution.GRPCError("ResumeActor", status.Error(codes.ResourceExhausted, "no worker has room"))
 }
 
 // noRoomRepointer is a Substrate-like backend for one repoint: once changed is set, its spec identity differs
