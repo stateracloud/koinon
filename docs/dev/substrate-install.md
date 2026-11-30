@@ -693,8 +693,9 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
     it has no limits). A microVM sandbox also books 4Mi plus 8Mi for each GiB of its memory limit. A sandbox starts
     only on a worker with free capacity in every dimension.
   - There is no queue in Substrate and no autoscaling: `workerPool.replicas` is a fixed count. When no worker has
-    room, Substrate refuses the sandbox ("no worker has room"). Koinon then shows the run as waiting for its sandbox,
-    puts it back in the queue, and tries again. A run that waits longer than the sandbox wait cap of the org (1 hour
+    room, Substrate refuses the sandbox ("no worker has room"). Koinon then shows the agent as "Waiting for a free worker"
+    (the API field `sandbox_wait_cause` is `no_nodes`; the lifecycle status does not change), keeps the run in the queue,
+    and tries again each pass. The badge clears when the sandbox starts. A run that waits longer than the sandbox wait cap of the org (1 hour
     by default) fails with the class `sandbox_unavailable`.
   - One worker must fit the largest sandbox that the sizing bounds permit: CPU limit at least
     `sandbox.resources.bounds.cpu.limit.max`, memory limit at least `sandbox.resources.bounds.memory.limit.max` plus

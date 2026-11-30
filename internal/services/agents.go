@@ -18,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/agentresources"
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/execution"
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	templatev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/template/v1alpha1"
 	"github.com/stateracloud/koinon/internal/harness"
@@ -34,8 +35,24 @@ var agentStatusToProto = enumTable[store.AgentStatus, agentv1alpha1.AgentStatus]
 	store.AgentStatusArchived: agentv1alpha1.AgentStatus_AGENT_STATUS_ARCHIVED,
 }
 
-// agentView renders an agent with its latest and active versions.
-func (s *Server) agentView(ctx context.Context, q *store.Queries, a store.Agent, slugs map[pgtype.UUID]string, archived map[pgtype.UUID]pgtype.Timestamptz) (*agentv1alpha1.Agent, error) {
+// sandboxNote is what an agent shows from its sandbox row.
+type sandboxNote struct {
+	ArchivedAt pgtype.Timestamptz
+	Reason     string
+}
+
+// sandboxWaitCause is the wait cause an agent shows (Agent.sandbox_wait_cause) from its sandbox row's reason.
+// An archived agent shows none: its sandbox is not wanted, so nothing waits for it.
+func sandboxWaitCause(a store.Agent, reason string) string {
+	if a.Status == store.AgentStatusArchived {
+		return ""
+	}
+	return string(execution.RowWaitCause(reason))
+}
+
+// agentView renders an agent with its latest and active versions. archived is the sandbox notes of a list of
+// agents (ListAgentSandboxNotes), or nil to read the agent's own row.
+func (s *Server) agentView(ctx context.Context, q *store.Queries, a store.Agent, slugs map[pgtype.UUID]string, archived map[pgtype.UUID]sandboxNote) (*agentv1alpha1.Agent, error) {
 	out := &agentv1alpha1.Agent{
 		Id:               idString(a.ID),
 		OrgId:            idString(a.OrgID),
@@ -61,9 +78,12 @@ func (s *Server) agentView(ctx context.Context, q *store.Queries, a store.Agent,
 		KeepWarmGranted: a.KeepWarm && a.KeepWarmGranted && a.Status == store.AgentStatusActive,
 	}
 	if archived != nil {
-		out.SandboxArchivedAt = tsProto(archived[a.ID])
+		n := archived[a.ID]
+		out.SandboxArchivedAt = tsProto(n.ArchivedAt)
+		out.SandboxWaitCause = sandboxWaitCause(a, n.Reason)
 	} else if sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: a.OrgID, AgentID: a.ID}); err == nil {
 		out.SandboxArchivedAt = tsProto(sb.ArchivedAt)
+		out.SandboxWaitCause = sandboxWaitCause(a, sb.Reason)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}

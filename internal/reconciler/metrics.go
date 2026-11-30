@@ -49,7 +49,9 @@ type Metrics struct {
 	SandboxRepoints       *prometheus.CounterVec
 	// SandboxCreationsHeld counts creations deferred by an org's creation rate (issue #27). No org label (ADR 0023).
 	SandboxCreationsHeld prometheus.Counter
-	AgentsUnhealthy      prometheus.Counter
+	// SandboxWorkerRoomHeld counts passes that found no Substrate worker with room for a sandbox start (issue #1544). No labels (ADR 0023).
+	SandboxWorkerRoomHeld prometheus.Counter
+	AgentsUnhealthy       prometheus.Counter
 	// ObserverErrors counts failures of the sandbox observer (ADR 0078), by reason: forbidden,
 	// not_found or other.
 	ObserverErrors *prometheus.CounterVec
@@ -124,6 +126,9 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		SandboxCreationsHeld: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "koinon_reconciler_sandbox_creations_held_total", Help: "Reconciler passes that deferred a sandbox creation or start (counted per pass, not per sandbox) because the org was at its sandbox creations per minute (issue #27, ADR 0066).",
 		}),
+		SandboxWorkerRoomHeld: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "koinon_reconciler_sandbox_worker_room_held_total", Help: "Reconciler passes that could not start a sandbox because no Substrate worker had room (counted per pass, not per sandbox; issue #1544).",
+		}),
 		AgentsUnhealthy: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "koinon_reconciler_agents_marked_unhealthy_total", Help: "Agents marked unhealthy because their sandbox kept failing.",
 		}),
@@ -185,7 +190,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.PassDuration, m.Passes, m.PassErrors, m.GatewayApply, m.StateRevisions, m.GatewayConfigRejected, m.Sandboxes, m.AgentsHeldBack,
-			m.SandboxRepairs, m.SandboxRepoints, m.SandboxCreationsHeld, m.AgentsUnhealthy, m.ObserverErrors, m.LimitRangeErrors, m.NetworkPolicyErrors, m.GatewayIDMismatch, m.MCPProbesSkipped,
+			m.SandboxRepairs, m.SandboxRepoints, m.SandboxCreationsHeld, m.SandboxWorkerRoomHeld, m.AgentsUnhealthy, m.ObserverErrors, m.LimitRangeErrors, m.NetworkPolicyErrors, m.GatewayIDMismatch, m.MCPProbesSkipped,
 			m.FrontBreakerOpen, m.FrontBreakerTrips, m.AtespacesRecreated, m.LegacyAtespaces)
 	}
 	return m

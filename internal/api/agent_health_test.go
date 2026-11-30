@@ -15,6 +15,7 @@ import (
 	guuid "github.com/google/uuid"
 
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/execution"
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	approvalv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/approval/v1alpha1"
 	taskv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/task/v1alpha1"
@@ -42,6 +43,60 @@ var _ = Describe("agent health and fresh sessions", func() {
 		_, err := e.pool.Exec(ctx, `UPDATE agents SET unhealthy_at = now(), unhealthy_reason = 'stuck three times' WHERE id = $1`, agent.GetId())
 		Expect(err).NotTo(HaveOccurred())
 	}
+
+	// Issue #1544: the reconciler records the wait on the sandbox row; GetAgent and ListAgents show it as
+	// sandbox_wait_cause and leave the lifecycle status alone (ADR 0020 amendment 2026-11-30).
+	Describe("an agent whose sandbox waits for a free worker", func() {
+		setReason := func(ctx SpecContext, reason string) {
+			GinkgoHelper()
+			_, err := e.pool.Exec(ctx, `UPDATE agent_sandboxes SET reason = $2 WHERE agent_id = $1`, agent.GetId(), reason)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		BeforeEach(func(ctx SpecContext) {
+			_, err := e.pool.Exec(ctx, `INSERT INTO org_workspaces (org_id, workspace) VALUES ($1, 'ws-wait')`, org)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = e.pool.Exec(ctx, `INSERT INTO agent_sandboxes (org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name)
+				VALUES ($1, $2, 'ws-wait', 'sb-wait', 'pv-wait', 'key-wait')`, org, agent.GetId())
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("shows the cause on GetAgent and ListAgents, keeps the status active, and clears it with the reason", func(ctx SpecContext) {
+			get := func() *agentv1alpha1.Agent {
+				res, err := owner.agents.GetAgent(ctx, &agentv1alpha1.GetAgentRequest{OrgId: org, AgentId: agent.GetId()})
+				Expect(err).NotTo(HaveOccurred())
+				return res.GetAgent()
+			}
+			list := func() *agentv1alpha1.Agent {
+				res, err := owner.agents.ListAgents(ctx, &agentv1alpha1.ListAgentsRequest{OrgId: org})
+				Expect(err).NotTo(HaveOccurred())
+				for _, a := range res.GetAgents() {
+					if a.GetId() == agent.GetId() {
+						return a
+					}
+				}
+				Fail("the agent is not listed")
+				return nil
+			}
+			Expect(get().GetSandboxWaitCause()).To(BeEmpty())
+
+			setReason(ctx, execution.NoWorkerRoomReason)
+			for _, a := range []*agentv1alpha1.Agent{get(), list()} {
+				Expect(a.GetSandboxWaitCause()).To(Equal("no_nodes"))
+				Expect(a.GetStatus()).To(Equal(agentv1alpha1.AgentStatus_AGENT_STATUS_ACTIVE))
+			}
+
+			setReason(ctx, "")
+			Expect(get().GetSandboxWaitCause()).To(BeEmpty())
+			Expect(list().GetSandboxWaitCause()).To(BeEmpty())
+		})
+
+		It("shows nothing for a reason that is not a wait for a worker", func(ctx SpecContext) {
+			setReason(ctx, "ActorCrashed")
+			res, err := owner.agents.GetAgent(ctx, &agentv1alpha1.GetAgentRequest{OrgId: org, AgentId: agent.GetId()})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.GetAgent().GetSandboxWaitCause()).To(BeEmpty())
+		})
+	})
 
 	Describe("an unhealthy agent", func() {
 		It("takes no new runs: creating a task and sending a message are refused with the reason", func(ctx SpecContext) {
