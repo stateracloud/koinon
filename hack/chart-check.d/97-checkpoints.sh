@@ -21,8 +21,8 @@ secret_key AWS_SECRET_ACCESS_KEY AWS_SECRET_ACCESS_KEY
 secret_key KOINON_CHECKPOINTS_S3_ENDPOINT endpoint
 secret_key KOINON_CHECKPOINTS_S3_REGION region
 has "agentd gets a scratch volume with the size limit" 'sizeLimit: "9Gi"' "${ckpt[@]}" --set checkpoints.scratchSize=9Gi
-# The default holds 2 backups and 1 restore of 4Gi each plus caches (values.yaml).
-has "the default scratch size covers the backups, a restore and the caches" 'sizeLimit: "14Gi"' "${ckpt[@]}"
+# The default holds 2 backups, 1 restore and 1 home export of 4Gi each plus caches (values.yaml).
+has "the default scratch size covers the backups, a restore, an export and the caches" 'sizeLimit: "18Gi"' "${ckpt[@]}"
 agentd_kekenv=$(render --show-only templates/deployments.yaml "${ckpt[@]}" | awk 'BEGIN{RS="\n---\n"} /name: koinon-agentd|component: agentd/ && /KOINON_KEK_DIR/{n++} END{print n+0}')
 [[ $agentd_kekenv == 0 ]] || fail "koinon-agentd must not get KOINON_KEK_DIR (koinon-api hands out the repository passwords, ADR 0054)"
 for mode in default checkpoints; do

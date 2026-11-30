@@ -15,6 +15,7 @@ org it acts in; IDs from another org are not found.
 | --- | --- | --- | --- | --- |
 | ActivateAgent | `koinon.agent.v1alpha1.ActivateAgentRequest` | `koinon.agent.v1alpha1.ActivateAgentResponse` | - | ActivateAgent activates a draft, or moves an active agent to its newer proposed version (ADR 0066), and so approves the grants that version proposes. Admins and owners only. |
 | ArchiveAgent | `koinon.agent.v1alpha1.ArchiveAgentRequest` | `koinon.agent.v1alpha1.ArchiveAgentResponse` | - | ArchiveAgent archives a draft or active agent and cancels its unfinished runs. Admins and owners only. |
+| ArchiveAgentWithoutBackup | `koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest` | `koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse` | - | ArchiveAgentWithoutBackup lets an archived agent's sandbox go on without its final home backup (#1568). With home retention "delete" the archive waits for that backup, and a failed backup keeps it waiting; this one-shot request makes the reconciler delete the sandbox anyway, so the home is lost unless an older checkpoint holds it. Audited. Platform admins only: an org owner or admin is refused. |
 | CreateAgent | `koinon.agent.v1alpha1.CreateAgentRequest` | `koinon.agent.v1alpha1.CreateAgentResponse` | - | CreateAgent creates a draft agent without a template: the "Blank agent" form (ADR 0126 section 5). The definition goes through the checks a template and CreateAgentFromTemplate apply. The result is a draft: it does not run, and its grants and triggers have no effect, until an admin or owner activates it with ActivateAgent (ADR 0020). Its daily spend limit starts at the platform's blank-agent default; admins change it with BudgetService. Audited. Members and above. |
 | CreateAgentFromTemplate | `koinon.agent.v1alpha1.CreateAgentFromTemplateRequest` | `koinon.agent.v1alpha1.CreateAgentFromTemplateResponse` | - | CreateAgentFromTemplate creates a draft agent from a template. Members and above. |
 | GetAgent | `koinon.agent.v1alpha1.GetAgentRequest` | `koinon.agent.v1alpha1.GetAgentResponse` | - | GetAgent returns one agent. Viewers and above. |
@@ -152,6 +153,24 @@ ArchiveAgentRequest names the agent.
 ### Message ArchiveAgentResponse
 
 ArchiveAgentResponse holds the archived agent.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| agent | 1 | `koinon.agent.v1alpha1.Agent` | singular |  |  |
+
+### Message ArchiveAgentWithoutBackupRequest
+
+ArchiveAgentWithoutBackupRequest names an archived agent.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+
+### Message ArchiveAgentWithoutBackupResponse
+
+ArchiveAgentWithoutBackupResponse holds the agent; the request is recorded and the reconciler
+acts on it in its next pass.
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |

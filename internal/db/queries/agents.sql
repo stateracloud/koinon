@@ -269,3 +269,11 @@ SET display_name = @display_name, harness = @harness
 WHERE org_id = @org_id AND id = @id AND status <> 'archived'
   AND (harness = @harness OR active_version_id IS NULL)
 RETURNING *;
+
+-- name: ForceArchiveAgent :one
+-- A platform admin's one-shot request to archive an archived agent without its final home backup
+-- (#1568). No row: the agent is not archived, or the request was already made.
+UPDATE agents
+SET archive_forced_at = now()
+WHERE org_id = @org_id AND id = @id AND status = 'archived' AND archive_forced_at IS NULL
+RETURNING *;

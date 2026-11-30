@@ -523,6 +523,59 @@ func (s *Server) ArchiveAgent(ctx context.Context, req *agentv1alpha1.ArchiveAge
 	return &agentv1alpha1.ArchiveAgentResponse{Agent: out}, nil
 }
 
+// ArchiveAgentWithoutBackup implements AgentService: a platform admin lets the archive of an agent go on
+// without its final home backup (#1568). The reconciler reads the record in its next pass. An org owner or
+// admin is refused: the home may be lost, so the install's operator decides.
+func (s *Server) ArchiveAgentWithoutBackup(ctx context.Context, req *agentv1alpha1.ArchiveAgentWithoutBackupRequest) (*agentv1alpha1.ArchiveAgentWithoutBackupResponse, error) {
+	p, err := requirePlatformAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	org, err := parseID("org_id", req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID("agent_id", req.GetAgentId())
+	if err != nil {
+		return nil, err
+	}
+	var out *agentv1alpha1.Agent
+	err = s.inAuditTx(ctx, func(q *store.Queries, b audit.Batch) error {
+		before, err := q.GetAgent(ctx, store.GetAgentParams{OrgID: org, ID: id})
+		if err != nil {
+			return err
+		}
+		if before.Status != store.AgentStatusArchived {
+			return connect.NewError(connect.CodeFailedPrecondition, "agent is not archived")
+		}
+		a, err := q.ForceArchiveAgent(ctx, store.ForceArchiveAgentParams{OrgID: org, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return connect.NewError(connect.CodeFailedPrecondition, "the archive without a backup was already requested")
+		}
+		if err != nil {
+			return err
+		}
+		out, err = s.agentView(ctx, q, a, nil, nil)
+		if err != nil {
+			return err
+		}
+		b.Org(audit.Event{
+			Org: org, Actor: audit.User(p.UserID), Action: "agent.archive_without_backup", TargetKind: "agent", TargetID: id.String(),
+			Before: map[string]any{"archivedAt": before.ArchivedAt.Time},
+			After:  map[string]any{"archiveWithoutBackup": true},
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, s.dbError(err, "agent")
+	}
+	if err := s.q.NotifyReconciler(ctx, org); err != nil {
+		s.log.Warn("notifying the reconciler after an archive without a backup failed", "err", err)
+	}
+	s.log.Info("archive without a home backup requested", "org", org.String(), "agent", id.String(), "by", p.UserID.String())
+	return &agentv1alpha1.ArchiveAgentWithoutBackupResponse{Agent: out}, nil
+}
+
 var modelSourceProto = map[agentmodel.Source]agentv1alpha1.ModelSource{
 	agentmodel.SourceAgent:      agentv1alpha1.ModelSource_MODEL_SOURCE_AGENT,
 	agentmodel.SourceVersion:    agentv1alpha1.ModelSource_MODEL_SOURCE_VERSION,

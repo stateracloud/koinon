@@ -163,6 +163,9 @@ reconciler:
   resyncInterval: 30s
   # Home volume of an archived agent: delete (with its sandbox) or retain (the stopped sandbox,
   # and so its OpenShell workspace PVC, is kept; its key and provider record are deleted).
+  # Either way the archive waits for a final home checkpoint (checkpoints.enabled). A platform
+  # admin copies a retained or deleted home out of the checkpoint bucket with kubectl exec in the
+  # koinon-agentd pod, without -t: koinon-agentd home export --org <uuid> --agent <uuid> -o - > home.tar (#1568).
   homeRetention: delete
   resources:
     requests: {cpu: 50m, memory: 64Mi}
@@ -783,9 +786,11 @@ checkpoints:
   # Size limit of the emptyDir where koinon-agentd stages a home while it is saved or restored.
   # A home stages up to 4Gi (checkpoint.DefaultLimits); 2 backups and 1 restore run at once
   # (agentd Checkpoints.Concurrency and RestoreConcurrency), plus about 2Gi for kopia's caches:
-  # (2 + 1) * 4Gi + 2Gi. Going over the limit evicts the agentd pod, so lower it only together
-  # with the per-home limit.
-  scratchSize: 14Gi
+  # (2 + 1) * 4Gi + 2Gi, plus one more 4Gi for a "koinon-agentd home export" (it stages one home in
+  # its own directory of this volume): (2 + 1 + 1) * 4Gi + 2Gi. Going over the limit evicts the agentd
+  # pod, so lower it only together with the per-home limit. An export also needs about 512Mi of memory
+  # more in agentd.resources (the same as one backup).
+  scratchSize: 18Gi
 
 # Run-evidence export (#966, ADR 0121). One Job that exports a recorded run's scrubbed evidence (JSON
 # Lines, the same as "koinon-api run-evidence export") to an S3 prefix, so an operator needs no exec
@@ -901,8 +906,8 @@ execution:
     # The automatic clean-up of the atespaces of the old form kw-<16 hex> (issue #1563, ADR 0128 decision 6). It
     # needs the provisioner. The reconciler keeps an old atespace for holdAfter after it first saw no row that names
     # it, and while a run from before that time is not finished. The old actor is the only copy of the home work
-    # since its last complete checkpoint: copy an old home out during the hold (docs/releases/v0.1.md). "0s" deletes
-    # it as soon as no row and no such run needs it; set it only on purpose. The wait after each new reconciler
+    # since its last complete checkpoint: copy an old home out during the hold with `koinon-agentd home export`
+    # (docs/releases/v0.1.md). "0s" deletes it as soon as no row and no such run needs it; set it only on purpose. The wait after each new reconciler
     # leader is agentd.drainDeadlineSeconds plus 60 s.
     legacyCleanup:
       holdAfter: 168h

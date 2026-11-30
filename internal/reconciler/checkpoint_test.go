@@ -153,6 +153,213 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
 	})
 
+	Describe("the archive of an agent (#1568)", func() {
+		archive := func(ctx context.Context) {
+			GinkgoHelper()
+			_, err := q.ArchiveAgent(ctx, store.ArchiveAgentParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		It("waits for the final home backup before it deletes the sandbox", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
+			Expect(open(ctx).Reason).To(Equal(store.CheckpointReasonRecreate))
+			Expect(row(ctx).Message).To(Equal("archived; waiting for the home backup before deleting the sandbox"))
+			Expect(osg.Sandbox(row(ctx).Workspace, names.Sandbox)).NotTo(BeNil())
+
+			finish(ctx, true)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+			pass(ctx)
+			Expect(row(ctx).State).To(Equal(store.SandboxStateDeleted))
+		})
+
+		It("waits for the final home backup before it stops a retained sandbox", func(ctx SpecContext) {
+			cfg.HomeRetention = reconciler.RetentionRetain
+			var err error
+			r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("StopSandbox")).To(Equal(0))
+			Expect(open(ctx)).NotTo(BeZero())
+
+			finish(ctx, true)
+			pass(ctx)
+			pass(ctx)
+			Expect(row(ctx).State).To(Equal(store.SandboxStateRetained))
+		})
+
+		It("blocks, as a recreation does, when the backup fails, and keeps the sandbox", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			finish(ctx, false)
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
+			Expect(row(ctx).Message).To(ContainSubstring("the home backup failed, so the sandbox is not deleted: S3 said no"))
+		})
+
+		auditCount := func(ctx context.Context, action string) int {
+			GinkgoHelper()
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = $2 AND target_id = $3`, org, action, agent.ID.String()).Scan(&n)).To(Succeed())
+			return n
+		}
+		backupState := func(ctx context.Context) string {
+			GinkgoHelper()
+			var s string
+			Expect(pool.QueryRow(ctx, `SELECT summary->'after'->>'backup' FROM audit_events WHERE org_id = $1 AND action = 'agent.archive_without_final_backup'`, org).Scan(&s)).To(Succeed())
+			return s
+		}
+
+		It("retain: goes on when the final backup failed, audits it and does not mark the agent unhealthy", func(ctx SpecContext) {
+			cfg.HomeRetention = reconciler.RetentionRetain
+			var err error
+			r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			finish(ctx, false)
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("StopSandbox")).To(Equal(1))
+			Expect(row(ctx).State).To(Equal(store.SandboxStateRetained))
+			Expect(auditCount(ctx, "agent.archive_without_final_backup")).To(Equal(1))
+			var note string
+			Expect(pool.QueryRow(ctx, `SELECT summary->'after'->>'note' FROM audit_events WHERE org_id = $1 AND action = 'agent.archive_without_final_backup'`, org).Scan(&note)).To(Succeed())
+			Expect(note).To(Equal("the home has no complete checkpoint"))
+			Expect(backupState(ctx)).To(Equal("none"))
+			got, err := q.GetAgent(ctx, store.GetAgentParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.UnhealthyAt.Valid).To(BeFalse())
+		})
+
+		It("delete: waits when the final backup failed, and shows the reason", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			finish(ctx, false)
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
+			Expect(row(ctx).Message).To(ContainSubstring("S3 said no"))
+			Expect(auditCount(ctx, "agent.archive_without_final_backup")).To(BeZero())
+		})
+
+		It("delete: goes on after a platform admin forced the archive, and audits it", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			finish(ctx, false)
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
+
+			_, err := q.ForceArchiveAgent(ctx, store.ForceArchiveAgentParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+			pass(ctx)
+			Expect(row(ctx).State).To(Equal(store.SandboxStateDeleted))
+			Expect(auditCount(ctx, "agent.archive_without_final_backup")).To(Equal(1))
+			Expect(backupState(ctx)).To(Equal("none"))
+		})
+
+		It("forced: records a backup that completed meanwhile as fresh, and goes on at once", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			cp := finish(ctx, true)
+			_, err := q.ForceArchiveAgent(ctx, store.ForceArchiveAgentParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+			Expect(backupState(ctx)).To(Equal("fresh"))
+			var newest, note string
+			Expect(pool.QueryRow(ctx, `SELECT summary->'after'->>'newest_checkpoint', summary->'after'->>'note' FROM audit_events WHERE org_id = $1 AND action = 'agent.archive_without_final_backup'`, org).Scan(&newest, &note)).To(Succeed())
+			Expect(newest).To(Equal(cp.ID.String()))
+			Expect(note).To(ContainSubstring("is as new as the home"))
+		})
+
+		It("forced: records an older backup as stale, with its time, and goes on at once", func(ctx SpecContext) {
+			_, err := q.RequestHomeCheckpoint(ctx, store.RequestHomeCheckpointParams{
+				OrgID: org, AgentID: agent.ID, Reason: store.CheckpointReasonHourly, SandboxID: sandboxID(), Generation: row(ctx).HomeGeneration.String,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			cp := finish(ctx, true)
+			// The home is written after that backup.
+			_, err = pool.Exec(ctx, `UPDATE agent_sandboxes SET home_dirtied_at = now() + interval '1 hour' WHERE org_id = $1 AND agent_id = $2`, org, agent.ID)
+			Expect(err).NotTo(HaveOccurred())
+			archive(ctx)
+			_, err = q.ForceArchiveAgent(ctx, store.ForceArchiveAgentParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+			Expect(backupState(ctx)).To(Equal("stale"))
+			var at, note string
+			Expect(pool.QueryRow(ctx, `SELECT summary->'after'->>'newest_checkpoint_at', summary->'after'->>'note' FROM audit_events WHERE org_id = $1 AND action = 'agent.archive_without_final_backup'`, org).Scan(&at, &note)).To(Succeed())
+			Expect(at).To(Equal(cp.FinishedAt.Time.UTC().Format(time.RFC3339)))
+			Expect(note).To(ContainSubstring("older than the home"))
+		})
+
+		It("goes on at once for an ephemeral agent: it takes no checkpoints", func(ctx SpecContext) {
+			eph := newAgentWithConfig(ctx, org, user, `{"instructions":"help","ephemeral":true}`)
+			// An ephemeral agent's sandbox belongs to a task: a queued run asks for one.
+			queueRun(ctx, org, user, eph.ID)
+			pass(ctx)
+			pass(ctx)
+			ephRow := func() store.AgentSandbox {
+				GinkgoHelper()
+				sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: org, AgentID: eph.ID})
+				Expect(err).NotTo(HaveOccurred())
+				return sb
+			}
+			Expect(osg.Sandbox(ephRow().Workspace, ephRow().SandboxName)).NotTo(BeNil())
+			deletes := osg.Calls("DeleteSandbox")
+			// A harness wrote the home: a checkpointed agent would now wait for a final backup.
+			_, err := pool.Exec(ctx, `UPDATE agent_sandboxes SET home_dirtied_at = now() WHERE org_id = $1 AND agent_id = $2`, org, eph.ID)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = q.ArchiveAgent(ctx, store.ArchiveAgentParams{OrgID: org, ID: eph.ID})
+			Expect(err).NotTo(HaveOccurred())
+
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(deletes + 1))
+			_, err = q.GetOpenHomeCheckpoint(ctx, store.GetOpenHomeCheckpointParams{OrgID: org, AgentID: eph.ID})
+			Expect(err).To(HaveOccurred(), "no request is filed")
+			pass(ctx)
+			Expect(ephRow().State).To(Equal(store.SandboxStateDeleted))
+		})
+
+		It("goes on at once for an agent with no checkpointing", func(ctx SpecContext) {
+			cfg.Checkpoints = false
+			var err error
+			r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+			_, err = q.GetOpenHomeCheckpoint(ctx, store.GetOpenHomeCheckpointParams{OrgID: org, AgentID: agent.ID})
+			Expect(err).To(HaveOccurred(), "no request is filed")
+		})
+
+		It("goes on at once for a sandbox no harness wrote in", func(ctx SpecContext) {
+			archive(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+		})
+	})
+
 	It("starts at most MaxRecreatesPerPass home checkpoints at once after a supervisor change", func(ctx SpecContext) {
 		sup := &fakeSupervisor{image: "ghcr.io/nvidia/openshell/supervisor:0.1.5"}
 		cfg.Supervisor = sup
