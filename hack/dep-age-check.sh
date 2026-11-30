@@ -266,6 +266,14 @@ check_image() { # check_image <name[:tag]@sha256:digest | name:tag>
 		return 0
 		;;
 	esac
+	# The harness base images are this repository's own build (#1578). Their inputs are checked on their own:
+	# the Ubuntu base image above, and the snapshot id, which is a date. Their timestamps are the snapshot date.
+	case "$name" in
+	ghcr.io/stateracloud/koinon/harness-base | ghcr.io/stateracloud/koinon/harness-base-fetch)
+		echo "SKIP    image ${ref:0:70} (own build, inputs are checked)"
+		return 0
+		;;
+	esac
 	rest=${digest:-${tag:-latest}}
 	if ! idx=$(image_manifest "$host" "$repo" "$rest") || ! jq -e . >/dev/null 2>&1 <<<"$idx"; then
 		report "image $ref" unknown "$host: manifest not readable anonymously"

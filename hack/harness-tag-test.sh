@@ -94,6 +94,22 @@ fb 2 "" "mirror.example.invalid/x@$pin" demo "a Dockerfile without a pinned ARG 
 fb 2 "" "mirror.example.invalid/x@$pin" nosuch "an unknown harness: exit 2"
 fb 2 "" "" "" "no harness: usage, exit 2"
 
+# HARNESS_FETCH_BASE (#1578): the same grammar and the digest of the Dockerfile's ARG FETCH_BASE= line.
+printf 'ARG BASE=registry.example.invalid/base/a@%s\nARG FETCH_BASE=registry.example.invalid/base/b@%s\n' "$pin" "$pin" >harnesses/pinned/Dockerfile
+ff() { # <want rc> <want stdout> <HARNESS_FETCH_BASE> <description>
+  local rc=0 out
+  out=$(HARNESS_FETCH_BASE=$3 hack/harness-base.sh pinned 2>/dev/null) || rc=$?
+  if [[ $rc != "$1" || $out != "$2" ]]; then
+    printf 'FAIL: harness-base: %s\n  want rc=%s out=%q\n  got  rc=%s out=%q\n' "$4" "$1" "$2" "$rc" "$out" >&2
+    fail=1
+  else
+    echo "ok: harness-base: $4"
+  fi
+}
+ff 0 $'--build-arg\nFETCH_BASE=mirror.example.invalid/b@'"$pin" "mirror.example.invalid/b@$pin" "HARNESS_FETCH_BASE through a mirror"
+ff 1 "" "mirror.example.invalid/b@sha256:$(printf '%064d' 9)" "HARNESS_FETCH_BASE with another digest is refused"
+ff 1 "" "mirror.example.invalid/b" "HARNESS_FETCH_BASE without a digest is refused"
+
 # hack/probe-tag.sh (#482): the probe image's tag is a pure function of hack/spike/probe and the harness's
 # ARG BASE= line, so the e2e can pull the image harness-publish pushed and run no apt step.
 cd "$tmp"

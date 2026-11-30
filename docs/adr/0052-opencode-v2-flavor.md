@@ -258,3 +258,10 @@ The OpenCode flavor moves from 2.2.0 to **2.2.6** (`@opencode/cli-linux-x64` and
 read; nothing in them changes a decision above. The workarounds and source references in this ADR
 and in `flavors/opencode/README.md` were measured on 2.2.0 and stay worded as 2.2.0 until the flavor
 e2e (`test/flavors`) has re-measured them.
+
+## Note 2026-11-30: the apt layer is a base image (#1578)
+
+The apt packages of the OpenCode image (the `UBUNTU_SNAPSHOT` pins, `ca-bootstrap` and the `dl` stage's curl) moved
+to the signed base image `ghcr.io/stateracloud/koinon/harness-base`, which the Dockerfile pins by digest. See the
+amendment of 2026-11-30 in [0035](0035-v01-flavors.md). Nothing else in this ADR changes. The supply chain gets one
+more checked input (the base digest, with its cosign signature) and loses one network dependency.

@@ -9,15 +9,19 @@
 # env=GITHUB_TOKEN; CI passes its token, #145). Without it they are anonymous. It is never an ARG
 # or ENV and no layer keeps it.
 
-# Plain Ubuntu 24.04 (ADR 0035, amendment 2026-11-20, #1182): the official Docker Hub image, multi-arch
-# index digest of the tag noble-20260917 (published 2026-09-17), read from the registry on 2026-11-20.
-ARG BASE=docker.io/library/ubuntu:noble-20260917@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
-
-# Every apt package and the bootstrap CA .deb come from one Ubuntu snapshot (snapshot.ubuntu.com), so a
-# build on any day gets the same versions. Global, so the stages that need it redeclare it
-# (`ARG UBUNTU_SNAPSHOT`). hack/ubuntu-snapshot-bump.sh moves this line, the apt pins and the
-# ca-bootstrap checksum together. Bump it on purpose to take security updates.
-ARG UBUNTU_SNAPSHOT=20261027T000000Z
+# The apt base (ADR 0035, amendment 2026-11-30; #1578): plain Ubuntu 24.04 and every apt package of this
+# image, installed once from one snapshot.ubuntu.com snapshot into harnesses/base/Dockerfile. It is
+# pushed to GHCR only when that Dockerfile changes, signed with cosign, and pinned here by digest. This
+# build never calls snapshot.ubuntu.com or any other Ubuntu host. `hack/harness-apt-base.sh pin` writes
+# the three lines below together; `hack/harness-apt-base.sh check` fails when they drift from
+# harnesses/base/Dockerfile, and `make harness-base-verify` checks the cosign signature.
+#   BASE           the runtime target: the packages of this image
+#   FETCH_BASE     the same plus curl, for the `dl` stage that downloads release assets (never in the image)
+#   BASE_SNAPSHOT  the Ubuntu snapshot both were built from; the build fails if the image says another
+# PENDING: the all-zero digests are not published yet (hack/harness-apt-base.sh check --strict refuses them).
+ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:0000000000000000000000000000000000000000000000000000000000000000
+ARG BASE_SNAPSHOT=20261027T000000Z
 
 # OpenCode 2.2.6 (ADR 0052) is the compiled glibc build that npm's @opencode/cli package installs
 # as an optional dependency (@opencode/cli-linux-<arch>). The sha256 values below were computed
@@ -42,22 +46,6 @@ RUN tar -xzf /tmp/opencode.tgz -C /tmp package/bin/opencode \
  && install -m 0755 /tmp/package/bin/opencode /opencode \
  && /opencode --version | grep -qx 'opencode v2.2.6'
 
-# Plain Ubuntu has no CA bundle, which the snapshot's HTTPS needs (#1577). No apt call reaches the
-# live archive: BuildKit's ADD fetches the pinned ca-certificates .deb (arch:all, one file for both
-# platforms) from the snapshot with the builder's own CAs and checks its sha256, and dpkg-deb
-# unpacks it. The sha256 comes from the Packages index that hack/ubuntu-snapshot-bump.sh verified
-# against the signed InRelease, and the script moves it with the snapshot and the pin. The bundle is
-# the Mozilla roots the package ships, concatenated. Stages `dl` and the final image use it to reach
-# the snapshot; the final image's pinned ca-certificates then regenerates it.
-FROM ${BASE} AS ca-bootstrap
-ARG UBUNTU_SNAPSHOT
-ADD --checksum=sha256:8a0a754aaafed72cc8efb8c1731808133284a84fbfc76a4fcc73fce9e01b4187 \
-    https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_20260816ubuntu0.24.04.1_all.deb /tmp/ca-certificates.deb
-RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
- && mkdir -p /out \
- && cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt \
- && grep -q 'BEGIN CERTIFICATE' /out/ca-certificates.crt
-
 # Data and code tools for the agent (ADR 0052, amendment 2026-10-28): small release binaries, one
 # fetch stage per architecture like OpenCode's. Each sha256 is the GitHub release asset's `digest`
 # (release API, checked 2026-10-28), and the assets were also hashed locally; yq's value matches
@@ -69,20 +57,10 @@ RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
 #   ast-grep 0.51.0   MIT                glibc build; `sg` is left out, it would shadow /usr/bin/sg
 #   DuckDB CLI 2.0.0  MIT                glibc build; reached through the koinon-duckdb wrapper
 # The downloader for the GitHub release assets below (harnesses/common/koinon-fetch): curl with the
-# build's optional github_token secret (#145), then a sha256sum check against the pin. The base has
-# no curl or CA bundle; this stage takes the bundle from ca-bootstrap and curl from the Ubuntu
-# snapshot (no live archive call, #1577). It never reaches the final image, so its apt state does
-# not matter to the result.
-FROM ${BASE} AS dl
-ARG UBUNTU_SNAPSHOT
-COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
- && printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$UBUNTU_SNAPSHOT" \
-      > /etc/apt/sources.list.d/koinon-snapshot.sources \
- && { apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o APT::Update::Error-Mode=any update \
-      || { echo "package index update from snapshot.ubuntu.com (snapshot ${UBUNTU_SNAPSHOT}) failed after retries: snapshot.ubuntu.com unreachable or UBUNTU_SNAPSHOT wrong" >&2; exit 1; }; } \
- && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends ca-certificates curl \
- && rm -rf /var/lib/apt/lists/*
+# build's optional github_token secret (#145), then a sha256sum check against the pin. The fetch base
+# is the apt base plus curl and the CA bundle (harnesses/base/Dockerfile): no apt call and no Ubuntu
+# host in this build (#1578). It never reaches the final image.
+FROM ${FETCH_BASE} AS dl
 # "common" is a named build context (--build-context common=harnesses/common), not a stage
 # hadolint ignore=DL3022
 COPY --from=common --chmod=0755 koinon-fetch /usr/local/bin/koinon-fetch
@@ -164,13 +142,10 @@ RUN set -eux; \
     rg_v=$(/out/bin/rg --version | head -1); case $rg_v in 'ripgrep 15.2.0'*) ;; *) echo "rg: $rg_v"; exit 1 ;; esac; \
     /out/libexec/duckdb -c 'SELECT version()' | grep -q 'v2\.0\.0'
 
-# Every apt package comes from one Ubuntu snapshot (snapshot.ubuntu.com), so a build on any day
-# gets the same versions; the base is pinned by digest, and `apt-get upgrade` brings its packages to the snapshot. Bump UBUNTU_SNAPSHOT on purpose to take
-# security updates, and the versions below with it (apt-cache policy shows the candidate).
-# apt's own --snapshot flag is not used: it leaves the arm64 mirror (ports.ubuntu.com), which has
-# no snapshots, unchanged. The snapshot service serves both architectures under /ubuntu/.
+# The final image starts FROM the apt base: every apt package of the image is already in it, pinned by
+# its digest (see the top of this file). No apt step runs here.
 FROM ${BASE}
-ARG UBUNTU_SNAPSHOT
+ARG BASE_SNAPSHOT
 # Our own labels (#1182). These replace any label of the base image. The release
 # script sets the version, revision and source labels on top (hack/release-harness.sh). The licenses
 # label points to the notices: the image holds Apache-2.0 and MIT code, Ubuntu packages under many
@@ -180,35 +155,11 @@ LABEL org.opencontainers.image.title="Koinon OpenCode harness" \
       org.opencontainers.image.description="OpenCode driven over ACP by koinon-agentd, on Ubuntu 24.04 (Koinon sandbox harness image)." \
       org.opencontainers.image.version="dev" \
       org.opencontainers.image.licenses="LicenseRef-koinon-image-notices"
-COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-# git for the repository the agent works on, ca-certificates for TLS through the OpenShell proxy. The
-# data tools: jq, sqlite3, poppler-utils (pdftotext, pdfinfo; GPL, shipped unmodified from Ubuntu
-# like git and bash), file, tree, unzip, zstd and xz-utils; python3 is the standard library only
-# (python-is-python3 adds `python`). No pip: the packages that carry it (python3-pip,
-# python3-venv) are not installed and --no-install-recommends keeps it that way. Components:
-# everything is main except tree (universe). Versions are the snapshot's candidates.
-RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
- && printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$UBUNTU_SNAPSHOT" \
-      > /etc/apt/sources.list.d/koinon-snapshot.sources \
- && { apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o APT::Update::Error-Mode=any update \
-      || { echo "package index update from snapshot.ubuntu.com (snapshot ${UBUNTU_SNAPSHOT}) failed after retries: most likely the snapshot mirror is unreachable; otherwise check UBUNTU_SNAPSHOT and the archive keyring" >&2; exit 1; }; } \
- && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 upgrade -y \
- && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-      ca-certificates=20260816ubuntu0.24.04.1 \
-      git=1:2.43.0-1ubuntu7.4 \
-      jq=1.7.1-3ubuntu0.24.04.2 \
-      sqlite3=3.45.1-1ubuntu2.8 \
-      poppler-utils=24.02.0-1ubuntu9.11 \
-      file=1:5.45-3build1 \
-      tree=2.1.1-2ubuntu3.24.04.2 \
-      unzip=6.0-28ubuntu4.1 \
-      zstd=1.5.5+dfsg2-2build1.1 \
-      xz-utils=5.6.1+really5.4.5-1ubuntu0.4 \
-      python3=3.12.3-0ubuntu2.1 \
-      python-is-python3=3.11.4-1 \
- && rm -rf /var/lib/apt/lists/* \
-      /var/log/apt/* /var/log/dpkg.log /var/log/alternatives.log \
-      /var/cache/ldconfig/aux-cache /var/cache/debconf/*-old
+# The base carries git, jq, sqlite3, poppler-utils, file, tree, unzip, zstd, xz-utils, python3 and
+# python-is-python3 at the versions of harnesses/base/Dockerfile, and no pip. The build fails when the
+# base was built from another snapshot than the one this file names.
+RUN [ "$(cat /etc/koinon/ubuntu-snapshot)" = "$BASE_SNAPSHOT" ] \
+ || { echo "the base image was built from snapshot $(cat /etc/koinon/ubuntu-snapshot), but BASE_SNAPSHOT is ${BASE_SNAPSHOT}: re-pin with hack/harness-apt-base.sh pin" >&2; exit 1; }
 # The commit time (#176): useradd writes it into /etc/shadow instead of the current day. It is
 # declared here, after the apt layer: a declared ARG is part of the cache key of every later RUN, so
 # declaring it earlier would make a build with another epoch miss the cached apt install.
@@ -246,6 +197,7 @@ COPY --chmod=0644 doc/THIRD_PARTY_NOTICES.md /usr/share/doc/koinon-tools/THIRD_P
 # the one Ubuntu snapshot the image was built from; the check below fails the build if any of the
 # packages Koinon knows are (L)GPL stop appearing in that full list.
 RUN set -eux; \
+    UBUNTU_SNAPSHOT=$(cat /etc/koinon/ubuntu-snapshot); \
     { \
       printf 'This is the written offer Koinon makes, under GPL-2.0 section 3(b) / GPL-3.0 section\n'; \
       printf '6(b) and the equivalent LGPL sections, for the complete corresponding source of every\n'; \

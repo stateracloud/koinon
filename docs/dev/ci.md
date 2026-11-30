@@ -915,8 +915,9 @@ call with no paging; anything else fails the gate), and also accepts a green `me
 
 ## Ubuntu snapshot bump (issue 33)
 
-The OpenCode harness image installs its apt packages at exact versions from one `snapshot.ubuntu.com`
-ID (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/opencode/Dockerfile`). The
+The OpenCode harness image gets its apt packages at exact versions from one `snapshot.ubuntu.com` ID, through
+its base image (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/base/Dockerfile`, #1578; see
+[docs/dev/images.md](images.md#3-apt-from-a-signed-base-image-not-from-the-network)). The
 `ubuntu-snapshot` workflow (`.github/workflows/ubuntu-snapshot.yml`, Mondays and `workflow_dispatch`;
 it arrives in a follow-up pull request, so until then the script is run by hand) keeps them current with `hack/ubuntu-snapshot-bump.sh`:
 
@@ -929,7 +930,8 @@ it arrives in a follow-up pull request, so until then the script is run by hand)
   (`dpkg --compare-versions`), and fails when amd64 and arm64 differ or a pin would go backwards.
   `--check` exits 10 when a pin changes, or when the `ca-bootstrap` `ADD` of the ca-certificates .deb
   does not match the ca-certificates pin (#1577). `--write` edits only the snapshot ARG, the changed
-  pins, the URL and `--checksum` of that `ADD`, and the snapshot ID in `harnesses/opencode/README.md`.
+  pins, the URL and `--checksum` of that `ADD`, and the snapshot ID in `harnesses/opencode/README.md`. It edits
+  `harnesses/base/Dockerfile`, which no build of a harness image reads at build time.
 - Unpinned dependencies count too. Most of the image's security surface is not in the pin list
   (python3.12 behind python3, curl and expat behind git, oniguruma behind jq): apt takes those from
   whatever snapshot the ARG names. The script resolves the dependency closure of the pins (Depends and
@@ -945,7 +947,11 @@ it arrives in a follow-up pull request, so until then the script is run by hand)
   `propose` (`contents: write`, `pull-requests: write`) applies it on a fresh checkout, commits as
   `github-actions[bot]` with a `Signed-off-by` (DCO), force-updates only `bot/ubuntu-snapshot`
   (a guard refuses any other ref) and opens or updates one draft pull request with `GITHUB_TOKEN`.
-  It never touches the base image digest, and it never merges.
+  It never merges. A change to `harnesses/base/Dockerfile` makes the `harness-base` workflow publish and sign the
+  new base image from `main` (`hack/harness-apt-base.sh publish`), and then a commit moves the digests in
+  `harnesses/opencode/Dockerfile` (`hack/harness-apt-base.sh pin`). CI runs
+  `hack/harness-apt-base.sh check --strict`, which refuses a pin that is still the placeholder, a harness
+  `Dockerfile` with an apt step and a pin that does not match `BASE_SNAPSHOT`.
 
 Setting (an owner's): Settings, Actions, General, "Allow GitHub Actions to create and approve pull
 requests" must be on for `gh pr create` to work (nothing is auto-approved).

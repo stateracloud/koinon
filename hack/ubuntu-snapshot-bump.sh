@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Ubuntu snapshot bump (issue 33): moves UBUNTU_SNAPSHOT and the exact apt pins of the OpenCode harness
-# image (harnesses/opencode/Dockerfile) to the newest versions of a snapshot.ubuntu.com snapshot.
+# Ubuntu snapshot bump (issue 33): moves UBUNTU_SNAPSHOT and the exact apt pins of the harness apt base
+# image (harnesses/base/Dockerfile, #1578) to the newest versions of a snapshot.ubuntu.com snapshot. A bump
+# needs a new base image: hack/harness-apt-base.sh publish builds and signs it, and pin points the harness
+# Dockerfile (harnesses/opencode/Dockerfile) at it. Until then hack/harness-apt-base.sh check fails.
 #
 # What it does
 #   1. Picks the snapshot ID: midnight UTC of (today - 3 days), YYYYMMDDT000000Z. A snapshot ID
@@ -53,7 +55,7 @@
 #   --snapshot ID        use this snapshot instead of today-3d (refused when younger than 3 days)
 #   --today YYYY-MM-DD   treat this day (00:00 UTC) as now (tests)
 #   --base-url URL|DIR   snapshot root, <base>/<ID>/dists/... (default https://snapshot.ubuntu.com/ubuntu)
-#   --dockerfile FILE    default harnesses/opencode/Dockerfile
+#   --dockerfile FILE    default harnesses/base/Dockerfile
 #   --readme FILE        default harnesses/opencode/README.md
 #   --keyring FILE       archive keyring for gpgv      --no-gpg   skip the signature check (says so)
 #   --signer FPR         accept only this primary key fingerprint (repeatable; default ARCHIVE_SIGNERS)
@@ -364,7 +366,7 @@ ARCHIVE_SIGNERS=(790BC7277767219C42C86F933B4FE6ACC0B21F32 F6ECB3762474EDA9D21B70
 signers=()
 
 mode='' snapshot_arg='' today='' base='https://snapshot.ubuntu.com/ubuntu'
-dockerfile=harnesses/opencode/Dockerfile readme=harnesses/opencode/README.md
+dockerfile=harnesses/base/Dockerfile readme=harnesses/opencode/README.md
 keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg no_gpg=0 usn_dir='' usn_commit='' report=''
 while (($#)); do
 	case $1 in

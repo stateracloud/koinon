@@ -140,10 +140,19 @@ harness_secret     = $(if $(GITHUB_TOKEN),--secret id=github_token$(comma)env=GI
 # HARNESS_BASE=<ref>@sha256:<digest> builds on that base image instead of the Dockerfile's `ARG BASE=`
 # default (#200), for example the same image through a registry mirror. It must carry the digest the
 # Dockerfile pins: hack/harness-base.sh checks it and prints the --build-arg (nothing when unset).
+# HARNESS_FETCH_BASE=<ref>@sha256:<digest> does the same for the `ARG FETCH_BASE=` line (#1578).
 HARNESS_BASE      ?= $(FLAVOR_BASE)
 export HARNESS_BASE
+export HARNESS_FETCH_BASE
 
 HARNESSES          := opencode
+
+# The hermetic apt base of the harness images (#1578): checks the pin in harnesses/opencode/Dockerfile and its
+# cosign signature (needs cosign and network access to ghcr.io; `check` alone needs neither).
+.PHONY: harness-base-verify
+harness-base-verify: ## Check the harness base image pin: Dockerfile consistency and the cosign signature
+	hack/harness-apt-base.sh check --strict
+	hack/harness-apt-base.sh verify
 
 .PHONY: harness-opencode
 harness-opencode: ## Build the OpenCode harness image (koinon/sandbox:dev-<hash>; HARNESS_BASE=<ref@digest> to set the base)

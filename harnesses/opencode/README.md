@@ -459,10 +459,14 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   archives carry no bundled third-party notices; those live upstream (DuckDB: `third_party/` and
   `LICENSE` in github.com/duckdb/duckdb at v2.0.0; ast-grep's crate licences ship in
   `THIRD_PARTY_NOTICES.md`). Every apt package comes from one
-  `snapshot.ubuntu.com` snapshot (`UBUNTU_SNAPSHOT` in the Dockerfile) at an exact version, so a
-  rebuild gives the same packages; bump both on purpose to take security updates. The base has no
-  CA bundle, so a throwaway stage borrows one over HTTP for the snapshot's HTTPS (apt checks the
-  indexes against the Ubuntu archive keyring either way) and only that file is copied.
+  `snapshot.ubuntu.com` snapshot at an exact version (`UBUNTU_SNAPSHOT` in `harnesses/base/Dockerfile`), so a
+  rebuild gives the same packages. This Dockerfile has no apt step (#1578): it starts from the base image
+  `ghcr.io/stateracloud/koinon/harness-base`, which holds the apt layer, is signed with cosign and is pinned by
+  digest in `ARG BASE` (and `harness-base-fetch` in `ARG FETCH_BASE`, for the download stages). No build of this
+  image calls `snapshot.ubuntu.com`. The base takes a security update when `UBUNTU_SNAPSHOT` and the pins in
+  `harnesses/base/Dockerfile` change on purpose, the `harness-base` workflow publishes the new image, and
+  `hack/harness-apt-base.sh pin` moves both digests here. `ARG BASE_SNAPSHOT` must equal the snapshot of the base,
+  and the build checks it.
 - **OpenCode and Bun (#63).** The npm tarball holds only `package.json` (MIT) and the compiled
   binary, with no `LICENSE` file, so OpenCode's MIT text is fetched from the tagged source
   (`v2.2.6`) the same way as yq's, ast-grep's and DuckDB's. The binary itself is a static Bun
@@ -481,7 +485,7 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   6(b) is generated at build time from the versions `dpkg-query` reports for every installed package
   (so it cannot name a version the image does not actually carry) and shipped at
   `/usr/share/doc/koinon-tools/GPL-SOURCE-OFFER.txt`; it names `snapshot.ubuntu.com` under the
-  snapshot ID below as the exact source (`apt source` against that snapshot) and offers to provide
+  snapshot ID of the base image (`/etc/koinon/ubuntu-snapshot`) as the exact source (`apt source` against that snapshot) and offers to provide
   it another way if that snapshot is unreachable. The build fails if any of the four packages above is
   missing from the offer.
 - **Rust tool dependency notices (#63).** ripgrep, fd and ast-grep are Rust binaries. Their own
