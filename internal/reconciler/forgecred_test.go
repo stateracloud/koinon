@@ -270,6 +270,67 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		Expect(row.Failure).To(ContainSubstring("no key source for gateway credentials"))
 	})
 
+	Describe("the host patterns of the agent environment spec (ADR 0129, #616)", func() {
+		envRoutes := func(agent pgtype.UUID) []route.Route {
+			GinkgoHelper()
+			var out []route.Route
+			for _, rt := range mg.last().EgressRoutes {
+				if rt.Agent == execution.UUIDString(agent.Bytes) && strings.Contains(rt.Name, "/env-") {
+					out = append(out, rt)
+				}
+			}
+			return out
+		}
+		entry := func(ctx SpecContext, org, agent pgtype.UUID, state, value string) {
+			GinkgoHelper()
+			_, err := q.InsertAgentEnvironmentEntry(ctx, store.InsertAgentEnvironmentEntryParams{
+				OrgID: org, AgentID: agent, Kind: "network", Source: "request", State: state, Value: []byte(value), Scope: "agent",
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		It("serves an active pattern as a route of that agent, with no credential, and nothing for a pending or denied one", func(ctx SpecContext) {
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			org, agent := readAgent(ctx)
+			entry(ctx, org, agent, "active", `{"host":"*"}`)
+			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
+			entry(ctx, org, agent, "pending", `{"host":"*.pending.example.org"}`)
+			entry(ctx, org, agent, "denied", `{"host":"*.denied.example.org"}`)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+
+			rs := envRoutes(agent)
+			Expect(rs).To(HaveLen(2))
+			hosts := []string{rs[0].HostPattern + rs[0].Host, rs[1].HostPattern + rs[1].Host}
+			Expect(hosts).To(ConsistOf("*", "pypi.org"))
+			for _, rt := range rs {
+				Expect(rt.Credential).To(BeEmpty())
+				Expect(rt.Org).NotTo(BeEmpty())
+			}
+			By("the agent's forge routes and credential are unchanged")
+			Expect(credOf(agent)).To(HaveLen(1))
+		})
+
+		It("closes the patterns, and only them, on a row the policy never saw", func(ctx SpecContext) {
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			org, agent := readAgent(ctx)
+			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
+			entry(ctx, org, agent, "active", `{"host":"169.254.169.254"}`)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(envRoutes(agent)).To(BeEmpty())
+			Expect(credOf(agent)).To(HaveLen(1))
+		})
+
+		It("drops the patterns when the agent's level is off", func(ctx SpecContext) {
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			org, agent := readAgent(ctx)
+			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
+			_, err := q.SetAgentEnvironmentLevel(ctx, store.SetAgentEnvironmentLevelParams{OrgID: org, ID: agent, Level: "off"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(envRoutes(agent)).To(BeEmpty())
+		})
+	})
+
 	Describe("the record that koinon-agentd waits on before the harness starts (#1086 part C2)", func() {
 		forgeRow := func(ctx SpecContext, org, agent pgtype.UUID) (store.GetGatewayAgentForgeRow, error) {
 			return q.GetGatewayAgentForge(ctx, store.GetGatewayAgentForgeParams{OrgID: org, AgentID: agent})

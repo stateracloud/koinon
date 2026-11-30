@@ -1315,6 +1315,7 @@ func (r *Reconciler) prepare(ctx context.Context, org store.ListOrgsToReconcileR
 			w.tools = ToolGrants(cfg, r.cfg.ToolServers)
 		}
 		w.egress, w.forge, w.forgeFile, w.forgeErr = r.agentEgress(ctx, w)
+		w.egress = r.withEnvironmentRoutes(ctx, w, w.egress)
 		key, material, err := r.ensureKey(ctx, w)
 		if err != nil {
 			w.keyErr = err
