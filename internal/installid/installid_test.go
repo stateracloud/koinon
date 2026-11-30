@@ -4,6 +4,9 @@ package installid_test
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,6 +17,10 @@ import (
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
+
+// roleSeq makes role names unique: roles belong to the whole server, and specs share one under
+// KOINON_PGTEST_DSN.
+var roleSeq atomic.Int64
 
 var _ = Describe("the install ID", func() {
 	open := func(ctx SpecContext, dsn string) *pgxpool.Pool {
@@ -169,22 +176,28 @@ var _ = Describe("the install ID", func() {
 	Describe("waiting as a login role", func() {
 		const password = "koinon_test_not-a-real-password"
 		// asRole makes a login role without grants on a migrated database and returns a pool for it.
-		asRole := func(ctx SpecContext) (admin, role *pgxpool.Pool) {
+		asRole := func(ctx SpecContext) (admin, role *pgxpool.Pool, name string) {
 			GinkgoHelper()
 			admin = pgtest.Start(ctx)
-			_, err := admin.Exec(ctx, `CREATE ROLE waiter LOGIN PASSWORD '`+password+`'`)
+			name = fmt.Sprintf("installid_waiter_%d_%d", os.Getpid(), roleSeq.Add(1))
+			_, err := admin.Exec(ctx, `CREATE ROLE `+name+` LOGIN PASSWORD '`+password+`'`)
 			Expect(err).NotTo(HaveOccurred())
+			// Registered after pgtest.Start, so it runs while the admin pool is still open.
+			DeferCleanup(func(ctx SpecContext) {
+				_, _ = admin.Exec(ctx, `DROP OWNED BY `+name)
+				_, _ = admin.Exec(ctx, `DROP ROLE IF EXISTS `+name)
+			})
 			cfg, err := pgxpool.ParseConfig(admin.Config().ConnString())
 			Expect(err).NotTo(HaveOccurred())
-			cfg.ConnConfig.User, cfg.ConnConfig.Password = "waiter", password
+			cfg.ConnConfig.User, cfg.ConnConfig.Password = name, password
 			role, err = pgxpool.NewWithConfig(ctx, cfg)
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(role.Close)
-			return admin, role
+			return admin, role, name
 		}
 
 		It("waits for the grants while the tables exist, then returns the install ID", func(ctx SpecContext) {
-			admin, role := asRole(ctx)
+			admin, role, name := asRole(ctx)
 			want, err := installid.Read(ctx, admin)
 			Expect(err).NotTo(HaveOccurred())
 
@@ -201,7 +214,7 @@ var _ = Describe("the install ID", func() {
 			Consistently(got).WithTimeout(300 * time.Millisecond).ShouldNot(Receive())
 
 			By("granting the role the two tables")
-			_, err = admin.Exec(ctx, `GRANT SELECT ON install_identity, kek_bound_only TO waiter`)
+			_, err = admin.Exec(ctx, `GRANT SELECT ON install_identity, kek_bound_only TO `+name)
 			Expect(err).NotTo(HaveOccurred())
 			var r result
 			Eventually(got).WithTimeout(30 * time.Second).Should(Receive(&r))
@@ -210,7 +223,7 @@ var _ = Describe("the install ID", func() {
 		})
 
 		It("gives up with the privilege error when its context ends first", func(ctx SpecContext) {
-			_, role := asRole(ctx)
+			_, role, _ := asRole(ctx)
 			short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 			defer cancel()
 			id, err := installid.Wait(short, role, 20*time.Millisecond)
@@ -219,7 +232,7 @@ var _ = Describe("the install ID", func() {
 		})
 
 		It("returns at once on any other error", func(ctx SpecContext) {
-			_, role := asRole(ctx)
+			_, role, _ := asRole(ctx)
 			role.Close() // a closed pool fails with a non-retryable error
 			start := time.Now()
 			id, err := installid.Wait(ctx, role, time.Minute)
