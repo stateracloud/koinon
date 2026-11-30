@@ -21,7 +21,7 @@ rc() { local r=0; "$@" >"$tmp/out" 2>&1 || r=$?; echo "$r"; }
 da=$(printf 'a%.0s' {1..64}) db=$(printf 'b%.0s' {1..64})
 fresh() { # a tree with the two real Dockerfiles
 	local w
-	w=$(mktemp -d "$tmp/w.XXXXXX")
+	w=$(mktemp -d "$tmp/w.XXXXXX") || exit 1
 	mkdir -p "$w/harnesses/base" "$w/harnesses/opencode"
 	cp "$repo/harnesses/base/Dockerfile" "$w/harnesses/base/"
 	cp "$repo/harnesses/opencode/Dockerfile" "$w/harnesses/opencode/"
