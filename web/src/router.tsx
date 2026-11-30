@@ -9,6 +9,7 @@ import { InboxPage } from '@/pages/inbox-page'
 import { OrgSettingsPage } from '@/pages/org-settings-page'
 import { OverviewPage } from '@/pages/overview-page'
 import { parseInboxTab, type InboxTab } from '@/lib/inbox'
+import { type AgentTab, parseAgentTab } from '@/lib/agent-tab'
 import { parseOverviewTab, type OverviewTab } from '@/lib/overview'
 import { PlatformConsolePage } from '@/pages/platform-console-page'
 import { PlatformLayout } from '@/pages/platform-layout'
@@ -118,7 +119,15 @@ export const agentsRedirectRoute = createRoute({
 export const newAgentRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents/new', component: NewAgentPage })
 export const newBlankAgentRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents/new/blank', component: BlankAgentPage })
 export const newTemplateAgentRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents/new/template/$templateId', component: TemplateAgentPage })
-export const agentRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents/$agentId', component: AgentPage })
+export const agentRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: '/agents/$agentId',
+  validateSearch: (s: Record<string, unknown>): { tab?: AgentTab } => {
+    const tab = parseAgentTab(s.tab)
+    return tab ? { tab } : {}
+  },
+  component: AgentPage,
+})
 
 export const connectionsRoute = createRoute({
   getParentRoute: () => orgRoute,

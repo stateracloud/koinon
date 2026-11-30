@@ -2,6 +2,7 @@
 
 import type { AgentSummary } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { RunState } from '@/gen/koinon/run/v1alpha1/run_pb'
+import { TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 
 /**
@@ -48,4 +49,15 @@ export function agentActivity(a: Pick<AgentSummary, 'unhealthyAt' | 'waitingOnYo
     default:
       return a.runningRuns > 0 ? 'working' : 'idle'
   }
+}
+
+/**
+ * activityFromTasks is the one status of an agent from its tasks (the agent page has no summary): a task waiting on a
+ * person wins, then working, then submitted (the sandbox and harness are starting); else idle.
+ */
+export function activityFromTasks(tasks: readonly { state: TaskState }[]): AgentActivity {
+  if (tasks.some((t) => t.state === TaskState.INPUT_REQUIRED)) return 'waiting-you'
+  if (tasks.some((t) => t.state === TaskState.WORKING)) return 'working'
+  if (tasks.some((t) => t.state === TaskState.SUBMITTED)) return 'starting'
+  return 'idle'
 }

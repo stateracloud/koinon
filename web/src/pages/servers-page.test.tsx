@@ -619,7 +619,7 @@ describe('Servers page', () => {
 
 describe('Agent MCP allowlist', () => {
   it('saves the whole server by default and a limited list of tools when asked', async () => {
-    const calls = setup({ path: '/agents/a-1' })
+    const calls = setup({ path: '/agents/a-1?tab=access' })
     const list = await screen.findByRole('list', { name: 'MCP servers of this agent' })
     expect(screen.getByText(/Ask means a human approves each call/)).toBeInTheDocument()
     expect(within(list).getByText(/issues is unhealthy/)).toBeInTheDocument()
@@ -640,7 +640,7 @@ describe('Agent MCP allowlist', () => {
   })
 
   it('starts from the saved allowances', async () => {
-    setup({ path: '/agents/a-1', allowed: [{ serverId: 's-docs', tools: ['search'] }] })
+    setup({ path: '/agents/a-1?tab=access', allowed: [{ serverId: 's-docs', tools: ['search'] }] })
     const list = await screen.findByRole('list', { name: 'MCP servers of this agent' })
     await waitFor(() => expect(within(list).getByRole('checkbox', { name: /Allow docs/ })).toBeChecked())
     expect(within(list).getByRole('checkbox', { name: 'Limit to some tools' })).toBeChecked()
@@ -649,7 +649,7 @@ describe('Agent MCP allowlist', () => {
   })
 
   it('is not shown to members', async () => {
-    setup({ path: '/agents/a-1', role: OrgRole.MEMBER })
+    setup({ path: '/agents/a-1?tab=access', role: OrgRole.MEMBER })
     await screen.findByRole('heading', { name: 'Helper' })
     expect(screen.queryByText('MCP servers')).not.toBeInTheDocument()
   })

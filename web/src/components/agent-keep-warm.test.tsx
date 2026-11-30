@@ -27,7 +27,7 @@ function setup(role: OrgRole, start: { keepWarm?: boolean; keepWarmGranted?: boo
       },
     })
   })
-  renderApp(transport, '/agents/a-1')
+  renderApp(transport, '/agents/a-1?tab=settings')
   return { sets }
 }
 

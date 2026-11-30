@@ -3,8 +3,10 @@
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { createConnectQueryKey, useMutation, useQuery } from '@connectrpc/connect-query'
 import { useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
+import { AgentActivity, useAgentTasks } from '@/components/agent-activity'
+import { ConfirmAction } from '@/components/confirm-action'
 import { AgentApprovalScopes } from '@/components/agent-approval-scopes'
 import { AgentDraftEdit } from '@/components/agent-draft-edit'
 import { AgentSaveAsTemplate } from '@/components/save-as-template'
@@ -16,7 +18,8 @@ import { AgentRunLimits } from '@/components/agent-run-limits'
 import { AgentSandboxResources } from '@/components/agent-sandbox-resources'
 import { AgentTriggers } from '@/components/agent-triggers'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import { AgentActivityBadge, AgentStatusBadge } from '@/components/status-badge'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { AgentService, AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
@@ -25,7 +28,10 @@ import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_p
 import type { Grant } from '@/gen/koinon/template/v1alpha1/template_pb'
 import { describeError } from '@/lib/api-error'
 import { runLimitsLabel } from '@/lib/cost'
-import { agentStatusLabel, harnessLabel, presetLabel } from '@/lib/labels'
+import { parseAgentTab } from '@/lib/agent-tab'
+import { activityFromTasks } from '@/lib/agent-status'
+import { modelText } from '@/lib/agent-model'
+import { harnessLabel, presetLabel } from '@/lib/labels'
 import { isApprover } from '@/lib/approvals'
 import { useOrg } from '@/lib/org-context'
 
@@ -44,6 +50,13 @@ export function AgentPage() {
   const get = useQuery(AgentService.method.getAgent, { orgId, agentId })
   const who = useQuery(AuthService.method.whoAmI, {})
   const connections = useQuery(ConnectionService.method.listConnections, { orgId })
+  const model = useQuery(AgentService.method.getAgentModel, { orgId, agentId })
+  const { tasks, isPending: tasksPending, error: tasksError } = useAgentTasks(orgId, agentId)
+  const search = route.useSearch()
+  const navigate = useNavigate()
+  const archive = useMutation(AgentService.method.archiveAgent, {
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema: AgentService, cardinality: undefined }) }),
+  })
   const connName = (id: string) => connections.data?.connections.find((c) => c.id === id)?.displayName ?? id
 
   const activate = useMutation(AgentService.method.activateAgent, {
@@ -75,14 +88,59 @@ export function AgentPage() {
   const ownDraft = draft && !wasActive && org.role >= OrgRole.MEMBER && a.createdBy !== '' && a.createdBy === who.data?.user?.id
   const canEditDraft = draft && (isApprover(org.role) || ownDraft)
 
+  // A draft, or a version waiting for activation, is reviewed: its summary and proposed grants stay above the tabs.
+  const reviewing = draft || pendingVersion
+  const grantsInner = (
+    <>
+      <h2 className="font-semibold">{reviewing ? 'Proposed grants' : 'Approved grants'}</h2>
+      {grants.length === 0 ? <p className="text-muted-foreground">None.</p> : grants.map((g, i) => <GrantSummary key={i} grant={g} connectionName={connName} />)}
+    </>
+  )
+  const summary = (
+    <section aria-label="Agent summary" className="bg-card grid gap-2 rounded-lg border p-4 text-sm">
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+        <dt className="text-muted-foreground">Template</dt>
+        <dd>{a.templateSlug || 'none'}</dd>
+        <dt className="text-muted-foreground">Harness</dt>
+        <dd>{harnessLabel(a.harness)}</dd>
+        <dt className="text-muted-foreground">Model</dt>
+        <dd>{a.modelSetting ? `${a.modelSetting} (set on this agent)` : modelText(a.model)}</dd>
+        <dt className="text-muted-foreground">Sandbox</dt>
+        <dd>
+          {a.ephemeral ? 'Ephemeral: fresh sandbox per task, no home' : 'Persistent home'}
+          {a.sandboxArchivedAt && ` (archived ${timestampDate(a.sandboxArchivedAt).toLocaleString()}, restores on next run)`}
+        </dd>
+        <dt className="text-muted-foreground">Version</dt>
+        <dd>
+          {a.latestVersion}
+          {a.activeVersion > 0 && a.activeVersion !== a.latestVersion && ` (active: ${a.activeVersion})`}
+        </dd>
+        {a.runLimits && (
+          <>
+            <dt className="text-muted-foreground">Run limits</dt>
+            <dd>
+              {runLimitsLabel(a.runLimits)} per run
+            </dd>
+          </>
+        )}
+      </dl>
+      {reviewing && grantsInner}
+    </section>
+  )
+
+  const tab = search.tab ?? (draft ? 'instructions' : 'activity')
+
   return (
     <div className="mx-auto grid max-w-3xl gap-4">
       <Link to="/" className="text-muted-foreground text-sm hover:underline">
         ← Agents
       </Link>
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold">{a.displayName}</h1>
-        <Badge variant={draft ? 'outline' : 'secondary'}>{agentStatusLabel(a.status)}</Badge>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-semibold">{a.displayName}</h1>
+          <p className="text-muted-foreground text-sm">{modelText(model.data?.effective || a.model)}</p>
+        </div>
+        {a.status === AgentStatus.ACTIVE ? <AgentActivityBadge activity={a.unhealthyAt ? 'failed' : activityFromTasks(tasks)} /> : <AgentStatusBadge status={a.status} />}
       </div>
       {a.unhealthyAt && (
         <section aria-label="Agent health" className="grid gap-2">
@@ -167,46 +225,60 @@ export function AgentPage() {
           </Link>
         </p>
       )}
-      <section aria-label="Agent summary" className="bg-card grid gap-2 rounded-lg border p-4 text-sm">
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
-          <dt className="text-muted-foreground">Template</dt>
-          <dd>{a.templateSlug || 'none'}</dd>
-          <dt className="text-muted-foreground">Harness</dt>
-          <dd>{harnessLabel(a.harness)}</dd>
-          <dt className="text-muted-foreground">Model</dt>
-          <dd>{a.modelSetting ? `${a.modelSetting} (set on this agent)` : a.model || 'default'}</dd>
-          <dt className="text-muted-foreground">Sandbox</dt>
-          <dd>
-            {a.ephemeral ? 'Ephemeral: fresh sandbox per task, no home' : 'Persistent home'}
-            {a.sandboxArchivedAt && ` (archived ${timestampDate(a.sandboxArchivedAt).toLocaleString()}, restores on next run)`}
-          </dd>
-          <dt className="text-muted-foreground">Version</dt>
-          <dd>
-            {a.latestVersion}
-            {a.activeVersion > 0 && a.activeVersion !== a.latestVersion && ` (active: ${a.activeVersion})`}
-          </dd>
-          {a.runLimits && (
-            <>
-              <dt className="text-muted-foreground">Run limits</dt>
-              <dd>
-                {runLimitsLabel(a.runLimits)} per run
-              </dd>
-            </>
+      {reviewing && summary}
+      <Tabs
+        value={tab}
+        onValueChange={(v) => {
+          const next = parseAgentTab(v)
+          if (next) void navigate({ to: '/agents/$agentId', params: { agentId }, search: { tab: next }, replace: true })
+        }}
+      >
+        <TabsList aria-label="Agent views">
+          <TabsTrigger value="activity">Activity</TabsTrigger>
+          <TabsTrigger value="instructions">Instructions</TabsTrigger>
+          <TabsTrigger value="settings">Settings</TabsTrigger>
+          <TabsTrigger value="access">Access</TabsTrigger>
+        </TabsList>
+        <TabsContent value="activity">
+          <AgentActivity tasks={tasks} isPending={tasksPending} error={tasksError} agentName={a.displayName} />
+        </TabsContent>
+        <TabsContent value="instructions" className="grid gap-4">
+          <AgentDraftEdit agent={a} canEdit={canEditDraft} />
+          {org.role >= OrgRole.MEMBER && a.status !== AgentStatus.ARCHIVED && <AgentSaveAsTemplate agent={a} />}
+        </TabsContent>
+        <TabsContent value="settings" className="grid gap-4">
+          {!reviewing && summary}
+          {isApprover(org.role) && <AgentModel agent={a} />}
+          {isApprover(org.role) && <AgentSandboxResources agent={a} />}
+          {isApprover(org.role) && <AgentKeepWarm agent={a} />}
+          {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentRunLimits agent={a} />}
+          {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentContinuationLimits agent={a} />}
+          <AgentTriggers agent={a} canEdit={isApprover(org.role)} />
+          {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && (
+            <section aria-label="Danger zone" className="border-destructive/50 grid gap-2 rounded-lg border p-4 text-sm">
+              <h2 className="text-danger font-semibold">Danger zone</h2>
+              <p className="text-muted-foreground">Archiving stops the agent and cancels its unfinished runs. An archived agent cannot be restored.</p>
+              <div>
+                <ConfirmAction
+                  label="Archive agent"
+                  subject={a.displayName}
+                  consequence={`${a.displayName} stops and its unfinished runs are canceled. This cannot be undone.`}
+                  confirmLabel="Archive agent"
+                  onConfirm={async () => {
+                    await archive.mutateAsync({ orgId, agentId: a.id })
+                    void navigate({ to: '/' })
+                  }}
+                />
+              </div>
+            </section>
           )}
-        </dl>
-        <h2 className="mt-2 font-semibold">{draft || pendingVersion ? 'Proposed grants' : 'Approved grants'}</h2>
-        {grants.length === 0 ? <p className="text-muted-foreground">None.</p> : grants.map((g, i) => <GrantSummary key={i} grant={g} connectionName={connName} />)}
-      </section>
-      {canEditDraft && <AgentDraftEdit agent={a} />}
-      {isApprover(org.role) && <AgentModel agent={a} />}
-      {isApprover(org.role) && <AgentSandboxResources agent={a} />}
-      {isApprover(org.role) && <AgentKeepWarm agent={a} />}
-      {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentRunLimits agent={a} />}
-      {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentContinuationLimits agent={a} />}
-      <AgentTriggers agent={a} canEdit={isApprover(org.role)} />
-      {!draft && <AgentApprovalScopes agentId={a.id} canRevoke={isApprover(org.role)} />}
-      {isApprover(org.role) && <AgentMcpServers agentId={a.id} />}
-      {org.role >= OrgRole.MEMBER && a.status !== AgentStatus.ARCHIVED && <AgentSaveAsTemplate agent={a} />}
+        </TabsContent>
+        <TabsContent value="access" className="grid gap-4">
+          <section aria-label="Grants" className="bg-card grid gap-2 rounded-lg border p-4 text-sm">{grantsInner}</section>
+          {!draft && <AgentApprovalScopes agentId={a.id} canRevoke={isApprover(org.role)} />}
+          {isApprover(org.role) && <AgentMcpServers agentId={a.id} />}
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

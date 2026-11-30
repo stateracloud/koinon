@@ -11,10 +11,13 @@ import { ApprovalScopeSchema, ApprovalService, ScopeKind, type RevokeApprovalSco
 import { AuthService, OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { BudgetService, type SetAgentContinuationLimitsRequest, type SetAgentRunLimitsRequest } from '@/gen/koinon/budget/v1alpha1/budget_pb'
 import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_pb'
+import { CostSchema } from '@/gen/koinon/run/v1alpha1/run_pb'
+import { TaskSchema, TaskService, TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean } = {}) {
+function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; tab?: string; tasks?: { id: string; title: string; agentId: string; state: TaskState; usd?: string }[]; instructions?: string } = {}) {
   const resumes: ResumeAgentRequest[] = []
+  const archives: { agentId: string }[] = []
   const revokes: RevokeApprovalScopeRequest[] = []
   let scopes = opts.scopes
     ? [
@@ -43,6 +46,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       id: 'a-1',
       orgId,
       displayName: 'Repo helper',
+      instructions: opts.instructions ?? '',
       status,
       latestVersion: 2,
       activeVersion: opts.draft ? 1 : 2,
@@ -69,6 +73,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
   const transport = createRouterTransport(({ service }) => {
     service(AuthService, { whoAmI: () => whoAmI({ role: opts.role }) })
     service(ConnectionService, { listConnections: () => ({ connections: [] }) })
+    service(TaskService, { listTasks: () => ({ tasks: (opts.tasks ?? []).map((t) => create(TaskSchema, { ...t, orgId, cost: create(CostSchema, { usd: t.usd ?? '0.50', priced: true }) })) }) })
     service(BudgetService, {
       getAgentContinuationLimits: () => ({ limits: contView() }),
       setAgentContinuationLimits: (req) => {
@@ -94,6 +99,12 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
     })
     service(AgentService, {
       getAgent: () => ({ agent: current() }),
+      getAgentModel: () => ({ effective: 'claude-sonnet-5-5' }),
+      archiveAgent: (req) => {
+        archives.push({ agentId: req.agentId })
+        status = AgentStatus.ARCHIVED
+        return { agent: current() }
+      },
       resumeAgent: (req) => {
         resumes.push(req)
         if (opts.resumeFails) throw new ConnectError('the agent is not unhealthy', Code.FailedPrecondition)
@@ -107,8 +118,8 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       },
     })
   })
-  renderApp(transport, '/agents/a-1')
-  return { resumes, activates, revokes, runLimitSets, contSets }
+  renderApp(transport, `/agents/a-1?tab=${opts.tab ?? 'settings'}`)
+  return { archives, resumes, activates, revokes, runLimitSets, contSets }
 }
 
 describe('AgentPage unhealthy', () => {
@@ -196,7 +207,7 @@ describe('AgentPage activation', () => {
 
 describe('AgentPage scoped approvals', () => {
   it('lists the agent\'s active scopes and lets an admin revoke one', async () => {
-    const { revokes } = setup({ scopes: true })
+    const { revokes } = setup({ scopes: true, tab: 'access' })
     const section = await screen.findByRole('region', { name: 'Scoped approvals' })
     const row = await within(section).findByTestId('approval-scope')
     expect(row).toHaveTextContent('create_pull_request on acme/widgets')
@@ -208,7 +219,7 @@ describe('AgentPage scoped approvals', () => {
   })
 
   it('shows scopes to a member without a revoke button', async () => {
-    setup({ scopes: true, role: OrgRole.MEMBER })
+    setup({ scopes: true, role: OrgRole.MEMBER, tab: 'access' })
     const section = await screen.findByRole('region', { name: 'Scoped approvals' })
     await within(section).findByTestId('approval-scope')
     expect(within(section).queryByRole('button', { name: /Revoke/ })).not.toBeInTheDocument()
@@ -273,5 +284,50 @@ describe('AgentPage continuation limits', () => {
     setup({ role: OrgRole.MEMBER })
     await screen.findByRole('heading', { name: 'Repo helper' })
     expect(screen.queryByRole('region', { name: 'Continuation limits' })).not.toBeInTheDocument()
+  })
+})
+
+describe('AgentPage tabs', () => {
+  it('shows the resolved model and the one status word in the header', async () => {
+    setup({ tab: 'activity', tasks: [{ id: 't-1', title: 'Fix it', agentId: 'a-1', state: TaskState.WORKING }] })
+    expect(await screen.findByRole('heading', { name: 'Repo helper' })).toBeInTheDocument()
+    expect(await screen.findByText('claude-sonnet-5-5')).toBeInTheDocument()
+    expect(screen.queryByText('default')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('status-badge')[0]).toHaveTextContent('Working')
+  })
+
+  it('lists only this agent\'s tasks on the Activity tab, each opening its history', async () => {
+    setup({
+      tab: 'activity',
+      tasks: [
+        { id: 't-1', title: 'Fix the login bug', agentId: 'a-1', state: TaskState.COMPLETED, usd: '0.004' },
+        { id: 't-2', title: 'Other agent task', agentId: 'a-2', state: TaskState.WORKING },
+      ],
+    })
+    const list = await screen.findByRole('list', { name: 'Tasks of Repo helper' })
+    expect(within(list).getByRole('link', { name: 'Fix the login bug' })).toHaveAttribute('href', '/tasks/t-1')
+    expect(within(list).getByText(/<\$0.01/)).toBeInTheDocument()
+    expect(within(list).queryByText('Other agent task')).not.toBeInTheDocument()
+  })
+
+  it('shows the instructions as rendered Markdown on the Instructions tab, also for an active agent', async () => {
+    setup({ tab: 'instructions', instructions: 'Be **careful**.\n\n- check twice' })
+    expect(await screen.findByText('careful')).toBeInTheDocument()
+    expect(screen.getByText('careful').tagName).toBe('STRONG')
+    expect(screen.getByRole('listitem')).toHaveTextContent('check twice')
+  })
+
+  it('archives the agent from the danger zone after one confirmation, and not for a member', async () => {
+    const { archives } = setup({ tab: 'settings' })
+    const zone = await screen.findByRole('region', { name: 'Danger zone' })
+    await userEvent.click(within(zone).getByRole('button', { name: /Archive agent/ }))
+    await userEvent.click(within(zone).getByRole('button', { name: 'Archive agent' }))
+    await waitFor(() => expect(archives).toEqual([{ agentId: 'a-1' }]))
+  })
+
+  it('shows a member no danger zone', async () => {
+    setup({ tab: 'settings', role: OrgRole.MEMBER })
+    await screen.findByRole('region', { name: 'Agent summary' })
+    expect(screen.queryByRole('region', { name: 'Danger zone' })).not.toBeInTheDocument()
   })
 })

@@ -49,7 +49,7 @@ function setup(role: OrgRole, opts: { failRun?: string; status?: AgentStatus } =
       },
     })
   })
-  renderApp(transport, '/agents/a-1')
+  renderApp(transport, '/agents/a-1?tab=settings')
   return { sets, runs }
 }
 
