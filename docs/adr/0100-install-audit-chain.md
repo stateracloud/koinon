@@ -469,6 +469,16 @@ in three ways, and the ADR says so rather than pretending otherwise:
   other taker of the key events' lock (`Observe`, `Baseline`) takes it first in a new transaction, so
   no transaction holds an org head or a row an org part needs while it waits for the lock.
 
+  **Amendment (2026-11-30, #706): the long key commands hold the lock too.** `keys rewrap`,
+  `keys reencrypt` and `keys new-repositories` work with the active KEK for a long time. They now hold
+  the key events' lock for the whole run, like `forget` (2026-11-09). A `keys activate`, `retire` or
+  `add`, the key-admin Job and the start-up and keyring-watch checks wait until the run ends. These
+  commands change no key set, so a `keys.observed` that `Baseline` finds is not written by them: they
+  end with `Rollback`, and the start-up check writes it. Their own events go through `Auditor.Record`,
+  which does not need the lock. An unreadable chain now refuses the run, as it refuses the other
+  commands, unless `AuditOptional` is set. The `Change` keeps one pool connection for the whole run, so
+  the pool needs at least 2 connections. `new-repositories` checks this before it asks its question.
+
 So a crash or a failed audit write after a Secret update must not leave the change unrecorded. On
 every start `koinon-api` writes `keys.observed` whenever the whole key-set state differs from the
 state in the last recorded key event, and on the first start, when there is no recorded key event,

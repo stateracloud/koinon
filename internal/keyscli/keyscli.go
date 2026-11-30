@@ -236,6 +236,46 @@ func (t *Tool) beginWith(ctx context.Context, command string, load KeyLoader) (c
 	return nil, ks, notAudited, err
 }
 
+// lockRun takes the key events' lock for a command that edits no key set but works with the active KEK
+// for a long time (rewrap, reencrypt, new-repositories), and returns the key set loaded under it with the
+// Change that holds the lock. The caller ends the Change with Rollback, always: its own events go through
+// Auditor.Record, which does not need the lock, and a keys.observed that the Change found is left to the
+// start-up check. With no Auditor the key set is loaded without a lock and the Change is nil (Rollback of
+// a nil Change does nothing). A chain the key-admin Job cannot read (AuditOptional) is no lock either.
+// With a lock the Change keeps one pool connection for the whole run, so the pool needs a second one.
+func (t *Tool) lockRun(ctx context.Context, command string) (*Change, KeySet, error) {
+	if err := t.checkLockPool(command); err != nil {
+		return nil, KeySet{}, err
+	}
+	c, ks, _, err := t.begin(ctx, command)
+	if err != nil {
+		return nil, KeySet{}, err
+	}
+	if c != nil {
+		// The lock's transaction sits idle while the rows change (see beginForget).
+		if _, err := c.tx.Exec(ctx, `SET LOCAL idle_in_transaction_session_timeout = 0`); err != nil {
+			c.Rollback(ctx)
+			clearKeySet(ks)
+			return nil, KeySet{}, err
+		}
+	}
+	return c, ks, nil
+}
+
+// checkLockPool refuses a pool that is too small for lockRun. A command that asks a question calls it
+// before the question, so nobody answers and is then refused.
+func (t *Tool) checkLockPool(command string) error {
+	if t.Pool != nil && t.auditor() != nil {
+		if n := t.Pool.Config().MaxConns; n < lockRunMinConns {
+			return fmt.Errorf("keys %s needs a database pool of at least %d connections, and this one allows %d: remove pool_max_conns=%d from the database URL or raise it", command, lockRunMinConns, n, n)
+		}
+	}
+	return nil
+}
+
+// lockRunMinConns is the pool size lockRun needs: the Change keeps one connection and the work needs another.
+const lockRunMinConns = 2
+
 // recordChange writes the event of a key-set change that has just been saved, in c, and commits c: the
 // key set is loaded again, so "after" is what the Secret holds. A failure is ErrNotAudited: the change
 // stands. A nil Change records nothing.
@@ -1271,10 +1311,13 @@ func failureKind(err error) string {
 // a run that wrote it always writes the closing event, even when every row failed, so a .started never
 // stays open.
 func (t *Tool) each(ctx context.Context, verb, command, action string, fn rowFn) error {
-	ks, err := t.Store.Load(ctx)
+	// The key events' lock is held for the whole run: the key set loaded under it is the one every row
+	// is wrapped with, and an activate or retire cannot change the active KEK half way (#706).
+	c, ks, err := t.lockRun(ctx, command)
 	if err != nil {
 		return err
 	}
+	defer c.Rollback(ctx)
 	defer func() {
 		for _, k := range ks.Keys {
 			clear(k)
