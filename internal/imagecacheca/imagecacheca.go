@@ -217,7 +217,8 @@ func upsertConfigMap(ctx context.Context, client kubernetes.Interface, ns, owner
 	}
 	if have := cm.Annotations[OwnerAnnotation]; owner != "" && have != "" && have != owner {
 		return fmt.Errorf("%w: ConfigMap %s/%s is owned by the install %s, and this install is %s. One Substrate has one Koinon install for now (issue #1558): "+
-			"remove the install %s, or install on a separate Substrate", ErrOwned, ns, ConfigMapName, have, owner, have)
+			"remove the install %s, or install on a separate Substrate. If that install is already uninstalled, delete ConfigMap %s/%s (helm uninstall leaves it) and run again",
+			ErrOwned, ns, ConfigMapName, have, owner, have, ns, ConfigMapName)
 	}
 	if len(cm.Data) == 1 && cm.Data[CAKey] == want[CAKey] && len(cm.BinaryData) == 0 && (owner == "" || cm.Annotations[OwnerAnnotation] == owner) {
 		_, _ = fmt.Fprintf(out, "ConfigMap %s/%s is current\n", ns, ConfigMapName)

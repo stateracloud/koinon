@@ -196,7 +196,10 @@ against the delete of a borrowed snapshot tag.
 
 **Known limits (issue #1558).** One Substrate has one Koinon install for now. The installer (`koinon-api substrate
 install`) merges the router allow-list `--ingress-allowed-spiffe-ids`: it keeps every identity in the live flag and adds
-the ones of this install, in a stable order, so a second install never drops the live agentd. The shared objects stay
+the ones of this install, in a stable order, so a second install never drops the live agentd. A stale identity of an
+uninstalled install stays in the flag, because the installer never drops a live one by itself. It prints the IDs kept
+and added, and the operator removes a stale ID with the repeatable flag `--remove-router-id <spiffe id>`; the installer
+refuses to remove the atenet client and the agentd ID of this install. The shared objects stay
 single-owner: the WorkerPool, the `ate-workers` Namespace and the ConfigMap `ate-system/koinon-imagecache-ca`. The
 chart refuses a second install. The `imagecache-ca` hook Job stamps the ConfigMap with `koinon.dev/install-owner:
 <namespace>/<release>` and fails, before it writes anything, when another install owns it; the message names the owner. A

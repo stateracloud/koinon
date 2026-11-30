@@ -331,6 +331,8 @@ var _ = Describe("Publish with two installs on one Substrate (issue #1558)", fun
 		err = imagecacheca.Publish(ctx, c, second, io.Discard)
 		Expect(err).To(MatchError(imagecacheca.ErrOwned))
 		Expect(err).To(MatchError(ContainSubstring("koinon/koinon")), "the message names the owner install")
+		Expect(err).To(MatchError(ContainSubstring("delete ConfigMap "+subNS+"/"+imagecacheca.ConfigMapName+" (helm uninstall leaves it) and run again")),
+			"the message covers a stale owner")
 		for _, a := range c.Actions() {
 			Expect(a.GetVerb()).To(BeElementOf("get"), "a refused install writes nothing: %v", a)
 		}
