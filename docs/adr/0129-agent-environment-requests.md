@@ -1,0 +1,151 @@
+---
+status: accepted
+date: 2026-11-30
+area: runtime-sandbox
+tags: [egress, sandbox, mcp, approvals, agent-home, registry]
+amends: ["0015", "0113", "0120"]
+relates: ["0032", "0042", "0065", "0075", "0080", "0091", "0119"]
+---
+# 0129. Agent environment requests and network patterns
+
+- Status: Accepted (the maintainer decided on 2026-11-30, issue #616). Amends [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md) and [0120](0120-execution-hardening-defaults.md) section 2, item 5
+- Date: 2026-11-30
+- Area: runtime-sandbox
+- Tags: egress, sandbox, mcp, approvals, agent-home, registry
+- Amends: [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md), [0120](0120-execution-hardening-defaults.md) (section 2, items 1 and 5)
+- Relates to: [0032](0032-agent-home-checkpoints.md), [0042](0042-ask-tier-park-and-execute.md), [0065](0065-work-model-tasks-inbox.md), [0075](0075-isolation-tiers.md), [0080](0080-tool-set-matches-egress-and-escape-hosts.md), [0091](0091-leak-guard-by-destination.md), [0119](0119-agent-substrate-execution-layer.md)
+
+## Context
+
+An agent sets up its own environment ([0015](0015-agent-environment-and-browser.md)): no image holds a language
+toolchain, and the agent installs what it needs. Today it cannot get a new registry or host. A human has to
+change the grant ([0113](0113-agent-package-access.md) decision 4). `agentconfig.WebEgress()` returns false, so no
+grant opens an arbitrary host, and a new research agent cannot fetch a public web page.
+
+Prior art (research of 2026-11-30, primary docs read): no hosted platform lets the agent change its own egress by
+itself. Claude Code cloud, Codex cloud, Copilot and Cursor use an environment that a human edits. Devin needs a
+human approval for each proposal. Claude Code's local sandbox prompts on the first request to a new domain. All of
+them persist a setup script or a snapshot, never what the agent did in a session. Claude Code cloud (None,
+Limited with a `*.` wildcard, Full) and Codex (None, Common dependencies, All) show the level and pattern shape. Our
+flow has no product prior art as a whole; each part has some. The Koinon API already decides ask-tier calls
+([0042](0042-ask-tier-park-and-execute.md), [0120](0120-execution-hardening-defaults.md) section 3).
+
+Facts of the code on `main`: egress hosts are gateway routes with an exact host
+(`internal/gateway/route`); org and agent routes reach the gateway through the State stream; the actor egress
+policy of the sandbox allows only Koinon's gateway listeners
+(`internal/execution/substrate/egresspolicy.go`). L4 default-deny and the refusal of wildcard hosts at L4
+([0075](0075-isolation-tiers.md) amendment 13) hold in every tier.
+
+## Decision
+
+1. **Network config is a list of host patterns per agent.** A pattern is an exact host (`pypi.org`), a suffix
+   glob (`*.pythonhosted.org`) or `*`. `*.example.com` matches one or more labels below `example.com`, never
+   `example.com` itself. `*` matches every host. A pattern has no port, path, IP literal or other wildcard. The
+   default stays deny: an agent with no pattern reaches no host. A pattern gives the methods GET and HEAD on
+   every path of the host. A write method needs an explicit rule and a human decision.
+2. **All traffic still goes through the gateway.** A pattern is a gateway route (ADR 0120 section 2 item 5 and
+   [0080](0080-tool-set-matches-egress-and-escape-hosts.md)): logged, with L7 rules, method and path enforced, the
+   refusal header `Koinon-Egress-Refusal`, and the existing URL policy at the dial (no loopback, link-local,
+   metadata or private address, for a name that resolves to one too). The L4 layer stays as it is: the sandbox
+   reaches only the gateway, so the wildcard-host refusal at L4 holds. A pattern is a match rule inside the
+   gateway, not an L4 destination. This amends ADR 0120 section 2 item 1 in text only: "wildcard hosts stay
+   refused" applies to L4 and to credentialed routes, and no longer to a gateway route without a credential.
+3. **A pattern never carries a credential.** A credentialed route stays an exact host. `route.Compile` refuses a
+   pattern route with a credential. When an exact route and a pattern both match a request, the exact route
+   decides, so the credential of the exact route is attached and the pattern never changes that. A deny route
+   of the platform block list wins over every pattern.
+4. **The agent asks at run time with an MCP tool `environment_request`** on the Koinon MCP listener of the
+   gateway (every actor already reaches it). One call carries one request of one kind:
+   - `network`: host patterns and, optionally, extra methods, with a purpose text;
+   - `registry`: the name of a preset of Koinon's default list (`pypi`, `npm`, `crates`, ...);
+   - `tool`: a mise tool and version (the agent installs it; this entry only records it in the spec);
+   - `env_var`: a non-secret name and value;
+   - `setup_step`: an idempotent command that is replayed (decision 7).
+   The result is `applied`, `pending` (with a request id) or `denied` (with a fixed reason code). A request for
+   a credential is not a kind: credentials come only from org grants, never from a request.
+5. **The Koinon API decides, never the guest** (ADR 0120 section 3). The policy is a pure function of the
+   request, the agent's [0113](0113-agent-package-access.md) level and the platform ceiling:
+   - auto: a preset or an exact host or suffix glob inside the level (Default: the default list; Default plus
+     custom: the default list, the org's hosts and what the ceiling allows; Unrestricted: any host but `*`
+     still asks); GET and HEAD only; `tool`, non-secret `env_var` and `setup_step`. Routine is auto. An approval
+     on a routine call is a bug. Auto decisions are audited, not prompted.
+   - ask: a host or glob outside the ceiling when the level allows custom hosts; any write method; **any request
+     for `*`, always**. An ask parks as an ask-tier call and uses the approval flow and `ApprovalScope`
+     (once, task, agent) with the usual expiry.
+   - deny: the Off level; an IP literal, a private or metadata name; a pattern that the platform block list
+     covers; `*` when the platform admin did not enable Unrestricted; a value that looks like a secret in an
+     `env_var` or a setup step; any request that would put a credential in the sandbox.
+6. **Operator settings per agent.** An org admin edits the same record by hand: host patterns, non-secret
+   environment variables and one setup script. This is a human decision, so it needs no ask, but it is bound by
+   the ceiling of decision 5 (an operator sets `*` only when the platform enabled Unrestricted) and it is audited.
+7. **A server-side environment spec persists the approved changes.** The spec is a versioned record per agent:
+   host patterns, tools, environment variables, setup steps, each with its source (operator or request), scope
+   and expiry. The record is the authority; the agent home never holds policy and no file in the home opens
+   egress. The home keeps the project's own lock files (`mise.toml` with `mise.lock`, `uv.lock`,
+   `package-lock.json`). On create and on restore of a sandbox, agentd replays the spec: it sets the
+   environment variables, runs `mise install --locked` and then the setup steps, as the agent user, with the
+   same network rules as the agent. Home checkpoints exclude caches and `node_modules` ([0032](0032-agent-home-checkpoints.md)),
+   so the replay is what makes a restored sandbox equal.
+8. **Applied live.** An approved pattern becomes a route of that agent in the State stream and the gateway
+   applies it without a sandbox restart. The actor egress policy does not change, because it already allows the
+   gateway. A route that fails to compile closes the org routes, as before (ADR 0120 section 2 item 2).
+9. **`*` and the leak guard.** An agent with `*` is outside the destination model of the leak guard
+   ([0091](0091-leak-guard-by-destination.md) has no fixed sinks to reason about for it). The agent shows the badge of
+   [0113](0113-agent-package-access.md) decision 6, and each grant of `*` is audited. Credentials stay out of
+   the sandbox, so `*` lets an agent send its own data out, not a secret.
+10. **Promotion.** An org admin can promote an agent's spec into a template or the org default (ADR 0015 keeps
+    this), and sees which requests were auto-approved most.
+
+### Amendments to earlier ADRs
+
+- [0113](0113-agent-package-access.md): the four levels are the ceiling of the request policy. Decision 1 holds
+  (read-only installs by default). The rejected alternative "The agent asks Koinon and the control plane
+  delivers" stays rejected for installs (they run in the sandbox) and is reversed only for access.
+  Open question 1 (where `environment.lock` lives) is answered by decision 7.
+- [0015](0015-agent-environment-and-browser.md): `environment.lock` in the home becomes the server-side spec plus
+  the standard lock files in the home, replayed on restore.
+- [0120](0120-execution-hardening-defaults.md) section 2 item 5: the grant record also holds approved agent
+  requests and operator patterns, with scope and expiry. Item 1 changes as decision 2 says. No control
+  weakens: default-deny, enforced L7 on every route and the isolation tiers of
+  [0075](0075-isolation-tiers.md) stay.
+
+## Alternatives considered
+
+- **Human-only environment settings** (Claude Code cloud, Codex, Copilot). Simple. Every new host is a human
+  round trip, which breaks the no-nannying rule. It stays as decision 6, not as the only path.
+- **The agent edits a file in its home that the reconciler reads.** Fast. The authority would sit in a file
+  the guest can write: a prompt-injected agent opens its own egress. Rejected by ADR 0120 section 3.
+- **Devin's model: the agent proposes, a human always approves.** Safe, but an approval on a routine registry
+  call trains humans to click Approve.
+- **Wildcards at L4.** Rejected: the L4 layer must stay a short list of Koinon destinations.
+- **Bake toolchains into images.** Rejected by the maintainer.
+- **Credentials on pattern routes.** One glob could then send a credential to a host the org never named.
+
+## Consequences
+
+- Positive: an agent on the Default level gets PyPI with no human step; a new research agent can fetch a public
+  page when an operator or a human grants `*`; a restored sandbox has the same routes and tools.
+- Positive: all traffic keeps one enforcement point, one log and one refusal vocabulary.
+- Negative: `*` lets an agent send data to any host. The leak guard has no sinks for it, and a human must decide.
+- Negative: the replay makes the start of a restored sandbox slower, in proportion to the spec.
+- Negative: a glob route needs a match rule at the gateway that an exact map lookup did not need (a linear
+  scan of the agent's routes, which are few).
+- Follow-ups: the full UI pass (#1594); the default list as presets; promotion of a spec to a template.
+
+## Open questions
+
+- Whether `tool` requests need a registry level check beyond the network pattern (the agent installs from an
+  allowed host or the install fails). No tracking issue yet: file one if a real case needs it.
+
+## Upstream verification
+
+Primary docs read on 2026-11-30: Claude Code cloud environments and sandboxing, Codex cloud internet access,
+GitHub Copilot agent firewall, Cursor cloud agent setup, Devin blueprints and secrets, E2B internet access,
+OpenHands SDK security, mise lock files. Details: the research note of that date.
+
+## Links
+
+- Issue #616; related #609, #1086, #1594.
+- [0015](0015-agent-environment-and-browser.md), [0042](0042-ask-tier-park-and-execute.md),
+  [0075](0075-isolation-tiers.md), [0080](0080-tool-set-matches-egress-and-escape-hosts.md),
+  [0113](0113-agent-package-access.md), [0120](0120-execution-hardening-defaults.md).
