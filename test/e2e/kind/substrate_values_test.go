@@ -56,6 +56,27 @@ func readValues(name string) map[string]any {
 	return v
 }
 
+// workerPoolLimits returns execution.substrate.workerPool.resources.limits of the first values that set it.
+func workerPoolLimits(candidates ...map[string]any) map[string]any {
+	GinkgoHelper()
+	for _, v := range candidates {
+		var cur any = v
+		for _, k := range []string{"execution", "substrate", "workerPool", "resources", "limits"} {
+			m, ok := cur.(map[string]any)
+			if !ok {
+				cur = nil
+				break
+			}
+			cur = m[k]
+		}
+		if limits, ok := cur.(map[string]any); ok {
+			return limits
+		}
+	}
+	Fail("execution.substrate.workerPool.resources.limits is in neither values file")
+	return nil
+}
+
 // The substrate leg of the kind e2e (issue #1091) installs substrate-values.yaml in place of koinon-values.yaml. What the
 // quickstart needs from the fakes must stay the same in both, and run.sh must find its two placeholders.
 var _ = Describe("substrate-values.yaml", func() {
@@ -76,15 +97,19 @@ var _ = Describe("substrate-values.yaml", func() {
 		Expect(sub).NotTo(HaveKey("openshell"))
 	})
 
-	// The one worker (koinon-gvisor: cpu 4, memory 8704Mi) books the limits of each sandbox (issue #1556). At least 8 story
-	// sandboxes must fit by cpu and by memory limit.
+	// The one worker books the limits of each sandbox (issue #1556). At least 8 story sandboxes must fit by cpu and by memory
+	// limit. The worker capacity is the workerPool.resources.limits of these values, else of the chart defaults. The chart
+	// counts a 64Mi worker reserve on top of the actors (koinon.substrate.workerMemoryNeed).
 	It("sizes the sandboxes so that 8 fit on the one worker", func() {
 		def := sub["sandbox"].(map[string]any)["resources"].(map[string]any)["default"].(map[string]any)
 		cpu := resource.MustParse(def["cpu"].(map[string]any)["limit"].(string))
 		mem := resource.MustParse(def["memory"].(map[string]any)["limit"].(string))
-		Expect(cpu.MilliValue() * 8).To(BeNumerically("<=", 4000))
-		worker := resource.MustParse("8704Mi")
-		Expect(mem.Value() * 8).To(BeNumerically("<=", worker.Value()))
+		limits := workerPoolLimits(sub, readValues("../../../charts/koinon/values.yaml"))
+		workerCPU := resource.MustParse(limits["cpu"].(string))
+		workerMem := resource.MustParse(limits["memory"].(string))
+		reserve := resource.MustParse("64Mi")
+		Expect(cpu.MilliValue() * 8).To(BeNumerically("<=", workerCPU.MilliValue()))
+		Expect(mem.Value()*8 + reserve.Value()).To(BeNumerically("<=", workerMem.Value()))
 	})
 
 	It("keeps the fakes and the image settings of the OpenShell values", func() {
