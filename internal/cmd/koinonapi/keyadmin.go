@@ -18,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 )
@@ -141,11 +142,11 @@ func waitForPool(ctx context.Context, dsn string, wait time.Duration) (*pgxpool.
 	}
 }
 
-// anyEnvelopeYet is keyscli.AnyEnvelope on a database that may not be migrated yet (the key-admin Job
+// anyEnvelopeYet is [sealed.Set.Any] over the registry on a database that may not be migrated yet (the key-admin Job
 // and the first migration run side by side on a new install): a table that does not exist holds no
 // values.
 func anyEnvelopeYet(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
-	found, err := keyscli.AnyEnvelope(ctx, pool)
+	found, err := registry.Set().Any(ctx, pool)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "42P01" { // undefined_table
 		return false, nil

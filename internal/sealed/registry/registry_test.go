@@ -113,7 +113,7 @@ func scan(g Gomega, root, pkgPath, typeName, skip string) map[string]ref {
 			return err
 		}
 		switch d.Name() {
-		case ".git", "node_modules", "gen", "secretstore", "keyscli", "testdata", skip:
+		case ".git", "node_modules", "gen", "secretstore", "testdata", skip:
 			return filepath.SkipDir
 		}
 		files, err := parseDir(fset, dir)
@@ -132,7 +132,8 @@ func scan(g Gomega, root, pkgPath, typeName, skip string) map[string]ref {
 				if !ok {
 					return true
 				}
-				if isType(lit.Type, name, typeName) {
+				// An empty literal (the zero value) declares nothing.
+				if isType(lit.Type, name, typeName) && len(lit.Elts) > 0 {
 					out[fset.Position(lit.Pos()).String()] = bindingColumn(g, fset, lit, consts)
 				}
 				// []sealed.Column{{...}, {...}}: the elements carry no type of their own.

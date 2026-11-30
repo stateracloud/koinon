@@ -34,6 +34,7 @@ import (
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/remoteagents"
 	"github.com/stateracloud/koinon/internal/savedwork"
+	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -763,7 +764,7 @@ var _ = Describe("koinon-api keys forget", func() {
 				_, err := pool.Exec(ctx, `UPDATE platform_trace_destination SET credentials = NULL`)
 				Expect(err).NotTo(HaveOccurred())
 			})
-			Expect(keyscli.UsedID(ctx, pool, removed)).To(BeTrue())
+			Expect(usedID(ctx, pool, removed)).To(BeTrue())
 
 			kms := &secretstoretest.FakeKMS{}
 			admin, err := secretstore.NewKeyAdminWrappers(secretstoretest.BoundOnlyUnset, kms)
@@ -813,7 +814,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(tool.Add(ctx, retiredID)).To(Succeed())
 			now = now.Add(6 * time.Minute)
 			Expect(tool.Retire(ctx, retiredID)).To(Succeed())
-			Expect(keyscli.UsedID(ctx, pool, retiredID)).To(BeFalse(), "no envelope carries it")
+			Expect(usedID(ctx, pool, retiredID)).To(BeFalse(), "no envelope carries it")
 
 			kms := &secretstoretest.FakeKMS{}
 			admin, err := secretstore.NewKeyAdminWrappers(secretstoretest.BoundOnlyUnset, kms)
@@ -867,7 +868,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			})
 			tool.Yes = true
 			Expect(tool.Forget(ctx, forgotten)).To(Succeed())
-			Expect(keyscli.UsedID(ctx, pool, forgotten)).To(BeFalse(), "no envelope carries it")
+			Expect(usedID(ctx, pool, forgotten)).To(BeFalse(), "no envelope carries it")
 			retired, err := keyscli.RetiredID(ctx, pool, forgotten)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(retired).To(BeFalse(), "no keys.retire event")
@@ -945,8 +946,8 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(tool.Forget(ctx, lostKEK)).To(MatchError(ContainSubstring("is not among the keys")))
 
 			By("the usage probe sees the envelopes under the removed ID, and none under a new one")
-			Expect(keyscli.UsedID(ctx, pool, lostKEK)).To(BeTrue())
-			Expect(keyscli.UsedID(ctx, pool, nextKEK)).To(BeFalse())
+			Expect(usedID(ctx, pool, lostKEK)).To(BeTrue())
+			Expect(usedID(ctx, pool, nextKEK)).To(BeFalse())
 
 			By("the key-admin Job adds a KEK and makes it active")
 			kms := &secretstoretest.FakeKMS{}
@@ -1079,4 +1080,10 @@ func (o *onRead) Read(p []byte) (int, error) {
 		o.first()
 	}
 	return o.r.Read(p)
+}
+
+// usedID tells whether a stored value carries an envelope under the KEK ID.
+func usedID(ctx context.Context, pool *pgxpool.Pool, id string) (bool, error) {
+	usage, err := registry.Set().Usage(ctx, pool)
+	return usage[id] > 0, err
 }

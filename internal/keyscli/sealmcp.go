@@ -250,7 +250,7 @@ func (t *Tool) moveOne(ctx context.Context, o SealMCPOptions, r rowRef, ring *se
 	if (f == secretstore.FormatV2) != o.ToV1 {
 		return moveNone, nil // already in the target format
 	}
-	b := secretstore.Binding{OrgID: r.org, Table: mcpservers.ServersTable, RowID: r.id, Column: mcpservers.CredentialColumn}
+	b := mcpservers.SealedColumns()[0].Binding(r.org, r.id)
 	var plain []byte
 	if o.ToV1 {
 		var env secretstore.EnvelopeV2

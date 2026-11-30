@@ -37,22 +37,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/stateracloud/koinon/internal/catalog"
-	"github.com/stateracloud/koinon/internal/checkpoint"
 	"github.com/stateracloud/koinon/internal/cli"
-	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/kekhealth"
-	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/project"
-	"github.com/stateracloud/koinon/internal/remoteagents"
-	"github.com/stateracloud/koinon/internal/savedwork"
 	"github.com/stateracloud/koinon/internal/sealed"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
-	"github.com/stateracloud/koinon/internal/tracedest"
 )
 
 // DefaultActivePeriod is how long a KEK stays active before status warns (a year, like AWS KMS's
@@ -62,61 +54,6 @@ const DefaultActivePeriod = 365 * 24 * time.Hour
 // MinActiveBeforeRetire is how long the active KEK must have been active before another one can
 // be retired.
 const MinActiveBeforeRetire = 5 * time.Minute
-
-// Column is a column that holds envelopes. The table and column names are part of every
-// envelope's AAD, so they must match what the writers bind.
-type Column struct {
-	Table  string
-	Column string
-}
-
-// Columns lists every place Koinon stores an envelope, named by the constants the writers bind.
-// Add new ones here, or status, rewrap, retire, reencrypt and the KEK Secret check would miss
-// them; a test fails for any secretstore.Binding in the code whose table and column are not here.
-var Columns = []Column{
-	{Table: catalog.ProvidersTable, Column: catalog.KeyColumn},
-	// Provider cost API keys, for the daily cost reconciliation (ADR 0056, amendment 2026-11-06).
-	{Table: catalog.ProvidersTable, Column: catalog.CostKeyColumn},
-	{Table: connections.Table, Column: connections.Column},
-	// Uncommitted work saved from a stuck sandbox (ADR 0054); NULL once pushed or expired.
-	{Table: savedwork.Table, Column: savedwork.Column},
-	// Remote MCP server credentials (ADR 0057).
-	{Table: mcpservers.ServersTable, Column: mcpservers.CredentialColumn},
-	// Remote A2A agent credentials (ADR 0123 decision 9).
-	{Table: remoteagents.Table, Column: remoteagents.CredentialColumn},
-	// Agent home repository passwords (ADR 0032); keyed by agent_id, see rowKey.
-	{Table: checkpoint.Table, Column: checkpoint.Column},
-	// The passwords of later repository epochs (ADR 0085 decision 13); keyed by binding_row.
-	{Table: checkpoint.EpochsTable, Column: checkpoint.Column},
-	// Run-trace destination credentials (ADR 0074): the org's, and the platform's single row.
-	{Table: tracedest.DestinationsTable, Column: tracedest.CredentialsColumn},
-	{Table: tracedest.PlatformTable, Column: tracedest.CredentialsColumn},
-}
-
-// Transient lists bindings whose envelopes no table stores, so they are not in Columns and the key
-// commands have no rows of them to read, rewrap or retire. An agent's forge token (#1086 part C,
-// ADR 0097) is minted from its connection and sealed at once to the gateway's recipient key, never to
-// a KEK; the reconciler seals it again when the recipient key changes, so no rotation strands it.
-var Transient = []Column{
-	{Table: forgecredfile.AgentsTable, Column: forgecredfile.TokenColumn},
-}
-
-// singleton is the platform's one-row table: it has no org_id or id, and its binding names the org
-// and row "platform".
-func (c Column) singleton() bool { return c.Table == tracedest.PlatformTable }
-
-// rowKey is the column that names a row in the binding's RowID: id, except where the table is
-// keyed by the agent (one row per agent) or by the agent and its repository epoch (binding_row,
-// checkpoint.EpochRow).
-func (c Column) rowKey() string {
-	switch c.Table {
-	case checkpoint.Table:
-		return "agent_id"
-	case checkpoint.EpochsTable:
-		return "binding_row"
-	}
-	return "id"
-}
 
 // KeySet is the KEK Secret's content.
 type KeySet struct {
@@ -392,12 +329,16 @@ var ErrIDRetired = errors.New("KEK ID was used before; IDs are never reused: pic
 
 // AddableID is the probe for every KEK add path (keys add, the key-admin Job's plain add and its
 // recovery): it reports true when the ID may not be added, either because a stored value carries an
-// envelope under it ([UsedID]) or because the install audit chain ever recorded it ([RecordedID]; the
+// envelope under it ([sealed.Set.Usage]) or because the install audit chain ever recorded it ([RecordedID]; the
 // error is then [ErrIDRetired]). A retired or forgotten ID has no envelopes, yet old database backups may
 // still seal under it, so new bytes under it would break "IDs are never reused".
 func AddableID(ctx context.Context, pool *pgxpool.Pool, id string) (bool, error) {
-	if used, err := UsedID(ctx, pool, id); err != nil || used {
-		return used, err
+	usage, err := registry.Set().Usage(ctx, pool)
+	if err != nil {
+		return false, err
+	}
+	if usage[id] > 0 {
+		return true, nil
 	}
 	seen, err := RecordedID(ctx, pool, id)
 	if err != nil {
@@ -433,16 +374,6 @@ WHERE (action IN ($1, $2) AND target_kind = 'kek' AND target_id = $3)
 	return found, err
 }
 
-// UsedID reports whether any stored value carries an envelope under the KEK ID: the usage query
-// that keys status and keys forget use, asked about one ID.
-func UsedID(ctx context.Context, pool *pgxpool.Pool, id string) (bool, error) {
-	usage, err := (&Tool{Pool: pool}).Usage(ctx)
-	if err != nil {
-		return false, err
-	}
-	return usage[id] > 0, nil
-}
-
 // RefuseUsedID is the guard behind "IDs are never reused": it returns an error when the database
 // still carries an envelope under id (a KEK that was removed from the Secret, or lost with its
 // wrapping key), and when the probe cannot tell. A nil probe fails closed too.
@@ -466,22 +397,6 @@ func RefuseUsedID(ctx context.Context, used func(context.Context, string) (bool,
 // notV2 is the SQL condition that a stored envelope in col is not a v2 envelope (sealed to a gateway key,
 // ADR 0097 decision 12). A v2 envelope names no KEK, so no KEK query counts or lists it.
 func notV2(col string) string { return "(" + col + "->>'fmt') IS DISTINCT FROM '2'" }
-
-// AnyEnvelope reports whether any stored value is encrypted under a KEK (so some KEK is needed to read
-// it). A v2 value needs the gateway's key and no KEK.
-func AnyEnvelope(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
-	for _, c := range Columns {
-		var found bool
-		if err := pool.QueryRow(ctx, fmt.Sprintf(
-			`SELECT EXISTS (SELECT 1 FROM %s WHERE %s IS NOT NULL AND `+notV2(c.Column)+`)`, c.Table, c.Column)).Scan(&found); err != nil {
-			return false, err
-		}
-		if found {
-			return true, nil
-		}
-	}
-	return false, nil
-}
 
 func ageFromID(id string) (time.Time, bool) {
 	rest, ok := strings.CutPrefix(id, "kek-")
