@@ -1,6 +1,8 @@
 Package: ca-certificates
 Version: 20240203
 Architecture: all
+Filename: pool/main/c/ca-certificates/ca-certificates_20240203_all.deb
+SHA256: 1111111111111111111111111111111111111111111111111111111111111111
 
 Package: git
 Version: 1:2.43.0-1ubuntu7.1

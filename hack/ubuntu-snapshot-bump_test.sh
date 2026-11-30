@@ -137,7 +137,9 @@ run --write "${base[@]}" --dockerfile "$tmp/a/Dockerfile" --readme "$tmp/a/READM
 eq "write exits 10 (it changed files)" "$rc" 10
 eq "Dockerfile is as expected" "$(diff "$tmp/a/Dockerfile" "$data/expected/Dockerfile" && echo same)" same
 eq "README is as expected" "$(diff "$tmp/a/README.md" "$data/expected/README.md" && echo same)" same
-eq "the diff is 3 pins + the ARG" "$(diff "$data/Dockerfile" "$tmp/a/Dockerfile" | grep -c '^>')" 4
+eq "the diff is 3 pins + the ARG + the ca-bootstrap checksum and URL" "$(diff "$data/Dockerfile" "$tmp/a/Dockerfile" | grep -c '^>')" 6
+has "write moves the ca-bootstrap checksum with the pin" "$(<"$tmp/a/Dockerfile")" "ADD --checksum=sha256:2222222222222222222222222222222222222222222222222222222222222222 \\"
+has "and its URL to the new version" "$(<"$tmp/a/Dockerfile")" "ca-certificates_20260816ubuntu0.24.04.2_all.deb"
 
 # --- no change: the written files are a fixed point ---------------------------------------------------------
 run --check "${base[@]}" --dockerfile "$tmp/a/Dockerfile" --readme "$tmp/a/README.md"
@@ -146,6 +148,31 @@ has "no change says so" "$out" "no pin changes"
 run --write "${base[@]}" --dockerfile "$tmp/a/Dockerfile" --readme "$tmp/a/README.md"
 eq "write with no change exits 0" "$rc" 0
 eq "and leaves the Dockerfile alone" "$(diff "$tmp/a/Dockerfile" "$data/expected/Dockerfile" && echo same)" same
+
+# --- ca-bootstrap (#1577): the .deb URL and checksum move with the ca-certificates pin ---------------------
+# --check names the bootstrap change; a Dockerfile whose ADD lags behind the apt pin is a change on its own.
+run --check "${base[@]}" --dockerfile "$tmp/a/Dockerfile" --readme "$tmp/a/README.md"
+eq "ADD and pin in step: nothing to do" "$rc" 0
+mkdir -p "$tmp/lag2"
+cp "$data/Dockerfile" "$data/README.md" "$tmp/lag2/"
+sed -i.bak 's/ca-certificates=20260816ubuntu0.24.04.1/ca-certificates=20260816ubuntu0.24.04.2/' "$tmp/lag2/Dockerfile"
+run --check "${base[@]}" --dockerfile "$tmp/lag2/Dockerfile" --readme "$tmp/lag2/README.md"
+has "the ADD lagging behind the apt pin is reported" "$out" "ca-bootstrap .deb: ca-certificates_20260816ubuntu0.24.04.1_all.deb"
+run --write "${base[@]}" --dockerfile "$tmp/lag2/Dockerfile" --readme "$tmp/lag2/README.md"
+has "and --write moves it" "$(<"$tmp/lag2/Dockerfile")" "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+fresh_files "$tmp/noadd"
+sed -i.bak '/^ADD --checksum/,/ca-certificates.deb$/d' "$tmp/noadd/Dockerfile"
+run --check "${base[@]}" --dockerfile "$tmp/noadd/Dockerfile" --readme "$tmp/noadd/README.md"
+eq "a Dockerfile without the ca-bootstrap ADD fails" "$rc" 1
+has "and says what is missing" "$out" "ca-bootstrap"
+mkdir -p "$tmp/nosha-src"
+cp "$data"/repo/*.Packages "$tmp/nosha-src/"
+sed -i.bak '/^SHA256: /d' "$tmp/nosha-src/noble-security.main.Packages"
+mkrepo "$tmp/repo-nosha" "$SNAP" "$tmp/nosha-src"
+mkrepo "$tmp/repo-nosha" "$CUR" "$data/repo-cur"
+fresh_files "$tmp/nosha"
+run --check --base-url "$tmp/repo-nosha" --no-gpg --today "$TODAY" --dockerfile "$tmp/nosha/Dockerfile" --readme "$tmp/nosha/README.md"
+eq "an index without SHA256 for the .deb fails" "$rc" 1
 
 # A newer snapshot in the Dockerfile than the picked one: nothing to do, nothing fetched.
 fresh_files "$tmp/n"
