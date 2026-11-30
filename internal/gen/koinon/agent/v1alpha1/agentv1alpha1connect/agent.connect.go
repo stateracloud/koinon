@@ -61,6 +61,9 @@ const (
 	AgentServiceRunAgentTriggerProcedure = "/koinon.agent.v1alpha1.AgentService/RunAgentTrigger"
 	// AgentServiceArchiveAgentProcedure is the procedure name of the AgentService's ArchiveAgent RPC.
 	AgentServiceArchiveAgentProcedure = "/koinon.agent.v1alpha1.AgentService/ArchiveAgent"
+	// AgentServiceArchiveAgentWithoutBackupProcedure is the procedure name of the AgentService's
+	// ArchiveAgentWithoutBackup RPC.
+	AgentServiceArchiveAgentWithoutBackupProcedure = "/koinon.agent.v1alpha1.AgentService/ArchiveAgentWithoutBackup"
 	// AgentServiceListAgentSummariesProcedure is the procedure name of the AgentService's
 	// ListAgentSummaries RPC.
 	AgentServiceListAgentSummariesProcedure = "/koinon.agent.v1alpha1.AgentService/ListAgentSummaries"
@@ -176,6 +179,13 @@ var (
 			Procedure:  AgentServiceArchiveAgentProcedure,
 		}
 	})
+	agentServiceArchiveAgentWithoutBackupSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("ArchiveAgentWithoutBackup"),
+			Procedure:  AgentServiceArchiveAgentWithoutBackupProcedure,
+		}
+	})
 	agentServiceListAgentSummariesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
@@ -267,6 +277,12 @@ type AgentServiceClient interface {
 	// ArchiveAgent archives a draft or active agent and cancels its unfinished
 	// runs. Admins and owners only.
 	ArchiveAgent(context.Context, *v1alpha1.ArchiveAgentRequest) (*v1alpha1.ArchiveAgentResponse, error)
+	// ArchiveAgentWithoutBackup lets an archived agent's sandbox go on without its final home backup
+	// (#1568). With home retention "delete" the archive waits for that backup, and a failed backup
+	// keeps it waiting; this one-shot request makes the reconciler delete the sandbox anyway, so the
+	// home is lost unless an older checkpoint holds it. Audited. Platform admins only: an org owner
+	// or admin is refused.
+	ArchiveAgentWithoutBackup(context.Context, *v1alpha1.ArchiveAgentWithoutBackupRequest) (*v1alpha1.ArchiveAgentWithoutBackupResponse, error)
 	// ListAgentSummaries returns one page of the org's agents that are not archived, as cards
 	// (ADR 0126 section 4): the state, the team, "reports to", the runs, today's spend and what
 	// waits on the caller. The page comes from one database query. Ordered by team (agents with no
@@ -359,6 +375,12 @@ type AgentServiceHandler interface {
 	// ArchiveAgent archives a draft or active agent and cancels its unfinished
 	// runs. Admins and owners only.
 	ArchiveAgent(context.Context, *v1alpha1.ArchiveAgentRequest) (*v1alpha1.ArchiveAgentResponse, error)
+	// ArchiveAgentWithoutBackup lets an archived agent's sandbox go on without its final home backup
+	// (#1568). With home retention "delete" the archive waits for that backup, and a failed backup
+	// keeps it waiting; this one-shot request makes the reconciler delete the sandbox anyway, so the
+	// home is lost unless an older checkpoint holds it. Audited. Platform admins only: an org owner
+	// or admin is refused.
+	ArchiveAgentWithoutBackup(context.Context, *v1alpha1.ArchiveAgentWithoutBackupRequest) (*v1alpha1.ArchiveAgentWithoutBackupResponse, error)
 	// ListAgentSummaries returns one page of the org's agents that are not archived, as cards
 	// (ADR 0126 section 4): the state, the team, "reports to", the runs, today's spend and what
 	// waits on the caller. The page comes from one database query. Ordered by team (agents with no
@@ -404,6 +426,7 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSetAgentSandboxResourcesSpec(), Handler: adapter.setAgentSandboxResources},
 		connect.Method{Spec: agentServiceRunAgentTriggerSpec(), Handler: adapter.runAgentTrigger},
 		connect.Method{Spec: agentServiceArchiveAgentSpec(), Handler: adapter.archiveAgent},
+		connect.Method{Spec: agentServiceArchiveAgentWithoutBackupSpec(), Handler: adapter.archiveAgentWithoutBackup},
 		connect.Method{Spec: agentServiceListAgentSummariesSpec(), Handler: adapter.listAgentSummaries},
 		connect.Method{Spec: agentServiceSetAgentPlacementSpec(), Handler: adapter.setAgentPlacement},
 		connect.Method{Spec: agentServiceCreateAgentSpec(), Handler: adapter.createAgent},
@@ -468,6 +491,10 @@ func (UnimplementedAgentServiceHandler) RunAgentTrigger(context.Context, *v1alph
 
 func (UnimplementedAgentServiceHandler) ArchiveAgent(context.Context, *v1alpha1.ArchiveAgentRequest) (*v1alpha1.ArchiveAgentResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.ArchiveAgent is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) ArchiveAgentWithoutBackup(context.Context, *v1alpha1.ArchiveAgentWithoutBackupRequest) (*v1alpha1.ArchiveAgentWithoutBackupResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) ListAgentSummaries(context.Context, *v1alpha1.ListAgentSummariesRequest) (*v1alpha1.ListAgentSummariesResponse, error) {
@@ -597,6 +624,14 @@ func (c *agentServiceClient) RunAgentTrigger(ctx context.Context, req *v1alpha1.
 func (c *agentServiceClient) ArchiveAgent(ctx context.Context, req *v1alpha1.ArchiveAgentRequest) (*v1alpha1.ArchiveAgentResponse, error) {
 	var res v1alpha1.ArchiveAgentResponse
 	if err := c.client.CallUnary(ctx, agentServiceArchiveAgentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) ArchiveAgentWithoutBackup(ctx context.Context, req *v1alpha1.ArchiveAgentWithoutBackupRequest) (*v1alpha1.ArchiveAgentWithoutBackupResponse, error) {
+	var res v1alpha1.ArchiveAgentWithoutBackupResponse
+	if err := c.client.CallUnary(ctx, agentServiceArchiveAgentWithoutBackupSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -798,6 +833,18 @@ func (h agentServiceHandler) archiveAgent(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.ArchiveAgent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) archiveAgentWithoutBackup(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.ArchiveAgentWithoutBackupRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ArchiveAgentWithoutBackup(ctx, &req)
 	if err != nil {
 		return err
 	}

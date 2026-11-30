@@ -94,6 +94,13 @@ service AgentService {
   // runs. Admins and owners only.
   rpc ArchiveAgent(ArchiveAgentRequest) returns (ArchiveAgentResponse);
 
+  // ArchiveAgentWithoutBackup lets an archived agent's sandbox go on without its final home backup
+  // (#1568). With home retention "delete" the archive waits for that backup, and a failed backup
+  // keeps it waiting; this one-shot request makes the reconciler delete the sandbox anyway, so the
+  // home is lost unless an older checkpoint holds it. Audited. Platform admins only: an org owner
+  // or admin is refused.
+  rpc ArchiveAgentWithoutBackup(ArchiveAgentWithoutBackupRequest) returns (ArchiveAgentWithoutBackupResponse);
+
   // ListAgentSummaries returns one page of the org's agents that are not archived, as cards
   // (ADR 0126 section 4): the state, the team, "reports to", the runs, today's spend and what
   // waits on the caller. The page comes from one database query. Ordered by team (agents with no
@@ -312,6 +319,18 @@ message ArchiveAgentRequest {
 
 // ArchiveAgentResponse holds the archived agent.
 message ArchiveAgentResponse {
+  Agent agent = 1;
+}
+
+// ArchiveAgentWithoutBackupRequest names an archived agent.
+message ArchiveAgentWithoutBackupRequest {
+  string org_id = 1;
+  string agent_id = 2;
+}
+
+// ArchiveAgentWithoutBackupResponse holds the agent; the request is recorded and the reconciler
+// acts on it in its next pass.
+message ArchiveAgentWithoutBackupResponse {
   Agent agent = 1;
 }
 

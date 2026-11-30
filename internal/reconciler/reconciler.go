@@ -2232,10 +2232,14 @@ func (r *Reconciler) dropDraftGitHub(ctx context.Context, w *work) error {
 //     retain it is kept as it is, nothing is lost by it and no gate applies;
 //   - a sandbox in phase Error or Completed, or checkpoints read-only: no request would be
 //     claimed, so a fresh complete checkpoint is used, else the archive is blocked at once;
-//   - a failed backup: the bound is the recreate gate's own, which has no timeout. The home is
-//     kept, the agent is marked unhealthy with the reason, and the archive waits (the provider
-//     record and key Secret stay until it goes on). A resume (ResumeAgent) asks again; a snapshot
-//     that is gone from the bucket is backed up again (#263).
+//   - a failed backup, retention delete: the bound is the recreate gate's own, which has no timeout.
+//     The home is kept, the agent is marked unhealthy with the reason, and the archive waits (the
+//     provider record and key Secret stay until it goes on). A resume (ResumeAgent) asks again; a
+//     snapshot that is gone from the bucket is backed up again (#263). A platform admin can end the
+//     wait (ArchiveAgentWithoutBackup): the archive goes on and an audit event records it;
+//   - a failed backup, retention retain: the archive goes on (the stop keeps the home) with an audit
+//     event that says the newest checkpoint is older than the home; the agent is not marked
+//     unhealthy (maintainer decision 2026-11-30).
 func (r *Reconciler) reconcileArchived(ctx context.Context, w *work) error {
 	ws, name := w.sb.Workspace, w.sb.ActorRef()
 	final := store.SandboxStateDeleted
@@ -2246,7 +2250,7 @@ func (r *Reconciler) reconcileArchived(ctx context.Context, w *work) error {
 		return err
 	case r.cfg.HomeRetention == RetentionRetain:
 		if sb.Phase == execution.PhaseReady {
-			if ok, note, err := r.gateHome(ctx, w, ws, sb, homeDirtiedSince(w.sb), deletion); err != nil || !ok {
+			if ok, note, err := r.archiveGate(ctx, w, ws, sb, stopping); err != nil || !ok {
 				if err != nil {
 					return err
 				}
@@ -2262,7 +2266,7 @@ func (r *Reconciler) reconcileArchived(ctx context.Context, w *work) error {
 		final = store.SandboxStateRetained
 	default:
 		if sb.Phase != execution.PhaseDeleting {
-			if ok, note, err := r.gateHome(ctx, w, ws, sb, homeDirtiedSince(w.sb), deletion); err != nil || !ok {
+			if ok, note, err := r.archiveGate(ctx, w, ws, sb, deletion); err != nil || !ok {
 				if err != nil {
 					return err
 				}

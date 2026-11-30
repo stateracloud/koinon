@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -135,8 +137,8 @@ func (t *Tool) Export(ctx context.Context, org, agent, checkpointID pgtype.UUID,
 	return res, nil
 }
 
-// pick chooses the checkpoint: the named one, when it is the agent's and complete, else the newest
-// complete one (the one a restore starts with: ListCompleteHomeCheckpoints).
+// pick chooses the checkpoint: the named one, when it is the agent's, complete and one a restore may
+// use, else the newest such one (the one a restore starts with: ListCompleteHomeCheckpoints).
 func (t *Tool) pick(ctx context.Context, q *store.Queries, org, agent, id pgtype.UUID) (store.HomeCheckpoint, error) {
 	if id.Valid {
 		cp, err := q.GetHomeCheckpoint(ctx, store.GetHomeCheckpointParams{OrgID: org, ID: id})
@@ -148,6 +150,16 @@ func (t *Tool) pick(ctx context.Context, q *store.Queries, org, agent, id pgtype
 		}
 		if cp.Status != store.CheckpointStatusComplete || !cp.SnapshotID.Valid {
 			return cp, fmt.Errorf("%w: checkpoint %s is %s", ErrNoCheckpoint, id, cp.Status)
+		}
+		// The checkpoint must be one a restore may use: the same query, so the two cannot drift. A
+		// checkpoint from an ownership epoch above any run's (a stale or forked writer, ADR 0032) or of a
+		// deleted repository is hidden from a restore, and from an export too.
+		usable, err := q.ListCompleteHomeCheckpoints(ctx, store.ListCompleteHomeCheckpointsParams{OrgID: org, AgentID: agent, MaxRows: math.MaxInt32})
+		if err != nil {
+			return cp, fmt.Errorf("list the checkpoints: %w", err)
+		}
+		if !slices.ContainsFunc(usable, func(u store.HomeCheckpoint) bool { return u.ID == cp.ID }) {
+			return cp, fmt.Errorf("%w: checkpoint %s is hidden from a restore (its ownership epoch %d is above the newest run's, or its repository was deleted), so it is not exported either", ErrNoCheckpoint, id, cp.Epoch)
 		}
 		return cp, nil
 	}

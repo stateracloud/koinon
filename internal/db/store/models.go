@@ -1825,6 +1825,7 @@ type Agent struct {
 	Team                 string
 	ReportsToAgentID     pgtype.UUID
 	ReportsToUserID      pgtype.UUID
+	ArchiveForcedAt      pgtype.Timestamptz
 }
 
 type AgentBudget struct {

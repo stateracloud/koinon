@@ -19,7 +19,7 @@ WHERE agents.org_id = $3 AND agents.id = $4
   AND (agents.status = 'draft' OR (agents.status = 'active' AND agents.active_version_id IS DISTINCT FROM $1
     AND (SELECT nv.version FROM agent_versions nv WHERE nv.org_id = $3 AND nv.id = $1)
       > (SELECT av.version FROM agent_versions av WHERE av.org_id = agents.org_id AND av.id = agents.active_version_id)))
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type ActivateAgentParams struct {
@@ -70,6 +70,7 @@ func (q *Queries) ActivateAgent(ctx context.Context, arg ActivateAgentParams) (A
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -103,7 +104,7 @@ const archiveAgent = `-- name: ArchiveAgent :one
 UPDATE agents
 SET status = 'archived', archived_at = now()
 WHERE org_id = $1 AND id = $2 AND status <> 'archived'
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type ArchiveAgentParams struct {
@@ -144,6 +145,7 @@ func (q *Queries) ArchiveAgent(ctx context.Context, arg ArchiveAgentParams) (Age
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -152,7 +154,7 @@ const createAgent = `-- name: CreateAgent :one
 
 INSERT INTO agents (org_id, display_name, harness, template_id, created_by)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type CreateAgentParams struct {
@@ -207,6 +209,7 @@ func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -252,8 +255,60 @@ func (q *Queries) CreateAgentVersion(ctx context.Context, arg CreateAgentVersion
 	return i, err
 }
 
+const forceArchiveAgent = `-- name: ForceArchiveAgent :one
+UPDATE agents
+SET archive_forced_at = now()
+WHERE org_id = $1 AND id = $2 AND status = 'archived' AND archive_forced_at IS NULL
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
+`
+
+type ForceArchiveAgentParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+// A platform admin's one-shot request to archive an archived agent without its final home backup
+// (#1568). No row: the agent is not archived, or the request was already made.
+func (q *Queries) ForceArchiveAgent(ctx context.Context, arg ForceArchiveAgentParams) (Agent, error) {
+	row := q.db.QueryRow(ctx, forceArchiveAgent, arg.OrgID, arg.ID)
+	var i Agent
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.DisplayName,
+		&i.Status,
+		&i.Harness,
+		&i.TemplateID,
+		&i.ActiveVersionID,
+		&i.LatestVersion,
+		&i.Epoch,
+		&i.CreatedBy,
+		&i.ActivatedBy,
+		&i.ActivatedAt,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.ResumedAt,
+		&i.Model,
+		&i.Thinking,
+		&i.KeepWarm,
+		&i.SandboxCpuRequest,
+		&i.SandboxCpuLimit,
+		&i.SandboxMemoryRequest,
+		&i.SandboxMemoryLimit,
+		&i.KeepWarmGranted,
+		&i.Team,
+		&i.ReportsToAgentID,
+		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
+	)
+	return i, err
+}
+
 const getAgent = `-- name: GetAgent :one
-SELECT org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id FROM agents
+SELECT org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at FROM agents
 WHERE org_id = $1 AND id = $2
 `
 
@@ -295,12 +350,13 @@ func (q *Queries) GetAgent(ctx context.Context, arg GetAgentParams) (Agent, erro
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
 
 const getAgentForUpdate = `-- name: GetAgentForUpdate :one
-SELECT org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id FROM agents
+SELECT org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at FROM agents
 WHERE org_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -344,6 +400,7 @@ func (q *Queries) GetAgentForUpdate(ctx context.Context, arg GetAgentForUpdatePa
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -731,7 +788,7 @@ func (q *Queries) ListAgentVersions(ctx context.Context, arg ListAgentVersionsPa
 }
 
 const listAgents = `-- name: ListAgents :many
-SELECT org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id FROM agents
+SELECT org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at FROM agents
 WHERE org_id = $1
 ORDER BY created_at, id
 `
@@ -775,6 +832,7 @@ func (q *Queries) ListAgents(ctx context.Context, orgID pgtype.UUID) ([]Agent, e
 			&i.Team,
 			&i.ReportsToAgentID,
 			&i.ReportsToUserID,
+			&i.ArchiveForcedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -787,7 +845,7 @@ func (q *Queries) ListAgents(ctx context.Context, orgID pgtype.UUID) ([]Agent, e
 }
 
 const listAgentsPage = `-- name: ListAgentsPage :many
-SELECT org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id FROM agents
+SELECT org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at FROM agents
 WHERE org_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) > ($2::timestamptz, $3::uuid))
@@ -847,6 +905,7 @@ func (q *Queries) ListAgentsPage(ctx context.Context, arg ListAgentsPageParams) 
 			&i.Team,
 			&i.ReportsToAgentID,
 			&i.ReportsToUserID,
+			&i.ArchiveForcedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -872,7 +931,7 @@ const returnAgentToDraft = `-- name: ReturnAgentToDraft :one
 UPDATE agents
 SET status = 'draft'
 WHERE org_id = $1 AND id = $2 AND status = 'active'
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type ReturnAgentToDraftParams struct {
@@ -915,6 +974,7 @@ func (q *Queries) ReturnAgentToDraft(ctx context.Context, arg ReturnAgentToDraft
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -923,7 +983,7 @@ const setAgentKeepWarm = `-- name: SetAgentKeepWarm :one
 UPDATE agents
 SET keep_warm = $1, keep_warm_granted = keep_warm_granted AND $1
 WHERE org_id = $2 AND id = $3 AND status <> 'archived'
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type SetAgentKeepWarmParams struct {
@@ -968,6 +1028,7 @@ func (q *Queries) SetAgentKeepWarm(ctx context.Context, arg SetAgentKeepWarmPara
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -976,7 +1037,7 @@ const setAgentModel = `-- name: SetAgentModel :one
 UPDATE agents
 SET model = $1
 WHERE org_id = $2 AND id = $3 AND status <> 'archived'
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type SetAgentModelParams struct {
@@ -1019,6 +1080,7 @@ func (q *Queries) SetAgentModel(ctx context.Context, arg SetAgentModelParams) (A
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -1027,7 +1089,7 @@ const setAgentPlacement = `-- name: SetAgentPlacement :one
 UPDATE agents
 SET team = $1, reports_to_agent_id = $2, reports_to_user_id = $3
 WHERE org_id = $4 AND id = $5
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type SetAgentPlacementParams struct {
@@ -1077,6 +1139,7 @@ func (q *Queries) SetAgentPlacement(ctx context.Context, arg SetAgentPlacementPa
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -1086,7 +1149,7 @@ UPDATE agents
 SET sandbox_cpu_request = $1, sandbox_cpu_limit = $2,
     sandbox_memory_request = $3, sandbox_memory_limit = $4
 WHERE org_id = $5 AND id = $6 AND status <> 'archived'
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type SetAgentSandboxResourcesParams struct {
@@ -1140,6 +1203,7 @@ func (q *Queries) SetAgentSandboxResources(ctx context.Context, arg SetAgentSand
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -1148,7 +1212,7 @@ const setAgentThinking = `-- name: SetAgentThinking :one
 UPDATE agents
 SET thinking = $1
 WHERE org_id = $2 AND id = $3 AND status <> 'archived'
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type SetAgentThinkingParams struct {
@@ -1191,6 +1255,7 @@ func (q *Queries) SetAgentThinking(ctx context.Context, arg SetAgentThinkingPara
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }
@@ -1219,7 +1284,7 @@ UPDATE agents
 SET display_name = $1, harness = $2
 WHERE org_id = $3 AND id = $4 AND status <> 'archived'
   AND (harness = $2 OR active_version_id IS NULL)
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at
 `
 
 type UpdateAgentProfileParams struct {
@@ -1269,6 +1334,7 @@ func (q *Queries) UpdateAgentProfile(ctx context.Context, arg UpdateAgentProfile
 		&i.Team,
 		&i.ReportsToAgentID,
 		&i.ReportsToUserID,
+		&i.ArchiveForcedAt,
 	)
 	return i, err
 }

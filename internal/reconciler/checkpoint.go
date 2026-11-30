@@ -100,8 +100,14 @@ func (r *Reconciler) homeGate(ctx context.Context, w *work, ws string, sb execut
 	return r.gateHome(ctx, w, ws, sb, since, recreation)
 }
 
-// gateWords is how a gate names what it holds back in the notes and reasons it records.
-type gateWords struct{ ing, ed string }
+// gateWords is how a gate names what it holds back in the notes and reasons it records, and what
+// it does when the backup fails.
+type gateWords struct {
+	ing, ed string
+	// goOnOnFailure lets the act go on when the backup failed or cannot be made, instead of blocking
+	// it and marking the agent unhealthy. The act must keep the home itself (a stop does).
+	goOnOnFailure bool
+}
 
 var (
 	// recreation is the gate of a recreation (a changed spec, a stuck or failed sandbox).
@@ -109,6 +115,11 @@ var (
 	// deletion is the gate of the archive of an agent (reconcileArchived), which ends in a deletion
 	// (retention delete) or a stop (retain) of the sandbox.
 	deletion = gateWords{ing: "deleting", ed: "deleted"}
+	// stopping is the gate of the archive with retention retain (#1568): the sandbox is only stopped and
+	// its volume is the home, so a failed final backup does not hold the archive (the maintainer's
+	// decision of 2026-11-30). The newest checkpoint is then older than the home, and an audit
+	// event says so.
+	stopping = gateWords{ing: "stopping", ed: "stopped", goOnOnFailure: true}
 )
 
 // gateHome is homeGate with the words of the act it guards. The archive of an agent uses the same
@@ -148,6 +159,9 @@ func (r *Reconciler) gateHome(ctx context.Context, w *work, ws string, sb execut
 		return false, "waiting for the home backup before " + act.ing + " the sandbox", r.wakeForBackup(ctx, w, ws, sb)
 	case hasCP && cp.Status == store.CheckpointStatusFailed && cp.Reason == store.CheckpointReasonRecreate &&
 		!cp.SnapshotMissingAt.Valid && !resumedSince(w.agent, cp):
+		if act.goOnOnFailure {
+			return true, "", r.finalBackupSkipped(ctx, w, sb, "the home backup failed: "+cp.Error.String, cp.ID.String())
+		}
 		return false, "the home backup failed, so the sandbox is not " + act.ed + ": " + cp.Error.String, r.blockRecreate(ctx, w, sb, cp, act)
 	}
 	// Otherwise a new backup is asked for. That includes a recreate checkpoint that checkpoints
@@ -185,7 +199,38 @@ func (r *Reconciler) unreadableGate(ctx context.Context, w *work, sb execution.S
 	if hasCP {
 		reason += fmt.Sprintf(" (the last backup is from %s)", cp.FinishedAt.Time.UTC().Format(time.RFC3339))
 	}
+	if act.goOnOnFailure {
+		return true, "", r.finalBackupSkipped(ctx, w, sb, reason, cp.ID.String())
+	}
 	return false, reason, r.markBlocked(ctx, w, sb, reason, cp.ID.String())
+}
+
+// archiveGate is the gate of the archive of an agent (reconcileArchived): gateHome with the words of
+// act, except that a platform admin's request to archive without the final backup
+// (ArchiveAgentWithoutBackup, agents.archive_forced_at) skips it, with an audit event when a backup
+// was due. The request is one-shot because an agent is archived once.
+func (r *Reconciler) archiveGate(ctx context.Context, w *work, ws string, sb execution.Sandbox, act gateWords) (bool, string, error) {
+	since := homeDirtiedSince(w.sb)
+	if !w.agent.ArchiveForcedAt.Valid {
+		return r.gateHome(ctx, w, ws, sb, since, act)
+	}
+	if r.checkpointsOn(w) && !w.sb.RestoreCheckpointID.Valid && !since.IsZero() {
+		return true, "", r.finalBackupSkipped(ctx, w, sb, "a platform admin archived the agent without its final home backup", "")
+	}
+	return true, "", nil
+}
+
+// finalBackupSkipped audits that the archive of an agent goes on without a final home backup: the
+// newest checkpoint of the home, if any, is older than the home.
+func (r *Reconciler) finalBackupSkipped(ctx context.Context, w *work, sb execution.Sandbox, reason, checkpointID string) error {
+	r.log.Warn("the archive goes on without a final home backup", append(w.logAttrs(), "reason", reason)...)
+	return audit.RecordAfter(ctx, r.db, audit.Event{
+		Org: w.org.ID, Actor: audit.System("koinon-reconciler:archive"), Action: "agent.archive_without_final_backup", TargetKind: "agent", TargetID: w.agent.ID.String(),
+		After: map[string]any{
+			"sandbox": w.names().Sandbox, "reason": reason, "checkpoint": checkpointID,
+			"note": "the newest checkpoint of the home is older than the home",
+		},
+	})
 }
 
 // wakeForBackup starts a stopped sandbox: agentd reads the home over exec. It stops again once

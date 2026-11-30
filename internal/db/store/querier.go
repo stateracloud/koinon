@@ -519,6 +519,9 @@ type Querier interface {
 	FinishRun(ctx context.Context, arg FinishRunParams) (Run, error)
 	// The local login of the oldest bootstrap platform admin: the default user of a recovery request.
 	FirstBootstrapAdminUsername(ctx context.Context) (string, error)
+	// A platform admin's one-shot request to archive an archived agent without its final home backup
+	// (#1568). No row: the agent is not archived, or the request was already made.
+	ForceArchiveAgent(ctx context.Context, arg ForceArchiveAgentParams) (Agent, error)
 	GetAPIToken(ctx context.Context, arg GetAPITokenParams) (ApiToken, error)
 	// Authentication: the org is not known before the token is. Looked up by the unique prefix
 	// and then compared by hash in constant time.

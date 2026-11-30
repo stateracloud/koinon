@@ -33,6 +33,15 @@
               "deprecated": false
             },
             {
+              "name": "ArchiveAgentWithoutBackup",
+              "description": "ArchiveAgentWithoutBackup lets an archived agent's sandbox go on without its final home backup\n(#1568). With home retention \"delete\" the archive waits for that backup, and a failed backup\nkeeps it waiting; this one-shot request makes the reconciler delete the sandbox anyway, so the\nhome is lost unless an older checkpoint holds it. Audited. Platform admins only: an org owner\nor admin is refused.",
+              "requestType": "koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest",
+              "responseType": "koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "CreateAgent",
               "description": "CreateAgent creates a draft agent without a template: the \"Blank agent\" form (ADR 0126 section\n5). The definition goes through the checks a template and CreateAgentFromTemplate apply. The\nresult is a draft: it does not run, and its grants and triggers have no effect, until an admin\nor owner activates it with ActivateAgent (ADR 0020). Its daily spend limit starts at the\nplatform's blank-agent default; admins change it with BudgetService. Audited. Members and above.",
               "requestType": "koinon.agent.v1alpha1.CreateAgentRequest",
@@ -851,6 +860,51 @@
           "fullName": "koinon.agent.v1alpha1.ArchiveAgentResponse",
           "file": "koinon/agent/v1alpha1/agent.proto",
           "description": "ArchiveAgentResponse holds the archived agent.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "agent",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.Agent",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ArchiveAgentWithoutBackupRequest",
+          "fullName": "koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ArchiveAgentWithoutBackupRequest names an archived agent.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ArchiveAgentWithoutBackupResponse",
+          "fullName": "koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ArchiveAgentWithoutBackupResponse holds the agent; the request is recorded and the reconciler\nacts on it in its next pass.",
           "deprecated": false,
           "fields": [
             {

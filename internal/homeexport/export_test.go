@@ -151,6 +151,25 @@ var _ = Describe("koinon-agentd home export", func() {
 		Expect(files(dst.Bytes())).To(HaveKeyWithValue("notes/a.md", len("first")))
 	})
 
+	It("refuses a named checkpoint that a restore hides: an ownership epoch above any run's", func(ctx SpecContext) {
+		ok := backup(ctx, tarOf("first", 0), 0, "")
+		hidden := backup(ctx, tarOf("second", 0), 0, "")
+		_, err := pool.Exec(ctx, `UPDATE home_checkpoints SET epoch = 9 WHERE org_id = $1 AND id = $2`, org, hidden.ID)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = tool.Export(ctx, org, agent, hidden.ID, dst)
+		Expect(err).To(MatchError(homeexport.ErrNoCheckpoint))
+		Expect(err).To(MatchError(ContainSubstring("hidden from a restore")))
+		Expect(dst.Len()).To(BeZero())
+		n, _ := audits(ctx)
+		Expect(n).To(BeZero())
+
+		By("the newest export and a named usable one still work")
+		res, err := tool.Export(ctx, org, agent, pgtype.UUID{}, dst)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.CheckpointID).To(Equal(ok.ID.String()))
+	})
+
 	It("exports an agent whose sandbox row still names a legacy atespace, and a retired repository epoch", func(ctx SpecContext) {
 		_, err := pool.Exec(ctx, `INSERT INTO org_workspaces (org_id, workspace) VALUES ($1, 'kw-0123456789abcdef')`, org)
 		Expect(err).NotTo(HaveOccurred())

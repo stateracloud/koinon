@@ -8,6 +8,7 @@ import (
 	connect "connectrpc.com/connect/v2"
 
 	"github.com/stateracloud/koinon/internal/auth"
+	"github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1/agentv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/audit/v1alpha1/auditv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/budget/v1alpha1/budgetv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/outward/v1alpha1/outwardv1alpha1connect"
@@ -70,6 +71,7 @@ var platformAdminRPCs = map[string]string{
 	tracev1alpha1connect.TraceDestinationServiceTestPlatformDestinationProcedure:   "",
 	tracev1alpha1connect.TraceDestinationServiceSetPlatformCeilingProcedure:        "",
 	tokenv1alpha1connect.TokenServiceRebindTokenProcedure:                          "",
+	agentv1alpha1connect.AgentServiceArchiveAgentWithoutBackupProcedure:            "",
 
 	auditv1alpha1connect.AuditServiceListProcedure:                         "scope AUDIT_SCOPE_INSTALL, or an empty org_id (every org)",
 	outwardv1alpha1connect.OutwardServiceSetOutwardTargetDisabledProcedure: "a platform kind (an install-wide target)",

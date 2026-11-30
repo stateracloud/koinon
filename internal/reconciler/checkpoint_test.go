@@ -208,6 +208,65 @@ var _ = Describe("Reconciler home checkpoints", func() {
 			Expect(row(ctx).Message).To(ContainSubstring("the home backup failed, so the sandbox is not deleted: S3 said no"))
 		})
 
+		auditCount := func(ctx context.Context, action string) int {
+			GinkgoHelper()
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = $2 AND target_id = $3`, org, action, agent.ID.String()).Scan(&n)).To(Succeed())
+			return n
+		}
+
+		It("retain: goes on when the final backup failed, audits it and does not mark the agent unhealthy", func(ctx SpecContext) {
+			cfg.HomeRetention = reconciler.RetentionRetain
+			var err error
+			r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			finish(ctx, false)
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("StopSandbox")).To(Equal(1))
+			Expect(row(ctx).State).To(Equal(store.SandboxStateRetained))
+			Expect(auditCount(ctx, "agent.archive_without_final_backup")).To(Equal(1))
+			var note string
+			Expect(pool.QueryRow(ctx, `SELECT summary->'after'->>'note' FROM audit_events WHERE org_id = $1 AND action = 'agent.archive_without_final_backup'`, org).Scan(&note)).To(Succeed())
+			Expect(note).To(ContainSubstring("older than the home"))
+			got, err := q.GetAgent(ctx, store.GetAgentParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.UnhealthyAt.Valid).To(BeFalse())
+		})
+
+		It("delete: waits when the final backup failed, and shows the reason", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			finish(ctx, false)
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
+			Expect(row(ctx).Message).To(ContainSubstring("S3 said no"))
+			Expect(auditCount(ctx, "agent.archive_without_final_backup")).To(BeZero())
+		})
+
+		It("delete: goes on after a platform admin forced the archive, and audits it", func(ctx SpecContext) {
+			dirtyHome(ctx, org, user, agent.ID)
+			archive(ctx)
+			pass(ctx)
+			finish(ctx, false)
+			pass(ctx)
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
+
+			_, err := q.ForceArchiveAgent(ctx, store.ForceArchiveAgentParams{OrgID: org, ID: agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+			pass(ctx)
+			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
+			pass(ctx)
+			Expect(row(ctx).State).To(Equal(store.SandboxStateDeleted))
+			Expect(auditCount(ctx, "agent.archive_without_final_backup")).To(Equal(1))
+		})
+
 		It("goes on at once for an agent with no checkpointing", func(ctx SpecContext) {
 			cfg.Checkpoints = false
 			var err error

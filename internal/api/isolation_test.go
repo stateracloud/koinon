@@ -225,6 +225,12 @@ var isolationCases = map[string]isolationCase{
 			return c.agents.ArchiveAgent(ctx, &agentv1alpha1.ArchiveAgentRequest{OrgId: org, AgentId: f.agent.GetId()})
 		},
 	},
+	// Platform admins only (#1568): no org role, owner included, can archive an agent without its backup.
+	agentv1alpha1connect.AgentServiceArchiveAgentWithoutBackupProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.ArchiveAgentWithoutBackup(ctx, &agentv1alpha1.ArchiveAgentWithoutBackupRequest{OrgId: org, AgentId: f.agent.GetId()})
+		},
+	},
 	agentv1alpha1connect.AgentServiceCreateAgentProcedure: {
 		ownOrgOK: true,
 		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
