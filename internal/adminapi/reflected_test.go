@@ -96,4 +96,12 @@ var _ = Describe("the response wrapper (issue 1365)", func() {
 		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
 		Expect(rec.Header().Get("Content-Type")).To(Equal("application/json"))
 	})
+
+	It("adds no type to a status without a body", func() {
+		rec := httptest.NewRecorder()
+		adminapi.WithStatusRecorder(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+		Expect(rec.Header().Get("Content-Type")).To(BeEmpty())
+	})
 })
