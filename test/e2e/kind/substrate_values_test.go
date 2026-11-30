@@ -18,6 +18,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/yaml"
 
 	"github.com/stateracloud/koinon/test/e2e/kindvalues"
@@ -73,6 +74,17 @@ var _ = Describe("substrate-values.yaml", func() {
 			Expect(sub[k].(map[string]any)["enabled"]).To(BeFalse(), k)
 		}
 		Expect(sub).NotTo(HaveKey("openshell"))
+	})
+
+	// The one worker (koinon-gvisor: cpu 4, memory 8704Mi) books the limits of each sandbox (issue #1556). At least 8 story
+	// sandboxes must fit by cpu and by memory limit.
+	It("sizes the sandboxes so that 8 fit on the one worker", func() {
+		def := sub["sandbox"].(map[string]any)["resources"].(map[string]any)["default"].(map[string]any)
+		cpu := resource.MustParse(def["cpu"].(map[string]any)["limit"].(string))
+		mem := resource.MustParse(def["memory"].(map[string]any)["limit"].(string))
+		Expect(cpu.MilliValue() * 8).To(BeNumerically("<=", 4000))
+		worker := resource.MustParse("8704Mi")
+		Expect(mem.Value() * 8).To(BeNumerically("<=", worker.Value()))
 	})
 
 	It("keeps the fakes and the image settings of the OpenShell values", func() {
