@@ -232,8 +232,30 @@ func (i *Installer) EnsureGVisorAssets(ctx context.Context) error {
 	if open == nil {
 		open = i.openClusterStore
 	}
-	store, closeStore, err := open(ctx)
+	// The rustfs pod may not be Running and Ready when the installer gets here (ate-setup does not wait for
+	// it): retry while it is not up, up to the wait timeout. The same budget covers the bucket wait below.
+	waitCtx, cancel := context.WithTimeout(ctx, orDuration(i.WaitTimeout, 2*time.Minute))
+	defer cancel()
+	var (
+		store      AssetStore
+		closeStore func()
+		err        error
+	)
+	for {
+		store, closeStore, err = open(ctx)
+		if err == nil || !errors.Is(err, ErrStoreNotUp) || waitCtx.Err() != nil {
+			break
+		}
+		_, _ = fmt.Fprintln(i.Out, "waiting for the rustfs pod of the cluster object store (it is not Running and Ready yet)")
+		select {
+		case <-waitCtx.Done():
+		case <-time.After(orDuration(i.PollInterval, 2*time.Second)):
+		}
+	}
 	if err != nil {
+		if errors.Is(err, ErrStoreNotUp) {
+			return fmt.Errorf("stage gvisor: %w (waited %s)", err, orDuration(i.WaitTimeout, 2*time.Minute))
+		}
 		return fmt.Errorf("stage gvisor: %w", err)
 	}
 	defer closeStore()
@@ -241,10 +263,7 @@ func (i *Installer) EnsureGVisorAssets(ctx context.Context) error {
 	if fetch == nil {
 		fetch = NewHTTPFetcher()
 	}
-	// The bucket-init Job of the object store may still run when the installer gets here (ate-setup does not
-	// wait for it): retry while the bucket is missing, up to the wait timeout.
-	waitCtx, cancel := context.WithTimeout(ctx, orDuration(i.WaitTimeout, 2*time.Minute))
-	defer cancel()
+	// The bucket-init Job of the object store may still run too: retry while the bucket is missing.
 	var res StageResult
 	for {
 		res, err = StageGVisorWithin(ctx, waitCtx, store, fetch, i.Profile.GVisorMirror, i.Out)

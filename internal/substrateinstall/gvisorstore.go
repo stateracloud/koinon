@@ -33,6 +33,10 @@ const rustFSRegion = "us-east-1"
 // on this error before it gives up.
 var ErrNoBucket = errors.New("the bucket does not exist in the cluster object store")
 
+// ErrStoreNotUp is returned when the rustfs pod of the cluster object store is not Running and Ready (yet).
+// ate-setup does not wait for the pod, so the installer retries on this error before it gives up.
+var ErrStoreNotUp = errors.New("no running rustfs pod")
+
 // minioStore is an AssetStore over an S3 endpoint.
 type minioStore struct {
 	c      *minio.Client
@@ -171,13 +175,13 @@ func (i *Installer) openClusterStore(ctx context.Context) (AssetStore, func(), e
 	var pod *corev1.Pod
 	for k := range pods.Items {
 		p := &pods.Items[k]
-		if p.Status.Phase == corev1.PodRunning && p.DeletionTimestamp == nil {
+		if p.Status.Phase == corev1.PodRunning && p.DeletionTimestamp == nil && podReady(p) {
 			pod = p
 			break
 		}
 	}
 	if pod == nil {
-		return nil, nil, fmt.Errorf("no running rustfs pod in namespace %s: the cluster object store is not up", ns)
+		return nil, nil, fmt.Errorf("%w in namespace %s: the cluster object store is not up", ErrStoreNotUp, ns)
 	}
 	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: i.Kubeconfig}, &clientcmd.ConfigOverrides{CurrentContext: i.Context}).ClientConfig()
