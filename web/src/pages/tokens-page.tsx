@@ -24,7 +24,7 @@ import { useFeedback } from '@/hooks/use-feedback'
 import { dataTableColumns, type DataTableColumn } from '@/lib/data-table'
 import { tokenRoleLabel } from '@/lib/labels'
 import { useOrg } from '@/lib/org-context'
-import { createdByLabel, daysToSeconds, defaultTokenDays, formatTime, maxTokenDays, tokenDaysError, tokenStatus } from '@/lib/providers'
+import { createdByLabel, daysToSeconds, defaultTokenDays, formatDay, formatTime, maxTokenDays, tokenDaysError, tokenStatus } from '@/lib/providers'
 import { toast } from '@/lib/toast'
 import { settingsWidth } from '@/lib/layout'
 
@@ -33,6 +33,11 @@ const col = dataTableColumns<Token>()
 /** timeMs is the sort key of an optional time: no time sorts first. */
 function timeMs(ts: Timestamp | undefined): number {
   return ts ? timestampMs(ts) : 0
+}
+
+/** DayCell shows a date as "2 Nov 2026"; the exact time is the tooltip. */
+function DayCell({ ts }: { ts: Timestamp | undefined }) {
+  return <span title={ts ? formatTime(ts) : undefined}>{formatDay(ts)}</span>
 }
 
 /** TokensPage manages the org's admin API tokens (ADR 0056): create, see once, list, revoke. */
@@ -63,9 +68,9 @@ function TokensContent() {
       col.display({ id: 'status', header: 'Status', cell: (c) => <TokenStatusBadge status={tokenStatus(c.row.original)} /> }),
       col.accessor('prefix', { header: 'Prefix', enableSorting: false, cell: (c) => <code className="font-mono text-xs">{c.getValue()}</code> }),
       col.accessor((t) => tokenRoleLabel(t.role), { id: 'role', header: 'Role', sortFn: 'text' }),
-      col.accessor((t) => timeMs(t.createdAt), { id: 'created', header: 'Created', sortFn: 'basic', cell: (c) => formatTime(c.row.original.createdAt) }),
-      col.accessor((t) => timeMs(t.expiresAt), { id: 'expires', header: 'Expires', sortFn: 'basic', cell: (c) => formatTime(c.row.original.expiresAt) }),
-      col.accessor((t) => timeMs(t.lastUsedAt), { id: 'lastUsed', header: 'Last used', sortFn: 'basic', cell: (c) => formatTime(c.row.original.lastUsedAt) }),
+      col.accessor((t) => timeMs(t.createdAt), { id: 'created', header: 'Created', sortFn: 'basic', cell: (c) => <DayCell ts={c.row.original.createdAt} /> }),
+      col.accessor((t) => timeMs(t.expiresAt), { id: 'expires', header: 'Expires', sortFn: 'basic', cell: (c) => <DayCell ts={c.row.original.expiresAt} /> }),
+      col.accessor((t) => timeMs(t.lastUsedAt), { id: 'lastUsed', header: 'Last used', sortFn: 'basic', cell: (c) => <DayCell ts={c.row.original.lastUsedAt} /> }),
       col.display({ id: 'createdBy', header: 'Created by', cell: (c) => createdByLabel(c.row.original, tokens) }),
       col.display({
         id: 'actions',
