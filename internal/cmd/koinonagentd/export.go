@@ -3,8 +3,11 @@
 package koinonagentd
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -46,8 +49,10 @@ func newHomeExportCommand() *cobra.Command {
 		Long: "Writes the newest complete home checkpoint of an agent (or the one named with --checkpoint) as a tar " +
 			"archive to a file, or to stdout with -o -. It works for active, archived and retained agents, and for agents " +
 			"of a legacy atespace: it reads the checkpoint bucket only and never touches the sandbox backend. The archive " +
-			"is written only after its content digest matches the checkpoint's record. Each export is audited " +
-			"(home.exported: org, agent, checkpoint, bytes; never the contents).\n\n" +
+			"is written only after its content digest matches the checkpoint's record. Each export is audited twice: " +
+			"home.export_started before the first byte (when it cannot be written, nothing is exported) and home.exported " +
+			"after the last (org, agent, checkpoint, bytes, result; never the contents). A file output is never " +
+			"overwritten, also not one that another writer makes during the export.\n\n" +
 			"For platform administrators: the command uses the pod's own database, bucket and koinon-api settings (they " +
 			"are the pod's environment), so run it with kubectl exec in the koinon-agentd pod. With stdout, " +
 			"kubectl exec streams the archive to your terminal: redirect it to a file (kubectl exec ... -- koinon-agentd " +
@@ -117,7 +122,10 @@ func newHomeExportCommand() *cobra.Command {
 			}
 			// stdout may carry the archive: slog writes to stderr.
 			tool.Log = func(msg string, args ...any) { slog.Info(msg, args...) }
-			return exportTo(cmd, tool, orgID, agentID, cpUUID, output)
+			return exportTo(cmd, func(ctx context.Context, dst io.Writer) error {
+				_, err := tool.Export(ctx, orgID, agentID, cpUUID, dst)
+				return err
+			}, output)
 		},
 	}
 	f := cmd.Flags()
@@ -142,14 +150,16 @@ func newHomeExportCommand() *cobra.Command {
 	return cmd
 }
 
-// exportTo runs the export into the output: stdout for "-", else a new file that appears under its
+// exportTo runs export into the output: stdout for "-", else a new file that appears under its
 // name only when the export succeeded and was audited (it is written beside it, mode 0600, and
-// renamed), so an archive the audit log lacks never stays.
-func exportTo(cmd *cobra.Command, tool *homeexport.Tool, org, agent, cp pgtype.UUID, output string) error {
+// linked to its name), so an archive without its audit events never stays. The link fails when
+// the name exists, also when another writer made it during the export: an export never replaces
+// a file.
+func exportTo(cmd *cobra.Command, export func(ctx context.Context, dst io.Writer) error, output string) error {
 	if output == "-" {
-		_, err := tool.Export(cmd.Context(), org, agent, cp, cmd.OutOrStdout())
-		return err
+		return export(cmd.Context(), cmd.OutOrStdout())
 	}
+	// A quick check, so that a long export does not run for nothing. The link below is the real one.
 	if _, err := os.Lstat(output); err == nil {
 		return fmt.Errorf("%s exists: remove it first, an export does not overwrite", output)
 	}
@@ -165,15 +175,23 @@ func exportTo(cmd *cobra.Command, tool *homeexport.Tool, org, agent, cp pgtype.U
 		}
 	}()
 	// CreateTemp makes it 0600.
-	if _, err := tool.Export(cmd.Context(), org, agent, cp, tmp); err != nil {
+	if err := export(cmd.Context(), tmp); err != nil {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("write the output file: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), output); err != nil {
+	// link, not rename: a rename replaces a file that appeared at the name meanwhile. The deferred
+	// cleanup removes the staging file when the link fails.
+	if err := os.Link(tmp.Name(), output); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("%s exists (it appeared during the export): the export is not written, an export does not overwrite", output)
+		}
 		return fmt.Errorf("name the output file: %w", err)
 	}
 	done = true
+	if err := os.Remove(tmp.Name()); err != nil {
+		return fmt.Errorf("the export is in %s, but its staging name %s stays: remove it: %w", output, tmp.Name(), err)
+	}
 	return nil
 }

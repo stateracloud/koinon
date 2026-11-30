@@ -5,6 +5,7 @@ package koinonagentd
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -64,15 +65,60 @@ var _ = Describe("koinon-agentd home export", func() {
 		Expect(org.Scan(someOrg)).To(Succeed())
 		Expect(agent.Scan(someAgent)).To(Succeed())
 		cmd := NewRootCommand()
-		failing := &homeexport.Tool{} // no checkpoints
-		Expect(exportTo(cmd, failing, org, agent, none, filepath.Join(dir, "home.tar"))).To(MatchError(homeexport.ErrNoCheckpoints))
+		cmd.SetContext(context.Background())
+		tool := &homeexport.Tool{} // no checkpoints
+		failing := func(ctx context.Context, dst io.Writer) error {
+			_, err := tool.Export(ctx, org, agent, none, dst)
+			return err
+		}
+		Expect(exportTo(cmd, failing, filepath.Join(dir, "home.tar"))).To(MatchError(homeexport.ErrNoCheckpoints))
 		ents, err := os.ReadDir(dir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ents).To(BeEmpty())
 
 		Expect(os.WriteFile(filepath.Join(dir, "home.tar"), []byte("keep"), 0o600)).To(Succeed())
-		Expect(exportTo(cmd, failing, org, agent, none, filepath.Join(dir, "home.tar"))).To(MatchError(ContainSubstring("exists")))
+		Expect(exportTo(cmd, failing, filepath.Join(dir, "home.tar"))).To(MatchError(ContainSubstring("exists")))
 		b, _ := os.ReadFile(filepath.Join(dir, "home.tar"))
 		Expect(string(b)).To(Equal("keep"))
+	})
+
+	It("writes a successful export under its name, and leaves no staging file", func() {
+		dir := GinkgoT().TempDir()
+		out := filepath.Join(dir, "home.tar")
+		cmd := NewRootCommand()
+		cmd.SetContext(context.Background())
+		Expect(exportTo(cmd, func(_ context.Context, dst io.Writer) error {
+			_, err := dst.Write([]byte("archive"))
+			return err
+		}, out)).To(Succeed())
+		b, err := os.ReadFile(out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).To(Equal("archive"))
+		fi, err := os.Stat(out)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fi.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+		ents, err := os.ReadDir(dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ents).To(HaveLen(1))
+	})
+
+	It("does not replace a file that appears at the output during the export, and fails", func() {
+		dir := GinkgoT().TempDir()
+		out := filepath.Join(dir, "home.tar")
+		cmd := NewRootCommand()
+		cmd.SetContext(context.Background())
+		err := exportTo(cmd, func(_ context.Context, dst io.Writer) error {
+			// Another writer makes the file after the check and before the export ends.
+			Expect(os.WriteFile(out, []byte("other"), 0o600)).To(Succeed())
+			_, err := dst.Write([]byte("archive"))
+			return err
+		}, out)
+		Expect(err).To(MatchError(ContainSubstring("appeared during the export")))
+		b, rerr := os.ReadFile(out)
+		Expect(rerr).NotTo(HaveOccurred())
+		Expect(string(b)).To(Equal("other"))
+		ents, rerr := os.ReadDir(dir)
+		Expect(rerr).NotTo(HaveOccurred())
+		Expect(ents).To(HaveLen(1), "the staging file is removed")
 	})
 })
