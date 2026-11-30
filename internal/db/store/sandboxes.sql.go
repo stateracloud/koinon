@@ -187,7 +187,9 @@ const endLegacyAtespaceHold = `-- name: EndLegacyAtespaceHold :exec
 DELETE FROM legacy_atespace_holds WHERE org_id = $1
 `
 
-// A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563).
+// A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563). The triggers of
+// migration 00123 end the hold in the transaction that changes the row; this delete only removes a record that a
+// visit wrote while the row came, and the end of the hold does not depend on it.
 func (q *Queries) EndLegacyAtespaceHold(ctx context.Context, orgID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, endLegacyAtespaceHold, orgID)
 	return err

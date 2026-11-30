@@ -209,8 +209,13 @@ cannot be a label there.
      `execution.substrate.legacyCleanup.holdAfter`, 168h by default. The hold starts at the first time the clean-up
      sees no row that names the atespace. The clean-up reads the rows first, so this time is after the move of the
      last row. The reconciler writes this time once to `legacy_atespace_holds` in the database. A new leader or a
-     restart reads it and does not start the hold again or skip it. A row that names the atespace again removes the
-     record, and the hold starts again when that row leaves. A hold of `0s` is allowed, but only when the operator
+     restart reads it and does not start the hold again or skip it. When a row starts or stops to name the atespace,
+     the hold ends, and the next time no row names it starts a new full hold. Triggers on `agent_sandboxes` and
+     `org_workspaces` (migration `00123`) delete the record in the transaction that changes the row. So a write of
+     the reconciler that fails, a row that comes and goes between two visits, a change of leader and a write of an
+     older release cannot keep an old start. The reconciler reads the start from the database at every check and
+     does not keep it in memory. The triggers fire only when the old or the new name has the legacy form, so other
+     writes to these tables cost only that check. A hold of `0s` is allowed, but only when the operator
      sets it. During the hold the reconciler makes no call for the atespace, so the old actor and its home stay as
      they are. To keep work from an old home, an operator finds the atespace and the start of its hold in
      `legacy_atespace_holds`, sets a longer `holdAfter` if it is necessary, and copies the files out of the old

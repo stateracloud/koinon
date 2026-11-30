@@ -533,6 +533,19 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 				GinkgoHelper()
 				a.r.LegacySweepForTest(ctx, run)
 			}
+			// holds counts the hold records of the org; holdStart reads the start of its hold.
+			holds := func(ctx context.Context) int {
+				GinkgoHelper()
+				var n int
+				Expect(pool.QueryRow(ctx, "SELECT count(*) FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&n)).To(Succeed())
+				return n
+			}
+			holdStart := func(ctx context.Context) time.Time {
+				GinkgoHelper()
+				var since time.Time
+				Expect(pool.QueryRow(ctx, "SELECT empty_since FROM legacy_atespace_holds WHERE org_id = $1", org).Scan(&since)).To(Succeed())
+				return since
+			}
 
 			It("removes the atespace and its actors once the row moved, and leaves the new atespace as it is", func(ctx SpecContext) {
 				a := newInstall(ctx, "koinon", markA)
@@ -795,6 +808,92 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 					now = t0.Add(4*time.Hour + time.Minute)
 					sweep(ctx, a, run)
 					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				})
+
+				It("starts a new hold after the end of the hold failed before it committed, for this lead and a new one", func(ctx SpecContext) {
+					legacyHold = time.Hour
+					t0 := time.Now()
+					now := t0
+					a := newInstall(ctx, "koinon", markA)
+					a.r.SetNowForTest(func() time.Time { return now })
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest()
+					sweep(ctx, a, run)
+					Expect(holds(ctx)).To(Equal(1), "the hold has started")
+
+					By("a row names the atespace, and the DELETE of the visit fails before it commits")
+					_, err := pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					a.r.WrapQueriesForTest(func(db store.DBTX) store.DBTX {
+						return failBefore{DBTX: db, match: "DELETE FROM legacy_atespace_holds"}
+					})
+					now = t0.Add(2 * time.Hour)
+					sweep(ctx, a, run)
+					a.r.WrapQueriesForTest(nil)
+					Expect(count(a.m, "error")).To(Equal(1.0), "the visit's write was lost")
+					Expect(holds(ctx)).To(BeZero(), "the database ended the hold when the row came")
+
+					By("the row leaves after the backoff: no call from this lead or from a new one")
+					_, err = pool.Exec(ctx, "UPDATE org_workspaces SET workspace = $2 WHERE org_id = $1", org, execution.InstallWorkspaceName(a.owner, org.Bytes))
+					Expect(err).NotTo(HaveOccurred())
+					now = t0.Add(3 * time.Hour)
+					sweep(ctx, a, run)
+					next := newInstall(ctx, "koinon", markA)
+					next.r.SetNowForTest(func() time.Time { return now })
+					sweep(ctx, next, reconciler.NewLegacyRunForTest())
+					Expect(a.clean.calls.Load()+next.clean.calls.Load()).To(BeZero(), "the new hold is not over")
+					Expect(holdStart(ctx)).To(BeTemporally("~", now, time.Millisecond), "a new full hold")
+
+					By("the new hold is over")
+					now = t0.Add(4*time.Hour + time.Minute)
+					sweep(ctx, next, reconciler.NewLegacyRunForTest())
+					Expect(cl.HasAtespace(legacy)).To(BeFalse())
+				})
+
+				It("starts a new hold when a row names the atespace and leaves again between two visits", func(ctx SpecContext) {
+					legacyHold = time.Hour
+					t0 := time.Now()
+					now := t0
+					a := newInstall(ctx, "koinon", markA)
+					a.r.SetNowForTest(func() time.Time { return now })
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					run := reconciler.NewLegacyRunForTest() // one lead: no visit sees the row
+					sweep(ctx, a, run)
+
+					By("the sandbox row moves back to the legacy atespace and away again, with no visit between")
+					_, err := pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = $3 WHERE org_id = $1 AND agent_id = $2", org, agent.ID, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					_, err = pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = $3 WHERE org_id = $1 AND agent_id = $2",
+						org, agent.ID, execution.InstallWorkspaceName(a.owner, org.Bytes))
+					Expect(err).NotTo(HaveOccurred())
+					now = t0.Add(2 * time.Hour)
+					sweep(ctx, a, run)
+					Expect(a.clean.calls.Load()).To(BeZero(), "the start from before the row is not kept in memory")
+					Expect(holdStart(ctx)).To(BeTemporally("~", now, time.Millisecond))
+				})
+
+				It("ends the hold in the database when a write of an older release changes the workspace column", func(ctx SpecContext) {
+					a := newInstall(ctx, "koinon", markA)
+					Expect(a.r.ReconcileAll(ctx)).To(Succeed())
+					sweep(ctx, a, reconciler.NewLegacyRunForTest())
+					Expect(holds(ctx)).To(Equal(1))
+
+					By("an update that keeps the name, and an update of another column, keep the hold")
+					_, err := pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = workspace, revert_count = revert_count WHERE org_id = $1", org)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(holds(ctx)).To(Equal(1))
+
+					By("an UPDATE of the column to the legacy name, as an older release writes it, ends the hold")
+					_, err = pool.Exec(ctx, "UPDATE agent_sandboxes SET workspace = $3 WHERE org_id = $1 AND agent_id = $2", org, agent.ID, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(holds(ctx)).To(BeZero())
+
+					By("a hold written while the row names it ends when the row is deleted")
+					_, err = pool.Exec(ctx, "INSERT INTO legacy_atespace_holds (org_id, workspace, empty_since) VALUES ($1, $2, now())", org, legacy)
+					Expect(err).NotTo(HaveOccurred())
+					_, err = pool.Exec(ctx, "DELETE FROM agent_sandboxes WHERE org_id = $1 AND agent_id = $2", org, agent.ID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(holds(ctx)).To(BeZero())
 				})
 			})
 
@@ -1261,6 +1360,20 @@ func (l lostAck) Exec(ctx context.Context, sql string, args ...any) (pgconn.Comm
 		return tag, errors.New("the connection broke after the commit")
 	}
 	return tag, err
+}
+
+// failBefore answers an error for the statement that contains match and does not run it: the connection broke
+// before the statement reached the database, so nothing of it committed.
+type failBefore struct {
+	store.DBTX
+	match string
+}
+
+func (f failBefore) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, f.match) {
+		return pgconn.CommandTag{}, errors.New("the connection broke before the statement")
+	}
+	return f.DBTX.Exec(ctx, sql, args...)
 }
 
 // fenceProbe is a provisioner clean-up that records whether its context carries the fence of the lead, then waits

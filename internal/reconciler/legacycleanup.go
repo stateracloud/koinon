@@ -133,8 +133,7 @@ type legacyItem struct {
 	state    legacyState
 	next     time.Time // no call before this time
 	failures int
-	worked   bool      // a call of this run found objects to delete
-	held     time.Time // the start of the hold as the database holds it; zero: not read in this run
+	worked   bool // a call of this run found objects to delete
 }
 
 // legacyRun is the memory of one lead's clean-up: one small item per org that was visited.
@@ -256,11 +255,10 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 			return true
 		}
 		if named {
-			// The start in memory goes first: a DELETE that commits and still returns an error must not leave a stale
-			// start, or the next visit after the row leaves could delete with no new hold.
-			it.held = time.Time{}
 			if it.state != legacyRetained {
-				// The hold starts again when the row leaves.
+				// The database ended the hold already when the row started to name the atespace, and ends it again
+				// when the row leaves (migration 00123). This delete only removes a record that a visit wrote in the
+				// same moment as the row came: the end of the hold does not depend on it.
 				if err := r.q.EndLegacyAtespaceHold(ctx, org); err != nil {
 					r.legacyFailed(ctx, it, name, "end the hold", err)
 					return true
@@ -270,7 +268,7 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 				"a legacy atespace is kept: a sandbox row of the org names it (a retained home), or the org_workspaces row does")
 			return true
 		}
-		wait, err := r.legacyHeldUntil(ctx, it, org, name)
+		wait, err := r.legacyHeldUntil(ctx, org, name)
 		if err != nil {
 			r.legacyFailed(ctx, it, name, "read the hold", err)
 			return true
@@ -329,18 +327,18 @@ func (r *Reconciler) legacyVisit(ctx context.Context, run *legacyRun, org pgtype
 // move of the last row; it is in the database, so a new lead keeps it. A run made before it may have fixed the
 // legacy atespace at the start of its turn (an agentd of an older release), so it keeps the atespace until it ends.
 // The run check compares runs.created_at with the time the database recorded the hold, so both come from one clock.
-func (r *Reconciler) legacyHeldUntil(ctx context.Context, it *legacyItem, org pgtype.UUID, name string) (time.Time, error) {
-	if it.held.IsZero() {
-		start, err := r.q.StartLegacyAtespaceHold(ctx, store.StartLegacyAtespaceHoldParams{
-			OrgID: org, Workspace: name, Now: pgtype.Timestamptz{Time: r.cfg.Now(), Valid: true},
-		})
-		if err != nil {
-			return time.Time{}, err
-		}
-		it.held = start.Time
+//
+// The start is read from the database at every check, never kept in memory: a row can name the atespace and leave
+// again between two visits, and the database then ends the hold (migration 00123) with no visit to see it.
+func (r *Reconciler) legacyHeldUntil(ctx context.Context, org pgtype.UUID, name string) (time.Time, error) {
+	start, err := r.q.StartLegacyAtespaceHold(ctx, store.StartLegacyAtespaceHoldParams{
+		OrgID: org, Workspace: name, Now: pgtype.Timestamptz{Time: r.cfg.Now(), Valid: true},
+	})
+	if err != nil {
+		return time.Time{}, err
 	}
 	now := r.cfg.Now()
-	if end := it.held.Add(r.legacyHold()); now.Before(end) {
+	if end := start.Time.Add(r.legacyHold()); now.Before(end) {
 		return minTime(end, now.Add(legacyHeldRecheck)), nil
 	}
 	open, err := r.q.HasUnfinishedRunBeforeHold(ctx, org)

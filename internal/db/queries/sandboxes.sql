@@ -362,7 +362,9 @@ SELECT h.empty_since FROM legacy_atespace_holds h WHERE h.org_id = @org_id
 LIMIT 1;
 
 -- name: EndLegacyAtespaceHold :exec
--- A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563).
+-- A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563). The triggers of
+-- migration 00123 end the hold in the transaction that changes the row; this delete only removes a record that a
+-- visit wrote while the row came, and the end of the hold does not depend on it.
 DELETE FROM legacy_atespace_holds WHERE org_id = @org_id;
 
 -- name: HasUnfinishedRunBeforeHold :one

@@ -427,7 +427,9 @@ type Querier interface {
 	// Nothing was restored (an ephemeral agent starts empty): no mark.
 	DropSandboxRestore(ctx context.Context, arg DropSandboxRestoreParams) error
 	EnableModel(ctx context.Context, arg EnableModelParams) error
-	// A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563).
+	// A row names the legacy atespace again: the hold starts again when that row leaves (issue #1563). The triggers of
+	// migration 00123 end the hold in the transaction that changes the row; this delete only removes a record that a
+	// visit wrote while the row came, and the end of the hold does not depend on it.
 	EndLegacyAtespaceHold(ctx context.Context, orgID pgtype.UUID) error
 	EndRunTurn(ctx context.Context, arg EndRunTurnParams) (RunTurn, error)
 	// Ends a task with its run's outcome (completed, or failed), only if it is in one of from_states and
