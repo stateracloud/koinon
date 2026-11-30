@@ -62,10 +62,10 @@ describe('old URLs', () => {
 })
 
 describe('the org sidebar', () => {
-  it('shows a member Overview, Inbox and Connections, and no settings or console', async () => {
+  it('shows a member Overview, Inbox, Agents and Connections, and no settings or console', async () => {
     renderApp(transport({ role: OrgRole.MEMBER }), '/inbox')
     const main = await screen.findByRole('navigation', { name: 'Main' })
-    expect(linkNames(main)).toEqual(['Overview', 'Inbox', 'Connections'])
+    expect(linkNames(main)).toEqual(['Overview', 'Inbox', 'Agents', 'Connections'])
     expect(screen.queryByRole('navigation', { name: 'Settings' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Platform console' })).not.toBeInTheDocument()
   })

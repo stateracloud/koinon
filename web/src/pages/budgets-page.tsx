@@ -14,7 +14,8 @@ import { Button } from '@/components/ui/button'
 import { BudgetService, type AgentBudget, type OrgBudget } from '@/gen/koinon/budget/v1alpha1/budget_pb'
 import { useBudgetActions } from '@/hooks/use-spend-actions'
 import { formatDate, isAgentUnhealthy, nextMonthStart, noticeText, overridden } from '@/lib/budgets'
-import { formatUSD } from '@/lib/cost'
+import { formatUSD, formatUSDExact } from '@/lib/cost'
+import { Meter } from '@/components/ui/meter'
 import { percent, remaining } from '@/lib/money'
 import { useOrg } from '@/lib/org-context'
 import { Link } from '@tanstack/react-router'
@@ -68,49 +69,35 @@ function OrgCap({ budget: b, actions }: { budget: OrgBudget; actions: Actions })
   const estShare = percent(b.estimatedThisMonthUsd, b.spentThisMonthUsd)
   const [now] = useState(() => new Date())
   const resets = nextMonthStart(now)
+  const checks = Number(b.systemChecksThisMonthUsd) > 0
   return (
-    <section aria-labelledby="org-cap" className="bg-card grid gap-3 rounded-md border p-4">
-      <h2 id="org-cap" className="text-lg font-semibold">
-        Monthly cap
-      </h2>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Cap</dt>
-        <dd>{b.monthlyCapUsd ? formatUSD(b.monthlyCapUsd) : 'No cap'}</dd>
-        <dt className="text-muted-foreground">Spent this month</dt>
-        <dd>{formatUSD(b.spentThisMonthUsd)}</dd>
-        {Number(b.systemChecksThisMonthUsd) > 0 && (
-          <>
-            <dt className="text-muted-foreground">System checks</dt>
-            <dd>
-              {formatUSD(b.systemChecksThisMonthUsd)}
-              <span className="text-muted-foreground"> Koinon&apos;s own requests, such as the provider echo check. Included in the spend above; they belong to no agent.</span>
-            </dd>
-          </>
-        )}
-        {left !== undefined && (
-          <>
-            <dt className="text-muted-foreground">Remaining</dt>
-            <dd>{formatUSD(left)}</dd>
-          </>
-        )}
-        <dt className="text-muted-foreground">Estimated share</dt>
-        <dd>
-          {estShare === undefined ? 'Nothing spent yet' : `${estShare}% of the spend (${formatUSD(b.estimatedThisMonthUsd)})`}
-          <span className="text-muted-foreground"> Estimated when a provider reports no usage; it counts toward the cap.</span>
-        </dd>
-        <dt className="text-muted-foreground">Window</dt>
-        <dd>
-          Calendar month, UTC. It starts again on {resets.toISOString().slice(0, 10)}.
-        </dd>
-        <dt className="text-muted-foreground">Platform ceiling</dt>
-        <dd>{b.platformCeilingUsd ? `${formatUSD(b.platformCeilingUsd)}. Platform admins set it; your cap cannot be higher.` : 'None. Platform admins can set one.'}</dd>
+    <section aria-labelledby="org-cap" className="bg-card grid gap-4 rounded-md border p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="org-cap" className="text-lg font-semibold">
+          Monthly cap
+        </h2>
+        <p className="text-muted-foreground text-sm">Calendar month, UTC. Resets {resets.toISOString().slice(0, 10)}.</p>
+      </div>
+      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Figure label="Spent this month" usd={b.spentThisMonthUsd} />
+        <Figure label="Monthly cap" usd={b.monthlyCapUsd} none="No cap" />
+        {left !== undefined && <Figure label="Left" usd={left} />}
       </dl>
       {used !== undefined && (
-        <div>
-          <progress className="h-2 w-full" max={100} value={Math.min(used, 100)} aria-label="Share of the monthly cap spent" />
-          <p className="text-xs">{used}% of the cap is spent.</p>
+        <div className="grid gap-1">
+          <Meter label="Share of the monthly cap spent" value={used} max={100} warnAt={80} valueText={`${used}% used`} className="[&_[role=meter]]:h-4" />
+          <p className="text-muted-foreground text-xs">You are told at 80% and at 100%. At 100%, every open run of the org stops.</p>
         </div>
       )}
+      <ul className="text-muted-foreground grid gap-1 text-sm" aria-label="About this month">
+        <li title="Estimated when a provider reports no usage. It counts toward the cap.">{estShare === undefined ? 'Nothing spent yet.' : `${estShare}% of the spend is estimated (${formatUSD(b.estimatedThisMonthUsd)}).`}</li>
+        {checks && (
+          <li title="Small requests Koinon makes to test providers and connections. They count toward the cap and belong to no agent.">
+            System checks <span className="text-foreground">{formatUSD(b.systemChecksThisMonthUsd)}</span>
+          </li>
+        )}
+        <li>{b.platformCeilingUsd ? `Platform ceiling ${formatUSD(b.platformCeilingUsd)}. Platform admins set it; your cap cannot be higher.` : 'No platform ceiling. Platform admins can set one.'}</li>
+      </ul>
       {refused && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>{refused}</AlertDescription>
@@ -141,54 +128,68 @@ function OrgCap({ budget: b, actions }: { budget: OrgBudget; actions: Actions })
 
 function AgentLimits({ loading, list, actions }: { loading: boolean; list: AgentBudget[]; actions: Actions }) {
   const [editing, setEditing] = useState<string>()
+  const suffix = useMemo(() => uniqueNameSuffix(list), [list])
   return (
     <section aria-labelledby="agent-limits" className="grid gap-3">
       <h2 id="agent-limits" className="text-lg font-semibold">
         Agent daily limits
       </h2>
-      <p className="text-muted-foreground text-sm">Each agent starts with the limit of its template. Change it here; the template is not touched. Days are UTC.</p>
+      <p className="text-muted-foreground text-sm">Each agent starts with the limit of its template. A change here leaves the template as it is. Days are UTC.</p>
       {loading ? (
         <p role="status">Loading the limits…</p>
       ) : list.length === 0 ? (
         <p className="text-muted-foreground text-sm">No agents yet.</p>
       ) : (
-        <ul className="grid gap-3" aria-label="Agent daily limits">
-          {list.map((a) => (
-            <li key={a.agentId} className="bg-card grid gap-2 rounded-md border p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-base font-semibold">{a.agentName || a.agentId.slice(0, 8)}</h3>
-                {overridden(a.dailyLimitUsd, a.templateDefaultUsd) ? <Badge variant="secondary">Changed from the template</Badge> : <Badge variant="outline">Template default</Badge>}
-              </div>
-              <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-                <dt className="text-muted-foreground">Daily limit</dt>
-                <dd>{formatUSD(a.dailyLimitUsd)}</dd>
-                <dt className="text-muted-foreground">Template default</dt>
-                <dd>{formatUSD(a.templateDefaultUsd)}</dd>
-                <dt className="text-muted-foreground">Spent today</dt>
-                <dd>
-                  {formatUSD(a.spentTodayUsd)}
-                  {remaining(a.dailyLimitUsd, a.spentTodayUsd) !== undefined && <span className="text-muted-foreground"> ({formatUSD(remaining(a.dailyLimitUsd, a.spentTodayUsd)!)} left)</span>}
-                </dd>
-              </dl>
-              {editing === a.agentId ? (
-                <AmountForm
-                  id={`limit-${a.agentId}`}
-                  label={`Daily limit for ${a.agentName || 'the agent'}, in US dollars`}
-                  submitLabel={`Save limit for ${a.agentName || 'the agent'}`}
-                  initial={a.dailyLimitUsd}
-                  onSave={(usd) => actions.setAgentLimit(a.agentId, usd)}
-                  onSaved={closeOnly(setEditing, a.agentId)}
-                />
-              ) : (
-                <div>
-                  <Button variant="outline" size="sm" aria-label={`Change limit of ${a.agentName || 'the agent'}`} onClick={() => setEditing(a.agentId)}>
-                    Change limit
-                  </Button>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div className="bg-card overflow-x-auto rounded-md border">
+          <table aria-label="Agent daily limits" className="w-full min-w-[640px] text-sm tabular-nums">
+            <thead>
+              <tr className="text-muted-foreground text-left text-xs">
+                <th scope="col" className="px-4 py-2 font-medium">Agent</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Today</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Left today</th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">Daily limit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((a) => {
+                const left = remaining(a.dailyLimitUsd, a.spentTodayUsd)
+                const name = a.agentName || a.agentId.slice(0, 8)
+                return (
+                  <tr key={a.agentId} className="border-t align-top">
+                    <th scope="row" className="px-4 py-2 text-left font-medium">
+                      {name}
+                      {suffix.get(a.agentId) && <span className="text-muted-foreground font-normal"> ({suffix.get(a.agentId)})</span>}
+                    </th>
+                    <td className="px-4 py-2 text-right" title={formatUSDExact(a.spentTodayUsd)}>{formatUSD(a.spentTodayUsd)}</td>
+                    <td className="px-4 py-2 text-right">{left !== undefined ? formatUSD(left) : '-'}</td>
+                    <td className="px-4 py-2 text-right">
+                      {editing === a.agentId ? (
+                        <AmountForm
+                          id={`limit-${a.agentId}`}
+                          label={`Daily limit for ${a.agentName || 'the agent'}, in US dollars`}
+                          submitLabel={`Save limit for ${a.agentName || 'the agent'}`}
+                          initial={a.dailyLimitUsd}
+                          onSave={(usd) => actions.setAgentLimit(a.agentId, usd)}
+                          onSaved={closeOnly(setEditing, a.agentId)}
+                        />
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <span title={overridden(a.dailyLimitUsd, a.templateDefaultUsd) ? `Changed from the template default ${formatUSD(a.templateDefaultUsd)}` : 'The template default'}>
+                            {formatUSD(a.dailyLimitUsd)}
+                            {overridden(a.dailyLimitUsd, a.templateDefaultUsd) && <span className="text-muted-foreground"> (changed)</span>}
+                          </span>
+                          <Button variant="outline" size="xs" aria-label={`Change limit of ${a.agentName || 'the agent'}`} onClick={() => setEditing(a.agentId)}>
+                            Change
+                          </Button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )
@@ -239,4 +240,28 @@ function Notices({ orgId, actions, agents }: { orgId: string; actions: Actions; 
       )}
     </section>
   )
+}
+
+/** Figure is one number of the month summary: the rounded amount, the exact value in the tooltip. */
+function Figure({ label, usd, none }: { label: string; usd: string; none?: string }) {
+  return (
+    <div className="grid gap-0.5">
+      <dt className="text-muted-foreground text-sm">{label}</dt>
+      <dd className="text-2xl font-semibold tabular-nums" title={usd ? formatUSDExact(usd) : undefined}>
+        {usd ? formatUSD(usd) : none}
+      </dd>
+    </div>
+  )
+}
+
+/** uniqueNameSuffix gives two agents with one name a number each ("2", "3"), so their rows differ. The first keeps the plain name. */
+function uniqueNameSuffix(list: AgentBudget[]): Map<string, string> {
+  const seen = new Map<string, number>()
+  const out = new Map<string, string>()
+  for (const a of list) {
+    const n = (seen.get(a.agentName) ?? 0) + 1
+    seen.set(a.agentName, n)
+    if (n > 1) out.set(a.agentId, String(n))
+  }
+  return out
 }

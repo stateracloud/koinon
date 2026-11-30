@@ -372,18 +372,17 @@ describe('Chart tab', () => {
 
 describe('agent list URL and sidebar', () => {
   it('sends /agents to the Agents tab of the overview', async () => {
-    const { history } = renderApp(transport({ pages: [[summary('a-1', 'Repo helper')]] }), '/agents')
-    await waitFor(() => expect(history.location.pathname).toBe('/'))
-    expect(await screen.findByRole('tab', { name: 'Agents', selected: true })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Overview', current: 'page' })).toBeInTheDocument()
+    renderApp(transport({ pages: [[summary('a-1', 'Repo helper')]] }), '/agents')
+    expect(await screen.findByRole('table', { name: 'Agents' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Agents', current: 'page' })).toBeInTheDocument()
   })
 
-  it('marks Overview as the current section on an agent page and on the new-agent flow', async () => {
+  it('marks Agents as the current item on an agent page and on the new-agent flow', async () => {
     for (const path of ['/agents/a-1', '/agents/new']) {
       const { unmount } = renderApp(transport(), path)
       const nav = await screen.findByRole('navigation', { name: 'Main' })
-      await waitFor(() => expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'true'))
-      expect(within(nav).queryByRole('link', { current: 'page' })).not.toBeInTheDocument()
+      await waitFor(() => expect(within(nav).getByRole('link', { name: 'Agents' })).toHaveAttribute('aria-current', 'page'))
+      expect(within(nav).getByRole('link', { name: 'Overview' })).not.toHaveAttribute('aria-current')
       unmount()
     }
   })
