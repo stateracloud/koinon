@@ -212,6 +212,9 @@ if (( need_gateway || need_gitea )); then
   # and with KubeletEnsureSecretPulledImages (beta, on since Kubernetes 1.35) a pulled image counts as
   # verified only for the names it was pulled under, so one name per image is needed.
   stand_repo="$REPO/rt1-fakemodel"
+  # shellcheck source=hack/ko-base-lib.sh
+  . "$root/hack/ko-base-lib.sh"
+  ko_base_setup
   img=$(cd "$root" && KO_DOCKER_REPO="$stand_repo" \
     ko build --bare --platform "linux/$(go env GOARCH)" --tags escape ./cmd/koinon-fakemodel 2>"$tmp/ko.log") ||
     { cat "$tmp/ko.log" >&2; exit 1; }

@@ -30,13 +30,9 @@ fresh() { # a copy of the inputs, echoes its path
 	cp "$repo/CONTRIBUTING.md" "$repo/.goreleaser.yaml" "$w/"
 	mkdir -p "$w/hack/base-images"
 	cp "$repo/hack/base-images/Dockerfile" "$w/hack/base-images/"
-	# The fixture's .ko.yaml is the real one with a digest pin for the default base when the real file has none yet
-	# (a digest the lane could not read, #1224): the checker is tested on the form, not on this digest.
-	if grep -q '^defaultBaseImage:' "$repo/.ko.yaml"; then
-		cp "$repo/.ko.yaml" "$w/.ko.yaml"
-	else
-		{ cat "$repo/.ko.yaml"; echo "defaultBaseImage: cgr.dev/chainguard/static@sha256:$(printf 'a%.0s' {1..64})"; } >"$w/.ko.yaml"
-	fi
+	cp "$repo/hack/ko-config.sh" "$w/hack/"
+	mkdir -p "$w/hack/sub"
+	printf '#!/usr/bin/env bash\nko_base_setup\nko build --bare ./cmd/x\n' >"$w/hack/sub/build.sh"
 	echo "$w"
 }
 run() { VERSIONS_CHECK_ROOT=$1 "$repo/hack/versions-check.sh" >"$1/out" 2>&1; }
@@ -50,6 +46,11 @@ flip_digest() { # flip_digest <file> <image ref without digest>: change the last
 	local f=$1 pin
 	pin=$(grep -o -m1 -- "$2@sha256:[0-9a-f]*" "$f") || { echo "test setup: '$2@sha256:' not in $f" >&2; exit 1; }
 	subst "$f" "$pin" "${pin%?}$([[ ${pin: -1} == 0 ]] && echo 1 || echo 0)"
+}
+strip_digest() { # strip_digest <file> <image ref without digest>: the pin becomes a plain tag reference
+	local f=$1 pin
+	pin=$(grep -o -m1 -- "$2@sha256:[0-9a-f]*" "$f") || { echo "test setup: '$2@sha256:' not in $f" >&2; exit 1; }
+	subst "$f" "$pin" "$2"
 }
 expect_fail() { # expect_fail <name> <dir> <message fragment>
 	local rc=0
@@ -253,53 +254,49 @@ mise_fixture "$w"
 printf '[[tools."aqua:kubernetes-sigs/kind"]]\nversion = "0.33.0"\nbackend = "aqua:kubernetes-sigs/kind"\n' >>"$w/mise.lock"
 expect_fail "mise.lock tool outside the five" "$w" "mise.lock: 'aqua:kubernetes-sigs/kind' is not one of the five"
 
-# .ko.yaml pins the default base image of ko by digest (#1224)
+# One source for the Go base images (#1224, #1579): hack/base-images/Dockerfile
 w=$(fresh)
 run "$w"
 rc=$?
-check ".ko.yaml: a digest pin passes" 0 "$rc"
+check "base images: the real source passes" 0 "$rc"
 w=$(fresh)
-grep -v '^defaultBaseImage:' "$w/.ko.yaml" >"$w/ko.new" && mv "$w/ko.new" "$w/.ko.yaml"
-echo "defaultBaseImage: cgr.dev/chainguard/static:latest" >>"$w/.ko.yaml"
-expect_fail ".ko.yaml: the default base as a tag" "$w" "defaultBaseImage is 'cgr.dev/chainguard/static:latest"
+strip_digest "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/static:latest"
+expect_fail "base images: ko-default as a tag" "$w" "not pinned by digest"
 w=$(fresh)
-grep -v '^defaultBaseImage:' "$w/.ko.yaml" >"$w/ko.new" && mv "$w/ko.new" "$w/.ko.yaml"
-expect_fail ".ko.yaml: no default base" "$w" "defaultBaseImage is '<missing>'"
+strip_digest "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/git:latest"
+expect_fail "base images: ko-git as a tag" "$w" "not pinned by digest"
 w=$(fresh)
-grep -v '^defaultBaseImage:' "$w/.ko.yaml" >"$w/ko.new" && mv "$w/ko.new" "$w/.ko.yaml"
-echo "defaultBaseImage: cgr.dev/chainguard/static@sha256:xx" >>"$w/.ko.yaml"
-expect_fail ".ko.yaml: a short digest" "$w" "defaultBaseImage is"
+strip_digest "$w/hack/base-images/Dockerfile" "gcr.io/distroless/static:nonroot"
+expect_fail "base images: goreleaser-kos as a tag" "$w" "not pinned by digest"
 w=$(fresh)
-subst "$w/.ko.yaml" "cgr.dev/chainguard/git@sha256:" "cgr.dev/chainguard/git:latest #"
-expect_fail ".ko.yaml: an override as a tag" "$w" "baseImageOverrides entry"
+subst "$w/hack/base-images/Dockerfile" " AS ko-git" " AS other"
+expect_fail "base images: a stage is missing" "$w" "no 'FROM ... AS ko-git'"
 w=$(fresh)
-printf 'builds:\n  - id: api\n    main: ./cmd/koinon-api\n' >>"$w/.ko.yaml"
-run "$w"
-rc=$?
-check ".ko.yaml: a builds section is not an override" 0 "$rc"
-w=$(fresh)
-subst "$w/.ko.yaml" $'\nbaseImageOverrides:\n' $'\nbaseImageOverrides:\n  "github.com/x/y/cmd/z": cgr.dev/chainguard/git:latest\n'
-expect_fail ".ko.yaml: a quoted key with a tag" "$w" "baseImageOverrides entry"
-w=$(fresh)
-rm "$w/.ko.yaml"
-expect_fail ".ko.yaml: missing" "$w" ".ko.yaml is missing"
-
-# The goreleaser kos base and the Dependabot mirror (#1224)
-w=$(fresh)
-subst "$w/.goreleaser.yaml" "static:nonroot@sha256:" "static:nonroot:"
-expect_fail ".goreleaser.yaml: base_image default as a tag" "$w" "is not the pinned"
-w=$(fresh)
-flip_digest "$w/hack/base-images/Dockerfile" "gcr.io/distroless/static:nonroot"
-expect_fail ".goreleaser.yaml: base_image differs from the mirror" "$w" "is not the pinned"
-w=$(fresh)
-flip_digest "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/static:latest"
-expect_fail ".ko.yaml: default base differs from the mirror" "$w" "differs from hack/base-images/Dockerfile"
+subst "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/static:latest@" "docker.io/library/busybox:latest@"
+expect_fail "base images: ko-default from another image" "$w" "want cgr.dev/chainguard/static@sha256"
 w=$(fresh)
 rm "$w/hack/base-images/Dockerfile"
-expect_fail "mirror Dockerfile missing" "$w" "hack/base-images/Dockerfile is missing"
+expect_fail "base images: source missing" "$w" "hack/base-images/Dockerfile is missing"
+# A Dependabot-style change of the source alone passes: no other file holds the digest.
+w=$(fresh)
+flip_digest "$w/hack/base-images/Dockerfile" "gcr.io/distroless/static:nonroot"
+flip_digest "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/static:latest"
+flip_digest "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/git:latest"
+run "$w"
+rc=$?
+check "base images: a new digest in the source alone passes" 0 "$rc"
+w=$(fresh)
+echo "defaultBaseImage: cgr.dev/chainguard/static@sha256:$(printf 'a%.0s' {1..64})" >"$w/.ko.yaml"
+expect_fail ".ko.yaml: a second copy" "$w" ".ko.yaml exists"
+w=$(fresh)
+subst "$w/.goreleaser.yaml" '{{ .Env.KOINON_KOS_BASE_IMAGE }}' 'gcr.io/distroless/static:nonroot@sha256:'"$(printf 'a%.0s' {1..64})"
+expect_fail ".goreleaser.yaml: a digest copy" "$w" "must be '{{ .Env.KOINON_KOS_BASE_IMAGE }}'"
 w=$(fresh)
 grep -v '^[[:space:]]*base_image:' "$w/.goreleaser.yaml" >"$w/gr.new" && mv "$w/gr.new" "$w/.goreleaser.yaml"
 expect_fail ".goreleaser.yaml: no base_image" "$w" "no kos base_image"
+w=$(fresh)
+printf '#!/usr/bin/env bash\nko build --bare ./cmd/x\n' >"$w/hack/sub/build.sh"
+expect_fail "ko build without ko_base_setup" "$w" "runs 'ko build' without ko_base_setup"
 
 # dep-age-check fails (no network needed) for a *_VERSION with no tool_repo entry
 w=$(mktemp -d "$tmp/dep.XXXXXX") || exit 1
