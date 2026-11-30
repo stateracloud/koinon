@@ -160,6 +160,12 @@ data:
     # The MCP leak guard (ADR 0091): every org MCP route's mcpGuardrails, failClosed.
     mcpGuard:
       url: http://{{ include "koinon.componentName" (list . "api-guard") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.guardPort }}
+    # The platform ceiling of the agent environment requests (ADR 0129 decision 5): koinon-api reads the
+    # same values from its flags.
+    agentEnvironment:
+      allowedHosts: {{ .Values.agentEnvironment.allowedHosts | default list | toJson }}
+      blockedHosts: {{ .Values.agentEnvironment.blockedHosts | default list | toJson }}
+      unrestrictedEnabled: {{ .Values.agentEnvironment.unrestrictedEnabled | default false }}
     mcpAsk:
       url: http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp-ask
     koinonTools:

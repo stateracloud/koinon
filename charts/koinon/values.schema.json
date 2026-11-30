@@ -543,6 +543,15 @@
         "allowedInternalHosts": {"type": "array", "items": {"type": "string", "minLength": 1}}
       }
     },
+    "agentEnvironment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowedHosts": {"type": "array", "items": {"type": "string", "pattern": "^(\\*\\.)?([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]([-a-z0-9]*[a-z0-9])?$"}},
+        "blockedHosts": {"type": "array", "items": {"type": "string", "pattern": "^(\\*\\.)?([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]([-a-z0-9]*[a-z0-9])?$"}},
+        "unrestrictedEnabled": {"type": "boolean"}
+      }
+    },
     "egress": {
       "type": "object",
       "additionalProperties": false,
