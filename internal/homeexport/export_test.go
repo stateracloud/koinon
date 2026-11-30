@@ -215,6 +215,25 @@ var _ = Describe("koinon-agentd home export", func() {
 		Expect(err.Error()).To(ContainSubstring("no home checkpoints"))
 	})
 
+	It("does not cross orgs: another org's agent and its checkpoint are not found, nothing is written or audited", func(ctx SpecContext) {
+		backup(ctx, tarOf("mine", 0), 0, "")
+		orgB, _, _ := pgtest.NewOrg(ctx, pool)
+		var agentB, cpB pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO agents (org_id, display_name, harness) VALUES ($1, $2, 'opencode') RETURNING id`, orgB, pgtest.Uniq("b")).Scan(&agentB)).To(Succeed())
+		Expect(pool.QueryRow(ctx, `INSERT INTO home_checkpoints (org_id, agent_id, reason, status, snapshot_id, size_bytes, finished_at, repository_epoch, content_digest)
+			VALUES ($1, $2, 'hourly', 'complete', 'snap-b', 1, clock_timestamp(), 0, 'sha256:'||repeat('0', 64)) RETURNING id`, orgB, agentB).Scan(&cpB)).To(Succeed())
+
+		_, err := tool.Export(ctx, org, agentB, pgtype.UUID{}, dst)
+		Expect(err).To(MatchError(homeexport.ErrNoAgent))
+		_, err = tool.Export(ctx, org, agent, cpB, dst)
+		Expect(err).To(MatchError(homeexport.ErrNoCheckpoint))
+
+		Expect(dst.Len()).To(BeZero())
+		var n int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = $1`, homeexport.Action).Scan(&n)).To(Succeed())
+		Expect(n).To(BeZero())
+	})
+
 	It("refuses a snapshot that does not match its recorded digest: nothing is written and nothing is audited as an export", func(ctx SpecContext) {
 		backup(ctx, tarOf("tampered", 0), 0, "sha256:"+strings.Repeat("0", 64))
 		res, err := tool.Export(ctx, org, agent, pgtype.UUID{}, dst)

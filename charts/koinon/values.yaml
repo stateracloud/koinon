@@ -906,8 +906,8 @@ execution:
     # The automatic clean-up of the atespaces of the old form kw-<16 hex> (issue #1563, ADR 0128 decision 6). It
     # needs the provisioner. The reconciler keeps an old atespace for holdAfter after it first saw no row that names
     # it, and while a run from before that time is not finished. The old actor is the only copy of the home work
-    # since its last complete checkpoint: copy an old home out during the hold (docs/releases/v0.1.md). "0s" deletes
-    # it as soon as no row and no such run needs it; set it only on purpose. The wait after each new reconciler
+    # since its last complete checkpoint: copy an old home out during the hold with `koinon-agentd home export`
+    # (docs/releases/v0.1.md). "0s" deletes it as soon as no row and no such run needs it; set it only on purpose. The wait after each new reconciler
     # leader is agentd.drainDeadlineSeconds plus 60 s.
     legacyCleanup:
       holdAfter: 168h
