@@ -519,6 +519,13 @@ func (r *runner) execute(ctx context.Context) error {
 		return &failure{reason: err.Error()}
 	}
 	cmd = append(cmd, harnessArgs(agent.Harness, vc)...)
+	// The agent's environment (ADR 0129): its variables and the package manager settings go into the
+	// harness's environment; the setup replays below, once the gateway serves the agent.
+	genv, err := r.loadEnvironment(fctx, agent)
+	if err != nil {
+		return r.execErr(ctx, "read the agent environment", err)
+	}
+	cmd = withEnvironment(cmd, genv.Vars)
 	r.vcfg = vc
 	r.harness = agent.Harness
 	r.taint.setMCPPrefix(mcpToolPrefix(agent.Harness))
@@ -642,6 +649,10 @@ func (r *runner) execute(ctx context.Context) error {
 		if err := r.waitForge(fctx); err != nil {
 			return r.execErr(ctx, "wait for koinon-gateway to serve the agent", err)
 		}
+	}
+
+	if err := r.replay(fctx, workspace, sandbox, cwd, genv); err != nil {
+		return r.execErr(ctx, "replay the agent environment", err)
 	}
 
 	var stderr tail

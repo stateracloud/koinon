@@ -188,3 +188,13 @@ func IsRequeued(err error) bool {
 func (l *sweepLocks) With(ctx context.Context, agent pgtype.UUID, fn func(pgx.Tx) error) error {
 	return l.with(ctx, agent, fn)
 }
+
+// The agent environment (ADR 0129) for the external test package.
+var (
+	PackageEnv            = packageEnv
+	WithEnvironment       = withEnvironment
+	BuildGuestEnvironment = buildGuestEnvironment
+)
+
+// GuestEnvironment is the part of the spec that runs in the sandbox.
+type GuestEnvironment = guestEnvironment

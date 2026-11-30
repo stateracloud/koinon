@@ -314,6 +314,18 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Entry("a path outside the egress prefix", "GET", "/mcp", http.StatusBadRequest, "bad_request"),
 		)
 
+		It("names the tool that asks for a host when the host has no route, and says nothing about other routes", func() {
+			resp := do("GET", "/egress/evil.example.test/x", token(minter, acme), nil)
+			Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal("no_route"))
+			b, _ := io.ReadAll(resp.Body)
+			Expect(string(b)).To(ContainSubstring("environment_request"))
+			Expect(string(b)).NotTo(ContainSubstring("evil.example.test"))
+			// Another reason has no hint: the agent's request would not help.
+			resp = do("DELETE", "/egress/git.example.test:"+strconv.Itoa(port)+"/acme/app.git", token(minter, acme), nil)
+			b, _ = io.ReadAll(resp.Body)
+			Expect(string(b)).NotTo(ContainSubstring("environment_request"))
+		})
+
 		It("refuses another org's route", func() {
 			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs",
 				token(minter, actortoken.Actor{Org: "globex", Agent: "a"}), nil)

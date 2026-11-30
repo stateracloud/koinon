@@ -66,6 +66,10 @@ const PathPrefix = "/egress/"
 // failed. The value is a fixed reason, never request data.
 const RefusalHeader = "Koinon-Egress-Refusal"
 
+// NoRouteTool is the MCP tool an agent calls to ask for a host that has no route (ADR 0129 decision 4). It is
+// the name the agent sees: the target "environment" and the tool "request" joined by an underscore.
+const NoRouteTool = "environment_request"
+
 // Reasons that the handler adds to the ones of package route. The set is fixed (ADR 0023).
 const (
 	// ReasonNoCredential: the route names a credential and the gateway cannot read it.
@@ -547,6 +551,11 @@ func (g *Gateway) refuse(w http.ResponseWriter, r *http.Request, d route.Decisio
 	msg := "koinon-gateway: egress refused: " + string(wire)
 	if wire == ReasonHeld {
 		msg += ": " + restorehold.Message
+	}
+	if wire == route.ReasonNoRoute {
+		// The agent can ask for the host itself (ADR 0129 decision 4). The text names the tool and no
+		// host, so a refusal tells the agent nothing about other routes.
+		msg += ": no route for this host; ask for network access with the tool " + NoRouteTool
 	}
 	http.Error(w, msg, status)
 }
