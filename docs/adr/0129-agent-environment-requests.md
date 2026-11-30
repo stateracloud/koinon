@@ -52,8 +52,12 @@ policy of the sandbox allows only Koinon's gateway listeners
    refused" applies to L4 and to credentialed routes, and no longer to a gateway route without a credential.
 3. **A pattern never carries a credential.** A credentialed route stays an exact host. `route.Compile` refuses a
    pattern route with a credential. When an exact route and a pattern both match a request, the exact route
-   decides, so the credential of the exact route is attached and the pattern never changes that. A deny route
-   of the platform block list wins over every pattern.
+   decides, so the credential of the exact route is attached and the pattern never changes that. **The refusal
+   of an exact route is final:** when an exact-host route of the same host and port serves the agent (a
+   platform, org or agent route), no pattern is consulted for that host. A request that the exact route
+   refuses (method, path or query) stays refused, and a `*` or glob never reaches a path that an org kept narrow
+   on a registry or forge route. A route of another org does not serve the agent and settles nothing. A deny
+   route of the platform block list wins over every pattern.
 4. **The agent asks at run time with an MCP tool `environment_request`** on the Koinon MCP listener of the
    gateway (every actor already reaches it). One call carries one request of one kind:
    - `network`: host patterns and, optionally, extra methods, with a purpose text;

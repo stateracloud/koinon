@@ -522,9 +522,23 @@ func (t *Table) decide(actor actortoken.Actor, r Request) Decision {
 	// the set never decides.
 	var best *Route
 	bestLen := -1
+	// An exact-host route that serves the actor settles the host: its refusal is final (ADR 0129
+	// decision 3). A pattern never reaches a method, path or query that an exact route of the same host and
+	// port refuses, so a "*" cannot widen a registry or forge route that an org kept narrow.
+	exactServes := false
+	for i := range t.routes {
+		rt := &t.routes[i]
+		if !rt.Deny && rt.HostPattern == "" && rt.Host == host && rt.port() == port && rt.inScope(actor) {
+			exactServes = true
+			break
+		}
+	}
 	for i := range t.routes {
 		rt := &t.routes[i]
 		if rt.Deny || !rt.hostMatches(host) || rt.port() != port {
+			continue
+		}
+		if exactServes && rt.HostPattern != "" {
 			continue
 		}
 		var miss Reason

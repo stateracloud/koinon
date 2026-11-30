@@ -97,10 +97,34 @@ var _ = Describe("host pattern routes", func() {
 		Expect(d.Allowed).To(BeTrue(), string(d.Reason))
 		Expect(d.Route.Name).To(Equal("org/acme/forge-0"))
 		Expect(d.Route.Credential).To(Equal("org/acme/agent/alice/codehost"))
-		// A request the exact route refuses falls to the pattern, with no credential.
-		d = check(gate(pattern("all", "*"), orgExact), alice, "git.example.com:443", "HEAD", "/x")
-		Expect(d.Allowed).To(BeTrue())
-		Expect(d.Route.Credential).To(BeEmpty())
+	})
+
+	// The residual of ADR 0129 decision 3: the refusal of an exact route is final.
+	It("never lets a pattern reach a request that an exact route of the same host refuses", func() {
+		narrow := route.Route{
+			Name: "org/acme/registry-0", Class: route.ClassRegistry, Org: "acme", Host: "pypi.org",
+			Methods: []string{"GET"}, PathPrefixes: []string{"/simple/"}, AnyQuery: true,
+		}
+		g := gate(pattern("all", "*"), narrow)
+		Expect(check(g, alice, "pypi.org:443", "GET", "/simple/requests/").Allowed).To(BeTrue())
+		for _, c := range []struct{ method, path string }{{"GET", "/pypi/requests/json"}, {"HEAD", "/simple/requests/"}} {
+			d := check(g, alice, "pypi.org:443", c.method, c.path)
+			Expect(d.Allowed).To(BeFalse(), c.method+" "+c.path)
+		}
+		// Another host stays open to the pattern, and so does the same host for an agent the exact route
+		// does not serve.
+		Expect(check(g, alice, "example.net:443", "GET", "/").Allowed).To(BeTrue())
+		other := narrow
+		other.Org = "other"
+		g = gate(pattern("all", "*"), other)
+		Expect(check(g, alice, "pypi.org:443", "GET", "/pypi/requests/json").Allowed).To(BeTrue())
+	})
+
+	It("lets an agent's exact route settle the host as well", func() {
+		exact := pattern("exact", "x")
+		exact.HostPattern, exact.Host, exact.PathPrefixes = "", "docs.example.org", []string{"/public/"}
+		g := gate(pattern("all", "*"), exact)
+		Expect(check(g, alice, "docs.example.org:443", "GET", "/private/").Allowed).To(BeFalse())
 	})
 
 	It("lets a longer pattern win over a shorter one", func() {
