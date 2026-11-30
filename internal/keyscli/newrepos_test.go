@@ -23,6 +23,7 @@ import (
 	"github.com/stateracloud/koinon/internal/keyscli"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // keys new-repositories (issue #86, ADR 0085 decision 14): after a compromise, every agent named
@@ -244,7 +245,7 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 		Consistently(done, "700ms", "50ms").ShouldNot(Receive(), "new-repositories must wait for the lock")
 
 		Expect(held.Commit(ctx)).To(Succeed())
-		Eventually(done, "10s").Should(Receive(BeNil()))
+		Eventually(done, racescale.D(10*time.Second)).Should(Receive(BeNil()))
 	})
 
 	It("makes every older retired repository of the agent due now, and leaves deleted ones and other agents alone", func(ctx SpecContext) {

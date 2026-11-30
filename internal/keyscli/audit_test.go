@@ -35,6 +35,7 @@ import (
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // keyEvent is one install audit event of a key operation, as the chain holds it.
@@ -601,7 +602,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			Consistently(done, "700ms", "50ms").ShouldNot(Receive(), "rewrap must wait for the lock")
 
 			Expect(c.Commit(ctx)).To(Succeed())
-			Eventually(done, "10s").Should(Receive(BeNil()))
+			Eventually(done, racescale.D(10*time.Second)).Should(Receive(BeNil()))
 		})
 
 		It("keeps rewrap and a concurrent activate in agreement on the active KEK", func(ctx SpecContext) {
@@ -624,7 +625,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			var results []error
 			for range 2 {
 				var err error
-				Eventually(errs, "20s").Should(Receive(&err))
+				Eventually(errs, racescale.D(20*time.Second)).Should(Receive(&err))
 				results = append(results, err)
 			}
 			Expect(results).To(Equal([]error{nil, nil}))
