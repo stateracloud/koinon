@@ -336,15 +336,20 @@ func (c *countRestores) Restore(ctx context.Context, prefix, pw, snapshotID, dig
 // noAudit is the database with its audit log refusing every write.
 type noAudit struct{ store.DBTX }
 
+// auditWrite reports whether sql is the audit package's insert of an org event (its sqlc name).
+func auditWrite(sql string) bool {
+	return strings.Contains(sql, "-- name: InsertAuditEvent ")
+}
+
 func (d noAudit) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if strings.Contains(sql, "INSERT INTO audit_events") {
+	if auditWrite(sql) {
 		return errRow{}
 	}
 	return d.DBTX.QueryRow(ctx, sql, args...)
 }
 
 func (d noAudit) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if strings.Contains(sql, "INSERT INTO audit_events") {
+	if auditWrite(sql) {
 		return pgconn.CommandTag{}, errAuditDown
 	}
 	return d.DBTX.Exec(ctx, sql, args...)
