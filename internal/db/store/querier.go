@@ -220,6 +220,8 @@ type Querier interface {
 	// once. No row: unknown, used, expired or started by another user.
 	ConsumeGitHubLinkFlow(ctx context.Context, arg ConsumeGitHubLinkFlowParams) (GithubLinkFlow, error)
 	ConsumeOIDCLoginFlow(ctx context.Context, arg ConsumeOIDCLoginFlowParams) (OidcLoginFlow, error)
+	// The live entries of one agent by state, for the per-agent caps.
+	CountAgentEnvironmentEntries(ctx context.Context, arg CountAgentEnvironmentEntriesParams) (CountAgentEnvironmentEntriesRow, error)
 	// Platform-wide, for the reconciler's koinon_reconciler_sandboxes gauge. It returns counts only,
 	// no org-owned row, so it takes no @org_id.
 	CountAgentSandboxesByState(ctx context.Context) ([]CountAgentSandboxesByStateRow, error)
@@ -365,7 +367,7 @@ type Querier interface {
 	// it). restored_at and the checkpoint times come from this clock too, so the crash path compares times
 	// of one clock only.
 	DatabaseClock(ctx context.Context) (pgtype.Timestamptz, error)
-	// A human decides a pending entry: active or denied.
+	// A human decides a pending entry: active (with an optional expiry) or denied.
 	DecideAgentEnvironmentEntry(ctx context.Context, arg DecideAgentEnvironmentEntryParams) (AgentEnvironmentEntry, error)
 	// pending -> approved | denied by a human. No row: already decided, or expires_at has passed
 	// (a decision is refused from then on, whether or not the sweeper has marked it expired yet).

@@ -33,9 +33,10 @@ WHERE e.org_id = @org_id
 ORDER BY e.agent_id, e.created_at, e.id;
 
 -- name: DecideAgentEnvironmentEntry :one
--- A human decides a pending entry: active or denied.
+-- A human decides a pending entry: active (with an optional expiry) or denied.
 UPDATE agent_environment_entries
-SET state = @state, decided_by = @decided_by, decision_reason = @decision_reason
+SET state = @state, decided_by = @decided_by, decision_reason = @decision_reason,
+    expires_at = sqlc.narg(expires_at)
 WHERE org_id = @org_id AND id = @id AND state = 'pending'
 RETURNING *;
 
@@ -49,3 +50,9 @@ RETURNING *;
 UPDATE agents SET environment_level = @level
 WHERE org_id = @org_id AND id = @id AND status <> 'archived'
 RETURNING *;
+
+-- name: CountAgentEnvironmentEntries :one
+-- The live entries of one agent by state, for the per-agent caps.
+SELECT count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'pending') AS pending
+FROM agent_environment_entries
+WHERE org_id = @org_id AND agent_id = @agent_id;

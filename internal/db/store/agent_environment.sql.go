@@ -11,10 +11,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countAgentEnvironmentEntries = `-- name: CountAgentEnvironmentEntries :one
+SELECT count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'pending') AS pending
+FROM agent_environment_entries
+WHERE org_id = $1 AND agent_id = $2
+`
+
+type CountAgentEnvironmentEntriesParams struct {
+	OrgID   pgtype.UUID
+	AgentID pgtype.UUID
+}
+
+type CountAgentEnvironmentEntriesRow struct {
+	Active  int64
+	Pending int64
+}
+
+// The live entries of one agent by state, for the per-agent caps.
+func (q *Queries) CountAgentEnvironmentEntries(ctx context.Context, arg CountAgentEnvironmentEntriesParams) (CountAgentEnvironmentEntriesRow, error) {
+	row := q.db.QueryRow(ctx, countAgentEnvironmentEntries, arg.OrgID, arg.AgentID)
+	var i CountAgentEnvironmentEntriesRow
+	err := row.Scan(&i.Active, &i.Pending)
+	return i, err
+}
+
 const decideAgentEnvironmentEntry = `-- name: DecideAgentEnvironmentEntry :one
 UPDATE agent_environment_entries
-SET state = $1, decided_by = $2, decision_reason = $3
-WHERE org_id = $4 AND id = $5 AND state = 'pending'
+SET state = $1, decided_by = $2, decision_reason = $3,
+    expires_at = $4
+WHERE org_id = $5 AND id = $6 AND state = 'pending'
 RETURNING org_id, id, agent_id, kind, source, state, value, purpose, scope, task_id, expires_at, decision_reason, decided_by, created_by, created_at, updated_at
 `
 
@@ -22,16 +47,18 @@ type DecideAgentEnvironmentEntryParams struct {
 	State          string
 	DecidedBy      pgtype.UUID
 	DecisionReason string
+	ExpiresAt      pgtype.Timestamptz
 	OrgID          pgtype.UUID
 	ID             pgtype.UUID
 }
 
-// A human decides a pending entry: active or denied.
+// A human decides a pending entry: active (with an optional expiry) or denied.
 func (q *Queries) DecideAgentEnvironmentEntry(ctx context.Context, arg DecideAgentEnvironmentEntryParams) (AgentEnvironmentEntry, error) {
 	row := q.db.QueryRow(ctx, decideAgentEnvironmentEntry,
 		arg.State,
 		arg.DecidedBy,
 		arg.DecisionReason,
+		arg.ExpiresAt,
 		arg.OrgID,
 		arg.ID,
 	)
