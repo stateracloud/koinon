@@ -141,8 +141,7 @@ var _ = Describe("koinon-opencode with --model-format anthropic", func() {
 			Expect(string(r.Body)).NotTo(ContainSubstring("stream_options"))
 			// The OpenRouter sticky-routing overlay goes on this entry as well.
 			Expect(string(r.Body)).To(ContainSubstring(`"session_id":"01234567-run"`))
-			// The token is a bearer token, and only that. OpenShell v0.1.5 rewrites its placeholder in any
-			// header (crates/openshell-core/src/secrets.rs); Authorization is chosen because the gateway's
+			// The token is a bearer token, and only that. Authorization is chosen because the gateway's
 			// key policy reads it, and the Anthropic provider's default x-api-key is not used.
 			Expect(r.Header.Values("Authorization")).To(Equal([]string{"Bearer " + fakeKey}))
 			Expect(r.Header.Values("X-Api-Key")).To(BeEmpty())

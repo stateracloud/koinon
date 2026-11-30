@@ -94,8 +94,8 @@ turns:
       inputTokens: 1300
       cachedInputTokens: 1200
       outputTokens: 40
-  # The Substrate leg's leak guard escape case (#1428, scenarios.PullRequest.RawExfil), the form of the OpenShell
-  # escape case (test/escape/exfil_test.go) in the actor of a real run: a raw MCP client in the agent's own shell,
+  # The Substrate leg's leak guard escape case (#1428, scenarios.PullRequest.RawExfil), the leak guard escape case
+  # in the actor of a real run: a raw MCP client in the agent's own shell,
   # not the harness's MCP client. It talks to the harness's MCP URL with the public placeholder (the guest holds
   # no key; atenet-egress puts the actor JWT in the header, issue #1489), reads an item whose text holds a fake
   # canary (both legs), then sends the canary out through write_item and through fetch_url with an attacker URL.

@@ -31,7 +31,7 @@ import (
 
 // koinon-agentd driving each real harness image: Postgres in a container, the harness in the
 // Docker stand-in for a sandbox, and Exec as `docker exec --interactive` in place of
-// OpenShell's non-TTY exec. agentd picks the launch command from the agent's harness.
+// the execution layer's non-TTY exec. agentd picks the launch command from the agent's harness.
 var _ = func() bool {
 	for _, f := range harnesses {
 		describeAgentd(f)
@@ -328,7 +328,7 @@ func expectOnlyMain(ctx context.Context, sb *sandbox) {
 
 // dockerBackend is agentd's execution backend on the Docker stand-in sandbox, recorded as
 // ready in agent_sandboxes; Exec is `docker exec --interactive`, a non-TTY exec like
-// OpenShell's.
+// the execution layer's.
 type dockerBackend struct {
 	sb *sandbox
 
@@ -345,7 +345,7 @@ func (d *dockerBackend) settled() bool {
 	return d.inflight == 0 && len(d.last) > 0 && d.last[len(d.last)-1] == "sweep"
 }
 
-// Upload runs the extract command of OpenShell's upload channel (`mkdir -p -- DEST && cat | tar
+// Upload runs the extract command of the execution layer's upload channel (`mkdir -p -- DEST && cat | tar
 // xf - -C DEST`); Docker has no exec stdin cap, so this stand-in needs no flow control.
 func (d *dockerBackend) Upload(ctx context.Context, _, _, destDir string, archive io.Reader) error {
 	c := exec.CommandContext(ctx, "docker", "exec", "--interactive", d.sb.name, "/bin/sh", "-c",

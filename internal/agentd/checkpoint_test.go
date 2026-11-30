@@ -275,7 +275,7 @@ var _ = Describe("home checkpoints", func() {
 		_, err := q.SetSandboxRestore(ctx, store.SetSandboxRestoreParams{OrgID: e.org, AgentID: e.agent.ID, CheckpointID: cp})
 		Expect(err).NotTo(HaveOccurred())
 		e.recreateSandbox(ctx)
-		home.set(nil) // OpenShell deleted the volume with the sandbox
+		home.set(nil) // the execution layer deleted the volume with the sandbox
 	}
 
 	BeforeEach(func(ctx SpecContext) {
@@ -411,7 +411,7 @@ var _ = Describe("home checkpoints", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, derr := e.backend.DeleteSandbox(ctx, e.workspace, e.sandbox)
 		Expect(derr).To(Succeed())
-		home.set(nil) // OpenShell deleted the volume with the sandbox
+		home.set(nil) // the execution layer deleted the volume with the sandbox
 		_, err = q.RecordAgentSandbox(ctx, store.RecordAgentSandboxParams{
 			OrgID: e.org, AgentID: e.agent.ID, State: store.SandboxStateDeleting, Phase: "Archived",
 			Message: "archived, restores on next run", HomeGeneration: generationOfRow(ctx),

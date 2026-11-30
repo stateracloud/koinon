@@ -207,7 +207,7 @@ var _ = Describe("the actor egress policy", func() {
 })
 
 // The egress listener goes only to an actor whose agent has a code-host grant (issue #1444): the same least
-// privilege as the OpenShell policy entry of that listener. The access is a per-actor policy object, not part of
+// privilege as the earlier per-sandbox policy entry of that listener. The access is a per-actor policy object, not part of
 // the template, so a change never replaces the sandbox.
 var _ = Describe("the egress listener in the actor egress policy", func() {
 	const gw, gwPort, egressPort = fakeate.GatewayHost, fakeate.GatewayPort, fakeate.EgressPort

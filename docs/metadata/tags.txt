@@ -43,7 +43,7 @@ migrations          database migrations
 models              model providers, formats, metadata, defaults
 multi-tenancy       orgs, tenancy, cross-org sharing
 object-storage      artifacts and blobs in object storage
-openshell           OpenShell gateway, sandboxes, hardening
+openshell           the retired first execution driver (ADRs before Substrate, ADR 0119)
 pricing             prices, the price catalogue
 prompt-caching      prompt caching
 registry            image registries, pull secrets, mirrors

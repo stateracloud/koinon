@@ -192,8 +192,8 @@ not see what the chart really passes (old issue 284).
 The admission policies of the chart (the Substrate worker namespace and the platform's own objects) are tested by the
 escape suite: `KUBEBUILDER_ASSETS=$(setup-envtest use 1.37.0 -p path) go test ./test/escape/ -ginkgo.label-filter=admission`
 (`make test-admission`). The Substrate qualification of an isolation tier (issue #1092) needs a cluster with
-Agent Substrate and is not in CI: [escape-substrate.md](escape-substrate.md) (`make test-escape-substrate`). The OpenShell
-cases of the suite and their kind runners (`test/escape/kind.sh`, `test/e2e/escape-openshell.sh`) are gone (#1094).
+Agent Substrate and is not in CI: [escape-substrate.md](escape-substrate.md) (`make test-escape-substrate`). The cases of the
+earlier driver and their kind runners are gone (#1094).
 
 ## Leak guard exfiltration cases
 
@@ -259,8 +259,7 @@ after the driver: it runs the commands of `test/e2e/commands/backup-restore.e1` 
 
 `make test-e2e-kind` and `make test-e2e-kind-substrate` (`test/e2e/run.sh`) run the quickstart pass on kind. Substrate is
 the only driver since #1094 (the `DRIVER` option and the OpenShell run are gone). The run uses the gVisor class (tier `dev`;
-a standard runner has no KVM, ADR 0119 D10). `SUITE=web` and `UPGRADE_FROM` have no Substrate leg yet and refuse to run
-(#TBD). The steps that are special to Substrate:
+a standard runner has no KVM, ADR 0119 D10). `SUITE=web` (`make test-e2e-web`) and `UPGRADE_FROM` run on the same Substrate leg. The steps that are special to Substrate:
 
 - `kind/up.sh` makes the cluster with kube-network-policies and CloudNativePG only.
 - `kind/substrate.sh harness` builds the substrate overlay of the harness image (guest front and launcher) and pushes it as
@@ -293,19 +292,23 @@ gVisor kernel (`uname -r` ends in `-gvisor`) and the launcher's controls (uid 10
 step 6b runs the leak guard escape case as a raw MCP client in that actor (`ESCAPE_MCP=1`, see the leak guard cases above). The CI wiring is `e2e-kind.yml` itself: Substrate is its only driver; the leg
 becomes a required leg at the switch (#1093, no soak).
 
-The restore drill of this leg is the home restore drill (#1090 part 3): `BACKUP_RESTORE=1 make test-e2e-kind-substrate`,
-or a dispatch with `backup_restore=true`. After the quickstart pass, `test/e2e/run.sh` runs the
-spec `test/e2e/home_restore_test.go` (label `home-restore`). It starts the S3 server of the ADR 0109 drill in the fakes
+The restore drills of this leg run with `BACKUP_RESTORE=1 make test-e2e-kind-substrate`, or a dispatch with
+`backup_restore=true`. `test/e2e/backup-restore.sh` runs first: the database and keys drill, in place (the guide's
+backup, stop, restore and verify blocks; the install is the one that was backed up). Then the home restore drill
+(#1090 part 3): `test/e2e/run.sh` runs the spec `test/e2e/home_restore_test.go` (label `home-restore`). It starts the S3 server of the ADR 0109 drill in the fakes
 namespace and turns home checkpoints on with `helm upgrade --reuse-values` (idle timeout 2m, archive delay 1m). An agent
 writes a marker into its home, goes idle, takes its stop checkpoint and is archived: the actor and its durable directory
 are deleted. With every recorded digest of the agent's checkpoints made wrong, the next run fails before the harness
 starts and names the digest mismatch. With the digests put back, the next run restores the home through the Substrate
 upload path, records `run.home_restored` with `verified: true`, loads the task's session and reads the marker. The
-database and keys drill (`test/e2e/backup-restore.sh`) does not run on this leg yet.
+restore of the whole install into a second cluster is the restore drill (`test/drill`, above).
 
 ### The N-1 to N upgrade e2e (issue #519)
 
-This e2e has no Substrate leg yet: `test/e2e/run.sh` refuses `UPGRADE_FROM` with exit 2 until the leg exists (#TBD). The text below describes the script as it was; the same follow-up covers the browser suite (`SUITE=web`).
+N-1 must be a release that has the Substrate driver (rc.31 and later: it published a `sandbox-substrate` image); `upgrade.sh check` skips
+(exit 77) for an older tag. The script installs N-1 on the Substrate that `run.sh` installed (this build's installer), with the
+values of that tag (`kind/substrate-values.yaml` while the tag still had an OpenShell leg, `kind/koinon-values.yaml` after #1094)
+and the digest of the tag's published `sandbox-substrate` image. The browser suite (`SUITE=web`, `make test-e2e-web`) runs on the same leg.
 
 `UPGRADE_FROM=<release tag> make test-e2e-kind` (for example `UPGRADE_FROM=v0.1.0-rc.27`, `SUITE=go`) runs
 `test/e2e/upgrade.sh` instead of the quickstart pass. The script installs that release from its published chart and
@@ -360,9 +363,22 @@ SeaweedFS object store and `checkpoints.enabled`) and `workflow-dead-executor` (
 source's executor is recovered by the target; the report has its own `dbosRecovery` sub-time). The archive seed
 waits about 5 minutes for the source to archive an idle agent (`reconciler.idleTimeout: 2m`, `archiveAfter: 1m`).
 
-Status after #1094: `test/drill/run.sh` stops with exit 1 on a kind cluster it makes (`DRILL_SUBSTRATE_READY=1` is for the redesign), because the OpenShell topology it ran on is gone and two installs would share one Substrate control plane (#1558, #1565). The drill needs its own Substrate topology: that redesign is a follow-up.
+**Two clusters (#1094, #1558).** One Agent Substrate holds one Koinon install, so the restored copy cannot live next to the
+source on one cluster. On kind, `test/drill/run.sh` makes two clusters (`CLUSTER`, default `koinon-e1`, and `CLUSTER_DST`,
+default `<CLUSTER>-dst`), each with its own Substrate (`test/e2e/kind/substrate-install.sh`, the quickstart's
+`substrate-install` block), and one kubeconfig with both contexts. The images and the substrate overlay of the harness image
+are built once: the registry is shared, and both clusters pull from the source cluster's path. The topology names the
+contexts (`context` for the source, `target.context` for the copy; a target without a context shares the source's, which a
+cluster of your own may do if it can hold two installs). The suite holds one kube client per side. The fakes (model, MCP,
+OIDC provider, object store) run on both clusters in a namespace of the same name, so the issuer URL of the restored
+users and the object store endpoint of the restored values are the same strings on both. The guide's `pipe-db` and
+`pipe-keys` blocks read the source with `SRC_CONTEXT` (the source's kube context) and write the target with the current
+one. The checkpoint bucket is the one piece that a real restore keeps outside the cluster: on kind each cluster has its
+own object store, so the drill copies the objects of the source's bucket to the target's after the source stopped
+(`mirrorCheckpointBucket`), with the same keys and bytes. On exit the sweep runs on both contexts, and `down.sh` deletes both
+clusters. The drill job needs the room of two kind clusters.
 
-Release consequence: `hack/release-gate.sh` needs a green `drill-result.json` for the commit of every tag, so no rc or final tag can pass the gate while the drill stops here. #1094 must land after #1565, or the maintainer decides how the gate treats the drill until then. The nightly `drill` job is red until #1565 lands.
+`hack/release-gate.sh` needs a green `drill-result.json` for the commit of every tag.
 
 Phase 3 (#518, reshaped by #1039) is the profile and the release gate. A topology file has a `profile` (`kind` for
 project CI, or `cluster` for a real cluster of your own), and `drill-result.json` carries a summary of the topology:

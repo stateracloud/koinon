@@ -273,7 +273,7 @@ var _ = Describe("Reconciler", func() {
 			Expect(sandboxRow(ctx, agent.ID).State).To(Equal(store.SandboxStateReady))
 		})
 
-		It("records the sandbox's OpenShell ID as its home generation, new for a recreated sandbox", func(ctx SpecContext) {
+		It("records the sandbox's ID as its home generation, new for a recreated sandbox", func(ctx SpecContext) {
 			coolDown(ctx, org, agent.ID)
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 			id := osg.Sandbox(row.Workspace, names.Sandbox).ID
@@ -902,7 +902,7 @@ var _ = Describe("Reconciler", func() {
 		Expect(agentKeys(mg.last())).To(HaveLen(3))
 	})
 
-	It("does not touch OpenShell when the gateway rejects the state", func(ctx SpecContext) {
+	It("does not touch the backend when the gateway rejects the state", func(ctx SpecContext) {
 		newAgent(ctx, org, user)
 		mg.fail = errors.New("rejected")
 		Expect(newReconciler().ReconcileAll(ctx)).To(MatchError(ContainSubstring("rejected")))

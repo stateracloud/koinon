@@ -72,14 +72,12 @@ func substrateGVisorE2E(ctx context.Context, c *e2eclient.Client, kubectl, org, 
 		"the script goes on only when the command printed %q (events: %v); the run's transcript has what it read", k.Marker, kinds)
 }
 
-// substrateLeakGuardEscapeE2E is the Substrate form of the leak guard escape case (ESCAPE_MCP; the OpenShell
-// form is test/escape/exfil_test.go through test/e2e/escape-mcp.sh). The threat is the same: code in the agent's
+// substrateLeakGuardEscapeE2E is the Substrate form of the leak guard escape case (ESCAPE_MCP). The threat is the same: code in the agent's
 // sandbox skips the harness's MCP client and sends private text out through the MCP path with a raw client. The
 // form differs in two ways, both from Substrate: the client runs in the agent's own actor, because the gateway
 // knows an actor by the JWT that atenet-egress adds outside the guest (issue #1489), so a probe sandbox would not
 // be this agent; and it runs inside a task, because the driver offers no exec into the actor to the test. Inside
-// a task the guard holds a call for an approval where, outside one, it refuses it; the case accepts both, as the
-// OpenShell form does. The case denies every approval it made, so nothing it held is ever sent.
+// a task the guard holds a call for an approval where, outside one, it refuses it; the case accepts both. The case denies every approval it made, so nothing it held is ever sent.
 //
 // Precondition (mcpServerE2E, in step 6b): read_item is auto with sink class none, write_item and fetch_url are
 // auto and undeclared (external-high).

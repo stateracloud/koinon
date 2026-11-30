@@ -148,7 +148,7 @@ var _ = Describe("AgentService", func() {
 		})
 
 		It("stores GitHub's spelling of the repository names", func(ctx SpecContext) {
-			// GitHub matches names case-insensitively; OpenShell's read grant matches paths
+			// GitHub matches names case-insensitively; a read grant matches paths
 			// case-sensitively, so the binding keeps the full_name GitHub reports.
 			gh := githubtest.New()
 			DeferCleanup(gh.Server.Close)

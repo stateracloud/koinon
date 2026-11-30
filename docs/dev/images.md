@@ -233,7 +233,7 @@ table) and note any GPL package that ships unmodified from Ubuntu.
 
 ## 5. A non-root user
 
-**Why.** The sandbox runs as UID/GID 10001 (the first driver, OpenShell, set it; the Substrate guest launcher keeps it) with the home volume at `/sandbox` (spike 1, 8;
+**Why.** The sandbox runs as UID/GID 10001 (the first driver set it; the Substrate guest launcher keeps it) with the home volume at `/sandbox` (spike 1, 8;
 [ADR 0048](../adr/0048-openshell-spike-results.md); UID/GID 10001 is also recorded in
 [docs/spikes/kind.md](../spikes/kind.md) and [ADR 0052](../adr/0052-opencode-v2-flavor.md)), and the
 hardening defaults of [ADR 0045](../adr/0045-openshell-hardening-defaults.md) must not be weakened.

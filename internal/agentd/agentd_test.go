@@ -251,7 +251,7 @@ var _ = Describe("Pool", func() {
 		before, err := q.GetTask(ctx, store.GetTaskParams{OrgID: e.org, ID: t.ID})
 		Expect(err).NotTo(HaveOccurred())
 
-		// The reconciler recreates the sandbox (a spec change); OpenShell deletes its home.
+		// The reconciler recreates the sandbox (a spec change); the execution layer deletes its home.
 		e.recreateSandbox(ctx)
 		home := e.gw.Sandbox(e.workspace, e.sandbox).ID
 		Expect(home).NotTo(Equal(before.HarnessSessionGeneration.String))

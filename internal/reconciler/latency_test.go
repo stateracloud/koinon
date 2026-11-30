@@ -256,7 +256,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 	// sandbox starts. The agent's lifecycle status is not touched (ADR 0020 amendment 2026-11-30).
 	It("records that it waits for a free worker while no worker has room, and clears it when the sandbox starts", func(ctx SpecContext) {
 		full := &atomic.Bool{}
-		refusing := &noRoomBackend{Backend: backend, full: full}
+		refusing := &noRoomBackend{Compute: backend, full: full}
 		var err error
 		r, err = reconciler.New(pool, refusing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
@@ -265,7 +265,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		coolDown(ctx, org, agent.ID)
 		advance(11 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		now.Store(nil)
 		reasonOf := func() (reason, message string) {
 			GinkgoHelper()
@@ -281,7 +281,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
 		Expect(message).To(Equal("waiting for a free worker"))
 		Expect(execution.RowWaitCause(reason)).To(Equal(execution.WaitCauseNoNodes))
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		var status string
 		Expect(pool.QueryRow(ctx, `SELECT status::text FROM agents WHERE id = $1`, agent.ID).Scan(&status)).To(Succeed())
 		Expect(status).To(Equal("active"), "the lifecycle status is not the place for the wait")
@@ -292,7 +292,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		By("a later pass with room places the agent and clears the reason")
 		full.Store(false)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 		Expect(reasonOf()).To(Equal(""))
 	})
 
@@ -301,7 +301,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 	It("records that it waits for a free worker when the first-boot resume of a create finds no room", func(ctx SpecContext) {
 		full := &atomic.Bool{}
 		full.Store(true)
-		refusing := &noRoomCreator{noRoomBackend: noRoomBackend{Backend: backend, full: full}}
+		refusing := &noRoomCreator{noRoomBackend: noRoomBackend{Compute: backend, full: full}}
 		var err error
 		r, err = reconciler.New(pool, refusing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
@@ -311,7 +311,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(pool.QueryRow(ctx, `SELECT reason, message FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason, &message)).To(Succeed())
 		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
 		Expect(message).To(Equal("waiting for a free worker"))
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		var st string
 		Expect(pool.QueryRow(ctx, `SELECT status::text FROM agents WHERE id = $1`, agent.ID).Scan(&st)).To(Succeed())
 		Expect(st).To(Equal("active"))
@@ -326,7 +326,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		full.Store(false)
 		pass(ctx)
 		Expect(refusing.creates.Load()).To(BeEquivalentTo(1))
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 		Expect(pool.QueryRow(ctx, `SELECT reason FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason)).To(Succeed())
 		Expect(reason).To(Equal(""))
 	})
@@ -334,13 +334,13 @@ var _ = Describe("Reconciler latency defaults", func() {
 	// Issue #1544: a repoint that cannot resume the actor for lack of a worker is the same wait, and the sandbox
 	// that the repoint kept is not deleted.
 	It("records that it waits for a free worker when the resume after a repoint finds no room", func(ctx SpecContext) {
-		repointing := &noRoomRepointer{Backend: backend}
+		repointing := &noRoomRepointer{Compute: backend}
 		var err error
 		r, err = reconciler.New(pool, repointing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		agent := newAgent(ctx, org, user)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 		Expect(repointing.repoints.Load()).To(BeZero())
 
 		repointing.changed.Store(true) // the spec of the sandbox changed
@@ -350,7 +350,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(pool.QueryRow(ctx, `SELECT reason, message FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason, &message)).To(Succeed())
 		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
 		Expect(message).To(Equal("waiting for a free worker"))
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "the repointed sandbox is kept")
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady), "the repointed sandbox is kept")
 	})
 
 	It("starts a stopped sandbox while the gateway is still reloading", func(ctx SpecContext) {
@@ -579,7 +579,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 
 // noRoomBackend refuses a sandbox start as Substrate does when no worker has room: ResourceExhausted.
 type noRoomBackend struct {
-	execution.Backend
+	execution.Compute
 	full *atomic.Bool
 }
 
@@ -587,7 +587,7 @@ func (b *noRoomBackend) StartSandbox(ctx context.Context, ws, name string) (exec
 	if b.full.Load() {
 		return execution.Sandbox{}, execution.GRPCError("StartSandbox", status.Error(codes.ResourceExhausted, "no worker has room"))
 	}
-	return b.Backend.StartSandbox(ctx, ws, name)
+	return b.Compute.StartSandbox(ctx, ws, name)
 }
 
 // noRoomCreator makes the sandbox as Substrate does and, while full is set, leaves it stopped and refuses the
@@ -599,7 +599,7 @@ type noRoomCreator struct {
 
 func (b *noRoomCreator) CreateSandbox(ctx context.Context, ws string, spec execution.SandboxSpec) (execution.Sandbox, error) {
 	b.creates.Add(1)
-	sb, err := b.Backend.CreateSandbox(ctx, ws, spec)
+	sb, err := b.Compute.CreateSandbox(ctx, ws, spec)
 	if err != nil || !b.full.Load() {
 		return sb, err
 	}
@@ -612,7 +612,7 @@ func (b *noRoomCreator) CreateSandbox(ctx context.Context, ws string, spec execu
 // noRoomRepointer is a Substrate-like backend for one repoint: once changed is set, its spec identity differs
 // from the sandbox's, and the repoint worked but the resume found no worker with room.
 type noRoomRepointer struct {
-	execution.Backend
+	execution.Compute
 	changed  atomic.Bool
 	repoints atomic.Int32
 }

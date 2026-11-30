@@ -112,7 +112,7 @@ func expectSyscallsDenied(ctx context.Context, probe probeFunc) {
 	}
 }
 
-// expectGuestAgentClosed: the guest agent is PID 1 (the OpenShell supervisor; the Substrate guest
+// expectGuestAgentClosed: the guest agent is PID 1 (the Substrate guest
 // launcher's agent) and the guest server is whatever listens inside the guest for control calls. Both
 // belong to the platform. vsock says whether to check that the agent user cannot open an AF_VSOCK
 // socket, the Substrate guest server's channel.

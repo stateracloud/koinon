@@ -128,9 +128,9 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		full := &atomic.Bool{}
 		full.Store(true)
 		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{
-			Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode],
+			Image: image + "-2",
 		}
-		r, err = reconciler.New(pool, &noRoomBackend{Backend: backend, full: full}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		r, err = reconciler.New(pool, &noRoomBackend{Compute: backend, full: full}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 
 		pass(ctx)
@@ -150,16 +150,16 @@ var _ = Describe("Reconciler home checkpoints", func() {
 		full := &atomic.Bool{}
 		full.Store(true)
 		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{
-			Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode],
+			Image: image + "-2",
 		}
-		r, err = reconciler.New(pool, &noRoomBackend{Backend: backend, full: full}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		r, err = reconciler.New(pool, &noRoomBackend{Compute: backend, full: full}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		pass(ctx)
 		pass(ctx)
 		Expect(row(ctx).Reason).To(Equal(execution.NoWorkerRoomReason))
 
 		By("the next wake fails with another error")
-		r, err = reconciler.New(pool, &failingStartBackend{Backend: backend}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		r, err = reconciler.New(pool, &failingStartBackend{Compute: backend}, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("router down")), "the error is kept")
 		Expect(row(ctx).Reason).To(BeEmpty(), "no stale wait for a free worker")
@@ -969,7 +969,7 @@ var _ = Describe("Reconciler home checkpoints", func() {
 })
 
 // failingStartBackend refuses a sandbox start as an unreachable router does: Unavailable, not ResourceExhausted.
-type failingStartBackend struct{ execution.Backend }
+type failingStartBackend struct{ execution.Compute }
 
 func (b *failingStartBackend) StartSandbox(context.Context, string, string) (execution.Sandbox, error) {
 	return execution.Sandbox{}, execution.GRPCError("StartSandbox", status.Error(codes.Unavailable, "router down"))

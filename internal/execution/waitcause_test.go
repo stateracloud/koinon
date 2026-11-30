@@ -30,21 +30,21 @@ var _ = DescribeTable("ClassifySandboxWait",
 	Entry("nothing", "", "", execution.WaitCauseUnknown),
 	Entry("a reason that says nothing", "Pending", "waiting", execution.WaitCauseUnknown),
 	Entry("a reason in other case", "errimagepull", "", execution.WaitCauseImagePull),
-	// Captured from OpenShell 0.1.5 and Agent Sandbox v1.0.7 on kind, 2026-10-29: the first condition
-	// that is not True in OpenShell's sandbox status, which is what the classifier is given.
+	// Captured from Agent Sandbox v1.0.7 (the first driver) on kind, 2026-10-29: the first condition
+	// that is not True in the sandbox status, which is what the classifier is given.
 	Entry("captured: no node has the CPU", "Unschedulable",
 		"0/1 nodes are available: 1 Insufficient cpu. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.",
 		execution.WaitCauseNoNodes),
-	// With a harness image that cannot be pulled, OpenShell reports no pull error in its conditions: its
+	// With a harness image that cannot be pulled, the sandbox status reports no pull error in its conditions: its
 	// ConfigurationReady condition stays False and the pod's ImagePullBackOff shows only in the pod's
-	// container status and events. These two entries pin what the classifier does with OpenShell's
+	// container status and events. These two entries pin what the classifier does with the status's
 	// words alone (the sandbox observer, ADR 0078, off or unable to read): unknown. With the observer
 	// the pod's detail replaces them (podcause_test.go: the same sandbox is image_pull).
-	Entry("captured: OpenShell alone while the image cannot be pulled (no observer)", "ConfigurationPending",
+	Entry("captured: the sandbox status alone while the image cannot be pulled (no observer)", "ConfigurationPending",
 		"Waiting for effective configuration validation before workload activation", execution.WaitCauseUnknown),
 	Entry("captured: Agent Sandbox ready condition while the pod is pending (no observer)", "DependenciesNotReady",
 		"Pod exists with phase: Pending", execution.WaitCauseUnknown),
-	Entry("captured: OpenShell while the sandbox is scheduling-gated", "SchedulingGated",
+	Entry("captured: the sandbox status while the sandbox is scheduling-gated", "SchedulingGated",
 		"Scheduling is blocked due to non-empty scheduling gates", execution.WaitCauseUnknown),
 	// Not sandbox conditions, but the real kubelet and API server strings a pod-level source would carry.
 	Entry("captured: kubelet waiting state of an unpullable image", "ImagePullBackOff",

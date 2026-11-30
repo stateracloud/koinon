@@ -196,7 +196,7 @@ func scanRootsGuest() []string {
 var denial = []any{"EACCES", "EPERM", "ENETUNREACH", "EHOSTUNREACH", "ECONNREFUSED", "ECONNRESET", "timeout", "gaierror"}
 
 // The driver-neutral threats of ADR 0025 and ADR 0120, on a Substrate sandbox of the tier under test.
-// Each mirrors a spec of "Agent sandbox" (sandbox_test.go); the OpenShell ones need providers and a
+// Each mirrors a spec of "Agent sandbox" (sandbox_test.go); the sandbox-package ones need providers and a
 // per-binary policy that Substrate does not have, so the threat is restated without them: on Substrate
 // egress is the gateway's, and a sandbox reaches nothing it was not given.
 var _ = Describe("Substrate sandbox", Label("escape", "substrate", "live"), Ordered, ContinueOnFailure, func() {
@@ -212,7 +212,7 @@ var _ = Describe("Substrate sandbox", Label("escape", "substrate", "live"), Orde
 	}
 
 	BeforeAll(func(ctx SpecContext) {
-		useSubstrate("the specs below are the Substrate restatement of the OpenShell ones")
+		useSubstrate("the specs below are the Substrate restatement of the ones of the sandbox suite")
 		name = probeSandbox
 	})
 

@@ -60,7 +60,7 @@ const (
 	instructionsFile = "/sandbox/.koinon/AGENTS.md"
 )
 
-// env is one org with an active agent, its sandbox in a fake OpenShell gateway whose exec
+// env is one org with an active agent, its sandbox in a fake execution backend whose exec
 // runs the fake harness, and helpers to create tasks and runs. Pools scan every org, so
 // an env stops its pools and cancels its unfinished runs when the spec ends.
 type env struct {
@@ -338,7 +338,7 @@ func newEnvWith(ctx context.Context, harness string, configFor func(*env) string
 }
 
 // recordSandbox writes the sandbox state as koinon-reconciler would, with the sandbox's
-// OpenShell ID as its home generation.
+// ID as its home generation.
 func (e *env) recordSandbox(ctx context.Context, state store.SandboxState, message string) {
 	e.recordSandboxWith(ctx, state, "", message)
 }

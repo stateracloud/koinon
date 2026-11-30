@@ -77,7 +77,7 @@ func newGiteaEnv(ctx context.Context) *ghEnv {
 
 // everythingInTheSandbox is all that was sent into the sandbox: every exec (command, arguments,
 // environment, working directory, stdin), every file written, the prompts and arguments of the
-// harness, and what OpenShell holds as the sandbox spec.
+// harness, and what the execution layer holds as the sandbox spec.
 func (g *ghEnv) everythingInTheSandbox() string {
 	var b strings.Builder
 	for _, x := range g.gw.Execs() {

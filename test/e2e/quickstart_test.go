@@ -724,7 +724,7 @@ var _ = Describe("the quickstart", Ordered, func() {
 		t.end("6c. Ask-tier MCP call: parks, approved, runs once through the gateway")
 	})
 
-	It("6d. a direct Anthropic model runs in the Messages format through OpenShell and the gateway, and its second request reads the cache", func(ctx SpecContext) {
+	It("6d. a direct Anthropic model runs in the Messages format through the execution layer and the gateway, and its second request reads the cache", func(ctx SpecContext) {
 		t.begin()
 		// The run's wire format comes from the agent's effective model (ADR 0072, 0069), so the agent
 		// is set to claude-e2e below; that does not depend on how the org's models sort.

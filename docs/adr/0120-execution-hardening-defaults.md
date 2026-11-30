@@ -1135,5 +1135,6 @@ transition exception.
 - **Moved.** The runtime class value is `execution.runtimeClassName` (default `kata`). It was `openshell.runtimeClassName`.
 - **What stays.** Every rule of sections 1 to 6. The install requirements of 0048 decision 2 that guarded the OpenShell
   vault and attachment have no object left to guard.
-- **Left open.** The restore drill (ADR 0109) has no topology on Substrate yet: one Substrate has one Koinon install
-  (#1558), and the redesign is #1565. `test/drill/run.sh` stops until then.
+- **Restore drill.** The restore drill (ADR 0109) runs on Substrate with two kind clusters, each with its own
+  Substrate, because one Substrate has one Koinon install (#1558; amendment of 2026-11-30 in ADR 0109). Nothing of
+  the removal stays open for it.

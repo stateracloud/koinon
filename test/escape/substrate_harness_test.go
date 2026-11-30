@@ -36,7 +36,7 @@ import (
 
 // The Substrate qualification harness (issue #1092). KOINON_ESCAPE_DRIVER=substrate points the suite at
 // a real Agent Substrate and builds the driver the reconciler runs, from these variables. Nothing here
-// runs on the OpenShell driver, and none of it needs a Kubernetes client: the driver speaks to ateapi
+// runs on another driver, and none of it needs a Kubernetes client: the driver speaks to ateapi
 // and to the atenet router only.
 //
 //	KOINON_ESCAPE_SUBSTRATE_CONTROL        ateapi host:port (required)

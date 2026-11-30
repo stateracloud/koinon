@@ -86,7 +86,7 @@ and a context named `kind-koinon-foo`. A fresh `tilt ci` takes about a minute wi
 None of the three authenticates, and `kind-registry` accepts pushes from anything on the kind network, which
 includes every pod (the nodes are on it). That is fine for a disposable dev or CI cluster and is why this
 setup is not for anything else. An actor cannot connect to them: its egress policy allows the Koinon gateway and nothing else
-(ADR 0120). No spec reaches them from an actor on kind; the escape case that did ran on the OpenShell driver
+(ADR 0120). No spec reaches them from an actor on kind; the escape case that did ran on the first driver
 (removed in #1094, see `docs/dev/escape-substrate.md`). The platform's own pods can reach
 them; nothing tests or prevents that.
 

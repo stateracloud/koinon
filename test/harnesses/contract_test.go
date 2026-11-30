@@ -143,7 +143,7 @@ func (f definition) command(modelBaseURL, model, mcpURL string) []string {
 // harnesses is every harness the suite checks.
 var harnesses = []definition{opencode}
 
-// Values the contract checks for. The key is fake: plain Docker has no OpenShell placeholder
+// Values the contract checks for. The key is fake: plain Docker has no credential placeholder
 // substitution, so the harness sends exactly this value.
 const (
 	contractModel = "koinon-contract/fake-1"
