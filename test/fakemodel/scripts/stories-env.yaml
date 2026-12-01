@@ -19,9 +19,10 @@
 #     sandbox cannot reach: the download works only when the gateway rewrote the link to its own form.
 #     The harness image has no pip (harnesses/opencode/Dockerfile), and pip cannot send the actor token header.
 # The success markers are built at run time ("..." + "..."), so a command's text never holds one.
-# A host granted during a run reaches the sandbox live, not at once: one reconcile pass for the gateway route,
-# and for the egress listener also atenet-egress's policy cache (10 s, internal/execution/substrate/egresspolicy.go).
-# So the commands of E5, E7 and E8 try again for up to 45 s while the answer is not yet the gateway's own.
+# A host granted during a run reaches the sandbox live, not at once: the entry change wakes the reconciler
+# (migration 00126) and one pass updates the gateway route and the actor's egress policy; atenet-egress then acts
+# on its cached policy for up to 10 s more (internal/execution/substrate/egresspolicy.go). So the commands of E5,
+# E7 and E8 try again for up to 45 s while the answer is not yet the gateway's own.
 model: stories-env
 turns:
   - when:

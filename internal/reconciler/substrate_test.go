@@ -274,6 +274,39 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		Expect(cl.Calls("CreateActor")).To(Equal(creates), "the access is not part of the sandbox spec")
 	})
 
+	// Migration 00126: a grant must not wait for the resync (30 s) to reach the gateway and the sandbox.
+	It("wakes the reconciler when an environment entry is added or decided", func(ctx SpecContext) {
+		agent := newAgent(ctx, org, user)
+		conn, err := pool.Acquire(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Release)
+		_, err = conn.Exec(ctx, "LISTEN koinon_reconcile")
+		Expect(err).NotTo(HaveOccurred())
+		// woken drains the notifications and reports whether one named this org (the suite shares the database).
+		woken := func() bool {
+			got := false
+			for {
+				wctx, cancel := context.WithTimeout(ctx, time.Second)
+				n, err := conn.Conn().WaitForNotification(wctx)
+				cancel()
+				if err != nil {
+					return got
+				}
+				got = got || n.Payload == execution.UUIDString(org.Bytes)
+			}
+		}
+		woken() // the agent's own writes
+
+		entry, err := q.InsertAgentEnvironmentEntry(ctx, store.InsertAgentEnvironmentEntryParams{
+			OrgID: org, AgentID: agent.ID, Kind: "network", Source: "operator", State: "active", Value: []byte(`{"host":"pypi.org"}`), Scope: "agent",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(woken()).To(BeTrue(), "a new entry")
+		_, err = q.RevokeAgentEnvironmentEntry(ctx, store.RevokeAgentEnvironmentEntryParams{OrgID: org, ID: entry.ID, DecidedBy: user, DecisionReason: "test"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(woken()).To(BeTrue(), "a revoked entry")
+	})
+
 	It("recreates nothing on later passes", func(ctx SpecContext) {
 		agent := newAgent(ctx, org, user)
 		pass(ctx)
