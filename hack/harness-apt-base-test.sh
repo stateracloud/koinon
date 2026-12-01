@@ -130,9 +130,19 @@ check "build (no push): BASE line" "$(sed -n 1p <<<"$out")" "BASE=ghcr.io/o/r/ha
 check "build (no push): FETCH_BASE line" "$(sed -n 2p <<<"$out")" "FETCH_BASE=ghcr.io/o/r/harness-base-fetch@sha256:$db"
 check "build (no push): two builds, one per target" "$(grep -c -- '--target' "$tmp/calls")" 2
 check "build (no push): nothing pushed" "$(grep -c 'push=true' "$tmp/calls")" 0
-want_epoch=$(date -u -d 2026-10-27T00:00:00Z +%s)
-check "build: SOURCE_DATE_EPOCH is the snapshot's time" "$(grep -c "SOURCE_DATE_EPOCH=$want_epoch" "$tmp/calls")" 2
+# The tree's own snapshot, not a fixed date: a snapshot bump of the real base must not fail this test.
+snap=$(sed -n 's/^ARG UBUNTU_SNAPSHOT=//p' "$w/harnesses/base/Dockerfile")
+want_epoch=$(date -u -d "${snap:0:4}-${snap:4:2}-${snap:6:2}T${snap:9:2}:${snap:11:2}:${snap:13:2}Z" +%s 2>/dev/null ||
+	date -u -j -f '%Y%m%dT%H%M%SZ' "$snap" +%s 2>/dev/null)
+check "build: the snapshot ID of the tree is a time" "$([[ $want_epoch =~ ^[0-9]+$ ]] && echo yes)" yes
+check "build: SOURCE_DATE_EPOCH is the snapshot's time" "$(grep -c "SOURCE_DATE_EPOCH=$want_epoch\$\|SOURCE_DATE_EPOCH=$want_epoch " "$tmp/calls")" 2
 check "build: both platforms" "$(grep -c 'linux/amd64,linux/arm64' "$tmp/calls")" 2
+# A known snapshot gives a known time (2026-11-03T00:00:00Z), with GNU date and with BSD date.
+w2=$(fresh)
+sedi 's/^ARG UBUNTU_SNAPSHOT=.*/ARG UBUNTU_SNAPSHOT=20261103T000000Z/' "$w2/harnesses/base/Dockerfile"
+: >"$tmp/calls"
+run "$w2" build --registry ghcr.io/o/r >/dev/null 2>&1
+check "build: a bumped snapshot moves SOURCE_DATE_EPOCH" "$(grep -c 'SOURCE_DATE_EPOCH=1793664000 ' "$tmp/calls")" 2
 : >"$tmp/calls"
 out=$(run "$w" publish --registry ghcr.io/o/r 2>/dev/null)
 check "publish: pushes both targets" "$(grep -c 'push=true' "$tmp/calls")" 2
