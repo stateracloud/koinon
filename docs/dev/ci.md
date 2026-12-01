@@ -923,10 +923,14 @@ it starts the `harness-base` workflow, see below) keeps them current with `hack/
   A security-pocket version can exist without a notice, so "none found" is a finding, not an error;
   a lookup that could not run says FAILED in the pull request body.
 - Publish first, then one pull request (#1578). The signature of the base names the `harness-base` workflow on
-  `refs/heads/main` only, so a pull request branch cannot publish. So `ubuntu-snapshot` does not open a pull
-  request that changes `harnesses/base/Dockerfile` alone. Its `resolve` job (read-only token) runs
-  `--check` and, when something changes, its `dispatch` job (`actions: write`) starts `harness-base` on `main` with
-  `workflow_dispatch` and the new snapshot ID as the input `snapshot`. `harness-base` has three jobs:
+  `refs/heads/main` only, so a pull request branch cannot publish. So the design is that `ubuntu-snapshot` does not
+  open a pull request that changes `harnesses/base/Dockerfile` alone: its `resolve` job (read-only token) runs
+  `--check` and, when something changes, a `dispatch` job (`actions: write`) starts `harness-base` on `main` with
+  `workflow_dispatch` and the new snapshot ID as the input `snapshot`. That `dispatch` job is not in
+  `.github/workflows/ubuntu-snapshot.yml` yet; a separate change of the workflow adds it and removes the `propose` job
+  of the old snapshot-only pull request. Until it lands, the weekly run cannot propose a bump (its `resolve` job reads
+  the snapshot from `harnesses/opencode/Dockerfile`, which no longer has it), and the only path to a new signed base
+  is a manual dispatch: `gh workflow run harness-base.yml --ref main -f snapshot=<ID>`. `harness-base` has three jobs:
   `prepare` (read-only token) runs `hack/ubuntu-snapshot-bump.sh --write --snapshot ID` on its runner and keeps the
   patch and the report; `publish` (`packages: write`, `id-token: write`) applies the patch, builds both targets from
   `main`, signs each digest and verifies the signature; `pin` (`contents: write`, `pull-requests: write`) applies the
@@ -940,10 +944,18 @@ it starts the `harness-base` workflow, see below) keeps them current with `hack/
   a new package) has this route: a human pull request with the `dependency-age-waiver` label (a young snapshot) edits
   the base, `BASE_SNAPSHOT` and `BASE_SOURCE`, and keeps the all-zero digests. It merges with the `harnesses` gate
   waived by a human, because no signed base exists before the merge. This is the only waiver. The push to `main` then
-  publishes from `main`, and the pin pull request follows. Until that pull request merges, `main` has the all-zero digests, so the `harnesses` job of other pull requests and the
-  nightly `harness-repro` run fail `check --strict`; merge the pin pull request first. CI runs `hack/harness-apt-base.sh check --strict`, which refuses a
-  pin that is still the placeholder, a harness `Dockerfile` with an apt step and a pin that does not match
-  `BASE_SNAPSHOT` or `BASE_SOURCE` (the sha256 of `harnesses/base/Dockerfile`).
+  publishes from `main`, and the pin pull request follows. Until that pull request merges, `main` has the all-zero
+  digests, so every build of the harness image (the `harnesses` job in the merge queue and on `main`, the nightly
+  `harness-repro` run) cannot pull its base and fails; merge the pin pull request first.
+- `hack/harness-apt-base.sh check --strict` (`make harness-base-check`) refuses a pin that is still the placeholder,
+  a harness `Dockerfile` with an apt step and a pin that does not match `BASE_SNAPSHOT` or `BASE_SOURCE` (the sha256
+  of `harnesses/base/Dockerfile`). `make harness-base-verify` adds `verify`, the cosign signature of both digests
+  against the `harness-base` workflow on `main`. What runs them today: the `harness-base` workflow (`check --strict`
+  on a push to `main` and in its `pin` job, the signature in its `publish` job) and `hack/release-harness.sh` (both,
+  before every release build of the harness image, so a release refuses an unsigned base). No `ci.yml` job and not
+  the nightly `harness-repro` run them, so a pull request that edits `harnesses/base/` or the pins without a re-pin
+  passes CI until the image build fails. A `quick checks` step that runs `make harness-base-check` on every pull
+  request is a separate change of `.github/workflows/ci.yml`; run the target yourself before you push such a change.
 
 Setting (an owner's): Settings, Actions, General, "Allow GitHub Actions to create and approve pull
 requests" must be on for `gh pr create` to work (nothing is auto-approved).

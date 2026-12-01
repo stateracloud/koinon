@@ -264,4 +264,6 @@ e2e (`test/flavors`) has re-measured them.
 The apt packages of the OpenCode image (the `UBUNTU_SNAPSHOT` pins, `ca-bootstrap` and the `dl` stage's curl) moved
 to the signed base image `ghcr.io/stateracloud/koinon/harness-base`, which the Dockerfile pins by digest. See the
 amendment of 2026-11-30 in [0035](0035-v01-flavors.md). Nothing else in this ADR changes. The supply chain gets one
-more checked input (the base digest, with its cosign signature) and loses one network dependency.
+more checked input (the base digest, with its cosign signature) and loses one network dependency. The release
+checks that signature: `hack/release-harness.sh` runs `hack/harness-apt-base.sh check --strict` and `verify` before
+it builds, so a release refuses a base that the `harness-base` workflow on `main` did not sign.

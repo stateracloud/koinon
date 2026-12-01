@@ -147,11 +147,15 @@ export HARNESS_FETCH_BASE
 
 HARNESSES          := opencode
 
-# The hermetic apt base of the harness images (#1578): checks the pin in harnesses/opencode/Dockerfile and its
-# cosign signature (needs cosign and network access to ghcr.io; `check` alone needs neither).
-.PHONY: harness-base-verify
-harness-base-verify: ## Check the harness base image pin: Dockerfile consistency and the cosign signature
+# The hermetic apt base of the harness images (#1578). harness-base-check checks the pin in
+# harnesses/opencode/Dockerfile against harnesses/base/Dockerfile (no network, no tool beyond the shell: the CI form);
+# harness-base-verify also checks its cosign signature (needs cosign and network access to ghcr.io).
+.PHONY: harness-base-check
+harness-base-check: ## Check the harness base image pin against harnesses/base (published, snapshot, source hash, no apt step)
 	hack/harness-apt-base.sh check --strict
+
+.PHONY: harness-base-verify
+harness-base-verify: harness-base-check ## Check the harness base image pin and its cosign signature
 	hack/harness-apt-base.sh verify
 
 .PHONY: harness-opencode
