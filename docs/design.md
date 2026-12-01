@@ -61,6 +61,8 @@ there first, and this page stays the one-page overview.
 
 ### Platform architecture (1–16)
 
+These rows summarise each ADR as it was written. Rows that name OpenShell or Agent Sandbox describe the first execution driver, which #1094 removed; Agent Substrate (ADR 0119) replaced it.
+
 | # | Area | Decision | Why |
 | --- | --- | --- | --- |
 | [1](adr/0001-full-multi-tenancy.md) | Tenancy | Full multi-tenancy: a team or user gets an org and sets up its own agents, connector cards and secrets; cross-org agent use is opt-in | Retrofitting tenancy later is the expensive mistake |
@@ -213,7 +215,7 @@ What we keep:
 
 | Project | Overlap | Missing |
 | --- | --- | --- |
-| NVIDIA OpenShell | gateway, supervisor, L7 policy, credential placeholders, inference routing, Agent Sandbox driver, OIDC roles, workspaces RFC | orgs, tickets, A2A, connectors, product UI |
+| NVIDIA OpenShell (the first driver, removed in #1094) | gateway, supervisor, L7 policy, credential placeholders, inference routing, Agent Sandbox driver, OIDC roles, workspaces RFC | orgs, tickets, A2A, connectors, product UI |
 | LiteLLM Agent Platform (MIT) | Agent Sandbox, Postgres, dashboard, credential vault proxy | alpha, OpenCode only, no org model, tickets or A2A |
 | Multica | agents on an issue board, Go + sqlc + Postgres, Helm, workspaces and roles | local daemon runtime; sandboxing and secrets undocumented |
 | OpenSandbox (Apache-2.0) | Kata/gVisor/Firecracker, namespace tenancy, credential vault sidecar | sandbox only |
@@ -227,11 +229,7 @@ What we keep:
 
 ## Key sources
 
-- NVIDIA OpenShell: https://github.com/NVIDIA/OpenShell
-- OpenShell compute drivers: https://docs.nvidia.com/openshell/v0.0.116/reference/sandbox-compute-drivers
-- OpenShell Helm chart: https://github.com/NVIDIA/OpenShell/blob/main/deploy/helm/openshell/README.md
-- OpenShell inference routing: https://docs.nvidia.com/openshell/sandboxes/inference-routing
-- OpenShell operator discussion: https://github.com/NVIDIA/OpenShell/issues/1719
+- NVIDIA OpenShell (history, removed in #1094): https://github.com/NVIDIA/OpenShell
 - Kubernetes Agent Sandbox: https://agent-sandbox.sigs.k8s.io/docs/getting_started/overview/
 - OpenSandbox review: https://wavect.io/blog/opensandbox-ai-agent-sandbox-review/
 - Multica: https://github.com/multica-ai/multica

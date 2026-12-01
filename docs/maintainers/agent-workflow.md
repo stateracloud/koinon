@@ -71,7 +71,7 @@ Other rules:
 
 ## OpenShell upstream
 
-Rules for anything posted to NVIDIA/OpenShell (moved from AGENTS.md, issue 1045; unchanged):
+Koinon no longer runs OpenShell (#1094), so no routine work posts upstream. The rules stay for a human who reports a past finding to NVIDIA/OpenShell, and they go when AGENTS.md drops its link to this section (moved from AGENTS.md, issue 1045; unchanged):
 
 - Issues need a first-hand human user story, a repro that uses only an OpenShell deployment, and
   OpenShell-only framing.

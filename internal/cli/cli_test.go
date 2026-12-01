@@ -34,18 +34,18 @@ var _ = Describe("BindEnv", func() {
 	)
 	BeforeEach(func() {
 		fs = flag.NewFlagSet("t", flag.ContinueOnError)
-		fs.StringVar(&tlsDir, "openshell-tls-dir", "", "")
+		fs.StringVar(&tlsDir, "tls-dir", "", "")
 		fs.IntVar(&workers, "workers", 8, "")
 		fs.DurationVar(&lease, "lease", time.Second, "")
 	})
 
 	It("names a flag's variable KOINON_ and the flag in upper case with underscores", func() {
-		Expect(cli.EnvName("openshell-tls-dir")).To(Equal("KOINON_OPENSHELL_TLS_DIR"))
+		Expect(cli.EnvName("tls-dir")).To(Equal("KOINON_TLS_DIR"))
 	})
 
 	It("sets flags from the environment, and command-line flags win", func() {
 		Expect(cli.BindEnv(fs, env(map[string]string{
-			"KOINON_OPENSHELL_TLS_DIR": "/tls", "KOINON_WORKERS": "3", "WORKERS": "99",
+			"KOINON_TLS_DIR": "/tls", "KOINON_WORKERS": "3", "WORKERS": "99",
 		}))).To(Succeed())
 		Expect(fs.Parse([]string{"--workers=4"})).To(Succeed())
 		Expect(tlsDir).To(Equal("/tls"))
