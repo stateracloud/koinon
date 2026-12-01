@@ -326,6 +326,38 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Expect(string(b)).NotTo(ContainSubstring("environment_request"))
 		})
 
+		It("rewrites the absolute links of a package index page to the gateway form (ADR 0129 decision 7)", func() {
+			page := `<a href="https://files.pythonhosted.org/packages/ab/tiny-1.0-py3-none-any.whl#sha256=00">tiny</a>` +
+				`<a href="https://Mirror.Example.test:8443/x/y.tar.gz">y</a>`
+			answer = func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/vnd.pypi.simple.v1+html")
+				w.Header().Set("Content-Encoding", "gzip")
+				zw := gzip.NewWriter(w)
+				_, _ = io.WriteString(zw, page)
+				_ = zw.Close()
+			}
+			resp := do("GET", "/egress/"+authority(regHost)+"/simple/tiny/", token(minter, acme), http.Header{"Accept-Encoding": {"gzip"}})
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			b, err := io.ReadAll(resp.Body)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(b)).To(Equal(`<a href="/egress/files.pythonhosted.org/packages/ab/tiny-1.0-py3-none-any.whl#sha256=00">tiny</a>` +
+				`<a href="/egress/mirror.example.test:8443/x/y.tar.gz">y</a>`))
+			Expect(resp.Header.Get("Content-Length")).To(Equal(strconv.Itoa(len(b))))
+		})
+
+		It("leaves a page outside /simple/ and a package file as they are", func() {
+			const body = `see https://files.pythonhosted.org/packages/x`
+			answer = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = io.WriteString(w, body)
+			}
+			for _, p := range []string{"/docs/", "/packages/x.whl"} {
+				resp := do("GET", "/egress/"+authority(regHost)+p, token(minter, acme), nil)
+				b, _ := io.ReadAll(resp.Body)
+				Expect(string(b)).To(Equal(body), p)
+			}
+		})
+
 		It("refuses another org's route", func() {
 			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs",
 				token(minter, actortoken.Actor{Org: "globex", Agent: "a"}), nil)

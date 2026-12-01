@@ -411,6 +411,11 @@ func (g *Gateway) rewrite(pr *httputil.ProxyRequest) {
 	for _, h := range guestOnly {
 		out.Header.Del(h)
 	}
+	if isIndexPath(pr.In.Method, t.path) {
+		// The gateway rewrites the links of an index page (indexlinks.go), so it needs the plain body: the
+		// transport asks for gzip itself and decodes it.
+		out.Header.Del("Accept-Encoding")
+	}
 	if t.cred.header != "" {
 		out.Header.Set("Authorization", t.cred.header)
 		// No Accept-Encoding of the guest: the transport then asks for gzip itself and decodes it, so
@@ -433,6 +438,11 @@ func (g *Gateway) modifyResponse(resp *http.Response) error {
 	g.log(resp.Request, t.decision, t.route.Host, resp.StatusCode)
 	g.opts.Metrics.count(t.route.Class, route.ReasonAllowed)
 	resp.Header.Del(RefusalHeader)
+	if isIndexPath(resp.Request.Method, t.path) {
+		if _, err := rewriteIndexLinks(resp); err != nil {
+			return err
+		}
+	}
 	loc := resp.Header.Get("Location")
 	if loc == "" || resp.StatusCode < 300 || resp.StatusCode > 399 {
 		return nil
