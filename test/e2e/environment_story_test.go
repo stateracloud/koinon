@@ -12,6 +12,7 @@ import (
 	connect "connectrpc.com/connect/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	approvalv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/approval/v1alpha1"
@@ -189,7 +190,12 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		ap := got.GetApproval()
 		Expect(ap.GetStatus()).To(Equal(approvalv1alpha1.Status_STATUS_PENDING))
 		Expect(ap.GetRunId()).To(Equal(run))
-		_, err = c.Approvals.Approve(ctx, &approvalv1alpha1.ApproveRequest{OrgId: org, ApprovalId: ap.GetId(), ArgsSha256: ap.GetArgsSha256()})
+		// An agent scope: approved once, "*" would belong to this task and end with it (internal/agentenv,
+		// Activate), and E7 and E8 run in tasks of their own.
+		_, err = c.Approvals.Approve(ctx, &approvalv1alpha1.ApproveRequest{
+			OrgId: org, ApprovalId: ap.GetId(), ArgsSha256: ap.GetArgsSha256(),
+			Scope: approvalv1alpha1.ScopeKind_SCOPE_KIND_AGENT, ScopeUntil: timestamppb.New(time.Now().Add(time.Hour)),
+		})
 		Expect(err).NotTo(HaveOccurred())
 
 		Eventually(func(g Gomega) {
