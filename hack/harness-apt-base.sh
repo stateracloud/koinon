@@ -55,7 +55,12 @@ base_source() { sha256sum "$base_df" | cut -d' ' -f1; }
 
 check() {
 	local strict=0 fails=0
-	[[ ${1:-} != --strict ]] || strict=1
+	case ${1:-} in
+	'') ;;
+	--strict) strict=1 ;;
+	*) usage ;;
+	esac
+	[[ $# -le 1 ]] || usage
 	fail() { echo "harness-apt-base: FAIL $*" >&2; fails=$((fails + 1)); }
 	[[ -f $base_df ]] || die "$base_df is missing"
 	[[ -f $harness_df ]] || die "$harness_df is missing"
