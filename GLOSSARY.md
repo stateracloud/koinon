@@ -3,7 +3,7 @@
 Koinon is an org-and-work layer for AI agents on Kubernetes: each org sets up its own agents,
 connections, providers and budgets, agents take work as tasks and run in isolated sandboxes, and the
 inbox shows people what needs them. Sandboxing, isolation and credential brokering are reused from
-NVIDIA OpenShell and agentgateway rather than built.
+NVIDIA OpenShell rather than built.
 
 ## Language
 
@@ -211,19 +211,11 @@ _Avoid_: Sandbox engine, executor
 ### Credentials and gateway
 
 **Gateway**:
-agentgateway, the one path from sandboxes to models and MCP servers: it holds the real keys, enforces spend limits and routes tool calls.
+koinon-gateway, the one path from sandboxes to models and MCP servers: it holds the real keys, enforces spend limits and routes tool calls.
 _Avoid_: Proxy, LLM router, model gateway, MCP gateway, OpenShell gateway
 
-**Gateway mode**:
-How the gateway is run for an install: standalone, kubernetes or shared.
-_Avoid_: Deployment mode, gateway type
-
-**Gateway driver**:
-The Koinon code that runs one gateway product behind Koinon's gateway interfaces: agentgateway's today, Koinon's own from v0.2 (ADR 0097, proposed). Nothing outside a driver names the product.
-_Avoid_: Gateway adapter, backend, plugin
-
 **Gateway behaviour suite**:
-The tests of what a running gateway does on the request path (key refusals, header handling, usage per format, which MCP messages the guard sees, budget stops), run against the real image. A gateway version or driver is accepted only when it passes (ADR 0097).
+The tests of what a running gateway does on the request path (key refusals, header handling, usage per format, which MCP messages the guard sees, budget stops), run against koinon-gateway. A gateway version is accepted only when it passes (ADR 0097).
 _Avoid_: Conformance tests, gateway e2e, contract tests
 
 **Gateway key**:
@@ -288,7 +280,7 @@ Koinon's authoritative record of every model request and its cost, from which bu
 _Avoid_: Billing log, usage log, cost table
 
 **Usage record**:
-One gateway request as the spend ledger reads it: request, key, agent and model, status, and the token counts per kind. Every gateway driver yields them; the ledger reads no gateway's own log fields (ADR 0097).
+One gateway request as the spend ledger reads it: request, key, agent and model, status, and the token counts per kind. The gateway yields them; the ledger reads no gateway's own log fields (ADR 0097).
 _Avoid_: Access log entry, usage event, log record
 
 **Call reservation**:
@@ -426,7 +418,7 @@ _Avoid_: Verbosity, detail level, redaction level
 ### Platform operations
 
 **Install**:
-One deployment of Koinon on a cluster, with its orgs, isolation tier, gateway mode and platform settings.
+One deployment of Koinon on a cluster, with its orgs, isolation tier and platform settings.
 _Avoid_: Instance, cluster, tenant, environment
 
 **Control plane**:

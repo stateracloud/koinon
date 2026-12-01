@@ -27,7 +27,7 @@ person.
 Koinon does not build its own sandbox. It reuses [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell)
 on [Kubernetes Agent Sandbox](https://agent-sandbox.sigs.k8s.io) for sandbox lifecycle, isolation,
 network policy and credential placeholders. Model and tool traffic goes through one gateway,
-[agentgateway](https://agentgateway.dev), which holds the real keys.
+koinon-gateway, which holds the real keys.
 
 What you get:
 
@@ -77,7 +77,7 @@ flowchart LR
     osgw --> sb
   end
 
-  gw["agentgateway<br/>model keys, budgets, MCP routes"]
+  gw["koinon-gateway<br/>model keys, budgets, MCP routes"]
 
   rec --> osgw
   rec --> gw
@@ -187,7 +187,7 @@ The documentation site lives in [stateracloud/koinon-docs](https://github.com/st
 | `charts/koinon/` | Helm chart |
 | `test/` | End-to-end, sandbox escape and chart smoke tests |
 | `hack/` | Scripts for development, CI, claims and releases |
-| `third_party/` | Vendored protobuf definitions of OpenShell and agentgateway |
+| `third_party/` | Vendored protobuf definitions of OpenShell and Substrate |
 | `docs/` | Design, ADRs, research, spikes and developer documents |
 
 ## Contributing

@@ -125,10 +125,6 @@ No Koinon gateway reuses an upstream TLS session across hosts:
   `internal/mcpgateway/upstream.go:298` and `:315` copy a transport and set roots, `MinVersion` or
   `InsecureSkipVerify` only. `internal/modelgateway/gateway.go:107` clones `http.DefaultTransport`, which has no
   `TLSClientConfig` session cache. A test would have to set a cache first: the code has none.
-- agentgateway fallback (v1.7.x): the backend TLS client (`crates/agentgateway/src/http/backendtls.rs:322`) is a
-  rustls `ClientConfig` with default resumption. The rustls session store keys sessions by server name, so a session
-  of one host is never offered to another. This was read in the agentgateway `v1.7.0` source, not run against
-  Cloudflare. agentgateway is deleted in ADR 0097 step 3.
 
 ## Options
 

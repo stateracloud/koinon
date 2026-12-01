@@ -21,32 +21,10 @@ the images, the chart's `version` and `appVersion` all come from the tag, withou
 
 1. Merge everything to `main` and wait for the `ci` and `secrets` checks on the merge commit. `ci`
    cancels a run when a newer commit lands on `main`, so a superseded merge commit can be left with
-   cancelled checks: tag the newest commit whose checks are green. Write down its SHA: step 3 tags this SHA, not
+   cancelled checks: tag the newest commit whose checks are green. Write down its SHA: step 2 tags this SHA, not
    whatever `main` is by then.
-2. Re-check the gateway fallback, for every release, rc and final (ADR 0040, amendment 2026-11-12).
-   Do it before you push the tag. Koinon stays on agentgateway behind `ModelGateway`; Agent Router
-   (formerly Envoy AI Gateway, `github.com/theagentrouter/agent-router`) is the documented fallback
-   for the model path while agentgateway is the driver (ADR 0097 amends ADR 0040: agentgateway is
-   only the first driver behind Koinon's own gateway). The change that ships ADR 0097 step 3
-   (agentgateway removed) deletes this step and closes the amendment in ADR 0040.
-
-   - Look at the upstream pull request theagentrouter/agent-router#2834
-     (https://github.com/theagentrouter/agent-router/pull/2834) and at the Agent Router release notes
-     since the last release. Note in the release pull request or the tracking issue whether it is
-     open, merged or closed, and the version of Agent Router you looked at.
-   - Check the three gaps that ADR 0040 gives as reasons not to choose it: budgets are token windows
-     of at most one day with no USD or never-reset budget; quota fails open by default; it needs
-     Envoy Gateway. That pull request would emit partial metrics when the stream is torn down mid-response.
-   - Reconsider the fallback only if one of these holds: agentgateway fails a requirement of ADR
-     0040 or ADR 0041 that we cannot fix (USD budgets per key, unpriced models, spend after a
-     streamed response, MCP authorization), or Agent Router closes all three gaps. Weigh also the
-     reasons in ADR 0097 for rejecting Agent Router as the data plane: it charges after the
-     response, it needs Redis, and it brings vendor coupling. Then open an
-     issue and write an ADR that amends or supersedes ADR 0040. Otherwise write "no change" and go
-     on.
-
-3. Tag the commit you wrote down in step 1 and push the tag (signed tags are fine; the workflow only
-   needs the commit). A commit may have landed on `main` during step 2; do not tag it, because the
+2. Tag the commit you wrote down in step 1 and push the tag (signed tags are fine; the workflow only
+   needs the commit). A commit may have landed on `main` while you waited; do not tag it, because the
    `release` gate checks the tagged commit and tags are immutable:
 
    ```sh
@@ -55,7 +33,7 @@ the images, the chart's `version` and `appVersion` all come from the tag, withou
    git push origin v0.1.0-rc.1
    ```
 
-4. Watch the `release` workflow. The `gate` job runs first and fails the release if the tag is not
+3. Watch the `release` workflow. The `gate` job runs first and fails the release if the tag is not
    `vX.Y.Z` or `vX.Y.Z-rc.N`, the commit is not an ancestor of `origin/main`, or any required status
    check that applies to `main` has not concluded `success`. The gate reads the required checks from `hack/ci-required.txt` of the tagged commit (#971), so an
    earlier rc is judged by its own tree, whatever the ruleset names today. It reads the `main` ruleset
@@ -135,7 +113,7 @@ the images, the chart's `version` and `appVersion` all come from the tag, withou
    `main` and on `release/*` bases alike, so land the marker change before you cut `release/v0.3`.
    The change that opens the next minor line resets the file to `none`, which lets it contract. The
    file is read at the merge base, so the same change cannot lift the rule.
-5. Check that every job succeeded: `release` and `harness` run side by side after `gate`, so a failed
+4. Check that every job succeeded: `release` and `harness` run side by side after `gate`, so a failed
    `harness` still leaves a draft release and a chart whose default harness image does not exist, and
    it skips `sign`. Then open the draft release and read the notes. `-rc.N` releases are already
    marked as a prerelease. Publishing the draft is the only manual step.
@@ -187,7 +165,7 @@ not record a release candidate. Refreshing and what to do when a folder stops lo
 
 ## Release notes: "Upgrading from vX.Y"
 
-The generated notes list commits only. Before you publish the draft (step 5), add an "Upgrading from
+The generated notes list commits only. Before you publish the draft (step 4), add an "Upgrading from
 vX.Y" section by hand, where X.Y is the previous minor line (for `v0.2.0`, "Upgrading from v0.1").
 Operators follow [Upgrading Koinon](https://koinon.stateracloud.com/docs/operate/upgrading/) (ADR 0085); the notes
 say what is specific to this release. Template:

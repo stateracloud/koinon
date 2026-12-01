@@ -1,0 +1,71 @@
+---
+status: proposed
+date: 2026-12-01
+area: models-spend
+tags: [mcp, models, spend-ledger, leak-guard]
+amends: ["0040", "0058", "0097"]
+relates: ["0119", "0120"]
+---
+# 0132. Remove agentgateway in v0.1
+
+- Status: Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove agentgateway in v0.1)
+- Date: 2026-12-01
+- Area: models-spend
+- Tags: mcp, models, spend-ledger, leak-guard
+- Amends: [0097](0097-koinon-owned-gateway.md) (step 3 happens in v0.1: the agentgateway driver and
+  Kubernetes mode are deleted, not frozen), [0040](0040-agentgateway-model-and-mcp-gateway.md) (agentgateway is
+  no longer the model or the MCP gateway), [0058](0058-gateway-modes.md) (`gateway.mode` is gone: there is one
+  mode)
+- Relates to: [0119](0119-agent-substrate-execution-layer.md), [0120](0120-execution-hardening-defaults.md)
+- Issue: [#1334](https://github.com/stateracloud/koinon/issues/1334)
+
+## Context
+
+Since ADR 0097, koinon-gateway serves the model path and the MCP path. agentgateway stayed as a driver for
+installs that do not use Substrate. Two facts end that.
+
+- Substrate needs koinon-gateway on both paths (the actor token, issue #1489). The agentgateway driver has no user
+  that v0.1 supports.
+- The measured median from task create to the first model request is 145 s. The reconciler waits about 140 s for
+  agentgateway to reload its ConfigMap before it starts a sandbox.
+
+## Decision
+
+1. agentgateway is removed end to end: the reconcile pass, the chart, the installer, the tests and the docs. There is
+   no driver switch, no `gateway.mode`, no `gateway.standalone` and no `gateway.model.driver` or
+   `gateway.mcp.driver` value. The values schema refuses them.
+2. Everything agentgateway still served moves to koinon-gateway: the OTLP usage wire (package `usagewire`, formerly
+   under the agentgateway package name), the provider keys, the MCP keys and the leak guard.
+3. A key reaches koinon-gateway through the State stream. The reconciler publishes a revision and never waits for
+   it. koinon-gateway acks the revision per half (model, MCP). A sandbox, a forge credential or an MCP probe that
+   needs a key waits until every live copy has acked the revision that holds the key (`keyGate`). The wait is on
+   that unit of work only: a reconcile pass always ends at once.
+4. An ack sends `pg_notify` on `koinon_reconcile`. The reconciler wakes and starts the waiting work in the pass
+   after the ack, not at the next resync.
+5. The reconciler Role no longer has rules for Deployments, ConfigMaps or Gateway API objects: it reads and writes
+   Secrets only.
+
+## Consequences
+
+- The wait for a new agent is the ack of the live copies, not a ConfigMap reload. The target is about 15 s from task
+  create to the first model request. The kind e2e phase table is the proof.
+- One gateway to run, patch and monitor. The agentgateway image, its proxy chart and its test image mirror leave
+  the supply chain.
+- An install with no live koinon-gateway copy has no wait, and so no serving either: the status of a provider shows
+  "saved" until a copy acks.
+- Installs that used `gateway.mode=kubernetes` or the agentgateway drivers must move to the defaults. The values
+  schema names the removed key.
+
+## Prior art
+
+Envoy's xDS has the same shape: the control plane sends a versioned resource, the proxy answers with an ACK or a
+NACK for that version and nonce, and the control plane does not block on it. Gateway API reports whether a
+controller accepted a resource in status conditions, set later by the controller. Both let the writer go on and
+the reader confirm. This ADR uses the ack as the signal for work that needs the key. It was a check of about 15
+minutes. A full research pass on ack semantics (a copy that dies after it acked; a slow copy that holds up a new
+agent) is still needed.
+
+## Links
+
+- [0097](0097-koinon-owned-gateway.md), [0040](0040-agentgateway-model-and-mcp-gateway.md),
+  [0058](0058-gateway-modes.md)

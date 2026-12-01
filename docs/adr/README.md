@@ -153,3 +153,4 @@ are in [0046](0046-adr-conventions.md).
 | [0128](0128-substrate-provisioner.md) | A provisioner holds the global Substrate role | Accepted (decided by the maintainer on 2026-11-26) |
 | [0130](0130-external-actor-kind.md) | The external actor kind: people without a Koinon account on the task timeline | Accepted (issue #1408; the maintainer accepted it on 2026-11-26) |
 | [0131](0131-sealed-columns-declared-by-owner.md) | Sealed columns are declared by their owner | Proposed (issue #700, 3D-1; the maintainer accepts it) |
+| [0132](0132-remove-agentgateway.md) | Remove agentgateway in v0.1 | Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove agentgateway in v0.1) |

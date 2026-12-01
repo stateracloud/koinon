@@ -108,6 +108,7 @@ flowchart LR
   n0127["0127: Slack and Teams adapter as a pure event-to-actions core"]
   n0130["0130: The external actor kind: people without a Koinon account on the task timeline"]
   n0131["0131: Sealed columns are declared by their owner"]
+  n0132["0132: Remove agentgateway in v0.1"]
   n0013 --> n0040
   n0014 --> n0040
   n0016 --> n0040
@@ -267,4 +268,7 @@ flowchart LR
   n0127 --> n0130
   n0085 --> n0131
   n0096 --> n0131
+  n0040 --> n0132
+  n0058 --> n0132
+  n0097 --> n0132
 ```
