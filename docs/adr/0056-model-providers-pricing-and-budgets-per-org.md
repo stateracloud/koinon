@@ -7,7 +7,7 @@ amends: ["0007", "0021", "0041", "0049", "0050"]
 ---
 # 0056. Model providers, models, pricing and budgets per org
 
-- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06 and 2026-11-11 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md)
+- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md)
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: models, pricing, budgets, encryption, credentials, api
@@ -913,3 +913,37 @@ platform.claude.com on 2026-11-12 and recorded as a fixture
   `data_refreshed_at` (identical on all pages) is at or after the day's end; a null or earlier value is
   an `error`. Then no row for the scope is $0. The endpoint says data refreshes within 4 hours and
   can take 24; the existing three-day re-read and the 1-hour retry of a failed read cover that.
+
+## Amendment (2026-11-30, issue #550): the ledger records a failed call as failed, and operators see the reconciliation
+
+The ledger must never record a failed or partial call as a success. These decisions finish that rule
+and absorb #1464, #1059 and #683.
+
+- **Failed and cut calls (koinon-gateway).** The usage tap marks a record `Upstream` when a stream
+  ends with an error event or is cut, and `Canceled` when the client leaves. The ledger prices such a
+  record with the rules of the amendment of 2026-10-31 and the estimate of the amendment of
+  2026-11-12 (#670). The gateway behaviour suite has one case per gap.
+- **Thinking split.** koinon-gateway reads `output_tokens_details.thinking_tokens` of a Messages
+  response and records the thinking tokens as reasoning tokens (#1464). **Documented limit:** the
+  agentgateway driver (v1.7.0) does not read that field, and records no mid-stream error or cancel
+  as a failure (#550). Its suite cases stay expected failures (`gatewaytest.AgentgatewayV170Gaps`)
+  until the driver is removed (#1094) or an upstream release passes them. A bump that fixes a gap
+  fails the suite until the wrapper is removed.
+- **Late requests (#1059).** `Cost.settled` (run proto, field 10) is true on a run's cost when the
+  run has ended, `RunGrace` and an ingest lag bound of 30 seconds have passed
+  (`ledger.CostSettledAfter`), and no entry of the run is still provisional. Task costs do not carry
+  it. The value is computed from these rules. It is not measured on real runs, because a measurement
+  needs a real agent with a paid model. The bound is a constant, so a later measurement changes one
+  line.
+- **Reconciliation view (#683).** `GET /admin/v1/cost-reconciliations?days=N` (1 to 31, default 7)
+  returns, for each provider of the org that has a reconciled day, the days with the ledger figure,
+  the provider figure, the difference and the outcome (`ok`, `out_of_tolerance` or `error`). It needs
+  a token whose root user is a platform admin, checked on every request. It reads the rows the daily
+  cost reconciler (ADR 0056, amendment 2026-11-12) wrote, and it changes nothing. The route is
+  scoped to the org of the token. A cross-org install view is a later decision.
+- **Alerts (#683).** The PrometheusRule has three more alerts, all with fixed label sets (ADR 0023):
+  `KoinonLedgerIngestSilent` (model requests pass koinon-gateway and the ledger records none for 15
+  minutes), `GatewayConfigRejected` (the gateway refuses the whole config of the last apply) and
+  `KoinonKeyReloadStale` (the age of `koinon_kek_last_good_reload_timestamp_seconds`, which the key
+  health monitor sets on each good reload, is over 10 minutes). The chart assertions are in
+  `hack/chart-check.d/99-ledger-alerts.sh`.

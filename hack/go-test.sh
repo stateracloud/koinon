@@ -102,6 +102,7 @@ PARALLEL_SUITES=(
 	./internal/api
 	./internal/durable
 	./internal/checkpoint
+	./internal/sealed
 	./internal/compat
 	./internal/properties
 )

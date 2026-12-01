@@ -29,7 +29,7 @@ There is no place for an event that belongs to no org.
 
 Install-wide actions exist anyway, and today they are recorded in one of three ways:
 
-- **Copied into every platform admin's personal org.** `keys forget` (`internal/keyscli/forget.go`)
+- **Copied into every platform admin's personal org.** `keys forget` (`internal/keyset/forget.go`)
   and the platform prices of PR #316 (`auditPlatform` in `internal/prices/platform.go` on
   `feat/265-price-catalogue-fetch`) write one event per platform admin. With no platform admin, a
   person's change is refused and a change Koinon makes itself (the price refresh, a retirement, the
@@ -39,7 +39,7 @@ Install-wide actions exist anyway, and today they are recorded in one of three w
   (`internal/auth/oidc.go`), the platform trace destination and the platform trace ceiling
   (`internal/tracedest/platform.go`: "the log has no org-less events (ADR 0023)").
 - **Not audited at all.** The first admin's creation (`internal/auth/bootstrap.go`), `keys add`,
-  `activate`, `rewrap`, `reencrypt` and `retire` (`internal/keyscli`), the KEK that `koinon-api`
+  `activate`, `rewrap`, `reencrypt` and `retire` (`internal/keyset`), the KEK that `koinon-api`
   generates on its first start (`docs/ops/secret-keys.md`), the Secrets the ensure-secrets Job
   generates, and the platform settings Helm sets.
 
@@ -302,7 +302,7 @@ by the next caller: six paths kept it by hand (bootstrap's flush closure, `Lower
   `hack/audit-batch-lint.sh`, run by `make lint`, preflight and CI, covers what the compiler cannot see:
   it fails any code outside `internal/audit` that writes (INSERT/UPDATE/DELETE) into the audit tables
   with raw SQL, or names one in a string literal of its own (dynamic SQL, `pgx.Identifier`), and limits
-  `audit.WriteInTx` to `internal/keyscli`. A test that must break the tables on purpose marks the one
+  `audit.WriteInTx` to `internal/keyset`. A test that must break the tables on purpose marks the one
   statement with `// audit-lint:allow <reason>` on the line above.
 - `audit.Fake` is an in-memory runner that orders and validates exactly as the Postgres one does, so a
   caller's unit test can check what it audited. One spec suite runs on both; only the Postgres specs
@@ -425,7 +425,7 @@ in three ways, and the ADR says so rather than pretending otherwise:
   `--database-url`, like `add` and `retire` (maintainer decision 2026-11-08); the `DATABASE_URL`
   alias still works.
 - `keys rewrap` and `keys reencrypt` run one transaction per row (`Tool.each` and `Tool.one` in
-  `internal/keyscli/keyscli.go`). They write one `keys.rewrap` or `keys.reencrypt` install event per
+  `internal/keyset/keyset.go`). They write one `keys.rewrap` or `keys.reencrypt` install event per
   run, after the loop, with the counts done and failed, the failures by kind, and the KEK before and
   after; they may also write a `.started` event before the loop (`keys.rewrap.started`,
   `keys.reencrypt.started`, with `--record-started`), so a run that dies half way shows. With

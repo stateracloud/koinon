@@ -82,7 +82,7 @@ import (
 	"github.com/stateracloud/koinon/internal/installbinding"
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/kekhealth"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/mcpask"
 	"github.com/stateracloud/koinon/internal/mcpcheck"
@@ -104,6 +104,7 @@ import (
 	"github.com/stateracloud/koinon/internal/savedwork"
 	"github.com/stateracloud/koinon/internal/scheduler"
 	"github.com/stateracloud/koinon/internal/schemagate"
+	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 	"github.com/stateracloud/koinon/internal/services"
@@ -710,7 +711,7 @@ func serve(ctx context.Context, cfg config) error {
 	case cfg.kekSecret != "" && kube != nil:
 		// The chart renders no key material (a render would make new keys every time, and a new
 		// KEK loses every stored secret): koinon-api creates the Secret once, and only reads it after.
-		kekStore := keyscli.KubeStore{
+		kekStore := keyset.KubeStore{
 			Client: kube, Namespace: cfg.secretsNamespace, Name: cfg.kekSecret, Wrappers: wrappers,
 			UsedID: func(ctx context.Context, id string) (bool, error) { return kekIDUsedYet(ctx, pool, id) },
 		}
@@ -719,7 +720,7 @@ func serve(ctx context.Context, cfg config) error {
 			// The first KEK of an install makes it bound-only (old issue 615): no KEK stored unbound belongs here.
 			created, err := keyAudits.ensureGenerated(ctx, "secret", cfg.kekSecret, func(ctx context.Context) (bool, error) {
 				return kekStore.EnsureWith(ctx, time.Now(),
-					func(ctx context.Context) (bool, error) { return keyscli.AnyEnvelope(ctx, pool) },
+					func(ctx context.Context) (bool, error) { return registry.Set().Any(ctx, pool) },
 					func(ctx context.Context) error {
 						_, err := installid.SetBoundOnly(ctx, pool, secretstore.BoundOnlyFirstInstall)
 						return err
@@ -739,7 +740,7 @@ func serve(ctx context.Context, cfg config) error {
 			watchKeyring(ctx, keyring, kekStore, time.Minute, kekMonitor.Observer(), keyAudits.watchChanged)
 		})
 	case cfg.kekDir != "":
-		keyAudits.keySet = keyscli.DirStore{Dir: cfg.kekDir, Wrappers: wrappers}
+		keyAudits.keySet = keyset.DirStore{Dir: cfg.kekDir, Wrappers: wrappers}
 		if keyring, err = secretstore.LoadDir(ctx, cfg.kekDir, wrappers, kekMonitor.Observer()); err != nil {
 			return err
 		}

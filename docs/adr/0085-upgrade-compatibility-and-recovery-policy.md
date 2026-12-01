@@ -11,7 +11,7 @@ relates: ["0027", "0030", "0032", "0045", "0056", "0060", "0066", "0076", "0077"
 - Date: 2026-11-01
 - Area: install-operations
 - Tags: upgrade, backup-restore, migrations, secrets
-- Amended by: [0099](0099-no-schema-or-upgrade-promise-before-v0-3.md), [0109](0109-automated-restore-drill.md) (decisions 1, 15 and 18 and work item 22, by reference)
+- Amended by: [0099](0099-no-schema-or-upgrade-promise-before-v0-3.md), [0109](0109-automated-restore-drill.md) (decisions 1, 15 and 18 and work item 22, by reference), [0131](0131-sealed-columns-declared-by-owner.md) (the list of envelope columns is declared by the owners)
 - Relates to: [0027](0027-repo-and-versioning.md) (forward-only migrations, upgrade test), [0030](0030-run-state-machine.md) (leases, epoch, takeover), [0032](0032-agent-home-checkpoints.md) (home checkpoints), [0056](0056-model-providers-pricing-and-budgets-per-org.md) (KEK and envelopes), [0060](0060-migrations-as-a-job.md) (migration Job), [0066](0066-triggers-and-scheduling.md) (DBOS), [0076](0076-database-modes.md) (database modes, backups), [0077](0077-pinned-openshell-and-installer.md) (OpenShell pins), [0045](0045-openshell-hardening-defaults.md) (pinned supervisor image)
 - Issue: old issue 336; covers old issue 331 and #64
 
@@ -111,7 +111,7 @@ the commit this ADR was written on.
   with encrypted values present stops koinon-api (`docs/ops/secret-keys.md:21-32`). Backing it up is
   a manual `kubectl get secret` (`docs/ops/secret-keys.md:46-62`; quickstart "Back up the encryption
   keys").
-- The `keys` tool covers every envelope column (`internal/keyscli/keyscli.go:59-70`), including
+- The `keys` tool covers every envelope column (the registry `internal/sealed/registry`, ADR 0131), including
   `home_repositories.password_envelope` and both trace-destination tables. The runbook's "What is
   where" table (`docs/ops/secret-keys.md:12-17`) and its loss text (lines 57-59) list only provider
   keys, connections, MCP credentials and saved work.
@@ -119,7 +119,7 @@ the commit this ADR was written on.
   (`internal/db/migrations/00025_home_checkpoints.sql:9-16`; ADR 0032 lines 134-137). **Losing the
   KEK therefore loses every home checkpoint**, not only the provider keys. Trace-destination
   credentials are lost the same way (`00042_trace_destinations.sql:14-29`).
-- `keys reencrypt` after a compromise (`internal/keyscli/keyscli.go:292-305`) reseals the kopia
+- `keys reencrypt` after a compromise (`internal/keyset/keyset.go:292-305`) reseals the kopia
   passwords under new DEKs but does not change them, so a leaked password still opens the
   repository for anyone who also reaches the bucket.
 - Nothing checks that the active KEK is in a backup. ADR 0076 (decision 5) copies the KEK into each

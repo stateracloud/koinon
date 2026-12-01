@@ -2073,7 +2073,8 @@
       "0089",
       "0093",
       "0097",
-      "0100"
+      "0100",
+      "0131"
     ]
   },
   {
@@ -2432,7 +2433,8 @@
     "amends": [],
     "amended_by": [
       "0099",
-      "0109"
+      "0109",
+      "0131"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2730,7 +2732,9 @@
     "amends": [
       "0057"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0131"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -2798,7 +2802,8 @@
       "0099",
       "0112",
       "0114",
-      "0125"
+      "0125",
+      "0131"
     ]
   },
   {
@@ -2891,7 +2896,8 @@
     "related_by": [
       "0107",
       "0110",
-      "0116"
+      "0116",
+      "0131"
     ]
   },
   {
@@ -3734,6 +3740,33 @@
       "0065",
       "0066",
       "0127"
+    ],
+    "related_by": []
+  },
+  {
+    "number": "0131",
+    "file": "0131-sealed-columns-declared-by-owner.md",
+    "title": "Sealed columns are declared by their owner",
+    "status": "proposed",
+    "date": "2026-11-30",
+    "area": "security-audit",
+    "tags": [
+      "encryption",
+      "secrets",
+      "database",
+      "credentials"
+    ],
+    "amends": [
+      "0085",
+      "0096"
+    ],
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [],
+    "relates": [
+      "0074",
+      "0097",
+      "0100"
     ],
     "related_by": []
   }
