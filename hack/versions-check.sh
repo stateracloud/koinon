@@ -195,7 +195,12 @@ else
 		case $stage in
 		ko-default) [[ $out =~ ^cgr\.dev/chainguard/static@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: ko-default is '$out', want cgr.dev/chainguard/static@sha256:<64 hex>" ;;
 		ko-git) [[ $out =~ ^cgr\.dev/chainguard/git@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: ko-git is '$out', want cgr.dev/chainguard/git@sha256:<64 hex>" ;;
-		goreleaser-kos) [[ $out =~ ^gcr\.io/distroless/static@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: goreleaser-kos is '$out', want gcr.io/distroless/static:nonroot@sha256:<64 hex>" ;;
+		goreleaser-kos)
+			[[ $out =~ ^gcr\.io/distroless/static@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: goreleaser-kos is '$out', want gcr.io/distroless/static:nonroot@sha256:<64 hex>"
+			# --stage drops the tag, so it also takes static:debug@sha256:.... The release reads this stage with
+			# --kos-base (hack/release-base-mirror.sh), which needs the tag nonroot: check it the same way.
+			out=$(KO_BASE_IMAGES_FILE="$root/$mirror" "$koconf" --kos-base 2>&1) || fail "$mirror: ${out#ko-config: }"
+			;;
 		esac
 	done
 	[[ ! -e .ko.yaml ]] || fail ".ko.yaml exists: it would be a second copy of the ko base pins. Delete it; hack/ko-config.sh writes ko's config from $mirror (#1579)"

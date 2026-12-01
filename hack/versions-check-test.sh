@@ -265,6 +265,10 @@ expect_fail "base images: ko-default as a tag" "$w" "not pinned by digest"
 w=$(fresh)
 strip_digest "$w/hack/base-images/Dockerfile" "cgr.dev/chainguard/git:latest"
 expect_fail "base images: ko-git as a tag" "$w" "not pinned by digest"
+# --stage drops the tag; the release's --kos-base needs nonroot, so a digest pin of another tag fails here too.
+w=$(fresh)
+subst "$w/hack/base-images/Dockerfile" "gcr.io/distroless/static:nonroot@" "gcr.io/distroless/static:debug@"
+expect_fail "base images: goreleaser-kos with a tag other than nonroot" "$w" "must be gcr.io/distroless/static:nonroot@sha256"
 w=$(fresh)
 strip_digest "$w/hack/base-images/Dockerfile" "gcr.io/distroless/static:nonroot"
 expect_fail "base images: goreleaser-kos as a tag" "$w" "not pinned by digest"
