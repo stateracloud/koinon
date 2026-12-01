@@ -1120,3 +1120,24 @@ that is now the fallback. The first choice keeps the home where it is.
   ListActors first. No production path calls it before v0.2.
 - **What stays.** Default-deny egress, the isolation tiers of ADR 0075 and the snapshot rules of section 5 are
   unchanged. The metric `koinon_reconciler_sandbox_repoints_total{result}` counts repoints by result.
+
+## Amendment (2026-11-30, issue #1362 and issue #1326): one JWS signer and rotation of the guest API key
+
+- **Fact.** Two packages signed and checked Ed25519 compact JWS with their own code: `guestauth` (the guest API
+  token of section 4.7) and `actortoken` (the OpenShell actor token). A fix in one did not reach the other. The guest
+  API key had no rotation: a new key broke every running sandbox, because the actor template of a sandbox holds the
+  verify keys that the sandbox was made with.
+- **One signer.** `internal/jws` holds the compact JWS code: sign, verify with a key set, `alg` EdDSA only, one
+  signature, `typ` JWT or absent, the length limit and the clock rule. `guestauth` and `actortoken` keep their own
+  claims, audiences, lifetimes and key IDs. The token format and the Secret layout do not change.
+- **Rotation.** The actor template carries the public keys of the current key and of an optional next key
+  (`--substrate-guest-next-key-file`). The reconciler config can also list retired keys
+  (`--substrate-guest-retired-key-file`, repeatable). The driver reads the verify keys of the template of each actor and
+  signs each call with the first key of the current key and the retired keys whose key ID that template names. When no
+  key matches, it signs with the current key, so the guest front refuses the call (fail closed). A retired key that
+  equals the current, the next or another retired key is an error.
+- **Steps.** Publish the next key, promote it to current and move the old current key to the retired list, and drop a
+  retired key when no sandbox is left that was made with it. The steps are in `docs/dev/guest-launcher.md`.
+- **Limit.** A memory snapshot keeps the verify keys of its source template in guest memory. A sandbox restored from
+  it accepts only those keys. An operator keeps the retired key until no such snapshot is left. We accept this: the
+  alternative is a call to refresh the keys inside the guest, and the guest front has no such call.

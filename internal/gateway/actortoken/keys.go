@@ -4,14 +4,13 @@ package actortoken
 
 import (
 	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/hex"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/stateracloud/koinon/internal/jws"
 )
 
 // PublicKeyExt is the file name extension of a verifier key file.
@@ -71,27 +70,10 @@ func readPublicKey(file string) (ed25519.PublicKey, error) {
 
 // ParsePublicKey reads one PEM "PUBLIC KEY" block that holds an Ed25519 key. Text after the block is
 // refused.
-func ParsePublicKey(b []byte) (ed25519.PublicKey, error) {
-	blk, rest := pem.Decode(b)
-	if blk == nil || blk.Type != "PUBLIC KEY" {
-		return nil, errors.New("no PEM PUBLIC KEY block (a private key is never accepted here)")
-	}
-	if len(strings.TrimSpace(string(rest))) != 0 {
-		return nil, errors.New("text after the PEM block")
-	}
-	k, err := x509.ParsePKIXPublicKey(blk.Bytes)
-	if err != nil {
-		return nil, errors.New("the PEM block is not a PKIX public key")
-	}
-	ed, ok := k.(ed25519.PublicKey)
-	if !ok {
-		return nil, errors.New("the key is not an Ed25519 key")
-	}
-	return ed, nil
-}
+func ParsePublicKey(b []byte) (ed25519.PublicKey, error) { return jws.ParsePublicKey(b) }
 
 // SeedHexLen is the length of a minting key file: the 32-byte Ed25519 seed as hex.
-const SeedHexLen = 2 * ed25519.SeedSize
+const SeedHexLen = jws.SeedHexLen
 
 // LoadSeedKey reads the minting key of a minter: one file that holds the Ed25519 seed as 64 hex
 // characters (surrounding space is ignored). It is the form that koinon-api ensure-secrets writes
@@ -113,19 +95,12 @@ func LoadSeedKey(file string) (ed25519.PrivateKey, error) {
 
 // ParseSeedKey reads an Ed25519 seed written as 64 hex characters.
 func ParseSeedKey(b []byte) (ed25519.PrivateKey, error) {
-	s := strings.TrimSpace(string(b))
-	seed, err := hex.DecodeString(s)
-	if err != nil || len(s) != SeedHexLen {
+	k, err := jws.ParseSeed(string(b))
+	if err != nil {
 		return nil, fmt.Errorf("actortoken: minting key: want %d hex characters", SeedHexLen)
 	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	return k, nil
 }
 
 // MarshalPublicKey returns the PEM form that ParsePublicKey reads.
-func MarshalPublicKey(k ed25519.PublicKey) ([]byte, error) {
-	der, err := x509.MarshalPKIXPublicKey(k)
-	if err != nil {
-		return nil, err
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
-}
+func MarshalPublicKey(k ed25519.PublicKey) ([]byte, error) { return jws.MarshalPublicKey(k) }

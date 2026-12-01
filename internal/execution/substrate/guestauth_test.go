@@ -88,6 +88,76 @@ var _ = Describe("the guest API token", func() {
 		Expect(run(ctx, owner, "sb")).To(Succeed())
 	})
 
+	Describe("key rotation (issue #1326)", func() {
+		key := func(hexByte string) *guestauth.Signer {
+			k, err := guestauth.ParseSeed(strings.Repeat(hexByte, 32)) // obviously fake
+			Expect(err).NotTo(HaveOccurred())
+			s, err := guestauth.NewSigner(k)
+			Expect(err).NotTo(HaveOccurred())
+			return s
+		}
+		pubs := func(s ...*guestauth.Signer) []ed25519.PublicKey {
+			var out []ed25519.PublicKey
+			for _, x := range s {
+				out = append(out, x.PublicKey())
+			}
+			return out
+		}
+
+		It("keeps a sandbox that was made before a rotation working, through two rotations", func(ctx SpecContext) {
+			cl := fakeate.New()
+			control, router, err := cl.Start()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(cl.Stop)
+			DeferCleanup(control.Close)
+			DeferCleanup(router.Close)
+			names := fakeate.NewActorNames()
+			driver := func(cfg substrate.Config) *substrate.Driver {
+				cfg.PollInterval, cfg.GuestReadyTimeout, cfg.DrainTimeout = 5*time.Millisecond, 2*time.Second, 200*time.Millisecond
+				cfg.DefaultTier, cfg.GatewayRoutes, cfg.ActorNames = harness.TierDev, gatewayRoutes, names
+				return substrate.New(control, router, cfg)
+			}
+			a, b, c, e := key("31"), key("32"), key("33"), key("34")
+
+			// Start: A is current and B is next. Both public keys are in each new template.
+			d1 := driver(substrate.Config{GuestSigner: a, GuestVerifyKeys: pubs(b)})
+			_, err = d1.EnsureWorkspace(ctx, ws, nil)
+			Expect(err).NotTo(HaveOccurred())
+			ready(ctx, d1, "old")
+			Expect(run(ctx, d1, "old")).To(Succeed())
+
+			// First rotation: B is current, C is next, A is retired. The old sandbox has A and B.
+			d2 := driver(substrate.Config{GuestSigner: b, GuestVerifyKeys: pubs(c), GuestRetiredSigners: []*guestauth.Signer{a}})
+			Expect(run(ctx, d2, "old")).To(Succeed())
+			ready(ctx, d2, "mid")
+			Expect(run(ctx, d2, "mid")).To(Succeed())
+
+			// Second rotation: C is current, E is next, B is retired and A is gone. The old sandbox still
+			// has B, and the mid sandbox has B and C.
+			d3 := driver(substrate.Config{GuestSigner: c, GuestVerifyKeys: pubs(e), GuestRetiredSigners: []*guestauth.Signer{b}})
+			Expect(run(ctx, d3, "old")).To(Succeed())
+			Expect(run(ctx, d3, "mid")).To(Succeed())
+			Expect(cl.Calls("Unauthenticated")).To(BeZero())
+
+			// A driver that dropped B refuses to reach the old sandbox: its front does not know C.
+			d4 := driver(substrate.Config{GuestSigner: c, GuestVerifyKeys: pubs(e)})
+			Expect(run(ctx, d4, "old")).NotTo(Succeed())
+			Expect(cl.Calls("Unauthenticated")).To(BeNumerically(">", 0))
+			Expect(run(ctx, d4, "mid")).To(Succeed())
+		})
+
+		It("puts the next key in the template and no retired key", func(ctx SpecContext) {
+			next, retired := key("35"), key("36")
+			d, cl := newDriver(substrate.Config{GuestSigner: fakeate.Signer(), GuestVerifyKeys: pubs(next), GuestRetiredSigners: []*guestauth.Signer{retired}})
+			ready(ctx, d, "sb")
+			tmpl, ok := cl.Template(ws, cl.TemplateOf(ws, "sb"))
+			Expect(ok).To(BeTrue())
+			keys, err := guestauth.DecodeKeys(tmpl.GetContainers()[0].GetEnv()[0].GetValue())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(keys).To(Equal([]ed25519.PublicKey{fakeate.Signer().PublicKey(), next.PublicKey()}))
+		})
+	})
+
 	It("puts the public key, and never the private key, in the template", func(ctx SpecContext) {
 		d, cl := newDriver()
 		ready(ctx, d, "sb")
