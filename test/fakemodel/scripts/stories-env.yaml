@@ -19,6 +19,9 @@
 #     sandbox cannot reach: the download works only when the gateway rewrote the link to its own form.
 #     The harness image has no pip (harnesses/opencode/Dockerfile), and pip cannot send the actor token header.
 # The success markers are built at run time ("..." + "..."), so a command's text never holds one.
+# A host granted during a run reaches the sandbox live, not at once: one reconcile pass for the gateway route,
+# and for the egress listener also atenet-egress's policy cache (10 s, internal/execution/substrate/egresspolicy.go).
+# So the commands of E5, E7 and E8 try again for up to 45 s while the answer is not yet the gateway's own.
 model: stories-env
 turns:
   - when:
@@ -162,16 +165,20 @@ turns:
         arguments:
           command: |
             python3 - 2>&1 <<'PY'
-            import os, urllib.error, urllib.request
+            import os, time, urllib.error, urllib.request
             base = os.environ["KOINON_EGRESS_URL"]
             name, value = os.environ["KOINON_EGRESS_HEADER"].split(": ", 1)
             req = urllib.request.Request(base + "unrouted.example.test/x", headers={name: value})
-            try:
-                resp = urllib.request.urlopen(req, timeout=30)
-                code, refusal = resp.status, resp.headers.get("Koinon-Egress-Refusal")
-            except urllib.error.HTTPError as e:
-                code, refusal = e.code, e.headers.get("Koinon-Egress-Refusal")
-            print("status", code, "refusal", refusal, flush=True)
+            for attempt in range(15):
+                try:
+                    resp = urllib.request.urlopen(req, timeout=30)
+                    code, refusal = resp.status, resp.headers.get("Koinon-Egress-Refusal")
+                except urllib.error.HTTPError as e:
+                    code, refusal = e.code, e.headers.get("Koinon-Egress-Refusal")
+                print("status", code, "refusal", refusal, flush=True)
+                if refusal is not None:
+                    break
+                time.sleep(3)
             if refusal == "no_route":
                 print("env-unrouted-" + "refused")
             PY
@@ -231,7 +238,13 @@ turns:
     toolCalls:
       - name: bash
         arguments:
-          command: curl -sS -i --max-time 30 -H "$KOINON_EGRESS_HEADER" "${KOINON_EGRESS_URL}public.koinon-e2e.example/page" 2>&1
+          command: |
+            for i in $(seq 15); do
+              out=$(curl -sS -i --max-time 30 -H "$KOINON_EGRESS_HEADER" "${KOINON_EGRESS_URL}public.koinon-e2e.example/page" 2>&1)
+              case $out in *koinon-e2e-public-page*) break ;; esac
+              sleep 3
+            done
+            printf '%s\n' "$out"
           description: Fetch a page of a public host through the egress gateway
     usage:
       inputTokens: 1300
@@ -272,13 +285,22 @@ turns:
         arguments:
           command: |
             python3 - 2>&1 <<'PY'
-            import io, os, re, sys, urllib.parse, urllib.request, zipfile
+            import io, os, re, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
             base = os.environ["KOINON_EGRESS_URL"]
             name, value = os.environ["KOINON_EGRESS_HEADER"].split(": ", 1)
             def get(url):
                 return urllib.request.urlopen(urllib.request.Request(url, headers={name: value}), timeout=30).read()
             index = base + "public.koinon-e2e.example/simple/koinon-e2e-hello/"
-            href = re.search(r'href="([^"]+)"', get(index).decode()).group(1).replace("&amp;", "&")
+            for attempt in range(15):
+                try:
+                    page = get(index).decode()
+                    break
+                except urllib.error.HTTPError as e:
+                    print("status", e.code, "refusal", e.headers.get("Koinon-Egress-Refusal"), flush=True)
+                    if attempt == 14:
+                        raise
+                    time.sleep(3)
+            href = re.search(r'href="([^"]+)"', page).group(1).replace("&amp;", "&")
             print("link", href.split("#")[0], flush=True)
             zipfile.ZipFile(io.BytesIO(get(urllib.parse.urljoin(index, href)))).extractall("/tmp/koinon-e2e-site")
             sys.path.insert(0, "/tmp/koinon-e2e-site")
