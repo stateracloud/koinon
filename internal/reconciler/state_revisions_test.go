@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/harness"
@@ -115,15 +116,17 @@ var _ = Describe("Reconciler when the State stream store is slow or broken", fun
 	}
 
 	for name, db := range map[string]stuckDB{"fails": {err: errors.New("the store is down")}, "blocks": {}} {
-		It("reports a pass error, retried, and still ends the pass with the Apply done when the publish "+name, func(ctx SpecContext) {
+		It("reports a pass error, retried, and still ends the pass with the agent's key issued when the publish "+name, func(ctx SpecContext) {
 			mg := &fakeModelGateway{}
 			r := newR(ctx, mg, db)
 			org, user := newOrg(ctx)
-			newAgentWithConfig(ctx, org, user, `{"instructions":"help"}`)
+			a := newAgentWithConfig(ctx, org, user, `{"instructions":"help"}`)
 			start := time.Now()
 			Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("store the gateway state revision")))
-			Expect(mg.last().Keys).NotTo(BeEmpty(), "the gateway was applied")
 			Expect(time.Since(start)).To(BeNumerically("<", 30*time.Second))
+			// The store of this spec holds no revision, so only what this pass did is checked here: the
+			// shared pool's latest revision belongs to whichever spec stored one before (spec order is random).
+			Expect(mg.issuedKeys()).To(ContainElement(HaveField("Key.Agent.Name", execution.UUIDString(a.ID.Bytes))), "the pass issued the agent's key")
 		}, SpecTimeout(2*time.Minute))
 	}
 
