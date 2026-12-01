@@ -32,10 +32,10 @@ var _ = Describe("npm in a sandbox on the gateway's registry route", func() {
 	It("makes npm send its registry request to the gateway prefix with the placeholder as bearer token", func() {
 		testenv.Require(testenv.Binary("npm"))
 		var mu sync.Mutex
-		var path, auth string
+		paths, auths := map[string]bool{}, map[string]bool{}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
-			path, auth = r.URL.Path, r.Header.Get("Authorization")
+			paths[r.URL.Path], auths[r.Header.Get("Authorization")] = true, true
 			mu.Unlock()
 			http.NotFound(w, r)
 		}))
@@ -48,8 +48,11 @@ var _ = Describe("npm in a sandbox on the gateway's registry route", func() {
 		_, _ = c.CombinedOutput() // the fake answers 404: only the request counts
 		mu.Lock()
 		defer mu.Unlock()
-		Expect(path).To(Equal("/egress/registry.npmjs.org/left-pad"))
-		Expect(auth).To(Equal("Bearer " + actortoken.Placeholder))
+		Expect(paths).To(HaveKey("/egress/registry.npmjs.org/left-pad"))
+		for p := range paths {
+			Expect(p).To(HavePrefix("/egress/registry.npmjs.org/"), "every request of npm goes to the gateway prefix")
+		}
+		Expect(auths).To(Equal(map[string]bool{"Bearer " + actortoken.Placeholder: true}), "and carries the placeholder only")
 		Expect(strings.Contains(string(codehost.EgressNPMConfig(srv.URL, "registry.npmjs.org")), "Basic")).To(BeFalse())
 	})
 })
