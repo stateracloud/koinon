@@ -181,6 +181,12 @@ func (r *Reconciler) probeTick(ctx context.Context) {
 		r.log.Warn("MCP interval probe skipped: the live gateway copies cannot be read", "err", g.liveErr)
 		return
 	}
+	if len(g.live) == 0 {
+		// Fail closed (ADR 0132, #1610): with no live copy nothing serves any key, so no probe can run.
+		r.m.MCPProbesSkipped.Add(float64(len(probes)))
+		r.log.Warn("MCP interval probe skipped: no koinon-gateway copy is live")
+		return
+	}
 	if latest, err := staterev.Latest(ctx, r.pool); err == nil && latest != nil && !g.ackedRev(ctx, latest.GetRevision()) {
 		// Warn, not Debug: a copy whose apply keeps failing stays live and serves an old revision, so
 		// this repeats every interval until the copy applies it or turns unready (#1347).
