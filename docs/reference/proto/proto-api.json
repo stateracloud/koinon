@@ -11426,6 +11426,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "host_pattern is \"*.example.com\" or \"*\" instead of host (ADR 0129). It needs org and agent, takes port\n443 and carries no credential."
+            },
+            {
+              "name": "block",
+              "number": 16,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "block makes the route an entry of the platform block list of agent environments (ADR 0129 decisions 3\nand 5): it names host or host_pattern only and refuses every request to a matching host before any host\npattern route is consulted. It does not refuse a request that an exact-host route serves."
             }
           ]
         },

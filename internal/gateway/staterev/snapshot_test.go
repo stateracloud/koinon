@@ -245,7 +245,7 @@ var _ = Describe("secret material", func() {
 		"Tools{}[].All", "Tools{}[].Target", "Tools{}[].Tools[]", "Tools{}~Name", "Tools{}~Org",
 		// The org egress routes (#1086 part B), reviewed 2026-11-24. Credential is the name of the
 		// credential the gateway attaches (#1086 part C resolves it), never its value.
-		"EgressRoutes[].Agent", "EgressRoutes[].AnyQuery", "EgressRoutes[].Class", "EgressRoutes[].Credential",
+		"EgressRoutes[].Agent", "EgressRoutes[].AnyQuery", "EgressRoutes[].Block", "EgressRoutes[].Class", "EgressRoutes[].Credential",
 		"EgressRoutes[].Deny", "EgressRoutes[].Host", "EgressRoutes[].HostPattern", "EgressRoutes[].Methods[]", "EgressRoutes[].Name",
 		"EgressRoutes[].Org", "EgressRoutes[].PathPrefixes[]", "EgressRoutes[].Paths[]", "EgressRoutes[].Port",
 		"EgressRoutes[].QueryKeys[]", "EgressRoutes[].QueryValues{}", "EgressRoutes[].QueryValues{}~key",

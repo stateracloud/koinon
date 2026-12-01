@@ -85,7 +85,7 @@ func FromProto(u *gwv1.StateUpdate) gateway.State {
 			Host: r.GetHost(), HostPattern: r.GetHostPattern(), Port: int(r.GetPort()), Methods: slices.Clone(r.GetMethods()),
 			PathPrefixes: slices.Clone(r.GetPathPrefixes()), Paths: slices.Clone(r.GetPaths()),
 			QueryKeys: slices.Clone(r.GetQueryKeys()), QueryValues: maps.Clone(r.GetQueryValues()),
-			AnyQuery: r.GetAnyQuery(), Deny: r.GetDeny(), Credential: r.GetCredential(),
+			AnyQuery: r.GetAnyQuery(), Deny: r.GetDeny(), Block: r.GetBlock(), Credential: r.GetCredential(),
 		})
 	}
 	for _, c := range u.GetEgress().GetCredentials() {
@@ -114,7 +114,7 @@ func egressToProto(e gateway.EgressState) *gwv1.EgressState {
 			Port:    int32(r.Port), //nolint:gosec // route.Compile bounds the port to 0..65535
 			Methods: sortedCopy(r.Methods), PathPrefixes: sortedCopy(r.PathPrefixes), Paths: sortedCopy(r.Paths),
 			QueryKeys: sortedCopy(r.QueryKeys), QueryValues: maps.Clone(r.QueryValues),
-			AnyQuery: r.AnyQuery, Deny: r.Deny, Credential: r.Credential,
+			AnyQuery: r.AnyQuery, Deny: r.Deny, Block: r.Block, Credential: r.Credential,
 		})
 	}
 	slices.SortFunc(out.Routes, func(a, b *gwv1.EgressRoute) int { return cmp.Compare(a.GetName(), b.GetName()) })

@@ -125,6 +125,14 @@ type Route struct {
 	// and query values of a deny route are compared without case, so a deny never misses on a spelling.
 	// A deny route has no credential, no QueryKeys and no AnyQuery.
 	Deny bool
+	// Block makes the route an entry of the platform block list of agent environments (ADR 0129
+	// decisions 3 and 5). It names a Host or a HostPattern ("*.example.com" or "*") and nothing else: no
+	// port, method, path, query or credential. A request to a matching host is refused, on every method
+	// and path, before any host pattern route is consulted, so an approved "*" or glob never reaches a
+	// blocked host. It does not refuse a request that an exact-host route serves (an org's registry or
+	// forge grant): the block list is a limit on patterns, not on the org's own grants. It may have any
+	// scope; the reconciler gives each agent with pattern routes its own copy.
+	Block bool
 	// Credential names the secret the gateway attaches on this route. Empty means none. It is a name,
 	// never a value.
 	Credential string
@@ -143,6 +151,9 @@ func (r Route) validate() error {
 	}
 	if r.Class != ClassForge && r.Class != ClassRegistry {
 		return fmt.Errorf("route %q: unknown class %q", r.Name, r.Class)
+	}
+	if r.Block {
+		return r.validateBlock()
 	}
 	if err := r.validateHost(); err != nil {
 		return err
@@ -199,6 +210,30 @@ func (r Route) validateScope() error {
 	// letter ("/%61dmin") would pass it.
 	if r.Deny && r.PathPrefixes != nil {
 		return fmt.Errorf("route %q: a deny route takes path patterns (paths), not path prefixes", r.Name)
+	}
+	return nil
+}
+
+// validateBlock checks a block route: one host or host pattern, and none of the fields of an allow or deny
+// rule.
+func (r Route) validateBlock() error {
+	switch {
+	case (r.Host == "") == (r.HostPattern == ""):
+		return fmt.Errorf("route %q: a block route has a host or a host pattern, not both", r.Name)
+	case r.Deny || r.Credential != "" || r.Port != 0 || len(r.Methods) > 0 || len(r.PathPrefixes) > 0 || len(r.Paths) > 0 ||
+		len(r.QueryKeys) > 0 || len(r.QueryValues) > 0 || r.AnyQuery:
+		return fmt.Errorf("route %q: a block route names a host only: no deny, credential, port, method, path or query", r.Name)
+	case r.Agent != "" && r.Org == "":
+		return fmt.Errorf("route %q: a route with an agent needs an org", r.Name)
+	}
+	if r.HostPattern != "" {
+		if err := ValidHostPattern(r.HostPattern); err != nil {
+			return fmt.Errorf("route %q: %w", r.Name, err)
+		}
+		return nil
+	}
+	if err := validHost(r.Host); err != nil {
+		return fmt.Errorf("route %q: %w", r.Name, err)
 	}
 	return nil
 }
@@ -338,7 +373,7 @@ func Compile(routes []Route) (*Table, error) {
 			return nil, fmt.Errorf("route name %q is used twice", r.Name)
 		}
 		seen[r.Name] = true
-		if r.Deny {
+		if r.Deny || r.Block {
 			continue
 		}
 		if r.Credential != "" && r.Org == "" {
@@ -528,14 +563,24 @@ func (t *Table) decide(actor actortoken.Actor, r Request) Decision {
 	exactServes := false
 	for i := range t.routes {
 		rt := &t.routes[i]
-		if !rt.Deny && rt.HostPattern == "" && rt.Host == host && rt.port() == port && rt.inScope(actor) {
+		if !rt.Deny && !rt.Block && rt.HostPattern == "" && rt.Host == host && rt.port() == port && rt.inScope(actor) {
 			exactServes = true
 			break
 		}
 	}
+	// A block route of the actor's scope refuses the host before any pattern is consulted (ADR 0129
+	// decision 3): an approved "*" or glob never reaches a host of the platform block list.
+	if !exactServes {
+		for i := range t.routes {
+			rt := &t.routes[i]
+			if rt.Block && rt.inScope(actor) && rt.hostMatches(host) {
+				return Decision{Reason: ReasonDenied}
+			}
+		}
+	}
 	for i := range t.routes {
 		rt := &t.routes[i]
-		if rt.Deny || !rt.hostMatches(host) || rt.port() != port {
+		if rt.Deny || rt.Block || !rt.hostMatches(host) || rt.port() != port {
 			continue
 		}
 		if exactServes && rt.HostPattern != "" {

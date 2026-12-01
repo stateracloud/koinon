@@ -162,4 +162,74 @@ var _ = Describe("host pattern routes", func() {
 		Entry("an IP glob", func(r *route.Route) { r.HostPattern = "*.10.0.0.1" }),
 		Entry("upper case", func(r *route.Route) { r.HostPattern = "*.Example.org" }),
 	)
+
+	block := func(name, host string) route.Route {
+		r := route.Route{Name: "org/acme/agent/alice/" + name, Class: route.ClassRegistry, Org: "acme", Agent: "alice", Block: true}
+		if host[0] == '*' {
+			r.HostPattern = host
+		} else {
+			r.Host = host
+		}
+		return r
+	}
+	exact := func(name, host string) route.Route {
+		return route.Route{
+			Name: "org/acme/agent/alice/" + name, Class: route.ClassRegistry, Org: "acme", Agent: "alice",
+			Host: host, Methods: []string{"GET"}, PathPrefixes: []string{"/"},
+		}
+	}
+
+	// The platform block list (ADR 0129 decisions 3 and 5): a block route wins over every pattern.
+	DescribeTable("a block route refuses a host that a wider pattern would allow",
+		func(allow, blocked, authority string, allowed bool) {
+			d := check(gate(pattern("p", allow), block("b", blocked)), alice, authority, "GET", "/")
+			Expect(d.Allowed).To(Equal(allowed), string(d.Reason))
+			if !allowed {
+				Expect(d.Reason).To(Equal(route.ReasonDenied))
+			}
+		},
+		Entry("*.example.com vs blocked bad.example.com", "*.example.com", "bad.example.com", "bad.example.com:443", false),
+		Entry("*.example.com vs blocked bad.example.com, a sibling passes", "*.example.com", "bad.example.com", "good.example.com:443", true),
+		Entry("* vs a blocked host", "*", "bad.example.com", "bad.example.com:443", false),
+		Entry("* vs a blocked glob", "*", "*.exfil.example.org", "a.b.exfil.example.org:443", false),
+		Entry("* vs a blocked glob, another host passes", "*", "*.exfil.example.org", "docs.example.org:443", true),
+		Entry("a blocked host on another port", "*", "bad.example.com", "bad.example.com:8443", false),
+	)
+
+	It("refuses every method and path of a blocked host", func() {
+		g := gate(pattern("p", "*"), block("b", "bad.example.com"))
+		for _, m := range []string{"GET", "HEAD", "POST", "PROPFIND"} {
+			Expect(check(g, alice, "bad.example.com:443", m, "/any/path").Reason).To(Equal(route.ReasonDenied), m)
+		}
+	})
+
+	It("never refuses a request that an exact-host route serves", func() {
+		d := check(gate(pattern("p", "*"), block("b", "bad.example.com"), exact("e", "bad.example.com")), alice, "bad.example.com:443", "GET", "/x")
+		Expect(d.Allowed).To(BeTrue(), string(d.Reason))
+		Expect(d.Route.HostPattern).To(BeEmpty())
+	})
+
+	It("applies only to the agent it is scoped to", func() {
+		bobs := pattern("bp", "*")
+		bobs.Name, bobs.Agent = "org/acme/agent/bob/bp", "bob"
+		d := check(gate(pattern("p", "*"), bobs, block("b", "bad.example.com")), bob, "bad.example.com:443", "GET", "/")
+		Expect(d.Allowed).To(BeTrue(), string(d.Reason))
+	})
+
+	DescribeTable("a block route names a host and nothing else",
+		func(edit func(r *route.Route)) {
+			r := block("b", "*.example.org")
+			edit(&r)
+			_, err := route.Compile([]route.Route{r})
+			Expect(err).To(HaveOccurred())
+		},
+		Entry("a method", func(r *route.Route) { r.Methods = []string{"GET"} }),
+		Entry("a path", func(r *route.Route) { r.Paths = []string{"/**"} }),
+		Entry("a credential", func(r *route.Route) { r.Credential = "x" }),
+		Entry("deny as well", func(r *route.Route) { r.Deny = true }),
+		Entry("a port", func(r *route.Route) { r.Port = 443 }),
+		Entry("a host as well", func(r *route.Route) { r.Host = "a.example.org" }),
+		Entry("a bad glob", func(r *route.Route) { r.HostPattern = "*.com" }),
+		Entry("an agent without an org", func(r *route.Route) { r.Org = "" }),
+	)
 })
