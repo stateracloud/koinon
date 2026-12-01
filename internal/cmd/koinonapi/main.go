@@ -12,7 +12,7 @@
 //
 // Besides the API on --addr, koinon-api serves the GitHub connector's MCP
 // tools (internal/githubtools, plan item C3) on --tools-addr, a separate
-// listener that only agentgateway may reach: the tools trust the gateway's
+// listener that only koinon-gateway may reach: the tools trust the gateway's
 // agent header, so the listener must never be exposed through the API's
 // Service or ingress. They run in this process rather than their own
 // Deployment because they only record approval requests in Postgres and hold
@@ -217,7 +217,7 @@ type config struct {
 	gatewayMCPCheckURL string
 	// gatewayURL is koinon-gateway's model listener, for the provider echo check.
 	gatewayURL string
-	// sealMCPv2 is set by the chart when koinon-gateway serves every MCP path (gateway.mcp.driver=koinon): then
+	// sealMCPv2 is set by the chart (koinon-gateway serves every MCP path, ADR 0132): then
 	// a stored MCP credential is sealed to the gateway's key when one is active (ADR 0097 decision 12.5 step 0).
 	sealMCPv2 bool
 	// compatExpect is the pods of each component the chart runs ("api=2,reconciler=1,gateway=2"). A format is
@@ -346,7 +346,7 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 		"Secret with the key-encryption keys, read through the Kubernetes API; takes precedence over --kek-dir")
 	fs.StringVar(&c.gatewayURL, "gateway-url", "", "koinon-gateway's model listener as koinon-api reaches it (for example http://koinon-gateway.koinon.svc:8080), for the provider echo check; empty disables the check")
 	fs.BoolVar(&c.sealMCPv2, "gateway-mcp-seal-v2", false,
-		"seal a stored MCP credential to the gateway's public key (envelope v2) when a key is active, and as v1 otherwise; set only when koinon-gateway serves every MCP path, because agentgateway reads the credential as plaintext")
+		"seal a stored MCP credential to the gateway's public key (envelope v2) when a key is active, and as v1 otherwise; the chart sets it; without it koinon-api seals v1 only")
 	fs.StringVar(&c.compatExpect, "compat-expect", "", "pods of each component the chart runs, as component=count pairs; with --gateway-mcp-seal-v2 a credential is sealed to the gateway key only when that many pods of every reader report that they read it, and empty keeps sealing off")
 	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "the MCP endpoint of koinon-gateway, for the calls humans approved on remote MCP servers; empty disables them")
 	fs.StringVar(&c.gatewayMCPCheckURL, "gateway-mcp-check-url", "", "the MCP endpoint agents use, for the live check of an agent's MCP tools; empty: --gateway-mcp-url")
@@ -952,7 +952,7 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		safego.Go(bgCtx, slog.Default(), "gateway-state-stream", stateSrv.Run)
 		// The approval route of Koinon's gateway (#1301): the leak guard in koinon-gateway asks here for the
-		// approval of a call it holds for a person. koinon-api records it with the agentgateway path's code;
+		// approval of a call it holds for a person. koinon-api records it with the ask-tier route's code;
 		// the gateway's database login has no right on approvals. Same listener and token as the stream.
 		approvalSrv, err := approvalroute.NewServer(approvalroute.ServerConfig{
 			DB: pool, Approve: asm.Ask.RequestApproval, Auth: gwAuth, Log: slog.Default(),
@@ -994,7 +994,7 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", tools.Handler())
-		// The ask-tier tools of org MCP servers (plan item MC1), for agentgateway only like /mcp.
+		// The ask-tier tools of org MCP servers (plan item MC1), for koinon-gateway only like /mcp.
 		mux.Handle(mcpask.Path, asm.Ask.Handler())
 		// ask_user (plan item TK3), the "koinon" target of the gateway.
 		mux.Handle(askuser.Path, askuser.New(pool, askuser.Options{Metrics: apiMetrics}).Handler())
@@ -1011,7 +1011,7 @@ func serve(ctx context.Context, cfg config) error {
 	}
 	// Saved work from a stuck sandbox (ADR 0054) arrives on its own listener, which only koinon-agentd
 	// may reach: koinon-agentd holds no KEK, so it posts the bundle here to be sealed. The tools
-	// listener stays agentgateway's alone.
+	// listener stays koinon-gateway's alone.
 	if cfg.savedWorkAddr != "" && keyring != nil && kube != nil {
 		secretName := cfg.savedWorkSecret
 		keyFn := func(ctx context.Context) ([]byte, error) {

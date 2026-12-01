@@ -819,7 +819,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 		errs = append(errs, pr.Err)
 	}
 	// The State stream is the gateway: koinon-gateway serves from the revision that this pass stores, and
-	// it acknowledges each revision when it serves it (ADR 0097 decision 2.1, ADR 0097, amendment 2026-12-01). Storing a revision
+	// it acknowledges each revision when it serves it (ADR 0097 decision 2.1, ADR 0132 decision 3). Storing a revision
 	// never waits for a gateway copy, so a slow copy holds up only the work that needs its ack.
 	// servedKeys are the keys koinon-gateway is to serve (keyGate).
 	servedKeys := map[string]bool{}

@@ -46,7 +46,7 @@ type KeyIssuer interface {
 
 // ModelGateway is what the gateway behaviour suite (package gatewaytest) holds a gateway to: the key
 // issue of [KeyIssuer], and the converge of a State. The reconciler does not call Apply: it stores each
-// State as a revision of the State stream, and koinon-gateway acknowledges it (ADR 0097, amendment 2026-12-01).
+// State as a revision of the State stream, and koinon-gateway acknowledges it (ADR 0132 decision 3).
 type ModelGateway interface {
 	KeyIssuer
 

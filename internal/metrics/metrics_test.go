@@ -54,8 +54,8 @@ func TestScrape(t *testing.T) {
 		names     []string
 	}{
 		{"reconciler", func(r prometheus.Registerer) { reconciler.NewMetrics(r) }, []string{
-			"koinon_reconciler_passes_total{result=\"ok\"}", "koinon_reconciler_pass_errors_total{kind=\"gateway_apply\"}",
-			"koinon_reconciler_pass_duration_seconds_count", "koinon_reconciler_gateway_apply_duration_seconds_count",
+			"koinon_reconciler_passes_total{result=\"ok\"}", "koinon_reconciler_pass_errors_total{kind=\"state_revision\"}",
+			"koinon_reconciler_pass_duration_seconds_count", "koinon_reconciler_state_revisions_total",
 			"koinon_reconciler_sandboxes{state=\"ready\"}", "koinon_reconciler_agents_waiting_for_gateway_key",
 			"koinon_reconciler_sandbox_repairs_total", "koinon_reconciler_agents_marked_unhealthy_total",
 		}},

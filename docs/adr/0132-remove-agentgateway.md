@@ -59,8 +59,10 @@ installs that do not use Substrate. Two facts end that.
 ## Prior art
 
 Envoy's xDS has the same shape: the control plane sends a versioned resource, the proxy answers with an ACK or a
-NACK for that version and nonce, and the control plane does not block on it. Gateway API reports whether a
-controller accepted a resource in status conditions, set later by the controller. Both let the writer go on and
+NACK for that version and nonce, and the control plane does not block on it
+([xDS protocol, ACK/NACK](https://www.envoyproxy.io/docs/envoy/latest/api-docs/xds_protocol#ack-nack-and-resource-type-instance-version)).
+Gateway API reports whether a controller accepted a resource in status conditions, set later by the controller
+([GEP-1364, status and conditions](https://gateway-api.sigs.k8s.io/geps/gep-1364/)). Both let the writer go on and
 the reader confirm. This ADR uses the ack as the signal for work that needs the key. It was a check of about 15
 minutes. A full research pass on ack semantics (a copy that dies after it acked; a slow copy that holds up a new
 agent) is still needed.

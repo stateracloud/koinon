@@ -15,9 +15,9 @@ import (
 )
 
 // DefaultModelServeTimeout bounds the wait for the gateway to serve a run's model. A new
-// provider's key file takes up to ProviderKeySettle (90 s in standalone mode) to reach the gateway
-// pod, then a pass applies the config and agentgateway reloads it; five minutes is several times
-// that.
+// provider's key file takes up to ProviderKeySettle (90 s by default) to reach the gateway pod,
+// then a pass stores a State revision and koinon-gateway serves it (ADR 0132); five minutes is
+// several times that.
 const DefaultModelServeTimeout = 5 * time.Minute
 
 // modelWaitKind is the run event recorded when a run starts waiting for its model (old issue 174).
