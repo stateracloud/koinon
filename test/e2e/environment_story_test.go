@@ -20,6 +20,7 @@ import (
 	taskv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/task/v1alpha1"
 	templatev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/template/v1alpha1"
 	tokenv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/token/v1alpha1"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/test/e2e/e2eclient"
 )
 
@@ -199,7 +200,7 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 					g.Expect(e.GetState()).To(Equal("active"))
 				}
 			}
-		}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+		}).WithContext(ctx).WithTimeout(racescale.D(time.Minute)).WithPolling(time.Second).Should(Succeed())
 		done := awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
 		Expect(done.GetId()).To(Equal(run), "the same run resumed")
 	})
