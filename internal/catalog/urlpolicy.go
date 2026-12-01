@@ -400,7 +400,7 @@ func (p URLPolicy) dialer(d *net.Dialer, absolute bool) func(ctx context.Context
 // Check returns an *InvalidError when rawURL names a host the policy denies. A name that does not
 // resolve passes: nothing is reachable through it now, and the check runs again at render.
 func (p URLPolicy) Check(ctx context.Context, rawURL string) error {
-	return p.check(ctx, rawURL, false)
+	return p.check(ctx, rawURL, lookupSoft)
 }
 
 // CheckStrict is Check for rendering: a name that cannot be resolved is refused too, so a failing
@@ -412,19 +412,61 @@ func (p URLPolicy) CheckStrict(ctx context.Context, rawURL string) error {
 	if strings.Contains(rawURL, "$") {
 		return invalid("url must not contain '$': the gateway's config loader reads $NAME as an environment variable")
 	}
-	return p.check(ctx, rawURL, true)
+	return p.check(ctx, rawURL, lookupStrict)
 }
 
-// CheckResolvable is Check for a write: a host whose name does not exist (NXDOMAIN) is refused, so a typo shows when a
-// server is saved and not as a silent "not served" later (#1594). A timeout or SERVFAIL stays a soft failure: the host
-// passes, as for Check, and the check runs again at render. Every other rule is CheckStrict's.
+// ReasonHostNotFound is the InvalidError reason of a write that names a public host that does not exist.
+const ReasonHostNotFound = "HOST_NOT_FOUND"
+
+// CheckResolvable is Check for a write: a public name (one under an ICANN top-level domain, see publicName) that DNS
+// answers with NXDOMAIN is refused, so a typo shows when a server is saved and not as a silent "not served" later
+// (#1594). Every other lookup failure passes, as for Check, and the reconciler reports it as "Not served" at render: a
+// timeout or SERVFAIL says nothing about the name, and the API cannot judge a name it may not see from where it runs
+// (a cluster Service, a name that only the sandbox network or a private zone serves, or any name on a machine with no
+// DNS). It also refuses '$', as CheckStrict does.
 func (p URLPolicy) CheckResolvable(ctx context.Context, rawURL string) error {
-	err := p.CheckStrict(ctx, rawURL)
-	var temp *TemporaryError
-	if errors.As(err, &temp) {
-		return nil
+	if strings.Contains(rawURL, "$") {
+		return invalid("url must not contain '$': the gateway's config loader reads $NAME as an environment variable")
 	}
-	return err
+	return p.check(ctx, rawURL, lookupWrite)
+}
+
+// lookupMode is what check does when the host's DNS lookup fails.
+type lookupMode int
+
+const (
+	// lookupSoft passes the host: nothing is reachable through it now (Check).
+	lookupSoft lookupMode = iota
+	// lookupStrict refuses the host, or returns a TemporaryError for a timeout or SERVFAIL (CheckStrict).
+	lookupStrict
+	// lookupWrite refuses only NXDOMAIN of a public name and passes every other failure (CheckResolvable).
+	lookupWrite
+)
+
+// nonPublicSuffixes are special-use names under an ICANN top-level domain that a private resolver answers (RFC 8375).
+var nonPublicSuffixes = []string{"home.arpa"}
+
+// publicName reports whether host (lower case, no trailing dot) is a name that public DNS answers for, so that an
+// NXDOMAIN from the API's resolver is a verdict on the name. A name under the cluster domain or a Service suffix, under
+// a top-level domain that is not ICANN's (.internal, .local, .lan, .corp, .test) or under a special-use suffix is
+// served, if at all, by a resolver that the API may not use.
+func (p URLPolicy) publicName(host string) bool {
+	for _, d := range []string{p.search().ClusterDomain, DefaultClusterDomain} {
+		d = strings.Trim(strings.ToLower(d), ".")
+		if d != "" && (host == d || strings.HasSuffix(host, "."+d)) {
+			return false
+		}
+	}
+	if strings.HasSuffix(host, ".svc") || strings.Contains(host, ".svc.") {
+		return false
+	}
+	for _, s := range nonPublicSuffixes {
+		if host == s || strings.HasSuffix(host, "."+s) {
+			return false
+		}
+	}
+	_, icann := publicsuffix.PublicSuffix(host)
+	return icann
 }
 
 // CheckSandbox is Check for a URL that also becomes sandbox egress, such as a connector's base URL (#1054).
@@ -676,7 +718,7 @@ func (p URLPolicy) ShortName(host string) string {
 	return p.fullNameHint(host)
 }
 
-func (p URLPolicy) check(ctx context.Context, rawURL string, strict bool) error {
+func (p URLPolicy) check(ctx context.Context, rawURL string, mode lookupMode) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Hostname() == "" {
 		return invalid("url must be an http(s) URL")
@@ -732,7 +774,15 @@ func (p URLPolicy) check(ctx context.Context, rawURL string, strict bool) error 
 	}
 	addrs, err := p.lookup(ctx, host)
 	if err != nil {
-		if strict {
+		switch mode {
+		case lookupWrite:
+			if isNoSuchHost(err) && p.publicName(host) {
+				return &InvalidError{
+					Msg:    fmt.Sprintf("the url's host %q does not exist: the DNS lookup found no such name. Check the spelling of the host", host),
+					Reason: ReasonHostNotFound,
+				}
+			}
+		case lookupStrict:
 			if isTemporaryLookup(err) {
 				// A timeout or SERVFAIL is not a verdict on the host: the caller retries. The policy still
 				// fails closed, because the error is not nil and nothing is allowed meanwhile.
