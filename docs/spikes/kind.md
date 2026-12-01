@@ -1,5 +1,7 @@
 # Spike S1: OpenShell on kind
 
+> History: this spike records the first execution driver (OpenShell on Agent Sandbox). #1094 removed that driver; Agent Substrate (ADR 0119) replaced it. Kept as a record only.
+
 - Status: Complete
 - Date: 2026-10-22
 - Area: engineering-process
