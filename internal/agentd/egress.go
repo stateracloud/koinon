@@ -12,7 +12,6 @@ import (
 	"github.com/stateracloud/koinon/connectors"
 	"github.com/stateracloud/koinon/internal/agentconfig"
 	"github.com/stateracloud/koinon/internal/codehost"
-	"github.com/stateracloud/koinon/internal/harness"
 )
 
 // Git through the gateway's egress prefix (ADR 0097, ADR 0120 section 1, #1086 part C2).
@@ -44,14 +43,17 @@ umask 077 && t=$(mktemp "$1/.npmrc.XXXXXX") && cat > "$t" && mv -f -- "$t" "$2"`
 
 // egressNPM reports whether npm of a run goes through the gateway: the install has an egress listener and the
 // agent's version turns plugin installs on, which is also what makes the reconciler write its registry route
-// (reconciler.PluginInstallsOn). Without a route the gateway would refuse npm, so no file is written.
+// (agentconfig.Config.PluginInstallsOn, the one predicate both use). Without a route the gateway would refuse
+// npm, so no file is written.
 func (r *runner) egressNPM(harnessName string, vc agentconfig.Config) bool {
-	return r.p.cfg.EgressURL != "" && vc.Harness.PluginInstalls && harness.SupportsPluginInstalls(harnessName)
+	return r.p.cfg.EgressURL != "" && vc.PluginInstallsOn(harnessName)
 }
 
 // writeNPMConfig writes npm's user configuration for the registry route into the sandbox's home. Other
 // package clients (pip, uv, curl) need a registry route first (issue #616): their configuration and the
-// way they carry the placeholder are in ADR 0120's amendment of issue #1086 (docs/dev/egress-clients.md).
+// way they carry the placeholder are in docs/dev/egress-clients.md, and the rule for the Authorization
+// header is ADR 0120, "Amendment (2026-12-01, issue #1086): Authorization is a second carrier of the actor
+// token on the egress rule".
 func (r *runner) writeNPMConfig(ctx context.Context, workspace, sandbox string) error {
 	cfg := codehost.EgressNPMConfig(r.p.cfg.EgressURL, codehost.NPMRegistryHost)
 	_, code, stderr, err := r.sandboxExec(ctx, workspace, sandbox,

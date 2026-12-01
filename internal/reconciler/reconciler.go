@@ -1595,7 +1595,7 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	// hash for that reason.
 	// The registry route of an agent with plugin installs needs the listener too (issue #1086): npm reaches
 	// the registry through it, with no code-host grant.
-	access := execution.GatewayAccess{EgressListener: (hasRead || PluginInstallsOn(w.cfg, w.agent.Harness)) && r.cfg.Egress != nil}
+	access := execution.GatewayAccess{EgressListener: (hasRead || w.cfg.PluginInstallsOn(w.agent.Harness)) && r.cfg.Egress != nil}
 	if s := execution.GatewayAccessSetterOf(r.backend); s != nil {
 		if err := s.SetGatewayAccess(ctx, ws, names.Sandbox, access); err != nil {
 			return err
