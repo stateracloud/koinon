@@ -171,7 +171,7 @@ export function AgentWizard({ template, connections, targetPatterns, codeHosts, 
 
       {step === ACCESS && (
         <div className="grid gap-4">
-          {targetGrants.length === 0 && <p className="text-muted-foreground text-sm">This template needs no connections.</p>}
+          {targetGrants.length === 0 && <p className="text-muted-foreground text-sm">This template needs no code-host connection. If its description lists an MCP server under Needs, allow the server on the agent&apos;s page after you create it.</p>}
           {targetGrants.map(({ g, i }) => (
             <GrantStep
               key={i}

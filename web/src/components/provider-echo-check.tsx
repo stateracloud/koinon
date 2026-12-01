@@ -95,7 +95,7 @@ export function ProviderEchoCheck({ provider, models }: { provider: Provider; mo
       {last && (
         <div className="grid gap-1 text-sm" role="status" aria-label="Latest echo check">
           <p className="flex flex-wrap items-center gap-2">
-            {last.unchanged ? <Badge variant="secondary">Unchanged</Badge> : <Badge variant="destructive">Changed</Badge>}
+            {last.unchanged ? <Badge variant="secondary">Passed</Badge> : <Badge variant="destructive">Changed</Badge>}
             <span>
               <code>{last.model}</code>, checked {last.checkedAt ? timestampDate(last.checkedAt).toLocaleString() : ''}
             </span>

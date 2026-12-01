@@ -7,13 +7,14 @@ apiVersion: templates.koinon.dev/v1alpha1
 kind: Template
 metadata:
   id: web-researcher
-  version: 0.1.2
+  version: 0.1.3
   displayName: Web researcher
   description: >-
     Researches a question on the public web over several runs and answers with a cited Markdown
-    report. It has no access to your repositories or other private data, and it needs a search or
-    fetch MCP server allowed for the agent. Declare its search tool external-low and its fetch tool
-    fetch-derived, or each call can need a decision. For research over your own repositories use Researcher.
+    report. It has no access to your repositories or other private data.
+    Needs: a search or fetch MCP server allowed for the agent. Mark its search and fetch tools as web
+    tools on the server page, or each call can ask a person for a decision. For research over your
+    own repositories use Researcher.
 spec:
   harness:
     allowed: [opencode]

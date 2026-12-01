@@ -122,6 +122,16 @@ describe('Providers page', () => {
     expect(off.getByText(/shadowed by a provider of the same name/)).toBeInTheDocument()
   })
 
+  it('offers the outward switch only on a provider entered in the UI (#1594)', async () => {
+    setup()
+    const list = await screen.findByRole('list', { name: 'Providers' })
+    const ui = within(within(list).getByRole('region', { name: 'openrouter' }))
+    expect(ui.getByRole('button', { name: 'Switch off outward calls of provider openrouter' })).toBeInTheDocument()
+    const declared = within(list).getAllByRole('region').filter((r) => /Managed by Secret/.test(r.textContent ?? ''))
+    expect(declared.length).toBeGreaterThan(0)
+    for (const r of declared) expect(within(r).queryByRole('button', { name: /Switch off outward calls/ })).not.toBeInTheDocument()
+  })
+
   it('shows an admin-switched-off provider as disabled and offers no echo check', async () => {
     setup({ withAdminOff: true })
     const list = await screen.findByRole('list', { name: 'Providers' })
