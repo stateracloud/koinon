@@ -71,7 +71,7 @@ var _ = Describe("The agent home on the Substrate driver", func() {
 	build := func() {
 		GinkgoHelper()
 		var err error
-		r, err = reconciler.New(pool, execution.WithoutEgress(d), &fakeModelGateway{},
+		r, err = reconciler.New(pool, d, &fakeModelGateway{},
 			reconciler.KubeSecrets{Client: kube, Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 	}
@@ -146,7 +146,7 @@ var _ = Describe("The agent home on the Substrate driver", func() {
 			ProviderKeyDir: "/secrets/providers",
 			URLPolicy:      testPolicy,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: substrateImage, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: substrateImage},
 			},
 			RuntimeClassName: "kata",
 			// The default is 0 (PR 1250); the agent is keep-warm so that its sandbox exists after the
@@ -216,7 +216,7 @@ var _ = Describe("The agent home on the Substrate driver", func() {
 		It("keeps the actor and the home when a new sandbox spec repoints a running sandbox (issue #1482)", func(ctx SpecContext) {
 			first, oldSpec := actor(), cl.TemplateOf(ws, actor())
 			By("a new harness image changes the spec")
-			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: substrateImage2, Binaries: reconciler.DefaultBinaries[harness.OpenCode]}
+			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: substrateImage2}
 			build()
 			pass(ctx)
 			running()
@@ -237,7 +237,7 @@ var _ = Describe("The agent home on the Substrate driver", func() {
 			idleStop(ctx)
 			Expect(state()).To(Equal(ateapiv1.ActorState_ACTOR_STATE_SUSPENDED))
 			first := actor()
-			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: substrateImage2, Binaries: reconciler.DefaultBinaries[harness.OpenCode]}
+			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: substrateImage2}
 			build()
 			pass(ctx)
 			Expect(cl.Calls("UpdateActor")).To(Equal(1))
@@ -248,7 +248,7 @@ var _ = Describe("The agent home on the Substrate driver", func() {
 
 		It("loses the home, with checkpoints off, when Substrate refuses the repoint and the sandbox is recreated", func(ctx SpecContext) {
 			cl.RefuseNextUpdateActor(ws, actor(), codes.FailedPrecondition)
-			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: substrateImage2, Binaries: reconciler.DefaultBinaries[harness.OpenCode]}
+			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: substrateImage2}
 			build()
 			pass(ctx)
 			Expect(cl.Calls("DeleteActor")).To(Equal(1))

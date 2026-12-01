@@ -3,8 +3,8 @@ status: accepted
 date: 2026-11-18
 area: runtime-sandbox
 tags: [sandbox, isolation, kubernetes, egress, credentials, openshell]
-amends: ["0002", "0006", "0009", "0015", "0016", "0023", "0029", "0032", "0040", "0045", "0048", "0051", "0061", "0075", "0077", "0078", "0080", "0083", "0097", "0106", "0112", "0113"]
-supersedes: ["0101"]
+amends: ["0002", "0006", "0009", "0015", "0016", "0023", "0029", "0032", "0040", "0045", "0048", "0051", "0061", "0075", "0080", "0083", "0097", "0112", "0113"]
+supersedes: ["0077", "0078", "0101", "0106"]
 relates: ["0011", "0042", "0044", "0073", "0079", "0081", "0110", "0111"]
 ---
 # 0119. Agent Substrate is Koinon's execution layer
@@ -13,8 +13,8 @@ relates: ["0011", "0042", "0044", "0073", "0079", "0081", "0110", "0111"]
 - Date: 2026-11-18
 - Area: runtime-sandbox
 - Tags: sandbox, isolation, kubernetes, egress, credentials, openshell
-- Supersedes: [0101](0101-agent-substrate-and-kagent-not-adopted.md)
-- Amends: [0002](0002-namespace-per-org-isolation.md), [0006](0006-identity-layers.md), [0009](0009-agent-runtime.md), [0015](0015-agent-environment-and-browser.md), [0016](0016-harness-and-deployment.md), [0023](0023-observability-and-audit.md), [0029](0029-run-level-resume.md), [0032](0032-agent-home-checkpoints.md), [0040](0040-agentgateway-model-and-mcp-gateway.md), [0045](0045-openshell-hardening-defaults.md), [0048](0048-openshell-spike-results.md), [0051](0051-session-home-generations.md), [0061](0061-image-pull-secrets-and-registry-mirrors.md), [0075](0075-isolation-tiers.md), [0077](0077-pinned-openshell-and-installer.md), [0078](0078-sandbox-observer.md), [0080](0080-tool-set-matches-egress-and-escape-hosts.md), [0083](0083-sandbox-resources.md), [0097](0097-koinon-owned-gateway.md), [0106](0106-install-mark-owns-openshell-objects.md), [0112](0112-harness-definitions.md), [0113](0113-agent-package-access.md)
+- Supersedes: [0077](0077-pinned-openshell-and-installer.md), [0078](0078-sandbox-observer.md), [0101](0101-agent-substrate-and-kagent-not-adopted.md), [0106](0106-install-mark-owns-openshell-objects.md)
+- Amends: [0002](0002-namespace-per-org-isolation.md), [0006](0006-identity-layers.md), [0009](0009-agent-runtime.md), [0015](0015-agent-environment-and-browser.md), [0016](0016-harness-and-deployment.md), [0023](0023-observability-and-audit.md), [0029](0029-run-level-resume.md), [0032](0032-agent-home-checkpoints.md), [0040](0040-agentgateway-model-and-mcp-gateway.md), [0045](0045-openshell-hardening-defaults.md), [0048](0048-openshell-spike-results.md), [0051](0051-session-home-generations.md), [0061](0061-image-pull-secrets-and-registry-mirrors.md), [0075](0075-isolation-tiers.md), [0080](0080-tool-set-matches-egress-and-escape-hosts.md), [0083](0083-sandbox-resources.md), [0097](0097-koinon-owned-gateway.md), [0112](0112-harness-definitions.md), [0113](0113-agent-package-access.md)
 - Relates to: [0011](0011-agent-to-agent.md), [0042](0042-ask-tier-park-and-execute.md), [0044](0044-in-sandbox-credential-exception.md), [0073](0073-agent-passport.md), [0079](0079-dependency-cooldown.md), [0081](0081-run-limits.md), [0110](0110-held-copy-isolation.md), [0111](0111-ci-requirements.md)
 - Issue: [#1083](https://github.com/stateracloud/koinon/issues/1083), part of [#1082](https://github.com/stateracloud/koinon/issues/1082)
 - Verification: Phase 0 reported: trial timings and the proofs P-A, P-B and P-C, see Verification below
@@ -364,3 +364,8 @@ an atespace or an actor, and no list filter. The maintainer decided on 2026-11-2
 with a second guard in the access policy. The decision, the name format and the adopt step are in the amendment of
 [0128](0128-substrate-provisioner.md). When Substrate adds labels, a label can replace the name prefix without a
 change of the model. The phase plan and the `amends` list above are not changed.
+
+## Amendment (2026-11-30, issue #1094): phase 5 is done, the OpenShell driver is removed
+
+Phase 5 removes the OpenShell driver and everything that only served it. Substrate is the only driver. See the amendment
+of 2026-11-30 in [0120](0120-execution-hardening-defaults.md) for the list. The phase plan above is history.

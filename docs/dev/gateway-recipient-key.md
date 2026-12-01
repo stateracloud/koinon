@@ -24,7 +24,7 @@ After the upgrade:
 - koinon-api sends its approved MCP calls (`KOINON_GATEWAY_MCP_URL`) and the live check of an agent's MCP
   tools (`KOINON_GATEWAY_MCP_CHECK_URL`) to koinon-gateway.
 - The agents send their MCP calls and model calls to koinon-gateway. koinon-agentd gives the harness
-  `KOINON_AGENT_MCP_URL`.
+  `KOINON_AGENT_MCP_URL`, and the actor's egress policy allows `/mcp` on koinon-gateway's Service only.
 - The gateway recipient key is on. When a key is active and the write gate is open, koinon-api seals new MCP
   credentials to it (envelope v2).
 - The reconciler's MCP prober lists tools through koinon-gateway (`gateway.mcpUrl`), so a server with a v2

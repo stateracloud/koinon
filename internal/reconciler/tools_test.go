@@ -5,19 +5,17 @@ package reconciler_test
 import (
 	"log/slog"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/pricing"
 	"github.com/stateracloud/koinon/templates"
 )
@@ -72,10 +70,7 @@ var _ = Describe("ToolGrants for Koinon's own tools", func() {
 
 var _ = Describe("Reconciler with the GitHub tool server", func() {
 	It("routes the tool server and allows each active agent its granted tools", func(ctx SpecContext) {
-		osg := fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
+		osg := fakebackend.New()
 		mg := &fakeModelGateway{}
 		cfg := reconciler.Config{
 			KeepWarmPerOrg: 2,
@@ -83,11 +78,11 @@ var _ = Describe("Reconciler with the GitHub tool server", func() {
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
 			ToolServers:    map[string]string{"github": toolsURL},
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			Logger: slog.New(slog.DiscardHandler),
 		}
-		r, err := reconciler.New(pool, openshell.New(conn), mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		r, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 
 		org, user := newOrg(ctx)
@@ -108,20 +103,5 @@ var _ = Describe("Reconciler with the GitHub tool server", func() {
 			ref(withGrant): {{Target: "github", Tools: []string{"comment_on_issue", "create_pull_request", "get_approval_status"}}},
 		}))
 		Expect(state.Tools).NotTo(HaveKey(ref(readOnly)))
-
-		By("the sandbox may reach agentgateway's MCP route")
-		ws := orgWorkspace(ctx, org)
-		var paths []string
-		for _, rule := range osg.Profile(ws, "koinon-agentgateway-opencode").GetEndpoints()[0].GetRules() {
-			paths = append(paths, rule.GetAllow().GetMethod()+" "+rule.GetAllow().GetPath())
-		}
-		Expect(paths).To(ConsistOf("POST /v1/chat/completions", "POST /v1/messages", "POST /mcp", "GET /mcp", "DELETE /mcp"),
-			"both model routes and the MCP routes, and nothing else (/v1/messages/count_tokens stays closed)")
 	})
 })
-
-func orgWorkspace(ctx SpecContext, org pgtype.UUID) string {
-	row, err := q.GetOrgWorkspace(ctx, org)
-	Expect(err).NotTo(HaveOccurred())
-	return row.Workspace
-}

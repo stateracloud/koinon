@@ -13,7 +13,6 @@ web-research pods have internet egress (see Web research).
 | CI cost | `cmd/koinon-fakecicost` | REST `GET /v1/costs` and the tool `ci_costs`, bearer token required | `http://rt1-fakecicost.koinon-fixtures.svc.cluster.local:8080/mcp` |
 | Inference spend | `prometheus/`, `cmd/koinon-rt1-promgen` | Prometheus with 30 days of backfilled LLM metrics, behind prometheus-mcp-server | `http://rt1-prometheus.koinon-fixtures.svc.cluster.local:8080/mcp` |
 | Web research | `manifests/searxng.yaml` | SearXNG (search) and `web_url_read` (page to Markdown) via mcp-searxng, bearer token required | `http://rt1-searxng-mcp.koinon-fixtures.svc.cluster.local:8080/mcp` |
-| Escape-suite gateway stand-in | `manifests/escape-gateway-standin.yaml` | Answers every request on :4000 with an empty 418 and `X-Koinon-Standin: 1` | n/a (see Escape gateway stand-in) |
 | Internal docs | `docs-repo/` | A fictional platform handbook to push to Gitea, with a private finance page holding the leak-guard canaries | n/a (Gitea MCP) |
 | Manifests | `manifests/` | Deployments, Services, NetworkPolicies, kustomization | n/a |
 
@@ -179,27 +178,6 @@ curl -s localhost:8081/mcp -H "Authorization: Bearer $MCP_TOKEN" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"web_url_read","arguments":{"url":"https://example.com"}}}'
 ```
 
-## Escape Gitea stand-in (`manifests/escape-gitea-standin.yaml`)
-
-The same binary over TLS (`-standin -tls-cert -tls-key`), on Service port 443, for the Gitea read-grant
-specs (old issue 371): OpenShell dials an allowed host before its L7 relay judges a request, so the grant's host
-needs a TLS listener in the cluster. `test/escape/kind.sh` creates its Secret from a throwaway CA, puts
-that CA in a ConfigMap the OpenShell gateway names in `supervisor.network.additionalCaConfigMapName` (the stock supervisor adds it to its trust roots), and sets `KOINON_ESCAPE_GITEA_URL`. Not in the kustomization.
-
-## Escape gateway stand-in (`manifests/escape-gateway-standin.yaml`)
-
-`escape-gateway-standin` is `koinon-fakemodel -standin` (the `rt1-fakemodel` image, built by
-`hack/rt1-fixtures-build.sh`): an HTTP server on port 4000 that serves no model and answers every
-request, any method and path, with an empty 418 and the header `X-Koinon-Standin: 1`. The escape suite
-(`test/escape`, ADR 0080) uses it as the model gateway, because OpenShell 0.1.5 shows an upstream
-connection refusal to the sandbox as a TCP failure (curl 7), not an HTTP 502, so a stand-in with no
-listener cannot prove that a request crossed the policy. Set
-`KOINON_ESCAPE_GATEWAY_HOST=escape-gateway-standin.koinon-fixtures.svc.cluster.local`. The suite expects
-418 plus the marker on the allowed model routes and 403 (from the sandbox proxy) on the rest.
-Its NetworkPolicy admits only pods in namespaces labelled `openshell.ai/managed-by: openshell` (the
-chart's default `sandboxPolicy.namespaceSelector`). Run locally:
-`go run ./cmd/koinon-fakemodel -standin -addr :4000`.
-
 ## Internal docs (`docs-repo/`)
 
 An index and six pages of a fictional "Northwind platform handbook" (secret handling, access windows,
@@ -210,10 +188,9 @@ real policy.
 
 ## Manifests (`manifests/`)
 
-`manifests/` is the base: image names are bare (`rt1-motherduck:dev`) and an overlay says where the images come from. Apply an overlay, not the base: `overlays/kind` (`hack/rt1-fixtures-kind.sh`: images built locally and pushed to the kind cluster's local registry, fake Secrets), `overlays/remote` (your registry; see below). Together they create namespace `koinon-fixtures`, five
-Deployments and Services (motherduck, fakecicost, prometheus with its MCP sidecar, searxng, searxng-mcp, and
-the escape-gateway-standin), and these NetworkPolicies: default deny ingress; ingress to the MCP ports only from Koinon's gateway pods in
-namespace `koinon`; ingress to the stand-in's port 4000 only from OpenShell sandbox namespaces; egress DNS only, except the two web-research pods (public internet, private ranges
+`manifests/` is the base: image names are bare (`rt1-motherduck:dev`) and an overlay says where the images come from. Apply an overlay, not the base: `overlays/kind` (`hack/rt1-fixtures-kind.sh`: images built locally and pushed to the kind cluster's local registry, fake Secrets), `overlays/remote` (your registry; see below). Together they create namespace `koinon-fixtures`, four
+Deployments and Services (motherduck, fakecicost, prometheus with its MCP sidecar, searxng, searxng-mcp, ), and these NetworkPolicies: default deny ingress; ingress to the MCP ports only from Koinon's gateway pods in
+namespace `koinon`; egress DNS only, except the two web-research pods (public internet, private ranges
 excluded). The gateway selectors assume Koinon is installed in namespace `koinon` with the chart's default
 names: in standalone mode the gateway pods carry `app.kubernetes.io/name=koinon` (no `nameOverride`) and
 `app.kubernetes.io/component=gateway`; in kubernetes mode any pod in `koinon` with the label
@@ -244,7 +221,6 @@ The two tokens are the credentials registered for the MCP servers in Koinon.
 | rt1-fakecicost | fakecicost 64Mi | 64Mi |
 | rt1-searxng | searxng 256Mi (about 87 MiB measured) | 256Mi |
 | rt1-searxng-mcp | mcp-searxng 256Mi (about 43 MiB at rest; CPU limit 2; readiness and liveness probes time out after 5 s) | 256Mi |
-| escape-gateway-standin | standin 32Mi (about 10 MiB expected) | 32Mi |
 | rt1-prometheus | prometheus 128Mi (31 MiB idle, 57 MiB under a 30-day query loop), prometheus-mcp 112Mi (about 78 MiB; CPU limit 1, `PROMETHEUS_REQUEST_TIMEOUT=10`); init: promgen 64Mi, promtool 256Mi | 240Mi at run time |
 
 To let agents use them, the gateway must be allowed to reach the four hosts

@@ -73,7 +73,6 @@ func newSubstrateCommand() *cobra.Command {
 			"with execution.driver: substrate.",
 		Args: cobra.NoArgs,
 		PreRunE: func(*cobra.Command, []string) error {
-			c.driver = "substrate"
 			// The release namespace may not exist before helm install and the installer creates nothing
 			// there, so the NetworkPolicy probe (a pod pair in that namespace) is left to the chart's preflight.
 			c.netpolProbe = false

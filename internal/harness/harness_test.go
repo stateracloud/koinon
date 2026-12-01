@@ -17,7 +17,7 @@ func TestTableMatchesTemplates(t *testing.T) {
 			t.Errorf("duplicate harness %q", d.Name)
 		}
 		seen[d.Name] = true
-		if d.EntryScript == "" || len(d.DefaultBinaries) == 0 || d.Proto == 0 {
+		if d.EntryScript == "" || d.Proto == 0 {
 			t.Errorf("harness %q is missing an entry script, binaries or proto value", d.Name)
 		}
 		if d.PluginInstalls != (d.PluginInstallsArg != "") {

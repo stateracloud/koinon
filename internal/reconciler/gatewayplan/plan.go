@@ -75,7 +75,7 @@ type Agent struct {
 	// when it has none. Only an active agent's credential goes into the state.
 	Forge *ForgeCredential
 	// Actor is the agent's Agent Substrate actor (issue #1386), nil when it has none with a recorded UID
-	// (OpenShell, or an actor not created yet). Only an active agent's actor goes into the state, so
+	// (an actor not created yet). Only an active agent's actor goes into the state, so
 	// the gateway knows the org and the agent of the actor's JWT.
 	Actor *Actor
 	// Limit is the agent's budget net of spend; LimitErr is set instead when it could not be computed.

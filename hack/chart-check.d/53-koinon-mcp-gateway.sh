@@ -20,13 +20,13 @@ has "the reconciler is told koinon-gateway's MCP listener" 'mcpUrl: http://koino
 has "koinon-gateway runs two replicas" '^  replicas: 2$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway rollout keeps every pod until the new one is ready" 'maxUnavailable: 0$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway pods spread over nodes" 'topologyKey: kubernetes.io/hostname$' "${mcp[@]}" "${mcp_only[@]}"
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${mcp[@]}" --set gateway.mcp.koinon.replicas=1 >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.replicas=1 >/dev/null 2>&1; then
   fail "koinon-gateway accepts one replica"
 fi
 
 # The metrics (15020) and health (15021) listeners are fixed, so the serving port cannot take them.
 for p in 15020 15021; do
-  if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${mcp[@]}" --set gateway.mcp.koinon.port=$p >/dev/null 2>&1; then
+  if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.port=$p >/dev/null 2>&1; then
     fail "koinon-gateway accepts port $p, the fixed metrics or health port"
   fi
 done
@@ -38,7 +38,7 @@ has "koinon-gateway is told the shutdown delay" '--shutdown-delay=5s$' "${mcp[@]
 has "koinon-gateway grace period follows the drain timeout" 'terminationGracePeriodSeconds: 335$' "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=300 "${mcp_only[@]}"
 
 # A drain shorter than twice the call timeout (an approval wait and an upstream call, 120 s each) would cut each call in flight at a rollout (issue 1347).
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=200 >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=200 >/dev/null 2>&1; then
   fail "koinon-gateway accepts a drain timeout shorter than twice its call timeout"
 fi
 has "koinon-gateway accepts a drain timeout equal to twice its call timeout" '--drain-timeout=240s$' "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=240 "${mcp_only[@]}"
@@ -80,7 +80,7 @@ has "external mode mounts the login URI as the URL file" 'key: mcpgateway-uri$' 
 has "external mode names the key by postgres.external.keys.mcpgateway" 'key: my-gw-uri$' "${mcp[@]}" "${ext[@]}" --set postgres.external.keys.mcpgateway=my-gw-uri "${mcp_only[@]}"
 lacks "external mode has no PGPASSWORD" 'PGPASSWORD' "${mcp[@]}" "${ext[@]}" "${mcp_only[@]}"
 lacks "external mode renders no URL ConfigMap" 'kind: ConfigMap' "${mcp[@]}" "${ext[@]}" "${mcp_only[@]}"
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${mcp[@]}" "${ext[@]}" --set postgres.external.keys.mcpgateway= >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" "${ext[@]}" --set postgres.external.keys.mcpgateway= >/dev/null 2>&1; then
   fail "external mode renders with an empty postgres.external.keys.mcpgateway"
 fi
 has "koinon-gateway reads the State stream token from the OTLP token Secret" '--state-token-file=/secrets/otlp/token$' "${mcp[@]}" "${mcp_only[@]}"
@@ -99,16 +99,13 @@ grep -q 'component: mcp-gateway$' <<<"$api_np" || fail "the State stream port of
 mcp_np=$(netpol_doc koinon-mcp-gateway "${mcp[@]}")
 [ -n "$mcp_np" ] || fail "koinon-gateway has no NetworkPolicy of its own"
 grep -q '10.0.0.0/8' <<<"$mcp_np" || fail "koinon-gateway egress does not carve out the private ranges"
-# The agents reach the MCP port as they reach the model port: from the sandbox namespaces (OpenShell), or from
-# Substrate's namespace through atenet. Koinon's own pods (koinon-api) reach it too.
+# The agents reach the MCP port as they reach the model port: from Substrate's namespace through atenet. Koinon's own pods (koinon-api) reach it too.
 mcp_ing=$(awk '/^  ingress:/{f=1} f' <<<"$mcp_np")
-grep -q 'openshell.ai/managed-by' <<<"$mcp_ing" || fail "koinon-gateway does not admit the sandbox namespaces"
 grep -q 'app.kubernetes.io/instance: koinon$' <<<"$mcp_ing" || fail "koinon-gateway does not admit Koinon's own pods"
 if grep -q 'ipBlock' <<<"$mcp_ing"; then fail "koinon-gateway ingress admits an ipBlock"; fi
-sub_ing=$(awk '/^  ingress:/{f=1} f' <<<"$(netpol_doc koinon-mcp-gateway --set execution.driver=substrate \
+sub_ing=$(awk '/^  ingress:/{f=1} f' <<<"$(netpol_doc koinon-mcp-gateway \
   --set execution.substrate.controlAddress=api.ate-system.svc:443 --set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 \
-  --set execution.substrate.tokenAudience=ateapi --set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev \
-  --set sandboxObserver.enabled=false --set sandboxNetworkPolicy.enabled=false --set sandboxLimitRange.enabled=false)")
+  --set execution.substrate.tokenAudience=ateapi --set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev )")
 grep -q 'kubernetes.io/metadata.name: "ate-system"$' <<<"$sub_ing" || fail "koinon-gateway does not admit Substrate's namespace (execution.driver=substrate)"
 # Issue #1489: on Substrate the MCP port admits only atenet-egress, which adds the actor JWT, not the whole namespace.
 grep -q 'app: atenet-egress$' <<<"$sub_ing" || fail "koinon-gateway's MCP port does not admit atenet-egress on Substrate"

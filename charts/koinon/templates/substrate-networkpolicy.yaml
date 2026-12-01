@@ -27,7 +27,7 @@ NetworkPolicy ignores all of it (the preflight's NetworkPolicy probe reports it)
   imageSource (the node agent's one image source) and apiOnlyApps (k8s-credential-provider: DNS and the API
   server ports only). Their ingress stays Substrate's own.
 */ -}}
-{{- if and (eq (include "koinon.substrate" .) "true") .Values.execution.substrate.workerNetworkPolicy.enabled }}
+{{- if .Values.execution.substrate.workerNetworkPolicy.enabled }}
 {{- $s := .Values.execution.substrate }}
 {{- $np := $s.workerNetworkPolicy }}
 {{- $ns := $s.namespace }}

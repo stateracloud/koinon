@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The run-evidence export Job on (#966, ADR 0121): the chart smoke test starts the Job's container
 # with the flags and env the chart sets, so a change in how the export starts fails there.
-openshell:
-  address: openshell.openshell.svc:8080
-  insecure: true
 postgres:
   cnpg:
     instances: 3
@@ -30,7 +27,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

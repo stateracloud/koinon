@@ -637,37 +637,6 @@ var _ = Describe("the Substrate driver", func() {
 			Expect(tmpl.Containers[0].VolumeMounts[0].MountPath).To(Equal("/sandbox"))
 		})
 
-		It("refuses egress it cannot enforce", func(ctx SpecContext) {
-			_, err := d.CreateSandbox(ctx, ws, execution.SandboxSpec{Name: "x", Image: img, Providers: []string{"p"}})
-			Expect(errors.Is(err, execution.ErrUnsupported)).To(BeTrue(), "got %v", err)
-			_, err = d.CreateSandbox(ctx, ws, execution.SandboxSpec{Name: "x", Image: img, Policy: execution.Policy{Network: map[string]execution.NetworkRule{"r": {}}}})
-			Expect(errors.Is(err, execution.ErrUnsupported)).To(BeTrue(), "got %v", err)
-		})
-
-		It("refuses a filesystem policy it cannot carry, on create and on restore", func(ctx SpecContext) {
-			for _, fs := range []execution.FilesystemPolicy{
-				{IncludeWorkdir: true}, {ReadOnly: []string{"/usr"}}, {ReadWrite: []string{"/sandbox"}},
-			} {
-				s := spec("x")
-				s.Policy.Filesystem = fs
-				_, err := d.CreateSandbox(ctx, ws, s)
-				Expect(errors.Is(err, execution.ErrUnsupported)).To(BeTrue(), "got %v", err)
-			}
-			ready(ctx, d, "src")
-			snap, err := d.SnapshotSandbox(ctx, ws, "src")
-			Expect(err).NotTo(HaveOccurred())
-			s := spec("copy")
-			s.Policy.Filesystem.ReadWrite = []string{"/sandbox"}
-			_, err = d.RestoreSandbox(ctx, ws, snap.SnapshotRef, s)
-			Expect(errors.Is(err, execution.ErrUnsupported)).To(BeTrue(), "got %v", err)
-			s = spec("copy")
-			s.Providers = []string{"p"}
-			_, err = d.RestoreSandbox(ctx, ws, snap.SnapshotRef, s)
-			Expect(errors.Is(err, execution.ErrUnsupported)).To(BeTrue(), "got %v", err)
-			_, err = d.GetSandbox(ctx, ws, "copy")
-			Expect(errors.Is(err, execution.ErrNotFound)).To(BeTrue(), "nothing was created: %v", err)
-		})
-
 		It("rejects a quantity that is not one", func(ctx SpecContext) {
 			_, err := d.CreateSandbox(ctx, ws, execution.SandboxSpec{Name: "x", Image: img, MemoryLimit: "lots"})
 			Expect(errors.Is(err, execution.ErrInvalid)).To(BeTrue(), "got %v", err)

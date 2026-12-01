@@ -2,8 +2,8 @@
 
 // Package koinonagentd is the command tree of koinon-agentd (ADR 0088); cmd/koinon-agentd only
 // calls Main. It drives runs: it claims them from Postgres and speaks ACP to the
-// harness in each agent's sandbox over OpenShell's non-TTY exec stream (ADR 0049, plan item
-// AG1). It holds no credentials besides its own database and OpenShell client identities.
+// harness in each agent's sandbox over the driver's exec stream (ADR 0049, plan item
+// AG1). It holds no credentials besides its own database and Substrate identities.
 //
 // Every flag can also be set by an environment variable: KOINON_ plus the flag name in upper
 // case with dashes as underscores (--gateway-url is KOINON_GATEWAY_URL).
@@ -31,7 +31,6 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/db/migrations"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/installbinding"
 	"github.com/stateracloud/koinon/internal/mcpcheck"
 	"github.com/stateracloud/koinon/internal/mcpguard"
@@ -50,10 +49,7 @@ import (
 type config struct {
 	execution        cli.Execution
 	databaseURL      string
-	openshellAddr    string
-	openshellTLSDir  string
 	installMark      string
-	openshellName    string
 	savedWorkKeyFile string
 	metricsAddr      string
 	healthAddr       string
@@ -74,13 +70,6 @@ type config struct {
 	s3Endpoint, s3Region string
 	s3Bucket             string
 
-	// The actor token (ADR 0120 1.2, #1086 part C2): the file with the hex Ed25519 seed that signs
-	// it (a mounted Secret), the key ID and issuer the gateway checks. With --egress-url, git of a
-	// run on a code-host connection goes through the gateway's egress listener.
-	actorTokenKeyFile string
-	actorTokenKeyID   string
-	actorTokenIssuer  string
-
 	// restoreHold keeps the process from claiming or driving any run (issue #462).
 	restoreHold bool
 }
@@ -89,11 +78,7 @@ type config struct {
 func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.databaseURL, "database-url", "", "Postgres connection string")
 	c.execution.Flags(fs)
-	fs.StringVar(&c.openshellAddr, "openshell-address", "", "OpenShell gateway host:port (--execution-driver=openshell)")
-	fs.StringVar(&c.openshellTLSDir, "openshell-tls-dir", "",
-		"directory with the OpenShell client bundle (tls.crt, tls.key, ca.crt); empty connects without TLS")
 	fs.StringVar(&c.installMark, "install-mark", "", "this install's random mark (the chart's koinon-install-mark Secret); agentd then refuses to exec in or upload to a sandbox another install owns")
-	fs.StringVar(&c.openshellName, "openshell-server-name", "", "name checked against the gateway's certificate")
 	fs.StringVar(&c.metricsAddr, "metrics-addr", metrics.DefaultPort, "listen address of /metrics (Prometheus); empty disables it")
 	fs.StringVar(&c.healthAddr, "health-addr", ":8082", "listen address of /healthz and /readyz (not ready while the database schema is outside the supported goose range, ADR 0085); empty disables it")
 	fs.StringVar(&c.otlpEndpoint, "otlp-endpoint", "",
@@ -108,11 +93,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.pool.MCPURL, "agent-mcp-url", "",
 		"the MCP URL harnesses get, as sandboxes reach it (koinon-gateway's /mcp with gateway.mcp.driver=koinon); empty: <gateway-url>/mcp")
 	fs.StringVar(&c.pool.EgressURL, "egress-url", "",
-		"the gateway's egress listener as sandboxes reach it (for example http://koinon-mcp-gateway.koinon.svc:8081); git of runs on a code-host connection goes to <url>/egress/<host>/ with a short-lived actor token; empty: git uses the driver's egress. Requires --actor-token-key-file on OpenShell; on Substrate it must be http, and the egress layer adds the actor token")
-	fs.StringVar(&c.actorTokenKeyFile, "actor-token-key-file", "",
-		"file with the hex Ed25519 seed that signs actor tokens (the Secret koinon-actor-token-key, key key, mounted read-only); required with --egress-url on OpenShell, refused on Substrate")
-	fs.StringVar(&c.actorTokenKeyID, "actor-token-key-id", "k1", "key ID of --actor-token-key-file; the gateway reads the public key as <key-id>.pub")
-	fs.StringVar(&c.actorTokenIssuer, "actor-token-issuer", "koinon-agentd", "issuer of actor tokens; the gateway's --actor-token-issuer must match")
+		"the gateway's egress listener as sandboxes reach it (for example http://koinon-mcp-gateway.koinon.svc:8081); git of runs on a code-host connection goes to <url>/egress/<host>/; empty: git uses the driver's egress. It must be http: the egress layer outside the guest adds the actor token")
 	fs.StringVar(&c.pool.DefaultModel, "default-model", "", "model of agents that name none")
 	fs.StringVar(&c.pool.OwnerID, "owner-id", "", "this replica's name in run leases (default $POD_NAME, else the host name)")
 	fs.IntVar(&c.pool.Workers, "workers", 8, "runs driven at once")
@@ -148,8 +129,8 @@ func NewRootCommand() *cobra.Command {
 		Use:   "koinon-agentd",
 		Short: "Koinon's run driver",
 		Long: "koinon-agentd drives runs: it claims them from Postgres and speaks ACP to the harness in each agent's " +
-			"sandbox over OpenShell's non-TTY exec stream (ADR 0049). It holds no credentials besides its own " +
-			"database and OpenShell client identities.\n\n" +
+			"sandbox over the driver's exec stream (ADR 0049). It holds no credentials besides its own " +
+			"database and Substrate identities.\n\n" +
 			"Every flag can also be set by an environment variable: KOINON_ plus the flag name in upper case with " +
 			"dashes as underscores (--gateway-url is KOINON_GATEWAY_URL). Secrets are read from files, never from flags.",
 		Args:    cobra.NoArgs,
@@ -178,12 +159,8 @@ func (c *config) validate() error {
 	if c.databaseURL == "" {
 		return errors.New("--database-url is required")
 	}
-	if c.execution.Driver == "" {
-		c.execution.Driver = cli.DriverSubstrate // the default since #1093
-	}
-	c.execution.OpenShell = cli.OpenShell{Address: c.openshellAddr, TLSDir: c.openshellTLSDir, ServerName: c.openshellName}
 	c.execution.Owner = c.installMark
-	if err := c.execution.Validate(c.openshellAddr); err != nil {
+	if err := c.execution.Validate(); err != nil {
 		return err
 	}
 	if c.pool.GatewayURL == "" {
@@ -206,22 +183,12 @@ func (c *config) validate() error {
 			return err
 		}
 	}
-	// On Agent Substrate the egress layer outside the guest adds the actor identity (issue #1386, ADR 0120
-	// amendment of 2026-11-26): koinon-agentd mints no token and holds no signing key there.
-	outside := c.execution.IsSubstrate()
-	c.pool.ActorIdentityOutside = outside
-	switch {
-	case outside && c.actorTokenKeyFile != "":
-		return errors.New("--actor-token-key-file must not be set with --execution-driver=substrate: the Substrate egress layer adds the actor identity, and koinon-agentd holds no signing key")
-	case !outside && (c.pool.EgressURL == "") != (c.actorTokenKeyFile == ""):
-		return errors.New("--egress-url and --actor-token-key-file are required together: the gateway's egress listener refuses requests without an actor token")
-	}
+	c.pool.ActorIdentityOutside = true
+	// The egress layer outside the guest adds the actor identity (issue #1386, ADR 0120 amendment of
+	// 2026-11-26): koinon-agentd mints no token and holds no signing key.
 	if c.pool.EgressURL != "" {
-		if err := agentd.CheckEgressURL(c.pool.EgressURL, outside); err != nil {
+		if err := agentd.CheckEgressURL(c.pool.EgressURL); err != nil {
 			return fmt.Errorf("--egress-url: %w", err)
-		}
-		if !outside && (c.actorTokenKeyID == "" || c.actorTokenIssuer == "") {
-			return errors.New("--actor-token-key-id and --actor-token-issuer must not be empty with --egress-url")
 		}
 	}
 	if c.checkpoints && (c.pool.SavedWorkURL == "" || c.savedWorkKeyFile == "") {
@@ -281,25 +248,12 @@ func run(ctx context.Context, cfg config) error {
 	}
 	defer func() { _ = conn.Close() }()
 	backend := conn.Backend
-	if cfg.installMark == "" && !cfg.execution.IsSubstrate() {
-		slog.Warn("no install mark: agentd does not check who owns a sandbox (set --install-mark)")
-	}
-
 	if cfg.savedWorkKeyFile != "" {
 		cfg.pool.SavedWorkKey = func() ([]byte, error) { return os.ReadFile(cfg.savedWorkKeyFile) }
 		if cfg.pool.SavedWorkURL != "" {
 			// The live check of an agent's MCP tools (old issue 488) asks koinon-api, which holds the
 			// agent's gateway key; koinon-agentd never does.
 			cfg.pool.MCPTools = mcpcheck.Remote{HTTP: &http.Client{Timeout: time.Minute}, BaseURL: cfg.pool.SavedWorkURL, Key: cfg.pool.SavedWorkKey}
-		}
-	}
-	if cfg.actorTokenKeyFile != "" {
-		key, err := actortoken.LoadSeedKey(cfg.actorTokenKeyFile)
-		if err != nil {
-			return fmt.Errorf("--actor-token-key-file: %w", err)
-		}
-		if cfg.pool.ActorTokens, err = actortoken.NewMinter(cfg.actorTokenIssuer, cfg.actorTokenKeyID, key); err != nil {
-			return fmt.Errorf("actor tokens: %w", err)
 		}
 	}
 	if cfg.checkpoints {

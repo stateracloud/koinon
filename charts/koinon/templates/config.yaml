@@ -31,8 +31,8 @@ data:
       # koinon-gateway's MCP listener as sandboxes reach it: the sandbox profile allows /mcp there (ADR 0097 decision 5, #1239).
       mcpUrl: http://{{ include "koinon.mcpGatewayHost" . }}:{{ int .Values.gateway.mcp.koinon.port }}
     execution:
-      driver: {{ include "koinon.driver" . }}
-      {{- if eq (include "koinon.substrate" .) "true" }}
+      # The runtime class the reconciler puts on every sandbox: it names the isolation tier (ADR 0075, issue #1245).
+      runtimeClassName: {{ .Values.execution.runtimeClassName | quote }}
       substrate:
         controlAddress: {{ .Values.execution.substrate.controlAddress | quote }}
         routerAddress: {{ .Values.execution.substrate.routerAddress | quote }}
@@ -79,37 +79,11 @@ data:
         {{- end }}
         caFile: /etc/koinon/substrate-ca/ca.crt
         serverName: {{ .Values.execution.substrate.serverName | quote }}
-      {{- end }}
-    openshell:
-      address: {{ if eq (include "koinon.substrate" .) "true" }}""{{ else }}{{ include "koinon.openshellAddress" . | quote }}{{ end }}
-      tls: {{ if .Values.openshell.clientTLSSecret }}/etc/koinon/openshell-tls{{ else }}""{{ end }}
-      runtimeClassName: {{ .Values.openshell.runtimeClassName }}
-      gatewayId: {{ .Values.openshell.gatewayId | quote }}
-      # OpenShell's gateway ConfigMap: its supervisor_image is part of the sandbox spec hash (ADR 0085).
-      gatewayConfig:
-        namespace: {{ .Values.preflight.openshell.namespace | quote }}
-        configMap: {{ .Values.preflight.openshell.configMap | quote }}
     {{- if .Values.recovery.enabled }}
     recovery:
       policy: {{ include "koinon.recoveryPolicyName" . | quote }}
       binding: {{ include "koinon.recoveryPolicyName" . | quote }}
     {{- end }}
-    sandboxObserver:
-      enabled: {{ include "koinon.featureOn" (list $ "sandboxObserver") }}
-      {{- if eq (include "koinon.featureOn" (list $ "sandboxObserver")) "true" }}
-      clusterRole: {{ include "koinon.observerRole" . }}
-      serviceAccount: {{ include "koinon.componentName" (list . "reconciler") }}
-      {{- end }}
-    sandboxNetworkPolicy:
-      enabled: {{ include "koinon.featureOn" (list $ "sandboxNetworkPolicy") }}
-      {{- if eq (include "koinon.featureOn" (list $ "sandboxNetworkPolicy")) "true" }}
-      name: {{ include "koinon.sandboxDefaultDeny" . | quote }}
-      {{- end }}
-    sandboxLimitRange:
-      enabled: {{ include "koinon.featureOn" (list $ "sandboxLimitRange") }}
-      {{- if eq (include "koinon.featureOn" (list $ "sandboxLimitRange")) "true" }}
-      name: {{ include "koinon.sandboxLimitRange" . | quote }}
-      {{- end }}
     reconciler:
       idleTimeout: {{ .Values.reconciler.idleTimeout }}
       parkWarm: {{ .Values.reconciler.parkWarm }}

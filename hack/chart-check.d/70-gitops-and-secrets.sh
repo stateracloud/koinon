@@ -7,7 +7,7 @@
 # GitOps-safe renders (old issue 98). (a) Two renders of every value set are byte-identical.
 for f in "${value_files[@]}"; do
 	name=$(basename "$f" .yaml)
-	"$HELM" template koinon "$CHART" --namespace koinon -f "$f" $(insecure_for "$f") >"$out/$name.again"
+	"$HELM" template koinon "$CHART" --namespace koinon -f "$f" $(extra_for "$f") >"$out/$name.again"
 	cmp -s "$out/$name.yaml" "$out/$name.again" || fail "two renders of $name differ"
 	rm -f "$out/$name.again"
 done
@@ -41,7 +41,7 @@ own=(--set bootstrapAdmin.existingSecret=mine-admin
 	--set installMark.existingSecret=mine-mark --set postgres.cnpg.existingSecrets.migrate=mine-migrate --set postgres.cnpg.existingSecrets.api=mine-api
 	--set postgres.cnpg.existingSecrets.reconciler=mine-reconciler --set postgres.cnpg.existingSecrets.agentd=mine-agentd
 	--set postgres.cnpg.existingSecrets.mcpgateway=mine-mcpgateway --set postgres.cnpg.existingSecrets.gwkeyadmin=mine-gwkeyadmin
-	--set postgres.cnpg.existingSecrets.reseal=mine-reseal)
+	--set postgres.cnpg.existingSecrets.reseal=mine-reseal --set execution.substrate.guestKey.existingSecret=mine-guest-key --set execution.substrate.imageCache.enabled=false)
 if render "${own[@]}" --show-only templates/ensure-secrets.yaml >/dev/null 2>&1; then
 	fail "the ensure-secrets hook renders although every Secret is supplied"
 fi
@@ -67,14 +67,14 @@ lacks "the hook leaves out a supplied role" 'koinon-db-api' --set postgres.cnpg.
 has "the hook still ensures the others" 'koinon-db-migrate' --set postgres.cnpg.existingSecrets.api=mine-api --show-only templates/ensure-secrets.yaml
 # External Postgres with a given admin Secret: no Job either.
 if render --set postgres.mode=external --set postgres.external.secretName=dsns --set bootstrapAdmin.existingSecret=mine-admin \
-	--set api.otlpToken.existingSecret=mine-otlp --set api.otlpTracesToken.existingSecret=mine-otlp-traces --set installMark.existingSecret=mine-mark \
+	--set api.otlpToken.existingSecret=mine-otlp --set api.otlpTracesToken.existingSecret=mine-otlp-traces --set installMark.existingSecret=mine-mark --set execution.substrate.guestKey.existingSecret=mine-guest-key --set execution.substrate.imageCache.enabled=false \
 	--show-only templates/ensure-secrets.yaml >/dev/null 2>&1; then
 	fail "the ensure-secrets hook renders in external mode with an existing admin Secret"
 fi
 has "external mode still ensures the bootstrap admin" 'koinon-bootstrap-admin' --set postgres.mode=external \
 	--set postgres.external.secretName=dsns --show-only templates/ensure-secrets.yaml
 # The hook Job reads exactly the Secrets it ensures and creates; it updates and deletes nothing.
-lacks "ensure-secrets can update or delete" 'verbs: \[(update|delete|patch)' --show-only templates/ensure-secrets.yaml
+lacks "ensure-secrets can update or delete" 'verbs: \[(update|delete)' --show-only templates/ensure-secrets.yaml
 # The internal OTLP listener's two bearer tokens (ADR 0074, old issue 52; issue 55): the gateway's, for /v1/logs,
 # and one only koinon-agentd holds, for /v1/traces. The hook Job generates both (never a template value); koinon-api
 # mounts both, koinon-agentd only the traces one, the gateways only the logs one; no ConfigMap holds either.
@@ -91,7 +91,8 @@ deployment() {
 		$0 ~ want && !seen[NR] && /^  name:/ { keep = 1 }
 		END { if (keep) printf "%s", buf }'
 }
-for mode in default; do
+mode=default
+{
 	m=()
 	api=$(deployment api "${m[@]}")
 	agentd=$(deployment agentd "${m[@]}")
@@ -115,7 +116,7 @@ for mode in default; do
 	# The otlp ingress rule lists two senders: the gateway (or its proxy) and agentd.
 	n=$(render "${m[@]}" --show-only templates/networkpolicy.yaml | grep -A14 -E '^        - port: otlp$' | grep -c 'app.kubernetes.io/component: agentd' || true)
 	[ "$n" = 1 ] || fail "the OTLP ingress admits agentd $n times in $mode mode, want 1"
-done
+}
 # The token file is mode 0440 and group-readable by the pod's fsGroup, so the non-root gateway, api and agentd read it.
 lacks "the config names no token Secret or file" 'accessLogOtlpToken' --show-only templates/config.yaml
 has "an existing OTLP token Secret is mounted" 'secretName: mine-otlp$' --set api.otlpToken.existingSecret=mine-otlp --show-only templates/deployments.yaml

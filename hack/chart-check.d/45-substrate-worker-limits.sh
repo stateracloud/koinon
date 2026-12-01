@@ -4,14 +4,12 @@
 # Chart assertions: the LimitRange and the ResourceQuota of the Substrate worker namespace (issue #1161).
 # Sourced in order by hack/chart-check.sh; it uses that script's helpers (render, has, lacks, ...).
 
-wl=(--set execution.driver=substrate --set execution.substrate.controlAddress=api.ate-system.svc:443
+wl=(--set execution.substrate.controlAddress=api.ate-system.svc:443
 	--set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 --set execution.substrate.tokenAudience=ateapi
-	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev
-	--set sandboxObserver.enabled=false --set sandboxNetworkPolicy.enabled=false --set sandboxLimitRange.enabled=false)
+	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev )
 lim=(--show-only templates/substrate-workerlimits.yaml)
 
 # Nothing renders with the default driver.
-lacks "no worker LimitRange with the openshell driver" 'koinon-worker-(limits|quota)'
 # Both objects render in the worker namespace, with safe defaults.
 has "worker LimitRange" 'kind: LimitRange' "${wl[@]}" "${lim[@]}"
 has "worker ResourceQuota" 'kind: ResourceQuota' "${wl[@]}" "${lim[@]}"

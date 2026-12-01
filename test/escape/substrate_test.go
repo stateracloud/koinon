@@ -49,64 +49,6 @@ func jwtClaims(token string) map[string]any {
 	return c
 }
 
-// The Ed25519 actor token of the OpenShell driver, checked where it is minted. koinon-agentd mints it
-// for OpenShell sandboxes only (internal/cmd/koinonagentd/main.go, actortoken.NewMinter), and the
-// gateway checks it on the OpenShell path (actortoken.Verifier); Substrate does not use it
-// (actortoken.go, Verifier). These specs go when #1094 removes the OpenShell driver. The Substrate
-// actor JWT has its own specs in "Substrate identity tokens" below.
-var _ = Describe("OpenShell actor tokens", Label("escape", "openshell", "contract"), func() {
-	var minter *actortoken.Minter
-	var verifier *actortoken.Verifier
-
-	BeforeEach(func() {
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		minter, err = actortoken.NewMinter("koinon-escape", "k1", priv)
-		Expect(err).NotTo(HaveOccurred())
-		verifier, err = actortoken.NewVerifier("koinon-escape", map[string]ed25519.PublicKey{"k1": pub})
-		Expect(err).NotTo(HaveOccurred())
-	})
-
-	It("gives the actor token the gateway as its only audience and a lifetime of 300 to 3600 seconds", func() {
-		actor := actortoken.Actor{Org: "org-a", Agent: "agent-1", Run: "run-1"}
-		for _, ttl := range []time.Duration{0, actortoken.MinTTL, actortoken.MaxTTL} {
-			tok, err := minter.Mint(actor, ttl)
-			Expect(err).NotTo(HaveOccurred(), ttl.String())
-			c := jwtClaims(tok)
-			Expect(c["aud"]).To(Equal("koinon-gateway"), "the audience is the gateway alone, never the actor")
-			life := time.Duration(c["exp"].(float64)-c["iat"].(float64)) * time.Second
-			Expect(life).To(BeNumerically(">=", 300*time.Second))
-			Expect(life).To(BeNumerically("<=", 3600*time.Second))
-			claims, err := verifier.Verify(tok)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(claims.Actor).To(Equal(actor))
-		}
-		By("there is no way to mint a token outside the range")
-		for _, ttl := range []time.Duration{time.Second, actortoken.MinTTL - time.Second, actortoken.MaxTTL + time.Second, 24 * time.Hour} {
-			_, err := minter.Mint(actor, ttl)
-			Expect(err).To(MatchError(actortoken.ErrTTL), ttl.String())
-		}
-	})
-
-	It("refuses an actor token that is expired, or that another key signed", func() {
-		actor := actortoken.Actor{Org: "org-a", Agent: "agent-1"}
-		past := minter.WithClock(func() time.Time { return time.Now().Add(-2 * time.Hour) })
-		old, err := past.Mint(actor, actortoken.MinTTL)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = verifier.Verify(old)
-		Expect(err).To(MatchError(actortoken.ErrInvalid), "an expired token")
-
-		_, other, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		forger, err := actortoken.NewMinter("koinon-escape", "k1", other)
-		Expect(err).NotTo(HaveOccurred())
-		forged, err := forger.Mint(actor, 0)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = verifier.Verify(forged)
-		Expect(err).To(MatchError(actortoken.ErrInvalid), "a token under the id of a key it was not signed with")
-	})
-})
-
 // The identity tokens of Substrate, checked where they are verified. These specs need no cluster: they
 // pin the audiences and lifetimes that ADR 0120 sections 1.2 and 3.3 and its amendment of 2026-11-27
 // (issue #1489) give, so a change to either fails the escape suite, not only a unit test. The actor JWT
@@ -136,8 +78,8 @@ var _ = Describe("Substrate identity tokens", Label("escape", "substrate", "cont
 				}
 			}
 		}
-		By("a token with two audiences, or with the audience of the OpenShell token, is refused on every listener")
-		for _, auds := range [][]string{{actortoken.AudienceModel, actortoken.AudienceEgress}, {actortoken.Audience}, {}} {
+		By("a token with two audiences, or with an audience that is no listener's, is refused on every listener")
+		for _, auds := range [][]string{{actortoken.AudienceModel, actortoken.AudienceEgress}, {"koinon-gateway"}, {}} {
 			tok := iss.mint(iss.claims(auds, now, actortoken.DefaultTTL))
 			for _, l := range listeners {
 				_, err := iss.verifier(ctx, l, nil).Verify(tok)
@@ -254,7 +196,7 @@ func scanRootsGuest() []string {
 var denial = []any{"EACCES", "EPERM", "ENETUNREACH", "EHOSTUNREACH", "ECONNREFUSED", "ECONNRESET", "timeout", "gaierror"}
 
 // The driver-neutral threats of ADR 0025 and ADR 0120, on a Substrate sandbox of the tier under test.
-// Each mirrors a spec of "Agent sandbox" (sandbox_test.go); the OpenShell ones need providers and a
+// Each mirrors a spec of "Agent sandbox" (sandbox_test.go); the sandbox-package ones need providers and a
 // per-binary policy that Substrate does not have, so the threat is restated without them: on Substrate
 // egress is the gateway's, and a sandbox reaches nothing it was not given.
 var _ = Describe("Substrate sandbox", Label("escape", "substrate", "live"), Ordered, ContinueOnFailure, func() {
@@ -270,7 +212,7 @@ var _ = Describe("Substrate sandbox", Label("escape", "substrate", "live"), Orde
 	}
 
 	BeforeAll(func(ctx SpecContext) {
-		useSubstrate("the specs below are the Substrate restatement of the OpenShell ones")
+		useSubstrate("the specs below are the Substrate restatement of the ones of the sandbox suite")
 		name = probeSandbox
 	})
 

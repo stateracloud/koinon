@@ -3,7 +3,7 @@
 Koinon is an org-and-work layer for AI agents on Kubernetes: each org sets up its own agents,
 connections, providers and budgets, agents take work as tasks and run in isolated sandboxes, and the
 inbox shows people what needs them. Sandboxing, isolation and credential brokering are reused from
-NVIDIA OpenShell rather than built.
+Agent Substrate rather than built.
 
 ## Language
 
@@ -167,7 +167,7 @@ _Avoid_: Error type, error code, failure reason
 
 **Sandbox**:
 The isolated environment, one per agent, where the harness runs. It reaches the outside only through
-OpenShell's policy enforcement and the gateway, and never holds a real credential.
+Substrate's egress policy and the gateway, and never holds a real credential.
 _Avoid_: Container, pod, VM, box, environment
 
 **Isolation tier**:
@@ -199,20 +199,16 @@ _Avoid_: Unkillable sandbox, hung sandbox, zombie sandbox
 Uncommitted changes Koinon rescues from a sandbox before recreating it, pushed to a new branch only on approval.
 _Avoid_: WIP, stash, backup
 
-**Sandbox observer**:
-Koinon's read-only check that explains why a sandbox never became ready, such as an image that cannot be pulled or a crash loop.
-_Avoid_: Watcher, prober, diagnostics
-
-**OpenShell**:
-NVIDIA's sandbox runtime that Koinon reuses for sandbox lifecycle, isolation, network policy and credential placeholders.
-Its per-sandbox supervisor is the only way out of a sandbox.
-_Avoid_: Sandbox engine, executor
+**Substrate**:
+Agent Substrate, the sandbox runtime that Koinon reuses for sandbox lifecycle, isolation (gVisor or a microVM), egress policy and credential injection.
+It is the only execution driver (ADR 0119). Its per-actor egress policy is the only way out of a sandbox.
+_Avoid_: Sandbox engine, executor, OpenShell (the removed driver)
 
 ### Credentials and gateway
 
 **Gateway**:
 koinon-gateway, the one path from sandboxes to models and MCP servers: it holds the real keys, enforces spend limits and routes tool calls.
-_Avoid_: Proxy, LLM router, model gateway, MCP gateway, OpenShell gateway
+_Avoid_: Proxy, LLM router, model gateway, MCP gateway
 
 **Gateway behaviour suite**:
 The tests of what a running gateway does on the request path (key refusals, header handling, usage per format, which MCP messages the guard sees, budget stops), run against koinon-gateway. A gateway version is accepted only when it passes (ADR 0097).
@@ -221,14 +217,6 @@ _Avoid_: Conformance tests, gateway e2e, contract tests
 **Gateway key**:
 The key an agent's sandbox uses to call the gateway. It carries the agent's spend limits and is worthless outside the gateway.
 _Avoid_: Virtual key, agent API key, model key
-
-**Placeholder**:
-A stand-in credential value inside a sandbox, swapped for the real secret only on requests to allowed endpoints.
-_Avoid_: Fake key, dummy token, masked secret
-
-**Provider record**:
-OpenShell's stored credential for a sandbox, injected only for the endpoints a grant allows.
-_Avoid_: Provider (unqualified), credential provider
 
 ### Models
 
@@ -395,7 +383,7 @@ The install-wide audit log of platform actions that belong to no org, such as pl
 _Avoid_: Platform log, global audit log
 
 **Install mark**:
-The random token in the Secret `koinon-install-mark`, made once per deployment and not stored in Postgres. A hash of it labels every OpenShell object the install makes, and an install refuses objects with another mark, so a restore next to the live install cannot touch them (ADR 0106). The same hash also stamps API tokens and sessions (ADR 0110).
+The random token in the Secret `koinon-install-mark`, made once per deployment and not stored in Postgres. A hash of it labels every Substrate object the install makes, and an install refuses objects with another mark, so a restore next to the live install cannot touch them (ADR 0106). The same hash also stamps API tokens and sessions (ADR 0110).
 _Avoid_: Install ID (that one is in the database), namespace hash
 
 **Install binding**:

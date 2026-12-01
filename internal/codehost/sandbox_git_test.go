@@ -118,9 +118,6 @@ func mustAbs(p string) string {
 }
 
 var _ = Describe("git in a sandbox through the gateway's egress prefix", func() {
-	// A compact JWS shape; the gateway is a stand-in here, so the signature is not checked.
-	const token = "koinon_test.not-a-real.token"
-
 	type seen struct{ path, actor, auth string }
 	serve := func() (*httptest.Server, func() []seen) {
 		var mu sync.Mutex
@@ -137,72 +134,11 @@ var _ = Describe("git in a sandbox through the gateway's egress prefix", func() 
 		return srv, func() []seen { mu.Lock(); defer mu.Unlock(); return append([]seen(nil), got...) }
 	}
 
-	setup := func(gw string, withToken bool) (dir, cfgFile string) {
-		GinkgoHelper()
-		loc, err := githubType().Locate("https://ghes.example.test")
-		Expect(err).NotTo(HaveOccurred())
-		dir = GinkgoT().TempDir()
-		tokFile := filepath.Join(dir, "token.gitconfig")
-		if withToken {
-			b, ok := codehost.EgressTokenGitConfig(gw, token)
-			Expect(ok).To(BeTrue())
-			Expect(os.WriteFile(tokFile, b, 0o600)).To(Succeed())
-		}
-		rendered := string(codehost.GitConfig(loc, false)) + string(codehost.EgressGitConfig(gw, loc))
-		rendered = strings.ReplaceAll(rendered, codehost.SandboxEgressToken, tokFile)
-		rendered = strings.ReplaceAll(rendered, codehost.CredentialHelper, "!sh "+mustAbs(helperPath))
-		cfgFile = filepath.Join(dir, "config")
-		Expect(os.WriteFile(cfgFile, []byte(rendered), 0o600)).To(Succeed())
-		return dir, cfgFile
-	}
 	ls := func(dir, cfgFile, url string) ([]byte, error) {
 		c := gitenv.Command(context.Background(), dir, "", "ls-remote", url)
 		c.Env = gitenv.Env(dir, "GIT_CONFIG_GLOBAL="+cfgFile, "GITHUB_TOKEN=koinon_test_not-a-real-token")
 		return c.CombinedOutput()
 	}
-
-	It("sends the code host's URL to the gateway prefix with the actor token and no credential", func() {
-		testenv.Require(testenv.Binary("git"))
-		gw, got := serve()
-		dir, cfg := setup(gw.URL, true)
-		out, err := ls(dir, cfg, "https://ghes.example.test/acme/widgets.git")
-		Expect(err).NotTo(HaveOccurred(), string(out))
-		Expect(got()).To(ContainElement(seen{path: "/egress/ghes.example.test/acme/widgets.git/info/refs", actor: token}))
-	})
-
-	It("sends the token to the gateway prefix only", func() {
-		testenv.Require(testenv.Binary("git"))
-		gw, _ := serve()
-		other, got := serve()
-		dir, cfg := setup(gw.URL, true)
-		out, err := ls(dir, cfg, other.URL+"/acme/widgets.git")
-		Expect(err).NotTo(HaveOccurred(), string(out))
-		Expect(got()).NotTo(BeEmpty())
-		for _, s := range got() {
-			Expect(s.actor).To(BeEmpty())
-		}
-	})
-
-	It("still runs git without the token file, and then sends no token", func() {
-		testenv.Require(testenv.Binary("git"))
-		gw, got := serve()
-		dir, cfg := setup(gw.URL, false)
-		out, err := ls(dir, cfg, "https://ghes.example.test/acme/widgets.git")
-		Expect(err).NotTo(HaveOccurred(), string(out))
-		Expect(got()).To(ContainElement(seen{path: "/egress/ghes.example.test/acme/widgets.git/info/refs"}))
-	})
-
-	DescribeTable("refuses a token that could add a line or a header",
-		func(tok string) {
-			_, ok := codehost.EgressTokenGitConfig("http://gw:8081", tok)
-			Expect(ok).To(BeFalse())
-		},
-		Entry("empty", ""),
-		Entry("two parts", "a.b"),
-		Entry("a newline", "a.b.c\n[http]"),
-		Entry("a space", "a.b.c d"),
-		Entry("an empty part", "a..c"),
-	)
 
 	// Agent Substrate (issue #1386): the egress layer outside the guest adds the actor token, so the
 	// guest sends only the public placeholder and includes no token file.
@@ -224,7 +160,6 @@ var _ = Describe("git in a sandbox through the gateway's egress prefix", func() 
 			Expect(err).NotTo(HaveOccurred())
 			cfg := string(codehost.EgressPlaceholderGitConfig("http://gw:8081", loc))
 			Expect(cfg).NotTo(ContainSubstring("[include]"))
-			Expect(cfg).NotTo(ContainSubstring(codehost.SandboxEgressToken))
 			Expect(cfg).To(ContainSubstring("extraHeader = " + codehost.ActorTokenHeader + ": " + actortoken.Placeholder + "\n"))
 		})
 

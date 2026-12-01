@@ -3,7 +3,7 @@
 # shellcheck shell=bash disable=SC2154,SC2046,SC2206,SC2015
 # Chart assertions: the actor token of the egress listener on Substrate (ADR 0120, amendment of issue #1386, items 4,
 # 7 and 8). On substrate the gateway verifies the token that atenet-egress adds against Substrate's issuer; there is
-# no Ed25519 key, and only atenet-egress reaches the egress port. On openshell nothing changes (57-gateway-egress.sh).
+# no Ed25519 key, and only atenet-egress reaches the egress port.
 # Sourced in order by hack/chart-check.sh; it uses that script's helpers and wsub and docof of 44-substrate-worker.sh.
 
 aj=("${wsub[@]}" --set gateway.mcp.koinon.egress.enabled=true)
@@ -15,7 +15,7 @@ aj_np=(--show-only templates/networkpolicy.yaml)
 render "${aj[@]}" >"$out/substrate-actor-jwt.yaml"
 
 # The gateway: the Substrate verifier, one issuer from the values, the CA file.
-has "substrate: the gateway runs the Substrate verifier" '^            - --actor-token-verifier=substrate$' "${aj[@]}" "${aj_gw[@]}"
+has "substrate: the gateway checks the issuer's JWT" '^            - "--actor-jwt-issuer=' "${aj[@]}" "${aj_gw[@]}"
 has "substrate: the issuer is Substrate's installer default" '^            - "--actor-jwt-issuer=https://idp.ate-system.svc"$' "${aj[@]}" "${aj_gw[@]}"
 has "substrate: the gateway reads the issuer CA file" '^            - --actor-jwt-ca-file=/etc/koinon/substrate-idp-ca/ca.crt$' "${aj[@]}" "${aj_gw[@]}"
 has "substrate: the default issuer follows the Substrate namespace" '"--actor-jwt-issuer=https://idp.team-a.svc"$' "${aj[@]}" \
@@ -82,7 +82,7 @@ grep -Fq 'reach the gateway listeners' "$out/aj.err" || fail "substrate: the emp
 # the egress listener. The model and MCP paths must be koinon-gateway's, agents send model calls there, and only
 # atenet-egress reaches the listeners.
 for gw_tpl in gateway-koinon-mcp gateway-koinon-model; do
-	has "substrate without the listener: $gw_tpl runs the Substrate verifier" '^            - --actor-token-verifier=substrate$' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
+	has "substrate without the listener: $gw_tpl checks the issuer's JWT" '^            - "--actor-jwt-issuer=' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
 	has "substrate without the listener: $gw_tpl reads the issuer CA file" '^            - --actor-jwt-ca-file=/etc/koinon/substrate-idp-ca/ca.crt$' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
 	has "substrate without the listener: $gw_tpl mounts the issuer CA" '^            - name: substrate-idp-ca$' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
 	lacks "substrate without the listener: $gw_tpl has no Ed25519 setting" '--actor-token-issuer|actor-token-keys' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
@@ -104,7 +104,5 @@ for listener in koinon-mcp-gateway:mcp koinon-model-gateway:model; do
 	[ "$n" = 1 ] || fail "substrate: the ${listener##*:} port has $n namespace peers, want 1 (the atenet-egress pods)"
 done
 
-# openshell: the Ed25519 path as before, and none of the Substrate settings.
-lacks "openshell: no Substrate verifier" 'actor-token-verifier|actor-jwt|substrate-idp-ca' "${aj_os[@]}" "${aj_gw[@]}"
-has "openshell: the Ed25519 key directory stays" '^            - --actor-token-keys-dir=/etc/koinon/actor-token-keys$' "${aj_os[@]}" "${aj_gw[@]}"
-lacks "openshell: no issuer route and no atenet-egress fence" 'ate-idp-server|atenet-egress' "${aj_os[@]}" "${aj_np[@]}"
+# There is no verifier flag: koinon-gateway always checks the actor JWT (#1094 removed the Ed25519 verifier).
+lacks "no verifier flag" 'actor-token-verifier' "${aj_os[@]}" "${aj_gw[@]}"

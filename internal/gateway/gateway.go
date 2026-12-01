@@ -9,7 +9,7 @@
 // same State.
 //
 // Key material never enters a State. IssueKey returns it exactly once; the caller
-// stores it in a Kubernetes Secret (and the OpenShell provider record) and keeps
+// stores it in a Kubernetes Secret and keeps
 // only the [Key] record, which carries the hash.
 package gateway
 
@@ -261,7 +261,7 @@ type Key struct {
 }
 
 // IssuedKey is a new key with its material. Material must only be written to
-// a Kubernetes Secret or an OpenShell provider record, never logged.
+// a Kubernetes Secret, never logged.
 type IssuedKey struct {
 	Key
 	Material string

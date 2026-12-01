@@ -14,11 +14,11 @@ has "model gateway rollout keeps every pod until the new one is ready" 'maxUnava
 has "model gateway pods spread over nodes" 'topologyKey: kubernetes.io/hostname$' "${model[@]}" "${model_only[@]}"
 has "model gateway serves the model path only" '--mcp-path=false$' "${model[@]}" "${model_only[@]}"
 has "model gateway turns the model path on" '--model-path$' "${model[@]}" "${model_only[@]}"
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${model[@]}" --set gateway.model.koinon.replicas=1 >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set gateway.model.koinon.replicas=1 >/dev/null 2>&1; then
   fail "model gateway accepts one replica"
 fi
 for p in 15020 15021; do
-  if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${model[@]}" --set gateway.model.koinon.port=$p >/dev/null 2>&1; then
+  if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set gateway.model.koinon.port=$p >/dev/null 2>&1; then
     fail "model gateway accepts port $p, the fixed metrics or health port"
   fi
 done

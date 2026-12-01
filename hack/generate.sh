@@ -65,7 +65,7 @@ restore() {
 # Chain with && and record rc (not `if ! { ...; }`): under `set -e`, a failing command inside an
 # `if` test does not stop a brace group, so a later successful step would hide the failure.
 gen_rc=0
-# Substrate's ateapi.proto declares a MethodOptions extension at number 50000, the number of OpenShell's
+# Substrate's ateapi.proto declares a MethodOptions extension at number 50000, the number of the first driver's
 # authorization extension; two Go packages that register the same extension number panic at init, so no
 # binary could link both drivers (#1088). The vendored file stays unmodified: a copy with the one number
 # moved is what buf reads. The option is descriptor metadata of Substrate's own server, never on the wire.
@@ -78,7 +78,6 @@ prepare_substrate_proto() {
 			|| { echo "generate: the Substrate extension number patch no longer applies (hack/generate.sh)" >&2; return 1; }; }
 }
 buf generate \
-	&& buf generate --template buf.gen.openshell.yaml \
 	&& prepare_substrate_proto \
 	&& buf generate --template buf.gen.substrate.yaml "$substrate_proto" \
 	&& buf generate --template buf.gen.googleapis.yaml \

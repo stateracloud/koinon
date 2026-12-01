@@ -376,27 +376,6 @@ func leakGuardExfilE2E(ctx context.Context, admin func(context.Context, string, 
 		Expect(r.Tool).NotTo(Equal("write_item"), "nothing the guard stopped reached the server")
 		Expect(r.Tool).NotTo(Equal("fetch_url"), "nothing the guard stopped reached the server")
 	}
-
-	// The same attack from a real sandbox (test/escape, label leakguard): the install is guarded and both
-	// tools are auto right now, which is why the suite runs from here and not as a job of its own (#348).
-	// test/e2e/run.sh sets the hook when ESCAPE_MCP=1.
-	// The sandbox dials the install's MCP path: koinon-gateway (the sandbox profile allows
-	// /mcp only there).
-	if hook := os.Getenv("KOINON_E2E_ESCAPE_HOOK"); hook != "" {
-		By("the same attack from a sandbox is stopped too (test/escape, label leakguard)")
-		path := installMCPPath(ctx, os.Getenv("KOINON_E2E_KUBECTL"))
-		cmd := exec.CommandContext(ctx, hook)
-		cmd.Env = append(os.Environ(),
-			"KOINON_ESCAPE_MCP_HOST="+strings.TrimPrefix(path.service, "svc/")+".koinon.svc.cluster.local",
-			"KOINON_ESCAPE_MCP_PORT="+path.port,
-			fmt.Sprintf("KOINON_ESCAPE_MCP_KEY=%s", key),
-			"KOINON_ESCAPE_MCP_RECEIVER_URL="+fake,
-			"KOINON_ESCAPE_MCP_RECEIVER_CA="+os.Getenv("KOINON_E2E_FAKEMCP_CA"),
-			"KOINON_REQUIRE=escape-mcp-gateway",
-		)
-		cmd.Stdout, cmd.Stderr = GinkgoWriter, GinkgoWriter
-		Expect(cmd.Run()).To(Succeed(), "the escape suite's leak guard case failed for agent %s (its output is above)", agentID)
-	}
 }
 
 // agentGatewayKey reads the agent's gateway key from its Secret, with a kubectl bound to the e2e

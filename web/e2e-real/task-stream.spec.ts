@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import { signIn } from './session.ts'
 
 // W1 acceptance (old issue 50): create a task and watch the run in the browser, against the real
-// koinon-api, reconciler, agentd, Postgres, OpenShell (runc on kind) and the fake model server.
+// koinon-api, reconciler, agentd, Postgres, Agent Substrate (gVisor on kind) and the fake model server.
 // The only doubles are the ones in test/e2e/kind/fakes.yaml: the fake model (script
 // test/fakemodel/scripts/repo-helper.yaml) and the fake GitHub App API.
 

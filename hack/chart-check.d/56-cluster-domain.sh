@@ -21,4 +21,4 @@ n=$(render --show-only templates/deployments.yaml --set clusterDomain=corp.examp
 # The same value still builds the chart's own full Service names.
 has "clusterDomain builds the model gateway's full name" 'koinon-model-gateway\.koinon\.svc\.corp\.example' --set clusterDomain=corp.example
 # The schema refuses an empty value, so the binaries never see one from the chart.
-if render_raw --set clusterDomain= >/dev/null 2>&1; then fail "an empty clusterDomain must not render"; fi
+if render --set clusterDomain= >/dev/null 2>&1; then fail "an empty clusterDomain must not render"; fi

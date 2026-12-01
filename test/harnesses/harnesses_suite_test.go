@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package harnesses_test is the harness contract suite (ADR 0025, 0035; plan items F1–F3, E3). It
-// runs each harness image with Docker the way OpenShell runs it in a sandbox: an idle container
+// runs each harness image with Docker the way the execution layer runs it in a sandbox: an idle container
 // as UID 10001 with a read-only root file system and the home on a volume, and the harness
 // started with a non-TTY exec, speaking ACP on stdin and stdout through internal/acp. The
 // harness talks to an in-process fake model server and a minimal MCP server standing in for
 // agentgateway.
 //
-// Plain Docker has no OpenShell placeholder substitution, so the container gets a fake key
+// Plain Docker has no credential placeholder substitution, so the container gets a fake key
 // directly. No real key or paid model is ever used.
 //
 // The suite skips (testenv.Require) when Docker is unavailable and fails when a harness image is missing. Images are

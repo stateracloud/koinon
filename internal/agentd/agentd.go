@@ -4,7 +4,7 @@
 //
 // A [Pool] of workers claims runs from Postgres, takes ownership under a new epoch, waits
 // until koinon-reconciler reports the agent's sandbox ready in agent_sandboxes, execs the harness's ACP launch command through the execution
-// backend (OpenShell's non-TTY exec) and speaks ACP to the harness over the stream's stdin
+// backend (a non-TTY exec) and speaks ACP to the harness over the stream's stdin
 // and stdout:
 //
 //   - before the harness starts, the run's instructions are written to the sandbox
@@ -27,7 +27,7 @@
 // whose replayed history is not recorded again.
 //
 // agentd holds no credentials. The launch command carries only the gateway's URLs and the
-// model name; the harness's key is an OpenShell placeholder in the sandbox.
+// model name; the harness's key is a gateway key that only the gateway accepts.
 package agentd
 
 import (
@@ -51,14 +51,13 @@ import (
 	"github.com/stateracloud/koinon/internal/agentd/loopguard"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/runlimits"
 	"github.com/stateracloud/koinon/internal/safego"
 )
 
-// Backend is the part of [execution.Backend] agentd uses. agentd only execs: sandbox state
+// Backend is the part of [execution.Compute] agentd uses. agentd only execs: sandbox state
 // comes from koinon-reconciler through agent_sandboxes, and only the reconciler starts and
 // stops sandboxes.
 type Backend interface {
@@ -68,7 +67,7 @@ type Backend interface {
 	Upload(ctx context.Context, workspace, sandbox, destDir string, tar io.Reader) error
 }
 
-var _ Backend = execution.Backend(nil)
+var _ Backend = execution.Compute(nil)
 
 // Config configures a [Pool]. Zero durations and counts take the defaults below.
 type Config struct {
@@ -191,26 +190,14 @@ type Config struct {
 	// http://koinon-gateway.koinon.svc:8080. Harnesses get <GatewayURL>/v1 for models and
 	// <GatewayURL>/mcp for tools, unless MCPURL is set. Required; it must not carry credentials.
 	GatewayURL string
-	// ActorTokens, when set, sends git of every run whose agent has a code-host connection through
-	// the gateway's egress prefix at EgressURL (ADR 0097, #1086 part C2): agentd mints each run's
-	// actor identity token with it, outside the guest (actortoken.go). Nil keeps git on the
-	// execution driver's own egress.
-	ActorTokens *actortoken.Minter
-	// ActorIdentityOutside says the execution driver adds the actor identity outside the guest
-	// (Agent Substrate, issue #1386, ADR 0120 amendment of 2026-11-26): atenet-egress replaces the
-	// placeholder in the actor token header with the actor's own token. With an EgressURL, git of a
-	// run whose agent has a code-host connection then goes through the gateway's egress prefix, and
-	// agentd writes no token into the guest and needs no ActorTokens: the guest's git configuration
-	// sends only actortoken.Placeholder (codehost.EgressPlaceholderGitConfig). It excludes
-	// ActorTokens, and EgressURL must be http: the header is replaced only on the clear-text rule.
+	// ActorIdentityOutside says koinon-gateway knows the run's actor only from the State revision that holds it
+	// (issue #1489), so a run waits for that revision before the harness starts. koinon-agentd sets it. Unit
+	// tests that run without a gateway leave it off.
 	ActorIdentityOutside bool
 	// EgressURL is the gateway's egress listener as sandboxes reach it, for example
-	// http://koinon-mcp-gateway.koinon.svc:8081. Required with ActorTokens; it must not carry
+	// http://koinon-mcp-gateway.koinon.svc:8081. Empty: git keeps the driver's egress. It must be http and must not carry
 	// credentials, a path, a query or a fragment.
 	EgressURL string
-	// ActorTokenRefresh is how often a live run writes a new actor token. Default
-	// DefaultActorTokenRefresh; it must be under a third of the token's lifetime.
-	ActorTokenRefresh time.Duration
 	// MCPURL is the MCP URL harnesses get, as sandboxes reach it, for example
 	// http://koinon-mcp-gateway.koinon.svc:8080/mcp when koinon-gateway serves the agents' MCP path
 	// (gateway.mcp.driver=koinon, ADR 0097 decision 5). Empty: <GatewayURL>/mcp. It must not carry

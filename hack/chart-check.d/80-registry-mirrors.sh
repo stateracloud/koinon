@@ -12,16 +12,18 @@ image_refs() {
 		grep -Eo -- '([a-z0-9.-]+(:[0-9]+)?/)+[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+(@sha256:[a-f0-9]{64})?' | sort -u
 }
 pg=ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie@sha256:f7e00138159bb45d70b624ba25e446924cb3ed1bf366d13e936c3f81b914064e
+zot=ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
+aw=ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1
 # (a) nothing set: every reference is the upstream one, unchanged.
-want=$(printf '%s\n' "$pg" ghcr.io/nvidia/openshell/supervisor:0.1.7 ghcr.io/stateracloud/koinon/sandbox:0.0.0 \
+want=$(printf '%s\n' "$pg" "$zot" "$aw" ghcr.io/stateracloud/koinon/sandbox-substrate:0.0.0 \
 	ghcr.io/stateracloud/koinon/agentd:0.0.0 ghcr.io/stateracloud/koinon/api:0.0.0 ghcr.io/stateracloud/koinon/reconciler:0.0.0 \
 	ghcr.io/stateracloud/koinon/gateway:0.0.0 | sort -u)
 [[ $(image_refs) == "$want" ]] || fail "default image references changed: $(image_refs | tr '\n' ' ')"
 # The public repository's packages (#167): none of the old private-repository names may come back.
 image_refs | hit -E -- 'stateracloud/(koinon-|flavor-opencode)' && fail "an old package name is rendered: $(image_refs | tr '\n' ' ')"
 # (b) imageRegistry replaces every host and keeps path, tag and digest.
-want=$(printf '%s\n' "art.example.com/proxy/${pg#ghcr.io/}" art.example.com/proxy/nvidia/openshell/supervisor:0.1.7 \
-	art.example.com/proxy/stateracloud/koinon/sandbox:0.0.0 art.example.com/proxy/stateracloud/koinon/agentd:0.0.0 \
+want=$(printf '%s\n' "art.example.com/proxy/${pg#ghcr.io/}" "art.example.com/proxy/${zot#ghcr.io/}" "art.example.com/proxy/${aw#ghcr.io/}" \
+	art.example.com/proxy/stateracloud/koinon/sandbox-substrate:0.0.0 art.example.com/proxy/stateracloud/koinon/agentd:0.0.0 \
 	art.example.com/proxy/stateracloud/koinon/api:0.0.0 art.example.com/proxy/stateracloud/koinon/reconciler:0.0.0 \
 	art.example.com/proxy/stateracloud/koinon/gateway:0.0.0 | sort -u)
 [[ $(image_refs --set global.imageRegistry=art.example.com/proxy) == "$want" ]] ||
@@ -56,7 +58,7 @@ if render --set 'global.registryMirrors.ghcr\.io=https://art.example.com' >/dev/
 # NOTES warn when image.registry is customised next to a global mirror (helm install prints them; template does not).
 # Do not hide a helm failure with || true: that turned an unsupported helm into "missing NOTES" (#349).
 notes=""
-if ! notes=$("$HELM" install koinon "$CHART" -n koinon --dry-run=client "${OPENSHELL_ARGS[@]}" --set openshell.insecure=true --set "$ADDRESS" --set image.registry=quay.io/m --set global.imageRegistry=art.example.com 2>&1); then
+if ! notes=$("$HELM" install koinon "$CHART" -n koinon --dry-run=client --set execution.substrate.allowUnhardened=true --set image.registry=quay.io/m --set global.imageRegistry=art.example.com 2>&1); then
 	fail "helm install --dry-run=client for NOTES failed: $(head -1 <<<"$notes")"
 else
 	grep -q 'WARNING: image.registry is quay.io/m' <<<"$notes" || fail "no NOTES warning for image.registry with a global mirror"
@@ -65,30 +67,18 @@ fi
 has "image.registry is rewritten too" 'image: art.example.com/ghcr-remote/mine/api:0.0.0$' \
 	--set image.registry=quay.io/mine --set 'global.registryMirrors.quay\.io=art.example.com/ghcr-remote'
 has "an explicit image.registry stands without a mirror" 'image: quay.io/mine/api:0.0.0$' --set image.registry=quay.io/mine
-# (e) the default supervisor pin follows the mirror, so the admission policy admits the rewritten image; an explicit list is used as written.
-has "supervisor pin is rewritten" 'c.image in \["art.example.com/ghcr-remote/nvidia/openshell/supervisor:0.1.7"\]' \
-	--set 'global.registryMirrors.ghcr\.io=art.example.com/ghcr-remote'
-has "explicit supervisorImages are not rewritten" 'c.image in \["ghcr.io/nvidia/openshell/supervisor:0.1.6"\]' \
-	--set global.imageRegistry=art.example.com/proxy --set 'sandboxPolicy.supervisorImages={ghcr.io/nvidia/openshell/supervisor:0.1.6}'
-has "preflight is told the supervisor pin" '--supervisor-images=art.example.com/proxy/nvidia/openshell/supervisor:0.1.7' --set global.imageRegistry=art.example.com/proxy
-lacks "no supervisor pin to check when the policy is off" '--supervisor-images' --set sandboxPolicy.enabled=false --set sandboxObserver.enabled=false --set sandboxNetworkPolicy.enabled=false --set sandboxLimitRange.enabled=false
 # (d) pull secrets: strings and {name} maps, de-duplicated, on every pod-bearing object.
 pull_args=(--set 'global.imagePullSecrets[0]=regcred' --set 'global.imagePullSecrets[1].name=other' --set 'global.imagePullSecrets[2].name=regcred')
 rendered=$(render "${pull_args[@]}")
 pods=$(grep -cE '^ *(containers|initContainers):' <<<"$rendered" || true)
 withsecrets=$(grep -cE '^ +imagePullSecrets:$' <<<"$rendered" || true)
-# Deployments (api, reconciler, agentd, gateway, mcp-gateway), the migrate, migrate-grants (cnpg mode, ADR 0100),
-# ensure-secrets, preflight, restore-release-check and gateway key Jobs: 11 pod specs; the CNPG Cluster has its own
+# Deployments, the Substrate worker pool, image cache and provisioner pods, and the hook Jobs: 14 pod specs; the CNPG Cluster has its own
 # imagePullSecrets (spec level).
-[[ $withsecrets == 12 ]] || fail "imagePullSecrets on $withsecrets objects, want 12 (11 pod specs and the CNPG Cluster); pod specs: $pods"
-[[ $(grep -c -- '- name: regcred$' <<<"$rendered") == 12 ]] || fail "regcred must appear once per object, de-duplicated within the list"
+[[ $withsecrets == 15 ]] || fail "imagePullSecrets on $withsecrets objects, want 15 (14 pod specs and the CNPG Cluster); pod specs: $pods"
+[[ $(grep -c -- '- name: regcred$' <<<"$rendered") == 16 ]] || fail "regcred must appear once per object (14 pod specs, the CNPG Cluster and the ServiceAccount of the worker pool), de-duplicated within the list"
 has "pull secrets reach the preflight probe pods" '--probe-image-pull-secrets=regcred,other$' "${pull_args[@]}"
 # The removed top-level list fails the render and names the replacement (issue 1024); it is not silently ignored.
 if res=$(render --set 'imagePullSecrets[0].name=old' 2>&1); then fail "the removed top-level imagePullSecrets must fail the render"
 elif ! grep -Fq 'move its entries to global.imagePullSecrets' <<<"$res"; then fail "the top-level imagePullSecrets failure must name global.imagePullSecrets"; fi
 lacks "no imagePullSecrets without any" 'imagePullSecrets:'
-has "the preflight expects sandbox pull secrets with a pull secret" '--expect-sandbox-pull-secrets' --set 'global.imagePullSecrets[0]=x'
-has "the preflight expects sandbox pull secrets with a mirror" '--expect-sandbox-pull-secrets' --set global.imageRegistry=art.example.com
-lacks "the preflight expects none by default" '--expect-sandbox-pull-secrets'
-has "the preflight may read OpenShell's gateway ConfigMap, by name" 'resourceNames: \[openshell-config\]'
 

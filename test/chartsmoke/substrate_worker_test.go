@@ -122,18 +122,11 @@ var _ = Describe("substrate worker namespace", func() {
 		pre := helmRenderWith(ctx, values, showOnly("templates/preflight.yaml")...)
 		Expect(pre.Jobs).To(HaveLen(1))
 		args := pre.Jobs[0].Spec.Template.Spec.Containers[0].Args
-		Expect(args).To(ContainElements("preflight", "--driver=substrate", "--substrate-namespace=ate-system",
-			"--substrate-worker-namespace=ate-workers", "--substrate-probes=false", "--seccomp-probe=false"))
+		Expect(args).To(ContainElements("preflight", "--substrate-namespace=ate-system",
+			"--substrate-worker-namespace=ate-workers", "--substrate-probes=false"))
+		Expect(args).NotTo(ContainElement(HavePrefix("--driver")))
 		Expect(args).NotTo(ContainElement(HavePrefix("--openshell-address")))
 		Expect(args).NotTo(ContainElement(HavePrefix("--runtime-class")))
-	})
-
-	It("renders no WorkerPool with the OpenShell driver", func(ctx SpecContext) {
-		r := helmRenderWith(ctx, filepath.Join(chartDir, "ci", "external-standalone-values.yaml"), append([]string{
-			"--set", "execution.driver=openshell", "--set", "sandboxObserver.enabled=true", "--set", "sandboxNetworkPolicy.enabled=true",
-			"--set", "sandboxLimitRange.enabled=true", "--set", "openshell.insecure=true", "--set", "openshell.address=openshell.openshell.svc:8080",
-		}, externalDatabase...)...)
-		Expect(r.Ignored).NotTo(HaveKey("WorkerPool"))
 	})
 
 	// The default WorkerPool (issue #1089): the chart makes it with the Substrate driver, on by default. Its worker
@@ -148,7 +141,7 @@ var _ = Describe("substrate worker namespace", func() {
 		pools := workerPools(ctx, values, externalDatabase...)
 		Expect(pools).To(HaveLen(1))
 		// The label that the substrate driver selects workers on, with the runtime class of the sandboxes
-		// (openshell.runtimeClassName, default kata). Substrate copies the WorkerPool labels to its workers.
+		// (execution.runtimeClassName, default kata). Substrate copies the WorkerPool labels to its workers.
 		Expect(pools[0]["metadata"]).To(HaveKeyWithValue("labels", HaveKeyWithValue(substrate.RuntimeClassSelector, "kata")))
 		spec := pools[0]["spec"].(map[string]any)
 		Expect(spec["workerImage"]).To(Equal(preflight.SubstratePinnedImageRepo + "/ateworker-gvisor:" + preflight.SubstratePinnedVersion))

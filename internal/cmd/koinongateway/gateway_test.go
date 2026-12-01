@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	"google.golang.org/protobuf/proto"
 
@@ -37,6 +39,17 @@ func TestKoinonGateway(t *testing.T) {
 	RunSpecs(t, "koinon-gateway")
 }
 
+// suiteCA is a CA bundle for the actor JWT issuer, which no server answers for: these specs never send a token.
+var suiteCA string
+
+var _ = BeforeSuite(func() { suiteCA = writeSubstrateCA() })
+
+// checkWithJWT is cli.Check with the actor JWT flags that every koinon-gateway needs (issue #1489).
+func checkWithJWT(cmd *cobra.Command, args []string, env map[string]string) error {
+	args = append(slices.Clone(args), "--actor-jwt-issuer", actorIssuer, "--actor-jwt-ca-file", suiteCA)
+	return cli.Check(cmd, args, env)
+}
+
 const (
 	stateURL = "http://koinon-api.koinon.svc:4318"
 	// Obviously fake: the gitleaks rules never match it.
@@ -52,8 +65,8 @@ var _ = Describe("koinon-gateway's startup", func() {
 	})
 
 	It("starts with the State stream URL and token file, from flags or the environment", func() {
-		Expect(cli.Check(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile}, nil)).To(Succeed())
-		Expect(cli.Check(NewRootCommand(), []string{}, map[string]string{
+		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile}, nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), []string{}, map[string]string{
 			"KOINON_STATE_URL": stateURL, "KOINON_STATE_TOKEN_FILE": tokenFile, "POD_NAME": "koinon-gateway-0",
 		})).To(Succeed())
 	})
@@ -67,7 +80,7 @@ var _ = Describe("koinon-gateway's startup", func() {
 			if missing != "state-token-file" {
 				args = append(args, "--state-token-file", tokenFile)
 			}
-			err := cli.Check(NewRootCommand(), args, nil)
+			err := checkWithJWT(NewRootCommand(), args, nil)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(missing))
 		}
@@ -75,34 +88,34 @@ var _ = Describe("koinon-gateway's startup", func() {
 
 	It("refuses a State URL that is not http(s) with a host, and a drain of no time", func() {
 		for _, bad := range []string{"koinon-api:4318", "ftp://koinon-api", "http://", "http://u:p@koinon-api"} {
-			Expect(cli.Check(NewRootCommand(), []string{"--state-url", bad, "--state-token-file", tokenFile}, nil)).NotTo(Succeed(), bad)
+			Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", bad, "--state-token-file", tokenFile}, nil)).NotTo(Succeed(), bad)
 		}
-		Expect(cli.Check(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--drain-timeout", "0s"}, nil)).NotTo(Succeed())
-		Expect(cli.Check(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--shutdown-delay", "-1s"}, nil)).NotTo(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--drain-timeout", "0s"}, nil)).NotTo(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--shutdown-delay", "-1s"}, nil)).NotTo(Succeed())
 	})
 
 	It("refuses a drain shorter than twice the MCP call timeout, and accepts it on a model-only pod", func() {
 		base := []string{"--state-url", stateURL, "--state-token-file", tokenFile}
-		err := cli.Check(NewRootCommand(), append(base, "--drain-timeout", "3m"), nil)
+		err := checkWithJWT(NewRootCommand(), append(base, "--drain-timeout", "3m"), nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("call timeout twice"))
-		Expect(cli.Check(NewRootCommand(), append(base, "--drain-timeout", "4m"), nil)).To(Succeed())
-		Expect(cli.Check(NewRootCommand(), base, nil)).To(Succeed(), "the default drain covers a call")
+		Expect(checkWithJWT(NewRootCommand(), append(base, "--drain-timeout", "4m"), nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), base, nil)).To(Succeed(), "the default drain covers a call")
 		model := append(base, "--mcp-path=false", "--model-path", "--drain-timeout", "30s")
-		Expect(cli.Check(NewRootCommand(), model, nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), model, nil)).To(Succeed())
 	})
 
 	It("takes the guard's database login from --database-url-file, and refuses an empty or missing file before it serves anything", func() {
 		dsn := filepath.Join(GinkgoT().TempDir(), "dsn")
 		Expect(os.WriteFile(dsn, []byte("postgres://koinon_gateway@db.example/koinon\n"), 0o600)).To(Succeed())
-		Expect(cli.Check(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--database-url-file", dsn}, nil)).To(Succeed())
-		Expect(cli.Check(NewRootCommand(), []string{}, map[string]string{
+		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--database-url-file", dsn}, nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), []string{}, map[string]string{
 			"KOINON_STATE_URL": stateURL, "KOINON_STATE_TOKEN_FILE": tokenFile, "KOINON_DATABASE_URL_FILE": dsn,
 		})).To(Succeed())
 		empty := filepath.Join(GinkgoT().TempDir(), "empty")
 		Expect(os.WriteFile(empty, []byte("\n"), 0o600)).To(Succeed())
 		for _, f := range []string{empty, filepath.Join(GinkgoT().TempDir(), "absent")} {
-			err := run(context.Background(), config{stateURL: stateURL, stateTokenFile: tokenFile, databaseURLFile: f, listenAddr: "127.0.0.1:0", drain: time.Second})
+			err := run(context.Background(), config{actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA, stateURL: stateURL, stateTokenFile: tokenFile, databaseURLFile: f, listenAddr: "127.0.0.1:0", drain: time.Second})
 			Expect(err).To(HaveOccurred())
 		}
 	})
@@ -111,7 +124,7 @@ var _ = Describe("koinon-gateway's startup", func() {
 		empty := filepath.Join(GinkgoT().TempDir(), "empty")
 		Expect(os.WriteFile(empty, []byte("\n"), 0o600)).To(Succeed())
 		for _, f := range []string{empty, filepath.Join(GinkgoT().TempDir(), "absent")} {
-			err := run(context.Background(), config{mcpPath: true, stateURL: stateURL, stateTokenFile: f, listenAddr: "127.0.0.1:0", drain: time.Second})
+			err := run(context.Background(), config{actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA, mcpPath: true, stateURL: stateURL, stateTokenFile: f, listenAddr: "127.0.0.1:0", drain: time.Second})
 			Expect(err).To(HaveOccurred())
 		}
 	})
@@ -192,6 +205,7 @@ var _ = Describe("koinon-gateway, served", func() {
 		tokenFile := filepath.Join(GinkgoT().TempDir(), "token")
 		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 		cfg := config{
+			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
 			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, mcpPath: true,
 			podName: "koinon-gateway-0", drain: 5 * time.Second, shutdownDelay: 600 * time.Millisecond,
 		}
@@ -247,6 +261,7 @@ var _ = Describe("koinon-gateway, restore hold", func() {
 		tokenFile := filepath.Join(GinkgoT().TempDir(), "token")
 		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 		cfg := config{
+			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
 			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, mcpPath: true,
 			restoreHold: true, podName: "koinon-gateway-2", drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		}
@@ -332,6 +347,7 @@ var _ = Describe("koinon-gateway, model path", func() {
 		tokenFile := filepath.Join(GinkgoT().TempDir(), "token")
 		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 		cfg := config{
+			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
 			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, modelPath: true, mcpPath: false,
 			podName: "koinon-gateway-1", drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		}

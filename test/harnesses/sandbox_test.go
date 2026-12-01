@@ -22,10 +22,10 @@ import (
 	"github.com/stateracloud/koinon/internal/acp"
 )
 
-// sandboxUID is the user OpenShell runs sandbox processes as (spike steps 1 and 8).
+// sandboxUID is the user the execution layer runs sandbox processes as (spike steps 1 and 8).
 const sandboxUID = "10001:10001"
 
-// sandbox is a Docker stand-in for an OpenShell sandbox: an idle container whose processes
+// sandbox is a Docker stand-in for a sandbox: an idle container whose processes
 // are started with exec, a read-only root file system, and the home (/sandbox) on a named
 // volume that outlives the container, like the agent's PVC.
 type sandbox struct {
@@ -54,8 +54,8 @@ func (s *sandbox) start(ctx context.Context) {
 		// Reaches the in-process servers; host-gateway also works on Linux runners.
 		"--add-host", "host.docker.internal:host-gateway",
 		"--entrypoint", "/bin/sleep",
-		// Tells koinon-agentd's sweep that PID 1 (sleep) is the main process, as the OpenShell
-		// supervisor's first child is in a real sandbox (internal/agentd/sweep.sh).
+		// Tells koinon-agentd's sweep that PID 1 (sleep) is the main process, as the guest launcher's
+		// child is in a real sandbox (internal/agentd/sweep.sh).
 		"--env", "KOINON_SANDBOX_STANDIN=1",
 	}
 	for _, e := range s.env {
@@ -107,7 +107,7 @@ func (s *sandbox) write(ctx context.Context, path, content string) {
 	s.run(ctx, "sh", "-c", `mkdir -p "$(dirname "$1")" && printf '%s' "$2" > "$1"`, "sh", path, content)
 }
 
-// harness starts cmd with a non-TTY exec, as koinon-agentd does through OpenShell, and
+// harness starts cmd with a non-TTY exec, as koinon-agentd does through the execution layer, and
 // connects an ACP client to its stdin and stdout.
 func (s *sandbox) harness(ctx context.Context, workdir string, cmd []string) *harness {
 	args := append([]string{"exec", "--interactive", "--workdir", workdir, s.name}, cmd...)

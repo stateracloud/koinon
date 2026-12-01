@@ -288,7 +288,7 @@ With `execution.driver: substrate`, the chart's pre-install and pre-upgrade hook
 - `atenet-router` does not allow the atenet client.
 
 It also runs the NetworkPolicy probe in the release namespace when `preflight.networkPolicyProbe.enabled` is
-true, as with the OpenShell driver.
+true.
 
 The hook does not run the probe pods (issuer, node devices, user namespaces, `/var/lib/ate` filesystem). These pods need a probe namespace
 with Pod Security `privileged`, and a hook must not create a namespace. The hook reports these four checks as
@@ -669,7 +669,7 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   idle cost), with limits of 4 CPU and 8704Mi (8.5Gi). The pool needs one node that runs the gvisor class: the node
   scheduler reserves the requests, and the largest sandbox needs 4 CPU and 8.5Gi free on that node. Change the size
   with `workerPool.replicas` and `workerPool.resources` (see "Worker capacity" below). The pool carries the label
-  `koinon.dev/runtime-class` with `openshell.runtimeClassName` (default `kata`): the reconciler gives this runtime class
+  `koinon.dev/runtime-class` with `execution.runtimeClassName` (default `kata`): the reconciler gives this runtime class
   to every sandbox. Substrate copies the label to the workers, and the substrate driver puts each sandbox only on a
   worker with the runtime class of the sandbox. Map that class to a tier in `execution.substrate.runtimeClassTiers`.
   `defaultTier` does not apply to a sandbox that names a class, so with `defaultTier` only, every command in the

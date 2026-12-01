@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # koinon-gateway serves the MCP path (ADR 0097, issue #278).
-openshell:
-  address: openshell.openshell.svc:8080
-  insecure: true
 postgres:
   mode: external
   external:
@@ -29,7 +26,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

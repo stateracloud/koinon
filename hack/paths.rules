@@ -95,7 +95,7 @@ job tidy ^hack/tools/buf/go\.(mod|sum)$
 # starts to call a vulnerable symbol of a module already required, or of the standard library) and a new
 # advisory are caught by the nightly run, up to one day later. The rules are explicit although `everything`
 # also turns every job on for go.mod and go.sum: hack/paths-test.sh checks the rule itself, so narrowing it
-# is seen. The nested modules of hack/spike/ are deliberately not scanned (the anchors keep them out).
+# is seen. Nested modules are deliberately not scanned (the anchors keep them out).
 # A change of the check itself runs it: the script, the nightly workflow and the tool pin. hack/versions.env
 # is a path of many pull requests (every tool bump); that cost is accepted, one govulncheck run of about a
 # minute. A change to ci.yml, the Makefile, the setup-go-cache action or these rules runs it through
@@ -150,11 +150,11 @@ job web ^hack/(playwright-image\.env|playwright-image\.sh)$
 
 # --- generate: every input and output of `make generate` ------------------------------------------
 # hack/ci-changes-test.sh derives them from the Makefile and the generator configs and fails when
-# one is missing here: the protos and the vendored OpenShell and Substrate protos, the OpenAPI
+# one is missing here: the protos and the vendored Substrate protos, the OpenAPI
 # spec and its config, the sqlc inputs, the buf and sqlc configs, protoc-gen-es (web/package.json,
 # its lockfile) and the outputs.
 # hack/generate.sh is the body of `make generate` (#349): a wrapper-only edit must still run the job.
-job generate ^(api/proto/|third_party/openshell/proto/|third_party/substrate/proto/|api/admin/v1/(openapi|oapi-codegen)\.yaml$|internal/adminapi/api\.gen\.go$|internal/db/(queries|migrations|store)/|internal/audit/internal/auditstore/|sqlc\.yaml|buf\.|internal/gen/|web/src/gen/|docs/reference/proto/|cmd/protoc-gen-koinon-doc/|web/package\.json$|web/pnpm-lock\.yaml$|hack/generate\.sh$|hack/buf\.sh$|hack/tools/buf/|hack/cmd/generatecheck/)
+job generate ^(api/proto/|third_party/substrate/proto/|api/admin/v1/(openapi|oapi-codegen)\.yaml$|internal/adminapi/api\.gen\.go$|internal/db/(queries|migrations|store)/|internal/audit/internal/auditstore/|sqlc\.yaml|buf\.|internal/gen/|web/src/gen/|docs/reference/proto/|cmd/protoc-gen-koinon-doc/|web/package\.json$|web/pnpm-lock\.yaml$|hack/generate\.sh$|hack/buf\.sh$|hack/tools/buf/|hack/cmd/generatecheck/)
 
 # --- chart: chart-check.sh sources hack/versions.env and every hack/chart-check.d/*.sh -----------
 job chart ^(charts/|hack/chart-check\.sh|hack/chart-check\.d/|hack/chartlint/|hack/cmd/vapcheck/|hack/cmd/chartdigest/|hack/versions\.env$)
@@ -180,7 +180,7 @@ except chartsmoke ^(cmd|internal|connectors|api|pricing|web)/.*_test\.go$
 job escape ^(charts/|test/escape/|internal/testing/testenv/)
 
 # --- harnesses: the suite's Go imports are added by hack/ci-changes.sh (go list graph) ----------------
-job harnesses ^(harnesses/|internal/(agentd|harness|acp)/|test/harnesses/|hack/harness-tag\.sh|hack/release-harness\.sh|hack/probe-tag\.sh|hack/spike/probe/|templates/)
+job harnesses ^(harnesses/|internal/(agentd|harness|acp)/|test/harnesses/|hack/harness-tag\.sh|hack/release-harness\.sh|templates/)
 
 # --- opencodeplugin: tsc and node --test of Koinon's OpenCode plugins' CI-only dev project ----------
 # (ADR 0093 decision 4). A change under harnesses/opencode/plugins/ also matches `job harnesses` above
@@ -264,7 +264,7 @@ script-check - inputs=guard hack/agentsmd-lint.sh
 script-check - inputs=guard hack/golangci-lint-test.sh
 script-check - inputs=hack/adr-lint.sh,hack/gate-reuse-lib.sh,hack/paths-lib.sh,hack/paths.rules,hack/preflight-stop-test.sh,hack/preflight.sh,hack/versions.env hack/preflight-stop-test.sh
 script-check - inputs=hack/e2e-decide-test.sh,hack/e2e-decide.sh hack/e2e-decide-test.sh
-script-check - inputs=hack/kind-registry-test.sh,test/drill/run.sh,test/e2e/escape-openshell.sh,test/e2e/kind/images.sh,test/e2e/kind/registry.sh,test/e2e/run.sh hack/kind-registry-test.sh
+script-check - inputs=hack/kind-registry-test.sh,test/drill/run.sh,test/e2e/kind/images.sh,test/e2e/kind/registry.sh,test/e2e/run.sh hack/kind-registry-test.sh
 script-check - inputs=hack/drill-issue-test.sh,hack/drill-issue.sh hack/drill-issue-test.sh
 script-check - inputs=hack/drill-sweep-test.sh,test/drill/sweep.sh hack/drill-sweep-test.sh
 script-check - inputs=go.mod,hack/drill-run-test.sh,test/drill/run.sh,test/drill/sweep.sh,test/drill/topctx/,test/drill/topology/,test/e2e/kind/imagerepo.sh,test/e2e/kind/down.sh,test/drill/topology.go hack/drill-run-test.sh
@@ -383,10 +383,6 @@ e2e-needed - ^release/versions\.yaml$
 # is Markdown, and the e2e's own test files are the e2e, not "Go tests outside it".
 # The driver, run.sh, kind/ (up.sh, fakes, values).
 e2e-forced - ^test/e2e/
-# run.sh calls test/escape/kind.sh through test/e2e/escape-openshell.sh and escape-mcp.sh.
-e2e-forced - ^test/escape/
-# The probe image kind.sh pulls or builds, and the tag it is pulled under (#482).
-e2e-forced - ^hack/(spike/probe/|probe-tag\.sh$)
 e2e-forced - ^\.github/workflows/e2e-kind\.yml$
 # Agent prompts and instructions may be Markdown.
 e2e-forced - ^harnesses/.*\.md$

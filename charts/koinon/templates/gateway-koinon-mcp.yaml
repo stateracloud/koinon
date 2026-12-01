@@ -156,10 +156,6 @@ spec:
             {{- if $egress }}
             # The egress listener (#1086 part C2): the forge routes of the State stream, behind the actor token.
             - --egress-addr=:{{ int $eg.port }}
-            {{- if include "koinon.ed25519ActorToken" . }}
-            - {{ printf "--actor-token-issuer=%s" $eg.actorToken.issuer | quote }}
-            - --actor-token-keys-dir=/etc/koinon/actor-token-keys
-            {{- end }}
             {{- with concat (.Values.egress.allowedInternalHosts | default list) (.Values.providers.allowedInternalHosts | default list) | uniq }}
             - --egress-allowed-hosts={{ join "," . }}
             {{- end }}
@@ -230,12 +226,6 @@ spec:
             {{- include "koinon.dbVolumeMount" . | nindent 12 }}
             {{- include "koinon.otlpTokenVolumeMount" . | nindent 12 }}
             {{- if $egress }}
-            {{- if include "koinon.ed25519ActorToken" . }}
-            # The public actor token key only, as <key id>.pub: the gateway verifies, it cannot sign.
-            - name: actor-token-keys
-              mountPath: /etc/koinon/actor-token-keys
-              readOnly: true
-            {{- end }}
             {{- if $eg.caBundle }}
             - name: egress-ca
               mountPath: /etc/koinon/egress-ca
@@ -283,15 +273,6 @@ spec:
         {{- include "koinon.dbVolume" . | nindent 8 }}
         {{- include "koinon.otlpTokenVolume" . | nindent 8 }}
         {{- if $egress }}
-        {{- if include "koinon.ed25519ActorToken" . }}
-        - name: actor-token-keys
-          secret:
-            secretName: {{ include "koinon.actorTokenKeyName" . }}
-            defaultMode: 0444
-            items:
-              - key: public.pem
-                path: {{ $eg.actorToken.keyId }}.pub
-        {{- end }}
         {{- if $eg.caBundle }}
         - name: egress-ca
           configMap:

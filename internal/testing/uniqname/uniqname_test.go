@@ -40,8 +40,8 @@ func TestNameShape(t *testing.T) {
 	if !strings.HasPrefix(a, "kesa-") {
 		t.Fatalf("name %q lacks the prefix", a)
 	}
-	// "kesag-" (6) plus at most 11 digits must fit the 19 characters of an OpenShell sandbox name.
+	// "kesag-" (6) plus at most 11 digits must fit the 19 characters of a sandbox name.
 	if n := len(uniqname.Name("kesag")); n > 19 {
-		t.Fatalf("name of %d characters is above the OpenShell limit of 19", n)
+		t.Fatalf("name of %d characters is above the sandbox name limit of 19", n)
 	}
 }

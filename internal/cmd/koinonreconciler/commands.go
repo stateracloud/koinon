@@ -15,7 +15,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/cli"
-	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/metrics"
 	"github.com/stateracloud/koinon/internal/reconciler"
@@ -35,12 +34,12 @@ func newRootCommand(run func(context.Context, config) error) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "koinon-reconciler",
 		Short: "Koinon's reconciler",
-		Long: "koinon-reconciler renders agents into OpenShell sandboxes, provider records and koinon-gateway keys (serve, " +
+		Long: "koinon-reconciler renders agents into Agent Substrate sandboxes and koinon-gateway keys (serve, " +
 			"also what runs without a subcommand).\n\n" +
 			"Settings come from the chart's config file (--config, KOINON_CONFIG) and can be overridden by flags; every flag " +
 			"can also be set by an environment variable: KOINON_ plus the flag name in upper case with dashes as underscores " +
 			"(--idle-timeout is KOINON_IDLE_TIMEOUT). Secrets are never flags: the database password comes from PGPASSWORD, " +
-			"the OpenShell client certificate from files.",
+			"the Substrate credentials from files.",
 	}
 	v := cli.NewViper()
 	cli.ConfigFile(root, v)
@@ -54,7 +53,6 @@ func newRootCommand(run func(context.Context, config) error) *cobra.Command {
 // configKeys maps a flag to its key in the chart's config.yaml (charts/koinon/templates/config.yaml).
 // A flag that is not here is not in the file.
 var configKeys = map[string]string{ //nolint:gosec // flag and config key names, not credentials
-	"execution-driver":                   "execution.driver",
 	"substrate-control-address":          "execution.substrate.controlAddress",
 	"substrate-router-address":           "execution.substrate.routerAddress",
 	"substrate-ca-file":                  "execution.substrate.caFile",
@@ -78,19 +76,7 @@ var configKeys = map[string]string{ //nolint:gosec // flag and config key names,
 	"substrate-snapshot-bucket":          "execution.substrate.snapshotStore.bucket",
 	"substrate-snapshot-access-key-file": "execution.substrate.snapshotStore.accessKeyFile",
 	"substrate-snapshot-secret-key-file": "execution.substrate.snapshotStore.secretKeyFile",
-	"openshell-address":                  "openshell.address",
-	"openshell-tls-dir":                  "openshell.tls",
-	"runtime-class":                      "openshell.runtimeClassName",
-	"openshell-gateway-id":               "openshell.gatewayId",
-	"openshell-config-namespace":         "openshell.gatewayConfig.namespace",
-	"openshell-config-map":               "openshell.gatewayConfig.configMap",
-	"sandbox-observer":                   "sandboxObserver.enabled",
-	"sandbox-observer-cluster-role":      "sandboxObserver.clusterRole",
-	"sandbox-observer-service-account":   "sandboxObserver.serviceAccount",
-	"sandbox-network-policy":             "sandboxNetworkPolicy.enabled",
-	"sandbox-network-policy-name":        "sandboxNetworkPolicy.name",
-	"sandbox-limit-range":                "sandboxLimitRange.enabled",
-	"sandbox-limit-range-name":           "sandboxLimitRange.name",
+	"runtime-class":                      "execution.runtimeClassName",
 	"gateway-url":                        "gateway.url",
 	"gateway-mcp-url":                    "gateway.mcpUrl",
 	"gateway-model-url":                  "gateway.modelUrl",
@@ -154,13 +140,8 @@ func newServeCommand(v *viper.Viper, run func(context.Context, config) error) *c
 // finish applies the defaults that depend on other settings, reads the config file's sections that
 // are not flags, and checks the rules between settings. The flags are resolved already.
 func (c *config) finish(v *viper.Viper) error {
-	// An empty value (the chart renders an unset one that way) takes the default.
-	orDefault(&c.openshellGateway, execution.DefaultGatewayID)
-	// An empty value (the chart renders an unset one that way) takes the default driver.
-	orDefault(&c.execution.Driver, cli.DriverSubstrate)
-	c.execution.OpenShell = cli.OpenShell{Address: c.openshellAddress, TLSDir: c.openshellTLSDir}
 	c.execution.Owner = c.installMark
-	if err := c.execution.Validate(c.openshellAddress); err != nil {
+	if err := c.execution.Validate(); err != nil {
 		return err
 	}
 	if c.egressURL != "" {
@@ -171,19 +152,10 @@ func (c *config) finish(v *viper.Viper) error {
 			return err
 		}
 	}
-	if c.execution.IsSubstrate() {
-		// These three act on OpenShell's workspace namespaces and pods, which Substrate does not make
-		// (the actor state replaces the observer, ADR 0119).
-		for flag, on := range map[string]bool{"--sandbox-observer": c.sandboxObserver, "--sandbox-network-policy": c.sandboxNetworkPolicy, "--sandbox-limit-range": c.sandboxLimitRange} {
-			if on {
-				return fmt.Errorf("%s acts on OpenShell's namespaces and needs --execution-driver=openshell", flag)
-			}
-		}
-		// Every actor's egress policy allows the gateway URLs and nothing else (issue #1444): refuse at
-		// start a URL that the policy cannot carry, not at the first sandbox.
-		if _, _, err := c.substrateGatewayRoutes(); err != nil {
-			return err
-		}
+	// Every actor's egress policy allows the gateway URLs and nothing else (issue #1444): refuse at
+	// start a URL that the policy cannot carry, not at the first sandbox.
+	if _, _, err := c.substrateGatewayRoutes(); err != nil {
+		return err
 	}
 	if c.legacyHold < 0 || c.legacyGrace < 0 {
 		return errors.New("--legacy-cleanup-hold and --legacy-cleanup-grace must not be negative (a hold of 0 deletes an old atespace as soon as no row and no unfinished run from before needs it)")
@@ -193,15 +165,6 @@ func (c *config) finish(v *viper.Viper) error {
 	}
 	orDefault(&c.keySettle, 90*time.Second)
 
-	if c.sandboxObserver && (c.sandboxObserverClusterRole == "" || c.sandboxObserverServiceAccount == "") {
-		return fmt.Errorf("--sandbox-observer-cluster-role and --sandbox-observer-service-account are required with --sandbox-observer")
-	}
-	if c.sandboxNetworkPolicy && c.sandboxNetworkPolicyName == "" {
-		return fmt.Errorf("--sandbox-network-policy-name is required with --sandbox-network-policy")
-	}
-	if c.sandboxLimitRange && c.sandboxLimitRangeName == "" {
-		return fmt.Errorf("--sandbox-limit-range-name is required with --sandbox-limit-range")
-	}
 	if c.gatewayMCPURL != "" {
 		if _, err := c.mcpGatewayEndpoint(); err != nil {
 			return err
@@ -218,7 +181,7 @@ func (c *config) finish(v *viper.Viper) error {
 		return err
 	}
 	c.harnessImages = images
-	if c.execution.IsSubstrate() {
+	{
 		// Substrate runs a harness image only when it is pinned by digest (issue #1192). Refuse at
 		// start, where the image is defined, not at the first sandbox.
 		names := make([]string, 0, len(images))
@@ -264,20 +227,10 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig file; empty uses the in-cluster config")
 	fs.StringVar(&c.logLevel, "log-level", "info", "debug, info, warn or error")
 	c.execution.Flags(fs)
-	fs.StringVar(&c.openshellAddress, "openshell-address", "", "OpenShell gateway host:port (--execution-driver=openshell)")
-	fs.StringVar(&c.openshellTLSDir, "openshell-tls-dir", "", "directory with tls.crt, tls.key and ca.crt for mTLS; empty connects without TLS")
-	fs.StringVar(&c.installMark, "install-mark", "", "this install's random mark (the chart's koinon-install-mark Secret), which labels the OpenShell objects it makes; empty turns the ownership checks off")
-	fs.StringVar(&c.runtimeClass, "runtime-class", "", "sandbox runtime class (ADR 0045: kata)")
-	fs.StringVar(&c.openshellGateway, "openshell-gateway-id", execution.DefaultGatewayID, "OpenShell's gateway_id, which names the workspace namespaces")
-	fs.BoolVar(&c.sandboxObserver, "sandbox-observer", false, "read the pods of sandboxes that never became ready, to say why (ADR 0078); needs the chart's observer ClusterRole")
-	fs.StringVar(&c.sandboxObserverClusterRole, "sandbox-observer-cluster-role", "", "the observer ClusterRole, and the name of the RoleBinding to it in each workspace namespace")
-	fs.StringVar(&c.sandboxObserverServiceAccount, "sandbox-observer-service-account", "", "the reconciler's ServiceAccount, the subject of those RoleBindings")
-	fs.BoolVar(&c.sandboxNetworkPolicy, "sandbox-network-policy", false, "apply a default-deny NetworkPolicy in each OpenShell workspace namespace (spike 8.15, ADR 0045)")
-	fs.StringVar(&c.sandboxNetworkPolicyName, "sandbox-network-policy-name", "", "name of the default-deny NetworkPolicy in each workspace namespace")
-	fs.BoolVar(&c.sandboxLimitRange, "sandbox-limit-range", false, "apply a LimitRange in each OpenShell workspace namespace so the supervisor and init containers are sized (#76)")
-	fs.StringVar(&c.sandboxLimitRangeName, "sandbox-limit-range-name", "", "name of the LimitRange in each workspace namespace")
-	fs.StringVar(&c.gatewayURL, "gateway-url", "", "the gateway's listener URL as sandboxes reach it")
-	fs.StringVar(&c.gatewayModelURL, "gateway-model-url", "", "koinon-gateway's model listener URL as sandboxes reach it ; required with --execution-driver=substrate, where agent model calls go there and the listener checks the actor JWT (issue #1489)")
+	fs.StringVar(&c.installMark, "install-mark", "", "this install's random mark (the chart's koinon-install-mark Secret), whose hash is part of every atespace name")
+	fs.StringVar(&c.runtimeClass, "runtime-class", "", "sandbox runtime class, which names the isolation tier (ADR 0075)")
+	fs.StringVar(&c.gatewayURL, "gateway-url", "", "koinon-gateway's model listener URL as sandboxes and the reconciler reach it")
+	fs.StringVar(&c.gatewayModelURL, "gateway-model-url", "", "koinon-gateway's model listener URL as sandboxes reach it; required: agent model calls go there and the listener checks the actor JWT (issue #1489)")
 	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "koinon-gateway's MCP listener URL as sandboxes reach it: agent sandboxes may send /mcp there, and the MCP prober lists tools there")
 	fs.StringVar(&c.providerKeysSecret, "provider-keys-secret", "", "Secret that receives the opened provider keys for koinon-gateway")
 	fs.StringVar(&c.providerKeysDir, "provider-keys-dir", "", "directory where koinon-gateway mounts the provider keys Secret")
@@ -302,9 +255,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.idleTimeout, "idle-timeout", 0, "stop a sandbox after this long without an active run (default 10m)")
 	fs.DurationVar(&c.parkWarm, "park-warm", 0, "keep a sandbox up this long after its run parked on a2a or input_required (default 15m)")
 	fs.IntVar(&c.keepWarmPerOrg, "keep-warm-per-org", 0, "keep-warm sandboxes an org may have (default 0: none; a negative value grants none too)")
-	fs.IntVar(&c.maxRecreates, "max-recreates-per-pass", 0, "sandboxes that may be recreated at once with a changed spec, such as a new supervisor image; the allowance comes back at this many per resync interval (default 4; negative is no cap)")
-	fs.StringVar(&c.openshellConfigNS, "openshell-config-namespace", "", "namespace of OpenShell's gateway ConfigMap, to read its supervisor image")
-	fs.StringVar(&c.openshellConfigMap, "openshell-config-map", "", "OpenShell's gateway ConfigMap (<fullname>-config); empty leaves the supervisor image out of the sandbox spec hash")
+	fs.IntVar(&c.maxRecreates, "max-recreates-per-pass", 0, "sandboxes that may be recreated at once with a changed spec, such as a new image; the allowance comes back at this many per resync interval (default 4; negative is no cap)")
 	fs.IntVar(&c.sandboxJobs, "sandbox-jobs", 0, "sandbox start/stop jobs that run at once (default 8)")
 	fs.DurationVar(&c.resyncInterval, "resync-interval", 0, "time between passes without a wake-up (default 30s)")
 	restorehold.Flag(fs, &c.restoreHold)

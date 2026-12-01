@@ -4,9 +4,6 @@
 # ready with no State revision, deny-all. The smoke tests prove they answer /readyz with 200, and
 # that the egress listener of the held MCP gateway refuses every request (issue #1390).
 restoreHold: true
-openshell:
-  address: openshell.openshell.svc:8080
-  insecure: true
 postgres:
   mode: external
   external:
@@ -31,7 +28,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

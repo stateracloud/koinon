@@ -3,24 +3,21 @@
 package route_test
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/testing/fakeactor"
 )
 
 var _ = Describe("forge and registry routes", func() {
 	var (
-		minter *actortoken.Minter
-		ver    *actortoken.Verifier
-		now    = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+		minter *fakeactor.Minter
+		ver    *fakeactor.Table
 		acme   = actortoken.Actor{Org: "acme", Agent: "builder"}
 		forge  = route.Route{
 			Name: "acme-forge", Class: route.ClassForge, Org: "acme", Host: "git.example.com",
@@ -42,15 +39,9 @@ var _ = Describe("forge and registry routes", func() {
 	}
 
 	BeforeEach(func() {
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		clock := func() time.Time { return now }
-		minter, err = actortoken.NewMinter("koinon-test", "k1", priv)
-		Expect(err).NotTo(HaveOccurred())
-		minter = minter.WithClock(clock)
-		ver, err = actortoken.NewVerifier("koinon-test", map[string]ed25519.PublicKey{"k1": pub})
-		Expect(err).NotTo(HaveOccurred())
-		ver = ver.WithClock(clock)
+		ver = fakeactor.NewTable()
+		minter = ver.Minter()
+		var err error
 		table, err = route.Compile([]route.Route{forge, npm})
 		Expect(err).NotTo(HaveOccurred())
 		gate = route.NewGate(ver, table)
@@ -184,16 +175,8 @@ var _ = Describe("forge and registry routes", func() {
 		It("refuses a garbage token", func() {
 			Expect(gate.Check(req("not-a-jwt", "registry.npmjs.org", "GET", "/", "")).Reason).To(Equal(route.ReasonBadToken))
 		})
-		It("refuses an expired token", func() {
-			late := route.NewGate(ver.WithClock(func() time.Time { return now.Add(2 * time.Hour) }), table)
-			Expect(late.Check(req(token(acme), "registry.npmjs.org", "GET", "/", "")).Reason).To(Equal(route.ReasonBadToken))
-		})
-		It("refuses a token signed by another key", func() {
-			_, other, err := ed25519.GenerateKey(rand.Reader)
-			Expect(err).NotTo(HaveOccurred())
-			m, err := actortoken.NewMinter("koinon-test", "k1", other)
-			Expect(err).NotTo(HaveOccurred())
-			tok, err := m.WithClock(func() time.Time { return now }).Mint(acme, 0)
+		It("refuses a token that the verifier does not know", func() {
+			tok, err := ver.Foreign().Mint(acme, 0)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(gate.Check(req(tok, "registry.npmjs.org", "GET", "/", "")).Reason).To(Equal(route.ReasonBadToken))
 		})

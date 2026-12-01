@@ -18,8 +18,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/mcpservers"
@@ -27,6 +25,7 @@ import (
 	"github.com/stateracloud/koinon/internal/money"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -42,14 +41,12 @@ var _ = Describe("Provider delivery", func() {
 	)
 
 	BeforeEach(func(ctx SpecContext) {
-		osg := fakegateway.New()
-		cc, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
+		osg := fakebackend.New()
 		mg = &fakeModelGateway{}
 		kube = fake.NewClientset()
 		svc = catalog.New(pool, ring, nil)
-		r, err = reconciler.New(pool, openshell.New(cc), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+		var err error
+		r, err = reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
@@ -512,13 +509,10 @@ var _ = Describe("Provider delivery", func() {
 		BeforeEach(func() {
 			t0 = time.Now()
 			clock = t0
-			osg := fakegateway.New()
-			cc, err := osg.Start()
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
+			osg := fakebackend.New()
 			newR = func() *reconciler.Reconciler {
 				GinkgoHelper()
-				r, err := reconciler.New(pool, openshell.New(cc), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+				r, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
 					KeepWarmPerOrg: 2,
 					Prices:         prices.NewResolver(pricing.Embedded()),
 					Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},

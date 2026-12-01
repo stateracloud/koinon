@@ -32,7 +32,6 @@ const dbSecretPassword = "koinon_test_not-a-real-password"
 // wholeSecretKeys are the keys of a Secret that a pod mounts as a whole directory (no items),
 // by volume name: the chart documents them in values.yaml.
 var wholeSecretKeys = map[string][]string{
-	"openshell-tls":     {"tls.crt", "tls.key", "ca.crt"},
 	"otlp-token":        {"token"},
 	"otlp-traces-token": {"token"},
 }
@@ -115,7 +114,7 @@ func (r *rendered) generatedSecretNames() map[string]bool {
 // provisionOperatorSecrets creates, with fake data, the Secrets that the operator supplies
 // before the install and that the chart neither renders nor has the ensure-secrets Job create:
 // the database URIs (postgres.external.secretName, here pointing at the Postgres container), the
-// OpenShell client certificate, an OIDC client secret, an existing KEK or bootstrap-admin Secret,
+// an OIDC client secret, an existing KEK or bootstrap-admin Secret,
 // the checkpoints' S3 credentials. Which Secrets and keys is read from the rendered pod specs,
 // so a new operator Secret needs no change here, except for a Secret mounted as a whole
 // directory (wholeSecretKeys).
@@ -263,7 +262,7 @@ func selfSignedPEM() (certPEM, keyPEM string) {
 	now := time.Now().Add(-time.Minute)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "koinon-chartsmoke-fake"},
-		NotBefore: now, NotAfter: now.Add(24 * time.Hour), DNSNames: []string{"openshell.invalid"},
+		NotBefore: now, NotAfter: now.Add(24 * time.Hour), DNSNames: []string{"substrate.invalid"},
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)

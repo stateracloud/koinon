@@ -13,13 +13,8 @@ import (
 // Identifier finds the actor that an actor token speaks for. A [Gate] calls it once for each request,
 // before the route check. Every error refuses the request; an Identifier never allows on an error.
 //
-// Two implementations exist, and the execution driver of the install selects one (ADR 0120, amendment
-// for issue #1386, item 4):
-//
-//   - *actortoken.Verifier, the Ed25519 path of the OpenShell driver: the token itself names the org
-//     and the agent. exit: #1386 PR B, after #1094.
-//   - *SubstrateIdentifier: the token is Substrate's actor JWT, and Koinon's record of the actor
-//     (the State) names the org and the agent.
+// The implementation is *SubstrateIdentifier: the token is Substrate's actor JWT, and Koinon's record
+// of the actor (the State) names the org and the agent (ADR 0120, amendment for issue #1386, item 4).
 type Identifier interface {
 	Identify(token string) (actortoken.Actor, error)
 }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # koinon-opencode starts OpenCode as an ACP agent on stdin/stdout. It is the harness's entry
-# point: koinon-agentd runs it through OpenShell's non-TTY exec (ADR 0049).
+# point: koinon-agentd runs it through the sandbox's non-TTY exec (ADR 0049).
 #
 # Usage:
 #   koinon-opencode --model-base-url URL --model NAME --mcp-url URL [--plugin-installs]
@@ -46,12 +46,12 @@
 # koinon-agentd writes the run's instructions to /sandbox/.koinon/AGENTS.md before it starts
 # this script; without that file the script refuses to start (exit 64).
 #
-# OpenShell does not pass the image's ENV to the processes it starts, PATH included (ADR 0048),
+# The exec path does not pass the image's ENV to the processes it starts, PATH included (ADR 0048),
 # so everything OpenCode needs is set here and binaries are called by absolute path. The
 # per-agent values come as arguments, are checked, exported as KOINON_* variables and read by
 # /etc/koinon/opencode/opencode.jsonc through OpenCode's {env:...} substitution. The model key
-# is never an argument: it arrives as $OPENAI_API_KEY, which in a sandbox is an OpenShell
-# placeholder that the proxy swaps for the real key on the way to agentgateway.
+# is never an argument: it arrives as $OPENAI_API_KEY, which in an actor is the public
+# actor token placeholder that the egress layer replaces on the way to the gateway.
 set -eu
 
 KOINON_HARNESS=opencode

@@ -95,7 +95,7 @@ make generate   # regenerate protobuf and sqlc code; commit the result (needs Go
 make breaking   # buf breaking against main
 make dev-kind-up # local kind cluster with Koinon's prerequisites (once)
 make dev        # Tilt on that cluster (docs/dev/loop.md)
-make test-escape-kind # the sandbox escape suite's OpenShell cases on that cluster
+make test-escape-substrate # the live Substrate isolation specs (docs/dev/escape-substrate.md)
 ```
 
 The local development loop is kind: `make dev-kind-up`, then `make dev` (Tilt), and
@@ -149,7 +149,7 @@ snapshot apt with retries, a licences stage and a non-root user.
 
 No dependency version enters Koinon until it has been published for at least 3 days. That covers Go
 modules, npm packages (including transitive ones), GitHub Actions, container images, release
-binaries, Helm dependencies and the pinned OpenShell and Agent Sandbox versions, major versions
+binaries, Helm dependencies and the pinned Agent Substrate version, major versions
 included. [ADR 0079](docs/adr/0079-dependency-cooldown.md) has the reasoning and the exact rules.
 
 - Dependabot (`cooldown`) and pnpm (`web/pnpm-workspace.yaml`, strict;

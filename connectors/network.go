@@ -23,8 +23,8 @@ type HostAccess struct {
 	Deny  []HTTPRule
 }
 
-// HTTPRule matches requests by method, path glob and query parameters, with OpenShell's REST
-// matcher semantics.
+// HTTPRule matches requests by method, path glob and query parameters, with the semantics of the
+// gateway's egress routes.
 type HTTPRule struct {
 	Method string
 	Path   string
@@ -111,7 +111,7 @@ var subPathSegmentRE = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
 
 // parseBase reads an https URL that is a host, an optional port and, with allowPath, a
 // sub-path of plain segments. The returned path has no trailing slash and is empty for none. A
-// sub-path becomes part of OpenShell path globs, so it is restricted to characters that are
+// sub-path becomes part of a path glob, so it is restricted to characters that are
 // neither globs nor escapes.
 func parseBase(raw string, allowPath bool) (HostPort, string, error) {
 	u, err := url.Parse(raw)

@@ -5,12 +5,12 @@
 # Sourced in order by hack/chart-check.sh; it uses that script's helpers (render, has, lacks, ...).
 
 # The preflight hook (plan item H2) renders unless preflight.enabled=false, as a pre-install and
-# pre-upgrade hook whose output Helm prints; the probe RBAC only with the seccomp probe on.
+# pre-upgrade hook whose output Helm prints; the probe RBAC only with the NetworkPolicy probe on.
 echo "== preflight hook"
-preflight_job() { "$HELM" template koinon "$CHART" --namespace koinon -f "$1" $(insecure_for "$1") --show-only templates/preflight.yaml 2>/dev/null; }
+preflight_job() { "$HELM" template koinon "$CHART" --namespace koinon -f "$1" $(extra_for "$1") --show-only templates/preflight.yaml 2>/dev/null; }
 for f in "${value_files[@]}"; do
 	name=$(basename "$f" .yaml)
-	enabled=$("$HELM" template koinon "$CHART" -f "$f" $(insecure_for "$f") --show-only templates/preflight.yaml >/dev/null 2>&1 && echo true || echo false)
+	enabled=$("$HELM" template koinon "$CHART" -f "$f" $(extra_for "$f") --show-only templates/preflight.yaml >/dev/null 2>&1 && echo true || echo false)
 	if [[ $name == external-standalone-values ]]; then
 		[[ $enabled == false ]] || { echo "$name: preflight.enabled=false still renders the hook" >&2; exit 1; }
 		continue
@@ -21,41 +21,26 @@ for f in "${value_files[@]}"; do
 		'kind: ClusterRole' '- preflight'; do
 		grep -qF -- "$want" <<<"$rendered" || { echo "$name: preflight hook lacks '$want'" >&2; exit 1; }
 	done
-	# Substrate is the default (#1093): every ci values file runs the Substrate checks. Only values.yaml,
-	# rendered with execution.driver=openshell by insecure_for, and openshell-values keep the OpenShell hook under test.
-	if grep -qF -- '--driver=substrate' <<<"$rendered"; then
-		# execution.driver=substrate (#1089): the hook runs the Substrate checks (Kubernetes 1.37, the CRDs, the
-		# pinned api server, the router), not the OpenShell ones, and starts no Substrate probe pod: those
-		# need a privileged namespace of their own that only koinon-api substrate install makes.
-		for want in '- --driver=substrate' '- --substrate-namespace=ate-system' '- --substrate-worker-namespace=ate-workers' \
-			'- --substrate-probes=false' '- --seccomp-probe=false' 'resourceNames: [ate-api-server, atenet-router'; do
-			grep -qF -- "$want" <<<"$rendered" || { echo "$name: Substrate preflight hook lacks '$want'" >&2; exit 1; }
-		done
-		# The CRDs and Deployments the hook may read are the ones internal/preflight/substrate.go checks.
-		crds=$(sed -n '/^var SubstrateCRDs = /,/^}/p' internal/preflight/substrate.go | sed -nE 's/^[[:space:]]*"([a-z]+)\." \+ SubstrateCRDGroup,?$/\1/p')
-		[[ -n $crds ]] || { echo "$name: no SubstrateCRDs found in internal/preflight/substrate.go" >&2; exit 1; }
-		for c in $crds; do
-			grep -qF -- "- $c.ate.dev" <<<"$rendered" || { echo "$name: Substrate preflight ClusterRole lacks CRD $c.ate.dev" >&2; exit 1; }
-		done
-		for d in 'APIServerDeployment = "ate-api-server"' 'RouterDeployment = "atenet-router"'; do
-			grep -qF -- "s.$d" internal/preflight/substrate.go ||
-				{ echo "$name: the Deployment default s.$d is not in internal/preflight/substrate.go" >&2; exit 1; }
-		done
-		for absent in '--openshell-address' '--runtime-class=' '--agent-sandbox-' 'sandboxes.agents.x-k8s.io' 'runtimeclasses' 'configmaps' 'openshell-tls'; do
-			if grep -qF -- "$absent" <<<"$rendered"; then echo "$name: Substrate preflight hook has OpenShell '$absent'" >&2; exit 1; fi
-		done
-
-	elif [[ $name != values && $name != openshell-values ]]; then
-		echo "$name: the preflight hook runs the OpenShell checks with the default driver" >&2
-		exit 1
-	fi
-	# The other side: values and openshell-values keep the OpenShell hook under test until #1094, so they must render it
-	# (an OpenShell address and no Substrate driver), never the Substrate one.
-	if [[ $name == values || $name == openshell-values ]]; then
-		grep -qF -- '--driver=substrate' <<<"$rendered" && { echo "$name: the OpenShell preflight hook runs the Substrate checks" >&2; exit 1; }
-		grep -qF -- '--openshell-address' <<<"$rendered" || { echo "$name: the OpenShell preflight hook lacks --openshell-address" >&2; exit 1; }
-		openshell_hooks=$((${openshell_hooks:-0} + 1))
-	fi
+	# Substrate is the only driver (#1094): every values file runs the Substrate checks (Kubernetes 1.37, the CRDs, the
+	# pinned api server, the router) and starts no Substrate probe pod: those need a privileged namespace of their own
+	# that only koinon-api substrate install makes.
+	for want in '- --substrate-namespace=ate-system' '- --substrate-worker-namespace=ate-workers' \
+		'- --substrate-probes=false' 'resourceNames: [ate-api-server, atenet-router'; do
+		grep -qF -- "$want" <<<"$rendered" || { echo "$name: Substrate preflight hook lacks '$want'" >&2; exit 1; }
+	done
+	# The CRDs and Deployments the hook may read are the ones internal/preflight/substrate.go checks.
+	crds=$(sed -n '/^var SubstrateCRDs = /,/^}/p' internal/preflight/substrate.go | sed -nE 's/^[[:space:]]*"([a-z]+)\." \+ SubstrateCRDGroup,?$/\1/p')
+	[[ -n $crds ]] || { echo "$name: no SubstrateCRDs found in internal/preflight/substrate.go" >&2; exit 1; }
+	for c in $crds; do
+		grep -qF -- "- $c.ate.dev" <<<"$rendered" || { echo "$name: Substrate preflight ClusterRole lacks CRD $c.ate.dev" >&2; exit 1; }
+	done
+	for d in 'APIServerDeployment = "ate-api-server"' 'RouterDeployment = "atenet-router"'; do
+		grep -qF -- "s.$d" internal/preflight/substrate.go ||
+			{ echo "$name: the Deployment default s.$d is not in internal/preflight/substrate.go" >&2; exit 1; }
+	done
+	for absent in '--openshell-address' '--driver=' '--seccomp-probe' '--runtime-class=' '--agent-sandbox-' 'sandboxes.agents.x-k8s.io' 'runtimeclasses' 'configmaps' 'openshell-tls'; do
+		if grep -qF -- "$absent" <<<"$rendered"; then echo "$name: the preflight hook has the removed OpenShell '$absent'" >&2; exit 1; fi
+	done
 	# The ClusterRole is get-only, except that in cnpg mode the CNPG operator check lists
 	# exactly validatingwebhookconfigurations and endpointslices (neither can be narrowed by
 	# resourceNames); a Substrate install without caSecret also lists clustertrustbundles.
@@ -74,14 +59,13 @@ for f in "${value_files[@]}"; do
 		exit 1
 	fi
 	# The probes' Role is namespaced (the release namespace only) and renders iff a probe is on:
-	# pods create/get/delete and pods/log get for either probe, plus networkpolicies
-	# create/delete for the NetworkPolicy probe and nothing else.
-	probe=$(grep -c -- '--seccomp-probe=true' <<<"$rendered" || true)
+	# pods create/get/delete and pods/log get, plus networkpolicies create/delete, for the
+	# NetworkPolicy probe and nothing else.
 	netpol=$(grep -c -- '--netpol-probe=true' <<<"$rendered" || true)
 	role=$(grep -c '^kind: Role$' <<<"$rendered" || true)
 	want_role=0
-	[[ $probe == 1 || $netpol == 1 ]] && want_role=1
-	[[ $role == "$want_role" ]] || { echo "$name: probe Role present=$role, want $want_role (seccomp=$probe netpol=$netpol)" >&2; exit 1; }
+	[[ $netpol == 1 ]] && want_role=1
+	[[ $role == "$want_role" ]] || { echo "$name: probe Role present=$role, want $want_role (netpol=$netpol)" >&2; exit 1; }
 	if [[ $role == 1 ]]; then
 		rolerules=$(sed -n '/^kind: Role$/,/^---/p' <<<"$rendered" | awk '/^ *resources:/ { res = $0; sub(/^ *resources: */, "", res) } /^ *verbs:/ { v = $0; sub(/^ *verbs: */, "", v); print res " " v }' | LC_ALL=C sort | tr '\n' ';')
 		want_rules="[pods/log] [get];[pods] [create, get, delete];"
@@ -93,7 +77,5 @@ for f in "${value_files[@]}"; do
 		grep -q '^  namespace:' <<<"$(sed -n '/^kind: Role$/,/^---/p' <<<"$rendered")" &&
 			{ echo "$name: preflight Role names a namespace; it must be the release namespace" >&2; exit 1; }
 	fi
-	echo "$name: ok (seccomp probe: $([[ $probe == 1 ]] && echo on || echo off), NetworkPolicy probe: $([[ $netpol == 1 ]] && echo on || echo off))"
+	echo "$name: ok (NetworkPolicy probe: $([[ $netpol == 1 ]] && echo on || echo off))"
 done
-[[ ${openshell_hooks:-0} == 2 ]] || { echo "the OpenShell preflight hook rendered for ${openshell_hooks:-0} of values and openshell-values, want both" >&2; exit 1; }
-

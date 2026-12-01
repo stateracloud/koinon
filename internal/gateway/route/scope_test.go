@@ -3,33 +3,27 @@
 package route_test
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/testing/fakeactor"
 )
 
 // The route model of #1086 part B: an agent scope, segment patterns, exact query values, any-query
 // and deny routes, so the connector's network rules translate without loss (ADR 0120 2.2).
 var _ = Describe("agent-scoped and pattern routes", func() {
 	var (
-		minter *actortoken.Minter
-		ver    *actortoken.Verifier
+		minter *fakeactor.Minter
+		ver    *fakeactor.Table
 		alice  = actortoken.Actor{Org: "acme", Agent: "alice", Run: "r1"}
 		bob    = actortoken.Actor{Org: "acme", Agent: "bob", Run: "r2"}
 		zed    = actortoken.Actor{Org: "zed", Agent: "alice", Run: "r3"}
 	)
 	BeforeEach(func() {
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		minter, err = actortoken.NewMinter("koinon-test", "k1", priv)
-		Expect(err).NotTo(HaveOccurred())
-		ver, err = actortoken.NewVerifier("koinon-test", map[string]ed25519.PublicKey{"k1": pub})
-		Expect(err).NotTo(HaveOccurred())
+		ver = fakeactor.NewTable()
+		minter = ver.Minter()
 	})
 
 	gate := func(routes ...route.Route) *route.Gate {

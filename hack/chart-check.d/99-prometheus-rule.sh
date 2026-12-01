@@ -17,10 +17,6 @@ has "stranded alert aggregates replicas with max, not sum" 'max by \(version\) \
 has "stranded alert waits durableStrandedFor" 'for: "20m"$' "${pr[@]}" --set api.durable.enabled=true --set metrics.prometheusRule.durableStrandedFor=20m --show-only templates/prometheusrule.yaml
 lacks "no durable alert without api.durable.enabled" 'koinon_durable' "${pr[@]}" --set api.durable.enabled=false --show-only templates/prometheusrule.yaml
 
-# The sandbox default-deny NetworkPolicy error alert (#993): always rendered with the rules.
-has "network policy error alert" 'alert: KoinonSandboxNetworkPolicyErrors$' "${pr[@]}" --show-only templates/prometheusrule.yaml
-has "network policy error alert reads the writer's counter" 'koinon_reconciler_sandbox_network_policy_errors_total\[15m\]' "${pr[@]}" --show-only templates/prometheusrule.yaml
-
 # The provider key echo alert (ADR 0097 section 15, #1332): only when koinon-gateway serves the model path.
 has "key echo alert with the koinon model driver" 'alert: KoinonModelKeyEcho$' "${pr[@]}" --show-only templates/prometheusrule.yaml
 has "key echo alert reads the gateway's counter" 'koinon_gateway_model_key_echo_total\[1h\]' "${pr[@]}" --show-only templates/prometheusrule.yaml
@@ -37,9 +33,7 @@ has "home filesystem alert default threshold" '< 15$' "${pr[@]}" "${wsub[@]}" --
 has "home filesystem alert threshold is a value" '< 20$' "${pr[@]}" "${wsub[@]}" --set metrics.prometheusRule.ateFilesystem.freeBelowPercent=20 --show-only templates/prometheusrule.yaml
 has "home filesystem alert wait is a value" 'for: "5m"$' "${pr[@]}" "${wsub[@]}" --set metrics.prometheusRule.ateFilesystem.for=5m --show-only templates/prometheusrule.yaml
 lacks "no home filesystem alert when switched off" 'KoinonSandboxHomeFilesystemFilling' "${pr[@]}" "${wsub[@]}" --set metrics.prometheusRule.ateFilesystem.enabled=false --show-only templates/prometheusrule.yaml
-lacks "no home filesystem alert with the OpenShell driver" 'KoinonSandboxHomeFilesystemFilling' "${pr[@]}" --show-only templates/prometheusrule.yaml
 
-# The fleet breaker alert of the front check (#1481): only with the Substrate driver.
+# The fleet breaker alert of the front check (#1481).
 has "fleet breaker alert with the Substrate driver" 'alert: KoinonSandboxFrontsSilentAcrossFleet$' "${pr[@]}" "${wsub[@]}" --show-only templates/prometheusrule.yaml
 has "fleet breaker alert reads the leader's gauge with max" 'max\(koinon_reconciler_front_breaker_open\) > 0$' "${pr[@]}" "${wsub[@]}" --show-only templates/prometheusrule.yaml
-lacks "no fleet breaker alert with the OpenShell driver" 'KoinonSandboxFrontsSilentAcrossFleet' "${pr[@]}" --show-only templates/prometheusrule.yaml

@@ -175,9 +175,8 @@ type runner struct {
 	// requests resolve their paths in it.
 	sbWorkspace, sbName string
 	// egress is set by writeGitConfig when git of this run goes through the gateway's egress
-	// prefix with an actor token (actortoken.go); orgSlug is the token's org, read once.
-	egress  bool
-	orgSlug string
+	// prefix (egress.go).
+	egress bool
 
 	// model and modelSource are the model the run uses and the layer it came from
 	// (internal/agentmodel).
@@ -190,7 +189,7 @@ type runner struct {
 	// handling a stuck sandbox (stuck.go).
 	vcfg agentconfig.Config
 	home pgtype.Text
-	// sandboxID is the OpenShell ID of the sandbox the run uses (the home generation is the
+	// sandboxID is the driver ID of the sandbox the run uses (the home generation is the
 	// home's lineage and outlives sandboxes restored from checkpoints).
 	sandboxID string
 
@@ -598,7 +597,7 @@ func (r *runner) execute(ctx context.Context) error {
 	if err := r.restoreHome(fctx, sb); err != nil {
 		return r.execErr(ctx, "restore the home", err)
 	}
-	// The harness keeps its sessions in the sandbox's home volume, which OpenShell deletes with
+	// The harness keeps its sessions in the sandbox's home volume, which the driver deletes with
 	// the sandbox. The task's session is loaded only in the home it was created in; after a
 	// recreated sandbox (or for a session recorded before generations existed) the run starts a
 	// new session instead of failing on session/load.
@@ -631,14 +630,11 @@ func (r *runner) execute(ctx context.Context) error {
 	if err := r.writeGitConfig(fctx, workspace, sandbox); err != nil {
 		return r.execErr(ctx, "write the git configuration", err)
 	}
-	if r.egress && !r.tokenOutside() {
-		defer r.keepActorToken(ctx, workspace, sandbox)()
-	}
 	if r.egress || r.p.cfg.ActorIdentityOutside {
-		// The agent clones through koinon-gateway: its forge credential must be served first. On Agent
-		// Substrate every model, MCP and egress call carries the actor JWT, and koinon-gateway knows the
-		// actor only from the State revision that holds it: that revision must be served first too, also
-		// for an agent without a forge grant (forgewait.go, issue #1489).
+		// The agent clones through koinon-gateway: its forge credential must be served first. Every model,
+		// MCP and egress call carries the actor JWT, and koinon-gateway knows the actor only from the State
+		// revision that holds it: that revision must be served first too, also for an agent without a forge
+		// grant (forgewait.go, issue #1489).
 		if err := r.waitForge(fctx); err != nil {
 			return r.execErr(ctx, "wait for koinon-gateway to serve the agent", err)
 		}
@@ -951,7 +947,7 @@ func waitProcess(proc execution.Process, d time.Duration) (int, error) {
 		return r.code, r.err
 	case <-time.After(d):
 	}
-	// Close can block on the same signal as Wait (an OpenShell exec), so it must not hold the bound.
+	// Close can block on the same signal as Wait (an exec), so it must not hold the bound.
 	go func() { _ = proc.Close() }()
 	select {
 	case r := <-res:

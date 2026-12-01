@@ -29,32 +29,17 @@ type config struct {
 	kubeconfig  string
 	logLevel    string
 
-	// execution selects the driver (execution.driver) and reaches Substrate; the OpenShell address
-	// and TLS directory below fill its OpenShell half.
-	execution        cli.Execution
-	openshellAddress string
-	openshellTLSDir  string
-	installMark      string
-	runtimeClass     string
-	openshellGateway string
-
-	sandboxObserver               bool
-	sandboxObserverClusterRole    string
-	sandboxObserverServiceAccount string
-
-	sandboxNetworkPolicy     bool
-	sandboxNetworkPolicyName string
-
-	sandboxLimitRange     bool
-	sandboxLimitRangeName string
+	// execution reaches Agent Substrate.
+	execution    cli.Execution
+	installMark  string
+	runtimeClass string
 
 	gatewayURL string
 	// gatewayMCPURL is koinon-gateway's MCP listener as sandboxes reach it: the sandbox profile allows /mcp
 	// there.
 	gatewayMCPURL string
 	// gatewayModelURL is koinon-gateway's model listener as sandboxes reach it. On Agent Substrate the
-	// guest's model calls go there, so the listener checks the actor JWT (issue #1489, ADR 0097). Required
-	// with --execution-driver=substrate.
+	// guest's model calls go there, so the listener checks the actor JWT (issue #1489, ADR 0097).
 	gatewayModelURL    string
 	providerKeysSecret string
 	providerKeysDir    string
@@ -81,14 +66,12 @@ type config struct {
 	parkWarm       time.Duration
 	sandboxJobs    int
 	keepWarmPerOrg int
-	// maxRecreates is the cap on spec-change recreates (a token bucket: this many at once, this many per resync interval); openshellConfigNS and
-	// openshellConfigMap locate the gateway ConfigMap that names the supervisor image.
-	maxRecreates                          int
-	openshellConfigNS, openshellConfigMap string
-	resyncInterval                        time.Duration
-	homeRetention                         string
-	checkpoints                           bool
-	checkpointsReadOnly                   bool
+	// maxRecreates is the cap on spec-change recreates (a token bucket: this many at once, this many per resync interval).
+	maxRecreates        int
+	resyncInterval      time.Duration
+	homeRetention       string
+	checkpoints         bool
+	checkpointsReadOnly bool
 	// restoreHold starts the process without converging anything (issue #462).
 	restoreHold bool
 	// legacyHold and legacyGrace configure the clean-up of the legacy atespaces (issue #1563): how long an old
@@ -145,7 +128,7 @@ func (c *config) egressEndpoint() (*reconciler.Endpoint, error) {
 func (c *config) substrateGatewayRoutes() (routes []substrate.GatewayRoute, egress *substrate.GatewayRoute, err error) {
 	routeOf := func(flag, raw string, mk func(string, uint32) substrate.GatewayRoute) (substrate.GatewayRoute, error) {
 		if raw == "" {
-			return substrate.GatewayRoute{}, fmt.Errorf("%s is required with --execution-driver=substrate: the guest calls koinon-gateway's listeners, which check the actor JWT (issue #1489)", flag)
+			return substrate.GatewayRoute{}, fmt.Errorf("%s is required: the guest calls koinon-gateway's listeners, which check the actor JWT (issue #1489)", flag)
 		}
 		if u, err := url.Parse(raw); err == nil && u.Scheme != "http" {
 			return substrate.GatewayRoute{}, fmt.Errorf("%s %q: the Substrate egress policy allows cleartext HTTP to the gateway only; use an http:// URL", flag, raw)
@@ -228,15 +211,14 @@ func (c *config) toolServers() map[string]string {
 	return out
 }
 
-// harnesses combines the configured images with each harness's binaries.
+// harnesses gives each configured harness image to the reconciler.
 func (c *config) harnesses() map[string]reconciler.Harness { return harnessesOf(c.harnessImages) }
 
-// harnessesOf combines harness images with each harness's binaries.
+// harnessesOf maps each harness to its image.
 func harnessesOf(images map[string]string) map[string]reconciler.Harness {
 	out := map[string]reconciler.Harness{}
 	for name, img := range images {
-		f := name
-		out[f] = reconciler.Harness{Image: img, Binaries: reconciler.DefaultBinaries[f]}
+		out[name] = reconciler.Harness{Image: img}
 	}
 	return out
 }

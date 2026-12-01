@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# CNPG with three instances on a named storage class (was cnpg-kubernetes until #1093 moved it to the
-# standalone gateway).
-# No client TLS Secret: the mesh provides mTLS (openshell.insecure).
-openshell:
-  address: openshell.openshell.svc:8080
-  insecure: true
+# CNPG with three instances on a named storage class.
 postgres:
   cnpg:
     instances: 3
@@ -23,7 +18,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

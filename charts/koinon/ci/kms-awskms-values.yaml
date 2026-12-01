@@ -1,12 +1,3 @@
-# SPDX-License-Identifier: Apache-2.0
-# The KEKs wrapped by an AWS KMS key (ADR 0085 decision 12, old issue 417): the key-admin Job creates the KEK
-# Secret and adds a second KEK; koinon-api and the reconciler only decrypt. Each signs in with IRSA
-# (its ServiceAccount's role). The chart smoke test runs LocalStack (KMS and STS) with TLS at this
-# endpoint, adds what the EKS Pod Identity Webhook would to the pods (and makes the database
-# external, as for every values file).
-openshell:
-  address: openshell.openshell.svc:8080
-  insecure: true
 bootstrapAdmin:
   enabled: false
 secrets:
@@ -63,7 +54,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

@@ -59,36 +59,25 @@ chart_check_err() {
 trap 'chart_check_err "$?" "$BASH_COMMAND" "$LINENO"' ERR
 
 value_files=("$CHART/values.yaml" "$CHART"/ci/*-values.yaml)
-# The chart requires openshell.clientTLSSecret or openshell.insecure=true (old issue 103); the default
-# values set neither, so they are rendered with insecure, as are the assertions below (render).
-# The same goes for openshell.address (required, no default).
-# Value files choose for themselves. insecure_for <values file>: the extra helm arguments.
-ADDRESS="openshell.address=openshell.openshell.svc:8080"
-insecure_for() { [[ $1 == "$CHART/values.yaml" ]] && echo "--set execution.driver=openshell --set sandboxObserver.enabled=true --set sandboxNetworkPolicy.enabled=true --set sandboxLimitRange.enabled=true --set openshell.insecure=true --set $ADDRESS" || true; }
+# Value files choose for themselves; the shipped values.yaml needs allowUnhardened (docs/dev/guest-launcher.md,
+# Open items), which the operator sets. extra_for <values file>: the extra helm arguments.
+extra_for() { [[ $1 == "$CHART/values.yaml" ]] && echo "--set execution.substrate.allowUnhardened=true" || true; }
 
 for f in "${value_files[@]}"; do
 	name=$(basename "$f" .yaml)
 	echo "== $name"
 	# shellcheck disable=SC2046
-	"$HELM" lint --strict "$CHART" -f "$f" $(insecure_for "$f")
+	"$HELM" lint --strict "$CHART" -f "$f" $(extra_for "$f")
 	# shellcheck disable=SC2046
-	"$HELM" template koinon "$CHART" --namespace koinon -f "$f" $(insecure_for "$f") >"$out/$name.yaml"
+	"$HELM" template koinon "$CHART" --namespace koinon -f "$f" $(extra_for "$f") >"$out/$name.yaml"
 done
 
-# The shipped defaults must lint and render as they are (driver substrate, #1093): no OpenShell input.
-# allowUnhardened stays false by default (ADR 0120; docs/dev/guest-launcher.md, Open items): the operator sets it.
+# Assertions on rendered output: render with --set flags, then grep. Substrate is the only driver (ADR 0119,
+# #1094); render sets the one value the shipped defaults leave to the operator (allowUnhardened, ADR 0120;
+# docs/dev/guest-launcher.md, Open items). render_default renders the chart exactly as shipped.
 "$HELM" lint --strict "$CHART" --set execution.substrate.allowUnhardened=true >/dev/null
 "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true >"$out/defaults-substrate.yaml"
-
-# Assertions on rendered output: render with --set flags, then grep.
-# The default driver is substrate (#1093). The OpenShell assertions keep working until #1094 removes the
-# driver: render pins execution.driver=openshell and turns its three OpenShell-only features on; later
-# --set flags win, so an assertion can still choose substrate. render_default renders the shipped defaults.
-OPENSHELL_ARGS=(--set execution.driver=openshell --set sandboxObserver.enabled=true --set sandboxNetworkPolicy.enabled=true --set sandboxLimitRange.enabled=true)
-render() { "$HELM" template koinon "$CHART" --namespace koinon "${OPENSHELL_ARGS[@]}" --set openshell.insecure=true --set "$ADDRESS" "$@"; }
-# render_raw renders without that default, for the assertions about the TLS choice itself.
-render_raw() { "$HELM" template koinon "$CHART" --namespace koinon "${OPENSHELL_ARGS[@]}" --set "$ADDRESS" "$@"; }
-# render_default renders the chart exactly as shipped: no OpenShell flags, no address, no TLS Secret.
+render() { "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "$@"; }
 render_default() { "$HELM" template koinon "$CHART" --namespace koinon "$@"; }
 # Assertions capture the rendering before grepping it: piping into grep -q under pipefail fails
 # the pipeline when grep exits on the first match and the writer then dies of SIGPIPE (exit 141, #608).

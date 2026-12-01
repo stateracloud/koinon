@@ -3,16 +3,11 @@
 # durable install, the shape of a restored one. The contract and smoke tests prove they start and
 # answer their probes while holding.
 restoreHold: true
-openshell:
-  address: openshell.openshell.svc:8080
-  insecure: true
 postgres:
   mode: external
   external:
     secretName: koinon-db
 networkPolicy:
-  enabled: false
-sandboxPolicy:
   enabled: false
 # The KEK guard policy and the reconciler Secret fence are cluster-scoped too (issue #604), so both
 # are off here: this install may not create cluster-scoped objects.
@@ -22,16 +17,6 @@ secrets:
   kek:
     guard:
       enabled: false
-# The observer, NetworkPolicy writer and LimitRange writer need the policy.
-sandboxObserver:
-  enabled: false
-sandboxNetworkPolicy:
-  enabled: false
-sandboxLimitRange:
-  enabled: false
-preflight:
-  seccompProbe:
-    enabled: false
 api:
   durable:
     enabled: true
@@ -48,7 +33,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

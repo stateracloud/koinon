@@ -22,30 +22,22 @@ import (
 	"github.com/stateracloud/koinon/templates"
 )
 
-// chartConfig is config.yaml as charts/koinon renders it for an OpenShell install (koinon-gateway,
-// execution.driver=openshell: the default driver is substrate since #1093).
+// chartConfig is config.yaml as charts/koinon renders it (Agent Substrate: the only execution driver, ADR 0119).
 const chartConfig = `
 execution:
-  driver: openshell
+  runtimeClassName: kata
+  substrate:
+    controlAddress: api.ate-system.svc:443
+    routerAddress: atenet-router.ate-system.svc:443
+    allowUnhardened: true
+    defaultTier: dev
+    guestKeyFile: /secrets/guest-key/seed
 gateway:
   url: http://koinon-gateway.koinon.svc:8080
+  modelUrl: http://koinon-model-gateway.koinon.svc:8080
+  mcpUrl: http://koinon-mcp-gateway.koinon.svc:8080
   providerKeysSecret: koinon-gateway-providers
   providerKeysDir: /secrets/providers
-openshell:
-  address: openshell.openshell.svc:8080
-  tls: /etc/koinon/openshell-tls
-  runtimeClassName: kata
-  gatewayId: prod
-sandboxObserver:
-  enabled: true
-  clusterRole: koinon-koinon-sandbox-observer
-  serviceAccount: koinon-reconciler
-sandboxNetworkPolicy:
-  enabled: true
-  name: koinon-koinon-sandbox-default-deny
-sandboxLimitRange:
-  enabled: true
-  name: koinon-koinon-sandbox-limitrange
 reconciler:
   idleTimeout: 10m
   resyncInterval: 30s
@@ -56,10 +48,27 @@ githubTools:
   url: http://koinon-api-tools.koinon.svc:8081/mcp
 harnesses:
   opencode:
-    image: ghcr.io/stateracloud/koinon/sandbox:0.1.0
+    image: ` + pinnedImage + `
 bootstrapAdmin:
   enabled: true
 `
+
+// pinnedImage is a harness image pinned by digest, as Substrate needs (issue #1192). The fake references use a
+// reserved test domain: the dependency age check skips it (ADR 0079).
+const pinnedImage = "registry.example.com/koinon/sandbox:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// executionSection is the execution block of a config file, for the specs that write their own gateway block.
+const executionSection = `execution:
+  substrate:
+    controlAddress: api.ate-system.svc:443
+    routerAddress: atenet-router.ate-system.svc:443
+    allowUnhardened: true
+    defaultTier: dev
+    guestKeyFile: /secrets/guest-key/seed
+`
+
+// installMark is an obviously fake install mark.
+const installMark = "koinon_test_not-a-real-mark"
 
 // parseConfig runs koinon-reconciler's real startup (flags, KOINON_* environment, config file, defaults
 // and rules) and returns the settings serve would get. The process environment is cleared of every
@@ -75,6 +84,8 @@ func parseConfig(args []string, env map[string]string) (config, error) {
 			DeferCleanup(func() { _ = os.Setenv(name, old) })
 		}
 	}
+	// Every install has the mark that the chart's Secret gives it.
+	GinkgoT().Setenv("KOINON_INSTALL_MARK", installMark)
 	for k, v := range env {
 		GinkgoT().Setenv(k, v)
 	}
@@ -89,7 +100,7 @@ func TestReconcilerCommand(t *testing.T) {
 	RunSpecs(t, "koinon-reconciler Suite")
 }
 
-var _ = Describe("parseConfig for the sandbox observer", func() {
+var _ = Describe("parseConfig for the cluster domain", func() {
 	parse := func(file string, args ...string) (config, error) {
 		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
 		Expect(os.WriteFile(path, []byte(file), 0o600)).To(Succeed())
@@ -99,67 +110,17 @@ var _ = Describe("parseConfig for the sandbox observer", func() {
 		return parseConfig(args, env)
 	}
 
-	It("is off and uses OpenShell's default gateway ID when the chart does not set them", func() {
-		c, err := parse(stripObserver(chartConfig))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.sandboxObserver).To(BeFalse())
-		Expect(c.openshellGateway).To(Equal("openshell"))
-	})
-
 	It("reads the cluster domain from the flag, and refuses a value that is not a DNS name (#1054)", func() {
-		c, err := parse(stripObserver(chartConfig))
+		c, err := parse(chartConfig)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.clusterDomain).To(BeEmpty(), "empty means the default, applied where the policy is built")
-		c, err = parse(stripObserver(chartConfig), "--cluster-domain=corp.example")
+		c, err = parse(chartConfig, "--cluster-domain=corp.example")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.clusterDomain).To(Equal("corp.example"))
-		_, err = parse(stripObserver(chartConfig), "--cluster-domain=Corp.Example.")
+		_, err = parse(chartConfig, "--cluster-domain=Corp.Example.")
 		Expect(err).To(MatchError(ContainSubstring("--cluster-domain")))
 	})
-
-	It("is off when the chart says enabled: false", func() {
-		c, err := parse(stripObserver(chartConfig) + "sandboxObserver:\n  enabled: false\n")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.sandboxObserver).To(BeFalse())
-	})
-
-	It("lets an explicit flag or variable override the file in both directions", func() {
-		c, err := parse(chartConfig, "--sandbox-observer=false")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.sandboxObserver).To(BeFalse(), "the flag turns off what the file turns on")
-
-		c, err = parse(chartConfig)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.sandboxObserver).To(BeTrue(), "no flag: the file")
-
-		c, err = parse(stripObserver(chartConfig)+"sandboxObserver:\n  enabled: false\n  clusterRole: r\n  serviceAccount: s\n", "--sandbox-observer")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.sandboxObserver).To(BeTrue(), "the flag turns on what the file turns off")
-	})
-
-	It("lets KOINON_SANDBOX_OBSERVER override the file", func() {
-		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-		Expect(os.WriteFile(path, []byte(chartConfig), 0o600)).To(Succeed())
-		env := map[string]string{
-			"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k",
-			"KOINON_SANDBOX_OBSERVER": "false",
-		}
-		c, err := parseConfig(nil, env)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.sandboxObserver).To(BeFalse())
-	})
-
-	It("needs its ClusterRole and ServiceAccount", func() {
-		_, err := parse(stripObserver(chartConfig), "--sandbox-observer")
-		Expect(err).To(MatchError(ContainSubstring("--sandbox-observer-cluster-role")))
-	})
 })
-
-// stripObserver removes the sandboxObserver block and the gateway ID from chartConfig.
-func stripObserver(cfg string) string {
-	out := strings.Replace(cfg, "  gatewayId: prod\n", "", 1)
-	return strings.Replace(out, "sandboxObserver:\n  enabled: true\n  clusterRole: koinon-koinon-sandbox-observer\n  serviceAccount: koinon-reconciler\n", "", 1)
-}
 
 var _ = Describe("parseConfig", func() {
 	It("reads the config file as the chart renders it, with env overriding the file", func() {
@@ -178,15 +139,6 @@ var _ = Describe("parseConfig", func() {
 		Expect(c.resyncInterval).To(Equal(30 * time.Second))
 		Expect(c.homeRetention).To(Equal("delete"))
 		Expect(c.runtimeClass).To(Equal("kata"))
-		Expect(c.openshellTLSDir).To(Equal("/etc/koinon/openshell-tls"))
-		Expect(c.openshellGateway).To(Equal("prod"))
-		Expect(c.sandboxObserver).To(BeTrue())
-		Expect(c.sandboxObserverClusterRole).To(Equal("koinon-koinon-sandbox-observer"))
-		Expect(c.sandboxObserverServiceAccount).To(Equal("koinon-reconciler"))
-		Expect(c.sandboxNetworkPolicy).To(BeTrue())
-		Expect(c.sandboxNetworkPolicyName).To(Equal("koinon-koinon-sandbox-default-deny"))
-		Expect(c.sandboxLimitRange).To(BeTrue())
-		Expect(c.sandboxLimitRangeName).To(Equal("koinon-koinon-sandbox-limitrange"))
 		Expect(c.gatewayURL).To(Equal("http://koinon-gateway.koinon.svc:8080"))
 
 		ep, err := c.gatewayEndpoint()
@@ -204,15 +156,13 @@ var _ = Describe("parseConfig", func() {
 		}))
 
 		f := c.harnesses()[harness.OpenCode]
-		Expect(f.Image).To(Equal("ghcr.io/stateracloud/koinon/sandbox:0.1.0"))
-		Expect(f.Binaries).To(HaveLen(1))
+		Expect(f.Image).To(Equal(pinnedImage))
 	})
 
-	// gateway.mcp.driver=koinon (#1239): the sandbox profile allows /mcp on koinon-gateway's MCP listener.
-	It("reads koinon-gateway's MCP URL and leaves it empty by default", func() {
+	// #1239: the sandbox profile allows /mcp on koinon-gateway's MCP listener.
+	It("reads koinon-gateway's MCP URL and refuses one that is not a host and port", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-		withMCP := strings.Replace(chartConfig, "  providerKeysDir: /secrets/providers\n", "  providerKeysDir: /secrets/providers\n  mcpUrl: http://koinon-mcp-gateway.koinon.svc:8080\n", 1)
-		Expect(os.WriteFile(path, []byte(withMCP), 0o600)).To(Succeed())
+		Expect(os.WriteFile(path, []byte(chartConfig), 0o600)).To(Succeed())
 		env := map[string]string{
 			"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k",
 		}
@@ -225,21 +175,13 @@ var _ = Describe("parseConfig", func() {
 		env["KOINON_GATEWAY_MCP_URL"] = "koinon-mcp-gateway:8080"
 		_, err = parseConfig(nil, env)
 		Expect(err).To(MatchError(ContainSubstring("--gateway-mcp-url")))
-
-		Expect(os.WriteFile(path, []byte(chartConfig), 0o600)).To(Succeed())
-		delete(env, "KOINON_GATEWAY_MCP_URL")
-		c, err = parseConfig(nil, env)
-		Expect(err).NotTo(HaveOccurred())
-		ep, err = c.mcpGatewayEndpoint()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(ep).To(Equal(reconciler.Endpoint{}), "no MCP URL by default")
 	})
 
 	It("reads archiveAfter: a negative file value turns the tier off, a flag overrides it, empty leaves the default to the reconciler", func() {
 		base := map[string]string{"DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"}
 		write := func(archiveAfter string) map[string]string {
 			path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-			cfg := "gateway:\n  url: http://g:8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\nopenshell:\n  address: o:1\n"
+			cfg := "gateway:\n  url: http://g:8080\n  modelUrl: http://m:8080\n  mcpUrl: http://c:8080\n  providerKeysSecret: s\n  providerKeysDir: /d\n" + executionSection
 			if archiveAfter != "" {
 				cfg += "reconciler:\n  archiveAfter: " + archiveAfter + "\n"
 			}
@@ -263,11 +205,10 @@ var _ = Describe("parseConfig", func() {
 	It("reads the legacy atespace hold: 7 days unless set, 0 only when set so, never negative (issue #1563)", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
 		write := func(legacy string) map[string]string {
-			cfg := "gateway:\n  url: http://g:8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\n"
+			cfg := "gateway:\n  url: http://g:8080\n  modelUrl: http://m:8080\n  mcpUrl: http://c:8080\n  providerKeysSecret: s\n  providerKeysDir: /d\n" + executionSection
 			if legacy != "" {
-				cfg += "  substrate:\n    legacyCleanup:\n" + legacy
+				cfg += "    legacyCleanup:\n" + legacy
 			}
-			cfg += "openshell:\n  address: o:1\n"
 			Expect(os.WriteFile(path, []byte(cfg), 0o600)).To(Succeed())
 			return map[string]string{"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"}
 		}
@@ -285,7 +226,7 @@ var _ = Describe("parseConfig", func() {
 		Expect(err).To(MatchError(ContainSubstring("--legacy-cleanup-hold")))
 	})
 
-	It("requires the database, namespace, OpenShell and gateway settings", func() {
+	It("requires the database, namespace, Substrate and gateway settings", func() {
 		_, err := parseConfig(nil, nil)
 		Expect(err).To(HaveOccurred())
 	})
@@ -375,14 +316,7 @@ var _ = Describe("koinon-reconciler's settings", func() {
 		delete(env, "KOINON_CONFIG")
 		c, err := parseConfig([]string{"--config", write(chartConfig)}, env)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(c.openshellAddress).To(Equal("openshell.openshell.svc:8080"))
-	})
-
-	It("leaves a flag's default where the file has an empty value, as the chart renders an unset one", func() {
-		env := base(write(strings.Replace(chartConfig, "  gatewayId: prod\n", "  gatewayId: \"\"\n", 1)))
-		c, err := parseConfig(nil, env)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.openshellGateway).To(Equal("openshell"))
+		Expect(c.execution.Substrate.ControlAddress).To(Equal("api.ate-system.svc:443"))
 	})
 
 	It("names the unreadable config file and the key whose value does not parse", func() {
@@ -407,7 +341,7 @@ var _ = Describe("koinon-reconciler's settings", func() {
 		Entry("the database URL", "DATABASE_URL"),
 		Entry("the namespace", "POD_NAMESPACE"),
 		Entry("the KEK directory (3151301a)", "KOINON_KEK_DIR"),
-		Entry("the config file, which holds the OpenShell and gateway settings", "KOINON_CONFIG"),
+		Entry("the config file, which holds the Substrate and gateway settings", "KOINON_CONFIG"),
 	)
 
 	It("names every missing required setting", func() {
@@ -444,35 +378,24 @@ var _ = Describe("koinon-reconciler's settings", func() {
 	})
 })
 
-var _ = Describe("parseConfig with the substrate driver (#1192)", func() {
-	// The fake references use a reserved test domain: the dependency age check skips it (ADR 0079).
-	const pinned = "registry.example.com/koinon/sandbox:0.1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	// substrateConfig is chartConfig without the OpenShell-only features, with the harness image given.
+var _ = Describe("parseConfig with Agent Substrate (#1192)", func() {
+	const pinned = pinnedImage
+	// substrateConfig is chartConfig with the harness image given.
 	substrateConfig := func(image string) string {
-		out := strings.ReplaceAll(stripObserver(chartConfig), "  enabled: true\n  name:", "  enabled: false\n  name:")
-		return strings.Replace(out, "image: ghcr.io/stateracloud/koinon/sandbox:0.1.0\n", "image: "+image+"\n", 1)
+		return strings.Replace(chartConfig, "image: "+pinnedImage+"\n", "image: "+image+"\n", 1)
 	}
-	parse := func(file, driver string) (config, error) {
+	parse := func(file string) (config, error) {
 		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
 		Expect(os.WriteFile(path, []byte(file), 0o600)).To(Succeed())
-		// The guest API signing key (#1309), an obviously fake seed.
-		key := filepath.Join(GinkgoT().TempDir(), "guest-key")
-		Expect(os.WriteFile(key, []byte(strings.Repeat("11", 32)), 0o600)).To(Succeed())
 		env := map[string]string{
 			"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k",
 		}
-		return parseConfig([]string{
-			"--execution-driver=" + driver,
-			"--substrate-control-address=api.ate-system.svc:443", "--substrate-router-address=atenet-router.ate-system.svc:443",
-			"--substrate-allow-unhardened", "--substrate-default-tier=dev", "--substrate-guest-key-file=" + key,
-			"--install-mark=koinon_test_not-a-real-mark",
-			"--gateway-model-url=http://koinon-model-gateway.koinon.svc:8080", "--gateway-mcp-url=http://koinon-mcp-gateway.koinon.svc:8080",
-		}, env)
+		return parseConfig(nil, env)
 	}
 
 	DescribeTable("needs every harness image pinned by digest",
 		func(image string, ok bool) {
-			c, err := parse(substrateConfig(image), cli.DriverSubstrate)
+			c, err := parse(substrateConfig(image))
 			if ok {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(c.harnesses()[harness.OpenCode].Image).To(Equal(image))
@@ -488,13 +411,8 @@ var _ = Describe("parseConfig with the substrate driver (#1192)", func() {
 		Entry("tag and digest is accepted", pinned, true),
 	)
 
-	It("does not apply to the OpenShell driver", func() {
-		_, err := parse(chartConfig, cli.DriverOpenShell)
-		Expect(err).NotTo(HaveOccurred())
-	})
-
 	It("allows koinon-gateway's listeners in the actor egress policy, each with its audience, keeps the egress listener apart, and refuses a URL it cannot carry (#1444, #1489)", func() {
-		c, err := parse(substrateConfig(pinned), cli.DriverSubstrate)
+		c, err := parse(substrateConfig(pinned))
 		Expect(err).NotTo(HaveOccurred())
 		routes, egress, err := c.substrateGatewayRoutes()
 		Expect(err).NotTo(HaveOccurred())
@@ -530,17 +448,8 @@ var _ = Describe("parseConfig with the substrate driver (#1192)", func() {
 	})
 
 	It("refuses to start without koinon-gateway's model listener (#1489)", func() {
-		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-		Expect(os.WriteFile(path, []byte(substrateConfig(pinned)), 0o600)).To(Succeed())
-		key := filepath.Join(GinkgoT().TempDir(), "guest-key")
-		Expect(os.WriteFile(key, []byte(strings.Repeat("11", 32)), 0o600)).To(Succeed())
-		_, err := parseConfig([]string{
-			"--execution-driver=" + cli.DriverSubstrate,
-			"--substrate-control-address=api.ate-system.svc:443", "--substrate-router-address=atenet-router.ate-system.svc:443",
-			"--substrate-allow-unhardened", "--substrate-default-tier=dev", "--substrate-guest-key-file=" + key,
-			"--gateway-mcp-url=http://koinon-mcp-gateway.koinon.svc:8080", "--install-mark=koinon_test_not-a-real-mark",
-		}, map[string]string{"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"})
-		Expect(err).To(MatchError(ContainSubstring("--gateway-model-url is required with --execution-driver=substrate")))
+		_, err := parse(strings.Replace(chartConfig, "  modelUrl: http://koinon-model-gateway.koinon.svc:8080\n", "", 1))
+		Expect(err).To(MatchError(ContainSubstring("--gateway-model-url is required")))
 	})
 })
 
