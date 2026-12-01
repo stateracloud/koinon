@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # test/e2e/kind/parts.sh (#572), offline: when one parallel part fails, wait_all ends the whole process tree of the
-# others. The slow part is a shell function (like install_openshell) that runs a stub "helm" which waits; a kill of
+# others. The slow part is a shell function (like a Helm install) that runs a stub "helm" which waits; a kill of
 # the function's pid alone would leave the stub alive.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -30,7 +30,7 @@ cat >"$tmp/driver.sh" <<DRIVER
 set -euo pipefail
 export PATH="$tmp/bin:\$PATH"
 source "$root/test/e2e/kind/parts.sh"
-install_stub() { helm upgrade --install openshell; }
+install_stub() { helm upgrade --install slow; }
 fail_late() { while [[ ! -s "$tmp/helm.pid" ]]; do :; done; exit 7; }
 bg install_stub
 bg fail_late
@@ -107,7 +107,7 @@ set -euo pipefail
 export PATH="$tmp/bin:\$PATH"
 source "$root/test/e2e/kind/parts.sh"
 trap kill_parts EXIT
-install_stub() { helm upgrade --install openshell; }
+install_stub() { helm upgrade --install slow; }
 bg install_stub
 while [[ ! -s "$tmp/helm.pid" ]]; do :; done
 exit 3

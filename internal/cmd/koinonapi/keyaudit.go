@@ -12,18 +12,18 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/stateracloud/koinon/internal/audit"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 )
 
 // keyAudit is koinon-api's own writer of key events (ADR 0100 decision 3): the keys it generates on
 // start, and the start-up check that catches an event that was lost. It sees every generated Secret:
-// the ones labelled keyscli.GeneratedLabel, the KEK Secret and the saved-work key.
+// the ones labelled keyset.GeneratedLabel, the KEK Secret and the saved-work key.
 type keyAudit struct {
 	pool *pgxpool.Pool
 	// keySet is the KEK store (the Secret or the mounted directory); nil when koinon-api has no KEK.
-	keySet keyscli.Store
+	keySet keyset.Store
 	// generated reads the generated Secrets' metadata; nil without Kubernetes access.
-	generated func(ctx context.Context) ([]keyscli.GeneratedSecret, error)
+	generated func(ctx context.Context) ([]keyset.GeneratedSecret, error)
 	// kekSecret is the name of the KEK Secret; the KEK part of a keys.generated event for any other
 	// Secret comes from the last recorded state, not from the live key set.
 	kekSecret string
@@ -38,7 +38,7 @@ type keyAudit struct {
 func newKeyAudit(pool *pgxpool.Pool, kube kubernetes.Interface, namespace, release, kekSecret string, secretNames ...string) *keyAudit {
 	k := &keyAudit{pool: pool, kube: kube, namespace: namespace, kekSecret: kekSecret, firstAttempt: installWriteFirstAttempt}
 	if kube != nil {
-		k.generated = keyscli.GeneratedReader{
+		k.generated = keyset.GeneratedReader{
 			Client: kube, Namespace: namespace, ListLabelled: true, Release: release,
 			Names: append([]string{kekSecret}, secretNames...),
 		}.Read
@@ -46,18 +46,18 @@ func newKeyAudit(pool *pgxpool.Pool, kube kubernetes.Interface, namespace, relea
 	return k
 }
 
-func (k *keyAudit) auditor(actor audit.Actor) *keyscli.Auditor {
-	return &keyscli.Auditor{Pool: k.pool, Actor: actor, Generated: k.generated, Authoritative: true}
+func (k *keyAudit) auditor(actor audit.Actor) *keyset.Auditor {
+	return &keyset.Auditor{Pool: k.pool, Actor: actor, Generated: k.generated, Authoritative: true}
 }
 
-func (k *keyAudit) load(ctx context.Context) (keyscli.KeySet, error) {
+func (k *keyAudit) load(ctx context.Context) (keyset.KeySet, error) {
 	if k.keySet == nil {
-		return keyscli.KeySet{}, nil
+		return keyset.KeySet{}, nil
 	}
 	return k.keySet.Load(ctx)
 }
 
-func clearKeys(ks keyscli.KeySet) {
+func clearKeys(ks keyset.KeySet) {
 	for _, key := range ks.Keys {
 		clear(key)
 	}
@@ -76,9 +76,9 @@ func (k *keyAudit) generatedEvent(ctx context.Context, kind, id string) {
 			return err
 		}
 		defer clearKeys(ks)
-		a := &keyscli.Auditor{Pool: k.pool, Actor: keyscli.ActorKeys}
+		a := &keyset.Auditor{Pool: k.pool, Actor: keyset.ActorKeys}
 		if k.kube != nil {
-			a.Generated = keyscli.GeneratedReader{Client: k.kube, Namespace: k.namespace, Names: []string{id}}.Read
+			a.Generated = keyset.GeneratedReader{Client: k.kube, Namespace: k.namespace, Names: []string{id}}.Read
 		}
 		prev, err := a.LastState(ctx)
 		if err != nil {
@@ -91,14 +91,14 @@ func (k *keyAudit) generatedEvent(ctx context.Context, kind, id string) {
 		if id != k.kekSecret {
 			// Not the KEK Secret: the KEK part is the last recorded one (empty on a first start), so a KEK
 			// from an existing Secret or a mounted directory is left for keys.observed.
-			var p keyscli.KeyState
+			var p keyset.KeyState
 			if prev != nil {
 				p = *prev
 			}
 			after.KEKs, after.Active, after.Retired = p.KEKs, p.Active, p.Retired
 		}
 		after = after.Normalized()
-		return a.Record(ctx, keyscli.Event{Action: keyscli.ActionGenerated, TargetKind: kind, TargetID: id, After: after})
+		return a.Record(ctx, keyset.Event{Action: keyset.ActionGenerated, TargetKind: kind, TargetID: id, After: after})
 	}()
 	if err != nil {
 		slog.Error("the generated key is not recorded in the install audit log; the start-up check records the key set as keys.observed",
@@ -146,21 +146,21 @@ func (k *keyAudit) ensureGenerated(ctx context.Context, kind, id string, create 
 }
 
 // beginChange takes the key-set lock for one change, or returns nil when it cannot do so at once.
-func (k *keyAudit) beginChange(ctx context.Context, id string) *keyscli.Change {
+func (k *keyAudit) beginChange(ctx context.Context, id string) *keyset.Change {
 	bctx, cancel := context.WithTimeout(ctx, k.firstAttempt)
 	defer cancel()
 	// A KEK Secret that does not exist yet is the empty key set: this change makes it.
-	load := func(ctx context.Context) (keyscli.KeySet, error) {
+	load := func(ctx context.Context) (keyset.KeySet, error) {
 		ks, err := k.load(ctx)
 		if apierrors.IsNotFound(err) {
-			return keyscli.KeySet{}, nil
+			return keyset.KeySet{}, nil
 		}
 		return ks, err
 	}
-	a := &keyscli.Auditor{Pool: k.pool, Actor: keyscli.ActorKeys}
+	a := &keyset.Auditor{Pool: k.pool, Actor: keyset.ActorKeys}
 	if k.kube != nil {
 		// Only the Secret this change makes is listed; the rest is merged from the last recorded state.
-		a.Generated = keyscli.GeneratedReader{Client: k.kube, Namespace: k.namespace, Names: []string{id}}.Read
+		a.Generated = keyset.GeneratedReader{Client: k.kube, Namespace: k.namespace, Names: []string{id}}.Read
 	}
 	c, ks, err := a.Baseline(bctx, load, "")
 	clearKeys(ks)
@@ -173,7 +173,7 @@ func (k *keyAudit) beginChange(ctx context.Context, id string) *keyscli.Change {
 
 // recordGenerated writes keys.generated for the Secret id in c: the state of the key set after the
 // creation, on top of the last recorded one (see generatedEvent for what "after" holds).
-func (k *keyAudit) recordGenerated(ctx context.Context, c *keyscli.Change, kind, id string) error {
+func (k *keyAudit) recordGenerated(ctx context.Context, c *keyset.Change, kind, id string) error {
 	ks, err := k.load(ctx)
 	if err != nil {
 		return err
@@ -189,12 +189,12 @@ func (k *keyAudit) recordGenerated(ctx context.Context, c *keyscli.Change, kind,
 		p := c.Base()
 		after.KEKs, after.Active, after.Retired = p.KEKs, p.Active, p.Retired
 	}
-	return c.Record(ctx, keyscli.Event{Action: keyscli.ActionGenerated, TargetKind: kind, TargetID: id, After: after.Normalized()})
+	return c.Record(ctx, keyset.Event{Action: keyset.ActionGenerated, TargetKind: kind, TargetID: id, After: after.Normalized()})
 }
 
 // observe is the start-up check: keys.observed when the key-set state differs from the last recorded.
 func (k *keyAudit) observe(ctx context.Context) error {
-	return k.observeAs(ctx, keyscli.ActorStartup)
+	return k.observeAs(ctx, keyset.ActorStartup)
 }
 
 // observeAs runs the check (Auditor.Observe) as actor.
@@ -218,7 +218,7 @@ func (k *keyAudit) observeAs(ctx context.Context, actor audit.Actor) error {
 // it and finds the change recorded. The actor is koinon-api:keyring-watch, not a start that did not
 // happen. A failure is logged; the next change or start checks again.
 func (k *keyAudit) watchChanged(ctx context.Context) {
-	if err := k.observeAs(ctx, keyscli.ActorKeyringWatch); err != nil {
+	if err := k.observeAs(ctx, keyset.ActorKeyringWatch); err != nil {
 		slog.Warn("the key-set check after a keyring change did not record its state", "err", err)
 	}
 }

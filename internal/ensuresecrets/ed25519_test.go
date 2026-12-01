@@ -5,6 +5,8 @@ package ensuresecrets_test
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"strings"
 
@@ -20,7 +22,6 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/stateracloud/koinon/internal/ensuresecrets"
-	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/guestauth"
 )
 
@@ -29,17 +30,17 @@ var _ = Describe("Ensure with an Ed25519 key and its public key (#1086 part C2)"
 	// Obviously fake seeds: one repeated byte.
 	fakeSeed := func(b string) []byte { return []byte(strings.Repeat(b, 32)) }
 	pemOf := func(seedHex []byte) []byte {
-		k, err := actortoken.ParseSeedKey(seedHex)
+		k, err := guestauth.ParseSeed(string(seedHex))
 		Expect(err).NotTo(HaveOccurred())
-		p, err := actortoken.MarshalPublicKey(k.Public().(ed25519.PublicKey))
+		der, err := x509.MarshalPKIXPublicKey(k.Public().(ed25519.PublicKey))
 		Expect(err).NotTo(HaveOccurred())
-		return p
+		return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 	}
 	secret := func(data map[string][]byte) *corev1.Secret {
 		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "actor", Namespace: "koinon"}, Data: data}
 	}
 
-	It("creates a seed under key and its public key, that a minter, a verifier and the guest signer accept, and never logs them", func(ctx SpecContext) {
+	It("creates a seed under key and its public key, that match and that the guest signer accepts, and never logs them", func(ctx SpecContext) {
 		var out bytes.Buffer
 		client := fake.NewClientset()
 		res, err := ensuresecrets.Ensure(ctx, client, "koinon", spec, &out)
@@ -52,18 +53,16 @@ var _ = Describe("Ensure with an Ed25519 key and its public key (#1086 part C2)"
 		Expect(out.String()).NotTo(ContainSubstring(string(got.Data["key"])))
 		Expect(out.String()).NotTo(ContainSubstring("PUBLIC KEY"))
 
-		key, err := actortoken.ParseSeedKey(got.Data["key"])
+		key, err := guestauth.ParseSeed(string(got.Data["key"]))
 		Expect(err).NotTo(HaveOccurred())
-		pub, err := actortoken.ParsePublicKey(got.Data["public.pem"])
+		blk, rest := pem.Decode(got.Data["public.pem"])
+		Expect(blk).NotTo(BeNil())
+		Expect(rest).To(BeEmpty())
+		parsed, err := x509.ParsePKIXPublicKey(blk.Bytes)
 		Expect(err).NotTo(HaveOccurred())
-		m, err := actortoken.NewMinter("koinon-agentd", "k1", key)
-		Expect(err).NotTo(HaveOccurred())
-		v, err := actortoken.NewVerifier("koinon-agentd", map[string]ed25519.PublicKey{"k1": pub})
-		Expect(err).NotTo(HaveOccurred())
-		tok, err := m.Mint(actortoken.Actor{Org: "acme", Agent: "a", Run: "r"}, actortoken.DefaultTTL)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = v.Verify(tok)
-		Expect(err).NotTo(HaveOccurred())
+		pub, ok := parsed.(ed25519.PublicKey)
+		Expect(ok).To(BeTrue())
+		Expect(ed25519.Verify(pub, []byte("probe"), ed25519.Sign(key, []byte("probe")))).To(BeTrue(), "the public key checks what the seed signs")
 		// One layout for both users of the kind: the guest API signer reads the same seed.
 		gk, err := guestauth.ParseSeed(string(got.Data["key"]))
 		Expect(err).NotTo(HaveOccurred())

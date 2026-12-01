@@ -5,7 +5,6 @@
 # does not contact the issuer at start, so the smoke needs no ate-idp-server. No Ed25519 actor token key
 # is made or mounted. The rest is substrate-values.yaml.
 execution:
-  driver: substrate
   substrate:
     controlAddress: api.ate-system.svc.cluster.local:443
     routerAddress: atenet-router.ate-system.svc:443
@@ -15,14 +14,8 @@ execution:
     # NetworkPolicy fences the Substrate namespaces.
     workerPolicy:
       installerIdentities: [system:admin]
-    # The tier of openshell.runtimeClassName, the class the reconciler puts on every sandbox (#1245).
+    # The tier of execution.runtimeClassName, the class the reconciler puts on every sandbox (#1245).
     defaultTier: dev
-sandboxObserver:
-  enabled: false
-sandboxNetworkPolicy:
-  enabled: false
-sandboxLimitRange:
-  enabled: false
 # Substrate needs koinon-gateway on the model and MCP paths: only it checks the actor JWT (issue #1489).
 gateway:
   mode: standalone

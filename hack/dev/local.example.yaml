@@ -22,17 +22,13 @@ platform: linux/amd64
 # Create it yourself: kubectl -n koinon create secret docker-registry dev-registry ...
 # imagePullSecret: dev-registry
 
-# The OpenShell gateway and the sandbox runtime class (the chart's openshell.* values).
-openshell:
-  address: openshell.openshell.svc:8080
-  runtimeClassName: kata        # runc where the cluster has no VM runtime
-  namespace: openshell          # where the gateway runs; its client certificate is copied from here
-  clientTLSSecret: openshell-client-tls   # "" for a gateway without mTLS
-
-# Render the chart's cluster-wide sandbox ValidatingAdmissionPolicies (default false: they would
-# also deny writes in other OpenShell sandbox namespaces on a shared cluster). The sandbox observer
-# needs them and is rendered off together with them.
-sandboxPolicy: false
+# Agent Substrate (the chart's execution.substrate.* values and execution.runtimeClassName).
+substrate:
+  controlAddress: api.ate-system.svc:443
+  routerAddress: atenet-router.ate-system.svc:443
+  tokenAudience: api.ate-system.svc
+  runtimeClassName: kata        # the sandbox runtime class (the chart's execution.runtimeClassName)
+  # caSecret: substrate-ca      # the Secret that holds Substrate's CA, when the cluster has no ClusterTrustBundle
 
 # A manifest declaring the default org's model provider with a labelled Secret (ADR 0056), applied
 # by Tilt. Copy hack/dev/model-provider.example.yaml; keep your own copy out of git if it holds a

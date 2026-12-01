@@ -14,7 +14,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/project"
 )
 
@@ -290,7 +290,7 @@ func observeSettings(ctx context.Context, run audit.Runner, cur map[string]strin
 			return nil
 		}
 		ev := audit.InstallEvent{
-			Actor: keyscli.ActorStartup, Action: actionSettingsObserved, TargetKind: "platform", TargetID: "settings",
+			Actor: keyset.ActorStartup, Action: actionSettingsObserved, TargetKind: "platform", TargetID: "settings",
 			After: after,
 		}
 		if before != nil {

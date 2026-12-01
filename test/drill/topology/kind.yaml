@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The drill's topology on kind (ADR 0109): the cluster test/e2e/kind/up.sh makes, the images
-# test/e2e/kind/images.sh pushes to the local registry, a second OpenShell gateway for each install. {run} is the run ID.
-# Each gateway has its own gatewayId, so the workspace namespaces openshell-<gatewayId>-* do not collide.
+# test/e2e/kind/images.sh pushes to the local registry. {run} is the run ID.
 # Namespaces must start with koinon-drill-. Releases contain "koinon" so the chart names its objects
 # <release>-api and so on. Checkpoints are on (phase 2): the object store is SeaweedFS (Apache-2.0) in the fakes namespace.
 # run.sh installs a copy of this file with localhost:5001 replaced by the cluster's path on the shared registry
@@ -14,25 +13,21 @@ profile: kind
 # The release gate demands the browser-signin check on every tag (#1039): web/e2e-drill signs in through the web UI of
 # the restored copy. The drill job installs Node, pnpm and Chromium for it.
 browserSignin: true
+# Two clusters (ADR 0109, amendment 2026-11-30): Agent Substrate holds one Koinon install per cluster (#1558), so the
+# restored copy lives on its own kind cluster with its own Substrate. run.sh makes both and replaces the two contexts.
 context: kind-koinon-e1
 source:
   namespace: koinon-drill-src-{run}
   release: koinon-drill-src-{run}
-  gatewayNamespace: koinon-drill-os-src-{run}
-  gatewayRelease: openshell-src-{run}
-  gatewayId: drill-src-{run}
 target:
+  context: kind-koinon-e1-dst
   namespace: koinon-drill-dst-{run}
   release: koinon-drill-dst-{run}
-  gatewayNamespace: koinon-drill-os-dst-{run}
-  gatewayRelease: openshell-dst-{run}
-  gatewayId: drill-dst-{run}
+# Made on both clusters under this name: the issuer URL of the drill's OIDC provider carries it, and the restored copy
+# must see the issuer that its restored users were made with.
 fakesNamespace: koinon-drill-fakes-{run}
 chartPath: charts/koinon
 valuesFile: test/e2e/kind/koinon-values.yaml
-gatewayChart: oci://ghcr.io/nvidia/openshell/helm-chart
-gatewayVersion: 0.1.7
-gatewayValues: test/e2e/kind/openshell-values.yaml
 fakeModelImage: localhost:5001/koinon-fakemodel:e2e
 fakeMcpImage: localhost:5001/koinon-fakemcp:e2e
 # SeaweedFS 4.50, Apache-2.0: the S3 server of the checkpoint writer's own test (internal/checkpoint/s3_test.go).

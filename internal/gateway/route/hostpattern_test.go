@@ -3,32 +3,26 @@
 package route_test
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/testing/fakeactor"
 )
 
 // Host patterns of one agent (ADR 0129): a glob is a match rule inside the gateway, never carries a
 // credential, and never beats an exact route.
 var _ = Describe("host pattern routes", func() {
 	var (
-		minter *actortoken.Minter
-		ver    *actortoken.Verifier
+		minter *fakeactor.Minter
+		ver    *fakeactor.Table
 		alice  = actortoken.Actor{Org: "acme", Agent: "alice", Run: "r1"}
 		bob    = actortoken.Actor{Org: "acme", Agent: "bob", Run: "r2"}
 	)
 	BeforeEach(func() {
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		minter, err = actortoken.NewMinter("koinon-test", "k1", priv)
-		Expect(err).NotTo(HaveOccurred())
-		ver, err = actortoken.NewVerifier("koinon-test", map[string]ed25519.PublicKey{"k1": pub})
-		Expect(err).NotTo(HaveOccurred())
+		ver = fakeactor.NewTable()
+		minter = ver.Minter()
 	})
 
 	pattern := func(name, p string) route.Route {

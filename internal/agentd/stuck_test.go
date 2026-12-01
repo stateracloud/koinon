@@ -326,7 +326,7 @@ var _ = Describe("A sandbox with a process that survives SIGKILL", func() {
 		e.pool("agentd-a", fastStuck(receiverURL()))
 
 		// The reconciler's part: the sandbox flagged unhealthy is replaced.
-		old := e.gw.Sandbox(e.workspace, e.sandbox).GetMetadata().GetId()
+		old := e.gw.Sandbox(e.workspace, e.sandbox).ID
 		Eventually(func() bool {
 			sb, _ := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: e.org, AgentID: e.agent.ID})
 			return sb.UnhealthyAt.Valid

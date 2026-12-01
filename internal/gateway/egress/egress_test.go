@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -37,6 +35,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/restorehold"
+	"github.com/stateracloud/koinon/internal/testing/fakeactor"
 )
 
 // seen is what the fake upstream received.
@@ -56,9 +55,9 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 		port     int
 		mu       sync.Mutex
 		got      []seen
-		minter   *actortoken.Minter
-		otherMnt *actortoken.Minter
-		ver      *actortoken.Verifier
+		minter   *fakeactor.Minter
+		otherMnt *fakeactor.Minter
+		ver      *fakeactor.Table
 		gw       *egress.Gateway
 		gwSrv    *httptest.Server
 		reg      *prometheus.Registry
@@ -85,7 +84,7 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 		}
 	}
 
-	token := func(m *actortoken.Minter, a actortoken.Actor) string {
+	token := func(m *fakeactor.Minter, a actortoken.Actor) string {
 		t, err := m.Mint(a, 0)
 		Expect(err).NotTo(HaveOccurred())
 		return t
@@ -139,16 +138,9 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 		DeferCleanup(upstream.Close)
 		port = upstream.Listener.Addr().(*net.TCPAddr).Port
 
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		minter, err = actortoken.NewMinter(issuer, "k1", priv)
-		Expect(err).NotTo(HaveOccurred())
-		_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		otherMnt, err = actortoken.NewMinter(issuer, "k1", otherPriv)
-		Expect(err).NotTo(HaveOccurred())
-		ver, err = actortoken.NewVerifier(issuer, map[string]ed25519.PublicKey{"k1": pub})
-		Expect(err).NotTo(HaveOccurred())
+		ver = fakeactor.NewTable()
+		minter = ver.Minter()
+		otherMnt = ver.Foreign()
 
 		reg = prometheus.NewRegistry()
 		metrics = egress.NewMetrics(reg)
@@ -274,12 +266,8 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 				Expect(count("none", reason)).To(Equal(1.0))
 			},
 			Entry("no token", func() string { return "" }, "no_token"),
-			Entry("a token of another key", func() string { return token(otherMnt, acme) }, "bad_token"),
+			Entry("a token that the verifier does not know", func() string { return token(otherMnt, acme) }, "bad_token"),
 			Entry("garbage", func() string { return "not.a.token" }, "bad_token"),
-			Entry("an expired token", func() string {
-				old := minter.WithClock(func() time.Time { return time.Now().Add(-2 * time.Hour) })
-				return token(old, acme)
-			}, "bad_token"),
 		)
 
 		It("refuses a token in the Authorization header: only the actor token header counts", func() {

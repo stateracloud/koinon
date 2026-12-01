@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package koinonreconciler is the command tree of koinon-reconciler, which renders agents into
-// OpenShell sandboxes, provider records and agentgateway keys (plan item R2, package
+// Substrate actors, gateway routes and agentgateway keys (plan item R2, package
 // internal/reconciler).
 //
 // Settings come from the chart's config file (--config, KOINON_CONFIG) and can be overridden
 // by flags; every flag can also be set by an environment variable: KOINON_ plus the flag name in
 // upper case with dashes as underscores (--idle-timeout is KOINON_IDLE_TIMEOUT). Secrets are
-// never flags: the database password comes from PGPASSWORD, the OpenShell client certificate
-// from files. The command tree (commands.go) follows ADR 0088; without a subcommand
+// never flags: the database password comes from PGPASSWORD, the Substrate control token
+// from a file. The command tree (commands.go) follows ADR 0088; without a subcommand
 // koinon-reconciler serves.
 package koinonreconciler
 
@@ -114,30 +114,21 @@ func serve(ctx context.Context, cfg config) error {
 		return err
 	}
 
-	// The OpenShell backend owns what it makes (issue 461): objects carry this install's mark, and an
-	// object that carries another install's is never adopted, changed or deleted. The mark is a random
-	// value the chart keeps in a Secret, not in Postgres, so a restored database does not share it.
-	if cfg.installMark == "" && !cfg.execution.IsSubstrate() {
-		log.Warn("no install mark: OpenShell objects are not marked with this install and a second install on the gateway can adopt them (set --install-mark)")
+	// Every actor's egress policy allows these gateway listeners and nothing else (issue #1444); the
+	// egress listener only for an agent with a code-host grant.
+	sub := &cfg.execution.Substrate
+	if sub.GatewayRoutes, sub.CodeHostEgressRoute, err = cfg.substrateGatewayRoutes(); err != nil {
+		return err
 	}
-	if cfg.execution.IsSubstrate() {
-		// Every actor's egress policy allows these gateway listeners and nothing else (issue #1444); the
-		// egress listener only for an agent with a code-host grant.
-		sub := &cfg.execution.Substrate
-		if sub.GatewayRoutes, sub.CodeHostEgressRoute, err = cfg.substrateGatewayRoutes(); err != nil {
-			return err
-		}
-		// The driver claims each actor name in the database before it creates the actor, and refuses a name
-		// that a deleted actor used (issue #1092). Every replica shares the record, also after a restart.
-		sub.ActorNames = actornames.New(pool)
-	}
+	// The driver claims each actor name in the database before it creates the actor, and refuses a name
+	// that a deleted actor used (issue #1092). Every replica shares the record, also after a restart.
+	sub.ActorNames = actornames.New(pool)
 	conn, err := cfg.execution.Dial()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
 	backend := conn.Backend
-	log.Info("execution driver", "driver", cfg.execution.Driver)
 
 	driver, err := newGatewayDriver(cfg, kube, log)
 	if err != nil {
@@ -206,13 +197,6 @@ func serve(ctx context.Context, cfg config) error {
 		keyring.WatchDir(ctx, cfg.kekDir, wrappers, time.Minute, log, kekMonitor.Observer())
 	})
 
-	observer, err := newSandboxObserver(cfg, kube, log)
-	if err != nil {
-		return err
-	}
-	netpol := newSandboxNetworkPolicy(cfg, kube, log)
-	limitRange := newSandboxLimitRange(cfg, kube, log)
-
 	reg := metrics.NewRegistry()
 	audit.RegisterMetrics(reg)
 	reg.MustRegister(kekMetrics.Collectors()...)
@@ -252,16 +236,6 @@ func serve(ctx context.Context, cfg config) error {
 	}
 	// One price list for the reconciler and the settler.
 	priceResolver := prices.NewResolver(pricing.Embedded())
-	var supervisor reconciler.SupervisorSource
-	if cfg.openshellConfigMap != "" {
-		supervisor = reconciler.KubeSupervisorImage{Client: kube, Namespace: cfg.openshellConfigNS, ConfigMap: cfg.openshellConfigMap}
-	} else {
-		log.Warn("no OpenShell gateway ConfigMap is configured: a new supervisor image does not recreate existing sandboxes")
-	}
-	var gatewayIDs reconciler.GatewayIDSource
-	if cfg.openshellConfigMap != "" {
-		gatewayIDs = reconciler.KubeGatewayID{Client: kube, Namespace: cfg.openshellConfigNS, ConfigMap: cfg.openshellConfigMap}
-	}
 	// One egress policy; the GitHub client (and its derived per-CA clients) dials through it.
 	// The guest's resolver follows the cluster's DNS domain (#1054).
 	search := catalog.SubstrateSearchFor(cfg.clusterDomain)
@@ -303,9 +277,6 @@ func serve(ctx context.Context, cfg config) error {
 			ArchiveAfter:        cfg.archiveAfter,
 			SandboxJobs:         cfg.sandboxJobs,
 			KeepWarmPerOrg:      cfg.keepWarmPerOrg,
-			Supervisor:          supervisor,
-			GatewayID:           cfg.openshellGateway,
-			GatewayIDs:          gatewayIDs,
 			MaxRecreatesPerPass: cfg.maxRecreates,
 			ResyncInterval:      cfg.resyncInterval,
 			HomeRetention:       reconciler.Retention(cfg.homeRetention),
@@ -321,11 +292,8 @@ func serve(ctx context.Context, cfg config) error {
 				Keys:   keyring,
 				Client: github.NewClient(github.Options{BaseURL: cfg.githubAPIURL, DialContext: urlPolicy.SandboxDialContext(&net.Dialer{Timeout: 5 * time.Second})}),
 			},
-			Observer:      observer,
-			NetworkPolicy: netpol,
-			LimitRange:    limitRange,
-			Logger:        log,
-			Metrics:       reconciler.NewMetrics(reg),
+			Logger:  log,
+			Metrics: reconciler.NewMetrics(reg),
 		})
 	if err != nil {
 		return err
@@ -382,48 +350,6 @@ func restConfig(kubeconfig string) (*rest.Config, error) {
 		return nil, fmt.Errorf("kubernetes client config: %w", err)
 	}
 	return rc, nil
-}
-
-// newSandboxObserver builds the sandbox observer (ADR 0078), or nil when it is off.
-func newSandboxObserver(cfg config, kube kubernetes.Interface, log *slog.Logger) (*reconciler.SandboxObserver, error) {
-	if !cfg.sandboxObserver {
-		log.Warn("the sandbox observer is off: a sandbox that cannot pull its image or keeps crashing shows only OpenShell's reason, so its wait cause stays unknown")
-		return nil, nil
-	}
-	rc, err := restConfig(cfg.kubeconfig)
-	if err != nil {
-		return nil, err
-	}
-	dyn, err := dynamic.NewForConfig(rc)
-	if err != nil {
-		return nil, err
-	}
-	return &reconciler.SandboxObserver{
-		Kube: kube, Dynamic: dyn, GatewayID: cfg.openshellGateway, ClusterRole: cfg.sandboxObserverClusterRole,
-		ServiceAccount: cfg.sandboxObserverServiceAccount, ServiceAccountNamespace: cfg.namespace, Log: log,
-	}, nil
-}
-
-// newSandboxNetworkPolicy builds the sandbox default-deny NetworkPolicy writer (spike 8.15), or nil when it is off.
-func newSandboxNetworkPolicy(cfg config, kube kubernetes.Interface, log *slog.Logger) *reconciler.SandboxNetworkPolicy {
-	if !cfg.sandboxNetworkPolicy {
-		log.Warn("the sandbox default-deny NetworkPolicy is off: sandbox namespaces rely on OpenShell's own policies alone")
-		return nil
-	}
-	return &reconciler.SandboxNetworkPolicy{
-		Kube: kube, GatewayID: cfg.openshellGateway, Name: cfg.sandboxNetworkPolicyName, Log: log,
-	}
-}
-
-// newSandboxLimitRange builds the sandbox LimitRange writer (#76), or nil when it is off.
-func newSandboxLimitRange(cfg config, kube kubernetes.Interface, log *slog.Logger) *reconciler.SandboxLimitRange {
-	if !cfg.sandboxLimitRange {
-		log.Warn("the sandbox LimitRange is off: OpenShell supervisor and init containers stay BestEffort")
-		return nil
-	}
-	return &reconciler.SandboxLimitRange{
-		Kube: kube, GatewayID: cfg.openshellGateway, Name: cfg.sandboxLimitRangeName, Log: log,
-	}
 }
 
 func kubeClient(kubeconfig string) (kubernetes.Interface, error) {
@@ -560,10 +486,9 @@ func legacyAtespaces(cfg config) reconciler.LegacyAtespaces {
 	}
 }
 
-// installOwner is the install's owner ID for the atespace names of the Substrate driver (issue #1548). OpenShell
-// has its own owner label and keeps the name that holds no owner.
+// installOwner is the install's owner ID for the atespace names of the Substrate driver (issue #1548).
 func installOwner(cfg config) string {
-	if !cfg.execution.IsSubstrate() || cfg.installMark == "" {
+	if cfg.installMark == "" {
 		return ""
 	}
 	return execution.OwnerID(cfg.installMark)

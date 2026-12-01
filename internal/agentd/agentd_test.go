@@ -23,7 +23,6 @@ import (
 	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	openshellv1 "github.com/stateracloud/koinon/internal/gen/openshell/v1"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/prices"
@@ -114,20 +113,17 @@ var _ = Describe("Pool", func() {
 		execs := e.gw.Execs()
 		sweep := []string{"/bin/sh", "-c", agentd.SweepScript, "sweep"}
 		read := HaveExactElements("/bin/sh", "-c", ContainSubstring("exec cat"), "sh", instructionsFile)
-		Expect(execs[0].GetCommand()).To(Equal(sweep))
-		Expect(execs[1].GetCommand()).To(Equal([]string{"/bin/mkdir", "-p", "/sandbox/work"}))
-		Expect(execs[2].GetCommand()).To(HaveExactElements("/bin/sh", "-c", ContainSubstring("mktemp"), "sh", "/sandbox/.koinon", instructionsFile))
-		Expect(execs[3].GetCommand()).To(read)
-		Expect(execs[4].GetCommand()).To(HaveExactElements("/bin/sh", "-c", ContainSubstring("koinon-gitconfig"), "sh", "/sandbox/.koinon/git", "/sandbox/.koinon/git/config"))
-		Expect(execs[5].GetCommand()).To(HaveExactElements("/bin/sh", "-c", ContainSubstring("koinon-gitca"), "sh", "/sandbox/.koinon/git", "/sandbox/.koinon/git/ca.pem"))
-		Expect(execs[6].GetCommand()[0]).To(Equal("/usr/local/bin/koinon-opencode"))
-		Expect(execs[6].GetWorkdir()).To(Equal("/sandbox/work"))
-		Expect(execs[6].GetTty()).To(BeFalse())
-		Expect(execs[6].GetEnvironment()).To(BeEmpty(), "agentd sends nothing secret, and no environment, into the sandbox")
-		Expect(execs[7].GetCommand()).To(read)
-		Expect(execs[8].GetCommand()).To(Equal(sweep))
+		Expect(execs[0].Command).To(Equal(sweep))
+		Expect(execs[1].Command).To(Equal([]string{"/bin/mkdir", "-p", "/sandbox/work"}))
+		Expect(execs[2].Command).To(HaveExactElements("/bin/sh", "-c", ContainSubstring("mktemp"), "sh", "/sandbox/.koinon", instructionsFile))
+		Expect(execs[3].Command).To(read)
+		Expect(execs[4].Command).To(HaveExactElements("/bin/sh", "-c", ContainSubstring("koinon-gitconfig"), "sh", "/sandbox/.koinon/git", "/sandbox/.koinon/git/config"))
+		Expect(execs[5].Command).To(HaveExactElements("/bin/sh", "-c", ContainSubstring("koinon-gitca"), "sh", "/sandbox/.koinon/git", "/sandbox/.koinon/git/ca.pem"))
+		Expect(execs[6].Command[0]).To(Equal("/usr/local/bin/koinon-opencode"))
+		Expect(execs[6].Workdir).To(Equal("/sandbox/work"))
+		Expect(execs[7].Command).To(read)
+		Expect(execs[8].Command).To(Equal(sweep))
 		Expect(e.harness.selectedModels()).To(Equal([]string{"koinon/" + model}))
-		Expect(e.gw.Sandbox(e.workspace, e.sandbox).GetSpec().GetEnvironment()).To(BeEmpty())
 
 		// The session is stored on the task.
 		got, err := q.GetTask(ctx, store.GetTaskParams{OrgID: e.org, ID: t.ID})
@@ -240,7 +236,7 @@ var _ = Describe("Pool", func() {
 		// The session was stored in the sandbox's home generation, which still matches.
 		got, err := q.GetTask(ctx, store.GetTaskParams{OrgID: e.org, ID: t.ID})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got.HarnessSessionGeneration.String).To(Equal(e.gw.Sandbox(e.workspace, e.sandbox).GetMetadata().GetId()))
+		Expect(got.HarnessSessionGeneration.String).To(Equal(e.gw.Sandbox(e.workspace, e.sandbox).ID))
 		Expect(got.HarnessSessionGeneration.String).NotTo(BeEmpty())
 		Expect(kindsOf(taskEvents(ctx, e, t))).NotTo(ContainElement("run.session_reset"))
 	})
@@ -255,9 +251,9 @@ var _ = Describe("Pool", func() {
 		before, err := q.GetTask(ctx, store.GetTaskParams{OrgID: e.org, ID: t.ID})
 		Expect(err).NotTo(HaveOccurred())
 
-		// The reconciler recreates the sandbox (a spec change); OpenShell deletes its home.
+		// The reconciler recreates the sandbox (a spec change); the execution layer deletes its home.
 		e.recreateSandbox(ctx)
-		home := e.gw.Sandbox(e.workspace, e.sandbox).GetMetadata().GetId()
+		home := e.gw.Sandbox(e.workspace, e.sandbox).ID
 		Expect(home).NotTo(Equal(before.HarnessSessionGeneration.String))
 
 		e.message(ctx, t, "second")
@@ -322,7 +318,7 @@ var _ = Describe("Pool", func() {
 
 	It("asks the reconciler to start a stopped sandbox and waits for it before it execs", func(ctx SpecContext) {
 		e := newEnv(ctx, harness.OpenCode)
-		e.gw.SetPhase(e.workspace, e.sandbox, openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED)
+		e.gw.SetPhase(e.workspace, e.sandbox, execution.PhaseStopped)
 		e.recordSandbox(ctx, store.SandboxStateStopped, "")
 		r := e.enqueue(ctx, e.task(ctx, "hello"))
 		e.pool("agentd-a", func(c *agentd.Config) { c.ReconcileNudge = 100 * time.Millisecond })
@@ -350,7 +346,7 @@ var _ = Describe("Pool", func() {
 		Expect(e.gw.Calls("ExecSandboxInteractive")).To(BeZero())
 
 		// The reconciler starts it and records it ready.
-		e.gw.SetPhase(e.workspace, e.sandbox, openshellv1.SandboxPhase_SANDBOX_PHASE_READY)
+		e.gw.SetPhase(e.workspace, e.sandbox, execution.PhaseReady)
 		e.recordSandbox(ctx, store.SandboxStateReady, "")
 		Eventually(runState(ctx, r)).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(store.RunStateSucceeded))
 		Expect(e.gw.Calls("StartSandbox")).To(BeZero(), "only the reconciler starts sandboxes")
@@ -375,7 +371,7 @@ var _ = Describe("Pool", func() {
 		Expect(e.gw.Calls("StartSandbox")).To(BeZero())
 
 		// Capacity returns: the run goes on.
-		e.gw.SetPhase(e.workspace, e.sandbox, openshellv1.SandboxPhase_SANDBOX_PHASE_READY)
+		e.gw.SetPhase(e.workspace, e.sandbox, execution.PhaseReady)
 		e.recordSandbox(ctx, store.SandboxStateReady, "")
 		Eventually(runState(ctx, r)).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(store.RunStateSucceeded))
 	})
@@ -609,7 +605,7 @@ var _ = Describe("Pool", func() {
 		// Stored in the current home, so agentd loads it, but the harness does not know it.
 		_, err := db.Exec(ctx, `UPDATE tasks SET harness_session_id = 'ses_gone', harness_session_cwd = '/sandbox/work',
 			harness_session_generation = $3 WHERE org_id = $1 AND id = $2`,
-			e.org, t.ID, e.gw.Sandbox(e.workspace, e.sandbox).GetMetadata().GetId())
+			e.org, t.ID, e.gw.Sandbox(e.workspace, e.sandbox).ID)
 		Expect(err).NotTo(HaveOccurred())
 		r := e.enqueue(ctx, t)
 		e.pool("agentd-a")
@@ -633,10 +629,10 @@ var _ = Describe("Pool", func() {
 			// the sweep after the harness.
 			Eventually(e.gw.Execs).WithTimeout(racescale.D(10 * time.Second)).Should(HaveLen(9))
 			execs := e.gw.Execs()
-			Expect(execs[6].GetCommand()).To(Equal([]string{
+			Expect(execs[6].Command).To(Equal([]string{
 				script, "--model-base-url", gatewayURL + "/v1", "--model", model, "--mcp-url", gatewayURL + "/mcp", "--model-tries", "3", "--model-retry-backoff-ms", "1000", "--model-max-retry-after-ms", "60000", "--model-format", "openai", "--thinking", "none", "--compaction-tokens", "170000", "--no-web-tools",
 			}))
-			Expect(execs[6].GetWorkdir()).To(Equal("/sandbox/work"))
+			Expect(execs[6].Workdir).To(Equal("/sandbox/work"))
 		},
 		Entry("opencode", harness.OpenCode, "/usr/local/bin/koinon-opencode"),
 	)
@@ -744,7 +740,7 @@ var _ = Describe("Pool", func() {
 		Eventually(e.files.sweepCount).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(4))
 		var order []string
 		for _, x := range e.gw.Execs() {
-			switch c := x.GetCommand(); {
+			switch c := x.Command; {
 			case c[0] == "/usr/local/bin/koinon-opencode":
 				order = append(order, "harness")
 			case len(c) == 4 && c[2] == agentd.SweepScript:

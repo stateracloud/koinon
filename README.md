@@ -24,9 +24,9 @@ own orgs. An org owns its agents, connections, model providers, budgets and memb
 work as tasks. A person, a trigger or another agent creates a task. The inbox shows what needs a
 person.
 
-Koinon does not build its own sandbox. It reuses [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell)
-on [Kubernetes Agent Sandbox](https://agent-sandbox.sigs.k8s.io) for sandbox lifecycle, isolation,
-network policy and credential placeholders. Model and tool traffic goes through one gateway,
+Koinon does not build its own sandbox. It runs sandboxes on
+[Agent Substrate](https://github.com/agent-substrate/substrate) (gVisor, or a microVM) for sandbox lifecycle, isolation,
+egress policy and credential injection. Model and tool traffic goes through one gateway,
 [agentgateway](https://agentgateway.dev), which holds the real keys.
 
 What you get:
@@ -67,33 +67,33 @@ flowchart LR
     agentd --- pg
   end
 
-  subgraph os["OpenShell on Agent Sandbox"]
-    osgw["OpenShell gateway"]
+  subgraph os["Agent Substrate"]
+    ate["ateapi and atenet router"]
     subgraph sb["Sandbox, one per agent"]
       harness["Harness (OpenCode)"]
-      sup["Supervisor<br/>policy, placeholder swap"]
-      harness --> sup
+      guest["Guest front<br/>launcher, egress policy"]
+      harness --> guest
     end
-    osgw --> sb
+    ate --> sb
   end
 
   gw["agentgateway<br/>model keys, budgets, MCP routes"]
 
-  rec --> osgw
+  rec --> ate
   rec --> gw
-  agentd --> osgw
-  sup --> gw
+  agentd --> ate
+  guest --> gw
   gw -. "tool-call check" .-> api
   gw --> models["Model providers"]
   gw --> mcp["MCP servers"]
-  sup -- "reads" --> host["Code host<br/>GitHub, Gitea"]
+  guest -- "reads" --> host["Code host<br/>GitHub, Gitea"]
   api -- "approved writes" --> host
 ```
 
 Postgres is the source of truth ([ADR 0003](docs/adr/0003-postgres-source-of-truth.md)). The reconciler turns that state into
-OpenShell sandboxes, provider records and policies, and into gateway configuration. `koinon-agentd`
-runs in the control plane and talks to the harness through the OpenShell gateway
-([ADR 0049](docs/adr/0049-v01-scope-decisions.md)). The supervisor in each sandbox is the only way
+Substrate actors, egress policies and credential records, and into gateway configuration. `koinon-agentd`
+runs in the control plane and talks to the harness through Substrate's router
+([ADR 0119](docs/adr/0119-agent-substrate-execution-layer.md)). The egress policy of each actor is the only way
 out of it. Approved writes to a code host come from `koinon-api`, never from the sandbox
 ([ADR 0062](docs/adr/0062-code-host-connectors.md)).
 
@@ -102,15 +102,15 @@ For more: [`docs/design.md`](docs/design.md), the [ADR index](docs/adr/README.md
 
 ## Security model
 
-- **Credentials stay out of the sandbox.** The sandbox holds only placeholders. The OpenShell
-  supervisor swaps a placeholder for the real secret only on requests to allowed endpoints. Model
+- **Credentials stay out of the sandbox.** The sandbox holds no credential. Koinon's gateway
+  adds the real secret only on requests to allowed endpoints. Model
   provider keys stay at the gateway; the sandbox's gateway key is worthless anywhere else
   ([ADR 0040](docs/adr/0040-agentgateway-model-and-mcp-gateway.md),
   [ADR 0120](docs/adr/0120-execution-hardening-defaults.md)). One narrow, opt-in exception for
   credentials that cannot be held outside the sandbox is in
   [ADR 0044](docs/adr/0044-in-sandbox-credential-exception.md).
-- **Policy is enforced in every tier.** Koinon renders OpenShell network policy with
-  `enforcement: enforce` and a ValidatingAdmissionPolicy on the sandbox namespaces
+- **Policy is enforced in every tier.** Koinon renders a default-deny egress policy per
+  actor and a ValidatingAdmissionPolicy on the worker namespace
   ([ADR 0120](docs/adr/0120-execution-hardening-defaults.md)).
 - **One isolation tier per install.** The default is `vm`: a VM per sandbox, for example with Kata
   ([ADR 0075](docs/adr/0075-isolation-tiers.md)).
@@ -128,8 +128,8 @@ Report a vulnerability as described in [SECURITY.md](SECURITY.md). Do not open a
 You need:
 
 - a Kubernetes cluster that enforces NetworkPolicy (kind works on a laptop);
-- Kubernetes Agent Sandbox and the OpenShell gateway, installed;
-- a sandbox RuntimeClass (Kata; `runc` on kind);
+- Agent Substrate, installed with `koinon-api substrate install` ([docs/dev/substrate-install.md](docs/dev/substrate-install.md));
+- a sandbox RuntimeClass (Kata, or gVisor on kind);
 - the CloudNativePG operator, or an existing Postgres;
 - `helm`, `kubectl` and `jq`;
 - a GitHub account that can create a GitHub App;
@@ -187,7 +187,7 @@ The documentation site lives in [stateracloud/koinon-docs](https://github.com/st
 | `charts/koinon/` | Helm chart |
 | `test/` | End-to-end, sandbox escape and chart smoke tests |
 | `hack/` | Scripts for development, CI, claims and releases |
-| `third_party/` | Vendored protobuf definitions of OpenShell and agentgateway |
+| `third_party/` | Vendored protobuf definitions of Substrate and agentgateway |
 | `docs/` | Design, ADRs, research, spikes and developer documents |
 
 ## Contributing

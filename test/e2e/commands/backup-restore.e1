@@ -18,7 +18,8 @@
 # (https://github.com/stateracloud/koinon/issues/1558). The atespaces carry each install's mark (#1548) and the
 # installer keeps the live install on the router allow-list, but the WorkerPool, the worker namespace and the
 # imagecache-ca ConfigMap are single-owner: helm install of a second release on the same Substrate is refused, and the
-# message names the owner install. Restore into a separate cluster (a separate Substrate).
+# message names the owner install. Restore into a separate cluster (a separate Substrate): test/drill does, and runs
+# pipe-db and pipe-keys with SRC_CONTEXT set to the source cluster's kube context (the target's is the current one).
 # Not here and not checked by any test: a CloudNativePG backup restore. The chart configures no CNPG backup yet
 # (ADR 0076 decision 9), so there is nothing to restore from. Tracked in https://github.com/stateracloud/koinon/issues/910.
 # The gateway recipient key (docs/dev/gateway-recipient-key.md): with gateway.mcp.driver=koinon the stored MCP
@@ -150,39 +151,43 @@ NS=${NS:-koinon}
 REL=${REL:-koinon}
 SRC_NS=${SRC_NS:?set SRC_NS to the source install's namespace}
 SRC_REL=${SRC_REL:?set SRC_REL to the source install's release}
+# SRC_CONTEXT (optional): the kube context of the source install, when it is on another cluster than the target. Substrate holds one Koinon install per cluster.
+srck() { kubectl ${SRC_CONTEXT:+--context "$SRC_CONTEXT"} "$@"; }
 # Run it after stop and hold. The source keeps running; its database is read, never changed.
 test "$SRC_NS/$SRC_REL" != "$NS/$REL" || { echo "the source is the target: it would be wiped before it is read" >&2; false; }
-SRC_PRIMARY=$(kubectl -n "$SRC_NS" get pod -l cnpg.io/cluster=$SRC_REL-pg,cnpg.io/instanceRole=primary -o name)
+SRC_PRIMARY=$(srck -n "$SRC_NS" get pod -l cnpg.io/cluster=$SRC_REL-pg,cnpg.io/instanceRole=primary -o name)
 PRIMARY=$(kubectl -n "$NS" get pod -l cnpg.io/cluster=$REL-pg,cnpg.io/instanceRole=primary -o name)
 test -n "$SRC_PRIMARY" && test -n "$PRIMARY"
 kubectl -n "$NS" exec "$PRIMARY" -c postgres -- psql --dbname=koinon -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA IF EXISTS dbos CASCADE' -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public AUTHORIZATION pg_database_owner' -c 'GRANT USAGE ON SCHEMA public TO PUBLIC'
-kubectl -n "$SRC_NS" exec "$SRC_PRIMARY" -c postgres -- pg_dump --format=custom --dbname=koinon | kubectl -n "$NS" exec -i "$PRIMARY" -c postgres -- pg_restore --dbname=koinon --exit-on-error
+srck -n "$SRC_NS" exec "$SRC_PRIMARY" -c postgres -- pg_dump --format=custom --dbname=koinon | kubectl -n "$NS" exec -i "$PRIMARY" -c postgres -- pg_restore --dbname=koinon --exit-on-error
 # e1=pipe-keys
 NS=${NS:-koinon}
 REL=${REL:-koinon}
 SRC_NS=${SRC_NS:?set SRC_NS to the source install's namespace}
 SRC_REL=${SRC_REL:?set SRC_REL to the source install's release}
+# SRC_CONTEXT (optional): the kube context of the source install, when it is on another cluster than the target. Substrate holds one Koinon install per cluster.
+srck() { kubectl ${SRC_CONTEXT:+--context "$SRC_CONTEXT"} "$@"; }
 # Needs one koinon-api pod of the source. The target's koinon-api runs only for the import, as in restore-keys.
 # Without a KEK Secret on the target, apply creates the Secret under the source's name: use the same release name then.
-kubectl -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys status > /dev/null
+srck -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys status > /dev/null
 if kubectl -n "$NS" get secret/"$REL"-kek > /dev/null 2>&1; then
   kubectl -n "$NS" scale deployment/"$REL"-api --replicas=1
   kubectl -n "$NS" rollout status deployment/"$REL"-api --timeout=5m
-  kubectl -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys export | kubectl -n "$NS" exec -i deploy/"$REL"-api -- koinon-api keys import --yes
+  srck -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys export | kubectl -n "$NS" exec -i deploy/"$REL"-api -- koinon-api keys import --yes
   kubectl -n "$NS" scale deployment/"$REL"-api --replicas=0
   kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/instance=$REL,app.kubernetes.io/component=api --timeout=5m
 else
-  kubectl -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys export | kubectl -n "$NS" apply -f -
+  srck -n "$SRC_NS" exec deploy/"$SRC_REL"-api -- koinon-api keys export | kubectl -n "$NS" apply -f -
 fi
 # The gateway recipient key, as backup-gateway-key and restore-gateway-key do it, named after the target's Secret.
 GWKEY=${GWKEY:-$REL-gateway-recipient-key}
 SRC_GWKEY=${SRC_GWKEY:-$SRC_REL-gateway-recipient-key}
-if kubectl -n "$SRC_NS" get secret/"$SRC_GWKEY" > /dev/null 2>&1; then
+if srck -n "$SRC_NS" get secret/"$SRC_GWKEY" > /dev/null 2>&1; then
   AS=system:serviceaccount:$NS:${GWADMIN:-$REL-gateway-key-admin}
   verb=create
   if kubectl -n "$NS" get secret/"$GWKEY" > /dev/null 2>&1; then verb=replace; fi
-  kubectl -n "$SRC_NS" get secret/"$SRC_GWKEY" -o go-template='apiVersion: v1{{"\n"}}kind: Secret{{"\n"}}metadata:{{"\n"}}  name: '"$GWKEY"'{{"\n"}}  labels:{{"\n"}}{{range $k, $v := .metadata.labels}}    {{$k}}: {{printf "%q" $v}}{{"\n"}}{{end}}type: Opaque{{"\n"}}data:{{"\n"}}{{range $k, $v := .data}}  {{$k}}: {{$v}}{{"\n"}}{{end}}' | kubectl -n "$NS" "$verb" --as="$AS" -f -
+  srck -n "$SRC_NS" get secret/"$SRC_GWKEY" -o go-template='apiVersion: v1{{"\n"}}kind: Secret{{"\n"}}metadata:{{"\n"}}  name: '"$GWKEY"'{{"\n"}}  labels:{{"\n"}}{{range $k, $v := .metadata.labels}}    {{$k}}: {{printf "%q" $v}}{{"\n"}}{{end}}type: Opaque{{"\n"}}data:{{"\n"}}{{range $k, $v := .data}}  {{$k}}: {{$v}}{{"\n"}}{{end}}' | kubectl -n "$NS" "$verb" --as="$AS" -f -
 fi
 # e1=start
 NS=${NS:-koinon}

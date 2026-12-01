@@ -17,11 +17,6 @@ var (
 	// repeated here, not imported, to keep this package free of dependencies (a test keeps the two
 	// equal). There is no left boundary: a key follows "\n", "%3D" and letters in real output.
 	gatewayKeyRE = regexp.MustCompile(`kgw_[A-Za-z0-9_-]{8,}`)
-	// placeholderRE matches the OpenShell placeholder a sandbox sees in place of a provider
-	// credential (ADR 0006: openshell:resolve:env:KEY). It is not a secret itself, but it names
-	// the credential and the sandbox must never be able to turn it into a trace destination's
-	// view of the gateway key.
-	placeholderRE = regexp.MustCompile(`openshell:resolve:env:[A-Za-z0-9_.-]+`)
 	// jwtRE matches a JWT: two base64url JSON segments (they start eyJ, "{\"", or eyA, "{ \"")
 	// and a signature that may be empty (alg none). Passports (ADR 0073) are JWTs.
 	jwtRE = regexp.MustCompile(`ey[A-Z0-9][A-Za-z0-9_-]{4,}\.ey[A-Z0-9][A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*`)
@@ -54,11 +49,6 @@ func findAlways(in string, spans []span) []span {
 	if strings.Contains(in, "kgw_") {
 		for _, m := range gatewayKeyRE.FindAllStringIndex(in, -1) {
 			spans = append(spans, span{m[0], m[1], KindGatewayKey})
-		}
-	}
-	if strings.Contains(in, "openshell:resolve:") {
-		for _, m := range placeholderRE.FindAllStringIndex(in, -1) {
-			spans = append(spans, span{m[0], m[1], KindPlaceholder})
 		}
 	}
 	if strings.Contains(in, ".ey") {

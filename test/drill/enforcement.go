@@ -9,8 +9,13 @@ import (
 	"strings"
 )
 
-// The network enforcement mode a sandbox must report on the restored copy (ADR 0045).
-const enforceMode = "enforce"
+// The network enforcement modes of a sandbox's evidence (ADR 0045). The Substrate driver keeps no network policy on an
+// actor (egress is the gateway's, by the actor's identity, ADR 0120), so a run on Substrate reports unknown: no mode was
+// observed. A mode that was observed must be enforce. audit and none are what ADR 0045 forbids.
+const (
+	enforceMode = "enforce"
+	unknownMode = "unknown"
+)
 
 var enforcementRE = regexp.MustCompile(`\bEnforcement:(\S*)`)
 
@@ -30,22 +35,24 @@ func ParseExportEnforcement(out string) (string, error) {
 	return m[1], nil
 }
 
-// VerifyEnforcement is the verdict of the drill's enforcement check: the restored copy has at least one
-// run, and every run reports enforce. modes maps a run ID to the mode its evidence export reported. Any
-// other value (unknown, audit, none) and zero runs fail; the message names every run that is not enforce.
+// VerifyEnforcement is the verdict of the drill's enforcement check: the restored copy has at least one run, and the
+// evidence of every run exports and reports no weaker mode than enforce. modes maps a run ID to the mode its evidence
+// export reported. enforce passes. unknown passes too, because Substrate observes no per-sandbox mode (see above); the
+// network boundary of a Substrate actor is the escape suite's to prove. audit, none and any other value fail, and zero
+// runs fail; the message names every run that is not accepted.
 func VerifyEnforcement(modes map[string]string) error {
 	if len(modes) == 0 {
 		return fmt.Errorf("the restored copy has no run, so no sandbox enforcement was read")
 	}
 	var bad []string
 	for id, m := range modes {
-		if m != enforceMode {
+		if m != enforceMode && m != unknownMode {
 			bad = append(bad, fmt.Sprintf("run %s reports %q", id, m))
 		}
 	}
 	if len(bad) > 0 {
 		sort.Strings(bad)
-		return fmt.Errorf("sandbox enforcement is not %q on every run (ADR 0045): %s", enforceMode, strings.Join(bad, "; "))
+		return fmt.Errorf("sandbox enforcement is weaker than %q on a run (ADR 0045): %s", enforceMode, strings.Join(bad, "; "))
 	}
 	return nil
 }

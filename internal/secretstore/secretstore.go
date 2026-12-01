@@ -283,7 +283,7 @@ func randomNonce(a cipher.AEAD) ([]byte, error) {
 }
 
 // ErrUnsupportedFormat means the envelope has a format or algorithm this build does not know. It is the
-// one predicate for that case: [UnsupportedFormat] tests an envelope, and keyscli files the error under
+// one predicate for that case: [UnsupportedFormat] tests an envelope, and keyset files the error under
 // its "envelope" failure kind.
 var ErrUnsupportedFormat = errors.New("secretstore: unsupported envelope format")
 

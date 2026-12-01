@@ -1,0 +1,260 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Publishes the hermetic apt base of the harness image and signs it with cosign (keyless) (#1578, ADR 0035
+# amendment 2026-11-30). The signature identity names this workflow on refs/heads/main only, so the base is
+# published FIRST, from main, and one pull request then carries the bump and the new digests together (decision of
+# the maintainer on #1597): ubuntu-snapshot.yml starts this workflow with the new snapshot ID as the input `snapshot`.
+# A push to main that changes the base files publishes only when `check --strict` fails there (a hand edit).
+#
+# Three jobs, so the job that fetches data from the network holds no write token and the job that signs holds no
+# repository write token:
+#   prepare  contents: read. Applies the bump (hack/ubuntu-snapshot-bump.sh --write --snapshot ID) on its runner,
+#            keeps the patch and the report, decides whether a publish is needed.
+#   publish  packages: write, id-token: write. Applies the patch, builds both targets from main, signs, verifies.
+#   pin      contents: write, pull-requests: write. Applies the same patch, pins the digests, force-updates only
+#            bot/harness-base-pin and opens or updates one draft pull request. It never merges.
+name: harness-base
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - harnesses/base/**
+      - hack/harness-apt-base.sh
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: "Ubuntu snapshot ID to bump to (YYYYMMDDT000000Z, at least 3 days old). Empty: publish the base as it is on main."
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+# One run at a time for all triggers: a push run and a dispatch run must not publish and push the bot branch at once.
+concurrency:
+  group: harness-base
+  cancel-in-progress: false
+
+env:
+  BOT_BRANCH: bot/harness-base-pin
+
+jobs:
+  prepare:
+    name: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      needed: ${{ steps.need.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: apply the bump and decide
+        id: need
+        env:
+          SNAPSHOT: ${{ inputs.snapshot }}
+          OUT_DIR: ${{ runner.temp }}/base-bump
+        run: |
+          set -uo pipefail
+          [[ $GITHUB_REF == refs/heads/main ]] || { echo "::error::only main publishes the base"; exit 1; }
+          mkdir -p "$OUT_DIR"
+          : >"$OUT_DIR/bump.patch"
+          echo "No bump: the base is published as it is on main." >"$OUT_DIR/report.md"
+          if [[ -n $SNAPSHOT ]]; then
+            [[ $SNAPSHOT =~ ^[0-9]{8}T000000Z$ ]] || { echo "::error::bad snapshot id '$SNAPSHOT'"; exit 1; }
+            git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/canonical/ubuntu-security-notices "$RUNNER_TEMP/usn" \
+              && git -C "$RUNNER_TEMP/usn" sparse-checkout set osv/usn \
+              || echo "::warning::could not fetch canonical/ubuntu-security-notices; the report says the USN lookup failed"
+            usn_commit=$(git -C "$RUNNER_TEMP/usn" rev-parse HEAD 2>/dev/null || echo unknown)
+            # exit 10 means "changed" (the script refuses a snapshot younger than 3 days: ADR 0079).
+            rc=0
+            hack/ubuntu-snapshot-bump.sh --write --snapshot "$SNAPSHOT" --usn-dir "$RUNNER_TEMP/usn" --usn-commit "$usn_commit" \
+              --report "$OUT_DIR/report.md" || rc=$?
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 10 ]; then
+              echo "::error::hack/ubuntu-snapshot-bump.sh --write failed (exit $rc)"
+              exit 1
+            fi
+            git diff --binary >"$OUT_DIR/bump.patch"
+            unexpected=$(git diff --name-only | grep -vxE 'harnesses/(base/Dockerfile|opencode/README\.md)' || true)
+            [ -z "$unexpected" ] || { echo "::error::the bump touches unexpected files: $unexpected"; exit 1; }
+            git diff --stat
+          fi
+          # A push (a hand edit of the base) publishes only when the pins on main do not match the base.
+          needed=true
+          if [[ ${GITHUB_EVENT_NAME} == push ]] && hack/harness-apt-base.sh check --strict >/dev/null 2>&1; then
+            needed=false
+            echo "The pins on main match the base: nothing to publish."
+          fi
+          # A dispatch with a snapshot that changes nothing has nothing to publish either.
+          if [[ -n $SNAPSHOT && ! -s $OUT_DIR/bump.patch ]] && hack/harness-apt-base.sh check --strict >/dev/null 2>&1; then
+            needed=false
+            echo "The snapshot changes nothing and the pins are current: nothing to publish."
+          fi
+          echo "needed=$needed" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-base-bump
+          path: ${{ runner.temp }}/base-bump
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write # the images
+      id-token: write # the keyless cosign signature
+    outputs:
+      base: ${{ steps.publish.outputs.base }}
+      fetch_base: ${{ steps.publish.outputs.fetch_base }}
+      source: ${{ steps.apply.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-base-bump
+          path: ${{ runner.temp }}/base-bump
+      - id: apply
+        name: apply the bump to the runner tree (not committed)
+        env:
+          BUMP_DIR: ${{ runner.temp }}/base-bump
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_REF == refs/heads/main ]] || { echo "::error::only main publishes the base"; exit 1; }
+          if [ -s "$BUMP_DIR/bump.patch" ]; then
+            # Check the paths of the patch before it is applied: no script of this tree may change before it runs here.
+            unexpected=$(git apply --numstat "$BUMP_DIR/bump.patch" | cut -f3 | grep -vxE 'harnesses/(base/Dockerfile|opencode/README\.md)' || true)
+            [ -z "$unexpected" ] || { echo "::error::the patch touches unexpected files: $unexpected"; exit 1; }
+            git apply "$BUMP_DIR/bump.patch"
+          fi
+          echo "source=$(sha256sum harnesses/base/Dockerfile | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
+      - name: tool versions (hack/versions.env)
+        run: hack/versions-env.sh >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: ${{ env.BUILDX_VERSION }}
+          cache-binary: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: log in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+      - id: publish
+        name: build, push and sign both targets
+        run: |
+          set -euo pipefail
+          hack/harness-apt-base.sh publish >"$RUNNER_TEMP/refs"
+          cat "$RUNNER_TEMP/refs"
+          {
+            echo "base=$(sed -n 's/^BASE=//p' "$RUNNER_TEMP/refs")"
+            echo "fetch_base=$(sed -n 's/^FETCH_BASE=//p' "$RUNNER_TEMP/refs")"
+          } >>"$GITHUB_OUTPUT"
+      - name: verify what was just signed
+        env:
+          BASE_REF: ${{ steps.publish.outputs.base }}
+          FETCH_REF: ${{ steps.publish.outputs.fetch_base }}
+        run: |
+          set -euo pipefail
+          for ref in "$BASE_REF" "$FETCH_REF"; do
+            cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp '^https://github\.com/stateracloud/koinon/\.github/workflows/harness-base\.yml@refs/heads/main$' \
+              "$ref" >/dev/null
+          done
+
+  pin:
+    name: pin
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the push of bot/harness-base-pin, the one ref this job writes
+      pull-requests: write # open or edit the one draft pull request
+    env:
+      BASE_REF: ${{ needs.publish.outputs.base }}
+      FETCH_REF: ${{ needs.publish.outputs.fetch_base }}
+      PUBLISHED_SOURCE: ${{ needs.publish.outputs.source }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true # the pin job pushes bot/harness-base-pin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-base-bump
+          path: ${{ runner.temp }}/base-bump
+      - name: pin the new digests and open the pull request
+        env:
+          BUMP_DIR: ${{ runner.temp }}/base-bump
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_REF == refs/heads/main ]] || { echo "::error::only main pins"; exit 1; }
+          [ "$BOT_BRANCH" = "bot/harness-base-pin" ] || { echo "::error::refusing to push to $BOT_BRANCH"; exit 1; }
+          if [ -s "$BUMP_DIR/bump.patch" ]; then
+            # Check the paths of the patch before it is applied: no script of this tree may change before it runs with
+            # the write token.
+            unexpected=$(git apply --numstat "$BUMP_DIR/bump.patch" | cut -f3 | grep -vxE 'harnesses/(base/Dockerfile|opencode/README\.md)' || true)
+            [ -z "$unexpected" ] || { echo "::error::the patch touches unexpected files: $unexpected"; exit 1; }
+            git apply "$BUMP_DIR/bump.patch"
+          fi
+          # The tree that is pinned must be the tree that was published.
+          [ "$(sha256sum harnesses/base/Dockerfile | cut -d' ' -f1)" = "$PUBLISHED_SOURCE" ] \
+            || { echo "::error::harnesses/base/Dockerfile is not the file that was published"; exit 1; }
+          hack/harness-apt-base.sh pin "$BASE_REF" "$FETCH_REF"
+          hack/harness-apt-base.sh check --strict
+          unexpected=$(git diff --name-only | grep -vxE 'harnesses/(base/Dockerfile|opencode/(Dockerfile|README\.md))' || true)
+          [ -z "$unexpected" ] || { echo "::error::unexpected files: $unexpected"; exit 1; }
+          if git diff --quiet; then echo "Nothing changes: the pins on main are current."; exit 0; fi
+          snapshot=$(sed -nE 's/^ARG UBUNTU_SNAPSHOT=([0-9]{8}T[0-9]{6}Z)$/\1/p' harnesses/base/Dockerfile)
+          # A run with no bump (a hand edit of the base, or a dispatch with no snapshot) only pins.
+          if [ -s "$BUMP_DIR/bump.patch" ]; then
+            title="chore(harnesses): bump the Ubuntu snapshot to $snapshot and pin the new base digests"
+          else
+            title="chore(harnesses): pin the new base digests (snapshot $snapshot)"
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BOT_BRANCH"
+          git commit -q -s -a -m "$title" \
+            -m "The harness-base workflow published and signed the base from main (hack/harness-apt-base.sh publish), then pinned it (pin). Refs #33, #1578."
+          lease="--force-with-lease=refs/heads/$BOT_BRANCH"
+          if git fetch --quiet origin "+refs/heads/$BOT_BRANCH:refs/remotes/origin/$BOT_BRANCH" 2>/dev/null; then
+            lease="--force-with-lease=refs/heads/$BOT_BRANCH:$(git rev-parse "origin/$BOT_BRANCH")"
+          fi
+          git push "$lease" origin "HEAD:refs/heads/$BOT_BRANCH"
+          {
+            cat "$BUMP_DIR/report.md"
+            echo
+            echo "## Base image"
+            echo
+            echo "Published and signed from main: \`$BASE_REF\` and \`$FETCH_REF\`. Check with \`hack/harness-apt-base.sh verify\`. \`check --strict\` passes on this pull request, because it carries the bump and the digests together."
+            echo
+            echo "## Before this can merge"
+            echo
+            echo "GitHub starts no checks for a pull request that \`GITHUB_TOKEN\` opened or updated until a person acts: click **Approve workflows to run**, or close and reopen it. Then mark it ready (ADR 0079 human review step). Do not push to \`$BOT_BRANCH\`: the next run replaces it."
+            echo
+            echo "Run: $RUN_URL. Refs #33, #1578."
+          } >"$BUMP_DIR/body.md"
+          number=$(gh pr list --head "$BOT_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file "$BUMP_DIR/body.md"
+          else
+            gh pr create --draft --base main --head "$BOT_BRANCH" --title "$title" --body-file "$BUMP_DIR/body.md"
+          fi

@@ -2,7 +2,7 @@
 
 // Package homeexport is "koinon-agentd home export" (#1568): it writes an agent's home checkpoint
 // as a tar archive, so an operator can get the home of an archived (retained) agent, or of an agent
-// of a legacy atespace, out of the checkpoint store without Substrate or OpenShell.
+// of a legacy atespace, out of the checkpoint store without Substrate.
 //
 // It reads the bucket only. The writer is read-only (checkpoint.Writer.ReadOnly), the repository
 // password comes from koinon-api (checkpoint.Remote, which opens retired epochs too), and the

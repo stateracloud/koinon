@@ -154,7 +154,7 @@ func (c *substrateCluster) run(ctx context.Context) []preflight.Result {
 }
 
 var _ = Describe("Substrate checks", func() {
-	It("passes on a complete cluster and runs no OpenShell or Agent Sandbox check", func(ctx SpecContext) {
+	It("passes on a complete cluster and runs no check of another driver or of Agent Sandbox", func(ctx SpecContext) {
 		results := healthySubstrate().run(ctx)
 		Expect(checks(results)).To(Equal([]string{
 			"Kubernetes version", "Substrate node devices", "Substrate gVisor user namespaces", "Substrate /var/lib/ate filesystem", "Service-account issuer", "Agent Substrate", "Substrate router",

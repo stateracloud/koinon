@@ -6,10 +6,10 @@ const port = 5180
 
 // Browser e2e against a REAL Koinon install (old issue 50, plan items W1 and E1): the Vite dev
 // server proxies to koinon-api on KOINON_API_URL, which runs with the reconciler, agentd,
-// Postgres, OpenShell and the fake model server on kind. Nothing is mocked in the browser.
-// Run it with `make test-e2e-web` (test/e2e/run.sh with SUITE=web); the mocked specs in e2e/
-// keep running through playwright.config.ts.
-if (!process.env.KOINON_API_URL) throw new Error('KOINON_API_URL is not set; run `make test-e2e-web`')
+// Postgres, Agent Substrate and the fake model server on kind. Nothing is mocked in the browser.
+// It has no runner now: test/e2e/run.sh refuses SUITE=web until the Substrate leg of this suite
+// exists (#TBD). The mocked specs in e2e/ keep running through playwright.config.ts.
+if (!process.env.KOINON_API_URL) throw new Error('KOINON_API_URL is not set; this suite has no runner yet (#TBD)')
 
 export default defineConfig({
   testDir: './e2e-real',

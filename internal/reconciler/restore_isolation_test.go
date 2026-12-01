@@ -17,13 +17,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
-	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
-	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
@@ -71,8 +65,6 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 	var newInstall func(ctx context.Context, ns, mark string) *install
 	// checkpoints turns on the home checkpoints of the installs that newInstall starts after it is set.
 	var checkpoints bool
-	// limitRange is the sandbox LimitRange writer of the installs that newInstall starts after it is set.
-	var limitRange *reconciler.SandboxLimitRange
 	// legacyGrace is the grace of the legacy atespace clean-up of the installs that newInstall starts after it is set.
 	var legacyGrace time.Duration
 	// legacyHold and legacyPace are the hold and the pace of that clean-up, set the same way.
@@ -117,7 +109,6 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 
 	BeforeEach(func(ctx SpecContext) {
 		checkpoints = false
-		limitRange = nil
 		legacyGrace, legacyHold, legacyPace = -1, -1, time.Millisecond
 		cl = fakeate.New()
 		cl.EnforceAuthz(bootstrap)
@@ -176,7 +167,7 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 				Provisioner:       p,
 				Owner:             owner,
 			})
-			r, err := reconciler.New(pool, execution.WithoutEgress(d), gw,
+			r, err := reconciler.New(pool, d, gw,
 				reconciler.KubeSecrets{Client: secrets[ns], Namespace: namespace}, reconciler.Config{
 					InstallOwner:    owner,
 					LegacyAtespaces: reconciler.LegacyAtespaces{Cleaner: spy, Grace: legacyGrace, Hold: legacyHold, Pace: legacyPace},
@@ -190,13 +181,12 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 					ProviderKeyDir:  "/secrets/providers",
 					URLPolicy:       testPolicy,
 					Harnesses: map[string]reconciler.Harness{
-						harness.OpenCode: {Image: substrateImage, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+						harness.OpenCode: {Image: substrateImage},
 					},
 					RuntimeClassName: "kata",
 					MCPAckWait:       300 * time.Millisecond, MCPAckPoll: 20 * time.Millisecond,
 					KeepWarmPerOrg: 2,
 					Checkpoints:    checkpoints,
-					LimitRange:     limitRange,
 					Logger:         slog.New(slog.NewTextHandler(GinkgoWriter, &slog.HandlerOptions{Level: slog.LevelDebug})),
 				})
 			Expect(err).NotTo(HaveOccurred())
@@ -1168,63 +1158,49 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		Expect(time.Since(start)).To(BeNumerically("<", time.Second))
 	})
 
-	It("keeps a wait behind another caller's LimitRange step with that org, and still makes the call of another org", func(ctx SpecContext) {
-		ws1 := execution.InstallWorkspaceName(execution.OwnerID(markA), org.Bytes)
-		// The fake clientset holds its lock while a reactor runs, so the hang is in a wrapper, outside that lock.
-		kube := &hangingLimitRanges{Interface: fake.NewClientset(), release: make(chan struct{})}
-		limitRange = &reconciler.SandboxLimitRange{Kube: kube, GatewayID: "substrate", Name: "koinon-sandbox-limitrange"}
-		kube.namespace = execution.WorkspaceNamespace(limitRange.GatewayID, ws1)
-		release, inStep := kube.release, &kube.inStep
+	// Issue #1564: the two other paths of the per-org call in progress (ensureWorkspace).
+	It("lets a waiter with time left make its own call when the leader's context ended", func(ctx SpecContext) {
 		a := newInstall(ctx, "koinon", markA)
-		org2, user2 := newOrg(ctx)
-		addProvider(ctx, org2, user2, "upstream", "", "fake")
+		a.prov.hangOn = map[string]bool{execution.InstallWorkspaceName(a.owner, org.Bytes): true}
+		a.prov.release = make(chan struct{})
 
-		By("a sandbox job of org 1 hangs in the LimitRange step, after its backend call")
-		jobCtx, cancel := context.WithTimeout(ctx, reconciler.DefaultWorkTimeout)
-		DeferCleanup(cancel)
-		jobDone := make(chan error, 1)
-		go func() { jobDone <- a.r.EnsureWorkspaceForTest(jobCtx, org) }()
-		DeferCleanup(func() {
-			close(release)
-			Eventually(jobDone).Should(Receive())
-		})
-		Eventually(inStep.Load).WithContext(ctx).Should(BeTrue())
+		By("a leader waits in the backend call with a context that its test ends")
+		leaderCtx, endLeader := context.WithCancel(ctx)
+		DeferCleanup(endLeader)
+		leaderDone := make(chan error, 1)
+		go func() { leaderDone <- a.r.EnsureWorkspaceForTest(leaderCtx, org) }()
+		Eventually(a.prov.calls.Load).WithContext(ctx).Should(Equal(int64(1)))
 
-		By("the prepare phase of org 1 waits out its bound behind that step")
-		Expect(a.r.PrepareWorkspaceForTest(ctx, org)).To(MatchError(context.DeadlineExceeded))
+		By("a waiter with its own, longer context waits for that call")
+		waiterDone := make(chan error, 1)
+		go func() { waiterDone <- a.r.EnsureWorkspaceForTest(ctx, org) }()
+		Consistently(waiterDone, 300*time.Millisecond).ShouldNot(Receive())
+		Expect(a.prov.calls.Load()).To(Equal(int64(1)), "the waiter makes no call while the leader's call runs")
 
-		By("the wait is not a backend outage: org 2 gets its call")
-		calls := a.prov.calls.Load()
-		Expect(a.r.PrepareWorkspaceForTest(ctx, org2)).To(Succeed())
-		Expect(a.prov.calls.Load()).To(Equal(calls + 1))
+		By("the leader's context ends: the leader fails with it, and the waiter makes the call itself")
+		endLeader()
+		Expect(<-leaderDone).To(MatchError(ContainSubstring("context canceled")))
+		Eventually(a.prov.calls.Load).WithContext(ctx).Should(Equal(int64(2)))
+		close(a.prov.release)
+		Eventually(waiterDone).WithContext(ctx).Should(Receive(BeNil()))
 	})
 
-	It("keeps a deadline of one org's LimitRange with that org, and still makes the call of another org", func(ctx SpecContext) {
-		ws1 := execution.InstallWorkspaceName(execution.OwnerID(markA), org.Bytes)
-		kube := fake.NewClientset()
-		limitRange = &reconciler.SandboxLimitRange{Kube: kube, GatewayID: "substrate", Name: "koinon-sandbox-limitrange"}
-		ns1 := execution.WorkspaceNamespace(limitRange.GatewayID, ws1)
-		kube.PrependReactor("get", "limitranges", func(act k8stesting.Action) (bool, runtime.Object, error) {
-			if act.GetNamespace() == ns1 {
-				return true, nil, context.DeadlineExceeded
-			}
-			return false, nil, nil
-		})
+	It("lets parallel callers for one org share one successful call", func(ctx SpecContext) {
 		a := newInstall(ctx, "koinon", markA)
-		org2, user2 := newOrg(ctx)
-		addProvider(ctx, org2, user2, "upstream", "", "fake")
-
-		By("org 1's namespace does not answer in time")
-		Expect(a.r.PrepareWorkspaceForTest(ctx, org)).To(MatchError(context.DeadlineExceeded))
-		calls := a.prov.calls.Load()
-
-		By("the prepare phase does not take it as a backend outage, so org 2 gets its call")
-		Expect(a.r.PrepareWorkspaceForTest(ctx, org2)).To(Succeed())
-		Expect(a.prov.calls.Load()).To(Equal(calls + 1))
-
-		By("the cached LimitRange denial of org 1 does not stop org 2 either")
-		Expect(a.r.PrepareWorkspaceForTest(ctx, org)).To(MatchError(context.DeadlineExceeded))
-		Expect(a.r.PrepareWorkspaceForTest(ctx, org2)).To(Succeed())
+		a.prov.hangOn = map[string]bool{execution.InstallWorkspaceName(a.owner, org.Bytes): true}
+		a.prov.release = make(chan struct{})
+		const callers = 3
+		done := make(chan error, callers)
+		for range callers {
+			go func() { done <- a.r.EnsureWorkspaceForTest(ctx, org) }()
+		}
+		Eventually(a.prov.calls.Load).WithContext(ctx).Should(Equal(int64(1)))
+		Consistently(done, 300*time.Millisecond).ShouldNot(Receive())
+		close(a.prov.release)
+		for range callers {
+			Eventually(done).WithContext(ctx).Should(Receive(BeNil()))
+		}
+		Expect(a.prov.calls.Load()).To(Equal(int64(1)), "one call served every caller")
 	})
 })
 
@@ -1252,43 +1228,6 @@ func (f *flakyProvisioner) EnsureAtespace(ctx context.Context, name string) erro
 		}
 	}
 	return f.Provisioner.EnsureAtespace(ctx, name)
-}
-
-// hangingLimitRanges is a clientset whose LimitRange Get in namespace does not answer until release is closed (it
-// ignores the caller's context, as a stuck API server connection can). inStep is set once one waits.
-type hangingLimitRanges struct {
-	kubernetes.Interface
-	namespace string
-	release   chan struct{}
-	inStep    atomic.Bool
-}
-
-func (h *hangingLimitRanges) CoreV1() corev1client.CoreV1Interface {
-	return hangingCoreV1{CoreV1Interface: h.Interface.CoreV1(), h: h}
-}
-
-type hangingCoreV1 struct {
-	corev1client.CoreV1Interface
-	h *hangingLimitRanges
-}
-
-func (c hangingCoreV1) LimitRanges(ns string) corev1client.LimitRangeInterface {
-	lrs := c.CoreV1Interface.LimitRanges(ns)
-	if ns != c.h.namespace {
-		return lrs
-	}
-	return hangingLimitRangeClient{LimitRangeInterface: lrs, h: c.h}
-}
-
-type hangingLimitRangeClient struct {
-	corev1client.LimitRangeInterface
-	h *hangingLimitRanges
-}
-
-func (c hangingLimitRangeClient) Get(ctx context.Context, name string, opts metav1.GetOptions) (*corev1.LimitRange, error) {
-	c.h.inStep.Store(true)
-	<-c.h.release
-	return c.LimitRangeInterface.Get(ctx, name, opts)
 }
 
 func keyIDs(s gateway.State) []string {

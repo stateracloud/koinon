@@ -125,8 +125,8 @@ func (m *Metrics) count(class route.Class, r route.Reason) {
 
 // Options configure a Gateway.
 type Options struct {
-	// Identifier finds the actor of each request's actor token: the Ed25519 verifier (OpenShell) or the
-	// Substrate identifier (ADR 0120, amendment for issue #1386, item 4). Nil refuses every request.
+	// Identifier finds the actor of each request's actor token: the Substrate identifier
+	// (ADR 0120, amendment for issue #1386, item 4). Nil refuses every request.
 	Identifier route.Identifier
 	// Dial opens the upstream connection. It is required: the binary passes the dialer of the URL
 	// policy, so an allowed host that resolves to an internal address is still refused.

@@ -6,26 +6,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
-
-	"github.com/stateracloud/koinon/connectors"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	harnessdesc "github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/reconciler/gatewayplan"
 )
 
-// The gateway's org egress routes (#1086 part B, ADR 0097 step 2) come from the same rules as the
-// sandbox's OpenShell network rules: the agent's code-host grant and its npm plugin rule. The
-// OpenShell rules stay in force as a second layer.
+// The gateway's org egress routes (#1086 part B, ADR 0097 step 2) come from the agent's code-host
+// grant and its npm plugin rule.
 
 // EgressRoutes returns the org egress routes of one active agent: ref names it at the gateway
 // (gateway.AgentRef, Name is the agent ID; the actor token's agent claim must carry the same value).
@@ -82,8 +76,8 @@ func CodeHostCredentialName(ref gateway.AgentRef) string {
 }
 
 // PluginInstallsOn reports whether cfg turns plugin installs on for a harness that has the option.
-// It is PluginInstallRule's condition without the harness binaries, which only the sandbox rule
-// needs.
+// It is the condition of the plugin installs option.
+
 func PluginInstallsOn(cfg agentconfig.Config, harness string) bool {
 	return cfg.Harness.PluginInstalls && harnessdesc.SupportsPluginInstalls(harness)
 }
@@ -127,7 +121,7 @@ func endpointRoutes(ep execution.Endpoint, class route.Class) ([]route.Route, er
 				Class: class, Host: ep.Host, Port: port, Methods: []string{strings.ToUpper(r.Method)},
 				Paths: []string{r.Path}, QueryValues: q, Deny: deny,
 			}
-			// OpenShell lets any query through an allow rule that names none; the route model says so
+			// An allow rule that names no query lets any query through; the route model says so
 			// explicitly. A deny route names no query beyond the values it denies on.
 			rt.AnyQuery = !deny
 			out = append(out, rt)
@@ -154,8 +148,7 @@ func exactQuery(q map[string]string) (map[string]string, error) {
 
 // agentEgress returns the org egress routes of the active agent w, and the sealed code-host credential
 // its forge routes name (#1086 part C). A fault leaves the agent with no route, which closes its gateway
-// egress and opens nothing; it is logged, and the sandbox still gets its OpenShell rules from
-// ensureSandbox. A credential that cannot be sealed leaves the routes without it: they fail closed.
+// egress and opens nothing; it is logged. A credential that cannot be sealed leaves the routes without it: they fail closed.
 // forgeErr is set only for an agent that expects a forge credential (codehost.Registry.ReadGrant, the
 // rule koinon-agentd also reads): it says why that agent has no credential, and its run start fails with
 // it (recordForge). So every agent that expects a credential gets a row, served or with its cause.
@@ -211,34 +204,4 @@ func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.R
 		return routes, nil, nil, err
 	}
 	return routes, cred, file, nil
-}
-
-// egressRule names the sandbox policy entry of the gateway's egress listener.
-const egressRule = "koinon_egress"
-
-// EgressRule is the sandbox policy entry that lets git reach the agent's forge routes at the gateway's
-// egress listener gw (#1086 part C2). koinon-agentd rewrites the code host to
-// <gw>/egress/<authority>/, so each rule of the code-host grant is the same rule under that prefix:
-// the same methods, paths and queries, enforced at L7, for the same binaries. Nothing else on the
-// listener is reachable. The gateway enforces the same rules again (EgressRoutes) and checks the
-// actor token; the sandbox holds no credential for it.
-func EgressRule(gw Endpoint, read GitHubRead, binaries []string) execution.NetworkRule {
-	var allow, deny []execution.L7Rule
-	for _, ep := range read.Endpoints {
-		port := int(ep.Port)
-		if port == 0 {
-			port = 443
-		}
-		prefix := egress.PathPrefix + connectors.HostPort{Host: ep.Host, Port: port}.Authority()
-		for _, r := range ep.Allow {
-			allow = append(allow, execution.L7Rule{Method: r.Method, Path: prefix + r.Path, Query: maps.Clone(r.Query)})
-		}
-		for _, r := range ep.Deny {
-			deny = append(deny, execution.L7Rule{Method: r.Method, Path: prefix + r.Path, Query: maps.Clone(r.Query)})
-		}
-	}
-	return execution.NetworkRule{
-		Endpoints: []execution.Endpoint{{Host: gw.Host, Port: gw.Port, Protocol: "rest", Allow: allow, Deny: deny}},
-		Binaries:  slices.Clone(binaries),
-	}
 }

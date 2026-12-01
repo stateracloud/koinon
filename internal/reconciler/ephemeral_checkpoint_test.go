@@ -14,11 +14,10 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -26,7 +25,7 @@ import (
 // sandbox has no home that outlives it, so it is never backed up, gated or restored.
 var _ = Describe("Reconciler ephemeral agents with checkpoints on", func() {
 	var (
-		osg  *fakegateway.Gateway
+		osg  *fakebackend.Backend
 		org  pgtype.UUID
 		user pgtype.UUID
 		cfg  reconciler.Config
@@ -37,14 +36,11 @@ var _ = Describe("Reconciler ephemeral agents with checkpoints on", func() {
 		GinkgoHelper()
 		Expect(r.ReconcileAll(ctx)).To(Succeed())
 	}
-	var backend *openshell.Backend
+	var backend *fakebackend.Backend
 
 	BeforeEach(func(ctx SpecContext) {
-		osg = fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
-		backend = openshell.New(conn)
+		osg = fakebackend.New()
+		backend = osg
 		org, user = newOrg(ctx)
 		ws = execution.WorkspaceName(org.Bytes)
 		addProvider(ctx, org, user, "upstream", "", "fake")
@@ -57,12 +53,13 @@ var _ = Describe("Reconciler ephemeral agents with checkpoints on", func() {
 			ProviderKeyDir: "/secrets/providers",
 			URLPolicy:      testPolicy,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			RuntimeClassName: "kata",
 			Logger:           slog.New(slog.NewTextHandler(GinkgoWriter, nil)),
 			Checkpoints:      true,
 		}
+		var err error
 		r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 	})
@@ -84,7 +81,7 @@ var _ = Describe("Reconciler ephemeral agents with checkpoints on", func() {
 		By("a spec change recreates the sandbox without asking for a backup")
 		_, err = q.FinishRun(ctx, store.FinishRunParams{OrgID: org, ID: first.ID, Epoch: first.Epoch, Outcome: store.RunStateSucceeded})
 		Expect(err).NotTo(HaveOccurred())
-		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode]}
+		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: image + "-2"}
 		r, err = reconciler.New(pool, backend, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		pass(ctx)

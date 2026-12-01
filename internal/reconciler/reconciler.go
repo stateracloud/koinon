@@ -2,14 +2,13 @@
 
 // Package reconciler drives each agent toward its desired execution state (plan item R2):
 //
-//   - an active agent gets its org's OpenShell workspace (one per org, ADR 0002), an
-//     agentgateway key issued through the ModelGateway (material in a Kubernetes Secret in
-//     Koinon's namespace, only the hash in gateway config and Postgres), a provider record
-//     holding that key behind a stable placeholder, and a sandbox on its harness image with an
-//     enforced policy (ADR 0045) and a persistent home;
+//   - an active agent gets its org's workspace (one per org, ADR 0002), an agentgateway key
+//     issued through the ModelGateway (material in a Kubernetes Secret in Koinon's namespace,
+//     only the hash in gateway config and Postgres), and a Substrate actor on its harness image
+//     with a persistent home (ADR 0119); its egress is the gateway's routes (ADR 0097);
 //   - a sandbox stops after IdleTimeout without an active run (parked runs included) and starts
 //     again when a run is queued or a park is resolved (ADR 0049);
-//   - archiving deletes the sandbox, the provider record and the key; the home volume follows
+//   - archiving deletes the sandbox and the key; the home volume follows
 //     HomeRetention;
 //   - every pass re-applies everything, so hand edits are reverted, and every rendered object
 //     carries owner labels.
@@ -75,9 +74,7 @@ const (
 	// RetentionDelete deletes the sandbox and with it the home volume (the default).
 	RetentionDelete Retention = "delete"
 	// RetentionRetain keeps the stopped sandbox, and so its home volume, after archive. Its
-	// provider record and key are deleted; it never starts again. OpenShell 0.1.5 deletes the
-	// workspace PVC together with its sandbox and offers no way to detach it, so keeping the
-	// stopped sandbox is the only way to keep the volume through the gateway API.
+	// key is deleted; it never starts again.
 	RetentionRetain Retention = "retain"
 )
 
@@ -117,7 +114,7 @@ type Config struct {
 	// InstallOwner is this install's [execution.OwnerID] (issue #1548). With it, the reconciler names every
 	// org atespace with [execution.InstallWorkspaceName], uses no recorded atespace name that does not carry it,
 	// and moves a sandbox row of another install (a restored database) to its own atespace as a new sandbox.
-	// Empty (OpenShell, tests) keeps [execution.WorkspaceName] and the recorded names.
+	// Empty (tests) keeps [execution.WorkspaceName] and the recorded names.
 	InstallOwner string
 	// LegacyAtespaces removes the Substrate atespaces of the old name form once this install no longer uses them
 	// (issue #1563, legacycleanup.go). Off by default.
@@ -134,7 +131,7 @@ type Config struct {
 	// Gateway is agentgateway's LLM listener as sandboxes reach it.
 	Gateway Endpoint
 	// Egress is koinon-gateway's egress listener as sandboxes reach it (#1086 part C2). With it, the
-	// sandbox of an agent with a code-host grant gets a rule for the forge routes there (EgressRule).
+	// sandbox of an agent with a code-host grant gets a rule for the forge routes there (forge routes).
 	// Nil: no such rule, and git reaches the forge only through the driver's own rule.
 	Egress *Endpoint
 	// MCPGateway is koinon-gateway's MCP listener as sandboxes reach it, when koinon-gateway serves the
@@ -188,9 +185,6 @@ type Config struct {
 	// GitHub mints the installation tokens of repo.read grants (plan item C2). Nil leaves
 	// agents with such a grant unconverged, with an error.
 	GitHub GitHubTokens
-	// GitBinaries may use the GitHub endpoints of a read grant, besides the harness's binaries.
-	// Default DefaultGitBinaries.
-	GitBinaries []string
 	// Harnesses maps each harness to its image and binaries. Agents of a harness without an image
 	// are reported as errors.
 	Harnesses map[string]Harness
@@ -237,28 +231,10 @@ type Config struct {
 	ArchiveAfter time.Duration
 	// HomeRetention decides the home volume's fate on archive. Default RetentionDelete.
 	HomeRetention Retention
-	// Observer explains sandboxes that never become ready by reading their pods (ADR 0078). Nil turns
-	// it off (sandboxObserver.enabled=false): the recorded reason is then OpenShell's.
-	Observer *SandboxObserver
-	// NetworkPolicy applies the chart's default-deny NetworkPolicy in each workspace namespace
-	// (spike 8.15, ADR 0045). Nil turns it off (sandboxNetworkPolicy.enabled=false).
-	NetworkPolicy *SandboxNetworkPolicy
-	// LimitRange applies the chart's LimitRange in each workspace namespace (#76, ADR 0083 follow-up).
-	// Nil turns it off (sandboxLimitRange.enabled=false).
-	LimitRange *SandboxLimitRange
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
 	// Metrics receives the pass metrics; nil keeps them unexported.
 	Metrics *Metrics
-	// Supervisor says which supervisor image the OpenShell gateway starts sandboxes with. It is part
-	// of the sandbox spec hash, so an OpenShell upgrade recreates each sandbox through the usual path
-	// (ADR 0085 decision 9). Nil leaves it out of the hash.
-	Supervisor SupervisorSource
-	// GatewayID is openshell.gatewayId, the ID the sandbox admission policies select namespaces by, and
-	// GatewayIDs says which gateway_id the OpenShell gateway runs with. Every pass compares them and
-	// sets koinon_reconciler_openshell_gateway_id_mismatch (old issue 475). Either nil/empty skips it.
-	GatewayID  string
-	GatewayIDs GatewayIDSource
 	// MaxRecreatesPerPass caps the sandboxes deleted to recreate them with a changed spec (a new
 	// supervisor, image or resources); the others wait for a later pass. It is a token bucket: this
 	// many at once, refilled at this many per ResyncInterval (the rate of one pass per interval).
@@ -272,7 +248,7 @@ type Config struct {
 	Now func() time.Time
 }
 
-// Reconciler reconciles agents into OpenShell sandboxes.
+// Reconciler reconciles agents into Substrate actors.
 type Reconciler struct {
 	cfg  Config
 	log  *slog.Logger
@@ -281,7 +257,7 @@ type Reconciler struct {
 	// refuses them once a newer leader took the term (issue 635). q runs on it.
 	db      leaderterm.DB
 	q       *store.Queries
-	backend execution.Backend
+	backend execution.Compute
 	// crash holds the counters of the crash and liveness path (crash.go).
 	crash   crashTracker
 	gw      gateway.ModelGateway
@@ -305,15 +281,9 @@ type Reconciler struct {
 	// workspaces map, which holds only definitive outcomes (see the LimitRange note in ensureWorkspace), and the
 	// sandbox jobs never read it.
 	prepFailed prepFailures
-	// githubRevs is the token revision last pushed per GitHub provider record, to log refreshes.
-	githubRevs map[string]string
 	// forgeSeals is the sealed code-host token of each agent (under mu), so an unchanged token keeps its
 	// file name between passes.
 	forgeSeals map[agentKey]forgeSeal
-	// draftGitHubDropped holds the GitHub providers dropDraftGitHub has dropped (under mu), so a draft agent
-	// does not cost four gateway calls every pass; reconcileActive clears the entry when it makes the
-	// record again.
-	draftGitHubDropped map[string]bool
 	// clampMu guards clampLogged: the clamps last logged per agent, so a pass that changes nothing
 	// logs nothing.
 	clampMu     sync.Mutex
@@ -325,14 +295,6 @@ type Reconciler struct {
 	remoteAgents *remoteagents.Service
 	m            *Metrics
 
-	// supMu guards the supervisor image read from the gateway (supervisor.go).
-	supMu    sync.Mutex
-	supImage string
-	supKnown bool
-	supErr   error
-	// gwMu guards gwMismatch, the last result of the gateway ID check (gatewayid.go).
-	gwMu       sync.Mutex
-	gwMismatch bool
 	// bucketMu guards the recreate token bucket (takeRecreate).
 	bucketMu     sync.Mutex
 	bucketTokens float64
@@ -368,7 +330,7 @@ type Reconciler struct {
 }
 
 // New returns a Reconciler.
-func New(pool *pgxpool.Pool, backend execution.Backend, gw gateway.ModelGateway, secrets SecretStore, cfg Config) (*Reconciler, error) {
+func New(pool *pgxpool.Pool, backend execution.Compute, gw gateway.ModelGateway, secrets SecretStore, cfg Config) (*Reconciler, error) {
 	if cfg.Gateway.Host == "" || cfg.Gateway.Port == 0 {
 		return nil, errors.New("reconciler: the agentgateway endpoint is required")
 	}
@@ -430,41 +392,11 @@ func New(pool *pgxpool.Pool, backend execution.Backend, gw gateway.ModelGateway,
 	if cfg.Metrics == nil {
 		cfg.Metrics = NewMetrics(nil)
 	}
-	if cfg.GitBinaries == nil {
-		cfg.GitBinaries = DefaultGitBinaries
-	}
-	if cfg.Observer != nil {
-		if err := cfg.Observer.validate(); err != nil {
-			return nil, err
-		}
-		cfg.Observer.Errors = cfg.Metrics.ObserverErrors
-		if cfg.Observer.Log == nil {
-			cfg.Observer.Log = cfg.Logger
-		}
-	}
-	if cfg.NetworkPolicy != nil {
-		if err := cfg.NetworkPolicy.validate(); err != nil {
-			return nil, err
-		}
-		cfg.NetworkPolicy.Errors = cfg.Metrics.NetworkPolicyErrors
-		if cfg.NetworkPolicy.Log == nil {
-			cfg.NetworkPolicy.Log = cfg.Logger
-		}
-	}
-	if cfg.LimitRange != nil {
-		if err := cfg.LimitRange.validate(); err != nil {
-			return nil, err
-		}
-		cfg.LimitRange.Errors = cfg.Metrics.LimitRangeErrors
-		if cfg.LimitRange.Log == nil {
-			cfg.LimitRange.Log = cfg.Logger
-		}
-	}
 	wake := func() { notifySelf(pool, cfg.Logger) }
 	db := leaderterm.DB{Pool: pool}
 	return &Reconciler{
 		cfg: cfg, log: cfg.Logger, pool: pool, db: db, q: store.New(db), states: staterev.Publisher{DB: stateDB(cfg, db)},
-		backend: backend, gw: gw, secrets: secrets, githubRevs: map[string]string{}, forgeSeals: map[agentKey]forgeSeal{}, draftGitHubDropped: map[string]bool{},
+		backend: backend, gw: gw, secrets: secrets, forgeSeals: map[agentKey]forgeSeal{},
 		recreated: map[[16]byte]bool{}, prepFailed: prepFailures{orgs: map[[16]byte]error{}},
 		mcp: mcpservers.New(pool, nil, cfg.Logger), m: cfg.Metrics,
 		remoteAgents: remoteagents.New(pool, nil, cfg.Logger).WithOpener(cfg.Keys).WithURLPolicy(cfg.URLPolicy),
@@ -727,8 +659,6 @@ func (r *Reconciler) observeSandboxes(ctx context.Context) {
 }
 
 func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) error {
-	r.refreshSupervisor(ctx)
-	r.checkGatewayID(ctx)
 	orgs, err := r.q.ListOrgsToReconcile(ctx)
 	if err != nil {
 		r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
@@ -1609,24 +1539,6 @@ func (r *Reconciler) ensureWorkspaceCall(ctx context.Context, org store.ListOrgs
 	}); err != nil {
 		return "", fmt.Errorf("reconciler: record workspace of org %s: %w", org.Slug, err)
 	}
-	if r.cfg.Observer != nil && ws.Active {
-		// The observer only adds detail to a wait: a failure is counted and logged there, never fatal here.
-		_ = r.cfg.Observer.EnsureAccess(ctx, name)
-	}
-	if r.cfg.NetworkPolicy != nil && ws.Active {
-		// Defense in depth, never fatal here. A missing workspace namespace is expected before the
-		// first sandbox: the policy is written after CreateSandbox. The writer counts and logs other failures.
-		_ = r.cfg.NetworkPolicy.Ensure(ctx, name)
-	}
-	if r.cfg.LimitRange != nil && ws.Active {
-		// LimitRange sizes pods only at admission (ADR 0083 amendment). A missing workspace
-		// namespace is expected until the first CreateSandbox (OpenShell creates it then); other
-		// Ensure failures hold this org so CreateSandbox cannot run without a writable LimitRange.
-		// Mark done only after a definitive outcome so a failed pass does not let another agent skip it.
-		if err := r.cfg.LimitRange.Ensure(ctx, name); err != nil && !limitRangeNamespaceMissing(err) {
-			return "", fmt.Errorf("reconciler: sandbox LimitRange of org %s: %w", org.Slug, err)
-		}
-	}
 	return name, nil
 }
 
@@ -1662,45 +1574,15 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	if err != nil {
 		return err
 	}
-	names := w.names()
-
-	// The key goes only into the provider record; the sandbox sees a placeholder.
-	ensureKey := func() error {
-		return r.backend.EnsureProvider(ctx, ws, execution.Provider{
-			Name:               names.Provider,
-			Profile:            r.profile(w.agent.Harness, harness),
-			Credentials:        map[string]string{keyEnvVar: w.material},
-			CredentialRevision: w.key.ID,
-			Labels:             ownerLabels(w.org.ID, w.agent.ID),
-		})
-	}
-	if err := ensureKey(); err != nil {
-		return err
-	}
-
-	// The GitHub read grant: its provider record before the sandbox that attaches it.
+	// The grant of a code host: the sandbox reaches the gateway's egress listener only with it. The
+	// credential never enters the sandbox (ADR 0097).
 	baseURL, err := r.baseURLOf(ctx, w)
 	if err != nil {
 		return err
 	}
-	read, hasRead, err := GitHubReadAccessAt(w.cfg, baseURL)
+	_, hasRead, err := GitHubReadAccessAt(w.cfg, baseURL)
 	if err != nil {
 		return err
-	}
-	providers := []string{names.Provider}
-	network := map[string]execution.NetworkRule{}
-	if hasRead {
-		if err := r.ensureGitHub(ctx, ws, w, names, harness, read); err != nil {
-			return err
-		}
-		providers = append(providers, names.GitHubProvider)
-		network[githubRule] = GitHubRule(read, r.githubBinaries(harness))
-		if r.cfg.Egress != nil {
-			network[egressRule] = EgressRule(*r.cfg.Egress, read, r.githubBinaries(harness))
-		}
-	}
-	if rule, ok := PluginInstallRule(w.cfg, w.agent.Harness, harness); ok {
-		network[npmRule] = rule
 	}
 
 	// An ephemeral agent's sandbox belongs to a task (ephemeral.go); the row moves between them.
@@ -1711,9 +1593,9 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	if done, err := r.ephemeralTurn(ctx, w, ws, act); err != nil || done {
 		return err
 	}
-	names = w.names()
+	names := w.names()
 
-	spec, hash := r.sandboxSpec(w.org.ID, w.agent.ID, names, harness, providers, network, r.sandboxResources(w))
+	spec, hash := r.sandboxSpec(w.org.ID, w.agent.ID, names, harness, r.sandboxResources(w))
 	// The sandbox's gateway access (issue #1444), for a driver with a per-sandbox allow list (Substrate):
 	// the egress listener under the same condition as the egressRule entry above. It is set on every pass,
 	// before this pass creates or starts the sandbox, and the driver applies it in place: a changed grant
@@ -1745,12 +1627,6 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 			}
 			return r.recordState(ctx, w, store.SandboxStateDeleting, idlePhase, idleMessage)
 		}
-		if !hasRead {
-			// No sandbox references a GitHub record now: drop one left by a removed grant.
-			if err := r.deleteGitHub(ctx, ws, names); err != nil {
-				return err
-			}
-		}
 		release, held, err := r.holdForCreationRate(ctx, w, tune, orgsettings.CreationCreate, nil, hash)
 		if err != nil || held {
 			return err
@@ -1762,9 +1638,8 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 			return err
 		} else if renamed {
 			names = w.names()
-			spec, hash = r.sandboxSpec(w.org.ID, w.agent.ID, names, harness, providers, network, r.sandboxResources(w))
+			spec, hash = r.sandboxSpec(w.org.ID, w.agent.ID, names, harness, r.sandboxResources(w))
 		}
-		lrReady := r.cfg.LimitRange == nil || r.cfg.LimitRange.Ready(ctx, ws)
 		if err := r.snapshotClock(ctx, w); err != nil { // the first-boot seal is a snapshot
 			release()
 			return err
@@ -1782,46 +1657,7 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 			return err
 		}
 		r.log.Info("created sandbox", w.logAttrs()...)
-		var npErr error
-		if r.cfg.NetworkPolicy != nil {
-			// OpenShell creates the workspace namespace with the first sandbox, so the pass-start Ensure
-			// could not write the policy there. Write it now, in this pass (#993). A NetworkPolicy
-			// selects pods live, so the sandbox just created is covered without a recreate.
-			// A failure must not skip the LimitRange handling or the record below: it is returned
-			// after them.
-			if err := r.cfg.NetworkPolicy.Ensure(ctx, ws); err != nil {
-				if limitRangeNamespaceMissing(err) {
-					r.cfg.NetworkPolicy.CountError(err)
-				}
-				npErr = fmt.Errorf("reconciler: sandbox NetworkPolicy after create: %w", err)
-			}
-		}
-		afterCreate := func() error {
-			if r.cfg.LimitRange != nil {
-				// The namespace exists with the sandbox: apply the LimitRange now. If it was not ready
-				// before CreateSandbox, supervisors may be BestEffort; delete once so the next pass
-				// admits them sized (#76). Delete even when Ensure fails: otherwise the sandbox stays
-				// BestEffort forever on the sandbox-exists branch, and a missing-namespace Ensure
-				// error on this path would never be counted.
-				ensureErr := r.cfg.LimitRange.Ensure(ctx, ws)
-				if !lrReady {
-					if err := r.deleteSandbox(ctx, w, ws, names.Sandbox, "the LimitRange was applied after the create"); err != nil {
-						return err
-					}
-					if ensureErr != nil {
-						return fmt.Errorf("reconciler: sandbox LimitRange after create: %w", ensureErr)
-					}
-					r.log.Info("recreating sandbox after the LimitRange was applied", w.logAttrs()...)
-					sb.Phase = execution.PhaseDeleting
-					return r.record(ctx, w, sb, hash, "recreating sandbox after the LimitRange was applied")
-				}
-				if ensureErr != nil {
-					return fmt.Errorf("reconciler: sandbox LimitRange after create: %w", ensureErr)
-				}
-			}
-			return r.record(ctx, w, sb, hash, "")
-		}
-		return errors.Join(npErr, afterCreate())
+		return r.record(ctx, w, sb, hash, "")
 	}
 	if err != nil {
 		return err
@@ -1873,9 +1709,9 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 		return r.repair(ctx, w, ws, names.Sandbox, sb, hash, homeDirtiedSince(w.sb))
 	}
 	if r.specChanged(ws, spec, sb, hash) || r.unnamedActor(w) {
-		// Image, providers or filesystem rules changed (or the sandbox was replaced by
-		// hand, or it is a Substrate actor made before actors had their own names): OpenShell
-		// and Substrate cannot change those in place, so the sandbox is recreated, which
+		// Image or resources changed (or the sandbox was replaced by
+		// hand, or it is a Substrate actor made before actors had their own names): Substrate
+		// cannot change those in place, so the sandbox is recreated, which
 		// also replaces its home volume. Never while a run holds the agent, parked runs
 		// included: a parked run resumes its harness session, which lives in that volume.
 		// (agentd starts a new session when the volume was replaced anyway, see
@@ -1885,7 +1721,7 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 		}
 		w.wantsRecreate = true
 		if !r.takeRecreate(agentKey{w.org.ID, w.agent.ID}) {
-			// The cap keeps an OpenShell upgrade from recreating the whole fleet at once. It is taken
+			// The cap keeps an upgrade from recreating the whole fleet at once. It is taken
 			// before the home gate, which requests checkpoints and wakes stopped sandboxes: a sandbox
 			// whose gate is still waiting keeps its slot, so at most the cap are in the gate at a time.
 			return r.record(ctx, w, sb, hash, "sandbox spec changed; waiting for a free recreate slot")
@@ -1911,9 +1747,6 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 
 	switch sb.Phase {
 	case execution.PhaseReady:
-		if _, err := r.backend.EnsurePolicy(ctx, ws, names.Sandbox, spec.Policy); err != nil {
-			return err
-		}
 		if !act.HasActive && !act.HasDemand && !w.keepWarm && r.idle(w.sb, act, tune) {
 			// The home is backed up before the stop (practice B3).
 			if ok, err := r.stopGate(ctx, w, sb); err != nil {
@@ -2060,10 +1893,10 @@ func definiteFailure(err error) bool {
 // creationHeldPhase is the phase recorded while a sandbox waits for the org's creation rate.
 const creationHeldPhase = "WaitingForCreationRate"
 
-// deleteSandbox requests the deletion of a sandbox. The OpenShell DeleteSandbox RPC can still block
+// deleteSandbox requests the deletion of a sandbox. The driver's delete can still block
 // until the pods end; the per-agent queue makes that cost one agent and one worker slot, not the
 // pass. The next pass observes the end (GetSandbox reports PhaseDeleting until it is gone). It logs before the call and
-// after it, with the call's duration and OpenShell's outcome, so a slow backend call shows in the log
+// after it, with the call's duration and the driver's outcome, so a slow backend call shows in the log
 // with the agent it held (issue 573).
 func (r *Reconciler) deleteSandbox(ctx context.Context, w *work, ws, name, why string) error {
 	r.log.Info("requesting the deletion of a sandbox", append(w.logAttrs(), "name", name, "reason", why)...)
@@ -2075,7 +1908,7 @@ func (r *Reconciler) deleteSandbox(ctx context.Context, w *work, ws, name, why s
 }
 
 // specChanged says whether the sandbox must be recreated because it was made from another spec.
-// A backend with labels compares the spec hash label, the supervisor image and the install mark. A
+// A backend with labels compares the spec hash label. A
 // backend without labels (Substrate) gives the sandbox the identity it derived from the spec
 // (execution.SpecIdentifier), which the backend keeps as long as the sandbox; a failure to derive
 // it leaves the sandbox as it is, the spec error shows when the sandbox is created.
@@ -2084,15 +1917,7 @@ func (r *Reconciler) specChanged(ws string, spec execution.SandboxSpec, sb execu
 		want, err := r.backend.(execution.SpecIdentifier).SpecID(ws, spec)
 		return err == nil && want != sb.SpecID
 	}
-	return sb.Labels[LabelSpecHash] != hash || r.supervisorChanged(sb) || r.unmarked(sb)
-}
-
-// unmarked reports a sandbox without the install label while the backend owns what it makes: it
-// was made before the label existed (issue 461). Labels are immutable, so the sandbox is recreated
-// with the label, like any spec change. A sandbox labeled for another install never gets here:
-// GetSandbox refuses it.
-func (r *Reconciler) unmarked(sb execution.Sandbox) bool {
-	return r.owns() && sb.Labels[execution.LabelInstall] == ""
+	return sb.Labels[LabelSpecHash] != hash
 }
 
 // unnamedActor reports a sandbox that runs as an actor under its sandbox name, on a backend that names
@@ -2102,12 +1927,6 @@ func (r *Reconciler) unmarked(sb execution.Sandbox) bool {
 func (r *Reconciler) unnamedActor(w *work) bool {
 	_, ok := execution.ActorNamerOf(r.backend)
 	return ok && !w.sb.ActorName.Valid
-}
-
-// owns reports whether the backend owns what it makes (an install mark is set).
-func (r *Reconciler) owns() bool {
-	o, ok := r.backend.(interface{ Owner() string })
-	return ok && o.Owner() != ""
 }
 
 // maxRepairs is the loop guard of ADR 0054: recreations per agent per 24 hours, stuck and failed
@@ -2213,14 +2032,10 @@ func (r *Reconciler) woken(sb store.AgentSandbox, s orgsettings.Settings) bool {
 }
 
 // reconcileDraft stops the sandbox of an agent returned to draft and keeps everything else
-// for its re-activation. Runs cannot be queued for a draft agent. With no sandbox it drops the
-// agent's GitHub provider and profile (dropDraftGitHub).
+// for its re-activation. Runs cannot be queued for a draft agent.
 func (r *Reconciler) reconcileDraft(ctx context.Context, w *work) error {
 	sb, err := r.backend.GetSandbox(ctx, w.sb.Workspace, w.sb.ActorRef())
 	if errors.Is(err, execution.ErrNotFound) {
-		if err := r.dropDraftGitHub(ctx, w); err != nil {
-			return err
-		}
 		return r.recordState(ctx, w, store.SandboxStatePending, "", "")
 	}
 	if err != nil {
@@ -2235,28 +2050,8 @@ func (r *Reconciler) reconcileDraft(ctx context.Context, w *work) error {
 	return r.record(ctx, w, sb, w.sb.SpecHash, "")
 }
 
-// dropDraftGitHub deletes the GitHub provider and profile of a draft agent with no sandbox: the agent
-// has no use for them until it is active, and reconcileActive makes them again before it creates a
-// sandbox. Once per provider (draftGitHubDropped), so a draft agent does not cost gateway calls every pass.
-func (r *Reconciler) dropDraftGitHub(ctx context.Context, w *work) error {
-	ws, names := w.sb.Workspace, w.names()
-	r.mu.Lock()
-	done := r.draftGitHubDropped[names.GitHubProvider]
-	r.mu.Unlock()
-	if done {
-		return nil
-	}
-	if err := r.deleteGitHub(ctx, ws, names); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	r.draftGitHubDropped[names.GitHubProvider] = true
-	r.mu.Unlock()
-	return nil
-}
-
 // reconcileArchived deletes the agent's sandbox (or, with RetentionRetain, stops it), then its
-// provider record and key Secret. The key itself was already revoked: the gateway state of
+// key Secret. The key itself was already revoked: the gateway state of
 // this pass left it out.
 //
 // The stop or the deletion waits for a final home checkpoint (#1568), through the gate of a
@@ -2272,7 +2067,7 @@ func (r *Reconciler) dropDraftGitHub(ctx context.Context, w *work) error {
 //     claimed, so a fresh complete checkpoint is used, else the archive is blocked at once;
 //   - a failed backup, retention delete: the bound is the recreate gate's own, which has no timeout.
 //     The home is kept, the agent is marked unhealthy with the reason, and the archive waits (the
-//     provider record and key Secret stay until it goes on). A resume (ResumeAgent) asks again; a
+//     key Secret stays until it goes on). A resume (ResumeAgent) asks again; a
 //     snapshot that is gone from the bucket is backed up again (#263). A platform admin can end the
 //     wait (ArchiveAgentWithoutBackup): the archive goes on and an audit event records it;
 //   - a failed backup, retention retain: the archive goes on (the stop keeps the home) with an audit
@@ -2324,12 +2119,6 @@ func (r *Reconciler) reconcileArchived(ctx context.Context, w *work) error {
 		}
 	}
 
-	if err := r.backend.DeleteProvider(ctx, ws, w.sb.ProviderName); err != nil {
-		return err
-	}
-	if err := r.deleteGitHub(ctx, ws, w.names()); err != nil {
-		return err
-	}
 	if err := r.secrets.Delete(ctx, w.sb.KeySecretName); err != nil {
 		return err
 	}
@@ -2374,7 +2163,7 @@ func (r *Reconciler) recordKeepWarmGrants(ctx context.Context, org pgtype.UUID, 
 	return nil
 }
 
-// record stores the observed sandbox. Its OpenShell ID is the home generation: OpenShell
+// record stores the observed sandbox. Its driver ID is the home generation: the driver
 // deletes the home volume with the sandbox, so a new sandbox (a new ID) means a new, empty home,
 // while stop and start keep both.
 func (r *Reconciler) record(ctx context.Context, w *work, sb execution.Sandbox, hash, note string) error {
@@ -2384,10 +2173,6 @@ func (r *Reconciler) record(ctx context.Context, w *work, sb execution.Sandbox, 
 	}
 	if note != "" {
 		msg = note
-	} else if r.cfg.Observer != nil && sb.Phase == execution.PhaseProvisioning && execution.OpaqueWaitReason(sb.Reason) && sb.Workspace != "" {
-		// OpenShell hides the pod's pull and crash errors behind ConfigurationPending (ADR 0078): read the
-		// pod, only for such a reason, and keep OpenShell's words when the pod says nothing.
-		reason, msg = execution.ExplainWait(sb.Reason, sb.Message, r.cfg.Observer.Explain(ctx, sb.Workspace, sb.Name, sb.ID))
 	}
 	// A snapshot that the call took gets the database clock read before the call. A snapshot without
 	// that read (snapFrom not set) gets no time: the recorded one stays, which is still a lower bound.
@@ -2478,7 +2263,7 @@ const ForeignReason = "OwnedByAnotherInstall"
 // "ready" rows; koinon-agentd trusts a ready row, so without this it would run in the other
 // install's sandbox. In error, agentd fails the run with sandbox-unavailable and does not exec.
 // This row is a courtesy to the operator and to agentd's early failure; the real guard is
-// guardSandbox in the OpenShell backend, which refuses every call on a sandbox another install owns.
+// the owner check in the driver, which refuses every call on a sandbox another install owns.
 // So a failed write is logged and the pass goes on.
 func (r *Reconciler) recordForeign(ctx context.Context, w *work, err error) {
 	if rerr := r.recordRow(ctx, w, store.SandboxStateError, "Error", err.Error(), ForeignReason, w.sb.SpecHash, "", pgtype.Timestamptz{}); rerr != nil {

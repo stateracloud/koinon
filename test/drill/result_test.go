@@ -131,7 +131,7 @@ func TestKindTopologyIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if top.Source.Namespace != "koinon-drill-src-a1b2c3" || top.Target.GatewayNamespace != "koinon-drill-os-dst-a1b2c3" {
+	if top.Source.Namespace != "koinon-drill-src-a1b2c3" || top.Target.Namespace != "koinon-drill-dst-a1b2c3" {
 		t.Fatalf("%+v", top)
 	}
 }
@@ -146,46 +146,9 @@ func TestTopologyRefusesAForeignNamespace(t *testing.T) {
 		t.Fatal("the guide's own namespace must be refused")
 	}
 	top, _ = drill.LoadTopology("topology/kind.yaml", "a1b2c3")
-	top.Target.GatewayNamespace = top.Source.GatewayNamespace
-	if top.Validate() == nil {
-		t.Fatal("a shared gateway must be refused")
-	}
-	top, _ = drill.LoadTopology("topology/kind.yaml", "a1b2c3")
-	top.Target.GatewayID = top.Source.GatewayID
-	if top.Validate() == nil {
-		t.Fatal("a shared gateway ID must be refused")
-	}
-	top, _ = drill.LoadTopology("topology/kind.yaml", "a1b2c3")
-	top.Target.GatewayID = "openshell"
-	if top.Validate() == nil {
-		t.Fatal("the default gateway ID must be refused")
-	}
-	top, _ = drill.LoadTopology("topology/kind.yaml", "a1b2c3")
 	top.Target.Release = "prod"
 	if top.Validate() == nil {
 		t.Fatal("a release without koinon must be refused")
-	}
-}
-
-// A sandbox's resource version moves with the gateway's own status updates: only its spec counts.
-func TestDiffObjectsIgnoresSandboxStatusChurn(t *testing.T) {
-	a := []drill.Object{{Kind: "sandbox", ID: "1", Name: "a", Digest: "x"}}
-	if d := drill.DiffObjects(a, []drill.Object{{Kind: "sandbox", ID: "1", Name: "a", Digest: "x"}}); len(d) != 0 {
-		t.Fatalf("same spec: %v", d)
-	}
-	if d := drill.DiffObjects(a, []drill.Object{{Kind: "sandbox", ID: "1", Name: "a", Digest: "y"}}); len(d) != 1 {
-		t.Fatalf("changed spec: %v", d)
-	}
-}
-
-func TestDiffObjects(t *testing.T) {
-	before := []drill.Object{{Kind: "sandbox", ID: "1", Name: "a", ResourceVersion: 3}, {Kind: "provider", ID: "2", Name: "p", ResourceVersion: 1}}
-	if d := drill.DiffObjects(before, before); len(d) != 0 {
-		t.Fatalf("unchanged: %v", d)
-	}
-	after := []drill.Object{{Kind: "sandbox", ID: "1", Name: "a", ResourceVersion: 4}, {Kind: "provider", ID: "9", Name: "q", ResourceVersion: 1}}
-	if d := drill.DiffObjects(before, after); len(d) != 3 {
-		t.Fatalf("want a changed, a gone and a new object: %v", d)
 	}
 }
 
@@ -219,15 +182,19 @@ func checkFakeModelManifest(t *testing.T, id string) {
 	}
 }
 
-func TestValuesOverlayHoldsAndNamesTheGateway(t *testing.T) {
-	gw := drill.Gateway{Namespace: "koinon-drill-os-dst-a1b2c3", Service: "openshell-dst-a1b2c3", ClientTLSSecret: "openshell-dst-a1b2c3-client-tls"}
-	s, err := drill.ValuesOverlay("koinon-drill-fakes-a1b2c3", gw, "drill-dst-a1b2c3", true, "", nil, drill.OIDCSourcePort)
+func TestValuesOverlayHoldsAndNamesTheFakes(t *testing.T) {
+	s, err := drill.ValuesOverlay("koinon-drill-fakes-a1b2c3", true, "", nil, drill.OIDCSourcePort)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"restoreHold: true", "durable:\n        enabled: true", "openshell-dst-a1b2c3.koinon-drill-os-dst-a1b2c3.svc:8080", "fakemodel.koinon-drill-fakes-a1b2c3.svc:8080", "openshell-dst-a1b2c3-client-tls", "gatewayId: drill-dst-a1b2c3", "configMap: openshell-dst-a1b2c3-config", "workload: openshell-dst-a1b2c3", "system:serviceaccount:koinon-drill-os-dst-a1b2c3:openshell-dst-a1b2c3"} {
+	for _, want := range []string{"restoreHold: true", "durable:\n        enabled: true", "fakemodel.koinon-drill-fakes-a1b2c3.svc:8080"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
+		}
+	}
+	for _, gone := range []string{"openshell", "gatewayId", "driver: openshell"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("the overlay still mentions %q:\n%s", gone, s)
 		}
 	}
 }
@@ -247,8 +214,7 @@ func TestFakeModelScriptParses(t *testing.T) {
 }
 
 func TestValuesOverlayTurnsCheckpointsOnWithAShortArchive(t *testing.T) {
-	gw := drill.Gateway{Namespace: "koinon-drill-os-src-a1b2c3", Service: "openshell-src-a1b2c3", ClientTLSSecret: "openshell-src-a1b2c3-client-tls"}
-	s, err := drill.ValuesOverlay("koinon-drill-fakes-a1b2c3", gw, "drill-src-a1b2c3", false, "", &drill.Checkpoints{ArchiveAfter: "1m", IdleTimeout: "2m"}, drill.OIDCTargetPort)
+	s, err := drill.ValuesOverlay("koinon-drill-fakes-a1b2c3", false, "", &drill.Checkpoints{ArchiveAfter: "1m", IdleTimeout: "2m"}, drill.OIDCTargetPort)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +223,7 @@ func TestValuesOverlayTurnsCheckpointsOnWithAShortArchive(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}
 	}
-	off, err := drill.ValuesOverlay("koinon-drill-fakes-a1b2c3", gw, "drill-src-a1b2c3", false, "", nil, drill.OIDCSourcePort)
+	off, err := drill.ValuesOverlay("koinon-drill-fakes-a1b2c3", false, "", nil, drill.OIDCSourcePort)
 	if err != nil {
 		t.Fatal(err)
 	}

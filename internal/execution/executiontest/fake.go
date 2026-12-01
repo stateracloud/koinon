@@ -170,6 +170,27 @@ func (f *Fake) DeleteSandbox(_ context.Context, workspace, name string) (executi
 	return execution.DeleteCompleted, nil
 }
 
+// SetPhase forces the phase of a sandbox, for a test that simulates an infrastructure stop. A missing
+// sandbox is ignored.
+func (f *Fake) SetPhase(workspace, name string, phase execution.Phase) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s, ok := f.sandboxes[sbKey{workspace, name}]; ok {
+		s.sb.Phase = phase
+	}
+}
+
+// SetCondition sets the Reason and Message of a sandbox, as a driver reports the latest condition that
+// is not true (an image pull failure, an admission refusal, an unschedulable pod). A missing sandbox is
+// ignored.
+func (f *Fake) SetCondition(workspace, name, reason, message string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s, ok := f.sandboxes[sbKey{workspace, name}]; ok {
+		s.sb.Reason, s.sb.Message = reason, message
+	}
+}
+
 // ready returns the sandbox if it is ready. The caller holds f.mu.
 func (f *Fake) ready(op, workspace, name string) (*fakeSandbox, error) {
 	s, err := f.get(op, workspace, name)

@@ -2077,7 +2077,8 @@
       "0089",
       "0093",
       "0097",
-      "0100"
+      "0100",
+      "0131"
     ]
   },
   {
@@ -2162,7 +2163,7 @@
     "number": "0077",
     "file": "0077-pinned-openshell-and-installer.md",
     "title": "Koinon pins OpenShell and Agent Sandbox per release, and ships an installer",
-    "status": "accepted",
+    "status": "superseded",
     "date": "2026-10-28",
     "area": "install-operations",
     "tags": [
@@ -2174,11 +2175,11 @@
     "amends": [
       "0049"
     ],
-    "amended_by": [
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [
       "0119"
     ],
-    "supersedes": [],
-    "superseded_by": [],
     "relates": [
       "0027",
       "0048",
@@ -2197,7 +2198,7 @@
     "number": "0078",
     "file": "0078-sandbox-observer.md",
     "title": "Sandbox observer: get-only reads of sandbox pods to explain why a sandbox never became ready",
-    "status": "accepted",
+    "status": "superseded",
     "date": "2026-10-29",
     "area": "runtime-sandbox",
     "tags": [
@@ -2210,11 +2211,11 @@
       "0048",
       "0066"
     ],
-    "amended_by": [
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [
       "0119"
     ],
-    "supersedes": [],
-    "superseded_by": [],
     "relates": [
       "0002",
       "0023",
@@ -2438,7 +2439,8 @@
     "amends": [],
     "amended_by": [
       "0099",
-      "0109"
+      "0109",
+      "0131"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2737,7 +2739,9 @@
     "amends": [
       "0057"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0131"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -2805,7 +2809,8 @@
       "0099",
       "0112",
       "0114",
-      "0125"
+      "0125",
+      "0131"
     ]
   },
   {
@@ -2898,7 +2903,8 @@
     "related_by": [
       "0107",
       "0110",
-      "0116"
+      "0116",
+      "0131"
     ]
   },
   {
@@ -3052,7 +3058,7 @@
     "number": "0106",
     "file": "0106-install-mark-owns-openshell-objects.md",
     "title": "An install mark decides which OpenShell objects an install owns",
-    "status": "accepted",
+    "status": "superseded",
     "date": "2026-11-10",
     "area": "runtime-sandbox",
     "tags": [
@@ -3061,11 +3067,11 @@
       "backup-restore"
     ],
     "amends": [],
-    "amended_by": [
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [
       "0119"
     ],
-    "supersedes": [],
-    "superseded_by": [],
     "relates": [
       "0002",
       "0045",
@@ -3459,18 +3465,18 @@
       "0051",
       "0061",
       "0075",
-      "0077",
-      "0078",
       "0080",
       "0083",
       "0097",
-      "0106",
       "0112",
       "0113"
     ],
     "amended_by": [],
     "supersedes": [
-      "0101"
+      "0077",
+      "0078",
+      "0101",
+      "0106"
     ],
     "superseded_by": [],
     "relates": [
@@ -3779,6 +3785,33 @@
       "0065",
       "0066",
       "0127"
+    ],
+    "related_by": []
+  },
+  {
+    "number": "0131",
+    "file": "0131-sealed-columns-declared-by-owner.md",
+    "title": "Sealed columns are declared by their owner",
+    "status": "proposed",
+    "date": "2026-11-30",
+    "area": "security-audit",
+    "tags": [
+      "encryption",
+      "secrets",
+      "database",
+      "credentials"
+    ],
+    "amends": [
+      "0085",
+      "0096"
+    ],
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [],
+    "relates": [
+      "0074",
+      "0097",
+      "0100"
     ],
     "related_by": []
   }

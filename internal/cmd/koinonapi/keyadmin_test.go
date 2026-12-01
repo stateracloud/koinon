@@ -8,7 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
 
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
 
@@ -66,10 +66,10 @@ var _ = Describe("the key-admin command", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(used).To(BeFalse())
 
-		auditor := &keyscli.Auditor{Pool: pool, Authoritative: true}
-		Expect(auditor.Record(ctx, keyscli.Event{Command: "retire", Action: keyscli.ActionRetire, TargetKind: "kek", TargetID: "kek-20261023-ab12"})).To(Succeed())
+		auditor := &keyset.Auditor{Pool: pool, Authoritative: true}
+		Expect(auditor.Record(ctx, keyset.Event{Command: "retire", Action: keyset.ActionRetire, TargetKind: "kek", TargetID: "kek-20261023-ab12"})).To(Succeed())
 		used, err = kekIDUsedYet(ctx, pool, "kek-20261023-ab12")
-		Expect(err).To(MatchError(keyscli.ErrIDRetired))
+		Expect(err).To(MatchError(keyset.ErrIDRetired))
 		Expect(used).To(BeTrue())
 
 		used, err = kekIDUsedYet(ctx, pool, "kek-20261023-cd34")

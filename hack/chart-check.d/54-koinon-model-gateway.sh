@@ -7,19 +7,19 @@
 model=(--set gateway.model.driver=koinon)
 model_only=(--show-only templates/gateway-koinon-model.yaml)
 
-# Default: agentgateway serves the model path, and nothing of the model gateway renders.
-lacks "no model gateway pods by default" 'component: model-gateway'
+# Default: koinon-gateway serves the model path (the only driver with Substrate, issue #1489).
+has "model gateway pods by default" 'component: model-gateway'
 
 has "model gateway runs two replicas" '^  replicas: 2$' "${model[@]}" "${model_only[@]}"
 has "model gateway rollout keeps every pod until the new one is ready" 'maxUnavailable: 0$' "${model[@]}" "${model_only[@]}"
 has "model gateway pods spread over nodes" 'topologyKey: kubernetes.io/hostname$' "${model[@]}" "${model_only[@]}"
 has "model gateway serves the model path only" '--mcp-path=false$' "${model[@]}" "${model_only[@]}"
 has "model gateway turns the model path on" '--model-path$' "${model[@]}" "${model_only[@]}"
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${model[@]}" --set gateway.model.koinon.replicas=1 >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set gateway.model.koinon.replicas=1 >/dev/null 2>&1; then
   fail "model gateway accepts one replica"
 fi
 for p in 15020 15021; do
-  if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${model[@]}" --set gateway.model.koinon.port=$p >/dev/null 2>&1; then
+  if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set gateway.model.koinon.port=$p >/dev/null 2>&1; then
     fail "model gateway accepts port $p, the fixed metrics or health port"
   fi
 done
@@ -44,14 +44,13 @@ has "model gateway runs with a read-only root" 'readOnlyRootFilesystem: true$' "
 # Network: the State listener admits the pods, and the pods have a NetworkPolicy of their own.
 model_api_np=$(netpol_doc koinon-api "${model[@]}")
 grep -q 'component: model-gateway$' <<<"$model_api_np" || fail "the State stream port of koinon-api does not admit the model gateway"
-if grep -q 'component: model-gateway$' <<<"$api_off"; then fail "the State stream port admits the model gateway when it is not selected"; fi
 model_np=$(netpol_doc koinon-model-gateway "${model[@]}")
 [ -n "$model_np" ] || fail "model gateway has no NetworkPolicy of its own"
 grep -q '10.0.0.0/8' <<<"$model_np" || fail "model gateway egress does not carve out the private ranges"
 
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${model[@]}" --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway >/dev/null 2>&1; then
-  fail "gateway.model.driver=koinon renders with gateway.mode=kubernetes"
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway >/dev/null 2>&1; then
+  fail "gateway.mode=kubernetes renders"
 fi
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" --set gateway.model.driver=other >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true --set gateway.model.driver=other >/dev/null 2>&1; then
   fail "gateway.model.driver accepts an unknown driver"
 fi

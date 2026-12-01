@@ -158,19 +158,40 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status int
 	wrote  bool
+	sealed bool
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
 	if code == http.StatusServiceUnavailable && r.Header().Get("Retry-After") == "" {
 		r.Header().Set("Retry-After", strconv.Itoa(unavailableRetryAfter))
 	}
+	if code >= http.StatusOK && code != http.StatusNoContent && code != http.StatusNotModified {
+		r.sealType()
+	}
 	r.status, r.wrote = code, true
 	r.ResponseWriter.WriteHeader(code)
 }
 
 func (r *statusRecorder) Write(b []byte) (int, error) {
+	r.sealType()
 	r.wrote = true
 	return r.ResponseWriter.Write(b)
+}
+
+// sealType is the last guard before a body leaves: a response without a Content-Type gets
+// application/octet-stream and nosniff, so a browser never sniffs a body that holds a request value
+// as HTML (issue 1365, CodeQL go/reflected-xss). Every handler of this API sets its own type (JSON,
+// NDJSON), so the guard only acts on a handler that forgot (reflected_test.go pins the guard).
+func (r *statusRecorder) sealType() {
+	if r.sealed {
+		return
+	}
+	r.sealed = true
+	h := r.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	if h.Get("Content-Type") == "" {
+		h.Set("Content-Type", "application/octet-stream")
+	}
 }
 
 // errStreamFailed marks a streamed body whose source failed after the response started; the

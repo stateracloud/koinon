@@ -73,7 +73,6 @@ func TestLeakRegressions(t *testing.T) {
 		{"AIza key", scrub.LevelFull, nil, "key=AIza" + fk(35), "AIza" + fk(8)},
 		{"stripe live key", scrub.LevelFull, nil, "sk_live_" + fk(24), "sk_live_" + fk(8)},
 		{"slack xoxe", scrub.LevelFull, nil, "xoxe-1-" + fake("QZKVLMXPRWTYNBCJDFHGSAEU0123456789", 146, 0), "xoxe-1-" + fake("QZKVLMXPRWTYNBCJDFHGSAEU0123456789", 8, 0)},
-		{"placeholder with hyphen", scrub.LevelFull, nil, "openshell:resolve:env:v1104-SPIKE_TOKEN", "SPIKE_TOKEN"},
 		{"known secret JS-escaped quote, raw <&", scrub.LevelFull, []string{sec}, `{"a":1} pw="Xq7_notreal_pw\"&<x"`, "Xq7_notreal_pw"},
 		{"known secret URL-encoded in a DSN", scrub.LevelFull, []string{"notreal:p@ss/w0rd"}, `postgres://u:notreal%3Ap%40ss%2Fw0rd@db/x`, "notreal%3Ap%40ss"},
 		{"known secret, ensure_ascii text", scrub.LevelFull, []string{"notreal-pässwörd"}, esc(`pw: "notreal-p~u00e4ssw~u00f6rd"`), "notreal-p"},
@@ -295,7 +294,6 @@ func b64Of(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)
 func alwaysShapes(w string) []shape {
 	return []shape{
 		{"kgw_" + w + "abcd", w},
-		{"openshell:resolve:env:" + w, w},
 		{"eyJhbGci" + w + ".eyJzdWIi" + w + ".c2ln" + w, w},
 		{"Authorization: Basic " + w + "ab", w},
 		{"Authorization: Bearer " + w + w, w},

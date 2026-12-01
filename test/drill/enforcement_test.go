@@ -20,14 +20,18 @@ func TestParseExportEnforcement(t *testing.T) {
 	}
 }
 
-func TestEnforcementPassesOnlyWhenEveryRunEnforces(t *testing.T) {
+func TestEnforcementFailsOnAWeakerModeOrNoRun(t *testing.T) {
 	if err := drill.VerifyEnforcement(map[string]string{"a": "enforce", "b": "enforce"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := drill.VerifyEnforcement(nil); err == nil {
 		t.Fatal("zero runs must fail")
 	}
-	for _, bad := range []string{"unknown", "audit", "none", ""} {
+	// Substrate observes no mode: unknown passes (see enforcement.go).
+	if err := drill.VerifyEnforcement(map[string]string{"a": "unknown", "b": "enforce"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"audit", "none", ""} {
 		if err := drill.VerifyEnforcement(map[string]string{"a": "enforce", "b": bad}); err == nil {
 			t.Fatalf("%q must fail", bad)
 		}

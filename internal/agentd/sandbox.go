@@ -162,7 +162,7 @@ func (r *runner) waitSandbox(ctx context.Context) (store.AgentSandbox, error) {
 					cause, detail = execution.WaitCauseUnknown, "the sandbox was never rendered"
 				} else if lastReason != "" || lastMessage != "" {
 					// What the cause was named from: the kubelet's own words when the sandbox observer read the pod
-					// (ADR 0078), else OpenShell's.
+					// (ADR 0078), else the driver's.
 					detail += ": " + strings.Trim(lastReason+": "+lastMessage, ": ")
 				}
 				su := &sandboxUnavailable{cause: cause, detail: detail, waited: waited, cap: capd}

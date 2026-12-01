@@ -12,6 +12,7 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0097"
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
+- Amended by: [0131](0131-sealed-columns-declared-by-owner.md) (a sealed sign-in value is a column declared by its owner)
 - Amends: [0057](0057-mcp-servers.md) (amendment 2026-10-24, items 2 and 5: the OAuth refusal and the
   injection path for servers that need a sign-in)
 - Relates to: [0005](0005-agent-identity.md) (agents act as themselves; `delegated-user`),
@@ -179,7 +180,7 @@ refreshes and attaches them.
   the `Authorization` header into a result). Sink classes do not change: a server that needs a
   sign-in declares its tools like any other, and its results count as private data (ADR 0091).
 - **`keys forget` takes the same "sign in again" path.** Every sign-in envelope, the pending verifier
-  and the admin-entered or DCR client secrets are listed in the keys tool (`internal/keyscli`). A
+  and the admin-entered or DCR client secrets are listed in the keys tool (`internal/keyset`). A
   forgotten key marks the sign-ins `lost`, which parks runs and posts "Sign in again" like
   `needs_sign_in`.
 - **Deleting a server or removing a user revokes at the provider.** Deleting a server, removing a user

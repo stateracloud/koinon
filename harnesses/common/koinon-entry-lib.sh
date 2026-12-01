@@ -117,8 +117,8 @@ koinon_check_count() {
   [ "$2" -ge "$3" ] || koinon_die "$1 must be at least $3: '$2'"
 }
 
-# koinon_export_base_env: what every harness sets for itself because OpenShell does not pass the
-# image's ENV (ADR 0048). State lives in the sandbox home, the agent's volume (ADR 0048, 0049).
+# koinon_export_base_env: what every harness sets for itself, so it does not depend on the image's
+# ENV reaching the process (ADR 0048). State lives in the sandbox home, the agent's volume (ADR 0048, 0049).
 koinon_export_base_env() {
   export LANG=C.UTF-8
   export HOME=/sandbox

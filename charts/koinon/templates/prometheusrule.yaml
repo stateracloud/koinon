@@ -7,23 +7,19 @@ documents, for installs that do not write their own.
 Restore hold (ADR 0107, issue #462): koinon_restore_hold is 1 on a component that runs in restore-hold
 mode; the group renders always, whatever api.durable.enabled says.
 
-Sandbox network policy (ADR 0045, issue #993): the koinon-sandbox group holds
-KoinonSandboxNetworkPolicyErrors, which fires when the reconciler fails to write the default-deny
-NetworkPolicy of a sandbox namespace (koinon_reconciler_sandbox_network_policy_errors_total).
-
 Durable workflows (ADR 0085, decision 11): koinon_durable_workflows_pending is read from the
 database, so every koinon-api replica reports the same value; the rule aggregates with max by
 (version), never sum. A workflow waits for a process of its own version. Older versions are carried
 over by the first koinon-api of the current one, so pending work of a version that no live executor
 runs (a rollback target, or a carry-over that keeps failing) is what the alert names.
 
-Node disk (issue #1494): with execution.driver=substrate, the koinon-sandbox group holds KoinonSandboxHomeFilesystemFilling.
+Node disk (issue #1494): the koinon-sandbox group holds KoinonSandboxHomeFilesystemFilling.
 The home of a sandbox lives under /var/lib/ate on the node, and kubelet does not see that path. The leak-guard byte
 alert (issue #1058, koinon_api_mcp_guard_byte_threshold_runs_total) counts the bytes of MCP calls, not disk, so it does
 not fire on a full home. The rule reads node-exporter's series of the /var/lib/ate mount point, so it needs a mount of
 its own for that path (the preflight warns when there is none) and node-exporter on the worker nodes.
 
-Fleet breaker (issue #1481): with execution.driver=substrate, the koinon-sandbox group holds
+Fleet breaker (issue #1481): the koinon-sandbox group holds
 KoinonSandboxFrontsSilentAcrossFleet. It fires while the reconciler's front check holds back every revert of a
 silent front because the fronts are silent across the fleet (koinon_reconciler_front_breaker_open). Only the leader
 sets the gauge, so the rule takes the max over the replicas.
@@ -32,6 +28,14 @@ Provider key echo (ADR 0097 section 15, issue #1332): with gateway.model.driver=
 holds KoinonModelKeyEcho. It fires when the model path saw a provider key in a response (header or body) that
 went back to an agent (koinon_gateway_model_key_echo_total). The body is not changed in v0.2, so the key must be rotated.
 The window is 1h, so the alert stays on for an hour after one echo and an operator can see it.
+
+Spend ledger and gateway config (issue #683): the koinon-gateway group always renders. With gateway.model.driver=koinon
+it holds KoinonLedgerIngestSilent: model requests that reached a provider (koinon_gateway_model_requests_total, results ok, failed and canceled) and the
+ledger took no record (koinon_api_ledger_records_ingested_total), so spend goes unrecorded. GatewayConfigRejected fires
+while the gateway refuses the whole config of the last apply and serves the previous one
+(koinon_reconciler_gateway_config_rejected). KoinonKeyReloadStale fires when the age of the last good key reload
+(koinon_kek_last_good_reload_timestamp_seconds) is over 10 minutes (a process with no key source reports 0 and is skipped): a load that fails keeps the previous keys, so
+nothing else shows it. Every series has a fixed label set (ADR 0023).
 */ -}}
 {{- $pr := .Values.metrics.prometheusRule }}
 {{- if $pr.enabled }}
@@ -78,18 +82,7 @@ spec:
     {{- end }}
     - name: koinon-sandbox
       rules:
-        - alert: KoinonSandboxNetworkPolicyErrors
-          expr: sum(increase(koinon_reconciler_sandbox_network_policy_errors_total[15m])) > 0
-          for: 15m
-          labels:
-            severity: warning
-          annotations:
-            summary: The reconciler cannot write Koinon's default-deny NetworkPolicy into sandbox namespaces
-            description: >-
-              The reconciler failed to apply the default-deny NetworkPolicy in a sandbox namespace. OpenShell's
-              own policies and the platform's still apply, but Koinon's second layer is missing there. Check
-              the reconciler's RBAC for networkpolicies and its log ("sandbox default-deny NetworkPolicy could not be applied").
-    {{- if and (include "koinon.substrate" . | eq "true") $pr.ateFilesystem.enabled }}
+    {{- if $pr.ateFilesystem.enabled }}
         - alert: KoinonSandboxHomeFilesystemFilling
           expr: |
             100 * node_filesystem_avail_bytes{mountpoint="/var/lib/ate"}
@@ -107,7 +100,6 @@ spec:
               /var/lib/ate shares the root filesystem has no series for this mount point, so this alert stays silent
               there: the preflight warns about that case.
     {{- end }}
-    {{- if include "koinon.substrate" . | eq "true" }}
         - alert: KoinonSandboxFrontsSilentAcrossFleet
           expr: max(koinon_reconciler_front_breaker_open) > 0
           for: 2m
@@ -122,10 +114,9 @@ spec:
               the router (atenet), its upstream certificates and the NetworkPolicies of the worker namespace, then the
               reconciler log ("guest fronts are silent across the fleet"). A real crash of guests on two workers at the same
               time also holds back their reverts until this alert clears.
-    {{- end }}
-    {{- if include "koinon.modelKoinon" . }}
     - name: koinon-gateway
       rules:
+    {{- if include "koinon.modelKoinon" . }}
         - alert: KoinonModelKeyEcho
           expr: sum by (answer) (increase(koinon_gateway_model_key_echo_total[1h])) > 0
           labels:
@@ -137,7 +128,43 @@ spec:
               answer, in a header or the body). The response went to the agent unchanged (ADR 0097 section 15), so the agent and its sandbox
               may hold the key. Rotate the provider key now, then find the provider in the koinon-gateway log
               ("provider key echoed in a model response").
+        - alert: KoinonLedgerIngestSilent
+          expr: |
+            sum(increase(koinon_gateway_model_requests_total{result=~"ok|failed|canceled"}[15m])) > 0
+            unless
+            sum(increase(koinon_api_ledger_records_ingested_total[15m])) > 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: Model requests pass the gateway, but the spend ledger records none of them
+            description: >-
+              koinon-gateway passed model requests to a provider in the last 15 minutes (refused and over-budget requests are not counted), and koinon-api recorded no usage record in
+              the same time. Spend is not counted, so budgets and the cost view are too low. Check that koinon-gateway
+              can reach koinon-api, the koinon-gateway log for usage export errors, and the reconciliation view
+              (GET /admin/v1/cost-reconciliations) for the days that miss spend.
     {{- end }}
+        - alert: GatewayConfigRejected
+          expr: max(koinon_reconciler_gateway_config_rejected) == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: The gateway refused the whole config of the last apply and serves the previous one
+            description: >-
+              The reconciler applied a gateway config and the gateway refused all of it. The gateway keeps the
+              config it had, so a new route, provider or limit is not live. The reason is in the reconciler log.
+        - alert: KoinonKeyReloadStale
+          expr: time() - min(koinon_kek_last_good_reload_timestamp_seconds > 0) > 600
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: A Koinon component has not reloaded its encryption keys for over 10 minutes
+            description: >-
+              A component keeps the keys it loaded last when a reload fails, so it works until the key store or a
+              rotated key becomes the problem. The last good reload is more than 10 minutes old. Read the
+              koinon-api and reconciler logs for the failed key load, and check the key store and its access.
     - name: koinon-restore
       rules:
         - alert: KoinonRestoreHoldOn

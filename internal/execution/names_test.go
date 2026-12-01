@@ -20,7 +20,7 @@ var _ = Describe("UUIDString", func() {
 })
 
 var _ = Describe("TaskSandboxName", func() {
-	It("is stable per task, differs per task and agent, and fits OpenShell's name limit", func() {
+	It("is stable per task, differs per task and agent, and fits the sandbox name limit", func() {
 		org, agent := [16]byte{1}, [16]byte{2}
 		a, b := [16]byte{3}, [16]byte{4}
 		Expect(execution.TaskSandboxName(org, agent, a)).To(Equal(execution.TaskSandboxName(org, agent, a)))

@@ -22,9 +22,8 @@ import (
 	"github.com/stateracloud/koinon/internal/agentd"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/pricing"
@@ -61,14 +60,14 @@ const (
 	instructionsFile = "/sandbox/.koinon/AGENTS.md"
 )
 
-// env is one org with an active agent, its sandbox in a fake OpenShell gateway whose exec
+// env is one org with an active agent, its sandbox in a fake execution backend whose exec
 // runs the fake harness, and helpers to create tasks and runs. Pools scan every org, so
 // an env stops its pools and cancels its unfinished runs when the spec ends.
 type env struct {
 	org, user pgtype.UUID
 	agent     store.Agent
-	gw        *fakegateway.Gateway
-	backend   *openshell.Backend
+	gw        *fakebackend.Backend
+	backend   *fakebackend.Backend
 	harness   *fakeHarness
 	// backendOverride, if set, is the backend the pools use (a wrapper of backend).
 	backendOverride agentd.Backend
@@ -105,13 +104,6 @@ type files struct {
 	tar func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	// gitHistory is every write (the content) and removal (nil) of a git file, by path.
 	gitHistory map[string][][]byte
-}
-
-// history returns the writes and removals (nil) of the git file at path, in order.
-func (f *files) history(path string) [][]byte {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([][]byte(nil), f.gitHistory[path]...)
 }
 
 // sweepCount is how many times agentd ran the sweep script.
@@ -317,12 +309,8 @@ func newEnvWith(ctx context.Context, harness string, configFor func(*env) string
 	})
 	Expect(err).NotTo(HaveOccurred())
 
-	e.gw = fakegateway.New()
-	conn, err := e.gw.Start()
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(e.gw.Stop)
-	DeferCleanup(conn.Close)
-	e.backend = openshell.New(conn)
+	e.gw = fakebackend.New()
+	e.backend = e.gw
 	e.workspace, e.sandbox = execution.WorkspaceName(e.org.Bytes), execution.AgentSandboxName(e.org.Bytes, e.agent.ID.Bytes)
 	_, err = e.backend.EnsureWorkspace(ctx, e.workspace, nil)
 	Expect(err).NotTo(HaveOccurred())
@@ -350,7 +338,7 @@ func newEnvWith(ctx context.Context, harness string, configFor func(*env) string
 }
 
 // recordSandbox writes the sandbox state as koinon-reconciler would, with the sandbox's
-// OpenShell ID as its home generation.
+// ID as its home generation.
 func (e *env) recordSandbox(ctx context.Context, state store.SandboxState, message string) {
 	e.recordSandboxWith(ctx, state, "", message)
 }
@@ -360,7 +348,7 @@ func (e *env) recordSandbox(ctx context.Context, state store.SandboxState, messa
 func (e *env) recordSandboxWith(ctx context.Context, state store.SandboxState, reason, message string) {
 	_, err := q.RecordAgentSandbox(ctx, store.RecordAgentSandboxParams{
 		OrgID: e.org, AgentID: e.agent.ID, State: state, Phase: "", Message: message, Reason: reason,
-		HomeGeneration: e.gw.Sandbox(e.workspace, e.sandbox).GetMetadata().GetId(),
+		HomeGeneration: e.gw.Sandbox(e.workspace, e.sandbox).ID,
 	})
 	Expect(err).NotTo(HaveOccurred())
 }
