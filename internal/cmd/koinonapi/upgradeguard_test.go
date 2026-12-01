@@ -32,7 +32,7 @@ var _ = Describe("the v1 MCP credential preflight", func() {
 		ring, err := secretstore.NewKeyring(map[string][]byte{"kek-20260101-aaaa": key}, "kek-20260101-aaaa")
 		Expect(err).NotTo(HaveOccurred())
 		const plaintext = "koinon_test_not-a-real-token-guard"
-		s, err := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon"}).
+		s, err := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).
 			Create(ctx, org, audit.User(user), user, mcpservers.Input{Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/m", CredentialHeader: "X-Api-Key", CredentialValue: plaintext})
 		Expect(err).NotTo(HaveOccurred())
 

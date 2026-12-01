@@ -101,7 +101,7 @@ test('direct messages: start a thread, reply in it, reopen a completed one, and 
   if (shots) await page.screenshot({ path: `${shots}/chat-completed-thread.png` })
   await done.getByRole('textbox', { name: 'Message' }).fill('Was anyone paged?')
   await done.getByRole('button', { name: 'Send' }).click()
-  await expect(done.getByText('Submitted')).toBeVisible()
+  await expect(done.getByText('Starting')).toBeVisible()
   expect(sends.at(-1)).toMatchObject({ taskId: 't-2', text: 'Was anyone paged?' })
 
   // An agent without a direct-message trigger says so.

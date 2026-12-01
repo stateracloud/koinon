@@ -4,6 +4,7 @@ import { Code } from '@connectrpc/connect'
 import { createConnectQueryKey, useMutation } from '@connectrpc/connect-query'
 import { useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
+import { MarkdownText } from '@/components/markdown-text'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -18,16 +19,16 @@ import { describeError } from '@/lib/api-error'
  * latest version, so an edit made at the same time in another tab is refused, not overwritten. The
  * model, triggers and limits have their own sections.
  */
-export function AgentDraftEdit({ agent }: { agent: Agent }) {
+export function AgentDraftEdit({ agent, canEdit = true }: { agent: Agent; canEdit?: boolean }) {
   const [editing, setEditing] = useState(false)
   const headingId = useId()
   return (
     <section aria-labelledby={headingId} className="bg-card grid gap-2 rounded-lg border p-4 text-sm">
       <div className="flex items-center justify-between gap-2">
         <h2 id={headingId} className="font-semibold">
-          Draft instructions
+          {canEdit ? 'Draft instructions' : 'Instructions'}
         </h2>
-        {!editing && (
+        {canEdit && !editing && (
           <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
             Edit draft
           </Button>
@@ -36,7 +37,7 @@ export function AgentDraftEdit({ agent }: { agent: Agent }) {
       {editing ? (
         <EditForm agent={agent} onDone={() => setEditing(false)} />
       ) : agent.instructions ? (
-        <p className="break-words whitespace-pre-wrap">{agent.instructions}</p>
+        <MarkdownText text={agent.instructions} className="grid gap-2 break-words" />
       ) : (
         <p className="text-muted-foreground">None.</p>
       )}

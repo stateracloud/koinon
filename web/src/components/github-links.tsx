@@ -23,7 +23,7 @@ function hostName(host: string) {
  * GitHubLinks shows the caller's links of a Koinon user to a GitHub login (issue #1175) and, for an
  * admin, every link of the org. Each link can be removed; the server audits both changes.
  */
-export function GitHubLinks({ orgId, admin, result }: { orgId: string; admin: boolean; result?: GitHubLinkResult }) {
+export function GitHubLinks({ orgId, admin, result, hasGitHubConnection = true }: { orgId: string; admin: boolean; result?: GitHubLinkResult; hasGitHubConnection?: boolean }) {
   const queryClient = useQueryClient()
   const mine = useQuery(ConnectionService.method.listMyGitHubLinks, { orgId })
   const all = useQuery(ConnectionService.method.listGitHubLinks, { orgId }, { enabled: admin })
@@ -32,6 +32,9 @@ export function GitHubLinks({ orgId, admin, result }: { orgId: string; admin: bo
   })
   // An install without the feature answers Unimplemented: show nothing then.
   if (mine.isError && ConnectError.from(mine.error).code === Code.Unimplemented) return null
+  // Without a GitHub connection the section offers nothing to link to (#1594). Links that already exist stay, so they can be removed.
+  const hasLinks = (mine.data?.links.length ?? 0) > 0 || (all.data?.links.length ?? 0) > 0
+  if (!hasGitHubConnection && !result && !hasLinks) return null
 
   const removeButton = (l: GitHubLink, self: boolean) => (
     <Button

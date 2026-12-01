@@ -2,7 +2,8 @@
 
 import { LayoutTemplateIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { OrgCell, PlatformResourceFilters } from '@/components/platform-org-filter'
+import { TemplateDetail } from '@/components/template-detail'
+import { OrgCell,PlatformResourceFilters } from '@/components/platform-org-filter'
 import { DataTable } from '@/components/ui/data-table'
 import { EmptyState } from '@/components/ui/empty-state'
 import { QueryError } from '@/components/ui/inline-error'
@@ -36,7 +37,7 @@ export function PlatformTemplatesPage() {
         meta: { rowHeader: true },
         cell: (c) => (
           <span className="grid">
-            <span className="font-medium">{c.getValue()}</span>
+            {c.row.original.template ? <TemplateDetail template={c.row.original.template} /> : <span className="font-medium">{c.getValue()}</span>}
             <code className="text-muted-foreground font-mono text-xs">{c.row.original.template?.slug}</code>
           </span>
         ),

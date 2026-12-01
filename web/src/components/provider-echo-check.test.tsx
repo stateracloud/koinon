@@ -66,7 +66,7 @@ describe('ProviderEchoCheck', () => {
     await waitFor(() => expect(checks).toHaveLength(1))
     expect(checks[0]).toMatchObject({ providerId: 'p-1', model: 'vendor/b-model' })
     const result = await screen.findByRole('status', { name: 'Latest echo check' })
-    expect(result).toHaveTextContent('Unchanged')
+    expect(result).toHaveTextContent('Passed')
     expect(result).toHaveTextContent('vendor/b-model')
     expect(result).toHaveTextContent('character for character')
   })

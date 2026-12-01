@@ -146,7 +146,7 @@ describe('the platform console', () => {
     const { calls, transport } = setup()
     renderApp(transport, '/platform')
     const tile = (label: string) => screen.getByText(label, { selector: 'dt' }).closest('dl')!
-    await waitFor(() => expect(tile('Spend this month')).toHaveTextContent('$52.500000000001'))
+    await waitFor(() => expect(tile('Spend this month')).toHaveTextContent('$52.50'))
     expect(tile('Spend this month')).toHaveTextContent('50% of input tokens from the cache')
     expect(tile('Orgs')).toHaveTextContent('3')
     expect(tile('Active agents')).toHaveTextContent('6')
@@ -199,7 +199,7 @@ describe('the Usage and cost page', () => {
     renderApp(transport, '/platform/usage')
     expect(await screen.findByRole('heading', { level: 1, name: 'Usage and cost' })).toBeInTheDocument()
     const spend = (await screen.findByText('Spend', { selector: 'dt' })).closest('dl')!
-    expect(spend).toHaveTextContent('$52.500000000001')
+    expect(spend).toHaveTextContent('$52.50')
     expect(spend).toHaveTextContent('$2.00 of it estimated')
 
     const sum = (list: string[]) => list.reduce((s, c) => s + usdToPico(c.replace(/[$,]/g, '')), 0n)

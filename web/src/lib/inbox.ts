@@ -185,3 +185,29 @@ export function tasksForTab(tasks: readonly Task[], tab: Exclude<InboxTab, 'bloc
   const keep = tab === 'open' ? (t: Task) => openStates.has(t.state) : tab === 'done' ? (t: Task) => doneStates.has(t.state) : () => true
   return tasks.filter(keep).sort((a, b) => taskAt(b) - taskAt(a))
 }
+
+/** InboxFilter is a chip of the inbox list: one kind of item. */
+export type InboxFilter = 'all' | InboxItem['kind']
+
+export const inboxFilters: readonly { value: InboxFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'approval', label: 'Approvals' },
+  { value: 'question', label: 'Questions' },
+  { value: 'task-input', label: 'Needs input' },
+  { value: 'agent-unhealthy', label: 'Unhealthy agents' },
+]
+
+/** inboxFilterCounts is the number of items under each chip. */
+export function inboxFilterCounts(items: readonly InboxItem[]): Record<InboxFilter, number> {
+  const out: Record<InboxFilter, number> = { all: items.length, approval: 0, question: 0, 'task-input': 0, 'agent-unhealthy': 0 }
+  for (const i of items) out[i.kind]++
+  return out
+}
+
+/** filterInbox keeps the items of one kind and one agent ('' is every agent), oldest first or newest first. */
+export function filterInbox(items: readonly InboxItem[], opts: { kind: InboxFilter; agentId: string; oldestFirst: boolean }): InboxItem[] {
+  const kept = items.filter((i) => (opts.kind === 'all' || i.kind === opts.kind) && (opts.agentId === '' || i.agentId === opts.agentId))
+  // An item with no known time (0) goes last either way.
+  const at = (i: InboxItem) => (i.at > 0 ? i.at : opts.oldestFirst ? Infinity : -Infinity)
+  return kept.sort((a, b) => (opts.oldestFirst ? at(a) - at(b) : at(b) - at(a)) || 0)
+}

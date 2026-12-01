@@ -4,7 +4,6 @@ import { useQuery } from '@connectrpc/connect-query'
 import { Link } from '@tanstack/react-router'
 import { ServerIcon } from 'lucide-react'
 import { useMemo } from 'react'
-import { LeakGuardSettings } from '@/components/leak-guard-settings'
 import { OutwardSwitch } from '@/components/outward-switch'
 import { RequireAdmin } from '@/components/require-admin'
 import { HealthBadge, ServerStateBadges } from '@/components/server-tools'
@@ -66,7 +65,7 @@ function ServersContent() {
         header: 'State',
         cell: (c) => (
           <div className="flex flex-wrap gap-1">
-            <HealthBadge health={c.row.original.server.health} />
+            <HealthBadge health={c.row.original.server.health} reason={c.row.original.server.healthReason} />
             <ServerStateBadges server={c.row.original.server} />
           </div>
         ),
@@ -141,7 +140,9 @@ function ServersContent() {
           empty={<EmptyState icon={ServerIcon} title="No servers yet." description="Connect a remote MCP server so agents can use its tools." />}
         />
       )}
-      <LeakGuardSettings orgId={orgId} />
+      <p className="text-muted-foreground text-sm">
+        The leak guard, the fetch-trusted hosts and the code-host scope are on the <Link to="/settings/data-safety" className="underline">Data safety</Link> page.
+      </p>
     </>
   )
 }

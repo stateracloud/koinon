@@ -147,6 +147,53 @@ describe('TaskPage', () => {
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
   })
 
+  it('pins the message box to the window bottom, names the run with the one status word and falls back to the Inbox link', async () => {
+    const run = (state: RunState) => create(RunSchema, { id: 'r-1', orgId, ticketId: 't-1', state })
+    const transport = createRouterTransport(({ service }) => {
+      service(AuthService, { whoAmI: () => whoAmI() })
+      service(AgentService, { listAgents: () => ({ agents: [agent('a-1', 'Repo helper')] }) })
+      service(TaskService, { getTask: () => ({ task: task('t-1', 'Say hello', TaskState.SUBMITTED), events: [], runs: [run(RunState.STARTING)] }) })
+      service(RunService, {
+        async *watchRun() {
+          yield { item: { case: 'run', value: run(RunState.STARTING) } }
+        },
+      })
+    })
+    renderApp(transport, '/tasks/t-1')
+    expect(await screen.findByRole('heading', { name: 'Say hello' })).toBeInTheDocument()
+    expect(screen.getByTestId('composer-pin').className).toContain('sticky')
+    expect(screen.getByTestId('composer-pin')).toContainElement(screen.getByRole('textbox', { name: 'Message' }))
+    expect(await screen.findByText(/Run r-1: Starting/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '← Inbox' })).toHaveAttribute('href', '/inbox')
+  })
+
+  it('shows "Could not finish" in amber when a closed task ended on a failed run, and "No new work" for an empty run', async () => {
+    const cost = (requests: bigint) => create(CostSchema, { requests, usd: '0.00', priced: true })
+    const runs = [
+      create(RunSchema, { id: 'r-1aaaaaaa-0', orgId, ticketId: 't-1', state: RunState.SUCCEEDED, cost: cost(0n) }),
+      create(RunSchema, { id: 'r-2bbbbbbb-0', orgId, ticketId: 't-1', state: RunState.FAILED, cost: cost(3n) }),
+    ]
+    const transport = createRouterTransport(({ service }) => {
+      service(AuthService, { whoAmI: () => whoAmI() })
+      service(AgentService, { listAgents: () => ({ agents: [agent('a-1', 'Repo helper')] }) })
+      service(TaskService, { getTask: () => ({ task: { ...task('t-1', 'Say hello', TaskState.COMPLETED), cost: cost(3n) }, events: [], runs }) })
+      service(RunService, {
+        async *watchRun(req) {
+          const r = runs.find((x) => x.id === req.runId)
+          if (r) yield { item: { case: 'run', value: { ...r, cost: undefined } } }
+        },
+      })
+    })
+    renderApp(transport, '/tasks/t-1')
+    expect(await screen.findByRole('heading', { name: 'Say hello' })).toBeInTheDocument()
+    const badge = screen.getByText('Could not finish')
+    expect(badge.closest('[data-slot="status-badge"]')).toHaveAttribute('data-tone', 'attention')
+    expect(screen.queryByText('Completed', { selector: '[data-slot="status-badge"]' })).not.toBeInTheDocument()
+    const list = screen.getByRole('region', { name: 'Run costs' })
+    expect(list).toHaveTextContent('Run r-1aaaaa · No new work')
+    expect(list).toHaveTextContent('Run r-2bbbbb · Failed')
+  })
+
   it('shows the task total and each run\'s cost in USD', async () => {
     const cost = (usd: string, priced = true) => create(CostSchema, { requests: 2n, inputTokens: 1500n, outputTokens: 90n, usd, priced })
     const runs = [
@@ -174,10 +221,10 @@ describe('TaskPage', () => {
 
     renderApp(transport, '/tasks/t-1')
     expect(await screen.findByRole('heading', { name: 'Say hello' })).toBeInTheDocument()
-    expect(screen.getByText('Cost at least $1,234.5021')).toHaveAttribute('title', '2 model requests, 1500 input and 90 output tokens; some requests had no price')
+    expect(screen.getByText('Cost at least $1,234.50')).toHaveAttribute('title', '2 model requests, 1500 input and 90 output tokens; some requests had no price')
     const list = screen.getByRole('region', { name: 'Run costs' })
-    expect(list).toHaveTextContent('Run r-1aaaaa · succeeded · $0.0021')
-    expect(list).toHaveTextContent('Run r-2bbbbb · failed · at least $1,234.50')
+    expect(list).toHaveTextContent('Run r-1aaaaa · Completed · <$0.01')
+    expect(list).toHaveTextContent('Run r-2bbbbb · Failed · at least $1,234.50')
   })
 
   describe('agent notes', () => {

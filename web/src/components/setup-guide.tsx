@@ -12,10 +12,28 @@ export type SetupGuideStepsProps = {
   renderFields?: (step: GuideStep) => ReactNode
   /** Check results, shown at the step they validate. */
   results?: readonly CheckResult[]
+  /** Folds the steps into one "All N checks passed" line while every check passed; a click opens them (#1594). */
+  collapseWhenPassed?: boolean
 }
 
 /** SetupGuideSteps walks a connector type's setup guide, step by step (ADR 0021). */
-export function SetupGuideSteps({ steps, renderFields, results = [] }: SetupGuideStepsProps) {
+export function SetupGuideSteps({ steps, renderFields, results = [], collapseWhenPassed = false }: SetupGuideStepsProps) {
+  const list = <StepList steps={steps} renderFields={renderFields} results={results} />
+  if (collapseWhenPassed && results.length > 0 && results.every((r) => r.ok)) {
+    return (
+      <details className="bg-card rounded-lg border p-4">
+        <summary className="flex cursor-pointer items-center gap-2 font-medium">
+          <CircleCheck aria-hidden className="size-4 text-success" />
+          {results.length === 1 ? 'The check passed' : `All ${results.length} checks passed`}
+        </summary>
+        <div className="mt-3">{list}</div>
+      </details>
+    )
+  }
+  return list
+}
+
+function StepList({ steps, renderFields, results }: { steps: readonly GuideStep[]; renderFields?: (step: GuideStep) => ReactNode; results: readonly CheckResult[] }) {
   return (
     <ol className="grid gap-4" aria-label="Setup steps">
       {steps.map((s, i) => {

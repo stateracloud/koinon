@@ -66,3 +66,12 @@ describe('servingBadge', () => {
     expect(servingPollInterval([{ servingState: ServingState.SERVING }, { servingState: ServingState.UNSPECIFIED }])).toBe(false)
   })
 })
+
+describe('formatDay', () => {
+  it('shows a date as "2 Nov 2026" and the fallback with no time', async () => {
+    const { formatDay } = await import('@/lib/providers')
+    const { timestampFromDate } = await import('@bufbuild/protobuf/wkt')
+    expect(formatDay(timestampFromDate(new Date('2026-11-02T12:00:00Z')))).toBe('2 Nov 2026')
+    expect(formatDay(undefined)).toBe('Never')
+  })
+})

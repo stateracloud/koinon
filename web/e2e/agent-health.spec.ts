@@ -203,7 +203,7 @@ for (const vp of viewports) {
       const { handlers, seen } = api()
       await mockApi(page, handlers)
       await page.goto('/')
-      await expect(page.getByRole('article', { name: 'Repo helper' }).getByText('Unhealthy', { exact: true })).toBeVisible()
+      await expect(page.getByRole('article', { name: 'Repo helper' }).getByText('Failed', { exact: true })).toBeVisible()
       await expectNoHorizontalScroll(page)
       await expectAccessible(page)
 

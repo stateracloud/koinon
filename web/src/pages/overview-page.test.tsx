@@ -76,11 +76,11 @@ describe('agent cards', () => {
     expect(c.getByTestId('agent-avatar')).toHaveTextContent('R')
     expect(c.getByTestId('agent-avatar')).toHaveAttribute('aria-hidden')
     expect(c.getByText('claude-sonnet-5-5')).toBeInTheDocument()
-    expect(c.getByText('Active')).toBeInTheDocument()
+    expect(c.getByText('Waiting on you')).toBeInTheDocument()
     expect(c.getByText('Reports to Ada')).toBeInTheDocument()
     expect(c.getByText('$1.25 of $5.00 today')).toBeInTheDocument()
     expect(c.getByRole('meter', { name: 'Spend today of Repo helper' })).toHaveAttribute('aria-valuenow', '25')
-    expect(c.getByText('Last run succeeded 2 hours ago')).toBeInTheDocument()
+    expect(c.getByText('Last run completed 2 hours ago')).toBeInTheDocument()
     expect(c.getByText('Next run in 3 hours')).toBeInTheDocument()
     expect(c.getByRole('link', { name: '2 waiting on you' })).toHaveAttribute('href', '/inbox')
     expect(c.queryByRole('link', { name: /Review and activate/ })).not.toBeInTheDocument()
@@ -89,8 +89,8 @@ describe('agent cards', () => {
   it('shows running now, no daily limit and no next run', async () => {
     renderApp(transport({ pages: [[summary('a-1', 'Repo helper', { runningRuns: 1, lastRunState: RunState.RUNNING, spentTodayUsd: '0.5' })]] }), '/')
     const c = within(await card('Repo helper'))
-    expect(c.getByText('Running now')).toBeInTheDocument()
-    expect(c.getByText('$0.5 today, no daily limit')).toBeInTheDocument()
+    expect(c.getAllByText('Working')[1]).toBeInTheDocument()
+    expect(c.getByText('$0.50 today, no daily limit')).toBeInTheDocument()
     expect(c.queryByRole('meter')).not.toBeInTheDocument()
     expect(c.queryByText(/Next run/)).not.toBeInTheDocument()
     expect(c.queryByText(/waiting on you/)).not.toBeInTheDocument()
@@ -105,10 +105,10 @@ describe('agent cards', () => {
     await waitFor(() => expect(history.location.pathname).toBe('/agents/a-1'))
   })
 
-  it('shows an unhealthy agent as Unhealthy', async () => {
+  it('shows an unhealthy agent as Failed', async () => {
     renderApp(transport({ pages: [[summary('a-1', 'Repo helper', { unhealthyAt: timestampFromMs(Date.now()), lastRunState: RunState.FAILED })]] }), '/')
     const c = within(await card('Repo helper'))
-    expect(c.getByText('Unhealthy')).toBeInTheDocument()
+    expect(c.getByText('Failed')).toBeInTheDocument()
     expect(c.queryByText('Active')).not.toBeInTheDocument()
   })
 
@@ -145,6 +145,41 @@ describe('agent cards', () => {
 })
 
 // Issue #1411: a poll refetched every loaded page (100 sequential requests every 15 s at 10,000 agents).
+describe('status chips, glow and spinner (rc.35 UI pass)', () => {
+  const mixed = [
+    summary('w', 'Worker bot', { runningRuns: 1, lastRunState: RunState.RUNNING, spentTodayUsd: '2.58', dailyLimitUsd: '3' }),
+    summary('s', 'Starter bot', { lastRunState: RunState.STARTING }),
+    summary('q', 'Queued bot', { lastRunState: RunState.QUEUED }),
+    summary('y', 'Asking bot', { waitingOnYou: 1 }),
+    summary('i', 'Idle bot'),
+    summary('d', 'Draft bot', { status: AgentStatus.DRAFT }),
+  ]
+
+  it('counts the agents of each status, filters the cards by a chip and shows the totals', async () => {
+    renderApp(transport({ pages: [mixed] }), '/')
+    await card('Worker bot')
+    expect(screen.getByTestId('overview-summary')).toHaveTextContent('6 agents · 1 need you · $2.58 spent today')
+    const chips = screen.getByRole('group', { name: 'Filter by status' })
+    expect(within(chips).getByRole('button', { name: 'All 6' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(chips).getByRole('button', { name: 'Working 1' })).toBeInTheDocument()
+    expect(within(chips).queryByRole('button', { name: /^Ready/ })).not.toBeInTheDocument()
+    await userEvent.click(within(chips).getByRole('button', { name: 'Waiting for a worker 1' }))
+    expect(within(chips).getByRole('button', { name: 'Waiting for a worker 1' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByTestId('agent-card')).toHaveLength(1)
+    expect(screen.getByRole('article', { name: 'Queued bot' })).toBeInTheDocument()
+  })
+
+  it('glows only the working card, spins only the starting badge and warns the spend bar from 80%', async () => {
+    renderApp(transport({ pages: [mixed] }), '/')
+    const working = await card('Worker bot')
+    expect(working).toHaveClass('agent-glow')
+    expect(await card('Idle bot')).not.toHaveClass('agent-glow')
+    expect(within(await card('Starter bot')).getByTestId('status-spinner')).toBeInTheDocument()
+    expect(within(working).queryByTestId('status-spinner')).not.toBeInTheDocument()
+    expect(within(working).getByRole('meter')).toHaveAttribute('data-tone', 'warning')
+  })
+})
+
 describe('the poll of the agent cards', () => {
   beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
   afterEach(() => vi.useRealTimers())
@@ -165,7 +200,7 @@ describe('the poll of the agent cards', () => {
     await vi.advanceTimersByTimeAsync(inboxPollMs)
     // One poll, one request.
     expect(asked).toEqual([''])
-    await waitFor(() => expect(within(screen.getByRole('article', { name: 'Bot 0' })).getByText('Running now')).toBeInTheDocument())
+    await waitFor(() => expect(within(screen.getByRole('article', { name: 'Bot 0' })).getAllByText('Working')[1]).toBeInTheDocument())
     expect(screen.getAllByRole('article')).toHaveLength(6)
   })
 
@@ -281,9 +316,9 @@ describe('Chart tab', () => {
     const items = within(tree).getAllByRole('treeitem')
     expect(items.map((i) => [i.textContent, i.getAttribute('aria-level'), i.getAttribute('aria-posinset'), i.getAttribute('aria-setsize')])).toEqual([
       // The first letter is the avatar (aria-hidden, so not in the row's name).
-      ['LLead botActiveReports to Ada', '1', '1', '1'],
-      ['DDev botActive', '2', '1', '2'],
-      ['QQA botActive', '2', '2', '2'],
+      ['LLead botIdleReports to Ada', '1', '1', '1'],
+      ['DDev botIdle', '2', '1', '2'],
+      ['QQA botIdle', '2', '2', '2'],
     ])
     expect(within(items[0]).getByTestId('agent-avatar')).toHaveAttribute('aria-hidden')
     expect(items[0]).toHaveAccessibleName(/^Lead bot/)
@@ -372,18 +407,17 @@ describe('Chart tab', () => {
 
 describe('agent list URL and sidebar', () => {
   it('sends /agents to the Agents tab of the overview', async () => {
-    const { history } = renderApp(transport({ pages: [[summary('a-1', 'Repo helper')]] }), '/agents')
-    await waitFor(() => expect(history.location.pathname).toBe('/'))
-    expect(await screen.findByRole('tab', { name: 'Agents', selected: true })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Overview', current: 'page' })).toBeInTheDocument()
+    renderApp(transport({ pages: [[summary('a-1', 'Repo helper')]] }), '/agents')
+    expect(await screen.findByRole('table', { name: 'Agents' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Agents', current: 'page' })).toBeInTheDocument()
   })
 
-  it('marks Overview as the current section on an agent page and on the new-agent flow', async () => {
+  it('marks Agents as the current item on an agent page and on the new-agent flow', async () => {
     for (const path of ['/agents/a-1', '/agents/new']) {
       const { unmount } = renderApp(transport(), path)
       const nav = await screen.findByRole('navigation', { name: 'Main' })
-      await waitFor(() => expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'true'))
-      expect(within(nav).queryByRole('link', { current: 'page' })).not.toBeInTheDocument()
+      await waitFor(() => expect(within(nav).getByRole('link', { name: 'Agents' })).toHaveAttribute('aria-current', 'page'))
+      expect(within(nav).getByRole('link', { name: 'Overview' })).not.toHaveAttribute('aria-current')
       unmount()
     }
   })

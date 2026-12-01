@@ -188,7 +188,23 @@
    instant-open). The duration is near zero rather than "none", so a close takes the same path as without the
    preference. Loops such as a pulse carry no data-state and keep their own rules. The axe specs emulate
    reduced motion, so they scan a menu at rest, not mid-fade. */
+/* The glow of an agent card that is working now (rc.35 UI pass): a slow pulse of the primary colour. */
+@keyframes koinon-beat {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 35%, transparent), 0 0 8px 0 color-mix(in oklab, var(--primary) 18%, transparent); }
+  50% { box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 70%, transparent), 0 0 22px 4px color-mix(in oklab, var(--primary) 38%, transparent); }
+}
+.agent-glow { border-color: var(--primary); animation: koinon-beat 1.6s ease-in-out infinite; }
+
+/* A tab panel that stays mounted while another tab shows (the Agents tab of the Overview, #1594). content-visibility
+   skips its rendering but keeps its layout, so hiding and showing 1k cards is cheap; display: none would tear the
+   layout down. The element also carries inert and aria-hidden. A browser without content-visibility hides it. */
+.tab-kept-hidden { content-visibility: hidden; }
+@supports not (content-visibility: hidden) {
+  .tab-kept-hidden { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .agent-glow { animation: none; box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 60%, transparent), 0 0 16px 2px color-mix(in oklab, var(--primary) 30%, transparent); }
   [data-state="open"],
   [data-state="closed"],
   [data-state="delayed-open"],

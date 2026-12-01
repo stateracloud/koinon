@@ -3,12 +3,14 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, createRoute, createRouter, Outlet, redirect, type RouterHistory } from '@tanstack/react-router'
 import { AgentPage } from '@/pages/agent-page'
+import { AgentsPage } from '@/pages/agents-page'
 import { AppLayout, OrgArea } from '@/pages/app-layout'
 import { ApprovalPage } from '@/pages/approval-page'
 import { InboxPage } from '@/pages/inbox-page'
 import { OrgSettingsPage } from '@/pages/org-settings-page'
 import { OverviewPage } from '@/pages/overview-page'
 import { parseInboxTab, type InboxTab } from '@/lib/inbox'
+import { type AgentTab, parseAgentTab } from '@/lib/agent-tab'
 import { parseOverviewTab, type OverviewTab } from '@/lib/overview'
 import { PlatformConsolePage } from '@/pages/platform-console-page'
 import { PlatformLayout } from '@/pages/platform-layout'
@@ -26,6 +28,9 @@ import { ProvidersPage } from '@/pages/providers-page'
 import { NewServerPage } from '@/pages/new-server-page'
 import { ServerPage } from '@/pages/server-page'
 import { ServersPage } from '@/pages/servers-page'
+import { SkillsPage } from '@/pages/skills-page'
+import { TeamsPage } from '@/pages/teams-page'
+import { DataSafetyPage } from '@/pages/data-safety-page'
 import { TokensPage } from '@/pages/tokens-page'
 import { BlankAgentPage, NewAgentPage, TemplateAgentPage } from '@/pages/new-agent-page'
 import { NewGiteaConnectionPage } from '@/pages/new-gitea-connection-page'
@@ -106,19 +111,21 @@ export const ticketRedirectRoute = createRoute({
 
 export const approvalRoute = createRoute({ getParentRoute: () => orgRoute, path: '/approvals/$approvalId', component: ApprovalPage })
 
-// The agent list became the Agents tab of the overview (issue #1274): the cards by team replace the table.
-export const agentsRedirectRoute = createRoute({
-  getParentRoute: () => orgRoute,
-  path: '/agents',
-  beforeLoad: () => {
-    throw redirect({ to: '/', replace: true })
-  },
-})
+// The Agents page of the sidebar: every agent in one table (the overview keeps the cards, the tab "Agents" of the home).
+export const agentsRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents', component: AgentsPage })
 // New agent (ADR 0126 section 5): the gallery, then a template's wizard or the blank form.
 export const newAgentRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents/new', component: NewAgentPage })
 export const newBlankAgentRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents/new/blank', component: BlankAgentPage })
 export const newTemplateAgentRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents/new/template/$templateId', component: TemplateAgentPage })
-export const agentRoute = createRoute({ getParentRoute: () => orgRoute, path: '/agents/$agentId', component: AgentPage })
+export const agentRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: '/agents/$agentId',
+  validateSearch: (s: Record<string, unknown>): { tab?: AgentTab } => {
+    const tab = parseAgentTab(s.tab)
+    return tab ? { tab } : {}
+  },
+  component: AgentPage,
+})
 
 export const connectionsRoute = createRoute({
   getParentRoute: () => orgRoute,
@@ -177,6 +184,9 @@ export const serversRedirectRoute = createRoute({
 export const pricesRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/prices', component: PricesPage })
 export const budgetsRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/budgets', component: BudgetsPage })
 export const observabilityRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/observability', component: ObservabilityPage })
+export const teamsRoute = createRoute({ getParentRoute: () => orgRoute, path: '/teams', component: TeamsPage })
+export const skillsRoute = createRoute({ getParentRoute: () => orgRoute, path: '/skills', component: SkillsPage })
+export const dataSafetyRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/data-safety', component: DataSafetyPage })
 export const tokensRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/tokens', component: TokensPage })
 
 /** The platform console: its own area with its own sidebar, for platform admins only (ADR 0126 section 4). */
@@ -222,11 +232,13 @@ const routeTree = rootRoute.addChildren([
       taskRoute,
       ticketRedirectRoute,
       approvalRoute,
-      agentsRedirectRoute,
+      agentsRoute,
       newAgentRoute,
       newBlankAgentRoute,
       newTemplateAgentRoute,
       agentRoute,
+      teamsRoute,
+      skillsRoute,
       connectionsRoute,
       newGitHubConnectionRoute,
       githubAppCreatedRoute,
@@ -242,6 +254,7 @@ const routeTree = rootRoute.addChildren([
       pricesRoute,
       budgetsRoute,
       observabilityRoute,
+      dataSafetyRoute,
       tokensRoute,
     ]),
     platformRoute.addChildren([

@@ -16,11 +16,12 @@ import { useTraceActions } from '@/hooks/use-trace-actions'
 import { useOrg } from '@/lib/org-context'
 import { savedNotice, testNotice } from '@/lib/trace'
 import { describeTraceError } from '@/lib/trace-errors'
+import { settingsWidth } from '@/lib/layout'
 
 /** ObservabilityPage is where org admins send their runs' traces to a backend and choose what the traces carry (ADR 0074). */
 export function ObservabilityPage() {
   return (
-    <div className="mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-4">
+    <div className={settingsWidth}>
       <RequireAdmin what="observability">
         <ObservabilityContent />
       </RequireAdmin>

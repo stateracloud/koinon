@@ -200,7 +200,7 @@ describe('AgentWizard', () => {
     expect(screen.queryByLabelText(/Apply to open tasks/)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Activate' }))
     await waitFor(() => expect(activates).toEqual([expect.objectContaining({ agentId: 'a-9', version: 1, applyToOpenTickets: false })]))
-    expect(await screen.findByText('Active')).toBeInTheDocument()
+    expect(await screen.findByText('Idle')).toBeInTheDocument()
   })
 
   it('goes back to a step from the review with Change, and Next returns to the review', async () => {

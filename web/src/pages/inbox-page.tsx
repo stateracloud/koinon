@@ -18,7 +18,9 @@ import { TaskService } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { useDirectMessage } from '@/hooks/use-direct-message'
 import { useInbox } from '@/hooks/use-inbox'
 import { describeError } from '@/lib/api-error'
-import { inboxTabs, parseInboxTab, tasksForTab, type ApprovalItem, type InboxTab, type QuestionItem } from '@/lib/inbox'
+import { filterInbox, inboxFilterCounts, inboxFilters, inboxTabs, parseInboxTab, tasksForTab, type ApprovalItem, type InboxFilter, type InboxTab, type QuestionItem } from '@/lib/inbox'
+import { NativeSelect } from '@/components/ui/native-select'
+import { cn } from '@/lib/utils'
 import { useOrg } from '@/lib/org-context'
 
 /**
@@ -39,6 +41,16 @@ export function InboxPage() {
   }, [tasks.data])
   const blockedTaskIds = useMemo(() => new Set(items.map((i) => i.taskId).filter((id) => id !== '')), [items])
   const counts: Record<InboxTab, number> = { blocked: items.length, open: byTab.open.length, done: byTab.done.length, all: byTab.all.length }
+  const [kind, setKind] = useState<InboxFilter>('all')
+  const [agentFilter, setAgentFilter] = useState('')
+  const [oldestFirst, setOldestFirst] = useState(false)
+  const kindCounts = useMemo(() => inboxFilterCounts(items), [items])
+  const shownItems = useMemo(() => filterInbox(items, { kind, agentId: agentFilter, oldestFirst }), [items, kind, agentFilter, oldestFirst])
+  const waitingAgents = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const i of items) if (i.agentId) seen.set(i.agentId, i.agentName || i.agentId)
+    return [...seen].sort(([, a], [, b]) => a.localeCompare(b))
+  }, [items])
   const [selected, setSelected] = useState<string>()
   const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set())
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map())
@@ -101,7 +113,10 @@ export function InboxPage() {
 
   return (
     <div className="grid gap-6">
-      <h1 className="text-xl font-semibold">Inbox</h1>
+      <div>
+        <h1 className="text-xl font-semibold">Inbox</h1>
+        <p className="text-muted-foreground text-sm">Things that wait on you: approvals, questions and agents that need an admin. When it is empty, nothing is blocked.</p>
+      </div>
       {error && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>{describeError(error).message}</AlertDescription>
@@ -132,9 +147,43 @@ export function InboxPage() {
               <p role="status">Loading…</p>
             ) : (
               <>
-                <TabsContent value="blocked">
+                <TabsContent value="blocked" className="grid gap-3">
+                  {items.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div role="group" aria-label="Filter by kind" className="flex flex-wrap gap-2">
+                        {inboxFilters
+                          .filter((f) => f.value === 'all' || kindCounts[f.value] > 0 || f.value === kind)
+                          .map((f) => (
+                            <button
+                              key={f.value}
+                              type="button"
+                              aria-pressed={kind === f.value}
+                              onClick={() => setKind(f.value)}
+                              className={cn(
+                                'focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium focus-visible:ring-2 focus-visible:outline-none',
+                                kind === f.value ? 'border-primary bg-state-working-bg text-foreground' : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {f.label} <span className="tabular-nums">{kindCounts[f.value]}</span>
+                            </button>
+                          ))}
+                      </div>
+                      <NativeSelect aria-label="Filter by agent" className="ms-auto w-auto" value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)}>
+                        <option value="">All agents</option>
+                        {waitingAgents.map(([id, name]) => (
+                          <option key={id} value={id}>
+                            {name}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                      <NativeSelect aria-label="Sort by waiting time" className="w-auto" value={oldestFirst ? 'oldest' : 'newest'} onChange={(e) => setOldestFirst(e.target.value === 'oldest')}>
+                        <option value="newest">Newest first</option>
+                        <option value="oldest">Oldest first</option>
+                      </NativeSelect>
+                    </div>
+                  )}
                   <Inbox
-                    items={items}
+                    items={shownItems}
                     deciding={deciding}
                     errors={errors}
                     onApprove={(i) => void decide(i, () => approve.mutateAsync({ orgId, approvalId: i.approval.id, argsSha256: i.approval.argsSha256 }))}

@@ -70,7 +70,7 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 	}
 	seed := func(ctx SpecContext, org, user pgtype.UUID) pgtype.UUID {
 		GinkgoHelper()
-		svc := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns})
+		svc := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver})
 		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{
 			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp", CredentialPrefix: "Bearer ", CredentialValue: plaintext,
 		})

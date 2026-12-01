@@ -133,6 +133,17 @@ describe('the org resource pages of the platform console', () => {
     expect(within(within(t).getByRole('row', { name: /Triage bot/ })).getByText('Acme Research')).toBeInTheDocument()
   })
 
+  it('opens a template to read its instructions, connections and limits (#1594)', async () => {
+    const { transport } = setup()
+    renderApp(transport, '/platform/templates')
+    const t = await table('Templates')
+    await userEvent.click(within(t).getByRole('button', { name: 'Open template Triage bot' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Triage bot' })
+    expect(within(dialog).getByRole('region', { name: 'Instructions' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Version')).toBeInTheDocument()
+    expect(within(dialog).getByText('Set per agent, on the Settings tab of its page.')).toBeInTheDocument()
+  })
+
   it('searches the MCP servers by name, URL or org on the page', async () => {
     const { calls, transport } = setup()
     renderApp(transport, '/platform/mcp-servers')

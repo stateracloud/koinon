@@ -50,7 +50,7 @@ export function OrgDefaultModel({ orgId }: { orgId: string }) {
       </h2>
       {current === '' && <p className="text-muted-foreground">The org has no default model, so an agent that names no model fails its runs. Pick one below.</p>}
       <div className="grid gap-1.5">
-        <Label htmlFor="org-default-model-pick">Model for agents that name none</Label>
+        <Label htmlFor="org-default-model-pick">Default model</Label>
         <NativeSelect id="org-default-model-pick" value={value} onChange={(e) => setPicked(e.target.value)} aria-describedby="org-default-model-help">
           <option value={noDefaultChoice}>No default model</option>
           {current !== '' && !offered && <option value={current}>{current} (not served or not priced)</option>}

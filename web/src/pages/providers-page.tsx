@@ -19,11 +19,12 @@ import { describeError } from '@/lib/api-error'
 import { closeOnly } from '@/lib/editing'
 import { useOrg } from '@/lib/org-context'
 import { servingPollInterval, savedNotice, servingBadge, modelsOf, providerDeletable, providerEditable, providerTypeLabel, scopedModelName, formatLabelOf } from '@/lib/providers'
+import { settingsWidth } from '@/lib/layout'
 
 /** ProvidersPage is where org admins and owners manage the org's model providers and models (ADR 0056). */
 export function ProvidersPage() {
   return (
-    <div className="mx-auto grid max-w-3xl gap-4">
+    <div className={settingsWidth}>
       <RequireAdmin what="model providers">
         <ProvidersContent />
       </RequireAdmin>
@@ -207,7 +208,8 @@ function ProviderCard({
           This provider and its models are declared by the Secret {p.managedBySecret}. Change or delete that Secret to change them here.
         </p>
       )}
-      <OutwardSwitch kind={OutwardTargetKind.MODEL_PROVIDER} targetId={p.id} subject={`provider ${p.name}`} disabled={p.adminDisabled} />
+      {/* A Secret declares this provider: its own `disabled` decides, so the switch only shows when a person already switched it off (#1594). */}
+      {(p.source !== 'secret' || p.adminDisabled) && <OutwardSwitch kind={OutwardTargetKind.MODEL_PROVIDER} targetId={p.id} subject={`provider ${p.name}`} disabled={p.adminDisabled} />}
       {editing?.kind === 'provider' && editing.id === p.id ? (
         <ProviderForm provider={p} onCreate={actions.createProvider} onUpdate={actions.updateProvider} onDone={closeOnly(setEditing, { kind: 'provider', id: p.id })} onSaved={() => onSaved()} />
       ) : (

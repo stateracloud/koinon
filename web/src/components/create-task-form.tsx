@@ -13,6 +13,8 @@ export type NewTask = { agentId: string; title: string; message: string }
 
 export type CreateTaskFormProps = {
   agents: readonly Agent[]
+  /** The agent the list starts on, when the form opens from an agent's card. */
+  defaultAgentId?: string
   /** Resolves when the task exists: the form then clears. A rejection keeps the text for another try. */
   onCreate: (t: NewTask) => Promise<unknown> | void
   pending?: boolean
@@ -20,9 +22,9 @@ export type CreateTaskFormProps = {
 }
 
 /** CreateTaskForm hands work to one of the org's active agents. */
-export function CreateTaskForm({ agents, onCreate, pending, error }: CreateTaskFormProps) {
+export function CreateTaskForm({ agents, defaultAgentId, onCreate, pending, error }: CreateTaskFormProps) {
   const active = agents.filter((a) => a.status === AgentStatus.ACTIVE)
-  const [agentId, setAgentId] = useState('')
+  const [agentId, setAgentId] = useState(defaultAgentId ?? '')
   const [title, setTitle] = useState('')
   const [message, setMessage] = useState('')
   const chosen = active.some((a) => a.id === agentId) ? agentId : (active[0]?.id ?? '')

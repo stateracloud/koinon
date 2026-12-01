@@ -45,3 +45,8 @@ export function sentence(text: string): string {
   const s = text.charAt(0).toUpperCase() + text.slice(1)
   return s.endsWith('.') ? s : `${s}.`
 }
+
+/** modelText is the model of an agent for a card or a header: its name, or "Org default model" when the agent names none ("default" is a setting, not a model). */
+export function modelText(model: string): string {
+  return model === '' || model === defaultModelChoice ? 'Org default model' : model
+}

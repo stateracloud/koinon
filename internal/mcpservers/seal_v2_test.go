@@ -43,7 +43,7 @@ var _ = Describe("sealing a server credential to the gateway key", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 	svcWith := func(src mcpservers.RecipientSource) *mcpservers.Service {
-		s := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon"})
+		s := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
 		if src != nil {
 			s = s.WithRecipient(src)
 		}

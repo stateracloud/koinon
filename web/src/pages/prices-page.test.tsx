@@ -93,6 +93,8 @@ function setup(role = OrgRole.OWNER, warnings: string[] = []) {
   return calls
 }
 
+const openTab = async (name: string | RegExp) => userEvent.click(await screen.findByRole('tab', { name }))
+
 const rowOf = (table: HTMLElement, model: string) => within(table).getByRole('rowheader', { name: model }).closest('tr')!
 
 describe('Prices page', () => {
@@ -126,6 +128,46 @@ describe('Prices page', () => {
     expect(within(unpriced).getByText('No price')).toBeInTheDocument()
   })
 
+  it('opens a details panel for a model: where the price comes from, what it replaces, and the actions for its layer', async () => {
+    setup()
+    const table = await screen.findByRole('table', { name: 'Prices in use' })
+    await userEvent.click(within(table).getByRole('button', { name: 'Details of anthropic/claude-sonnet-4 (router)' }))
+    const panel = await screen.findByRole('complementary', { name: 'Details of anthropic/claude-sonnet-4' })
+    expect(within(panel).getByText('Org price, set by your org.')).toBeInTheDocument()
+    expect(within(panel).getByText(/It replaces the platform price/)).toBeInTheDocument()
+    expect(await within(panel).findByRole('button', { name: 'Edit org price' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Use default price sonnet-mine' })).toBeInTheDocument()
+    await userEvent.click(within(table).getByRole('button', { name: 'Details of openai/gpt-6 (router)' }))
+    const next = await screen.findByRole('complementary', { name: 'Details of openai/gpt-6' })
+    expect(within(next).getByText('Platform price, set by the platform admin for all orgs.')).toBeInTheDocument()
+    expect(within(next).getByText(/Above 200,000 input tokens/)).toBeInTheDocument()
+    await userEvent.click(await within(next).findByRole('button', { name: 'Override' }))
+    expect(screen.getByRole('form', { name: 'Override the price of openai/gpt-6' })).toBeInTheDocument()
+    await userEvent.click(within(next).getByRole('button', { name: 'Close details' }))
+    expect(screen.queryByRole('complementary', { name: 'Details of openai/gpt-6' })).not.toBeInTheDocument()
+  })
+
+  it('retires an org price from its details panel ("Use default") after confirming', async () => {
+    const calls = setup()
+    const table = await screen.findByRole('table', { name: 'Prices in use' })
+    await userEvent.click(within(table).getByRole('button', { name: 'Details of anthropic/claude-sonnet-4 (router)' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Use default price sonnet-mine' }))
+    expect(calls.retires).toHaveLength(0)
+    await userEvent.click(await screen.findByRole('button', { name: 'Use default price' }))
+    await waitFor(() => expect(calls.retires).toEqual([expect.objectContaining({ name: 'sonnet-mine' })]))
+  })
+
+  it('filters the table by provider and by the highest input price', async () => {
+    setup()
+    const table = await screen.findByRole('table', { name: 'Prices in use' })
+    const filters = screen.getByRole('complementary', { name: 'Filters' })
+    await userEvent.click(within(filters).getByRole('checkbox', { name: /^router/ }))
+    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['gpt-5', 'local/q'])
+    await userEvent.click(within(filters).getByRole('checkbox', { name: /^router/ }))
+    await userEvent.type(within(filters).getByLabelText('Highest input price ($ per 1M)'), '2')
+    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['gpt-5'])
+  })
+
   it('finds a model in the prices table by name or by provider', async () => {
     setup()
     const table = await screen.findByRole('table', { name: 'Prices in use' })
@@ -156,7 +198,7 @@ describe('Prices page', () => {
     const calls = setup()
     const table = await screen.findByRole('table', { name: 'Prices in use' })
     await userEvent.click(await within(rowOf(table, 'openai/gpt-6')).findByRole('button', { name: /Override/ }))
-    const form = screen.getByRole('form', { name: 'Override the price of openai/gpt-6' })
+    const form = await screen.findByRole('form', { name: 'Override the price of openai/gpt-6' })
     expect(form.contains(document.activeElement)).toBe(true)
     expect(within(form).getByLabelText('Name')).toHaveValue('openrouter-openai-gpt-6')
     expect(within(form).getByLabelText('Model pattern')).toHaveValue('openai/gpt-6')
@@ -188,7 +230,7 @@ describe('Prices page', () => {
     const table = await screen.findByRole('table', { name: 'Prices in use' })
     const button = await within(rowOf(table, 'openai/gpt-6')).findByRole('button', { name: /Override/ })
     await userEvent.click(button)
-    const form = screen.getByRole('form', { name: 'Override the price of openai/gpt-6' })
+    const form = await screen.findByRole('form', { name: 'Override the price of openai/gpt-6' })
     await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('form', { name: 'Override the price of openai/gpt-6' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Override the price of openai/gpt-6 (router)' })).toHaveFocus()
@@ -197,9 +239,11 @@ describe('Prices page', () => {
   it('lists the org prices, the default list with source links and change markers, and flagged requests', async () => {
     setup()
     expect(await screen.findByRole('heading', { name: 'Prices', level: 1 })).toBeInTheDocument()
+    await openTab('Add price')
     const own = await screen.findByRole('list', { name: 'Your prices' })
     expect(within(own).getByText('sonnet-mine')).toBeInTheDocument()
     expect(within(own).getByText('$3 in, $15 out per million tokens')).toBeInTheDocument()
+    await openTab('Models')
 
     const defaults = await screen.findByRole('list', { name: 'Default prices' })
     const row = within(defaults).getByRole('heading', { name: 'openai-gpt' }).closest('li')!
@@ -210,6 +254,7 @@ describe('Prices page', () => {
     expect(within(defaults).queryByRole('button')).not.toBeInTheDocument()
     expect(screen.getByText(/1 default price changed since 2026-10-23.1/)).toBeInTheDocument()
 
+    await openTab(/Flagged requests/)
     const flagged = await screen.findByRole('list', { name: 'Flagged requests' })
     expect(within(flagged).getByText('openai/gpt-6')).toBeInTheDocument()
     expect(within(flagged).getByText('Koinon $0.42, gateway $0.50.')).toBeInTheDocument()
@@ -217,6 +262,7 @@ describe('Prices page', () => {
 
   it('flags a price migrated from model rates whose estimate settings are generic', async () => {
     setup()
+    await openTab('Add price')
     const own = await screen.findByRole('list', { name: 'Your prices' })
     const row = within(own).getByRole('heading', { name: 'model-custom-abc' }).closest('li')!
     expect(within(row).getByText('Needs review')).toBeInTheDocument()
@@ -226,6 +272,7 @@ describe('Prices page', () => {
 
   it('filters flagged requests by reason and by text', async () => {
     setup()
+    await openTab(/Flagged requests/)
     const flagged = await screen.findByRole('list', { name: 'Flagged requests' })
     await userEvent.selectOptions(screen.getByLabelText('Reason'), 'usage_missing')
     expect(within(flagged).queryByText('openai/gpt-6')).not.toBeInTheDocument()
@@ -239,6 +286,7 @@ describe('Prices page', () => {
 
   it('refuses a priced entry without a largest output before sending, then sends the price', async () => {
     const calls = setup()
+    await openTab('Add price')
     await userEvent.click(await screen.findByRole('button', { name: 'Add price' }))
     const form = screen.getByRole('form', { name: 'Add a price' })
     await userEvent.type(within(form).getByLabelText('Name'), 'gpt-mine')
@@ -260,6 +308,7 @@ describe('Prices page', () => {
 
   it('adds a new version from the current one and retires after confirming', async () => {
     const calls = setup()
+    await openTab('Add price')
     await userEvent.click(await screen.findByRole('button', { name: 'Edit price sonnet-mine' }))
     const form = screen.getByRole('form', { name: 'New version of sonnet-mine' })
     expect(within(form).getByLabelText('Name')).toBeDisabled()
@@ -278,6 +327,7 @@ describe('Prices page', () => {
 
   it('keeps the form of another price open while a save is still refreshing (old issue 111)', async () => {
     const calls = setup()
+    await openTab('Add price')
     await userEvent.click(await screen.findByRole('button', { name: 'Edit price sonnet-mine' }))
     const form = screen.getByRole('form', { name: 'New version of sonnet-mine' })
     let release: () => void = () => undefined
@@ -304,6 +354,7 @@ describe('Prices page', () => {
   it('shows the warnings of a saved price', async () => {
     const warning = 'Price gemini: the model has a cache_read price but Koinon has no way to turn on prompt caching'
     setup(OrgRole.OWNER, [warning])
+    await openTab('Add price')
     await userEvent.click(await screen.findByRole('button', { name: 'Add price' }))
     const form = screen.getByRole('form', { name: 'Add a price' })
     await userEvent.type(within(form).getByLabelText('Name'), 'gemini')

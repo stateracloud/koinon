@@ -230,6 +230,24 @@ const AskToolNote = "Needs human approval: returns \"approval requested: id=...\
 // AskSuffix ends the name of the gateway target that offers a server's ask-tier tools.
 const AskSuffix = "-ask"
 
+// NotServedPrefix starts the health reason that the reconciler writes for an enabled server it left out of the gateway
+// state (#1594). The web UI matches the same text (notServedPrefix in web/src/components/server-tools.tsx).
+const NotServedPrefix = "Not served: "
+
+// MaxHealthReasonBytes caps a stored health reason, for a probe and for a server that is not served.
+const MaxHealthReasonBytes = 500
+
+// NotServedReason is the health reason of a server that the reconciler did not serve, capped like a probe's reason.
+func NotServedReason(why string) string { return capReason(NotServedPrefix + why) }
+
+// capReason cuts a reason to MaxHealthReasonBytes without splitting a character.
+func capReason(reason string) string {
+	if len(reason) <= MaxHealthReasonBytes {
+		return reason
+	}
+	return strings.ToValidUTF8(reason[:MaxHealthReasonBytes], "")
+}
+
 // TargetName is the gateway target of an org's server.
 func TargetName(orgSlug, server string) string { return orgSlug + "-" + server }
 
@@ -856,7 +874,7 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		}
 		in.Class = &d
 	}
-	if err := s.policy.Check(ctx, in.URL); err != nil {
+	if err := s.policy.CheckResolvable(ctx, in.URL); err != nil {
 		return Server{}, err
 	}
 	if err := s.runPreflight(ctx, in.URL, in.Transport, in.CABundle, in.InsecureSkipVerify); err != nil {
@@ -987,7 +1005,7 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		if err := ValidateTLSTrust(u, caBundle, insecure); err != nil {
 			return err
 		}
-		if err := s.policy.Check(ctx, u); err != nil {
+		if err := s.policy.CheckResolvable(ctx, u); err != nil {
 			return err
 		}
 		if u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify {
@@ -1597,9 +1615,7 @@ func (s *Service) RecordProbe(ctx context.Context, org, serverID pgtype.UUID, ok
 		if err != nil {
 			return err
 		}
-		if len(reason) > 500 {
-			reason = reason[:500]
-		}
+		reason = capReason(reason)
 		row, err := q.RecordMCPServerProbe(ctx, store.RecordMCPServerProbeParams{
 			OrgID: org, ID: serverID, Ok: ok, Threshold: FailureThreshold, Reason: reason, Synced: synced,
 		})

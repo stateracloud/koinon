@@ -93,6 +93,13 @@ func isTemporaryLookup(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded)
 }
 
+// isNoSuchHost reports a definite DNS answer that the name does not exist (NXDOMAIN). A timeout or SERVFAIL is not
+// one: it says nothing about the name.
+func isNoSuchHost(err error) bool {
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
+}
+
 // Keys seals and opens secret values; *secretstore.Keyring is one.
 type Keys interface {
 	Seal(b secretstore.Binding, plaintext []byte) (secretstore.Envelope, error)

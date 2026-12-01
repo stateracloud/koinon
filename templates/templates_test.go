@@ -153,7 +153,7 @@ var _ = Describe("Embedded templates", func() {
 			Expect(tr.Instruction).NotTo(ContainSubstring("Ask:"))
 			Expect(tr.Notify).To(Equal(&templates.NotifyTarget{Kind: templates.NotifyRole, Role: store.OrgRoleAdmin}))
 			Expect(t.Spec.Instructions).To(ContainSubstring("ask_user"))
-			Expect(t.Metadata.Description).To(ContainSubstring("MCP servers you allow"))
+			Expect(t.Metadata.Description).To(ContainSubstring("Needs: a billing, cost or metrics MCP server"))
 		})
 	})
 

@@ -27,7 +27,7 @@ function setup(role: OrgRole, start: { keepWarm?: boolean; keepWarmGranted?: boo
       },
     })
   })
-  renderApp(transport, '/agents/a-1')
+  renderApp(transport, '/agents/a-1?tab=settings')
   return { sets }
 }
 
@@ -51,7 +51,7 @@ describe('AgentKeepWarm', () => {
   it('says the request is not granted when the operator cap held it back', async () => {
     setup(OrgRole.OWNER, { keepWarm: true, keepWarmGranted: false })
     expect(await screen.findByLabelText('Keep warm')).toBeChecked()
-    expect(screen.getByText(/Requested, not granted\. The operator caps keep-warm sandboxes per organisation/)).toBeInTheDocument()
+    expect(screen.getByText(/This install does not allow a ready sandbox for this agent yet/)).toBeInTheDocument()
     expect(screen.queryByText(/Granted\. The sandbox stays up/)).not.toBeInTheDocument()
   })
 
@@ -81,6 +81,6 @@ describe('AgentKeepWarm', () => {
   it('says keep-warm is off on an archived agent that still has the flag set', async () => {
     setup(OrgRole.ADMIN, { keepWarm: true, keepWarmGranted: false, status: AgentStatus.ARCHIVED })
     expect(await screen.findByText(/Keep-warm is off while the agent is archived/)).toBeInTheDocument()
-    expect(screen.queryByText(/Requested, not granted/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/does not allow a ready sandbox/)).not.toBeInTheDocument()
   })
 })

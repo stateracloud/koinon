@@ -50,7 +50,8 @@ function setup(opts: { source?: string; removed?: boolean; refuse?: boolean } = 
 describe('Deleting a connection', () => {
   it('asks first, deletes a connection entered in the UI and goes back to the list', async () => {
     const deletes = setup()
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete connection Acme GitHub' }))
+    const zone = await screen.findByRole('region', { name: 'Danger zone' })
+    await userEvent.click(within(zone).getByRole('button', { name: 'Delete connection Acme GitHub' }))
     expect(screen.getByText(/stored private key/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Delete connection' }))
     await waitFor(() => expect(deletes).toEqual([expect.objectContaining({ orgId, connectionId: 'c-1' })]))

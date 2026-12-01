@@ -7,7 +7,7 @@ import { DataTable } from '@/components/ui/data-table'
 import { EmptyState } from '@/components/ui/empty-state'
 import { InlineError } from '@/components/ui/inline-error'
 import { useFeedback } from '@/hooks/use-feedback'
-import { formatUSD } from '@/lib/cost'
+import { formatUSDExact } from '@/lib/cost'
 import { dataTableColumns, type DataTableColumn } from '@/lib/data-table'
 import { downloadText } from '@/lib/download'
 import { cacheReadShare, formatCount, formatShare, tokensOf, type UsageGroup } from '@/lib/usage'
@@ -47,7 +47,7 @@ export function UsageTable({ caption, name, groups, sortByName = false }: { capt
           return x === y ? 0 : x > y ? 1 : -1
         },
         meta: num,
-        cell: (c) => formatUSD(c.row.original.costUsd),
+        cell: (c) => formatUSDExact(c.row.original.costUsd),
       }),
     ],
     [name],

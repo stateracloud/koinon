@@ -4,7 +4,7 @@ import { timestampMs, type Timestamp } from '@bufbuild/protobuf/wkt'
 import { AgentStatus, type AgentSummary } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { RunState } from '@/gen/koinon/run/v1alpha1/run_pb'
 import { formatUSD } from '@/lib/cost'
-import { runStateLabel } from '@/lib/labels'
+import { activeRunLabel, agentActivityLabels, runStatusLabel } from '@/lib/agent-status'
 import { percent } from '@/lib/money'
 import { age } from '@/lib/time'
 
@@ -120,12 +120,14 @@ export function spendToday(a: Pick<AgentSummary, 'spentTodayUsd' | 'dailyLimitUs
 
 const tsMs = (t: Timestamp | undefined) => (t ? timestampMs(t) : undefined)
 
-/** runText says "Running now" (with the count above one), else the state and age of the last run, else "No runs yet". */
+/** runText says the status word of an unfinished run (with the count above one), else the state and age of the last run, else "No runs yet". */
 export function runText(a: Pick<AgentSummary, 'runningRuns' | 'lastRunState' | 'lastRunAt'>, now: number = Date.now()): string {
-  if (a.runningRuns > 1) return `Running now (${a.runningRuns} runs)`
-  if (a.runningRuns === 1) return 'Running now'
+  const open = a.lastRunState === RunState.QUEUED || a.lastRunState === RunState.STARTING || a.lastRunState === RunState.RUNNING || a.lastRunState === RunState.PARKED
+  if (a.runningRuns > 1) return `${agentActivityLabels.working} (${a.runningRuns} runs)`
+  if (open) return activeRunLabel(a.lastRunState)
+  if (a.runningRuns === 1) return agentActivityLabels.working
   if (a.lastRunState === RunState.UNSPECIFIED) return 'No runs yet'
-  const state = runStateLabel(a.lastRunState)
+  const state = runStatusLabel(a.lastRunState).toLowerCase()
   const at = tsMs(a.lastRunAt)
   return at === undefined ? `Last run ${state}` : `Last run ${state} ${age(at, now)} ago`
 }
