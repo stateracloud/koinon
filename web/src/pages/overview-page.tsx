@@ -2,7 +2,7 @@
 
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { BotIcon } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { AgentCard } from '@/components/agent-card'
 import { NewTaskButton, NewTaskDialog } from '@/components/new-task-button'
 import { AgentChart } from '@/components/agent-chart'
@@ -30,10 +30,19 @@ import { workspaceWidth } from '@/lib/layout'
  * agent list: /agents redirects here.
  */
 export function OverviewPage() {
-  const tab = parseOverviewTab(useSearch({ strict: false }).tab) ?? 'agents'
+  // A tab switch with 1k agents must not be one long main-thread task (#1594; the org-home spec keeps each under
+  // 200 ms). Three parts: the switch renders after the click, as a deferred update, so the input event stays short;
+  // the Agents tab, once shown, stays mounted when another tab opens, as unmounting 1k cards took about 100 ms on a
+  // slow CPU; and it is kept with content-visibility (tab-kept-hidden), as display: none tore down the layout of 1k
+  // cards in one go. AgentsTab is memoised, so a switch does not render the cards again.
+  const urlTab = parseOverviewTab(useSearch({ strict: false }).tab) ?? 'agents'
+  const tab = useDeferredValue(urlTab)
   const { org } = useOrg()
   const navigate = useNavigate()
   const { items } = useInbox()
+  const [keepAgents, setKeepAgents] = useState(tab === 'agents')
+  if (tab === 'agents' && !keepAgents) setKeepAgents(true)
+  const agentsKeptHidden = keepAgents && tab !== 'agents'
   return (
     <div className={workspaceWidth}>
       <PageHeader title="Overview" description={orgName(org)} actions={
@@ -55,7 +64,11 @@ export function OverviewPage() {
           <TabsTrigger value="chart">Chart</TabsTrigger>
           <TabsTrigger value="board">Board</TabsTrigger>
         </TabsList>
-        <TabsContent value="agents">
+        <TabsContent
+          value="agents"
+          forceMount={keepAgents || undefined}
+          {...(agentsKeptHidden && { 'aria-hidden': true, inert: true, tabIndex: -1, className: 'tab-kept-hidden' })}
+        >
           <AgentsTab />
         </TabsContent>
         <TabsContent value="chart">
@@ -127,7 +140,7 @@ function AgentFilterChips({ counts, value, onChange }: { counts: Record<AgentFil
 }
 
 /** AgentsTab is the agent cards grouped by team, one server page at a time ("Show more agents"), under the status chips. */
-function AgentsTab() {
+const AgentsTab = memo(function AgentsTab() {
   const { org } = useOrg()
   const list = useAgentSummaries(org.orgId)
   const now = useNow()
@@ -177,7 +190,7 @@ function AgentsTab() {
       {list.isError && list.agents && <p className="text-muted-foreground text-sm">This list may be incomplete.</p>}
     </div>
   )
-}
+})
 
 /**
  * teamCount is the size of a team heading. The server orders by team with "No team" last, so while pages remain only

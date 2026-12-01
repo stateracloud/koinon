@@ -195,6 +195,14 @@
 }
 .agent-glow { border-color: var(--primary); animation: koinon-beat 1.6s ease-in-out infinite; }
 
+/* A tab panel that stays mounted while another tab shows (the Agents tab of the Overview, #1594). content-visibility
+   skips its rendering but keeps its layout, so hiding and showing 1k cards is cheap; display: none would tear the
+   layout down. The element also carries inert and aria-hidden. A browser without content-visibility hides it. */
+.tab-kept-hidden { content-visibility: hidden; }
+@supports not (content-visibility: hidden) {
+  .tab-kept-hidden { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .agent-glow { animation: none; box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 60%, transparent), 0 0 16px 2px color-mix(in oklab, var(--primary) 30%, transparent); }
   [data-state="open"],
