@@ -17,7 +17,7 @@
 #   2. has a Go string literal that is, or starts with, an audit table name (any case, optionally
 #      schema-qualified or quoted, e.g. "public.audit_events"): the SQL of rule 1 built at run time
 #      ("INSERT INTO " + t, fmt.Sprintf, pgx.Identifier{"audit_events"} for CopyFrom);
-#   3. uses WriteInTx anywhere but internal/keyscli (the one caller whose transaction outlives a
+#   3. uses WriteInTx anywhere but internal/keyset (the one caller whose transaction outlives a
 #      function, see the doc comment of audit.WriteInTx), matched as an identifier so an aliased or
 #      dot import is caught too.
 #
@@ -51,7 +51,7 @@ cd "$root"
 # output has the read queries and the tables' models.
 export OWNER_RE='^internal/(audit|db/store)/'
 # Rule 3: the one allowed user of audit.WriteInTx.
-export WRITEINTX_RE='^internal/keyscli/'
+export WRITEINTX_RE='^internal/keyset/'
 # Rules 1 and 2, whole files: the migration tests of the tables' triggers, grants and hash chain.
 export SQL_ALLOW_RE='^internal/db/migrations/audit(_chain)?_test\.go$'
 
@@ -87,7 +87,7 @@ my $markre = qr{^[ \t]*//[ \t]*audit-lint:allow\b[ \t]*(.*?)[ \t]*$}m;
 my %msg = (
 	sql => "SQL write to an audit table outside internal/audit (add the event to an audit batch)",
 	lit => "string literal that is or starts with an audit table name outside internal/audit (dynamic SQL; add the event to an audit batch)",
-	wit => "audit.WriteInTx outside internal/keyscli (use audit.InTx or audit.InPgTx)",
+	wit => "audit.WriteInTx outside internal/keyset (use audit.InTx or audit.InPgTx)",
 	mkr => "audit-lint:allow needs a reason of at least two words: // audit-lint:allow <reason>",
 	mkt => "audit-lint:allow is for _test.go files only",
 	mkp => "audit-lint:allow goes on a comment line of its own, directly above the statement",
