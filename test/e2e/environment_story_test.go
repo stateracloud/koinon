@@ -31,7 +31,8 @@ const storiesEnvModel = "stories-env"
 // E1 to E3 are the operator's side, against the real API server and database. E4 to E6 are the agent's side,
 // with the fake model (test/fakemodel/scripts/stories-env.yaml): a preset that a Default-level agent gets with
 // no human, a request for "*" that waits for a person and becomes active once approved, and a host without a
-// route that the egress gateway refuses with no_route.
+// route that the egress gateway refuses: with no_token today, because the web-researcher agent has no code
+// host and so no actor token on OpenShell, and with no_route once a non-git client has an identity.
 //
 // Not on kind (ADR 0129 decision 14, open): a page fetched through "*", a pip install through the gateway and
 // the replay of a restored sandbox. Those clients send no actor token on OpenShell, the driver of this suite,
@@ -158,11 +159,11 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		Expect(pypi.GetApprovalId()).To(BeEmpty(), "no human step")
 	})
 
-	It("E5. refuses a host without a route at the egress gateway with no_route", func(ctx SpecContext) {
+	It("E5. refuses a host without a route at the egress gateway (no_route, or no_token while the agent has no identity)", func(ctx SpecContext) {
 		// Before E6: with "*" active the host would have a route.
 		t, run := task(ctx, "Env no route", "env no route: reach a host that was never granted")
 		awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
-		Expect(agentReplies(ctx, c, org, t)).To(ContainElement(ContainSubstring("no route for that host")))
+		Expect(agentReplies(ctx, c, org, t)).To(ContainElement(ContainSubstring("The gateway refused that host")))
 	})
 	It("E6. parks a request for * on a person's approval, and the approval activates the entry", func(ctx SpecContext) {
 		_, run := task(ctx, "Env all hosts", "env all hosts: research many sites")

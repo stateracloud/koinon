@@ -8,8 +8,9 @@
 #   - "env all hosts": the agent asks for "*"; that always waits for a human, so the run parks. The resumed
 #     run's prompt carries "approved and executed by Koinon" (internal/agentd/park.go).
 #   - "env no route": the agent's shell asks the egress gateway for a host that has no route. It sends the
-#     actor token that git uses (the only client with one on OpenShell, ADR 0120 interim) and never prints
-#     it; it prints the marker only when the gateway refused with no_route.
+#     actor token that git uses when the agent has one (on OpenShell only an agent with a code host does,
+#     ADR 0120 interim) and never prints it. The marker needs no_route with an identity and no_token without
+#     one (ADR 0129 decision 14, open).
 model: stories-env
 turns:
   - when:
@@ -76,8 +77,8 @@ turns:
       systemContains: "# Web researcher"
       userContains: "env no route"
       toolResult: bash
-      toolResultContains: "env-no-route-ok"
-    text: The gateway has no route for that host.
+      toolResultContains: "env-unrouted-refused"
+    text: The gateway refused that host.
     usage:
       inputTokens: 1400
       cachedInputTokens: 1250
@@ -90,26 +91,29 @@ turns:
         arguments:
           command: |
             python3 - <<'PY'
-            import ssl, subprocess, urllib.error, urllib.request
+            import os, ssl, subprocess, urllib.error, urllib.request
+            # The egress base comes from the pypi preset of E4 (PIP_INDEX_URL); the actor token is the one git
+            # uses, when this agent has one (only with a code host on OpenShell). The token is never printed.
+            base = os.environ["PIP_INDEX_URL"].split("/egress/")[0] + "/egress/"
             def cfg(pattern):
                 return subprocess.run(["git", "config", "--get-regexp", pattern], capture_output=True, text=True).stdout.splitlines()
-            lines = [l for l in cfg(r"^http\..*/egress/\.extraheader$") if "koinon-actor-placeholder" not in l]
-            if not lines:
-                raise SystemExit("no actor token in the git configuration")
-            key, header = lines[-1].split(" ", 1)
-            base = key[len("http."):-len(".extraheader")]
-            name, value = header.split(": ", 1)
+            headers = {}
+            for line in cfg(r"^http\..*/egress/\.extraheader$"):
+                if "koinon-actor-placeholder" not in line:
+                    name, value = line.split(" ", 1)[1].split(": ", 1)
+                    headers = {name: value}
             ca = [l.split(" ", 1)[1] for l in cfg(r"sslcainfo$")]
             ctx = ssl.create_default_context(cafile=ca[-1] if ca else None)
-            req = urllib.request.Request(base + "unrouted.example.test/x", headers={name: value})
+            req = urllib.request.Request(base + "unrouted.example.test/x", headers=headers)
             try:
                 resp = urllib.request.urlopen(req, context=ctx, timeout=30)
                 code, refusal = resp.status, resp.headers.get("Koinon-Egress-Refusal")
             except urllib.error.HTTPError as e:
                 code, refusal = e.code, e.headers.get("Koinon-Egress-Refusal")
-            print("status", code, "refusal", refusal)
-            if refusal == "no_route":
-                print("env-no-route-" + "ok")
+            print("status", code, "refusal", refusal, "identity", bool(headers))
+            # no_route with an identity; no_token without one (ADR 0129 decision 14, open).
+            if refusal == ("no_route" if headers else "no_token"):
+                print("env-unrouted-" + "refused")
             PY
           description: Ask the egress gateway for a host without a route
     usage:
