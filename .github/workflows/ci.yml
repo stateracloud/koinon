@@ -759,7 +759,7 @@ jobs:
           [[ $SHARDS == success ]] || { echo "shards: $SHARDS"; exit 1; }
 
   # Escape suite, admission part (plan item E2): the chart's ValidatingAdmissionPolicies against
-  # envtest's API server. The OpenShell cases need a gateway and run on kind (make test-escape-kind, and in the kind e2e).
+  # envtest's API server. The live Substrate cases need a cluster and are not in CI (make test-escape-substrate).
   escape-admission:
     needs: changes
     if: needs.changes.outputs.escape == 'true'
@@ -1092,7 +1092,7 @@ jobs:
 
   # Harness contract suite (plan item E3, old issue 76): the harness image is built from this
   # tree (tags are per source tree, hack/harness-tag.sh) and driven over ACP in Docker as
-  # OpenShell would. The suite talks to an in-process fake model server and a fake MCP server with
+  # the execution layer would. The suite talks to an in-process fake model server and a fake MCP server with
   # a fake key; it never reaches a real or paid model. Required, but it runs in the merge queue and on main only, not on pull requests (#572, #128); harness-publish below is push-only.
   harnesses:
     needs: changes
@@ -1205,21 +1205,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/harness-cache
           key: harnesses-${{ hashFiles('harnesses/**') }}
-      # The escape suite's probe image (#482), pushed under its content tag (hack/probe-tag.sh) so the
-      # kind e2e pulls it and runs no apt step. Its base is the OpenCode harness's pinned BASE.
-      - name: Push ghcr.io/<repo>/spike-probe:<content tag>
-        continue-on-error: true # a miss only means the e2e builds the probe itself
-        env:
-          REPO: ${{ github.repository }}
-        run: |
-          tag=$(hack/probe-tag.sh)
-          image="ghcr.io/$REPO/spike-probe:$tag"
-          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
-            echo "$image already exists"
-            exit 0
-          fi
-          base=$(sed -n 's/^ARG BASE=//p' harnesses/opencode/Dockerfile | head -n 1)
-          docker buildx build --push --build-arg "BASE=$base" --tag "$image" hack/spike/probe
 
   # A red push run on main opens one issue per sha (#662). The queue builds the same tree, so this is rare: a
   # merge reached main without a green queue run, or a post-merge job (warm-caches, harness-publish) failed.
