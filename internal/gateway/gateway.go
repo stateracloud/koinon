@@ -26,7 +26,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -861,44 +860,6 @@ var (
 // (#668). The org-facing validators (catalog, mcpservers) refuse it first; this is the backstop
 // every driver passes.
 const loaderDollar = ", which the gateway's config loader reads as an environment variable"
-
-// ToolRules renders one CEL allow rule per agent for agentgateway's MCP authorization. The gateway
-// allows a tool when any rule matches, and filters tools/list the same way, so an agent sees only
-// its granted tools. The last rule admits ReadyPrompt for every key: the gateway filters
-// prompts/list by the same rules, and the tool rules never match a prompt. With no grants at all
-// the prompt rule alone keeps the policy deny-all for tools instead of absent.
-func ToolRules(tools map[AgentRef][]ToolGrant) []string {
-	agents := make([]AgentRef, 0, len(tools))
-	for a := range tools {
-		agents = append(agents, a)
-	}
-	slices.SortFunc(agents, func(a, b AgentRef) int { return strings.Compare(a.String(), b.String()) })
-
-	var rules []string
-	for _, a := range agents {
-		var alts []string
-		for _, g := range tools[a] {
-			if g.All {
-				alts = append(alts, fmt.Sprintf("(mcp.tool.target == %s)", strconv.Quote(g.Target)))
-				continue
-			}
-			if len(g.Tools) == 0 {
-				continue
-			}
-			names := make([]string, len(g.Tools))
-			for i, t := range g.Tools {
-				names[i] = strconv.Quote(t)
-			}
-			alts = append(alts, fmt.Sprintf("(mcp.tool.target == %s && mcp.tool.name in [%s])",
-				strconv.Quote(g.Target), strings.Join(names, ", ")))
-		}
-		if len(alts) == 0 {
-			continue
-		}
-		rules = append(rules, fmt.Sprintf("apiKey.agent == %s && (%s)", strconv.Quote(a.String()), strings.Join(alts, " || ")))
-	}
-	return append(rules, "mcp.prompt.name == "+strconv.Quote(ReadyPrompt))
-}
 
 // Validate checks s for values that would be unsafe or ambiguous in gateway
 // config. Drivers call it before rendering. The joined error lists the faults in a fixed order:

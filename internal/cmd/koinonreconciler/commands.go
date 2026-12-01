@@ -35,7 +35,7 @@ func newRootCommand(run func(context.Context, config) error) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "koinon-reconciler",
 		Short: "Koinon's reconciler",
-		Long: "koinon-reconciler renders agents into OpenShell sandboxes, provider records and agentgateway keys (serve, " +
+		Long: "koinon-reconciler renders agents into OpenShell sandboxes, provider records and koinon-gateway keys (serve, " +
 			"also what runs without a subcommand).\n\n" +
 			"Settings come from the chart's config file (--config, KOINON_CONFIG) and can be overridden by flags; every flag " +
 			"can also be set by an environment variable: KOINON_ plus the flag name in upper case with dashes as underscores " +
@@ -315,7 +315,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.homeRetention, "home-retention", "", "home volume on archive: delete or retain (default delete)")
 	fs.StringVar(&c.clusterDomain, "cluster-domain", "", "the cluster's DNS domain (chart value clusterDomain); the connector URL check accepts a Service name only in its full <service>.<namespace>.svc.<domain> form (default cluster.local)")
 	fs.StringVar(&c.githubAPIURL, "github-api-url", "", "GitHub REST API base URL for minting installation tokens (default https://api.github.com)")
-	fs.StringVar(&c.mcpAskURL, "mcp-ask-url", "", "base URL of koinon-api's approval-gated MCP proxy as agentgateway reaches it; empty offers no ask-tier tools of org MCP servers")
-	fs.StringVar(&c.koinonToolsURL, "koinon-tools-url", "", "URL of Koinon's own agent tools (ask_user) MCP server as agentgateway reaches it; empty offers no ask_user")
-	fs.StringVar(&c.githubToolsURL, "github-tools-url", "", "URL of the GitHub tools MCP server as agentgateway reaches it; empty serves no GitHub tools")
+	fs.StringVar(&c.mcpAskURL, "mcp-ask-url", "", "base URL of koinon-api's approval-gated MCP proxy as koinon-gateway reaches it; empty offers no ask-tier tools of org MCP servers")
+	fs.StringVar(&c.koinonToolsURL, "koinon-tools-url", "", "URL of Koinon's own agent tools (ask_user) MCP server as koinon-gateway reaches it; empty offers no ask_user")
+	fs.StringVar(&c.githubToolsURL, "github-tools-url", "", "URL of the GitHub tools MCP server as koinon-gateway reaches it; empty serves no GitHub tools")
 }

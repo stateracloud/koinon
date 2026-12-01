@@ -35,9 +35,7 @@ const DefaultByteCap = 16 << 10
 // identity, declaration, session and run reads and writes.
 const LookupBudget = 2 * time.Second
 
-// Deadline bounds one decision: the taint check's 5 s backstop plus LookupBudget. It must stay
-// under GatewayProcessorTimeout, or the gateway gives up first and the agent reads a bare
-// -32603 instead of the guard's reason.
+// Deadline bounds one decision: the taint check's 5 s backstop plus LookupBudget.
 const Deadline = 5*time.Second + LookupBudget
 
 // DefaultFeedWait bounds how long the guard waits for agentd's feed to record the tool results the
@@ -47,11 +45,6 @@ const DefaultFeedWait = 2 * time.Second
 
 // feedPoll is how often the guard rereads the feed's counts while it waits.
 const feedPoll = 20 * time.Millisecond
-
-// GatewayProcessorTimeout is agentgateway's fixed timeout of a remote guardrail processor (v1.7.0,
-// crates/agentgateway/src/mcp/guardrails/client.rs: with_default_timeout, 10 s). It has no
-// configuration field; third_party/agentgateway/README.md records where to check it.
-const GatewayProcessorTimeout = 10 * time.Second
 
 // Options configures a Guard.
 type Options struct {

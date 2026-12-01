@@ -43,19 +43,3 @@ const (
 func DoNotRetry(h http.Header) bool {
 	return strings.EqualFold(strings.TrimSpace(h.Get(DoNotRetryHeader)), DoNotRetryValue)
 }
-
-// DoNotRetryCEL is the CEL expression of the DoNotRetryHeader value, evaluated on the response by
-// agentgateway's response transformation (llm, mcp and the Kubernetes Gateway policy alike).
-//
-// It is "false" for a refusal: a 403 (a gateway authorization refusal or an aggregator's policy
-// refusal, ADR 0056 point 6), or any other 4xx the gateway answered without calling a provider
-// (401 key, 404 model_not_found, 429 budget_exceeded). proxy.upstreamDuration exists exactly when
-// the gateway made the outbound call (agentgateway.UpstreamCEL), so a provider's own 429 or 400 is not marked.
-//
-// For any other response it reads the response's own header, which fails to evaluate when the
-// response has none, and agentgateway then leaves the header out: a provider's answer is passed
-// on untouched. The expression reads only the status, the duration and a header: never
-// response.body or response.bodyPrefix, which would make agentgateway buffer every response
-// (AGENTS.md).
-const DoNotRetryCEL = `(response.code == 403 || (response.code >= 400 && response.code < 500 && default(proxy.upstreamDuration, "") == "")) ? "` +
-	DoNotRetryValue + `" : response.headers["` + DoNotRetryHeader + `"]`

@@ -210,14 +210,12 @@ type config struct {
 
 	// egressAllowedHosts and its deprecated alias providerAllowedHosts are joined: internal hosts that
 	// providers and MCP servers may name.
-	// gatewayMCPURL is the MCP endpoint of the driver as koinon-api reaches it, for approved MCP calls:
-	// koinon-gateway with gateway.mcp.driver koinon, agentgateway with the fallback.
+	// gatewayMCPURL is koinon-gateway's MCP endpoint as koinon-api reaches it, for approved MCP calls.
 	gatewayMCPURL string
 	// gatewayMCPCheckURL is the MCP endpoint of the live check of an agent's MCP tools. The check must use the
-	// URL the agent uses (koinon-agentd's KOINON_AGENT_MCP_URL), which the chart sets to the same driver since
-	// #1239. Empty: the check uses gatewayMCPURL.
+	// URL the agent uses (koinon-agentd's KOINON_AGENT_MCP_URL). Empty: the check uses gatewayMCPURL.
 	gatewayMCPCheckURL string
-	// gatewayURL is agentgateway's LLM listener, for the provider echo check.
+	// gatewayURL is koinon-gateway's model listener, for the provider echo check.
 	gatewayURL string
 	// sealMCPv2 is set by the chart when koinon-gateway serves every MCP path (gateway.mcp.driver=koinon): then
 	// a stored MCP credential is sealed to the gateway's key when one is active (ADR 0097 decision 12.5 step 0).
@@ -303,7 +301,7 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.watchPoll, "watch-poll-interval", services.DefaultWatchPollInterval,
 		"how often a WatchRun stream re-reads its run without a notification (a backstop for missed NOTIFYs)")
 	fs.StringVar(&c.otlpAddr, "otlp-addr", ":4318",
-		"listen address of the internal OTLP/HTTP receiver (the spend ledger's logs from agentgateway); "+
+		"listen address of the internal OTLP/HTTP receiver (the spend ledger's logs from koinon-gateway); "+
 			"every request needs the bearer token in --otlp-token-dir; empty disables it")
 	fs.StringVar(&c.otlpTokenDir, "otlp-token-dir", "",
 		"directory with the bearer token of the OTLP receiver's /v1/logs, the gateway's (file token) and, during a rotation, the one it replaced (file previous); "+
@@ -333,7 +331,7 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.guardByteCap, "leak-guard-byte-cap", mcpguard.DefaultByteCap,
 		"payload bytes a run that holds both legs may send through external-low tools before the guard records one over-threshold event; no call is refused for it (ADR 0091 decision 5, amendment 2026-11-17)")
 	fs.StringVar(&c.toolsAddr, "tools-addr", ":8081",
-		"listen address of the GitHub tools MCP server, for agentgateway only; empty disables it")
+		"listen address of the GitHub tools MCP server, for koinon-gateway only; empty disables it")
 	fs.StringVar(&c.secretsNamespace, "secrets-namespace", "",
 		"namespace of connection Secrets (default $POD_NAMESPACE); without one, connections cannot be created")
 	fs.StringVar(&c.chartVersion, "chart-version", "",
@@ -346,11 +344,11 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 		"the cluster's DNS domain (chart value clusterDomain); the connector URL check accepts a Service name only in its full <service>.<namespace>.svc.<domain> form")
 	fs.StringVar(&c.kekSecret, "kek-secret", "",
 		"Secret with the key-encryption keys, read through the Kubernetes API; takes precedence over --kek-dir")
-	fs.StringVar(&c.gatewayURL, "gateway-url", "", "agentgateway's LLM listener as koinon-api reaches it (for example http://koinon-gateway.koinon.svc:8080), for the provider echo check; empty disables the check")
+	fs.StringVar(&c.gatewayURL, "gateway-url", "", "koinon-gateway's model listener as koinon-api reaches it (for example http://koinon-gateway.koinon.svc:8080), for the provider echo check; empty disables the check")
 	fs.BoolVar(&c.sealMCPv2, "gateway-mcp-seal-v2", false,
 		"seal a stored MCP credential to the gateway's public key (envelope v2) when a key is active, and as v1 otherwise; set only when koinon-gateway serves every MCP path, because agentgateway reads the credential as plaintext")
 	fs.StringVar(&c.compatExpect, "compat-expect", "", "pods of each component the chart runs, as component=count pairs; with --gateway-mcp-seal-v2 a credential is sealed to the gateway key only when that many pods of every reader report that they read it, and empty keeps sealing off")
-	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "the MCP endpoint of the driver (koinon-gateway, or agentgateway with the fallback), for the calls humans approved on remote MCP servers; empty disables them")
+	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "the MCP endpoint of koinon-gateway, for the calls humans approved on remote MCP servers; empty disables them")
 	fs.StringVar(&c.gatewayMCPCheckURL, "gateway-mcp-check-url", "", "the MCP endpoint agents use, for the live check of an agent's MCP tools; empty: --gateway-mcp-url")
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
 		"comma-separated hosts (optionally host:port) that providers and MCP servers may name although they are internal "+

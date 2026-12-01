@@ -19,40 +19,19 @@ const BetaHeader = "anthropic-beta"
 // literal, replacing whatever the client sent.
 type Header struct{ Name, Value string }
 
-// BodyField is one request body field the gateway sets from a CEL expression (llmRequest is the
-// parsed request), replacing the client's value.
-type BodyField struct{ Field, Expression string }
+// BodyField is one request body field the gateway sets, replacing the client's value. The model gateway
+// rewrites it natively (modelgateway rewriteBody): stream_options asks the upstream for usage on a
+// streamed request and drops it otherwise; tools keeps the tools the agent's harness runs itself.
+type BodyField struct{ Field string }
 
 // AnthropicVersion is the Messages API version the gateway pins on every anthropic-format request,
-// the version OpenCode itself sends (ADR 0069 decision 3). agentgateway v1.7.0 forwards the client's
-// version unless a header set pins it.
+// the version OpenCode itself sends (ADR 0069 decision 3). The gateway sets it itself and
+// drops the client's value.
 const AnthropicVersion = "2023-06-01"
 
-// StreamUsageExpr makes every streamed chat completion ask the upstream for usage. agentgateway
-// v1.7.0 adds stream_options.include_usage itself only when the client sent no stream_options at all
-// (llm/mod.rs, process_completions_request), so a client sending {"include_usage": false} or an empty
-// object would otherwise get its streamed requests charged without usage. For a request that is not
-// streamed the expression is null, which OpenAI-compatible upstreams accept and which drops the field
-// (stream_options is an error without stream).
-const StreamUsageExpr = `has(llmRequest.stream) && llmRequest.stream == true ? {"include_usage": true} : null`
-
-// serverToolsExpr keeps only the tools the agent's harness runs itself: the ones without a type or of
-// type "custom". Everything else is a tool Anthropic runs on its side (web_search, web_fetch,
-// code_execution, the memory and tool-search tools, MCP toolsets, and any type added later), or a
-// versioned client tool (bash, text_editor, computer) that Koinon's harnesses do not send. An allow
-// rule fails closed for new server tools.
-//
-// The body field is set per model, so it also reaches a chat-completions request sent to an
-// anthropic-format model, whose tools are all `type: "function"`. The filter applies to Messages
-// requests only; any other path keeps its tools.
-const serverToolsExpr = `has(llmRequest.tools) ? (request.path == "/v1/messages" ? llmRequest.tools.filter(t, !has(t.type) || t.type == "custom") : llmRequest.tools) : null`
-
-// Rendering is how both drivers render a model of one format (ADR 0069 decision 3). Every model is a
+// Rendering is how the model gateway renders a model of one format (ADR 0069 decision 3). Every model is a
 // `custom` provider whatever its format; the format only picks what is in this row.
 type Rendering struct {
-	// Standalone and Kubernetes name the agentgateway format in the local config file
-	// (`completions`) and in the AgentgatewayModel CRD (`Completions`).
-	Standalone, Kubernetes string
 	// Path is the route the format is served on. The sandbox profile allows POST on exactly the
 	// paths of the table.
 	Path string
@@ -61,21 +40,18 @@ type Rendering struct {
 	// Remove are the client-supplied request headers dropped before the request leaves the gateway.
 	// A header that Headers sets for m needs no entry: setting replaces the client's value.
 	Remove func(p Provider, m Model) []string
-	// Body are the request body fields the gateway sets; the expression null drops a field the
-	// request format types, but leaves an explicit null in one it does not.
+	// Body are the request body fields the gateway sets.
 	Body []BodyField
 	// Reject are body fields whose presence refuses the request (403): fields the gateway cannot
 	// remove, because a transformation would add them to every request as null.
 	Reject []string
 }
 
-// renderings is the one table: a new format is one row, rendered by both drivers.
+// renderings is the one table: a new format is one row.
 var renderings = map[modelformat.Format]Rendering{
 	modelformat.OpenAI: {
-		Standalone: "completions",
-		Kubernetes: "Completions",
-		Path:       "/v1/chat/completions",
-		Body:       []BodyField{{Field: "stream_options", Expression: StreamUsageExpr}},
+		Path: "/v1/chat/completions",
+		Body: []BodyField{{Field: "stream_options"}},
 	},
 	// Messages streams carry usage in message_start and message_delta, so there is no stream_options.
 	//
@@ -94,9 +70,7 @@ var renderings = map[modelformat.Format]Rendering{
 	// (internal/thinking), and the strict Messages mode of the fake model server refuses a body
 	// field without its beta.
 	modelformat.Anthropic: {
-		Standalone: "messages",
-		Kubernetes: "Messages",
-		Path:       "/v1/messages",
+		Path: "/v1/messages",
 		Headers: func(p Provider, m Model) []Header {
 			h := []Header{{Name: "anthropic-version", Value: AnthropicVersion}}
 			if p.AnthropicWorkspaceID != "" {
@@ -117,7 +91,7 @@ var renderings = map[modelformat.Format]Rendering{
 			}
 			return r
 		},
-		Body:   []BodyField{{Field: "tools", Expression: serverToolsExpr}},
+		Body:   []BodyField{{Field: "tools"}},
 		Reject: []string{"mcp_servers"},
 	},
 }

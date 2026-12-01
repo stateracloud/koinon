@@ -104,7 +104,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.pool.SavedWorkURL, "saved-work-url", "",
 		"koinon-api's tools listener, where the uncommitted work of a stuck sandbox is posted to be sealed (ADR 0054); empty: not saved")
 	fs.StringVar(&c.pool.GatewayURL, "gateway-url", "",
-		"agentgateway's base URL as sandboxes reach it; harnesses get <url>/v1, and <url>/mcp unless --agent-mcp-url is set")
+		"koinon-gateway's model base URL as sandboxes reach it; harnesses get <url>/v1, and <url>/mcp unless --agent-mcp-url is set")
 	fs.StringVar(&c.pool.MCPURL, "agent-mcp-url", "",
 		"the MCP URL harnesses get, as sandboxes reach it (koinon-gateway's /mcp with gateway.mcp.driver=koinon); empty: <gateway-url>/mcp")
 	fs.StringVar(&c.pool.EgressURL, "egress-url", "",

@@ -361,7 +361,7 @@ type Reconciler struct {
 // New returns a Reconciler.
 func New(pool *pgxpool.Pool, backend execution.Backend, gw gateway.KeyIssuer, secrets SecretStore, cfg Config) (*Reconciler, error) {
 	if cfg.Gateway.Host == "" || cfg.Gateway.Port == 0 {
-		return nil, errors.New("reconciler: the agentgateway endpoint is required")
+		return nil, errors.New("reconciler: the gateway endpoint is required")
 	}
 	if (cfg.MCPGateway.Host == "") != (cfg.MCPGateway.Port == 0) {
 		return nil, errors.New("reconciler: the MCP gateway endpoint needs both a host and a port")

@@ -187,7 +187,7 @@ type Config struct {
 	// Only this package's tests set it (export_test.go), to exercise agentd's own layer with the
 	// fake harness, which does not retry.
 	ownRetryLayer bool
-	// GatewayURL is agentgateway's base URL as sandboxes reach it, for example
+	// GatewayURL is koinon-gateway's model base URL as sandboxes reach it, for example
 	// http://koinon-gateway.koinon.svc:8080. Harnesses get <GatewayURL>/v1 for models and
 	// <GatewayURL>/mcp for tools, unless MCPURL is set. Required; it must not carry credentials.
 	GatewayURL string

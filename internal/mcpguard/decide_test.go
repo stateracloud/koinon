@@ -42,9 +42,4 @@ var _ = Describe("the decision table (ADR 0091 decision 5)", func() {
 		Expect(v.Action).To(Equal(mcpguard.NeedsDecision))
 		Expect(v.Reasons).To(ConsistOf(mcpguard.ReasonBothLegs, mcpguard.ReasonTaint))
 	})
-
-	It("answers before agentgateway's fixed processor timeout", func() {
-		Expect(mcpguard.Deadline).To(BeNumerically(">=", leakguard.DefaultLimits().MaxDuration+mcpguard.LookupBudget))
-		Expect(mcpguard.Deadline).To(BeNumerically("<", mcpguard.GatewayProcessorTimeout))
-	})
 })
