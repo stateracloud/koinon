@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { BotIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { AgentCard } from '@/components/agent-card'
+import { NewTaskButton } from '@/components/new-task-button'
 import { AgentChart } from '@/components/agent-chart'
 import { WaitingStrip } from '@/components/waiting-strip'
 import { Button } from '@/components/ui/button'
@@ -35,7 +36,12 @@ export function OverviewPage() {
   const { items } = useInbox()
   return (
     <div className={workspaceWidth}>
-      <PageHeader title="Overview" description={orgName(org)} actions={<NewAgentButton />} />
+      <PageHeader title="Overview" description={orgName(org)} actions={
+          <>
+            <NewTaskButton variant="outline" />
+            <NewAgentButton />
+          </>
+        } />
       <WaitingStrip items={items} />
       <Tabs
         value={tab}

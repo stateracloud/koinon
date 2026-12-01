@@ -2,6 +2,7 @@
 
 import { Link } from '@tanstack/react-router'
 import { memo } from 'react'
+import { NewTaskButton } from '@/components/new-task-button'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { AgentActivityBadge, AgentStatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -72,12 +73,17 @@ export const AgentCard = memo(function AgentCard({ agent: a, now }: { agent: Age
           </dd>
         </div>
       </dl>
-      {(waiting || state === 'draft') && (
+      {(waiting || state === 'draft' || state === 'active') && (
         <footer className="flex flex-wrap items-center gap-2 pt-1">
           {waiting && (
             <Link to="/inbox" data-testid="agent-card-waiting" className="bg-attention text-attention-foreground rounded-full px-2 py-0.5 text-xs font-semibold hover:underline">
               {waiting}
             </Link>
+          )}
+          {state === 'active' && (
+            <span className="ml-auto">
+              <NewTaskButton agentId={a.agentId} variant="outline" size="xs" />
+            </span>
           )}
           {state === 'draft' && (
             <Button asChild size="xs" className="ml-auto">
