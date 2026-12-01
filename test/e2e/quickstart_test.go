@@ -1121,7 +1121,7 @@ var _ = Describe("the quickstart", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), "kubectl get cm koinon-config")
 		cfgYAML := string(rawCfg)
 		missingDigest := "sha256:" + strings.Repeat("d", 64)
-		broken := regexp.MustCompile(`(?m)^(\s+image: .*/sandbox-substrate)@sha256:[0-9a-f]{64}$`).ReplaceAllString(cfgYAML, "${1}@"+missingDigest)
+		broken := regexp.MustCompile(`(?m)^(\s+image: .*/sandbox-substrate(?::[^@\s]+)?)@sha256:[0-9a-f]{64}$`).ReplaceAllString(cfgYAML, "${1}@"+missingDigest)
 		Expect(broken).NotTo(Equal(cfgYAML), "the harness image line")
 		patch, err := json.Marshal(map[string]any{"data": map[string]string{"config.yaml": broken}})
 		Expect(err).NotTo(HaveOccurred())
