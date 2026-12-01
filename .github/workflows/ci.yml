@@ -906,8 +906,9 @@ jobs:
       - run: hack/bash5-lint.sh
       - run: hack/ship-test.sh
       - run: hack/preflight-test.sh
-      - run: hack/agentgateway-pin-test.sh
-      - run: hack/agentgateway-pin.sh --check
+      # ADR 0132 removes these scripts; the guard lets main stay green across that merge.
+      - run: if [[ -f hack/agentgateway-pin-test.sh ]]; then hack/agentgateway-pin-test.sh; fi
+      - run: if [[ -f hack/agentgateway-pin.sh ]]; then hack/agentgateway-pin.sh --check; fi
       - run: hack/golangci-lint-test.sh
       - run: hack/preflight-stop-test.sh
       - run: hack/e2e-decide-test.sh
