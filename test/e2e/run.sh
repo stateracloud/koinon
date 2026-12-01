@@ -300,11 +300,9 @@ sed "s#localhost:5001#$IMAGE_REPO#g" "$here/kind/fakes.yaml" | "${K[@]}" apply -
 # the CoreDNS configuration, applied once; the restart makes it take effect now and not at the next reload.
 corefile=$("${K[@]}" -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')
 if [[ $corefile != *"$FAKE_PUBLIC_HOST"* ]]; then
-  corefile=${corefile/ready/ready
-    hosts {
-       $FAKE_PUBLIC_IP $FAKE_PUBLIC_HOST
-       fallthrough
-    }}
+  # The block is a variable of its own: a "}" in the replacement text of ${corefile/…/…} would end the expansion.
+  hosts_block=$(printf 'ready\n    hosts {\n       %s %s\n       fallthrough\n    }' "$FAKE_PUBLIC_IP" "$FAKE_PUBLIC_HOST")
+  corefile=${corefile/ready/"$hosts_block"}
   "${K[@]}" -n kube-system create configmap coredns --from-literal=Corefile="$corefile" --dry-run=client -o yaml | "${K[@]}" apply -f -
   "${K[@]}" -n kube-system rollout restart deploy/coredns >/dev/null
   "${K[@]}" -n kube-system rollout status deploy/coredns --timeout=120s
