@@ -415,7 +415,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 				row, err := forgeRow(ctx, org, agent)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(row.ServedAt.Valid).To(BeTrue())
-			}).WithTimeout(2 * time.Second).WithPolling(50 * time.Millisecond).Should(Succeed())
+			}).WithTimeout(racescale.D(2 * time.Second)).WithPolling(50 * time.Millisecond).Should(Succeed())
 		})
 
 		It("writes no row for an agent without a forge read grant, so its runs start at once", func(ctx SpecContext) {
