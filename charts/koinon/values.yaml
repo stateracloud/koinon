@@ -767,7 +767,7 @@ harnessPrepull:
 
 # The execution layer that runs the agents' sandboxes (ADR 0119, epic #1082).
 execution:
-  # Agent Substrate is the only execution driver (ADR 0119; the OpenShell driver is gone, #1094). Install
+  # Agent Substrate is the only execution driver (ADR 0119). Install
   # Substrate first with `koinon-api substrate install`, which also runs its preflight.
   # Accepted only as empty or "substrate", for old values files; remove it.
   driver: ""

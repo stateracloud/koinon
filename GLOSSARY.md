@@ -202,7 +202,7 @@ _Avoid_: WIP, stash, backup
 **Substrate**:
 Agent Substrate, the sandbox runtime that Koinon reuses for sandbox lifecycle, isolation (gVisor or a microVM), egress policy and credential injection.
 It is the only execution driver (ADR 0119). Its per-actor egress policy is the only way out of a sandbox.
-_Avoid_: Sandbox engine, executor, OpenShell (the removed driver)
+_Avoid_: Sandbox engine, executor
 
 ### Credentials and gateway
 

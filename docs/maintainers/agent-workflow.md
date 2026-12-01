@@ -69,16 +69,6 @@ Other rules:
   (`docs/dev/releasing.md`).
 - Copilot coding agent pull requests are opened or adopted by a human.
 
-## OpenShell upstream
-
-Koinon no longer runs OpenShell (#1094), so no routine work posts upstream. The rules stay for a human who reports a past finding to NVIDIA/OpenShell, and they go when AGENTS.md drops its link to this section (moved from AGENTS.md, issue 1045; unchanged):
-
-- Issues need a first-hand human user story, a repro that uses only an OpenShell deployment, and
-  OpenShell-only framing.
-- No AI attribution (no `Co-Authored-By`, no "generated with" footer) in anything posted upstream.
-- A pull request needs a maintainer's vouch first.
-- A human posts upstream, in their own words; an agent drafts.
-
 ## Several agents in one session (lanes)
 
 The step-by-step procedure of one lane (implement, gates, one review, at most 2 fix rounds, hand

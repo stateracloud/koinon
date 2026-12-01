@@ -1502,7 +1502,7 @@ that of k8s resource.ParseQuantity: a render must never refuse a value the binar
 {{- end }}
 {{- /* execution.driver is accepted only as "substrate" (or empty): Substrate is the only driver (ADR 0119, #1094). */}}
 {{- if not (has (.Values.execution.driver | default "substrate") (list "substrate")) }}
-{{- fail (printf "execution.driver %q: Substrate is the only execution driver; remove execution.driver (the OpenShell driver is gone, ADR 0119)" .Values.execution.driver) }}
+{{- fail (printf "execution.driver %q: Substrate is the only execution driver; remove execution.driver (ADR 0119)" .Values.execution.driver) }}
 {{- end }}
 {{- if or (not .Values.execution.substrate.controlAddress) (not .Values.execution.substrate.routerAddress) }}
 {{- fail "execution.substrate.controlAddress and execution.substrate.routerAddress are required" }}

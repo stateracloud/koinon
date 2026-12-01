@@ -102,14 +102,9 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
 - **Explicit cluster, always.** Pass `KUBECONFIG=<file>` or `--context` to every kubectl, helm, tilt, kind and test
   command you run, and to every agent or subagent you start. Never rely on the default context: it may point at a shared
   or real cluster. Tests and subagents that must not touch a cluster run with `KUBECONFIG=/dev/null`.
-- **OpenShell exec stdin is capped.** About 4 MiB of stdin that the command does not read makes `exec` exit 74. Chunk
-  uploads and restores, and have the command consume each chunk.
 - **Root causes, not workarounds.** When you hit the same workaround twice, find out why and fix the cause. An interim
   fix is allowed only with an issue that names the exit condition (when it can be removed), linked from the code or doc
   that carries it.
-- **OpenShell upstream (NVIDIA/OpenShell).** A human posts upstream, in their own words; an agent drafts. The rules for
-  the text (no AI attribution, a human user story, a vouch before a pull request) are in
-  [agent-workflow.md](docs/maintainers/agent-workflow.md#openshell-upstream).
 - **Non-interactive shell.** No pagers and no prompts: `git --no-pager`, `GH_PAGER=cat`, `PAGER=cat`, `gh ... --json` or
   `--jq` instead of tables. Use the real tool, not a shell alias (`/bin/ls`, not an `ls` that is really `eza`), and do
   not assume your human's aliases or interactive shell setup exist.
