@@ -19,9 +19,8 @@
 #   FETCH_BASE     the same plus curl, for the `dl` stage that downloads release assets (never in the image)
 #   BASE_SNAPSHOT  the Ubuntu snapshot both were built from; the build fails if the image says another
 #   BASE_SOURCE    the sha256 of harnesses/base/Dockerfile that both were built from; the build fails if the image says another
-# PENDING: the all-zero digests are not published yet (hack/harness-apt-base.sh check --strict refuses them).
-ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
-ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:0000000000000000000000000000000000000000000000000000000000000000
+ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:92851a8426417b7f2c895c6c4eb8f59436b89c2b51debf46f156ddd4f4acbb5d
+ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:1335750acf8173b3a8d8c9cd6e33b0eea4a80c0e175965904fb741a53e3ed4c1
 ARG BASE_SNAPSHOT=20261027T000000Z
 ARG BASE_SOURCE=8df98adcc2faf0554717fe84535d3b937d8165b66475470b5a69fcd72b920da8
 
