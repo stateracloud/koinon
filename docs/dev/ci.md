@@ -205,7 +205,7 @@ after the driver: it runs the commands of `test/e2e/commands/backup-restore.e1` 
 ### The kind e2e on Substrate (issues #1091 and #1094)
 
 `make test-e2e-kind` and `make test-e2e-kind-substrate` (`test/e2e/run.sh`) run the quickstart pass on kind. Substrate is
-the only driver since #1094 (the `DRIVER` option and the OpenShell run are gone). The run uses the gVisor class (tier `dev`;
+the only driver (ADR 0119; there is no `DRIVER` option). The run uses the gVisor class (tier `dev`;
 a standard runner has no KVM, ADR 0119 D10). `SUITE=web` (`make test-e2e-web`) and `UPGRADE_FROM` run on the same Substrate leg. The steps that are special to Substrate:
 
 - `kind/up.sh` makes the cluster with kube-network-policies and CloudNativePG only.
@@ -254,7 +254,7 @@ restore of the whole install into a second cluster is the restore drill (`test/d
 
 N-1 must be a release that has the Substrate driver (rc.31 and later: it published a `sandbox-substrate` image); `upgrade.sh check` skips
 (exit 77) for an older tag. The script installs N-1 on the Substrate that `run.sh` installed (this build's installer), with the
-values of that tag (`kind/substrate-values.yaml` while the tag still had an OpenShell leg, `kind/koinon-values.yaml` after #1094)
+values of that tag (`kind/substrate-values.yaml` for older tags, `kind/koinon-values.yaml` for newer ones)
 and the digest of the tag's published `sandbox-substrate` image. The browser suite (`SUITE=web`, `make test-e2e-web`) runs on the same leg.
 
 `UPGRADE_FROM=<release tag> make test-e2e-kind` (for example `UPGRADE_FROM=v0.1.0-rc.27`, `SUITE=go`) runs
