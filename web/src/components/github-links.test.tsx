@@ -53,6 +53,18 @@ function setupList(role: OrgRole, path = '/connections') {
 }
 
 describe('GitHubLinks', () => {
+  it('shows nothing when the org has no GitHub connection and nobody has a link (#1594)', async () => {
+    const transport = createRouterTransport(({ service }) => {
+      service(AuthService, { whoAmI: () => whoAmI({ role: OrgRole.ADMIN }) })
+      service(ConnectionService, { listConnections: () => ({ connections: [] }), listMyGitHubLinks: () => ({ links: [] }), listGitHubLinks: () => ({ links: [] }) })
+      service(OrgSettingsService, { getApproverNotRequester: () => ({ on: false }) })
+    })
+    renderApp(transport, '/connections')
+    await screen.findByRole('heading', { name: 'Connections' })
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Your GitHub login' })).not.toBeInTheDocument())
+  })
+
+
   it('shows a member only their own link and removes it for themselves', async () => {
     const { deletes, allCalls } = setupList(OrgRole.MEMBER)
     expect(await screen.findByText('admin-gh')).toBeInTheDocument()

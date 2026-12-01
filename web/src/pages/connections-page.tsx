@@ -96,7 +96,7 @@ export function ConnectionsPage() {
           </ul>
         </section>
       )}
-      <GitHubLinks orgId={org.orgId} admin={admin} result={linkResult} />
+      <GitHubLinks orgId={org.orgId} admin={admin} result={linkResult} hasGitHubConnection={Boolean(list.data?.connections.some((c) => c.connector === 'github'))} />
     </div>
   )
 }
