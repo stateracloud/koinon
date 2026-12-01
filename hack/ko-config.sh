@@ -8,6 +8,10 @@
 #
 #   hack/ko-config.sh                 print the ko config (.ko.yaml) on stdout
 #   hack/ko-config.sh --dir DIR       write DIR/.ko.yaml
+#   hack/ko-config.sh --setup         write .ko.yaml to a directory named after the sha256 of the config and print
+#                                     that directory (hack/ko-base-lib.sh, the Tiltfile): a checkout with other
+#                                     pins gets another directory, so no build reads the pins of another checkout.
+#                                     The directories stay (one per set of pins, a few hundred bytes each) in TMPDIR.
 #   hack/ko-config.sh --kos-base      print the goreleaser kos base image (gcr.io/distroless/static:nonroot@sha256:...)
 #   hack/ko-config.sh --default-base  print the ko default base image (cgr.dev/chainguard/static@sha256:...)
 #   hack/ko-config.sh --stage NAME    print the digest pin of any stage (name@sha256:..., the tag dropped)
@@ -43,15 +47,33 @@ config() {
 	printf 'defaultBaseImage: %s\nbaseImageOverrides:\n  %s: %s\n' "$d" "$git_cmd" "$g"
 }
 
+# write_dir <dir> <config>: a temporary file of its own, then a rename, so two processes that write at once never
+# see a half file.
+write_dir() {
+	local tmp
+	mkdir -p "$1"
+	tmp=$(mktemp "$1/.ko.yaml.XXXXXX")
+	printf '%s\n' "$2" >"$tmp"
+	mv "$tmp" "$1/.ko.yaml"
+}
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+
 case ${1:-} in
 '') config ;;
 --dir)
 	[[ -n ${2:-} ]] || { echo "usage: ko-config.sh --dir DIR" >&2; exit 2; }
-	mkdir -p "$2"
-	# A temporary file of its own, then a rename: two processes that write at once never see a half file.
-	tmp=$(mktemp "$2/.ko.yaml.XXXXXX")
-	config >"$tmp"
-	mv "$tmp" "$2/.ko.yaml"
+	cfg=$(config)
+	write_dir "$2" "$cfg"
+	;;
+--setup)
+	# The directory is named after its content: the same pins share it (each write has the same bytes), other
+	# pins never do. A directory fixed per user would let a build read the pins that another checkout wrote last.
+	cfg=$(config)
+	sum=$(printf '%s\n' "$cfg" | sha256 | cut -c1-32)
+	dir="${TMPDIR:-/tmp}/koinon-ko-config-$(id -u)-$sum"
+	write_dir "$dir" "$cfg"
+	printf '%s\n' "$dir"
 	;;
 --kos-base)
 	# The tag is dropped from the digest pin and put back here, so the stage must carry the tag nonroot.
@@ -61,5 +83,5 @@ case ${1:-} in
 	;;
 --default-base) stage_ref ko-default ;;
 --stage) stage_ref "${2:?usage: ko-config.sh --stage NAME}" ;;
-*) echo "usage: ko-config.sh [--dir DIR | --kos-base | --default-base]" >&2; exit 2 ;;
+*) echo "usage: ko-config.sh [--dir DIR | --setup | --kos-base | --default-base | --stage NAME]" >&2; exit 2 ;;
 esac

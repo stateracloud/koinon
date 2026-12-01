@@ -47,8 +47,19 @@ check "a new kos digest reaches --kos-base" "$("$here/ko-config.sh" --kos-base)"
 check "--dir writes DIR/.ko.yaml" "$(cat "$tmp/out/dir/.ko.yaml")" "$cfg"
 
 # The library points KO_CONFIG_PATH at a directory with that file, and keeps a path the caller set.
-got=$(TMPDIR=$tmp/lib bash -c 'mkdir -p "$TMPDIR"; . "$1"; ko_base_setup; cat "$KO_CONFIG_PATH/.ko.yaml"' _ "$here/ko-base-lib.sh")
+# The subprocess drops a KO_CONFIG_PATH it inherits from the caller of this test: ko_base_setup would keep it.
+got=$(TMPDIR=$tmp/lib bash -c 'unset KO_CONFIG_PATH; mkdir -p "$TMPDIR"; . "$1"; ko_base_setup; cat "$KO_CONFIG_PATH/.ko.yaml"' _ "$here/ko-base-lib.sh")
 check "ko_base_setup exports a config of the source" "$got" "$cfg"
+
+# --setup: one directory per set of pins. Two checkouts with other pins never share a directory (one would build
+# on the pins the other wrote last); the same pins share one.
+dir_a=$(TMPDIR=$tmp/lib "$here/ko-config.sh" --setup)
+check "--setup writes the config to the directory it prints" "$(cat "$dir_a/.ko.yaml")" "$cfg"
+check "--setup: the same pins give the same directory" "$(TMPDIR=$tmp/lib "$here/ko-config.sh" --setup)" "$dir_a"
+write_src "$tmp/src2" "$d3" "$d1" "$d2"
+dir_b=$(TMPDIR=$tmp/lib KO_BASE_IMAGES_FILE=$tmp/src2 "$here/ko-config.sh" --setup)
+check "--setup: other pins give another directory" "$([[ $dir_b != "$dir_a" ]] && echo yes)" yes
+check "...and the first directory keeps its pins" "$(cat "$dir_a/.ko.yaml")" "$cfg"
 got=$(KO_CONFIG_PATH=/caller/dir bash -c '. "$1"; ko_base_setup; echo "$KO_CONFIG_PATH"' _ "$here/ko-base-lib.sh")
 check "ko_base_setup keeps the caller's KO_CONFIG_PATH" "$got" "/caller/dir"
 

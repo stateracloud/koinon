@@ -70,7 +70,10 @@ for f in harnesses:
 # cluster it pushes to your registry.
 # Every ko build runs on the config written from hack/base-images/Dockerfile, the one source of the base images (#1579).
 # (Tilt runs these commands with sh, so the bash library is not sourced: the script is called directly, as ko_base_setup does.)
-KO_SETUP = 'KO_CONFIG_DIR="${TMPDIR:-/tmp}/koinon-ko-config-$(id -u)" && bash hack/ko-config.sh --dir "$KO_CONFIG_DIR" >/dev/null && export KO_CONFIG_PATH="$KO_CONFIG_DIR" && '
+# --setup writes the config to a directory named after its pins, so another checkout with other pins never replaces it.
+KO_SETUP = 'KO_CONFIG_PATH=$(bash hack/ko-config.sh --setup) && export KO_CONFIG_PATH && '
+# The inputs of KO_SETUP: a change of the base pins alone rebuilds every ko image.
+KO_DEPS = ['hack/base-images/Dockerfile', 'hack/ko-config.sh']
 
 def ko_image(name):
     # The chart's images are <image.registry>/api, /reconciler, /agentd and /gateway (#167); the binary is cmd/koinon-<name>.
@@ -82,7 +85,7 @@ def ko_image(name):
         'KO_DOCKER_REPO="' + repo + '" ' +
         'ko build --bare --platform=' + platform + ' --tags "$TAG,dev" ./cmd/koinon-' + name +
         ' >/dev/null && echo "' + repo + ':$TAG" > "$TILT_KO_REF"',
-        deps=['cmd', 'internal', 'go.mod', 'go.sum'],
+        deps=['cmd', 'internal', 'go.mod', 'go.sum'] + KO_DEPS,
         env={'TILT_KO_REF': ref_file},
         outputs_image_ref_to=ref_file,
         skips_local_docker=True,
@@ -117,7 +120,7 @@ if KIND:
         'TAG=tilt-$(date +%s) && ' + KO_SETUP + 'KO_DOCKER_REPO="localhost:5001/koinon-fakemodel" ' +
         'ko build --bare --platform=' + platform + ' --tags "$TAG" ./cmd/koinon-fakemodel >/dev/null && ' +
         'echo "localhost:5001/koinon-fakemodel:$TAG" > "$TILT_KO_REF"',
-        deps=['cmd/koinon-fakemodel', 'internal', 'test/fakemodel', 'go.mod', 'go.sum'],
+        deps=['cmd/koinon-fakemodel', 'internal', 'test/fakemodel', 'go.mod', 'go.sum'] + KO_DEPS,
         env={'TILT_KO_REF': '.tilt-ko-koinon-fakemodel'},
         outputs_image_ref_to='.tilt-ko-koinon-fakemodel',
         skips_local_docker=True,
@@ -127,7 +130,7 @@ if KIND:
         'TAG=tilt-$(date +%s) && ' + KO_SETUP + 'KO_DOCKER_REPO="localhost:5001/koinon-fakegithub" ' +
         'ko build --bare --platform=' + platform + ' --tags "$TAG" ./cmd/koinon-fakegithub >/dev/null && ' +
         'echo "localhost:5001/koinon-fakegithub:$TAG" > "$TILT_KO_REF"',
-        deps=['cmd/koinon-fakegithub', 'internal', 'go.mod', 'go.sum'],
+        deps=['cmd/koinon-fakegithub', 'internal', 'go.mod', 'go.sum'] + KO_DEPS,
         env={'TILT_KO_REF': '.tilt-ko-koinon-fakegithub'},
         outputs_image_ref_to='.tilt-ko-koinon-fakegithub',
         skips_local_docker=True,
@@ -137,7 +140,7 @@ if KIND:
         'TAG=tilt-$(date +%s) && ' + KO_SETUP + 'KO_DOCKER_REPO="localhost:5001/koinon-fakemcp" ' +
         'ko build --bare --platform=' + platform + ' --tags "$TAG" ./cmd/koinon-fakemcp >/dev/null && ' +
         'echo "localhost:5001/koinon-fakemcp:$TAG" > "$TILT_KO_REF"',
-        deps=['cmd/koinon-fakemcp', 'internal', 'go.mod', 'go.sum'],
+        deps=['cmd/koinon-fakemcp', 'internal', 'go.mod', 'go.sum'] + KO_DEPS,
         env={'TILT_KO_REF': '.tilt-ko-koinon-fakemcp'},
         outputs_image_ref_to='.tilt-ko-koinon-fakemcp',
         skips_local_docker=True,
