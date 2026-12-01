@@ -379,8 +379,6 @@ e2e-needed - ^go\.(mod|sum)$
 e2e-needed - ^go\.work(\.sum)?$
 # test-e2e-kind is `make test-e2e-kind`.
 e2e-needed - ^Makefile$
-# How ko builds the six images: the base images (the one source, #1579) and the script that writes ko's config.
-e2e-needed - ^hack/base-images/
 # The chart's image pins, if present.
 e2e-needed - ^release/versions\.yaml$
 # Forced: the e2e runs the quickstart's shell blocks, so the quickstart page is an input although it
@@ -399,6 +397,9 @@ e2e-forced - ^hack/harness-base\.sh$
 e2e-forced - ^hack/push-retry-lib\.sh$
 # images.sh sources the ko base library, which runs hack/ko-config.sh (#1579).
 e2e-forced - ^hack/ko-(base-lib|config)\.sh$
+# The base images of those ko builds (the one source, #1579). Forced, not needed: hack/ is ignored, so a change of
+# this file alone (a Dependabot digest bump) must still select the e2e.
+e2e-forced - ^hack/base-images/Dockerfile$
 # The earlier names, alias links the workflows still call until they use the new names (#610).
 e2e-forced - ^hack/flavor-(tag|base)\.sh$
 # The kind, ko and helm versions e2e-kind.yml installs (old issue 565), the filter that loads them
