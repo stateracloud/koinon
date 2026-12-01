@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
 )
 
@@ -80,7 +81,7 @@ func (s Service) Request(ctx context.Context, agent store.Agent, req Request) (R
 	}
 	state := map[Outcome]string{Auto: "active", Ask: "pending", Deny: "denied"}[d.Outcome]
 	var res Result
-	err = s.inTx(ctx, func(q *store.Queries) error {
+	err = s.inAuditTx(ctx, func(q *store.Queries, b audit.Batch) error {
 		if d.Outcome != Deny {
 			n, err := q.CountAgentEnvironmentEntries(ctx, store.CountAgentEnvironmentEntriesParams{OrgID: agent.OrgID, AgentID: agent.ID})
 			if err != nil {
@@ -124,9 +125,32 @@ func (s Service) Request(ctx context.Context, agent store.Agent, req Request) (R
 			}
 			res.EntryIDs = append(res.EntryIDs, row.ID)
 		}
+		if d.Outcome == Auto && len(res.EntryIDs) > 0 {
+			// An auto decision is audited, not prompted (ADR 0129 decision 5). The row names the kind and
+			// the subject (a host, a preset, a tool or a variable name), never a variable value or a command.
+			b.Org(audit.Event{
+				Org: agent.OrgID, Actor: audit.Agent(agent.ID), Action: "agent.environment.auto_applied",
+				TargetKind: "agent", TargetID: agent.ID.String(),
+				After: map[string]any{"kind": string(req.Kind), "subject": auditSubject(req), "entries": len(res.EntryIDs), "reason": string(d.Reason)},
+			})
+		}
 		return nil
 	})
 	return res, err
+}
+
+// auditSubject is what an audit row says about a request: never the value of a variable or the text of a
+// setup step.
+func auditSubject(req Request) any {
+	switch req.Kind {
+	case KindNetwork:
+		return slices.Clone(req.Patterns)
+	case KindRegistry:
+		return req.Preset
+	case KindTool, KindEnvVar:
+		return req.Name
+	}
+	return string(req.Kind)
 }
 
 func statusOf(o Outcome) Status {
@@ -321,6 +345,21 @@ func (s Service) Active(ctx context.Context, agent store.Agent) (Spec, error) {
 		return Spec{}, err
 	}
 	return SpecOf(Level(agent.EnvironmentLevel), s.ceiling(), rows)
+}
+
+// beginner adapts Service.Begin to the audit runner.
+type beginner func(ctx context.Context) (pgx.Tx, error)
+
+func (b beginner) Begin(ctx context.Context) (pgx.Tx, error) { return b(ctx) }
+
+// inAuditTx runs f in one transaction with an audit batch, so the change and its audit rows commit together
+// (ADR 0100 decision 1.2).
+func (s Service) inAuditTx(ctx context.Context, f func(q *store.Queries, b audit.Batch) error) error {
+	if s.Begin == nil {
+		return errors.New("agentenv: the service has no transaction (Begin), so it cannot audit a change")
+	}
+	_, err := audit.InTx(ctx, beginner(s.Begin), f)
+	return err
 }
 
 func (s Service) inTx(ctx context.Context, f func(q *store.Queries) error) error {

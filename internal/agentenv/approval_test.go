@@ -72,6 +72,16 @@ var _ = Describe("environment requests in the approval flow", Ordered, func() {
 		}
 		return out
 	}
+	auditActions := func(ctx SpecContext) []string {
+		GinkgoHelper()
+		rows, err := q.ListAuditEvents(ctx, store.ListAuditEventsParams{OrgID: org, PageSize: 100})
+		Expect(err).NotTo(HaveOccurred())
+		out := []string{}
+		for _, r := range rows {
+			out = append(out, r.Action)
+		}
+		return out
+	}
 	ask := func(ctx SpecContext, host string) agentenv.Item {
 		GinkgoHelper()
 		items, err := svc.RequestAll(ctx, agent, agentenv.Request{Kind: agentenv.KindNetwork, Patterns: []string{host}, Purpose: "read a page"})
@@ -110,6 +120,14 @@ var _ = Describe("environment requests in the approval flow", Ordered, func() {
 		// Approved once: the entry belongs to the task.
 		Expect(entries[0].Scope).To(Equal("task"))
 		Expect(entries[0].TaskID).To(Equal(run.TaskID))
+		// The grant of "*" is audited (ADR 0129 decision 9).
+		Expect(auditActions(ctx)).To(ContainElement("agent.environment.all_hosts_granted"))
+	})
+
+	It("audits an auto apply", func(ctx SpecContext) {
+		_, err := svc.RequestAll(ctx, agent, agentenv.Request{Kind: agentenv.KindRegistry, Preset: "npm"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(auditActions(ctx)).To(ContainElement("agent.environment.auto_applied"))
 	})
 
 	It("keeps a denied request out of the spec", func(ctx SpecContext) {

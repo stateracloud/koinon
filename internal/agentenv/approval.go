@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/approvalscope"
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
 )
 
@@ -286,31 +287,68 @@ func (s Service) Activate(ctx context.Context, row store.ApprovalRequest) (map[s
 	if scopeKind == "task" {
 		taskID = row.TaskID
 	}
+	actor := audit.System("koinon-api:approval-scope")
+	if row.DecidedBy.Valid {
+		actor = audit.User(row.DecidedBy)
+	}
 	activated, refused := 0, 0
-	for _, e := range entries {
-		if e.State != "pending" {
-			continue
-		}
-		state, reason := "active", "approved"
-		if err := s.recheck(e, agent); err != nil {
-			state, reason = "denied", "policy"
-			refused++
-		}
-		var exp pgtype.Timestamptz
-		if state == "active" {
-			exp = expires
-		}
-		if _, err := s.Q.DecideAgentEnvironmentEntry(ctx, store.DecideAgentEnvironmentEntryParams{
-			OrgID: row.OrgID, ID: e.ID, State: state, DecidedBy: row.DecidedBy, DecisionReason: reason,
-			ExpiresAt: exp, Scope: pgtype.Text{String: scopeKind, Valid: true}, TaskID: taskID,
-		}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
-		if state == "active" {
+	// One transaction for every entry of the approval and its audit rows: the spec never holds half of
+	// an approval.
+	err = s.inAuditTx(ctx, func(q *store.Queries, b audit.Batch) error {
+		activated, refused = 0, 0
+		for _, e := range entries {
+			if e.State != "pending" {
+				continue
+			}
+			state, reason := "active", "approved"
+			if err := s.recheck(e, agent); err != nil {
+				state, reason = "denied", "policy"
+				refused++
+			}
+			var exp pgtype.Timestamptz
+			if state == "active" {
+				exp = expires
+			}
+			if _, err := q.DecideAgentEnvironmentEntry(ctx, store.DecideAgentEnvironmentEntryParams{
+				OrgID: row.OrgID, ID: e.ID, State: state, DecidedBy: row.DecidedBy, DecisionReason: reason,
+				ExpiresAt: exp, Scope: pgtype.Text{String: scopeKind, Valid: true}, TaskID: taskID,
+			}); errors.Is(err, pgx.ErrNoRows) {
+				continue // decided meanwhile
+			} else if err != nil {
+				return err
+			}
+			if state != "active" {
+				continue
+			}
 			activated++
+			if v, ok := networkHost(e); ok && v == "*" {
+				// Each grant of "*" is audited (ADR 0129 decision 9): the agent is outside the destination
+				// model of the leak guard from now on.
+				b.Org(audit.Event{
+					Org: row.OrgID, Actor: actor, Action: "agent.environment.all_hosts_granted", TargetKind: "agent",
+					TargetID: agent.ID.String(),
+					After:    map[string]any{"host": v, "scope": scopeKind, "approval": row.ID.String(), "expires": exp.Valid},
+				})
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"activated": activated, "refused": refused, "scope": scopeKind}, nil
+}
+
+// networkHost is the host pattern of a network entry.
+func networkHost(e store.AgentEnvironmentEntry) (string, bool) {
+	if e.Kind != "network" {
+		return "", false
+	}
+	var v NetworkValue
+	if json.Unmarshal(e.Value, &v) != nil {
+		return "", false
+	}
+	return v.Host, true
 }
 
 // scopeOf finds the scope that covers the approval: the one that let it run, or the one its approver granted.
