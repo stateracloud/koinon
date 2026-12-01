@@ -47,14 +47,34 @@ installs that do not use Substrate. Two facts end that.
 
 ## Consequences
 
-- The wait for a new agent is the ack of the live copies, not a ConfigMap reload. The target is about 15 s from task
-  create to the first model request. The kind e2e phase table is the proof.
+- The wait for a new agent key is the ack of the live copies, not a ConfigMap reload. The target is about 15 s from task
+  create to the first model request. The kind e2e phase table below is the measure: it does not reach the target yet.
 - One gateway to run, patch and monitor. The agentgateway image, its proxy chart and its test image mirror leave
   the supply chain.
 - An install with no live koinon-gateway copy has no wait, and so no serving either: the status of a provider shows
   "saved" until a copy acks.
 - Installs that used `gateway.mode=kubernetes` or the agentgateway drivers must move to the defaults. The values
   schema names the removed key.
+
+### Phase table (kind e2e, 2026-12-01)
+
+The quickstart e2e on kind (gVisor class), read from the database after the run. Times are from task create.
+Before: the lab median from task create to the first model request was 145 s, of which about 140 s was the
+agentgateway ConfigMap reload.
+
+| Phase | First agent, fresh install (step 4) | New agent, warm install (step 6d) |
+| --- | --- | --- |
+| Agent key in a revision, acked by every copy | 0.5 s (ack 4 ms after the revision) | 0.4 s (ack 4 ms after the revision) |
+| Sandbox ready | 6.4 s | 1.8 s |
+| Model served (new provider key file, 90 s settle) | 73.8 s | none: the provider is served |
+| Forge credential served (new file, 90 s settle) | 116.7 s | 100.7 s |
+| First model request | 117.1 s | 101.1 s |
+
+Later runs of an agent with a running sandbox reach the first model request in 7 to 10 s. The ack wait of this ADR
+is no longer a phase. The largest phase now is the settle of a new key file (`--provider-key-settle`, default
+90 s, `gatewayplan.settleForge` and `settleProviders`): koinon-gateway still reads the provider keys and the forge
+credentials from files that kubelet copies from a Secret. The 15 s target needs that settle to go. That is
+follow-up work.
 
 ## Prior art
 
