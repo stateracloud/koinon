@@ -114,3 +114,28 @@ export function taskStatusLabel(s: TaskState, onViewer = true): string {
       return 'Unknown'
   }
 }
+
+/** noNewWork is the label of a run that ended well but used no model request: an empty follow-up run (#1594). */
+export const noNewWorkLabel = 'No new work'
+
+/** isEmptyRun says whether a run succeeded without one model request. A run with no cost record yet is not empty. */
+export function isEmptyRun(state: RunState, cost?: { requests: bigint; usd?: string }): boolean {
+  return state === RunState.SUCCEEDED && cost !== undefined && cost.requests === 0n && !(Number(cost.usd) > 0)
+}
+
+/** runOutcomeLabel is runStatusLabel, but "No new work" for an empty run. */
+export function runOutcomeLabel(state: RunState, cost?: { requests: bigint; usd?: string }): string {
+  return isEmptyRun(state, cost) ? noNewWorkLabel : runStatusLabel(state)
+}
+
+/** couldNotFinishLabel is the amber outcome of a task that is closed but whose newest run failed (#1594). */
+export const couldNotFinishLabel = 'Could not finish'
+
+/**
+ * couldNotFinish says whether a task is closed as completed although its newest run failed: the agent could not do the
+ * work, so the green "Completed" would mislead. Runs are in the order the API sends them (oldest first).
+ */
+export function couldNotFinish(task: TaskState, runs: readonly { state: RunState }[]): boolean {
+  if (task !== TaskState.COMPLETED || runs.length === 0) return false
+  return runs[runs.length - 1].state === RunState.FAILED
+}

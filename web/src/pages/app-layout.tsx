@@ -251,6 +251,7 @@ const settingsItems = [
   { to: '/settings/org', label: 'Org settings' },
   { to: '/settings/providers', label: 'Providers' },
   { to: '/mcp-servers', label: 'MCP servers' },
+  { to: '/settings/data-safety', label: 'Data safety' },
   { to: '/settings/prices', label: 'Prices' },
   { to: '/settings/budgets', label: 'Budgets' },
   { to: '/settings/observability', label: 'Observability' },

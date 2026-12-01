@@ -61,7 +61,10 @@ function ServerContent() {
   const { org } = useOrg()
   const orgId = org.orgId
   const servers = useQuery(McpServerService.method.listServers, { orgId })
-  const tools = useQuery(McpServerService.method.listTools, { orgId, serverId })
+  // After a delete the lists refresh. The tool list of the deleted server is switched off first, or it asks again and
+  // gets a 404 while the page leaves (#1594).
+  const [leaving, setLeaving] = useState(false)
+  const tools = useQuery(McpServerService.method.listTools, { orgId, serverId }, { enabled: !leaving })
   const actions = useMcpActions(orgId)
   const feedback = useFeedback()
   const [editing, setEditing] = useState(false)
@@ -111,7 +114,13 @@ function ServerContent() {
                   consequence={`Delete ${s.name} with its ${list.length} ${list.length === 1 ? 'tool' : 'tools'}? Agents that were allowed to use it lose it.`}
                   confirmLabel="Delete server"
                   onConfirm={async () => {
-                    await actions.deleteServer(s.id)
+                    setLeaving(true)
+                    try {
+                      await actions.deleteServer(s.id)
+                    } catch (e) {
+                      setLeaving(false)
+                      throw e
+                    }
                     toast(`Deleted server ${s.name}.`)
                     await navigate({ to: '/mcp-servers' })
                   }}
@@ -133,6 +142,7 @@ function ServerContent() {
         />
       )}
       <ServerFacts server={s} />
+      <ProbeStatus server={s} />
       <ServerNotices server={s} editable={editable} />
       <Section title="Outward calls">
         <p className="text-muted-foreground text-sm">Switch off to stop every call, probe and run offer of this server at once. Its settings and credential stay.</p>
@@ -182,6 +192,34 @@ function ServerFacts({ server: s }: { server: Server }) {
       <dt className="text-muted-foreground">Tools synced</dt>
       <dd>{formatTime(s.toolsSyncedAt, 'Not yet')}</dd>
     </dl>
+  )
+}
+
+/**
+ * ProbeStatus says what the prober knows about a server: not yet checked, healthy, or unhealthy with the error of the
+ * last probe (the reason Koinon wrote). "Check now" needs an API that starts a probe; it does not exist yet, so the
+ * button is off and says so (#1594).
+ */
+function ProbeStatus({ server: s }: { server: Server }) {
+  const state =
+    s.health === Health.HEALTHY
+      ? `Healthy since ${formatTime(s.healthSince, 'the last check')}.`
+      : s.health === Health.UNHEALTHY
+        ? isNotServed(s)
+          ? 'Not served: Koinon left this server out of the gateway, so no check ran.'
+          : 'Unhealthy: the last check failed. The error is in the notice below.'
+        : 'Not checked yet. Koinon checks a new server within a few minutes of serving it.'
+  return (
+    <section aria-label="Connection check" className="bg-card grid gap-2 rounded-md border p-4">
+      <h2 className="text-base font-semibold">Connection check</h2>
+      <p className="text-sm">{state}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" disabled title="Coming soon: starting a check needs an API that does not exist yet.">
+          Check now
+        </Button>
+        <span className="text-muted-foreground text-xs">Coming soon. Koinon checks again by itself.</span>
+      </div>
+    </section>
   )
 }
 

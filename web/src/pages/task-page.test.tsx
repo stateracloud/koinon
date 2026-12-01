@@ -167,6 +167,33 @@ describe('TaskPage', () => {
     expect(screen.getByRole('link', { name: '← Inbox' })).toHaveAttribute('href', '/inbox')
   })
 
+  it('shows "Could not finish" in amber when a closed task ended on a failed run, and "No new work" for an empty run', async () => {
+    const cost = (requests: bigint) => create(CostSchema, { requests, usd: '0.00', priced: true })
+    const runs = [
+      create(RunSchema, { id: 'r-1aaaaaaa-0', orgId, ticketId: 't-1', state: RunState.SUCCEEDED, cost: cost(0n) }),
+      create(RunSchema, { id: 'r-2bbbbbbb-0', orgId, ticketId: 't-1', state: RunState.FAILED, cost: cost(3n) }),
+    ]
+    const transport = createRouterTransport(({ service }) => {
+      service(AuthService, { whoAmI: () => whoAmI() })
+      service(AgentService, { listAgents: () => ({ agents: [agent('a-1', 'Repo helper')] }) })
+      service(TaskService, { getTask: () => ({ task: { ...task('t-1', 'Say hello', TaskState.COMPLETED), cost: cost(3n) }, events: [], runs }) })
+      service(RunService, {
+        async *watchRun(req) {
+          const r = runs.find((x) => x.id === req.runId)
+          if (r) yield { item: { case: 'run', value: { ...r, cost: undefined } } }
+        },
+      })
+    })
+    renderApp(transport, '/tasks/t-1')
+    expect(await screen.findByRole('heading', { name: 'Say hello' })).toBeInTheDocument()
+    const badge = screen.getByText('Could not finish')
+    expect(badge.closest('[data-slot="status-badge"]')).toHaveAttribute('data-tone', 'attention')
+    expect(screen.queryByText('Completed', { selector: '[data-slot="status-badge"]' })).not.toBeInTheDocument()
+    const list = screen.getByRole('region', { name: 'Run costs' })
+    expect(list).toHaveTextContent('Run r-1aaaaa · No new work')
+    expect(list).toHaveTextContent('Run r-2bbbbb · Failed')
+  })
+
   it('shows the task total and each run\'s cost in USD', async () => {
     const cost = (usd: string, priced = true) => create(CostSchema, { requests: 2n, inputTokens: 1500n, outputTokens: 90n, usd, priced })
     const runs = [

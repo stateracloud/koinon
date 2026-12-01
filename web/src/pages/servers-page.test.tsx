@@ -629,6 +629,31 @@ describe('Servers page', () => {
     await waitFor(() => expect(calls.deletes).toEqual([expect.objectContaining({ serverId: 's-docs' })]))
   })
 
+  it('does not ask for the tool list of a server after it deleted the server (#1594)', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete server docs' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete server' }))
+    await waitFor(() => expect(calls.deletes).toHaveLength(1))
+    const asked = calls.listed
+    await new Promise((r) => setTimeout(r, 100))
+    expect(calls.listed).toBe(asked)
+  })
+
+  it('shows the probe state, and a "Check now" button that is off until an API exists (#1594)', async () => {
+    setup({ path: '/mcp-servers/s-sec' })
+    const i = await serverPage('wiki')
+    const check = i.getByRole('region', { name: 'Connection check' })
+    expect(within(check).getByText(/Not checked yet/)).toBeInTheDocument()
+    expect(within(check).getByRole('button', { name: 'Check now' })).toBeDisabled()
+    expect(within(check).getByText(/Coming soon/)).toBeInTheDocument()
+  })
+
+  it('names the failed check of an unhealthy server in the connection check', async () => {
+    setup({ path: '/mcp-servers/s-issues' })
+    const i = await serverPage('issues')
+    expect(within(i.getByRole('region', { name: 'Connection check' })).getByText(/the last check failed/)).toBeInTheDocument()
+  })
+
   it('refuses members without asking the API', async () => {
     const calls = setup({ role: OrgRole.MEMBER })
     expect(await screen.findByRole('alert')).toHaveTextContent('Only org admins and owners can manage remote MCP servers.')

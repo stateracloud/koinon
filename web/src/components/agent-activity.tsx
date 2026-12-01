@@ -15,7 +15,7 @@ import { useAgentRuns, type AgentRun } from '@/hooks/use-agent-runs'
 import { useDirectMessage } from '@/hooks/use-direct-message'
 import { useTaskConversation } from '@/hooks/use-task-conversation'
 import { describeError } from '@/lib/api-error'
-import { activeRunLabel, runStatusLabel } from '@/lib/agent-status'
+import { activeRunLabel, runOutcomeLabel } from '@/lib/agent-status'
 import { itemsOfRun, runDuration } from '@/lib/agent-runs'
 import { costLabel } from '@/lib/cost'
 import { isReplyThread, noDirectMessagesText, takesDirectMessages } from '@/lib/direct-message'
@@ -76,7 +76,7 @@ function RunList({ runs, selectedId, onSelect, agentName }: { runs: readonly Age
               className={cn('bg-card hover:bg-accent flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border p-3 text-left text-sm', run.id === selectedId && 'border-ring bg-accent')}
             >
               <span className="min-w-0 flex-1 font-medium break-words">{task.title || 'Untitled task'}</span>
-              <span data-testid="run-status" className="font-medium">{runFinished(run.state) ? runStatusLabel(run.state) : activeRunLabel(run.state)}</span>
+              <span data-testid="run-status" className="font-medium">{runFinished(run.state) ? runOutcomeLabel(run.state, cost) : activeRunLabel(run.state)}</span>
               <span className="text-muted-foreground tabular-nums">{parts.join(' · ')}</span>
             </button>
           </li>

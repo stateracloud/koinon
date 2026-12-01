@@ -2,7 +2,7 @@
 
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
-import { type AgentActivity, agentActivityLabels, taskStatusLabel } from '@/lib/agent-status'
+import { type AgentActivity, agentActivityLabels, couldNotFinishLabel, taskStatusLabel } from '@/lib/agent-status'
 import { agentStatusLabel } from '@/lib/labels'
 import type { TokenStatus } from '@/lib/providers'
 import { cn } from '@/lib/utils'
@@ -55,6 +55,11 @@ function Pill({ tone, label, testId, spinner = false }: { tone: Tone; label: str
  */
 export function StatusBadge({ state, onViewer = true }: { state: TaskState; onViewer?: boolean }) {
   return <Pill tone={taskTones[state] ?? 'neutral'} label={taskStatusLabel(state, onViewer)} testId="status-badge" />
+}
+
+/** CouldNotFinishBadge is the amber outcome of a closed task whose agent could not do the work (#1594). */
+export function CouldNotFinishBadge() {
+  return <Pill tone="attention" label={couldNotFinishLabel} testId="status-badge" />
 }
 
 const activityTones: Record<AgentActivity, Tone> = {

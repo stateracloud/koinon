@@ -11,7 +11,7 @@ import { ConfirmAction } from '@/components/confirm-action'
 import { RunStatus } from '@/components/run-status'
 import { Timeline } from '@/components/timeline'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { StatusBadge } from '@/components/status-badge'
+import { CouldNotFinishBadge, StatusBadge } from '@/components/status-badge'
 import { AuthService, OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import type { Cost, Run, RunState } from '@/gen/koinon/run/v1alpha1/run_pb'
 import { TaskService, TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
@@ -19,7 +19,7 @@ import { useAllAgents } from '@/hooks/use-all-agents'
 import { useTaskConversation } from '@/hooks/use-task-conversation'
 import { describeError } from '@/lib/api-error'
 import { costDetail, costLabel, estimateNote, runProgress } from '@/lib/cost'
-import { activeRunLabel, runStatusLabel } from '@/lib/agent-status'
+import { activeRunLabel, couldNotFinish, runOutcomeLabel } from '@/lib/agent-status'
 import { isEnded, runFinished } from '@/lib/labels'
 import { useOrg } from '@/lib/org-context'
 import { workspaceWidth } from '@/lib/layout'
@@ -90,7 +90,7 @@ export function TaskPage() {
           )}
           <h1 className="text-xl font-semibold">{t?.title}</h1>
           <p className="text-muted-foreground text-sm">
-            <StatusBadge state={t?.state ?? TaskState.UNSPECIFIED} /> {agentName && <>· {agentName}</>}
+            {couldNotFinish(t?.state ?? TaskState.UNSPECIFIED, runs) ? <CouldNotFinishBadge /> : <StatusBadge state={t?.state ?? TaskState.UNSPECIFIED} />} {agentName && <>· {agentName}</>}
             {t?.cost && (
               <>
                 {' '}
@@ -167,7 +167,7 @@ function RunCosts({ runs }: { runs: { id: string; state: RunState; cost?: Cost; 
       <ul className="grid gap-0.5">
         {runs.map((r) => (
           <li key={r.id}>
-            Run {r.id.slice(0, 8)} · {runStatusLabel(r.state)} ·{' '}
+            Run {r.id.slice(0, 8)} · {runOutcomeLabel(r.state, r.cost)} ·{' '}
             {r.cost ? <span title={costDetail(r.cost)}>{costLabel(r.cost)}{estimateNote(r.cost) && ` (${estimateNote(r.cost)})`}</span> : 'no cost recorded'}
             {/* The run's use of its limits (ADR 0081): the first one reached ends it. */}
             {runProgress(r.run, r.cost, now).length > 0 && (

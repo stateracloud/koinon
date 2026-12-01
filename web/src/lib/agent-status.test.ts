@@ -4,7 +4,7 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { describe, expect, it } from 'vitest'
 import { RunState } from '@/gen/koinon/run/v1alpha1/run_pb'
 import { TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
-import { agentActivity, agentActivityLabels, runStatusLabel, taskStatusLabel } from '@/lib/agent-status'
+import { agentActivity, agentActivityLabels, couldNotFinish, isEmptyRun, runOutcomeLabel, runStatusLabel, taskStatusLabel } from '@/lib/agent-status'
 import { runText } from '@/lib/overview'
 import { movedText } from '@/lib/timeline'
 
@@ -46,5 +46,21 @@ describe('one word for one moment', () => {
     expect(runStatusLabel(run)).toBe(word)
     expect(movedText('', taskName)).toBe(`Task is now ${word}`)
     expect(agentActivity(summary, now)).toBe(activity)
+  })
+})
+
+describe('outcomes of a run and of a task (#1594)', () => {
+  it('calls a succeeded run with no model request "No new work"', () => {
+    expect(runOutcomeLabel(RunState.SUCCEEDED, { requests: 0n })).toBe('No new work')
+    expect(runOutcomeLabel(RunState.SUCCEEDED, { requests: 2n })).toBe('Completed')
+    expect(runOutcomeLabel(RunState.SUCCEEDED, undefined)).toBe('Completed')
+    expect(isEmptyRun(RunState.FAILED, { requests: 0n })).toBe(false)
+  })
+
+  it('says "could not finish" only for a completed task whose newest run failed', () => {
+    expect(couldNotFinish(TaskState.COMPLETED, [{ state: RunState.SUCCEEDED }, { state: RunState.FAILED }])).toBe(true)
+    expect(couldNotFinish(TaskState.COMPLETED, [{ state: RunState.FAILED }, { state: RunState.SUCCEEDED }])).toBe(false)
+    expect(couldNotFinish(TaskState.WORKING, [{ state: RunState.FAILED }])).toBe(false)
+    expect(couldNotFinish(TaskState.COMPLETED, [])).toBe(false)
   })
 })
