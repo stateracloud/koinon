@@ -106,6 +106,12 @@ data:
           request: {min: {{ .Values.sandbox.resources.bounds.memory.request.min | quote }}, max: {{ .Values.sandbox.resources.bounds.memory.request.max | quote }}}
           limit: {min: {{ .Values.sandbox.resources.bounds.memory.limit.min | quote }}, max: {{ .Values.sandbox.resources.bounds.memory.limit.max | quote }}}
       memoryRequestEqualsLimit: {{ .Values.sandbox.resources.memoryRequestEqualsLimit }}
+    # The platform ceiling of the agent environment requests (ADR 0129 decision 5): koinon-api reads the
+    # same values from its flags.
+    agentEnvironment:
+      allowedHosts: {{ .Values.agentEnvironment.allowedHosts | default list | toJson }}
+      blockedHosts: {{ .Values.agentEnvironment.blockedHosts | default list | toJson }}
+      unrestrictedEnabled: {{ .Values.agentEnvironment.unrestrictedEnabled | default false }}
     mcpAsk:
       url: http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp-ask
     koinonTools:

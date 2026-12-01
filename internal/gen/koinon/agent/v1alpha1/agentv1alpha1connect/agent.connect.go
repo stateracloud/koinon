@@ -56,6 +56,18 @@ const (
 	// AgentServiceSetAgentSandboxResourcesProcedure is the procedure name of the AgentService's
 	// SetAgentSandboxResources RPC.
 	AgentServiceSetAgentSandboxResourcesProcedure = "/koinon.agent.v1alpha1.AgentService/SetAgentSandboxResources"
+	// AgentServiceGetAgentEnvironmentProcedure is the procedure name of the AgentService's
+	// GetAgentEnvironment RPC.
+	AgentServiceGetAgentEnvironmentProcedure = "/koinon.agent.v1alpha1.AgentService/GetAgentEnvironment"
+	// AgentServiceSetAgentEnvironmentProcedure is the procedure name of the AgentService's
+	// SetAgentEnvironment RPC.
+	AgentServiceSetAgentEnvironmentProcedure = "/koinon.agent.v1alpha1.AgentService/SetAgentEnvironment"
+	// AgentServiceDecideAgentEnvironmentEntryProcedure is the procedure name of the AgentService's
+	// DecideAgentEnvironmentEntry RPC.
+	AgentServiceDecideAgentEnvironmentEntryProcedure = "/koinon.agent.v1alpha1.AgentService/DecideAgentEnvironmentEntry"
+	// AgentServiceRevokeAgentEnvironmentEntryProcedure is the procedure name of the AgentService's
+	// RevokeAgentEnvironmentEntry RPC.
+	AgentServiceRevokeAgentEnvironmentEntryProcedure = "/koinon.agent.v1alpha1.AgentService/RevokeAgentEnvironmentEntry"
 	// AgentServiceRunAgentTriggerProcedure is the procedure name of the AgentService's RunAgentTrigger
 	// RPC.
 	AgentServiceRunAgentTriggerProcedure = "/koinon.agent.v1alpha1.AgentService/RunAgentTrigger"
@@ -165,6 +177,35 @@ var (
 			Procedure:  AgentServiceSetAgentSandboxResourcesProcedure,
 		}
 	})
+	agentServiceGetAgentEnvironmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("GetAgentEnvironment"),
+			Procedure:        AgentServiceGetAgentEnvironmentProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	agentServiceSetAgentEnvironmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetAgentEnvironment"),
+			Procedure:  AgentServiceSetAgentEnvironmentProcedure,
+		}
+	})
+	agentServiceDecideAgentEnvironmentEntrySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("DecideAgentEnvironmentEntry"),
+			Procedure:  AgentServiceDecideAgentEnvironmentEntryProcedure,
+		}
+	})
+	agentServiceRevokeAgentEnvironmentEntrySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("RevokeAgentEnvironmentEntry"),
+			Procedure:  AgentServiceRevokeAgentEnvironmentEntryProcedure,
+		}
+	})
 	agentServiceRunAgentTriggerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -270,6 +311,24 @@ type AgentServiceClient interface {
 	// next run (the size is part of the sandbox spec hash). Audited, with the old and the new
 	// override. Admins and owners only.
 	SetAgentSandboxResources(context.Context, *v1alpha1.SetAgentSandboxResourcesRequest) (*v1alpha1.SetAgentSandboxResourcesResponse, error)
+	// GetAgentEnvironment returns the agent's environment (ADR 0129): its network access level, the
+	// entries (host patterns, tools, non-secret variables, setup steps) with their state, and the
+	// platform ceiling. Admins and owners only.
+	GetAgentEnvironment(context.Context, *v1alpha1.GetAgentEnvironmentRequest) (*v1alpha1.GetAgentEnvironmentResponse, error)
+	// SetAgentEnvironment sets what an operator wants: the level, the host patterns ("*" means all
+	// hosts, an empty list means no network), the non-secret environment variables and the setup
+	// script. It makes the operator's entries equal to the request and leaves the entries an agent
+	// requested alone. The policy still refuses a private host, a blocked host, "*" while the platform
+	// did not enable it and a value that looks like a secret, with INVALID_ARGUMENT and a reason code.
+	// Audited, with the old and the new value. Admins and owners only.
+	SetAgentEnvironment(context.Context, *v1alpha1.SetAgentEnvironmentRequest) (*v1alpha1.SetAgentEnvironmentResponse, error)
+	// DecideAgentEnvironmentEntry approves or denies a pending entry that has no approval request
+	// (an entry whose agent had no run to park). An entry that waits in the approval flow is decided
+	// there: this call refuses it with FAILED_PRECONDITION. Audited. Admins and owners only.
+	DecideAgentEnvironmentEntry(context.Context, *v1alpha1.DecideAgentEnvironmentEntryRequest) (*v1alpha1.DecideAgentEnvironmentEntryResponse, error)
+	// RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit
+	// trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only.
+	RevokeAgentEnvironmentEntry(context.Context, *v1alpha1.RevokeAgentEnvironmentEntryRequest) (*v1alpha1.RevokeAgentEnvironmentEntryResponse, error)
 	// RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would
 	// at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.
 	// Admins and owners only.
@@ -368,6 +427,24 @@ type AgentServiceHandler interface {
 	// next run (the size is part of the sandbox spec hash). Audited, with the old and the new
 	// override. Admins and owners only.
 	SetAgentSandboxResources(context.Context, *v1alpha1.SetAgentSandboxResourcesRequest) (*v1alpha1.SetAgentSandboxResourcesResponse, error)
+	// GetAgentEnvironment returns the agent's environment (ADR 0129): its network access level, the
+	// entries (host patterns, tools, non-secret variables, setup steps) with their state, and the
+	// platform ceiling. Admins and owners only.
+	GetAgentEnvironment(context.Context, *v1alpha1.GetAgentEnvironmentRequest) (*v1alpha1.GetAgentEnvironmentResponse, error)
+	// SetAgentEnvironment sets what an operator wants: the level, the host patterns ("*" means all
+	// hosts, an empty list means no network), the non-secret environment variables and the setup
+	// script. It makes the operator's entries equal to the request and leaves the entries an agent
+	// requested alone. The policy still refuses a private host, a blocked host, "*" while the platform
+	// did not enable it and a value that looks like a secret, with INVALID_ARGUMENT and a reason code.
+	// Audited, with the old and the new value. Admins and owners only.
+	SetAgentEnvironment(context.Context, *v1alpha1.SetAgentEnvironmentRequest) (*v1alpha1.SetAgentEnvironmentResponse, error)
+	// DecideAgentEnvironmentEntry approves or denies a pending entry that has no approval request
+	// (an entry whose agent had no run to park). An entry that waits in the approval flow is decided
+	// there: this call refuses it with FAILED_PRECONDITION. Audited. Admins and owners only.
+	DecideAgentEnvironmentEntry(context.Context, *v1alpha1.DecideAgentEnvironmentEntryRequest) (*v1alpha1.DecideAgentEnvironmentEntryResponse, error)
+	// RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit
+	// trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only.
+	RevokeAgentEnvironmentEntry(context.Context, *v1alpha1.RevokeAgentEnvironmentEntryRequest) (*v1alpha1.RevokeAgentEnvironmentEntryResponse, error)
 	// RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would
 	// at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.
 	// Admins and owners only.
@@ -424,6 +501,10 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSetAgentKeepWarmSpec(), Handler: adapter.setAgentKeepWarm},
 		connect.Method{Spec: agentServiceGetAgentSandboxResourcesSpec(), Handler: adapter.getAgentSandboxResources},
 		connect.Method{Spec: agentServiceSetAgentSandboxResourcesSpec(), Handler: adapter.setAgentSandboxResources},
+		connect.Method{Spec: agentServiceGetAgentEnvironmentSpec(), Handler: adapter.getAgentEnvironment},
+		connect.Method{Spec: agentServiceSetAgentEnvironmentSpec(), Handler: adapter.setAgentEnvironment},
+		connect.Method{Spec: agentServiceDecideAgentEnvironmentEntrySpec(), Handler: adapter.decideAgentEnvironmentEntry},
+		connect.Method{Spec: agentServiceRevokeAgentEnvironmentEntrySpec(), Handler: adapter.revokeAgentEnvironmentEntry},
 		connect.Method{Spec: agentServiceRunAgentTriggerSpec(), Handler: adapter.runAgentTrigger},
 		connect.Method{Spec: agentServiceArchiveAgentSpec(), Handler: adapter.archiveAgent},
 		connect.Method{Spec: agentServiceArchiveAgentWithoutBackupSpec(), Handler: adapter.archiveAgentWithoutBackup},
@@ -483,6 +564,22 @@ func (UnimplementedAgentServiceHandler) GetAgentSandboxResources(context.Context
 
 func (UnimplementedAgentServiceHandler) SetAgentSandboxResources(context.Context, *v1alpha1.SetAgentSandboxResourcesRequest) (*v1alpha1.SetAgentSandboxResourcesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.SetAgentSandboxResources is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) GetAgentEnvironment(context.Context, *v1alpha1.GetAgentEnvironmentRequest) (*v1alpha1.GetAgentEnvironmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.GetAgentEnvironment is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) SetAgentEnvironment(context.Context, *v1alpha1.SetAgentEnvironmentRequest) (*v1alpha1.SetAgentEnvironmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.SetAgentEnvironment is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) DecideAgentEnvironmentEntry(context.Context, *v1alpha1.DecideAgentEnvironmentEntryRequest) (*v1alpha1.DecideAgentEnvironmentEntryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.DecideAgentEnvironmentEntry is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) RevokeAgentEnvironmentEntry(context.Context, *v1alpha1.RevokeAgentEnvironmentEntryRequest) (*v1alpha1.RevokeAgentEnvironmentEntryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) RunAgentTrigger(context.Context, *v1alpha1.RunAgentTriggerRequest) (*v1alpha1.RunAgentTriggerResponse, error) {
@@ -608,6 +705,38 @@ func (c *agentServiceClient) GetAgentSandboxResources(ctx context.Context, req *
 func (c *agentServiceClient) SetAgentSandboxResources(ctx context.Context, req *v1alpha1.SetAgentSandboxResourcesRequest) (*v1alpha1.SetAgentSandboxResourcesResponse, error) {
 	var res v1alpha1.SetAgentSandboxResourcesResponse
 	if err := c.client.CallUnary(ctx, agentServiceSetAgentSandboxResourcesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) GetAgentEnvironment(ctx context.Context, req *v1alpha1.GetAgentEnvironmentRequest) (*v1alpha1.GetAgentEnvironmentResponse, error) {
+	var res v1alpha1.GetAgentEnvironmentResponse
+	if err := c.client.CallUnary(ctx, agentServiceGetAgentEnvironmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) SetAgentEnvironment(ctx context.Context, req *v1alpha1.SetAgentEnvironmentRequest) (*v1alpha1.SetAgentEnvironmentResponse, error) {
+	var res v1alpha1.SetAgentEnvironmentResponse
+	if err := c.client.CallUnary(ctx, agentServiceSetAgentEnvironmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) DecideAgentEnvironmentEntry(ctx context.Context, req *v1alpha1.DecideAgentEnvironmentEntryRequest) (*v1alpha1.DecideAgentEnvironmentEntryResponse, error) {
+	var res v1alpha1.DecideAgentEnvironmentEntryResponse
+	if err := c.client.CallUnary(ctx, agentServiceDecideAgentEnvironmentEntrySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) RevokeAgentEnvironmentEntry(ctx context.Context, req *v1alpha1.RevokeAgentEnvironmentEntryRequest) (*v1alpha1.RevokeAgentEnvironmentEntryResponse, error) {
+	var res v1alpha1.RevokeAgentEnvironmentEntryResponse
+	if err := c.client.CallUnary(ctx, agentServiceRevokeAgentEnvironmentEntrySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -809,6 +938,54 @@ func (h agentServiceHandler) setAgentSandboxResources(ctx context.Context, _ con
 		return err
 	}
 	res, err := h.svc.SetAgentSandboxResources(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) getAgentEnvironment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.GetAgentEnvironmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetAgentEnvironment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) setAgentEnvironment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.SetAgentEnvironmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetAgentEnvironment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) decideAgentEnvironmentEntry(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.DecideAgentEnvironmentEntryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DecideAgentEnvironmentEntry(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) revokeAgentEnvironmentEntry(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.RevokeAgentEnvironmentEntryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevokeAgentEnvironmentEntry(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -30,6 +30,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/cli"
@@ -221,6 +222,10 @@ func serve(ctx context.Context, cfg config) error {
 	if err := catalog.ValidateAllowedHosts(splitHosts(cfg.egressHosts + "," + cfg.allowedHosts)); err != nil {
 		return err
 	}
+	envCeiling, err := agentenv.CeilingFromConfig(cfg.agentEnvAllowed, cfg.agentEnvBlocked, cfg.agentEnvUnrestricted)
+	if err != nil {
+		return err
+	}
 	// One price list for the reconciler and the settler.
 	priceResolver := prices.NewResolver(pricing.Embedded())
 	// One egress policy; the GitHub client (and its derived per-CA clients) dials through it.
@@ -263,6 +268,8 @@ func serve(ctx context.Context, cfg config) error {
 			CheckpointsReadOnly: cfg.checkpointsReadOnly,
 			ToolServers:         cfg.toolServers(),
 			MCPAskURL:           cfg.mcpAskURL,
+			EnvironmentCeiling:  func() agentenv.Ceiling { return envCeiling },
+			EnvironmentTool:     cfg.gatewayMCPURL != "",
 			// repo.read grants (plan item C2): tokens minted with the App key opened from the
 			// connection's stored secret fields.
 			GitHub: reconciler.GitHubApps{

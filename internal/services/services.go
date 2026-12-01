@@ -28,6 +28,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/stateracloud/koinon/internal/agentenv"
+
 	connect "connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -176,6 +178,8 @@ type Options struct {
 	// Server keeps it for the code-host calls it makes itself (connections, bindings) and for
 	// RunScheduleTrigger. Nil means not held.
 	RestoreHold *restorehold.Guard
+	// Environment serves the agent environment RPCs (ADR 0129). Nil: they answer Unimplemented.
+	Environment *agentenv.Service
 }
 
 // Server implements the four services.
@@ -220,6 +224,8 @@ type Server struct {
 	hold *restorehold.Guard
 	// outward is the one switch for outward targets (ADR 0110 decision 5).
 	outward *outward.Service
+	// environment holds the agent environment spec and policy (ADR 0129); nil when not configured.
+	environment *agentenv.Service
 }
 
 // New returns a Server backed by pool.
@@ -253,7 +259,7 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		keys: opts.Keys, scopeSync: opts.ScopeSync, tokens: opts.Tokens, hosts: opts.Hosts, approvals: opts.Approvals, githubLinks: opts.GitHubLinks, catalog: opts.Catalog, mcp: opts.MCP, remoteAgents: opts.RemoteAgents,
 		budgets: budget.New(pool), prices: prices.New(pool, opts.Logger, opts.Prices),
 		agentModels: agentmodel.New(pool, prices.NewResolver(opts.Prices)), agentResources: agentresources.New(pool, sandboxPolicy(opts)), modelCheck: opts.ModelCheck, runNow: opts.RunNow, traces: opts.Traces, leakGuard: orgsettings.NewService(pool),
-		hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
+		environment: opts.Environment, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
 	}
 	if s.dm != nil {
 		s.dm.bind(s)

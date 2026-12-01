@@ -205,6 +205,26 @@ var isolationCases = map[string]isolationCase{
 			return c.agents.SetAgentKeepWarm(ctx, &agentv1alpha1.SetAgentKeepWarmRequest{OrgId: org, AgentId: f.agent.GetId(), KeepWarm: false})
 		},
 	},
+	agentv1alpha1connect.AgentServiceGetAgentEnvironmentProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.GetAgentEnvironment(ctx, &agentv1alpha1.GetAgentEnvironmentRequest{OrgId: org, AgentId: f.agent.GetId()})
+		},
+	},
+	agentv1alpha1connect.AgentServiceSetAgentEnvironmentProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.SetAgentEnvironment(ctx, &agentv1alpha1.SetAgentEnvironmentRequest{OrgId: org, AgentId: f.agent.GetId(), Level: "default"})
+		},
+	},
+	agentv1alpha1connect.AgentServiceDecideAgentEnvironmentEntryProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.DecideAgentEnvironmentEntry(ctx, &agentv1alpha1.DecideAgentEnvironmentEntryRequest{OrgId: org, AgentId: f.agent.GetId(), EntryId: "019a0000-0000-7000-8000-00000000ffff", Approve: true})
+		},
+	},
+	agentv1alpha1connect.AgentServiceRevokeAgentEnvironmentEntryProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.RevokeAgentEnvironmentEntry(ctx, &agentv1alpha1.RevokeAgentEnvironmentEntryRequest{OrgId: org, AgentId: f.agent.GetId(), EntryId: "019a0000-0000-7000-8000-00000000ffff"})
+		},
+	},
 	agentv1alpha1connect.AgentServiceGetAgentSandboxResourcesProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.agents.GetAgentSandboxResources(ctx, &agentv1alpha1.GetAgentSandboxResourcesRequest{OrgId: org, AgentId: f.agent.GetId()})
@@ -1126,6 +1146,11 @@ var isolationExempt = map[string]string{
 		"the gateway's bearer token reaches it (approvalroute_test.go refuses a wrong token before any row is read). " +
 		"The request names an org, but koinon-api reads the agent, server, allowance and tool inside that org itself " +
 		"and refuses a call that does not match them",
+	gatewayv1alpha1connect.GatewayEnvironmentServiceRequestEnvironmentProcedure: "the gateway's environment route (ADR " +
+		"0129, #616); served by internal/gateway/environmentroute on the internal listener, not on this API: only a holder " +
+		"of the gateway's bearer token reaches it (environmentroute_test.go refuses a wrong token before any row is " +
+		"read). The request names an org and an agent, but koinon-api reads both inside that org itself and refuses an " +
+		"agent that is not active",
 }
 
 var _ = Describe("org isolation", func() {

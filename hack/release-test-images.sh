@@ -32,6 +32,9 @@ refs=$(mktemp "${TMPDIR:-/tmp}/release-test-images.XXXXXX") || exit 1
 trap 'rm -f "$refs"' EXIT
 # shellcheck source=hack/push-retry-lib.sh
 . "$root/hack/push-retry-lib.sh"
+# shellcheck source=hack/ko-base-lib.sh
+. "$root/hack/ko-base-lib.sh"
+ko_base_setup
 
 # The fake servers the drills need, one ko image each (cmd/<name>). TestEveryImageTheDrillRequiresIsPublishedOrAllowlisted
 # (test/drill/topology_test.go) checks this list against the drill topology's image fields.

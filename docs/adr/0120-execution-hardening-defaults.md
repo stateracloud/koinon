@@ -10,6 +10,7 @@ relates: ["0042", "0044", "0080", "0110", "0119"]
 # 0120. Execution hardening defaults
 
 - Status: Accepted (decisions D1, D2, D5 and D7 settled by the maintainer on 2026-11-18)
+- Amended by: [0129](0129-agent-environment-requests.md) (agent environment requests and network patterns: gateway routes may match a host pattern; section 2 items 1 and 5)
 - Date: 2026-11-18
 - Area: runtime-sandbox
 - Tags: sandbox, isolation, egress, credentials, security, kubernetes
@@ -616,6 +617,9 @@ it (`no_token`).
      must name the same actor. The gateway refuses a `worker-for-actor` token.
    - The gateway refuses a request that has more than one value of `Koinon-Actor-Token`. Today
      `route.Request` reads only the first value (`Header.Get`, `internal/gateway/route/route.go`).
+     Changed by the [amendment of 2026-12-01](#amendment-2026-12-01-issue-1086-authorization-is-a-second-carrier-of-the-actor-token-on-the-egress-rule):
+     on the egress rule `Authorization` is a second carrier, and `route.TokenOf` refuses more than one value of
+     the header that it reads.
 5. **Koinon's own record names the agent.** The gateway does not trust the token for the org or the agent.
    It finds them in Koinon's record of the actor, for each request:
    - The driver creates the actor in the org's workspace (the atespace, ADR 0002). The actor name is the
@@ -827,6 +831,8 @@ Maintainer decisions of 2026-11-27 (issue #1489, comments 7220445863 and 7221191
   harness client sends its key. The egress listener keeps `Koinon-Actor-Token`: the git and HTTP clients of the guest
   set `Authorization` for the upstream host, and the OpenShell Ed25519 gate uses the same header until #1094. This is
   a deviation from decision 1 of comment 7220445863. Main can change it when #1094 removes the Ed25519 path.
+  Changed by the [amendment of 2026-12-01](#amendment-2026-12-01-issue-1086-authorization-is-a-second-carrier-of-the-actor-token-on-the-egress-rule):
+  the egress rule also replaces `Authorization`, and no client's own `Authorization` reaches the upstream host.
 - **Section 1.2 and 1.3 on Substrate.** The guest gets the fixed public placeholder `koinon-actor-placeholder` in
   `KOINON_MODEL_KEY` (`actortoken.Placeholder`). It is the same in every sandbox and it is not a secret. atenet-egress
   writes over it. The guest holds no gateway key.
@@ -1162,3 +1168,51 @@ transition exception.
 - **Restore drill.** The restore drill (ADR 0109) runs on Substrate with two kind clusters, each with its own
   Substrate, because one Substrate has one Koinon install (#1558; amendment of 2026-11-30 in ADR 0109). Nothing of
   the removal stays open for it.
+
+## Amendment (2026-12-01, issue #1086): Authorization is a second carrier of the actor token on the egress rule
+
+Maintainer decision of 2026-12-01 (issue #1086), after an independent security review of the change (verdict: ship
+with fixes; no token leak and no identity that the guest chooses). This amendment changes "The header" of the #1489
+amendment and the token-header item 4 of the #1386 amendment, for the egress listener only.
+
+- **Fact.** npm, pip and uv cannot set a header of their own. npm sends its `_authToken` as `Authorization: Bearer`,
+  and pip and uv send the password of the index URL as `Authorization: Basic`. With `Koinon-Actor-Token` as the only
+  carrier, these clients cannot reach the registry route of the egress listener. The guest must not hold a token
+  (section 1.1), so the guest cannot put a JWT in the header itself.
+- **The second carrier.** The driver's egress rule has two `replace_headers` entries, both with `actor_jwt` and the
+  audience `koinon-gateway-egress`: `Koinon-Actor-Token` (no prefix) and `Authorization` (prefix `Bearer `)
+  (`GatewayRoute.AlsoAuthorization`, `EgressRoute`, `internal/execution/substrate/egresspolicy.go`). Substrate
+  replaces the whole `Authorization` header, whatever its scheme, so a basic header from pip or uv reaches the gateway
+  as `Bearer <JWT>`. `ValidateGatewayRoutes` refuses `AlsoAuthorization` on a route whose header is `Authorization`.
+- **The egress rule only.** The model and MCP rules do not change: each has one `replace_headers` entry,
+  `Authorization` with the audience of its own listener. No rule except the egress rule replaces
+  `Koinon-Actor-Token`. A host that no gateway rule names gets no replacement. A JWT for the egress audience is
+  refused on the model and MCP listeners (#1489).
+- **Token-header precedence.** `route.TokenOf` (`internal/gateway/route/route.go`) reads `Koinon-Actor-Token`
+  first. Only when that header is absent does it read the bearer of `Authorization`. When the guest sends both,
+  Substrate replaces both with a JWT of the same actor and audience, so the guest cannot choose between two
+  identities. An `Authorization` of another scheme is no token.
+- **A repeated header is refused.** More than one value of the header that `TokenOf` reads makes the request a
+  repeated token, and the gateway refuses it with 401 `bad_token`. It chooses no value. Spec (b4) of the escape suite
+  records what Substrate does with two `Authorization` values: it refuses them or replaces them with one minted
+  value, and the spec accepts only these two results.
+- **Nothing of the guest goes upstream.** The gateway removes `Koinon-Actor-Token`, `Authorization`,
+  `Proxy-Authorization` and `Cookie` (and `Proxy-Connection` and `X-Real-Ip`) before it sends a request upstream
+  (`guestOnly`, `internal/gateway/egress/egress.go`). It adds the upstream credential itself, from the route
+  (#1086 part C). So a client's own `Authorization` for the upstream host does not survive: Substrate overwrites it
+  on the egress rule, and the gateway removes it. This replaces the reason of the #1489 amendment ("the git and HTTP
+  clients of the guest set `Authorization` for the upstream host"), which is not true after #1086 part C.
+- **The plugin-install grant.** The reconciler gives the egress listener to an agent with a code-host grant, and
+  also to an agent whose version turns plugin installs on (`agentconfig.Config.PluginInstallsOn`, the one predicate
+  that also makes the reconciler write the registry route and koinon-agentd write `/sandbox/.npmrc`). Without a
+  code-host grant, that agent's only route on the listener is the registry route, and it keeps the listener for the
+  whole run. This is by design: the gateway's route table, not the listener grant, limits what the actor reaches.
+- **Clients.** The header that each client carries, and its configuration in the guest, are in
+  [docs/dev/egress-clients.md](../dev/egress-clients.md).
+- **Proof.** Unit: `internal/gateway/route/tokenof_test.go`, `internal/gateway/egress/egress_test.go` (both headers:
+  the token header wins and neither header goes upstream; two `Authorization` values are refused) and
+  `internal/execution/substrate/actortoken_effect_test.go`. Live (escape suite, `test/escape/substrate_identity_test.go`):
+  (b2) a bearer or basic `Authorization` is replaced, (b3) a forged JWT in `Authorization` is replaced, (b4) two
+  `Authorization` values, (b5) both headers: the token header wins and the upstream gets neither, (j) the model and
+  MCP rules put a JWT of their own audience in `Authorization` and leave `Koinon-Actor-Token` alone, and a host with
+  no gateway rule gets no replacement.

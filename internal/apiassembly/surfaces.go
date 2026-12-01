@@ -11,6 +11,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/a2aedge"
 	"github.com/stateracloud/koinon/internal/adminapi"
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/api"
 	"github.com/stateracloud/koinon/internal/approvals"
 	"github.com/stateracloud/koinon/internal/catalog"
@@ -42,14 +43,16 @@ type Assembly struct {
 
 	Admin     *adminapi.Server
 	Approvals *approvals.Service
-	Tokens    *tokens.Service
-	Catalog   *catalog.Service
-	MCP       *mcpservers.Service
-	Traces    *tracedest.Service
-	Scope     *scopesync.Syncer
-	Hold      *restorehold.Guard
-	Hosts     *codehost.Registry
-	URLPolicy catalog.URLPolicy
+	// Environment decides the environment requests of agents (ADR 0129).
+	Environment agentenv.Service
+	Tokens      *tokens.Service
+	Catalog     *catalog.Service
+	MCP         *mcpservers.Service
+	Traces      *tracedest.Service
+	Scope       *scopesync.Syncer
+	Hold        *restorehold.Guard
+	Hosts       *codehost.Registry
+	URLPolicy   catalog.URLPolicy
 	// Opener opens connection secrets; nil without a keyring.
 	Opener connections.Opener
 
@@ -70,7 +73,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	}
 	links := githublink.New(out.Pool, githublink.Options{Keys: d.opener, Hosts: d.hosts, PublicURL: set.PublicURL, Auth: pre.Auth, Logger: out.Logger})
 	svc := services.New(out.Pool, services.Options{
-		SandboxResources: &set.SandboxResources, ScopeSync: scopeSync, ModelCheck: d.echo, Traces: d.traces, RestoreHold: d.hold,
+		SandboxResources: &set.SandboxResources, ScopeSync: scopeSync, ModelCheck: d.echo, Traces: d.traces, RestoreHold: d.hold, Environment: &d.env,
 		Hub: pre.Hub, WatchPollInterval: set.WatchPoll, WatchHeartbeatInterval: set.WatchHeartbeat, WatchCancelGrace: set.WatchCancelGrace, Keys: d.keys, Tokens: d.tokens, Hosts: d.hosts, Approvals: d.approvals, GitHubLinks: links, Catalog: d.catalog, MCP: d.mcp, RemoteAgents: d.remoteAgents, Notifier: pre.Notifier, DirectMessages: pre.DirectMessages, RunNow: pre.RunNow, URLPolicy: d.urlPolicy, Prices: pricing.Embedded(), Logger: out.Logger,
 	})
 	pool, kube := out.Pool, out.Kube
@@ -107,7 +110,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		return nil, err
 	}
 	return &Assembly{
-		Handler: handler, Server: svc, Admin: admin, Approvals: d.approvals, Tokens: d.tokens, Catalog: d.catalog, MCP: d.mcp,
+		Handler: handler, Server: svc, Admin: admin, Approvals: d.approvals, Environment: d.env, Tokens: d.tokens, Catalog: d.catalog, MCP: d.mcp,
 		Traces: d.traces, Scope: d.scope, Hold: d.hold, Hosts: d.hosts, URLPolicy: d.urlPolicy, Opener: d.opener,
 		Guard: d.guard, GuardMetrics: d.guardMetrics, Ask: d.ask, ExecuteAllowed: d.executeAllowed,
 	}, nil

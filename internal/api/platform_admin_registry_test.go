@@ -61,17 +61,18 @@ var platformConditionalCalls = map[string][]func(ctx context.Context, c *client,
 // reason. An RPC that takes no org-owned input (isolationExempt) is either platform-scope (in
 // services.PlatformAdminRPCs) or listed here, so a new install-wide RPC must choose one.
 var installWideNotPlatform = map[string]string{
-	ticketv1alpha1connect.TicketServiceCreateTicketProcedure:               removedTicketReason,
-	ticketv1alpha1connect.TicketServiceListTicketsProcedure:                removedTicketReason,
-	ticketv1alpha1connect.TicketServiceGetTicketProcedure:                  removedTicketReason,
-	ticketv1alpha1connect.TicketServiceAppendMessageProcedure:              removedTicketReason,
-	ticketv1alpha1connect.TicketServiceMoveTicketProcedure:                 removedTicketReason,
-	authv1alpha1connect.AuthServiceWhoAmIProcedure:                         "every signed-in user reads their own session",
-	authv1alpha1connect.AuthServiceChangePasswordProcedure:                 "every signed-in user changes their own password",
-	connectionv1alpha1connect.ConnectionServiceListConnectorTypesProcedure: "every signed-in user reads the connector types",
-	gatewayv1alpha1connect.GatewayStateServiceStreamStateProcedure:         "only the gateway's bearer token reaches it, not a user",
-	gatewayv1alpha1connect.GatewayStateServiceAckRevisionProcedure:         "only the gateway's bearer token reaches it, not a user",
-	gatewayv1alpha1connect.GatewayApprovalServiceRequestApprovalProcedure:  "only the gateway's bearer token reaches it, not a user",
+	ticketv1alpha1connect.TicketServiceCreateTicketProcedure:                    removedTicketReason,
+	ticketv1alpha1connect.TicketServiceListTicketsProcedure:                     removedTicketReason,
+	ticketv1alpha1connect.TicketServiceGetTicketProcedure:                       removedTicketReason,
+	ticketv1alpha1connect.TicketServiceAppendMessageProcedure:                   removedTicketReason,
+	ticketv1alpha1connect.TicketServiceMoveTicketProcedure:                      removedTicketReason,
+	authv1alpha1connect.AuthServiceWhoAmIProcedure:                              "every signed-in user reads their own session",
+	authv1alpha1connect.AuthServiceChangePasswordProcedure:                      "every signed-in user changes their own password",
+	connectionv1alpha1connect.ConnectionServiceListConnectorTypesProcedure:      "every signed-in user reads the connector types",
+	gatewayv1alpha1connect.GatewayStateServiceStreamStateProcedure:              "only the gateway's bearer token reaches it, not a user",
+	gatewayv1alpha1connect.GatewayStateServiceAckRevisionProcedure:              "only the gateway's bearer token reaches it, not a user",
+	gatewayv1alpha1connect.GatewayApprovalServiceRequestApprovalProcedure:       "only the gateway's bearer token reaches it, not a user",
+	gatewayv1alpha1connect.GatewayEnvironmentServiceRequestEnvironmentProcedure: "only the gateway's bearer token reaches it, not a user",
 }
 
 // cc is a generic Connect client for c's session.

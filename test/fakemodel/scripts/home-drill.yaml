@@ -38,7 +38,9 @@ turns:
     toolCalls:
       - name: bash
         arguments:
-          command: "echo home-drill-marker-$(test -f /sandbox/work/home-drill-marker.txt && echo found || echo missing)"
+          # The second echo checks the replay of the agent environment (issue #616): DRILL_ENV_MARK and the file that
+          # the setup step writes into /tmp.
+          command: "echo home-drill-marker-$(test -f /sandbox/work/home-drill-marker.txt && echo found || echo missing); echo home-drill-env-$(test \"$DRILL_ENV_MARK\" = set && test -f /tmp/home-drill-setup.txt && echo replayed || echo absent)"
           description: "read the home drill marker"
     usage:
       inputTokens: 110

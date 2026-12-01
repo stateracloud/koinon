@@ -285,4 +285,11 @@ message EgressRoute {
   bool deny = 13;
   // credential is the name of the secret the gateway attaches. Empty means none.
   string credential = 14;
+  // host_pattern is "*.example.com" or "*" instead of host (ADR 0129). It needs org and agent, takes port
+  // 443 and carries no credential.
+  string host_pattern = 15;
+  // block makes the route an entry of the platform block list of agent environments (ADR 0129 decisions 3
+  // and 5): it names host or host_pattern only and refuses every request to a matching host before any host
+  // pattern route is consulted. It does not refuse a request that an exact-host route serves.
+  bool block = 16;
 }

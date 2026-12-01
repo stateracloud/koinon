@@ -42,6 +42,9 @@ networkPolicy:
               kubernetes.io/metadata.name: koinon-e2e-fakes
       ports:
         - port: 8080
+        # The fake public host (fakes.yaml, fakepublic): kube-proxy sends the connection to its external IP to
+        # this port of the pod. It is not in egress.allowedInternalHosts: the gateway reaches it as a public host.
+        - port: 8443
 
 github:
   apiUrl: http://fakegithub.koinon-e2e-fakes.svc:8080
@@ -102,3 +105,8 @@ harnesses:
       repository: sandbox
       tag: ""
       digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# The agent environment story (test/e2e/environment_story_test.go, ADR 0129) asks for "*" through
+# environment_request, which a human then approves: the platform must enable "*" for that.
+agentEnvironment:
+  unrestrictedEnabled: true

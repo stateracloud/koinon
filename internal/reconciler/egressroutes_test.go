@@ -13,7 +13,6 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/route"
-	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/testing/fakeactor"
 	"github.com/stateracloud/koinon/templates"
@@ -142,13 +141,5 @@ var _ = Describe("The org egress routes of an agent (#1086 part B)", func() {
 	It("refuses an incomplete agent ref", func() {
 		_, err := reconciler.EgressRoutes(gateway.AgentRef{Org: "acme"}, nil, true)
 		Expect(err).To(HaveOccurred())
-	})
-
-	It("turns plugin installs on only for a harness with the option", func() {
-		on := agentconfig.Config{}
-		on.Harness.PluginInstalls = true
-		Expect(reconciler.PluginInstallsOn(on, harness.OpenCode)).To(BeTrue())
-		Expect(reconciler.PluginInstallsOn(agentconfig.Config{}, harness.OpenCode)).To(BeFalse())
-		Expect(reconciler.PluginInstallsOn(on, "no-such-harness")).To(BeFalse())
 	})
 })

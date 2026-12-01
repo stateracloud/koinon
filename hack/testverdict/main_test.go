@@ -57,7 +57,7 @@ var _ = Describe("judge", func() {
 	It("is partial but not incomplete when only an opt-in requirement skipped", func() {
 		r := judge("pkg", report(true,
 			spec(types.NodeTypeIt, types.SpecStatePassed, ""),
-			spec(types.NodeTypeIt, types.SpecStateSkipped, "koinon:requires=openshell: not set"),
+			spec(types.NodeTypeIt, types.SpecStateSkipped, "koinon:requires=kind: not set"),
 		), "", "docker,git,helm")
 		Expect(r.verdict).To(Equal(partial))
 		Expect(r.incomplete).To(BeFalse())
@@ -166,12 +166,12 @@ var _ = Describe("summarize", func() {
 		var out bytes.Buffer
 		results := []result{
 			{dir: "a", verdict: pass, passed: 3},
-			{dir: "b", verdict: partial, passed: 1, requires: []string{"openshell"}},
+			{dir: "b", verdict: partial, passed: 1, requires: []string{"kind"}},
 			{dir: "c", verdict: skipped, requires: []string{"e2e"}},
 		}
 		Expect(summarize(&out, "go-test", results)).To(Equal(0))
 		Expect(out.String()).To(ContainSubstring("opt-in suites not run here: c (e2e)"))
-		Expect(out.String()).To(ContainSubstring("partly run here (the specs that need them skipped): b (openshell)"))
+		Expect(out.String()).To(ContainSubstring("partly run here (the specs that need them skipped): b (kind)"))
 		Expect(out.String()).NotTo(ContainSubstring("NOT PASSED"))
 		Expect(out.String()).To(ContainSubstring("go-test verdict: ok:"))
 	})
@@ -212,10 +212,10 @@ var _ = Describe("summarize, opt-in", func() {
 		var out bytes.Buffer
 		r := judge("a", report(true,
 			spec(types.NodeTypeIt, types.SpecStatePassed, ""),
-			spec(types.NodeTypeIt, types.SpecStateSkipped, "koinon:requires=openshell: not set"),
+			spec(types.NodeTypeIt, types.SpecStateSkipped, "koinon:requires=kind: not set"),
 		), "", "docker,git,helm")
 		Expect(summarize(&out, "go-test", []result{r})).To(Equal(0))
-		Expect(out.String()).To(ContainSubstring("opt-in suites partly run here (the specs that need them skipped): a (openshell)"))
+		Expect(out.String()).To(ContainSubstring("opt-in suites partly run here (the specs that need them skipped): a (kind)"))
 		Expect(out.String()).NotTo(ContainSubstring("not run here"))
 	})
 })

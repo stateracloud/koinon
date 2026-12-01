@@ -211,7 +211,10 @@ type Config struct {
 	ToolServers map[string]string
 	// MCPAskURL is the base URL of the approval-gated MCP tool proxy; empty offers no ask-tier tools.
 	MCPAskURL string
-	Logger    *slog.Logger
+	// EnvironmentTool adds the built-in target of environment_request and grants it to every active agent
+	// (ADR 0129 decision 4). Only koinon-gateway serves it.
+	EnvironmentTool bool
+	Logger          *slog.Logger
 }
 
 // Probe is one MCP server the prober lists once the state naming it is applied.
@@ -341,6 +344,9 @@ func (p *Planner) Begin(in Input) *Draft {
 		if len(a.Tools) > 0 {
 			tools[a.Ref] = a.Tools
 		}
+		if p.cfg.EnvironmentTool && a.Active && a.Key.ID != "" {
+			tools[a.Ref] = append(slices.Clone(tools[a.Ref]), gateway.ToolGrant{Target: gateway.EnvironmentTarget, Tools: []string{gateway.EnvironmentToolRequest}})
+		}
 		if a.Active {
 			egress = append(egress, a.Egress...)
 			if a.Actor != nil {
@@ -357,7 +363,11 @@ func (p *Planner) Begin(in Input) *Draft {
 	if len(in.Providers) == 0 {
 		providers = nil
 	}
-	d.state = gateway.State{Keys: keys, Providers: providers, MCP: p.toolTargets(), Tools: tools}
+	targets := p.toolTargets()
+	if p.cfg.EnvironmentTool {
+		targets = append(targets, gateway.MCPTarget{Name: gateway.EnvironmentTarget, Builtin: gateway.BuiltinEnvironment})
+	}
+	d.state = gateway.State{Keys: keys, Providers: providers, MCP: targets, Tools: tools}
 	d.state.EgressRoutes = egress
 	d.state.EgressActors = actors
 	p.warnUnpriced(d.state)

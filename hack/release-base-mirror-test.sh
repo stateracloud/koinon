@@ -38,7 +38,7 @@ run() { # prints the exit code; stdout in $tmp/stdout, stderr in $tmp/err
 	echo "$rc"
 }
 
-pinned=$(grep -oE 'gcr\.io/distroless/static:nonroot@sha256:[0-9a-f]{64}' "$here/../.goreleaser.yaml" | head -1)
+pinned=$("$here/ko-config.sh" --kos-base)
 digest=${pinned#*@}
 
 check "a clean copy succeeds" "$(run)" 0

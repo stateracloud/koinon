@@ -192,6 +192,9 @@ type runner struct {
 	// sandboxID is the driver ID of the sandbox the run uses (the home generation is the
 	// home's lineage and outlives sandboxes restored from checkpoints).
 	sandboxID string
+	// envNotice is the notice of a failed environment replay in this sandbox (environment.go); empty
+	// when the replay worked or had nothing to do.
+	envNotice string
 
 	// sum is the summary prompt in progress (summary.go), nil otherwise.
 	sumMu sync.Mutex
@@ -518,6 +521,13 @@ func (r *runner) execute(ctx context.Context) error {
 		return &failure{reason: err.Error()}
 	}
 	cmd = append(cmd, harnessArgs(agent.Harness, vc)...)
+	// The agent's environment (ADR 0129): its variables and the package manager settings go into the
+	// harness's environment; the setup replays below, once the gateway serves the agent.
+	genv, err := r.loadEnvironment(fctx, agent)
+	if err != nil {
+		return r.execErr(ctx, "read the agent environment", err)
+	}
+	cmd = withEnvironment(cmd, genv.Vars)
 	r.vcfg = vc
 	r.harness = agent.Harness
 	r.taint.setMCPPrefix(mcpToolPrefix(agent.Harness))
@@ -630,6 +640,11 @@ func (r *runner) execute(ctx context.Context) error {
 	if err := r.writeGitConfig(fctx, workspace, sandbox); err != nil {
 		return r.execErr(ctx, "write the git configuration", err)
 	}
+	if r.egressNPM(agent.Harness, vc) {
+		if err := r.writeNPMConfig(fctx, workspace, sandbox); err != nil {
+			return r.execErr(ctx, "write the npm configuration", err)
+		}
+	}
 	if r.egress || r.p.cfg.ActorIdentityOutside {
 		// The agent clones through koinon-gateway: its forge credential must be served first. Every model,
 		// MCP and egress call carries the actor JWT, and koinon-gateway knows the actor only from the State
@@ -639,6 +654,12 @@ func (r *runner) execute(ctx context.Context) error {
 			return r.execErr(ctx, "wait for koinon-gateway to serve the agent", err)
 		}
 	}
+
+	envNotice, err := r.replay(fctx, workspace, sandbox, cwd, genv)
+	if err != nil {
+		return r.execErr(ctx, "replay the agent environment", err)
+	}
+	r.envNotice = envNotice
 
 	var stderr tail
 	proc, err := r.p.backend.Exec(ctx, workspace, sandbox, execution.ExecRequest{
@@ -1011,6 +1032,10 @@ func (r *runner) prompt(ctx context.Context, task store.Task, loaded, reset, res
 		if notice, err = r.mcpNotice(ctx); err != nil {
 			return "", 0, err
 		}
+	}
+	if r.envNotice != "" {
+		// A failed environment replay opens the prompt of every kind of turn (environment.go).
+		notice = strings.TrimSpace(r.envNotice + "\n\n" + notice)
 	}
 	if restart {
 		return r.handoffPrompt(ctx, task, outcomes, notice)

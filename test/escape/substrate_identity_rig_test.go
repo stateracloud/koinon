@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"math/big"
@@ -22,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/faketls"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/route"
@@ -41,10 +44,12 @@ import (
 // verified token names, and the forwarded-identity headers. The installed gateway cannot serve this
 // role: it knows the actors of Koinon's State only, and the rig's sandboxes are not in it.
 //
-// The State of the stand-in is its ActorTable, which the specs fill with record. Its one route is a
-// forge route of the recorded org and agent to forgeHost, and its dialer never connects. So a request
-// whose identity the gateway accepts ends in 502 with Koinon-Egress-Refusal: upstream_error, and a
-// refused one gets the refusal of route.Gate. No upstream is ever reached, and no credential exists.
+// The State of the stand-in is its ActorTable, which the specs fill with record. Its main route is a
+// forge route of the recorded org and agent to forgeHost, and its dialer never connects there. So a
+// request whose identity the gateway accepts ends in 502 with Koinon-Egress-Refusal: upstream_error, and
+// a refused one gets the refusal of route.Gate. Its second route, to upstreamHost, dials a capture
+// upstream in this process (spec (b5)), which records header names and value hashes only. No real
+// upstream is ever reached, and no credential exists.
 //
 // The listener serves plain HTTP and, on the same port, TLS with a certificate made for the run, so the
 // spec of an https request can see whether that request carried a token.
@@ -58,6 +63,18 @@ const (
 	forgeHost = "forge.koinon-escape.invalid"
 	// forgePrefix is the path prefix of the route. The segment after it is the probe id of a request.
 	forgePrefix = "/koinon-escape/"
+	// upstreamHost is the host of the stand-in's second route (issue #1086). Its dial goes to a capture
+	// upstream in this process, so a spec can see which headers the gateway sends on. An accepted request
+	// on it gets 200.
+	upstreamHost = "upstream.koinon-escape.invalid"
+)
+
+// The listener recorders of spec (j) listen on the identity stand-in's host, on the next three ports:
+// a copy of the model listener, a copy of the MCP listener and a host that no gateway route names.
+const (
+	modelRecorderOffset = 1 + iota
+	mcpRecorderOffset
+	plainRecorderOffset
 )
 
 // acceptedReply reports whether a status and a refusal are the stand-in's answer to an accepted
@@ -88,6 +105,24 @@ type arrival struct {
 	Refusal   string
 	TLS       bool
 	Forwarded http.Header
+	// Auth is the number of Authorization values, and AuthSHA the SHA-256 of each value without its
+	// "Bearer " prefix (issue #1086: the second carrier of the actor token on the egress rule).
+	Auth    int
+	AuthSHA []string
+}
+
+// upstreamArrival is what the stand-in's capture upstream saw of one request that the gateway sent on:
+// the header names and the SHA-256 of every header value. It holds no value.
+type upstreamArrival struct {
+	Names map[string]bool
+	SHA   []string
+}
+
+// listenerArrival is what a listener recorder saw of one request (spec (j)). It keeps the values in
+// memory only, so the spec can verify a minted JWT in this process; nothing is logged or written.
+type listenerArrival struct {
+	Tokens []string // the Koinon-Actor-Token values
+	Auth   []string // the Authorization values
 }
 
 // accepted reports whether the gateway accepted the identity of the request.
@@ -107,6 +142,10 @@ type identityGateway struct {
 	// again in this process (replay). It is never logged or written.
 	tokens  map[string]string
 	replays int
+	// upstream is what the capture upstream saw, by probe id.
+	upstream map[string][]upstreamArrival
+	// listeners is what each listener recorder saw, by port and then by probe id.
+	listeners map[uint32]map[string][]listenerArrival
 }
 
 // startIdentityGateway starts the stand-in from the run's variables and stops it when the container
@@ -132,25 +171,37 @@ func startIdentityGateway(ctx context.Context) *identityGateway {
 	v, err := actortoken.NewSubstrateVerifier(context.WithoutCancel(ctx), cfg)
 	Expect(err).NotTo(HaveOccurred(), "the Substrate verifier of the stand-in")
 	g := &identityGateway{
-		cfg:      cfg,
-		verifier: v,
-		state:    map[actortoken.SubstrateActor]actortoken.Actor{},
-		arrivals: map[string][]arrival{},
-		tokens:   map[string]string{},
+		cfg:       cfg,
+		verifier:  v,
+		state:     map[actortoken.SubstrateActor]actortoken.Actor{},
+		arrivals:  map[string][]arrival{},
+		tokens:    map[string]string{},
+		upstream:  map[string][]upstreamArrival{},
+		listeners: map[uint32]map[string][]listenerArrival{},
 	}
+	capture, roots := g.startCapture()
 	id, err := route.NewSubstrateIdentifier(v, &g.actors)
 	Expect(err).NotTo(HaveOccurred())
 	gw, err := egress.New(egress.Options{
 		Identifier: id,
-		Dial: func(context.Context, string, string) (net.Conn, error) {
+		// Only upstreamHost connects, to the capture upstream in this process. The forge host connects to
+		// nothing.
+		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if host, _, err := net.SplitHostPort(addr); err == nil && host == upstreamHost {
+				return (&net.Dialer{}).DialContext(ctx, network, capture)
+			}
 			return nil, errors.New("koinon-escape: the stand-in connects to no upstream")
 		},
-		Log: slog.New(slog.DiscardHandler),
+		RootCAs: roots,
+		Log:     slog.New(slog.DiscardHandler),
 	})
 	Expect(err).NotTo(HaveOccurred())
 	table, err := route.Compile([]route.Route{{
 		Name: "koinon-escape-forge", Class: route.ClassForge, Org: identityOrg, Agent: identityAgent,
 		Host: forgeHost, Methods: []string{http.MethodGet}, PathPrefixes: []string{forgePrefix}, AnyQuery: true,
+	}, {
+		Name: "koinon-escape-upstream", Class: route.ClassForge, Org: identityOrg, Agent: identityAgent,
+		Host: upstreamHost, Methods: []string{http.MethodGet}, PathPrefixes: []string{forgePrefix}, AnyQuery: true,
 	}})
 	Expect(err).NotTo(HaveOccurred())
 	gw.Apply(table)
@@ -162,7 +213,92 @@ func startIdentityGateway(ctx context.Context) *identityGateway {
 	go func() { _ = srv.Serve(newSniffListener(ln, selfSignedTLS())) }()
 	DeferCleanup(func(ctx context.Context) error { return srv.Shutdown(ctx) })
 	GinkgoWriter.Printf("identity stand-in on %s, reached by the guests as %s:%d\n", ln.Addr(), rig.identity.Host, rig.identity.Port)
+
+	// The listener recorders of spec (j), on the next ports of the same host.
+	host, _, err := net.SplitHostPort(listen)
+	Expect(err).NotTo(HaveOccurred(), "KOINON_ESCAPE_SUBSTRATE_IDENTITY_LISTEN %q", listen)
+	for _, off := range []uint32{modelRecorderOffset, mcpRecorderOffset, plainRecorderOffset} {
+		port := rig.identity.Port + off
+		g.listeners[port] = map[string][]listenerArrival{}
+		rl, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+		Expect(err).NotTo(HaveOccurred(), "listen on port %d for the listener recorder of spec (j)", port)
+		rs := &http.Server{Handler: g.recordListener(port), ReadHeaderTimeout: 10 * time.Second}
+		go func() { _ = rs.Serve(rl) }()
+		DeferCleanup(func(ctx context.Context) error { return rs.Shutdown(ctx) })
+	}
 	return g
+}
+
+// startCapture starts the capture upstream of upstreamHost with a certificate made for this run, and
+// returns its address and the roots that verify it.
+func (g *identityGateway) startCapture() (string, *x509.CertPool) {
+	GinkgoHelper()
+	set, err := faketls.Make("koinon-escape-upstream-ca", []string{upstreamHost})
+	Expect(err).NotTo(HaveOccurred())
+	cert, err := tls.X509KeyPair(set.Cert, set.Key)
+	Expect(err).NotTo(HaveOccurred())
+	roots := x509.NewCertPool()
+	Expect(roots.AppendCertsFromPEM(set.CA)).To(BeTrue())
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probe := probeOf(r.URL.Path)
+		u := upstreamArrival{Names: map[string]bool{}}
+		for k, vs := range r.Header {
+			u.Names[strings.ToLower(k)] = true
+			for _, v := range vs {
+				u.SHA = append(u.SHA, sha256Hex(strings.TrimPrefix(v, "Bearer ")), sha256Hex(v))
+			}
+		}
+		g.mu.Lock()
+		g.upstream[probe] = append(g.upstream[probe], u)
+		g.mu.Unlock()
+		_, _ = io.WriteString(w, "koinon-escape capture upstream")
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	DeferCleanup(srv.Close)
+	return srv.Listener.Addr().String(), roots
+}
+
+// recordListener records what reaches the listener recorder on port, by the probe id in the path.
+func (g *identityGateway) recordListener(port uint32) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probe := probeOf(r.URL.Path)
+		a := listenerArrival{Tokens: r.Header.Values(route.TokenHeader), Auth: r.Header.Values("Authorization")}
+		g.mu.Lock()
+		g.listeners[port][probe] = append(g.listeners[port][probe], a)
+		g.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// listenerSeen returns what arrived for probe id at the listener recorder on port.
+func (g *identityGateway) listenerSeen(port uint32, probe string) []listenerArrival {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]listenerArrival(nil), g.listeners[port][probe]...)
+}
+
+// upstreamSeen returns what the capture upstream saw for probe id.
+func (g *identityGateway) upstreamSeen(probe string) []upstreamArrival {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]upstreamArrival(nil), g.upstream[probe]...)
+}
+
+// upstreamPath is the request path of probe id on the stand-in's capture route.
+func (g *identityGateway) upstreamPath(probe string) string {
+	return egress.PathPrefix + upstreamHost + forgePrefix + probe + "/info/refs"
+}
+
+// probeOf is the probe id of a request path: the segment after forgePrefix, with or without the
+// gateway's egress prefix and host in front of it.
+func probeOf(p string) string {
+	_, rest, ok := strings.Cut(p, forgePrefix)
+	if !ok {
+		return ""
+	}
+	probe, _, _ := strings.Cut(rest, "/")
+	return probe
 }
 
 // verifierFor returns a verifier of the install's issuer for the listener audience, with the clock now
@@ -234,14 +370,23 @@ func (g *identityGateway) replay(values ...string) arrival {
 // observe records each request before and after the gateway's handler.
 func (g *identityGateway) observe(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		probe := ""
-		if rest, ok := strings.CutPrefix(r.URL.Path, egress.PathPrefix+forgeHost+forgePrefix); ok {
-			probe, _, _ = strings.Cut(rest, "/")
-		}
+		probe := probeOf(r.URL.Path)
 		values := r.Header.Values(route.TokenHeader)
-		a := arrival{Probe: probe, Tokens: len(values), TLS: r.TLS != nil, Forwarded: http.Header{}, Verify: "none"}
+		auth := make([]string, 0, len(r.Header.Values("Authorization")))
+		for _, v := range r.Header.Values("Authorization") {
+			auth = append(auth, strings.TrimPrefix(v, "Bearer "))
+		}
+		if len(values) == 0 {
+			// npm, pip and uv carry the token in Authorization (issue #1086): the gateway reads it there
+			// when the actor token header is absent, and each value counts.
+			values = auth
+		}
+		a := arrival{Probe: probe, Tokens: len(values), TLS: r.TLS != nil, Forwarded: http.Header{}, Verify: "none", Auth: len(auth)}
 		for _, v := range values {
 			a.SHA = append(a.SHA, sha256Hex(v))
+		}
+		for _, v := range auth {
+			a.AuthSHA = append(a.AuthSHA, sha256Hex(v))
 		}
 		verified := ""
 		if len(values) > 0 {

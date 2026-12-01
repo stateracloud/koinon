@@ -3,12 +3,14 @@
 package agentd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
 	"github.com/stateracloud/koinon/connectors"
+	"github.com/stateracloud/koinon/internal/agentconfig"
 	"github.com/stateracloud/koinon/internal/codehost"
 )
 
@@ -31,6 +33,38 @@ func (r *runner) egressGit(h codeHost) bool {
 // egressGitConfig is what the guest's git configuration adds for the gateway.
 func (r *runner) egressGitConfig(loc connectors.Location) []byte {
 	return codehost.EgressPlaceholderGitConfig(r.p.cfg.EgressURL, loc)
+}
+
+// writeNPMScript replaces $2 with stdin in one rename, in the home $1, unless $2 exists and is not ours: the
+// agent's own .npmrc is never replaced.
+const writeNPMScript = `# ` + codehost.NPMScriptMarker + `
+if [ -e "$2" ] && [ "$(head -c 11 -- "$2")" != "# koinon-np" ]; then echo "kept: $2 is not written by koinon-agentd" >&2; exit 0; fi
+umask 077 && t=$(mktemp "$1/.npmrc.XXXXXX") && cat > "$t" && mv -f -- "$t" "$2"`
+
+// egressNPM reports whether npm of a run goes through the gateway: the install has an egress listener and the
+// agent's version turns plugin installs on, which is also what makes the reconciler write its registry route
+// (agentconfig.Config.PluginInstallsOn, the one predicate both use). Without a route the gateway would refuse
+// npm, so no file is written.
+func (r *runner) egressNPM(harnessName string, vc agentconfig.Config) bool {
+	return r.p.cfg.EgressURL != "" && vc.PluginInstallsOn(harnessName)
+}
+
+// writeNPMConfig writes npm's user configuration for the registry route into the sandbox's home. Other
+// package clients (pip, uv, curl) need a registry route first (issue #616): their configuration and the
+// way they carry the placeholder are in docs/dev/egress-clients.md, and the rule for the Authorization
+// header is ADR 0120, "Amendment (2026-12-01, issue #1086): Authorization is a second carrier of the actor
+// token on the egress rule".
+func (r *runner) writeNPMConfig(ctx context.Context, workspace, sandbox string) error {
+	cfg := codehost.EgressNPMConfig(r.p.cfg.EgressURL, codehost.NPMRegistryHost)
+	_, code, stderr, err := r.sandboxExec(ctx, workspace, sandbox,
+		[]string{"/bin/sh", "-c", writeNPMScript, "sh", "/sandbox", codehost.SandboxNPMConfig}, cfg)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return &failure{reason: fmt.Sprintf("write the npm configuration to %s: exit %d: %s", codehost.SandboxNPMConfig, code, strings.TrimSpace(stderr))}
+	}
+	return nil
 }
 
 // checkEgress checks the egress setting: the URL is a plain http base that holds nothing a guest must not

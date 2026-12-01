@@ -120,12 +120,20 @@ verify() {
 	done
 }
 
+# snapshot_epoch <YYYYMMDDTHHMMSSZ>: the Unix time of a snapshot ID, with GNU date (Linux) or BSD date (macOS).
+snapshot_epoch() {
+	local s=$1
+	date -u -d "${s:0:4}-${s:4:2}-${s:6:2}T${s:9:2}:${s:11:2}:${s:13:2}Z" +%s 2>/dev/null ||
+		date -u -j -f '%Y%m%dT%H%M%SZ' "$s" +%s 2>/dev/null
+}
+
 # build_one <target> <repo> <push> <platform>: prints the digest.
 build_one() {
 	local target=$1 repo=$2 push=$3 platform=$4 snap epoch meta out
 	snap=$(snapshot)
 	# The snapshot's own time is the timestamp of every file (rewrite-timestamp), so a rebuild gives the same bytes.
-	epoch=$(date -u -d "${snap:0:4}-${snap:4:2}-${snap:6:2}T${snap:9:2}:${snap:11:2}:${snap:13:2}Z" +%s)
+	epoch=$(snapshot_epoch "$snap")
+	[[ $epoch =~ ^[0-9]+$ ]] || die "cannot turn the snapshot ID '$snap' into a time"
 	meta=$(mktemp "${TMPDIR:-/tmp}/harness-apt-base.XXXXXX")
 	if [[ $push == 1 ]]; then
 		out="type=image,name=$repo:snapshot-$snap,push=true,rewrite-timestamp=true"

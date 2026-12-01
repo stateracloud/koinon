@@ -29,7 +29,7 @@ func tree(got *settings) *cobra.Command {
 	run := &cobra.Command{Use: "run", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return nil }}
 	run.Flags().IntVar(&got.workers, "workers", 8, "")
 	run.Flags().DurationVar(&got.lease, "lease", time.Second, "")
-	run.Flags().StringVar(&got.tlsDir, "openshell-tls-dir", "", "")
+	run.Flags().StringVar(&got.tlsDir, "tls-dir", "", "")
 	run.Flags().StringVar(&got.token, "token", "", "")
 	cli.EnvAlias(run, "token", "LEGACY_TOKEN")
 	_ = run.MarkFlagRequired("token")
@@ -43,7 +43,7 @@ var _ = Describe("the command stack", func() {
 	check := func(env map[string]string, args ...string) error { return cli.Check(tree(&got), args, env) }
 
 	It("sets flags from the environment, and command-line flags win", func() {
-		Expect(check(map[string]string{"KOINON_OPENSHELL_TLS_DIR": "/tls", "KOINON_WORKERS": "3", "WORKERS": "99", "KOINON_TOKEN": "t"},
+		Expect(check(map[string]string{"KOINON_TLS_DIR": "/tls", "KOINON_WORKERS": "3", "WORKERS": "99", "KOINON_TOKEN": "t"},
 			"--workers=4")).To(Succeed())
 		Expect(got.tlsDir).To(Equal("/tls"))
 		Expect(got.workers).To(Equal(4))
@@ -58,7 +58,7 @@ var _ = Describe("the command stack", func() {
 	})
 
 	It("treats an empty variable as set", func() {
-		Expect(check(map[string]string{"KOINON_TOKEN": "t", "KOINON_OPENSHELL_TLS_DIR": ""})).To(Succeed())
+		Expect(check(map[string]string{"KOINON_TOKEN": "t", "KOINON_TLS_DIR": ""})).To(Succeed())
 		Expect(got.tlsDir).To(BeEmpty())
 	})
 

@@ -12,7 +12,9 @@
 # a ref with another digest, or with none, exits 1. No mirror address is in this repository; the
 # machine that needs one sets HARNESS_BASE from its own configuration.
 #
-# Usage: HARNESS_BASE=<ref>@sha256:<digest> hack/harness-base.sh <harness>
+# HARNESS_FETCH_BASE does the same for the fetch base (ARG FETCH_BASE=, the apt base plus curl, #1578).
+#
+# Usage: HARNESS_BASE=<ref>@sha256:<digest> [HARNESS_FETCH_BASE=<ref>@sha256:<digest>] hack/harness-base.sh <harness>
 # Exit: 0 printed (or nothing to print), 1 HARNESS_BASE refused, 2 usage or no pinned default.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -27,26 +29,34 @@ dockerfile=harnesses/$harness/Dockerfile
 [ -f "$dockerfile" ] || { echo "harness-base.sh: no such harness: $harness" >&2; exit 2; }
 
 base=${HARNESS_BASE:-${FLAVOR_BASE:-}} # FLAVOR_BASE: the earlier name, read until #610 is done
-[ -n "$base" ] || exit 0
+fetch_base=${HARNESS_FETCH_BASE:-}      # the fetch base of the same apt base (ARG FETCH_BASE=, #1578)
+[ -n "$base" ] || [ -n "$fetch_base" ] || exit 0
 
-default=$(sed -n 's/^ARG BASE=//p' "$dockerfile" | head -n 1)
-pin=""
-[[ $default =~ @(sha256:[0-9a-f]{64})$ ]] && pin=${BASH_REMATCH[1]}
-[ -n "$pin" ] || { echo "harness-base.sh: $dockerfile has no digest-pinned ARG BASE= default" >&2; exit 2; }
+# check_ref <ARG name> <ref>: <ref> is a reference with the digest that the Dockerfile's `ARG <name>=` pins.
+check_ref() {
+  local arg=$1 ref=$2 default pin=""
+  default=$(sed -n "s/^ARG $arg=//p" "$dockerfile" | head -n 1)
+  [[ $default =~ @(sha256:[0-9a-f]{64})$ ]] && pin=${BASH_REMATCH[1]}
+  [ -n "$pin" ] || { echo "harness-base.sh: $dockerfile has no digest-pinned ARG $arg= default" >&2; exit 2; }
 
-# The image reference grammar (github.com/distribution/reference, IPv6 hosts left out): an optional
-# registry host[:port]/, lowercase path components, an optional :tag, then @sha256:<64 hex>. Only
-# those characters pass, so the printed arguments are safe to word-split unquoted (the Makefile
-# does): no glob character, space or shell metacharacter can reach a shell (#203 review).
-dc='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
-pc='[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*'
-ref_re="^(${dc}(\.${dc})*(:[0-9]+)?/)?${pc}(/${pc})*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\$"
-if ! [[ $base =~ $ref_re ]]; then
-  echo "harness-base.sh: HARNESS_BASE is no image reference with a digest ([host[:port]/]path[:tag]@sha256:<64 hex>): $base" >&2
-  exit 1
-fi
-if [[ $base != *"@$pin" ]]; then
-  echo "harness-base.sh: HARNESS_BASE must end with the digest $dockerfile pins (@$pin): $base" >&2
-  exit 1
-fi
-printf '%s\n' --build-arg "BASE=$base"
+  # The image reference grammar (github.com/distribution/reference, IPv6 hosts left out): an optional
+  # registry host[:port]/, lowercase path components, an optional :tag, then @sha256:<64 hex>. Only
+  # those characters pass, so the printed arguments are safe to word-split unquoted (the Makefile
+  # does): no glob character, space or shell metacharacter can reach a shell (#203 review).
+  local dc='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
+  local pc='[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*'
+  local ref_re="^(${dc}(\.${dc})*(:[0-9]+)?/)?${pc}(/${pc})*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\$"
+  local var=HARNESS_BASE
+  [ "$arg" = BASE ] || var=HARNESS_FETCH_BASE
+  if ! [[ $ref =~ $ref_re ]]; then
+    echo "harness-base.sh: $var is no image reference with a digest ([host[:port]/]path[:tag]@sha256:<64 hex>): $ref" >&2
+    exit 1
+  fi
+  if [[ $ref != *"@$pin" ]]; then
+    echo "harness-base.sh: $var must end with the digest $dockerfile pins (@$pin): $ref" >&2
+    exit 1
+  fi
+  printf '%s\n' --build-arg "$arg=$ref"
+}
+[ -z "$base" ] || check_ref BASE "$base"
+[ -z "$fetch_base" ] || check_ref FETCH_BASE "$fetch_base"

@@ -94,9 +94,10 @@ type Snapshotter interface {
 // listeners, which every sandbox reaches (issue #1444). It is not part of [SandboxSpec]: a change of
 // access never replaces a sandbox.
 type GatewayAccess struct {
-	// CodeHostEgress lets the sandbox reach the gateway's egress listener. The reconciler sets it
-	// only for an agent with a code-host grant, on an install with an egress listener.
-	CodeHostEgress bool
+	// EgressListener lets the sandbox reach the gateway's egress listener. The reconciler sets it
+	// only for an agent that has a forge route (a code-host grant) or a registry route (plugin installs), on
+	// an install with an egress listener.
+	EgressListener bool
 }
 
 // GatewayAccessSetter is an optional capability of a driver that keeps a per-sandbox allow list to

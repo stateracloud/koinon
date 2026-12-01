@@ -3,25 +3,18 @@
 # Weekly Ubuntu snapshot bump for the OpenCode harness image (issue 33). hack/ubuntu-snapshot-bump.sh
 # picks the snapshot (midnight UTC of today minus 3 days, so ADR 0079's cooldown holds by
 # construction), resolves the newest version of every apt pin on both architectures and, when a pin or a
-# dependency of the pins changes, this workflow opens or updates ONE draft pull request from the fixed bot branch
-# bot/ubuntu-snapshot. It never pushes to main and never merges.
+# dependency of the pins changes, this workflow starts the harness-base workflow on main with the new snapshot ID
+# (#1578). The apt pins live in the signed base image (harnesses/base/Dockerfile), and its signature names
+# harness-base on refs/heads/main only: so the base is published first, from main, and harness-base then opens ONE
+# draft pull request (bot/harness-base-pin) that carries the bump and the new digests together. This workflow opens
+# no pull request, never pushes and never merges. docs/dev/ci.md, "Ubuntu snapshot bump".
 #
-# No secret, no PAT, no App token: the pull request is opened with GITHUB_TOKEN. GitHub starts no
-# workflow runs for events caused by GITHUB_TOKEN, except that `pull_request` (opened, synchronize,
-# reopened) runs are created in an approval-required state. So a maintainer starts the checks with
-# "Approve workflows to run" on the pull request, or closes and reopens it (a person's `reopened`
-# event runs every required workflow normally); the pull request body says so. That step is also the
-# human review ADR 0079 asks for. docs/dev/ci.md, "Ubuntu snapshot bump".
-#
-# Prerequisite (a repository setting, an owner's decision): Settings, Actions, General, "Allow GitHub
-# Actions to create and approve pull requests". Without it the `propose` job's `gh pr create` fails and
-# the job goes red; the branch is already pushed then.
+# No secret, no PAT, no App token: GITHUB_TOKEN may start a workflow_dispatch run (GitHub's one exception, with
+# repository_dispatch, to "events caused by GITHUB_TOKEN create no runs").
 #
 # Two jobs, so the one that fetches and parses data from the network holds no write token:
-#   resolve  contents: read. Runs the script (--check, then --write), keeps the diff and the PR body.
-#   propose  contents: write, pull-requests: write. Applies that diff on a fresh checkout, commits as
-#            github-actions[bot] with a Signed-off-by (DCO), force-updates only bot/ubuntu-snapshot,
-#            opens or updates the draft pull request.
+#   resolve   contents: read. Runs the script (--check, then --write), keeps the diff and the report for the record.
+#   dispatch  actions: write. Starts harness-base on the default branch with the input `snapshot`.
 name: ubuntu-snapshot
 
 on:
@@ -31,13 +24,10 @@ on:
 
 permissions: {}
 
-# One bump at a time; a newer run waits instead of racing the branch push.
+# One bump at a time (harness-base has its own concurrency group too).
 concurrency:
   group: ubuntu-snapshot
   cancel-in-progress: false
-
-env:
-  BOT_BRANCH: bot/ubuntu-snapshot
 
 jobs:
   resolve:
@@ -98,8 +88,9 @@ jobs:
           fi
           git diff --binary >"$OUT_DIR/bump.patch"
           git diff --stat
-          snapshot=$(sed -nE 's/^ARG UBUNTU_SNAPSHOT=([0-9]{8}T[0-9]{6}Z)$/\1/p' harnesses/opencode/Dockerfile)
-          [ -n "$snapshot" ] || { echo "::error::no UBUNTU_SNAPSHOT after --write"; exit 1; }
+          # The snapshot ID lives in the base (#1578); harness-base takes only midnight IDs.
+          snapshot=$(sed -nE 's/^ARG UBUNTU_SNAPSHOT=([0-9]{8}T000000Z)$/\1/p' harnesses/base/Dockerfile)
+          [ -n "$snapshot" ] || { echo "::error::no midnight UBUNTU_SNAPSHOT in harnesses/base/Dockerfile after --write"; exit 1; }
           echo "$snapshot" >"$OUT_DIR/snapshot"
           {
             echo "changed=true"
@@ -113,95 +104,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  propose:
-    name: open or update the draft pull request
+
+  dispatch:
+    name: start harness-base with the new snapshot
     needs: resolve
     if: needs.resolve.outputs.changed == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
-      contents: write
-      pull-requests: write
+      actions: write # gh workflow run; this job checks out nothing and writes no ref
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-          # The token stays in the git config of this job only, for the one push below.
-          persist-credentials: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ubuntu-snapshot-bump
-          path: ${{ runner.temp }}/bump
-      - name: commit on the bot branch
-        id: commit
-        env:
-          SNAPSHOT: ${{ needs.resolve.outputs.snapshot }}
-          BUMP_DIR: ${{ runner.temp }}/bump
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          # Guard: this job writes to exactly one ref, and never to the default branch.
-          [ "$BOT_BRANCH" = "bot/ubuntu-snapshot" ] || { echo "::error::refusing to push to $BOT_BRANCH"; exit 1; }
-          [ "$BOT_BRANCH" != "$DEFAULT_BRANCH" ] || { echo "::error::refusing to push to the default branch"; exit 1; }
-          [[ $SNAPSHOT =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || { echo "::error::bad snapshot id '$SNAPSHOT'"; exit 1; }
-          git apply --index "$BUMP_DIR/bump.patch"
-          # Only the two expected files may change.
-          unexpected=$(git diff --cached --name-only | grep -vxE 'harnesses/opencode/(Dockerfile|README\.md)' || true)
-          [ -z "$unexpected" ] || { echo "::error::the patch touches unexpected files: $unexpected"; exit 1; }
-          bot_name='github-actions[bot]'
-          bot_email='41898282+github-actions[bot]@users.noreply.github.com'
-          git -c user.name="$bot_name" -c user.email="$bot_email" commit --quiet -s \
-            -m "chore(harnesses): bump the Ubuntu snapshot to $SNAPSHOT" \
-            -m "Moves UBUNTU_SNAPSHOT and the changed apt pins (if any) of the OpenCode harness image together (hack/ubuntu-snapshot-bump.sh, weekly workflow ubuntu-snapshot). The snapshot is at least 3 days old (ADR 0079). Refs #33."
-          # Skip the push when the branch already holds this exact tree (a repeat run changes nothing).
-          if git fetch --quiet origin "+refs/heads/$BOT_BRANCH:refs/remotes/origin/$BOT_BRANCH" 2>/dev/null \
-            && [ "$(git show -s --format=%T HEAD)" = "$(git show -s --format=%T "origin/$BOT_BRANCH")" ] \
-            && [ "$(git rev-parse HEAD~1)" = "$(git rev-parse "origin/$BOT_BRANCH~1")" ]; then
-            echo "pushed=false" >>"$GITHUB_OUTPUT"
-            echo "$BOT_BRANCH already holds this bump."
-            exit 0
-          fi
-          lease="--force-with-lease=refs/heads/$BOT_BRANCH"
-          git rev-parse --verify --quiet "origin/$BOT_BRANCH" >/dev/null && lease="--force-with-lease=refs/heads/$BOT_BRANCH:$(git rev-parse "origin/$BOT_BRANCH")"
-          git push "$lease" origin "HEAD:refs/heads/$BOT_BRANCH"
-          echo "pushed=true" >>"$GITHUB_OUTPUT"
-      - name: open or update the draft pull request
+      - name: dispatch harness-base on the default branch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SNAPSHOT: ${{ needs.resolve.outputs.snapshot }}
-          BUMP_DIR: ${{ runner.temp }}/bump
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          {
-            cat "$BUMP_DIR/report.md"
-            echo
-            echo "## Cooldown (ADR 0079)"
-            echo
-            echo "The snapshot ID is midnight UTC of the run day minus 3 days, and a snapshot holds nothing published after its ID, so every package here is at least 3 days old. The security fast path (a reviewed advisory of high or critical severity, or KEV, with the dependency-age waiver) stays a human act: this workflow never takes it, and a USN younger than 3 days waits for the next weekly run."
-            echo
-            echo "## Before this can merge"
-            echo
-            echo "GitHub starts no checks for a pull request that \`GITHUB_TOKEN\` opened or updated until a person acts. A maintainer who has reviewed the table above does one of these:"
-            echo
-            echo "1. Click **Approve workflows to run** on this pull request (the Checks box, or the Actions tab). This starts \`ci\`, \`claim\` and \`secrets\` for the current head (\`e2e-kind\` runs on a pull request only with the \`e2e\` label and is advisory)."
-            echo "2. If no approval button is offered, close and reopen this pull request. A person's \`reopened\` event runs all of them."
-            echo
-            echo "Then mark it **ready for review** (this re-runs \`ci\` in full; while it is a draft \`ci\` reports a vacuous green) and, because the change touches \`harnesses/\`, the proof is the required merge-queue jobs \`harnesses\` and \`quickstart\` (ADR 0105); a dispatched e2e run is not merge evidence. Each weekly run force-updates this branch, which needs the same step again. Do not push to \`$BOT_BRANCH\`: the next run replaces it."
-            echo
-            echo "Run: $RUN_URL. Refs #33."
-          } >"$BUMP_DIR/body.md"
-          title="chore(harnesses): bump the Ubuntu snapshot to $SNAPSHOT"
-          number=$(gh pr list --head "$BOT_BRANCH" --base "$DEFAULT_BRANCH" --state open --json number --jq '.[0].number // empty')
-          if [ -n "$number" ]; then
-            gh pr edit "$number" --title "$title" --body-file "$BUMP_DIR/body.md"
-            echo "Updated pull request #$number."
-          else
-            gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BOT_BRANCH" --title "$title" --body-file "$BUMP_DIR/body.md" || {
-              echo "::error::gh pr create failed. If GitHub says Actions may not create pull requests, an admin turns on Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests'. $BOT_BRANCH is already pushed; the next run (or a workflow_dispatch) opens the pull request."
-              exit 1
-            }
-          fi
+          [[ $SNAPSHOT =~ ^[0-9]{8}T000000Z$ ]] || { echo "::error::bad snapshot id '$SNAPSHOT'"; exit 1; }
+          # harness-base publishes from main only (the signature identity), then opens the one pin pull request.
+          gh workflow run harness-base.yml --ref "$DEFAULT_BRANCH" -f snapshot="$SNAPSHOT"
+          echo "Started harness-base on $DEFAULT_BRANCH with snapshot $SNAPSHOT."

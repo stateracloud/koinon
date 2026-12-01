@@ -16,7 +16,7 @@
 //
 // The fake keeps its repositories as bare git repositories in the temporary directory and runs
 // the git binary, so the image it runs in needs core git (not git-http-backend) and a writable
-// TMPDIR. .ko.yaml points ko at a pinned Chainguard git base for this binary; mount an emptyDir
+// TMPDIR. hack/base-images/Dockerfile (stage ko-git) is the pinned Chainguard git base that ko uses for this binary; mount an emptyDir
 // at TMPDIR in the pod.
 package main
 

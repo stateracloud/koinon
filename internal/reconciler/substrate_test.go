@@ -249,6 +249,79 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		Expect(cl.State(ws, forgeActor)).To(Equal(ateapiv1.ActorState_ACTOR_STATE_RUNNING))
 	})
 
+	// ADR 0129, issue #616: an agent with an environment route reaches the egress listener without a
+	// code-host grant (its package managers and HTTP clients use it), and loses it in place with the last route.
+	It("gives the egress listener to an agent with an active environment host, and takes it away when revoked", func(ctx SpecContext) {
+		gw, egressPort := fakeate.GatewayHost, fakeate.EgressPort
+		agent := newAgent(ctx, org, user)
+		pass(ctx)
+		actor := actorOf(ctx, agent.ID)
+		Eventually(func() ateapiv1.ActorState { return cl.State(ws, actor) }).Should(Equal(ateapiv1.ActorState_ACTOR_STATE_RUNNING))
+		Expect(cl.EgressAllowed(ws, actor, gw, egressPort)).To(BeFalse(), "no environment route yet")
+
+		entry, err := q.InsertAgentEnvironmentEntry(ctx, store.InsertAgentEnvironmentEntryParams{
+			OrgID: org, AgentID: agent.ID, Kind: "network", Source: "operator", State: "active", Value: []byte(`{"host":"pypi.org"}`), Scope: "agent",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		creates := cl.Calls("CreateActor")
+		pass(ctx)
+		Expect(cl.EgressAllowed(ws, actor, gw, egressPort)).To(BeTrue(), "an active environment host opens the listener")
+
+		_, err = q.RevokeAgentEnvironmentEntry(ctx, store.RevokeAgentEnvironmentEntryParams{OrgID: org, ID: entry.ID, DecidedBy: user, DecisionReason: "test"})
+		Expect(err).NotTo(HaveOccurred())
+		pass(ctx)
+		Expect(cl.EgressAllowed(ws, actor, gw, egressPort)).To(BeFalse(), "the last route revoked closes it again")
+		Expect(cl.Calls("CreateActor")).To(Equal(creates), "the access is not part of the sandbox spec")
+	})
+
+	// Migration 00126: a grant must not wait for the resync (30 s) to reach the gateway and the sandbox.
+	It("wakes the reconciler when an environment entry is added or decided", func(ctx SpecContext) {
+		agent := newAgent(ctx, org, user)
+		conn, err := pool.Acquire(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Release)
+		_, err = conn.Exec(ctx, "LISTEN koinon_reconcile")
+		Expect(err).NotTo(HaveOccurred())
+		// woken drains the notifications and reports whether one named this org (the suite shares the database).
+		woken := func() bool {
+			got := false
+			for {
+				wctx, cancel := context.WithTimeout(ctx, time.Second)
+				n, err := conn.Conn().WaitForNotification(wctx)
+				cancel()
+				if err != nil {
+					return got
+				}
+				got = got || n.Payload == execution.UUIDString(org.Bytes)
+			}
+		}
+		woken() // the agent's own writes
+
+		entry, err := q.InsertAgentEnvironmentEntry(ctx, store.InsertAgentEnvironmentEntryParams{
+			OrgID: org, AgentID: agent.ID, Kind: "network", Source: "operator", State: "active", Value: []byte(`{"host":"pypi.org"}`), Scope: "agent",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(woken()).To(BeTrue(), "a new entry")
+		_, err = q.RevokeAgentEnvironmentEntry(ctx, store.RevokeAgentEnvironmentEntryParams{OrgID: org, ID: entry.ID, DecidedBy: user, DecisionReason: "test"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(woken()).To(BeTrue(), "a revoked entry")
+	})
+
+	// Issue #1086: npm reaches the registry route through the egress listener, so an agent with plugin installs
+	// and no code-host grant gets the listener, and an agent without either does not.
+	It("gives the egress listener to an agent with plugin installs and no code-host grant", func(ctx SpecContext) {
+		gw, egressPort := fakeate.GatewayHost, fakeate.EgressPort
+		plain := newAgent(ctx, org, user)
+		plugins := newAgentWithConfig(ctx, org, user, `{"instructions":"help","harness":{"pluginInstalls":true}}`)
+		pass(ctx)
+		plainActor, pluginActor := actorOf(ctx, plain.ID), actorOf(ctx, plugins.ID)
+		for _, n := range []string{plainActor, pluginActor} {
+			Eventually(func() ateapiv1.ActorState { return cl.State(ws, n) }).Should(Equal(ateapiv1.ActorState_ACTOR_STATE_RUNNING))
+		}
+		Expect(cl.EgressAllowed(ws, plainActor, gw, egressPort)).To(BeFalse())
+		Expect(cl.EgressAllowed(ws, pluginActor, gw, egressPort)).To(BeTrue(), "the registry route is served through the listener")
+	})
+
 	It("recreates nothing on later passes", func(ctx SpecContext) {
 		agent := newAgent(ctx, org, user)
 		pass(ctx)

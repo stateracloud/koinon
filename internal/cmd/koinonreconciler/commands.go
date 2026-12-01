@@ -97,6 +97,9 @@ var configKeys = map[string]string{ //nolint:gosec // flag and config key names,
 	"checkpoints-read-only":              "reconciler.checkpointsReadOnly",
 	"github-tools-url":                   "githubTools.url",
 	"mcp-ask-url":                        "mcpAsk.url",
+	"agent-environment-allowed-hosts":    "agentEnvironment.allowedHosts",
+	"agent-environment-blocked-hosts":    "agentEnvironment.blockedHosts",
+	"agent-environment-unrestricted":     "agentEnvironment.unrestrictedEnabled",
 	"koinon-tools-url":                   "koinonTools.url",
 	"recovery-policy":                    "recovery.policy",
 	"recovery-binding":                   "recovery.binding",
@@ -238,6 +241,9 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.metricsAddr, "metrics-addr", metrics.DefaultPort, "listen address of /metrics (Prometheus); empty disables it")
 	c.kekWrapping.Flags(fs)
 	fs.StringVar(&c.healthAddr, "health-addr", ":8082", "listen address of /healthz and /readyz (not ready until the key-encryption keys are loaded and the schema version is supported); empty disables it")
+	fs.StringSliceVar(&c.agentEnvAllowed, "agent-environment-allowed-hosts", nil, "exact hosts and *.suffix globs an agent may add to its network access without a human (ADR 0129 decision 5)")
+	fs.StringSliceVar(&c.agentEnvBlocked, "agent-environment-blocked-hosts", nil, "exact hosts and *.suffix globs that no agent environment entry may reach (ADR 0129 decision 5)")
+	fs.BoolVar(&c.agentEnvUnrestricted, "agent-environment-unrestricted", false, "allow the unrestricted level and the host pattern * for an agent (ADR 0129 decision 5)")
 	fs.StringVar(&c.egressHosts, "egress-allowed-hosts", "", "comma-separated hosts (optionally host:port) providers and MCP servers may name although they are internal")
 	fs.StringVar(&c.allowedHosts, "provider-allowed-hosts", "", "deprecated alias of --egress-allowed-hosts, kept for one release")
 	fs.DurationVar(&c.keySettle, "provider-key-settle", 0,

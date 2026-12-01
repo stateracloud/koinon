@@ -204,6 +204,10 @@ jobs:
         with:
           version: ${{ env.BUILDX_VERSION }}
           cache-binary: false # a release job publishes artifacts: nothing to restore (zizmor cache-poisoning)
+      # hack/release-harness.sh verifies the cosign signature of the pinned harness base before it builds (#1578).
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
       - name: log in to ghcr.io
         env:
           TOKEN: ${{ github.token }}

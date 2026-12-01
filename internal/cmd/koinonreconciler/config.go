@@ -56,8 +56,12 @@ type config struct {
 	keySettle    time.Duration
 	allowedHosts string
 	egressHosts  string
-	healthAddr   string
-	metricsAddr  string
+	// agentEnvAllowed, agentEnvBlocked and agentEnvUnrestricted are the platform ceiling of the agent
+	// environment requests (ADR 0129 decision 5), the same values as koinon-api's flags.
+	agentEnvAllowed, agentEnvBlocked []string
+	agentEnvUnrestricted             bool
+	healthAddr                       string
+	metricsAddr                      string
 
 	idleTimeout    time.Duration
 	archiveAfter   time.Duration

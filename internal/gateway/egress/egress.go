@@ -66,6 +66,10 @@ const PathPrefix = "/egress/"
 // failed. The value is a fixed reason, never request data.
 const RefusalHeader = "Koinon-Egress-Refusal"
 
+// NoRouteTool is the MCP tool an agent calls to ask for a host that has no route (ADR 0129 decision 4). It is
+// the name the agent sees: the target "environment" and the tool "request" joined by an underscore.
+const NoRouteTool = "environment_request"
+
 // Reasons that the handler adds to the ones of package route. The set is fixed (ADR 0023).
 const (
 	// ReasonNoCredential: the route names a credential and the gateway cannot read it.
@@ -127,6 +131,12 @@ type Options struct {
 	// Dial opens the upstream connection. It is required: the binary passes the dialer of the URL
 	// policy, so an allowed host that resolves to an internal address is still refused.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// PatternDial opens the upstream connection of a request that only a host pattern route allowed
+	// (ADR 0129 decision 2). The binary passes the dialer of a URL policy with no allowed internal hosts:
+	// a pattern such as "*" must not reach an in-cluster or on-prem host that the platform allowed for
+	// an exact route. Nil means Dial. A pattern request uses its own transport, so no pooled connection
+	// of an exact route serves it.
+	PatternDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// RootCAs verify the upstream. Nil means the system roots.
 	RootCAs *x509.CertPool
 	// ResponseHeaderTimeout bounds the wait for the upstream's response headers. Zero means 60 s.
@@ -177,24 +187,31 @@ func New(opts Options) (*Gateway, error) {
 	if opts.Credentials != nil {
 		g.SetCredentials(opts.Credentials)
 	}
-	t := &http.Transport{
-		// Never an environment proxy: the route names the host the gateway connects to.
-		Proxy:                 nil,
-		DialContext:           opts.Dial,
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: opts.RootCAs},
-		ForceAttemptHTTP2:     true,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
-		ExpectContinueTimeout: time.Second,
-		IdleConnTimeout:       90 * time.Second,
-		MaxIdleConns:          256,
-		// Go's default of 2 idle connections per host is too small for a forge or registry that many
-		// sandboxes share (ADR 0097 step 2 design notes).
-		MaxIdleConnsPerHost: 32,
+	newTransport := func(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Transport {
+		return &http.Transport{
+			// Never an environment proxy: the route names the host the gateway connects to.
+			Proxy:                 nil,
+			DialContext:           dial,
+			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: opts.RootCAs},
+			ForceAttemptHTTP2:     true,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
+			ExpectContinueTimeout: time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConns:          256,
+			// Go's default of 2 idle connections per host is too small for a forge or registry that many
+			// sandboxes share (ADR 0097 step 2 design notes).
+			MaxIdleConnsPerHost: 32,
+		}
+	}
+	t := newTransport(opts.Dial)
+	var pt http.RoundTripper = t
+	if opts.PatternDial != nil {
+		pt = newTransport(opts.PatternDial)
 	}
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite:        g.rewrite,
-		Transport:      t,
+		Transport:      patternTransport{exact: t, pattern: pt},
 		ModifyResponse: g.modifyResponse,
 		ErrorHandler:   g.upstreamError,
 		ErrorLog:       slog.NewLogLogger(opts.Log.Handler(), slog.LevelWarn),
@@ -202,6 +219,16 @@ func New(opts Options) (*Gateway, error) {
 		FlushInterval: -1,
 	}
 	return g, nil
+}
+
+// patternTransport sends a request that a host pattern route allowed through the strict transport.
+type patternTransport struct{ exact, pattern http.RoundTripper }
+
+func (p patternTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t, _ := r.Context().Value(targetKey{}).(target); t.route.HostPattern != "" {
+		return p.pattern.RoundTrip(r)
+	}
+	return p.exact.RoundTrip(r)
 }
 
 // Apply installs the route table with no credentials. Nil removes it, and then every request is
@@ -384,6 +411,11 @@ func (g *Gateway) rewrite(pr *httputil.ProxyRequest) {
 	for _, h := range guestOnly {
 		out.Header.Del(h)
 	}
+	if isIndexPath(pr.In.Method, t.path) {
+		// The gateway rewrites the links of an index page (indexlinks.go), so it needs the plain body: the
+		// transport asks for gzip itself and decodes it.
+		out.Header.Del("Accept-Encoding")
+	}
 	if t.cred.header != "" {
 		out.Header.Set("Authorization", t.cred.header)
 		// No Accept-Encoding of the guest: the transport then asks for gzip itself and decodes it, so
@@ -406,6 +438,11 @@ func (g *Gateway) modifyResponse(resp *http.Response) error {
 	g.log(resp.Request, t.decision, t.route.Host, resp.StatusCode)
 	g.opts.Metrics.count(t.route.Class, route.ReasonAllowed)
 	resp.Header.Del(RefusalHeader)
+	if isIndexPath(resp.Request.Method, t.path) {
+		if _, err := rewriteIndexLinks(resp); err != nil {
+			return err
+		}
+	}
 	loc := resp.Header.Get("Location")
 	if loc == "" || resp.StatusCode < 300 || resp.StatusCode > 399 {
 		return nil
@@ -524,6 +561,11 @@ func (g *Gateway) refuse(w http.ResponseWriter, r *http.Request, d route.Decisio
 	msg := "koinon-gateway: egress refused: " + string(wire)
 	if wire == ReasonHeld {
 		msg += ": " + restorehold.Message
+	}
+	if wire == route.ReasonNoRoute {
+		// The agent can ask for the host itself (ADR 0129 decision 4). The text names the tool and no
+		// host, so a refusal tells the agent nothing about other routes.
+		msg += ": no route for this host; ask for network access with the tool " + NoRouteTool
 	}
 	http.Error(w, msg, status)
 }

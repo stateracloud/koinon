@@ -99,6 +99,17 @@ var _ = Describe("egress routes with the Substrate identifier (issue #1386)", fu
 		return resp
 	}
 
+	// doBearer sends the token in Authorization, as npm, pip and uv do (issue #1086).
+	doBearer := func(value string) *http.Response {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/egress/"+host+"/acme/app.git/info/refs", nil)
+		Expect(err).NotTo(HaveOccurred())
+		req.Header.Set("Authorization", value)
+		resp, err := srv.Client().Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(resp.Body.Close)
+		return resp
+	}
+
 	count := func(reason route.Reason) float64 {
 		return testutil.ToFloat64(metrics.Requests.WithLabelValues("none", string(reason)))
 	}
@@ -109,6 +120,21 @@ var _ = Describe("egress routes with the Substrate identifier (issue #1386)", fu
 		Expect(resp.StatusCode).To(Equal(http.StatusBadGateway))
 		Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal(string(egress.ReasonUpstream)))
 		Expect(logs.String()).To(ContainSubstring(`"org":"acme"`))
+	})
+
+	It("takes the token from the bearer of Authorization, for a client that sets no other header", func() {
+		resp := doBearer("Bearer " + known)
+		Expect(resp.StatusCode).To(Equal(http.StatusBadGateway), "the gate allowed it; the fake dial then fails")
+		Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal(string(egress.ReasonUpstream)))
+	})
+
+	It("refuses the placeholder in Authorization, and an Authorization that is no bearer", func() {
+		resp := doBearer("Bearer " + actortoken.Placeholder)
+		Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
+		Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal(string(route.ReasonBadToken)))
+		resp = doBearer("Basic a29pbm9uOnRlc3Q=")
+		Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
+		Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal(string(route.ReasonNoToken)))
 	})
 
 	DescribeTable("refuses with a fixed status and reason",

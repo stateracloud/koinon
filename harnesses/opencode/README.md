@@ -459,10 +459,14 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   archives carry no bundled third-party notices; those live upstream (DuckDB: `third_party/` and
   `LICENSE` in github.com/duckdb/duckdb at v2.0.0; ast-grep's crate licences ship in
   `THIRD_PARTY_NOTICES.md`). Every apt package comes from one
-  `snapshot.ubuntu.com` snapshot (`UBUNTU_SNAPSHOT` in the Dockerfile) at an exact version, so a
-  rebuild gives the same packages; bump both on purpose to take security updates. The base has no
-  CA bundle, so a throwaway stage borrows one over HTTP for the snapshot's HTTPS (apt checks the
-  indexes against the Ubuntu archive keyring either way) and only that file is copied.
+  `snapshot.ubuntu.com` snapshot at an exact version (`UBUNTU_SNAPSHOT` in `harnesses/base/Dockerfile`), so a
+  rebuild gives the same packages. This Dockerfile has no apt step (#1578): it starts from the base image
+  `ghcr.io/stateracloud/koinon/harness-base`, which holds the apt layer, is signed with cosign and is pinned by
+  digest in `ARG BASE` (and `harness-base-fetch` in `ARG FETCH_BASE`, for the download stages). No build of this
+  image calls `snapshot.ubuntu.com`. The base takes a security update when `UBUNTU_SNAPSHOT` and the pins in
+  `harnesses/base/Dockerfile` change on purpose, the `harness-base` workflow publishes the new image, and
+  `hack/harness-apt-base.sh pin` moves both digests here. `ARG BASE_SNAPSHOT` and `ARG BASE_SOURCE` (the sha256 of `harnesses/base/Dockerfile`) must equal those of the base,
+  and the build checks it.
 - **OpenCode and Bun (#63).** The npm tarball holds only `package.json` (MIT) and the compiled
   binary, with no `LICENSE` file, so OpenCode's MIT text is fetched from the tagged source
   (`v2.2.6`) the same way as yq's, ast-grep's and DuckDB's. The binary itself is a static Bun
@@ -481,7 +485,7 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   6(b) is generated at build time from the versions `dpkg-query` reports for every installed package
   (so it cannot name a version the image does not actually carry) and shipped at
   `/usr/share/doc/koinon-tools/GPL-SOURCE-OFFER.txt`; it names `snapshot.ubuntu.com` under the
-  snapshot ID below as the exact source (`apt source` against that snapshot) and offers to provide
+  snapshot ID of the base image (`/etc/koinon/ubuntu-snapshot`) as the exact source (`apt source` against that snapshot) and offers to provide
   it another way if that snapshot is unreachable. The build fails if any of the four packages above is
   missing from the offer.
 - **Rust tool dependency notices (#63).** ripgrep, fd and ast-grep are Rust binaries. Their own
@@ -522,16 +526,18 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   (it fails if the two architectures disagree). It also resolves the dependency closure of the pins in the
   current and the new snapshot: a package that is not pinned but newer (python3.12, curl, expat, ...)
   moves the snapshot ID on its own, since apt takes it from the snapshot. When a pin or such a
-  dependency changes, the workflow opens or updates one
-  draft pull request from `bot/ubuntu-snapshot` that moves `UBUNTU_SNAPSHOT`, the changed pins, the
-  URL and sha256 of the bootstrap `ca-certificates` .deb (`ca-bootstrap` stage, #1577) and
+  dependency changes, the workflow starts `harness-base` on `main` with the new snapshot ID
+  (the base is published and signed first, #1578), and that workflow opens or updates one
+  draft pull request from `bot/harness-base-pin` that moves `UBUNTU_SNAPSHOT`, the changed pins, the
+  URL and sha256 of the bootstrap `ca-certificates` .deb (`ca-bootstrap` stage, #1577), the new base digests and
   this ID together, with a table of pinned versus new versions and the Ubuntu Security Notices that
   fix them (looked up in canonical/ubuntu-security-notices; a failed lookup says so). The security fast
   path of ADR 0079 stays a human act: for a high or critical advisory that cannot wait for the next
-  run, bump by hand with a snapshot younger than 3 days and the `dependency-age-waiver` label.
+  run, bump by hand with a snapshot younger than 3 days and the `dependency-age-waiver` label. The base is published
+  after that pull request merges (route in `docs/dev/ci.md`, "Ubuntu snapshot bump").
   The pull request is opened with `GITHUB_TOKEN`, so GitHub starts no checks for it until a
   maintainer clicks "Approve workflows to run" (or closes and reopens it); see "Ubuntu snapshot bump"
-  in `docs/dev/ci.md`. The new image must also pass the harness e2e, and `sizeBudget` in
+  in `docs/dev/ci.md`. It passes `hack/harness-apt-base.sh check --strict`, because the digests are in it. The new image must also pass the harness e2e, and `sizeBudget` in
   `test/harnesses` reports its headroom on every run if a bump grows the image.
 - **python3** is the standard library only (json, csv, sqlite3, re, gzip, zipfile, statistics,
   decimal, ...). No pip, `ensurepip`, `python3-venv`, uv or ruff; the build fails if pip appears.

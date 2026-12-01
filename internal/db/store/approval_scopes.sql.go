@@ -170,6 +170,41 @@ func (q *Queries) GetApprovalScope(ctx context.Context, arg GetApprovalScopePara
 	return i, err
 }
 
+const getApprovalScopeBySourceApproval = `-- name: GetApprovalScopeBySourceApproval :one
+SELECT org_id, id, agent_id, connector, tool, target, kind, task_id, expires_at, created_by, source_approval_id, call_binding, revoked_at, revoked_by, created_at FROM approval_scopes
+WHERE org_id = $1 AND source_approval_id = $2
+ORDER BY created_at DESC LIMIT 1
+`
+
+type GetApprovalScopeBySourceApprovalParams struct {
+	OrgID            pgtype.UUID
+	SourceApprovalID pgtype.UUID
+}
+
+// The scope that a human's approval granted, if it widened the approval beyond once.
+func (q *Queries) GetApprovalScopeBySourceApproval(ctx context.Context, arg GetApprovalScopeBySourceApprovalParams) (ApprovalScope, error) {
+	row := q.db.QueryRow(ctx, getApprovalScopeBySourceApproval, arg.OrgID, arg.SourceApprovalID)
+	var i ApprovalScope
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.AgentID,
+		&i.Connector,
+		&i.Tool,
+		&i.Target,
+		&i.Kind,
+		&i.TaskID,
+		&i.ExpiresAt,
+		&i.CreatedBy,
+		&i.SourceApprovalID,
+		&i.CallBinding,
+		&i.RevokedAt,
+		&i.RevokedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const listActiveApprovalScopesForAgent = `-- name: ListActiveApprovalScopesForAgent :many
 SELECT org_id, id, agent_id, connector, tool, target, kind, task_id, expires_at, created_by, source_approval_id, call_binding, revoked_at, revoked_by, created_at FROM approval_scopes
 WHERE org_id = $1 AND agent_id = $2 AND revoked_at IS NULL AND expires_at > $3::timestamptz

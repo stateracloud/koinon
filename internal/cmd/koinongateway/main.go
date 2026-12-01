@@ -37,12 +37,14 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/db/migrations"
+	"github.com/stateracloud/koinon/internal/envtools"
 	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
+	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
@@ -309,6 +311,14 @@ func run(ctx context.Context, cfg config) error {
 		if err != nil {
 			return err
 		}
+		// The environment_request tool (ADR 0129 decision 4) asks koinon-api over the same route and token.
+		envRoute, err := environmentroute.NewClient(environmentroute.ClientConfig{
+			URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) },
+		})
+		if err != nil {
+			return err
+		}
+		gopts.Builtins = map[string]mcpgateway.Builtin{gateway.BuiltinEnvironment: envtools.New(envRoute)}
 		guard, audit, pool, err := openGuard(ctx, cfg.databaseURLFile, approvals.Approve, log, reg)
 		if err != nil {
 			return err
@@ -541,8 +551,10 @@ func newEgress(ctx context.Context, cfg config, sub *substrateIdentity, reg prom
 		Identifier: ident,
 		RootCAs:    roots,
 		Dial:       policy.GatewayDialContext(&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}),
-		Metrics:    egress.NewMetrics(reg),
-		Log:        log,
+		// A host pattern route never gets the allowed internal hosts (ADR 0129 decision 2).
+		PatternDial: catalog.URLPolicy{Namespace: cfg.namespace}.GatewayDialContext(&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}),
+		Metrics:     egress.NewMetrics(reg),
+		Log:         log,
 		// Each credential the gateway attaches is masked in its log lines too.
 		Scrub: scrub,
 		// A held gateway is deny-all on the egress listener too (ADR 0107, issue #1390).
@@ -757,7 +769,7 @@ func openGuard(ctx context.Context, urlFile string, approve mcpguard.ApproveFunc
 	g := mcpguard.New(pool, mcpguard.Options{
 		Logger: log, Metrics: gm,
 		// Koinon's own tool servers: the code-host tools and the platform's own tools.
-		OwnTargets: append(providers.Default().IDs(), gateway.KoinonTarget),
+		OwnTargets: append(providers.Default().IDs(), gateway.PlatformTargets()...),
 		// A call that needs a person's decision is parked: koinon-api records the ADR 0042 approval of
 		// the exact call. If it cannot, the call is refused (fail closed).
 		Approve: approve,

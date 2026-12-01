@@ -78,6 +78,9 @@ var recordedSettings = []platformSetting{
 
 	// network and gateway
 	setting("egress-allowed-hosts", kindValue),
+	setting("agent-environment-allowed-hosts", kindValue),
+	setting("agent-environment-blocked-hosts", kindValue),
+	setting("agent-environment-unrestricted", kindValue),
 	setting("provider-allowed-hosts", kindValue),
 	setting("leak-guard-byte-cap", kindValue),
 	setting("gateway-url", kindURL),

@@ -465,6 +465,15 @@ jobs:
       - name: doc metadata
         if: ${{ !cancelled() }}
         run: hack/doc-meta-lint.sh
+      # The harness base pin matches harnesses/base/Dockerfile (#1578). Files only: no network, no cosign (the release
+      # checks the signature, hack/release-harness.sh). It runs on every build, so a pull request that edits the base
+      # or the pins without a re-pin fails here, not in the merge queue's image build. Not --strict: the security fast
+      # path of ADR 0079 merges a hand-edited base with all-zero digests (docs/dev/ci.md, "Ubuntu snapshot bump"), and
+      # harness-base publishes it from main. The zero digests only warn here; the image build and the release
+      # (check --strict) still refuse them.
+      - name: harness base pin
+        if: ${{ !cancelled() }}
+        run: hack/harness-apt-base.sh check
       # Reads every AGENTS.md and the docs and Markdown they link to, so a docs-only change can break it: it cannot sit
       # in the path-gated `scripts` job, which skips docs (issue 1045).
       - name: agent instruction files
@@ -759,7 +768,7 @@ jobs:
           [[ $SHARDS == success ]] || { echo "shards: $SHARDS"; exit 1; }
 
   # Escape suite, admission part (plan item E2): the chart's ValidatingAdmissionPolicies against
-  # envtest's API server. The OpenShell cases need a gateway and run on kind (make test-escape-kind, and in the kind e2e).
+  # envtest's API server. The live Substrate cases need a cluster and are not in CI (make test-escape-substrate).
   escape-admission:
     needs: changes
     if: needs.changes.outputs.escape == 'true'
@@ -897,8 +906,9 @@ jobs:
       - run: hack/bash5-lint.sh
       - run: hack/ship-test.sh
       - run: hack/preflight-test.sh
-      - run: hack/agentgateway-pin-test.sh
-      - run: hack/agentgateway-pin.sh --check
+      # ADR 0132 removes these scripts; the guard lets main stay green across that merge.
+      - run: if [[ -f hack/agentgateway-pin-test.sh ]]; then hack/agentgateway-pin-test.sh; fi
+      - run: if [[ -f hack/agentgateway-pin.sh ]]; then hack/agentgateway-pin.sh --check; fi
       - run: hack/golangci-lint-test.sh
       - run: hack/preflight-stop-test.sh
       - run: hack/e2e-decide-test.sh
@@ -1092,7 +1102,7 @@ jobs:
 
   # Harness contract suite (plan item E3, old issue 76): the harness image is built from this
   # tree (tags are per source tree, hack/harness-tag.sh) and driven over ACP in Docker as
-  # OpenShell would. The suite talks to an in-process fake model server and a fake MCP server with
+  # the execution layer would. The suite talks to an in-process fake model server and a fake MCP server with
   # a fake key; it never reaches a real or paid model. Required, but it runs in the merge queue and on main only, not on pull requests (#572, #128); harness-publish below is push-only.
   harnesses:
     needs: changes
@@ -1205,21 +1215,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/harness-cache
           key: harnesses-${{ hashFiles('harnesses/**') }}
-      # The escape suite's probe image (#482), pushed under its content tag (hack/probe-tag.sh) so the
-      # kind e2e pulls it and runs no apt step. Its base is the OpenCode harness's pinned BASE.
-      - name: Push ghcr.io/<repo>/spike-probe:<content tag>
-        continue-on-error: true # a miss only means the e2e builds the probe itself
-        env:
-          REPO: ${{ github.repository }}
-        run: |
-          tag=$(hack/probe-tag.sh)
-          image="ghcr.io/$REPO/spike-probe:$tag"
-          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
-            echo "$image already exists"
-            exit 0
-          fi
-          base=$(sed -n 's/^ARG BASE=//p' harnesses/opencode/Dockerfile | head -n 1)
-          docker buildx build --push --build-arg "BASE=$base" --tag "$image" hack/spike/probe
 
   # A red push run on main opens one issue per sha (#662). The queue builds the same tree, so this is rare: a
   # merge reached main without a green queue run, or a post-merge job (warm-caches, harness-publish) failed.

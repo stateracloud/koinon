@@ -60,10 +60,28 @@
               "deprecated": false
             },
             {
+              "name": "DecideAgentEnvironmentEntry",
+              "description": "DecideAgentEnvironmentEntry approves or denies a pending entry that has no approval request\n(an entry whose agent had no run to park). An entry that waits in the approval flow is decided\nthere: this call refuses it with FAILED_PRECONDITION. Audited. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest",
+              "responseType": "koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "GetAgent",
               "description": "GetAgent returns one agent. Viewers and above.",
               "requestType": "koinon.agent.v1alpha1.GetAgentRequest",
               "responseType": "koinon.agent.v1alpha1.GetAgentResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "GetAgentEnvironment",
+              "description": "GetAgentEnvironment returns the agent's environment (ADR 0129): its network access level, the\nentries (host patterns, tools, non-secret variables, setup steps) with their state, and the\nplatform ceiling. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.GetAgentEnvironmentRequest",
+              "responseType": "koinon.agent.v1alpha1.GetAgentEnvironmentResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -114,10 +132,28 @@
               "deprecated": false
             },
             {
+              "name": "RevokeAgentEnvironmentEntry",
+              "description": "RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit\ntrail; the route and the replay stop at the next reconcile. Audited. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest",
+              "responseType": "koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "RunAgentTrigger",
               "description": "RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would\nat a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.\nAdmins and owners only.",
               "requestType": "koinon.agent.v1alpha1.RunAgentTriggerRequest",
               "responseType": "koinon.agent.v1alpha1.RunAgentTriggerResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "SetAgentEnvironment",
+              "description": "SetAgentEnvironment sets what an operator wants: the level, the host patterns (\"*\" means all\nhosts, an empty list means no network), the non-secret environment variables and the setup\nscript. It makes the operator's entries equal to the request and leaves the entries an agent\nrequested alone. The policy still refuses a private host, a blocked host, \"*\" while the platform\ndid not enable it and a value that looks like a secret, with INVALID_ARGUMENT and a reason code.\nAudited, with the old and the new value. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.SetAgentEnvironmentRequest",
+              "responseType": "koinon.agent.v1alpha1.SetAgentEnvironmentResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -631,6 +667,42 @@
           ]
         },
         {
+          "name": "AgentEnvironment",
+          "fullName": "koinon.agent.v1alpha1.AgentEnvironment",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "AgentEnvironment is the agent's environment as the agent page shows it.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "level",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "level is \"off\", \"default\", \"custom\" or \"unrestricted\"."
+            },
+            {
+              "name": "entries",
+              "number": 2,
+              "type": "koinon.agent.v1alpha1.EnvironmentEntry",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "ceiling",
+              "number": 3,
+              "type": "koinon.agent.v1alpha1.EnvironmentCeiling",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "AgentReportsTo",
           "fullName": "koinon.agent.v1alpha1.AgentReportsTo",
           "file": "koinon/agent/v1alpha1/agent.proto",
@@ -1063,6 +1135,357 @@
           ]
         },
         {
+          "name": "DecideAgentEnvironmentEntryRequest",
+          "fullName": "koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "entry_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "approve",
+              "number": 4,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "note",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "DecideAgentEnvironmentEntryResponse",
+          "fullName": "koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "environment",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.AgentEnvironment",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "EnvironmentCeiling",
+          "fullName": "koinon.agent.v1alpha1.EnvironmentCeiling",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "EnvironmentCeiling is the platform ceiling, read only (install config, ADR 0129 decision 5).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "allowed_hosts",
+              "number": 1,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "blocked_hosts",
+              "number": 2,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "unrestricted_enabled",
+              "number": 3,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "presets",
+              "number": 4,
+              "type": "map<string, koinon.agent.v1alpha1.EnvironmentPreset>",
+              "label": "map",
+              "oneof": "",
+              "deprecated": false,
+              "description": "presets maps a preset name (pypi, npm, ...) to the hosts it fills in."
+            }
+          ]
+        },
+        {
+          "name": "EnvironmentEntry",
+          "fullName": "koinon.agent.v1alpha1.EnvironmentEntry",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "EnvironmentEntry is one row of the agent's environment spec.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "kind",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "kind is \"network\", \"tool\", \"env_var\" or \"setup_step\"."
+            },
+            {
+              "name": "source",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "source is \"operator\" or \"request\" (the agent asked)."
+            },
+            {
+              "name": "state",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "state is \"pending\", \"active\", \"denied\" or \"revoked\"."
+            },
+            {
+              "name": "host",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "host is the host pattern of a network entry."
+            },
+            {
+              "name": "methods",
+              "number": 6,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "methods are the methods of a network entry beyond GET and HEAD."
+            },
+            {
+              "name": "name",
+              "number": 7,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "name and value hold a tool (name, version) or an environment variable. The value of a denied entry is\nnever stored."
+            },
+            {
+              "name": "value",
+              "number": 8,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "command",
+              "number": 9,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "command is the command of a setup step."
+            },
+            {
+              "name": "purpose",
+              "number": 10,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "purpose is why the agent asked, in its own words. Untrusted text."
+            },
+            {
+              "name": "decision_reason",
+              "number": 11,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "decision_reason is a fixed reason code or a short note."
+            },
+            {
+              "name": "approval_id",
+              "number": 12,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "approval_id is the approval request that holds a pending entry, if any."
+            },
+            {
+              "name": "scope",
+              "number": 13,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "scope is \"agent\" or \"task\"."
+            },
+            {
+              "name": "expires_at",
+              "number": 14,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "created_at",
+              "number": 15,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "EnvironmentPreset",
+          "fullName": "koinon.agent.v1alpha1.EnvironmentPreset",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "EnvironmentPreset is the list of hosts of one preset.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "hosts",
+              "number": 1,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "EnvironmentVar",
+          "fullName": "koinon.agent.v1alpha1.EnvironmentVar",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "EnvironmentVar is one non-secret environment variable of an agent's sandbox. A value that looks like a\nsecret is refused (ADR 0129): credentials stay in the gateway.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "name",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "value",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetAgentEnvironmentRequest",
+          "fullName": "koinon.agent.v1alpha1.GetAgentEnvironmentRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetAgentEnvironmentResponse",
+          "fullName": "koinon.agent.v1alpha1.GetAgentEnvironmentResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "environment",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.AgentEnvironment",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "GetAgentModelRequest",
           "fullName": "koinon.agent.v1alpha1.GetAgentModelRequest",
           "file": "koinon/agent/v1alpha1/agent.proto",
@@ -1468,6 +1891,69 @@
           ]
         },
         {
+          "name": "RevokeAgentEnvironmentEntryRequest",
+          "fullName": "koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "entry_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "note",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "RevokeAgentEnvironmentEntryResponse",
+          "fullName": "koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "environment",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.AgentEnvironment",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "RunAgentTriggerRequest",
           "fullName": "koinon.agent.v1alpha1.RunAgentTriggerRequest",
           "file": "koinon/agent/v1alpha1/agent.proto",
@@ -1712,6 +2198,87 @@
               "name": "provider",
               "number": 2,
               "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetAgentEnvironmentRequest",
+          "fullName": "koinon.agent.v1alpha1.SetAgentEnvironmentRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "level",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "hosts",
+              "number": 4,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "env",
+              "number": 5,
+              "type": "koinon.agent.v1alpha1.EnvironmentVar",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "setup_script",
+              "number": 6,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetAgentEnvironmentResponse",
+          "fullName": "koinon.agent.v1alpha1.SetAgentEnvironmentResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "environment",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.AgentEnvironment",
               "label": "singular",
               "oneof": "",
               "deprecated": false,
@@ -10371,6 +10938,7 @@
       "name": "koinon.gateway.v1alpha1",
       "files": [
         "koinon/gateway/v1alpha1/approval.proto",
+        "koinon/gateway/v1alpha1/environment.proto",
         "koinon/gateway/v1alpha1/state.proto"
       ],
       "services": [
@@ -10386,6 +10954,24 @@
               "description": "RequestApproval records the approval request for exactly this call, or returns the one already\nrecorded for the same call in the same run. The gateway refuses the call with the returned text\n(the agent reads \"approval requested: id=...\"); Koinon's executor sends it once a person approves.\nAny error fails the call closed.",
               "requestType": "koinon.gateway.v1alpha1.RequestApprovalRequest",
               "responseType": "koinon.gateway.v1alpha1.RequestApprovalResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            }
+          ]
+        },
+        {
+          "name": "GatewayEnvironmentService",
+          "fullName": "koinon.gateway.v1alpha1.GatewayEnvironmentService",
+          "file": "koinon/gateway/v1alpha1/environment.proto",
+          "description": "GatewayEnvironmentService is the environment route of Koinon's own gateway (ADR 0129 decision 4): the\ngateway runs the MCP tool environment_request for an agent and asks koinon-api to decide it. koinon-api\nowns the environment spec and the approval tables; the gateway's database login has no right on them. It\nis internal: only a gateway copy calls it, on the listener of the State stream and with the same token.\n\nkoinon-api does not trust the names in the request: it reads the org and the agent itself, and refuses a\nrequest for an agent that is not active.",
+          "deprecated": false,
+          "methods": [
+            {
+              "name": "RequestEnvironment",
+              "description": "RequestEnvironment decides one request for a change of the agent's environment: applied, pending (a\nhuman decides it in the approval flow) or denied with a fixed reason code. Any error fails the call\nclosed.",
+              "requestType": "koinon.gateway.v1alpha1.RequestEnvironmentRequest",
+              "responseType": "koinon.gateway.v1alpha1.RequestEnvironmentResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -10831,6 +11417,24 @@
               "oneof": "",
               "deprecated": false,
               "description": "credential is the name of the secret the gateway attaches. Empty means none."
+            },
+            {
+              "name": "host_pattern",
+              "number": 15,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "host_pattern is \"*.example.com\" or \"*\" instead of host (ADR 0129). It needs org and agent, takes port\n443 and carries no credential."
+            },
+            {
+              "name": "block",
+              "number": 16,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "block makes the route an entry of the platform block list of agent environments (ADR 0129 decisions 3\nand 5): it names host or host_pattern only and refuses every request to a matching host before any host\npattern route is consulted. It does not refuse a request that an exact-host route serves."
             }
           ]
         },
@@ -10867,6 +11471,60 @@
               "oneof": "",
               "deprecated": false,
               "description": "actors are Koinon's record of the Agent Substrate actors (issue #1386, ADR 0120 amendment item 5):\nthe gateway finds the org and the agent of an actor JWT here, never in the token. An actor that is\nnot here, or a UID that is not equal, is refused."
+            }
+          ]
+        },
+        {
+          "name": "EnvironmentItem",
+          "fullName": "koinon.gateway.v1alpha1.EnvironmentItem",
+          "file": "koinon/gateway/v1alpha1/environment.proto",
+          "description": "EnvironmentItem is the decision on one part of a request (one host pattern, one preset, one tool).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "subject",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "status",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "status is \"applied\", \"pending\" or \"denied\"."
+            },
+            {
+              "name": "reason",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "reason is a fixed reason code (agentenv.Reason), empty for an applied request."
+            },
+            {
+              "name": "detail",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "detail names the offending pattern or name; never a value that looked like a secret."
+            },
+            {
+              "name": "approval_id",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "approval_id is set for a pending item."
             }
           ]
         },
@@ -11569,6 +12227,60 @@
               "oneof": "",
               "deprecated": false,
               "description": "text is what the agent reads, for example \"approval requested: id=...\"."
+            }
+          ]
+        },
+        {
+          "name": "RequestEnvironmentRequest",
+          "fullName": "koinon.gateway.v1alpha1.RequestEnvironmentRequest",
+          "file": "koinon/gateway/v1alpha1/environment.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org is the org slug of the calling agent, as the agent identity names it."
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "agent_id is the calling agent's id (a UUID)."
+            },
+            {
+              "name": "arguments",
+              "number": 3,
+              "type": "bytes",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "arguments is the tool's JSON arguments object, as the agent sent it."
+            }
+          ]
+        },
+        {
+          "name": "RequestEnvironmentResponse",
+          "fullName": "koinon.gateway.v1alpha1.RequestEnvironmentResponse",
+          "file": "koinon/gateway/v1alpha1/environment.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "items",
+              "number": 1,
+              "type": "koinon.gateway.v1alpha1.EnvironmentItem",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },

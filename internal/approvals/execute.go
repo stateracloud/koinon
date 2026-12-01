@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/codehost/gitpush"
 	"github.com/stateracloud/koinon/internal/connections"
@@ -37,6 +38,12 @@ const trustedApprover = "Koinon Trusted preset (no human approval)"
 func (s *Service) execute(ctx context.Context, row store.ApprovalRequest) (map[string]any, error) {
 	if row.Connector == mcpask.ConnectorID {
 		return s.executeMCP(ctx, row)
+	}
+	if row.Connector == agentenv.ConnectorID {
+		if s.env == nil {
+			return nil, permanent("no executor for environment requests")
+		}
+		return s.env.Activate(ctx, row)
 	}
 	p, ok := s.hosts.Get(row.Connector)
 	if !ok {

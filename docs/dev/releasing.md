@@ -338,8 +338,10 @@ goreleaser release --snapshot --clean --skip=publish,sign   # builds the web UI 
 throwaway `registry:2`, which is how `hack/mirror-release.sh` is tested; combine it with a copy of the
 config whose `release` is disabled so that nothing reaches GitHub.
 
-The harness image is built outside GoReleaser. Dry-run it against a throwaway registry with a
-builder that can reach it:
+The harness image is built outside GoReleaser. Before the build, the script checks the pinned harness base with
+`hack/harness-apt-base.sh check --strict` and `verify` (#1578), so it needs `cosign` and network access to `ghcr.io`
+and the Sigstore services. An unsigned base stops it. Dry-run it against a throwaway registry with a builder that
+can reach it:
 
 ```sh
 docker run -d --rm --name dryrun-registry -p 127.0.0.1:5000:5000 registry:2

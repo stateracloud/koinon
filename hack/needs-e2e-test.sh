@@ -39,6 +39,9 @@ forced 0 hack/versions.env
 forced 0 hack/versions-env.sh
 forced 0 hack/e2e-toolchain/web.Dockerfile
 forced 0 hack/e2e-toolchain/Dockerfile
+# The base images of the ko builds are under the ignored hack/: a change of that file alone still selects the e2e (#1579).
+forced 0 hack/base-images/Dockerfile
+forced 0 hack/ko-config.sh
 forced 1 internal/api/server.go
 forced 1 charts/koinon/values.yaml
 forced 1 go.mod

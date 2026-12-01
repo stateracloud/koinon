@@ -46,6 +46,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/codehost/gitpush"
@@ -177,6 +178,18 @@ type Options struct {
 	// run (internal/mcpguard: a held call is charged when a person allows it and it is sent). Evidence,
 	// not a control: a failure is logged. Nil records the call with no charge.
 	OnMCPSent func(ctx context.Context, row store.ApprovalRequest, srv store.McpServer) error
+	// Environment executes the approved environment requests of agents (ADR 0129 decision 5; connector
+	// agentenv.ConnectorID). Nil makes such a request fail permanently.
+	Environment EnvironmentExecutor
+}
+
+// EnvironmentExecutor is the executor of the connector agentenv.ConnectorID; agentenv.Service implements it.
+type EnvironmentExecutor interface {
+	// Activate makes the pending entries of the approved request active, with the reach and expiry of the
+	// scope the approver chose.
+	Activate(ctx context.Context, row store.ApprovalRequest) (map[string]any, error)
+	// Settle ends the pending entries of a request that a human denied or that failed.
+	Settle(ctx context.Context, row store.ApprovalRequest, reason string) error
 }
 
 // Service decides and executes approval requests.
@@ -197,6 +210,7 @@ type Service struct {
 	hold      *restorehold.Guard
 	onMCP     func(ctx context.Context, row store.ApprovalRequest, srv store.McpServer, result json.RawMessage) error
 	onSent    func(ctx context.Context, row store.ApprovalRequest, srv store.McpServer) error
+	env       EnvironmentExecutor
 }
 
 // New returns a Service.
@@ -219,7 +233,7 @@ func New(pool *pgxpool.Pool, opts Options) *Service {
 	return &Service{
 		now:  opts.Now,
 		pool: pool, q: store.New(pool), keys: opts.Keys, gwURL: opts.GatewayMCPURL, execKey: opts.ExecKeys, savedKeys: opts.SavedWorkKeys, hosts: opts.Hosts, publicURL: opts.PublicURL, dial: opts.DialContext,
-		lease: opts.ExecutionLease, maxExec: opts.MaxExecutions, log: opts.Logger, hold: opts.RestoreHold, onMCP: opts.OnMCPResult, onSent: opts.OnMCPSent,
+		lease: opts.ExecutionLease, maxExec: opts.MaxExecutions, log: opts.Logger, hold: opts.RestoreHold, onMCP: opts.OnMCPResult, onSent: opts.OnMCPSent, env: opts.Environment,
 	}
 }
 
@@ -443,6 +457,11 @@ func (s *Service) Deny(ctx context.Context, org, id, approver pgtype.UUID, note 
 	})
 	if err == nil {
 		s.log.Info("approval denied", attrs(row)...)
+		if row.Connector == agentenv.ConnectorID && s.env != nil {
+			if serr := s.env.Settle(ctx, row, "denied"); serr != nil {
+				s.log.Warn("ending the environment entries of a denied approval failed", append(attrs(row), "err", serr)...)
+			}
+		}
 	}
 	return row, err
 }
@@ -536,6 +555,9 @@ func (s *Service) Execute(ctx context.Context, org, id pgtype.UUID) (store.Appro
 		return store.ApprovalRequest{}, err
 	}
 	if execErr != nil {
+		if row.Connector == agentenv.ConnectorID && s.env != nil {
+			_ = s.env.Settle(ctx, row, "failed")
+		}
 		log.Warn("approved call failed", "err", execErr)
 	} else {
 		log.Info("approved call executed", "result", result)
