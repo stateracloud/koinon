@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli
+package keyset
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 )
 
 // ErrKEKMissing means the KEK Secret is gone while values encrypted with it exist.
-var ErrKEKMissing = errors.New("keyscli: KEK Secret missing")
+var ErrKEKMissing = errors.New("keyset: KEK Secret missing")
 
 // ActivatedAnnotation records when the active KEK was activated, as RFC 3339.
 var ActivatedAnnotation = project.Domain + "/kek-activated-at"
@@ -120,7 +120,7 @@ func encodeKeySet(ctx context.Context, ws secretstore.Wrappers, ks KeySet) (map[
 // ErrNotSaved marks a Save that failed before it wrote the Secret (the read of the Secret, or the
 // wrapping of a new KEK by the KMS). The Secret is unchanged, so a KEK ID that the command reserved is
 // free again. A failure of the update itself does not carry it: that write may have landed.
-var ErrNotSaved = errors.New("keyscli: the KEK Secret was not changed")
+var ErrNotSaved = errors.New("keyset: the KEK Secret was not changed")
 
 // Save implements Store.
 func (k KubeStore) Save(ctx context.Context, ks KeySet) error {

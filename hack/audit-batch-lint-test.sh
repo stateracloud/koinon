@@ -74,11 +74,11 @@ var s = `INSERT INTO install_audit_events (actor_kind) VALUES ($1)`'
 case_ "a raw write inside internal/audit passes" 0 internal/audit/x_test.go 'package audit_test
 var s = `DELETE FROM audit_events`'
 
-case_ "audit.WriteInTx outside keyscli fails" 1 internal/foo/a.go 'package foo
+case_ "audit.WriteInTx outside keyset fails" 1 internal/foo/a.go 'package foo
 func f() { _, _ = audit.WriteInTx(ctx, tx, fn) }'
-case_ "audit.WriteInTx in a test outside keyscli fails" 1 internal/foo/a_test.go 'package foo
+case_ "audit.WriteInTx in a test outside keyset fails" 1 internal/foo/a_test.go 'package foo
 func f() { _, _ = audit.WriteInTx(ctx, tx, fn) }'
-case_ "audit.WriteInTx in keyscli passes" 0 internal/keyscli/a.go 'package keyscli
+case_ "audit.WriteInTx in keyset passes" 0 internal/keyset/a.go 'package keyset
 func f() { _, _ = audit.WriteInTx(ctx, tx, fn) }'
 case_ "audit.WriteInTx in internal/audit passes" 0 internal/audit/batch.go 'package audit
 func f() { _, _ = WriteInTx(ctx, tx, fn) }'
@@ -88,7 +88,7 @@ func f() { _, _ = au.WriteInTx(ctx, tx, fn) }'
 case_ "a dot-imported WriteInTx fails" 1 internal/foo/a.go 'package foo
 import . "github.com/stateracloud/koinon/internal/audit"
 func f() { _, _ = WriteInTx (ctx, tx, fn) }'
-case_ "an aliased WriteInTx in keyscli passes" 0 internal/keyscli/a.go 'package keyscli
+case_ "an aliased WriteInTx in keyset passes" 0 internal/keyset/a.go 'package keyset
 import au "github.com/stateracloud/koinon/internal/audit"
 func f() { _, _ = au.WriteInTx(ctx, tx, fn) }'
 

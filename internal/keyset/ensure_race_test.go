@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli_test
+package keyset_test
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -24,7 +24,7 @@ import (
 var _ = Describe("EnsureWith on a first start", func() {
 	It("lets one of two racing callers create the KEK Secret and both load that key", func(ctx SpecContext) {
 		kube := fake.NewClientset()
-		store := keyscli.KubeStore{Client: kube, Namespace: "koinon", Name: "koinon-kek"}
+		store := keyset.KubeStore{Client: kube, Namespace: "koinon", Name: "koinon-kek"}
 
 		// hasValues runs after the Get that found no Secret and before the Create. It holds each
 		// caller there until both have arrived, so both are certain to try Create.
@@ -39,7 +39,7 @@ var _ = Describe("EnsureWith on a first start", func() {
 		var created atomic.Int32
 		var wg sync.WaitGroup
 		errs := make([]error, 2)
-		loaded := make([]keyscli.KeySet, 2)
+		loaded := make([]keyset.KeySet, 2)
 		for i := range errs {
 			wg.Add(1)
 			go func() {
@@ -72,10 +72,10 @@ var _ = Describe("EnsureWith on a first start", func() {
 var _ = Describe("DrawID", func() {
 	It("redraws while the probe refuses an ID, then gives up", func(ctx SpecContext) {
 		calls := 0
-		id, err := keyscli.DrawID(ctx, time.Now(), nil, func(context.Context, string) (bool, error) {
+		id, err := keyset.DrawID(ctx, time.Now(), nil, func(context.Context, string) (bool, error) {
 			calls++
 			if calls < 3 {
-				return true, keyscli.ErrIDRetired
+				return true, keyset.ErrIDRetired
 			}
 			return false, nil
 		})
@@ -83,16 +83,16 @@ var _ = Describe("DrawID", func() {
 		Expect(calls).To(Equal(3))
 		Expect(secretstore.ValidKEKID(id)).To(BeTrue())
 
-		_, err = keyscli.DrawID(ctx, time.Now(), nil, func(context.Context, string) (bool, error) { return true, nil })
+		_, err = keyset.DrawID(ctx, time.Now(), nil, func(context.Context, string) (bool, error) { return true, nil })
 		Expect(err).To(MatchError(ContainSubstring("could not draw an unused KEK ID")))
 
-		_, err = keyscli.DrawID(ctx, time.Now(), nil, func(context.Context, string) (bool, error) { return false, errors.New("database down") })
+		_, err = keyset.DrawID(ctx, time.Now(), nil, func(context.Context, string) (bool, error) { return false, errors.New("database down") })
 		Expect(err).To(MatchError(ContainSubstring("database down")))
 	})
 
 	It("creates no Secret when the probe fails", func(ctx SpecContext) {
 		kube := fake.NewClientset()
-		store := keyscli.KubeStore{
+		store := keyset.KubeStore{
 			Client: kube, Namespace: "koinon", Name: "koinon-kek",
 			UsedID: func(context.Context, string) (bool, error) { return false, errors.New("database down") },
 		}

@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
 // loaded reports a load of the key set to the observer, also when the KEKs could not be unwrapped
 // (Store.Load then returns the stored KEKs without keys).
-func loaded(ctx context.Context, ks keyscli.KeySet, err error, obs secretstore.Observer) {
+func loaded(ctx context.Context, ks keyset.KeySet, err error, obs secretstore.Observer) {
 	if obs == nil || ks.Stored == nil {
 		return
 	}
@@ -25,7 +25,7 @@ func loaded(ctx context.Context, ks keyscli.KeySet, err error, obs secretstore.O
 	obs(ctx, l)
 }
 
-func loadKeyring(ctx context.Context, store keyscli.Store, obs secretstore.Observer) (*secretstore.Keyring, error) {
+func loadKeyring(ctx context.Context, store keyset.Store, obs secretstore.Observer) (*secretstore.Keyring, error) {
 	ks, err := store.Load(ctx)
 	loaded(ctx, ks, err, obs)
 	if err != nil {
@@ -35,7 +35,7 @@ func loadKeyring(ctx context.Context, store keyscli.Store, obs secretstore.Obser
 }
 
 // keySetSignature names a key set by its active KEK and its KEK IDs and fingerprints, never a key.
-func keySetSignature(ks keyscli.KeySet) string {
+func keySetSignature(ks keyset.KeySet) string {
 	var b strings.Builder
 	b.WriteString(ks.Active)
 	for _, id := range slices.Sorted(maps.Keys(ks.Keys)) {
@@ -49,7 +49,7 @@ func keySetSignature(ks keyscli.KeySet) string {
 // about every read that got as far as the stored KEKs. When a read finds a key set other than the
 // one it last saw (the first read included), changed runs, if set: koinon-api's lost-change check
 // (keyAudit.observe), which loads the key set again under the advisory lock of the key events.
-func watchKeyring(ctx context.Context, ring *secretstore.Keyring, store keyscli.Store, interval time.Duration, obs secretstore.Observer, changed func(context.Context)) {
+func watchKeyring(ctx context.Context, ring *secretstore.Keyring, store keyset.Store, interval time.Duration, obs secretstore.Observer, changed func(context.Context)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	prev := ring.Active()

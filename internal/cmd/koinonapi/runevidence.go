@@ -24,7 +24,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/installid"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/runevidence"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
@@ -258,7 +258,7 @@ func loadKEKs(ctx context.Context, kek kekSource, wrappers secretstore.Wrappers)
 			return nil, err
 		}
 	}
-	ks, err := keyscli.KubeStore{Client: client, Namespace: kek.namespace, Name: kek.secret, Wrappers: wrappers}.Load(ctx)
+	ks, err := keyset.KubeStore{Client: client, Namespace: kek.namespace, Name: kek.secret, Wrappers: wrappers}.Load(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load the key-encryption keys: %w", err)
 	}

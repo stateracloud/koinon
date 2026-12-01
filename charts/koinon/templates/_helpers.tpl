@@ -916,6 +916,37 @@ actor template carries only the public key.
 /secrets/substrate-guest-key/key
 {{- end }}
 
+{{/*
+The next guest API key (issue #1326): its public key goes in every new actor template next to the current one,
+so a rotation breaks no running sandbox. It is on when guestKey.next.enabled or guestKey.next.existingSecret is
+set. Empty existingSecret: ensure-secrets makes <release>-substrate-guest-key-next. At a rotation the old next
+Secret becomes the current one (guestKey.existingSecret), so the next one needs a Secret of its own name: the
+chart refuses the same name for both.
+*/}}
+{{- define "koinon.substrateGuestNextKeyName" -}}
+{{- $next := .Values.execution.substrate.guestKey.next -}}
+{{- if or $next.enabled $next.existingSecret -}}
+{{- $n := $next.existingSecret | default (include "koinon.componentName" (list . "substrate-guest-key-next")) -}}
+{{- if eq $n (include "koinon.substrateGuestKeyName" .) -}}
+{{- fail (printf "execution.substrate.guestKey.next names the Secret %q, which is also the current guest key: set execution.substrate.guestKey.next.existingSecret to a new Secret (docs/dev/guest-launcher.md, key rotation)" $n) -}}
+{{- end -}}
+{{- $n -}}
+{{- end -}}
+{{- end }}
+
+{{- define "koinon.substrateGuestNextKeyFile" -}}
+{{- if include "koinon.substrateGuestNextKeyName" . -}}/secrets/substrate-guest-key/next{{- end -}}
+{{- end }}
+
+{{/* The retired guest API keys: one file each, retired-0, retired-1, ... in the same directory. */}}
+{{- define "koinon.substrateGuestRetiredKeyFiles" -}}
+{{- $f := list -}}
+{{- range $i, $_ := .Values.execution.substrate.guestKey.retired -}}
+{{- $f = append $f (printf "/secrets/substrate-guest-key/retired-%d" $i) -}}
+{{- end -}}
+{{- $f | toJson -}}
+{{- end }}
+
 {{/* ateapi's token and CA, and the guest API key, for the components that call Agent Substrate (execution.driver=substrate). */}}
 {{- define "koinon.substrateVolumeMount" -}}
 {{- if eq (include "koinon.substrate" .) "true" -}}
@@ -1038,12 +1069,28 @@ it: the allow-list has the agentd ServiceAccount and no other Koinon pod, becaus
           expirationSeconds: 3600
           path: token
 - name: substrate-guest-key
-  secret:
-    secretName: {{ include "koinon.substrateGuestKeyName" . }}
+  projected:
     defaultMode: 0440
-    items:
-      - key: key
-        path: key
+    sources:
+      - secret:
+          name: {{ include "koinon.substrateGuestKeyName" . }}
+          items:
+            - key: key
+              path: key
+      {{- with include "koinon.substrateGuestNextKeyName" . }}
+      - secret:
+          name: {{ . }}
+          items:
+            - key: key
+              path: next
+      {{- end }}
+      {{- range $i, $name := .Values.execution.substrate.guestKey.retired }}
+      - secret:
+          name: {{ $name }}
+          items:
+            - key: key
+              path: {{ printf "retired-%d" $i }}
+      {{- end }}
 - name: substrate-ca
   {{- include "koinon.substrateCAVolumeSource" . | nindent 2 }}
 {{- end }}
@@ -1116,6 +1163,9 @@ koinon.ensureSecrets. Roles and the bootstrap admin that come from an existing S
 {{- end -}}
 {{- if and (eq (include "koinon.substrate" .) "true") (not .Values.execution.substrate.guestKey.existingSecret) -}}
 {{- $specs = append $specs (dict "name" (include "koinon.substrateGuestKeyName" .) "type" "Opaque" "kind" "ed25519-key" "labels" (fromYaml (include "koinon.generatedLabels" (list . "reconciler")))) -}}
+{{- end -}}
+{{- if and (eq (include "koinon.substrate" .) "true") .Values.execution.substrate.guestKey.next.enabled (not .Values.execution.substrate.guestKey.next.existingSecret) -}}
+{{- $specs = append $specs (dict "name" (include "koinon.substrateGuestNextKeyName" .) "type" "Opaque" "kind" "ed25519-key" "labels" (fromYaml (include "koinon.generatedLabels" (list . "reconciler")))) -}}
 {{- end -}}
 {{- if not .Values.installMark.existingSecret -}}
 {{- $specs = append $specs (dict "name" (include "koinon.installMarkName" .) "type" "Opaque" "kind" "bearer-token" "labels" (fromYaml (include "koinon.generatedLabels" (list . "reconciler")))) -}}
@@ -1848,6 +1898,14 @@ it carries no credentials.
   value: {{ printf "%s/token" (include "koinon.substrateTokenDir" .) | quote }}
 - name: KOINON_SUBSTRATE_GUEST_KEY_FILE
   value: {{ include "koinon.substrateGuestKeyFile" . | quote }}
+{{- with include "koinon.substrateGuestNextKeyFile" . }}
+- name: KOINON_SUBSTRATE_GUEST_NEXT_KEY_FILE
+  value: {{ . | quote }}
+{{- end }}
+{{- with (include "koinon.substrateGuestRetiredKeyFiles" . | fromJsonArray) }}
+- name: KOINON_SUBSTRATE_GUEST_RETIRED_KEY_FILE
+  value: {{ join "," . | quote }}
+{{- end }}
 - name: KOINON_SUBSTRATE_CA_FILE
   value: /etc/koinon/substrate-ca/ca.crt
 {{- with .Values.execution.substrate.serverName }}

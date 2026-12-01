@@ -17,7 +17,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/installid"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
@@ -94,8 +94,8 @@ func runKeyAdmin(ctx context.Context, o keyAdminOptions, out io.Writer) error {
 		return err
 	}
 	usedID := func(ctx context.Context, id string) (bool, error) { return kekIDUsedYet(ctx, pool, id) }
-	job := keyscli.KeyAdmin{
-		Store:  keyscli.KubeStore{Client: client, Namespace: o.namespace, Name: o.kekSecret, Wrappers: wrappers, UsedID: usedID},
+	job := keyset.KeyAdmin{
+		Store:  keyset.KubeStore{Client: client, Namespace: o.namespace, Name: o.kekSecret, Wrappers: wrappers, UsedID: usedID},
 		Create: o.create,
 		AddID:  o.addID,
 
@@ -109,9 +109,9 @@ func runKeyAdmin(ctx context.Context, o keyAdminOptions, out io.Writer) error {
 		// database Secret). It runs next to the migration Job, so it waits up to --wait for the install
 		// audit chain to take the event. It can get the KEK Secret by name and nothing else, so its view of
 		// the generated Secrets is that one.
-		Audit: &keyscli.Auditor{
-			Pool: pool, Actor: keyscli.ActorKeyAdmin, Wait: o.wait,
-			Generated: keyscli.GeneratedReader{Client: client, Namespace: o.namespace, Names: []string{o.kekSecret}}.Read,
+		Audit: &keyset.Auditor{
+			Pool: pool, Actor: keyset.ActorKeyAdmin, Wait: o.wait,
+			Generated: keyset.GeneratedReader{Client: client, Namespace: o.namespace, Names: []string{o.kekSecret}}.Read,
 		},
 	}
 	_, _ = fmt.Fprintf(out, "Install ID %s: every KEK this Job wraps is bound to it.\n", install)
@@ -154,12 +154,12 @@ func anyEnvelopeYet(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	return found, err
 }
 
-// kekIDUsedYet is keyscli.AddableID (envelopes, or an ID the audit chain ever recorded) for every KEK add
+// kekIDUsedYet is keyset.AddableID (envelopes, or an ID the audit chain ever recorded) for every KEK add
 // path (keys add, the Job's plain add and the recovery). It must not guess: treating a missing table as
 // empty (as anyEnvelopeYet does) would say "unused" for an ID that later tables still carry, so the check
 // fails closed instead and the operator reruns the command once the migrations are done.
 func kekIDUsedYet(ctx context.Context, pool *pgxpool.Pool, id string) (bool, error) {
-	used, err := keyscli.AddableID(ctx, pool, id)
+	used, err := keyset.AddableID(ctx, pool, id)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "42P01" { // undefined_table
 		return false, fmt.Errorf("cannot check whether KEK ID %q is still used: the database is not fully migrated yet; rerun this command once the migrations have finished (%s): %w", id, pgErr.Message, err)

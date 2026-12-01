@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package keyscli implements "koinon-api keys": managing the key-encryption keys (KEKs) that
+// Package keyset implements "koinon-api keys": managing the key-encryption keys (KEKs) that
 // wrap the data keys of Koinon's stored secrets (ADR 0056, plan item PV1; the design and its
 // sources are in docs/research/kek-rotation.md, the procedures in the secret keys page of the docs site, project.SecretKeysDocURL).
 //
@@ -13,7 +13,7 @@
 //	forget      give up on a lost KEK: mark what it sealed lost, start new home repositories
 //	export      print the key set as a Secret manifest: the KEK backup
 //	import      read that manifest and put it in the KEK Secret: the restore, as koinon-api's own identity
-package keyscli
+package keyset
 
 import (
 	"bytes"

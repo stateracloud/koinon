@@ -78,6 +78,8 @@ front owns the only listener (ADR 0120 section 4.7, issue #1309):
   removes the variable before it serves. The private key is the Secret `<release>-substrate-guest-key`
   (made by the ensure-secrets Job, or `execution.substrate.guestKey.existingSecret`), mounted only in
   agentd and the reconciler (`--substrate-guest-key-file`). Without it the driver makes no template.
+- The guest API key can rotate with no break for a running sandbox (issue #1362, issue #1326). The steps
+  are in "Rotate the guest API key" below.
 - The front pins the audience of the first call it accepts and refuses every other audience. A sandbox
   restored from a memory snapshot has its source's pin in memory: the driver adds the claim
   `koinon_prev` with the source actor, and the front moves the pin only when that claim names the old
@@ -121,6 +123,42 @@ tiers. On the `vm` tier it stays open until issue #1462.
 
 Exit 64 is a usage or policy error; exit 70 is a control that the policy requires and the guest
 could not apply (fail closed).
+
+### Rotate the guest API key
+
+A sandbox keeps the public keys of the actor template it was made with. So a new key must reach the
+sandboxes in two steps, and the old key must stay until no sandbox needs it. The driver signs each call
+with the first key of [current, retired...] whose key ID the template of that actor names. The key ID is
+the first 16 hex characters of the SHA-256 of the public key.
+
+Chart values (`execution.substrate.guestKey`):
+
+| Value | Meaning |
+| --- | --- |
+| `existingSecret` | The current key. It signs new calls. Empty: the ensure-secrets Job makes `<release>-substrate-guest-key`. |
+| `next.enabled`, `next.existingSecret` | The next key. Its public key goes in every new template, but it signs nothing yet. With `enabled` and no `existingSecret`, the Job makes `<release>-substrate-guest-key-next`. |
+| `retired` | A list of Secret names of old keys. They sign for sandboxes whose template names them. Each Secret holds the seed under `key`. |
+
+Steps:
+
+1. **Publish the next key.** Set `next.enabled=true` (or `next.existingSecret=<name>`) and upgrade. New
+   templates name the current key and the next key. Old sandboxes work as before.
+2. **Promote.** Make the next Secret the current key (`existingSecret=<next name>`), put the old current
+   Secret in `retired`, and clear `next` (or set a new next key). Upgrade. A sandbox of a new template
+   gets calls signed with the new key. A sandbox of an old template gets calls signed with the old key
+   from `retired`, so no running sandbox breaks. During the rolling upgrade, an old pod (it does not know
+   the new key) cannot call a sandbox that a new pod made from a template with the new key only. Keep the
+   old key as `next` until the rollout ends, and do not roll back after this step.
+3. **Retire.** Remove a Secret from `retired` only when no sandbox and no memory snapshot was made
+   with it. A sandbox that needs a removed key gets `Unauthenticated`. The Secret names must differ:
+   the chart refuses a next key with the same Secret name as the current key, and the reconciler
+   refuses a retired key that equals the current, next or another retired key.
+
+To make a Secret by hand: `openssl rand -hex 32 > key` and
+`kubectl create secret generic <name> --from-file=key=key`. The seed is 64 hex characters.
+
+Limit: a memory snapshot keeps in guest memory the verifier keys of its source template. A sandbox
+restored from it accepts only those keys. Keep the retired key until you delete every such snapshot.
 
 ## Policy
 

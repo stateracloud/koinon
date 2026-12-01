@@ -22,7 +22,7 @@ import (
 	"github.com/stateracloud/koinon/internal/checkpoint"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/harness"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
@@ -270,7 +270,7 @@ var _ = Describe("storage probes", func() {
 		var (
 			s3     checkpoint.S3
 			real   *checkpoint.Writer
-			tool   *keyscli.Tool
+			tool   *keyset.Tool
 			out    *bytes.Buffer
 			passwd checkpoint.Passwords
 			kube   *fake.Clientset
@@ -293,7 +293,7 @@ var _ = Describe("storage probes", func() {
 				Data:       map[string][]byte{"kek-20260101-aaaa": secretstore.EncodeKey(key), "active": []byte("kek-20260101-aaaa")},
 			}, metav1.CreateOptions{})
 			Expect(err).NotTo(HaveOccurred())
-			ks := keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
+			ks := keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
 			set, err := ks.Load(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			ring, err := secretstore.NewKeyring(set.Keys, set.Active)
@@ -305,7 +305,7 @@ var _ = Describe("storage probes", func() {
 			_, err = passwd.Current(ctx, e.org, agent)
 			Expect(err).NotTo(HaveOccurred())
 			out = &bytes.Buffer{}
-			tool = &keyscli.Tool{Pool: db, Store: ks, Out: out, Yes: true, ProbeTimeout: 30 * time.Second, ProbePoll: 50 * time.Millisecond}
+			tool = &keyset.Tool{Pool: db, Store: ks, Out: out, Yes: true, ProbeTimeout: 30 * time.Second, ProbePoll: 50 * time.Millisecond}
 		})
 
 		epochs := func(ctx context.Context) int {
@@ -326,7 +326,7 @@ var _ = Describe("storage probes", func() {
 			Expect(err).To(MatchError(And(ContainSubstring("nothing was changed"), ContainSubstring("repository epoch 1 already holds a repository"))))
 			Expect(epochs(ctx)).To(BeZero(), "no epoch, no seed request")
 			var audited int
-			Expect(db.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = $2`, e.org, keyscli.NewRepositoriesAction).Scan(&audited)).To(Succeed())
+			Expect(db.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = $2`, e.org, keyset.NewRepositoriesAction).Scan(&audited)).To(Succeed())
 			Expect(audited).To(BeZero())
 
 			Expect(err).To(MatchError(ContainSubstring("koinon-agentd recorded the next free epoch")))

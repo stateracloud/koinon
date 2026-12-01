@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli_test
+package keyset_test
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
 )
@@ -63,16 +63,16 @@ var _ = Describe("the key-admin Job", func() {
 		clock  = func() time.Time { return time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC) }
 	)
 	sealedIDs := map[string]bool{} // KEK IDs that database envelopes still carry
-	job := func(create bool, add string, hasValues func(context.Context) (bool, error)) keyscli.KeyAdmin {
-		return keyscli.KeyAdmin{
-			Store:  keyscli.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: admin},
+	job := func(create bool, add string, hasValues func(context.Context) (bool, error)) keyset.KeyAdmin {
+		return keyset.KeyAdmin{
+			Store:  keyset.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: admin},
 			Create: create, AddID: add, HasValues: hasValues, Out: out, Now: clock, Marker: marker,
 			UsedID: func(_ context.Context, id string) (bool, error) { return sealedIDs[id], nil },
 		}
 	}
-	load := func(ctx context.Context) keyscli.KeySet {
+	load := func(ctx context.Context) keyset.KeySet {
 		GinkgoHelper()
-		ks, err := keyscli.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: admin}.Load(ctx)
+		ks, err := keyset.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: admin}.Load(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		return ks
 	}
@@ -111,7 +111,7 @@ var _ = Describe("the key-admin Job", func() {
 
 	It("does not create a Secret while the database holds values, nor without Create", func(ctx SpecContext) {
 		err := job(true, "", func(context.Context) (bool, error) { return true, nil }).Run(ctx)
-		Expect(err).To(MatchError(keyscli.ErrKEKMissing))
+		Expect(err).To(MatchError(keyset.ErrKEKMissing))
 		Expect(job(false, "", none).Run(ctx)).To(Succeed())
 		list, err := kube.CoreV1().Secrets(ns).List(ctx, metav1.ListOptions{})
 		Expect(err).NotTo(HaveOccurred())
@@ -208,7 +208,7 @@ var _ = Describe("the key-admin Job", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		sealed := sealedIDs
-		recover := func(add string) keyscli.KeyAdmin {
+		recover := func(add string) keyset.KeyAdmin {
 			a := job(true, add, none)
 			a.ActivateIfNoActive = true
 			a.UsedID = func(_ context.Context, id string) (bool, error) { return sealed[id], nil }
@@ -218,7 +218,7 @@ var _ = Describe("the key-admin Job", func() {
 		It("adds the KEK and makes it active when the active entry names a KEK the Secret does not hold", func(ctx SpecContext) {
 			seed(ctx, lost)
 			By("nothing loads, and the Job without the flag cannot add either")
-			_, err := keyscli.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: admin}.Load(ctx)
+			_, err := keyset.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: admin}.Load(ctx)
 			Expect(err).To(MatchError(ContainSubstring("is not among the keys")))
 			Expect(job(true, fresh, none).Run(ctx)).To(MatchError(ContainSubstring("is not among the keys")))
 
@@ -350,7 +350,7 @@ var _ = Describe("the key-admin Job", func() {
 	It("refuses to run without a KMS", func(ctx SpecContext) {
 		a := job(true, "", none)
 		a.Store.Wrappers = secretstore.Wrappers{}
-		Expect(a.Run(ctx)).To(MatchError(keyscli.ErrLocalKeyAdmin))
+		Expect(a.Run(ctx)).To(MatchError(keyset.ErrLocalKeyAdmin))
 		list, err := kube.CoreV1().Secrets(ns).List(ctx, metav1.ListOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(list.Items).To(BeEmpty())
@@ -445,7 +445,7 @@ var _ = Describe("the key-admin Job", func() {
 			other, err := secretstore.NewWrappers(secretstoretest.BoundOnlyUnset, kms, old)
 			Expect(err).NotTo(HaveOccurred())
 			other = other.WithInstallID(secretstore.StaticInstallID(secretstoretest.InstallB))
-			_, err = keyscli.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: other}.Load(ctx)
+			_, err = keyset.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: other}.Load(ctx)
 			Expect(err).To(MatchError(secretstore.ErrOpen))
 		})
 
@@ -483,7 +483,7 @@ var _ = Describe("the key-admin Job", func() {
 			service, err := secretstore.NewWrappers(marker.source(), kms, old)
 			Expect(err).NotTo(HaveOccurred())
 			service = service.WithInstallID(secretstore.StaticInstallID(secretstoretest.InstallA))
-			_, err = keyscli.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: service}.Load(ctx)
+			_, err = keyset.KubeStore{Client: kube, Namespace: ns, Name: secret, Wrappers: service}.Load(ctx)
 			Expect(err).To(And(MatchError(secretstore.ErrBoundOnly), MatchError(secretstore.ErrOpen)))
 			Expect(a.Run(ctx)).To(MatchError(secretstore.ErrBoundOnly), "the Job cannot bind it again either: rotate")
 		})

@@ -25,8 +25,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/stateracloud/koinon/internal/jws"
 )
 
 // Audience is the audience of every Ed25519 actor token (the OpenShell driver): the Koinon gateway.
@@ -108,7 +109,7 @@ type wire struct {
 type Minter struct {
 	issuer string
 	kid    string
-	signer jose.Signer
+	signer *jws.Signer
 	now    func() time.Time
 }
 
@@ -120,10 +121,7 @@ func NewMinter(issuer, kid string, key ed25519.PrivateKey) (*Minter, error) {
 	if len(key) != ed25519.PrivateKeySize {
 		return nil, errors.New("actortoken: the key is not an Ed25519 private key")
 	}
-	s, err := jose.NewSigner(
-		jose.SigningKey{Algorithm: jose.EdDSA, Key: key},
-		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", kid),
-	)
+	s, err := jws.NewSigner(kid, key)
 	if err != nil {
 		return nil, fmt.Errorf("actortoken: signer: %w", err)
 	}
@@ -166,7 +164,7 @@ func (m *Minter) Mint(actor Actor, ttl time.Duration) (string, error) {
 		Agent:     actor.Agent,
 		Run:       actor.Run,
 	}
-	tok, err := jwt.Signed(m.signer).Claims(w).Serialize()
+	tok, err := m.signer.Sign(w)
 	if err != nil {
 		return "", fmt.Errorf("actortoken: sign: %w", err)
 	}
@@ -177,7 +175,7 @@ func (m *Minter) Mint(actor Actor, ttl time.Duration) (string, error) {
 // Substrate uses SubstrateVerifier instead; this one stays for OpenShell (exit: #1386 PR B, after #1094).
 type Verifier struct {
 	issuer string
-	keys   map[string]ed25519.PublicKey
+	jws    *jws.Verifier
 	leeway time.Duration
 	now    func() time.Time
 }
@@ -187,14 +185,11 @@ func NewVerifier(issuer string, keys map[string]ed25519.PublicKey) (*Verifier, e
 	if issuer == "" || len(keys) == 0 {
 		return nil, errors.New("actortoken: a verifier needs an issuer and at least one key")
 	}
-	cp := make(map[string]ed25519.PublicKey, len(keys))
-	for kid, k := range keys {
-		if kid == "" || len(k) != ed25519.PublicKeySize {
-			return nil, errors.New("actortoken: a verifier key needs an id and an Ed25519 public key")
-		}
-		cp[kid] = k
+	jv, err := jws.NewVerifier(keys, MaxTokenSize)
+	if err != nil {
+		return nil, errors.New("actortoken: a verifier key needs an id and an Ed25519 public key")
 	}
-	return &Verifier{issuer: issuer, keys: cp, leeway: DefaultLeeway, now: time.Now}, nil
+	return &Verifier{issuer: issuer, jws: jv, leeway: DefaultLeeway, now: time.Now}, nil
 }
 
 // WithClock returns a copy of v that reads time from now. It is for tests.
@@ -220,16 +215,8 @@ func (v *Verifier) Identify(token string) (Actor, error) {
 
 // Verify checks token and returns its claims. Every failure is ErrInvalid.
 func (v *Verifier) Verify(token string) (Claims, error) {
-	tok, err := jwt.ParseSigned(strings.TrimSpace(token), []jose.SignatureAlgorithm{jose.EdDSA})
-	if err != nil || len(tok.Headers) != 1 {
-		return Claims{}, ErrInvalid
-	}
-	key, ok := v.keys[tok.Headers[0].KeyID]
-	if !ok {
-		return Claims{}, ErrInvalid
-	}
 	var w wire
-	if err := tok.Claims(key, &w); err != nil {
+	if err := v.jws.Verify(strings.TrimSpace(token), &w); err != nil {
 		return Claims{}, ErrInvalid
 	}
 	if w.Issuer != v.issuer || len(w.Audience) != 1 || w.Audience[0] != Audience {
@@ -244,7 +231,7 @@ func (v *Verifier) Verify(token string) (Claims, error) {
 		return Claims{}, ErrInvalid
 	}
 	now := v.now()
-	if now.After(exp.Add(v.leeway)) || now.Add(v.leeway).Before(iat) {
+	if jws.CheckTimes(now, iat, exp, v.leeway) != nil {
 		return Claims{}, ErrInvalid
 	}
 	if w.NotBefore != nil && now.Add(v.leeway).Before(w.NotBefore.Time()) {
