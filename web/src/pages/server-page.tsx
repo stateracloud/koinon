@@ -203,7 +203,7 @@ function ServerFacts({ server: s }: { server: Server }) {
 function ProbeStatus({ server: s }: { server: Server }) {
   const state =
     s.health === Health.HEALTHY
-      ? `Healthy since ${formatTime(s.healthSince, 'the last check')}.`
+      ? `The last check passed (since ${formatTime(s.healthSince, 'the first check')}).`
       : s.health === Health.UNHEALTHY
         ? isNotServed(s)
           ? 'Not served: Koinon left this server out of the gateway, so no check ran.'

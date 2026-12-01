@@ -199,6 +199,8 @@ test('connect GitHub, create and activate an agent, then approve its pull reques
   await page.getByLabel('Private key', { exact: true }).fill(pem)
   await page.getByRole('button', { name: 'Create and test connection' }).click()
   await expect(page.getByRole('heading', { name: 'Acme GitHub' })).toBeVisible()
+  // Passed checks fold into one line (the rc.35 UI pass); open it to read them.
+  await page.getByText(/All \d+ checks passed|The check passed/).click()
   await expect(page.getByRole('list', { name: 'Checks for Test the connection' })).toContainText('token minted')
   expect(created[0]).toMatchObject({ appId: '12', installationId: '34', privateKey: pem, test: true })
   await expect(page.locator('body')).not.toContainText('E2E-ONLY-NOT-A-KEY')
