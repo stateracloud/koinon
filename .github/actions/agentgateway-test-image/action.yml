@@ -19,6 +19,11 @@ runs:
         OWNER: ${{ github.repository_owner }}
         FORK: ${{ github.event.repository.fork }}
       run: | # zizmor: ignore[github-env] writes the repository owner (lower case), never pull request text
+        # ADR 0132 removes agentgateway and this script; until the action goes too, a ref without it pulls nothing.
+        if [[ ! -f hack/agentgateway-pin.sh ]]; then
+          echo "no hack/agentgateway-pin.sh on this ref (ADR 0132): no agentgateway test image to pull"
+          exit 0
+        fi
         read -r _ _ digest < <(hack/agentgateway-pin.sh)
         mirror="ghcr.io/${OWNER,,}/agentgateway"
         if docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN" && docker pull "$mirror@$digest"; then
