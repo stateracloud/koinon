@@ -2,9 +2,9 @@
 
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { BotIcon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AgentCard } from '@/components/agent-card'
-import { NewTaskButton } from '@/components/new-task-button'
+import { NewTaskButton, NewTaskDialog } from '@/components/new-task-button'
 import { AgentChart } from '@/components/agent-chart'
 import { WaitingStrip } from '@/components/waiting-strip'
 import { Button } from '@/components/ui/button'
@@ -135,8 +135,14 @@ function AgentsTab() {
   const counts = useMemo(() => filterCounts(list.agents ?? [], now), [list.agents, now])
   const shown = useMemo(() => (list.agents ?? []).filter((a) => matchesFilter(a, filter, now)), [list.agents, filter, now])
   const teams = useMemo(() => groupByTeam(shown), [shown])
+  // One task dialog for all cards: a card has a plain "New task" button, not a dialog of its own. The callback is
+  // stable, so opening the dialog does not render the memoised cards again.
+  const [newTask, setNewTask] = useState<{ open: boolean; agentId?: string; opener?: HTMLElement }>({ open: false })
+  const openNewTask = useCallback((agentId: string, opener: HTMLElement) => setNewTask({ open: true, agentId, opener }), [])
+  const onNewTask = org.role >= OrgRole.MEMBER ? openNewTask : undefined
   return (
     <div className="grid gap-6">
+      {onNewTask && <NewTaskDialog agentId={newTask.agentId} open={newTask.open} returnFocus={newTask.opener} onOpenChange={(open) => setNewTask((s) => ({ ...s, open }))} />}
       <QueryError error={list.isError ? list.error : undefined} />
       {list.isPending ? (
         <SkeletonRows label="Loading agents…" />
@@ -156,7 +162,7 @@ function AgentsTab() {
               </h2>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {t.agents.map((a) => (
-                  <AgentCard key={a.agentId} agent={a} now={now} />
+                  <AgentCard key={a.agentId} agent={a} now={now} onNewTask={onNewTask} />
                 ))}
               </div>
             </section>

@@ -30,14 +30,42 @@ export function NewTaskButton({ agentId, variant = 'default', size = 'sm' }: { a
           New task
         </Button>
       </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>New task</DialogTitle>
-          <DialogDescription>Hand work to an agent. The task opens when it is created.</DialogDescription>
-        </DialogHeader>
-        <NewTaskBody agentId={agentId} onCreated={() => setOpen(false)} />
-      </DialogContent>
+      <NewTaskContent agentId={agentId} onCreated={() => setOpen(false)} />
     </Dialog>
+  )
+}
+
+/**
+ * NewTaskDialog is the task form in a dialog that its caller opens: one dialog for a page of many agent cards, so a
+ * card has a plain button and not a dialog of its own (1k cards on the Overview, #1594). `returnFocus` is the button
+ * that opened it; focus goes back to it when the dialog closes, as with a dialog trigger.
+ */
+export function NewTaskDialog({ agentId, open, onOpenChange, returnFocus }: { agentId?: string; open: boolean; onOpenChange: (open: boolean) => void; returnFocus?: HTMLElement | null }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <NewTaskContent
+        key={agentId}
+        agentId={agentId}
+        onCreated={() => onOpenChange(false)}
+        onCloseAutoFocus={(e) => {
+          if (!returnFocus?.isConnected) return
+          e.preventDefault()
+          returnFocus.focus()
+        }}
+      />
+    </Dialog>
+  )
+}
+
+function NewTaskContent({ agentId, onCreated, onCloseAutoFocus }: { agentId?: string; onCreated: () => void; onCloseAutoFocus?: (e: Event) => void }) {
+  return (
+    <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogHeader>
+        <DialogTitle>New task</DialogTitle>
+        <DialogDescription>Hand work to an agent. The task opens when it is created.</DialogDescription>
+      </DialogHeader>
+      <NewTaskBody agentId={agentId} onCreated={onCreated} />
+    </DialogContent>
   )
 }
 

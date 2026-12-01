@@ -51,12 +51,23 @@ describe('NewTaskButton', () => {
   it('starts the form of a card on that agent', async () => {
     const creates = setup()
     const card = within(await screen.findByRole('article', { name: 'Docs helper' }))
-    await userEvent.click(card.getByRole('button', { name: 'New task' }))
+    await userEvent.click(card.getByRole('button', { name: 'New task for Docs helper' }))
     const form = await screen.findByRole('form', { name: 'New task' })
     await userEvent.type(within(form).getByLabelText('Title'), 'Read the docs')
     await userEvent.click(within(form).getByRole('button', { name: 'Create task' }))
     await waitFor(() => expect(creates).toHaveLength(1))
     expect(creates[0].agentId).toBe('a-2')
+  })
+
+  it('gives focus back to the card button when the shared dialog closes', async () => {
+    setup()
+    const card = within(await screen.findByRole('article', { name: 'Docs helper' }))
+    const button = card.getByRole('button', { name: 'New task for Docs helper' })
+    await userEvent.click(button)
+    await screen.findByRole('form', { name: 'New task' })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'New task' })).not.toBeInTheDocument())
+    expect(button).toHaveFocus()
   })
 
   it('does not show for a viewer', async () => {
