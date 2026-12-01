@@ -89,7 +89,7 @@ cleanup() {
       if [[ $KEEP != 1 ]]; then
         local sweep_rc=0
         KUBECONFIG=$kubeconfig "$here/sweep.sh" "$RUN" --context "$c" >"$OUT/sweep-$n.log" 2>&1 || sweep_rc=$?
-        cat "$OUT/sweep-$n.log"
+        cat "$OUT/sweep-$n.log" || true
         # A failed sweep is its own non-zero exit and one line; drill-result.json is not touched. On kind the
         # clusters are deleted below anyway, so the sweep stays outside the red signal there.
         if ((sweep_rc != 0)); then
