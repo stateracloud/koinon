@@ -58,7 +58,7 @@ var _ = DescribeTable("ClassifySandboxWait",
 	Entry("a container that cannot be created", "CreateContainerError", "", execution.WaitCauseContainerCreate),
 	Entry("a container whose configuration is refused", "CreateContainerConfigError", `secret "x" not found`, execution.WaitCauseContainerCreate),
 	Entry("a container the runtime cannot run", "RunContainerError", "", execution.WaitCauseContainerCreate),
-	Entry("captured: the chart's ValidatingAdmissionPolicy refusing a pod", "",
+	Entry("a ValidatingAdmissionPolicy refusing a pod", "",
 		"The pods \"vap-probe\" is invalid: : ValidatingAdmissionPolicy 'koinon-koinon-sandbox-pods' with binding 'koinon-koinon-sandbox-pods' denied request: only the Koinon controller may create pods in sandbox namespaces, not kubernetes-admin",
 		execution.WaitCauseAdmission),
 )
