@@ -465,12 +465,15 @@ jobs:
       - name: doc metadata
         if: ${{ !cancelled() }}
         run: hack/doc-meta-lint.sh
-      # The harness base pin matches harnesses/base/Dockerfile and is published (#1578). Files only: no network, no
-      # cosign (the release checks the signature, hack/release-harness.sh). It runs on every build, so a pull request
-      # that edits the base or the pins without a re-pin fails here, not in the merge queue's image build.
+      # The harness base pin matches harnesses/base/Dockerfile (#1578). Files only: no network, no cosign (the release
+      # checks the signature, hack/release-harness.sh). It runs on every build, so a pull request that edits the base
+      # or the pins without a re-pin fails here, not in the merge queue's image build. Not --strict: the security fast
+      # path of ADR 0079 merges a hand-edited base with all-zero digests (docs/dev/ci.md, "Ubuntu snapshot bump"), and
+      # harness-base publishes it from main. The zero digests only warn here; the image build and the release
+      # (check --strict) still refuse them.
       - name: harness base pin
         if: ${{ !cancelled() }}
-        run: make harness-base-check
+        run: hack/harness-apt-base.sh check
       # Reads every AGENTS.md and the docs and Markdown they link to, so a docs-only change can break it: it cannot sit
       # in the path-gated `scripts` job, which skips docs (issue 1045).
       - name: agent instruction files
