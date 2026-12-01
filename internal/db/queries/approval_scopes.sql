@@ -47,3 +47,9 @@ RETURNING *;
 
 -- name: SetApprovalRequestScope :exec
 UPDATE approval_requests SET scope_id = @scope_id WHERE org_id = @org_id AND id = @id;
+
+-- name: GetApprovalScopeBySourceApproval :one
+-- The scope that a human's approval granted, if it widened the approval beyond once.
+SELECT * FROM approval_scopes
+WHERE org_id = @org_id AND source_approval_id = @source_approval_id
+ORDER BY created_at DESC LIMIT 1;

@@ -1790,7 +1790,14 @@ type EgressRoute struct {
 	// deny makes the route a refusal that wins over every allow of its scope.
 	Deny bool `protobuf:"varint,13,opt,name=deny,proto3" json:"deny,omitempty"`
 	// credential is the name of the secret the gateway attaches. Empty means none.
-	Credential    string `protobuf:"bytes,14,opt,name=credential,proto3" json:"credential,omitempty"`
+	Credential string `protobuf:"bytes,14,opt,name=credential,proto3" json:"credential,omitempty"`
+	// host_pattern is "*.example.com" or "*" instead of host (ADR 0129). It needs org and agent, takes port
+	// 443 and carries no credential.
+	HostPattern string `protobuf:"bytes,15,opt,name=host_pattern,json=hostPattern,proto3" json:"host_pattern,omitempty"`
+	// block makes the route an entry of the platform block list of agent environments (ADR 0129 decisions 3
+	// and 5): it names host or host_pattern only and refuses every request to a matching host before any host
+	// pattern route is consulted. It does not refuse a request that an exact-host route serves.
+	Block         bool `protobuf:"varint,16,opt,name=block,proto3" json:"block,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1921,6 +1928,20 @@ func (x *EgressRoute) GetCredential() string {
 		return x.Credential
 	}
 	return ""
+}
+
+func (x *EgressRoute) GetHostPattern() string {
+	if x != nil {
+		return x.HostPattern
+	}
+	return ""
+}
+
+func (x *EgressRoute) GetBlock() bool {
+	if x != nil {
+		return x.Block
+	}
+	return false
 }
 
 var File_koinon_gateway_v1alpha1_state_proto protoreflect.FileDescriptor
@@ -2064,7 +2085,7 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x05agent\x18\x03 \x01(\tR\x05agent\x12\x12\n" +
 	"\x04file\x18\x04 \x01(\tR\x04file\x12\x16\n" +
 	"\x06scheme\x18\x05 \x01(\tR\x06scheme\x12\x12\n" +
-	"\x04user\x18\x06 \x01(\tR\x04user\"\xe6\x03\n" +
+	"\x04user\x18\x06 \x01(\tR\x04user\"\x9f\x04\n" +
 	"\vEgressRoute\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05class\x18\x02 \x01(\tR\x05class\x12\x10\n" +
@@ -2083,7 +2104,9 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x04deny\x18\r \x01(\bR\x04deny\x12\x1e\n" +
 	"\n" +
 	"credential\x18\x0e \x01(\tR\n" +
-	"credential\x1a>\n" +
+	"credential\x12!\n" +
+	"\fhost_pattern\x18\x0f \x01(\tR\vhostPattern\x12\x14\n" +
+	"\x05block\x18\x10 \x01(\bR\x05block\x1a>\n" +
 	"\x10QueryValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*:\n" +

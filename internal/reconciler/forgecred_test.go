@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -264,6 +265,98 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		row, err := q.GetGatewayAgentForge(ctx, store.GetGatewayAgentForgeParams{OrgID: org, AgentID: agent})
 		Expect(err).NotTo(HaveOccurred(), "the agent expects a credential, so its runs fail with the cause")
 		Expect(row.Failure).To(ContainSubstring("no key source for gateway credentials"))
+	})
+
+	Describe("the host patterns of the agent environment spec (ADR 0129, #616)", func() {
+		envRoutes := func(agent pgtype.UUID) []route.Route {
+			GinkgoHelper()
+			var out []route.Route
+			for _, rt := range mg.last().EgressRoutes {
+				if rt.Agent == execution.UUIDString(agent.Bytes) && strings.Contains(rt.Name, "/env-") {
+					out = append(out, rt)
+				}
+			}
+			return out
+		}
+		entry := func(ctx SpecContext, org, agent pgtype.UUID, state, value string) {
+			GinkgoHelper()
+			_, err := q.InsertAgentEnvironmentEntry(ctx, store.InsertAgentEnvironmentEntryParams{
+				OrgID: org, AgentID: agent, Kind: "network", Source: "request", State: state, Value: []byte(value), Scope: "agent",
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		It("serves an active pattern as a route of that agent, with no credential, and nothing for a pending or denied one", func(ctx SpecContext) {
+			r := newReconcilerWith(staticRecipient{pub: gk.Public()}, fixedTokens{}, func(c *reconciler.Config) {
+				c.EnvironmentCeiling = func() agentenv.Ceiling { return agentenv.Ceiling{UnrestrictedEnabled: true} }
+			})
+			org, agent := readAgent(ctx)
+			entry(ctx, org, agent, "active", `{"host":"*"}`)
+			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
+			entry(ctx, org, agent, "pending", `{"host":"*.pending.example.org"}`)
+			entry(ctx, org, agent, "denied", `{"host":"*.denied.example.org"}`)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+
+			rs := envRoutes(agent)
+			Expect(rs).To(HaveLen(2))
+			hosts := []string{rs[0].HostPattern + rs[0].Host, rs[1].HostPattern + rs[1].Host}
+			Expect(hosts).To(ConsistOf("*", "pypi.org"))
+			for _, rt := range rs {
+				Expect(rt.Credential).To(BeEmpty())
+				Expect(rt.Org).NotTo(BeEmpty())
+			}
+			By("the agent's forge routes and credential are unchanged")
+			Expect(credOf(agent)).To(HaveLen(1))
+		})
+
+		It("gives no route for * or a blocked host when the platform ceiling denies it now", func(ctx SpecContext) {
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			org, agent := readAgent(ctx)
+			entry(ctx, org, agent, "active", `{"host":"*"}`)
+			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			rs := envRoutes(agent)
+			Expect(rs).To(HaveLen(1))
+			Expect(rs[0].Host).To(Equal("pypi.org"))
+
+			By("a block list entry closes a glob that was active")
+			r = newReconcilerWith(staticRecipient{pub: gk.Public()}, fixedTokens{}, func(c *reconciler.Config) {
+				c.EnvironmentCeiling = func() agentenv.Ceiling {
+					return agentenv.Ceiling{UnrestrictedEnabled: true, Blocked: []string{"pypi.org"}}
+				}
+			})
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			hosts, blocks := []string{}, []string{}
+			for _, rt := range envRoutes(agent) {
+				if rt.Block {
+					blocks = append(blocks, rt.Host+rt.HostPattern)
+					continue
+				}
+				hosts = append(hosts, rt.Host+rt.HostPattern)
+			}
+			Expect(hosts).To(ConsistOf("*"), "the blocked exact host has no allow route")
+			Expect(blocks).To(ConsistOf("pypi.org"), "and a block route that refuses it before *")
+		})
+
+		It("closes the patterns, and only them, on a row the policy never saw", func(ctx SpecContext) {
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			org, agent := readAgent(ctx)
+			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
+			entry(ctx, org, agent, "active", `{"host":"169.254.169.254"}`)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(envRoutes(agent)).To(BeEmpty())
+			Expect(credOf(agent)).To(HaveLen(1))
+		})
+
+		It("drops the patterns when the agent's level is off", func(ctx SpecContext) {
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			org, agent := readAgent(ctx)
+			entry(ctx, org, agent, "active", `{"host":"pypi.org"}`)
+			_, err := q.SetAgentEnvironmentLevel(ctx, store.SetAgentEnvironmentLevelParams{OrgID: org, ID: agent, Level: "off"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(envRoutes(agent)).To(BeEmpty())
+		})
 	})
 
 	Describe("the record that koinon-agentd waits on before the harness starts (#1086 part C2)", func() {

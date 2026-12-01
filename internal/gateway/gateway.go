@@ -563,6 +563,23 @@ func (t MCPTarget) Same(o MCPTarget) bool { return reflect.DeepEqual(t, o) }
 // cancel_task.
 const BuiltinA2A = "a2a"
 
+// BuiltinEnvironment is the value of [MCPTarget.Builtin] for the target that serves environment_request
+// (ADR 0129 decision 4). It is a platform target: one for the install, no org, no credential, no handle key.
+const BuiltinEnvironment = "environment"
+
+// EnvironmentTarget is the name of that target; its one tool is "request", which agents see as
+// "environment_request".
+const EnvironmentTarget = "environment"
+
+// EnvironmentToolRequest is the name of its one tool inside the target.
+const EnvironmentToolRequest = "request"
+
+// PlatformTargets are the targets of Koinon's own tools that are not a code host: KoinonTarget and
+// EnvironmentTarget. Their tools reach no third party and return no org data, so the leak guard lets an
+// agent's calls and lists through (mcpguard.Options.OwnTargets, with the code-host providers). Every
+// process that builds a guard uses this list, so the API server and koinon-gateway cannot disagree.
+func PlatformTargets() []string { return []string{KoinonTarget, EnvironmentTarget} }
+
 // MCPRemoteAgent is one external A2A agent that a [BuiltinA2A] target can reach (ADR 0123). The
 // reconciler leaves out a remote agent that is disabled or unhealthy, so a listed one is servable.
 type MCPRemoteAgent struct {
@@ -1256,6 +1273,19 @@ func (t MCPTarget) validateBuiltin() []error {
 	if t.Builtin == "" {
 		if len(t.RemoteAgents) > 0 || t.HandleKeyFile != "" {
 			bad("remote agents and a handle key belong to a built-in target")
+		}
+		return errs
+	}
+	if t.Builtin == BuiltinEnvironment {
+		switch {
+		case t.URL != "" || t.SSE:
+			bad("a built-in target has no upstream URL")
+		case t.CredentialHeader != "" || t.CredentialPrefix != "" || t.CredentialFile != "" || t.CAFile != "" || t.InsecureSkipVerify:
+			bad("a built-in target has no credential or TLS trust of its own")
+		case t.Org != "" || len(t.RemoteAgents) > 0 || t.HandleKeyFile != "" || t.Ask:
+			bad("the environment target is a platform target with no org, remote agents or handle key")
+		case t.Name != EnvironmentTarget:
+			bad("the environment target is named %q", EnvironmentTarget)
 		}
 		return errs
 	}

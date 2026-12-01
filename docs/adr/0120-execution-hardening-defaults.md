@@ -10,6 +10,7 @@ relates: ["0042", "0044", "0080", "0110", "0119"]
 # 0120. Execution hardening defaults
 
 - Status: Accepted (decisions D1, D2, D5 and D7 settled by the maintainer on 2026-11-18)
+- Amended by: [0129](0129-agent-environment-requests.md) (agent environment requests and network patterns: gateway routes may match a host pattern; section 2 items 1 and 5)
 - Date: 2026-11-18
 - Area: runtime-sandbox
 - Tags: sandbox, isolation, egress, credentials, security, kubernetes

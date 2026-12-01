@@ -520,6 +520,20 @@ gateway:
 egress:
   allowedInternalHosts: []
 
+# The platform ceiling of the agent environment requests (ADR 0129 decision 5, issue #616). An agent
+# asks for network access with the MCP tool environment_request, or an org admin sets it on the agent.
+# The default list of presets (pypi, npm, crates, go, mise, github) is always allowed on the default
+# level and above. Only a platform admin can change this.
+agentEnvironment:
+  # Exact hosts and *.suffix globs that an agent on the "custom" level or above may add without a
+  # human. Anything else asks a person. "*" is not allowed here: see unrestrictedEnabled.
+  allowedHosts: []
+  # Exact hosts and *.suffix globs that no request and no operator entry may reach, at any level.
+  blockedHosts: []
+  # Allows the "unrestricted" level and the host pattern "*" for an agent. A request for "*" from an
+  # agent still asks a human, always. Off: "*" is refused for everyone, operators included.
+  unrestrictedEnabled: false
+
 # DEPRECATED: the old name of egress.allowedInternalHosts. Both are joined. Exit: remove this key and
 # its join in the chart once the release after the one that introduced egress.allowedInternalHosts
 # has shipped (#1025).

@@ -47,6 +47,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -103,6 +104,13 @@ type Endpoint struct {
 
 // Config configures a Reconciler.
 type Config struct {
+	// EnvironmentCeiling returns the platform ceiling for agent environment requests (ADR 0129 decision 5),
+	// the same source as agentenv.Service.Ceiling. The reconciler checks every active host pattern against
+	// it on each pass. Nil means the empty ceiling: no "*" and no block list.
+	EnvironmentCeiling func() agentenv.Ceiling
+	// EnvironmentTool offers the MCP tool environment_request to every active agent (ADR 0129 decision 4).
+	// Only the Koinon MCP gateway serves it: set it when koinon-gateway serves the MCP path.
+	EnvironmentTool bool
 	// InstallOwner is this install's [execution.OwnerID] (issue #1548). With it, the reconciler names every
 	// org atespace with [execution.InstallWorkspaceName], uses no recorded atespace name that does not carry it,
 	// and moves a sandbox row of another install (a restored database) to its own atespace as a new sandbox.
@@ -394,7 +402,7 @@ func New(pool *pgxpool.Pool, backend execution.Compute, gw gateway.ModelGateway,
 		remoteAgents: remoteagents.New(pool, nil, cfg.Logger).WithOpener(cfg.Keys).WithURLPolicy(cfg.URLPolicy),
 		plan: gatewayplan.New(gatewayplan.Config{
 			KeyDir: cfg.ProviderKeyDir, MCPKeyDir: cfg.MCPKeyDir, KeySettle: cfg.ProviderKeySettle, ToolServers: cfg.ToolServers,
-			MCPAskURL: cfg.MCPAskURL, Logger: cfg.Logger, Wake: wake,
+			MCPAskURL: cfg.MCPAskURL, EnvironmentTool: cfg.EnvironmentTool, Logger: cfg.Logger, Wake: wake,
 		}),
 	}, nil
 }
@@ -505,6 +513,9 @@ type work struct {
 	tools []gateway.ToolGrant
 	// egress are the org egress routes of an active agent (egressroutes.go).
 	egress []route.Route
+	// environmentRoutes says egress holds route(s) of the agent's environment spec (ADR 0129): the sandbox
+	// then needs the gateway's egress listener, with or without a code-host grant.
+	environmentRoutes bool
 	// forge is the sealed code-host credential that egress names, and forgeFile its envelope; nil
 	// when the agent has none.
 	forge     *gatewayplan.ForgeCredential
@@ -1249,6 +1260,7 @@ func (r *Reconciler) prepare(ctx context.Context, org store.ListOrgsToReconcileR
 			w.tools = ToolGrants(cfg, r.cfg.ToolServers)
 		}
 		w.egress, w.forge, w.forgeFile, w.forgeErr = r.agentEgress(ctx, w)
+		w.egress = r.withEnvironmentRoutes(ctx, w, w.egress)
 		key, material, err := r.ensureKey(ctx, w)
 		if err != nil {
 			w.keyErr = err
@@ -1593,10 +1605,12 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	// before this pass creates or starts the sandbox, and the driver applies it in place: a changed grant
 	// never replaces the sandbox, and a removed one takes the listener away at once (within the data plane's
 	// policy cache TTL). It is not in spec or
-	// hash for that reason.
-	// The registry route of an agent with plugin installs needs the listener too (issue #1086): npm reaches
-	// the registry through it, with no code-host grant.
-	access := execution.GatewayAccess{EgressListener: (hasRead || w.cfg.PluginInstallsOn(w.agent.Harness)) && r.cfg.Egress != nil}
+	// hash for that reason. Two more cases need the listener without a code-host grant: an agent with
+	// environment routes (ADR 0129: an approved host, a preset or "*"), whose package managers and HTTP clients
+	// reach those hosts through it (a revoked entry takes the route away in the gateway at once, and the
+	// listener with the last one), and the registry route of an agent with plugin installs (issue #1086), which
+	// npm reaches through it.
+	access := execution.GatewayAccess{EgressListener: (hasRead || w.environmentRoutes || w.cfg.PluginInstallsOn(w.agent.Harness)) && r.cfg.Egress != nil}
 	if s := execution.GatewayAccessSetterOf(r.backend); s != nil {
 		if err := s.SetGatewayAccess(ctx, ws, names.Sandbox, access); err != nil {
 			return err

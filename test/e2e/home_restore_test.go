@@ -150,6 +150,15 @@ var _ = Describe("the home restore drill on Substrate", Label("restore", "home-r
 		set, err := c.Agents.SetAgentModel(ctx, &agentv1alpha1.SetAgentModelRequest{OrgId: org, AgentId: agent, Model: homeDrillModel})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(set.GetModel().GetEffective()).To(Equal(homeDrillModel))
+		// The agent environment (ADR 0129 decision 7, issue #616): a variable and a setup step that writes into
+		// the sandbox's /tmp, which a restored sandbox does not have. The restored run sees both only when
+		// koinon-agentd replayed the spec on the new sandbox.
+		_, err = c.Agents.SetAgentEnvironment(ctx, &agentv1alpha1.SetAgentEnvironmentRequest{
+			OrgId: org, AgentId: agent, Level: "default",
+			Env:         []*agentv1alpha1.EnvironmentVar{{Name: "DRILL_ENV_MARK", Value: "set"}},
+			SetupScript: "echo home-drill-setup > /tmp/home-drill-setup.txt",
+		})
+		Expect(err).NotTo(HaveOccurred())
 
 		latestRun := func(task string) string {
 			return fmt.Sprintf("SELECT id FROM runs WHERE task_id = '%s' ORDER BY id DESC LIMIT 1", task)
@@ -232,6 +241,8 @@ var _ = Describe("the home restore drill on Substrate", Label("restore", "home-r
 		// The run printed "home-drill-marker-found" through its shell tool: the home came back from the bucket.
 		Expect(events(restored, "home-drill-marker-found")).NotTo(Equal("0"), "the run read the marker")
 		Expect(events(restored, "home-drill-marker-missing")).To(Equal("0"))
+		// The run printed "home-drill-env-replayed": the variable and the setup step came back on the restored sandbox.
+		Expect(events(restored, "home-drill-env-replayed")).NotTo(Equal("0"), "the environment spec was replayed on the restored sandbox")
 		Expect(one(fmt.Sprintf("SELECT count(*) FROM run_events WHERE run_id = '%s' AND kind = 'run.home_restored' AND payload->>'verified' = 'true'", restored))).
 			To(Equal("1"), "the restore was checked against the recorded digest")
 		Expect(one(fmt.Sprintf("SELECT coalesce(harness_session_id, '') FROM tasks WHERE id = '%s'", task))).To(Equal(session), "the run loaded the task's session, not a new one")

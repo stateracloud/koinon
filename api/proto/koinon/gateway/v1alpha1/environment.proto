@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package koinon.gateway.v1alpha1;
+
+option go_package = "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1;gatewayv1alpha1";
+
+// GatewayEnvironmentService is the environment route of Koinon's own gateway (ADR 0129 decision 4): the
+// gateway runs the MCP tool environment_request for an agent and asks koinon-api to decide it. koinon-api
+// owns the environment spec and the approval tables; the gateway's database login has no right on them. It
+// is internal: only a gateway copy calls it, on the listener of the State stream and with the same token.
+//
+// koinon-api does not trust the names in the request: it reads the org and the agent itself, and refuses a
+// request for an agent that is not active.
+service GatewayEnvironmentService {
+  // RequestEnvironment decides one request for a change of the agent's environment: applied, pending (a
+  // human decides it in the approval flow) or denied with a fixed reason code. Any error fails the call
+  // closed.
+  rpc RequestEnvironment(RequestEnvironmentRequest) returns (RequestEnvironmentResponse) {}
+}
+
+message RequestEnvironmentRequest {
+  // org is the org slug of the calling agent, as the agent identity names it.
+  string org = 1;
+  // agent_id is the calling agent's id (a UUID).
+  string agent_id = 2;
+  // arguments is the tool's JSON arguments object, as the agent sent it.
+  bytes arguments = 3;
+}
+
+message RequestEnvironmentResponse {
+  repeated EnvironmentItem items = 1;
+}
+
+// EnvironmentItem is the decision on one part of a request (one host pattern, one preset, one tool).
+message EnvironmentItem {
+  string subject = 1;
+  // status is "applied", "pending" or "denied".
+  string status = 2;
+  // reason is a fixed reason code (agentenv.Reason), empty for an applied request.
+  string reason = 3;
+  // detail names the offending pattern or name; never a value that looked like a secret.
+  string detail = 4;
+  // approval_id is set for a pending item.
+  string approval_id = 5;
+}

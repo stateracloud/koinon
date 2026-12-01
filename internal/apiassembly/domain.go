@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/approvals"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/codehost"
@@ -50,6 +52,7 @@ type domain struct {
 	ask            *mcpask.Server
 	executeAllowed func(ctx context.Context, org, id pgtype.UUID)
 	approvals      *approvals.Service
+	env            agentenv.Service
 
 	tokens       *tokens.Service
 	catalog      *catalog.Service
@@ -103,11 +106,17 @@ func buildDomain(out Outside, set Settings) (*domain, error) {
 	d.guard = mcpguard.New(pool, mcpguard.Options{
 		Logger: out.Logger, Metrics: d.guardMetrics, ByteCap: set.GuardByteCap,
 		Approve:    d.ask.RequestApproval,
-		OwnTargets: append(providers.Default().IDs(), gateway.KoinonTarget),
+		OwnTargets: append(providers.Default().IDs(), gateway.PlatformTargets()...),
 	})
 	// One guard for every service that reaches outward (issue #462, ADR 0107).
 	d.hold = restorehold.NewGuard(set.RestoreHold)
-	approvalOpts := approvals.Options{RestoreHold: d.hold, Keys: d.opener, Hosts: d.hosts, GatewayMCPURL: set.GatewayMCPURL, PublicURL: set.PublicURL, Logger: out.Logger, OnMCPResult: d.guard.RecordApproved, OnMCPSent: d.guard.RecordSent, DialContext: d.urlPolicy.SandboxDialContext(&net.Dialer{Timeout: 5 * time.Second})}
+	// The agent environment (ADR 0129): koinon-api decides every request, and an ask runs in the approval flow.
+	ceiling := set.AgentEnvironment
+	d.env = agentenv.Service{
+		Q: store.New(pool), Begin: func(ctx context.Context) (pgx.Tx, error) { return pool.Begin(ctx) },
+		Ceiling: func() agentenv.Ceiling { return ceiling },
+	}
+	approvalOpts := approvals.Options{Environment: d.env, RestoreHold: d.hold, Keys: d.opener, Hosts: d.hosts, GatewayMCPURL: set.GatewayMCPURL, PublicURL: set.PublicURL, Logger: out.Logger, OnMCPResult: d.guard.RecordApproved, OnMCPSent: d.guard.RecordSent, DialContext: d.urlPolicy.SandboxDialContext(&net.Dialer{Timeout: 5 * time.Second})}
 	if kube != nil {
 		// Approved calls to remote MCP servers go through the gateway with the org's executor key,
 		// which the reconciler keeps in a Secret; koinon-api never holds a server credential.

@@ -139,6 +139,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
         return { agent: current() }
       },
       getAgentModel: () => ({ effective: 'claude-sonnet-5-5' }),
+      getAgentEnvironment: () => ({ environment: {} }),
       archiveAgent: (req) => {
         archives.push({ agentId: req.agentId })
         status = AgentStatus.ARCHIVED
@@ -369,11 +370,10 @@ describe('AgentPage continuation limits', () => {
 })
 
 describe('AgentPage tabs', () => {
-  it('shows the network, environment variable and setup script settings as off until their API exists (#1594)', async () => {
+  it('shows the network, environment variable and setup script settings on the Settings tab (#616)', async () => {
     setup({ tab: 'settings' })
-    const env = await screen.findByRole('region', { name: 'Environment' })
-    expect(within(env).getByText('Coming soon')).toBeInTheDocument()
-    for (const label of ['Network access', 'Environment variables', 'Setup script']) expect(within(env).getByLabelText(label)).toBeDisabled()
+    const env = await screen.findByRole('region', { name: 'Network access' })
+    for (const name of ['Environment variables', 'Setup script']) expect(within(env).getByRole('heading', { name })).toBeInTheDocument()
   })
 
   it('shows the resolved model and the one status word in the header', async () => {

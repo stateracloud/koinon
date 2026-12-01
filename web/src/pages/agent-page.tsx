@@ -8,9 +8,9 @@ import { useState } from 'react'
 import { AgentActivity } from '@/components/agent-activity'
 import { ConfirmAction } from '@/components/confirm-action'
 import { AgentApprovalScopes } from '@/components/agent-approval-scopes'
+import { AgentEnvironment } from '@/components/agent-environment/agent-environment'
 import { AgentDraftEdit } from '@/components/agent-draft-edit'
 import { AgentSaveAsTemplate } from '@/components/save-as-template'
-import { AgentEnvironment } from '@/components/agent-environment'
 import { AgentKeepWarm } from '@/components/agent-keep-warm'
 import { AgentMcpServers } from '@/components/agent-mcp-servers'
 import { AgentModel } from '@/components/agent-model'
@@ -274,8 +274,8 @@ export function AgentPage() {
           {isApprover(org.role) && <AgentKeepWarm agent={a} />}
           {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentRunLimits agent={a} />}
           {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentContinuationLimits agent={a} />}
-          {/* Network access, environment variables and the setup script (#616): off until their API exists. */}
-          {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentEnvironment />}
+          {/* Network access, environment variables and the setup script (ADR 0129). */}
+          {isApprover(org.role) && <AgentEnvironment agent={a} />}
           <AgentTriggers agent={a} canEdit={isApprover(org.role)} />
           {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && (
             <section aria-label="Danger zone" className="border-destructive/50 grid gap-2 rounded-lg border p-4 text-sm">

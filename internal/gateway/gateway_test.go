@@ -395,3 +395,9 @@ var _ = Describe("State.Validate and a target's TLS trust (#278)", func() {
 		Expect(target("https://mcp.example.com/mcp", true, "/secrets/upstream/mcp_ca.crt").Validate()).To(MatchError(ContainSubstring("exclude each other")))
 	})
 })
+
+var _ = Describe("the platform targets", func() {
+	It("names the environment target, so the guard of every process serves its tool list (ADR 0129)", func() {
+		Expect(gateway.PlatformTargets()).To(ConsistOf(gateway.KoinonTarget, gateway.EnvironmentTarget))
+	})
+})

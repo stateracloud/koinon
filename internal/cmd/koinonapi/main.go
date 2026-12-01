@@ -54,6 +54,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/agentmodel"
 	"github.com/stateracloud/koinon/internal/api"
 	"github.com/stateracloud/koinon/internal/apiassembly"
@@ -75,6 +76,7 @@ import (
 	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
+	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/gen/agentgateway/extmcp"
@@ -229,9 +231,13 @@ type config struct {
 	sealMCPv2 bool
 	// compatExpect is the pods of each component the chart runs ("api=2,reconciler=1,gateway=2"). A format is
 	// written only when that many pods of each reader report that they read it (internal/formatgate).
-	compatExpect         string
-	egressAllowedHosts   string
-	providerAllowedHosts string
+	compatExpect       string
+	egressAllowedHosts string
+	// agentEnvAllowed, agentEnvBlocked and agentEnvUnrestricted are the platform ceiling of the agent
+	// environment requests (ADR 0129 decision 5).
+	agentEnvAllowed, agentEnvBlocked string
+	agentEnvUnrestricted             bool
+	providerAllowedHosts             string
 }
 
 // serveFlags registers the flags of "koinon-api serve" (and of a bare "koinon-api", which serves).
@@ -364,6 +370,13 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
 		"comma-separated hosts (optionally host:port) that providers and MCP servers may name although they are internal "+
 			"(loopback, link-local, metadata and Koinon's own namespace are denied otherwise); platform-level")
+	fs.StringVar(&c.agentEnvAllowed, "agent-environment-allowed-hosts", "",
+		"comma-separated exact hosts and *.suffix globs that an agent may add to its network access without a human "+
+			"(ADR 0129 decision 5); the default list of presets always counts; platform-level")
+	fs.StringVar(&c.agentEnvBlocked, "agent-environment-blocked-hosts", "",
+		"comma-separated exact hosts and *.suffix globs that no agent environment request may reach, whatever its level; platform-level")
+	fs.BoolVar(&c.agentEnvUnrestricted, "agent-environment-unrestricted", false,
+		"allow the unrestricted level and the host pattern * for an agent (ADR 0129); a request for * still asks a human")
 	fs.StringVar(&c.providerAllowedHosts, "provider-allowed-hosts", "",
 		"deprecated alias of --egress-allowed-hosts, kept for one release")
 	fs.BoolVar(&c.kekCreate, "kek-create", true, "create the --kek-secret Secret with a new key when it does not exist")
@@ -774,9 +787,14 @@ func serve(ctx context.Context, cfg config) error {
 	}
 	reg := metrics.NewRegistry()
 	apiMetrics := api.NewMetrics(reg)
+	agentEnv, err := agentenv.CeilingFromConfig(splitList(cfg.agentEnvAllowed), splitList(cfg.agentEnvBlocked), cfg.agentEnvUnrestricted)
+	if err != nil {
+		return err
+	}
 	asm, err := apiassembly.Assemble(ctx, apiassembly.Outside{
 		Pool: pool, Kube: kube, Keyring: keyring, Binding: binding, BindingOwner: bindingOwner, Ready: gate.ReadyHandler(),
 	}, apiassembly.Settings{
+		AgentEnvironment: agentEnv,
 		SandboxResources: cfg.sandboxResources, EgressAllowedHosts: splitList(cfg.egressAllowedHosts + "," + cfg.providerAllowedHosts),
 		Namespace: cfg.secretsNamespace, GatewayMCPURL: cfg.gatewayMCPURL, GatewayURL: cfg.gatewayURL, GatewayMode: cfg.gatewayMode, GitHubAPIURL: cfg.githubAPIURL, ClusterDomain: cfg.clusterDomain,
 		WatchPoll: cfg.watchPoll, TrustedOrigins: splitList(cfg.trustedOrigins), RestoreHold: cfg.restoreHold,
@@ -971,9 +989,17 @@ func serve(ctx context.Context, cfg config) error {
 		if err != nil {
 			return err
 		}
+		// The environment route (ADR 0129 decision 4): the gateway's environment_request tool asks here.
+		// koinon-api applies the policy and parks an ask in the approval flow; same listener and token.
+		envSrv, err := environmentroute.NewServer(environmentroute.ServerConfig{
+			DB: pool, Service: asm.Environment, Auth: gwAuth, Log: slog.Default(),
+		})
+		if err != nil {
+			return err
+		}
 		safego.GoOrStop(ctx, slog.Default(), "ledger-otlp", stop, func(context.Context) {
 			slog.Info("starting the internal OTLP receiver", "addr", cfg.otlpAddr)
-			if err := agentgateway.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: prices.NewResolver(pricing.Embedded())}, slog.Default(), gwAuth, stateSrv.Mount(), approvalSrv.Mount(), traceRouter.Mount()); err != nil {
+			if err := agentgateway.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: prices.NewResolver(pricing.Embedded())}, slog.Default(), gwAuth, stateSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()); err != nil {
 				slog.Error("spend ledger OTLP receiver failed", "err", err)
 				stop()
 			}

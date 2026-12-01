@@ -24,6 +24,7 @@ tilt_modules/
 /koinon-fakemodel
 /koinon-fakegithub
 /koinon-fakegitea
+/koinon-fakepublic
 /koinon-fakemcp
 /koinon-fakecicost
 /koinon-faketls

@@ -189,5 +189,16 @@ func (l *sweepLocks) With(ctx context.Context, agent pgtype.UUID, fn func(pgx.Tx
 	return l.with(ctx, agent, fn)
 }
 
+// The agent environment (ADR 0129) for the external test package.
+var (
+	PackageEnv            = packageEnv
+	WithEnvironment       = withEnvironment
+	BuildGuestEnvironment = buildGuestEnvironment
+	ReplayNotice          = replayNotice
+)
+
+// GuestEnvironment is the part of the spec that runs in the sandbox.
+type GuestEnvironment = guestEnvironment
+
 // WriteNPMScript exposes the script that writes npm's configuration to the external test package.
 const WriteNPMScript = writeNPMScript

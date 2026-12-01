@@ -203,3 +203,57 @@ spec:
   # Port 443, so the clone URL names no port, as for a real forge.
   ports:
     - {name: https, port: 443, targetPort: https}
+---
+# A public web host and a public Python index (cmd/koinon-fakepublic), for the agent environment stories (ADR
+# 0129, issue #616): a page fetched through "*" and a pip install through the gateway's index link rewrite. A
+# route that only "*" allows dials with the URL policy that refuses every internal address, so the Service has
+# an external IP in TEST-NET-3 (RFC 5737, outside every range that the policy refuses), and run.sh gives
+# public.koinon-e2e.example that address in the cluster DNS. kube-proxy sends the gateway's connection to the
+# pod. run.sh gives it the certificate of the run CA as the Secret fakepublic-tls.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakepublic
+  namespace: koinon-e2e-fakes
+  labels: {app: fakepublic}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: fakepublic}
+  template:
+    metadata:
+      labels: {app: fakepublic}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: fakepublic
+          image: localhost:5001/koinon-fakepublic:e2e
+          imagePullPolicy: Always
+          args: ["-addr", ":8443", "-host", "public.koinon-e2e.example",
+                 "-tls-cert-file", "/tls/tls.crt", "-tls-key-file", "/tls/tls.key"]
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            httpGet: {path: /page, port: https, scheme: HTTPS}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: tls
+          secret: {secretName: fakepublic-tls}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakepublic
+  namespace: koinon-e2e-fakes
+spec:
+  selector: {app: fakepublic}
+  externalIPs: [203.0.113.10]
+  ports:
+    - {name: https, port: 443, targetPort: https}
