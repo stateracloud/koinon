@@ -91,7 +91,10 @@ func buildGuestEnvironment(level agentenv.Level, egressURL string, hosts []strin
 	sum := sha256.New()
 	for _, part := range [][]string{g.Vars, tools, g.Steps} {
 		for _, s := range part {
-			fmt.Fprintf(sum, "%d:%s\n", len(s), s)
+			if _, err := fmt.Fprintf(sum, "%d:%s\n", len(s), s); err != nil {
+				// A hash.Hash never fails to write, so this is a bug, not an input error.
+				panic(fmt.Sprintf("agentd: hash guest environment: %v", err))
+			}
 		}
 		sum.Write([]byte{0})
 	}

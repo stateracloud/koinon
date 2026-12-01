@@ -25,9 +25,10 @@ package services
 import (
 	"context"
 	"errors"
-	"github.com/stateracloud/koinon/internal/agentenv"
 	"log/slog"
 	"time"
+
+	"github.com/stateracloud/koinon/internal/agentenv"
 
 	connect "connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5"

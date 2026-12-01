@@ -79,8 +79,10 @@ var _ = Describe("the agent environment RPCs", func() {
 		Entry("* while the platform did not enable it", &agentv1alpha1.SetAgentEnvironmentRequest{Level: "custom", Hosts: []string{"*"}}),
 		Entry("the unrestricted level while the platform did not enable it", &agentv1alpha1.SetAgentEnvironmentRequest{Level: "unrestricted"}),
 		Entry("an unknown level", &agentv1alpha1.SetAgentEnvironmentRequest{Level: "wide-open"}),
-		Entry("a secret-looking variable", &agentv1alpha1.SetAgentEnvironmentRequest{Level: "default",
-			Env: []*agentv1alpha1.EnvironmentVar{{Name: "API_TOKEN", Value: "koinon_test_not-a-real-token"}}}),
+		Entry("a secret-looking variable", &agentv1alpha1.SetAgentEnvironmentRequest{
+			Level: "default",
+			Env:   []*agentv1alpha1.EnvironmentVar{{Name: "API_TOKEN", Value: "koinon_test_not-a-real-token"}},
+		}),
 	)
 
 	It("is refused for a member", func(ctx SpecContext) {

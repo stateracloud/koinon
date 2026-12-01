@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -122,7 +121,7 @@ func (t *Target) Call(ctx context.Context, _ mcpgateway.ScrubbedSource, _ gatewa
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
-		return fail(fmt.Sprint("internal error"))
+		return fail("internal error")
 	}
 	return mcpgateway.BuiltinResult{Result: &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}}
 }
