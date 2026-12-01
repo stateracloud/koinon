@@ -200,5 +200,4 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		done := awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
 		Expect(done.GetId()).To(Equal(run), "the same run resumed")
 	})
-
 })
