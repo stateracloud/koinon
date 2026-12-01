@@ -34,8 +34,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/stateracloud/koinon/internal/jws"
 )
 
 // Header is the request header that carries the token. The atenet router forwards every header but
@@ -91,11 +92,11 @@ func KeyID(pub ed25519.PublicKey) string {
 // ParseSeed reads an Ed25519 private key from its 32-byte seed as 64 hex characters, the form of an
 // ensure-secrets "ed25519-key" Secret. Spaces and newlines around it are ignored.
 func ParseSeed(s string) (ed25519.PrivateKey, error) {
-	b, err := hex.DecodeString(strings.TrimSpace(s))
-	if err != nil || len(b) != ed25519.SeedSize {
+	k, err := jws.ParseSeed(s)
+	if err != nil {
 		return nil, errors.New("guestauth: the signing key is not 64 hex characters")
 	}
-	return ed25519.NewKeyFromSeed(b), nil
+	return k, nil
 }
 
 // EncodeKeys writes public keys for VerifyKeysEnv: unpadded base64url, comma-separated, in order.
@@ -126,27 +127,28 @@ func DecodeKeys(s string) ([]ed25519.PublicKey, error) {
 
 // Signer makes tokens. It is safe for concurrent use.
 type Signer struct {
-	signer jose.Signer
-	pub    ed25519.PublicKey
+	signer *jws.Signer
 	now    func() time.Time
 }
 
 // NewSigner returns a Signer for key.
 func NewSigner(key ed25519.PrivateKey) (*Signer, error) {
-	pub, ok := key.Public().(ed25519.PublicKey)
-	if !ok || len(key) != ed25519.PrivateKeySize {
+	if len(key) != ed25519.PrivateKeySize {
 		return nil, errors.New("guestauth: not an Ed25519 private key")
 	}
-	s, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: key},
-		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", KeyID(pub)))
+	pub, _ := key.Public().(ed25519.PublicKey)
+	s, err := jws.NewSigner(KeyID(pub), key)
 	if err != nil {
 		return nil, fmt.Errorf("guestauth: %w", err)
 	}
-	return &Signer{signer: s, pub: pub, now: time.Now}, nil
+	return &Signer{signer: s, now: time.Now}, nil
 }
 
 // PublicKey returns the public key that verifies the Signer's tokens.
-func (s *Signer) PublicKey() ed25519.PublicKey { return s.pub }
+func (s *Signer) PublicKey() ed25519.PublicKey { return s.signer.PublicKey() }
+
+// KeyID returns the kid of the Signer's tokens.
+func (s *Signer) KeyID() string { return s.signer.KeyID() }
 
 // Sign returns a token for one call to actorRef ("<atespace>/<actor>"). prev is the actor reference
 // the sandbox was restored from, or empty.
@@ -168,7 +170,7 @@ func (s *Signer) Sign(actorRef, prev string) (string, error) {
 		},
 		Prev: prev,
 	}
-	tok, err := jwt.Signed(s.signer).Claims(c).Serialize()
+	tok, err := s.signer.Sign(c)
 	if err != nil {
 		return "", fmt.Errorf("guestauth: %w", err)
 	}
@@ -181,8 +183,8 @@ var ErrDenied = errors.New("guestauth: denied")
 
 // Verifier checks tokens and holds the pin. It is safe for concurrent use.
 type Verifier struct {
-	keys map[string]ed25519.PublicKey
-	now  func() time.Time
+	jws *jws.Verifier
+	now func() time.Time
 
 	mu   sync.Mutex
 	pin  string               // the aud accepted; empty until the first verified call
@@ -201,7 +203,11 @@ func NewVerifier(keys []ed25519.PublicKey) (*Verifier, error) {
 		}
 		m[KeyID(k)] = k
 	}
-	return &Verifier{keys: m, now: time.Now, seen: map[string]time.Time{}}, nil
+	jv, err := jws.NewVerifier(m, maxTokenLen)
+	if err != nil {
+		return nil, fmt.Errorf("guestauth: %w", err)
+	}
+	return &Verifier{jws: jv, now: time.Now, seen: map[string]time.Time{}}, nil
 }
 
 // Pin returns the aud the Verifier accepts, or empty before the first verified call.
@@ -220,7 +226,7 @@ func (v *Verifier) Clone() *Verifier {
 	for id, until := range v.seen {
 		seen[id] = until
 	}
-	return &Verifier{keys: v.keys, now: v.now, pin: v.pin, seen: seen}
+	return &Verifier{jws: v.jws, now: v.now, pin: v.pin, seen: seen}
 }
 
 func deny(format string, args ...any) error {
@@ -232,33 +238,28 @@ func (v *Verifier) Verify(token string) error {
 	if token == "" {
 		return deny("no token")
 	}
-	if len(token) > maxTokenLen {
-		return deny("token too long")
-	}
-	tok, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.EdDSA})
-	if err != nil {
-		return deny("parse: %v", err)
-	}
-	if len(tok.Headers) != 1 {
-		return deny("want one signature")
-	}
-	key, ok := v.keys[tok.Headers[0].KeyID]
-	if !ok {
-		return deny("unknown key id")
-	}
 	var c claims
-	if err := tok.Claims(key, &c); err != nil {
-		return deny("signature: %v", err)
+	switch err := v.jws.Verify(token, &c); {
+	case errors.Is(err, jws.ErrTooLong):
+		return deny("token too long")
+	case errors.Is(err, jws.ErrMalformed):
+		return deny("parse")
+	case errors.Is(err, jws.ErrHeader):
+		return deny("bad header")
+	case errors.Is(err, jws.ErrUnknownKey):
+		return deny("unknown key id")
+	case err != nil:
+		return deny("signature")
 	}
 	now := v.now()
 	if c.Expiry == nil || c.IssuedAt == nil || c.ID == "" || len(c.ID) > 64 {
 		return deny("missing exp, iat or jti")
 	}
 	exp, iat := c.Expiry.Time(), c.IssuedAt.Time()
-	switch {
-	case !now.Before(exp.Add(clockSkew)):
+	switch err := jws.CheckTimes(now, iat, exp, clockSkew); {
+	case errors.Is(err, jws.ErrExpired):
 		return deny("expired")
-	case iat.After(now.Add(clockSkew)):
+	case err != nil:
 		return deny("issued in the future")
 	case exp.Sub(iat) > maxLifetime || exp.Before(iat):
 		return deny("bad lifetime")

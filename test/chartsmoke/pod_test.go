@@ -237,6 +237,15 @@ func (w *workload) Logs(ctx context.Context) string {
 	return string(b)
 }
 
+// logLineWait is how long a spec waits for a log line that the container wrote before the spec acted on it. The
+// container log stream can arrive some milliseconds after the code wrote the line (issue #1574).
+const logLineWait = 30 * time.Second
+
+// logsOf is Logs as a function for Eventually.
+func logsOf(w *workload) func(context.Context) string {
+	return func(ctx context.Context) string { return w.Logs(ctx) }
+}
+
 // ExitCode is the container's exit code, or -1 while it runs.
 func (w *workload) ExitCode(ctx context.Context) int {
 	st, err := w.Ctr.State(ctx)

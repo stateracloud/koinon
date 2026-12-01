@@ -133,6 +133,11 @@ type Config struct {
 	// GuestVerifyKeys are more public keys that templates give the guest front next to the signer's,
 	// for a key rotation. They are part of the template hash.
 	GuestVerifyKeys []ed25519.PublicKey
+	// GuestRetiredSigners are the signers of keys that no new template names (issue #1326). A sandbox
+	// that was made before a rotation keeps the template, and so the keys, it was made with. The driver
+	// signs its calls with the first of GuestSigner and these whose key that template names. Drop a
+	// signer only when no template that a live sandbox runs names its key alone.
+	GuestRetiredSigners []*guestauth.Signer
 	// GatewayRoutes are the gateway listeners that every guest calls: the model and MCP listeners (issue
 	// #1444). The driver writes them as the actor's egress policy before every create, restore, start
 	// and resume, and the actor reaches nothing else. Required: without them each of these calls fails
@@ -204,6 +209,8 @@ type Driver struct {
 	// tiers caches the tier of a template by atespace and name. A template name is a hash of its
 	// content, so the entry never goes stale.
 	tiers map[key]harness.Tier
+	// keyIDs caches the guest key IDs that a derived template names (issue #1326), under d.mu.
+	keyIDs map[key]map[string]struct{}
 	// access holds the gateway access the reconciler set for each sandbox (SetGatewayAccess). It is not
 	// stored anywhere else: a sandbox without an entry gets the zero access, so the driver fails closed
 	// after a restart until the reconciler sets it again.
@@ -241,6 +248,7 @@ func New(control, router grpc.ClientConnInterface, cfg Config) *Driver {
 		owed:       map[key]bool{},
 		sealOwed:   map[key]bool{},
 		tiers:      map[key]harness.Tier{},
+		keyIDs:     map[key]map[string]struct{}{},
 		access:     map[key]execution.GatewayAccess{},
 		lineage:    lineages{m: map[string]lineage{}},
 		resuspends: newResuspends(),

@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -64,6 +65,13 @@ type Substrate struct {
 	// the sandbox cannot use the guest API. The key stays in a Secret outside the sandbox; the actor
 	// template holds only the public key. Required with the substrate driver.
 	GuestKeyFile string
+	// GuestNextKeyFile holds the seed of the key that becomes current at the next rotation (issue #1326).
+	// Its public key goes in every new actor template next to the current one, so a sandbox made now
+	// accepts the next key after the rotation. Empty: no next key.
+	GuestNextKeyFile string
+	// GuestRetiredKeyFiles hold the seeds of keys that no new template names. The driver still signs
+	// with them for a sandbox that was made with that key, until no live template names it.
+	GuestRetiredKeyFiles []string
 	// ProvisionerURL and ProvisionerTokenFile reach the provisioner that creates org atespaces (ADR 0128). With
 	// them the driver never calls CreateAtespace: the reconciler holds no global Substrate role. Only the
 	// reconciler sets them. The token's audience is the provisioner's, not ateapi's.
@@ -121,6 +129,20 @@ func (s SnapshotStore) objectStore() (substrate.ObjectStore, error) {
 	return o, nil
 }
 
+// readGuestKey reads a guest API key file: the seed as 64 hex characters. The error names the flag and
+// the file, never the seed.
+func readGuestKey(flag, file string) (ed25519.PrivateKey, error) {
+	b, err := os.ReadFile(file) //nolint:gosec // G304: the operator names the mounted key file by flag
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", flag, err)
+	}
+	k, err := guestauth.ParseSeed(strings.TrimSpace(string(b)))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s: %w", flag, file, err)
+	}
+	return k, nil
+}
+
 // DriverConfig is the substrate driver's configuration for these settings.
 func (s Substrate) DriverConfig(logger *slog.Logger) (substrate.Config, error) {
 	return s.driverConfig(logger, true)
@@ -142,17 +164,42 @@ func (s Substrate) driverConfig(logger *slog.Logger, readKey bool) (substrate.Co
 		}
 	}
 	if readKey && s.GuestKeyFile != "" {
-		b, err := os.ReadFile(s.GuestKeyFile)
+		cur, err := readGuestKey("--substrate-guest-key-file", s.GuestKeyFile)
 		if err != nil {
+			return cfg, err
+		}
+		if cfg.GuestSigner, err = guestauth.NewSigner(cur); err != nil {
 			return cfg, fmt.Errorf("--substrate-guest-key-file: %w", err)
 		}
-		k, err := guestauth.ParseSeed(strings.TrimSpace(string(b)))
-		if err != nil {
-			return cfg, fmt.Errorf("--substrate-guest-key-file: %s: %w", s.GuestKeyFile, err)
+		seen := []ed25519.PublicKey{cfg.GuestSigner.PublicKey()}
+		if s.GuestNextKeyFile != "" {
+			next, err := readGuestKey("--substrate-guest-next-key-file", s.GuestNextKeyFile)
+			if err != nil {
+				return cfg, err
+			}
+			pub, _ := next.Public().(ed25519.PublicKey)
+			seen = append(seen, pub)
+			cfg.GuestVerifyKeys = []ed25519.PublicKey{pub}
 		}
-		if cfg.GuestSigner, err = guestauth.NewSigner(k); err != nil {
-			return cfg, fmt.Errorf("--substrate-guest-key-file: %w", err)
+		for _, f := range s.GuestRetiredKeyFiles {
+			k, err := readGuestKey("--substrate-guest-retired-key-file", f)
+			if err != nil {
+				return cfg, err
+			}
+			rs, err := guestauth.NewSigner(k)
+			if err != nil {
+				return cfg, fmt.Errorf("--substrate-guest-retired-key-file: %w", err)
+			}
+			// A retired key must be a key of its own: the current or next key listed as retired is a
+			// mistake in the rotation steps, and it would hide that a template names no live key.
+			if slices.ContainsFunc(seen, func(p ed25519.PublicKey) bool { return p.Equal(rs.PublicKey()) }) {
+				return cfg, fmt.Errorf("--substrate-guest-retired-key-file: %s holds the current, next or another retired key", f)
+			}
+			seen = append(seen, rs.PublicKey())
+			cfg.GuestRetiredSigners = append(cfg.GuestRetiredSigners, rs)
 		}
+	} else if s.GuestKeyFile == "" && (s.GuestNextKeyFile != "" || len(s.GuestRetiredKeyFiles) > 0) {
+		return cfg, errors.New("--substrate-guest-next-key-file and --substrate-guest-retired-key-file need --substrate-guest-key-file")
 	}
 	cfg.GoldenSnapshots = s.GoldenSnapshots
 	cfg.ActorNames = s.ActorNames
@@ -245,12 +292,14 @@ func (e *Execution) Flags(fs *pflag.FlagSet) {
 	fs.StringVar(&e.Substrate.SnapshotStore.Bucket, "substrate-snapshot-bucket", "", "snapshot bucket; a snapshot address in another bucket is refused")
 	fs.StringVar(&e.Substrate.SnapshotStore.AccessKeyFile, "substrate-snapshot-access-key-file", "", "file with the read-only access key id of the snapshot bucket")
 	fs.StringVar(&e.Substrate.SnapshotStore.SecretKeyFile, "substrate-snapshot-secret-key-file", "", "file with the read-only secret key of the snapshot bucket")
-	fs.StringSliceVar(&e.Substrate.RuntimeClassTiers, "substrate-runtime-class-tiers", nil, "class=tier entries (tier: vm, hardened or dev) that give each runtime class its isolation tier,")
-	fs.BoolVar(&e.Substrate.GoldenSnapshots, "substrate-golden-snapshots", false, "build a golden snapshot for each template,. Off by default in every tier: a golden clone copies memory from one sandbox to another (ADR 0120 section 5.2) and a golden build holds a pool slot. Turning it on is an exception to the no-memory-clone rule")
-	fs.StringVar(&e.Substrate.DefaultTier, "substrate-default-tier", "", "isolation tier (vm, hardened or dev) of a sandbox with no runtime class,")
-	fs.StringSliceVar(&e.Substrate.ImageMirrors, "substrate-image-mirrors", nil, "host=target entries that rewrite the registry host of an actor image to the one image source of the node agent (the path, tag and digest are kept),")
-	fs.StringVar(&e.Substrate.ImageRegistry, "substrate-image-registry", "", "registry that replaces the host of an actor image with no --substrate-image-mirrors entry,")
+	fs.StringSliceVar(&e.Substrate.RuntimeClassTiers, "substrate-runtime-class-tiers", nil, "class=tier entries (tier: vm, hardened or dev) that give each runtime class its isolation tier")
+	fs.BoolVar(&e.Substrate.GoldenSnapshots, "substrate-golden-snapshots", false, "build a golden snapshot for each template. Off by default in every tier: a golden clone copies memory from one sandbox to another (ADR 0120 section 5.2) and a golden build holds a pool slot. Turning it on is an exception to the no-memory-clone rule")
+	fs.StringVar(&e.Substrate.DefaultTier, "substrate-default-tier", "", "isolation tier (vm, hardened or dev) of a sandbox with no runtime class")
+	fs.StringSliceVar(&e.Substrate.ImageMirrors, "substrate-image-mirrors", nil, "host=target entries that rewrite the registry host of an actor image to the one image source of the node agent (the path, tag and digest are kept)")
+	fs.StringVar(&e.Substrate.ImageRegistry, "substrate-image-registry", "", "registry that replaces the host of an actor image with no --substrate-image-mirrors entry")
 	fs.StringVar(&e.Substrate.GuestKeyFile, "substrate-guest-key-file", "", "file with the hex seed of the Ed25519 key that signs every guest API call (issue #1309); required")
+	fs.StringVar(&e.Substrate.GuestNextKeyFile, "substrate-guest-next-key-file", "", "file with the hex seed of the next guest API key (issue #1326): its public key goes in every new actor template next to the current one, so a key rotation breaks no running sandbox")
+	fs.StringSliceVar(&e.Substrate.GuestRetiredKeyFiles, "substrate-guest-retired-key-file", nil, "files with the hex seeds of retired guest API keys (issue #1326): the driver still signs with one for a sandbox that was made with it; no new template names it")
 	fs.StringVar(&e.Substrate.ProvisionerURL, "substrate-provisioner-url", "", "base URL of the provisioner that creates org atespaces (ADR 0128); empty makes the driver create them itself, which needs the global owner role")
 	fs.StringVar(&e.Substrate.ProvisionerTokenFile, "substrate-provisioner-token-file", "", "projected ServiceAccount token (the provisioner's audience) sent to the provisioner; read again on every call")
 	fs.StringVar(&e.Substrate.BearerTokenFile, "substrate-token-file", "", "projected ServiceAccount token (ateapi audience) sent as the bearer token; read again on every call")

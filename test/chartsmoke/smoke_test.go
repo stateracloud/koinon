@@ -555,7 +555,7 @@ func describeMode(name, valuesFile string) {
 
 			By("koinon-api checked its own login: ready, the gauge reads 0, and the log names the GRANT for it")
 			Expect(installWriterOK(ctx, api)).To(Equal("0"))
-			Expect(api.Logs(ctx)).To(ContainSubstring(`GRANT koinon_install_audit_writer TO "koinon_api"`))
+			Eventually(logsOf(api)).WithContext(ctx).WithTimeout(logLineWait).Should(ContainSubstring(`GRANT koinon_install_audit_writer TO "koinon_api"`))
 			Expect(api.Logs(ctx)).NotTo(ContainSubstring("runs in the configured mode"), "no tick in mode on before the event")
 			Expect(storedMode(ctx)).To(Equal("auto"))
 			Expect(count(ctx)).To(Equal(before))
@@ -566,7 +566,7 @@ func describeMode(name, valuesFile string) {
 			Eventually(count).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Equal(before + 1))
 			Expect(storedMode(ctx)).To(Equal("on"))
 			Consistently(count).WithContext(ctx).WithTimeout(5 * time.Second).WithPolling(time.Second).Should(Equal(before + 1))
-			Expect(api.Logs(ctx)).To(ContainSubstring("recorded after a retry"))
+			Eventually(logsOf(api)).WithContext(ctx).WithTimeout(logLineWait).Should(ContainSubstring("recorded after a retry"))
 			Eventually(func(ctx context.Context) string { return installWriterOK(ctx, api) }).WithContext(ctx).WithTimeout(time.Minute).WithPolling(2*time.Second).
 				Should(Equal("1"), "the next 30-second check sees the grant")
 
@@ -717,9 +717,12 @@ func describeMode(name, valuesFile string) {
 			Expect(err).NotTo(HaveOccurred(), "logs:\n%s", w.Logs(ctx))
 			_ = resp.Body.Close()
 			Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized), "a token that is not valid is refused; logs:\n%s", w.Logs(ctx))
+			// The provisioner writes the line before it sends the 401, but the container log stream can arrive
+			// later (issue #1574): wait for it instead of reading once.
+			Eventually(logsOf(w)).WithContext(ctx).WithTimeout(logLineWait).Should(And(
+				ContainSubstring("token not accepted"), ContainSubstring("token review: not authenticated")),
+				"the provisioner reviewed the token and the API server answered the review (no transport error)")
 			logs := w.Logs(ctx)
-			Expect(logs).To(ContainSubstring("token not accepted"), "the provisioner reviewed the token; logs:\n%s", logs)
-			Expect(logs).To(ContainSubstring("token review: not authenticated"), "the API server answered the review (no transport error); logs:\n%s", logs)
 			Expect(strings.ToLower(logs)).NotTo(ContainSubstring("forbidden"), "the provisioner may create a TokenReview; logs:\n%s", logs)
 			expectRunning(ctx, w, "still running; logs:\n%s", logs)
 			// The reconciler started above with the provisioner-token mount and the provisioner url and tokenFile keys.

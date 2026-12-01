@@ -885,14 +885,26 @@ execution:
     guestImage: ""
     # The Ed25519 key that signs every guest API call of the reconciler and agentd (issue #1309). The
     # guest front in every actor refuses a call without a valid token, so agent code in the sandbox
-    # cannot use the guest API. The actor template holds only the public key; this Secret never
-    # enters a sandbox. Empty: the ensure-secrets hook Job creates <release>-substrate-guest-key once
-    # (key "key", 64 hex characters: the key's seed) and never changes it. A new key changes every
-    # actor template, so the next start re-creates every sandbox; a key rotation without that is not
-    # supported yet (#1326). Keep the Secret: with a new key, running sandboxes and memory snapshots
-    # made with the old key refuse every call.
+    # cannot use the guest API. The actor template holds only public keys; these Secrets never enter a
+    # sandbox. Each Secret has the key "key" (64 hex characters: the key's seed).
+    #
+    # Rotation (issue #1326, steps in docs/dev/guest-launcher.md): a sandbox keeps the template, and so
+    # the public keys, it was made with. So a rotation has three lists:
+    #   existingSecret  the current key: the driver signs with it. Empty: the ensure-secrets hook Job
+    #                   creates <release>-substrate-guest-key once and never changes it.
+    #   next            the key that becomes current at the next rotation. Its public key is in every new
+    #                   template, so a sandbox made now accepts it later. enabled: true with an empty
+    #                   existingSecret makes <release>-substrate-guest-key-next. The name must differ from
+    #                   the current key's.
+    #   retired         Secrets of old current keys. No new template names them, but the driver signs
+    #                   with one for a sandbox that was made with it. Remove one only when no sandbox
+    #                   and no memory snapshot of that sandbox is left that was made with it.
     guestKey:
       existingSecret: ""
+      next:
+        enabled: false
+        existingSecret: ""
+      retired: []
     # Isolation tier (ADR 0075: vm, hardened or dev) of each runtime class a sandbox can name, as
     # class: tier. The driver puts the guest launcher policy of the tier in front of every command, so
     # a class that is not here cannot run one. With substrate, set this or defaultTier. The reconciler

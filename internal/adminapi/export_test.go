@@ -5,6 +5,7 @@ package adminapi
 import (
 	"context"
 	"io"
+	"net/http"
 
 	"github.com/stateracloud/koinon/internal/audit"
 )
@@ -17,3 +18,10 @@ func SetAuditExporter(s *Server, export func(ctx context.Context, w io.Writer, s
 
 // Problem exposes the error mapper to the external test package.
 func Problem(s *Server, err error) (int, Error) { return s.problem(err) }
+
+// WithStatusRecorder runs h behind the response wrapper of the authenticated handler. Tests only.
+func WithStatusRecorder(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(&statusRecorder{ResponseWriter: w, status: http.StatusOK}, r)
+	})
+}

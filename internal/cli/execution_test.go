@@ -112,6 +112,27 @@ var _ = Describe("Execution", func() {
 		_, err = cli.Substrate{GuestKeyFile: GinkgoT().TempDir() + "/missing"}.DriverConfig(nil)
 		Expect(err).To(MatchError(ContainSubstring("--substrate-guest-key-file")))
 	})
+	It("reads the next and retired guest API keys (issue #1326)", func() {
+		seed := func(b string) string {
+			f := GinkgoT().TempDir() + "/key"
+			Expect(os.WriteFile(f, []byte(strings.Repeat(b, 32)+"\n"), 0o600)).To(Succeed()) // obviously fake
+			return f
+		}
+		nextF, retiredF := seed("41"), seed("42")
+		cfg, err := cli.Substrate{GuestKeyFile: guestKeyFile(), GuestNextKeyFile: nextF, GuestRetiredKeyFiles: []string{retiredF}}.DriverConfig(nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.GuestVerifyKeys).To(HaveLen(1))
+		Expect(cfg.GuestRetiredSigners).To(HaveLen(1))
+		Expect(cfg.GuestRetiredSigners[0].PublicKey()).NotTo(Equal(cfg.GuestSigner.PublicKey()))
+		_, err = cli.Substrate{GuestKeyFile: guestKeyFile(), GuestRetiredKeyFiles: []string{guestKeyFile()}}.DriverConfig(nil)
+		Expect(err).To(MatchError(ContainSubstring("--substrate-guest-retired-key-file")))
+		_, err = cli.Substrate{GuestKeyFile: guestKeyFile(), GuestNextKeyFile: nextF, GuestRetiredKeyFiles: []string{nextF}}.DriverConfig(nil)
+		Expect(err).To(MatchError(ContainSubstring("current, next or another retired")))
+		_, err = cli.Substrate{GuestKeyFile: guestKeyFile(), GuestNextKeyFile: GinkgoT().TempDir() + "/missing"}.DriverConfig(nil)
+		Expect(err).To(MatchError(ContainSubstring("--substrate-guest-next-key-file")))
+		_, err = cli.Substrate{GuestNextKeyFile: nextF}.DriverConfig(nil)
+		Expect(err).To(MatchError(ContainSubstring("need --substrate-guest-key-file")))
+	})
 	It("gives a substrate Exec the tier of the sandbox's runtime class", func(ctx SpecContext) {
 		cfg, err := cli.Substrate{
 			GuestKeyFile:      guestKeyFile(),
