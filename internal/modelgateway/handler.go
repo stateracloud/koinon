@@ -259,8 +259,7 @@ func upstreamHeaders(in http.Header, rt route, rendering gateway.Rendering, secr
 	return h
 }
 
-// rewriteBody applies the rendering's body rules, natively: the CEL of the agentgateway driver
-// expresses the same rules (gateway.Rendering.Body).
+// rewriteBody applies the rendering's body rules (gateway.Rendering.Body).
 func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, m gateway.Model, stream bool) ([]byte, error) {
 	out := make(map[string]json.RawMessage, len(f)+1)
 	for k, v := range f {

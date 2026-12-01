@@ -4,7 +4,7 @@
 # Chart assertions: execution.driver (ADR 0119, #1088). Sourced in order by hack/chart-check.sh; it
 # uses that script's helpers (render, has, lacks, ...).
 
-sub=(--set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
+sub=(--set execution.substrate.controlAddress=api.ate-system.svc:443
 	--set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 --set execution.substrate.tokenAudience=ateapi
 	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev)
 
@@ -145,11 +145,10 @@ grep -q 'defaultTier' "$out/sub.err" || fail "the missing-tier error must name e
 render "${sub[@]}" --set execution.substrate.defaultTier= "${tiers[@]}" >/dev/null 2>&1 || fail "class tiers alone must render"
 if render "${sub[@]}" --set execution.substrate.runtimeClassTiers.kata=root >/dev/null 2>&1; then fail "an unknown tier must not render"; fi
 
-# The gateway NetworkPolicy admits the model port from Substrate's namespace. Kubernetes mode is refused (issue #1489).
-has "the gateway policy admits Substrate's namespace" 'kubernetes.io/metadata.name: ate-system' "${sub[@]}" --show-only templates/networkpolicy.yaml
+# The gateway NetworkPolicy admits the model port from Substrate's namespace.
+has "the gateway policy admits Substrate's namespace" 'kubernetes.io/metadata.name: "?ate-system' "${sub[@]}" --show-only templates/networkpolicy.yaml
 lacks "the gateway policy has no openshell.ai/managed-by peer" 'openshell.ai/managed-by' "${sub[@]}" --show-only templates/networkpolicy.yaml
-if render "${sub[@]}" --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway >/dev/null 2>&1; then fail "kubernetes gateway mode must not render (issue #1489)"; fi
-has "the Substrate peer selector is configurable" 'kubernetes.io/metadata.name: substrate-x' "${sub[@]}" --set execution.substrate.namespace=substrate-x --set execution.substrate.gatewayClientNamespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=substrate-x --show-only templates/networkpolicy.yaml
+has "the Substrate peer selector is configurable" 'kubernetes.io/metadata.name: "?substrate-x' "${sub[@]}" --set execution.substrate.namespace=substrate-x --set execution.substrate.gatewayClientNamespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=substrate-x --show-only templates/networkpolicy.yaml
 # Substrate needs every harness image pinned by digest (#1192): the reconciler refuses to start
 # without one, so the substrate CI values carry a digest and the config renders it.
 # The default repository is the overlay with the guest server and launcher (#1087).

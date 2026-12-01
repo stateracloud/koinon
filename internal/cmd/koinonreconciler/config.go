@@ -12,7 +12,6 @@ import (
 	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
@@ -35,30 +34,19 @@ type config struct {
 	installMark  string
 	runtimeClass string
 
-	gatewayMode project.GatewayMode
-	gatewayURL  string
-	// gatewayMCPURL is koinon-gateway's MCP listener as sandboxes reach it (gateway.mcp.driver=koinon):
-	// the sandbox profile allows /mcp there and not on agentgateway. Empty: agentgateway serves /mcp.
+	gatewayURL string
+	// gatewayMCPURL is koinon-gateway's MCP listener as sandboxes reach it: the sandbox profile allows /mcp
+	// there.
 	gatewayMCPURL string
-	// gatewayModelURL is koinon-gateway's model listener as sandboxes reach it (gateway.model.driver=koinon).
-	// On Agent Substrate the guest's model calls go there and not to agentgateway, so the listener checks the
-	// actor JWT (issue #1489, ADR 0097).
+	// gatewayModelURL is koinon-gateway's model listener as sandboxes reach it. On Agent Substrate the
+	// guest's model calls go there, so the listener checks the actor JWT (issue #1489, ADR 0097).
 	gatewayModelURL    string
-	gatewayConfigMap   string
-	gatewayDeployment  string
-	gatewayStatsURL    string
-	gatewayName        string
-	gatewayClass       string
-	gatewayPort        int
-	gatewayDBURL       string
 	providerKeysSecret string
 	providerKeysDir    string
 	// mcpKeysSecret and mcpKeysDir: the MCP credential files and CA bundles live in a Secret of their own,
 	// so koinon-gateway mounts no LLM provider key (ADR 0097 decision 5). Empty: they share the provider keys Secret.
 	mcpKeysSecret string
 	mcpKeysDir    string
-	// mcpSealed: koinon-gateway serves every MCP path, so the reconciler may serve sealed credentials.
-	mcpSealed bool
 	// egressURL is koinon-gateway's egress listener as sandboxes reach it (#1086 part C2). With it the
 	// sandbox of an agent with a code-host grant may reach the forge routes there; empty: no such rule.
 	egressURL string
@@ -74,9 +62,6 @@ type config struct {
 	agentEnvUnrestricted             bool
 	healthAddr                       string
 	metricsAddr                      string
-	accessLogOTLP                    string
-	otlpTokenFile                    string
-	otlpTokenSecret                  string
 
 	idleTimeout    time.Duration
 	archiveAfter   time.Duration
@@ -104,7 +89,6 @@ type config struct {
 
 	githubToolsURL string
 	mcpAskURL      string
-	mcpGuardURL    string
 	koinonToolsURL string
 	githubAPIURL   string
 	clusterDomain  string

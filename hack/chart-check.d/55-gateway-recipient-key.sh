@@ -4,20 +4,19 @@
 # Chart assertions: the gateway recipient key lifecycle (ADR 0097 decision 12, issue #1151, slice 2).
 # Sourced in order by hack/chart-check.sh; it uses that script's helpers (render, has, lacks, ...).
 
-gk=(--set gateway.mcp.driver=koinon)
+gk=()
 gkms=(--set secrets.kek.kms.backend=openbao --set secrets.kek.kms.openbao.address=https://bao.example:8200
 	--set secrets.kek.kms.openbao.key=koinon-kek)
 gkey_only=(--show-only templates/gateway-recipient-key.yaml)
 gmcp_only=(--show-only templates/gateway-koinon-mcp.yaml)
 gkeyg=templates/kek-guard.yaml
 
-# On by default (the koinon MCP driver is the default since #1239). Off with the agentgateway MCP driver (the
-# fallback): nothing of the gateway key renders, and no login.
+# On by default.
 has "gateway key objects by default" '^  name: koinon-gateway-key-admin$' "${gkey_only[@]}"
 lacks "no gateway key objects with the switch off" 'gateway-key-admin|gateway-key-guard|recipient-key-dir' "${gk[@]}" \
 	--set gateway.mcp.koinon.recipientKey.enabled=false
 
-# With the koinon MCP driver: a Job of its own, with a service account of its own, that runs the key command.
+# A Job of its own, with a service account of its own, that runs the key command.
 has "gateway key ServiceAccount" '^  name: koinon-gateway-key-admin$' "${gkey_only[@]}" "${gk[@]}"
 has "gateway key Job runs keys init" '^            - keys$' "${gkey_only[@]}" "${gk[@]}"
 has "gateway key Job default action is init" '^            - "init"$' "${gkey_only[@]}" "${gk[@]}"
@@ -142,10 +141,8 @@ if grep -Fq 'koinon-api cannot' <<<"$notes_local"; then fail "NOTES never claim 
 notes_kms=$(gnotes "${gk[@]}" "${gkms[@]}")
 grep -Fq 'custody kms' <<<"$notes_kms" || fail "NOTES report custody kms with a KMS"
 
-# koinon-api seals MCP credentials to the gateway key (envelope v2) only when the koinon MCP driver is on. The
-# agentgateway driver reads plaintext files, so it keeps v1 (ADR 0097 decision 12, 12.5 step 0).
-env_is KOINON_GATEWAY_MCP_SEAL_V2 '"true"' "${gk[@]}"
-env_is KOINON_GATEWAY_MCP_SEAL_V2 '"true"'
+# koinon-api always seals MCP credentials to the gateway key (envelope v2); the seal-v2 switch is gone (ADR 0132).
+lacks "koinon-api has no KOINON_GATEWAY_MCP_SEAL_V2" 'KOINON_GATEWAY_MCP_SEAL_V2' "${gk[@]}"
 # The write gate counts the pods that must report the sealed format (ADR 0097 12.5 step 1, internal/formatgate).
 env_is KOINON_COMPAT_EXPECT '"api=1,reconciler=1,gateway=2"' "${gk[@]}"
 env_is KOINON_COMPAT_EXPECT '"api=3,reconciler=2,gateway=4"' "${gk[@]}" --set api.replicas=3 --set reconciler.replicas=2 --set gateway.mcp.koinon.replicas=4

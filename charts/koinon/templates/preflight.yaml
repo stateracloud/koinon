@@ -2,7 +2,7 @@
 {{- /*
 Install preflight ("koinon-api preflight", plan item H2) as a pre-install and pre-upgrade hook that
 runs before everything else, the migration Job included. It fails the install with a clear message
-when the CNPG operator (cnpg mode) or agentgateway's GatewayClass (kubernetes mode) is missing, below
+when the CNPG operator (cnpg mode) is missing, below
 Kubernetes 1.37, when the Substrate CRDs are missing, when the api server is not the pinned release or
 not ready, and when the router does not allow the atenet client. It warns when the cluster does not
 enforce NetworkPolicy. The probe pods of Substrate (issuer, node devices, user namespaces) need a
@@ -47,12 +47,6 @@ rules:
       - sandboxconfigs.ate.dev
       - workerpools.ate.dev
       - csidriverconfigs.ate.dev
-      {{- if eq .Values.gateway.mode "kubernetes" }}
-      - agentgatewaybackends.agentgateway.dev
-      - agentgatewaymodels.agentgateway.dev
-      - agentgatewayparameters.agentgateway.dev
-      - agentgatewaypolicies.agentgateway.dev
-      {{- end }}
       {{- if eq .Values.postgres.mode "cnpg" }}
       - clusters.postgresql.cnpg.io
       {{- end }}
@@ -85,12 +79,6 @@ rules:
   - apiGroups: [discovery.k8s.io]
     resources: [endpointslices]
     verbs: [list]
-  {{- end }}
-  {{- if eq .Values.gateway.mode "kubernetes" }}
-  - apiGroups: [gateway.networking.k8s.io]
-    resources: [gatewayclasses]
-    resourceNames: [{{ .Values.gateway.kubernetes.gatewayClassName }}]
-    verbs: [get]
   {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -185,10 +173,6 @@ spec:
           args:
             - preflight
             - --postgres-mode={{ .Values.postgres.mode }}
-            - --gateway-mode={{ .Values.gateway.mode }}
-            - --gateway-class={{ .Values.gateway.kubernetes.gatewayClassName }}
-            - --agentgateway-namespace={{ .Values.preflight.agentgateway.namespace }}
-            - --agentgateway-controller={{ .Values.preflight.agentgateway.controller }}
             - --substrate-namespace={{ $sub.namespace }}
             - --substrate-worker-namespace={{ $sub.workerNamespace }}
             # The router allow-list must hold agentd's identity and the router Service must serve the port of

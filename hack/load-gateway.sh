@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The gateway load suite (issue 280): drives the fake MCP server directly, through agentgateway and
+# The gateway load suite (issue 280): drives the fake MCP server directly and
 # through koinon-gateway with the same calls, and writes the numbers to a directory.
 #
 # It runs in the cloud only (ADR 0097 step 2): never as a required CI job, never from `make test`,
 # never on a developer Mac. The Go files of the suite have the build tag "load" and the Ginkgo label
-# "load", so no other test command compiles or runs them. Needs Docker (agentgateway runs in a
-# container; its image digest is the chart's) and a Linux machine.
+# "load", so no other test command compiles or runs them. Needs Docker and a Linux machine.
 #
 # Usage: hack/load-gateway.sh [--quick] [--out DIR]
 #   --quick    3 seconds per level and levels 1 and 16, to check that the suite runs (not a baseline)
@@ -45,7 +44,7 @@ if [[ $(uname -s) != Linux ]]; then
 	exit 2
 fi
 if ! command -v docker >/dev/null || ! docker info >/dev/null 2>&1; then
-	echo "load-gateway: Docker is needed (agentgateway runs in a container)" >&2
+	echo "load-gateway: Docker is needed (the suite starts containers)" >&2
 	exit 2
 fi
 
@@ -64,7 +63,6 @@ export KOINON_LOAD_DURATION KOINON_LOAD_CONCURRENCY
 	echo "memory:      $(awk '/MemTotal/ {printf "%.1f GiB", $2/1048576}' /proc/meminfo)"
 	echo "go:          $(go version)"
 	echo "docker:      $(docker version --format '{{.Server.Version}}')"
-	echo "agentgateway: $(grep -o 'sha256:[0-9a-f]*' "$repo/internal/testing/agentgatewayimage/image.go" | head -1)"
 	echo "duration:    $KOINON_LOAD_DURATION per level"
 	echo "levels:      $KOINON_LOAD_CONCURRENCY"
 } >"$out/environment.txt"
@@ -73,7 +71,7 @@ export KOINON_LOAD_DURATION KOINON_LOAD_CONCURRENCY
 # at a time, so the load of one driver never competes with another's.
 cd "$repo"
 {
-	for pkg in ./internal/gateway/loadtest ./internal/gateway/standalone ./internal/cmd/koinongateway; do
+	for pkg in ./internal/gateway/loadtest ./internal/cmd/koinongateway; do
 		echo "## $pkg"
 		go test -v -p 1 -count=1 -timeout 60m -tags load "$pkg" -ginkgo.label-filter=load -ginkgo.no-color 2>&1 |
 			grep -v ' INFO ' || true

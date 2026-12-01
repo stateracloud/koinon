@@ -41,7 +41,7 @@ a security report and ask for a private channel; do not include details.
 ## Scope
 
 In scope: the Koinon control plane, reconciler, agentd, Helm chart, harness images and the policies
-Koinon renders for Substrate. Issues in upstream projects (Agent Substrate, agentgateway,
+Koinon renders for Substrate. Issues in upstream projects (Agent Substrate,
 harnesses) should go to those projects; tell us too if Koinon's defaults make them exploitable.
 
 ## Supported versions

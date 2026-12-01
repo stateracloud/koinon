@@ -56,8 +56,7 @@ lacks "an external database render has no CNPG group role" 'koinon_install_audit
 # CNPG creates the group role only after the pre-upgrade migrate Job, so a post-upgrade hook (Argo CD:
 # PostSync) runs `koinon-api migrate --grants-only` as the migration role and waits for the role.
 grants=(--show-only templates/install-audit-grants.yaml)
-# With the koinon MCP driver (the only one) the hook also waits for the gateway role
-# (53-koinon-mcp-gateway.sh).
+# The hook also waits for the gateway role (53-koinon-mcp-gateway.sh).
 g=$(render "${grants[@]}")
 for want in \
 	'^    helm\.sh/hook: post-upgrade$' \

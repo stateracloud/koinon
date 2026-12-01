@@ -11,7 +11,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/mcpservers"
-	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 )
 
@@ -34,16 +33,13 @@ type Settings struct {
 	// AgentEnvironment is the platform ceiling of the agent environment requests (ADR 0129 decision 5): the
 	// install config of the chart, never a hard-coded list.
 	AgentEnvironment agentenv.Ceiling
-	// GatewayMCPURL is agentgateway's MCP endpoint as koinon-api reaches it, for approved MCP calls.
+	// GatewayMCPURL is koinon-gateway's MCP endpoint as koinon-api reaches it, for approved MCP calls.
 	GatewayMCPURL string
-	// GatewayURL is agentgateway's LLM listener, for the provider echo check.
+	// GatewayURL is koinon-gateway's model listener, for the provider echo check.
 	GatewayURL string
-	// GatewayMode is the chart's gateway.mode. In kubernetes mode the gateway cannot render a
-	// per-server CA or a skipped certificate check, so the API refuses a save that sets either.
-	GatewayMode project.GatewayMode
 	// MCPRecipient, when set, is the gateway public key a stored MCP credential is sealed to (ADR 0097
-	// decision 12). Nil keeps every credential at v1. The caller sets it only when koinon-gateway serves every
-	// MCP path of the install.
+	// decision 12, ADR 0132). koinon-api always sets it, behind the format gate (internal/formatgate). Nil
+	// keeps every credential at v1 (tests only).
 	MCPRecipient mcpservers.RecipientSource
 	// GitHubAPIURL is the base URL of the GitHub API.
 	GitHubAPIURL string

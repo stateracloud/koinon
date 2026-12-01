@@ -22,7 +22,7 @@ import (
 	"github.com/stateracloud/koinon/templates"
 )
 
-// chartConfig is config.yaml as charts/koinon renders it (standalone gateway, Agent Substrate: the only execution driver, ADR 0119).
+// chartConfig is config.yaml as charts/koinon renders it (Agent Substrate: the only execution driver, ADR 0119).
 const chartConfig = `
 execution:
   runtimeClassName: kata
@@ -33,18 +33,11 @@ execution:
     defaultTier: dev
     guestKeyFile: /secrets/guest-key/seed
 gateway:
-  mode: standalone
-  configMap: koinon-gateway-config
   url: http://koinon-gateway.koinon.svc:8080
   modelUrl: http://koinon-model-gateway.koinon.svc:8080
   mcpUrl: http://koinon-mcp-gateway.koinon.svc:8080
-  statsUrl: http://koinon-gateway.koinon.svc:15020
-  port: 8080
-  databaseUrl: sqlite:///data/agentgateway.db?mode=rwc
   providerKeysSecret: koinon-gateway-providers
   providerKeysDir: /secrets/providers
-  accessLogOtlp: koinon-api.koinon.svc:4318
-  accessLogOtlpTokenFile: /secrets/otlp/token
 reconciler:
   idleTimeout: 10m
   resyncInterval: 30s
@@ -117,12 +110,6 @@ var _ = Describe("parseConfig for the cluster domain", func() {
 		return parseConfig(args, env)
 	}
 
-	It("reads the OTLP token file from the chart config", func() {
-		c, err := parse(chartConfig)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.otlpTokenFile).To(Equal("/secrets/otlp/token"))
-	})
-
 	It("reads the cluster domain from the flag, and refuses a value that is not a DNS name (#1054)", func() {
 		c, err := parse(chartConfig)
 		Expect(err).NotTo(HaveOccurred())
@@ -152,9 +139,7 @@ var _ = Describe("parseConfig", func() {
 		Expect(c.resyncInterval).To(Equal(30 * time.Second))
 		Expect(c.homeRetention).To(Equal("delete"))
 		Expect(c.runtimeClass).To(Equal("kata"))
-		Expect(c.accessLogOTLP).To(Equal("koinon-api.koinon.svc:4318"))
 		Expect(c.gatewayURL).To(Equal("http://koinon-gateway.koinon.svc:8080"))
-		Expect(c.gatewayStatsURL).To(Equal("http://koinon-gateway.koinon.svc:15020"))
 
 		ep, err := c.gatewayEndpoint()
 		Expect(err).NotTo(HaveOccurred())
@@ -174,32 +159,7 @@ var _ = Describe("parseConfig", func() {
 		Expect(f.Image).To(Equal(pinnedImage))
 	})
 
-	It("refuses the Kubernetes gateway mode without a name, and with koinon-gateway's MCP listener, which runs in standalone mode only", func() {
-		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-		cfg := `
-gateway:
-  mode: kubernetes
-  gatewayClassName: agentgateway
-  url: http://koinon-gateway.koinon.svc.cluster.local:4000
-  modelUrl: http://koinon-model-gateway.koinon.svc:8080
-  mcpUrl: http://koinon-mcp-gateway.koinon.svc:8080
-  port: 4000
-  providerKeysSecret: koinon-gateway-providers
-  providerKeysDir: /secrets/providers
-` + executionSection
-		Expect(os.WriteFile(path, []byte(cfg), 0o600)).To(Succeed())
-		env := map[string]string{
-			"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k",
-		}
-		_, err := parseConfig(nil, env)
-		Expect(err).To(MatchError(ContainSubstring("--gateway-name is required in kubernetes mode")))
-
-		env["KOINON_GATEWAY_NAME"] = "koinon-gateway"
-		_, err = parseConfig(nil, env)
-		Expect(err).To(MatchError(ContainSubstring("--gateway-mcp-url needs standalone mode")))
-	})
-
-	// gateway.mcp.driver=koinon (#1239): the sandbox profile allows /mcp on koinon-gateway's MCP listener.
+	// #1239: the sandbox profile allows /mcp on koinon-gateway's MCP listener.
 	It("reads koinon-gateway's MCP URL and refuses one that is not a host and port", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
 		Expect(os.WriteFile(path, []byte(chartConfig), 0o600)).To(Succeed())
@@ -221,7 +181,7 @@ gateway:
 		base := map[string]string{"DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"}
 		write := func(archiveAfter string) map[string]string {
 			path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-			cfg := "gateway:\n  mode: standalone\n  configMap: g\n  url: http://g:8080\n  modelUrl: http://m:8080\n  mcpUrl: http://c:8080\n  port: 8080\n  providerKeysSecret: s\n  providerKeysDir: /d\n" + executionSection
+			cfg := "gateway:\n  url: http://g:8080\n  modelUrl: http://m:8080\n  mcpUrl: http://c:8080\n  providerKeysSecret: s\n  providerKeysDir: /d\n" + executionSection
 			if archiveAfter != "" {
 				cfg += "reconciler:\n  archiveAfter: " + archiveAfter + "\n"
 			}
@@ -245,7 +205,7 @@ gateway:
 	It("reads the legacy atespace hold: 7 days unless set, 0 only when set so, never negative (issue #1563)", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
 		write := func(legacy string) map[string]string {
-			cfg := "gateway:\n  mode: standalone\n  configMap: g\n  url: http://g:8080\n  modelUrl: http://m:8080\n  mcpUrl: http://c:8080\n  port: 8080\n  providerKeysSecret: s\n  providerKeysDir: /d\n" + executionSection
+			cfg := "gateway:\n  url: http://g:8080\n  modelUrl: http://m:8080\n  mcpUrl: http://c:8080\n  providerKeysSecret: s\n  providerKeysDir: /d\n" + executionSection
 			if legacy != "" {
 				cfg += "    legacyCleanup:\n" + legacy
 			}
@@ -389,7 +349,7 @@ var _ = Describe("koinon-reconciler's settings", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("database-url"), ContainSubstring("kek-dir"), ContainSubstring("gateway-url"))))
 	})
 
-	It("takes the gateway's egress URL with sealed MCP credentials, and refuses it alone or malformed (#1086 part C2)", func() {
+	It("takes the gateway's egress URL, and refuses it malformed (#1086 part C2)", func() {
 		env := base(write(chartConfig))
 		c, err := parseConfig(nil, env)
 		Expect(err).NotTo(HaveOccurred())
@@ -397,16 +357,14 @@ var _ = Describe("koinon-reconciler's settings", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ep).To(BeNil(), "off by default")
 
-		c, err = parseConfig([]string{"--gateway-mcp-sealed", "--gateway-egress-url=http://koinon-mcp-gateway.koinon.svc:8081"}, env)
+		c, err = parseConfig([]string{"--gateway-egress-url=http://koinon-mcp-gateway.koinon.svc:8081"}, env)
 		Expect(err).NotTo(HaveOccurred())
 		ep, err = c.egressEndpoint()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ep.Host).To(Equal("koinon-mcp-gateway.koinon.svc"))
 		Expect(ep.Port).To(BeEquivalentTo(8081))
 
-		_, err = parseConfig([]string{"--gateway-egress-url=http://koinon-mcp-gateway.koinon.svc:8081"}, env)
-		Expect(err).To(MatchError(ContainSubstring("--gateway-mcp-sealed")))
-		_, err = parseConfig([]string{"--gateway-mcp-sealed", "--gateway-egress-url=::not a url"}, env)
+		_, err = parseConfig([]string{"--gateway-egress-url=::not a url"}, env)
 		Expect(err).To(MatchError(ContainSubstring("--gateway-egress-url")))
 	})
 

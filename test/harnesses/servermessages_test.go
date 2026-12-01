@@ -334,9 +334,7 @@ var _ = Describe("koinon-opencode and MCP server requests behind Koinon's gatewa
 		testenv.Require(testenv.Docker)
 		ensureImage(opencode)
 		srv = newMessagesServer()
-		var err error
-		guard, err = gatewaytest.NewFakeGuard()
-		Expect(err).NotTo(HaveOccurred())
+		guard = gatewaytest.NewFakeGuard()
 		DeferCleanup(guard.Stop)
 
 		k, err := kgateway.NewKey(agent)
@@ -350,7 +348,7 @@ var _ = Describe("koinon-opencode and MCP server requests behind Koinon's gatewa
 		}}
 		state.AddKey(k.Key)
 		state.GrantTools(agent, kgateway.ToolGrant{Target: messagesTarget, Tools: []string{messagesTool}})
-		kgw = runKoinonGateway(ctx, state, guard.Ref("127.0.0.1").Local)
+		kgw = runKoinonGateway(ctx, state, guard.Ref().Local)
 
 		gw = newGateway(fakemodel.Script{Model: contractModel, Turns: []fakemodel.Turn{
 			{When: fakemodel.When{ToolResult: fakemodel.AnyTool}, Text: messagesReply},

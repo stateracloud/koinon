@@ -41,10 +41,6 @@ for f in "${value_files[@]}"; do
 	for absent in '--openshell-address' '--driver=' '--seccomp-probe' '--runtime-class=' '--agent-sandbox-' 'sandboxes.agents.x-k8s.io' 'runtimeclasses' 'configmaps' 'openshell-tls'; do
 		if grep -qF -- "$absent" <<<"$rendered"; then echo "$name: the preflight hook has the removed OpenShell '$absent'" >&2; exit 1; fi
 	done
-	# kubernetes mode: Substrate needs koinon-gateway on the model and MCP paths (issue #1489), so it does not render.
-	if "$HELM" template koinon "$CHART" --namespace koinon -f "$f" $(extra_for "$f") --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway --set gateway.mcp.koinon.egress.enabled=false --show-only templates/preflight.yaml >/dev/null 2>&1; then
-		echo "$name: Substrate renders in kubernetes mode" >&2; exit 1
-	fi
 	# The ClusterRole is get-only, except that in cnpg mode the CNPG operator check lists
 	# exactly validatingwebhookconfigurations and endpointslices (neither can be narrowed by
 	# resourceNames); a Substrate install without caSecret also lists clustertrustbundles.

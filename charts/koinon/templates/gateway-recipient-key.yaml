@@ -1,6 +1,6 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
 {{- /*
-The gateway recipient key Job (ADR 0097 decision 12, issue #1151, slice 2): only with gateway.mcp.driver=koinon and
+The gateway recipient key Job (ADR 0097 decision 12, issue #1151, slice 2): only with
 gateway.mcp.koinon.recipientKey.enabled. It runs "koinon-gateway keys <action>" with its own service account. That
 account is the only identity that may encrypt with the gateway's wrapping key in the KMS (the gateway may
 decrypt; koinon-api and the reconciler have no right on it), and the only one the guard policy lets write the

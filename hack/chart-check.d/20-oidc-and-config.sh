@@ -41,10 +41,3 @@ rec0=$(sum_of reconciler)
 [ "$(sum_of api --set reconciler.resyncInterval=7m)" = "$api0" ] || fail "a reconciler-only value changed the API checksum/config"
 [ "$(sum_of reconciler --set reconciler.resyncInterval=7m)" != "$rec0" ] || fail "a reconciler value left the reconciler checksum/config unchanged"
 [ "$(sum_of api --set sandbox.resources.default.cpu.limit=3)" != "$api0" ] || fail "a sandbox.resources value left the API checksum/config unchanged"
-# agentgateway's admin listener (config dump and UI) binds to localhost: no Service or container
-# port exposes it (the config the reconciler renders keeps it on localhost: internal/gateway/standalone tests).
-for f in "${value_files[@]}"; do
-	if grep -Eq -- '(containerPort|port|targetPort): 15000$' "$out/$(basename "$f" .yaml).yaml"; then
-		fail "port 15000 exposed with $(basename "$f")"
-	fi
-done

@@ -91,7 +91,7 @@ var _ = Describe("koinon-api's startup", func() {
 	})
 
 	It("keeps the preflight Job's flags and POD_NAMESPACE", func() {
-		Expect(start(map[string]string{"POD_NAMESPACE": "koinon"}, "preflight", "--postgres-mode=external", "--gateway-mode=kubernetes",
+		Expect(start(map[string]string{"POD_NAMESPACE": "koinon"}, "preflight", "--postgres-mode=external",
 			"--probe-image=example.test/koinon-api:test")).To(Succeed())
 		Expect(start(nil, "preflight", "--postgres-mode=mysql")).To(MatchError(ContainSubstring("postgres mode")))
 	})

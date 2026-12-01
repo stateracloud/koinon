@@ -6,7 +6,7 @@
 nameOverride: ""
 fullnameOverride: ""
 
-# The cluster's DNS domain. Sandboxes reach agentgateway by its fully qualified Service name,
+# The cluster's DNS domain. Sandboxes reach koinon-gateway by its fully qualified Service name,
 # so that the name resolves without the search domains of the sandbox. koinon-api and
 # koinon-reconciler also read it (KOINON_CLUSTER_DOMAIN): a connector base URL that names a cluster
 # Service must use the full <service>.<namespace>.svc.<clusterDomain> form, because the sandbox
@@ -14,10 +14,9 @@ fullnameOverride: ""
 clusterDomain: cluster.local
 
 # Settings for every image the chart runs or hands to Koinon: the three Koinon images, the hook
-# Jobs, the preflight probe pods, the harness images that become sandboxes, agentgateway (standalone
-# mode), the CNPG Postgres image and and the Substrate images. See the guide
-# "Private registries and mirrors". Agent Substrate, the CNPG operator and agentgateway's
-# controller are separate releases; set the same things on their charts.
+# Jobs, the preflight probe pods, the harness images that become sandboxes, the CNPG Postgres image and the Substrate images. See the guide
+# "Private registries and mirrors". Agent Substrate and the CNPG operator
+# are separate releases; set the same things on their charts.
 global:
   # Image pull Secrets (type kubernetes.io/dockerconfigjson, in the release namespace) for every pod
   # the chart renders and for the CNPG Cluster: [{name: regcred}]. A plain string also works:
@@ -65,10 +64,9 @@ api:
   # Only this one is read; the other is the client's and is ignored.
   trustedProxyHeader: x-forwarded-for
   # The internal OTLP/HTTP receiver (spend ledger, plan item L1; run traces, ADR 0074).
-  # agentgateway exports its access log here and koinon-agentd exports run spans. Every request
-  # needs a bearer token; the NetworkPolicy admits only those two senders as a second layer.
-  # The listener has two tokens with separate scopes (issue 55): otlpToken admits /v1/logs (the
-  # gateway's), otlpTracesToken admits /v1/traces (only koinon-agentd's). Each path refuses the other's.
+  # koinon-gateway follows the State stream and exports its usage records here, and koinon-agentd exports run
+  # spans. Every request needs a bearer token; the NetworkPolicy admits only those senders as a second layer.
+  # The listener has two tokens with separate scopes (issue 55): otlpToken admits the gateways' paths, otlpTracesToken admits /v1/traces (only koinon-agentd's). Each path refuses the other's.
   otlpPort: 4318
   # The /v1/logs bearer token. By default the ensure-secrets hook Job generates the Secret
   # koinon-otlp-token (key "token": 64 hex characters) and never changes it. koinon-api and the
@@ -78,9 +76,8 @@ api:
   # Rotation: accepting the current and the previous token needs no downtime. Edit the Secret: copy
   # the old "token" value to a key "previous" and put a new random value (`openssl rand -hex 32`) in
   # "token". koinon-api and koinon-agentd pick the files up within about a minute (kubelet refreshes
-  # the mounted Secret; they re-read every few seconds). agentgateway watches the token file and
-  # reloads it, so the gateway's next export carries the new token without a restart (kubernetes
-  # mode: the controller reads the Secret and pushes the value to the proxy). When every sender sends
+  # the mounted Secret; they re-read every few seconds). koinon-gateway re-reads the token file the same
+  # way, so its next call carries the new token without a restart. When every sender sends
   # the new token, delete "previous". See https://koinon.stateracloud.com/docs/operate/secret-keys/.
   # With a Secret you manage (existingSecret), rotate the same way.
   otlpToken:
@@ -92,16 +89,12 @@ api:
   otlpTracesToken:
     existingSecret: ""
   # The GitHub tools MCP server (plan item C3): its own listener and Service, reachable only from
-  # agentgateway (NetworkPolicy), never through the API Service or ingress.
+  # koinon-gateway (NetworkPolicy), never through the API Service or ingress.
   toolsPort: 8081
   # Saved work from a stuck sandbox, for koinon-agentd only (ADR 0054).
   savedWorkPort: 8082
-  # The MCP leak guard (ADR 0084, ADR 0091): agentgateway's mcpGuardrails call it (gRPC, ExtMcp) before
-  # every tools/call of an org's MCP server and after its result, and fail the call closed when it
-  # cannot be reached. Its own listener and Service, reachable only from the gateway (NetworkPolicy).
-  guardPort: 8083
   # The byte threshold per run for external-low calls once a session holds both legs (ADR 0091,
-  # amendment 2026-11-17); over it the guard records one event for the run and refuses nothing.
+  # amendment 2026-11-17); over it the guard (koinon-gateway runs it) records one event for the run and refuses nothing.
   leakGuardByteCap: 16384
   # The DBOS runtime inside koinon-api (ADR 0066, plan item DB1): schedules and durable timers. No
   # new Deployment. Its tables are created by the migration Job (ADR 0060), so the Job must run
@@ -193,8 +186,7 @@ agentd:
   # many seconds before it hands the runs over (ADR 0085). The pod's terminationGracePeriodSeconds is
   # this plus 30, so Kubernetes never kills the drain.
   drainDeadlineSeconds: 300
-  # agentgateway's base URL as sandboxes reach it. Empty uses the gateway Service: the chart's own in
-  # standalone mode, the one the controller creates for Koinon's Gateway in kubernetes mode.
+  # The model gateway's base URL as sandboxes reach it. Empty uses koinon-gateway's model Service.
   gatewayURL: ""
   resources:
     requests: {cpu: 50m, memory: 64Mi}
@@ -219,20 +211,11 @@ migrations:
     limits: {memory: 256Mi}
 
 # Install preflight ("koinon-api preflight", plan item H2): a pre-install and pre-upgrade hook Job
-# that fails the release when Agent Substrate, its CRDs or its router, the CNPG operator (postgres.mode=cnpg) or
-# the agentgateway GatewayClass, CRDs and controller (gateway.mode=kubernetes) is missing or unsupported.
+# that fails the release when Agent Substrate, its CRDs or its router, or the CNPG operator (postgres.mode=cnpg) is missing or unsupported.
 preflight:
   enabled: true
   # Kills the Job after this long; keep it below helm's --timeout (default 5m).
   activeDeadlineSeconds: 240
-  # Where agentgateway's controller runs (gateway.mode=kubernetes); its image tag must be v1.7.x. The
-  # proxy's NetworkPolicy also admits egress to this namespace, where the proxy fetches its xDS
-  # configuration.
-  agentgateway:
-    namespace: agentgateway-system
-    controller: agentgateway
-    # The controller's xDS port (its chart's agwGrpc).
-    xdsPort: 9978
   # NetworkPolicy enforcement check, functional so that it works with any network plugin: a
   # server pod, a client pod (both the koinon-api image, the cluster's default runtime) and a
   # NetworkPolicy denying ingress to the server, all in the release namespace and deleted
@@ -282,7 +265,7 @@ postgres:
       api: ""
       reconciler: ""
       agentd: ""
-      # The login of koinon-gateway's leak guard (gateway.mcp.driver=koinon only; ADR 0097 decision 5).
+      # The login of koinon-gateway's leak guard (ADR 0097 decision 5).
       mcpgateway: ""
       # The logins of the gateway key lifecycle (gateway.mcp.koinon.recipientKey; ADR 0097 decision 12): the
       # key-admin Job's login (group role koinon_gateway_key_admin) and the re-seal login (group role
@@ -299,7 +282,7 @@ postgres:
       reconciler: reconciler-uri
       agentd: agentd-uri
       # The URI of koinon-gateway's own login, a member of the group role koinon_gateway and of no other
-      # (gateway.mcp.driver=koinon only; create the role and the grants as in the install guide).
+      # (create the role and the grants as in the install guide).
       mcpgateway: mcpgateway-uri
       # The URIs of the gateway key lifecycle logins (gateway.mcp.koinon.recipientKey, key-admin and re-seal).
       # Create the group roles koinon_gateway_key_admin and koinon_gateway_reseal and make each login a member
@@ -311,59 +294,18 @@ postgres:
       reseal: reseal-uri
 
 gateway:
-  # The gateway modes are decided in ADR 0049 and ADR 0058.
-  # standalone: the chart installs agentgateway, configured by the reconciler.
-  # kubernetes: FROZEN (ADR 0097 decision 4, issue #274). It keeps passing the gateway behaviour suite
-  # and gets no new features; it is deleted with agentgateway in ADR 0097 step 3 (v0.3). Do not add values for it.
-  # Use an existing agentgateway controller (v1.7.x, with its CRDs, and a GatewayClass).
-  # The chart renders no gateway; the reconciler creates Koinon's own Gateway, AgentgatewayModels,
-  # AgentgatewayPolicies, AgentgatewayBackend, HTTPRoute and key ConfigMaps in this namespace and never
-  # touches other gateways (plan item G2). There is no fallback to standalone: the install preflight
-  # fails when the controller, its CRDs or the GatewayClass are missing. Budgets are enforced by the
-  # spend ledger, which revokes a key that is out of budget (the S2 fallback, ADR 0058).
-  mode: standalone
-  standalone:
-    image:
-      repository: ghcr.io/agentgateway/agentgateway
-      tag: v1.7.0
-      digest: sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
-    # LLM and MCP listener.
-    port: 8080
-    # The key that encrypts MCP session IDs (agentgateway v1.7 always encrypts them; SESSION_KEY).
-    # By default the ensure-secrets hook Job generates the Secret koinon-gateway-session-key (key
-    # "key": 64 hex characters, `openssl rand -hex 32`) and never changes it. existingSecret names
-    # your own Secret with that key instead.
-    sessionKey:
-      existingSecret: ""
-    # SQLite budget store; one replica only.
-    persistence:
-      size: 1Gi
-      storageClass: ""
-    resources:
-      requests: {cpu: 50m, memory: 128Mi}
-      limits: {memory: 512Mi}
-    podAnnotations: {}
-    nodeSelector: {}
-    tolerations: []
-    affinity: {}
-  # The MCP path (ADR 0097 step 2, issues #278 and #1239). koinon (the default): koinon-gateway serves the
-  # MCP path as its own Deployment and Service, next to agentgateway, which keeps the LLM path. It follows the
-  # State stream of koinon-api, so it needs gateway.mode standalone. With koinon, these MCP calls go to
-  # koinon-gateway: the approved calls of koinon-api (KOINON_GATEWAY_MCP_URL), the agents' MCP calls
-  # (koinon-agentd's KOINON_AGENT_MCP_URL, and the sandbox network rule for /mcp), and koinon-api's live check
-  # of an agent's MCP tools (KOINON_GATEWAY_MCP_CHECK_URL). The pod has its own database login
-  # (postgres.cnpg.existingSecrets.mcpgateway, postgres.external.keys.mcpgateway) for the leak guard.
-  # agentgateway: the fallback. agentgateway serves all MCP calls, as before #1239. Set it with
-  # gateway.mode kubernetes. agentgateway cannot open the credentials that koinon-api sealed to the gateway key
-  # (recipientKey below, envelope v2). `keys seal-mcp --to-v1` refuses today, so before you move back, set each
-  # such credential again in the UI or API.
+  # koinon-gateway serves the model path and the MCP path (ADR 0097) as two Deployments of their own.
+  # agentgateway is removed (issue #1334): there is no gateway.mode, no gateway.standalone and no
+  # gateway.kubernetes.
+  # The MCP path (ADR 0097, issues #278 and #1239): koinon-gateway serves it as its own Deployment and Service. It
+  # follows the State stream of koinon-api. These MCP calls go to koinon-gateway: the approved calls of koinon-api
+  # (KOINON_GATEWAY_MCP_URL), the agents' MCP calls (koinon-agentd's KOINON_AGENT_MCP_URL, and the sandbox network
+  # rule for /mcp), and koinon-api's live check of an agent's MCP tools (KOINON_GATEWAY_MCP_CHECK_URL). The pod
+  # has its own database login (postgres.cnpg.existingSecrets.mcpgateway, postgres.external.keys.mcpgateway)
+  # for the leak guard.
   # Disclosure: koinon-gateway sends the agent header (X-Koinon-Agent, the org and agent ID) only to Koinon's
-  # own tool servers, never to a server an org registered (ADR 0097 decision 5, issue #1235). With driver
-  # koinon, an agent's own MCP calls, the calls that a human approved and the reconciler's probe all go through
-  # koinon-gateway, so an org's server never sees the header. agentgateway sends the header to every MCP
-  # server that it calls: with driver agentgateway, an org's server sees the agent on every call.
+  # own tool servers, never to a server an org registered (ADR 0097 decision 5, issue #1235).
   mcp:
-    driver: koinon
     koinon:
       image:
         repository: gateway
@@ -475,13 +417,10 @@ gateway:
               memory: 32Mi
             limits:
               memory: 128Mi
-  # The model path (ADR 0097 step 2, issue #279). Empty (the default): koinon.
-  # agentgateway: the chart refuses it (Substrate, issue #1489).
-  # koinon: also run koinon-gateway's model path, in pods of its own. It meters, stops a key at its
-  # budget and charges after each call (slice 2). It has no retry rule. Substrate needs it (issue #1489): only
-  # koinon-gateway checks the actor JWT, so gateway.mode=kubernetes is not supported with Substrate in v0.1.0.
+  # The model path (ADR 0097, issue #279): koinon-gateway serves it in pods of its own. It meters, stops a key at
+  # its budget and charges after each call (slice 2). It has no retry rule. Substrate needs it (issue #1489): only
+  # koinon-gateway checks the actor JWT.
   model:
-    driver: ""
     koinon:
       image:
         repository: gateway
@@ -500,12 +439,6 @@ gateway:
       nodeSelector: {}
       tolerations: []
       affinity: {}
-  kubernetes:
-    # The GatewayClass of the existing controller.
-    gatewayClassName: agentgateway
-    # The listener of Koinon's Gateway, for LLM and MCP requests. The controller names the proxy's
-    # Service after the Gateway (koinon-gateway by default).
-    port: 4000
 
 # Model providers and models are not chart values: orgs add them in the UI or the admin API, or
 # declare them with labelled Secrets (ADR 0056, https://koinon.stateracloud.com/docs/operate/models/). Their keys are encrypted
@@ -1472,21 +1405,20 @@ networkPolicy:
   # Extra peers allowed to reach the API port (for example the ingress controller's or Gateway's namespace).
   # Empty allows every source.
   apiFrom: []
-  # Peers allowed to scrape the gateway stats port (15020): agentgateway's, the mcp-gateway's with
-  # gateway.mcp.driver=koinon (the default), and the model-gateway's with gateway.model.driver=koinon
+  # Peers allowed to scrape the gateways' stats port: the mcp-gateway's and the model-gateway's
   # (the KoinonModelKeyEcho alert reads its counter). Like metrics.allowFrom, this only
   # opens the port; it works with any scraper (prometheus-operator, a VictoriaMetrics VMServiceScrape,
   # a plain Prometheus config), with metrics.serviceMonitor.enabled left false.
   metricsFrom: []
-  # Egress rules added to agentgateway's, for internal model upstreams (it may otherwise reach DNS,
+  # Egress rules added to the gateways', for internal model upstreams (they may otherwise reach DNS,
   # koinon-api and the public internet only). Each item is a NetworkPolicy egress rule, for example
   #   - to: [{ipBlock: {cidr: 10.7.0.0/24}}]
   #     ports: [{port: 11434}]
   # List the same hosts in egress.allowedInternalHosts so providers and MCP servers may name them. The
   # rule covers every upstream the gateway calls: model providers and remote MCP servers.
-  # With postgres.mode=external and gateway.mcp.driver=koinon, koinon-gateway reads its database login
-  # through this list too (its egress has no other route to the database). The list then also reaches
-  # agentgateway and the model gateway, so keep the database rule to the database port and address.
+  # With postgres.mode=external, koinon-gateway reads its database login through this list too (its
+  # egress has no other route to the database). The list then also reaches the model gateway, so keep
+  # the database rule to the database port and address.
   gatewayEgressTo: []
 
 # Prometheus metrics of koinon-api, koinon-reconciler and koinon-agentd (ADR 0023, amendment
@@ -1505,13 +1437,10 @@ metrics:
   # Services (port "metrics").
   allowFrom: []
   serviceMonitor:
-    # A prometheus-operator ServiceMonitor per component, plus one for agentgateway's stats port
-    # (gateway.mode=standalone) or a PodMonitor on the controller's proxy pods (kubernetes), one for
-    # the mcp-gateway Service's "stats" port with gateway.mcp.driver=koinon (the default), and one
-    # for the model-gateway Service's "stats" port with gateway.model.driver=koinon. A scraper of its
-    # own must add the model-gateway port as a target too, or KoinonModelKeyEcho gets no data. Needs
-    # the monitoring.coreos.com/v1 ServiceMonitor CRD, and in kubernetes mode the PodMonitor CRD:
-    # enabling it without them fails the install.
+    # A prometheus-operator ServiceMonitor per component, plus one for the mcp-gateway Service's "stats" port and
+    # one for the model-gateway Service's "stats" port. A scraper of its own must add the model-gateway port as
+    # a target too, or KoinonModelKeyEcho gets no data. Needs the monitoring.coreos.com/v1 ServiceMonitor CRD:
+    # enabling it without it fails the install.
     enabled: false
     # Extra labels on the ServiceMonitors, for example the release label your Prometheus selects on.
     labels: {}

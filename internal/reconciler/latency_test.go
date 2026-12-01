@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
@@ -26,7 +28,6 @@ import (
 	"github.com/stateracloud/koinon/internal/questions"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/testing/fakebackend"
-	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/internal/wake"
 	"github.com/stateracloud/koinon/pricing"
 )
@@ -353,32 +354,6 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady), "the repointed sandbox is kept")
 	})
 
-	It("starts a stopped sandbox while the gateway is still reloading", func(ctx SpecContext) {
-		agent := newAgent(ctx, org, user)
-		pass(ctx)
-		coolDown(ctx, org, agent.ID)
-		advance(11 * time.Minute)
-		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
-		now.Store(nil)
-		queueRun(ctx, org, user, agent.ID)
-
-		hold, entered := make(chan struct{}), make(chan struct{})
-		mg.mu.Lock()
-		mg.hold, mg.entered = hold, entered
-		mg.mu.Unlock()
-		done := make(chan error, 1)
-		go func() { done <- r.ReconcileAll(ctx) }()
-		Eventually(entered).Should(BeClosed(), "the pass is waiting for the gateway")
-
-		Eventually(func() execution.Phase { return phase(agent.ID) }).WithTimeout(racescale.D(10*time.Second)).
-			Should(Equal(execution.PhaseReady), "the start did not wait for the gateway reload")
-		Consistently(done, 200*time.Millisecond).ShouldNot(Receive(), "the gateway is still reloading")
-
-		close(hold)
-		Eventually(done).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(BeNil()))
-	})
-
 	// A sandbox starts on demand (old issue 315): activating agents creates nothing; the first run, a
 	// pre-wake signal or a keep-warm request does. The operator caps keep-warm sandboxes per org.
 	Describe("starting on demand", func() {
@@ -401,6 +376,43 @@ var _ = Describe("Reconciler latency defaults", func() {
 				Expect(pool.QueryRow(ctx, `SELECT phase FROM agent_sandboxes WHERE agent_id = $1`, a.ID).Scan(&phase)).To(Succeed())
 				Expect(phase).To(Equal("Idle"))
 			}
+		})
+
+		It("serves a new agent when koinon-gateway acks its key, and a pass never waits for it (#1334)", func(ctx SpecContext) {
+			Expect(staterev.TouchCopy(ctx, pool, "copy-1334", "copy-1334", true)).To(Succeed())
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "copy-1334", "copy-1334") })
+			agent := onDemand(ctx)
+			queueRun(ctx, org, user, agent.ID)
+
+			By("a live copy has not acked the revision that holds the key: the pass ends at once and starts nothing")
+			start := time.Now()
+			pass(ctx)
+			Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second), "applying a key never blocks a pass")
+			Expect(created()).To(Equal(0), "the sandbox waits for the ack")
+
+			By("the copy acks: the next pass starts the sandbox")
+			ackCopy(ctx, "copy-1334")
+			pass(ctx)
+			Expect(created()).To(Equal(1))
+			Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
+		})
+
+		It("wakes a reconcile pass when a copy acks a revision", func(ctx SpecContext) {
+			conn, err := pool.Acquire(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			defer conn.Release()
+			_, err = conn.Exec(ctx, "LISTEN "+staterev.ReconcileChannel)
+			Expect(err).NotTo(HaveOccurred())
+			onDemand(ctx)
+			pass(ctx)
+			Expect(staterev.TouchCopy(ctx, pool, "copy-wake", "copy-wake", true)).To(Succeed())
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "copy-wake", "copy-wake") })
+			ackCopy(ctx, "copy-wake")
+			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			n, err := conn.Conn().WaitForNotification(wctx)
+			Expect(err).NotTo(HaveOccurred(), "an ack sends a notification on the reconcile channel")
+			Expect(n.Channel).To(Equal(staterev.ReconcileChannel))
 		})
 
 		It("creates the sandbox of the agent whose first run is queued, and no other", func(ctx SpecContext) {

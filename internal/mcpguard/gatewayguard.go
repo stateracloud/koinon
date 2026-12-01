@@ -16,8 +16,8 @@ import (
 )
 
 // GatewayGuard adapts Guard to mcpgateway.Guard for Koinon's own MCP gateway (ADR 0097 decision 5, #278).
-// It is the same decision table and the same Postgres state agentgateway's ExtMcp hook uses: the
-// gateway calls it in process, so there is no network hop per call.
+// It is the Guard's decision table and Postgres state: the gateway calls it in process, so there is
+// no network hop per call.
 //
 //   - CheckCall is the request-side check of a tools/call (Guard.Check: sink class, URL rule, text
 //     match, byte count, the person's approval). A call that needs a person's decision is parked with
@@ -26,8 +26,7 @@ import (
 //   - Inspect sees every raw message. A tools/call result or error records its legs and fingerprints
 //     (Guard.CheckResult); a message of a kind the guard has no reading for, and a reply it cannot match
 //     to a call, takes both legs on the session (Guard.CheckUnseen, #254). The results of initialize
-//     and ping, and the notifications the gateway does not forward, set no leg: the
-//     agentgateway path never showed them to the guard either.
+//     and ping, and the notifications the gateway does not forward, set no leg.
 //   - Violation taints the session of a server that ignored what the gateway advertised.
 //   - Loaded is an error until Load has reached the database: the gateway closes every route
 //     meanwhile (ADR 0120 section 2).

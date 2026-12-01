@@ -110,14 +110,14 @@
     "api": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["image", "replicas", "port", "otlpPort", "toolsPort", "savedWorkPort", "guardPort", "leakGuardByteCap"],
+      "required": ["image", "replicas", "port", "otlpPort", "toolsPort", "savedWorkPort", "leakGuardByteCap"],
       "properties": {
         "image": {"$ref": "#/definitions/koinonImage"},
         "replicas": {"type": "integer", "minimum": 0},
         "port": {"type": "integer", "minimum": 1, "maximum": 65535},
         "trustedProxies": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-fA-F:.]+(/[0-9]{1,3})?$"}, "description": "CIDRs or addresses of the proxies in front of koinon-api whose X-Forwarded-For / Forwarded the limiters believe; empty trusts none"},
         "trustedProxyHeader": {"enum": ["x-forwarded-for", "forwarded"], "description": "the header the trustedProxies write"},
-        "otlpPort": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "the internal OTLP/HTTP receiver for agentgateway's access log and agentd's run spans"},
+        "otlpPort": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "the internal OTLP/HTTP receiver for koinon-gateway's State stream and usage records and agentd's run spans"},
         "otlpToken": {
           "type": "object",
           "additionalProperties": false,
@@ -130,7 +130,6 @@
         },
         "toolsPort": {"type": "integer", "minimum": 1, "maximum": 65535},
         "savedWorkPort": {"type": "integer", "minimum": 1, "maximum": 65535},
-        "guardPort": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "the MCP leak guard (ExtMcp gRPC), reachable only from agentgateway (ADR 0091)"},
         "leakGuardByteCap": {"type": "integer", "minimum": 1, "description": "bytes of external-low payload a run may send once its session holds both legs before the guard records one over-threshold event for the run; no call is refused for it (ADR 0091)"},
         "durable": {
           "type": "object",
@@ -205,15 +204,6 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "activeDeadlineSeconds": {"type": "integer", "minimum": 1},
-        "agentgateway": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "namespace": {"$ref": "#/definitions/nonEmpty"},
-            "controller": {"$ref": "#/definitions/nonEmpty"},
-            "xdsPort": {"type": "integer", "minimum": 1, "maximum": 65535}
-          }
-        },
         "networkPolicyProbe": {
           "type": "object",
           "additionalProperties": false,
@@ -303,49 +293,11 @@
     "gateway": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode"],
       "properties": {
-        "mode": {"enum": ["standalone", "kubernetes"]},
-        "standalone": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "image": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["repository", "tag"],
-              "properties": {
-                "repository": {"$ref": "#/definitions/nonEmpty"},
-                "tag": {"$ref": "#/definitions/nonEmpty"},
-                "digest": {"type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$"}
-              }
-            },
-            "port": {"type": "integer", "minimum": 1, "maximum": 65535},
-            "sessionKey": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {"existingSecret": {"type": "string"}}
-            },
-            "persistence": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "size": {"$ref": "#/definitions/nonEmpty"},
-                "storageClass": {"type": "string"}
-              }
-            },
-            "resources": {"$ref": "#/definitions/resources"},
-            "podAnnotations": {"$ref": "#/definitions/map"},
-            "nodeSelector": {"$ref": "#/definitions/map"},
-            "tolerations": {"type": "array"},
-            "affinity": {"$ref": "#/definitions/map"}
-          }
-        },
         "mcp": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "driver": {"enum": ["agentgateway", "koinon"]},
             "koinon": {
               "type": "object",
               "additionalProperties": false,
@@ -452,7 +404,6 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "driver": {"enum": ["", "agentgateway", "koinon"], "description": "Empty: koinon."},
             "koinon": {
               "type": "object",
               "additionalProperties": false,
@@ -483,14 +434,6 @@
                 "affinity": {"$ref": "#/definitions/map"}
               }
             }
-          }
-        },
-        "kubernetes": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "gatewayClassName": {"$ref": "#/definitions/nonEmpty"},
-            "port": {"type": "integer", "minimum": 1, "maximum": 65535}
           }
         }
       }

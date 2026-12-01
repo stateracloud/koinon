@@ -374,7 +374,6 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 			a := newInstall(ctx, "koinon", markA)
 			a.prov.fail.Store(true)
 			_ = a.r.ReconcileAll(ctx)
-			Expect(a.gw.appliedCount()).To(BeNumerically(">", 0), "the pass applied the gateway state")
 			Expect(keyIDs(a.gw.last())).To(ContainElement(key.String), "the recorded key is not revoked by omission")
 			row := sandboxRow(ctx, agent.ID)
 			Expect(row.Workspace).To(Equal(legacy), "the row waits for the provisioner")
@@ -1136,11 +1135,11 @@ var _ = Describe("Two installs on one Substrate (issue #1548)", func() {
 		go func() { jobDone <- a.r.EnsureWorkspaceForTest(jobCtx, org3) }()
 		Eventually(a.prov.calls.Load).WithContext(ctx).Should(BeNumerically(">=", 2))
 
-		By("a pass for org 2 starts, applies the gateway state and ends while that call hangs")
+		By("a pass for org 2 starts, publishes the gateway state and ends while that call hangs")
 		start := time.Now()
 		Expect(a.r.ReconcileAll(ctx)).To(Succeed())
 		Expect(time.Since(start)).To(BeNumerically("<", reconciler.PrepWorkspaceTimeout))
-		Expect(a.gw.appliedCount()).To(BeNumerically(">", 0))
+		Expect(a.gw.last().Keys).NotTo(BeEmpty())
 
 		By("the prepare phase of org 1 waits for the call in progress no longer than its own bound")
 		calls := a.prov.calls.Load()

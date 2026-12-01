@@ -25,10 +25,4 @@ var _ = Describe("the do-not-retry marker (old issue 342)", func() {
 		Entry("absent", http.Header{}, false),
 		Entry("nil", nil, false),
 	)
-
-	It("is a CEL expression that reads no body", func() {
-		Expect(gateway.DoNotRetryCEL).NotTo(ContainSubstring("response.body"))
-		Expect(gateway.DoNotRetryCEL).NotTo(ContainSubstring("bodyPrefix"))
-		Expect(gateway.DoNotRetryCEL).To(ContainSubstring(`"false"`))
-	})
 })

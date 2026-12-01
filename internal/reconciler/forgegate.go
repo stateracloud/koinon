@@ -135,11 +135,11 @@ func (r *Reconciler) forgeWant(w *work) (forgeRow, bool) {
 }
 
 // recordForge writes what each agent of the pass expects of its forge credential (gateway_agent_forge)
-// and marks the rows whose revision every live koinon-gateway copy acked. With wait, when a revision is
-// not acked yet it waits for the acks (awaitGatewayAcked, bounded), as the key gate does; the key gate of
-// the same pass usually waited already, and an ack of a later revision counts. An agent that no longer
-// expects a credential loses its row. Only changes go to the database.
-func (r *Reconciler) recordForge(ctx context.Context, items []*work, wait bool) error {
+// and marks the rows whose revision every live koinon-gateway copy acked. A row whose revision is not
+// acked yet stays unserved: the pass does not wait, and the ack wakes the loop, so the next pass marks
+// it (an ack of a later revision counts). An agent that no longer expects a credential loses its row.
+// Only changes go to the database.
+func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 	first := r.forgeRows == nil
 	if first {
 		r.forgeRows = map[agentKey]forgeRow{}
@@ -166,9 +166,6 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work, wait bool) 
 	}
 	var gate *keyGate
 	if maxRev > 0 {
-		if wait && !r.newKeyGate(ctx, nil).actorAckedRev(ctx, maxRev) {
-			r.awaitActorAcked(ctx, maxRev)
-		}
 		gate = r.newKeyGate(ctx, nil)
 	}
 	var errs []error

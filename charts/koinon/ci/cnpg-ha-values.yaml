@@ -1,11 +1,5 @@
-# The v0.1.0 Substrate shape: koinon-gateway on the model and MCP paths, because only it checks the
-# actor JWT (issue #1489), and Substrate refuses gateway.mode=kubernetes.
-gateway:
-  mode: standalone
-  model:
-    driver: koinon
-  mcp:
-    driver: koinon
+# SPDX-License-Identifier: Apache-2.0
+# CNPG with three instances on a named storage class.
 postgres:
   cnpg:
     instances: 3

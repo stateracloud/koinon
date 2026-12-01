@@ -5,7 +5,6 @@ package reconciler_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -25,6 +24,8 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
+	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
@@ -181,27 +182,20 @@ func dirtyHome(ctx context.Context, org, user, agent pgtype.UUID) store.Run {
 	return run
 }
 
-// fakeModelGateway issues real keys and records every applied state.
+// fakeModelGateway issues real keys. The state the reconciler published is the latest staterev revision
+// (last); a test plays koinon-gateway's copy with ackCopy.
 type fakeModelGateway struct {
-	mu      sync.Mutex
-	issued  []gateway.IssuedKey
-	applied []gateway.State
-	fail    error
-	// hold, when set, makes Apply wait for it to be closed (a slow agentgateway hot reload);
-	// entered is closed when an Apply has started waiting.
+	mu     sync.Mutex
+	issued []gateway.IssuedKey
+	// hold, when set, makes IssueKey wait for it to be closed (a slow key store); entered is closed when an
+	// IssueKey has started waiting.
 	hold    chan struct{}
 	entered chan struct{}
-	// ledgerBudgets makes the fake report that only a limit of zero binds (Kubernetes mode).
-	ledgerBudgets bool
-	// noTargetCA makes the fake report that it cannot render a per-target CA (Kubernetes mode).
-	noTargetCA bool
-	// onApply, when set, sees each state as the gateway receives it, before it is recorded.
-	onApply func(gateway.State)
-	// cancelAt is when an Apply saw its context cancelled; applyAt are the starts of every Apply.
+	// cancelAt is when an IssueKey saw its context cancelled; issueAt are the starts of every IssueKey.
 	cancelAt time.Time
-	applyAt  []time.Time
-	// cancelLag is how long a cancelled Apply takes to return after it saw the cancel (a slow gateway
-	// call that unwinds, or a loaded runner). The loop logs why it stopped only after the pass returns.
+	issueAt  []time.Time
+	// cancelLag is how long a cancelled IssueKey takes to return after it saw the cancel (a slow call that
+	// unwinds, or a loaded runner). The loop logs why it stopped only after the pass returns.
 	cancelLag time.Duration
 }
 
@@ -214,30 +208,15 @@ func (f *fakeModelGateway) canceledAt() time.Time {
 func (f *fakeModelGateway) applyTimes() []time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]time.Time(nil), f.applyAt...)
+	return append([]time.Time(nil), f.issueAt...)
 }
 
-func (f *fakeModelGateway) appliedCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.applied)
-}
+func (f *fakeModelGateway) appliedCount() int { return f.issuedCount() }
 
-func (f *fakeModelGateway) IssueKey(_ context.Context, agent gateway.AgentRef) (gateway.IssuedKey, error) {
-	k, err := gateway.NewKey(agent)
-	if err != nil {
-		return k, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.issued = append(f.issued, k)
-	return k, nil
-}
-
-func (f *fakeModelGateway) Apply(ctx context.Context, s gateway.State) (gateway.Revision, error) {
+func (f *fakeModelGateway) IssueKey(ctx context.Context, agent gateway.AgentRef) (gateway.IssuedKey, error) {
 	f.mu.Lock()
 	hold, entered := f.hold, f.entered
-	f.applyAt = append(f.applyAt, time.Now())
+	f.issueAt = append(f.issueAt, time.Now())
 	f.mu.Unlock()
 	if hold != nil {
 		if entered != nil {
@@ -251,33 +230,18 @@ func (f *fakeModelGateway) Apply(ctx context.Context, s gateway.State) (gateway.
 			lag := f.cancelLag
 			f.mu.Unlock()
 			time.Sleep(lag)
-			return "", ctx.Err()
+			return gateway.IssuedKey{}, ctx.Err()
 		}
 	}
-	if err := s.Validate(); err != nil {
-		return "", err
+	k, err := gateway.NewKey(agent)
+	if err != nil {
+		return k, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.onApply != nil {
-		f.onApply(s)
-	}
-	var rej *gateway.RejectedError
-	if f.fail != nil && !errors.As(f.fail, &rej) {
-		return "", f.fail
-	}
-	f.applied = append(f.applied, s)
-	// A RejectedError comes with the revision: the rest of the state is live.
-	return gateway.Revision(fmt.Sprint(len(f.applied))), f.fail
+	f.issued = append(f.issued, k)
+	return k, nil
 }
-
-// LedgerEnforcesBudgets makes the fake a Kubernetes-mode gateway when ledgerBudgets is set.
-func (f *fakeModelGateway) LedgerEnforcesBudgets() bool { return f.ledgerBudgets }
-
-// RendersMCPTargetCA implements gateway.MCPTargetCA.
-func (f *fakeModelGateway) RendersMCPTargetCA() bool { return !f.noTargetCA }
-
-func (f *fakeModelGateway) Usage() gateway.UsageReader { return gateway.NoUsage{} }
 
 func (f *fakeModelGateway) issuedKeys() []gateway.IssuedKey {
 	f.mu.Lock()
@@ -291,11 +255,26 @@ func (f *fakeModelGateway) issuedCount() int {
 	return len(f.issued)
 }
 
+// last is the state of the latest published revision.
 func (f *fakeModelGateway) last() gateway.State {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	Expect(f.applied).NotTo(BeEmpty())
-	return f.applied[len(f.applied)-1]
+	GinkgoHelper()
+	u, err := staterev.Latest(context.Background(), pool)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(u).NotTo(BeNil(), "the reconciler published no revision")
+	return staterev.FromProto(u)
+}
+
+// ackCopy plays a koinon-gateway copy that is live and has applied the latest revision (both halves).
+func ackCopy(ctx context.Context, id string) int64 {
+	GinkgoHelper()
+	u, err := staterev.Latest(ctx, pool)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(u).NotTo(BeNil())
+	Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
+	for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+		Expect(staterev.Ack(ctx, pool, id, u.Revision, h)).To(Succeed())
+	}
+	return u.Revision
 }
 
 // syncBuffer is a log sink safe for the Run goroutine.

@@ -29,7 +29,7 @@ The Tiltfile refuses every other context, so a stray `tilt up` cannot touch anot
   exists in v0.1 (ADR 0059): `tilt up -- --harnesses=opencode`.
 - `postgres` (CloudNativePG `Cluster` from the chart), `koinon-migrate-install` (`koinon-api
   migrate`), `koinon-preflight`, `koinon-ensure-secrets` (`koinon-api ensure-secrets`: the generated database and
-  bootstrap-admin passwords, created once and never overwritten), `koinon-gateway` (standalone agentgateway), `koinon-config` (the
+  bootstrap-admin passwords, created once and never overwritten), `koinon-config` (the
   rest of the chart's objects).
 - `web-deps`, `web`: the Vite dev server for `web/` on http://localhost:5173, proxying the API.
   `tilt up -- --web=false` leaves it out.
@@ -77,8 +77,7 @@ and a context named `kind-koinon-foo`. A fresh `tilt ci` takes about a minute wi
   image still goes through `koinon.imageRef`. The ConfigMap `kube-public/local-registry-hosting` (KEP-1755)
   names it for tools that read it.
 - `kind-proxy-ghcr-io` and `kind-proxy-registry-k8s-io`: pull-through caches of the two hosts the install
-  pulls third-party images from (CloudNativePG, kube-network-policies,
-  agentgateway). Each node's containerd (`/etc/containerd/certs.d/<host>/hosts.toml`) asks the cache
+  pulls third-party images from (CloudNativePG, kube-network-policies). Each node's containerd (`/etc/containerd/certs.d/<host>/hosts.toml`) asks the cache
   first and falls back to the upstream, without rewriting the reference: names and digests are
   the ones production uses, and no admission policy list differs. They never hold a credential and publish no
   port. `KIND_PROXY_HOSTS="ghcr.io registry.k8s.io docker.io"` changes the list.

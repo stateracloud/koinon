@@ -60,14 +60,14 @@ var _ = Describe("gateway key guard policy", Label("escape", "admission"), Order
 		testenv.Require(testenv.Envtest)
 		// Only this policy: the KEK guard and the reconciler fence of the same template have their own specs.
 		policies, bindings := renderAdmission(ctx, "koinon", ns, "templates/kek-guard.yaml", nil,
-			"--set", "secrets.kek.guard.enabled=false", "--set", "gateway.mcp.driver=koinon")
+			"--set", "secrets.kek.guard.enabled=false")
 		var policy *admissionv1.ValidatingAdmissionPolicy
 		for _, p := range policies {
 			if strings.HasSuffix(p.Name, "-gateway-key-guard") {
 				policy = p
 			}
 		}
-		Expect(policy).NotTo(BeNil(), "the render with driver koinon has the gateway key guard")
+		Expect(policy).NotTo(BeNil(), "the render has the gateway key guard")
 		Expect(policy.Spec.MatchConstraints.ResourceRules[0].ResourceNames).To(Equal([]string{keySecret}))
 		var binding *admissionv1.ValidatingAdmissionPolicyBinding
 		for _, b := range bindings {

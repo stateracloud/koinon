@@ -27,9 +27,9 @@ import (
 
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
+	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/modelformat"
 )
@@ -313,14 +313,14 @@ var _ = Describe("koinon-gateway, model path", func() {
 
 		var got atomic.Int64
 		logs := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != agentgateway.LogsPath || r.Header.Get("Authorization") != "Bearer "+fakeStreamToken {
+			if r.URL.Path != usagewire.LogsPath || r.Header.Get("Authorization") != "Bearer "+fakeStreamToken {
 				http.Error(w, "no", http.StatusUnauthorized)
 				return
 			}
 			b, _ := io.ReadAll(r.Body)
 			var req collogspb.ExportLogsServiceRequest
 			Expect(proto.Unmarshal(b, &req)).To(Succeed())
-			recs, _, _ := agentgateway.Decode(&req)
+			recs, _, _ := usagewire.Decode(&req)
 			for _, rec := range recs {
 				if rec.KeyID == "k1" && rec.InputTokens == 11 && rec.OutputTokens == 5 {
 					got.Add(1)

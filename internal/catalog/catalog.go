@@ -296,7 +296,7 @@ func ValidateProvider(name, typ, rawURL string) error {
 
 func validateTypeURL(typ, rawURL string) error {
 	if !typePattern.MatchString(typ) {
-		return invalid("type must be an agentgateway provider name such as openai, openrouter or ollama")
+		return invalid("type must be a provider name such as openai, openrouter or ollama")
 	}
 	u, err := url.Parse(rawURL)
 	switch {

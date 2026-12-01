@@ -80,7 +80,6 @@ prepare_substrate_proto() {
 buf generate \
 	&& prepare_substrate_proto \
 	&& buf generate --template buf.gen.substrate.yaml "$substrate_proto" \
-	&& buf generate --template buf.gen.agentgateway.yaml \
 	&& buf generate --template buf.gen.googleapis.yaml \
 	&& buf generate --template buf.gen.docs.yaml \
 	&& "$GO" tool sqlc generate \

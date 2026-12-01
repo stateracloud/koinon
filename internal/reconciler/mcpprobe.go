@@ -356,7 +356,7 @@ func (r *Reconciler) keyRev(id string) (int64, bool) {
 // revision holds (the publish failed) waits only when this process issued it (keyPending). So an agent
 // that is not active (a draft keeps its key), an agent with no key (archived), a key the copies already
 // serve and a key gateway.State drops never wait: a stop or a teardown is never held, and a change of
-// the State for other agents holds nobody. With no live copy (the agentgateway driver) nothing waits.
+// the State for other agents holds nobody. With no live copy nothing waits.
 // When the copy list cannot be read, every key first held by a revision stored since the start waits.
 type keyGate struct {
 	r       *Reconciler
@@ -524,11 +524,6 @@ const (
 // is 0. It returns false when ctx ends or the wait runs out; the probe is then not recorded.
 func (r *Reconciler) awaitGatewayAcked(ctx context.Context, rev int64) bool {
 	return r.awaitAcked(ctx, rev, func(g *keyGate) bool { return g.ackedRev(ctx, rev) })
-}
-
-// awaitActorAcked is awaitGatewayAcked for a revision that holds an actor: the model copies must ack it too.
-func (r *Reconciler) awaitActorAcked(ctx context.Context, rev int64) bool {
-	return r.awaitAcked(ctx, rev, func(g *keyGate) bool { return g.actorAckedRev(ctx, rev) })
 }
 
 func (r *Reconciler) awaitAcked(ctx context.Context, rev int64, acked func(*keyGate) bool) bool {

@@ -11,17 +11,14 @@ import (
 // Error kinds of koinon_reconciler_pass_errors_total: a fixed set, never an error message or a name
 // (internal/metrics states the label rule).
 const (
-	errKindDatabase        = "database"         // listing orgs, agents or providers failed
-	errKindAgentPrepare    = "agent_prepare"    // an agent's key or desired state could not be prepared
-	errKindProvider        = "provider"         // an org's model provider could not be rendered
-	errKindMCP             = "mcp"              // an org MCP server could not be rendered or applied
-	errKindSpendLimit      = "spend_limit"      // an agent's budget could not be computed
-	errKindProviderKeys    = "provider_keys"    // delivering or pruning provider key files failed
-	errKindGatewayApply    = "gateway_apply"    // the gateway was unreachable or the reload did not complete
-	errKindGatewayRejected = "gateway_rejected" // the gateway rejected objects or keys while serving the rest
-	errKindGatewayConfig   = "gateway_config"   // the gateway refused the whole config and kept the previous one (standalone mode)
-	errKindStateRevision   = "state_revision"   // storing a revision of the gateway State (the State stream) failed
-	errKindSandbox         = "sandbox"          // converging an agent's sandbox, its provider record or its harness profile failed
+	errKindDatabase      = "database"       // listing orgs, agents or providers failed
+	errKindAgentPrepare  = "agent_prepare"  // an agent's key or desired state could not be prepared
+	errKindProvider      = "provider"       // an org's model provider could not be rendered
+	errKindMCP           = "mcp"            // an org MCP server could not be rendered or applied
+	errKindSpendLimit    = "spend_limit"    // an agent's budget could not be computed
+	errKindProviderKeys  = "provider_keys"  // delivering or pruning provider key files failed
+	errKindStateRevision = "state_revision" // storing a revision of the gateway State (the State stream) failed
+	errKindSandbox       = "sandbox"        // converging an agent's sandbox, its provider record or its harness profile failed
 )
 
 // sandboxStates are the label values of koinon_reconciler_sandboxes: the enum of the
@@ -37,16 +34,13 @@ type Metrics struct {
 	PassDuration prometheus.Histogram
 	Passes       *prometheus.CounterVec
 	PassErrors   *prometheus.CounterVec
-	GatewayApply prometheus.Histogram
 	// StateRevisions counts the revisions of the gateway State stored (ADR 0097 decision 2.1). No
 	// labels: a revision, an org, an agent or a key is never a label (ADR 0023).
-	StateRevisions prometheus.Counter
-	// GatewayConfigRejected is 1 while the last Apply was refused whole by the gateway.
-	GatewayConfigRejected prometheus.Gauge
-	Sandboxes             *prometheus.GaugeVec
-	AgentsHeldBack        prometheus.Gauge
-	SandboxRepairs        prometheus.Counter
-	SandboxRepoints       *prometheus.CounterVec
+	StateRevisions  prometheus.Counter
+	Sandboxes       *prometheus.GaugeVec
+	AgentsHeldBack  prometheus.Gauge
+	SandboxRepairs  prometheus.Counter
+	SandboxRepoints *prometheus.CounterVec
 	// SandboxCreationsHeld counts creations deferred by an org's creation rate (issue #27). No org label (ADR 0023).
 	SandboxCreationsHeld prometheus.Counter
 	// SandboxWorkerRoomHeld counts passes that found no Substrate worker with room for a sandbox start (issue #1544). No labels (ADR 0023).
@@ -88,15 +82,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		PassErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "koinon_reconciler_pass_errors_total", Help: "Errors in reconcile passes, by kind.",
 		}, []string{"kind"}),
-		GatewayApply: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Name: "koinon_reconciler_gateway_apply_duration_seconds", Help: "Duration of applying the gateway state, including the wait for the reload.",
-			Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300},
-		}),
 		StateRevisions: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "koinon_reconciler_state_revisions_total", Help: "Revisions of the gateway State stored for the State stream (a revision is stored only when the state changed).",
-		}),
-		GatewayConfigRejected: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "koinon_reconciler_gateway_config_rejected", Help: "1 while the gateway refused the whole config of the last gateway apply and kept serving the previous one, else 0. The reason is in the reconciler log.",
 		}),
 		Sandboxes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "koinon_reconciler_sandboxes", Help: "Agent sandboxes by recorded state, at the end of the last pass.",
@@ -148,7 +135,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	for _, k := range []string{
 		errKindDatabase, errKindAgentPrepare, errKindProvider, errKindMCP, errKindSpendLimit,
-		errKindProviderKeys, errKindGatewayApply, errKindGatewayRejected, errKindGatewayConfig, errKindStateRevision, errKindSandbox,
+		errKindProviderKeys, errKindStateRevision, errKindSandbox,
 	} {
 		m.PassErrors.WithLabelValues(k)
 	}
@@ -156,7 +143,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		m.Sandboxes.WithLabelValues(string(s))
 	}
 	if reg != nil {
-		reg.MustRegister(m.PassDuration, m.Passes, m.PassErrors, m.GatewayApply, m.StateRevisions, m.GatewayConfigRejected, m.Sandboxes, m.AgentsHeldBack,
+		reg.MustRegister(m.PassDuration, m.Passes, m.PassErrors, m.StateRevisions, m.Sandboxes, m.AgentsHeldBack,
 			m.SandboxRepairs, m.SandboxRepoints, m.SandboxCreationsHeld, m.SandboxWorkerRoomHeld, m.AgentsUnhealthy, m.MCPProbesSkipped,
 			m.FrontBreakerOpen, m.FrontBreakerTrips, m.AtespacesRecreated, m.LegacyAtespaces)
 	}

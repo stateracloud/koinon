@@ -19,7 +19,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/modelformat"
@@ -84,7 +83,7 @@ var _ = Describe("the thinking-token split on Koinon's model path (#78)", func()
 
 		log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
 		in := &ledger.Ingester{DB: db, Log: log, Prices: ing.Prices, Sources: providerusage.Registry{}}
-		receiver := httptest.NewServer(agentgateway.Handler(in, log))
+		receiver := httptest.NewServer(usagewire.Handler(in, log))
 		DeferCleanup(receiver.Close)
 
 		exp := usagewire.NewExporter(usagewire.ExporterOptions{

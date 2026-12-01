@@ -67,10 +67,6 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 		errs = append(errs, fmt.Errorf("MCP server %s/%s not served: %w", orgSlug, name, why))
 		out.notServed = append(out.notServed, notServedMCP{org: cur, server: id, name: name, reason: mcpservers.NotServedReason(why.Error())})
 	}
-	rendersCA := true
-	if g, ok := r.gw.(gateway.MCPTargetCA); ok {
-		rendersCA = g.RendersMCPTargetCA()
-	}
 	for _, org := range orgs {
 		cur = org.ID
 		orgBytes := 0
@@ -112,9 +108,6 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 				}
 				format, err := secretstore.EnvelopeFormat(row.Credential)
 				switch {
-				case err == nil && format == secretstore.FormatV2 && !r.cfg.MCPSealed:
-					refuse(org.Slug, row.Name, row.ID, "its credential is sealed to the gateway key and gateway.mcp.driver is not koinon; set the driver back to koinon or save the credential again")
-					continue
 				case err == nil && format == secretstore.FormatV2:
 					// Ciphertext (ADR 0097 decision 12): the reconciler copies the stored bytes and never opens
 					// them. Only the gateway holds the key. The check below reads the envelope's fields and no key.
@@ -138,14 +131,6 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 			if row.CaBundle != "" || row.InsecureSkipVerify {
 				if err := mcpservers.ValidateTLSTrust(row.Url, row.CaBundle, row.InsecureSkipVerify); err != nil {
 					refuse(org.Slug, row.Name, row.ID, "%w", err)
-					continue
-				}
-				if !rendersCA {
-					what := "a CA bundle"
-					if row.InsecureSkipVerify {
-						what = "insecureSkipVerify"
-					}
-					refuse(org.Slug, row.Name, row.ID, "it has %s, which gateway.mode=kubernetes cannot render; use gateway.mode=standalone", what)
 					continue
 				}
 			}

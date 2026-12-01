@@ -102,8 +102,8 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
 - **Explicit cluster, always.** Pass `KUBECONFIG=<file>` or `--context` to every kubectl, helm, tilt, kind and test
   command you run, and to every agent or subagent you start. Never rely on the default context: it may point at a shared
   or real cluster. Tests and subagents that must not touch a cluster run with `KUBECONFIG=/dev/null`.
-- **agentgateway log and tracer fields never read `response.body` or `bodyPrefix`** (CEL): it makes the gateway buffer
-  every response (up to 32 MiB on an LLM route). Use the status, the headers and the parsed LLM fields.
+- **OpenShell exec stdin is capped.** About 4 MiB of stdin that the command does not read makes `exec` exit 74. Chunk
+  uploads and restores, and have the command consume each chunk.
 - **Root causes, not workarounds.** When you hit the same workaround twice, find out why and fix the cause. An interim
   fix is allowed only with an issue that names the exit condition (when it can be removed), linked from the code or doc
   that carries it.

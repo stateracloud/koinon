@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package mcpguard is the MCP leak guard of ADR 0084 as ADR 0091 rescoped it: the ExtMcp service
-// agentgateway calls through mcpGuardrails (failureMode FailClosed) before every tools/call of an
-// org's MCP server and after its result.
+// Package mcpguard is the MCP leak guard of ADR 0084 as ADR 0091 rescoped it: koinon-gateway calls
+// it (GatewayGuard, fail closed) before every tools/call of an org's MCP server and after its reply.
 //
 // # The decision (ADR 0091 decision 5)
 //

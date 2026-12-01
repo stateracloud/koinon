@@ -14,15 +14,13 @@
 //   - a key file is written before the config that names it (Draft.Files, then Settle);
 //   - an omitted key means revoked (the state carries exactly the keys of the pass);
 //   - a limit that cannot be computed fails closed (the last limit of the day, else zero);
-//   - a budget stop comes before the revoke (Draft.Stops are issued before the Apply);
-//   - one rejected key fails alone (Outcome.Run and Held are per agent);
-//   - after a restart everything is held back until something is applied (Planner.KeyNotLive).
+//   - a budget stop comes before the revoke (Draft.Stops are issued before the state is published).
 //
 // The memory these rules need between passes lives in the Planner, not in the Reconciler.
 //
 // A pass has three steps: Begin (the state, the limits, the stops, the files), Draft.Settle (once the
-// files are written: what is served, the MCP and model-check keys, who starts early) and Plan.Applied
-// (after the Apply). A few reads depend on what the plan itself decided (the key a system principal
+// files are written: what is served, the MCP and model-check keys) and Plan.Applied (once the state is
+// stored as a revision of the State stream). A few reads depend on what the plan itself decided (the key a system principal
 // holds, the key file a provider was last served with); they go through Lookups.
 package gatewayplan
 
@@ -175,9 +173,6 @@ type Input struct {
 	MCPFiles map[string][]byte
 	// EgressFiles are the agents' sealed forge credential files, by data key.
 	EgressFiles map[string][]byte
-	// LedgerEnforcesBudgets is set when the gateway cannot enforce a limit itself (Kubernetes mode:
-	// the ledger revokes the key at zero), so a limit that fails closed is zero.
-	LedgerEnforcesBudgets bool
 	// Allowances are the active agents' MCP allowlists, by org slug and agent ID. The caller loads them
 	// before Begin when the pass serves MCP servers, so nothing can fail between writing the key files
 	// and Settle recording their write time.
@@ -272,11 +267,6 @@ type Planner struct {
 	// lastLimit is the budget last pushed per agent key, so one agent whose budget cannot be computed
 	// keeps it (and never gets more) instead of stopping the pass for everyone.
 	lastLimit map[gateway.AgentRef]gateway.Limit
-	// notLive holds the IDs of keys issued by this process that no applied state has carried yet.
-	notLive map[string]bool
-	// appliedSinceStart is set once a state has been applied by this process. Before that, notLive is
-	// empty after a restart whatever the gateway serves, so a failing Apply holds back every key.
-	appliedSinceStart bool
 	// appliedFile is the key file each provider ID was last applied with; appliedMCPFile the same for
 	// MCP servers.
 	appliedFile    map[string]string
@@ -314,24 +304,6 @@ func (p *Planner) Close() {
 		t.Stop()
 	}
 	p.wakeTimers = nil
-}
-
-// KeyIssued records that this process issued key id: it is not live until an applied state carries it.
-func (p *Planner) KeyIssued(id string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.notLive == nil {
-		p.notLive = map[string]bool{}
-	}
-	p.notLive[id] = true
-}
-
-// KeyNotLive reports whether the gateway may not serve key id yet. Until this process has applied a
-// state, it cannot tell, so every key counts as not live.
-func (p *Planner) KeyNotLive(id string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return !p.appliedSinceStart || p.notLive[id]
 }
 
 // Probes returns the servers the prober lists.
@@ -408,7 +380,7 @@ func (p *Planner) Begin(in Input) *Draft {
 		}
 		if a.LimitErr != nil {
 			d.LimitFailures = append(d.LimitFailures, LimitFailure{Agent: i, Err: a.LimitErr})
-			d.state.SetLimit(a.Key.Agent, p.failClosedLimit(a.Key.Agent, in.Now, in.LedgerEnforcesBudgets))
+			d.state.SetLimit(a.Key.Agent, p.failClosedLimit(a.Key.Agent, in.Now))
 			continue
 		}
 		p.rememberLimit(a.Key.Agent, a.Limit)
@@ -433,9 +405,6 @@ type Plan struct {
 	State gateway.State
 	// Keep are the key files that stay in the provider keys Secret after the Apply; the rest is pruned.
 	Keep map[string]bool
-	// Early indexes the agents whose sandbox work does not depend on the Apply; Late those with a key
-	// the gateway may not serve yet, which wait for it.
-	Early, Late []int
 	// Problems are reported without stopping the pass.
 	Problems   []Problem
 	providers  []Provider
@@ -474,26 +443,13 @@ func (d *Draft) Settle(ctx context.Context, written []string, present map[string
 	}
 	pl.probes = probes
 	pl.applyModelCheck(ctx, lk)
-	// An agent whose key the gateway already serves does not depend on the Apply, which may wait for
-	// agentgateway's hot reload for about a minute: its sandbox starts and stops now. An agent with a
-	// new key waits for the Apply.
-	for i, a := range in.Agents {
-		if a.Active && a.Key.ID != "" && p.KeyNotLive(a.Key.ID) {
-			pl.Late = append(pl.Late, i)
-			continue
-		}
-		pl.Early = append(pl.Early, i)
-	}
 	return pl, nil
 }
 
-// ApplyResult is what the Apply did.
+// ApplyResult is what storing the state did.
 type ApplyResult struct {
-	// Failed is set when nothing was applied: the gateway was unreachable, the reload did not complete
-	// or it rejected the whole config.
+	// Failed is set when the state is not stored as a revision of the State stream: nothing was applied.
 	Failed bool
-	// Rejections are the objects a Kubernetes-mode gateway refused one by one; the rest is live.
-	Rejections []gateway.Rejection
 }
 
 // ServedModels is what gateway_served_models should hold for one org after the Apply.
@@ -505,39 +461,25 @@ type ServedModels struct {
 	// Unpriced are the org's enabled models that carry no price: the gateway does not serve them by
 	// design (ADR 0041), and the provider status says so (issue #17).
 	Unpriced []pgtype.UUID
-	// PruneOnly is set for an org whose model objects the gateway rejected: nothing new is recorded,
-	// but models no longer in the state are removed.
-	PruneOnly bool
 }
 
-// Outcome is what follows an Apply.
+// Outcome is what follows the store of the state.
 type Outcome struct {
-	// Run and Held split Plan.Late: the agents whose key is live now, and those that wait.
-	Run, Held []int
-	// Served is set when the Apply took effect: the models to record, one entry per org.
+	// Served is set when the state was stored: the models to record, one entry per org.
 	Served []ServedModels
-	// Probe is set when the Apply took effect: the MCP servers it newly serves or serves with another
+	// Probe is set when the state was stored: the MCP servers it newly serves or serves with another
 	// URL, transport or credential. The prober lists them now instead of at its next tick.
 	Probe []Probe
 }
 
-// Applied feeds the Apply's result back: the keys it carried become live, the key files and probes it
-// applied are remembered, and the late agents are split into those that may start and those that wait.
+// Applied feeds the result of the store back: the key files and probes of the state are remembered.
 func (pl *Plan) Applied(res ApplyResult) Outcome {
 	var out Outcome
 	if !res.Failed {
-		pl.p.keysLive(pl.State, res.Rejections)
-		pl.p.recordApplied(pl.providers, pl.State, res.Rejections)
-		out.Served = pl.served(res.Rejections)
+		pl.p.recordApplied(pl.providers, pl.State)
+		out.Served = pl.served()
 		out.Probe = pl.p.recordAppliedMCP(pl.servers, pl.probes)
 		pl.p.recordAppliedForge(pl.State.EgressCredentials)
-	}
-	for _, i := range pl.Late {
-		if res.Failed || pl.p.KeyNotLive(pl.in.Agents[i].Key.ID) {
-			out.Held = append(out.Held, i)
-			continue
-		}
-		out.Run = append(out.Run, i)
 	}
 	return out
 }
@@ -546,8 +488,7 @@ func (pl *Plan) Applied(res ApplyResult) Outcome {
 // before a run starts its harness (old issue 174). A provider whose new key file is still reaching the
 // gateway pod and that has no previous file is not in the state, so its models are not recorded; one
 // that keeps serving with its previous file stays recorded.
-func (pl *Plan) served(rejections []gateway.Rejection) []ServedModels {
-	rejected := rejectedModelOrgs(rejections)
+func (pl *Plan) served() []ServedModels {
 	type entries struct {
 		ids      []pgtype.UUID
 		files    []string
@@ -581,7 +522,7 @@ func (pl *Plan) served(rejections []gateway.Rejection) []ServedModels {
 	out := make([]ServedModels, 0, len(pl.in.Orgs))
 	for _, org := range pl.in.Orgs {
 		// Never nil: pgx sends a nil slice as NULL, and "<> ALL (NULL)" would remove nothing.
-		s := ServedModels{Org: org, IDs: []pgtype.UUID{}, Files: []string{}, PruneOnly: rejected[org.Slug]}
+		s := ServedModels{Org: org, IDs: []pgtype.UUID{}, Files: []string{}}
 		if got := byOrg[org.Slug]; got != nil {
 			s.IDs, s.Files = append(s.IDs, got.ids...), append(s.Files, got.files...)
 			s.Unpriced = got.unpriced
@@ -589,16 +530,6 @@ func (pl *Plan) served(rejections []gateway.Rejection) []ServedModels {
 		out = append(out, s)
 	}
 	return out
-}
-
-func rejectedModelOrgs(rejections []gateway.Rejection) map[string]bool {
-	rejected := map[string]bool{}
-	for _, x := range rejections {
-		if x.Kind == "AgentgatewayModel" {
-			rejected[x.Org] = true
-		}
-	}
-	return rejected
 }
 
 // toolTargets renders the configured tool servers as agentgateway MCP targets, sorted by name.
@@ -645,15 +576,9 @@ func failedLimit() *gateway.Limit {
 // while it is still from the current UTC day, else zero. A pushed limit only ever shrinks as the
 // gateway charges against it, but it must not be regranted every day by a computation that keeps
 // failing; zero blocks the key until a pass computes it.
-//
-// A gateway that does not enforce limits itself (Kubernetes mode: the ledger revokes the key when the
-// amount is zero) cannot make a positive last limit bind, so there the key fails closed to zero.
-func (p *Planner) failClosedLimit(agent gateway.AgentRef, now time.Time, ledgerEnforces bool) *gateway.Limit {
+func (p *Planner) failClosedLimit(agent gateway.AgentRef, now time.Time) *gateway.Limit {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if ledgerEnforces {
-		return failedLimit()
-	}
 	if l, ok := p.lastLimit[agent]; ok {
 		day, _, _ := strings.Cut(l.Generation, "-")
 		if day == strconv.FormatInt(budget.DayStart(now).Unix(), 10) {
@@ -878,35 +803,12 @@ func (p *Planner) recordAppliedForge(creds []route.Credential) {
 	p.appliedForge = next
 }
 
-// keysLive records that the applied state carries its keys.
-func (p *Planner) keysLive(s gateway.State, rejected []gateway.Rejection) {
+// recordApplied remembers which key file each served provider was applied with.
+func (p *Planner) recordApplied(providers []Provider, state gateway.State) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.appliedSinceStart = true
-	refused := map[string]bool{}
-	for _, x := range rejected {
-		if x.Kind == "Key" {
-			refused[x.Name] = true
-		}
-	}
-	for _, k := range s.Keys {
-		if !refused[k.ID] {
-			delete(p.notLive, k.ID)
-		}
-	}
-}
-
-// recordApplied remembers which key file each served provider was applied with. A provider of an org
-// whose model object the gateway rejected was not applied, so its file is not recorded.
-func (p *Planner) recordApplied(providers []Provider, state gateway.State, rejections []gateway.Rejection) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	rejected := rejectedModelOrgs(rejections)
 	next := map[string]string{}
 	for _, sp := range providers {
-		if rejected[sp.Gateway.Org] {
-			continue
-		}
 		for _, pr := range state.Providers {
 			if pr.Org == sp.Gateway.Org && pr.Name == sp.Gateway.Name && pr.APIKeyFile != "" {
 				next[sp.ID] = path.Base(pr.APIKeyFile)

@@ -15,8 +15,6 @@ gateway:
     koinon:
       egress:
         enabled: true
-  model:
-    driver: koinon
 
 # Substrate runs a harness image only when it is pinned by digest (issue #1192), and Substrate is the
 # default driver (#1093): the reconciler refuses to start without one. The digest is a fake: CI never

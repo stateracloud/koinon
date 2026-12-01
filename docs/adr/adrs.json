@@ -993,7 +993,8 @@
     "amended_by": [
       "0048",
       "0097",
-      "0119"
+      "0119",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1563,7 +1564,8 @@
       "0049"
     ],
     "amended_by": [
-      "0097"
+      "0097",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2790,7 +2792,8 @@
     ],
     "amended_by": [
       "0119",
-      "0120"
+      "0120",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -3492,7 +3495,8 @@
     "related_by": [
       "0120",
       "0128",
-      "0129"
+      "0129",
+      "0132"
     ]
   },
   {
@@ -3531,7 +3535,8 @@
     ],
     "related_by": [
       "0123",
-      "0128"
+      "0128",
+      "0132"
     ]
   },
   {
@@ -3812,6 +3817,33 @@
       "0074",
       "0097",
       "0100"
+    ],
+    "related_by": []
+  },
+  {
+    "number": "0132",
+    "file": "0132-remove-agentgateway.md",
+    "title": "Remove agentgateway in v0.1",
+    "status": "proposed",
+    "date": "2026-12-01",
+    "area": "models-spend",
+    "tags": [
+      "mcp",
+      "models",
+      "spend-ledger",
+      "leak-guard"
+    ],
+    "amends": [
+      "0040",
+      "0058",
+      "0097"
+    ],
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [],
+    "relates": [
+      "0119",
+      "0120"
     ],
     "related_by": []
   }

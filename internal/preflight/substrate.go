@@ -258,9 +258,6 @@ func (c *Checker) runSubstrate(ctx context.Context) []Result {
 	if c.Config.PostgresMode == project.PostgresCNPG {
 		results = append(results, c.checkCNPG(ctx))
 	}
-	if c.Config.GatewayMode == project.GatewayKubernetes {
-		results = append(results, c.checkGatewayClass(ctx))
-	}
 	return append(results, <-netpol)
 }
 

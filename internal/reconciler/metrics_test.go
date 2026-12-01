@@ -3,7 +3,6 @@
 package reconciler_test
 
 import (
-	"errors"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
@@ -69,39 +67,11 @@ var _ = Describe("Reconciler metrics", func() {
 		Expect(testutil.ToFloat64(m.Passes.WithLabelValues("ok"))).To(Equal(1.0))
 		Expect(testutil.ToFloat64(m.Passes.WithLabelValues("error"))).To(Equal(0.0))
 		Expect(testutil.CollectAndCount(m.PassDuration)).To(Equal(1))
-		Expect(testutil.CollectAndCount(m.GatewayApply)).To(Equal(1))
-		count, err := testutil.GatherAndCount(reg, "koinon_reconciler_pass_duration_seconds", "koinon_reconciler_gateway_apply_duration_seconds")
+		count, err := testutil.GatherAndCount(reg, "koinon_reconciler_pass_duration_seconds")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(count).To(Equal(2))
+		Expect(count).To(Equal(1))
 		Expect(testutil.ToFloat64(m.Sandboxes.WithLabelValues("ready"))).To(BeNumerically(">=", 1), "the database is shared by the specs")
 		Expect(testutil.ToFloat64(m.AgentsHeldBack)).To(Equal(0.0))
-	})
-
-	It("counts a failed gateway apply as an error pass of kind gateway_apply", func(ctx SpecContext) {
-		newAgent(ctx, org, user)
-		mg.fail = errors.New("gateway unreachable")
-		Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
-
-		Expect(testutil.ToFloat64(m.Passes.WithLabelValues("error"))).To(Equal(1.0))
-		Expect(testutil.ToFloat64(m.PassErrors.WithLabelValues("gateway_apply"))).To(Equal(1.0))
-		Expect(testutil.ToFloat64(m.PassErrors.WithLabelValues("gateway_rejected"))).To(Equal(0.0))
-		Expect(testutil.ToFloat64(m.AgentsHeldBack)).To(Equal(1.0), "the new agent's key is not live")
-	})
-
-	It("counts a refused config as kind gateway_config, raises the rejected gauge and clears it on the next good pass", func(ctx SpecContext) {
-		newAgent(ctx, org, user)
-		mg.fail = &gateway.ConfigRejectedError{Revision: "abc", Reason: "USD budget limits support at most 9 fractional digits"}
-		Expect(r.ReconcileAll(ctx)).To(MatchError(gateway.ErrConfigRejected))
-
-		Expect(testutil.ToFloat64(m.PassErrors.WithLabelValues("gateway_config"))).To(Equal(1.0))
-		Expect(testutil.ToFloat64(m.PassErrors.WithLabelValues("gateway_apply"))).To(Equal(0.0), "a refusal is not an unreachable gateway")
-		Expect(testutil.ToFloat64(m.GatewayConfigRejected)).To(Equal(1.0))
-		Expect(testutil.ToFloat64(m.AgentsHeldBack)).To(Equal(1.0))
-
-		mg.fail = nil
-		Expect(r.ReconcileAll(ctx)).To(Succeed())
-		Expect(testutil.ToFloat64(m.GatewayConfigRejected)).To(Equal(0.0))
-		Expect(testutil.ToFloat64(m.PassErrors.WithLabelValues("gateway_config"))).To(Equal(1.0), "a counter does not go back")
 	})
 
 	It("counts sandbox repairs and agents marked unhealthy", func(ctx SpecContext) {

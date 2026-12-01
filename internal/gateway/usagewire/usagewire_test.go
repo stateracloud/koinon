@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/modelformat"
 )
@@ -41,7 +40,7 @@ func record(id string) gateway.UsageRecord {
 var _ = Describe("the usage record on the wire", func() {
 	It("decodes to the record that was encoded, with the buckets disjoint", func() {
 		in := []gateway.UsageRecord{record("r1")}
-		out, rejected, _ := agentgateway.Decode(usagewire.Encode(in))
+		out, rejected, _ := usagewire.Decode(usagewire.Encode(in))
 		Expect(rejected).To(BeZero())
 		Expect(out).To(Equal(in))
 	})
@@ -52,7 +51,7 @@ var _ = Describe("the usage record on the wire", func() {
 			Time: time.Unix(1700000000, 0).UTC(), Model: "gpt-test", Format: modelformat.OpenAI, Stream: true,
 			Status: 200, UpstreamKnown: true, Upstream: true, Error: "Upstream", RequestBytes: 80, ResponseBytes: -1,
 		}
-		out, rejected, _ := agentgateway.Decode(usagewire.Encode([]gateway.UsageRecord{in}))
+		out, rejected, _ := usagewire.Decode(usagewire.Encode([]gateway.UsageRecord{in}))
 		Expect(rejected).To(BeZero())
 		Expect(out).To(Equal([]gateway.UsageRecord{in}))
 	})
@@ -65,7 +64,7 @@ var _ = Describe("the exporter", func() {
 		got := make(chan int, 10)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
-			Expect(r.URL.Path).To(Equal(agentgateway.LogsPath))
+			Expect(r.URL.Path).To(Equal(usagewire.LogsPath))
 			Expect(r.Header.Get("Authorization")).To(Equal("Bearer koinon_test_not-a-real-token"))
 			b, _ := io.ReadAll(r.Body)
 			var req collogspb.ExportLogsServiceRequest
@@ -74,7 +73,7 @@ var _ = Describe("the exporter", func() {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			recs, _, _ := agentgateway.Decode(&req)
+			recs, _, _ := usagewire.Decode(&req)
 			got <- len(recs)
 		}))
 		DeferCleanup(srv.Close)

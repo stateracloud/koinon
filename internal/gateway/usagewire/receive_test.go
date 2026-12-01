@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package agentgateway_test
+package usagewire_test
 
 import (
 	"bytes"
@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"time"
 
@@ -21,24 +20,10 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
+	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/modelformat"
 )
-
-// fixture is one OTLP/HTTP export captured from agentgateway v1.6.0; see
-// testdata/agentgateway-v1.6.0-logs.config.yaml for how.
-func fixture() []byte {
-	b, err := os.ReadFile("testdata/agentgateway-v1.6.0-logs.binpb")
-	Expect(err).NotTo(HaveOccurred())
-	return b
-}
-
-func decodeFixture() *collogspb.ExportLogsServiceRequest {
-	var req collogspb.ExportLogsServiceRequest
-	Expect(proto.Unmarshal(fixture(), &req)).To(Succeed())
-	return &req
-}
 
 const fixtureAgent = "019a0000-0000-7000-8000-000000000001"
 
@@ -61,8 +46,8 @@ func llmRecord(attrs ...*commonpb.KeyValue) *logspb.LogRecord {
 		str("gen_ai.request.model", "fake/model"),
 		num("gen_ai.usage.input_tokens", 5), num("gen_ai.usage.output_tokens", 7),
 		str("agw.ai.usage.cost.total", "0.0012"),
-		str(agentgateway.LogFieldAgent, "acme/"+fixtureAgent), str(agentgateway.LogFieldKey, "k-aaaaaaaaaaaa"),
-		str(agentgateway.LogFieldRequest, "6a0d1c58-7f7e-4b43-8d59-6f0a3c1f9a11"),
+		str(usagewire.LogFieldAgent, "acme/"+fixtureAgent), str(usagewire.LogFieldKey, "k-aaaaaaaaaaaa"),
+		str(usagewire.LogFieldRequest, "6a0d1c58-7f7e-4b43-8d59-6f0a3c1f9a11"),
 	}
 	byKey := map[string]int{}
 	for i, kv := range base {
@@ -79,38 +64,13 @@ func llmRecord(attrs ...*commonpb.KeyValue) *logspb.LogRecord {
 }
 
 var _ = Describe("Decode", func() {
-	It("extracts the charged requests from a captured agentgateway export", func() {
-		entries, rejected, reason := agentgateway.Decode(decodeFixture())
-		Expect(rejected).To(BeZero(), reason)
-		// The 401 and the 404 (unknown model) are not charged; the priced and the unpriced
-		// requests are.
-		Expect(entries).To(HaveLen(2))
-
-		priced := entries[0]
-		Expect(priced.Agent).To(Equal(gateway.AgentRef{Org: "acme", Name: fixtureAgent}))
-		Expect(priced.KeyID).To(Equal("k-aaaaaaaaaaaa"))
-		Expect(priced.RequestID).To(Equal("8ded85cd-b31b-41ba-be42-0fe8139d68ee"))
-		Expect(priced.Model).To(Equal("fake/test-model"))
-		Expect(priced.InputTokens).To(Equal(int64(10)))
-		Expect(priced.OutputTokens).To(Equal(int64(30)))
-		// 10 x $50/1M + 30 x $50/1M, exactly as the gateway logged it.
-		Expect(priced.CostUSD).To(Equal("0.0020"))
-		Expect(priced.Time).To(BeTemporally("~", time.Date(2026, 10, 22, 2, 54, 35, 0, time.UTC), time.Minute))
-
-		unpriced := entries[1]
-		Expect(unpriced.Model).To(Equal("unpriced/model"))
-		Expect(unpriced.CostUSD).To(BeEmpty())
-		Expect(unpriced.InputTokens + unpriced.OutputTokens).To(Equal(int64(40)))
-		Expect(unpriced.RequestID).NotTo(Equal(priced.RequestID))
-	})
-
 	It("rejects charged records it cannot attribute and skips the rest", func() {
-		entries, rejected, reason := agentgateway.Decode(export(
+		entries, rejected, reason := usagewire.Decode(export(
 			llmRecord(),
-			llmRecord(str(agentgateway.LogFieldRequest, "")),
-			llmRecord(str(agentgateway.LogFieldAgent, "no-slash")),
+			llmRecord(str(usagewire.LogFieldRequest, "")),
+			llmRecord(str(usagewire.LogFieldAgent, "no-slash")),
 			llmRecord(str("agw.ai.usage.cost.total", "-1")),
-			llmRecord(str(agentgateway.LogFieldAgent, "")), // unauthenticated: skipped
+			llmRecord(str(usagewire.LogFieldAgent, "")), // unauthenticated: skipped
 			&logspb.LogRecord{Attributes: []*commonpb.KeyValue{str("http.path", "/mcp")}},
 		))
 		Expect(entries).To(HaveLen(1))
@@ -121,9 +81,9 @@ var _ = Describe("Decode", func() {
 	})
 
 	It("drops the reload probe's records, even ones that look charged", func() {
-		entries, rejected, reason := agentgateway.Decode(export(
-			llmRecord(str(agentgateway.LogFieldKey, gateway.ReloadProbeKeyName)),
-			llmRecord(str(agentgateway.LogFieldKey, gateway.ReloadProbeKeyName), str(agentgateway.LogFieldRequest, "")),
+		entries, rejected, reason := usagewire.Decode(export(
+			llmRecord(str(usagewire.LogFieldKey, gateway.ReloadProbeKeyName)),
+			llmRecord(str(usagewire.LogFieldKey, gateway.ReloadProbeKeyName), str(usagewire.LogFieldRequest, "")),
 			llmRecord(),
 		))
 		Expect(rejected).To(BeZero(), reason)
@@ -141,18 +101,18 @@ var _ = Describe("Decode", func() {
 			r.Attributes = append(withoutAttrs(r.Attributes, "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "agw.ai.usage.cost.total"), str("agw.ai.usage.cost.total", "0"))
 			return r
 		}
-		id := func(n string) *commonpb.KeyValue { return str(agentgateway.LogFieldRequest, n) }
-		entries, rejected, reason := agentgateway.Decode(export(
+		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
+		entries, rejected, reason := usagewire.Decode(export(
 			// charged: usage under a 500 (an upstream that failed after working)
-			llmRecord(num(agentgateway.LogFieldStatus, 500), id("r-500-usage")),
+			llmRecord(num(usagewire.LogFieldStatus, 500), id("r-500-usage")),
 			// skipped: the gateway's own 429 and a 401, zero cost, no usage
-			withZeroCost(llmRecord(num(agentgateway.LogFieldStatus, 429), id("r-429"))),
-			withZeroCost(llmRecord(num(agentgateway.LogFieldStatus, 401), id("r-401"))),
+			withZeroCost(llmRecord(num(usagewire.LogFieldStatus, 429), id("r-429"))),
+			withZeroCost(llmRecord(num(usagewire.LogFieldStatus, 401), id("r-401"))),
 			// estimated: an upstream 400 with a zero cost, a 2xx without usage, and a record
 			// without a status (the client left before the headers)
-			withZeroCost(llmRecord(num(agentgateway.LogFieldStatus, 400), num(agentgateway.LogFieldRequestBytes, 10), id("r-400"))),
-			strip(llmRecord(num(agentgateway.LogFieldStatus, 200), num(agentgateway.LogFieldMaxTokens, 4000), num(agentgateway.LogFieldRequestBytes, 900), id("r-200")), noUsage...),
-			strip(llmRecord(num(agentgateway.LogFieldRequestBytes, 71), id("r-gone")), noUsage...),
+			withZeroCost(llmRecord(num(usagewire.LogFieldStatus, 400), num(usagewire.LogFieldRequestBytes, 10), id("r-400"))),
+			strip(llmRecord(num(usagewire.LogFieldStatus, 200), num(usagewire.LogFieldMaxTokens, 4000), num(usagewire.LogFieldRequestBytes, 900), id("r-200")), noUsage...),
+			strip(llmRecord(num(usagewire.LogFieldRequestBytes, 71), id("r-gone")), noUsage...),
 			// an older config's record without usage or status stays uncharged
 			strip(llmRecord(id("r-old")), noUsage...),
 		))
@@ -180,7 +140,7 @@ var _ = Describe("Decode", func() {
 		}
 		decode := func(recs ...*logspb.LogRecord) map[string]ledger.Entry {
 			GinkgoHelper()
-			entries, rejected, reason := agentgateway.Decode(export(recs...))
+			entries, rejected, reason := usagewire.Decode(export(recs...))
 			Expect(rejected).To(BeZero(), reason)
 			got := map[string]ledger.Entry{}
 			for _, e := range entries {
@@ -188,13 +148,13 @@ var _ = Describe("Decode", func() {
 			}
 			return got
 		}
-		id := func(n string) *commonpb.KeyValue { return str(agentgateway.LogFieldRequest, n) }
+		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
 
 		It("keeps a status the provider answered, even one the gateway also uses", func() {
 			got := decode(
-				noUsage(llmRecord(id("up-403"), num(agentgateway.LogFieldStatus, 403), boolean(agentgateway.LogFieldUpstream, true))),
-				noUsage(llmRecord(id("up-401"), num(agentgateway.LogFieldStatus, 401), boolean(agentgateway.LogFieldUpstream, true))),
-				noUsage(llmRecord(id("up-400"), num(agentgateway.LogFieldStatus, 400), boolean(agentgateway.LogFieldUpstream, true), num(agentgateway.LogFieldRequestBytes, 10))),
+				noUsage(llmRecord(id("up-403"), num(usagewire.LogFieldStatus, 403), boolean(usagewire.LogFieldUpstream, true))),
+				noUsage(llmRecord(id("up-401"), num(usagewire.LogFieldStatus, 401), boolean(usagewire.LogFieldUpstream, true))),
+				noUsage(llmRecord(id("up-400"), num(usagewire.LogFieldStatus, 400), boolean(usagewire.LogFieldUpstream, true), num(usagewire.LogFieldRequestBytes, 10))),
 			)
 			Expect(got).To(HaveLen(3))
 			Expect(got["up-403"]).To(And(HaveField("Upstream", true), HaveField("UpstreamKnown", true), HaveField("Status", int64(403))))
@@ -202,18 +162,18 @@ var _ = Describe("Decode", func() {
 
 		It("skips a status the gateway made itself", func() {
 			got := decode(
-				noUsage(llmRecord(id("gw-403"), num(agentgateway.LogFieldStatus, 403), boolean(agentgateway.LogFieldUpstream, false))),
-				noUsage(llmRecord(id("gw-429"), num(agentgateway.LogFieldStatus, 429), boolean(agentgateway.LogFieldUpstream, false))),
+				noUsage(llmRecord(id("gw-403"), num(usagewire.LogFieldStatus, 403), boolean(usagewire.LogFieldUpstream, false))),
+				noUsage(llmRecord(id("gw-429"), num(usagewire.LogFieldStatus, 429), boolean(usagewire.LogFieldUpstream, false))),
 				// a gateway 400 (an unparsable body) never reached the provider: it is not charged
-				noUsage(llmRecord(id("gw-400"), num(agentgateway.LogFieldStatus, 400), boolean(agentgateway.LogFieldUpstream, false), num(agentgateway.LogFieldRequestBytes, 10))),
+				noUsage(llmRecord(id("gw-400"), num(usagewire.LogFieldStatus, 400), boolean(usagewire.LogFieldUpstream, false), num(usagewire.LogFieldRequestBytes, 10))),
 			)
 			Expect(got).To(BeEmpty())
 		})
 
 		It("reads a record from a config that does not say as before: the gateway's statuses are skipped, the rest estimated", func() {
 			got := decode(
-				noUsage(llmRecord(id("old-403"), num(agentgateway.LogFieldStatus, 403))),
-				noUsage(llmRecord(id("old-400"), num(agentgateway.LogFieldStatus, 400), num(agentgateway.LogFieldRequestBytes, 10))),
+				noUsage(llmRecord(id("old-403"), num(usagewire.LogFieldStatus, 403))),
+				noUsage(llmRecord(id("old-400"), num(usagewire.LogFieldStatus, 400), num(usagewire.LogFieldRequestBytes, 10))),
 			)
 			Expect(got).To(HaveLen(1))
 			Expect(got["old-400"].UpstreamKnown).To(BeFalse())
@@ -221,10 +181,10 @@ var _ = Describe("Decode", func() {
 	})
 
 	It("reads the format, stream and error fields, with an absent one as OpenAI, unstreamed, no error", func() {
-		id := func(n string) *commonpb.KeyValue { return str(agentgateway.LogFieldRequest, n) }
-		streamed := &commonpb.KeyValue{Key: agentgateway.LogFieldStream, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: true}}}
-		entries, rejected, reason := agentgateway.Decode(export(
-			llmRecord(id("r-cut"), str(agentgateway.LogFieldFormat, string(modelformat.Anthropic)), streamed, str(agentgateway.LogFieldError, "Upstream")),
+		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
+		streamed := &commonpb.KeyValue{Key: usagewire.LogFieldStream, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: true}}}
+		entries, rejected, reason := usagewire.Decode(export(
+			llmRecord(id("r-cut"), str(usagewire.LogFieldFormat, string(modelformat.Anthropic)), streamed, str(usagewire.LogFieldError, "Upstream")),
 			llmRecord(id("r-plain")),
 		))
 		Expect(rejected).To(BeZero(), reason)
@@ -240,11 +200,11 @@ var _ = Describe("Decode", func() {
 	// koinon.reasoning (a failed log expression is left out); the output count then stays the
 	// whole output, the thinking included (#78); with the split, the record's output is without it.
 	It("records the thinking split as known only when the gateway logged it, 0 included", func() {
-		id := func(n string) *commonpb.KeyValue { return str(agentgateway.LogFieldRequest, n) }
-		entries, rejected, reason := agentgateway.Decode(export(
-			llmRecord(id("r-messages"), str(agentgateway.LogFieldFormat, string(modelformat.Anthropic)), num(agentgateway.LogFieldOutput, 900)),
-			llmRecord(id("r-zero"), num(agentgateway.LogFieldReasoning, 0)),
-			llmRecord(id("r-split"), num(agentgateway.LogFieldOutput, 900), num(agentgateway.LogFieldReasoning, 600)),
+		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
+		entries, rejected, reason := usagewire.Decode(export(
+			llmRecord(id("r-messages"), str(usagewire.LogFieldFormat, string(modelformat.Anthropic)), num(usagewire.LogFieldOutput, 900)),
+			llmRecord(id("r-zero"), num(usagewire.LogFieldReasoning, 0)),
+			llmRecord(id("r-split"), num(usagewire.LogFieldOutput, 900), num(usagewire.LogFieldReasoning, 600)),
 		))
 		Expect(rejected).To(BeZero(), reason)
 		got := map[string]ledger.Entry{}
@@ -257,14 +217,14 @@ var _ = Describe("Decode", func() {
 	})
 
 	// ADR 0097 decision 3: agentgateway logs totals, the usage record carries disjoint buckets.
-	It("maps agentgateway's totals to disjoint buckets", func() {
-		id := func(n string) *commonpb.KeyValue { return str(agentgateway.LogFieldRequest, n) }
-		entries, rejected, reason := agentgateway.Decode(export(
-			llmRecord(id("r-all"), num(agentgateway.LogFieldInput, 100), num(agentgateway.LogFieldCacheRead, 30),
-				num(agentgateway.LogFieldCacheWrite, 20), num(agentgateway.LogFieldOutput, 40), num(agentgateway.LogFieldReasoning, 25)),
+	It("maps the totals to disjoint buckets", func() {
+		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
+		entries, rejected, reason := usagewire.Decode(export(
+			llmRecord(id("r-all"), num(usagewire.LogFieldInput, 100), num(usagewire.LogFieldCacheRead, 30),
+				num(usagewire.LogFieldCacheWrite, 20), num(usagewire.LogFieldOutput, 40), num(usagewire.LogFieldReasoning, 25)),
 			// Parts that exceed their total clamp at zero instead of going negative.
-			llmRecord(id("r-over"), num(agentgateway.LogFieldInput, 10), num(agentgateway.LogFieldCacheRead, 30),
-				num(agentgateway.LogFieldOutput, 5), num(agentgateway.LogFieldReasoning, 25)),
+			llmRecord(id("r-over"), num(usagewire.LogFieldInput, 10), num(usagewire.LogFieldCacheRead, 30),
+				num(usagewire.LogFieldOutput, 5), num(usagewire.LogFieldReasoning, 25)),
 		))
 		Expect(rejected).To(BeZero(), reason)
 		got := map[string]ledger.Entry{}
@@ -278,10 +238,10 @@ var _ = Describe("Decode", func() {
 	})
 
 	It("still rejects a negative total instead of clamping it to zero", func() {
-		id := func(n string) *commonpb.KeyValue { return str(agentgateway.LogFieldRequest, n) }
-		entries, rejected, _ := agentgateway.Decode(export(
-			llmRecord(id("r-neg-in"), num(agentgateway.LogFieldInput, -5), num(agentgateway.LogFieldCacheRead, 3)),
-			llmRecord(id("r-neg-out"), num(agentgateway.LogFieldOutput, -5), num(agentgateway.LogFieldReasoning, 3)),
+		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
+		entries, rejected, _ := usagewire.Decode(export(
+			llmRecord(id("r-neg-in"), num(usagewire.LogFieldInput, -5), num(usagewire.LogFieldCacheRead, 3)),
+			llmRecord(id("r-neg-out"), num(usagewire.LogFieldOutput, -5), num(usagewire.LogFieldReasoning, 3)),
 		))
 		Expect(entries).To(BeEmpty())
 		Expect(rejected).To(Equal(int64(2)))
@@ -293,7 +253,7 @@ var _ = Describe("Decode", func() {
 			Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: 0.25}},
 		},
 			str("gen_ai.usage.input_tokens", "12"))
-		entries, rejected, _ := agentgateway.Decode(export(rec))
+		entries, rejected, _ := usagewire.Decode(export(rec))
 		Expect(rejected).To(BeZero())
 		Expect(entries).To(HaveLen(1))
 		Expect(entries[0].CostUSD).To(Equal("0.25"))
@@ -306,12 +266,12 @@ var _ = Describe("Handler protocol", func() {
 
 	BeforeEach(func() {
 		// No database: these specs never reach a record that would be written.
-		srv = httptest.NewServer(agentgateway.Handler(&ledger.Ingester{}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+		srv = httptest.NewServer(usagewire.Handler(&ledger.Ingester{}, slog.New(slog.NewTextHandler(io.Discard, nil))))
 		DeferCleanup(srv.Close)
 	})
 
 	post := func(ctx context.Context, body []byte, contentType string) *http.Response {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+agentgateway.LogsPath, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+usagewire.LogsPath, bytes.NewReader(body))
 		Expect(err).NotTo(HaveOccurred())
 		req.Header.Set("Content-Type", contentType)
 		resp, err := http.DefaultClient.Do(req)
@@ -327,9 +287,9 @@ var _ = Describe("Handler protocol", func() {
 
 	It("answers 200 with a partial success for records it cannot attribute, without touching a database", func(ctx SpecContext) {
 		// A record with no request ID is rejected by the decoder before the ledger sees it.
-		body, err := proto.Marshal(export(llmRecord(str(agentgateway.LogFieldRequest, ""))))
+		body, err := proto.Marshal(export(llmRecord(str(usagewire.LogFieldRequest, ""))))
 		Expect(err).NotTo(HaveOccurred())
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+agentgateway.LogsPath, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+usagewire.LogsPath, bytes.NewReader(body))
 		Expect(err).NotTo(HaveOccurred())
 		req.Header.Set("Content-Type", "application/x-protobuf")
 		resp, err := http.DefaultClient.Do(req)

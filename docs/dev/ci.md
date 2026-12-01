@@ -76,69 +76,16 @@ with stubs for `uname`, `pmset`, `docker` and `caffeinate`.
 ### The gateway behaviour suite (#272, ADR 0097 step 1)
 
 `internal/gateway/gatewaytest` is what Koinon needs from a gateway, stated as behaviour a client or
-the spend ledger sees. `internal/gateway/standalone` runs it against the pinned agentgateway image
-(`internal/gateway/kubernetes` against kind); in step 2 Koinon's own gateway runs the same specs by
-supplying a `gatewaytest.Env`. Cases: key refusals and the do-not-retry marker, header allowlist
+the spend ledger sees. Koinon's own gateway runs the specs by supplying a `gatewaytest.Env`. Cases: key refusals and the do-not-retry marker, header allowlist
 and `kgw_` refusal, usage per API format and dialect (`usagespec.go`), guard coverage per MCP
 message kind (`mcpkindspec.go`), the budget stop with the overshoot measured (`budgetspec.go`),
 and a returned revision being served (`revisionspec.go`). The rendered config's ban on
 `response.body` and `bodyPrefix` stays in the driver render tests.
 
-A case the pinned gateway fails is `gatewaytest.KnownGap(env, "#N", ...)`. A driver lists the gaps
-of its gateway in `Env.KnownGaps` (agentgateway v1.7.0: `gatewaytest.AgentgatewayV170Gaps`, with
-the reason of each); a driver that does not list `N` runs the case plainly, so Koinon's own gateway
-passes the same suite untouched. The case fails when the gap closes, so an upgrade that fixes one
-flips it, and an upgrade that breaks a passing case fails as usual. A gateway bump is "suite green";
-a changed gap list is reviewed like code. The overshoot and the outcome of each MCP kind are
+A case the gateway fails is `gatewaytest.KnownGap(env, "#N", ...)`. An `Env` lists the gaps of its gateway in
+`Env.KnownGaps`; the case fails when the gap closes. The overshoot and the outcome of each MCP kind are
 written to the Ginkgo report (`-v`, or the JSON report). The real-guard case (`guardspec.go`) needs
-Postgres (pgtest) and runs in both the standalone and the kind suites.
-
-### The agentgateway test image (#238)
-
-The `internal/gateway/standalone` and `internal/ledger` suites start a real agentgateway container.
-Pulling it from its upstream registry at test time made every Go job depend on that registry: on
-2026-11-06 `cr.agentgateway.dev` answered 522 and every pull request with Go changes went red. The
-image is named once, by digest: the chart's `gateway.standalone.image` in `charts/koinon/values.yaml`
-(repository, tag and digest), printed by `hack/agentgateway-pin.sh`. The tests take it from
-`internal/testing/agentgatewayimage` (`Digest`, and `Upstream`, the chart's repository at that digest).
-CI tests against a copy of that digest in GHCR, `ghcr.io/<owner>/agentgateway`, kept by the manually
-dispatched workflow `mirror-agentgateway-test-image.yml`.
-
-`hack/agentgateway-pin.sh --check` (in the `scripts` job, with `hack/agentgateway-pin-test.sh`) fails
-when the pin is not a full sha256 digest, when the workflow carries a digest of its own, when
-`Digest` or `Upstream`'s repository differs from the chart's, and when any other tracked Go file names
-an agentgateway image itself.
-
-When the pin moves (an agentgateway bump changes the chart's tag and digest), do it in one pull
-request:
-
-1. Change `gateway.standalone.image` in the chart, and `Digest` in
-   `internal/testing/agentgatewayimage/image.go` to the same digest (`--check` fails until they match).
-2. Push the branch and dispatch the workflow on it:
-   `gh workflow run mirror-agentgateway-test-image.yml --ref <branch>` (input `source`:
-   `cr.agentgateway.dev/agentgateway`, or `ghcr.io/agentgateway/agentgateway` while the first is
-   down; both serve the same digest). It copies the digest, fails unless the copy has that digest, and
-   prints `image: ghcr.io/<owner>/agentgateway@sha256:...` in its log and summary. On a branch it tags
-   the copy by its digest (`pin-<hex>`); only on `main` does it move the version tag. On the first
-   dispatch for a new package, GHCR can answer DENIED to a manifest PUT right after the run created the
-   package: re-run the job once.
-3. Re-run the pull request's go-test, which now finds the copy. After the merge, dispatch the workflow
-   on `main` to point the version tag at the new digest.
-
-The go-test job logs in to GHCR, pulls `ghcr.io/<owner>/agentgateway@<digest>` once, and sets
-`KOINON_AGENTGATEWAY_MIRROR` to that repository; `agentgatewayimage.Ref()` then returns the copy, and
-the chart's repository at the same digest when the variable is unset, so a laptop needs no
-GHCR credentials. When the pull fails, go-test fails with a pointer to step 2, except in a fork's own
-CI, which cannot read the copy: there it warns and the tests pull the chart's repository.
-
-This package is a CI test image, not one of Koinon's released packages (those are public, ADR 0027,
-amendment of 2026-11-12), and it stays private. The go-test job pulls it with its own `GITHUB_TOKEN`
-(`packages: read` on the job), which works only while the package's settings ("Manage Actions
-access") list this repository with read. The image's `org.opencontainers.image.source` label names
-the upstream repository (changing it would change the digest), so GHCR does not link the package to
-Koinon by itself: after the first run, check that setting and add the repository if it is missing.
-Crane is `CRANE_VERSION` in `hack/versions.env`, installed with `go install` (the Go checksum database
-verifies it) and dated by `hack/dep-age-check.sh` (ADR 0079).
+Postgres (pgtest).
 
 ## Persisted-state compatibility
 
@@ -202,7 +149,7 @@ Both use only the fake MCP server (`koinon-fakemcp`) as the receiver, and canari
 (`koinon-canary-<n>-not-a-secret`); no model is called.
 
 - **Kind e2e** (`test/e2e`, step 6b, `leakGuardExfilE2E` and the in-task case): through a full install
-  with the real agentgateway image and the leak guard, a `write_item` call carrying what `read_item`
+  with koinon-gateway and the leak guard, a `write_item` call carrying what `read_item`
   returned is refused outside a task (the agent reads `mcpguard.NoRunApprovalText`) and parked inside
   one; the approval's `McpCall.leak_guard` names both legs, `both_legs` and the `external-high` sink
   class, and nothing reaches the fake server before the approval. It runs wherever the kind e2e runs
@@ -661,7 +608,7 @@ that file and nowhere else.
 - **Fail closed.** `job go .` matches every path; `except go` names what cannot affect the Go jobs
   (Markdown, `docs/`, `web/`, `.github/`, top-level `hack/*.sh`, `hack/hooks/`,
   `hack/chart-check.d/`), and `keep go` brings back the scripts the Go jobs run (`go-test.sh`,
-  `golangci-lint.sh`, `agentgateway-pin.sh`, `record-compat-fixtures.sh`, `harness-tag.sh`) and every
+  `golangci-lint.sh`, `record-compat-fixtures.sh`, `harness-tag.sh`) and every
   `.go` file. A path no rule mentions runs the Go jobs. The script tests (`hack/*-test.sh`) run in
   the `scripts` job, so a shell-only change runs them and not go-test. go-tidy and go-lint have their
   own rule (`job tidy`: `.go` files, `go.mod`, `go.sum`, the lint config), and `lint-shell` has `job shell`
@@ -860,8 +807,8 @@ inner commits of a merged pull request were never reviewed as a tree. The checko
 step matched in the commit graph (`steps.dispatchrev.outputs.rev`), not the raw input. CodeQL does not model a `run` step as
 a control check: it flags the first run step after the checkout that matches its poisonable commands (`pnpm store path`,
 `make`), alerts 53 and 58, so the alert can stay open while the guard holds (issue 1365). `ci.yml`
-(`pull_request` has its own cache scope; pushes and queue builds are trusted refs), `secrets.yml` and
-`g2-kind.yml` (the dispatched ref's own scope) keep the action and save. Any new caller on an
+(`pull_request` has its own cache scope; pushes and queue builds are trusted refs), and `secrets.yml`
+keep the action and save. Any new caller on an
 untrusted ref passes `save: 'false'` and takes the action from a trusted checkout. `hack/pinned-download-lint.sh` (the `scripts` job) fails on a
 `curl` or `wget` of `releases/download`, a `github.com/<owner>/<repo>/archive/` tag archive or
 `raw.githubusercontent.com` in a workflow, composite action, `hack/*.sh` or `test/**/*.sh` that
@@ -1008,10 +955,10 @@ reports on every pull request, push and merge group build); it also runs in `hac
 | `e2e-kind.yml` | `pull_request`, `merge_group` | no secrets; `GITHUB_TOKEN`; `contents: read` by default; the `result` job has `actions: write` (re-runs the PR's `e2e result`) and the `bisect` job has `issues: write, actions: write` | ok; the nightly, push and dispatch triggers need write access, and a fork's token is read-only |
 | `claims.yml` | `pull_request`, `merge_group` (the `claim` job, not required since #682); `push` to `main` (`release`); no schedule (no sweeper since ADR 0104) | `GITHUB_TOKEN` only; the `claim` job has `contents: read, issues: read, pull-requests: read` and no secret; the `release` job (push to `main`) has `contents: write, issues: write, pull-requests: read`; no Environment, no App key | ok: the `claim` job checks out the base branch's tip at run time (`pull_request.base.ref`, not the stale `base.sha`; or `merge_group.base_sha`) and runs the base's `hack/claim.sh`; the PR's code never runs. `release` runs main's own file and script. On `pull_request` the workflow file is the PR head's; see the limit under "Workflow triggers" in the claims section |
 | `contributor-gate.yml` | `pull_request`, `merge_group` (the `contributor gate` job, off by default, #848) | `GITHUB_TOKEN` only; `contents: read` at top level, the job adds `pull-requests: read` (the queued pull request, `check-pr`); no secret, no Environment | ok: checks out the base branch's tip (`pull_request.base.ref`) or `merge_group.base_sha` and runs the base's `hack/contributor-gate.sh`; the PR's code never runs. The workflow file is the PR head's, so the guard is the code-owner review of `.github/`, as for `claims.yml` |
-| `release.yml`, `e2e-toolchain.yml`, `mirror-agentgateway-test-image.yml` | tag push, schedule, dispatch (write access) | `permissions: {}` at top level; `release.yml` has `contents: write` (draft release) and `packages: write` in the release jobs and `id-token: write` in the signing job only; `e2e-toolchain.yml` and `mirror-agentgateway-test-image.yml` have `packages: write` | ok: not reachable from a fork |
+| `release.yml`, `e2e-toolchain.yml` | tag push, schedule, dispatch (write access) | `permissions: {}` at top level; `release.yml` has `contents: write` (draft release) and `packages: write` in the release jobs and `id-token: write` in the signing job only; `e2e-toolchain.yml` has `packages: write` | ok: not reachable from a fork |
 | `ubuntu-snapshot.yml` | schedule, dispatch (write access) | `permissions: {}` at top level; `resolve` has `contents: read` and no write token; `propose` has `contents: write, pull-requests: write` and pushes only `bot/ubuntu-snapshot` (guarded) | ok: not reachable from a fork; no secret besides `GITHUB_TOKEN`; needs the "create and approve pull requests" repository setting |
 | `harness-base.yml` | push to `main` (paths `harnesses/base/**`, `hack/harness-apt-base.sh`), dispatch (write access) | `permissions: {}` at top level; `prepare` has `contents: read`; `publish` has `contents: read`, `packages: write` (the images) and `id-token: write` (the keyless cosign signature); `pin` has `contents: write` and `pull-requests: write` and pushes only `bot/harness-base-pin` (guarded) | ok: not reachable from a fork; no secret besides `GITHUB_TOKEN`; needs the "create and approve pull requests" repository setting |
-| `scorecard.yml`, `govulncheck.yml`, `web-isolated.yml`, `review-prices.yml`, `g2-kind.yml` | schedule, push, dispatch | `govulncheck.yml`, `web-isolated.yml` and `g2-kind.yml` are `contents: read`; `review-prices.yml` has `issues: write`; `scorecard.yml` is `read-all` plus `security-events: write, id-token: write` | ok |
+| `scorecard.yml`, `govulncheck.yml`, `web-isolated.yml`, `review-prices.yml` | schedule, push, dispatch | `govulncheck.yml` and `web-isolated.yml` are `contents: read`; `review-prices.yml` has `issues: write`; `scorecard.yml` is `read-all` plus `security-events: write, id-token: write` | ok |
 
 Checks behind the table:
 

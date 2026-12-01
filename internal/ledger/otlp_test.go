@@ -21,7 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
+	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/prices"
 )
@@ -29,12 +29,13 @@ import (
 // These specs run the whole path from agentgateway's exported access log through the driver's
 // mapping into the ledger, so they import the driver package (an external test package; the
 // ledger itself imports none of it, see TestLedgerKnowsNoGatewayFields). The mapping is specified in
-// internal/gateway/agentgateway.
+// internal/gateway/usagewire.
 
-// fixture is one OTLP/HTTP export captured from agentgateway v1.6.0; see
-// testdata/agentgateway-v1.6.0-logs.config.yaml for how.
+// fixture is one OTLP/HTTP export in the wire form that usagewire reads, captured from agentgateway v1.6.0
+// before its removal (#1334); see internal/gateway/usagewire/testdata/agentgateway-v1.6.0-logs.config.yaml for
+// how. It stays as a fixed sample of the wire.
 func fixture() []byte {
-	b, err := os.ReadFile("../gateway/agentgateway/testdata/agentgateway-v1.6.0-logs.binpb")
+	b, err := os.ReadFile("../gateway/usagewire/testdata/agentgateway-v1.6.0-logs.binpb")
 	Expect(err).NotTo(HaveOccurred())
 	return b
 }
@@ -60,8 +61,8 @@ func llmRecord(attrs ...*commonpb.KeyValue) *logspb.LogRecord {
 		str("gen_ai.request.model", "fake/model"),
 		num("gen_ai.usage.input_tokens", 5), num("gen_ai.usage.output_tokens", 7),
 		str("agw.ai.usage.cost.total", "0.0012"),
-		str(agentgateway.LogFieldAgent, "acme/"+fixtureAgent), str(agentgateway.LogFieldKey, "k-aaaaaaaaaaaa"),
-		str(agentgateway.LogFieldRequest, "6a0d1c58-7f7e-4b43-8d59-6f0a3c1f9a11"),
+		str(usagewire.LogFieldAgent, "acme/"+fixtureAgent), str(usagewire.LogFieldKey, "k-aaaaaaaaaaaa"),
+		str(usagewire.LogFieldRequest, "6a0d1c58-7f7e-4b43-8d59-6f0a3c1f9a11"),
 	}
 	byKey := map[string]int{}
 	for i, kv := range base {
@@ -81,13 +82,13 @@ var _ = Describe("Handler", func() {
 	var srv *httptest.Server
 
 	BeforeEach(func() {
-		h := agentgateway.Handler(&ledger.Ingester{DB: db, Prices: prices.NewResolver(priceList)}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		h := usagewire.Handler(&ledger.Ingester{DB: db, Prices: prices.NewResolver(priceList)}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		srv = httptest.NewServer(h)
 		DeferCleanup(srv.Close)
 	})
 
 	post := func(ctx context.Context, body []byte, header http.Header) (*http.Response, *collogspb.ExportLogsServiceResponse) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+agentgateway.LogsPath, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+usagewire.LogsPath, bytes.NewReader(body))
 		Expect(err).NotTo(HaveOccurred())
 		req.Header.Set("Content-Type", "application/x-protobuf")
 		for k, v := range header {
@@ -143,8 +144,8 @@ var _ = Describe("Handler", func() {
 		run := e.startRun(ctx, e.task(ctx), at.Add(-time.Minute))
 
 		body, err := proto.Marshal(export(llmRecord(
-			str(agentgateway.LogFieldKey, gateway.ReloadProbeKeyName),
-			str(agentgateway.LogFieldAgent, e.ref().String()),
+			str(usagewire.LogFieldKey, gateway.ReloadProbeKeyName),
+			str(usagewire.LogFieldAgent, e.ref().String()),
 		)))
 		Expect(err).NotTo(HaveOccurred())
 		resp, out := post(ctx, body, nil)
@@ -154,7 +155,7 @@ var _ = Describe("Handler", func() {
 		Expect(e.run(ctx, run.ID).TokensUsed).To(BeZero())
 
 		// The same record under a real key is charged to the run.
-		body, err = proto.Marshal(export(llmRecord(str(agentgateway.LogFieldAgent, e.ref().String()))))
+		body, err = proto.Marshal(export(llmRecord(str(usagewire.LogFieldAgent, e.ref().String()))))
 		Expect(err).NotTo(HaveOccurred())
 		resp, _ = post(ctx, body, nil)
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
@@ -164,7 +165,7 @@ var _ = Describe("Handler", func() {
 
 	It("reports records of unknown agents as rejected", func(ctx SpecContext) {
 		needDocker()
-		body, err := proto.Marshal(export(llmRecord(str(agentgateway.LogFieldAgent, "no-such-org/"+fixtureAgent))))
+		body, err := proto.Marshal(export(llmRecord(str(usagewire.LogFieldAgent, "no-such-org/"+fixtureAgent))))
 		Expect(err).NotTo(HaveOccurred())
 		resp, out := post(ctx, body, nil)
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))

@@ -27,7 +27,7 @@ person.
 Koinon does not build its own sandbox. It runs sandboxes on
 [Agent Substrate](https://github.com/agent-substrate/substrate) (gVisor, or a microVM) for sandbox lifecycle, isolation,
 egress policy and credential injection. Model and tool traffic goes through one gateway,
-[agentgateway](https://agentgateway.dev), which holds the real keys.
+koinon-gateway, which holds the real keys.
 
 What you get:
 
@@ -77,7 +77,7 @@ flowchart LR
     ate --> sb
   end
 
-  gw["agentgateway<br/>model keys, budgets, MCP routes"]
+  gw["koinon-gateway<br/>model keys, budgets, MCP routes"]
 
   rec --> ate
   rec --> gw
@@ -187,7 +187,7 @@ The documentation site lives in [stateracloud/koinon-docs](https://github.com/st
 | `charts/koinon/` | Helm chart |
 | `test/` | End-to-end, sandbox escape and chart smoke tests |
 | `hack/` | Scripts for development, CI, claims and releases |
-| `third_party/` | Vendored protobuf definitions of Substrate and agentgateway |
+| `third_party/` | Vendored protobuf definitions of Substrate |
 | `docs/` | Design, ADRs, research, spikes and developer documents |
 
 ## Contributing

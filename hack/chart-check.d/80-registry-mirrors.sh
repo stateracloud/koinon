@@ -11,19 +11,18 @@ image_refs() {
 	render "$@" | grep -E -- '^ *(- )?(image|imageName): |--probe-image=|--supervisor-images=|c\.image in ' |
 		grep -Eo -- '([a-z0-9.-]+(:[0-9]+)?/)+[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+(@sha256:[a-f0-9]{64})?' | sort -u
 }
-agw=ghcr.io/agentgateway/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
 pg=ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie@sha256:f7e00138159bb45d70b624ba25e446924cb3ed1bf366d13e936c3f81b914064e
 zot=ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
 aw=ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1
 # (a) nothing set: every reference is the upstream one, unchanged.
-want=$(printf '%s\n' "$agw" "$pg" "$zot" "$aw" ghcr.io/stateracloud/koinon/sandbox-substrate:0.0.0 \
+want=$(printf '%s\n' "$pg" "$zot" "$aw" ghcr.io/stateracloud/koinon/sandbox-substrate:0.0.0 \
 	ghcr.io/stateracloud/koinon/agentd:0.0.0 ghcr.io/stateracloud/koinon/api:0.0.0 ghcr.io/stateracloud/koinon/reconciler:0.0.0 \
 	ghcr.io/stateracloud/koinon/gateway:0.0.0 | sort -u)
 [[ $(image_refs) == "$want" ]] || fail "default image references changed: $(image_refs | tr '\n' ' ')"
 # The public repository's packages (#167): none of the old private-repository names may come back.
 image_refs | hit -E -- 'stateracloud/(koinon-|flavor-opencode)' && fail "an old package name is rendered: $(image_refs | tr '\n' ' ')"
 # (b) imageRegistry replaces every host and keeps path, tag and digest.
-want=$(printf '%s\n' "art.example.com/proxy/${agw#ghcr.io/}" "art.example.com/proxy/${pg#ghcr.io/}" "art.example.com/proxy/${zot#ghcr.io/}" "art.example.com/proxy/${aw#ghcr.io/}" \
+want=$(printf '%s\n' "art.example.com/proxy/${pg#ghcr.io/}" "art.example.com/proxy/${zot#ghcr.io/}" "art.example.com/proxy/${aw#ghcr.io/}" \
 	art.example.com/proxy/stateracloud/koinon/sandbox-substrate:0.0.0 art.example.com/proxy/stateracloud/koinon/agentd:0.0.0 \
 	art.example.com/proxy/stateracloud/koinon/api:0.0.0 art.example.com/proxy/stateracloud/koinon/reconciler:0.0.0 \
 	art.example.com/proxy/stateracloud/koinon/gateway:0.0.0 | sort -u)
@@ -34,7 +33,6 @@ mixed=(--set global.imageRegistry=art.example.com/proxy --set 'global.registryMi
 	--set postgres.cnpg.imageName=quay.io/enterprisedb/postgresql:18@sha256:f7e00138159bb45d70b624ba25e446924cb3ed1bf366d13e936c3f81b914064e)
 refs=$(image_refs "${mixed[@]}")
 grep -Fxq -- "art.example.com/ghcr-remote/stateracloud/koinon/api:0.0.0" <<<"$refs" || fail "registryMirrors[ghcr.io] must rewrite Koinon's images: $refs"
-grep -Fxq -- "art.example.com/ghcr-remote/${agw#ghcr.io/}" <<<"$refs" || fail "registryMirrors[ghcr.io] must rewrite agentgateway, digest kept: $refs"
 grep -Fxq -- "art.example.com/proxy/enterprisedb/postgresql:18@sha256:f7e00138159bb45d70b624ba25e446924cb3ed1bf366d13e936c3f81b914064e" <<<"$refs" || fail "imageRegistry must rewrite hosts the map lacks: $refs"
 grep -Fq -- "ghcr.io/" <<<"$refs" && fail "a ghcr.io reference survived the mirror: $refs"
 # docker.io: no host, and a bare name is docker.io/library/name.
@@ -74,10 +72,10 @@ pull_args=(--set 'global.imagePullSecrets[0]=regcred' --set 'global.imagePullSec
 rendered=$(render "${pull_args[@]}")
 pods=$(grep -cE '^ *(containers|initContainers):' <<<"$rendered" || true)
 withsecrets=$(grep -cE '^ +imagePullSecrets:$' <<<"$rendered" || true)
-# Deployments, the Substrate worker pool, image cache and provisioner pods, and the hook Jobs: 15 pod specs; the CNPG Cluster has its own
+# Deployments, the Substrate worker pool, image cache and provisioner pods, and the hook Jobs: 14 pod specs; the CNPG Cluster has its own
 # imagePullSecrets (spec level).
-[[ $withsecrets == 16 ]] || fail "imagePullSecrets on $withsecrets objects, want 16 (15 pod specs and the CNPG Cluster); pod specs: $pods"
-[[ $(grep -c -- '- name: regcred$' <<<"$rendered") == 17 ]] || fail "regcred must appear once per object (15 pod specs, the CNPG Cluster and the ServiceAccount of the worker pool), de-duplicated within the list"
+[[ $withsecrets == 15 ]] || fail "imagePullSecrets on $withsecrets objects, want 15 (14 pod specs and the CNPG Cluster); pod specs: $pods"
+[[ $(grep -c -- '- name: regcred$' <<<"$rendered") == 16 ]] || fail "regcred must appear once per object (14 pod specs, the CNPG Cluster and the ServiceAccount of the worker pool), de-duplicated within the list"
 has "pull secrets reach the preflight probe pods" '--probe-image-pull-secrets=regcred,other$' "${pull_args[@]}"
 # The removed top-level list fails the render and names the replacement (issue 1024); it is not silently ignored.
 if res=$(render --set 'imagePullSecrets[0].name=old' 2>&1); then fail "the removed top-level imagePullSecrets must fail the render"

@@ -7,7 +7,7 @@
 - Tags: agentgateway, testing
 
 The load suite measures the gateway under concurrent calls. It compares Koinon's own gateway
-(`koinon-gateway`) with the agentgateway it replaces, with the same calls and the same fake MCP server.
+(`koinon-gateway`) with the agentgateway it replaced (agentgateway is removed, ADR 0132; the numbers below are the 2026-11 baseline), with the same calls and the same fake MCP server.
 It runs in the cloud only. It is not a CI job, and `make test` does not run it.
 
 ## Use this page when

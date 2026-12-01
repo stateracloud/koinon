@@ -57,8 +57,6 @@ func newRestoreEnv(ctx context.Context) restoreEnv {
 	GinkgoHelper()
 	e := restoreEnv{kubectl: os.Getenv("KOINON_E2E_KUBECTL")}
 	Expect(e.kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL (a kubectl bound to the e2e cluster's context)")
-	Expect(installMCPPath(ctx, e.kubectl).koinon).To(BeTrue(),
-		"the restore drill opens a stored credential through koinon-gateway: it needs gateway.mcp.driver=koinon (#1335)")
 	e.c, e.org = storiesSignIn(ctx, "http://"+portForward(ctx, e.kubectl, "svc/koinon-api", "8080"))
 	tok, err := e.c.Tokens.CreateToken(ctx, &tokenv1alpha1.CreateTokenRequest{
 		OrgId: e.org, Name: "restore-drill-" + strconv.FormatInt(time.Now().UnixNano(), 36), Role: authv1alpha1.OrgRole_ORG_ROLE_ADMIN,

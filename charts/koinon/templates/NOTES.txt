@@ -2,7 +2,7 @@
 Koinon {{ .Chart.AppVersion }} is pre-alpha.
 
 Database: {{ .Values.postgres.mode }}{{ if eq .Values.postgres.mode "cnpg" }} (CloudNativePG Cluster {{ include "koinon.pgCluster" . }}){{ end }}
-Gateway:  {{ .Values.gateway.mode }}{{ if eq .Values.gateway.mode "kubernetes" }} (your agentgateway, GatewayClass {{ .Values.gateway.kubernetes.gatewayClassName }}; the reconciler creates Koinon's own Gateway and routes in this namespace){{ else }} (agentgateway installed by this chart){{ end }}
+Gateway:  koinon-gateway (model path {{ include "koinon.componentName" (list . "model-gateway") }}, MCP path {{ include "koinon.componentName" (list . "mcp-gateway") }})
 
 Object names (the backup and restore guide takes the namespace and the release as NS and REL; its commands
 are test/e2e/commands/backup-restore.e1 in the Koinon repository):

@@ -5,23 +5,19 @@ package gatewaytest
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http/httptest"
-	"strconv"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2" //nolint:staticcheck // the Ginkgo DSL is dot-imported, as in every spec file
 	. "github.com/onsi/gomega"    //nolint:staticcheck // see above
-	"google.golang.org/grpc"
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gen/agentgateway/extmcp"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/mcpask"
 	"github.com/stateracloud/koinon/internal/mcpguard"
@@ -33,9 +29,9 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
 
-// RealGuard is koinon-api's real MCP leak guard (internal/mcpguard.Server) on a pgtest Postgres,
-// served as the gateway's ExtMcp processor on the test host, with one org, one agent that has a
-// ready sandbox and a run, and a way to declare the org's MCP servers.
+// RealGuard is the real MCP leak guard (internal/mcpguard) on a pgtest Postgres, as koinon-gateway runs it
+// in its process, with one org, one agent that has a ready sandbox and a run, and a way to declare the
+// org's MCP servers.
 type RealGuard struct {
 	Pool  *pgxpool.Pool
 	Org   pgtype.UUID
@@ -45,8 +41,6 @@ type RealGuard struct {
 
 	svc   *mcpservers.Service
 	ids   map[string]string // server name to ID, for Declare
-	port  int
-	srv   *grpc.Server
 	local *mcpguard.GatewayGuard
 }
 
@@ -55,17 +49,9 @@ func (g *RealGuard) AgentRef() gateway.AgentRef {
 	return gateway.AgentRef{Org: g.Slug, Name: g.Agent.ID.String()}
 }
 
-// Port is the guard's port on the test host.
-func (g *RealGuard) Port() int { return g.port }
-
-// URL is the guard's address for Options.GuardURL, as a gateway reaches it on host.
-func (g *RealGuard) URL(host string) string {
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(g.port))
-}
-
-// Ref is the guard in both forms: the ExtMcp server at host, and the adapter koinon-gateway runs in its
-// process (mcpguard.GatewayGuard) on the same guard and database.
-func (g *RealGuard) Ref(host string) Guard { return Guard{URL: g.URL(host), Local: g.local} }
+// Ref is the guard as koinon-gateway runs it in its process (mcpguard.GatewayGuard), on the same guard and
+// database.
+func (g *RealGuard) Ref() Guard { return Guard{Local: g.local} }
 
 // Target is the gateway target name of the org's server.
 func (g *RealGuard) Target(server string) string { return mcpservers.TargetName(g.Slug, server) }
@@ -155,8 +141,7 @@ func (g *RealGuard) Risk(ctx context.Context) string {
 }
 
 // startRealGuard migrates a fresh database, seeds the org and the agent as internal/mcpguard's own
-// suite does, and serves the guard on every interface (a gateway in a container or a cluster reaches
-// it at Env.Host). It needs Docker; both stop at the end of the current container.
+// suite does, and builds the guard on it. It needs Docker.
 func startRealGuard(ctx context.Context) *RealGuard {
 	GinkgoHelper()
 	testenv.Require(testenv.Docker)
@@ -189,21 +174,14 @@ func startRealGuard(ctx context.Context) *RealGuard {
 	Expect(err).NotTo(HaveOccurred())
 
 	g := &RealGuard{
-		Pool: pool, Org: org, User: user, Slug: slug, Agent: agent, srv: grpc.NewServer(), ids: map[string]string{},
+		Pool: pool, Org: org, User: user, Slug: slug, Agent: agent, ids: map[string]string{},
 		svc: mcpservers.New(pool, secretstoretest.Keyring(), nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}),
 	}
 	guard := mcpguard.New(pool, mcpguard.Options{
 		ByteCap: 64, Approve: mcpask.New(pool, mcpask.Options{}).RequestApproval, OwnTargets: []string{"github", "koinon"},
 	})
-	extmcp.RegisterExtMcpServer(g.srv, mcpguard.NewServer(guard))
 	g.local = mcpguard.NewGatewayGuard(guard, nil)
 	Expect(g.local.Load(ctx)).To(Succeed())
-	l, err := net.Listen("tcp", "0.0.0.0:0") //nolint:gosec,noctx // the kind cluster reaches the test host over the network
-	Expect(err).NotTo(HaveOccurred())
-	_, p, _ := net.SplitHostPort(l.Addr().String())
-	g.port, _ = strconv.Atoi(p)
-	go func() { _ = g.srv.Serve(l) }()
-	DeferCleanup(g.srv.Stop)
 	return g
 }
 

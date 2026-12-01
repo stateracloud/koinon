@@ -91,7 +91,6 @@ expect "" .github/actions/fetch-pinned/action.yml
 # ...but the scripts the Go jobs run, a non-script file of hack/ and an unknown path do.
 expect "go" hack/go-test.sh
 expect "go" hack/golangci-lint.sh
-expect "go" hack/agentgateway-pin.sh
 expect "go" hack/zzz-unknown.txt
 expect "go" some-new-top-level-file
 expect "go" hack/pgserver/main.go
@@ -115,7 +114,6 @@ expect "go generate chartsmoke" api/admin/v1/oapi-codegen.yaml  # oapi-codegen -
 expect "go generate chartsmoke" internal/adminapi/api.gen.go    # oapi-codegen output (checked for drift)
 expect "go generate" third_party/substrate/proto/ateapi.proto   # buf.gen.substrate.yaml input
 expect "go generate" buf.gen.substrate.yaml                      # buf generate --template
-expect "go generate" third_party/agentgateway/proto/ext_mcp.proto # buf.gen.agentgateway.yaml input
 expect "go generate" internal/db/queries/agents.sql # sqlc.yaml queries (not a Go package; store regen turns chartsmoke on)
 expect "go generate chartsmoke harnesses" internal/db/migrations/00001_init.sql # sqlc.yaml schema (store is also built by test/harnesses)
 expect "go generate" sqlc.yaml

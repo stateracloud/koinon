@@ -1,11 +1,6 @@
-# The v0.1.0 Substrate shape: koinon-gateway on the model and MCP paths, because only it checks the
-# actor JWT (issue #1489), and Substrate refuses gateway.mode=kubernetes.
-gateway:
-  mode: standalone
-  model:
-    driver: koinon
-  mcp:
-    driver: koinon
+# SPDX-License-Identifier: Apache-2.0
+# The run-evidence export Job on (#966, ADR 0121): the chart smoke test starts the Job's container
+# with the flags and env the chart sets, so a change in how the export starts fails there.
 postgres:
   cnpg:
     instances: 3

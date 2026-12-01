@@ -16,13 +16,8 @@ execution:
       installerIdentities: [system:admin]
     # The tier of execution.runtimeClassName, the class the reconciler puts on every sandbox (#1245).
     defaultTier: dev
-# Substrate needs koinon-gateway on the model and MCP paths: only it checks the actor JWT (issue #1489).
 gateway:
-  mode: standalone
-  model:
-    driver: koinon
   mcp:
-    driver: koinon
     koinon:
       egress:
         enabled: true

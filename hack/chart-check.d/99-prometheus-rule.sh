@@ -18,10 +18,10 @@ has "stranded alert waits durableStrandedFor" 'for: "20m"$' "${pr[@]}" --set api
 lacks "no durable alert without api.durable.enabled" 'koinon_durable' "${pr[@]}" --set api.durable.enabled=false --show-only templates/prometheusrule.yaml
 
 # The provider key echo alert (ADR 0097 section 15, #1332): only when koinon-gateway serves the model path.
-has "key echo alert with the koinon model driver" 'alert: KoinonModelKeyEcho$' "${pr[@]}" --set gateway.model.driver=koinon --show-only templates/prometheusrule.yaml
-has "key echo alert reads the gateway's counter" 'koinon_gateway_model_key_echo_total\[1h\]' "${pr[@]}" --set gateway.model.driver=koinon --show-only templates/prometheusrule.yaml
+has "key echo alert with the koinon model driver" 'alert: KoinonModelKeyEcho$' "${pr[@]}" --show-only templates/prometheusrule.yaml
+has "key echo alert reads the gateway's counter" 'koinon_gateway_model_key_echo_total\[1h\]' "${pr[@]}" --show-only templates/prometheusrule.yaml
 # The alert needs the series: with the koinon model driver, the monitor scrapes the model-gateway stats port.
-sm=(--set metrics.serviceMonitor.enabled=true --api-versions monitoring.coreos.com/v1/ServiceMonitor --set gateway.model.driver=koinon --show-only templates/metrics.yaml)
+sm=(--set metrics.serviceMonitor.enabled=true --api-versions monitoring.coreos.com/v1/ServiceMonitor --show-only templates/metrics.yaml)
 has "ServiceMonitor for the model gateway" 'name: koinon-model-gateway$' "${sm[@]}"
 has "model gateway monitor selects its component" 'app.kubernetes.io/component: model-gateway$' "${sm[@]}"
 

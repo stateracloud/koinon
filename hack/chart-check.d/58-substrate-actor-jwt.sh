@@ -6,8 +6,8 @@
 # no Ed25519 key, and only atenet-egress reaches the egress port.
 # Sourced in order by hack/chart-check.sh; it uses that script's helpers and wsub and docof of 44-substrate-worker.sh.
 
-aj=("${wsub[@]}" --set gateway.mcp.driver=koinon --set gateway.mcp.koinon.egress.enabled=true)
-aj_os=(--set gateway.mcp.driver=koinon --set gateway.mcp.koinon.egress.enabled=true)
+aj=("${wsub[@]}" --set gateway.mcp.koinon.egress.enabled=true)
+aj_os=( --set gateway.mcp.koinon.egress.enabled=true)
 aj_gw=(--show-only templates/gateway-koinon-mcp.yaml)
 aj_np=(--show-only templates/networkpolicy.yaml)
 # The full render goes to kubeconform and chartlint with the ci values files: no ci values file, because the chart
@@ -91,12 +91,6 @@ lacks "substrate without the listener: no egress listener flag" '--egress-addr' 
 env_is KOINON_GATEWAY_URL '"http://koinon-model-gateway.koinon.svc.cluster.local:8080"' "${wsub[@]}"
 has "substrate: the reconciler gets the model listener" '^      modelUrl: http://koinon-model-gateway.koinon.svc.cluster.local:8080$' "${wsub[@]}" --show-only templates/config.yaml
 env_is KOINON_GATEWAY_URL '"http://gw.example.test:8080"' "${wsub[@]}" --set agentd.gatewayURL=http://gw.example.test:8080
-for drv in gateway.model.driver gateway.mcp.driver; do
-	if render "${wsub[@]}" --set "$drv=agentgateway" >/dev/null 2>"$out/aj.err"; then
-		fail "substrate: $drv=agentgateway must not render (issue #1489)"
-	fi
-	grep -Fq "needs $drv=koinon" "$out/aj.err" || fail "substrate: the error must name $drv=koinon"
-done
 for listener in koinon-mcp-gateway:mcp koinon-model-gateway:model; do
 	pol=$(render "${wsub[@]}" "${aj_np[@]}" | docof "name: ${listener%%:*}\n")
 	egr=$(awk '/^  egress:$/{p=1; next} /^  ingress:$/{p=0} p' <<<"$pol")

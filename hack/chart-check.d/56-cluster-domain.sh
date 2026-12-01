@@ -19,6 +19,6 @@ n=$(cluster_domain_pods --set clusterDomain=corp.example)
 n=$(render --show-only templates/deployments.yaml --set clusterDomain=corp.example | grep -Fc -- 'KOINON_CLUSTER_DOMAIN' || true)
 [ "$n" = 2 ] || fail "KOINON_CLUSTER_DOMAIN is set in $n pods, want only api and reconciler"
 # The same value still builds the chart's own full Service names.
-has "clusterDomain builds the gateway's full name" 'koinon-gateway\.koinon\.svc\.corp\.example' --set clusterDomain=corp.example
+has "clusterDomain builds the model gateway's full name" 'koinon-model-gateway\.koinon\.svc\.corp\.example' --set clusterDomain=corp.example
 # The schema refuses an empty value, so the binaries never see one from the chart.
 if render --set clusterDomain= >/dev/null 2>&1; then fail "an empty clusterDomain must not render"; fi

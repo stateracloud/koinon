@@ -15,13 +15,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
 )
 
 // ExporterOptions configures an [Exporter].
 type ExporterOptions struct {
 	// URL is the base URL of koinon-api's internal listener, the one that serves the OTLP receiver and
-	// the State stream. The exporter posts to URL + agentgateway.LogsPath.
+	// the State stream. The exporter posts to URL + LogsPath.
 	URL string
 	// Token returns the bearer token of that listener, read afresh for every export so a rotated
 	// token takes effect without a restart.
@@ -189,7 +188,7 @@ func (e *Exporter) post(ctx context.Context, batch []gateway.UsageRecord) error 
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.o.URL+agentgateway.LogsPath, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.o.URL+LogsPath, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

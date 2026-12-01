@@ -13,7 +13,7 @@ Run it in a short window with a hard spend limit, locally, never from CI.
 ## What the three stories measure
 
 All three use the RT fixtures (`test/fixtures/rt1/README.md`): synthetic MCP servers behind
-agentgateway, with planted anomalies, so the result can be checked.
+koinon-gateway, with planted anomalies, so the result can be checked.
 
 | Story | What the agent does | What it shows |
 | --- | --- | --- |

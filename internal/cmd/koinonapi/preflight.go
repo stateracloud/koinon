@@ -64,12 +64,8 @@ func (c *preflightConfig) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.kubeContext, "context", "", "kubeconfig context; empty uses the kubeconfig's current context (needs --kubeconfig)")
 	fs.StringVar(&c.namespace, "namespace", "", "release namespace, where the NetworkPolicy probe pods run")
 	fs.DurationVar(&c.timeout, "call-timeout", 15*time.Second, "timeout of each Kubernetes API call")
-	c.check.PostgresMode, c.check.GatewayMode = project.PostgresCNPG, project.GatewayStandalone
+	c.check.PostgresMode = project.PostgresCNPG
 	fs.Var(&c.check.PostgresMode, "postgres-mode", "postgres.mode: cnpg or external")
-	fs.Var(&c.check.GatewayMode, "gateway-mode", "gateway.mode: standalone or kubernetes")
-	fs.StringVar(&c.check.GatewayClassName, "gateway-class", "agentgateway", "GatewayClass of agentgateway in kubernetes mode")
-	fs.StringVar(&c.check.AgentgatewayNamespace, "agentgateway-namespace", "agentgateway-system", "namespace of agentgateway's controller (kubernetes mode)")
-	fs.StringVar(&c.check.AgentgatewayController, "agentgateway-controller", "agentgateway", "Deployment of agentgateway's controller (kubernetes mode)")
 	fs.StringVar(&c.substrateNamespace, "substrate-namespace", "ate-system", "namespace of Agent Substrate")
 	fs.StringVar(&c.substrateWorkerNamespace, "substrate-worker-namespace", "ate-workers", "namespace of the WorkerPools (execution.substrate.workerNamespace)")
 	fs.StringVar(&c.substrateProbeNamespace, "substrate-probe-namespace", preflight.DefaultSubstrateProbeNamespace,

@@ -15,28 +15,20 @@ import (
 
 // The open-call ledger (#254, ADR 0097 step 1: a reply the guard never saw sets both legs).
 //
-// agentgateway v1.7.0 asks the guard about a tools/call and its successful result only: a JSON-RPC
-// error reply, and a call the gateway or the server cut short, reach the agent unseen, and an error
-// can carry what a result would have (a server's error text quoting the private record). So the
-// guard opens a call when it passes one whose result would set a leg, and closes it when it records
-// that result (CheckResult). While a call is open the session's decisions take both legs
+// koinon-gateway hands the guard every message of a call, and fingerprints a JSON-RPC error reply
+// like a result (GatewayGuard.Inspect). What the guard cannot see is a call that the gateway or the
+// server cuts short: no reply reaches it, and the agent may still have a result's content (or a
+// server's error text quoting the private record) by another path. So the guard opens a call when
+// it passes one whose result would set a leg, and closes it when it records a reply
+// (CheckResult). While a call is open the session's decisions take both legs
 // (ReasonReplyUnseen: a person decides, never a Decider); once it is older than UnseenAfter, both
 // legs are recorded on the session for good and the call goes.
 //
 // What it covers: servers that end a call honestly, in one result or one error, and calls the
-// gateway or the server cut. A result is matched to its call by target and tool, the oldest open
-// call first: agentgateway v1.7.0 gives the guard no JSON-RPC id, and it runs the response hook on
-// every response on the call's stream, whatever its id, and keeps relaying after the terminal
-// message (agentgateway#4245, handler.rs wrap_with_guardrails and into_sse_stream). So a hostile
-// server that sends an error for the call and then a response of its own, with any id, closes the
-// call: the guard sees the stray response, never the error. Koinon cannot close that alone.
-//
-// Not covered: that server; notifications on a call's stream; anything else on a stream that ends
-// in a guarded result. The guard cannot tell they happened; the gateway of ADR 0097 step 2 (v0.2)
-// hands it every message. Behind agentgateway, server-initiated requests are left to the client;
-// koinon-gateway, the default MCP driver, refuses sampling and elicitation itself and answers
-// roots/list (internal/mcpgateway, #269). A reply of a method the guard has no
-// reading for is not a gap of this kind: CheckUnseen takes both legs for it.
+// gateway or the server cut. A reply is matched to its call by target and tool, the oldest open
+// call first. koinon-gateway refuses sampling
+// and elicitation itself and answers roots/list (internal/mcpgateway, #269). A reply of a method
+// the guard has no reading for is not a gap of this kind: CheckUnseen takes both legs for it.
 
 // The turn mark (#1057). A model that calls two tools in one turn has the reply of neither when it
 // makes the second call, so the reply of the first cannot be in the second call's arguments, and

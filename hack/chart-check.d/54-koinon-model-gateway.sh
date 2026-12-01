@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # shellcheck shell=bash disable=SC2154,SC2046,SC2206,SC2015
-# Chart assertions: koinon-gateway, the model path (ADR 0097 step 2, issue #279).
+# Chart assertions: koinon-gateway, the model path (ADR 0097, issue #279).
 # Sourced in order by hack/chart-check.sh; it uses that script's helpers (render, has, lacks, ...).
 
-model=(--set gateway.model.driver=koinon)
+model=()
 model_only=(--show-only templates/gateway-koinon-model.yaml)
 
-# Default: koinon-gateway serves the model path (the only driver with Substrate, issue #1489).
-has "model gateway pods by default" 'component: model-gateway'
+has "model gateway pods render by default" 'component: model-gateway'
 
 has "model gateway runs two replicas" '^  replicas: 2$' "${model[@]}" "${model_only[@]}"
 has "model gateway rollout keeps every pod until the new one is ready" 'maxUnavailable: 0$' "${model[@]}" "${model_only[@]}"
@@ -47,10 +46,3 @@ grep -q 'component: model-gateway$' <<<"$model_api_np" || fail "the State stream
 model_np=$(netpol_doc koinon-model-gateway "${model[@]}")
 [ -n "$model_np" ] || fail "model gateway has no NetworkPolicy of its own"
 grep -q '10.0.0.0/8' <<<"$model_np" || fail "model gateway egress does not carve out the private ranges"
-
-if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway >/dev/null 2>&1; then
-  fail "gateway.mode=kubernetes renders"
-fi
-if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true --set gateway.model.driver=other >/dev/null 2>&1; then
-  fail "gateway.model.driver accepts an unknown driver"
-fi

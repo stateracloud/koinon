@@ -6,7 +6,7 @@
 # WorkerPool. Sourced in order by
 # hack/chart-check.sh; it uses that script's helpers (render, has, lacks, ...).
 
-wsub=(--set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
+wsub=(--set execution.substrate.controlAddress=api.ate-system.svc:443
 	--set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 --set execution.substrate.tokenAudience=ateapi
 	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev 
 	# The operator image source paths below; the default in-cluster cache has its own file (45-substrate-imagecache.sh).

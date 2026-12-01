@@ -5,7 +5,7 @@ postgres.mode=cnpg: a CloudNativePG Cluster with least-privilege roles (ADR 0003
 - koinon_app (NOLOGIN) receives DML on everything koinon_migrate creates;
 - koinon_api, koinon_reconciler and koinon_agentd log in and inherit koinon_app;
 - koinon_gateway (NOLOGIN) is the group role of koinon-gateway's leak guard (ADR 0097 decision 5), and
-  koinon_mcpgateway logs in and inherits koinon_gateway only (gateway.mcp.driver=koinon).
+  koinon_mcpgateway logs in and inherits koinon_gateway only.
 The role Secrets are not rendered: the ensure-secrets hook Job creates the missing ones with a
 random password, or postgres.cnpg.existingSecrets names your own (templates/ensure-secrets.yaml). TLS is required for every TCP connection;
 clients verify the server against the cluster CA.
@@ -95,7 +95,6 @@ spec:
         passwordSecret:
           name: {{ include "koinon.pgSecret" (list $ $role) }}
       {{- end }}
-      {{- if include "koinon.mcpKoinon" . }}
       {{- /* koinon-gateway's own login: a member of the gateway group role and of nothing else. It is not
              in koinon_app, so it has no DML on tables outside its grants. */}}
       - name: {{ include "koinon.pgRole" "mcpgateway" }}
@@ -105,7 +104,6 @@ spec:
         inRoles: [koinon_gateway]
         passwordSecret:
           name: {{ include "koinon.pgSecret" (list . "mcpgateway") }}
-      {{- end }}
       {{- if include "koinon.gwKey" . }}
       {{- /* The gateway key lifecycle logins: each a member of its own group role and of nothing else. */}}
       {{- range $pair := list (list "gwkeyadmin" "koinon_gateway_key_admin") (list "reseal" "koinon_gateway_reseal") }}

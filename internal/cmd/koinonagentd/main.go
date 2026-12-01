@@ -89,9 +89,9 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.pool.SavedWorkURL, "saved-work-url", "",
 		"koinon-api's tools listener, where the uncommitted work of a stuck sandbox is posted to be sealed (ADR 0054); empty: not saved")
 	fs.StringVar(&c.pool.GatewayURL, "gateway-url", "",
-		"agentgateway's base URL as sandboxes reach it; harnesses get <url>/v1, and <url>/mcp unless --agent-mcp-url is set")
+		"koinon-gateway's model base URL as sandboxes reach it; harnesses get <url>/v1, and <url>/mcp unless --agent-mcp-url is set")
 	fs.StringVar(&c.pool.MCPURL, "agent-mcp-url", "",
-		"the MCP URL harnesses get, as sandboxes reach it (koinon-gateway's /mcp with gateway.mcp.driver=koinon); empty: <gateway-url>/mcp")
+		"the MCP URL harnesses get, as sandboxes reach it (koinon-gateway's /mcp); empty: <gateway-url>/mcp")
 	fs.StringVar(&c.pool.EgressURL, "egress-url", "",
 		"the gateway's egress listener as sandboxes reach it (for example http://koinon-mcp-gateway.koinon.svc:8081); git of runs on a code-host connection goes to <url>/egress/<host>/; empty: git uses the driver's egress. It must be http: the egress layer outside the guest adds the actor token")
 	fs.StringVar(&c.pool.DefaultModel, "default-model", "", "model of agents that name none")

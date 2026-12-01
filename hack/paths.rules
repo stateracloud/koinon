@@ -69,9 +69,9 @@ except go ^hack/testdata/ci-fail/
 except go ^hack/testdata/ci-timing/
 except go ^hack/chart-check\.d/
 # The scripts the Go jobs run or the Go tests execute: go-test.sh and what it starts, the lint
-# wrapper, the agentgateway pin (go-test pulls the image), the compat fixture recorder
+# wrapper, the compat fixture recorder
 # (internal/compat) and harness-tag.sh (test/harnesses).
-keep go ^hack/(go-test|go-test-host|golangci-lint|agentgateway-pin|record-compat-fixtures|harness-tag)\.sh$
+keep go ^hack/(go-test|go-test-host|golangci-lint|record-compat-fixtures|harness-tag)\.sh$
 keep go \.go$
 # The flavor licence notices: test/harnesses compares the notice file with the Dockerfile pins, and
 # the generator script is its documented source (#63).
@@ -150,11 +150,11 @@ job web ^hack/(playwright-image\.env|playwright-image\.sh)$
 
 # --- generate: every input and output of `make generate` ------------------------------------------
 # hack/ci-changes-test.sh derives them from the Makefile and the generator configs and fails when
-# one is missing here: the protos and the vendored Substrate and agentgateway protos, the OpenAPI
+# one is missing here: the protos and the vendored Substrate protos, the OpenAPI
 # spec and its config, the sqlc inputs, the buf and sqlc configs, protoc-gen-es (web/package.json,
 # its lockfile) and the outputs.
 # hack/generate.sh is the body of `make generate` (#349): a wrapper-only edit must still run the job.
-job generate ^(api/proto/|third_party/substrate/proto/|third_party/agentgateway/proto/|api/admin/v1/(openapi|oapi-codegen)\.yaml$|internal/adminapi/api\.gen\.go$|internal/db/(queries|migrations|store)/|internal/audit/internal/auditstore/|sqlc\.yaml|buf\.|internal/gen/|web/src/gen/|docs/reference/proto/|cmd/protoc-gen-koinon-doc/|web/package\.json$|web/pnpm-lock\.yaml$|hack/generate\.sh$|hack/buf\.sh$|hack/tools/buf/|hack/cmd/generatecheck/)
+job generate ^(api/proto/|third_party/substrate/proto/|api/admin/v1/(openapi|oapi-codegen)\.yaml$|internal/adminapi/api\.gen\.go$|internal/db/(queries|migrations|store)/|internal/audit/internal/auditstore/|sqlc\.yaml|buf\.|internal/gen/|web/src/gen/|docs/reference/proto/|cmd/protoc-gen-koinon-doc/|web/package\.json$|web/pnpm-lock\.yaml$|hack/generate\.sh$|hack/buf\.sh$|hack/tools/buf/|hack/cmd/generatecheck/)
 
 # --- chart: chart-check.sh sources hack/versions.env and every hack/chart-check.d/*.sh -----------
 job chart ^(charts/|hack/chart-check\.sh|hack/chart-check\.d/|hack/chartlint/|hack/cmd/vapcheck/|hack/cmd/chartdigest/|hack/versions\.env$)
@@ -264,8 +264,6 @@ script-check - inputs=hack/notes-expiry-test.sh,hack/notes-expiry.sh hack/notes-
 script-check - inputs=hack/old-issue-refs-lint-test.sh,hack/old-issue-refs-lint.sh hack/old-issue-refs-lint-test.sh
 script-check - inputs=guard hack/old-issue-refs-lint.sh
 script-check - inputs=guard hack/agentsmd-lint.sh
-script-check - inputs=hack/agentgateway-pin-test.sh,hack/agentgateway-pin.sh hack/agentgateway-pin-test.sh
-script-check - inputs=guard hack/agentgateway-pin.sh --check
 script-check - inputs=guard hack/golangci-lint-test.sh
 script-check - inputs=hack/adr-lint.sh,hack/gate-reuse-lib.sh,hack/paths-lib.sh,hack/paths.rules,hack/preflight-stop-test.sh,hack/preflight.sh,hack/versions.env hack/preflight-stop-test.sh
 script-check - inputs=hack/e2e-decide-test.sh,hack/e2e-decide.sh hack/e2e-decide-test.sh
