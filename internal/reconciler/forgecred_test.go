@@ -326,11 +326,16 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 				}
 			})
 			Expect(r.ReconcileAll(ctx)).To(Succeed())
-			hosts := []string{}
+			hosts, blocks := []string{}, []string{}
 			for _, rt := range envRoutes(agent) {
+				if rt.Block {
+					blocks = append(blocks, rt.Host+rt.HostPattern)
+					continue
+				}
 				hosts = append(hosts, rt.Host+rt.HostPattern)
 			}
-			Expect(hosts).To(ConsistOf("*"))
+			Expect(hosts).To(ConsistOf("*"), "the blocked exact host has no allow route")
+			Expect(blocks).To(ConsistOf("pypi.org"), "and a block route that refuses it before *")
 		})
 
 		It("closes the patterns, and only them, on a row the policy never saw", func(ctx SpecContext) {

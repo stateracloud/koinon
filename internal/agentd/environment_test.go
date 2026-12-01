@@ -21,11 +21,12 @@ import (
 var _ = Describe("the agent environment in the sandbox", func() {
 	const egress = "https://gw.koinon.svc:8443"
 
-	// managers leaves out mise's URL rules, which every host pattern adds.
+	// managers leaves out mise's URL rules and the agent's own egress base and header, which every host
+	// pattern adds.
 	managers := func(vs []string) []string {
 		out := []string{}
 		for _, v := range vs {
-			if !strings.HasPrefix(v, "MISE_URL_REPLACEMENTS=") {
+			if !strings.HasPrefix(v, "MISE_URL_REPLACEMENTS=") && !strings.HasPrefix(v, "KOINON_EGRESS_") {
 				out = append(out, v)
 			}
 		}
@@ -76,7 +77,14 @@ var _ = Describe("the agent environment in the sandbox", func() {
 		Expect(managers(agentd.PackageEnv(egress, []string{"*.golang.org"}))).To(ConsistOf(
 			"GOPROXY=https://gw.koinon.svc:8443/egress/proxy.golang.org,off",
 			"GOSUMDB=sum.golang.org https://gw.koinon.svc:8443/egress/sum.golang.org"))
-		Expect(agentd.PackageEnv(egress, []string{"*"})).To(HaveLen(6))
+		Expect(agentd.PackageEnv(egress, []string{"*"})).To(HaveLen(8))
+	})
+
+	It("gives the agent's own HTTP clients the egress base and the public placeholder header, for any host", func() {
+		Expect(agentd.PackageEnv(egress, []string{"example.org"})).To(ContainElements(
+			"KOINON_EGRESS_URL=https://gw.koinon.svc:8443/egress/",
+			"KOINON_EGRESS_HEADER=Koinon-Actor-Token: koinon-actor-placeholder"))
+		Expect(agentd.PackageEnv(egress, nil)).To(BeEmpty(), "no host, no egress settings")
 	})
 
 	It("sets nothing without an egress URL", func() {

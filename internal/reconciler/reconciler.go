@@ -513,6 +513,9 @@ type work struct {
 	tools []gateway.ToolGrant
 	// egress are the org egress routes of an active agent (egressroutes.go).
 	egress []route.Route
+	// environmentRoutes says egress holds route(s) of the agent's environment spec (ADR 0129): the sandbox
+	// then needs the gateway's egress listener, with or without a code-host grant.
+	environmentRoutes bool
 	// forge is the sealed code-host credential that egress names, and forgeFile its envelope; nil
 	// when the agent has none.
 	forge     *gatewayplan.ForgeCredential
@@ -1601,8 +1604,10 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	// before this pass creates or starts the sandbox, and the driver applies it in place: a changed grant
 	// never replaces the sandbox, and a removed one takes the listener away at once (within the data plane's
 	// policy cache TTL). It is not in spec or
-	// hash for that reason.
-	access := execution.GatewayAccess{CodeHostEgress: hasRead && r.cfg.Egress != nil}
+	// hash for that reason. An agent with environment routes (ADR 0129: an approved host, a preset or "*")
+	// needs the listener too: its package managers and its HTTP clients reach those hosts through it. A
+	// revoked entry takes the route away in the gateway at once, and the listener with the last one.
+	access := execution.GatewayAccess{CodeHostEgress: (hasRead || w.environmentRoutes) && r.cfg.Egress != nil}
 	if s := execution.GatewayAccessSetterOf(r.backend); s != nil {
 		if err := s.SetGatewayAccess(ctx, ws, names.Sandbox, access); err != nil {
 			return err

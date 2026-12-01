@@ -68,5 +68,6 @@ func (r *Reconciler) withEnvironmentRoutes(ctx context.Context, w *work, egress 
 		r.log.Error("the agent's environment routes do not fit its other routes; they fail closed", "org", w.org.Slug, "agent", agentRef(w.org, w.agent.ID).Name, "err", err)
 		return egress
 	}
+	w.environmentRoutes = true
 	return out
 }

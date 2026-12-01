@@ -249,6 +249,31 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		Expect(cl.State(ws, forgeActor)).To(Equal(ateapiv1.ActorState_ACTOR_STATE_RUNNING))
 	})
 
+	// ADR 0129, issue #616: an agent with an environment route reaches the egress listener without a
+	// code-host grant (its package managers and HTTP clients use it), and loses it in place with the last route.
+	It("gives the egress listener to an agent with an active environment host, and takes it away when revoked", func(ctx SpecContext) {
+		gw, egressPort := fakeate.GatewayHost, fakeate.EgressPort
+		agent := newAgent(ctx, org, user)
+		pass(ctx)
+		actor := actorOf(ctx, agent.ID)
+		Eventually(func() ateapiv1.ActorState { return cl.State(ws, actor) }).Should(Equal(ateapiv1.ActorState_ACTOR_STATE_RUNNING))
+		Expect(cl.EgressAllowed(ws, actor, gw, egressPort)).To(BeFalse(), "no environment route yet")
+
+		entry, err := q.InsertAgentEnvironmentEntry(ctx, store.InsertAgentEnvironmentEntryParams{
+			OrgID: org, AgentID: agent.ID, Kind: "network", Source: "operator", State: "active", Value: []byte(`{"host":"pypi.org"}`), Scope: "agent",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		creates := cl.Calls("CreateActor")
+		pass(ctx)
+		Expect(cl.EgressAllowed(ws, actor, gw, egressPort)).To(BeTrue(), "an active environment host opens the listener")
+
+		_, err = q.RevokeAgentEnvironmentEntry(ctx, store.RevokeAgentEnvironmentEntryParams{OrgID: org, ID: entry.ID, DecidedBy: user, DecisionReason: "test"})
+		Expect(err).NotTo(HaveOccurred())
+		pass(ctx)
+		Expect(cl.EgressAllowed(ws, actor, gw, egressPort)).To(BeFalse(), "the last route revoked closes it again")
+		Expect(cl.Calls("CreateActor")).To(Equal(creates), "the access is not part of the sandbox spec")
+	})
+
 	It("recreates nothing on later passes", func(ctx SpecContext) {
 		agent := newAgent(ctx, org, user)
 		pass(ctx)

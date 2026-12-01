@@ -190,8 +190,15 @@ policy of the sandbox allows only Koinon's gateway listeners
     **Open:** these clients send no actor token header. On OpenShell only git carries the token (its token
     file is a git configuration, ADR 0120 interim of 2026-11-26), so pip, uv, npm, mise and a plain web fetch
     reach the gateway without an identity and get `no_token`. On Agent Substrate the egress hop outside the
-    guest must add the header when the client sent none (#1386). Until one of these holds, the manager
-    settings above are correct but the downloads are refused; see the follow-ups.
+    guest replaces the actor token placeholder, but only in a header that the request already carries (#1386).
+    Update of 2026-12-01 (#616): a sandbox gets the gateway's egress listener when its agent has environment
+    routes, not only when it has a code-host grant. The agent daemon sets `KOINON_EGRESS_URL` (the
+    `/egress/` base) and `KOINON_EGRESS_HEADER` (the token header with the public placeholder, not a secret)
+    when the agent has a host, so the agent's own HTTP clients (curl, a script) send the header and reach
+    an allowed host. pip, uv and mise cannot add a custom header; they can only send `Authorization` from
+    the userinfo of the index URL. Their downloads wait for the gateway to read the actor token from an
+    `Authorization` bearer and for the egress hop to replace the placeholder there (#1086). Until then the
+    manager settings above are correct but those downloads are refused; see the follow-ups.
 
 ### Amendments to earlier ADRs
 
@@ -228,9 +235,10 @@ policy of the sandbox allows only Koinon's gateway listeners
 - Negative: a glob route needs a match rule at the gateway that an exact map lookup did not need (a linear
   scan of the agent's routes, which are few).
 - Negative: the package managers and a plain web fetch send no actor token header by themselves (decision 14,
-  open). The index links of pip are solved by the gateway's rewrite; the identity of a non-git client is not.
+  open). The index links of pip are solved by the gateway's rewrite, and a plain web fetch sends
+  `KOINON_EGRESS_HEADER`; the identity of a client that can send only `Authorization` is not solved (#1086).
 - Follow-ups: the full UI pass (#1594); a per-path block list on a pattern route (decision 12); promotion of a
-  spec to a template; the actor identity of a non-git client through the gateway (decision 14, with #1386).
+  spec to a template; the actor identity of a client that can send only `Authorization` (pip, uv, mise; decision 14, #1086).
 
 ## Open questions
 

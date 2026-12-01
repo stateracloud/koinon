@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/stateracloud/koinon/internal/agentenv"
+	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 )
 
 // The agent's environment in the sandbox (ADR 0129 decision 7, issue #616). The record of the spec is the
@@ -134,6 +136,13 @@ func packageEnv(egressURL string, hosts []string) []string {
 	}
 	base := strings.TrimRight(egressURL, "/") + "/egress/"
 	var out []string
+	if len(hosts) > 0 {
+		// The agent's own HTTP clients (curl, a script) reach an allowed host at <base><host>/<path>, with
+		// this header: the public placeholder, which the egress layer outside the guest replaces with the
+		// actor's token (ADR 0120, amendment of issue #1386). Without the header the gateway refuses with
+		// no_token. Neither value is secret.
+		out = append(out, "KOINON_EGRESS_URL="+base, "KOINON_EGRESS_HEADER="+codehost.ActorTokenHeader+": "+actortoken.Placeholder)
+	}
 	if reaches(hosts, "pypi.org") {
 		out = append(out, "PIP_INDEX_URL="+base+"pypi.org/simple", "UV_DEFAULT_INDEX="+base+"pypi.org/simple")
 	}
