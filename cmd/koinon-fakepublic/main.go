@@ -106,8 +106,10 @@ func main() {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !strings.HasPrefix(r.URL.Path, "/_fake/") {
 				mu.Lock()
-				log = append(log, seen{Method: r.Method, Path: r.URL.Path,
-					Authorization: r.Header.Get("Authorization") != "", ActorToken: r.Header.Get("Koinon-Actor-Token") != ""})
+				log = append(log, seen{
+					Method: r.Method, Path: r.URL.Path,
+					Authorization: r.Header.Get("Authorization") != "", ActorToken: r.Header.Get("Koinon-Actor-Token") != "",
+				})
 				mu.Unlock()
 				slog.Info("request", "method", r.Method, "path", r.URL.Path)
 			}
