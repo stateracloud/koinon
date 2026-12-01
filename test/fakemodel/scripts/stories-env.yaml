@@ -240,12 +240,25 @@ turns:
       - name: bash
         arguments:
           command: |
-            for i in $(seq 15); do
-              out=$(curl -sS -i --max-time 30 -H "$KOINON_EGRESS_HEADER" "${KOINON_EGRESS_URL}public.koinon-e2e.example/page" 2>&1)
-              case $out in *koinon-e2e-public-page*) break ;; esac
-              sleep 3
-            done
-            printf '%s\n' "$out"
+            python3 - 2>&1 <<'PY'
+            import os, time, urllib.error, urllib.request
+            base = os.environ["KOINON_EGRESS_URL"]
+            name, value = os.environ["KOINON_EGRESS_HEADER"].split(": ", 1)
+            req = urllib.request.Request(base + "public.koinon-e2e.example/page", headers={name: value})
+            marker = "koinon-e2e-" + "public-page"
+            for attempt in range(15):
+                try:
+                    body = urllib.request.urlopen(req, timeout=30).read().decode()
+                    if marker in body:
+                        print("page", marker)
+                        break
+                    print("status 200 without the page marker", flush=True)
+                except urllib.error.HTTPError as e:
+                    print("status", e.code, "refusal:", e.headers.get("Koinon-Egress-Refusal"), flush=True)
+                except urllib.error.URLError as e:
+                    print("URLError", e.reason, flush=True)
+                time.sleep(3)
+            PY
           description: Fetch a page of a public host through the egress gateway
     usage:
       inputTokens: 1300
