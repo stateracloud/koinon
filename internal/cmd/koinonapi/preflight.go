@@ -26,22 +26,18 @@ import (
 )
 
 type preflightConfig struct {
-	kubeconfig       string
-	kubeContext      string
-	namespace        string
-	timeout          time.Duration
-	check            preflight.Config
-	tlsDir           string
-	supervisorImages string
+	kubeconfig  string
+	kubeContext string
+	namespace   string
+	timeout     time.Duration
+	check       preflight.Config
 
-	seccompProbe     bool
 	probeImage       string
 	probePullSecrets string
 	probeTimeout     time.Duration
 	probeNamePrefix  string
 	probeInstance    string
 
-	driver                   string
 	substratePools           []string
 	substrateNodeSelector    []string
 	substrateVMTier          bool
@@ -66,29 +62,14 @@ type preflightConfig struct {
 func (c *preflightConfig) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig file; empty uses the in-cluster config")
 	fs.StringVar(&c.kubeContext, "context", "", "kubeconfig context; empty uses the kubeconfig's current context (needs --kubeconfig)")
-	fs.StringVar(&c.namespace, "namespace", "", "release namespace, where the seccomp probe pod runs")
-	fs.DurationVar(&c.timeout, "call-timeout", 15*time.Second, "timeout of each Kubernetes API and gateway call")
+	fs.StringVar(&c.namespace, "namespace", "", "release namespace, where the NetworkPolicy probe pods run")
+	fs.DurationVar(&c.timeout, "call-timeout", 15*time.Second, "timeout of each Kubernetes API call")
 	c.check.PostgresMode, c.check.GatewayMode = project.PostgresCNPG, project.GatewayStandalone
 	fs.Var(&c.check.PostgresMode, "postgres-mode", "postgres.mode: cnpg or external")
 	fs.Var(&c.check.GatewayMode, "gateway-mode", "gateway.mode: standalone or kubernetes")
 	fs.StringVar(&c.check.GatewayClassName, "gateway-class", "agentgateway", "GatewayClass of agentgateway in kubernetes mode")
-	fs.StringVar(&c.check.RuntimeClassName, "runtime-class", "kata", "sandbox RuntimeClass")
-	fs.StringVar(&c.check.OpenShellAddress, "openshell-address", "", "OpenShell gateway host:port")
-	fs.StringVar(&c.tlsDir, "openshell-tls-dir", "", "directory with the OpenShell client tls.crt, tls.key and ca.crt; empty is plaintext")
-	fs.StringVar(&c.check.AgentSandboxNamespace, "agent-sandbox-namespace", "agent-sandbox-system", "namespace of the Agent Sandbox controller")
-	fs.StringVar(&c.check.AgentSandboxController, "agent-sandbox-controller", "agent-sandbox-controller", "Deployment of the Agent Sandbox controller")
 	fs.StringVar(&c.check.AgentgatewayNamespace, "agentgateway-namespace", "agentgateway-system", "namespace of agentgateway's controller (kubernetes mode)")
 	fs.StringVar(&c.check.AgentgatewayController, "agentgateway-controller", "agentgateway", "Deployment of agentgateway's controller (kubernetes mode)")
-	fs.StringVar(&c.check.OpenShellConfigNamespace, "openshell-config-namespace", "openshell", "namespace of OpenShell's gateway ConfigMap")
-	fs.StringVar(&c.check.OpenShellConfigMap, "openshell-config-map", "", "OpenShell's gateway ConfigMap (<fullname>-config); empty skips the sandbox image checks")
-	fs.StringVar(&c.check.OpenShellWorkload, "openshell-workload", "", "OpenShell gateway StatefulSet (or Deployment), read for OPENSHELL_K8S_SA_TOKEN_TTL_SECS")
-	fs.BoolVar(&c.check.ExpectSandboxPullSecrets, "expect-sandbox-pull-secrets", false, "the release pulls with credentials or through a mirror: warn when the OpenShell gateway has no sandbox pull secrets")
-	fs.StringVar(&c.check.OpenShellGatewayID, "openshell-gateway-id", "", "openshell.gatewayId: warn when it differs from the OpenShell gateway's gateway_id (the sandbox observer's namespaces)")
-	fs.BoolVar(&c.check.SandboxPolicyScopedToGateway, "sandbox-policy-scoped-to-gateway", false, "the sandbox admission policies bind by openshell.gatewayId: fail when it differs from the OpenShell gateway's gateway_id")
-	fs.BoolVar(&c.check.SandboxObserverDisabled, "sandbox-observer-disabled", false, "sandboxObserver.enabled is false: warn that pull failures will show an unknown cause")
-	fs.StringVar(&c.supervisorImages, "supervisor-images", "", "comma-separated sandboxPolicy.supervisorImages: warn when the OpenShell gateway's supervisor image is not one of them")
-	fs.IntVar(&c.check.SupervisorTokenMaxSeconds, "supervisor-token-max-seconds", 0, "sandboxPolicy.supervisorTokenMaxSeconds: fail when the OpenShell gateway's supervisor token lifetime is above it")
-	fs.StringVar(&c.driver, "driver", cli.DriverSubstrate, "execution.driver: openshell or substrate (substrate replaces the OpenShell and Agent Sandbox checks)")
 	fs.StringVar(&c.substrateNamespace, "substrate-namespace", "ate-system", "namespace of Agent Substrate")
 	fs.StringVar(&c.substrateWorkerNamespace, "substrate-worker-namespace", "ate-workers", "namespace of the WorkerPools (execution.substrate.workerNamespace)")
 	fs.StringVar(&c.substrateProbeNamespace, "substrate-probe-namespace", preflight.DefaultSubstrateProbeNamespace,
@@ -104,11 +85,10 @@ func (c *preflightConfig) flags(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.substrateTrustBundleCA, "substrate-trust-bundle-ca", false, "the pods verify ateapi's certificate against the ClusterTrustBundle of Substrate's servicedns signer (execution.substrate.caSecret empty): a live bundle with a certificate must exist")
 	fs.StringVar(&c.substrateIssuer, "substrate-expected-issuer", "", "the service-account issuer Substrate trusts (ate-setup --ateapi-expected-jwt-issuer); empty is the issuer in the API server's discovery document")
 	fs.BoolVar(&c.substrateProbes, "substrate-probes", true, "run the issuer probe pod, the device probe pod, the user-namespace probe pods and the /var/lib/ate filesystem probe pods in --substrate-probe-namespace")
-	fs.BoolVar(&c.seccompProbe, "seccomp-probe", true, "run a pod with the sandbox RuntimeClass to check Kata guest seccomp")
-	fs.StringVar(&c.probeImage, "probe-image", "", "image of the seccomp probe pod (this binary's image)")
+	fs.StringVar(&c.probeImage, "probe-image", "", "image of the probe pods (this binary's image)")
 	fs.StringVar(&c.probePullSecrets, "probe-image-pull-secrets", "", "comma-separated image pull Secrets of the probe pod")
-	fs.DurationVar(&c.probeTimeout, "probe-timeout", 2*time.Minute, "how long the seccomp probe may take, image pull included")
-	fs.StringVar(&c.probeNamePrefix, "probe-name-prefix", "koinon-preflight-probe", "name prefix of the probe pod")
+	fs.DurationVar(&c.probeTimeout, "probe-timeout", 2*time.Minute, "how long a Substrate probe pod may take, image pull included")
+	fs.StringVar(&c.probeNamePrefix, "probe-name-prefix", "koinon-preflight-probe", "name prefix of the Substrate probe pods")
 	fs.StringVar(&c.probeInstance, "probe-instance", "", "app.kubernetes.io/instance label of the probe pods")
 	fs.BoolVar(&c.netpolProbe, "netpol-probe", true, "run two pods and a NetworkPolicy to check that NetworkPolicy is enforced")
 	fs.DurationVar(&c.netpolTimeout, "netpol-probe-timeout", 90*time.Second, "how long the NetworkPolicy probe may take, image pulls included")
@@ -117,11 +97,7 @@ func (c *preflightConfig) flags(fs *pflag.FlagSet) {
 
 // validate fills what the flags imply and checks the rules between them.
 func (c *preflightConfig) validate() error {
-	c.check.OpenShellPlaintext = c.tlsDir == ""
-	c.check.SupervisorImages = splitList(c.supervisorImages)
-	switch c.driver {
-	case "openshell":
-	case "substrate":
+	{
 		sub := preflight.SubstrateConfig{
 			Namespace: c.substrateNamespace, WorkerNamespace: c.substrateWorkerNamespace, ProbeNamespace: c.substrateProbeNamespace,
 			RouterService: c.substrateRouterService, AgentdNamespace: c.substrateAgentdNS, AgentdServiceAccount: c.substrateAgentdSA,
@@ -160,15 +136,9 @@ func (c *preflightConfig) validate() error {
 			sub.NodeSelector[k] = v
 		}
 		c.check.Substrate = &sub
-		c.seccompProbe = false // the guest seccomp probe is Kata's (ADR 0048); the launcher reports its own controls (ADR 0120)
 		if c.substrateProbes && c.probeImage == "" {
 			return errors.New("--substrate-probes needs --probe-image")
 		}
-	default:
-		return fmt.Errorf("--driver %q: want openshell or substrate", c.driver)
-	}
-	if c.seccompProbe && (c.probeImage == "" || c.namespace == "") {
-		return errors.New("--seccomp-probe needs --probe-image and --namespace (or POD_NAMESPACE)")
 	}
 	if c.netpolProbe && (c.probeImage == "" || c.namespace == "") {
 		return errors.New("--netpol-probe needs --probe-image and --namespace (or POD_NAMESPACE)")
@@ -192,18 +162,6 @@ func newPreflightCommand() *cobra.Command {
 	cli.EnvAlias(cmd, "namespace", "POD_NAMESPACE")
 
 	cmd.AddCommand(&cobra.Command{
-		Use:   "probe",
-		Short: "Run inside the seccomp probe pod: report what the guest kernel allows",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			res, err := preflight.SelfProbe()
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), res)
-			return err
-		},
-	}, &cobra.Command{
 		Use:   "netpol-server",
 		Short: "Run inside the NetworkPolicy probe's server pod",
 		Args:  cobra.NoArgs,
@@ -313,7 +271,7 @@ func runPreflight(ctx context.Context, cfg preflightConfig, out io.Writer) error
 }
 
 // buildChecker wires the preflight's Kubernetes clients and probes from the flags. The returned
-// function closes the OpenShell connection.
+// function releases what the checker holds (nothing now).
 func buildChecker(cfg preflightConfig) (*preflight.Checker, kubernetes.Interface, func(), error) {
 	noop := func() {}
 	rc, err := restConfigContext(cfg.kubeconfig, cfg.kubeContext)
@@ -334,14 +292,6 @@ func buildChecker(cfg preflightConfig) (*preflight.Checker, kubernetes.Interface
 		checker.Issuer, checker.IssuerProbe, checker.Devices, checker.UserNS = preflight.NewIssuerResolver(kube), prober, prober, prober
 		checker.AteFS = prober
 	}
-	if cfg.check.OpenShellAddress != "" && cfg.check.Substrate == nil {
-		gw, err := cli.OpenShell{Address: cfg.check.OpenShellAddress, TLSDir: cfg.tlsDir}.Dial()
-		if err != nil {
-			return nil, nil, noop, err
-		}
-		noop = func() { _ = gw.Close() }
-		checker.OpenShell = gw
-	}
 	labels := map[string]string{
 		"app.kubernetes.io/name":      "koinon",
 		"app.kubernetes.io/component": "preflight-probe",
@@ -359,18 +309,6 @@ func buildChecker(cfg preflightConfig) (*preflight.Checker, kubernetes.Interface
 			ImagePullSecrets: splitList(cfg.probePullSecrets),
 			Labels:           labels,
 			Timeout:          cfg.netpolTimeout,
-		}
-	}
-	if cfg.seccompProbe {
-		checker.Prober = preflight.KubeProber{
-			Client:           kube,
-			Namespace:        cfg.namespace,
-			NamePrefix:       cfg.probeNamePrefix,
-			Image:            cfg.probeImage,
-			ImagePullSecrets: splitList(cfg.probePullSecrets),
-			RuntimeClassName: cfg.check.RuntimeClassName,
-			Labels:           labels,
-			Timeout:          cfg.probeTimeout,
 		}
 	}
 	return checker, kube, noop, nil

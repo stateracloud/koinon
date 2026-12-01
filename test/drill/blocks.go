@@ -43,6 +43,16 @@ func GuideSourceEnv(ns, release, srcNS, srcRelease string) ([]string, error) {
 	return append(env, "SRC_NS="+srcNS, "SRC_REL="+srcRelease), nil
 }
 
+// SourceContextEnv is SRC_CONTEXT for a pipe block whose source install is on another cluster than the target's
+// (Agent Substrate holds one Koinon install per cluster, #1558). The block reads the source with --context
+// "$SRC_CONTEXT". Nothing when the source shares the target's cluster, so a one-cluster topology runs the blocks as before.
+func SourceContextEnv(targetContext, srcContext string) []string {
+	if srcContext == "" || srcContext == targetContext {
+		return nil
+	}
+	return []string{"SRC_CONTEXT=" + srcContext}
+}
+
 var hardcodedRE = []*regexp.Regexp{
 	regexp.MustCompile(`(^|\s)-n koinon(\s|$)`),
 	regexp.MustCompile(`\b(deploy|deployment)/koinon-(api|reconciler|agentd|gateway|pg|kek)\b`),

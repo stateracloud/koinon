@@ -153,8 +153,11 @@ func (m Marker) SetBoundOnly(ctx context.Context, how string) (secretstore.Bound
 // the bound-only marker table must be there, since the Job may set the marker. It also waits while
 // the role may not read them yet (SQLSTATE 42501): the tables exist, but the migrations have not
 // granted them to the role. Any other error returns at once. It retries every interval and logs
-// the wait. When ctx ends, the error wraps ctx's error and the last read's.
+// the wait. When ctx ends, the error wraps ctx's error and the reason for the wait: the last read's
+// error, or, when ctx ended inside a read that only reports ctx's error, the last error that made
+// Wait retry, so the operator sees why it waited.
 func Wait(ctx context.Context, db store.DBTX, interval time.Duration) (string, error) {
+	var waitingFor error // the last error that made Wait retry
 	for {
 		id, err := Read(ctx, db)
 		if err == nil {
@@ -164,11 +167,17 @@ func Wait(ctx context.Context, db store.DBTX, interval time.Duration) (string, e
 		case err == nil:
 			return id, nil
 		case ctx.Err() != nil:
-			// The read may have failed because ctx ended in it: say so, whatever the read saw.
+			// The read may have failed because ctx ended in it: say so, whatever the read saw. A read cut
+			// by ctx says nothing about the cause, so keep the reason of the earlier wait.
+			if waitingFor != nil && errors.Is(err, ctx.Err()) {
+				err = waitingFor
+			}
 			return "", fmt.Errorf("%w: %w", err, ctx.Err())
 		case insufficientPrivilege(err):
+			waitingFor = err
 			slog.Info("waiting for the migrations that grant this role the install ID and the bound-only marker", "error", err)
 		case errors.Is(err, ErrNotMigrated):
+			waitingFor = err
 			slog.Info("waiting for the migrations that create the install ID and the bound-only marker")
 		default:
 			return "", err

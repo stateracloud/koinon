@@ -7,7 +7,7 @@ nameOverride: ""
 fullnameOverride: ""
 
 # The cluster's DNS domain. Sandboxes reach agentgateway by its fully qualified Service name,
-# because OpenShell's policy DNS resolves names without the pod's search domains. koinon-api and
+# so that the name resolves without the search domains of the sandbox. koinon-api and
 # koinon-reconciler also read it (KOINON_CLUSTER_DOMAIN): a connector base URL that names a cluster
 # Service must use the full <service>.<namespace>.svc.<clusterDomain> form, because the sandbox
 # resolver expands a short name with search domains built from this value (#1054).
@@ -15,15 +15,15 @@ clusterDomain: cluster.local
 
 # Settings for every image the chart runs or hands to Koinon: the three Koinon images, the hook
 # Jobs, the preflight probe pods, the harness images that become sandboxes, agentgateway (standalone
-# mode), the CNPG Postgres image and the default sandboxPolicy.supervisorImages. See the guide
-# "Private registries and mirrors". OpenShell, the CNPG operator, Agent Sandbox and agentgateway's
+# mode), the CNPG Postgres image and and the Substrate images. See the guide
+# "Private registries and mirrors". Agent Substrate, the CNPG operator and agentgateway's
 # controller are separate releases; set the same things on their charts.
 global:
   # Image pull Secrets (type kubernetes.io/dockerconfigjson, in the release namespace) for every pod
   # the chart renders and for the CNPG Cluster: [{name: regcred}]. A plain string also works:
   # [regcred]. De-duplicated. The old top-level imagePullSecrets is removed: setting it fails the render.
-  # Sandbox pods are not Koinon's to configure: set server.sandboxImagePullSecrets on the OpenShell
-  # release (the preflight checks it).
+  # Sandbox pods are not Koinon's to configure: the Substrate worker pool pulls the harness image
+  # (execution.substrate.workerPool).
   imagePullSecrets: []
   # Replace the registry host of every image with this one (a path prefix is fine):
   # imageRegistry: artifactory.example.com/proxy turns ghcr.io/stateracloud/koinon/api:1 into
@@ -151,18 +151,17 @@ reconciler:
   # suspended agent resumes in about 1 second. Set a number only when the pool has room for that
   # many full-size agents in each org. A negative value also grants none (old issue 315, #1090).
   keepWarmPerOrg: 0
-  # A changed sandbox spec (a new OpenShell supervisor image, harness image or resources) recreates
+  # A changed sandbox spec (a new harness image or new resources) recreates
   # each sandbox through the usual path: held runs finish, the home gate passes, a checkpoint is taken
   # first. This is a token bucket: that many sandboxes may be recreated at once, and the allowance
-  # comes back at this many per resync interval, so an OpenShell upgrade does not recreate the whole
-  # fleet at once (ADR 0085 decision 9). 0 is the default of 4; a negative value is no cap. The
-  # supervisor image is read from the OpenShell gateway ConfigMap named by preflight.openshell.
+  # comes back at this many per resync interval, so an upgrade does not recreate the whole
+  # fleet at once (ADR 0085 decision 9). 0 is the default of 4; a negative value is no cap.
   maxRecreatesPerPass: 4
   # Time between full passes. Postgres NOTIFY wakes the reconciler earlier for new runs and
   # agent changes; the timer covers idle timeouts and drift.
   resyncInterval: 30s
   # Home volume of an archived agent: delete (with its sandbox) or retain (the stopped sandbox,
-  # and so its OpenShell workspace PVC, is kept; its key and provider record are deleted).
+  # and so its home, is kept; its key and provider record are deleted).
   # Either way the archive waits for a final home checkpoint (checkpoints.enabled). A platform
   # admin copies a retained or deleted home out of the checkpoint bucket with kubectl exec in the
   # koinon-agentd pod, without -t: koinon-agentd home export --org <uuid> --agent <uuid> -o - > home.tar (#1568).
@@ -220,30 +219,12 @@ migrations:
     limits: {memory: 256Mi}
 
 # Install preflight ("koinon-api preflight", plan item H2): a pre-install and pre-upgrade hook Job
-# that fails the release when Agent Sandbox, the OpenShell gateway, openshell.runtimeClassName,
-# the CNPG operator (postgres.mode=cnpg) or the agentgateway GatewayClass, CRDs and controller
-# (gateway.mode=kubernetes) is missing or unsupported, and warns when Kata guest seccomp is off (ADR 0048 decision 2).
+# that fails the release when Agent Substrate, its CRDs or its router, the CNPG operator (postgres.mode=cnpg) or
+# the agentgateway GatewayClass, CRDs and controller (gateway.mode=kubernetes) is missing or unsupported.
 preflight:
   enabled: true
   # Kills the Job after this long; keep it below helm's --timeout (default 5m).
   activeDeadlineSeconds: 240
-  # OpenShell's gateway configuration: the ConfigMap <openshell fullname>-config in the OpenShell
-  # release's namespace (key gateway.toml). The preflight reads it to check that the gateway has
-  # sandbox pull secrets (when global.imagePullSecrets, imageRegistry or registryMirrors is set) and
-  # that sandboxPolicy admits its supervisor image. Read-only, by name; a ConfigMap it cannot read
-  # fails the preflight while sandboxPolicy pins a supervisor image (the reconciler reads the same
-  # ConfigMap for the sandbox spec hash, old issue 489) and only warns otherwise.
-  openshell:
-    namespace: openshell
-    configMap: openshell-config
-    # The gateway's StatefulSet (or Deployment) in that namespace, <openshell fullname>. The preflight reads
-    # its OPENSHELL_K8S_SA_TOKEN_TTL_SECS, which wins over sa_token_ttl_secs in the ConfigMap, and compares
-    # it with sandboxPolicy.supervisorTokenMaxSeconds. Unreadable: the check warns instead of passing.
-    workload: openshell
-  # Where the Agent Sandbox controller runs; its image tag must be v1.0.x.
-  agentSandbox:
-    namespace: agent-sandbox-system
-    controller: agent-sandbox-controller
   # Where agentgateway's controller runs (gateway.mode=kubernetes); its image tag must be v1.7.x. The
   # proxy's NetworkPolicy also admits egress to this namespace, where the proxy fetches its xDS
   # configuration.
@@ -252,18 +233,11 @@ preflight:
     controller: agentgateway
     # The controller's xDS port (its chart's agwGrpc).
     xdsPort: 9978
-  # Guest seccomp check: one short-lived unprivileged pod in the release namespace with
-  # openshell.runtimeClassName and seccompProfile RuntimeDefault (the koinon-api image) reports
-  # its /proc/self/status Seccomp and whether keyctl is denied. Off only warns.
-  seccompProbe:
-    enabled: true
-    timeout: 2m
   # NetworkPolicy enforcement check, functional so that it works with any network plugin: a
   # server pod, a client pod (both the koinon-api image, the cluster's default runtime) and a
   # NetworkPolicy denying ingress to the server, all in the release namespace and deleted
   # afterwards. If the client still connects, the preflight warns that the chart's
   # NetworkPolicies (OTLP receiver, gateway access) are advisory. It never fails the install.
-  # Runs alongside the seccomp probe.
   networkPolicyProbe:
     enabled: true
     timeout: 90s
@@ -428,14 +402,6 @@ gateway:
         # reaches (a forge with a private CA). The host must also be in egress.allowedInternalHosts and
         # networkPolicy.gatewayEgressTo when it is internal. Empty: the system roots only.
         caBundle: ""
-        actorToken:
-          # The issuer (iss) of the tokens and the key ID (kid). Change keyId to rotate the key: set
-          # existingSecret to a new Secret, or delete the generated one, and roll koinon-agentd and the gateway.
-          issuer: koinon-agentd
-          keyId: k1
-          # A Secret with the keys key (64 lowercase hex characters, the Ed25519 seed) and public.pem (its PEM
-          # public key). Empty: the ensure-secrets Job creates <fullname>-actor-token-key once.
-          existingSecret: ""
       # The gateway's recipient key (ADR 0097 decision 12, issue #1151): koinon-api seals each stored MCP
       # credential to the public key, and only koinon-gateway holds the private key. The private key is
       # wrapped by a KMS key of its own, never the KEK's: the gateway identity may decrypt with it, only the
@@ -509,8 +475,8 @@ gateway:
               memory: 32Mi
             limits:
               memory: 128Mi
-  # The model path (ADR 0097 step 2, issue #279). Empty (the default): koinon with execution.driver=substrate,
-  # agentgateway otherwise. agentgateway: agentgateway serves it; the chart refuses it with Substrate.
+  # The model path (ADR 0097 step 2, issue #279). Empty (the default): koinon.
+  # agentgateway: the chart refuses it (Substrate, issue #1489).
   # koinon: also run koinon-gateway's model path, in pods of its own. It meters, stops a key at its
   # budget and charges after each call (slice 2). It has no retry rule. Substrate needs it (issue #1489): only
   # koinon-gateway checks the actor JWT, so gateway.mode=kubernetes is not supported with Substrate in v0.1.0.
@@ -754,9 +720,7 @@ prices:
 # each agent's home (sessions, notes, scratch work; caches and node_modules excluded) to an
 # S3-compatible bucket with kopia: hourly while the sandbox runs, before an idle stop and before a
 # recreation, and restores it into a recreated sandbox before the harness starts. The backup reads
-# the home as tar over exec; the restore goes through OpenShell's flow-controlled upload channel
-# (the openshell-upload-v1 SSH subsystem), which needs OpenShell v0.1.4 or later (ADR 0032, issue
-# 169). A sandbox is
+# the home as tar over exec, and the restore uploads it in chunks (ADR 0032). A sandbox is
 # recreated only after its latest backup completed; a failed backup blocks the recreation and marks
 # the agent unhealthy with the reason. One repository per agent at orgs/<org>/homes/<agent>/; its
 # random password is sealed with the secret store's KEK, which only koinon-api holds: koinon-agentd
@@ -821,9 +785,9 @@ github:
 # Harness images (ADR 0035, ADR 0112): <image.registry>/<repository>:<tag>[@<digest>], the tag defaulting to
 # .Chart.AppVersion. Every entry becomes a harness the reconciler can run; an agent whose harness
 # has no entry is reported as a reconcile error. Remove an entry to turn that harness off.
-# With execution.driver=substrate, every entry needs image.digest (sha256:<64 hex digits>): the
-# reconciler refuses to start with a harness image that is not pinned by digest (issue #1192). With
-# substrate, the default repository "sandbox" becomes "sandbox-substrate" (the harness image with the guest
+# Every entry needs image.digest (sha256:<64 hex digits>): the
+# reconciler refuses to start with a harness image that is not pinned by digest (issue #1192). The default
+# repository "sandbox" becomes "sandbox-substrate" (the harness image with the guest
 # server and the guest launcher, issue #1087), so the digest is the one of that image; a repository you set is used as it is.
 harnesses:
   opencode:
@@ -856,16 +820,20 @@ harnessPrepull:
 
 # The execution layer that runs the agents' sandboxes (ADR 0119, epic #1082).
 execution:
-  # substrate (Agent Substrate, the default since v0.1.0, ADR 0119) or openshell (until #1094 removes it).
-  # Install Substrate first with `koinon-api substrate install`, which also runs its preflight. With
-  # substrate the openshell section, sandboxObserver, sandboxNetworkPolicy and sandboxLimitRange are not
-  # used (the chart refuses the last three when they are on; unset, they are off with substrate), and the
-  # install preflight Job runs the Substrate checks (Kubernetes 1.37, the CRDs, the pinned api server, the
-  # router) without the Substrate probe pods. With openshell, set openshell.address; the three OpenShell
-  # features (sandboxObserver, sandboxNetworkPolicy, sandboxLimitRange) are then on unless you set them false.
-  # Empty means substrate. Upgrade from an OpenShell install: an empty driver with openshell.address set fails to
-  # render (before v0.1.0 empty meant openshell), so set execution.driver=openshell to keep the OpenShell driver.
+  # Agent Substrate is the only execution driver (ADR 0119; the OpenShell driver is gone, #1094). Install
+  # Substrate first with `koinon-api substrate install`, which also runs its preflight.
+  # Accepted only as empty or "substrate", for old values files; remove it.
   driver: ""
+  # The runtime class the reconciler puts on every sandbox (ADR 0045, 0075, issue #1245). It names the isolation
+  # tier: see execution.substrate.runtimeClassTiers. A Kata class must carry overhead.podFixed memory and cpu;
+  # Kubernetes adds podFixed to the scheduler's and ResourceQuota's view of each pod and to the pod cgroup's limits.
+  # Without it the scheduler undercounts every vm sandbox, and a sandbox near its memory limit can get the VMM
+  # OOM-killed. Sizing (ADR 0039, 2026-11-11 amendment): podFixed covers what one sandbox uses beyond its limits
+  # (guest kernel and kata-agent, shim, VMM, virtiofsd), not default_memory. kata-deploy ships memory 130Mi,
+  # cpu 250m for Cloud Hypervisor and 320Mi, 250m for QEMU. Measure as Kata's sizing guide says and raise it if
+  # needed. With enable_mem_prealloc or hugepages the whole guest is charged at boot, so podFixed must also
+  # cover default_memory.
+  runtimeClassName: kata
   substrate:
     # ateapi's host:port: the in-cluster address of a default Substrate install. Required with substrate. Use that
     # exact name: the ateapi certificate names api.ate-system.svc only, so api.ate-system.svc.cluster.local fails the
@@ -917,26 +885,38 @@ execution:
     guestImage: ""
     # The Ed25519 key that signs every guest API call of the reconciler and agentd (issue #1309). The
     # guest front in every actor refuses a call without a valid token, so agent code in the sandbox
-    # cannot use the guest API. The actor template holds only the public key; this Secret never
-    # enters a sandbox. Empty: the ensure-secrets hook Job creates <release>-substrate-guest-key once
-    # (key "key", 64 hex characters: the key's seed) and never changes it. A new key changes every
-    # actor template, so the next start re-creates every sandbox; a key rotation without that is not
-    # supported yet (#1326). Keep the Secret: with a new key, running sandboxes and memory snapshots
-    # made with the old key refuse every call.
+    # cannot use the guest API. The actor template holds only public keys; these Secrets never enter a
+    # sandbox. Each Secret has the key "key" (64 hex characters: the key's seed).
+    #
+    # Rotation (issue #1326, steps in docs/dev/guest-launcher.md): a sandbox keeps the template, and so
+    # the public keys, it was made with. So a rotation has three lists:
+    #   existingSecret  the current key: the driver signs with it. Empty: the ensure-secrets hook Job
+    #                   creates <release>-substrate-guest-key once and never changes it.
+    #   next            the key that becomes current at the next rotation. Its public key is in every new
+    #                   template, so a sandbox made now accepts it later. enabled: true with an empty
+    #                   existingSecret makes <release>-substrate-guest-key-next. The name must differ from
+    #                   the current key's.
+    #   retired         Secrets of old current keys. No new template names them, but the driver signs
+    #                   with one for a sandbox that was made with it. Remove one only when no sandbox
+    #                   and no memory snapshot of that sandbox is left that was made with it.
     guestKey:
       existingSecret: ""
+      next:
+        enabled: false
+        existingSecret: ""
+      retired: []
     # Isolation tier (ADR 0075: vm, hardened or dev) of each runtime class a sandbox can name, as
     # class: tier. The driver puts the guest launcher policy of the tier in front of every command, so
     # a class that is not here cannot run one. With substrate, set this or defaultTier. The reconciler
-    # puts openshell.runtimeClassName on every sandbox, so that class always has a tier: its entry here
+    # puts execution.runtimeClassName on every sandbox, so that class always has a tier: its entry here
     # wins, else defaultTier applies to it, else the render fails (issue #1245).
     runtimeClassTiers: {}
-    # Tier of a sandbox that names no runtime class, and of openshell.runtimeClassName when it has no
+    # Tier of a sandbox that names no runtime class, and of execution.runtimeClassName when it has no
     # entry above: that class then runs at this tier whatever its name (kata included), and NOTES.txt
     # says so. Empty means there is none. The chart refuses the vm tier when it reaches a sandbox through
     # this value and the pool that the chart renders is not microvm (workerPool.sandboxClass, or
-    # workerPool.spec.sandboxClasses when set; ADR 0075): for openshell.runtimeClassName when it has no entry,
-    # and for a sandbox with no class (openshell.runtimeClassName empty; such a sandbox has no worker
+    # workerPool.spec.sandboxClasses when set; ADR 0075): for execution.runtimeClassName when it has no entry,
+    # and for a sandbox with no class (execution.runtimeClassName empty; such a sandbox has no worker
     # selector, so it can land on any pool). It cannot see a pool that you make yourself
     # (workerPool.enabled=false or a pool outside the chart): check that one.
     defaultTier: hardened
@@ -951,8 +931,8 @@ execution:
     # no-memory-clone rule; see docs/dev/substrate-install.md.
     goldenSnapshots: false
     # Namespaces whose pods may reach the gateway's model port with substrate: the actors' traffic
-    # comes through atenet from Substrate's namespace. Replaces sandboxPolicy.namespaceSelector in the
-    # gateway NetworkPolicy under substrate.
+    # comes through atenet from Substrate's namespace. The selector in the
+    # gateway NetworkPolicy.
     gatewayClientNamespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: ate-system
@@ -997,7 +977,6 @@ execution:
     # Read-only access of the Koinon reconciler to the worker namespace (templates/substrate-observer.yaml;
     # issue #1162): get, list and watch on pods, events, Deployments, ReplicaSets and WorkerPools, so
     # the operator can say why a sandbox does not start. No write, no Secret, no exec or log. It
-    # replaces the OpenShell pod observer, which the substrate driver cannot use.
     workerObserver:
       enabled: true
     # Admission (ADR 0120 section 6; native ValidatingAdmissionPolicy, never Kyverno). Worker namespace:
@@ -1268,8 +1247,7 @@ execution:
     imageMirrors: {}
     imageRegistry: ""
     # Resource limits of the worker namespace (issue 1161; the intent of old issues 821 to 823). The chart
-    # creates the namespace, so it also creates the LimitRange and the ResourceQuota there (the sandbox
-    # LimitRange of the OpenShell driver is made by the reconciler instead). The LimitRange gives a container
+    # creates the namespace, so it also creates the LimitRange and the ResourceQuota there. The LimitRange gives a container
     # that has no requests or limits the defaults below, so a worker pod is never BestEffort. The ResourceQuota
     # caps the total of the namespace: a pod that goes over it is refused at admission.
     # A worker pod hosts many sandboxes in its own cgroup, so size the pool for real: set
@@ -1299,8 +1277,7 @@ execution:
           limits.memory: 256Gi
     # The default WorkerPool (ate.dev/v1): one shared pool per sandbox class (D6). ate-setup and
     # `koinon-api substrate install` create no pool, and the preflight needs one per sandbox class, so the
-    # chart owns it (issue #1089): on by default with execution.driver=substrate (with openshell nothing of it
-    # renders). helm upgrade changes the size, helm uninstall removes the pool. Set enabled=false to manage the
+    # chart owns it (issue #1089):. helm upgrade changes the size, helm uninstall removes the pool. Set enabled=false to manage the
     # pools yourself. The fields follow Substrate v1.0.1's WorkerPoolSpec: sandboxClasses takes exactly one
     # class (immutable), and node placement, resources and the pull ServiceAccount live under spec.template.
     # Node cost of the default: one worker pod that requests 500m CPU and 1Gi memory (the idle cost), with
@@ -1321,7 +1298,7 @@ execution:
       # The one sandbox class of the pool: gvisor or microvm. It must be a class the Substrate install
       # has (ate-setup --sandbox-classes; the generic platform and kind install gvisor only).
       sandboxClass: gvisor
-      # The pool carries the label koinon.dev/runtime-class with openshell.runtimeClassName, the one runtime
+      # The pool carries the label koinon.dev/runtime-class with execution.runtimeClassName, the one runtime
       # class that the reconciler gives every sandbox. Substrate copies the pool labels to its workers, and the
       # substrate driver puts a sandbox only on a worker with that label. Map the class to a tier in
       # execution.substrate.runtimeClassTiers: defaultTier does not apply to a sandbox that names a class. The
@@ -1351,36 +1328,6 @@ execution:
       # does not know, template.labels among them. template.resources is refused here: use resources above.
       spec: {}
 
-# OpenShell gateway that the reconciler and agentd talk to over gRPC.
-openshell:
-  # host:port of the gateway. Required: the chart refuses to render without it.
-  address: ""
-  # Secret with the client certificate (tls.crt, tls.key, ca.crt) for mTLS. Required: the chart
-  # refuses to render without it unless insecure is true.
-  clientTLSSecret: ""
-  # Dial the gateway in plaintext. Only for a service mesh that provides mTLS between Koinon and the
-  # gateway; otherwise the exec channel that controls every sandbox crosses the cluster in clear
-  # text. The components log a warning. Not allowed together with clientTLSSecret.
-  insecure: false
-  # Default sandbox runtime class (ADR 0045). A Kata class must carry overhead.podFixed memory and
-  # cpu; the preflight warns when either is missing. Kubernetes adds podFixed to the scheduler's and
-  # ResourceQuota's view of each pod and to the pod cgroup's limits (sum of container limits plus
-  # podFixed). Without it the scheduler undercounts every vm sandbox, a sandbox near its memory limit
-  # can get the VMM OOM-killed, and the guest's and VMM's cpu comes out of the workload's limit.
-  # Sizing (ADR 0039, 2026-11-11 amendment): Kata gives the guest default_memory plus the container
-  # limits, but the host charges guest RAM only as the guest touches it, so podFixed covers what one
-  # sandbox uses beyond its limits (guest kernel and kata-agent, shim, VMM, virtiofsd), not
-  # default_memory. kata-deploy ships memory 130Mi, cpu 250m for Cloud Hypervisor (Talos's kata
-  # handler) and 320Mi, 250m for QEMU. Measure as Kata's sizing guide says (host side: the pod
-  # cgroup's memory.current minus the nominal VM size, under load) and raise it if needed. With enable_mem_prealloc or hugepages the whole guest is charged at boot, so
-  # podFixed must also cover default_memory.
-  runtimeClassName: kata
-  # The OpenShell gateway's gateway_id (its chart's gatewayId; the default there is openshell). In
-  # managed mode OpenShell names each workspace's namespace openshell-<gatewayId>-<workspace> and
-  # labels it openshell.ai/gateway-id; the sandbox observer reads pods there. The preflight compares
-  # it with the gateway's gateway.toml.
-  gatewayId: openshell
-
 # URL browsers reach Koinon at, for example https://koinon.example.com. Its scheme sets the
 # session cookies' Secure attribute (http:// turns it off, so logins work without TLS) and it is
 # the base of the default OIDC redirect URL. Empty derives it from the ingress (https with
@@ -1389,8 +1336,8 @@ openshell:
 # expose the API another way.
 publicUrl: ""
 
-# This install's mark (issue 461). koinon-reconciler and koinon-agentd label every OpenShell object they make
-# with a hash of it and refuse an object that carries another install's, so two installs on one gateway (a
+# This install's mark (issue 461). koinon-reconciler and koinon-agentd label every sandbox object they make
+# with a hash of it and refuse an object that carries another install's, so two installs on one Substrate (a
 # restore next to the live install) cannot adopt, stop or delete each other's sandboxes. The ensure-secrets
 # hook Job generates it once into koinon-install-mark (key "token": 64 hex characters) and never changes it; it
 # is not in Postgres, so a restored database gets its own. With existingSecret you supply that Secret (same key);
@@ -1572,7 +1519,7 @@ metrics:
     # It covers a rolling upgrade, where the new pods carry the old version's workflows over within
     # a sweep (a minute).
     durableStrandedFor: 15m
-    # With execution.driver=substrate: the alert on a filling /var/lib/ate filesystem on a worker node (issue #1494).
+    # The alert on a filling /var/lib/ate filesystem on a worker node (issue #1494).
     # It reads node-exporter's node_filesystem_* series of the mount point /var/lib/ate, so it needs node-exporter and
     # a filesystem of its own for that path. The byte-cap alert of the leak guard does not cover disk.
     ateFilesystem:
@@ -1588,49 +1535,10 @@ metrics:
     labels:
       grafana_dashboard: "1"
 
-# The sandbox observer (ADR 0078): when OpenShell says only "ConfigurationPending" about a sandbox
-# that never became ready, the reconciler reads the sandbox's pod (get only, by name) to find out why:
-# an image that cannot be pulled, a container that keeps crashing, a refused pod. On by default with
-# execution.driver=openshell, off with substrate (the chart refuses it there).
-# Cluster-scoped objects it renders (templates/sandbox-observer.yaml): a ClusterRole with get on pods
-# and agents.x-k8s.io sandboxes, a ClusterRole that lets the reconciler create RoleBindings and bind
-# that one ClusterRole, and a ValidatingAdmissionPolicy that limits those bindings to OpenShell
-# workspace namespaces of openshell.gatewayId, with the fixed name, role and subject. It needs
-# sandboxPolicy.enabled. Off, the chart renders none of it, the reconciler reads nothing, and a pull
-# error stays an "unknown" wait cause (the preflight warns). Planned to go away once OpenShell
-# surfaces pod failures itself.
-sandboxObserver:
-  # Unset (null): on with execution.driver=openshell, off with substrate (#1093). true or false overrides it.
-  enabled: null
-
-# Default-deny NetworkPolicy for OpenShell sandbox namespaces (spike 8.15, ADR 0045).
-# On by default with execution.driver=openshell, off with substrate (the chart refuses it there). Standard networking.k8s.io/v1 only (no CNI-specific features). The chart
-# renders a ClusterRole, binding and ValidatingAdmissionPolicy (templates/sandbox-networkpolicy.yaml);
-# the reconciler applies a NetworkPolicy named <namespace>-<fullname>-sandbox-default-deny in each
-# workspace namespace of openshell.gatewayId: empty podSelector, policyTypes [Ingress, Egress], no
-# allow rules. OpenShell's own workload and supervisor policies are additive with it. Off, the
-# chart renders none of it and the reconciler applies nothing.
-sandboxNetworkPolicy:
-  # Unset (null): on with execution.driver=openshell, off with substrate (#1093). true or false overrides it.
-  enabled: null
-
-# LimitRange for OpenShell sandbox namespaces (#76, ADR 0083 follow-up). On by default with execution.driver=openshell,
-# off with substrate (the chart refuses it there). OpenShell
-# cannot size the supervisor or its init containers; the reconciler applies a LimitRange named
-# <namespace>-<release>-sandbox-limitrange in each workspace namespace of openshell.gatewayId
-# (defaultRequest 50m/64Mi, default 250m/256Mi for type Container, covering init containers too). The chart renders
-# a ClusterRole, binding and ValidatingAdmissionPolicy (templates/sandbox-limitrange.yaml). Off, the
-# chart renders none of it and the reconciler applies nothing new; existing LimitRanges stay until
-# removed (`kubectl delete limitrange -A -l koinon.dev/sandbox-limit-range=true`). Needs
-# sandboxPolicy.enabled.
-sandboxLimitRange:
-  # Unset (null): on with execution.driver=openshell, off with substrate (#1093). true or false overrides it.
-  enabled: null
-
 # Size of every agent sandbox (ADR 0083): CPU and memory requests and limits on the agent container.
 # A template may set its own (spec.resources); a value it leaves out takes the default below, and
 # the bounds clamp every value, the template's included (the reconciler logs a warning when one is
-# clamped). The supervisor and init containers are sized by sandboxLimitRange (#76). Changing
+# clamped). Changing
 # a value recreates the sandboxes it applies to once, restoring their homes from the checkpoint.
 # Kubernetes quantities: 250m, 2, 1Gi. A bound left empty is not set. koinon-api and the reconciler
 # both refuse to start (a crash loop) on any of these, and `helm template` and `helm upgrade` refuse
@@ -1663,73 +1571,3 @@ sandbox:
     # never returns memory to the host, so a request below the limit lets the node be
     # over-committed on memory that cannot be reclaimed. Turn it off for runtimes that can.
     memoryRequestEqualsLimit: true
-
-# ValidatingAdmissionPolicy for OpenShell sandbox namespaces (ADRs 0045, 0048).
-sandboxPolicy:
-  enabled: true
-  # Which namespaces the policies bind to. The chart adds openshell.ai/gateway-id=<openshell.gatewayId>
-  # (scopeToGateway), so a release's policies cover only its own gateway's workspace namespaces: two
-  # Koinon releases with their own gateways on one cluster do not block each other's sandboxes
-  # (old issue 460).
-  # A selector with no matchLabels, In or Exists requirement (only NotIn / DoesNotExist) turns off the
-  # namespace label policy's matchConditions pre-filter, so that policy then judges every namespace
-  # update in the cluster (issue 507).
-  namespaceSelector:
-    matchLabels:
-      openshell.ai/managed-by: openshell
-  # false binds to namespaceSelector as written, so every OpenShell gateway's namespaces (the scope
-  # before this setting existed). Upgrade note: a single install changes nothing, provided
-  # openshell.gatewayId equals the gateway's gateway_id, because its workspace namespaces carry the
-  # gateway-id label OpenShell sets. If they differ, every sandbox policy matches no namespace; the
-  # preflight fails the install on that mismatch while scopeToGateway is true.
-  scopeToGateway: true
-  # Runtime classes allowed for sandbox workload pods (the vm tier, ADR 0075). Any class not
-  # listed here is refused by the policy. kata-qemu-runtime-rs is the Rust runtime that Kata 4.x's
-  # kata-deploy (4.3.1) creates by default; it marks the Go-runtime kata-qemu deprecated (old issue 442).
-  # openshell.runtimeClassName, the class the reconciler requests, must be one of these: the chart
-  # fails the render when it is not.
-  runtimeClasses: [kata, kata-qemu, kata-qemu-runtime-rs]
-  # Images allowed in OpenShell supervisor pods (label openshell.ai/boundary-role=supervisor),
-  # for every container and init container (ADR 0045: a pinned supervisor image). Empty uses
-  # OpenShell 0.1.7's own, ghcr.io/nvidia/openshell/supervisor:0.1.7, rewritten by
-  # global.imageRegistry and global.registryMirrors like every other image: set the mirror on the
-  # OpenShell release to the same place and the two agree. Change the list with the OpenShell
-  # version, or when the gateway pulls the image from somewhere the rewrite does not produce (it is
-  # used exactly as written, by tag or digest). The preflight compares it with the gateway's
-  # supervisor_image.
-  supervisorImages: []
-  # Longest lifetime (expirationSeconds) of the one ServiceAccount token a supervisor pod may
-  # project (audience openshell-gateway; ADR 0006 amendment 2026-11-09). OpenShell 0.1.7 defaults
-  # to 3600 and clamps its own setting (OPENSHELL_K8S_SA_TOKEN_TTL_SECS) to 600-86400: raise this
-  # to match when the gateway is configured for a longer TTL.
-  supervisorTokenMaxSeconds: 3600
-  validationActions: [Deny]
-  # Requesting identities (request.userInfo.username) allowed to write each kind of object in
-  # sandbox namespaces. Everyone else is denied, cluster admins included. CONNECT (pods/exec, attach,
-  # portforward, proxy; services/proxy) is denied to everyone with no exemption; the break-glass
-  # is the runbook https://koinon.stateracloud.com/docs/operate/sandbox-break-glass/, not an identity list.
-  identities:
-    # Pods: the Agent Sandbox controller.
-    pods:
-      - system:serviceaccount:agent-sandbox-system:agent-sandbox-controller
-    # Supervisor pods: OpenShell 0.1.7's gateway creates each sandbox's supervisor pod itself
-    # (os-supervisor-*, label openshell.ai/boundary-role=supervisor) and starts both pods by
-    # removing their openshell.ai/bootstrap scheduling gate. These identities may create pods
-    # with that label only, never workload pods, and change pod specs only by removing
-    # scheduling gates; the shape rules still apply.
-    supervisorPods:
-      - system:serviceaccount:openshell:openshell
-    # agents.x-k8s.io Sandboxes: the OpenShell gateway and the Agent Sandbox controller.
-    sandboxes:
-      - system:serviceaccount:openshell:openshell
-      - system:serviceaccount:agent-sandbox-system:agent-sandbox-controller
-    # Secrets: the OpenShell gateway.
-    secrets:
-      - system:serviceaccount:openshell:openshell
-    # Namespace labels: the identities that own the sandbox namespaces' lifecycle (OpenShell's managed
-    # workspace mode has the gateway create them). Only these may add, change or remove the labels the
-    # policies select by (openshell.ai/managed-by, openshell.ai/gateway-id and every key of
-    # namespaceSelector) on a namespace the policies cover; everyone else is denied, cluster admins
-    # included, so a namespace cannot be moved out of the policies by relabelling (old issue 475).
-    namespaces:
-      - system:serviceaccount:openshell:openshell

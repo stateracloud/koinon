@@ -8,16 +8,14 @@ Instructions for coding agents working on Koinon. Humans: [CONTRIBUTING.md](CONT
 ## Hard rules
 
 - **Never Kyverno.** Admission policy is native ValidatingAdmissionPolicy only.
-- **No secrets in sandboxes.** Credentials stay in Koinon's gateway, the secret store or, until ADR 0119 phase 5
-  (ADR 0120 section 7), OpenShell provider records; the execution layer injects only a short-lived actor identity
+- **No secrets in sandboxes.** Credentials stay in Koinon's gateway or the secret store; the execution layer injects only a short-lived actor identity
   token, outside the guest. Never put a credential in sandbox env, images, home volumes, snapshots or logs. The only
   exception is ADR 0044 and it is gated.
 - No CNI-specific features (no Cilium dependency).
 - Don't weaken the execution hardening defaults of ADR 0120 (default-deny egress and enforced L7 rules on every
   inspected or credentialed route, in every tier; Landlock and seccomp in the guest where the tier supports them) or
   the isolation tiers of ADR 0075 (the `vm` tier requires a microVM per sandbox: a separate guest kernel under hardware
-  virtualisation with guest seccomp on; Kata is the default runtime, not a requirement). Until #1094 removes the
-  OpenShell driver, its profile in ADR 0120 section 7 also holds (`enforcement: enforce` in every tier).
+  virtualisation with guest seccomp on; Kata is the default runtime, not a requirement).
 
 ## Rules for a folder
 
@@ -106,8 +104,6 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
   or real cluster. Tests and subagents that must not touch a cluster run with `KUBECONFIG=/dev/null`.
 - **agentgateway log and tracer fields never read `response.body` or `bodyPrefix`** (CEL): it makes the gateway buffer
   every response (up to 32 MiB on an LLM route). Use the status, the headers and the parsed LLM fields.
-- **OpenShell exec stdin is capped.** About 4 MiB of stdin that the command does not read makes `exec` exit 74. Chunk
-  uploads and restores, and have the command consume each chunk.
 - **Root causes, not workarounds.** When you hit the same workaround twice, find out why and fix the cause. An interim
   fix is allowed only with an issue that names the exit condition (when it can be removed), linked from the code or doc
   that carries it.

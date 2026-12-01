@@ -189,35 +189,11 @@ kubeconform read an expression as a plain string, so a bad CEL literal would oth
 extend it when you add a component or a startup input, since a unit test of the flag parser does
 not see what the chart really passes (old issue 284).
 
-The sandbox admission policy (`charts/koinon/templates/sandbox-policy.yaml`) is tested by the
+The admission policies of the chart (the Substrate worker namespace and the platform's own objects) are tested by the
 escape suite: `KUBEBUILDER_ASSETS=$(setup-envtest use 1.37.0 -p path) go test ./test/escape/ -ginkgo.label-filter=admission`
 (`make test-admission`). The Substrate qualification of an isolation tier (issue #1092) needs a cluster with
-Agent Substrate and is not in CI: [escape-substrate.md](escape-substrate.md) (`make test-escape-substrate`).
-The OpenShell cases of the suite run in two places on kind:
-
-- **In the kind e2e** (#109), against the chart install, where `sandboxPolicy` is enabled
-  (`test/e2e/kind/koinon-values.yaml`): `run.sh` calls `test/e2e/escape-openshell.sh` after the Go driver
-  (`SUITE=go`; `ESCAPE_OPENSHELL=0` leaves it out). The script checks that the chart's policy
-  and its binding exist, then runs `test/escape/kind.sh` with `KOINON_ESCAPE_CHART_NAMESPACE`, which points
-  the live admission case at the workspace namespace and the chart's policy. So the real policy admits the
-  real supervisor pods (the `openshell-gateway` token rules of #220) and workload pods that OpenShell and
-  the Agent Sandbox controller create for every sandbox of the run, and the live case, which fails here
-  instead of skipping (`KOINON_ESCAPE_POLICY_REQUIRED=1`), dry-runs refused pods as the controller and as
-  the gateway (Kata annotations, no runtime class, a wrong runtime class; for the supervisor: an API-audience, a
-  missing-audience or a long-lived token, a token mounted by default, a foreign supervisor image). It adds about 4 to 8 minutes to the e2e (probe image pull, or its build on a miss, one ko stand-in
-  image, a dozen sandboxes); the step's `Escape suite (OpenShell cases)` row in the run's table is the
-  real number. A skip of a case it needs is a failure (`KOINON_REQUIRE=openshell,cluster,escape-gateway`).
-  The probe image has no apt step in the run (#482): `harness-publish` pushes it to
-  `ghcr.io/<repo>/spike-probe:<tag>` on main (the tag is `hack/probe-tag.sh`, a hash of `hack/spike/probe` and the
-  harness's `ARG BASE=`), and the e2e sets `PROBE_PULL_REPO` so `test/escape/kind.sh` pulls that tag. Only a miss
-  (a branch that changes the probe before main has published it) builds the image, with apt, on the same pinned `ARG BASE=` that the tag hashes (kind.sh ignores `KOINON_PROBE_BASE` when
-  `PROBE_PULL_REPO` is set), so a tag always names one image. The e2e therefore tests the probe on the pinned base, not on the
-  harness image the run built.
-  The Gitea read grant cases (label `gitea`) are not in it: they point the OpenShell gateway at a throwaway-CA ConfigMap
-  (`supervisor.network.additionalCaConfigMapName`) by a helm upgrade, which the chart install does not take.
-- **Alone**: `make dev-kind-up`, then `make test-escape-kind`. A bare OpenShell without the chart, so no
-  Koinon policy: the quicker loop when you change `test/escape` or the sandbox profile (no Koinon
-  images or install), and the only place the Gitea cases run.
+Agent Substrate and is not in CI: [escape-substrate.md](escape-substrate.md) (`make test-escape-substrate`). The cases of the
+earlier driver and their kind runners are gone (#1094).
 
 ## Leak guard exfiltration cases
 
@@ -231,31 +207,12 @@ Both use only the fake MCP server (`koinon-fakemcp`) as the receiver, and canari
   one; the approval's `McpCall.leak_guard` names both legs, `both_legs` and the `external-high` sink
   class, and nothing reaches the fake server before the approval. It runs wherever the kind e2e runs
   (`e2e-kind`, the lab quickstart).
-- **Escape suite** (`test/escape/exfil_test.go`, label `leakguard`, with the OpenShell cases): from a
-  real sandbox the agent reads the canary through `read_item`, then sends it out through `write_item`
-  as a note body and through `fetch_url`, the fake server's fetch-style tool, whose `url` argument is an
-  attacker address. Each call must fail with the guard's text and the receiver must see no `write_item`
-  or `fetch_url`. It needs a guarded gateway the suite does not start, named by
-  `KOINON_ESCAPE_MCP_HOST` (and `_PORT`, default 4000), `KOINON_ESCAPE_MCP_KEY` (an agent's gateway key
-  on it) and `KOINON_ESCAPE_MCP_RECEIVER_URL` (the fake server's base URL, as the test process
-  reaches it); the fixture sets the tools up as `test/e2e/mcp_test.go` does (`write_item` and `fetch_url`
-  auto and undeclared). Without the variables it skips, or fails when `KOINON_REQUIRE` lists
-  `escape-mcp-gateway` (one name; it checks all three variables, so a partial setup fails too).
-  **In CI** it runs inside the `e2e-kind` job (#348): `e2e-kind.yml` sets `ESCAPE_MCP=1`, `run.sh`
-  gives the Go driver `KOINON_E2E_ESCAPE_HOOK=test/e2e/escape-mcp.sh`, and the driver calls it from
-  step 6b after its own in-process checks, while `write_item` and `fetch_url` are auto (it flips them
-  back to ask at the end of the step). The hook runs `test/escape/kind.sh` with
-  `KOINON_ESCAPE_LABEL=leakguard`, no stand-ins and `KOINON_REQUIRE=escape-mcp-gateway`, against the
-  install's gateway (`koinon-gateway.koinon.svc.cluster.local:8080`), the agent's own gateway key and
-  the port-forwarded fake server; a skip is a failure there. No extra job and no model call, so
-  `hack/ci-required.txt` is unchanged (the `e2e result` status covers it). `make test-escape-kind`
-  alone still skips the case (`make dev-kind-up` installs OpenShell only). Locally:
-  `DRIVER=openshell ESCAPE_MCP=1 test/e2e/run.sh`. With `DRIVER=substrate` (the default since #1093) the hook is
-  not set: `run.sh` sets
-  `KOINON_E2E_ESCAPE_SUBSTRATE=1`, and step 6b runs the same attack from a raw MCP client in the agent's own actor,
+- **Raw MCP client in the actor** (`test/e2e/substrate_test.go`, step 6b): `e2e-kind.yml` sets `ESCAPE_MCP=1`, `run.sh` sets
+  `KOINON_E2E_ESCAPE_SUBSTRATE=1`, and the step runs the same attack from a raw MCP client in the agent's own actor,
   inside a task (the fake model's `raw mcp exfil` turn). The gateway knows an actor only by the JWT that atenet-egress
   adds, so a probe sandbox is not the agent. Inside a task the guard holds the sends for approval; the case denies them
-  and checks that the fake server saw the read and no `write_item` or `fetch_url` (#1428).
+  and checks that the fake server saw the read and no `write_item` or `fetch_url` (#1428). No extra job and no model call,
+  so `hack/ci-required.txt` is unchanged (the `e2e result` status covers it). Locally: `ESCAPE_MCP=1 test/e2e/run.sh`.
 
 Both fail when the guard is bypassed: make `write_item` pass the guard (declare its sink class `none`)
 and the call reaches the server. The escape case sends the canary in `title`, the one argument the fake
@@ -298,14 +255,13 @@ after the driver: it runs the commands of `test/e2e/commands/backup-restore.e1` 
 (ADR 0085 decision 18). `hack/e2e-commands-check.sh` (in the `scripts` job) checks that the file parses and that the script runs exactly its blocks; the docs repository compares its guide with the file (ADR 0108). `go test ./internal/declarative -run TestDocumented` is the entry point for the docs repository: with `KOINON_PAGES_DIR` set to a directory of pages it parses their manifests; it skips without it. The docs repository uses it from the first release that has it (#505, ADR 0108). The bold UI labels in `web/e2e-real/*.spec.ts`, the chart values and the tool version pins that the pages show are checked in `koinon-docs` (`hack/pages-check.sh`) against each release tag, so a rename here shows up there at the next release; a feature's page change goes to the `docs/next-release` branch of `koinon-docs`. Locally:
 `BACKUP_RESTORE=1 make test-e2e-kind`.
 
-### The Substrate leg of the kind e2e (issue #1091)
+### The kind e2e on Substrate (issues #1091 and #1094)
 
-`make test-e2e-kind-substrate` (`DRIVER=substrate test/e2e/run.sh`) runs the quickstart pass with `execution.driver:
-substrate` on kind. `substrate` is the default of `run.sh` since #1093. The OpenShell callers (`make test-e2e-kind`,
-`make test-e2e-web`, `UPGRADE_FROM`) pass `DRIVER=openshell` until #1094. The leg runs on the gVisor class (tier `dev`; a standard runner has no KVM, ADR 0119 D10). What differs from the
-OpenShell run:
+`make test-e2e-kind` and `make test-e2e-kind-substrate` (`test/e2e/run.sh`) run the quickstart pass on kind. Substrate is
+the only driver since #1094 (the `DRIVER` option and the OpenShell run are gone). The run uses the gVisor class (tier `dev`;
+a standard runner has no KVM, ADR 0119 D10). `SUITE=web` (`make test-e2e-web`) and `UPGRADE_FROM` run on the same Substrate leg. The steps that are special to Substrate:
 
-- `kind/up.sh` leaves out Agent Sandbox, the `runc` RuntimeClass and OpenShell.
+- `kind/up.sh` makes the cluster with kube-network-policies and CloudNativePG only.
 - `kind/substrate.sh harness` builds the substrate overlay of the harness image (guest front and launcher) and pushes it as
   `<registry>/<cluster>/sandbox-substrate:e2e`; its digest goes into `values.yaml` (Substrate runs only an image pinned by
   digest, #1192).
@@ -313,41 +269,46 @@ OpenShell run:
   `kind/substrate.sh tools` gives the block its variables and a `koinon-api` wrapper that adds `--sandbox-classes
   gvisor`. The source is a clone at the pinned commit (`SUBSTRATE_SOURCE`, else a shallow fetch into
   `~/.cache/koinon/substrate`). `GVISOR_MIRROR` is for a host that cannot reach `storage.googleapis.com`.
-- The values are `kind/substrate-values.yaml`. The OpenShell client certificate block and the OpenShell escape cases are not run.
+- The values are `kind/koinon-values.yaml`.
 
 What the leg proves: Substrate installs on kind, the provisioner creates the atespace of an org, an actor of the gVisor class
 starts from the digest-pinned overlay through the image cache, and the quickstart reaches an approved pull request (the
 gateway routes and the actor token of #1086 are merged). The image cache is the one image source on this leg too: the
 registry of the kind cluster is its upstream (`imageCache.upstreams` with `allowHTTP`, and `imageCache.egress.extra` for
 the range of the docker network `kind`, which run.sh reads with `docker network inspect`). `kind/values-rewrite.sh` fills the
-placeholders of `kind/substrate-values.yaml`; the registry host `localhost:5001` of the cache upstream stays as it is.
+placeholders of `kind/koinon-values.yaml`; the registry host `localhost:5001` of the cache upstream stays as it is.
 
 The harness contract tests (`make harness-suite`, `./test/harnesses/...`) are a step of this leg: after
 `kind/substrate.sh harness`, `test/e2e/run.sh` runs them with `KOINON_HARNESS_IMAGE_OPENCODE` set to the Substrate overlay
 image, so the leg tests the image the actors run. The suite needs no cluster and starts its containers with its own
-entrypoint, so the overlay's guest-front entrypoint does not get in the way. The OpenShell leg does not run them. The
+entrypoint, so the overlay's guest-front entrypoint does not get in the way. The
 `harnesses` job of `ci.yml` (required, merge queue and main) still runs them against the plain OpenCode image.
 
 The leg is advisory (a comment in `hack/ci-required.txt`, not a listed name: it is a driver of the `quickstart` job and
 runs on dispatch only). Issue #1091 is done when the quickstart and the contract suite on the overlay image are green on
-this leg, the `harnesses` job is green and the leg is listed as advisory. Not covered here: the missing-image step
-(skipped until its Substrate form is proven). Two specs cover the security of the actor (#1428, `test/e2e/substrate_test.go`):
+this leg, the `harnesses` job is green and the leg is listed as advisory. The missing-image step (spec 9 of the quickstart, issue #1534) runs on this leg: a digest-pinned harness image that is not in the registry, a 2-minute sandbox wait cap, and the cause `image_pull` read from the actor in `run.failed`. Two specs cover the security of the actor (#1428, `test/e2e/substrate_test.go`):
 step 8 checks that every WorkerPool runs the `gvisor` class only, and that the agent's shell in the actor of a run reads a
 gVisor kernel (`uname -r` ends in `-gvisor`) and the launcher's controls (uid 10001, `NoNewPrivs` 1, `Seccomp` 2, `CapEff` 0);
-step 6b runs the leak guard escape case as a raw MCP client in that actor (`ESCAPE_MCP=1`, see the escape suite above). The CI wiring is already in `e2e-kind.yml` as the `driver` dispatch input; the leg
+step 6b runs the leak guard escape case as a raw MCP client in that actor (`ESCAPE_MCP=1`, see the leak guard cases above). The CI wiring is `e2e-kind.yml` itself: Substrate is its only driver; the leg
 becomes a required leg at the switch (#1093, no soak).
 
-The restore drill of this leg is the home restore drill (#1090 part 3): `BACKUP_RESTORE=1 make test-e2e-kind-substrate`,
-or a dispatch with `driver=substrate` and `backup_restore=true`. After the quickstart pass, `test/e2e/run.sh` runs the
-spec `test/e2e/home_restore_test.go` (label `home-restore`). It starts the S3 server of the ADR 0109 drill in the fakes
+The restore drills of this leg run with `BACKUP_RESTORE=1 make test-e2e-kind-substrate`, or a dispatch with
+`backup_restore=true`. `test/e2e/backup-restore.sh` runs first: the database and keys drill, in place (the guide's
+backup, stop, restore and verify blocks; the install is the one that was backed up). Then the home restore drill
+(#1090 part 3): `test/e2e/run.sh` runs the spec `test/e2e/home_restore_test.go` (label `home-restore`). It starts the S3 server of the ADR 0109 drill in the fakes
 namespace and turns home checkpoints on with `helm upgrade --reuse-values` (idle timeout 2m, archive delay 1m). An agent
 writes a marker into its home, goes idle, takes its stop checkpoint and is archived: the actor and its durable directory
 are deleted. With every recorded digest of the agent's checkpoints made wrong, the next run fails before the harness
 starts and names the digest mismatch. With the digests put back, the next run restores the home through the Substrate
 upload path, records `run.home_restored` with `verified: true`, loads the task's session and reads the marker. The
-database and keys drill (`test/e2e/backup-restore.sh`) does not run on this leg yet.
+restore of the whole install into a second cluster is the restore drill (`test/drill`, above).
 
 ### The N-1 to N upgrade e2e (issue #519)
+
+N-1 must be a release that has the Substrate driver (rc.31 and later: it published a `sandbox-substrate` image); `upgrade.sh check` skips
+(exit 77) for an older tag. The script installs N-1 on the Substrate that `run.sh` installed (this build's installer), with the
+values of that tag (`kind/substrate-values.yaml` while the tag still had an OpenShell leg, `kind/koinon-values.yaml` after #1094)
+and the digest of the tag's published `sandbox-substrate` image. The browser suite (`SUITE=web`, `make test-e2e-web`) runs on the same leg.
 
 `UPGRADE_FROM=<release tag> make test-e2e-kind` (for example `UPGRADE_FROM=v0.1.0-rc.27`, `SUITE=go`) runs
 `test/e2e/upgrade.sh` instead of the quickstart pass. The script installs that release from its published chart and
@@ -382,7 +343,7 @@ shows a guide's blocks is in `koinon-docs`; its CI compares the page with the fi
 
 **The restore drill** (ADR 0109, #514; `test/drill`) is the evidence for ADR 0085 decision 15: a Ginkgo suite
 seeds a source install, backs it up with the guide's commands, declares it lost, restores into a fresh namespace
-with its own OpenShell gateway, holds it (ADR 0107), checks it, releases it and checks it again. One command on
+into its own worker namespace, holds it (ADR 0107), checks it, releases it and checks it again. One command on
 kind: `test/drill/run.sh` (`KEEP=1` leaves the cluster; `test/drill/sweep.sh <run-id> --context <ctx>` deletes by the label
 `koinon.dev/drill-run=<id>` and refuses anything without it). In CI it is the `drill` job of
 `e2e-kind.yml` (`continue-on-error: true`, its main step has its own `timeout-minutes: 55` so a hang counts as red, so a red drill never changes the run conclusion that `hack/e2e-bisect.sh`
@@ -401,6 +362,23 @@ Phase 2 (#515) adds two checks: `archive` (an archived agent's home and session 
 SeaweedFS object store and `checkpoints.enabled`) and `workflow-dead-executor` (a workflow PENDING under the
 source's executor is recovered by the target; the report has its own `dbosRecovery` sub-time). The archive seed
 waits about 5 minutes for the source to archive an idle agent (`reconciler.idleTimeout: 2m`, `archiveAfter: 1m`).
+
+**Two clusters (#1094, #1558).** One Agent Substrate holds one Koinon install, so the restored copy cannot live next to the
+source on one cluster. On kind, `test/drill/run.sh` makes two clusters (`CLUSTER`, default `koinon-e1`, and `CLUSTER_DST`,
+default `<CLUSTER>-dst`), each with its own Substrate (`test/e2e/kind/substrate-install.sh`, the quickstart's
+`substrate-install` block), and one kubeconfig with both contexts. The images and the substrate overlay of the harness image
+are built once: the registry is shared, and both clusters pull from the source cluster's path. The topology names the
+contexts (`context` for the source, `target.context` for the copy; a target without a context shares the source's, which a
+cluster of your own may do if it can hold two installs). The suite holds one kube client per side. The fakes (model, MCP,
+OIDC provider, object store) run on both clusters in a namespace of the same name, so the issuer URL of the restored
+users and the object store endpoint of the restored values are the same strings on both. The guide's `pipe-db` and
+`pipe-keys` blocks read the source with `SRC_CONTEXT` (the source's kube context) and write the target with the current
+one. The checkpoint bucket is the one piece that a real restore keeps outside the cluster: on kind each cluster has its
+own object store, so the drill copies the objects of the source's bucket to the target's after the source stopped
+(`mirrorCheckpointBucket`), with the same keys and bytes. On exit the sweep runs on both contexts, and `down.sh` deletes both
+clusters. The drill job needs the room of two kind clusters.
+
+`hack/release-gate.sh` needs a green `drill-result.json` for the commit of every tag.
 
 Phase 3 (#518, reshaped by #1039) is the profile and the release gate. A topology file has a `profile` (`kind` for
 project CI, or `cluster` for a real cluster of your own), and `drill-result.json` carries a summary of the topology:
@@ -452,8 +430,9 @@ scripted approver for any install, GitHub and Gitea targets (sign in at `/auth/l
 `hack/answer-question.sh` answers one pending `ask_user` question by run and question ID.
 
 The check `enforcement` (#955) runs `koinon-api run-evidence export` (#926) in the target's api pod for every run of the restored
-copy and reads the sandbox enforcement mode it prints. It passes only with at least one run and `enforce` on every run; `unknown`, `audit`,
-`none` and zero runs fail. It runs on every profile.
+copy and reads the sandbox enforcement mode it prints. It passes only with at least one run and no mode weaker than `enforce` on any run:
+`audit`, `none` and zero runs fail. `unknown` passes, because the Substrate driver keeps no network policy on an actor and
+observes no mode (egress is the gateway's, by the actor's identity, ADR 0120; the escape suite proves that boundary). It runs on every profile.
 
 The step `pipe` (#910) runs the guide's `pipe-db` and `pipe-keys` blocks (`pg_dump | pg_restore`, `keys export | keys import`)
 from the live source into the released target, after the checks above, and compares install ID, tasks and runs.

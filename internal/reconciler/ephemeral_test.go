@@ -13,11 +13,10 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -25,7 +24,7 @@ import (
 // volume when the task ends, and never reused by the next task.
 var _ = Describe("Reconciler ephemeral agents", func() {
 	var (
-		osg  *fakegateway.Gateway
+		osg  *fakebackend.Backend
 		org  pgtype.UUID
 		user pgtype.UUID
 		r    *reconciler.Reconciler
@@ -52,14 +51,12 @@ var _ = Describe("Reconciler ephemeral agents", func() {
 	}
 
 	BeforeEach(func(ctx SpecContext) {
-		osg = fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
+		osg = fakebackend.New()
 		org, user = newOrg(ctx)
 		ws = execution.WorkspaceName(org.Bytes)
 		addProvider(ctx, org, user, "upstream", "", "fake")
-		r, err = reconciler.New(pool, openshell.New(conn), &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, reconciler.Config{
+		var err error
+		r, err = reconciler.New(pool, osg, &fakeModelGateway{}, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
@@ -68,7 +65,7 @@ var _ = Describe("Reconciler ephemeral agents", func() {
 			ProviderKeyDir: "/secrets/providers",
 			URLPolicy:      testPolicy,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			RuntimeClassName: "kata",
 			Logger:           slog.New(slog.NewTextHandler(GinkgoWriter, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -91,7 +88,7 @@ var _ = Describe("Reconciler ephemeral agents", func() {
 		pass(ctx)
 		Expect(exists(firstName)).To(BeTrue())
 		Expect(row(ctx, agent).SandboxName).To(Equal(firstName))
-		firstID := osg.Sandbox(ws, firstName).GetMetadata().GetId()
+		firstID := osg.Sandbox(ws, firstName).ID
 
 		finish(ctx, first)
 		pass(ctx)
@@ -108,7 +105,7 @@ var _ = Describe("Reconciler ephemeral agents", func() {
 		pass(ctx)
 		Expect(secondName).NotTo(Equal(firstName))
 		Expect(exists(secondName)).To(BeTrue())
-		Expect(osg.Sandbox(ws, secondName).GetMetadata().GetId()).NotTo(Equal(firstID), "a new sandbox, a new home")
+		Expect(osg.Sandbox(ws, secondName).ID).NotTo(Equal(firstID), "a new sandbox, a new home")
 		Expect(exists(firstName)).To(BeFalse())
 		Expect(row(ctx, agent).SandboxName).To(Equal(secondName))
 		Expect(osg.Calls("CreateSandbox")).To(Equal(2))
@@ -139,7 +136,7 @@ var _ = Describe("Reconciler ephemeral agents", func() {
 		pass(ctx)
 		name := sandboxOf(agent, first)
 		Expect(exists(name)).To(BeTrue())
-		id := osg.Sandbox(ws, name).GetMetadata().GetId()
+		id := osg.Sandbox(ws, name).ID
 		finish(ctx, first)
 		pass(ctx)
 		Expect(exists(name)).To(BeTrue(), "the task is open between runs")
@@ -154,7 +151,7 @@ var _ = Describe("Reconciler ephemeral agents", func() {
 		Expect(second.TaskID).To(Equal(a.TaskID))
 		pass(ctx)
 		Expect(exists(name)).To(BeTrue())
-		Expect(osg.Sandbox(ws, name).GetMetadata().GetId()).To(Equal(id), "the same sandbox and home")
+		Expect(osg.Sandbox(ws, name).ID).To(Equal(id), "the same sandbox and home")
 		finish(ctx, second)
 		pass(ctx)
 		Expect(osg.Calls("CreateSandbox")).To(Equal(1))

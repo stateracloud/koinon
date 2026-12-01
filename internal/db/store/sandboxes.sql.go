@@ -404,6 +404,39 @@ func (q *Queries) LegacyAtespaceNamed(ctx context.Context, arg LegacyAtespaceNam
 	return named, err
 }
 
+const listAgentSandboxNotes = `-- name: ListAgentSandboxNotes :many
+SELECT agent_id, archived_at, reason FROM agent_sandboxes
+WHERE org_id = $1 AND (archived_at IS NOT NULL OR reason <> '')
+`
+
+type ListAgentSandboxNotesRow struct {
+	AgentID    pgtype.UUID
+	ArchivedAt pgtype.Timestamptz
+	Reason     string
+}
+
+// What a list of agents shows from the sandbox rows of an org, in one read: the archive time (plan item AR1)
+// and the reason of a sandbox that waits (issue #1544). Rows with neither are left out.
+func (q *Queries) ListAgentSandboxNotes(ctx context.Context, orgID pgtype.UUID) ([]ListAgentSandboxNotesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentSandboxNotes, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAgentSandboxNotesRow
+	for rows.Next() {
+		var i ListAgentSandboxNotesRow
+		if err := rows.Scan(&i.AgentID, &i.ArchivedAt, &i.Reason); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentsToReconcile = `-- name: ListAgentsToReconcile :many
 SELECT a.org_id, a.id, a.display_name, a.status, a.harness, a.template_id, a.active_version_id, a.latest_version, a.epoch, a.created_by, a.activated_by, a.activated_at, a.archived_at, a.created_at, a.updated_at, a.unhealthy_at, a.unhealthy_reason, a.resumed_at, a.model, a.thinking, a.keep_warm, a.sandbox_cpu_request, a.sandbox_cpu_limit, a.sandbox_memory_request, a.sandbox_memory_limit, a.keep_warm_granted, a.team, a.reports_to_agent_id, a.reports_to_user_id, a.archive_forced_at FROM agents a
 WHERE a.org_id = $1
@@ -457,37 +490,6 @@ func (q *Queries) ListAgentsToReconcile(ctx context.Context, orgID pgtype.UUID) 
 			&i.ReportsToUserID,
 			&i.ArchiveForcedAt,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listArchivedAgentSandboxes = `-- name: ListArchivedAgentSandboxes :many
-SELECT agent_id, archived_at FROM agent_sandboxes
-WHERE org_id = $1 AND archived_at IS NOT NULL
-`
-
-type ListArchivedAgentSandboxesRow struct {
-	AgentID    pgtype.UUID
-	ArchivedAt pgtype.Timestamptz
-}
-
-// Which of an org's agents have their sandbox archived (plan item AR1), for one read of a list.
-func (q *Queries) ListArchivedAgentSandboxes(ctx context.Context, orgID pgtype.UUID) ([]ListArchivedAgentSandboxesRow, error) {
-	rows, err := q.db.Query(ctx, listArchivedAgentSandboxes, orgID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListArchivedAgentSandboxesRow
-	for rows.Next() {
-		var i ListArchivedAgentSandboxesRow
-		if err := rows.Scan(&i.AgentID, &i.ArchivedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -716,7 +718,7 @@ SET state = $1::sandbox_state,
     message = $3,
     reason = $4::text,
     spec_hash = $5,
-    -- The home generation is the home's lineage (ADR 0051 amendment): the OpenShell ID of the
+    -- The home generation is the home's lineage (ADR 0051 amendment): the execution layer's ID of the
     -- first sandbox, kept by a sandbox that is restored from a checkpoint (restore_checkpoint_id,
     -- set when the old one was deleted). @home_generation is the observed sandbox's ID.
     home_generation = CASE

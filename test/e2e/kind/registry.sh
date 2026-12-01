@@ -17,7 +17,7 @@
 #
 # None of them authenticates, and the push registry accepts pushes: anything on the kind network can
 # overwrite an image, so this is for disposable dev and CI clusters only. Pods are on that network too
-# (the nodes are). A sandbox cannot reach them: OpenShell refuses the connect, which the escape suite
+# (the nodes are). A sandbox cannot reach them (the egress policy refuses the connect), which the escape suite
 # asserts by name and by address ("cannot reach the kind local registry or its caches", test/escape,
 # KOINON_ESCAPE_REGISTRIES from test/escape/kind.sh); the platform's own pods can.
 #

@@ -5,6 +5,7 @@ package koinonagentd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -23,8 +24,23 @@ const (
 	endpoint = "http://koinon-api.koinon.svc"
 )
 
-// baseEnv names the OpenShell driver: the default is substrate since #1093.
-var baseEnv = map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OPENSHELL_ADDRESS": "o:1", "KOINON_GATEWAY_URL": "http://g:8080", "KOINON_EXECUTION_DRIVER": "openshell"}
+// substrateEnv is what Agent Substrate, the only execution driver (ADR 0119), needs.
+var substrateEnv = map[string]string{
+	"KOINON_SUBSTRATE_CONTROL_ADDRESS":  "api.ate-system.svc:443",
+	"KOINON_SUBSTRATE_ROUTER_ADDRESS":   "atenet-router.ate-system.svc:443",
+	"KOINON_SUBSTRATE_ALLOW_UNHARDENED": "true",
+	"KOINON_SUBSTRATE_DEFAULT_TIER":     "dev",
+	"KOINON_SUBSTRATE_GUEST_KEY_FILE":   "/secrets/guest-key/seed",
+	"KOINON_INSTALL_MARK":               "koinon_test_not-a-real-mark",
+}
+
+var baseEnv = func() map[string]string {
+	m := map[string]string{"KOINON_DATABASE_URL": db, "KOINON_GATEWAY_URL": "http://g:8080"}
+	for k, v := range substrateEnv {
+		m[k] = v
+	}
+	return m
+}()
 
 // start runs koinon-agentd's startup, without its work, with the base environment plus env.
 func start(env map[string]string, args ...string) error {
@@ -43,33 +59,42 @@ func start(env map[string]string, args ...string) error {
 }
 
 var _ = Describe("koinon-agentd's startup", func() {
-	It("starts with its three required settings, from the environment or flags", func() {
+	It("starts with its required settings, from the environment or flags", func() {
 		Expect(start(nil)).To(Succeed())
-		Expect(cli.Check(NewRootCommand(), []string{"--database-url", db, "--openshell-address", "o:1", "--gateway-url", "http://g:8080", "--execution-driver", "openshell"}, nil)).To(Succeed())
+		Expect(cli.Check(NewRootCommand(), []string{
+			"--database-url", db, "--gateway-url", "http://g:8080",
+			"--substrate-control-address", "api.ate-system.svc:443", "--substrate-router-address", "atenet-router.ate-system.svc:443",
+			"--substrate-allow-unhardened", "--substrate-default-tier", "dev", "--substrate-guest-key-file", "/secrets/guest-key/seed",
+			"--install-mark", "koinon_test_not-a-real-mark",
+		}, nil)).To(Succeed())
 	})
 
 	It("takes the database URL from DATABASE_URL and the owner from POD_NAME", func() {
 		Expect(cli.Check(NewRootCommand(), []string{}, map[string]string{
 			"DATABASE_URL": db, "POD_NAME": "koinon-agentd-0",
-			"KOINON_OPENSHELL_ADDRESS": "o:1", "KOINON_GATEWAY_URL": "http://g:8080", "KOINON_EXECUTION_DRIVER": "openshell",
+			"KOINON_GATEWAY_URL":                "http://g:8080",
+			"KOINON_SUBSTRATE_CONTROL_ADDRESS":  "api.ate-system.svc:443",
+			"KOINON_SUBSTRATE_ROUTER_ADDRESS":   "atenet-router.ate-system.svc:443",
+			"KOINON_SUBSTRATE_ALLOW_UNHARDENED": "true",
+			"KOINON_SUBSTRATE_DEFAULT_TIER":     "dev",
+			"KOINON_SUBSTRATE_GUEST_KEY_FILE":   "/secrets/guest-key/seed",
+			"KOINON_INSTALL_MARK":               "koinon_test_not-a-real-mark",
 		})).To(Succeed())
 	})
 
 	It("names each missing required setting", func() {
-		all := []string{"database-url", "openshell-address", "gateway-url"}
-		for _, missing := range all {
-			args := []string{"--execution-driver=openshell"}
-			for _, f := range all {
-				if f != missing {
-					args = append(args, "--"+f+"=x:1")
-				}
+		for _, missing := range []string{"database-url", "gateway-url"} {
+			env := map[string]string{}
+			for k, v := range baseEnv {
+				env[k] = v
 			}
-			Expect(cli.Check(NewRootCommand(), args, nil)).To(MatchError(ContainSubstring("--"+missing)), missing)
+			delete(env, "KOINON_"+strings.ToUpper(strings.ReplaceAll(missing, "-", "_")))
+			Expect(cli.Check(NewRootCommand(), []string{}, env)).To(MatchError(ContainSubstring("--"+missing)), missing)
 		}
 	})
 
 	It("refuses an empty required setting from any source", func() {
-		for env, flag := range map[string]string{"KOINON_DATABASE_URL": "database-url", "KOINON_OPENSHELL_ADDRESS": "openshell-address", "KOINON_GATEWAY_URL": "gateway-url"} {
+		for env, flag := range map[string]string{"KOINON_DATABASE_URL": "database-url", "KOINON_GATEWAY_URL": "gateway-url"} {
 			Expect(start(map[string]string{env: ""})).To(MatchError(ContainSubstring("--"+flag+" is required")), env)
 			Expect(start(nil, "--"+flag+"=")).To(MatchError(ContainSubstring("--"+flag+" is required")), flag)
 		}
@@ -149,52 +174,22 @@ var _ = Describe("koinon-agentd's egress settings (#1086 part C2)", func() {
 	const egress = "http://koinon-mcp-gateway.koinon.svc:8081"
 	const keyFile = "/secrets/actor-token/seed"
 
-	It("starts with the egress URL and the key file together", func() {
-		Expect(start(map[string]string{"KOINON_EGRESS_URL": egress, "KOINON_ACTOR_TOKEN_KEY_FILE": keyFile})).To(Succeed())
-		Expect(start(nil, "--egress-url", egress, "--actor-token-key-file", keyFile, "--actor-token-key-id", "k2")).To(Succeed())
+	// The egress layer adds the actor identity outside the guest (issue #1386).
+	substrate := start
+
+	It("starts with the egress URL and no actor token key", func() {
+		Expect(substrate(nil)).To(Succeed())
+		Expect(substrate(map[string]string{"KOINON_EGRESS_URL": egress})).To(Succeed())
 	})
 
-	It("refuses one without the other, a URL that would leak into the sandbox and an empty key ID", func() {
-		Expect(start(nil, "--egress-url", egress)).To(MatchError(ContainSubstring("required together")))
-		Expect(start(nil, "--actor-token-key-file", keyFile)).To(MatchError(ContainSubstring("required together")))
-		for _, bad := range []string{"koinon-mcp-gateway:8081", "http://u:p@gw:8081", "http://gw:8081/x", "http://gw:8081?a=b", "ftp://gw:8081"} {
-			Expect(start(nil, "--egress-url", bad, "--actor-token-key-file", keyFile)).To(MatchError(ContainSubstring("--egress-url")), bad)
-		}
-		Expect(start(nil, "--egress-url", egress, "--actor-token-key-file", keyFile, "--actor-token-key-id", "")).To(MatchError(ContainSubstring("must not be empty")))
+	It("has no actor token key flag: koinon-agentd holds no signing key", func() {
+		Expect(start(map[string]string{"KOINON_ACTOR_TOKEN_KEY_FILE": keyFile})).To(MatchError(ContainSubstring("KOINON_ACTOR_TOKEN_KEY_FILE")))
+		Expect(start(nil, "--actor-token-key-file", keyFile)).To(MatchError(ContainSubstring("unknown flag")))
 	})
 
-	// On Agent Substrate the egress layer adds the actor identity outside the guest (issue #1386).
-	Describe("on Agent Substrate", func() {
-		substrate := func(env map[string]string, args ...string) error {
-			all := map[string]string{
-				"KOINON_EXECUTION_DRIVER":           cli.DriverSubstrate,
-				"KOINON_SUBSTRATE_CONTROL_ADDRESS":  "api.ate-system.svc:443",
-				"KOINON_SUBSTRATE_ROUTER_ADDRESS":   "atenet-router.ate-system.svc:443",
-				"KOINON_SUBSTRATE_ALLOW_UNHARDENED": "true",
-				"KOINON_SUBSTRATE_DEFAULT_TIER":     "dev",
-				"KOINON_SUBSTRATE_GUEST_KEY_FILE":   "/secrets/guest-key/seed",
-				"KOINON_INSTALL_MARK":               "koinon_test_not-a-real-mark",
-			}
-			for k, v := range env {
-				all[k] = v
-			}
-			return start(all, args...)
-		}
-
-		It("starts with the egress URL and no actor token key", func() {
-			Expect(substrate(nil)).To(Succeed())
-			Expect(substrate(map[string]string{"KOINON_EGRESS_URL": egress})).To(Succeed())
-		})
-
-		It("refuses an actor token key: koinon-agentd holds no signing key there", func() {
-			Expect(substrate(map[string]string{"KOINON_EGRESS_URL": egress, "KOINON_ACTOR_TOKEN_KEY_FILE": keyFile})).
-				To(MatchError(ContainSubstring("--actor-token-key-file must not be set")))
-		})
-
-		It("refuses an https egress URL: the egress layer replaces the header only on clear text", func() {
-			Expect(substrate(map[string]string{"KOINON_EGRESS_URL": "https://koinon-mcp-gateway.koinon.svc:8081"})).
-				To(MatchError(And(ContainSubstring("--egress-url"), ContainSubstring("http"))))
-			Expect(substrate(map[string]string{"KOINON_EGRESS_URL": "http://u:p@gw:8081"})).To(MatchError(ContainSubstring("--egress-url")))
-		})
+	It("refuses an https egress URL: the egress layer replaces the header only on clear text", func() {
+		Expect(substrate(map[string]string{"KOINON_EGRESS_URL": "https://koinon-mcp-gateway.koinon.svc:8081"})).
+			To(MatchError(And(ContainSubstring("--egress-url"), ContainSubstring("http"))))
+		Expect(substrate(map[string]string{"KOINON_EGRESS_URL": "http://u:p@gw:8081"})).To(MatchError(ContainSubstring("--egress-url")))
 	})
 })

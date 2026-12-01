@@ -16,34 +16,30 @@ import (
 	"google.golang.org/protobuf/proto"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/money"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/pricing"
 )
 
 var _ = Describe("Reconciler and the State stream", func() {
 	It("stores the state as a revision, only when it changed, and still applies as before", func(ctx SpecContext) {
-		osg := fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
+		osg := fakebackend.New()
 		mg := &fakeModelGateway{}
 		cfg := reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			Logger: slog.New(slog.DiscardHandler),
 		}
-		r, err := reconciler.New(pool, openshell.New(conn), mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		r, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 
 		org, user := newOrg(ctx)
@@ -102,21 +98,18 @@ func (d *flakyStateDB) Begin(ctx context.Context) (pgx.Tx, error) {
 
 var _ = Describe("Reconciler when the State stream store is slow or broken", func() {
 	newR := func(ctx SpecContext, mg *fakeModelGateway, db staterev.DB) *reconciler.Reconciler {
-		osg := fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
+		osg := fakebackend.New()
 		cfg := reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			Logger:          slog.New(slog.DiscardHandler),
 			StateRevisionDB: db,
 		}
-		r, err := reconciler.New(pool, openshell.New(conn), mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		r, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		return r
 	}

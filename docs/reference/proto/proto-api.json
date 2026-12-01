@@ -546,6 +546,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "The user ID of the person who created the agent; empty when no user did. While the agent is a\ndraft that was never activated, this person may change it with the member role (UpdateAgent)."
+            },
+            {
+              "name": "sandbox_wait_cause",
+              "number": 32,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "Why the agent's sandbox does not run yet, from the fixed set of sandbox wait causes (ADR 0020\namendment 2026-11-30): \"no_nodes\" while no worker has room for it (\"waiting for a free worker\").\nEmpty when nothing waits. It is not a lifecycle state: `status` never changes for it. The\nreconciler writes the reason on the sandbox row and the API only reads it."
             }
           ]
         },
@@ -18673,6 +18682,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "settled",
+              "number": 10,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "True on a run's cost when the run has ended, the gateway's usage records have had time to\narrive (ledger.CostSettledAfter), and no request waits for its provider bill. The time is a\nbound, not a proof: when the gateway's usage export is delayed by more than that time (for\nexample koinon-api is down), a record can still arrive later and the cost grows. A cost that\nis not settled is a lower bound. Set on the cost of a run only; false on a task's cost."
             }
           ]
         },

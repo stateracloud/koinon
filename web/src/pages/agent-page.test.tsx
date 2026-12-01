@@ -5,7 +5,7 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentSchema, AgentService, AgentStatus, type ActivateAgentRequest, type ResumeAgentRequest } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { ApprovalScopeSchema, ApprovalService, ScopeKind, type RevokeApprovalScopeRequest } from '@/gen/koinon/approval/v1alpha1/approval_pb'
 import { AuthService, OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
@@ -13,7 +13,7 @@ import { BudgetService, type SetAgentContinuationLimitsRequest, type SetAgentRun
 import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean } = {}) {
+function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; waitCause?: string; waitClears?: boolean; waitAppears?: boolean } = {}) {
   const resumes: ResumeAgentRequest[] = []
   const revokes: RevokeApprovalScopeRequest[] = []
   let scopes = opts.scopes
@@ -37,6 +37,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
   let runOverride = { maxModelRequests: 0n, maxSpendUsd: '', maxDurationSeconds: 0n }
   const template = { maxModelRequests: 300n, maxSpendUsd: '5.00', maxDurationSeconds: 1800n }
   let unhealthyAt = opts.unhealthy ? timestampFromMs(Date.now() - 60_000) : undefined
+  let reads = 0
   let status = opts.draft ? AgentStatus.DRAFT : AgentStatus.ACTIVE
   const current = () =>
     create(AgentSchema, {
@@ -46,6 +47,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       status,
       latestVersion: 2,
       activeVersion: opts.draft ? 1 : 2,
+      sandboxWaitCause: opts.waitAppears && reads > 1 ? 'no_nodes' : opts.waitClears && reads > 1 ? '' : (opts.waitCause ?? ''),
       sandboxArchivedAt: opts.archived ? timestampFromMs(Date.now() - 60_000) : undefined,
       unhealthyAt,
       unhealthyReason: unhealthyAt ? 'its sandbox was recreated three times in a row' : '',
@@ -93,7 +95,10 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       },
     })
     service(AgentService, {
-      getAgent: () => ({ agent: current() }),
+      getAgent: () => {
+        reads++
+        return { agent: current() }
+      },
       resumeAgent: (req) => {
         resumes.push(req)
         if (opts.resumeFails) throw new ConnectError('the agent is not unhealthy', Code.FailedPrecondition)
@@ -110,6 +115,48 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
   renderApp(transport, '/agents/a-1')
   return { resumes, activates, revokes, runLimitSets, contSets }
 }
+
+describe('AgentPage sandbox wait', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('shows "Waiting for a free worker" next to the lifecycle status', async () => {
+    setup({ waitCause: 'no_nodes' })
+    expect(await screen.findByText('Waiting for a free worker')).toBeInTheDocument()
+    expect(screen.getByText('Active')).toBeInTheDocument()
+  })
+
+  it('reads the agent again every 5 seconds while it waits, and drops the badge when it is placed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    setup({ waitCause: 'no_nodes', waitClears: true })
+    expect(await screen.findByText('Waiting for a free worker')).toBeInTheDocument()
+    await vi.advanceTimersByTimeAsync(5000)
+    await waitFor(() => expect(screen.queryByText('Waiting for a free worker')).not.toBeInTheDocument())
+    expect(screen.getByText('Active')).toBeInTheDocument()
+  })
+
+  it('reads an active agent every 30 seconds, so a wait that begins later shows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    setup({ waitAppears: true })
+    await screen.findByText('Repo helper')
+    expect(screen.queryByText('Waiting for a free worker')).not.toBeInTheDocument()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await screen.findByText('Waiting for a free worker')).toBeInTheDocument()
+  })
+
+  it('does not read a draft agent again on a timer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    setup({ draft: true, waitAppears: true })
+    await screen.findByText('Repo helper')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(screen.queryByText('Waiting for a free worker')).not.toBeInTheDocument()
+  })
+
+  it('shows nothing when the agent does not wait, or the cause is not known', async () => {
+    setup({ waitCause: 'a_cause_of_a_newer_server' })
+    await screen.findByText('Repo helper')
+    expect(screen.queryByText(/Waiting for a free worker/)).not.toBeInTheDocument()
+  })
+})
 
 describe('AgentPage unhealthy', () => {
   it('shows the reason and lets an admin resume the agent, then refreshes', async () => {

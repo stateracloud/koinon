@@ -27,7 +27,7 @@
 #
 # Exit codes: 0 ok, 1 failed, 3 incomplete: an expected requirement (docker, git, helm by default;
 # KOINON_EXPECT overrides, a comma list) was missing, so some suites or specs skipped and the run
-# proved less than it should. Requirements that are not expected are opt-in (e2e, openshell,
+# proved less than it should. Requirements that are not expected are opt-in (e2e,
 # envtest, ...) and are only listed.
 #
 # Usage: hack/go-test.sh [PKG...] (default ./...; the parallel suites among PKG still run with -p).
@@ -102,6 +102,7 @@ PARALLEL_SUITES=(
 	./internal/api
 	./internal/durable
 	./internal/checkpoint
+	./internal/sealed
 	./internal/compat
 	./internal/properties
 )

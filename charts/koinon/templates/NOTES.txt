@@ -18,9 +18,9 @@ are test/e2e/commands/backup-restore.e1 in the Koinon repository):
   The objects are named after {{ include "koinon.fullname" . }}, not the release: the guide's blocks assume they are the same.
   Install with a release name that contains "koinon" and no fullnameOverride, or adapt the names.
 {{- end }}
-{{- if and (eq (include "koinon.substrate" .) "true") .Values.openshell.runtimeClassName (not (hasKey (.Values.execution.substrate.runtimeClassTiers | default dict) .Values.openshell.runtimeClassName)) }}
+{{- if and .Values.execution.runtimeClassName (not (hasKey (.Values.execution.substrate.runtimeClassTiers | default dict) .Values.execution.runtimeClassName)) }}
 
-Substrate tier: runtimeClassTiers has no entry for runtime class {{ .Values.openshell.runtimeClassName | quote }}, so its sandboxes run at defaultTier ({{ .Values.execution.substrate.defaultTier | quote }}).
+Substrate tier: runtimeClassTiers has no entry for runtime class {{ .Values.execution.runtimeClassName | quote }}, so its sandboxes run at defaultTier ({{ .Values.execution.substrate.defaultTier | quote }}).
 {{- end }}
 {{- if include "koinon.restoreHold" . }}
 
@@ -91,12 +91,6 @@ unpriced (metric koinon_price_unpriced_models).
 Set prices.refresh.enabled=false to make no request at all.
 {{- end }}
 
-{{- if .Values.openshell.insecure }}
-
-WARNING: openshell.insecure=true. Koinon dials the OpenShell gateway without TLS, so sandbox create,
-exec and policy calls cross the cluster in clear text unless a service mesh provides mTLS. Set
-openshell.clientTLSSecret instead.
-{{- end }}
 
 Secret store: provider API keys and connection secrets are encrypted in Postgres with the key-encryption
 keys in Secret {{ include "koinon.kekSecretName" . }}{{ if not .Values.secrets.kek.existingSecret }}, which koinon-api creates on its first start{{ end }}. Back it up once it exists; without it they cannot be read:

@@ -30,7 +30,7 @@ import (
 // kindInputOverflow is the run event of an input the guard held back.
 const kindInputOverflow = "run.input_overflow"
 
-// artifactChunk is how much of an artifact one exec writes: OpenShell's exec stdin is capped
+// artifactChunk is how much of an artifact one exec writes: the exec stdin is capped
 // (about 4 MiB) and the command must consume each chunk (AGENTS.md, working rules).
 const artifactChunk = 1 << 20
 

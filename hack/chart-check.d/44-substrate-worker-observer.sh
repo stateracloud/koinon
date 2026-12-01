@@ -4,13 +4,11 @@
 # Chart assertions: the read-only observer access to the Substrate worker namespace (issue #1162,
 # ADR 0120 section 6). Sourced in order by hack/chart-check.sh; it uses that script's helpers.
 
-wobs=(--set execution.driver=substrate --set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
+wobs=(--set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
 	--set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 --set execution.substrate.tokenAudience=ateapi
-	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev
-	--set sandboxObserver.enabled=false --set sandboxNetworkPolicy.enabled=false --set sandboxLimitRange.enabled=false)
+	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev )
 wobsT=(--show-only templates/substrate-observer.yaml)
 
-lacks "no worker observer with the openshell driver" 'worker-observer'
 has "the worker observer Role" 'kind: Role$' "${wobs[@]}" "${wobsT[@]}"
 has "the worker observer RoleBinding" 'kind: RoleBinding$' "${wobs[@]}" "${wobsT[@]}"
 has "the observer Role is in the worker namespace" 'namespace: "ate-workers"' "${wobs[@]}" "${wobsT[@]}"

@@ -1,7 +1,7 @@
 # OpenCode harness
 
 [OpenCode](https://github.com/anomalyco/opencode) 2.2.6 driven over ACP (`opencode acp`) by
-`koinon-agentd` through OpenShell's non-TTY exec (ADR 0035, 0048, 0049, 0052). The image holds no
+`koinon-agentd` through the sandbox's non-TTY exec (the Substrate ProcessService; ADR 0035, 0048, 0049, 0052). The image holds no
 Koinon binary.
 
 Build: `make harness-opencode` (loads `koinon/sandbox:dev-<hash>`, a hash of this tree's `harnesses/opencode` and `harnesses/common`, so other worktrees' builds cannot replace it; `hack/harness-tag.sh opencode` prints the tag; nothing is pushed).
@@ -29,9 +29,8 @@ the remaining workarounds are in ADR 0052 (amendment 2026-10-28). The bundled ru
 
 ## How per-agent values reach the config
 
-OpenShell passes neither the image's `ENV` nor, through Koinon's `ExecutionBackend`, any
-environment to exec'd processes (ADR 0048 finding 1; the backend has no environment field by
-design). So the values travel as **exec arguments**, which `koinon-agentd` already controls:
+Koinon's `ExecutionBackend` passes no environment to exec'd processes, and the entry script does not
+rely on the image's `ENV` (ADR 0048 finding 1; the backend has no environment field by design). So the values travel as **exec arguments**, which `koinon-agentd` already controls:
 
 1. agentd execs `koinon-opencode --model-base-url … --model … --mcp-url …` with the agent's
    values from Postgres.
@@ -48,8 +47,9 @@ design). So the values travel as **exec arguments**, which `koinon-agentd` alrea
 (`packages/util/src/global.ts:79`, `packages/cli/src/server-process.ts:39`). `XDG_CONFIG_HOME` points into the home
 (`packages/util/src/global-roots.ts`), so `~/.config/opencode` is not a config directory.
 
-The values are not secret. The key is never an argument: in a sandbox `$OPENAI_API_KEY` is the
-OpenShell provider placeholder that the proxy swaps for the agent's agentgateway key. The entry
+The values are not secret. The key is never an argument: in an actor `$OPENAI_API_KEY` is the
+public actor token placeholder, which the egress layer outside the guest replaces with the actor's short-lived token
+on the way to the gateway. The entry
 script moves it to `KOINON_MODEL_KEY` and unsets `OPENAI_API_KEY`, because OpenCode activates
 any built-in provider whose environment variable is set (`packages/core/src/integration.ts`), and
 the built-in `openai` provider reads that one. On Agent Substrate the sandbox has no key and no
@@ -161,7 +161,7 @@ waits for agentd to advertise and record child updates and for cancel to cascade
 
 OpenCode's permission gate is not a security boundary: rules saved by an "always" answer live in
 the agent-writable `opencode.db` and can turn `ask` into `allow`, and the shell is unrestricted.
-OpenShell and Kata are the boundary. koinon-agentd answers each request once and saves nothing.
+The gVisor or microVM guest and the egress policy are the boundary. koinon-agentd answers each request once and saves nothing.
 
 ## MCP readiness
 
@@ -201,8 +201,8 @@ A new session reports a model OpenCode picked from its own catalog (for example
 (`aisdk:@ai-sdk/openai-compatible`, chat completions, `apiKey`) and `koinon-anthropic`
 (`aisdk:@ai-sdk/anthropic`, Messages, `authToken`). Both send the agent's key as
 `Authorization: Bearer <placeholder>`, the header the sandbox's gateway profile names
-(`internal/reconciler`, `GatewayProfile`: `authStyle bearer`, `authorization`), so OpenShell
-rewrites the placeholder (it does so in any header) and the gateway's key policy reads the same header. Never set
+(`internal/execution/substrate/egresspolicy.go`: the model listener reads the actor token from
+`Authorization` with the prefix `Bearer `), so the egress layer replaces the placeholder and the gateway's key policy reads the same header. Never set
 `apiKey` and `authToken` together (`packages/ai/src/providers/anthropic.ts` refuses it), and the
 Anthropic provider's default `x-api-key` is not used. `--model-format anthropic` also sets the
 config's default model to `koinon-anthropic/<model>` through `OPENCODE_CONFIG_CONTENT`.
@@ -355,8 +355,8 @@ config's `plugins` list, before `koinon.retry`
 goes into this plugin as a module, not as a new ad-hoc plugin. This first slice only registers the
 load report command below; the permission, title, request-label and shell-environment modules of
 ADR 0093 decisions 3.2-3.5 are later PRs. It is advisory only (ADR 0093 decision 2): every boundary
-(egress, credentials, isolation, tool approvals, budgets and request caps) stays in OpenShell and
-agentgateway, not in this plugin.
+(egress, credentials, isolation, tool approvals, budgets and request caps) stays in the execution layer and
+the gateway, not in this plugin.
 
 **Loading.** A configured plugin entry must be a directory; OpenCode's `Host.resolve`
 (`packages/plugin/src/host.ts`) tries `<dir>/server`, then `<dir>/index`, through Bun's own module

@@ -3,8 +3,13 @@
 package execution_test
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/stateracloud/koinon/internal/execution"
 )
@@ -21,24 +26,25 @@ var _ = DescribeTable("ClassifySandboxWait",
 	Entry("a quota", "", "exceeded quota: compute", execution.WaitCauseAdmission),
 	Entry("an unschedulable pod", "Unschedulable", "", execution.WaitCauseNoNodes),
 	Entry("no node has the memory", "", "0/3 nodes are available: 3 Insufficient memory.", execution.WaitCauseNoNodes),
+	Entry("no worker has room (issue #1544)", execution.NoWorkerRoomReason, "waiting for a free worker", execution.WaitCauseNoNodes),
 	Entry("nothing", "", "", execution.WaitCauseUnknown),
 	Entry("a reason that says nothing", "Pending", "waiting", execution.WaitCauseUnknown),
 	Entry("a reason in other case", "errimagepull", "", execution.WaitCauseImagePull),
-	// Captured from OpenShell 0.1.5 and Agent Sandbox v1.0.7 on kind, 2026-10-29: the first condition
-	// that is not True in OpenShell's sandbox status, which is what the classifier is given.
+	// Captured from Agent Sandbox v1.0.7 (the first driver) on kind, 2026-10-29: the first condition
+	// that is not True in the sandbox status, which is what the classifier is given.
 	Entry("captured: no node has the CPU", "Unschedulable",
 		"0/1 nodes are available: 1 Insufficient cpu. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.",
 		execution.WaitCauseNoNodes),
-	// With a harness image that cannot be pulled, OpenShell reports no pull error in its conditions: its
+	// With a harness image that cannot be pulled, the sandbox status reports no pull error in its conditions: its
 	// ConfigurationReady condition stays False and the pod's ImagePullBackOff shows only in the pod's
-	// container status and events. These two entries pin what the classifier does with OpenShell's
+	// container status and events. These two entries pin what the classifier does with the status's
 	// words alone (the sandbox observer, ADR 0078, off or unable to read): unknown. With the observer
 	// the pod's detail replaces them (podcause_test.go: the same sandbox is image_pull).
-	Entry("captured: OpenShell alone while the image cannot be pulled (no observer)", "ConfigurationPending",
+	Entry("captured: the sandbox status alone while the image cannot be pulled (no observer)", "ConfigurationPending",
 		"Waiting for effective configuration validation before workload activation", execution.WaitCauseUnknown),
 	Entry("captured: Agent Sandbox ready condition while the pod is pending (no observer)", "DependenciesNotReady",
 		"Pod exists with phase: Pending", execution.WaitCauseUnknown),
-	Entry("captured: OpenShell while the sandbox is scheduling-gated", "SchedulingGated",
+	Entry("captured: the sandbox status while the sandbox is scheduling-gated", "SchedulingGated",
 		"Scheduling is blocked due to non-empty scheduling gates", execution.WaitCauseUnknown),
 	// Not sandbox conditions, but the real kubelet and API server strings a pod-level source would carry.
 	Entry("captured: kubelet waiting state of an unpullable image", "ImagePullBackOff",
@@ -66,3 +72,21 @@ var _ = DescribeTable("SandboxWaitCause.Describe",
 	Entry("container_create", execution.WaitCauseContainerCreate, "a container in the sandbox could not be created"),
 	Entry("unknown", execution.WaitCauseUnknown, "the cause is unknown"),
 )
+
+var _ = Describe("the wait that the API shows", func() {
+	It("shows the no-worker-room reason as no_nodes and nothing else", func() {
+		Expect(execution.RowWaitCause(execution.NoWorkerRoomReason)).To(Equal(execution.WaitCauseNoNodes))
+		Expect(execution.RowWaitCause("")).To(BeEmpty())
+		Expect(execution.RowWaitCause("ActorCrashed")).To(BeEmpty())
+	})
+
+	It("tells a refusal for capacity from another unavailable error, through the wrapper", func() {
+		full := execution.GRPCError("StartSandbox", status.Error(codes.ResourceExhausted, "no worker has room"))
+		Expect(execution.NoCapacity(full)).To(BeTrue())
+		Expect(full).To(MatchError(execution.ErrUnavailable), "callers that retry on unavailable still match")
+		Expect(execution.NoCapacity(execution.GRPCError("StartSandbox", status.Error(codes.Unavailable, "down")))).To(BeFalse())
+		Expect(execution.NoCapacity(nil)).To(BeFalse())
+		wrapped := &execution.Error{Op: "RepointSandbox", Kind: execution.ErrRepointResume, Err: fmt.Errorf("did not resume: %w", full)}
+		Expect(execution.NoCapacity(wrapped)).To(BeTrue(), "the repoint keeps the answer of the resume")
+	})
+})

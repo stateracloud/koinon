@@ -93,13 +93,13 @@ func (s *Server) ListAgents(ctx context.Context, req *agentv1alpha1.ListAgentsRe
 		res.NextPageToken = agentCursor{CreatedAt: last.CreatedAt.Time, ID: last.ID.String()}.token()
 	}
 	slugs := map[pgtype.UUID]string{}
-	rows, err := s.q.ListArchivedAgentSandboxes(ctx, c.org)
+	rows, err := s.q.ListAgentSandboxNotes(ctx, c.org)
 	if err != nil {
 		return nil, s.dbError(err, "agents")
 	}
-	archived := map[pgtype.UUID]pgtype.Timestamptz{}
+	archived := map[pgtype.UUID]sandboxNote{}
 	for _, r := range rows {
-		archived[r.AgentID] = r.ArchivedAt
+		archived[r.AgentID] = sandboxNote{ArchivedAt: r.ArchivedAt, Reason: r.Reason}
 	}
 	for _, a := range agents {
 		v, err := s.agentView(ctx, s.q, a, slugs, archived)

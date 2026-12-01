@@ -39,9 +39,6 @@ func (d *Driver) RepointSandbox(ctx context.Context, workspace, name string, spe
 		return execution.Sandbox{}, err
 	}
 	k := key{workspace, name}
-	if err := checkSpec(op, spec); err != nil {
-		return execution.Sandbox{}, err
-	}
 	if err := d.requireSigner(op); err != nil {
 		return execution.Sandbox{}, err
 	}
@@ -118,7 +115,7 @@ func (d *Driver) RepointSandbox(ctx context.Context, workspace, name string, spe
 	}
 	resp, err := d.retryResume(ctx, workspace, name)
 	if err != nil {
-		return execution.Sandbox{}, fail(op, execution.ErrRepointResume, "sandbox %s was repointed and did not resume: %v", k, err)
+		return execution.Sandbox{}, fail(op, execution.ErrRepointResume, "sandbox %s was repointed and did not resume: %w", k, err)
 	}
 	d.setOwed(k, false)
 	if sb, ok := d.sealFirstBoot(ctx, op, k); ok {

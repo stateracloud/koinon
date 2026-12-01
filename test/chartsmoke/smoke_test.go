@@ -52,7 +52,7 @@ const (
 // image cache (issue #1170); the chart-check assertions and the substrate spec cover its render.
 var thirdPartyDeployments = []string{"koinon-gateway", "koinon-imagecache"}
 
-// platformJobs are Jobs that inspect the cluster platform (Agent Sandbox, OpenShell, Kata, the
+// platformJobs are Jobs that inspect the cluster platform (Agent Substrate, the
 // gateway controller), which envtest does not have. They must run their checks and report: exit 1
 // with the report is the expected outcome here, a crash before the report (a flag or config error)
 // or a permission error is not.
@@ -555,7 +555,7 @@ func describeMode(name, valuesFile string) {
 
 			By("koinon-api checked its own login: ready, the gauge reads 0, and the log names the GRANT for it")
 			Expect(installWriterOK(ctx, api)).To(Equal("0"))
-			Expect(api.Logs(ctx)).To(ContainSubstring(`GRANT koinon_install_audit_writer TO "koinon_api"`))
+			Eventually(logsOf(api)).WithContext(ctx).WithTimeout(logLineWait).Should(ContainSubstring(`GRANT koinon_install_audit_writer TO "koinon_api"`))
 			Expect(api.Logs(ctx)).NotTo(ContainSubstring("runs in the configured mode"), "no tick in mode on before the event")
 			Expect(storedMode(ctx)).To(Equal("auto"))
 			Expect(count(ctx)).To(Equal(before))
@@ -566,7 +566,7 @@ func describeMode(name, valuesFile string) {
 			Eventually(count).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Equal(before + 1))
 			Expect(storedMode(ctx)).To(Equal("on"))
 			Consistently(count).WithContext(ctx).WithTimeout(5 * time.Second).WithPolling(time.Second).Should(Equal(before + 1))
-			Expect(api.Logs(ctx)).To(ContainSubstring("recorded after a retry"))
+			Eventually(logsOf(api)).WithContext(ctx).WithTimeout(logLineWait).Should(ContainSubstring("recorded after a retry"))
 			Eventually(func(ctx context.Context) string { return installWriterOK(ctx, api) }).WithContext(ctx).WithTimeout(time.Minute).WithPolling(2*time.Second).
 				Should(Equal("1"), "the next 30-second check sees the grant")
 
@@ -717,9 +717,12 @@ func describeMode(name, valuesFile string) {
 			Expect(err).NotTo(HaveOccurred(), "logs:\n%s", w.Logs(ctx))
 			_ = resp.Body.Close()
 			Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized), "a token that is not valid is refused; logs:\n%s", w.Logs(ctx))
+			// The provisioner writes the line before it sends the 401, but the container log stream can arrive
+			// later (issue #1574): wait for it instead of reading once.
+			Eventually(logsOf(w)).WithContext(ctx).WithTimeout(logLineWait).Should(And(
+				ContainSubstring("token not accepted"), ContainSubstring("token review: not authenticated")),
+				"the provisioner reviewed the token and the API server answered the review (no transport error)")
 			logs := w.Logs(ctx)
-			Expect(logs).To(ContainSubstring("token not accepted"), "the provisioner reviewed the token; logs:\n%s", logs)
-			Expect(logs).To(ContainSubstring("token review: not authenticated"), "the API server answered the review (no transport error); logs:\n%s", logs)
 			Expect(strings.ToLower(logs)).NotTo(ContainSubstring("forbidden"), "the provisioner may create a TokenReview; logs:\n%s", logs)
 			expectRunning(ctx, w, "still running; logs:\n%s", logs)
 			// The reconciler started above with the provisioner-token mount and the provisioner url and tokenFile keys.
@@ -787,15 +790,10 @@ func describeMode(name, valuesFile string) {
 			Eventually(func() string { return w.Logs(ctx) }).WithTimeout(time.Minute).
 				Should(ContainSubstring("the leak guard reached its database"), "the gateway's login and grants work; logs:\n%s", w.Logs(ctx))
 			if slices.ContainsFunc(c.Args, func(a string) bool { return strings.HasPrefix(a, "--egress-addr=") }) {
-				// The egress listener (#1086 part C2) loads the public actor token key that the ensure-secrets
-				// Job made, before any listener starts; a missing or bad key stops the pod. With the Substrate
-				// verifier (#1386) it loads the issuer's CA instead and reads the keys on the first token.
-				want := `egress routes loaded"?,? ?"?actor_token_verifier"?[=:]"?ed25519"?,? ?"?keys"?[=:]1\b`
-				if slices.Contains(c.Args, "--actor-token-verifier=substrate") {
-					want = `egress routes loaded"?,? ?"?actor_token_verifier"?[=:]"?substrate"?,? ?"?keys"?[=:]0\b`
-				}
+				// The egress listener (#1086 part C2) checks the Substrate actor JWT (#1386): it loads the issuer's CA
+				// before any listener starts, and reads the issuer's keys on the first token. A bad CA stops the pod.
 				Eventually(func() string { return w.Logs(ctx) }).WithTimeout(time.Minute).
-					Should(MatchRegexp(want), "the egress listener loaded its actor token check; logs:\n%s", w.Logs(ctx))
+					Should(ContainSubstring("egress routes loaded"), "the egress listener loaded its routes; logs:\n%s", w.Logs(ctx))
 			}
 			Expect(c.ReadinessProbe).NotTo(BeNil())
 			status, why := w.ProbeStatus(ctx, c.ReadinessProbe, 10*time.Second)

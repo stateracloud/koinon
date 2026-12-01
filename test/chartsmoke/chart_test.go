@@ -58,8 +58,7 @@ func (r *rendered) deployment(name string) *appsv1.Deployment {
 var externalDatabase = []string{
 	"--set", "postgres.mode=external",
 	"--set", "postgres.external.secretName=koinon-db",
-	// The preflight's two probes create pods and wait for them to run; envtest has no kubelet.
-	"--set", "preflight.seccompProbe.enabled=false",
+	// The preflight's probe creates pods and waits for them to run; envtest has no kubelet.
 	"--set", "preflight.networkPolicyProbe.enabled=false",
 }
 
@@ -73,7 +72,7 @@ func helmRender(ctx context.Context, valuesFile string) *rendered {
 // install audit writer's grant hook (templates/install-audit-grants.yaml), alone.
 var cnpgUpgrade = []string{
 	"--set", "postgres.mode=cnpg", "--is-upgrade",
-	"--set", "preflight.seccompProbe.enabled=false", "--set", "preflight.networkPolicyProbe.enabled=false",
+	"--set", "preflight.networkPolicyProbe.enabled=false",
 	"--show-only", "templates/install-audit-grants.yaml",
 }
 

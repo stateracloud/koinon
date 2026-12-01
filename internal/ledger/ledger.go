@@ -46,6 +46,24 @@ const Window = budget.DayWindow
 // that run.
 const RunGrace = time.Minute
 
+// IngestLag bounds how long the usage record of a request takes to reach the ledger: the gateway
+// exports in batches (koinon-gateway every second; agentgateway's OTLP exporter and the receiver's
+// own batching add seconds). The ingest-lag histogram (koinon_api_ledger_ingest_lag_seconds) shows
+// the real figure; the buckets up to one minute hold the normal case.
+const IngestLag = 30 * time.Second
+
+// CostSettledAfter is how long after a run ended its cost can still grow (issue #1059): a request
+// that completes up to RunGrace after the end belongs to the run, and its record needs up to
+// IngestLag to arrive. After this time, and with no request that waits for its provider's bill,
+// the cost of the run is settled (Cost.settled).
+const CostSettledAfter = RunGrace + IngestLag
+
+// CostSettled reports whether the cost of a run is final: the run ended at least CostSettledAfter
+// before now and no request of it is provisional. A run that has not ended is never settled.
+func CostSettled(finishedAt *time.Time, provisional int64, now time.Time) bool {
+	return finishedAt != nil && provisional == 0 && !now.Before(finishedAt.Add(CostSettledAfter))
+}
+
 // WindowStart returns the start of the window containing t.
 func WindowStart(t time.Time) time.Time { return budget.DayStart(t) }
 

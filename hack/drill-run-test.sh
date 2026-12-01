@@ -23,6 +23,8 @@ cat >"$tmp/bin/kubectl" <<'FAKE'
 # fake kubectl: $FAKE_DIR/<context>/ns holds the namespaces of that context, one name per line.
 ctx=""
 args=("$@")
+# `config view --flatten` (the merge of the two kind kubeconfigs) reads and logs nothing about a cluster.
+[[ ${args[0]:-} == config ]] && { cat "$FAKE_DIR/kubeconfig" 2>/dev/null || true; exit 0; }
 for ((i = 0; i < ${#args[@]}; i++)); do
 	[[ ${args[i]} == --context ]] && ctx=${args[i + 1]}
 done
@@ -51,6 +53,15 @@ echo "helm $*" >>"$FAKE_DIR/calls"
 [[ " $* " == *" list "* ]] && echo rel1
 exit 0
 FAKE
+# fake docker: the kind path with SKIP_UP and SKIP_BUILD reads the digest of the harness overlay and the kind network.
+cat >"$tmp/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+case " $* " in
+*" imagetools inspect "*) echo "sha256:$(printf 'a%.0s' {1..64})" ;;
+*" network inspect "*) echo "172.18.0.0/16" ;;
+esac
+exit 0
+FAKE
 # fake kind: only `get kubeconfig` and `delete cluster` are used (the kind path with SKIP_UP and SKIP_BUILD).
 cat >"$tmp/bin/kind" <<'FAKE'
 #!/usr/bin/env bash
@@ -72,7 +83,7 @@ cp "$FAKE_RESULT" "$KOINON_DRILL_OUT/drill-result.json"
 SUITE
 chmod +x "$out"
 FAKE
-chmod +x "$tmp/bin/kubectl" "$tmp/bin/helm" "$tmp/bin/go" "$tmp/bin/kind"
+chmod +x "$tmp/bin/kubectl" "$tmp/bin/helm" "$tmp/bin/go" "$tmp/bin/kind" "$tmp/bin/docker"
 REAL_GO=$(command -v go) || { echo "go is needed" >&2; exit 2; }
 export REAL_GO
 export PATH="$tmp/bin:$PATH" FAKE_DIR="$tmp" SWEEP_POLL=1 SWEEP_TIMEOUT=3 TMPDIR="$tmp"
@@ -165,7 +176,8 @@ KC
 cp "$tmp/kubeconfig-kind" "$tmp/kubeconfig"
 FAKE_GO_FAILS=1 run_kind CLUSTER=other; rc=$?
 grep -q '^context: kind-other$' "$tmp/out/topology.yaml"; check "kind: CLUSTER=other gives the copied topology 'context: kind-other'" $?
-all_pinned kind-other; check "...and every call is pinned to kind-other" $?
+! grep -q '^NOCONTEXT' "$tmp/calls"; check "...and no call uses the current context" $?
+! grep '^ctx=' "$tmp/calls" | grep -qv '^ctx=kind-other\(-dst\)\? '; check "...every call is pinned to kind-other or kind-other-dst" $?
 [[ ! -s $tmp/kind-other/ns && -s $tmp/other-ctx/ns ]]; check "...the sweep acted on kind-other only" $?
 # On kind a failed sweep stays outside the red signal: the cluster is deleted anyway.
 reset
@@ -174,6 +186,8 @@ FAKE_STUCK=1 run_kind CLUSTER=other; rc=$?
 ((rc == 0)); check "kind: a failed sweep does not turn a green run red" $?
 grep -q '^FAIL: the sweep of run abc123 on context kind-other' "$tmp/run.log"; check "...but says so in one line" $?
 grep -q 'delete cluster --name other' "$tmp/kindcalls"; check "...and the kind cluster is still deleted" $?
+grep -q 'delete cluster --name other-dst' "$tmp/kindcalls"; check "...and so is the restore's cluster (other-dst)" $?
+grep -q '^ctx=kind-other-dst kubectl' "$tmp/calls"; check "...the sweep also ran on the restore's context (kind-other-dst)" $?
 
 ((fails == 0)) || exit 1
 echo "all drill-run tests passed"

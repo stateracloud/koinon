@@ -4,8 +4,8 @@
 // Koinon uses, the codehost.Provider built on it, and the connection checks of the setup guide.
 //
 // A Gitea connection is one bot account with two personal access tokens, held in the secret
-// store. The READ token is the credential for read scopes: it is what the reconciler pushes into
-// an OpenShell provider record, so a sandbox only ever sees a placeholder. The WRITE token is
+// store. The READ token is the credential for read scopes: it is what the gateway holds for the
+// egress route, so a sandbox never sees a credential. The WRITE token is
 // used by koinon-api alone, through the push writer (internal/codehost/gitpush) and the pull
 // request and comment calls after an approval. Neither token is logged or put into an error.
 //

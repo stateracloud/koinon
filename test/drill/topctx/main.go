@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command topctx prints the kube context of a drill topology file, read by the same loader the suite uses
+// Command topctx prints the kube contexts of a drill topology file, one per line (the source's first; the target's only
+// when it differs), read by the same loader the suite uses
 // (drill.LoadTopology), so test/drill/run.sh needs no second YAML parser. It exits 2 on a usage error and 1
 // when the file does not load or validate.
 //
@@ -25,5 +26,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println(t.Context)
+	for _, c := range t.Contexts() {
+		fmt.Println(c)
+	}
 }

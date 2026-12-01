@@ -58,3 +58,13 @@ SET provider_type = excluded.provider_type, ledger_usd = excluded.ledger_usd, en
     error = excluded.error, checked_at = excluded.checked_at,
     attempts = provider_cost_reconciliations.attempts + 1
 RETURNING *;
+
+-- name: ListOrgCostReconciliations :many
+-- The reconciled days of every provider of the org from @since (a date), by provider name, newest
+-- day first. A removed provider is left out. Read by the admin API (issue #683).
+SELECT r.provider_id, p.name AS provider_name, r.provider_type, r.day::date AS day,
+       r.ledger_usd::text AS ledger_usd, r.entries, r.provider_usd, r.diff_usd, r.status, r.error, r.attempts, r.checked_at
+FROM provider_cost_reconciliations r
+JOIN providers p ON p.org_id = r.org_id AND p.id = r.provider_id
+WHERE r.org_id = @org_id AND r.day >= @since::date AND p.removed_at IS NULL
+ORDER BY p.name, r.provider_id, r.day DESC;

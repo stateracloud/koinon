@@ -75,8 +75,7 @@ func (r *runner) activeForgeGap(ctx context.Context, forge bool) (string, error)
 	return "", nil
 }
 
-// waitsForActor says the run waits for the State revision that holds its actor (issue #1489): on Agent
-// Substrate (ActorIdentityOutside) koinon-gateway checks the actor JWT on every listener, and refuses an
+// waitsForActor says the run waits for the State revision that holds its actor (issue #1489): koinon-gateway checks the actor JWT on every listener, and refuses an
 // actor that no applied revision holds. koinon-reconciler writes a row for every active agent there, also
 // without a forge grant (forgeWant).
 func (r *runner) waitsForActor() bool { return r.p.cfg.ActorIdentityOutside }

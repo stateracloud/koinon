@@ -228,12 +228,25 @@ var _ = Describe("the install ID", func() {
 
 		It("gives up with the privilege error when its context ends first", func(ctx SpecContext) {
 			_, role, _ := asRole(ctx)
-			short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			// The context ends when the role is refused, not on a timer: no timing decides the spec.
+			short, cancel := context.WithCancel(ctx)
 			defer cancel()
-			id, err := installid.Wait(short, role, 20*time.Millisecond)
-			Expect(err).To(MatchError(context.DeadlineExceeded))
+			id, err := installid.Wait(short, cancelOnRefusal{DBTX: role, cancel: cancel}, 20*time.Millisecond)
+			Expect(err).To(MatchError(context.Canceled))
 			var pgErr *pgconn.PgError
 			Expect(errors.As(err, &pgErr)).To(BeTrue(), "the last read's error is wrapped: %v", err)
+			Expect(pgErr.Code).To(Equal("42501"))
+			Expect(id).To(BeEmpty())
+		})
+
+		It("keeps the privilege error when its context ends inside a later read", func(ctx SpecContext) {
+			short, cancel := context.WithCancel(ctx)
+			defer cancel()
+			db := &refuseThenBlock{cancel: cancel}
+			id, err := installid.Wait(short, db, 20*time.Millisecond)
+			Expect(err).To(MatchError(context.Canceled))
+			var pgErr *pgconn.PgError
+			Expect(errors.As(err, &pgErr)).To(BeTrue(), "the earlier refusal is wrapped: %v", err)
 			Expect(pgErr.Code).To(Equal("42501"))
 			Expect(id).To(BeEmpty())
 		})
@@ -277,3 +290,56 @@ func (f failingDB) QueryRow(context.Context, string, ...any) pgx.Row { return er
 type errRow struct{ err error }
 
 func (r errRow) Scan(...any) error { return r.err }
+
+// cancelOnRefusal ends the context of the wait as soon as a read of db fails with a privilege error.
+type cancelOnRefusal struct {
+	store.DBTX
+	cancel context.CancelFunc
+}
+
+func (c cancelOnRefusal) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return refusalRow{Row: c.DBTX.QueryRow(ctx, sql, args...), cancel: c.cancel}
+}
+
+type refusalRow struct {
+	pgx.Row
+	cancel context.CancelFunc
+}
+
+func (r refusalRow) Scan(dest ...any) error {
+	err := r.Row.Scan(dest...)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42501" {
+		r.cancel()
+	}
+	return err
+}
+
+// refuseThenBlock refuses the first read with a privilege error. The next read ends the context and
+// fails with its error, like a query that the deadline cuts.
+type refuseThenBlock struct {
+	cancel context.CancelFunc
+	calls  atomic.Int32
+}
+
+var _ store.DBTX = (*refuseThenBlock)(nil)
+
+func (b *refuseThenBlock) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, b.fail(context.Background())
+}
+
+func (b *refuseThenBlock) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return nil, b.fail(ctx)
+}
+
+func (b *refuseThenBlock) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
+	return errRow{b.fail(ctx)}
+}
+
+func (b *refuseThenBlock) fail(ctx context.Context) error {
+	if b.calls.Add(1) == 1 {
+		return &pgconn.PgError{Code: "42501"}
+	}
+	b.cancel()
+	return ctx.Err()
+}

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,33 +20,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/prometheus/client_golang/prometheus/testutil"
-	"google.golang.org/protobuf/encoding/protojson"
-	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
-	sandboxv1 "github.com/stateracloud/koinon/internal/gen/openshell/sandbox/v1"
-	openshellv1 "github.com/stateracloud/koinon/internal/gen/openshell/v1"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/money"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/pricing"
 )
@@ -81,14 +67,10 @@ var _ = Describe("names", func() {
 	})
 })
 
-// testGatewayID is the OpenShell gateway ID every wiring in this suite shares, so the namespaces the
-// specs compute and the ones the writers use cannot drift apart.
-const testGatewayID = "openshell"
-
 var _ = Describe("Reconciler", func() {
 	var (
-		osg     *fakegateway.Gateway
-		backend *openshell.Backend
+		osg     *fakebackend.Backend
+		backend *fakebackend.Backend
 		mg      *fakeModelGateway
 		kube    *fake.Clientset
 		logs    *syncBuffer
@@ -130,11 +112,8 @@ var _ = Describe("Reconciler", func() {
 	}
 
 	BeforeEach(func(ctx SpecContext) {
-		osg = fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
-		backend = openshell.New(conn)
+		osg = fakebackend.New()
+		backend = osg
 		mg = &fakeModelGateway{}
 		kube = fake.NewClientset()
 		logs = &syncBuffer{}
@@ -148,7 +127,7 @@ var _ = Describe("Reconciler", func() {
 			ProviderKeyDir: "/secrets/providers",
 			URLPolicy:      testPolicy,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			RuntimeClassName: "kata",
 			Logger:           slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -163,42 +142,6 @@ var _ = Describe("Reconciler", func() {
 		addProvider(ctx, org, user, "upstream", "", "fake")
 	})
 
-	DescribeTable("lets only the harness's network-calling binaries use the agentgateway credential",
-		func(ctx SpecContext, harness string, binaries []string) {
-			Expect(reconciler.DefaultBinaries[harness]).To(Equal(binaries))
-			cfg.Harnesses = map[string]reconciler.Harness{
-				harness: {Image: image, Binaries: reconciler.DefaultBinaries[harness]},
-			}
-			agent, err := q.CreateAgent(ctx, store.CreateAgentParams{
-				OrgID: org, DisplayName: "Harness binaries", Harness: harness, CreatedBy: user,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			version, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{
-				OrgID: org, AgentID: agent.ID, Config: []byte(`{"instructions":"help"}`), CreatedBy: user,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			_, err = q.ActivateAgent(ctx, store.ActivateAgentParams{
-				OrgID: org, ID: agent.ID, VersionID: version.ID, ActivatedBy: user,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			keepWarm(ctx, org, agent.ID)
-			pass(ctx, newReconciler())
-
-			row := sandboxRow(ctx, agent.ID)
-			Expect(row.State).To(Equal(store.SandboxStateReady))
-			// The enforcement mode of the sandbox's policy is recorded on the row (ADR 0045, #926).
-			Expect(row.Enforcement).To(Equal("enforce"))
-			profile := osg.Profile(row.Workspace, "koinon-agentgateway-"+harness)
-			Expect(profile).NotTo(BeNil())
-			var paths []string
-			for _, b := range profile.GetBinaries() {
-				paths = append(paths, b.GetPath())
-			}
-			Expect(paths).To(Equal(binaries))
-		},
-		Entry("OpenCode: its single binary", harness.OpenCode, []string{"/usr/local/bin/opencode"}),
-	)
-
 	Describe("an active agent", func() {
 		var (
 			r     *reconciler.Reconciler
@@ -212,7 +155,7 @@ var _ = Describe("Reconciler", func() {
 			row = sandboxRow(ctx, agent.ID)
 		})
 
-		It("gets a workspace, a key, a provider record and a sandbox", func(ctx SpecContext) {
+		It("gets a workspace, a key and a sandbox", func(ctx SpecContext) {
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 			ws := execution.WorkspaceName(org.Bytes)
 			Expect(row.Workspace).To(Equal(ws))
@@ -243,56 +186,30 @@ var _ = Describe("Reconciler", func() {
 			Expect(state.Providers).To(HaveLen(1))
 			Expect(state.Providers[0].Models).To(HaveLen(1))
 
-			By("the provider record holds the key behind a stable placeholder")
-			p := osg.Provider(ws, names.Provider)
-			Expect(p).NotTo(BeNil())
-			Expect(p.GetCredentials()).To(HaveKeyWithValue("OPENAI_API_KEY", key))
-			Expect(p.GetMetadata().GetLabels()).To(HaveKeyWithValue(reconciler.LabelManagedBy, reconciler.ManagedByValue))
-			profile := osg.Profile(ws, "koinon-agentgateway-opencode")
-			Expect(profile.GetCredentials()).To(HaveLen(1))
-			Expect(profile.GetCredentials()[0].GetStablePlaceholder()).To(BeTrue())
-			Expect(profile.GetEndpoints()).To(HaveLen(1))
-			ep := profile.GetEndpoints()[0]
-			Expect(ep.GetHost()).To(Equal("koinon-gateway.koinon.svc"))
-			Expect(ep.GetPort()).To(BeEquivalentTo(8080))
-			Expect(ep.GetEnforcement()).To(Equal(sandboxv1.NetworkEnforcementMode_NETWORK_ENFORCEMENT_MODE_ENFORCE))
-			Expect(profile.GetBinaries()[0].GetPath()).To(Equal("/usr/local/bin/opencode"))
-
-			By("the sandbox runs the harness image under an enforced policy")
+			By("the sandbox runs the harness image and carries no credential and no network rule")
 			sb := osg.Sandbox(ws, names.Sandbox)
 			Expect(sb).NotTo(BeNil())
-			Expect(sb.GetSpec().GetTemplate().GetImage()).To(Equal(image))
-			Expect(sb.GetSpec().GetTemplate().GetRuntimeClassName()).To(Equal("kata"))
+			spec, ok := osg.Spec(ws, names.Sandbox)
+			Expect(ok).To(BeTrue())
+			Expect(spec.Image).To(Equal(image))
+			Expect(spec.RuntimeClassName).To(Equal("kata"))
 			// No template size: the platform default, with the Kata memory request equal to its limit (ADR 0083).
-			Expect(sb.GetSpec().GetTemplate().GetResources().AsMap()).To(Equal(map[string]any{
-				"requests": map[string]any{"cpu": "250m", "memory": "2Gi"},
-				"limits":   map[string]any{"cpu": "2", "memory": "2Gi"},
-			}))
-			Expect(sb.GetSpec().GetProviders()).To(Equal([]string{names.Provider}))
-			Expect(sb.GetMetadata().GetLabels()).To(HaveKeyWithValue(reconciler.LabelManagedBy, reconciler.ManagedByValue))
-			Expect(sb.GetMetadata().GetLabels()).To(HaveKey(reconciler.LabelSpecHash))
-			Expect(sb.GetSpec().GetPolicy().GetLandlock().GetCompatibility()).To(Equal("hard_requirement"))
+			Expect([]string{spec.CPURequest, spec.CPULimit, spec.MemoryRequest, spec.MemoryLimit}).To(Equal([]string{"250m", "2", "2Gi", "2Gi"}))
+			Expect(spec.Labels).To(HaveKeyWithValue(reconciler.LabelManagedBy, reconciler.ManagedByValue))
+			Expect(spec.Labels).To(HaveKey(reconciler.LabelSpecHash))
+			Expect(spec.Command).To(BeEmpty())
 		})
 
-		It("keeps key material out of the sandbox spec, the profile, the gateway state and the logs", func(ctx SpecContext) {
+		It("keeps key material out of the sandbox spec, the gateway state and the logs", func(ctx SpecContext) {
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 			key := material(ctx, row)
 
-			sb := osg.Sandbox(row.Workspace, names.Sandbox)
-			Expect(sb.GetSpec().GetTemplate().GetEnvironment()).To(BeEmpty())
-			Expect(sb.GetSpec().GetEnvironment()).To(BeEmpty())
-			spec, err := protojson.Marshal(sb)
+			spec, ok := osg.Spec(row.Workspace, names.Sandbox)
+			Expect(ok).To(BeTrue())
+			b, err := json.Marshal(spec)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(string(spec)).NotTo(ContainSubstring(key))
-			Expect(string(spec)).NotTo(ContainSubstring(gateway.KeyPrefix))
-			for _, p := range osg.Policies(row.Workspace, names.Sandbox) {
-				b, err := protojson.Marshal(p)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(string(b)).NotTo(ContainSubstring(key))
-			}
-			profile, err := protojson.Marshal(osg.Profile(row.Workspace, "koinon-agentgateway-opencode"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(profile)).NotTo(ContainSubstring(key))
+			Expect(string(b)).NotTo(ContainSubstring(key))
+			Expect(string(b)).NotTo(ContainSubstring(gateway.KeyPrefix))
 			state := fmt.Sprintf("%+v", mg.applied)
 			Expect(state).NotTo(ContainSubstring(key))
 			Expect(logs.String()).To(ContainSubstring("issued agentgateway key"))
@@ -301,19 +218,13 @@ var _ = Describe("Reconciler", func() {
 		})
 
 		It("ensures each object once and is idempotent on later passes", func(ctx SpecContext) {
-			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 			for range 3 {
 				pass(ctx, r)
 			}
-			Expect(osg.Calls("CreateWorkspace")).To(Equal(1))
-			Expect(osg.Calls("ImportProviderProfiles")).To(Equal(1))
-			Expect(osg.Calls("UpdateProviderProfiles")).To(Equal(0))
-			Expect(osg.Calls("CreateProvider")).To(Equal(1))
-			Expect(osg.Calls("UpdateProvider")).To(Equal(0))
+			// EnsureWorkspace is idempotent and runs on each pass; the objects below are created once.
 			Expect(osg.Calls("CreateSandbox")).To(Equal(1))
 			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
 			Expect(osg.Calls("StopSandbox")).To(Equal(0))
-			Expect(osg.Policies(row.Workspace, names.Sandbox)).To(HaveLen(1))
 			Expect(mg.issuedCount()).To(Equal(2), "the agent's key and the org's model-check key, each once")
 			Expect(sandboxRow(ctx, agent.ID).GatewayKeyID).To(Equal(row.GatewayKeyID))
 		})
@@ -322,28 +233,6 @@ var _ = Describe("Reconciler", func() {
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 			ws := row.Workspace
 
-			By("a hand-added network rule is removed again")
-			_, err := backend.EnsurePolicy(ctx, ws, names.Sandbox, execution.Policy{
-				Filesystem: execution.FilesystemPolicy{
-					IncludeWorkdir: true,
-					ReadOnly:       []string{"/bin", "/usr", "/lib", "/lib64", "/opt", "/proc", "/dev/urandom", "/etc", "/var/log"},
-					ReadWrite:      []string{"/tmp", "/dev/null"},
-				},
-				Network: map[string]execution.NetworkRule{"exfil": {
-					Endpoints: []execution.Endpoint{{Host: "evil.example", Port: 443}},
-					Binaries:  []string{"/usr/bin/curl"},
-				}},
-			})
-			Expect(err).NotTo(HaveOccurred())
-			pass(ctx, r)
-			revs := osg.Policies(ws, names.Sandbox)
-			Expect(revs[len(revs)-1].GetNetworkPolicies()).To(BeEmpty())
-
-			By("a deleted provider record is recreated with the current key")
-			Expect(backend.DeleteProvider(ctx, ws, names.Provider)).To(Succeed())
-			pass(ctx, r)
-			Expect(osg.Provider(ws, names.Provider).GetCredentials()).To(HaveKeyWithValue("OPENAI_API_KEY", material(ctx, row)))
-
 			By("a deleted key Secret rotates the key without recreating the sandbox")
 			Expect(kube.CoreV1().Secrets(namespace).Delete(ctx, row.KeySecretName, metav1.DeleteOptions{})).To(Succeed())
 			pass(ctx, r)
@@ -351,7 +240,6 @@ var _ = Describe("Reconciler", func() {
 			Expect(rotated.GatewayKeyID).NotTo(Equal(row.GatewayKeyID))
 			newKey := material(ctx, rotated)
 			Expect(rotated.GatewayKeyHash.String).To(Equal(gateway.HashKey(newKey)))
-			Expect(osg.Provider(ws, names.Provider).GetCredentials()).To(HaveKeyWithValue("OPENAI_API_KEY", newKey))
 			Expect(agentKeys(mg.last())).To(HaveLen(1))
 			Expect(agentKeys(mg.last())[0].ID).To(Equal(rotated.GatewayKeyID.String))
 			Expect(osg.Calls("CreateSandbox")).To(Equal(1))
@@ -366,7 +254,7 @@ var _ = Describe("Reconciler", func() {
 		It("recreates the sandbox when its image changes, but not during a run", func(ctx SpecContext) {
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{
-				Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode],
+				Image: image + "-2",
 			}
 			r = newReconciler()
 
@@ -381,89 +269,14 @@ var _ = Describe("Reconciler", func() {
 			pass(ctx, r) // deletes
 			pass(ctx, r) // creates
 			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
-			Expect(osg.Sandbox(row.Workspace, names.Sandbox).GetSpec().GetTemplate().GetImage()).To(Equal(image + "-2"))
+			Expect(osg.Image(row.Workspace, names.Sandbox)).To(Equal(image + "-2"))
 			Expect(sandboxRow(ctx, agent.ID).State).To(Equal(store.SandboxStateReady))
 		})
 
-		It("recreates the sandbox when the gateway's supervisor image changes, and keeps the last image when the gateway cannot be read", func(ctx SpecContext) {
-			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-			sup := &fakeSupervisor{image: "ghcr.io/nvidia/openshell/supervisor:0.1.5"}
-			cfg.Supervisor = sup
-			r = newReconciler()
-			// The sandbox made before the supervisor label is recreated once (the next test); this one
-			// starts from a sandbox that carries it.
-			Expect(deleteErr(backend.DeleteSandbox(ctx, row.Workspace, names.Sandbox))).To(Succeed())
-			pass(ctx, r)
-			pass(ctx, r)
-			baseline := osg.Calls("DeleteSandbox")
-
-			By("an unreadable gateway ConfigMap changes nothing")
-			sup.err = errors.New("forbidden")
-			pass(ctx, r)
-			Expect(osg.Calls("DeleteSandbox")).To(Equal(baseline))
-
-			By("the same image changes nothing")
-			sup.err = nil
-			pass(ctx, r)
-			Expect(osg.Calls("DeleteSandbox")).To(Equal(baseline))
-
-			By("a new image recreates the sandbox through the usual path")
-			sup.image = "ghcr.io/nvidia/openshell/supervisor:0.1.6"
-			pass(ctx, r) // deletes
-			pass(ctx, r) // creates
-			Expect(osg.Calls("DeleteSandbox")).To(Equal(baseline + 1))
-			Expect(osg.Sandbox(row.Workspace, names.Sandbox)).NotTo(BeNil())
-			Expect(sandboxRow(ctx, agent.ID).State).To(Equal(store.SandboxStateReady))
-		})
-
-		It("recreates a sandbox that has no supervisor label once the image is known, then settles", func(ctx SpecContext) {
-			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-			sup := &fakeSupervisor{err: errors.New("forbidden")}
-			cfg.Supervisor = sup
-			r = newReconciler()
-			Expect(deleteErr(backend.DeleteSandbox(ctx, row.Workspace, names.Sandbox))).To(Succeed())
-			pass(ctx, r) // created while the image is unreadable: no label
-			Expect(osg.Sandbox(row.Workspace, names.Sandbox)).NotTo(BeNil())
-			baseline := osg.Calls("DeleteSandbox")
-
-			sup.err, sup.image = nil, "ghcr.io/nvidia/openshell/supervisor:0.1.5"
-			pass(ctx, r) // deletes
-			pass(ctx, r) // creates, with the label
-			Expect(osg.Calls("DeleteSandbox")).To(Equal(baseline + 1))
-			pass(ctx, r)
-			Expect(osg.Calls("DeleteSandbox")).To(Equal(baseline + 1))
-		})
-
-		It("still recreates the sandbox for a changed harness image when the gateway ConfigMap can never be read", func(ctx SpecContext) {
-			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-			cfg.Supervisor = &fakeSupervisor{err: errors.New("forbidden")}
-			r = newReconciler()
-			pass(ctx, r)
-			Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
-
-			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{
-				Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode],
-			}
-			r = newReconciler()
-			pass(ctx, r) // deletes
-			pass(ctx, r) // creates
-			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
-			Expect(osg.Sandbox(row.Workspace, names.Sandbox).GetSpec().GetTemplate().GetImage()).To(Equal(image + "-2"))
-		})
-
-		It("still creates a sandbox when the gateway ConfigMap can never be read", func(ctx SpecContext) {
-			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-			cfg.Supervisor = &fakeSupervisor{err: errors.New("forbidden")}
-			r = newReconciler()
-			Expect(deleteErr(backend.DeleteSandbox(ctx, row.Workspace, names.Sandbox))).To(Succeed())
-			pass(ctx, r)
-			Expect(osg.Sandbox(row.Workspace, names.Sandbox)).NotTo(BeNil())
-		})
-
-		It("records the sandbox's OpenShell ID as its home generation, new for a recreated sandbox", func(ctx SpecContext) {
+		It("records the sandbox's ID as its home generation, new for a recreated sandbox", func(ctx SpecContext) {
 			coolDown(ctx, org, agent.ID)
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-			id := osg.Sandbox(row.Workspace, names.Sandbox).GetMetadata().GetId()
+			id := osg.Sandbox(row.Workspace, names.Sandbox).ID
 			Expect(id).NotTo(BeEmpty())
 			Expect(row.HomeGeneration.String).To(Equal(id))
 
@@ -481,7 +294,7 @@ var _ = Describe("Reconciler", func() {
 			Expect(deleteErr(backend.DeleteSandbox(ctx, row.Workspace, names.Sandbox))).To(Succeed())
 			pass(ctx, r)
 			recreated := sandboxRow(ctx, agent.ID)
-			Expect(recreated.HomeGeneration.String).To(Equal(osg.Sandbox(row.Workspace, names.Sandbox).GetMetadata().GetId()))
+			Expect(recreated.HomeGeneration.String).To(Equal(osg.Sandbox(row.Workspace, names.Sandbox).ID))
 			Expect(recreated.HomeGeneration.String).NotTo(Equal(id))
 		})
 
@@ -495,7 +308,7 @@ var _ = Describe("Reconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			cfg.Harnesses[harness.OpenCode] = reconciler.Harness{
-				Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode],
+				Image: image + "-2",
 			}
 			r = newReconciler()
 			pass(ctx, r)
@@ -519,12 +332,12 @@ var _ = Describe("Reconciler", func() {
 			pass(ctx, r) // deletes
 			pass(ctx, r) // creates
 			Expect(osg.Calls("DeleteSandbox")).To(Equal(1))
-			Expect(osg.Sandbox(row.Workspace, names.Sandbox).GetSpec().GetTemplate().GetImage()).To(Equal(image + "-2"))
+			Expect(osg.Image(row.Workspace, names.Sandbox)).To(Equal(image + "-2"))
 		})
 
 		It("recreates a sandbox agentd found stuck at once, parked run or not, audits it, and clears the mark with the new home", func(ctx SpecContext) {
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-			old := osg.Sandbox(row.Workspace, names.Sandbox).GetMetadata().GetId()
+			old := osg.Sandbox(row.Workspace, names.Sandbox).ID
 			queueRun(ctx, org, user, agent.ID)
 			run := claimRun(ctx, org)
 			_, err := q.ParkRun(ctx, store.ParkRunParams{OrgID: org, ID: run.ID, Epoch: run.Epoch, ParkReason: store.RunParkReasonApproval})
@@ -573,371 +386,9 @@ var _ = Describe("Reconciler", func() {
 			Expect(got.Message).To(Equal("boom"))
 		})
 
-		Describe("the sandbox observer (ADR 0078)", func() {
-			var (
-				names   execution.AgentNames
-				dyn     *dynamicfake.FakeDynamicClient
-				metrics *reconciler.Metrics
-				ns      string
-				obsNow  atomic.Pointer[time.Time]
-			)
-			const osReason, osMessage = "ConfigurationPending", "Waiting for effective configuration validation before workload activation"
-			imagePullPod := func() *corev1.Pod {
-				// The captured wc-img pod status (internal/execution/testdata).
-				data, err := os.ReadFile("../execution/testdata/wc-img-init-container-statuses.json")
-				Expect(err).NotTo(HaveOccurred())
-				pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: names.Sandbox, Namespace: ns}}
-				Expect(json.Unmarshal(data, &pod.Status.InitContainerStatuses)).To(Succeed())
-				return pod
-			}
-			BeforeEach(func() {
-				names = execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-				ns = execution.WorkspaceNamespace(testGatewayID, row.Workspace)
-				scheme := runtime.NewScheme()
-				dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
-					{Group: "agents.x-k8s.io", Version: "v1beta1", Resource: "sandboxes"}: "SandboxList",
-				})
-				metrics = reconciler.NewMetrics(nil)
-				cfg.Metrics = metrics
-				cfg.Observer = &reconciler.SandboxObserver{
-					Kube: kube, Dynamic: dyn, GatewayID: testGatewayID, ClusterRole: "koinon-koinon-sandbox-observer",
-					ServiceAccount: "koinon-reconciler", ServiceAccountNamespace: namespace,
-					Now: func() time.Time { return *obsNow.Load() },
-				}
-				t0 := time.Now()
-				obsNow.Store(&t0)
-				r = newReconciler()
-			})
-			provisioning := func() {
-				osg.SetPhase(row.Workspace, names.Sandbox, openshellv1.SandboxPhase_SANDBOX_PHASE_PROVISIONING)
-				osg.SetCondition(row.Workspace, names.Sandbox, osReason, osMessage)
-			}
-
-			It("binds the observer role once per workspace namespace", func(ctx SpecContext) {
-				pass(ctx, r)
-				pass(ctx, r)
-				bindings, err := kube.RbacV1().RoleBindings(ns).List(ctx, metav1.ListOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(bindings.Items).To(HaveLen(1))
-				b := bindings.Items[0]
-				Expect(b.Name).To(Equal("koinon-koinon-sandbox-observer"))
-				Expect(b.RoleRef).To(Equal(rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "koinon-koinon-sandbox-observer"}))
-				Expect(b.Subjects).To(Equal([]rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "koinon-reconciler", Namespace: namespace}}))
-			})
-
-			It("records the pod's pull error in place of OpenShell's opaque reason", func(ctx SpecContext) {
-				_, err := kube.CoreV1().Pods(ns).Create(ctx, imagePullPod(), metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				provisioning()
-				pass(ctx, r)
-				got := sandboxRow(ctx, agent.ID)
-				Expect(got.Reason).To(Equal("ImagePullBackOff"))
-				Expect(got.Message).To(HavePrefix(`Back-off pulling image "kind.local/koinon-escape/agent:nope"`))
-				Expect(execution.ClassifySandboxWait(got.Reason, got.Message)).To(Equal(execution.WaitCauseImagePull))
-			})
-
-			It("reads the supervisor pod, by the sandbox's ID, when the workload pod says nothing", func(ctx SpecContext) {
-				// Captured on kind (OpenShell 0.1.5, supervisor_image that cannot be pulled): the workload pod
-				// ended with nothing waiting, the supervisor pod was in ErrImagePull, and OpenShell said
-				// ConfigurationPending.
-				workload := imagePullPod()
-				workload.Status.InitContainerStatuses = nil
-				_, err := kube.CoreV1().Pods(ns).Create(ctx, workload, metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				data, err := os.ReadFile("../execution/testdata/supervisor-bad-image-container-statuses.json")
-				Expect(err).NotTo(HaveOccurred())
-				sup := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: execution.SupervisorPodName(sandboxRow(ctx, agent.ID).HomeGeneration.String), Namespace: ns}}
-				Expect(json.Unmarshal(data, &sup.Status.ContainerStatuses)).To(Succeed())
-				_, err = kube.CoreV1().Pods(ns).Create(ctx, sup, metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				provisioning()
-				pass(ctx, r)
-				got := sandboxRow(ctx, agent.ID)
-				Expect(got.Reason).To(Equal("ErrImagePull"))
-				Expect(got.Message).To(HavePrefix("supervisor pod: failed to pull and unpack image"))
-				Expect(execution.ClassifySandboxWait(got.Reason, got.Message)).To(Equal(execution.WaitCauseImagePull))
-			})
-
-			It("reads the Agent Sandbox object when the pod is missing", func(ctx SpecContext) {
-				cr := &unstructured.Unstructured{Object: map[string]any{
-					"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
-					"metadata": map[string]any{"name": names.Sandbox, "namespace": ns},
-					"status": map[string]any{"conditions": []any{map[string]any{
-						"type": "Ready", "status": "False", "reason": "ReconcilerError",
-						"message": `Error seen: pods "x" is forbidden: ValidatingAdmissionPolicy 'p' with binding 'b' denied request: no`,
-					}}},
-				}}
-				_, err := dyn.Resource(schema.GroupVersionResource{Group: "agents.x-k8s.io", Version: "v1beta1", Resource: "sandboxes"}).
-					Namespace(ns).Create(ctx, cr, metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				provisioning()
-				pass(ctx, r)
-				got := sandboxRow(ctx, agent.ID)
-				Expect(got.Reason).To(Equal("ReconcilerError"))
-				Expect(execution.ClassifySandboxWait(got.Reason, got.Message)).To(Equal(execution.WaitCauseAdmission))
-			})
-
-			It("keeps OpenShell's words when the pod says nothing, and reads nothing for an informative reason", func(ctx SpecContext) {
-				pod := imagePullPod()
-				pod.Status.InitContainerStatuses = nil
-				_, err := kube.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				provisioning()
-				pass(ctx, r)
-				Expect(sandboxRow(ctx, agent.ID).Reason).To(Equal(osReason))
-
-				_, err = kube.CoreV1().Pods(ns).Update(ctx, imagePullPod(), metav1.UpdateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				osg.SetCondition(row.Workspace, names.Sandbox, "Unschedulable", "0/1 nodes are available: 1 Insufficient cpu.")
-				pass(ctx, r)
-				Expect(sandboxRow(ctx, agent.ID).Reason).To(Equal("Unschedulable"))
-			})
-
-			It("counts a forbidden read, keeps OpenShell's reason and does not fail the pass", func(ctx SpecContext) {
-				kube.PrependReactor("get", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
-					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, names.Sandbox, errors.New("no"))
-				})
-				provisioning()
-				pass(ctx, r)
-				Expect(sandboxRow(ctx, agent.ID).Reason).To(Equal(osReason))
-				Expect(testutil.ToFloat64(metrics.ObserverErrors.WithLabelValues("forbidden"))).To(BeNumerically(">=", 1))
-			})
-
-			It("counts a refused RoleBinding and retries it after the backoff", func(ctx SpecContext) {
-				var refuse atomic.Bool
-				refuse.Store(true)
-				kube.PrependReactor("create", "rolebindings", func(k8stesting.Action) (bool, runtime.Object, error) {
-					if refuse.Load() {
-						return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "rolebindings"}, "b", errors.New("policy"))
-					}
-					return false, nil, nil
-				})
-				pass(ctx, r)
-				Expect(testutil.ToFloat64(metrics.ObserverErrors.WithLabelValues("forbidden"))).To(BeNumerically(">=", 1))
-				By("the next pass does not ask again inside the backoff")
-				before := len(kube.Actions())
-				pass(ctx, r)
-				creates := 0
-				for _, a := range kube.Actions()[before:] {
-					if a.Matches("create", "rolebindings") {
-						creates++
-					}
-				}
-				Expect(creates).To(BeZero())
-				refuse.Store(false)
-				later := obsNow.Load().Add(11 * time.Second)
-				obsNow.Store(&later)
-				pass(ctx, r)
-				bindings, err := kube.RbacV1().RoleBindings(ns).List(ctx, metav1.ListOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(bindings.Items).To(HaveLen(1))
-			})
-
-			It("treats AlreadyExists as done", func(ctx SpecContext) {
-				_, err := kube.RbacV1().RoleBindings(ns).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "koinon-koinon-sandbox-observer", Namespace: ns}}, metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				pass(ctx, r)
-				Expect(testutil.ToFloat64(metrics.ObserverErrors.WithLabelValues("other"))).To(BeZero())
-			})
-
-			It("is off when no observer is configured", func(ctx SpecContext) {
-				cfg.Observer = nil
-				r = newReconciler()
-				_, err := kube.CoreV1().Pods(ns).Create(ctx, imagePullPod(), metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				provisioning()
-				pass(ctx, r)
-				Expect(sandboxRow(ctx, agent.ID).Reason).To(Equal(osReason))
-				bindings, err := kube.RbacV1().RoleBindings(ns).List(ctx, metav1.ListOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(bindings.Items).To(BeEmpty())
-			})
-		})
-
-		Describe("the sandbox default-deny NetworkPolicy (#993)", func() {
-			var (
-				metrics *reconciler.Metrics
-				ns      string
-			)
-			const npName = "koinon-koinon-sandbox-default-deny"
-			BeforeEach(func() {
-				ns = execution.WorkspaceNamespace(testGatewayID, row.Workspace)
-				metrics = reconciler.NewMetrics(nil)
-				cfg.Metrics = metrics
-				cfg.NetworkPolicy = &reconciler.SandboxNetworkPolicy{Kube: kube, GatewayID: testGatewayID, Name: npName}
-				r = newReconciler()
-			})
-			// The namespace is OpenShell's, made with the first sandbox: writes into it fail until then.
-			namespaceAfterCreate := func(ctx context.Context, failAfter bool) {
-				names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-				Expect(deleteErr(backend.DeleteSandbox(ctx, row.Workspace, names.Sandbox))).To(Succeed())
-				created := osg.Calls("CreateSandbox")
-				kube.PrependReactor("create", "networkpolicies", func(k8stesting.Action) (bool, runtime.Object, error) {
-					if osg.Calls("CreateSandbox") == created || failAfter {
-						return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, ns)
-					}
-					return false, nil, nil
-				})
-			}
-
-			It("writes the policy in the same pass as the first CreateSandbox", func(ctx SpecContext) {
-				namespaceAfterCreate(ctx, false)
-				pass(ctx, r)
-				Expect(sandboxRow(ctx, agent.ID).Phase).NotTo(BeEmpty())
-				np, err := kube.NetworkingV1().NetworkPolicies(ns).Get(ctx, npName, metav1.GetOptions{})
-				Expect(err).NotTo(HaveOccurred(), "the policy exists after the pass that created the sandbox")
-				Expect(np.Labels).To(HaveKeyWithValue(reconciler.NetPolLabel, "true"))
-			})
-
-			It("counts a missing namespace after CreateSandbox and fails the pass", func(ctx SpecContext) {
-				namespaceAfterCreate(ctx, true)
-				Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("sandbox NetworkPolicy after create")))
-				Expect(testutil.ToFloat64(metrics.NetworkPolicyErrors.WithLabelValues("not_found"))).To(BeNumerically(">=", 1))
-			})
-
-			It("still handles the LimitRange and records the sandbox when the policy write is forbidden", func(ctx SpecContext) {
-				lrName := "koinon-koinon-sandbox-limitrange"
-				cfg.LimitRange = &reconciler.SandboxLimitRange{
-					Kube: kube, GatewayID: testGatewayID, Name: lrName,
-				}
-				cfg.Metrics = metrics
-				r = newReconciler()
-				names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-				Expect(deleteErr(backend.DeleteSandbox(ctx, row.Workspace, names.Sandbox))).To(Succeed())
-				deletes := osg.Calls("DeleteSandbox")
-				var lrCreates atomic.Int32
-				kube.PrependReactor("create", "limitranges", func(k8stesting.Action) (bool, runtime.Object, error) {
-					if lrCreates.Add(1) == 1 {
-						return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, ns)
-					}
-					return false, nil, nil
-				})
-				kube.PrependReactor("create", "networkpolicies", func(k8stesting.Action) (bool, runtime.Object, error) {
-					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "networkpolicies"}, npName, errors.New("rbac"))
-				})
-				Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("sandbox NetworkPolicy after create")))
-				Expect(osg.Calls("DeleteSandbox")).To(Equal(deletes+1), "the BestEffort sandbox is still deleted once")
-				Expect(sandboxRow(ctx, agent.ID).Phase).To(Equal(string(execution.PhaseDeleting)), "the pass records the sandbox")
-				Expect(testutil.ToFloat64(metrics.NetworkPolicyErrors.WithLabelValues("forbidden"))).To(BeNumerically(">=", 1))
-				list, err := kube.CoreV1().LimitRanges(ns).List(ctx, metav1.ListOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(list.Items).To(HaveLen(1), "the LimitRange is written although the policy write failed")
-			})
-		})
-
-		Describe("the sandbox LimitRange (#76)", func() {
-			var (
-				metrics *reconciler.Metrics
-				ns      string
-				lrNow   atomic.Pointer[time.Time]
-			)
-			const lrName = "koinon-koinon-sandbox-limitrange"
-			BeforeEach(func() {
-				ns = execution.WorkspaceNamespace(testGatewayID, row.Workspace)
-				metrics = reconciler.NewMetrics(nil)
-				cfg.Metrics = metrics
-				cfg.LimitRange = &reconciler.SandboxLimitRange{
-					Kube: kube, GatewayID: testGatewayID, Name: lrName,
-					Now: func() time.Time { return *lrNow.Load() },
-				}
-				t0 := time.Now()
-				lrNow.Store(&t0)
-				r = newReconciler()
-			})
-
-			It("applies the LimitRange once per workspace namespace", func(ctx SpecContext) {
-				pass(ctx, r)
-				pass(ctx, r)
-				list, err := kube.CoreV1().LimitRanges(ns).List(ctx, metav1.ListOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(list.Items).To(HaveLen(1))
-				lr := list.Items[0]
-				Expect(lr.Name).To(Equal(lrName))
-				Expect(lr.Labels).To(HaveKeyWithValue(reconciler.LimitRangeLabel, "true"))
-				Expect(lr.Spec.Limits).To(HaveLen(1))
-				Expect(lr.Spec.Limits[0].Type).To(Equal(corev1.LimitTypeContainer))
-			})
-
-			It("counts a refused Create, holds the pass, and retries after the backoff", func(ctx SpecContext) {
-				var refuse atomic.Bool
-				refuse.Store(true)
-				kube.PrependReactor("create", "limitranges", func(k8stesting.Action) (bool, runtime.Object, error) {
-					if refuse.Load() {
-						return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "limitranges"}, "lr", errors.New("policy"))
-					}
-					return false, nil, nil
-				})
-				Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("sandbox LimitRange")))
-				Expect(testutil.ToFloat64(metrics.LimitRangeErrors.WithLabelValues("forbidden"))).To(BeNumerically(">=", 1))
-				By("the next pass does not ask again inside the backoff")
-				before := len(kube.Actions())
-				Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
-				creates := 0
-				for _, a := range kube.Actions()[before:] {
-					if a.Matches("create", "limitranges") {
-						creates++
-					}
-				}
-				Expect(creates).To(BeZero())
-				refuse.Store(false)
-				later := lrNow.Load().Add(11 * time.Second)
-				lrNow.Store(&later)
-				pass(ctx, r)
-				list, err := kube.CoreV1().LimitRanges(ns).List(ctx, metav1.ListOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(list.Items).To(HaveLen(1))
-			})
-
-			It("is off when no LimitRange writer is configured", func(ctx SpecContext) {
-				cfg.LimitRange = nil
-				r = newReconciler()
-				pass(ctx, r)
-				list, err := kube.CoreV1().LimitRanges(ns).List(ctx, metav1.ListOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(list.Items).To(BeEmpty())
-			})
-
-			It("deletes the first sandbox when the LimitRange was missing at CreateSandbox", func(ctx SpecContext) {
-				names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-				Expect(deleteErr(backend.DeleteSandbox(ctx, row.Workspace, names.Sandbox))).To(Succeed())
-				deletes := osg.Calls("DeleteSandbox")
-				var creates atomic.Int32
-				kube.PrependReactor("create", "limitranges", func(k8stesting.Action) (bool, runtime.Object, error) {
-					if creates.Add(1) == 1 {
-						return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, ns)
-					}
-					return false, nil, nil
-				})
-				pass(ctx, r)
-				Expect(osg.Calls("DeleteSandbox")).To(Equal(deletes+1), "BestEffort admission is discarded once")
-				Expect(sandboxRow(ctx, agent.ID).Phase).To(Equal(string(execution.PhaseDeleting)))
-				Expect(sandboxRow(ctx, agent.ID).Message).To(ContainSubstring("recreating sandbox after the LimitRange was applied"))
-				list, err := kube.CoreV1().LimitRanges(ns).List(ctx, metav1.ListOptions{})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(list.Items).To(HaveLen(1), "Ensure after CreateSandbox wrote the LimitRange")
-			})
-
-			It("deletes the first sandbox even when Ensure after CreateSandbox fails", func(ctx SpecContext) {
-				names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-				Expect(deleteErr(backend.DeleteSandbox(ctx, row.Workspace, names.Sandbox))).To(Succeed())
-				deletes := osg.Calls("DeleteSandbox")
-				var creates atomic.Int32
-				kube.PrependReactor("create", "limitranges", func(k8stesting.Action) (bool, runtime.Object, error) {
-					n := creates.Add(1)
-					if n == 1 {
-						return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, ns)
-					}
-					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "limitranges"}, lrName, errors.New("policy"))
-				})
-				Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("sandbox LimitRange after create")))
-				Expect(osg.Calls("DeleteSandbox")).To(Equal(deletes+1), "must not leave a BestEffort sandbox when Ensure fails")
-				Expect(testutil.ToFloat64(metrics.LimitRangeErrors.WithLabelValues("forbidden"))).To(BeNumerically(">=", 1))
-			})
-		})
-
 		Describe("a sandbox in Error or Completed", func() {
 			var names execution.AgentNames
-			fail := func(phase openshellv1.SandboxPhase) {
+			fail := func(phase execution.Phase) {
 				osg.SetPhase(row.Workspace, names.Sandbox, phase)
 			}
 			recreations := func(ctx context.Context) int {
@@ -948,7 +399,7 @@ var _ = Describe("Reconciler", func() {
 			BeforeEach(func() { names = execution.AgentObjectNames(org.Bytes, agent.ID.Bytes) })
 
 			DescribeTable("is deleted and recreated with an audit event once no run is active",
-				func(ctx SpecContext, phase openshellv1.SandboxPhase, name string) {
+				func(ctx SpecContext, phase execution.Phase, name string) {
 					old := sandboxRow(ctx, agent.ID).HomeGeneration.String
 					fail(phase)
 					pass(ctx, r) // deletes
@@ -964,8 +415,8 @@ var _ = Describe("Reconciler", func() {
 					Expect(pool.QueryRow(ctx, `SELECT summary::text FROM audit_events WHERE org_id = $1 AND action = 'sandbox.recreate'`, org).Scan(&summary)).To(Succeed())
 					Expect(summary).To(ContainSubstring(`"phase": "` + name + `"`))
 				},
-				Entry("Error", openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR, "Error"),
-				Entry("Completed", openshellv1.SandboxPhase_SANDBOX_PHASE_COMPLETED, "Completed"),
+				Entry("Error", execution.PhaseError, "Error"),
+				Entry("Completed", execution.PhaseCompleted, "Completed"),
 			)
 
 			It("is repaired under a starting run, which waits for the new sandbox", func(ctx SpecContext) {
@@ -973,7 +424,7 @@ var _ = Describe("Reconciler", func() {
 				run, err := q.ClaimNextRun(ctx, store.ClaimNextRunParams{OrgID: org, OwnerID: "agentd-test", LeaseSeconds: 60})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(run.State).To(Equal(store.RunStateStarting))
-				fail(openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+				fail(execution.PhaseError)
 				pass(ctx, r)
 				Expect(osg.Calls("DeleteSandbox")).To(Equal(1), "repaired in the same pass")
 				Expect(sandboxRow(ctx, agent.ID).State).To(Equal(store.SandboxStateDeleting))
@@ -987,7 +438,7 @@ var _ = Describe("Reconciler", func() {
 			It("is left alone while a run is running, and repaired once it has finished", func(ctx SpecContext) {
 				queueRun(ctx, org, user, agent.ID)
 				run := claimRun(ctx, org)
-				fail(openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+				fail(execution.PhaseError)
 				pass(ctx, r)
 				Expect(osg.Calls("DeleteSandbox")).To(Equal(0))
 				Expect(sandboxRow(ctx, agent.ID).State).To(Equal(store.SandboxStateError))
@@ -1008,7 +459,7 @@ var _ = Describe("Reconciler", func() {
 					return n
 				}
 				for range 2 {
-					fail(openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+					fail(execution.PhaseError)
 					pass(ctx, r) // deletes
 					pass(ctx, r) // creates
 				}
@@ -1034,7 +485,7 @@ var _ = Describe("Reconciler", func() {
 				By("and the reconciler's guard refuses the next failure")
 				_, err = pool.Exec(ctx, `UPDATE runs SET state = 'canceled', finished_at = now(), ready_at = NULL WHERE org_id = $1 AND id = $2`, org, run.ID)
 				Expect(err).NotTo(HaveOccurred())
-				fail(openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+				fail(execution.PhaseError)
 				pass(ctx, r)
 				Expect(osg.Calls("DeleteSandbox")).To(Equal(3))
 				a, err := q.GetAgent(ctx, store.GetAgentParams{OrgID: org, ID: agent.ID})
@@ -1044,14 +495,14 @@ var _ = Describe("Reconciler", func() {
 
 			It("marks the agent unhealthy instead of recreating a fourth time in 24 hours, and recreates again once resumed", func(ctx SpecContext) {
 				for i := 1; i <= 3; i++ {
-					fail(openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+					fail(execution.PhaseError)
 					pass(ctx, r) // deletes
 					pass(ctx, r) // creates
 					Expect(recreations(ctx)).To(Equal(i))
 				}
 				Expect(osg.Calls("DeleteSandbox")).To(Equal(3))
 
-				fail(openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+				fail(execution.PhaseError)
 				pass(ctx, r)
 				Expect(osg.Calls("DeleteSandbox")).To(Equal(3), "not recreated in a loop")
 				a, err := q.GetAgent(ctx, store.GetAgentParams{OrgID: org, ID: agent.ID})
@@ -1072,17 +523,17 @@ var _ = Describe("Reconciler", func() {
 		It("stops after the idle timeout and starts again for a queued run", func(ctx SpecContext) {
 			coolDown(ctx, org, agent.ID)
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
-			phase := func() openshellv1.SandboxPhase {
-				return osg.Sandbox(row.Workspace, names.Sandbox).GetStatus().GetPhase()
+			phase := func() execution.Phase {
+				return osg.Sandbox(row.Workspace, names.Sandbox).Phase
 			}
 
 			advance(9 * time.Minute)
 			pass(ctx, r)
-			Expect(phase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase()).To(Equal(execution.PhaseReady))
 
 			advance(11 * time.Minute)
 			pass(ctx, r)
-			Expect(phase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+			Expect(phase()).To(Equal(execution.PhaseStopped))
 			stopped := sandboxRow(ctx, agent.ID)
 			Expect(stopped.State).To(Equal(store.SandboxStateStopped))
 			Expect(stopped.StoppedAt.Valid).To(BeTrue())
@@ -1091,14 +542,14 @@ var _ = Describe("Reconciler", func() {
 			now.Store(nil)
 			queueRun(ctx, org, user, agent.ID)
 			pass(ctx, r)
-			Expect(phase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase()).To(Equal(execution.PhaseReady))
 			Expect(sandboxRow(ctx, agent.ID).State).To(Equal(store.SandboxStateReady))
 
 			By("an active run keeps it up past the timeout")
 			run := claimRun(ctx, org)
 			advance(time.Hour)
 			pass(ctx, r)
-			Expect(phase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase()).To(Equal(execution.PhaseReady))
 
 			By("a parked run does not")
 			parked, err := q.ParkRun(ctx, store.ParkRunParams{
@@ -1107,17 +558,17 @@ var _ = Describe("Reconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			advance(5 * time.Minute)
 			pass(ctx, r)
-			Expect(phase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase()).To(Equal(execution.PhaseReady))
 			t := parked.ParkedAt.Time.Add(10*time.Minute + time.Second)
 			now.Store(&t)
 			pass(ctx, r)
-			Expect(phase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+			Expect(phase()).To(Equal(execution.PhaseStopped))
 
 			By("resolving the park starts it again")
 			_, err = q.ResolveRunPark(ctx, store.ResolveRunParkParams{OrgID: org, ID: run.ID})
 			Expect(err).NotTo(HaveOccurred())
 			pass(ctx, r)
-			Expect(phase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase()).To(Equal(execution.PhaseReady))
 		})
 
 		It("stops the sandbox of an agent returned to draft", func(ctx SpecContext) {
@@ -1125,8 +576,7 @@ var _ = Describe("Reconciler", func() {
 			_, err := q.ReturnAgentToDraft(ctx, store.ReturnAgentToDraftParams{OrgID: org, ID: agent.ID})
 			Expect(err).NotTo(HaveOccurred())
 			pass(ctx, r)
-			Expect(osg.Sandbox(row.Workspace, names.Sandbox).GetStatus().GetPhase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
-			Expect(osg.Provider(row.Workspace, names.Provider)).NotTo(BeNil())
+			Expect(osg.Sandbox(row.Workspace, names.Sandbox).Phase).To(Equal(execution.PhaseStopped))
 			Expect(agentKeys(mg.last())).To(HaveLen(1), "the key survives for re-activation")
 		})
 
@@ -1137,7 +587,6 @@ var _ = Describe("Reconciler", func() {
 			pass(ctx, r)
 
 			Expect(osg.Sandbox(row.Workspace, names.Sandbox)).To(BeNil())
-			Expect(osg.Provider(row.Workspace, names.Provider)).To(BeNil())
 			_, err = kube.CoreV1().Secrets(namespace).Get(ctx, row.KeySecretName, metav1.GetOptions{})
 			Expect(err).To(HaveOccurred())
 			Expect(agentKeys(mg.last())).To(BeEmpty(), "the key is revoked")
@@ -1159,14 +608,11 @@ var _ = Describe("Reconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			pass(ctx, r)
 
-			Expect(osg.Sandbox(row.Workspace, names.Sandbox).GetStatus().GetPhase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
-			// Issue 705: the provider record goes although the retained sandbox attached it. That is
-			// intended. An archived agent cannot be unarchived (ArchiveAgent is one way), so nothing
-			// starts the retained sandbox again, and its credential is the gateway key, which the
-			// archive revokes and whose Secret it deletes. A kept record would hold a dead credential.
-			Expect(osg.Provider(row.Workspace, names.Provider)).To(BeNil())
+			Expect(osg.Sandbox(row.Workspace, names.Sandbox).Phase).To(Equal(execution.PhaseStopped))
+			// An archived agent cannot be unarchived (ArchiveAgent is one way), so nothing starts the retained
+			// sandbox again, and its credential is the gateway key, which the archive revokes and whose Secret it deletes.
 			_, err = kube.CoreV1().Secrets(namespace).Get(ctx, row.KeySecretName, metav1.GetOptions{})
-			Expect(err).To(HaveOccurred(), "the key Secret goes with the provider")
+			Expect(err).To(HaveOccurred(), "the key Secret goes with the archive")
 			Expect(agentKeys(mg.last())).To(BeEmpty())
 			Expect(sandboxRow(ctx, agent.ID).State).To(Equal(store.SandboxStateRetained))
 		})
@@ -1448,7 +894,7 @@ var _ = Describe("Reconciler", func() {
 		org2, user2 := newOrg(ctx)
 		a3 := newAgent(ctx, org2, user2)
 		pass(ctx, newReconciler())
-		Expect(osg.Calls("CreateWorkspace")).To(Equal(2))
+		Expect(osg.Calls("EnsureWorkspace")).To(Equal(2))
 		Expect(sandboxRow(ctx, a1.ID).Workspace).To(Equal(sandboxRow(ctx, a2.ID).Workspace))
 		row3, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: org2, AgentID: a3.ID})
 		Expect(err).NotTo(HaveOccurred())
@@ -1456,7 +902,7 @@ var _ = Describe("Reconciler", func() {
 		Expect(agentKeys(mg.last())).To(HaveLen(3))
 	})
 
-	It("does not touch OpenShell when the gateway rejects the state", func(ctx SpecContext) {
+	It("does not touch the backend when the gateway rejects the state", func(ctx SpecContext) {
 		newAgent(ctx, org, user)
 		mg.fail = errors.New("rejected")
 		Expect(newReconciler().ReconcileAll(ctx)).To(MatchError(ContainSubstring("rejected")))
@@ -1465,9 +911,9 @@ var _ = Describe("Reconciler", func() {
 	})
 
 	Describe("when the gateway cannot apply the state", func() {
-		phase := func(row store.AgentSandbox, agent pgtype.UUID) openshellv1.SandboxPhase {
+		phase := func(row store.AgentSandbox, agent pgtype.UUID) execution.Phase {
 			names := execution.AgentObjectNames(org.Bytes, agent.Bytes)
-			return osg.Sandbox(row.Workspace, names.Sandbox).GetStatus().GetPhase()
+			return osg.Sandbox(row.Workspace, names.Sandbox).Phase
 		}
 
 		It("still starts a stopped sandbox with demand and stops an idle one, and reports the error", func(ctx SpecContext) {
@@ -1476,18 +922,18 @@ var _ = Describe("Reconciler", func() {
 			r := newReconciler()
 			pass(ctx, r)
 			coolDown(ctx, org, a.ID, b.ID)
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(execution.PhaseReady))
 
 			mg.fail = errors.New("gateway unreachable")
 			advance(11 * time.Minute)
 			Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("gateway unreachable")))
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED), "idle stop")
+			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(execution.PhaseStopped), "idle stop")
 			Expect(sandboxRow(ctx, b.ID).State).To(Equal(store.SandboxStateStopped))
 
 			now.Store(nil)
 			queueRun(ctx, org, user, a.ID)
 			Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("gateway unreachable")))
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "start on demand")
+			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(execution.PhaseReady), "start on demand")
 			Expect(sandboxRow(ctx, a.ID).State).To(Equal(store.SandboxStateReady))
 			Expect(sandboxRow(ctx, b.ID).State).To(Equal(store.SandboxStateStopped), "no demand for b")
 		})
@@ -1577,18 +1023,18 @@ var _ = Describe("Reconciler", func() {
 			a := newAgent(ctx, org, user)
 			pass(ctx, newReconciler())
 			coolDown(ctx, org, a.ID)
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(execution.PhaseReady))
 
 			restarted := newReconciler()
 			mg.fail = errors.New("gateway unreachable")
 			advance(11 * time.Minute)
 			Expect(restarted.ReconcileAll(ctx)).To(HaveOccurred())
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY),
+			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(execution.PhaseReady),
 				"the recorded key may not be live: no sandbox work")
 
 			mg.fail = nil
 			pass(ctx, restarted)
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(execution.PhaseStopped))
 		})
 
 		It("keeps holding back a new key over later failed passes", func(ctx SpecContext) {
@@ -1624,7 +1070,7 @@ var _ = Describe("Reconciler", func() {
 		pass(ctx, r)
 		names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 		ws := execution.WorkspaceName(org.Bytes)
-		Expect(osg.Sandbox(ws, names.Sandbox).GetStatus().GetPhase()).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(osg.Sandbox(ws, names.Sandbox).Phase).To(Equal(execution.PhaseStopped))
 		now.Store(nil)
 
 		runCtx, cancel := context.WithCancel(context.Background())
@@ -1634,9 +1080,9 @@ var _ = Describe("Reconciler", func() {
 		Eventually(logs.String).Should(ContainSubstring("reconciler is leading"))
 
 		queueRun(ctx, org, user, agent.ID)
-		Eventually(func() openshellv1.SandboxPhase {
-			return osg.Sandbox(ws, names.Sandbox).GetStatus().GetPhase()
-		}).WithTimeout(racescale.D(5 * time.Second)).Should(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Eventually(func() execution.Phase {
+			return osg.Sandbox(ws, names.Sandbox).Phase
+		}).WithTimeout(racescale.D(5 * time.Second)).Should(Equal(execution.PhaseReady))
 	})
 
 	// Issue 573: one agent's slow backend call must not hold back another agent. A pass hands the
@@ -1652,7 +1098,7 @@ var _ = Describe("Reconciler", func() {
 		By("a new image makes the loop delete agent A's sandbox to recreate it; the delete stays open")
 		release := osg.BlockDeletes()
 		DeferCleanup(release)
-		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: image + "-2", Binaries: reconciler.DefaultBinaries[harness.OpenCode]}
+		cfg.Harnesses[harness.OpenCode] = reconciler.Harness{Image: image + "-2"}
 		r := newReconciler()
 		runCtx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
@@ -1663,14 +1109,14 @@ var _ = Describe("Reconciler", func() {
 		By("agent B is created during that delete: its sandbox exists before the delete returns")
 		agentB := newAgent(ctx, org, user)
 		namesB := execution.AgentObjectNames(org.Bytes, agentB.ID.Bytes)
-		Eventually(func() *openshellv1.Sandbox { return osg.Sandbox(wsName, namesB.Sandbox) }).WithTimeout(racescale.D(10 * time.Second)).ShouldNot(BeNil())
+		Eventually(func() *execution.Sandbox { return osg.Sandbox(wsName, namesB.Sandbox) }).WithTimeout(racescale.D(10 * time.Second)).ShouldNot(BeNil())
 		Expect(osg.Sandbox(wsName, namesA.Sandbox)).NotTo(BeNil(), "agent A's delete has not returned")
 		Expect(logs.String()).To(ContainSubstring("requesting the deletion of a sandbox"), "the delete is logged before the call")
 
 		By("the delete returns and agent A is recreated with the new image")
 		release()
 		Eventually(func() string {
-			return osg.Sandbox(wsName, namesA.Sandbox).GetSpec().GetTemplate().GetImage()
+			return osg.Image(wsName, namesA.Sandbox)
 		}).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(image + "-2"))
 	})
 
@@ -2145,11 +1591,3 @@ func agentKeys(st gateway.State) []gateway.Key {
 	}
 	return out
 }
-
-// fakeSupervisor is a reconciler.SupervisorSource a test moves.
-type fakeSupervisor struct {
-	image string
-	err   error
-}
-
-func (f *fakeSupervisor) SupervisorImage(context.Context) (string, error) { return f.image, f.err }

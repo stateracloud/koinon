@@ -45,7 +45,7 @@ type Repository struct {
 
 // The tables and column that hold the sealed repository passwords. home_repositories is keyed by
 // agent_id, not id, and home_repository_epochs by its binding_row; koinon-api keys
-// (internal/keyscli) knows both.
+// (internal/keyset) knows both.
 const (
 	Table       = "home_repositories"
 	EpochsTable = "home_repository_epochs"

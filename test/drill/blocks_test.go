@@ -125,3 +125,15 @@ func TestGuideSourceEnvAddsTheSourceAndRefusesARealNamespace(t *testing.T) {
 		t.Fatal("a source release without koinon in its name must be refused")
 	}
 }
+
+func TestSourceContextEnvIsSetOnlyForAnotherCluster(t *testing.T) {
+	if got := drill.SourceContextEnv("kind-dst", "kind-src"); strings.Join(got, " ") != "SRC_CONTEXT=kind-src" {
+		t.Errorf("another cluster: %v", got)
+	}
+	if got := drill.SourceContextEnv("kind-a", "kind-a"); got != nil {
+		t.Errorf("one cluster must set nothing: %v", got)
+	}
+	if got := drill.SourceContextEnv("kind-a", ""); got != nil {
+		t.Errorf("no source context must set nothing: %v", got)
+	}
+}

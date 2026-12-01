@@ -107,6 +107,7 @@ flowchart LR
   n0126["0126: Web UI v2: brand look, org home, platform console and new-agent flow"]
   n0127["0127: Slack and Teams adapter as a pure event-to-actions core"]
   n0130["0130: The external actor kind: people without a Koinon account on the task timeline"]
+  n0131["0131: Sealed columns are declared by their owner"]
   n0013 --> n0040
   n0014 --> n0040
   n0016 --> n0040
@@ -248,15 +249,15 @@ flowchart LR
   n0051 --> n0119
   n0061 --> n0119
   n0075 --> n0119
-  n0077 --> n0119
-  n0078 --> n0119
   n0080 --> n0119
   n0083 --> n0119
   n0097 --> n0119
-  n0106 --> n0119
   n0112 --> n0119
   n0113 --> n0119
+  n0077 ==>|supersedes| n0119
+  n0078 ==>|supersedes| n0119
   n0101 ==>|supersedes| n0119
+  n0106 ==>|supersedes| n0119
   n0075 --> n0120
   n0097 --> n0120
   n0045 ==>|supersedes| n0120
@@ -264,4 +265,6 @@ flowchart LR
   n0018 ==>|supersedes| n0126
   n0057 ==>|supersedes| n0126
   n0127 --> n0130
+  n0085 --> n0131
+  n0096 --> n0131
 ```

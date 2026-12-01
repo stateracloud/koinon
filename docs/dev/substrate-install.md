@@ -292,7 +292,7 @@ With `execution.driver: substrate`, the chart's pre-install and pre-upgrade hook
 - `atenet-router` does not allow the atenet client.
 
 It also runs the NetworkPolicy probe in the release namespace when `preflight.networkPolicyProbe.enabled` is
-true, as with the OpenShell driver.
+true.
 
 The hook does not run the probe pods (issuer, node devices, user namespaces, `/var/lib/ate` filesystem). These pods need a probe namespace
 with Pod Security `privileged`, and a hook must not create a namespace. The hook reports these four checks as
@@ -673,7 +673,7 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   idle cost), with limits of 4 CPU and 8704Mi (8.5Gi). The pool needs one node that runs the gvisor class: the node
   scheduler reserves the requests, and the largest sandbox needs 4 CPU and 8.5Gi free on that node. Change the size
   with `workerPool.replicas` and `workerPool.resources` (see "Worker capacity" below). The pool carries the label
-  `koinon.dev/runtime-class` with `openshell.runtimeClassName` (default `kata`): the reconciler gives this runtime class
+  `koinon.dev/runtime-class` with `execution.runtimeClassName` (default `kata`): the reconciler gives this runtime class
   to every sandbox. Substrate copies the label to the workers, and the substrate driver puts each sandbox only on a
   worker with the runtime class of the sandbox. Map that class to a tier in `execution.substrate.runtimeClassTiers`.
   `defaultTier` does not apply to a sandbox that names a class, so with `defaultTier` only, every command in the
@@ -693,8 +693,9 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
     it has no limits). A microVM sandbox also books 4Mi plus 8Mi for each GiB of its memory limit. A sandbox starts
     only on a worker with free capacity in every dimension.
   - There is no queue in Substrate and no autoscaling: `workerPool.replicas` is a fixed count. When no worker has
-    room, Substrate refuses the sandbox ("no worker has room"). Koinon then shows the run as waiting for its sandbox,
-    puts it back in the queue, and tries again. A run that waits longer than the sandbox wait cap of the org (1 hour
+    room, Substrate refuses the sandbox ("no worker has room"). Koinon then shows the agent as "Waiting for a free worker"
+    (the API field `sandbox_wait_cause` is `no_nodes`; the lifecycle status does not change), keeps the run in the queue,
+    and tries again each pass. The badge clears when the sandbox starts. A run that waits longer than the sandbox wait cap of the org (1 hour
     by default) fails with the class `sandbox_unavailable`.
   - One worker must fit the largest sandbox that the sizing bounds permit: CPU limit at least
     `sandbox.resources.bounds.cpu.limit.max`, memory limit at least `sandbox.resources.bounds.memory.limit.max` plus

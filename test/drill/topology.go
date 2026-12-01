@@ -35,18 +35,14 @@ const NamespacePrefix = "koinon-drill-"
 // RunLabel is the label every object of one drill run carries; its value is the run ID.
 const RunLabel = project.Domain + "/drill-run"
 
-// Install is one Koinon install and the OpenShell gateway it uses. {run} in a name is replaced by
-// the run ID.
+// Install is one Koinon install. {run} in a name is replaced by the run ID.
 type Install struct {
-	Namespace        string `yaml:"namespace" json:"namespace"`
-	Release          string `yaml:"release" json:"release"`
-	GatewayNamespace string `yaml:"gatewayNamespace" json:"gatewayNamespace"`
-	GatewayRelease   string `yaml:"gatewayRelease" json:"gatewayRelease"`
-	// GatewayID is the gateway's gateway_id (its chart's gatewayId, Koinon's openshell.gatewayId). In
-	// managed mode OpenShell names workspace namespaces openshell-<gatewayId>-<workspace>, and the
-	// restored org has the same workspace as the source, so two gateways with one ID would manage the
-	// same namespace. The ID is per run and per side.
-	GatewayID string `yaml:"gatewayId" json:"gatewayId"`
+	Namespace string `yaml:"namespace" json:"namespace"`
+	Release   string `yaml:"release" json:"release"`
+	// Context is the kube context of the cluster this install lives on. Empty means the topology's `context`. The
+	// target names its own: Agent Substrate holds one Koinon install per cluster (#1558), so the restore goes into a
+	// second cluster with a Substrate of its own (ADR 0109, amendment 2026-11-30).
+	Context string `yaml:"context,omitempty" json:"context,omitempty"`
 }
 
 // The fixed local ports of the OIDC flow's forwards. The redirect URL of each install is
@@ -83,8 +79,8 @@ type Topology struct {
 	// restored copy (web/e2e-drill). Needs pnpm and a Chromium for Playwright on the machine that runs the
 	// drill. The kind topology turns it on (the release gate demands the check); a cluster of your own may.
 	BrowserSignin bool `yaml:"browserSignin,omitempty" json:"browserSignin,omitempty"`
-	// Context is the kube context. The kubeconfig is never read from here: the run takes KUBECONFIG
-	// from its environment (run.sh refuses an empty one).
+	// Context is the kube context of the source cluster (and of every install without a context of its own). The
+	// kubeconfig is never read from here: the run takes KUBECONFIG from its environment (run.sh refuses an empty one).
 	Context string  `yaml:"context" json:"context"`
 	Source  Install `yaml:"source" json:"source"`
 	Target  Install `yaml:"target" json:"target"`
@@ -103,10 +99,6 @@ type Topology struct {
 	// ChartPath is the chart under test; ValuesFile the base values (relative to the repository root, or absolute).
 	ChartPath  string `yaml:"chartPath" json:"chartPath"`
 	ValuesFile string `yaml:"valuesFile" json:"valuesFile"`
-	// Gateway chart: an OCI reference with its version, and the values file for it.
-	GatewayChart   string `yaml:"gatewayChart" json:"gatewayChart"`
-	GatewayVersion string `yaml:"gatewayVersion" json:"gatewayVersion"`
-	GatewayValues  string `yaml:"gatewayValues" json:"gatewayValues"`
 	// FakeModelImage is the fake model server's image on this cluster.
 	FakeModelImage string `yaml:"fakeModelImage" json:"fakeModelImage"`
 	// FakeMCPImage is the fake MCP server's image on this cluster: the seed's pending approval is an
@@ -131,6 +123,31 @@ type Topology struct {
 	HeldObserve time.Duration `yaml:"heldObserve" json:"heldObserve"`
 	// ReleasedWait bounds each wait of the released checks.
 	ReleasedWait time.Duration `yaml:"releasedWait" json:"releasedWait"`
+}
+
+// SourceContext is the kube context the source install and the fakes of the source cluster live on.
+func (t *Topology) SourceContext() string {
+	if t.Source.Context != "" {
+		return t.Source.Context
+	}
+	return t.Context
+}
+
+// TargetContext is the kube context the restored copy lives on: its own cluster, or the source's when the topology
+// names none (a cluster that can hold two installs).
+func (t *Topology) TargetContext() string {
+	if t.Target.Context != "" {
+		return t.Target.Context
+	}
+	return t.Context
+}
+
+// Contexts lists the distinct kube contexts of the run, the source's first. The sweep visits each.
+func (t *Topology) Contexts() []string {
+	if t.TargetContext() == t.SourceContext() {
+		return []string{t.SourceContext()}
+	}
+	return []string{t.SourceContext(), t.TargetContext()}
 }
 
 // Summary is the part of the topology that goes into drill-result.json.
@@ -169,8 +186,8 @@ func LoadTopology(file, runID string) (*Topology, error) {
 func (t *Topology) expand(runID string) {
 	r := strings.NewReplacer("{run}", runID)
 	for _, p := range []*string{
-		&t.Source.Namespace, &t.Source.Release, &t.Source.GatewayNamespace, &t.Source.GatewayRelease, &t.Source.GatewayID,
-		&t.Target.Namespace, &t.Target.Release, &t.Target.GatewayNamespace, &t.Target.GatewayRelease, &t.Target.GatewayID,
+		&t.Source.Namespace, &t.Source.Release,
+		&t.Target.Namespace, &t.Target.Release,
 		&t.FakesNamespace,
 	} {
 		*p = r.Replace(*p)
@@ -186,9 +203,9 @@ func (t *Topology) Validate() error {
 		return fmt.Errorf("profile %q is neither %q nor %q: the release gate tells the two results apart by it", t.Profile, ProfileKind, ProfileCluster)
 	}
 	for name, ns := range map[string]string{
-		"source.namespace": t.Source.Namespace, "source.gatewayNamespace": t.Source.GatewayNamespace,
-		"target.namespace": t.Target.Namespace, "target.gatewayNamespace": t.Target.GatewayNamespace,
-		"fakesNamespace": t.FakesNamespace,
+		"source.namespace": t.Source.Namespace,
+		"target.namespace": t.Target.Namespace,
+		"fakesNamespace":   t.FakesNamespace,
 	} {
 		if err := CheckNamespace(ns); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
@@ -213,17 +230,6 @@ func (t *Topology) Validate() error {
 	if t.Source.Namespace == t.Target.Namespace {
 		return fmt.Errorf("source and target use the same namespace %q: the target is a fresh one", t.Source.Namespace)
 	}
-	if t.Source.GatewayNamespace == t.Target.GatewayNamespace {
-		return fmt.Errorf("source and target share the OpenShell gateway namespace %q: the target has its own gateway", t.Source.GatewayNamespace)
-	}
-	for name, id := range map[string]string{"source.gatewayId": t.Source.GatewayID, "target.gatewayId": t.Target.GatewayID} {
-		if !gatewayIDRE.MatchString(id) {
-			return fmt.Errorf("%s %q must start with %q (the sweep deletes the openshell-<gatewayId>-* namespaces of this run by it)", name, id, GatewayIDPrefix)
-		}
-	}
-	if t.Source.GatewayID == t.Target.GatewayID {
-		return fmt.Errorf("source and target share the gateway ID %q: both gateways would manage the same openshell-%s-<workspace> namespaces", t.Source.GatewayID, t.Source.GatewayID)
-	}
 	// The chart names objects <release> when the release contains "koinon" and <release>-koinon
 	// otherwise; the guide substitution relies on the first.
 	for name, rel := range map[string]string{"source.release": t.Source.Release, "target.release": t.Target.Release} {
@@ -234,12 +240,8 @@ func (t *Topology) Validate() error {
 	if t.Source.Release == t.Target.Release {
 		return fmt.Errorf("source and target share the release name %q: cluster-scoped chart objects would collide", t.Source.Release)
 	}
-	if t.Source.GatewayRelease == "" || t.Target.GatewayRelease == "" || t.Source.GatewayRelease == t.Target.GatewayRelease {
-		return fmt.Errorf("each install needs its own gateway release")
-	}
 	for name, v := range map[string]string{
-		"chartPath": t.ChartPath, "valuesFile": t.ValuesFile, "gatewayChart": t.GatewayChart,
-		"gatewayVersion": t.GatewayVersion, "gatewayValues": t.GatewayValues, "fakeModelImage": t.FakeModelImage, "fakeMcpImage": t.FakeMCPImage,
+		"chartPath": t.ChartPath, "valuesFile": t.ValuesFile, "fakeModelImage": t.FakeModelImage, "fakeMcpImage": t.FakeMCPImage,
 		"objectStoreImage": t.ObjectStoreImage, "fakeIdpImage": t.FakeIdPImage,
 	} {
 		if v == "" {
@@ -280,11 +282,6 @@ func NamespaceManifest(ns, runID string, labels map[string]string) string {
 	}
 	return b.String()
 }
-
-// GatewayIDPrefix starts every gateway ID the drill uses; the sweep refuses any other.
-const GatewayIDPrefix = "drill-"
-
-var gatewayIDRE = regexp.MustCompile(`^drill-[a-z0-9-]{1,40}$`)
 
 var nsRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 

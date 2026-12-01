@@ -4,6 +4,7 @@ package services
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -45,15 +46,25 @@ func setRunCosts(ctx context.Context, q *store.Queries, org pgtype.UUID, runs []
 		return err
 	}
 	byID := map[string]*runv1alpha1.Cost{}
+	provisional := map[string]int64{}
 	for _, row := range rows {
 		byID[idString(row.RunID)] = costProto(row.Requests, row.InputTokens, row.OutputTokens, tokenSplit{row.CacheReadTokens, row.CacheWriteTokens, row.ReasoningTokens}, row.CostUsd, row.Priced, row.EstimatedRequests)
+		provisional[idString(row.RunID)] = row.ProvisionalRequests
 	}
+	now := time.Now()
 	for _, r := range runs {
-		if c, ok := byID[r.GetId()]; ok {
-			r.Cost = c
-		} else {
-			r.Cost = noCost()
+		c, ok := byID[r.GetId()]
+		if !ok {
+			c = noCost()
 		}
+		// Settled: the run has ended and its late usage records have had time to arrive (#1059).
+		var finished *time.Time
+		if r.GetFinishedAt() != nil {
+			t := r.GetFinishedAt().AsTime()
+			finished = &t
+		}
+		c.Settled = ledger.CostSettled(finished, provisional[r.GetId()], now)
+		r.Cost = c
 	}
 	return nil
 }

@@ -18,7 +18,7 @@ import (
 // never fails a spec; it goes to $KOINON_DRILL_OUT/diag-<step>.txt.
 var _ = JustAfterEach(func() {
 	rep := CurrentSpecReport()
-	if !rep.Failed() || kube == nil || top == nil {
+	if !rep.Failed() || src.kube == nil || dst.kube == nil || top == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -30,38 +30,44 @@ var _ = JustAfterEach(func() {
 			fmt.Fprintf(&b, "(error: %v)\n", err)
 		}
 	}
-	for _, ns := range []string{top.Source.Namespace, top.Target.Namespace, top.FakesNamespace, top.Source.GatewayNamespace, top.Target.GatewayNamespace} {
-		if out, err := kube.Kubectl(ctx, "get", "namespace", ns, "-o", "name"); err != nil || out == "" {
+	for _, w := range []struct {
+		s  *side
+		ns string
+	}{{&src, top.Source.Namespace}, {&src, top.FakesNamespace}, {&dst, top.Target.Namespace}, {&dst, top.FakesNamespace}} {
+		k, ns := w.s.kube, w.ns
+		if k == nil {
+			continue
+		}
+		where := ns + " (" + w.s.role + " cluster)"
+		if out, err := k.Kubectl(ctx, "get", "namespace", ns, "-o", "name"); err != nil || out == "" {
 			continue // not created yet
 		}
-		out, err := kube.Kubectl(ctx, "-n", ns, "get", "pods", "-o", "wide")
-		section("pods "+ns, out, err)
-		out, err = kube.Kubectl(ctx, "-n", ns, "get", "events", "--sort-by=.lastTimestamp")
-		section("events "+ns, out, err)
-		names, _ := kube.Kubectl(ctx, "-n", ns, "get", "pods", "-o", "name")
+		out, err := k.Kubectl(ctx, "-n", ns, "get", "pods", "-o", "wide")
+		section("pods "+where, out, err)
+		out, err = k.Kubectl(ctx, "-n", ns, "get", "events", "--sort-by=.lastTimestamp")
+		section("events "+where, out, err)
+		names, _ := k.Kubectl(ctx, "-n", ns, "get", "pods", "-o", "name")
 		for _, p := range strings.Fields(names) {
-			out, err := kube.Kubectl(ctx, "-n", ns, "logs", p, "--all-containers", "--prefix", "--tail=120")
-			section("logs "+ns+" "+p, out, err)
+			out, err := k.Kubectl(ctx, "-n", ns, "logs", p, "--all-containers", "--prefix", "--tail=120")
+			section("logs "+where+" "+p, out, err)
 		}
 	}
-	out, err := kube.Kubectl(ctx, "get", "sandboxes.agents.x-k8s.io", "-A", "-o", "wide")
-	section("sandboxes", out, err)
-	if src.in.Namespace != "" {
+	if src.in.Namespace != "" && src.kube != nil {
 		for _, q := range []string{
 			"SELECT to_jsonb(r) FROM (SELECT * FROM runs ORDER BY id DESC LIMIT 5) r",
 			"SELECT run_id || ' ' || seq || ' ' || kind || ' ' || left(payload::text, 300) FROM run_events ORDER BY created_at DESC LIMIT 40",
 			"SELECT status || ':' || count(*) FROM dbos.workflow_status GROUP BY status",
 		} {
-			out, err := kube.SQL(ctx, src.in.Namespace, src.in.Release, q)
+			out, err := src.kube.SQL(ctx, src.in.Namespace, src.in.Release, q)
 			section("source sql: "+q, out, err)
 		}
 	}
-	if dst.in.Namespace != "" {
+	if dst.in.Namespace != "" && dst.kube != nil {
 		for _, q := range []string{
 			"SELECT workflow_uuid || ' ' || status || ' ' || created_at FROM dbos.workflow_status WHERE workflow_uuid LIKE 'trigger-fire:%' ORDER BY created_at",
 			"SELECT status || ':' || count(*) FROM dbos.workflow_status GROUP BY status",
 		} {
-			out, err := kube.SQL(ctx, dst.in.Namespace, dst.in.Release, q)
+			out, err := dst.kube.SQL(ctx, dst.in.Namespace, dst.in.Release, q)
 			section("target sql: "+q, out, err)
 		}
 	}

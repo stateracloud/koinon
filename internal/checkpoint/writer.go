@@ -60,7 +60,7 @@ type Meta struct {
 	CheckpointID string
 	Generation   string
 	Epoch        int64
-	// Reason and Sandbox are the checkpoint's reason and the OpenShell sandbox read; empty leaves
+	// Reason and Sandbox are the checkpoint's reason and the sandbox read; empty leaves
 	// the tag out (snapshots written before they were stamped have neither).
 	Reason, Sandbox string
 	// Ready, when set, is called once the whole stream is staged and before the snapshot is

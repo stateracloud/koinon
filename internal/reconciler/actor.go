@@ -35,7 +35,7 @@ import (
 func (r *Reconciler) nameNewActor(ctx context.Context, w *work, ws string, access execution.GatewayAccess) (bool, error) {
 	n, ok := execution.ActorNamerOf(r.backend)
 	if !ok {
-		return false, nil // OpenShell: the sandbox name is the name of every driver call
+		return false, nil // the driver has no actor names: the sandbox name is the name of every driver call
 	}
 	old := w.sb.ActorRef()
 	row, err := r.q.SetAgentSandboxActorName(ctx, store.SetAgentSandboxActorNameParams{

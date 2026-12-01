@@ -134,6 +134,6 @@ func TestPlanAgentOfABlockedRowKeepsTheKeyOnly(t *testing.T) {
 }
 
 // namingBackend is a backend that names actors, as the Substrate driver does. Only NewActorName is used.
-type namingBackend struct{ execution.Backend }
+type namingBackend struct{ execution.Compute }
 
 func (namingBackend) NewActorName(sandbox string) string { return sandbox + "-0a1b2c3d" }
