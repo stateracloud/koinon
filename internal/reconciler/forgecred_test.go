@@ -87,7 +87,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			ProviderKeys:   reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: "koinon-gateway-providers"},
 			ProviderKeyDir: "/secrets/providers",
 			MCPKeys:        reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: mcpSecret},
-			MCPKeyDir:      mcpDir, MCPSealed: true, ForgeRecipient: recipient,
+			MCPKeyDir:      mcpDir, ForgeRecipient: recipient,
 			Harnesses: map[string]reconciler.Harness{
 				harness.OpenCode: {Image: image},
 			},

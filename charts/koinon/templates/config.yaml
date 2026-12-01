@@ -22,8 +22,6 @@ data:
       # The MCP credential files and CA bundles go to a Secret of their own, so the MCP gateway mounts no provider key.
       mcpKeysSecret: {{ include "koinon.gatewayMCPKeysName" . }}
       mcpKeysDir: {{ include "koinon.gatewayMCPKeysDir" . }}
-      # koinon-gateway opens sealed MCP credentials.
-      mcpSealed: true
       {{- if include "koinon.egressListener" . }}
       # koinon-gateway's egress listener: the reconciler adds an enforced L7 sandbox rule for it (#1086 part C2).
       egressUrl: {{ include "koinon.egressURL" . }}

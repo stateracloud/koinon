@@ -84,7 +84,6 @@ var configKeys = map[string]string{ //nolint:gosec // flag and config key names,
 	"provider-keys-dir":                  "gateway.providerKeysDir",
 	"mcp-keys-secret":                    "gateway.mcpKeysSecret",
 	"mcp-keys-dir":                       "gateway.mcpKeysDir",
-	"gateway-mcp-sealed":                 "gateway.mcpSealed",
 	"gateway-egress-url":                 "gateway.egressUrl",
 	"idle-timeout":                       "reconciler.idleTimeout",
 	"park-warm":                          "reconciler.parkWarm",
@@ -145,9 +144,6 @@ func (c *config) finish(v *viper.Viper) error {
 		return err
 	}
 	if c.egressURL != "" {
-		if !c.mcpSealed {
-			return errors.New("--gateway-egress-url needs --gateway-mcp-sealed: only koinon-gateway holds the key the forge credential is sealed to")
-		}
 		if _, err := c.egressEndpoint(); err != nil {
 			return err
 		}
@@ -235,9 +231,8 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.providerKeysSecret, "provider-keys-secret", "", "Secret that receives the opened provider keys for koinon-gateway")
 	fs.StringVar(&c.providerKeysDir, "provider-keys-dir", "", "directory where koinon-gateway mounts the provider keys Secret")
 	fs.StringVar(&c.mcpKeysSecret, "mcp-keys-secret", "", "Secret that receives the MCP credential files and CA bundles, apart from the provider keys; empty: they go to the provider keys Secret")
-	fs.BoolVar(&c.mcpSealed, "gateway-mcp-sealed", false, "serve sealed (v2) MCP credentials: koinon-gateway serves every MCP path")
 	fs.StringVar(&c.egressURL, "gateway-egress-url", "",
-		"koinon-gateway's egress listener as sandboxes reach it (#1086 part C2); with it the sandbox of an agent with a code-host grant may send git to the forge routes there. Needs --gateway-mcp-sealed")
+		"koinon-gateway's egress listener as sandboxes reach it (#1086 part C2); with it the sandbox of an agent with a code-host grant may send git to the forge routes there")
 	fs.StringVar(&c.mcpKeysDir, "mcp-keys-dir", "", "directory where the gateway pods mount the MCP credentials Secret, for the rendered config; empty: --provider-keys-dir")
 	fs.StringVar(&c.kekDir, "kek-dir", "", "directory with the mounted key-encryption keys Secret (files named by KEK ID plus \"active\")")
 	fs.StringVar(&c.metricsAddr, "metrics-addr", metrics.DefaultPort, "listen address of /metrics (Prometheus); empty disables it")

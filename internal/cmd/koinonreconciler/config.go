@@ -47,8 +47,6 @@ type config struct {
 	// so koinon-gateway mounts no LLM provider key (ADR 0097 decision 5). Empty: they share the provider keys Secret.
 	mcpKeysSecret string
 	mcpKeysDir    string
-	// mcpSealed: koinon-gateway serves every MCP path, so the reconciler may serve sealed credentials.
-	mcpSealed bool
 	// egressURL is koinon-gateway's egress listener as sandboxes reach it (#1086 part C2). With it the
 	// sandbox of an agent with a code-host grant may reach the forge routes there; empty: no such rule.
 	egressURL string

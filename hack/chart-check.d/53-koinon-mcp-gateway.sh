@@ -63,7 +63,7 @@ n=$(render "${mcp[@]}" "${mcp_only[@]}" | grep -c 'automountServiceAccountToken:
 [ "$n" = 2 ] || fail "koinon-gateway mounts a service account token ($n of 2 places say false)"
 has "the reconciler is told the MCP credentials Secret" 'mcpKeysSecret: koinon-gateway-mcp-keys$' --show-only templates/config.yaml
 has "the reconciler is told the MCP credentials directory" 'mcpKeysDir: /secrets/mcp$' --show-only templates/config.yaml
-has "the reconciler serves sealed credentials by default" 'mcpSealed: true$' --show-only templates/config.yaml
+lacks "the reconciler has no mcpSealed switch: it always serves sealed credentials (ADR 0132)" 'mcpSealed' --show-only templates/config.yaml
 # The database login (cnpg mode): its own role, a member of koinon_gateway only, with a Secret of its own.
 has "koinon-gateway database role koinon_mcpgateway" 'name: koinon_mcpgateway$' "${mcp[@]}" --show-only templates/postgres-cnpg.yaml
 has "koinon-gateway database role is a member of koinon_gateway only" 'inRoles: \[koinon_gateway\]$' "${mcp[@]}" --show-only templates/postgres-cnpg.yaml

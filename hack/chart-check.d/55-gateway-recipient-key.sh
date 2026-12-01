@@ -141,9 +141,8 @@ if grep -Fq 'koinon-api cannot' <<<"$notes_local"; then fail "NOTES never claim 
 notes_kms=$(gnotes "${gk[@]}" "${gkms[@]}")
 grep -Fq 'custody kms' <<<"$notes_kms" || fail "NOTES report custody kms with a KMS"
 
-# koinon-api seals MCP credentials to the gateway key (envelope v2) (ADR 0097 decision 12, 12.5 step 0).
-env_is KOINON_GATEWAY_MCP_SEAL_V2 '"true"' "${gk[@]}"
-env_is KOINON_GATEWAY_MCP_SEAL_V2 '"true"'
+# koinon-api always seals MCP credentials to the gateway key (envelope v2); the seal-v2 switch is gone (ADR 0132).
+lacks "koinon-api has no KOINON_GATEWAY_MCP_SEAL_V2" 'KOINON_GATEWAY_MCP_SEAL_V2' "${gk[@]}"
 # The write gate counts the pods that must report the sealed format (ADR 0097 12.5 step 1, internal/formatgate).
 env_is KOINON_COMPAT_EXPECT '"api=1,reconciler=1,gateway=2"' "${gk[@]}"
 env_is KOINON_COMPAT_EXPECT '"api=3,reconciler=2,gateway=4"' "${gk[@]}" --set api.replicas=3 --set reconciler.replicas=2 --set gateway.mcp.koinon.replicas=4

@@ -704,8 +704,8 @@ type RecipientSource interface {
 }
 
 // WithRecipient makes the service seal a credential to the gateway's key (envelope v2) when the source has an
-// `active` key, and as v1 (the KEK) when it has none. The caller sets it only when every MCP path of the
-// install is koinon-gateway (ADR 0097 decision 12.5 step 0): agentgateway reads plaintext and cannot read v2.
+// `active` key, and as v1 (the KEK) when it has none. koinon-api always sets it: koinon-gateway serves every
+// MCP path (ADR 0132).
 func (s *Service) WithRecipient(r RecipientSource) *Service {
 	s.recipient = r
 	return s

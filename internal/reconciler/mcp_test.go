@@ -192,7 +192,7 @@ var _ = Describe("Org MCP servers", func() {
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
 			Keys:           ring,
 			ProviderKeys:   reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: secretName},
-			ProviderKeyDir: "/secrets/providers", URLPolicy: testPolicy, MCPSealed: true,
+			ProviderKeyDir: "/secrets/providers", URLPolicy: testPolicy,
 			Harnesses: map[string]reconciler.Harness{
 				harness.OpenCode: {Image: image},
 			},

@@ -85,7 +85,6 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpask"
 	"github.com/stateracloud/koinon/internal/mcpcheck"
 	"github.com/stateracloud/koinon/internal/mcpguard"
-	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/memlimit"
 	"github.com/stateracloud/koinon/internal/metrics"
 	"github.com/stateracloud/koinon/internal/orcatalog"
@@ -217,9 +216,6 @@ type config struct {
 	gatewayMCPCheckURL string
 	// gatewayURL is koinon-gateway's model listener, for the provider echo check.
 	gatewayURL string
-	// sealMCPv2 is set by the chart (koinon-gateway serves every MCP path, ADR 0132): then
-	// a stored MCP credential is sealed to the gateway's key when one is active (ADR 0097 decision 12.5 step 0).
-	sealMCPv2 bool
 	// compatExpect is the pods of each component the chart runs ("api=2,reconciler=1,gateway=2"). A format is
 	// written only when that many pods of each reader report that they read it (internal/formatgate).
 	compatExpect         string
@@ -345,9 +341,7 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.kekSecret, "kek-secret", "",
 		"Secret with the key-encryption keys, read through the Kubernetes API; takes precedence over --kek-dir")
 	fs.StringVar(&c.gatewayURL, "gateway-url", "", "koinon-gateway's model listener as koinon-api reaches it (for example http://koinon-gateway.koinon.svc:8080), for the provider echo check; empty disables the check")
-	fs.BoolVar(&c.sealMCPv2, "gateway-mcp-seal-v2", false,
-		"seal a stored MCP credential to the gateway's public key (envelope v2) when a key is active, and as v1 otherwise; the chart sets it; without it koinon-api seals v1 only")
-	fs.StringVar(&c.compatExpect, "compat-expect", "", "pods of each component the chart runs, as component=count pairs; with --gateway-mcp-seal-v2 a credential is sealed to the gateway key only when that many pods of every reader report that they read it, and empty keeps sealing off")
+	fs.StringVar(&c.compatExpect, "compat-expect", "", "pods of each component the chart runs, as component=count pairs; a stored MCP credential is sealed to the gateway key (envelope v2) only when a key is active and that many pods of every reader report that they read it; empty keeps sealing off")
 	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "the MCP endpoint of koinon-gateway, for the calls humans approved on remote MCP servers; empty disables them")
 	fs.StringVar(&c.gatewayMCPCheckURL, "gateway-mcp-check-url", "", "the MCP endpoint agents use, for the live check of an agent's MCP tools; empty: --gateway-mcp-url")
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
@@ -748,18 +742,15 @@ func serve(ctx context.Context, cfg config) error {
 			slog.Info("moved connection secrets into the store", "count", n)
 		}
 	}
-	// The driver gate (ADR 0097 decision 12.5 step 0): without it koinon-api seals v1 only.
-	var mcpRecipient mcpservers.RecipientSource
-	if cfg.sealMCPv2 {
-		// The flag can only close the gate: the gate also needs every pod of every reader to report that it
-		// reads the format (ADR 0097 decision 12.5 step 1).
-		expect, err := formatgate.ParseExpect(cfg.compatExpect)
-		if err != nil {
-			return fmt.Errorf("--compat-expect: %w", err)
-		}
-		mcpRecipient = &formatgate.GatedKey{
-			Inner: gatewayKeys, Format: formatgate.MCPCredentialV2, Gate: formatgate.Gate{DB: pool, Expect: expect},
-		}
+	// koinon-gateway serves every MCP path (ADR 0132), so a stored MCP credential is sealed to its key. The
+	// format gate holds v1 until every pod of every reader reports that it reads v2 (ADR 0097 decision 12.5
+	// step 1): it protects a rolling upgrade.
+	expect, err := formatgate.ParseExpect(cfg.compatExpect)
+	if err != nil {
+		return fmt.Errorf("--compat-expect: %w", err)
+	}
+	mcpRecipient := &formatgate.GatedKey{
+		Inner: gatewayKeys, Format: formatgate.MCPCredentialV2, Gate: formatgate.Gate{DB: pool, Expect: expect},
 	}
 	reg := metrics.NewRegistry()
 	apiMetrics := api.NewMetrics(reg)

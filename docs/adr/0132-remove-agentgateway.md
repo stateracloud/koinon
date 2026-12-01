@@ -55,6 +55,8 @@ installs that do not use Substrate. Two facts end that.
   "saved" until a copy acks.
 - Installs that used `gateway.mode=kubernetes` or the agentgateway drivers must move to the defaults. The values
   schema names the removed key.
+- Sealing MCP credentials to the gateway key (envelope v2) is the only behaviour: `KOINON_GATEWAY_MCP_SEAL_V2` and
+  `gateway.mcpSealed` are removed; only the format gate (`--compat-expect`) holds v1 during a rolling upgrade.
 
 ### Phase table (kind e2e, 2026-12-01)
 

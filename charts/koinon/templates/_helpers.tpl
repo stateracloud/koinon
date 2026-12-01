@@ -459,11 +459,8 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 - name: KOINON_GATEWAY_MCP_CHECK_URL
   value: {{ include "koinon.gatewayMCPURL" . | quote }}
 # koinon-api seals a stored MCP credential to the gateway's public key once a key is active (ADR 0097 decision
-# 12.5 step 0). koinon-gateway serves every MCP path of the agents and of koinon-api, and opens v2.
-- name: KOINON_GATEWAY_MCP_SEAL_V2
-  value: "true"
-# Sealing starts only when this many pods of every component report that they read the sealed format
-# (ADR 0097 decision 12.5 step 1, internal/formatgate); KOINON_GATEWAY_MCP_SEAL_V2 can only close that gate.
+# 12, ADR 0132). Sealing starts only when this many pods of every component report that they read the sealed
+# format (ADR 0097 decision 12.5 step 1, internal/formatgate).
 - name: KOINON_COMPAT_EXPECT
   value: {{ printf "api=%d,reconciler=%d,gateway=%d" (int .Values.api.replicas) (int .Values.reconciler.replicas) (int .Values.gateway.mcp.koinon.replicas) | quote }}
 # The provider echo check (rc.6) sends one request through the gateway's model listener.

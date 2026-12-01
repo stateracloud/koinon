@@ -228,16 +228,9 @@ func serve(ctx context.Context, cfg config) error {
 	search := catalog.SubstrateSearchFor(cfg.clusterDomain)
 	urlPolicy := catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: splitHosts(cfg.egressHosts + "," + cfg.allowedHosts), Search: &search}
 	// The forge credential (#1086 part C) is sealed to the gateway key, as koinon-api seals MCP
-	// credentials: only with koinon-gateway, which holds that key. A gateway that does not read the
+	// credentials: koinon-gateway holds that key (ADR 0132). A gateway that does not read the
 	// credential refuses the forge routes (503 credential_unavailable), so no format gate is needed.
-	var (
-		forgeRecipient reconciler.RecipientKeys
-		gatewayKeys    *gatewaykeys.PublicKeys
-	)
-	if cfg.mcpSealed {
-		gatewayKeys = &gatewaykeys.PublicKeys{}
-		forgeRecipient = gatewayKeys
-	}
+	gatewayKeys := &gatewaykeys.PublicKeys{}
 	r, err := reconciler.New(pool, backend, keyIssuer{},
 		reconciler.KubeSecrets{Client: kube, Namespace: cfg.namespace},
 		reconciler.Config{
@@ -252,8 +245,7 @@ func serve(ctx context.Context, cfg config) error {
 			ProviderKeyDir:      cfg.providerKeysDir,
 			MCPKeys:             mcpKeyStore(kube, cfg),
 			MCPKeyDir:           cfg.mcpKeysDir,
-			MCPSealed:           cfg.mcpSealed,
-			ForgeRecipient:      forgeRecipient,
+			ForgeRecipient:      gatewayKeys,
 			URLPolicy:           urlPolicy,
 			ProviderKeySettle:   cfg.keySettle,
 			Harnesses:           cfg.harnesses(),
@@ -306,13 +298,11 @@ func serve(ctx context.Context, cfg config) error {
 		ctx, cancel := context.WithCancel(ctx)
 		var wg sync.WaitGroup
 		defer func() { cancel(); wg.Wait() }()
-		if gatewayKeys != nil {
-			wg.Go(func() {
-				safego.Do(log, "gateway-public-key", func() {
-					gatewayKeys.Run(ctx, pool, func(f string, a ...any) { log.Warn(fmt.Sprintf(f, a...)) })
-				})
+		wg.Go(func() {
+			safego.Do(log, "gateway-public-key", func() {
+				gatewayKeys.Run(ctx, pool, func(f string, a ...any) { log.Warn(fmt.Sprintf(f, a...)) })
 			})
-		}
+		})
 		wg.Go(func() { safego.Do(log, "spend-settler", func() { settler.Run(ctx) }) })
 		wg.Go(func() { safego.Do(log, "cost-reconciliation", func() { costs.Run(ctx) }) })
 		return r.Run(ctx)
