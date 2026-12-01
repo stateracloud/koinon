@@ -37,20 +37,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/stateracloud/koinon/internal/catalog"
-	"github.com/stateracloud/koinon/internal/checkpoint"
 	"github.com/stateracloud/koinon/internal/cli"
-	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/kekhealth"
-	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/project"
-	"github.com/stateracloud/koinon/internal/remoteagents"
-	"github.com/stateracloud/koinon/internal/savedwork"
+	"github.com/stateracloud/koinon/internal/sealed"
+	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
-	"github.com/stateracloud/koinon/internal/tracedest"
 )
 
 // DefaultActivePeriod is how long a KEK stays active before status warns (a year, like AWS KMS's
@@ -60,61 +54,6 @@ const DefaultActivePeriod = 365 * 24 * time.Hour
 // MinActiveBeforeRetire is how long the active KEK must have been active before another one can
 // be retired.
 const MinActiveBeforeRetire = 5 * time.Minute
-
-// Column is a column that holds envelopes. The table and column names are part of every
-// envelope's AAD, so they must match what the writers bind.
-type Column struct {
-	Table  string
-	Column string
-}
-
-// Columns lists every place Koinon stores an envelope, named by the constants the writers bind.
-// Add new ones here, or status, rewrap, retire, reencrypt and the KEK Secret check would miss
-// them; a test fails for any secretstore.Binding in the code whose table and column are not here.
-var Columns = []Column{
-	{Table: catalog.ProvidersTable, Column: catalog.KeyColumn},
-	// Provider cost API keys, for the daily cost reconciliation (ADR 0056, amendment 2026-11-06).
-	{Table: catalog.ProvidersTable, Column: catalog.CostKeyColumn},
-	{Table: connections.Table, Column: connections.Column},
-	// Uncommitted work saved from a stuck sandbox (ADR 0054); NULL once pushed or expired.
-	{Table: savedwork.Table, Column: savedwork.Column},
-	// Remote MCP server credentials (ADR 0057).
-	{Table: mcpservers.ServersTable, Column: mcpservers.CredentialColumn},
-	// Remote A2A agent credentials (ADR 0123 decision 9).
-	{Table: remoteagents.Table, Column: remoteagents.CredentialColumn},
-	// Agent home repository passwords (ADR 0032); keyed by agent_id, see rowKey.
-	{Table: checkpoint.Table, Column: checkpoint.Column},
-	// The passwords of later repository epochs (ADR 0085 decision 13); keyed by binding_row.
-	{Table: checkpoint.EpochsTable, Column: checkpoint.Column},
-	// Run-trace destination credentials (ADR 0074): the org's, and the platform's single row.
-	{Table: tracedest.DestinationsTable, Column: tracedest.CredentialsColumn},
-	{Table: tracedest.PlatformTable, Column: tracedest.CredentialsColumn},
-}
-
-// Transient lists bindings whose envelopes no table stores, so they are not in Columns and the key
-// commands have no rows of them to read, rewrap or retire. An agent's forge token (#1086 part C,
-// ADR 0097) is minted from its connection and sealed at once to the gateway's recipient key, never to
-// a KEK; the reconciler seals it again when the recipient key changes, so no rotation strands it.
-var Transient = []Column{
-	{Table: forgecredfile.AgentsTable, Column: forgecredfile.TokenColumn},
-}
-
-// singleton is the platform's one-row table: it has no org_id or id, and its binding names the org
-// and row "platform".
-func (c Column) singleton() bool { return c.Table == tracedest.PlatformTable }
-
-// rowKey is the column that names a row in the binding's RowID: id, except where the table is
-// keyed by the agent (one row per agent) or by the agent and its repository epoch (binding_row,
-// checkpoint.EpochRow).
-func (c Column) rowKey() string {
-	switch c.Table {
-	case checkpoint.Table:
-		return "agent_id"
-	case checkpoint.EpochsTable:
-		return "binding_row"
-	}
-	return "id"
-}
 
 // KeySet is the KEK Secret's content.
 type KeySet struct {
@@ -187,6 +126,17 @@ type Tool struct {
 	// GatewayKeyring loads the gateway private keys for seal-mcp --to-v1. Nil, or an error, means this
 	// identity cannot open v2 and the command refuses.
 	GatewayKeyring func(ctx context.Context) (*secretstore.RecipientKeyring, error)
+	// Sealed is the set of columns that hold envelopes. Nil means [registry.Set], the one list the owners
+	// declare (ADR 0131); a test sets its own.
+	Sealed *sealed.Set
+}
+
+// set is the sealed set the commands walk.
+func (t *Tool) set() *sealed.Set {
+	if t.Sealed != nil {
+		return t.Sealed
+	}
+	return registry.Set()
 }
 
 // auditor is the Auditor the commands write with, or nil.
@@ -371,28 +321,7 @@ func DrawID(ctx context.Context, now time.Time, taken func(string) bool, used fu
 
 // Usage counts the stored values per KEK ID.
 func (t *Tool) Usage(ctx context.Context) (map[string]int, error) {
-	out := map[string]int{}
-	for _, c := range Columns {
-		rows, err := t.Pool.Query(ctx, fmt.Sprintf(
-			`SELECT %[2]s->>'kek_id', count(*) FROM %[1]s WHERE %[2]s IS NOT NULL AND `+notV2(c.Column)+` GROUP BY 1`, c.Table, c.Column))
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id string
-			var n int
-			if err := rows.Scan(&id, &n); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out[id] += n
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return t.set().Usage(ctx, t.Pool)
 }
 
 // ErrIDRetired is what [AddableID] returns for a KEK ID that the install audit chain has ever recorded.
@@ -400,12 +329,16 @@ var ErrIDRetired = errors.New("KEK ID was used before; IDs are never reused: pic
 
 // AddableID is the probe for every KEK add path (keys add, the key-admin Job's plain add and its
 // recovery): it reports true when the ID may not be added, either because a stored value carries an
-// envelope under it ([UsedID]) or because the install audit chain ever recorded it ([RecordedID]; the
+// envelope under it ([sealed.Set.Usage]) or because the install audit chain ever recorded it ([RecordedID]; the
 // error is then [ErrIDRetired]). A retired or forgotten ID has no envelopes, yet old database backups may
 // still seal under it, so new bytes under it would break "IDs are never reused".
 func AddableID(ctx context.Context, pool *pgxpool.Pool, id string) (bool, error) {
-	if used, err := UsedID(ctx, pool, id); err != nil || used {
-		return used, err
+	usage, err := registry.Set().Usage(ctx, pool)
+	if err != nil {
+		return false, err
+	}
+	if usage[id] > 0 {
+		return true, nil
 	}
 	seen, err := RecordedID(ctx, pool, id)
 	if err != nil {
@@ -441,16 +374,6 @@ WHERE (action IN ($1, $2) AND target_kind = 'kek' AND target_id = $3)
 	return found, err
 }
 
-// UsedID reports whether any stored value carries an envelope under the KEK ID: the usage query
-// that keys status and keys forget use, asked about one ID.
-func UsedID(ctx context.Context, pool *pgxpool.Pool, id string) (bool, error) {
-	usage, err := (&Tool{Pool: pool}).Usage(ctx)
-	if err != nil {
-		return false, err
-	}
-	return usage[id] > 0, nil
-}
-
 // RefuseUsedID is the guard behind "IDs are never reused": it returns an error when the database
 // still carries an envelope under id (a KEK that was removed from the Secret, or lost with its
 // wrapping key), and when the probe cannot tell. A nil probe fails closed too.
@@ -474,22 +397,6 @@ func RefuseUsedID(ctx context.Context, used func(context.Context, string) (bool,
 // notV2 is the SQL condition that a stored envelope in col is not a v2 envelope (sealed to a gateway key,
 // ADR 0097 decision 12). A v2 envelope names no KEK, so no KEK query counts or lists it.
 func notV2(col string) string { return "(" + col + "->>'fmt') IS DISTINCT FROM '2'" }
-
-// AnyEnvelope reports whether any stored value is encrypted under a KEK (so some KEK is needed to read
-// it). A v2 value needs the gateway's key and no KEK.
-func AnyEnvelope(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
-	for _, c := range Columns {
-		var found bool
-		if err := pool.QueryRow(ctx, fmt.Sprintf(
-			`SELECT EXISTS (SELECT 1 FROM %s WHERE %s IS NOT NULL AND `+notV2(c.Column)+`)`, c.Table, c.Column)).Scan(&found); err != nil {
-			return false, err
-		}
-		if found {
-			return true, nil
-		}
-	}
-	return false, nil
-}
 
 func ageFromID(id string) (time.Time, bool) {
 	rest, ok := strings.CutPrefix(id, "kek-")
@@ -1352,31 +1259,23 @@ func (t *Tool) each(ctx context.Context, verb, command, action string, fn rowFn)
 			}
 		}
 	}
-	total, failed := 0, 0
 	failures := map[string]int{}
 	var errs []error
-	for _, c := range Columns {
-		ids, err := t.rowIDs(ctx, c)
-		if err != nil {
+	rep := t.set().Rewrite(ctx, t.Pool, func(b secretstore.Binding, raw []byte) ([]byte, error) {
+		return rewriteEnvelope(ring, ks.Active, fn, b, raw)
+	})
+	total, failed := rep.Changed, len(rep.Failures)
+	for _, f := range rep.Failures {
+		if f.Row.ID == "" {
 			// The rows of a column could not be listed: the database is most likely gone for the rest of the
 			// run too. It counts as one database failure, whatever the number of rows, and the remaining
 			// columns are not tried (the secret keys page of the docs site, project.SecretKeysDocURL): run the command again.
-			errs, failed = append(errs, err), failed+1
+			errs = append(errs, f.Err)
 			failures["database"]++
-			break
+			continue
 		}
-		for _, r := range ids {
-			changed, err := t.one(ctx, c, r, ring, ks.Active, fn)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s %s: %w", c.Table, r.id, err))
-				failed++
-				failures[failureKind(err)]++
-				continue
-			}
-			if changed {
-				total++
-			}
-		}
+		errs = append(errs, fmt.Errorf("%s %s: %w", f.Row.Column.Table, f.Row.ID, f.Err))
+		failures[failureKind(f.Err)]++
 	}
 	_, _ = fmt.Fprintf(t.Out, "%d value(s) %s.\n", total, verb)
 	if a != nil && (started || total > 0 || failed > 0) {
@@ -1394,83 +1293,31 @@ func (t *Tool) each(ctx context.Context, verb, command, action string, fn rowFn)
 	return errors.Join(errs...)
 }
 
+// rowRef names one stored row of a column: its org and its key as text.
 type rowRef struct{ org, id string }
 
-func (t *Tool) rowIDs(ctx context.Context, c Column) ([]rowRef, error) {
-	if c.singleton() {
-		var found bool
-		if err := t.Pool.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE %s IS NOT NULL AND `+notV2(c.Column)+`)`, c.Table, c.Column)).Scan(&found); err != nil || !found {
-			return nil, err
-		}
-		return []rowRef{{org: "platform", id: "platform"}}, nil
+// rewriteEnvelope reads one stored envelope, runs fn on it and returns the new bytes, or nil when the row
+// stays as it is. It gives the walk of [sealed.Set.Rewrite] the error kinds of failureKind.
+func rewriteEnvelope(ring *secretstore.Keyring, active string, fn rowFn, b secretstore.Binding, raw []byte) ([]byte, error) {
+	var env secretstore.Envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, errUnreadable
 	}
-	rows, err := t.Pool.Query(ctx, fmt.Sprintf(
-		`SELECT org_id::text, %[3]s::text FROM %[1]s WHERE %[2]s IS NOT NULL AND `+notV2(c.Column)+` ORDER BY org_id, %[3]s`, c.Table, c.Column, c.rowKey()))
+	// A format the keyring does not know is an unreadable envelope too, not a failed wrap.
+	if secretstore.UnsupportedFormat(env) {
+		return nil, errUnreadable
+	}
+	out, err := fn(ring, b, env, active)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []rowRef
-	for rows.Next() {
-		var r rowRef
-		if err := rows.Scan(&r.org, &r.id); err != nil {
+		if errors.Is(err, secretstore.ErrOpen) || errors.Is(err, secretstore.ErrUnknownKEK) {
 			return nil, err
 		}
-		out = append(out, r)
+		return nil, fmt.Errorf("%w: %w", errWrap, err)
 	}
-	return out, rows.Err()
-}
-
-func (t *Tool) one(ctx context.Context, c Column, r rowRef, ring *secretstore.Keyring, active string, fn rowFn) (bool, error) {
-	changed := false
-	err := pgx.BeginFunc(ctx, t.Pool, func(tx pgx.Tx) error {
-		var raw []byte
-		sel, upd := `WHERE org_id = $1 AND %[3]s = $2`, `WHERE org_id = $1 AND %[3]s = $2`
-		if c.singleton() {
-			sel, upd = `WHERE singleton AND $1 = $2`, `WHERE singleton AND $1 = $2`
-		}
-		err := tx.QueryRow(ctx, fmt.Sprintf(
-			`SELECT %[2]s FROM %[1]s `+sel+` FOR UPDATE`, c.Table, c.Column, c.rowKey()), r.org, r.id).Scan(&raw)
-		if errors.Is(err, pgx.ErrNoRows) || raw == nil {
-			return nil // deleted meanwhile
-		}
-		if err != nil {
-			return err
-		}
-		// A v2 envelope names no KEK (ADR 0097 decision 12.2): no KEK command reads or changes it.
-		if f, ferr := secretstore.EnvelopeFormat(raw); ferr == nil && f == secretstore.FormatV2 {
-			return nil
-		}
-		var env secretstore.Envelope
-		if err := json.Unmarshal(raw, &env); err != nil {
-			return errUnreadable
-		}
-		// A format the keyring does not know is an unreadable envelope too, not a failed wrap.
-		if secretstore.UnsupportedFormat(env) {
-			return errUnreadable
-		}
-		out, err := fn(ring, secretstore.Binding{OrgID: r.org, Table: c.Table, RowID: r.id, Column: c.Column}, env, active)
-		if err != nil {
-			if errors.Is(err, secretstore.ErrOpen) || errors.Is(err, secretstore.ErrUnknownKEK) {
-				return err
-			}
-			return fmt.Errorf("%w: %w", errWrap, err)
-		}
-		if out == nil {
-			return nil
-		}
-		nb, err := json.Marshal(out)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, fmt.Sprintf(
-			`UPDATE %[1]s SET %[2]s = $3 `+upd, c.Table, c.Column, c.rowKey()), r.org, r.id, nb); err != nil {
-			return err
-		}
-		changed = true
-		return nil
-	})
-	return changed, err
+	if out == nil {
+		return nil, nil
+	}
+	return json.Marshal(out)
 }
 
 // Retire removes a KEK from the key set. It refuses while the KEK is active or any value

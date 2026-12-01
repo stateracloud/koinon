@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -42,25 +40,28 @@ func (t *Tool) Verify(ctx context.Context) error {
 	}
 	opened, failed := 0, 0
 	kinds := map[string]int{}
-	for _, c := range Columns {
-		ids, err := t.rowIDs(ctx, c)
+	rep := t.set().Read(ctx, t.Pool, func(b secretstore.Binding, raw []byte) error {
+		var env secretstore.Envelope
+		if err := json.Unmarshal(raw, &env); err != nil || secretstore.UnsupportedFormat(env) {
+			return errUnreadable
+		}
+		plain, err := ring.Open(b, env)
 		if err != nil {
-			return fmt.Errorf("list %s.%s: %w", c.Table, c.Column, err)
+			return err
 		}
-		for _, r := range ids {
-			err := t.verifyOne(ctx, c, r, ring)
-			if err == nil {
-				opened++
-				continue
-			}
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue // deleted meanwhile
-			}
-			failed++
-			kind := failureKind(err)
-			kinds[kind]++
-			_, _ = fmt.Fprintf(t.Out, "FAIL %s.%s org %s row %s: %s\n", c.Table, c.Column, r.org, r.id, kind)
+		clear(plain)
+		opened++
+		return nil
+	})
+	for _, f := range rep.Failures {
+		c := f.Row.Column
+		if f.Row.ID == "" {
+			return fmt.Errorf("list %s.%s: %w", c.Table, c.Column, f.Err)
 		}
+		failed++
+		kind := failureKind(f.Err)
+		kinds[kind]++
+		_, _ = fmt.Fprintf(t.Out, "FAIL %s.%s org %s row %s: %s\n", c.Table, c.Column, f.Row.Org, f.Row.ID, kind)
 	}
 	_, _ = fmt.Fprintf(t.Out, "%d value(s) opened, %d failed.\n", opened, failed)
 	// The v1 MCP credentials count (ADR 0097 12.5 step 3): zero means the move is done. v2 values need the
@@ -94,32 +95,4 @@ func verifyHint(kind string) string {
 		return "the stored value is not a sealed envelope this build reads"
 	}
 	return "the database could not be read"
-}
-
-// verifyOne reads one value without locking it and opens it.
-func (t *Tool) verifyOne(ctx context.Context, c Column, r rowRef, ring *secretstore.Keyring) error {
-	var raw []byte
-	var err error
-	if c.singleton() {
-		err = t.Pool.QueryRow(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE singleton`, c.Column, c.Table)).Scan(&raw)
-	} else {
-		err = t.Pool.QueryRow(ctx, fmt.Sprintf(
-			`SELECT %[2]s FROM %[1]s WHERE org_id = $1 AND %[3]s = $2`, c.Table, c.Column, c.rowKey()), r.org, r.id).Scan(&raw)
-	}
-	if err != nil {
-		return err
-	}
-	if raw == nil {
-		return pgx.ErrNoRows // marked lost meanwhile
-	}
-	var env secretstore.Envelope
-	if err := json.Unmarshal(raw, &env); err != nil || secretstore.UnsupportedFormat(env) {
-		return errUnreadable
-	}
-	plain, err := ring.Open(secretstore.Binding{OrgID: r.org, Table: c.Table, RowID: r.id, Column: c.Column}, env)
-	if err != nil {
-		return err
-	}
-	clear(plain)
-	return nil
 }

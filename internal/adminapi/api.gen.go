@@ -94,6 +94,27 @@ func (e AuditEventActorKind) Valid() bool {
 	}
 }
 
+// Defines values for CostReconciliationDayStatus.
+const (
+	CostReconciliationDayStatusError          CostReconciliationDayStatus = "error"
+	CostReconciliationDayStatusOk             CostReconciliationDayStatus = "ok"
+	CostReconciliationDayStatusOutOfTolerance CostReconciliationDayStatus = "out_of_tolerance"
+)
+
+// Valid indicates whether the value is a known member of the CostReconciliationDayStatus enum.
+func (e CostReconciliationDayStatus) Valid() bool {
+	switch e {
+	case CostReconciliationDayStatusError:
+		return true
+	case CostReconciliationDayStatusOk:
+		return true
+	case CostReconciliationDayStatusOutOfTolerance:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EchoCheckDiffOp.
 const (
 	Deleted  EchoCheckDiffOp = "deleted"
@@ -754,6 +775,42 @@ type CodeHostScope struct {
 	// Unknown Repositories whose visibility the connector could not read. They count as external-high.
 	Unknown                 int `json:"unknown"`
 	VisibilityMaxAgeSeconds int `json:"visibilityMaxAgeSeconds"`
+}
+
+// CostReconciliationDay defines model for CostReconciliationDay.
+type CostReconciliationDay struct {
+	// Attempts How many times the day was read.
+	Attempts  int       `json:"attempts"`
+	CheckedAt time.Time `json:"checkedAt"`
+
+	// Day The UTC day.
+	Day openapi_types.Date `json:"day"`
+
+	// DiffUsd `ledgerUsd` minus `providerUsd`. Absent when status is `error`.
+	DiffUsd *string `json:"diffUsd,omitempty"`
+
+	// Entries How many ledger entries the day has.
+	Entries int64 `json:"entries"`
+
+	// Error Why the provider's report could not be read. Present when status is `error`.
+	Error *string `json:"error,omitempty"`
+
+	// LedgerUsd The ledger's cost of the provider's entries for the day, as an exact decimal string.
+	LedgerUsd string `json:"ledgerUsd"`
+
+	// ProviderUsd The provider's cost for the day. Absent when status is `error`.
+	ProviderUsd *string                     `json:"providerUsd,omitempty"`
+	Status      CostReconciliationDayStatus `json:"status"`
+}
+
+// CostReconciliationDayStatus defines model for CostReconciliationDay.Status.
+type CostReconciliationDayStatus string
+
+// CostReconciliationList defines model for CostReconciliationList.
+type CostReconciliationList struct {
+	// Days How many UTC days back the list covers.
+	Days      int                          `json:"days"`
+	Providers []ProviderCostReconciliation `json:"providers"`
 }
 
 // DefaultModel defines model for DefaultModel.
@@ -1509,6 +1566,19 @@ type Provider struct {
 // ProviderServingState Whether the gateway serves the provider, from what the reconciler recorded (it never reads the gateway). `saved`: not served yet, the reconciler applies it on its next pass. `serving`: every enabled model is served. `failed`: the gateway does not serve it and `servingReason` says why. Unset when the provider is disabled, removed or has no enabled model.
 type ProviderServingState string
 
+// ProviderCostReconciliation defines model for ProviderCostReconciliation.
+type ProviderCostReconciliation struct {
+	// Days The reconciled days, newest first.
+	Days []CostReconciliationDay `json:"days"`
+
+	// Name The provider's name.
+	Name       string             `json:"name"`
+	ProviderId openapi_types.UUID `json:"providerId"`
+
+	// Type The provider's type, for example `anthropic` or `openai`.
+	Type string `json:"type"`
+}
+
 // ProviderCreate defines model for ProviderCreate.
 type ProviderCreate struct {
 	// AnthropicWorkspaceId Only for type `anthropic`.
@@ -1805,6 +1875,12 @@ type ExportAuditParams struct {
 // ExportAuditParamsScope defines parameters for ExportAudit.
 type ExportAuditParamsScope string
 
+// ListCostReconciliationsParams defines parameters for ListCostReconciliations.
+type ListCostReconciliationsParams struct {
+	// Days How many UTC days back to return, including today. The default is 7; the most is 31.
+	Days *int `form:"days,omitempty" json:"days,omitempty"`
+}
+
 // GetDefaultPriceChangesParams defines parameters for GetDefaultPriceChanges.
 type GetDefaultPriceChangesParams struct {
 	From *string `form:"from,omitempty" json:"from,omitempty"`
@@ -1941,6 +2017,9 @@ type ServerInterface interface {
 	// SetBudget Set the org's monthly cap, or clear it by leaving `monthlyCapUsd` out.
 	// (PUT /budget)
 	SetBudget(w http.ResponseWriter, r *http.Request)
+	// ListCostReconciliations Read how the ledger compares with the provider's own cost report, per provider and day.
+	// (GET /cost-reconciliations)
+	ListCostReconciliations(w http.ResponseWriter, r *http.Request, params ListCostReconciliationsParams)
 	// GetDefaultModel The org's default model, which agents without a model setting run on.
 	// (GET /default-model)
 	GetDefaultModel(w http.ResponseWriter, r *http.Request)
@@ -2512,6 +2591,39 @@ func (siw *ServerInterfaceWrapper) SetBudget(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetBudget(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCostReconciliations operation middleware
+func (siw *ServerInterfaceWrapper) ListCostReconciliations(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCostReconciliationsParams
+
+	// ------------- Optional query parameter "days" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "days", r.URL.Query(), &params.Days, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "days"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "days", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCostReconciliations(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3646,6 +3758,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/providers/{providerId}", wrapper.GetProvider)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/providers/{providerId}", wrapper.UpdateProvider)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/{providerId}/echo-check", wrapper.CheckProviderEcho)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/cost-reconciliations", wrapper.ListCostReconciliations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/mcp-servers", wrapper.ListMcpServers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/mcp-servers", wrapper.CreateMcpServer)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/mcp-servers/{serverId}", wrapper.DeleteMcpServer)
@@ -4194,6 +4307,45 @@ type SetBudgetdefaultJSONResponse struct {
 }
 
 func (response SetBudgetdefaultJSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCostReconciliationsRequestObject struct {
+	Params ListCostReconciliationsParams
+}
+
+type ListCostReconciliationsResponseObject interface {
+	VisitListCostReconciliationsResponse(w http.ResponseWriter) error
+}
+
+type ListCostReconciliations200JSONResponse CostReconciliationList
+
+func (response ListCostReconciliations200JSONResponse) VisitListCostReconciliationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCostReconciliationsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListCostReconciliationsdefaultJSONResponse) VisitListCostReconciliationsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -6012,6 +6164,9 @@ type StrictServerInterface interface {
 	// SetBudget Set the org's monthly cap, or clear it by leaving `monthlyCapUsd` out.
 	// (PUT /budget)
 	SetBudget(ctx context.Context, request SetBudgetRequestObject) (SetBudgetResponseObject, error)
+	// ListCostReconciliations Read how the ledger compares with the provider's own cost report, per provider and day.
+	// (GET /cost-reconciliations)
+	ListCostReconciliations(ctx context.Context, request ListCostReconciliationsRequestObject) (ListCostReconciliationsResponseObject, error)
 	// GetDefaultModel The org's default model, which agents without a model setting run on.
 	// (GET /default-model)
 	GetDefaultModel(ctx context.Context, request GetDefaultModelRequestObject) (GetDefaultModelResponseObject, error)
@@ -6531,6 +6686,32 @@ func (sh *strictHandler) SetBudget(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetBudgetResponseObject); ok {
 		if err := validResponse.VisitSetBudgetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCostReconciliations operation middleware
+func (sh *strictHandler) ListCostReconciliations(w http.ResponseWriter, r *http.Request, params ListCostReconciliationsParams) {
+	var request ListCostReconciliationsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCostReconciliations(ctx, request.(ListCostReconciliationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCostReconciliations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCostReconciliationsResponseObject); ok {
+		if err := validResponse.VisitListCostReconciliationsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

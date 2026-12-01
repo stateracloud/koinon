@@ -4,9 +4,9 @@ package router
 
 // SecretColumnNames lists the table and column of every envelope the router reads secrets from.
 func SecretColumnNames() [][2]string {
-	out := make([][2]string, 0, len(secretColumns))
-	for _, c := range secretColumns {
-		out = append(out, [2]string{c.table, c.column})
+	out := make([][2]string, 0)
+	for _, c := range secretColumns() {
+		out = append(out, [2]string{c.Table, c.Column})
 	}
 	return out
 }

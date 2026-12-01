@@ -96,14 +96,7 @@ func auditFilter(prm ListAuditEventsParams) audit.Filter {
 // be a platform admin, checked on every request, so demoting the admin takes the access away at once. It
 // returns the 403 body when the token may not, and an error when the check itself failed.
 func (s *Server) installAuditDenied(ctx context.Context, p tokens.Principal) (*Error, error) {
-	admin, err := store.New(s.pool).IsPlatformAdmin(ctx, p.CreatedBy)
-	if err != nil {
-		return nil, err
-	}
-	if admin {
-		return nil, nil
-	}
-	return forbidden("the install audit log needs a token whose root user is a platform admin"), nil
+	return s.platformAdminDenied(ctx, p, "the install audit log")
 }
 
 // forbidden is the 403 body.

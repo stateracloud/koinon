@@ -85,7 +85,7 @@ From the dependency review of 2026-11-06 (Links):
   keys from other headers ([#54](https://github.com/stateracloud/koinon/issues/54)). Key-stage refusals
   carry no do-not-retry marker ([#112](https://github.com/stateracloud/koinon/issues/112)).
 - **Usage Koinon cannot see.** v1.7.0 drops the Anthropic thinking-token split
-  ([#78](https://github.com/stateracloud/koinon/issues/78)), and the log rule that no expression reads a
+  ([#1464](https://github.com/stateracloud/koinon/issues/1464)), and the log rule that no expression reads a
   response body means Koinon cannot read it itself.
 - **MCP sign-in and the passport sit on open upstream bugs.** Per-target outbound auth (#3583) and the
   500-instead-of-401 on token exchange (#3907) are open upstream, and both ADR 0073 and ADR 0096 need a
@@ -713,9 +713,9 @@ Note (maintainer decision 2026-11-08, #374): the agentgateway config helpers dup
   v0.2.
 - **#112** (do-not-retry markers): the suite records today's markers in step 1; both paths' markers are
   Koinon's in step 2. Moves to v0.2.
-- **#78** (thinking-token split): an expected failure in the suite from step 1; fixed by an upstream
+- **#78, now #1464** (thinking-token split): an expected failure in the suite from step 1; fixed by an upstream
   release that passes the case, or in step 2 by Koinon's parser. Moves to v0.2 unless upstream fixes it
-  first. Built (#78): Koinon's model path records the split in the ledger; the agentgateway driver keeps
+  first. Built (#1464): Koinon's model path records the split in the ledger; the agentgateway driver keeps
   the gap.
 - **#238** (upstream registry outage): step 1, as above; unchanged by the later steps while the
   agentgateway driver lives.
@@ -860,7 +860,7 @@ The stored form is JSON in the same column. `fmt` tells the formats apart. A v1 
 - **Seal side.** `Seal(recipientPublicKey, binding, plaintext)` needs the public key only. koinon-api
   holds nothing else.
 - **No KEK ID.** A v2 envelope names no KEK, so `keys rewrap`, `keys retire` and the "values still use
-  KEK" count skip v2 values (slice 3 updates `keyscli.Columns` handling and its test).
+  KEK" count skip v2 values (slice 3 updates the registry handling of v2 values and its test; ADR 0131).
 
 #### 12.3 Where the gateway key lives
 
@@ -1135,7 +1135,7 @@ twice the guess, go back to the maintainer).
    Secret, the `kek-guard` rule, OpenBao and AWS policy docs, the KMS identity token mount, the load and probe in the gateway, the `pending` to `active` report, the
    public-key load in koinon-api, metrics. Specs 1 (chart part) and 8.
 3. **Seal v2, copy ciphertext, open in the gateway** (done in #1151 slice 3; a v2 file is named `mcpv2-<org ID>-<server ID>-<8 hex>`, because the binding names the org and the gateway has only its slug; the trace router skips v2 values; the chart sets `KOINON_GATEWAY_MCP_SEAL_V2` only with `gateway.mcp.driver=koinon`). `mcpservers` seals v2 when a key is `active`,
-   the reconciler copies `mcpv2-` files, the gateway opens them and fails closed (its `keyPath` and the planner accept `mcpv2-` names), the `keyscli` usage query and `AnyEnvelope` skip v2, `mcp_call_log.recipient_key_id`, and the driver gate of 12.5 step 0.
+   the reconciler copies `mcpv2-` files, the gateway opens them and fails closed (its `keyPath` and the planner accept `mcpv2-` names), the `keyscli` usage query and `sealed.Set.Any` (ADR 0131) skip v2, `mcp_call_log.recipient_key_id`, and the driver gate of 12.5 step 0.
    Specs 1 to 5.
 4. **The move** (code done in #1151 slice 4; the kind e2e with `local` runs from the main session). `keys seal-mcp` (the `--to-v1` engine, with no runnable command yet), `keys verify` count, the upgrade preflight, the re-seal Job.
    Spec 7. Rotation and re-seal Job (spec 6) land here too, because they share the compare-and-swap code.

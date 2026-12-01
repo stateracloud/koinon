@@ -877,7 +877,9 @@ SELECT run_id::uuid AS run_id,
        coalesce(sum(reasoning_tokens), 0)::bigint AS reasoning_tokens,
        coalesce(sum(cost_usd), 0)::text AS cost_usd,
        bool_and(priced) AS priced,
-       count(*) FILTER (WHERE estimated)::bigint AS estimated_requests
+       count(*) FILTER (WHERE estimated)::bigint AS estimated_requests,
+       -- Requests whose provider bill is pending: the run's cost is not settled while one exists.
+       count(*) FILTER (WHERE provisional)::bigint AS provisional_requests
 FROM spend_entries
 WHERE org_id = $1 AND run_id = ANY($2::uuid[])
 GROUP BY run_id
@@ -889,16 +891,17 @@ type SumRunCostsParams struct {
 }
 
 type SumRunCostsRow struct {
-	RunID             pgtype.UUID
-	Requests          int64
-	InputTokens       int64
-	OutputTokens      int64
-	CacheReadTokens   int64
-	CacheWriteTokens  int64
-	ReasoningTokens   int64
-	CostUsd           string
-	Priced            bool
-	EstimatedRequests int64
+	RunID               pgtype.UUID
+	Requests            int64
+	InputTokens         int64
+	OutputTokens        int64
+	CacheReadTokens     int64
+	CacheWriteTokens    int64
+	ReasoningTokens     int64
+	CostUsd             string
+	Priced              bool
+	EstimatedRequests   int64
+	ProvisionalRequests int64
 }
 
 // Totals per run, for the runs in @run_ids that have spend.
@@ -922,6 +925,7 @@ func (q *Queries) SumRunCosts(ctx context.Context, arg SumRunCostsParams) ([]Sum
 			&i.CostUsd,
 			&i.Priced,
 			&i.EstimatedRequests,
+			&i.ProvisionalRequests,
 		); err != nil {
 			return nil, err
 		}
