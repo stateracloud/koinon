@@ -275,7 +275,7 @@ var _ = Describe("Checker", func() {
 var _ = Describe("imageTag", func() {
 	DescribeTable("extracts the tag",
 		func(ref, tag string) { Expect(preflight.ImageTag(ref)).To(Equal(tag)) },
-		Entry("tag", "registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.10", "v1.0.10"),
+		Entry("tag", "registry.example/koinon/controller:v1.0.10", "v1.0.10"),
 		Entry("tag and digest", "r.example:5000/a/b:v1.0.2@sha256:abc", "v1.0.2"),
 		Entry("registry port, no tag", "r.example:5000/a/b", ""),
 		Entry("digest only", "r.example/a/b@sha256:abc", ""),

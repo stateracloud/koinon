@@ -9,7 +9,7 @@ rp=(-f "$CHART/values-restore.yaml")
 env_is KOINON_RESTORE_HOLD '"true"' "${rp[@]}"
 hold_count_p=$(render --show-only templates/deployments.yaml "${rp[@]}" | grep -c -E -- '- name: KOINON_RESTORE_HOLD$' || true)
 [[ $hold_count_p == 3 ]] || fail "values-restore.yaml holds the three Deployments, got $hold_count_p"
-# The preset is Substrate-only (#1094): its gateway ID of the OpenShell time is gone. One Substrate has one install (issue #1558).
+# The preset is Substrate-only (#1094): its gateway ID from the removed driver is gone. One Substrate has one install (issue #1558).
 lacks "preset has no gateway ID" 'gatewayId' --show-only templates/config.yaml "${rp[@]}"
 
 # NOTES.txt prints the object names a restore needs (issue #517). NOTES come from install, not template.

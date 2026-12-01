@@ -1103,7 +1103,7 @@ var _ = Describe("the quickstart", Ordered, func() {
 	It("9. a digest-pinned harness image that does not exist fails the run with the cause image_pull, read from the actor", func(ctx SpecContext) {
 		t.begin()
 		// Run on the Substrate leg for #1094: the broken digest fails the run in about 25 seconds, but the run.failed payload
-		// carries no cause (an empty string), so the claim below does not hold yet. The OpenShell form of this spec read the
+		// carries no cause (an empty string), so the claim below does not hold yet. The old driver form of this spec read the
 		// cause from the pod through the sandbox observer, which Substrate does not have; the driver reports the cause from the
 		// actor (internal/execution/substrate/phase.go Observe). Exit condition: a digest-pinned missing image reaches the
 		// sandbox wait with the cause image_pull; then remove this Skip. Issue #1534 keeps it open.

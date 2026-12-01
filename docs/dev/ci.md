@@ -787,7 +787,7 @@ hadolint rule, `# hadolint ignore=DLxxxx` with a reason. Without hadolint the sc
 Apt retries stay in `hack/apt-retries-test.sh`. `hack/dockerfile-lint-test.sh` tests the rules offline.
 
 Pinned tools and manifests from GitHub releases (shellcheck, actionlint, zizmor, hadolint, gitleaks, kind, ko, the
-gateway-api, CNPG, kube-network-policies and agent-sandbox manifests) are fetched with
+gateway-api, CNPG and kube-network-policies manifests) are fetched with
 `hack/fetch-pinned.sh URL SHA256 DEST`: `curl --retry 5 --retry-all-errors --retry-delay 5`, then
 the sha256 check, and a file already there with the right sha256 is not fetched again (#431;
 `releases/download` answers 504 now and then). Workflows use the composite action
