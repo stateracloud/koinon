@@ -68,7 +68,7 @@ func newServeCommand(v *viper.Viper) *cobra.Command {
 		Use:   "serve",
 		Short: "Serve the API, the web UI and the listeners beside them",
 		Long: "Serves the API and web UI on --addr. It also serves the GitHub connector's MCP tools on --tools-addr, " +
-			"a separate listener that only agentgateway may reach: the tools trust the gateway's agent header, so the " +
+			"a separate listener that only koinon-gateway may reach: the tools trust the gateway's agent header, so the " +
 			"listener must never be exposed through the API's Service or ingress.",
 		Args: cobra.NoArgs,
 		PreRunE: func(*cobra.Command, []string) error {

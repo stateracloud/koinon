@@ -265,7 +265,7 @@ postgres:
       api: ""
       reconciler: ""
       agentd: ""
-      # The login of koinon-gateway's leak guard (gateway.mcp.driver=koinon only; ADR 0097 decision 5).
+      # The login of koinon-gateway's leak guard (ADR 0097 decision 5).
       mcpgateway: ""
       # The logins of the gateway key lifecycle (gateway.mcp.koinon.recipientKey; ADR 0097 decision 12): the
       # key-admin Job's login (group role koinon_gateway_key_admin) and the re-seal login (group role
@@ -282,7 +282,7 @@ postgres:
       reconciler: reconciler-uri
       agentd: agentd-uri
       # The URI of koinon-gateway's own login, a member of the group role koinon_gateway and of no other
-      # (gateway.mcp.driver=koinon only; create the role and the grants as in the install guide).
+      # (create the role and the grants as in the install guide).
       mcpgateway: mcpgateway-uri
       # The URIs of the gateway key lifecycle logins (gateway.mcp.koinon.recipientKey, key-admin and re-seal).
       # Create the group roles koinon_gateway_key_admin and koinon_gateway_reseal and make each login a member
