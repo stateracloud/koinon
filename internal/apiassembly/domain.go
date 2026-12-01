@@ -106,7 +106,7 @@ func buildDomain(out Outside, set Settings) (*domain, error) {
 	d.guard = mcpguard.New(pool, mcpguard.Options{
 		Logger: out.Logger, Metrics: d.guardMetrics, ByteCap: set.GuardByteCap,
 		Approve:    d.ask.RequestApproval,
-		OwnTargets: append(providers.Default().IDs(), gateway.KoinonTarget, gateway.EnvironmentTarget),
+		OwnTargets: append(providers.Default().IDs(), gateway.PlatformTargets()...),
 	})
 	// One guard for every service that reaches outward (issue #462, ADR 0107).
 	d.hold = restorehold.NewGuard(set.RestoreHold)

@@ -574,6 +574,12 @@ const EnvironmentTarget = "environment"
 // EnvironmentToolRequest is the name of its one tool inside the target.
 const EnvironmentToolRequest = "request"
 
+// PlatformTargets are the targets of Koinon's own tools that are not a code host: KoinonTarget and
+// EnvironmentTarget. Their tools reach no third party and return no org data, so the leak guard lets an
+// agent's calls and lists through (mcpguard.Options.OwnTargets, with the code-host providers). Every
+// process that builds a guard uses this list, so the API server and koinon-gateway cannot disagree.
+func PlatformTargets() []string { return []string{KoinonTarget, EnvironmentTarget} }
+
 // MCPRemoteAgent is one external A2A agent that a [BuiltinA2A] target can reach (ADR 0123). The
 // reconciler leaves out a remote agent that is disabled or unhealthy, so a listed one is servable.
 type MCPRemoteAgent struct {

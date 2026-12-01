@@ -840,7 +840,7 @@ func openGuard(ctx context.Context, urlFile string, approve mcpguard.ApproveFunc
 	g := mcpguard.New(pool, mcpguard.Options{
 		Logger: log, Metrics: gm,
 		// Koinon's own tool servers: the code-host tools and the platform's own tools.
-		OwnTargets: append(providers.Default().IDs(), gateway.KoinonTarget),
+		OwnTargets: append(providers.Default().IDs(), gateway.PlatformTargets()...),
 		// A call that needs a person's decision is parked: koinon-api records the ADR 0042 approval of
 		// the exact call. If it cannot, the call is refused (fail closed).
 		Approve: approve,
