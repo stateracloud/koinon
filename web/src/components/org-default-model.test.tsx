@@ -37,7 +37,7 @@ function setup(opts: { model?: string; failSet?: string } = {}) {
 describe('OrgDefaultModel', () => {
   it('lists the served, priced models with the current default selected', async () => {
     setup({ model: 'vendor/b-model' })
-    const pick = await screen.findByLabelText('Model for agents that name none')
+    const pick = await screen.findByLabelText('Default model')
     expect(pick).toHaveValue('vendor/b-model')
     expect(screen.getByRole('option', { name: 'vendor/a-model (openrouter)' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'No default model' })).toBeInTheDocument()
@@ -46,7 +46,7 @@ describe('OrgDefaultModel', () => {
 
   it('says so when the org has no default model, and saves a pick', async () => {
     const { sets } = setup()
-    const pick = await screen.findByLabelText('Model for agents that name none')
+    const pick = await screen.findByLabelText('Default model')
     expect(screen.getByText(/The org has no default model/)).toBeInTheDocument()
     await userEvent.selectOptions(pick, 'vendor/a-model')
     await userEvent.click(screen.getByRole('button', { name: 'Save default model' }))
@@ -57,7 +57,7 @@ describe('OrgDefaultModel', () => {
 
   it('clears the default', async () => {
     const { sets } = setup({ model: 'vendor/a-model' })
-    const pick = await screen.findByLabelText('Model for agents that name none')
+    const pick = await screen.findByLabelText('Default model')
     await userEvent.selectOptions(pick, 'No default model')
     await userEvent.click(screen.getByRole('button', { name: 'Save default model' }))
     await waitFor(() => expect(sets).toHaveLength(1))
@@ -66,14 +66,14 @@ describe('OrgDefaultModel', () => {
 
   it('keeps a default that is no longer offered visible', async () => {
     setup({ model: 'vendor/unpriced' })
-    const pick = await screen.findByLabelText('Model for agents that name none')
+    const pick = await screen.findByLabelText('Default model')
     expect(pick).toHaveValue('vendor/unpriced')
     expect(screen.getByRole('option', { name: 'vendor/unpriced (not served or not priced)' })).toBeInTheDocument()
   })
 
   it('shows the server reason when saving fails', async () => {
     setup({ failSet: 'the model "vendor/a-model" has no price' })
-    const pick = await screen.findByLabelText('Model for agents that name none')
+    const pick = await screen.findByLabelText('Default model')
     await userEvent.selectOptions(pick, 'vendor/a-model')
     await userEvent.click(screen.getByRole('button', { name: 'Save default model' }))
     expect(await screen.findByText(/has no price/)).toBeInTheDocument()

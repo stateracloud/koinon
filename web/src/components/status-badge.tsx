@@ -2,7 +2,8 @@
 
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
-import { agentStatusLabel, stateLabel } from '@/lib/labels'
+import { type AgentActivity, agentActivityLabels, couldNotFinishLabel, taskStatusLabel } from '@/lib/agent-status'
+import { agentStatusLabel } from '@/lib/labels'
 import type { TokenStatus } from '@/lib/providers'
 import { cn } from '@/lib/utils'
 
@@ -29,7 +30,7 @@ const taskTones: Partial<Record<TaskState, Tone>> = {
   [TaskState.CANCELED]: 'neutral',
 }
 
-function Pill({ tone, label, testId }: { tone: Tone; label: string; testId?: string }) {
+function Pill({ tone, label, testId, spinner = false }: { tone: Tone; label: string; testId?: string; spinner?: boolean }) {
   return (
     <span
       data-slot="status-badge"
@@ -37,20 +38,44 @@ function Pill({ tone, label, testId }: { tone: Tone; label: string; testId?: str
       data-testid={testId}
       className={cn('inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap', tones[tone])}
     >
-      <span aria-hidden className="size-1.5 rounded-full bg-current" />
+      {spinner ? (
+        <span aria-hidden data-testid="status-spinner" className="size-2.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
+      ) : (
+        <span aria-hidden className="size-1.5 rounded-full bg-current" />
+      )}
       {label}
     </span>
   )
 }
 
 /**
- * StatusBadge shows one task state: its name as text, a dot and the colour of ADR 0126 section 3. For input required it
- * shows the ADR name "Blocked on you" (the board column keeps its title). When `onViewer` is false, the task waits on
+ * StatusBadge shows one task state: its name as text, a dot and the colour of ADR 0126 section 3. The words are the one
+ * status vocabulary (taskStatusLabel); the board column keeps its own title. When `onViewer` is false, the task waits on
  * someone else: the badge then shows the general name ("Input required") and keeps the attention tone.
  */
 export function StatusBadge({ state, onViewer = true }: { state: TaskState; onViewer?: boolean }) {
-  const label = state === TaskState.INPUT_REQUIRED && onViewer ? 'Blocked on you' : stateLabel(state)
-  return <Pill tone={taskTones[state] ?? 'neutral'} label={label} testId="status-badge" />
+  return <Pill tone={taskTones[state] ?? 'neutral'} label={taskStatusLabel(state, onViewer)} testId="status-badge" />
+}
+
+/** CouldNotFinishBadge is the amber outcome of a closed task whose agent could not do the work (#1594). */
+export function CouldNotFinishBadge() {
+  return <Pill tone="attention" label={couldNotFinishLabel} testId="status-badge" />
+}
+
+const activityTones: Record<AgentActivity, Tone> = {
+  starting: 'submitted',
+  ready: 'completed',
+  idle: 'neutral',
+  working: 'working',
+  'waiting-worker': 'neutral',
+  'waiting-you': 'attention',
+  stalled: 'failed',
+  failed: 'failed',
+}
+
+/** AgentActivityBadge shows the one status of an agent (Starting, Ready, Idle, Working, Waiting for a free worker, Waiting on you, Stalled, Failed): the same word on every page. */
+export function AgentActivityBadge({ activity }: { activity: AgentActivity }) {
+  return <Pill tone={activityTones[activity]} label={agentActivityLabels[activity]} testId="status-badge" spinner={activity === 'starting'} />
 }
 
 /** AgentStatusBadge shows an agent's status for the cards: Active (green), Draft (hollow) or Unhealthy (red). */

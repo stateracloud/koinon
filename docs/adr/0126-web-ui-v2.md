@@ -256,6 +256,25 @@ decision exists, and it must not invent their behaviour.
 - Is a person in "reports to" any org member, or only admins and owners? (Q1 follow-up; the members read API decides
   the default.)
 
+## Amendment 2026-11-30: the rc.35 UI pass
+
+The maintainer agreed a new layout on the mockup board page "rc.35 UI pass" (issue #1594). This amendment changes the
+parts of sections 4 and 6 named below. The text above stays as the record of the 2026-11-24 decision.
+
+- **Sidebar.** The workspace group lists Overview, Inbox, Agents, Teams, Skills and Connections. Teams and Skills show
+  a "Coming soon" state until their backends exist.
+- **MCP servers** are connections: the Connections page lists them and the Add connection picker offers them. The
+  Settings group keeps its MCP servers link. The leak guard, the fetch-trusted hosts and the code-host scope move to
+  a "Data safety" settings page.
+- **Agents** is its own page (list with edit and archive). It replaces the redirect of #1274.
+- **Status words.** One vocabulary for the agent card, the run and the task: Starting, Ready, Idle, Working, Waiting
+  for a free worker, Waiting on you, Stalled, Failed. "Waiting on you" replaces "Blocked on you".
+- **Platform console.** The action that opens an org's pages is labelled "Open".
+- **Network access** per agent is a list of host patterns with glob support. `*` allows all hosts. The backend is
+  #616.
+- **Questions.** Any org member can answer the questions of a team's agents. A team may name an optional steward who
+  gets the notice first.
+
 ## Upstream verification
 
 - Geist and Geist Mono: SIL Open Font License 1.1 (vercel/geist-font). Checked by the brand work on 2026-10-28; not

@@ -121,9 +121,11 @@ test('owner reads prices, adds one with a tier, and the page passes axe in each 
   await expect(page.getByRole('heading', { name: 'Prices', level: 1 })).toBeVisible()
   await expect(page.getByText('Changed since your last upgrade: rates.input')).toBeVisible()
   await expect(page.getByRole('link', { name: 'https://openai.com/api/pricing/' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Prices in use' }).getByRole('rowheader', { name: 'openai/gpt-6' })).toBeVisible()
+  await expectAccessible(page)
+  await page.getByRole('tab', { name: /Flagged requests/ }).click()
   const flagged = page.getByRole('region', { name: /Flagged/ })
   await expect(flagged.getByText('openai/gpt-6')).toBeVisible()
-  await expect(page.getByRole('table', { name: 'Prices in use' }).getByRole('rowheader', { name: 'openai/gpt-6' })).toBeVisible()
   await expectAccessible(page)
 
   await page.getByLabel('Reason', { exact: true }).selectOption('usage_missing')
@@ -132,6 +134,7 @@ test('owner reads prices, adds one with a tier, and the page passes axe in each 
   await expectAccessible(page)
   await page.getByLabel('Reason', { exact: true }).selectOption('')
 
+  await page.getByRole('tab', { name: 'Add price' }).click()
   await page.getByRole('button', { name: 'Add price' }).first().click()
   const form = page.getByRole('form', { name: 'Add a price' })
   await form.getByRole('button', { name: 'Add price' }).click()
@@ -246,6 +249,7 @@ for (const path of ['/settings/prices', '/settings/budgets', '/platform/usage/bu
     await page.addStyleTag({ content: '* { font-family: "Courier New", monospace !important; }' })
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     if (path === '/settings/prices') {
+      await page.getByRole('tab', { name: 'Add price' }).click()
       await page.getByRole('button', { name: 'Add price' }).first().click()
       await page.getByRole('button', { name: 'Add tier' }).click()
     }

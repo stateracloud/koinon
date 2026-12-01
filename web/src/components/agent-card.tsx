@@ -3,10 +3,13 @@
 import { Link } from '@tanstack/react-router'
 import { memo } from 'react'
 import { AgentAvatar } from '@/components/agent-avatar'
-import { AgentStatusBadge } from '@/components/status-badge'
+import { AgentActivityBadge, AgentStatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Meter } from '@/components/ui/meter'
 import type { AgentSummary } from '@/gen/koinon/agent/v1alpha1/agent_pb'
+import { agentActivity } from '@/lib/agent-status'
+import { modelText } from '@/lib/agent-model'
+import { cn } from '@/lib/utils'
 import { cardState, nextRunText, reportsToText, runText, spendToday, waitingText } from '@/lib/overview'
 
 /**
@@ -15,16 +18,27 @@ import { cardState, nextRunText, reportsToText, runText, spendToday, waitingText
  * count of items waiting on the viewer. A draft card has "Review and activate": the agent page holds the review and
  * the activation (ADR 0020), so the button opens it. Memoised: a new page or poll keeps the cards whose agent did not
  * change, so 1k cards do not all render again.
+ *
+ * An active card has "New task" when `onNewTask` is set (a role that can create a task). It is a plain button: the page
+ * owns the one task dialog (NewTaskDialog), so 1k cards do not mount 1k dialogs. Its accessible name carries the agent
+ * name, so a screen reader can tell the buttons apart; working out a name from an aria-label is also cheaper than from
+ * the text of the subtree, which matters with a button on each of 1k cards.
  */
-export const AgentCard = memo(function AgentCard({ agent: a, now }: { agent: AgentSummary; now: number }) {
+export const AgentCard = memo(function AgentCard({ agent: a, now, onNewTask }: { agent: AgentSummary; now: number; onNewTask?: (agentId: string, opener: HTMLElement) => void }) {
   const state = cardState(a)
+  const activity = agentActivity(a, now)
   const reportsTo = reportsToText(a)
   const spend = spendToday(a)
   const next = nextRunText(a, now)
   const waiting = waitingText(a.waitingOnYou)
   const titleId = `agent-card-${a.agentId}`
   return (
-    <article aria-labelledby={titleId} data-testid="agent-card" className="bg-card grid content-start gap-2 rounded-lg border p-4 text-sm">
+    <article
+      aria-labelledby={titleId}
+      data-testid="agent-card"
+      data-activity={state === 'draft' ? 'draft' : activity}
+      className={cn('bg-card grid content-start gap-2 rounded-lg border p-4 text-sm', state === 'active' && activity === 'working' && 'agent-glow', state === 'draft' && 'border-dashed')}
+    >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <h3 id={titleId} className="flex min-w-0 items-center gap-2 font-medium break-words">
           <AgentAvatar agentId={a.agentId} name={a.displayName} />
@@ -32,12 +46,12 @@ export const AgentCard = memo(function AgentCard({ agent: a, now }: { agent: Age
             {a.displayName}
           </Link>
         </h3>
-        <AgentStatusBadge status={a.status} unhealthy={state === 'unhealthy'} />
+        {state === 'draft' ? <AgentStatusBadge status={a.status} /> : <AgentActivityBadge activity={activity} />}
       </header>
       <dl className="text-muted-foreground grid gap-1">
         <div>
           <dt className="sr-only">Model</dt>
-          <dd className="font-mono text-xs break-all">{a.model || 'No model'}</dd>
+          <dd className="text-xs break-all">{modelText(a.model)}</dd>
         </div>
         {reportsTo && (
           <div>
@@ -63,12 +77,17 @@ export const AgentCard = memo(function AgentCard({ agent: a, now }: { agent: Age
           </dd>
         </div>
       </dl>
-      {(waiting || state === 'draft') && (
+      {(waiting || state === 'draft' || (state === 'active' && onNewTask)) && (
         <footer className="flex flex-wrap items-center gap-2 pt-1">
           {waiting && (
             <Link to="/inbox" data-testid="agent-card-waiting" className="bg-attention text-attention-foreground rounded-full px-2 py-0.5 text-xs font-semibold hover:underline">
               {waiting}
             </Link>
+          )}
+          {state === 'active' && onNewTask && (
+            <Button variant="outline" size="xs" className="ml-auto" aria-label={`New task for ${a.displayName}`} onClick={(e) => onNewTask(a.agentId, e.currentTarget)}>
+              New task
+            </Button>
           )}
           {state === 'draft' && (
             <Button asChild size="xs" className="ml-auto">

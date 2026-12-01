@@ -102,7 +102,7 @@ describe('Inbox chat direct messages', () => {
     await userEvent.type(within(chat).getByRole('textbox', { name: 'Message' }), 'One more question')
     await userEvent.click(within(chat).getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(sends).toEqual([expect.objectContaining({ taskId: 't-done', text: 'One more question' })]))
-    await waitFor(() => expect(within(chat).getByText('Submitted')).toBeInTheDocument())
+    await waitFor(() => expect(within(chat).getByText('Starting')).toBeInTheDocument())
   })
 
   it('keeps canceled threads out of the chat, and plain tasks on the task message path', async () => {

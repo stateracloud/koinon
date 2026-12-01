@@ -120,7 +120,7 @@ test('sign in, create a task and watch the run stream, across a dropped connecti
   await expect(timeline.getByText('Thanks!')).toBeVisible()
 
   // The board is a secondary view by state.
-  await page.getByRole('link', { name: '← Inbox' }).click()
+  await page.getByRole('button', { name: '← Back' }).click()
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview' }).click()
   await page.getByRole('tab', { name: 'Board' }).click()
   const working = page.getByRole('region', { name: /^Working/ })

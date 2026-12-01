@@ -91,14 +91,14 @@ describe('card fields', () => {
   })
 
   it('shows the spend against the daily limit, or that there is no limit', () => {
-    expect(spendToday(summary('a', { spentTodayUsd: '1.2', dailyLimitUsd: '5' }))).toEqual({ text: '$1.2 of $5.00 today', percent: 24 })
+    expect(spendToday(summary('a', { spentTodayUsd: '1.2', dailyLimitUsd: '5' }))).toEqual({ text: '$1.20 of $5.00 today', percent: 24 })
     expect(spendToday(summary('a', { spentTodayUsd: '6', dailyLimitUsd: '5' })).percent).toBe(120)
     expect(spendToday(summary('a'))).toEqual({ text: '$0.00 today, no daily limit' })
   })
 
   it('shows running now, else the last run, else no runs', () => {
-    expect(runText(summary('a', { runningRuns: 1, lastRunState: RunState.RUNNING }), now)).toBe('Running now')
-    expect(runText(summary('a', { runningRuns: 3 }), now)).toBe('Running now (3 runs)')
+    expect(runText(summary('a', { runningRuns: 1, lastRunState: RunState.RUNNING }), now)).toBe('Working')
+    expect(runText(summary('a', { runningRuns: 3 }), now)).toBe('Working (3 runs)')
     expect(runText(summary('a', { lastRunState: RunState.FAILED, lastRunAt: timestampFromMs(now - 3 * 3_600_000) }), now)).toBe('Last run failed 3 hours ago')
     expect(runText(summary('a'), now)).toBe('No runs yet')
   })

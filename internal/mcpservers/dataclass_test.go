@@ -61,7 +61,7 @@ var _ = Describe("the data class of a server (ADR 0084, old issue 350)", func() 
 		actor audit.Actor
 	)
 	BeforeEach(func(ctx SpecContext) {
-		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon"})
+		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
 		org, user, _ = pgtest.NewOrg(ctx, pool)
 		actor = audit.User(user)
 	})

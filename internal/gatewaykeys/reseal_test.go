@@ -66,7 +66,7 @@ var _ = Describe("re-sealing MCP credentials after a rotation (ADR 0097 12.4, sp
 	})
 	seed := func(ctx SpecContext) pgtype.UUID {
 		GinkgoHelper()
-		svc := mcpservers.New(pool, nil, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon"}).WithRecipient(fixedSource{pub: oldK.Public()})
+		svc := mcpservers.New(pool, nil, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).WithRecipient(fixedSource{pub: oldK.Public()})
 		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/m", CredentialHeader: "X-Api-Key", CredentialValue: plaintext})
 		Expect(err).NotTo(HaveOccurred())
 		var id pgtype.UUID

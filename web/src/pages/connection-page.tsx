@@ -225,23 +225,6 @@ export function ConnectionPage() {
           ))}
         </ul>
       )}
-      {isApprover(org.role) && !declared && (
-        <div className="grid gap-2 border-t pt-3">
-          <ConfirmAction
-            label="Delete"
-            subject={`connection ${c.displayName}`}
-            consequence={`Delete ${c.displayName} and its stored ${gt ? 'tokens' : 'private key'}? Agents can no longer use it.`}
-            confirmLabel="Delete connection"
-            onConfirm={async () => {
-              setRefusal(undefined)
-              await remove.mutateAsync({ orgId, connectionId })
-              await queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema: ConnectionService, cardinality: undefined }) })
-              await navigate({ to: '/connections' })
-            }}
-            onError={(message, err) => setRefusal({ message, agents: err.findDetails(BoundAgentsSchema).flatMap((d) => d.agents) })}
-          />
-        </div>
-      )}
       {refusal && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>
@@ -268,7 +251,28 @@ export function ConnectionPage() {
       {(gh || gt) && isApprover(org.role) && (
         <InstallationRepos orgId={orgId} connectionId={connectionId} noun={gt ? 'the bot can see' : 'the installation can access'} />
       )}
-      <SetupGuideSteps steps={guide.steps} results={results} />
+      <SetupGuideSteps steps={guide.steps} results={results} collapseWhenPassed />
+      {isApprover(org.role) && !declared && (
+        <section aria-label="Danger zone" className="border-destructive/40 grid gap-2 rounded-lg border p-4">
+          <h2 className="text-destructive font-semibold">Danger zone</h2>
+          <p className="text-muted-foreground text-sm">Deleting a connection removes its stored credentials. Agents can no longer use it.</p>
+          <div>
+            <ConfirmAction
+              label="Delete"
+              subject={`connection ${c.displayName}`}
+              consequence={`Delete ${c.displayName} and its stored ${gt ? 'tokens' : 'private key'}? Agents can no longer use it.`}
+              confirmLabel="Delete connection"
+              onConfirm={async () => {
+                setRefusal(undefined)
+                await remove.mutateAsync({ orgId, connectionId })
+                await queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema: ConnectionService, cardinality: undefined }) })
+                await navigate({ to: '/connections' })
+              }}
+              onError={(message, err) => setRefusal({ message, agents: err.findDetails(BoundAgentsSchema).flatMap((d) => d.agents) })}
+            />
+          </div>
+        </section>
+      )}
     </div>
   )
 }

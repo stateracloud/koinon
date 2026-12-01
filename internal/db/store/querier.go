@@ -1547,6 +1547,12 @@ type Querier interface {
 	// (a wrong backup) must not rewrite the record. Returns the row as stored, so the caller sees a
 	// fingerprint that differs from the one it holds.
 	RecordKEKFingerprint(ctx context.Context, arg RecordKEKFingerprintParams) (KekFingerprint, error)
+	// The reconciler left an enabled server out of the gateway state (its URL breaks the policy, its credential cannot be
+	// opened, ...). The reason becomes the server's health, so the API and the UI show it and the agent notices name it
+	// (#1594). The reason is capped at 500 characters here, and at 500 bytes by the caller, like a probe's. It runs every
+	// pass, so it writes only when the reason is new; the caller writes the audit event when a row changed. The prober sets the health again when the
+	// server is served and a probe runs.
+	RecordMCPServerNotServed(ctx context.Context, arg RecordMCPServerNotServedParams) (int64, error)
 	// One probe's result. Three failures in a row make a server unhealthy; one success makes it
 	// healthy again. health_since moves only when the health changes.
 	RecordMCPServerProbe(ctx context.Context, arg RecordMCPServerProbeParams) (McpServer, error)

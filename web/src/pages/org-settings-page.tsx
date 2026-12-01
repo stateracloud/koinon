@@ -12,6 +12,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { PageHeader } from '@/components/ui/page-header'
 import { orgRoleLabel } from '@/lib/labels'
 import { orgName, useOrg } from '@/lib/org-context'
+import { settingsWidth } from '@/lib/layout'
 
 /**
  * OrgSettingsPage is the "Org settings" item of the sidebar (ADR 0126 section 4, issue #1279): every setting of the
@@ -24,7 +25,7 @@ export function OrgSettingsPage() {
   const { org } = useOrg()
   const orgId = org.orgId
   return (
-    <div className="mx-auto grid max-w-3xl gap-4">
+    <div className={settingsWidth}>
       <PageHeader title="Org settings" description="The settings that apply to every agent and every person in this org." />
       <RequireAdmin what="the org settings">
         <Card>

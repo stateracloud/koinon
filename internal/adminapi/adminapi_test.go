@@ -66,7 +66,7 @@ func newEnv(ctx context.Context) *env {
 	e.tokens = tokens.New(pool, clock)
 	ring := secretstoretest.Keyring()
 	e.catalog = catalog.New(pool, ring, nil)
-	e.mcp = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon"})
+	e.mcp = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
 	mux := http.NewServeMux()
 	e.chat = &fakeChat{}
 	e.api = adminapi.New(pool, e.catalog, e.tokens, slog.New(slog.NewTextHandler(GinkgoWriter, nil)), pricing.Embedded()).WithMCP(e.mcp).

@@ -44,7 +44,7 @@ function setup(role: OrgRole, opts: { failSet?: string; override?: Record<string
       },
     })
   })
-  renderApp(transport, '/agents/a-1')
+  renderApp(transport, '/agents/a-1?tab=settings')
   return { sets }
 }
 

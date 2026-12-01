@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/netip"
 	"strings"
 	"time"
@@ -151,6 +152,38 @@ var _ = Describe("URLPolicy", func() {
 		Expect(p.CheckStrict(ctx, "https://future.example.com/v1")).NotTo(Succeed())
 		Expect(p.CheckStrict(ctx, "https://api.openai.com/v1")).To(Succeed())
 		Expect(p.CheckStrict(ctx, "http://ollama.lab.example.com:11434/v1")).To(Succeed(), "an allow-listed name needs no lookup")
+	})
+	// NXDOMAIN is a verdict on the name, a timeout is not (#1594): a write refuses the first with its own text and
+	// lets the second pass, and the render check words them apart.
+	It("tells a name that does not exist from a lookup that failed for now", func(ctx SpecContext) {
+		var answer error
+		q := p
+		q.Resolver = func(context.Context, string) ([]netip.Addr, error) { return nil, answer }
+		answer = &net.DNSError{Err: "no such host", Name: "typo.example.com", IsNotFound: true}
+		var inv *catalog.InvalidError
+		err := q.CheckResolvable(ctx, "https://typo.example.com/mcp")
+		Expect(errors.As(err, &inv)).To(BeTrue())
+		Expect(err).To(MatchError(ContainSubstring("does not exist")))
+		Expect(err.Error()).NotTo(ContainSubstring("allowedInternalHosts"))
+		Expect(inv.Reason).To(Equal(catalog.ReasonHostNotFound))
+		Expect(q.Check(ctx, "https://typo.example.com/mcp")).To(Succeed(), "the soft check still passes a name that does not resolve")
+
+		// The API may not see a name that a cluster, a private zone or the sandbox network serves: NXDOMAIN for it
+		// is no verdict, so the write passes and the reconciler reports the server as not served.
+		for _, u := range []string{
+			"http://mcp.tools.svc.cluster.local:8080/mcp", "http://mcp.tools.svc:8080/mcp",
+			"https://wiki.corp.internal/mcp", "https://nas.local/mcp", "https://mcp.lab.home.arpa/mcp", "https://mcp.example.test/mcp",
+		} {
+			Expect(q.CheckResolvable(ctx, u)).To(Succeed(), u)
+		}
+		// A failure that is neither NXDOMAIN nor temporary, such as no DNS server to ask, is no verdict either.
+		answer = &net.DNSError{Err: "connection refused", Name: "typo.example.com"}
+		Expect(q.CheckResolvable(ctx, "https://typo.example.com/mcp")).To(Succeed(), "a machine with no DNS cannot judge the name")
+
+		answer = &net.DNSError{Err: "i/o timeout", Name: "slow.example.com", IsTimeout: true}
+		Expect(q.CheckResolvable(ctx, "https://slow.example.com/mcp")).To(Succeed(), "a timeout is a soft failure")
+		var temp *catalog.TemporaryError
+		Expect(errors.As(q.CheckStrict(ctx, "https://slow.example.com/mcp"), &temp)).To(BeTrue(), "and the render check words it as temporary")
 	})
 	It("refuses '$' at render, so a row saved before the validators refused it is left out (#668)", func(ctx SpecContext) {
 		var inv *catalog.InvalidError
