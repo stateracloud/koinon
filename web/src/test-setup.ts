@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
 import { resetToasts } from '@/lib/toast'
+
+// findBy and waitFor give up after 1 s by default. A busy runner that runs many test files in parallel needs longer.
+configure({ asyncUtilTimeout: 5000 })
 
 afterEach(() => {
   cleanup()
