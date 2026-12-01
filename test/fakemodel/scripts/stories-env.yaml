@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The agent environment story (test/e2e/environment_story_test.go, ADR 0129, issue #616). The agent is made
+# from the web-researcher template, whose instructions open with "# Web researcher". Selection is stateless:
+# the first turn whose `when` holds answers the request (see repo-helper.yaml).
+#   - "env registry": the agent asks for the pypi preset with environment_request; at the default level it
+#     is applied at once, with no human.
+#   - "env all hosts": the agent asks for "*"; that always waits for a human, so the run parks. The resumed
+#     run's prompt carries "approved and executed by Koinon" (internal/agentd/park.go).
+#   - "env no route": the agent's shell asks the egress gateway for a host that has no route. It sends the
+#     actor token that git uses (the only client with one on OpenShell, ADR 0120 interim) and never prints
+#     it; it prints the marker only when the gateway refused with no_route.
+model: stories-env
+turns:
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "Your turn is over"
+    text: "Notes: worked on the agent environment story."
+    usage:
+      inputTokens: 1600
+      cachedInputTokens: 1400
+      outputTokens: 12
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "approved and executed by Koinon"
+    text: "Access to every host was approved."
+    usage:
+      inputTokens: 1500
+      cachedInputTokens: 1350
+      outputTokens: 12
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env all hosts"
+      toolResult: environment_request
+    text: I asked a person for access to every host. I go on once it is decided.
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1150
+      outputTokens: 16
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env all hosts"
+    toolCalls:
+      - name: environment_request
+        arguments:
+          kind: network
+          patterns: ["*"]
+          purpose: Research needs pages on many sites.
+    usage:
+      inputTokens: 1200
+      cachedInputTokens: 1100
+      outputTokens: 30
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env registry"
+      toolResult: environment_request
+    text: The pypi registry was applied.
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1150
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env registry"
+    toolCalls:
+      - name: environment_request
+        arguments:
+          kind: registry
+          preset: pypi
+          purpose: Install a Python package.
+    usage:
+      inputTokens: 1200
+      cachedInputTokens: 1100
+      outputTokens: 20
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+      toolResultContains: "env-no-route-ok"
+    text: The gateway has no route for that host.
+    usage:
+      inputTokens: 1400
+      cachedInputTokens: 1250
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+    toolCalls:
+      - name: bash
+        arguments:
+          command: |
+            python3 - <<'PY'
+            import ssl, subprocess, urllib.error, urllib.request
+            def cfg(pattern):
+                return subprocess.run(["git", "config", "--get-regexp", pattern], capture_output=True, text=True).stdout.splitlines()
+            lines = [l for l in cfg(r"^http\..*/egress/\.extraheader$") if "koinon-actor-placeholder" not in l]
+            if not lines:
+                raise SystemExit("no actor token in the git configuration")
+            key, header = lines[-1].split(" ", 1)
+            base = key[len("http."):-len(".extraheader")]
+            name, value = header.split(": ", 1)
+            ca = [l.split(" ", 1)[1] for l in cfg(r"sslcainfo$")]
+            ctx = ssl.create_default_context(cafile=ca[-1] if ca else None)
+            req = urllib.request.Request(base + "unrouted.example.test/x", headers={name: value})
+            try:
+                resp = urllib.request.urlopen(req, context=ctx, timeout=30)
+                code, refusal = resp.status, resp.headers.get("Koinon-Egress-Refusal")
+            except urllib.error.HTTPError as e:
+                code, refusal = e.code, e.headers.get("Koinon-Egress-Refusal")
+            print("status", code, "refusal", refusal)
+            if refusal == "no_route":
+                print("env-no-route-" + "ok")
+            PY
+          description: Ask the egress gateway for a host without a route
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1200
+      outputTokens: 40

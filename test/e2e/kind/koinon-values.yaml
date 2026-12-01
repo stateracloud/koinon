@@ -71,3 +71,8 @@ sandboxNetworkPolicy:
   enabled: true
 sandboxLimitRange:
   enabled: true
+
+# The agent environment story (test/e2e/environment_story_test.go, ADR 0129) asks for "*" through
+# environment_request, which a human then approves: the platform must enable "*" for that.
+agentEnvironment:
+  unrestrictedEnabled: true
