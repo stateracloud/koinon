@@ -5,10 +5,11 @@ package reconciler_test
 import (
 	"context"
 	"errors"
-	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"log/slog"
 	"sync/atomic"
 	"time"
+
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"

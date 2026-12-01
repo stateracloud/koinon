@@ -84,7 +84,7 @@ subst "$w/.github/workflows/ci.yml" "version: v2.15.0" "version: v2.15.1"
 expect_fail "golangci-lint input drift" "$w" "golangci-lint-action"
 
 w=$(fresh)
-subst "$w/.github/workflows/g2-kind.yml" "    steps:" "    env:
+subst "$w/.github/workflows/e2e-kind.yml" "    steps:" "    env:
       KIND_VERSION: v0.1.0
     steps:"
 expect_fail "a workflow env entry repeats a versions.env name" "$w" "KIND_VERSION is set outside"
@@ -106,7 +106,7 @@ printf 'go run mvdan.cc/gofumpt@v0.12.0 -l x\n' >"$w/hack/x.sh"
 expect_fail "a gofumpt version literal in a script" "$w" "literal govulncheck/gofumpt"
 
 w=$(fresh)
-subst "$w/.github/workflows/mirror-agentgateway-test-image.yml" '"github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}"' 'github.com/google/go-containerregistry/cmd/crane@v0.22.1'
+subst "$w/.github/workflows/release.yml" '"github.com/google/go-containerregistry/cmd/crane@${CRANE_VERSION}"' 'github.com/google/go-containerregistry/cmd/crane@v0.22.1'
 expect_fail "a crane version literal in a workflow" "$w" "literal govulncheck/gofumpt/crane"
 
 w=$(fresh)
@@ -131,7 +131,7 @@ printf '      - run: echo "${X_SHA256_AMD64} f" | sha256sum -c -\n' >>"$w/.githu
 expect_fail "sha256sum -c line with one space" "$w" "two spaces"
 
 w=$(fresh)
-printf '      - run: echo "${X_SHA256_AMD64}f" | sha256sum -c -\n' >>"$w/.github/workflows/g2-kind.yml"
+printf '      - run: echo "${X_SHA256_AMD64}f" | sha256sum -c -\n' >>"$w/.github/workflows/e2e-kind.yml"
 expect_fail "sha256sum -c line with no space" "$w" "two spaces"
 
 w=$(fresh)

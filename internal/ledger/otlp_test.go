@@ -31,10 +31,11 @@ import (
 // ledger itself imports none of it, see TestLedgerKnowsNoGatewayFields). The mapping is specified in
 // internal/gateway/usagewire.
 
-// fixture is one OTLP/HTTP export captured from agentgateway v1.6.0; see
-// testdata/agentgateway-v1.6.0-logs.config.yaml for how.
+// fixture is one OTLP/HTTP export in the wire form that usagewire reads, captured from agentgateway v1.6.0
+// before its removal (#1334); see internal/gateway/usagewire/testdata/agentgateway-v1.6.0-logs.config.yaml for
+// how. It stays as a fixed sample of the wire.
 func fixture() []byte {
-	b, err := os.ReadFile("../gateway/agentgateway/testdata/agentgateway-v1.6.0-logs.binpb")
+	b, err := os.ReadFile("../gateway/usagewire/testdata/agentgateway-v1.6.0-logs.binpb")
 	Expect(err).NotTo(HaveOccurred())
 	return b
 }

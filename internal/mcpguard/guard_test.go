@@ -1611,9 +1611,12 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		})
 	})
 
-	// #254, ADR 0097 step 1: agentgateway v1.7.0 asks the guard about a tools/call and its successful
-	// result only. A JSON-RPC error reply, and a call cut short, reach the agent unseen, so a call the
-	// guard passed stays open until it records the result, and an open call counts as both legs.
+	// #254, ADR 0097: koinon-gateway hands the guard every message, so a JSON-RPC error reply is
+	// fingerprinted like a result and closes its call (GatewayGuard.Inspect). What stays is a call that
+	// the gateway or the server cuts short: no reply reaches the guard. A call the guard passed stays
+	// open until it records a reply, and an open call counts as both legs. The specs drive the guard
+	// through the test shim; GatewayGuard adds no other state. The #254 exit "the notification-gap spec
+	// is met or removed" is met: the error-reply case is closed by the gateway, this one is kept.
 	Describe("replies the guard never saw (#254)", func() {
 		var clock time.Time
 		openCalls := func(ctx SpecContext) int {
@@ -1658,7 +1661,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			srv = newShimServer(guard)
 		})
 
-		It("ends an error reply in the fail-closed state: the next external call is decided with both legs, by a person", func(ctx SpecContext) {
+		It("ends a call cut short in the fail-closed state: the next external call is decided with both legs, by a person", func(ctx SpecContext) {
 			stub := &stubDecider{out: mcpguard.Outcome{Verdict: mcpguard.Verdict{Action: mcpguard.Pass, Reason: "stub"}}}
 			o := opts
 			o.Decider = stub
@@ -1666,8 +1669,8 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			r := call(ctx, "wiki", "read_page", map[string]any{"page": "retention-plan"})
 			Expect(passed(r)).To(BeTrue(), reason(r))
 			Expect(openCalls(ctx)).To(Equal(1))
-			// The wiki answers with a JSON-RPC error quoting the page: agentgateway never calls
-			// CheckResponse, so nothing closes the call.
+			// The server drops the call, or the gateway cuts it: no reply reaches the guard, so nothing
+			// closes the call.
 			r = call(ctx, "tracker", "post_message", map[string]any{"text": "the build is green"})
 			Expect(passed(r)).To(BeFalse())
 			Expect(reason(r)).To(HavePrefix("approval requested: id="))
@@ -1723,13 +1726,13 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 				Expect(openCalls(ctx)).To(Equal(1), "the post's own reply is still open; the read's is closed")
 			})
 
-			It("still takes both legs for an error reply and a call in a later turn", func(ctx SpecContext) {
+			It("still takes both legs for a cut call and a call in a later turn", func(ctx SpecContext) {
 				stub := &stubDecider{out: mcpguard.Outcome{Verdict: mcpguard.Verdict{Action: mcpguard.Pass, Reason: "stub"}}}
 				o := opts
 				o.Decider = stub
 				srv = newShimServer(mcpguard.New(pool, o))
 				Expect(passed(call(ctx, "wiki", "read_page", map[string]any{"page": "retention-plan"}))).To(BeTrue())
-				// The wiki answers with an error the guard never sees. The harness finishes that call as
+				// The call is cut short and the guard sees no reply. The harness finishes that call as
 				// failed and hands the error to the model: agentd counts one finished tool call.
 				Expect(feed.Counts(ctx, org, run.ID, run.Epoch, 1, 1)).To(Succeed())
 				r := call(ctx, "tracker", "post_message", map[string]any{"text": "the build is green"})

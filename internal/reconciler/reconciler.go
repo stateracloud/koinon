@@ -548,15 +548,6 @@ func (w *work) markDone() string {
 	return w.rej.msg
 }
 
-// setRejection stores the rejection message. It returns true when the work item is already done:
-// the caller records the message itself. Otherwise the item records it when it ends.
-func (w *work) setRejection(msg string) bool {
-	w.rej.mu.Lock()
-	defer w.rej.mu.Unlock()
-	w.rej.msg = msg
-	return w.rej.done
-}
-
 // names are the agent's object names: the recorded ones, and the GitHub ones derived from the
 // IDs (they are not recorded: agentd never needs them).
 func (w *work) names() execution.AgentNames {
@@ -2196,11 +2187,4 @@ func (r *Reconciler) recordMessage(ctx context.Context, w *work, err error) {
 	_, _ = r.q.SetAgentSandboxMessage(ctx, store.SetAgentSandboxMessageParams{
 		OrgID: w.org.ID, AgentID: w.agent.ID, Message: err.Error(),
 	})
-}
-
-func b2f(b bool) float64 {
-	if b {
-		return 1
-	}
-	return 0
 }

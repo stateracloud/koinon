@@ -1028,7 +1028,6 @@ var _ = Describe("Reconciler", func() {
 			Expect(sandboxRow(ctx, a.ID).Message).NotTo(ContainSubstring("waiting for koinon-gateway"))
 			Expect(osg.Calls("CreateSandbox")).To(Equal(1))
 		})
-
 	})
 
 	Describe("the leader lock (#573)", func() {

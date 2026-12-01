@@ -495,7 +495,6 @@ var _ = Describe("Provider delivery", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got.Serving.State).To(Equal(catalog.ServingNone))
 		})
-
 	})
 
 	Describe("a new key file still reaching the gateway", func() {

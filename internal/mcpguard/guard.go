@@ -80,7 +80,7 @@ type Options struct {
 	UnseenAfter time.Duration
 }
 
-// Guard is the MCP leak guard of ADR 0084 and ADR 0091, behind agentgateway's mcpGuardrails.
+// Guard is the MCP leak guard of ADR 0084 and ADR 0091, behind koinon-gateway (GatewayGuard).
 type Guard struct {
 	pool    *pgxpool.Pool
 	q       *store.Queries
