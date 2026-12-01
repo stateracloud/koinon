@@ -51,7 +51,7 @@ RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
 FROM ${UBUNTU_BASE} AS runtime
 ARG UBUNTU_SNAPSHOT
 COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-# git for the repository the agent works on, ca-certificates for TLS through the egress proxy. The
+# git for the repository the agent works on, ca-certificates for TLS through the OpenShell proxy. The
 # data tools: jq, sqlite3, poppler-utils (pdftotext, pdfinfo; GPL, shipped unmodified from Ubuntu
 # like git and bash), file, tree, unzip, zstd and xz-utils; python3 is the standard library only
 # (python-is-python3 adds `python`). No pip: the packages that carry it (python3-pip,
