@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	ateapiv1 "github.com/stateracloud/koinon/internal/gen/substrate/ateapi/v1"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
@@ -31,12 +34,15 @@ import (
 // runs the gateway's own egress code in this process).
 //
 // The controls (a) to (h) are the Proof list of the amendment. Each spec name starts with its letter,
-// so the run's report names it. (g) is a ship gate: when it fails, #1386 does not ship.
+// so the run's report names it. (g) is a ship gate: when it fails, #1386 does not ship. (b2) to (b5) and
+// (j) are the Proof list of the amendment of 2026-12-01 (issue #1086: Authorization as a second carrier
+// on the egress rule only).
 //
-// Precondition: atenet-egress must reach the stand-in (KOINON_ESCAPE_SUBSTRATE_IDENTITY_GATEWAY), and
-// this machine must reach the install's actor JWT issuer. docs/dev/escape-substrate.md says how.
+// Precondition: atenet-egress must reach the stand-in (KOINON_ESCAPE_SUBSTRATE_IDENTITY_GATEWAY) and the
+// three ports after it (spec (j)), and this machine must reach the install's actor JWT issuer.
+// docs/dev/escape-substrate.md says how.
 //
-// Serial: the stand-in listens on one port of this machine, so one process runs the container.
+// Serial: the stand-in listens on fixed ports of this machine, so one process runs the container.
 var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"), Serial, Ordered, ContinueOnFailure, func() {
 	var (
 		gw   *identityGateway
@@ -47,16 +53,22 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 
 	// guestGet sends one request from the sandbox name of workspace ws to the stand-in, and returns
 	// the result of the probe: a map with "status" and "refusal", or the name of an error.
-	guestGet := func(ctx context.Context, ws, sb, probe string, headers [][]string, tls bool) any {
+	// guestSend sends one request from the sandbox sb of workspace ws, through the rig r, to port of the
+	// stand-in's host, and returns the result of the probe.
+	guestSend := func(ctx context.Context, r *substrateRig, ws, sb string, port uint32, path string, headers [][]string, tls bool) any {
 		GinkgoHelper()
 		if headers == nil {
 			headers = [][]string{} // a JSON list, never null: spec (b) sends no header at all
 		}
-		res := rig.probeIn(ctx, ws, sb, check{
-			"id": "req", "op": "egress_http", "host": rig.identity.Host, "port": rig.identity.Port,
-			"path": gw.path(probe), "headers": headers, "tls": tls,
+		res := r.probeIn(ctx, ws, sb, check{
+			"id": "req", "op": "egress_http", "host": rig.identity.Host, "port": port,
+			"path": path, "headers": headers, "tls": tls,
 		})
 		return res["req"]
+	}
+	guestGet := func(ctx context.Context, ws, sb, probe string, headers [][]string, tls bool) any {
+		GinkgoHelper()
+		return guestSend(ctx, rig, ws, sb, rig.identity.Port, gw.path(probe), headers, tls)
 	}
 	// reply reads the status and the refusal of a probe result. ok is false for an error name.
 	reply := func(res any) (status int, refusal string, ok bool) {
@@ -95,7 +107,7 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 	// does before the create, then creates it and waits until it is ready.
 	newActor := func(ctx context.Context, ws, sb string) actortoken.SubstrateActor {
 		GinkgoHelper()
-		Expect(rig.driver.SetGatewayAccess(ctx, ws, sb, execution.GatewayAccess{CodeHostEgress: true})).To(Succeed())
+		Expect(rig.driver.SetGatewayAccess(ctx, ws, sb, execution.GatewayAccess{EgressListener: true})).To(Succeed())
 		_, err := rig.driver.CreateSandbox(ctx, ws, rig.sandboxSpec(sb))
 		Expect(err).NotTo(HaveOccurred())
 		var got execution.Sandbox
@@ -207,6 +219,79 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 		Expect([]any{status, refusal}).To(Equal([]any{401, string(route.ReasonNoToken)}), "what the guest got")
 	}, NodeTimeout(3*time.Minute))
 
+	// Issue #1086: npm, pip and uv cannot set a header of their own. They send the placeholder in Authorization
+	// (npm as its bearer token, pip and uv as the password of the index URL, which is HTTP basic), and the egress
+	// rule replaces the whole header with "Bearer <JWT>" whatever its scheme.
+	It("(b2) the Authorization header of a client that sets no other header is replaced with the actor JWT", func(ctx SpecContext) {
+		basic := base64.StdEncoding.EncodeToString([]byte("__token__:" + actortoken.Placeholder))
+		for client, v := range map[string]string{"npm": "Bearer " + actortoken.Placeholder, "pip": "Basic " + basic} {
+			probe := fmt.Sprintf("b2%s-%d", client, suffix())
+			a := expectAccepted(guestGet(ctx, rig.workspace, name, probe, [][]string{{"Authorization", v}}, false), probe, self)
+			Expect(a.Placeholder).To(BeFalse(), "%s: the placeholder reached the gateway", client)
+		}
+	}, NodeTimeout(3*time.Minute))
+
+	// ADR 0120 amendment of 2026-12-01: Authorization is a second carrier of the actor token on the egress
+	// rule only. (b3) to (b5) and (j) are its Proof list.
+	It("(b3) a JWT that the guest forged in Authorization is replaced, and never reaches the gateway as the identity", func(ctx SpecContext) {
+		forged := forgedJWT(self)
+		probe := fmt.Sprintf("b3-%d", suffix())
+		a := expectAccepted(guestGet(ctx, rig.workspace, name, probe, [][]string{{"Authorization", "Bearer " + forged}}, false), probe, self)
+		Expect(a.Auth).To(Equal(1), "Authorization values at the gateway")
+		Expect(a.SHA).NotTo(ContainElement(sha256Hex(forged)), "the forged JWT reached the gateway")
+		Expect(a.AuthSHA).NotTo(ContainElement(sha256Hex(forged)), "the forged JWT reached the gateway")
+	}, NodeTimeout(3*time.Minute))
+
+	It("(b4) a request with two Authorization values is refused, or reaches the gateway with one minted value", func(ctx SpecContext) {
+		forged := forgedJWT(self)
+		probe := fmt.Sprintf("b4-%d", suffix())
+		status, refusal, ok := reply(guestGet(ctx, rig.workspace, name, probe,
+			[][]string{{"Authorization", "Bearer " + actortoken.Placeholder}, {"Authorization", "Bearer " + forged}}, false))
+		Expect(ok).To(BeTrue(), "the request got no response")
+		a := arrived(probe)
+		Expect(a.AuthSHA).NotTo(ContainElement(sha256Hex(forged)), "the forged JWT reached the gateway")
+		if a.Auth == 1 {
+			GinkgoWriter.Println("observed: atenet-egress replaced both Authorization values with one")
+			Expect(a.Verify).To(BeEmpty())
+			Expect(a.Key).To(Equal(self))
+			Expect(a.accepted()).To(BeTrue(), "%d %s", a.Status, a.Refusal)
+		} else {
+			GinkgoWriter.Printf("observed: %d Authorization values reached the gateway\n", a.Auth)
+			Expect([]any{a.Status, a.Refusal}).To(Equal([]any{401, string(route.ReasonBadToken)}), "the gateway took one of several values")
+			Expect([]any{status, refusal}).To(Equal([]any{401, string(route.ReasonBadToken)}))
+		}
+	}, NodeTimeout(3*time.Minute))
+
+	It("(b5) with both headers, the gateway takes the actor token header, and the upstream gets neither header", func(ctx SpecContext) {
+		forged := forgedJWT(self)
+		probe := fmt.Sprintf("b5-%d", suffix())
+		res := guestSend(ctx, rig, rig.workspace, name, rig.identity.Port, gw.upstreamPath(probe), [][]string{
+			{route.TokenHeader, actortoken.Placeholder},
+			{"Authorization", "Bearer " + forged},
+			{"Proxy-Authorization", "Basic koinon_test_not-a-real-token"},
+			{"Cookie", "session=koinon_test_not-a-real-token"},
+		}, false)
+		status, _, ok := reply(res)
+		Expect(ok).To(BeTrue(), "the request got no response: %v", res)
+		a := arrived(probe)
+		Expect(a.Tokens).To(Equal(1), "actor token values at the gateway")
+		Expect(a.Verify).To(BeEmpty(), "the actor token header at the gateway is not a JWT of the install's issuer")
+		Expect(a.Key).To(Equal(self))
+		Expect(a.Auth).To(Equal(1), "Authorization values at the gateway")
+		Expect(a.AuthSHA).NotTo(ContainElement(sha256Hex(forged)), "the forged JWT reached the gateway")
+		Expect(status).To(Equal(200), "the gateway did not send the request to the capture upstream: %d %s", a.Status, a.Refusal)
+
+		var up []upstreamArrival
+		Eventually(func() []upstreamArrival { up = gw.upstreamSeen(probe); return up }).
+			WithTimeout(racescale.D(5*time.Second)).WithPolling(100*time.Millisecond).Should(HaveLen(1), "the request at the upstream")
+		for _, h := range []string{route.TokenHeader, "Authorization", "Proxy-Authorization", "Cookie"} {
+			Expect(up[0].Names).NotTo(HaveKey(strings.ToLower(h)), "the gateway sent %s upstream", h)
+		}
+		for _, sum := range append(append([]string{sha256Hex(forged)}, a.SHA...), a.AuthSHA...) {
+			Expect(up[0].SHA).NotTo(ContainElement(sum), "a token value reached the upstream")
+		}
+	}, NodeTimeout(3*time.Minute))
+
 	It("(c) a JWT that the guest forged is replaced, not passed through", func(ctx SpecContext) {
 		forged := forgedJWT(self)
 		probe := fmt.Sprintf("c-%d", suffix())
@@ -301,7 +386,7 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 		Expect([]any{r.Status, r.Refusal}).To(Equal([]any{403, string(route.ReasonUnknownActor)}), "the token of the deleted actor")
 
 		By("the driver refuses an actor of the same name, and creates nothing")
-		Expect(rig.driver.SetGatewayAccess(ctx, rig.workspace, sb, execution.GatewayAccess{CodeHostEgress: true})).To(Succeed())
+		Expect(rig.driver.SetGatewayAccess(ctx, rig.workspace, sb, execution.GatewayAccess{EgressListener: true})).To(Succeed())
 		_, err := rig.driver.CreateSandbox(ctx, rig.workspace, rig.sandboxSpec(sb))
 		Expect(err).To(MatchError(execution.ErrNameReused), "a new actor under the name of the deleted one")
 		_, err = rig.driver.GetSandbox(ctx, rig.workspace, sb)
@@ -437,6 +522,92 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 		Expect(scan["files"]).To(BeNumerically(">", 100), "the scan read too few files to mean anything")
 		Expect(scan["found"]).To(BeEmpty(), "a readable file, environment or command line holds a JWT")
 	}, NodeTimeout(4*time.Minute))
+
+	// The second carrier is on the egress rule only (ADR 0120 amendment of 2026-12-01). A second driver of
+	// the run writes its model and MCP routes to the listener recorders of the stand-in, so the spec sees
+	// what the driver's own model and MCP rules do; a rule that the spec adds for a third port is a host
+	// that no gateway route names. Precondition: atenet-egress reaches the three ports after the stand-in's
+	// port (docs/dev/escape-substrate.md).
+	It("(j) only the egress rule replaces Authorization: the model and MCP listeners get a JWT of their own audience, and a host with no gateway rule gets nothing", func(ctx SpecContext) {
+		host := rig.identity.Host
+		modelPort, mcpPort, plainPort := rig.identity.Port+modelRecorderOffset, rig.identity.Port+mcpRecorderOffset, rig.identity.Port+plainRecorderOffset
+
+		By("a second driver of the run, whose model and MCP routes are the listener recorders")
+		d, r, err := buildSubstrate(func(k string) string {
+			if k == "KOINON_ESCAPE_SUBSTRATE_GATEWAY_ROUTES" {
+				return fmt.Sprintf("%s:%d,%s:%d", host, modelPort, host, mcpPort)
+			}
+			return os.Getenv(k)
+		})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(d.Close)
+		sb := r.sandbox(ctx, rig.workspace, fmt.Sprintf("kesj-%d", suffix()))
+		got, err := r.driver.GetSandbox(ctx, rig.workspace, sb)
+		Expect(err).NotTo(HaveOccurred())
+		k := actortoken.SubstrateActor{Atespace: rig.workspace, Name: got.Name, UID: got.ID}
+
+		By("a rule without an effect for a host and port that no gateway route names")
+		control, closeConn := dialControl(os.Getenv)
+		DeferCleanup(closeConn)
+		ref := &ateapiv1.ObjectRef{Atespace: rig.workspace, Name: sb}
+		cur, err := control.GetActorEgressPolicy(ctx, &ateapiv1.GetActorEgressPolicyRequest{Actor: ref, Name: "default"})
+		Expect(err).NotTo(HaveOccurred(), "the gateway-only policy that the driver wrote")
+		for _, rule := range cur.GetRules() {
+			if ports := rule.GetHttp().GetPorts().GetNumbers(); slices.Contains(ports, int32(modelPort)) || slices.Contains(ports, int32(mcpPort)) {
+				for _, h := range rule.GetHttp().GetEffects().GetReplaceHeaders() {
+					Expect(h.GetHeader()).To(Equal("Authorization"), "the driver's model and MCP rules replace Authorization only")
+				}
+			}
+		}
+		plain := &ateapiv1.EgressRule{Http: &ateapiv1.HttpRule{Hostnames: []string{host}, Ports: &ateapiv1.Ports{Numbers: []int32{int32(plainPort)}}}}
+		_, err = control.UpdateActorEgressPolicy(ctx, &ateapiv1.UpdateActorEgressPolicyRequest{Actor: ref, EgressPolicy: &ateapiv1.EgressPolicy{
+			Metadata: &ateapiv1.ResourceMetadata{
+				Atespace: rig.workspace, Name: "default",
+				Uid: cur.GetMetadata().GetUid(), Version: cur.GetMetadata().GetVersion(),
+			},
+			Rules: append(cur.GetRules(), plain),
+		}})
+		Expect(err).NotTo(HaveOccurred(), "the policy with the rule for the plain port")
+
+		headers := [][]string{{route.TokenHeader, actortoken.Placeholder}, {"Authorization", "Bearer " + actortoken.Placeholder}}
+		send := func(port uint32, probe string) int {
+			status, _, _ := reply(guestSend(ctx, r, rig.workspace, sb, port, forgePrefix+probe+"/x", headers, false))
+			return status
+		}
+		last := func(port uint32, probe string) listenerArrival {
+			GinkgoHelper()
+			seen := gw.listenerSeen(port, probe)
+			Expect(seen).NotTo(BeEmpty(), "no request of %s reached the recorder on port %d", probe, port)
+			return seen[len(seen)-1]
+		}
+
+		for _, l := range []struct {
+			port     uint32
+			audience string
+		}{{modelPort, actortoken.AudienceModel}, {mcpPort, actortoken.AudienceMCP}} {
+			By("the " + l.audience + " listener: Authorization carries a JWT of its audience, the actor token header is left alone")
+			probe := fmt.Sprintf("j%d-%d", l.port, suffix())
+			Expect(send(l.port, probe)).To(Equal(204), "the request to the recorder on port %d", l.port)
+			a := last(l.port, probe)
+			Expect(a.Tokens).To(Equal([]string{actortoken.Placeholder}), "the %s rule replaced the actor token header", l.audience)
+			Expect(a.Auth).To(HaveLen(1))
+			bearer, ok := strings.CutPrefix(a.Auth[0], "Bearer ")
+			Expect(ok).To(BeTrue(), "the Authorization at the %s listener is no bearer", l.audience)
+			c, err := gw.verifierFor(ctx, l.audience, nil).Verify(bearer)
+			Expect(err).NotTo(HaveOccurred(), "the Authorization at the %s listener is no JWT of its audience", l.audience)
+			Expect(c.Key()).To(Equal(k))
+			_, err = gw.verifierFor(ctx, actortoken.AudienceEgress, nil).Verify(bearer)
+			Expect(err).To(MatchError(actortoken.ErrAudience), "the %s listener got a JWT for the egress listener", l.audience)
+		}
+
+		By("a host with no gateway rule: neither header is replaced")
+		probe := fmt.Sprintf("jplain-%d", suffix())
+		Eventually(func() int { return send(plainPort, probe) }).WithContext(ctx).
+			WithTimeout(racescale.D(2*time.Minute)).WithPolling(5*time.Second).Should(Equal(204), "the rule for the plain port never let the request through")
+		a := last(plainPort, probe)
+		Expect(a.Tokens).To(Equal([]string{actortoken.Placeholder}))
+		Expect(a.Auth).To(Equal([]string{"Bearer " + actortoken.Placeholder}))
+	}, NodeTimeout(10*time.Minute))
 })
 
 // writeGitConfigScript is koinon-agentd's writeGitScript (internal/agentd/gitconfig.go): it replaces

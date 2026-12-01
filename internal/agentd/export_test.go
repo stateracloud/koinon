@@ -188,3 +188,6 @@ func IsRequeued(err error) bool {
 func (l *sweepLocks) With(ctx context.Context, agent pgtype.UUID, fn func(pgx.Tx) error) error {
 	return l.with(ctx, agent, fn)
 }
+
+// WriteNPMScript exposes the script that writes npm's configuration to the external test package.
+const WriteNPMScript = writeNPMScript

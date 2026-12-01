@@ -204,6 +204,25 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Expect(logs.String()).NotTo(ContainSubstring("koinon_test_not-a-real-token"))
 		})
 
+		// Issue #1086, ADR 0120 amendment of 2026-12-01: on the egress rule both headers carry a real JWT. The
+		// token header wins, and neither header goes upstream.
+		It("takes the actor token header over a real JWT in Authorization, and sends neither upstream", func() {
+			tok := token(minter, acme)
+			other := token(minter, actortoken.Actor{Org: "globex", Agent: "builder", Run: "run-9"})
+			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs", tok,
+				http.Header{"Authorization": {"Bearer " + other}})
+			Expect(resp.StatusCode).To(Equal(http.StatusOK), "globex has no route here: the Authorization JWT was not the identity")
+			Expect(upstreamCalls()).To(HaveLen(1))
+			h := upstreamCalls()[0].Header
+			for _, k := range []string{route.TokenHeader, "Authorization"} {
+				Expect(h.Values(k)).To(BeEmpty(), k)
+			}
+			for _, v := range h {
+				Expect(v).NotTo(ContainElement(ContainSubstring(tok)))
+				Expect(v).NotTo(ContainElement(ContainSubstring(other)))
+			}
+		})
+
 		It("rewrites a redirect to the gateway form and does not follow it", func() {
 			answer = func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Location", "https://CDN.example.test/blob/x?sig=1")
@@ -269,10 +288,29 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Entry("garbage", func() string { return "not.a.token" }, "bad_token"),
 		)
 
-		It("refuses a token in the Authorization header: only the actor token header counts", func() {
+		// Issue #1086: npm, pip and uv send the actor token as the bearer of Authorization, where the egress
+		// layer puts it. The gateway never sends that header upstream (see "never sends the actor token").
+		It("takes a token from the Authorization bearer when the actor token header is absent", func() {
 			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs", "",
 				http.Header{"Authorization": {"Bearer " + token(minter, acme)}})
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+			Expect(upstreamCalls()[0].Header.Get("Authorization")).To(BeEmpty(), "the token never goes upstream")
+		})
+
+		It("refuses a bad token in the Authorization bearer", func() {
+			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs", "",
+				http.Header{"Authorization": {"Bearer not.a.token"}})
 			Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
+			Expect(upstreamCalls()).To(BeEmpty())
+		})
+
+		It("refuses two Authorization values when the actor token header is absent: it chooses neither", func() {
+			tok := token(minter, acme)
+			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs", "",
+				http.Header{"Authorization": {"Bearer " + tok, "Bearer " + tok}})
+			Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
+			Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal("bad_token"))
 			Expect(upstreamCalls()).To(BeEmpty())
 		})
 	})

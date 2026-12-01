@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/templates"
 )
 
@@ -38,6 +39,14 @@ var _ = Describe("Harness settings", func() {
 		for _, t := range ts {
 			Expect(agentconfig.FromTemplate(t, t.Hash).Harness.PluginInstalls).To(BeFalse(), t.Metadata.ID)
 		}
+	})
+
+	It("turns plugin installs on only for a harness with the option", func() {
+		on := agentconfig.Config{}
+		on.Harness.PluginInstalls = true
+		Expect(on.PluginInstallsOn(harness.OpenCode)).To(BeTrue())
+		Expect(agentconfig.Config{}.PluginInstallsOn(harness.OpenCode)).To(BeFalse())
+		Expect(on.PluginInstallsOn("no-such-harness")).To(BeFalse())
 	})
 })
 

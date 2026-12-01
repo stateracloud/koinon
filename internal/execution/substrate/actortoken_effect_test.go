@@ -22,12 +22,12 @@ import (
 var _ = Describe("the actor token effect of the gateway rules", func() {
 	const gw, gwPort, egressPort = fakeate.GatewayHost, fakeate.GatewayPort, fakeate.EgressPort
 	const mcpHost = "mcp.koinon.svc.cluster.local"
-	grant := execution.GatewayAccess{CodeHostEgress: true}
+	grant := execution.GatewayAccess{EgressListener: true}
 
 	jwtOf := func(c *fakeate.Cluster, host string, port uint32) *ateapiv1.CredentialHeader {
 		GinkgoHelper()
 		hdrs := c.EgressEffects(ws, "a", host, port).GetReplaceHeaders()
-		Expect(hdrs).To(HaveLen(1))
+		Expect(hdrs).NotTo(BeEmpty())
 		Expect(hdrs[0].GetCredentialUri()).To(BeEmpty())
 		Expect(hdrs[0].GetActorJwt().GetExpirationSeconds()).To(Equal(int64(900)))
 		return hdrs[0]
@@ -67,8 +67,29 @@ var _ = Describe("the actor token effect of the gateway rules", func() {
 		Expect(e.GetHeader()).To(Equal("Koinon-Actor-Token"))
 		Expect(e.GetPrefix()).To(BeEmpty())
 		Expect(e.GetActorJwt().GetAudiences()).To(Equal([]string{"koinon-gateway-egress"}))
+		Expect(c.EgressEffects(ws, "a", gw, gwPort).GetReplaceHeaders()).To(HaveLen(1), "the model listener has one header")
+		Expect(c.EgressEffects(ws, "a", mcpHost, 8080).GetReplaceHeaders()).To(HaveLen(1), "the MCP listener has one header")
 
 		Expect(c.EgressEffects(ws, "a", "github.com", 443)).To(BeNil())
+	})
+
+	// Issue #1086: npm, pip and uv cannot set a header of their own, so the egress rule also replaces
+	// Authorization (npm's _authToken, the password of a pip or uv index URL) with the JWT of the same audience.
+	It("also replaces Authorization on the egress listener only, for clients that cannot set a header", func(ctx SpecContext) {
+		d, c := newDriver()
+		Expect(d.SetGatewayAccess(ctx, ws, "a", grant)).To(Succeed())
+		ready(ctx, d, "a")
+		hdrs := c.EgressEffects(ws, "a", gw, egressPort).GetReplaceHeaders()
+		Expect(hdrs).To(HaveLen(2))
+		Expect(hdrs[0].GetHeader()).To(Equal("Koinon-Actor-Token"))
+		Expect(hdrs[1].GetHeader()).To(Equal("Authorization"))
+		Expect(hdrs[1].GetPrefix()).To(Equal("Bearer "))
+		Expect(hdrs[1].GetCredentialUri()).To(BeEmpty())
+		Expect(hdrs[1].GetActorJwt().GetAudiences()).To(Equal([]string{"koinon-gateway-egress"}), "the audience of the egress listener only")
+		Expect(hdrs[1].GetActorJwt().GetExpirationSeconds()).To(Equal(int64(900)))
+		Expect(substrate.ValidateGatewayRoutes([]substrate.GatewayRoute{substrate.ModelRoute(gw, gwPort)},
+			&substrate.GatewayRoute{Host: gw, Port: egressPort, Header: "authorization", Audience: substrate.AudienceEgress, AlsoAuthorization: true})).
+			To(MatchError(ContainSubstring("Authorization is already its header")))
 	})
 
 	It("gives an actor without a code-host grant no egress rule, and the model rule its effect", func(ctx SpecContext) {
@@ -133,12 +154,14 @@ var _ = Describe("the driver refuses the actor token effect on any other rule", 
 	egress := substrate.EgressRoute(fakeate.GatewayHost, fakeate.EgressPort)
 	routes := []substrate.GatewayRoute{model, egress}
 	jwt := func(r substrate.GatewayRoute) *ateapiv1.HttpRuleEffects {
-		return &ateapiv1.HttpRuleEffects{ReplaceHeaders: []*ateapiv1.CredentialHeader{{
-			Header: r.Header, Prefix: r.Prefix,
-			ActorJwt: &ateapiv1.ActorJwtSource{
-				Audiences: []string{r.Audience}, ExpirationSeconds: substrate.ActorTokenLifetimeSeconds,
-			},
-		}}}
+		src := func() *ateapiv1.ActorJwtSource {
+			return &ateapiv1.ActorJwtSource{Audiences: []string{r.Audience}, ExpirationSeconds: substrate.ActorTokenLifetimeSeconds}
+		}
+		hs := []*ateapiv1.CredentialHeader{{Header: r.Header, Prefix: r.Prefix, ActorJwt: src()}}
+		if r.AlsoAuthorization {
+			hs = append(hs, &ateapiv1.CredentialHeader{Header: "Authorization", Prefix: "Bearer ", ActorJwt: src()})
+		}
+		return &ateapiv1.HttpRuleEffects{ReplaceHeaders: hs}
 	}
 	httpRule := func(host string, port int32, fx *ateapiv1.HttpRuleEffects) *ateapiv1.EgressRule {
 		return &ateapiv1.EgressRule{Http: &ateapiv1.HttpRule{
@@ -170,6 +193,9 @@ var _ = Describe("the driver refuses the actor token effect on any other rule", 
 		Entry("the effect on another host", []*ateapiv1.EgressRule{httpRule("forge.example.test", 80, jwt(model))}, routes),
 		Entry("the egress audience on the model listener", []*ateapiv1.EgressRule{httpRule(fakeate.GatewayHost, gwPort, jwt(swapped(model, substrate.AudienceEgress)))}, routes),
 		Entry("the model audience on the egress listener", []*ateapiv1.EgressRule{httpRule(fakeate.GatewayHost, egPort, jwt(swapped(egress, substrate.AudienceModel)))}, routes),
+		Entry("the egress listener without its Authorization effect", []*ateapiv1.EgressRule{httpRule(fakeate.GatewayHost, egPort, jwt(substrate.GatewayRoute{
+			Header: substrate.ActorTokenHeader, Audience: substrate.AudienceEgress,
+		}))}, routes),
 		Entry("the Ed25519 audience", []*ateapiv1.EgressRule{httpRule(fakeate.GatewayHost, egPort, jwt(swapped(egress, "koinon-gateway")))}, routes),
 		Entry("the egress header on the model listener", []*ateapiv1.EgressRule{httpRule(fakeate.GatewayHost, gwPort, jwt(substrate.GatewayRoute{
 			Header: substrate.ActorTokenHeader, Audience: substrate.AudienceModel,
@@ -188,7 +214,7 @@ var _ = Describe("the driver refuses the actor token effect on any other rule", 
 
 	It("does not write a policy that breaks the rule", func(ctx SpecContext) {
 		d, c := newDriver()
-		Expect(d.SetGatewayAccess(ctx, ws, "a", execution.GatewayAccess{CodeHostEgress: true})).To(Succeed())
+		Expect(d.SetGatewayAccess(ctx, ws, "a", execution.GatewayAccess{EgressListener: true})).To(Succeed())
 		ready(ctx, d, "a")
 		for _, r := range c.EgressPolicy(ws, "a").GetRules() {
 			Expect(r.GetHttps()).To(BeNil(), "the driver writes no https rule")

@@ -84,22 +84,29 @@ Set these:
 
 The stand-in is the gateway's own egress code (`egress.New`, the Substrate verifier and identifier), served
 by the test process. The installed gateway cannot do this work: it knows only the actors in Koinon's State,
-and the rig's sandboxes are not in it. The stand-in has its own State, which the specs fill. Its one route
+and the rig's sandboxes are not in it. The stand-in has its own State, which the specs fill. Its main route
 is a forge route that never connects, so an accepted identity gets `502` with
-`Koinon-Egress-Refusal: upstream_error`, and a refused one gets the refusal of the gate.
+`Koinon-Egress-Refusal: upstream_error`, and a refused one gets the refusal of the gate. Its second route
+goes to a capture upstream in the test process, so spec (b5) sees which headers the gateway sends on.
+
+Spec (j) also listens on the three ports after the stand-in's port (port + 1, + 2 and + 3). A second driver
+of the run writes its model and MCP routes to the first two, and the spec adds a rule without an effect for
+the third. So the spec sees what the driver's own model and MCP rules do, and what a host with no gateway rule
+gets (ADR 0120, amendment of 2026-12-01).
 
 Before you run the suite:
 
 1. Give the test machine a DNS name that the cluster resolves, for example `10-0-0-5.sslip.io` for
-   `10.0.0.5`. Set `KOINON_ESCAPE_SUBSTRATE_IDENTITY_GATEWAY` to that name and a free port.
-2. Let atenet-egress connect to that address: add it to `workerNetworkPolicy.extraEgress`, or run the rig
-   with the chart policies off.
+   `10.0.0.5`. Set `KOINON_ESCAPE_SUBSTRATE_IDENTITY_GATEWAY` to that name and a free port. The next three
+   ports must be free too.
+2. Let atenet-egress connect to that address and the next three ports: add them to
+   `workerNetworkPolicy.extraEgress`, or run the rig with the chart policies off.
 3. Make sure that the test machine reaches the issuer. A port-forward alone is not enough: the issuer name (for
    example `idp.ate-system.svc`) does not resolve on the test machine. Start the port-forward to the issuer
    Service and set `KOINON_ESCAPE_SUBSTRATE_ACTOR_JWT_ISSUER_ADDR=127.0.0.1:443` (the forwarded port). Do not edit
    `/etc/hosts`. The issuer certificate must still be valid for the issuer name.
 
-The specs run in one process (`Serial`), because the stand-in listens on one port.
+The specs run in one process (`Serial`), because the stand-in listens on fixed ports.
 
 ### Precondition of the egress gateway spec
 
@@ -170,6 +177,10 @@ no cluster.
 - The guest holds no actor token and no signing key. atenet-egress adds the actor's JWT outside the guest,
   replaces a value that the guest sends, ignores forwarded-identity headers, and adds nothing through TLS. A
   token of a deleted actor gets `403`.
+- `Authorization` is a second carrier of the actor token on the egress rule only (issue #1086). A forged JWT in
+  it is replaced, two values are refused or become one minted value, the token header wins when both are
+  present, and the upstream gets neither. The model and MCP rules put a JWT of their own audience in
+  `Authorization` and leave the token header alone. A host with no gateway rule gets neither header replaced.
 - No capabilities, `no_new_privs` and a seccomp filter. Privileged syscalls fail.
 - On the gVisor tiers, the agent runs as the sandbox user: the real, effective and saved uid and gid
   (`getresuid`, `getresgid`) are 10001, and the supplementary groups are empty (issue #1387). The agent cannot open
