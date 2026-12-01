@@ -743,19 +743,21 @@ harnesses:
       tag: ""
       digest: ""
 
-# Pre-pull the harness images on the nodes that run Kata sandboxes (plan item LT1, practice B6), so
+# Pre-pull the harness images on the nodes that run sandboxes (plan item LT1, practice B6), so
 # a sandbox start does not wait for an image pull. A DaemonSet whose init containers each run one
 # harness image (the image and its pull secrets are rewritten like every other image) and exit, then
 # a pause container keeps the pod, and so the pulled images' reference, on the node. It runs in the
 # release namespace with the default runtime class, never in a sandbox namespace, and weakens
-# nothing in ADR 0045: sandboxes still run under the kata runtime class and the admission policy.
-# Koinon does not place sandbox pods (the Agent Sandbox controller does, on the runtime class's
-# own node selector), so this cannot prefer nodes for sandboxes; it makes the nodes they land on
-# warm. Turn it on once the Kata nodes carry a label to select them by.
+# nothing in the isolation tiers: sandboxes still run under the configured isolation tier (ADR 0075,
+# ADR 0120). Koinon does not choose the node for a sandbox (the Substrate worker pool and the
+# runtime class node selector do), so this cannot prefer nodes for sandboxes; it makes the nodes
+# they land on warm. Turn it on once the nodes that can run the configured isolation tier carry a
+# label to select them by.
 harnessPrepull:
   enabled: false
-  # Selects the Kata nodes, for example katacontainers.io/kata-runtime: "true" (kata-deploy's
-  # label). Required when enabled: without it the images would be pulled onto every node.
+  # Selects the nodes that can run the configured isolation tier, for example
+  # katacontainers.io/kata-runtime: "true" (kata-deploy's label) for Kata, or the label of the
+  # gVisor nodes. Required when enabled: without it the images would be pulled onto every node.
   nodeSelector: {}
   tolerations: []
   # Keeps the pod alive after its init containers have pulled the images.
