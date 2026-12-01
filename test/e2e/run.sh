@@ -73,6 +73,10 @@ CLUSTER=${CLUSTER:-koinon-e1}
 CTX="kind-${CLUSTER}"
 NS=koinon
 FAKES=koinon-e2e-fakes
+# The fake public host of the agent environment stories (kind/fakes.yaml): a TEST-NET-3 address (RFC 5737) and a
+# name under the reserved .example domain. environment_story_test.go names the same host.
+FAKE_PUBLIC_HOST=public.koinon-e2e.example
+FAKE_PUBLIC_IP=203.0.113.10
 KEEP=${KEEP:-0}
 SUITE=${SUITE:-go}
 case "$SUITE" in go | web) ;; *) echo "SUITE must be go or web" >&2; exit 2 ;; esac
@@ -165,7 +169,7 @@ diagnostics() {
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=model-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-model-gateway.log" 2>&1 || true
   # The key-admin Jobs (the KEK's and the gateway recipient key's): they print key IDs and states, never a key.
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=key-admin --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/key-admin-jobs.log" 2>&1 || true
-  for c in fakemodel fakegithub fakemcp fakegitea; do
+  for c in fakemodel fakegithub fakemcp fakegitea fakepublic; do
     "${K[@]}" -n "$FAKES" logs "deploy/$c" --tail=-1 >"$d/$c.log" 2>&1 || true
   done
   # Substrate: its control plane and the worker pools (the worker namespace is the chart's default, ate-workers).
@@ -279,9 +283,9 @@ step "fakes ($FAKES)"
 # the Gitea connection names the CA, and the install's gateway.mcp.koinon.egress.caBundle gets it below.
 FAKETLS="$OUT/faketls"
 (cd "$root" && go run ./cmd/koinon-faketls -dir "$FAKETLS" \
-  -hosts "fakemcp.$FAKES.svc,fakemcp.$FAKES.svc.cluster.local,fakemcp.$FAKES,fakemcp,fakegitea.$FAKES.svc,fakegitea.$FAKES.svc.cluster.local,localhost,127.0.0.1")
+  -hosts "fakemcp.$FAKES.svc,fakemcp.$FAKES.svc.cluster.local,fakemcp.$FAKES,fakemcp,fakegitea.$FAKES.svc,fakegitea.$FAKES.svc.cluster.local,$FAKE_PUBLIC_HOST,localhost,127.0.0.1")
 "${K[@]}" get ns "$FAKES" >/dev/null 2>&1 || "${K[@]}" create ns "$FAKES"
-for tls in fakemcp-tls fakegitea-tls; do
+for tls in fakemcp-tls fakegitea-tls fakepublic-tls; do
   "${K[@]}" -n "$FAKES" create secret generic "$tls" --from-file=tls.crt="$FAKETLS/tls.crt" --from-file=tls.key="$FAKETLS/tls.key" \
     --dry-run=client -o yaml | "${K[@]}" apply -f -
 done
@@ -289,8 +293,22 @@ done
 # drill fills the same line with the same function (test/e2e/kindvalues, #1487).
 (cd "$root" && go run ./test/e2e/kindvalues/fill-egress-ca -values "$OUT/quickstart/values.yaml" -ca "$FAKETLS/ca.crt")
 sed "s#localhost:5001#$IMAGE_REPO#g" "$here/kind/fakes.yaml" | "${K[@]}" apply -f -
-"${K[@]}" -n "$FAKES" rollout restart deploy/fakemodel deploy/fakegithub deploy/fakemcp deploy/fakegitea >/dev/null
-"${K[@]}" -n "$FAKES" rollout status deploy/fakemodel deploy/fakegithub deploy/fakemcp deploy/fakegitea --timeout=120s
+"${K[@]}" -n "$FAKES" rollout restart deploy/fakemodel deploy/fakegithub deploy/fakemcp deploy/fakegitea deploy/fakepublic >/dev/null
+"${K[@]}" -n "$FAKES" rollout status deploy/fakemodel deploy/fakegithub deploy/fakemcp deploy/fakegitea deploy/fakepublic --timeout=120s
+# The fake public host (fakes.yaml): its name resolves in the cluster to the Service's external IP, an address
+# outside every range that the gateway's URL policy refuses (agent environment stories, ADR 0129). A hosts block in
+# the CoreDNS configuration, applied once; the restart makes it take effect now and not at the next reload.
+corefile=$("${K[@]}" -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')
+if [[ $corefile != *"$FAKE_PUBLIC_HOST"* ]]; then
+  corefile=${corefile/ready/ready
+    hosts {
+       $FAKE_PUBLIC_IP $FAKE_PUBLIC_HOST
+       fallthrough
+    }}
+  "${K[@]}" -n kube-system create configmap coredns --from-literal=Corefile="$corefile" --dry-run=client -o yaml | "${K[@]}" apply -f -
+  "${K[@]}" -n kube-system rollout restart deploy/coredns >/dev/null
+  "${K[@]}" -n kube-system rollout status deploy/coredns --timeout=120s
+fi
 done_step "Fakes deployed"
 
 # The quickstart blocks (test/e2e/commands/quickstart.e1), as the docs show them. The Go suite declares the model

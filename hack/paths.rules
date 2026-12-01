@@ -361,6 +361,7 @@ e2e-binary - ./cmd/koinon-gateway
 e2e-binary - ./cmd/koinon-fakemodel
 e2e-binary - ./cmd/koinon-fakegithub
 e2e-binary - ./cmd/koinon-fakegitea
+e2e-binary - ./cmd/koinon-fakepublic
 e2e-binary - ./cmd/koinon-fakemcp
 # run.sh runs this one with `go run` (per-run fake TLS material), not ko: it is still an e2e input.
 e2e-binary - ./cmd/koinon-faketls

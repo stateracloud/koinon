@@ -29,17 +29,17 @@ const storiesEnvModel = "stories-env"
 
 // The agent environment on the kind install (ADR 0129, issue #616).
 //
-// E1 to E3 are the operator's side, against the real API server and database. E4 to E6 are the agent's side,
-// with the fake model (test/fakemodel/scripts/stories-env.yaml): a preset that a Default-level agent gets with
-// no human, a request for "*" that waits for a person and becomes active once approved, and a host without a
-// route that the egress gateway refuses (E5, pending on OpenShell: see the spec).
+// E1 to E3 are the operator's side, against the real API server and database. E4 to E8 are the agent's side,
+// on Agent Substrate with the fake model (test/fakemodel/scripts/stories-env.yaml): a preset that a
+// Default-level agent gets with no human, a host without a route that the egress gateway refuses, a request
+// for "*" that waits for a person and becomes active once approved, a page of a public host through "*", and a
+// package from an index through the gateway's index link rewrite. The agent's own HTTP client reaches the
+// gateway at KOINON_EGRESS_URL with the header KOINON_EGRESS_HEADER (the public placeholder that the egress
+// layer outside the guest replaces with the actor's token). The public host is cmd/koinon-fakepublic, at an
+// external IP outside every range that the URL policy of a "*" route refuses (kind/fakes.yaml).
 //
-// Not on kind (ADR 0129 decision 14, open): a page fetched through "*", a pip install through the gateway and
-// the replay of a restored sandbox. Those clients send no actor token on OpenShell, the driver of this suite,
-// so the gateway refuses them with no_token; and a "*" route dials with a URL policy that refuses every
-// in-cluster address, so a fake public host in the cluster cannot stand in for the internet. The gateway's
-// part of those paths is covered by internal/gateway/egress (index link rewrite, pattern routes, block routes)
-// and the replay by internal/agentd.
+// Not here: a real pip install (the harness image has no pip, and pip sends no actor token header: ADR 0129
+// decision 14), and the replay of a restored sandbox (home_restore_test.go restores one).
 var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), func() {
 	var (
 		c     *e2eclient.Client
@@ -159,11 +159,9 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		Expect(pypi.GetApprovalId()).To(BeEmpty(), "no human step")
 	})
 
-	// Pending on OpenShell (ADR 0129 decision 14, open): the sandbox reaches the egress gateway only with a
-	// GitHub read grant and only from git and the harness (reconciler.go, EgressRule), and only git carries
-	// the actor token. A non-git client of an agent without a code host gets a connection error before the
-	// gateway decides. The kind run of 2026-12-01 observed exactly that ("the gateway could not be reached").
-	PIt("E5. refuses a host without a route at the egress gateway (no_route, or no_token while the agent has no identity)", func(ctx SpecContext) {
+	// The agent has no code host: its sandbox reaches the egress listener because it has environment routes
+	// (the pypi preset of E4; reconciler.go, GatewayAccess).
+	It("E5. refuses a host without a route at the egress gateway with no_route", func(ctx SpecContext) {
 		// Before E6: with "*" active the host would have a route.
 		t, run := task(ctx, "Env no route", "env no route: reach a host that was never granted")
 		awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
@@ -203,5 +201,19 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		}).WithContext(ctx).WithTimeout(racescale.D(time.Minute)).WithPolling(time.Second).Should(Succeed())
 		done := awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
 		Expect(done.GetId()).To(Equal(run), "the same run resumed")
+	})
+
+	// After E6: "*" is active, so the fake public host has a route; the route dials with the URL policy that
+	// has no allowed internal hosts (ADR 0129 decision 2), which the host's external IP passes.
+	It("E7. fetches a page of a public host through *", func(ctx SpecContext) {
+		t, run := task(ctx, "Env public page", "env public page: read the page of the public host")
+		awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
+		Expect(agentReplies(ctx, c, org, t)).To(ContainElement(ContainSubstring("The public page was fetched through the gateway")))
+	})
+
+	It("E8. installs a package from an index whose links the gateway rewrites to its own form", func(ctx SpecContext) {
+		t, run := task(ctx, "Env index install", "env index install: install the koinon-e2e-hello package")
+		awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
+		Expect(agentReplies(ctx, c, org, t)).To(ContainElement(ContainSubstring("The package was installed through the rewritten index")))
 	})
 })

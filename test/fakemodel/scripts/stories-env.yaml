@@ -5,12 +5,20 @@
 # the first turn whose `when` holds answers the request (see repo-helper.yaml).
 #   - "env registry": the agent asks for the pypi preset with environment_request; at the default level it
 #     is applied at once, with no human.
+#   - "env no route": the agent's shell asks the egress gateway for a host that has no route. It reaches the
+#     gateway at KOINON_EGRESS_URL with the header KOINON_EGRESS_HEADER (the public placeholder, which the
+#     egress layer outside the guest replaces with the actor's token; internal/agentd/environment.go), and
+#     expects the refusal no_route.
 #   - "env all hosts": the agent asks for "*"; that always waits for a human, so the run parks. The resumed
 #     run's prompt carries "approved and executed by Koinon" (internal/agentd/park.go).
-#   - "env no route": the agent's shell asks the egress gateway for a host that has no route. It sends the
-#     actor token that git uses when the agent has one (on OpenShell only an agent with a code host does,
-#     ADR 0120 interim) and never prints it. The marker needs no_route with an identity and no_token without
-#     one (ADR 0129 decision 14, open).
+#   - "env public page": with "*" active, the agent fetches a page of the fake public host
+#     (cmd/koinon-fakepublic) through the gateway.
+#   - "env index install": with "*" active, the agent does what pip does with an index URL through the gateway:
+#     it reads the project page of the fake index, follows the wheel link as the page gives it, and imports the
+#     module from the wheel. The link on the fake index is an absolute https URL of the fake host, which the
+#     sandbox cannot reach: the download works only when the gateway rewrote the link to its own form.
+#     The harness image has no pip (harnesses/opencode/Dockerfile), and pip cannot send the actor token header.
+# The success markers are built at run time ("..." + "..."), so a command's text never holds one.
 model: stories-env
 turns:
   - when:
@@ -73,6 +81,7 @@ turns:
       inputTokens: 1200
       cachedInputTokens: 1100
       outputTokens: 20
+  # The refusal of a host without a route, and a diagnosis for the e2e failure message when it does not come.
   - when:
       systemContains: "# Web researcher"
       userContains: "env no route"
@@ -83,27 +92,15 @@ turns:
       inputTokens: 1400
       cachedInputTokens: 1250
       outputTokens: 10
-  # A diagnosis for the e2e failure message: the check did not print the marker because the sandbox has no PIP_INDEX_URL.
   - when:
       systemContains: "# Web researcher"
       userContains: "env no route"
       toolResult: bash
       toolResultContains: "KeyError"
-    text: "Diagnosis: the sandbox has no PIP_INDEX_URL."
+    text: "Diagnosis: the sandbox has no KOINON_EGRESS_URL."
     usage:
       inputTokens: 1400
       outputTokens: 10
-  # A diagnosis for the e2e failure message: the check did not print the marker because TLS to the gateway failed.
-  - when:
-      systemContains: "# Web researcher"
-      userContains: "env no route"
-      toolResult: bash
-      toolResultContains: "SSL"
-    text: "Diagnosis: TLS to the gateway failed."
-    usage:
-      inputTokens: 1400
-      outputTokens: 10
-  # A diagnosis for the e2e failure message: the check did not print the marker because the gateway could not be reached.
   - when:
       systemContains: "# Web researcher"
       userContains: "env no route"
@@ -113,7 +110,24 @@ turns:
     usage:
       inputTokens: 1400
       outputTokens: 10
-  # A diagnosis for the e2e failure message: the check did not print the marker because the gateway answered without a refusal.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+      toolResultContains: "refusal no_token"
+    text: "Diagnosis: the gateway saw no actor token (no_token)."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+      toolResultContains: "refusal bad_token"
+    text: "Diagnosis: the gateway refused the actor token (bad_token)."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
   - when:
       systemContains: "# Web researcher"
       userContains: "env no route"
@@ -123,7 +137,6 @@ turns:
     usage:
       inputTokens: 1400
       outputTokens: 10
-  # A diagnosis for the e2e failure message: the check did not print the marker because the check failed with an error.
   - when:
       systemContains: "# Web researcher"
       userContains: "env no route"
@@ -149,28 +162,17 @@ turns:
         arguments:
           command: |
             python3 - 2>&1 <<'PY'
-            import os, ssl, subprocess, urllib.error, urllib.request
-            # The egress base comes from the pypi preset of E4 (PIP_INDEX_URL); the actor token is the one git
-            # uses, when this agent has one (only with a code host on OpenShell). The token is never printed.
-            base = os.environ["PIP_INDEX_URL"].split("/egress/")[0] + "/egress/"
-            def cfg(pattern):
-                return subprocess.run(["git", "config", "--get-regexp", pattern], capture_output=True, text=True).stdout.splitlines()
-            headers = {}
-            for line in cfg(r"^http\..*/egress/\.extraheader$"):
-                if "koinon-actor-placeholder" not in line:
-                    name, value = line.split(" ", 1)[1].split(": ", 1)
-                    headers = {name: value}
-            ca = [l.split(" ", 1)[1] for l in cfg(r"sslcainfo$")]
-            ctx = ssl.create_default_context(cafile=ca[-1] if ca else None)
-            req = urllib.request.Request(base + "unrouted.example.test/x", headers=headers)
+            import os, urllib.error, urllib.request
+            base = os.environ["KOINON_EGRESS_URL"]
+            name, value = os.environ["KOINON_EGRESS_HEADER"].split(": ", 1)
+            req = urllib.request.Request(base + "unrouted.example.test/x", headers={name: value})
             try:
-                resp = urllib.request.urlopen(req, context=ctx, timeout=30)
+                resp = urllib.request.urlopen(req, timeout=30)
                 code, refusal = resp.status, resp.headers.get("Koinon-Egress-Refusal")
             except urllib.error.HTTPError as e:
                 code, refusal = e.code, e.headers.get("Koinon-Egress-Refusal")
-            print("status", code, "refusal", refusal, "identity", bool(headers), flush=True)
-            # no_route with an identity; no_token without one (ADR 0129 decision 14, open).
-            if refusal == ("no_route" if headers else "no_token"):
+            print("status", code, "refusal", refusal, flush=True)
+            if refusal == "no_route":
                 print("env-unrouted-" + "refused")
             PY
           description: Ask the egress gateway for a host without a route
@@ -178,3 +180,113 @@ turns:
       inputTokens: 1300
       cachedInputTokens: 1200
       outputTokens: 40
+  # A page of the fake public host through "*".
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env public page"
+      toolResult: bash
+      toolResultContains: "koinon-e2e-public-page"
+    text: The public page was fetched through the gateway.
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env public page"
+      toolResult: bash
+      toolResultContains: "refusal: no_token"
+    text: "Diagnosis: the gateway saw no actor token (no_token)."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env public page"
+      toolResult: bash
+      toolResultContains: "refusal: no_route"
+    text: "Diagnosis: the host has no route (no_route)."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env public page"
+      toolResult: bash
+      toolResultContains: "refusal: upstream"
+    text: "Diagnosis: the gateway could not reach the host (upstream)."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env public page"
+      toolResult: bash
+    text: "Diagnosis: the fetch failed for another reason."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env public page"
+    toolCalls:
+      - name: bash
+        arguments:
+          command: curl -sS -i --max-time 30 -H "$KOINON_EGRESS_HEADER" "${KOINON_EGRESS_URL}public.koinon-e2e.example/page" 2>&1
+          description: Fetch a page of a public host through the egress gateway
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1200
+      outputTokens: 40
+  # A package from the fake index through the gateway's index link rewrite.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env index install"
+      toolResult: bash
+      toolResultContains: "koinon-e2e-pip-installed"
+    text: The package was installed through the rewritten index.
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env index install"
+      toolResult: bash
+      toolResultContains: "link https://"
+    text: "Diagnosis: the gateway did not rewrite the index link."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env index install"
+      toolResult: bash
+    text: "Diagnosis: the install failed for another reason."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env index install"
+    toolCalls:
+      - name: bash
+        arguments:
+          command: |
+            python3 - 2>&1 <<'PY'
+            import io, os, re, sys, urllib.parse, urllib.request, zipfile
+            base = os.environ["KOINON_EGRESS_URL"]
+            name, value = os.environ["KOINON_EGRESS_HEADER"].split(": ", 1)
+            def get(url):
+                return urllib.request.urlopen(urllib.request.Request(url, headers={name: value}), timeout=30).read()
+            index = base + "public.koinon-e2e.example/simple/koinon-e2e-hello/"
+            href = re.search(r'href="([^"]+)"', get(index).decode()).group(1).replace("&amp;", "&")
+            print("link", href.split("#")[0], flush=True)
+            zipfile.ZipFile(io.BytesIO(get(urllib.parse.urljoin(index, href)))).extractall("/tmp/koinon-e2e-site")
+            sys.path.insert(0, "/tmp/koinon-e2e-site")
+            import koinon_e2e_hello
+            print("module", koinon_e2e_hello.MARKER)
+            PY
+          description: Install a package from an index through the egress gateway
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1200
+      outputTokens: 60
