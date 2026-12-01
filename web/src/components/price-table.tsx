@@ -2,7 +2,7 @@
 
 import { TagIcon } from 'lucide-react'
 import { XIcon } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DataTable } from '@/components/ui/data-table'
@@ -116,6 +116,14 @@ export function PriceTable({ rows, caption, searchId, onOverride, emptyTitle, re
   }, [rows])
   const shown = useMemo(() => rows.filter((r) => matchesPriceSearch(r, q) && !hidden.has(r.provider) && inputAtMost(r, maxInput)), [rows, q, hidden, maxInput])
   const selected = renderDetails ? rows.find((r) => r.id === selectedId) : undefined
+  // The columns must not depend on the identity of a callback: a parent that passes an inline renderDetails would
+  // rebuild them on every render, React would remount every cell and a button would leave the DOM under a click.
+  const hasDetails = !!renderDetails
+  const hasOverride = !!onOverride
+  const overrideRef = useRef(onOverride)
+  useEffect(() => {
+    overrideRef.current = onOverride
+  }, [onOverride])
   const columns = useMemo<DataTableColumn<PriceRow>[]>(() => {
     const cols: DataTableColumn<PriceRow>[] = [
       col.accessor('model', {
@@ -123,7 +131,7 @@ export function PriceTable({ rows, caption, searchId, onOverride, emptyTitle, re
         sortFn: 'text',
         meta: { rowHeader: true, className: 'max-w-72' },
         cell: (c) =>
-          renderDetails ? (
+          hasDetails ? (
             <button
               type="button"
               aria-label={`Details of ${c.getValue()} (${c.row.original.provider})`}
@@ -171,7 +179,7 @@ export function PriceTable({ rows, caption, searchId, onOverride, emptyTitle, re
         }),
       ),
     ]
-    if (onOverride) {
+    if (hasOverride) {
       cols.push(
         col.display({
           id: 'actions',
@@ -180,7 +188,7 @@ export function PriceTable({ rows, caption, searchId, onOverride, emptyTitle, re
             const r = c.row.original
             if (r.source === 'org') return null
             return (
-              <Button variant="outline" size="sm" aria-label={`Override the price of ${r.model} (${r.provider})`} onClick={() => onOverride(r)}>
+              <Button variant="outline" size="sm" aria-label={`Override the price of ${r.model} (${r.provider})`} onClick={() => overrideRef.current?.(r)}>
                 Override
               </Button>
             )
@@ -189,7 +197,7 @@ export function PriceTable({ rows, caption, searchId, onOverride, emptyTitle, re
       )
     }
     return cols
-  }, [onOverride, renderDetails, selectedId])
+  }, [hasOverride, hasDetails, selectedId])
 
   return (
     <div className="flex flex-wrap items-start gap-6">
