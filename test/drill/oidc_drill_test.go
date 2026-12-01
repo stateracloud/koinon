@@ -30,9 +30,9 @@ var oidcSourceRecords = map[string]drill.OIDCIdentity{}
 func oidcLogin(ctx context.Context, s *side) (login drill.OIDCLogin, stop func()) {
 	GinkgoHelper()
 	bg := context.WithoutCancel(ctx)
-	_, stopAPI, err := kube.PortForwardOn(bg, s.in.Namespace, "svc/"+s.name("api"), s.oidcPort, 8080)
+	_, stopAPI, err := s.kube.PortForwardOn(bg, s.in.Namespace, "svc/"+s.name("api"), s.oidcPort, 8080)
 	must(err, "port-forward the API of "+s.in.Release+" on the OIDC redirect port")
-	_, stopIdP, err := kube.PortForwardOn(bg, top.FakesNamespace, "svc/"+drill.FakeIdPName, drill.FakeIdPForwardPort, drill.FakeIdPPort)
+	_, stopIdP, err := s.kube.PortForwardOn(bg, top.FakesNamespace, "svc/"+drill.FakeIdPName, drill.FakeIdPForwardPort, drill.FakeIdPPort)
 	if err != nil {
 		stopAPI()
 	}

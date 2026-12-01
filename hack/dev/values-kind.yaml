@@ -26,9 +26,15 @@ networkPolicy:
 github:
   apiUrl: http://fakegithub.koinon-e2e-fakes.svc:8080
 
-openshell:
-  address: openshell.openshell.svc:8080
-  runtimeClassName: runc
-
-sandboxPolicy:
-  runtimeClasses: [runc]
+# Agent Substrate (the only driver, #1094). The addresses are those of the kind route of ate-setup (ate-system).
+# Prerequisites besides `make dev-kind-up`: Substrate installed in the cluster (docs/dev/substrate-install.md) and the
+# digest of the substrate overlay of the harness image: pass it with
+# `tilt up -- --helm-set harnesses.opencode.image.digest=sha256:<digest>` (test/e2e/kind/substrate.sh harness builds and
+# pushes the overlay and prints it).
+execution:
+  substrate:
+    controlAddress: api.ate-system.svc:443
+    routerAddress: atenet-router.ate-system.svc:443
+    tokenAudience: api.ate-system.svc
+    allowUnhardened: true
+    defaultTier: dev

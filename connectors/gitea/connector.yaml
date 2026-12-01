@@ -2,7 +2,7 @@
 #
 # The Gitea connector type of v0.1 (ADR 0062, 0063). One connection is one bot account on a Gitea
 # server, a collaborator on exactly the repositories agents may work on. The bot has two personal
-# access tokens: a READ token that reaches sandboxes only as an OpenShell placeholder, and a WRITE
+# access tokens: a READ token that only the gateway holds (it never reaches an actor), and a WRITE
 # token that only koinon-api holds (it pushes the approved branch and opens the pull request).
 apiVersion: connectors.koinon.dev/v1alpha1
 kind: ConnectorType
@@ -65,8 +65,8 @@ spec:
       permissions:
         repository: read
         issue: read
-      # Rendered at the connection's host and sub-path into the sandbox's OpenShell policy and the
-      # provider profile that binds the read token. Paths are OpenShell globs and case-sensitive,
+      # Rendered at the connection's host and sub-path into the agent's forge routes at the gateway's
+      # egress listener, which attaches the read token. Paths are globs and case-sensitive,
       # so the agent must use the repository's name as bound. Allowed: git smart HTTP clone and
       # fetch, and REST GET under /api/v1/repos/{owner}/{repo}. The rules are written for the root
       # of the host; a sub-path is prefixed.

@@ -87,26 +87,16 @@ func BaseValues(path string, egressCA []byte) ([]byte, error) {
 }
 
 // ValuesOverlay is the part of the Koinon chart values that differs from the base file for one
-// install: the fake model's host in the egress policy, the install's own gateway, its gateway ID and its client TLS
-// Secret, and the hold. The base file is the kind quickstart's (test/e2e/kind/koinon-values.yaml).
+// install: the fake model's host in the egress policy and the hold. The base file is the kind quickstart's (test/e2e/kind/koinon-values.yaml).
 //
 // cp turns home checkpoints on (ADR 0032); a nil cp leaves them off. The chart's OIDC login is always on, for the
 // drill's own provider (fakeidp.go), with the redirect URL on oidcPort (the fixed local port of that side).
-func ValuesOverlay(fakesNS string, gw Gateway, gatewayID string, hold bool, storageClass string, cp *Checkpoints, oidcPort int) (string, error) {
+func ValuesOverlay(fakesNS string, hold bool, storageClass string, cp *Checkpoints, oidcPort int) (string, error) {
 	pg := map[string]any{"cnpg": map[string]any{"storage": map[string]any{"size": "1Gi"}}}
 	if storageClass != "" {
 		pg["cnpg"].(map[string]any)["storage"].(map[string]any)["storageClass"] = storageClass
 	}
-	// The sandbox admission policies name the OpenShell gateway's ServiceAccount; the chart's defaults name
-	// the shared install's (openshell:openshell), so this gateway's sandboxes would be denied.
-	gwSA := fmt.Sprintf("system:serviceaccount:%s:%s", gw.Namespace, gw.Service)
 	v := map[string]any{
-		"sandboxPolicy": map[string]any{"identities": map[string]any{
-			"supervisorPods": []string{gwSA},
-			"sandboxes":      []string{gwSA, "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"},
-			"secrets":        []string{gwSA},
-			"namespaces":     []string{gwSA},
-		}},
 		// Schedule triggers, Run now and the workflow queue all run on the DBOS runtime (off by default); the
 		// drill's schedule, catch-up and ENQUEUED checks need it.
 		"api":         map[string]any{"durable": map[string]any{"enabled": true}},
@@ -117,13 +107,6 @@ func ValuesOverlay(fakesNS string, gw Gateway, gatewayID string, hold bool, stor
 			"to":    []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/metadata.name": fakesNS}}}},
 			"ports": []any{map[string]any{"port": 8080}},
 		}}},
-		"openshell": map[string]any{"address": gw.Address(), "clientTLSSecret": gw.ClientTLSSecret, "gatewayId": gatewayID},
-		// The drill runs on OpenShell; the chart's default driver is substrate since #1093, and an empty driver with
-		// openshell.address set does not render.
-		"execution": map[string]any{"driver": "openshell"},
-		// The preflight reads the gateway's ConfigMap and workload by name; the chart's defaults name the
-		// shared "openshell" install, whose gateway_id is "openshell". The gateway chart's fullname is its release name.
-		"preflight": map[string]any{"openshell": map[string]any{"namespace": gw.Namespace, "configMap": gw.Service + "-config", "workload": gw.Service}},
 	}
 	// A public client: clientSecret.existingSecret stays empty (PKCE only). The groups map to roles in the
 	// default org, so a user keeps the role on the restored copy; the chart's default scopes lack `groups`, which

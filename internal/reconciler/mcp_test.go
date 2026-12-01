@@ -30,8 +30,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/faketls"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
@@ -43,6 +41,7 @@ import (
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/secretstore"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/pricing"
 )
@@ -74,14 +73,12 @@ var _ = Describe("Org MCP servers", func() {
 			}
 			return testPolicy.Resolver(ctx, host)
 		}
-		osg := fakegateway.New()
-		cc, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
+		osg := fakebackend.New()
 		mg = &fakeModelGateway{}
 		kube = fake.NewClientset()
 		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(testPolicy)
-		r, err = reconciler.New(pool, openshell.New(cc), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+		var err error
+		r, err = reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
@@ -90,7 +87,7 @@ var _ = Describe("Org MCP servers", func() {
 			ProviderKeyDir: "/secrets/providers", URLPolicy: policy,
 			MCPAskURL: "http://koinon-api-tools.koinon.svc:8081/mcp-ask",
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			Logger: slog.New(slog.DiscardHandler),
 		})
@@ -188,11 +185,8 @@ var _ = Describe("Org MCP servers", func() {
 
 		// The reconciler's keyring is the ordinary KEK ring: it holds no gateway key, so it could not open the value.
 		var log lockedBuffer
-		osg := fakegateway.New()
-		cc, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
-		rr, err := reconciler.New(pool, openshell.New(cc), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+		osg := fakebackend.New()
+		rr, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
@@ -200,7 +194,7 @@ var _ = Describe("Org MCP servers", func() {
 			ProviderKeys:   reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: secretName},
 			ProviderKeyDir: "/secrets/providers", URLPolicy: testPolicy, MCPSealed: true,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			Logger: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		})
@@ -224,7 +218,7 @@ var _ = Describe("Org MCP servers", func() {
 
 		// Without the koinon MCP driver (agentgateway would send the envelope upstream as the key), the
 		// sealed server is left out, and its file leaves the Secret.
-		rr2, err := reconciler.New(pool, openshell.New(cc), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+		rr2, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
@@ -232,7 +226,7 @@ var _ = Describe("Org MCP servers", func() {
 			ProviderKeys:   reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: secretName},
 			ProviderKeyDir: "/secrets/providers", URLPolicy: testPolicy,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			Logger: slog.New(slog.DiscardHandler),
 		})
@@ -244,11 +238,8 @@ var _ = Describe("Org MCP servers", func() {
 
 	It("writes MCP credentials to their own Secret, away from the provider keys, when one is configured (#278 S4b)", func(ctx SpecContext) {
 		const mcpSecret = "koinon-gateway-mcp-keys"
-		osg := fakegateway.New()
-		cc, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
-		rr, err := reconciler.New(pool, openshell.New(cc), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+		osg := fakebackend.New()
+		rr, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
 			KeepWarmPerOrg: 2,
 			Prices:         prices.NewResolver(pricing.Embedded()),
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080}, Keys: ring,
@@ -382,10 +373,7 @@ var _ = Describe("Org MCP servers", func() {
 			return host, port, stop
 		}
 		probing := func(ctx SpecContext, host string, port int, opts ...func(*reconciler.Config)) *reconciler.Reconciler {
-			osg := fakegateway.New()
-			cc, err := osg.Start()
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(func() { _ = cc.Close(); osg.Stop() })
+			osg := fakebackend.New()
 			cfg := reconciler.Config{
 				KeepWarmPerOrg: 2,
 				Prices:         prices.NewResolver(pricing.Embedded()),
@@ -396,7 +384,7 @@ var _ = Describe("Org MCP servers", func() {
 			for _, o := range opts {
 				o(&cfg)
 			}
-			rr, err := reconciler.New(pool, openshell.New(cc), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, cfg)
+			rr, err := reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, cfg)
 			Expect(err).NotTo(HaveOccurred())
 			return rr
 		}

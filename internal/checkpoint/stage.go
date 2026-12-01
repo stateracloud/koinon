@@ -200,7 +200,7 @@ func cleanName(n string) (string, bool) {
 
 // WriteTar writes the files below dir as a tar stream, names relative to dir. The stream is
 // shaped for the sandbox's fixed extraction command, `tar xf - -C /sandbox` as the sandbox user
-// (OpenShell's upload channel; ADR 0032):
+// (the driver's upload command; ADR 0032):
 //
 //   - there is no "." or "./" entry for the root, which tar would try to chmod, and which fails
 //     for a user that does not own it;

@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Agent Substrate as the execution layer (ADR 0119, execution.driver): the reconciler and agentd start
-# with the substrate flags, the projected ateapi token and no OpenShell address. The OpenShell-only
-# features are off; the install preflight Job runs the Substrate checks without the Substrate probe pods
-# (koinon-api substrate install runs those).
+# Agent Substrate as the execution layer (ADR 0119): the reconciler and agentd start with the substrate
+# flags and the projected ateapi token; the install preflight Job runs the Substrate checks without the
+# Substrate probe pods (koinon-api substrate install runs those).
 execution:
-  driver: substrate
   substrate:
     controlAddress: api.ate-system.svc:443
     routerAddress: atenet-router.ate-system.svc:443
@@ -14,14 +12,8 @@ execution:
     # NetworkPolicy fences the Substrate namespaces.
     workerPolicy:
       installerIdentities: [system:admin]
-    # The tier of openshell.runtimeClassName, the class the reconciler puts on every sandbox (#1245).
+    # The tier of execution.runtimeClassName, the class the reconciler puts on every sandbox (#1245).
     defaultTier: dev
-sandboxObserver:
-  enabled: false
-sandboxNetworkPolicy:
-  enabled: false
-sandboxLimitRange:
-  enabled: false
 # Substrate needs koinon-gateway on the model and MCP paths: only it checks the actor JWT (issue #1489).
 gateway:
   mode: standalone

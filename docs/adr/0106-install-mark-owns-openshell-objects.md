@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-10
 area: runtime-sandbox
 tags: [openshell, install, backup-restore]
@@ -7,7 +7,7 @@ relates: ["0002", "0045", "0046", "0051"]
 ---
 # 0106. An install mark decides which OpenShell objects an install owns
 
-- Status: Accepted
+- Status: Superseded by [0119](0119-agent-substrate-execution-layer.md) (was: Accepted)
 - Amended by: [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer)
 - Date: 2026-11-10
 - Area: runtime-sandbox
@@ -182,3 +182,11 @@ version field; that window is the one decision 5 already documents.
 
 - Issue #461 (the drill adopted the live install's objects), #275 (the restore drill)
 - `internal/execution/openshell/owner.go`, `internal/reconciler/reconciler.go`
+
+## Amendment (2026-11-30, issue #1094): superseded, the install mark owns Substrate objects
+
+[0119](0119-agent-substrate-execution-layer.md) supersedes this ADR. The OpenShell objects it named (gateway, sandboxes,
+workspace namespaces and their labels) are removed. The install mark stays as the idea of one owner per install: the
+install owner is in the name of an atespace, and the provisioner refuses a foreign policy ([0128](0128-substrate-provisioner.md),
+amendment of issue #1548). The `install_binding` row in Postgres still records which install owns the database. This text
+is history.

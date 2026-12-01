@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Koinon OpenCode harness (ADR 0035, 0048, 0052): OpenCode driven over ACP by koinon-agentd through
-# OpenShell's non-TTY exec. No Koinon binary is in this image (ADR 0049).
+# the sandbox's non-TTY exec. No Koinon binary is in this image (ADR 0049).
 #
 # Build: make harness-opencode (docker buildx, linux/amd64 and linux/arm64).
 # GitHub release downloads use the optional BuildKit secret github_token (--secret id=github_token,
@@ -181,7 +181,7 @@ LABEL org.opencontainers.image.title="Koinon OpenCode harness" \
       org.opencontainers.image.version="dev" \
       org.opencontainers.image.licenses="LicenseRef-koinon-image-notices"
 COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-# git for the repository the agent works on, ca-certificates for TLS through the OpenShell proxy. The
+# git for the repository the agent works on, ca-certificates for TLS to the gateway. The
 # data tools: jq, sqlite3, poppler-utils (pdftotext, pdfinfo; GPL, shipped unmodified from Ubuntu
 # like git and bash), file, tree, unzip, zstd and xz-utils; python3 is the standard library only
 # (python-is-python3 adds `python`). No pip: the packages that carry it (python3-pip,
@@ -213,7 +213,7 @@ RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
 # declared here, after the apt layer: a declared ARG is part of the cache key of every later RUN, so
 # declaring it earlier would make a build with another epoch miss the cached apt install.
 ARG SOURCE_DATE_EPOCH
-# OpenShell runs the sandbox as UID/GID 10001 with the home volume at /sandbox (spike 1, 8).
+# The sandbox runs as UID/GID 10001 with the home volume at /sandbox (spike 1, 8).
 RUN groupadd --gid 10001 sandbox \
  && useradd --uid 10001 --gid 10001 --home-dir /sandbox --no-create-home --shell /bin/bash sandbox \
  && install -d -o 10001 -g 10001 -m 0750 /sandbox
@@ -319,7 +319,7 @@ COPY --chmod=0644 plugins/koinon-core/index.ts /usr/local/lib/koinon/opencode/pl
 # (README.md, "Model retries"); outside every config root, so nothing else loads it.
 COPY --chmod=0644 plugins/koinon-retry/index.js /usr/local/lib/koinon/opencode/plugins/koinon-retry/index.js
 # git's GitHub credential helper, shared by every harness (harnesses/common, build context
-# "common"): it prints the OpenShell placeholder and stores nothing.
+# "common"): it prints a token variable if one is set and stores nothing.
 # "common" is a named build context (--build-context common=harnesses/common), not a stage
 # hadolint ignore=DL3022
 COPY --from=common --chmod=0755 koinon-git-credential /usr/local/bin/koinon-git-credential

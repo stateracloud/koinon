@@ -6,7 +6,7 @@ package preflight
 // cluster prerequisite that Koinon's installer step sets up, not part of the chart: its namespaces
 // are fixed, so it is a cluster singleton. These checks read what the installer left, and run two
 // short-lived pods in Substrate's namespace: the service-account issuer probe and the node device
-// probe. They replace the OpenShell and Agent Sandbox checks when Config.Substrate is set.
+// probe.
 
 import (
 	"context"
@@ -353,7 +353,7 @@ func (c *Checker) checkKubernetesVersion(ctx context.Context) Result {
 		return Result{
 			Check: check, Status: Fail,
 			Message: fmt.Sprintf("Kubernetes %s is below 1.%d: the Substrate driver needs the GA PodCertificateRequest and ClusterTrustBundle APIs (ADR 0119 D8)", r.git, SubstrateMinKubernetesMinor),
-			Fix:     fmt.Sprintf("upgrade the cluster to Kubernetes 1.%d or later, or keep execution.driver: openshell", SubstrateMinKubernetesMinor),
+			Fix:     fmt.Sprintf("upgrade the cluster to Kubernetes 1.%d or later", SubstrateMinKubernetesMinor),
 		}
 	}
 	return Result{Check: check, Status: Pass, Message: fmt.Sprintf("Kubernetes %s", r.git)}

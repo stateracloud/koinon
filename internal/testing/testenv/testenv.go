@@ -70,7 +70,7 @@ var Envtest = Requirement{Name: "envtest", check: envtestErr}
 func Check(name string, check func() error) Requirement { return Requirement{Name: name, check: check} }
 
 // Var is a requirement met when the environment variable is set and not empty, for a suite that
-// runs against a system someone else starts (the e2e install, an OpenShell gateway).
+// runs against a system someone else starts (the e2e install, a Substrate cluster).
 func Var(name, variable string) Requirement {
 	return Requirement{Name: name, check: func() error {
 		if os.Getenv(variable) == "" {

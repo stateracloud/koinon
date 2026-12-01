@@ -7,8 +7,7 @@
 # the upstream guest server (github.com/agent-substrate/env/guest, unchanged) and passes a call to it only with a
 # token that the driver signed, so agent code cannot use the guest API. The ProcessService runs the harness. The launcher contract is an exec prefix
 # (harness.Descriptor.LauncherPrefix): the substrate driver runs the harness over the ProcessService, so the
-# harness is a child of the guest front and never of the ENTRYPOINT. Only the substrate driver uses this
-# image. The OpenShell driver (the default) keeps the plain harness image and its exec path.
+# harness is a child of the guest front and never of the ENTRYPOINT. This is the image an actor runs.
 #
 # Build: make harness-substrate-opencode. Both binaries come from the named build context "launcher"
 # (build/guest-launcher/linux-<arch>/, `make guest-launcher`); the harness image is the named build context

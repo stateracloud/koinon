@@ -15,7 +15,7 @@ import (
 // wakingBackend wakes a sandbox right after it stopped it, as a router request that was on the wire
 // when Substrate suspended the actor does (ADR 0119, "Router resume").
 type wakingBackend struct {
-	execution.Backend
+	execution.Compute
 	f     *executiontest.Fake
 	wake  bool
 	stops int
@@ -23,7 +23,7 @@ type wakingBackend struct {
 
 func (w *wakingBackend) StopSandbox(ctx context.Context, ws, name string) (execution.Sandbox, error) {
 	w.stops++
-	sb, err := w.Backend.StopSandbox(ctx, ws, name)
+	sb, err := w.Compute.StopSandbox(ctx, ws, name)
 	if err == nil && w.wake {
 		_, err = w.f.StartSandbox(ctx, ws, name)
 	}
@@ -40,7 +40,7 @@ func newWaking(t *testing.T, wake bool) (*Reconciler, *wakingBackend) {
 	if _, err := f.CreateSandbox(ctx, "ws", execution.SandboxSpec{Name: "sb", Image: "img", Command: []string{"cat"}}); err != nil {
 		t.Fatal(err)
 	}
-	b := &wakingBackend{Backend: execution.WithoutEgress(f), f: f, wake: wake}
+	b := &wakingBackend{Compute: f, f: f, wake: wake}
 	return &Reconciler{backend: b, log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))}, b
 }
 
@@ -63,22 +63,5 @@ func TestStopSandboxReportsWhatIsTrueAfterTheStop(t *testing.T) {
 	// The next pass sees a running sandbox and stops it again.
 	if _, err = r.stopSandbox(ctx, "ws", "sb"); err != nil || b.stops != 2 {
 		t.Fatalf("next pass: stops %d, err %v", b.stops, err)
-	}
-}
-
-func TestWithoutEgressIsANoOp(t *testing.T) {
-	b := execution.WithoutEgress(executiontest.NewFake())
-	ctx := context.Background()
-	if err := b.EnsureProvider(ctx, "ws", execution.Provider{}); err != nil {
-		t.Fatal(err)
-	}
-	if v, err := b.EnsurePolicy(ctx, "ws", "sb", execution.Policy{}); err != nil || v != 0 {
-		t.Fatalf("policy version %d, err %v", v, err)
-	}
-	if err := b.DeleteProvider(ctx, "ws", "p"); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.DeleteProviderProfile(ctx, "ws", "p"); err != nil {
-		t.Fatal(err)
 	}
 }

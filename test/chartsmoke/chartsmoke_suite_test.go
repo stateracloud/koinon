@@ -15,15 +15,15 @@
 // cnpg files' DATABASE_URL is sslmode=verify-full against the CNPG cluster's CA; a Postgres
 // container with a CA of its own would test that TLS set-up, not the startup contract, and the
 // rest of the pod specs does not depend on the database mode). The operator-supplied Secrets the
-// pods reference (database URIs, the OpenShell client certificate, OIDC client secret, existing
+// pods reference (database URIs, OIDC client secret, existing
 // KEK, bootstrap-admin and OTLP token Secrets, the checkpoints' S3 credentials) are created with
 // fake data, so the mounts and keys they reach start for real. Helm's order is modelled: pre-install
 // hooks by weight, then the other objects, then the Deployments. Not run: koinon-gateway
-// (agentgateway, third-party). koinon-preflight inspects the platform (Agent Sandbox, OpenShell,
-// Kata, the gateway controller) that envtest does not have, so it must run its checks and report
-// (it fails them), without a flag error or a Forbidden answer. The reconciler and agentd get an
-// OpenShell address that nothing listens on: they need to start and serve their probes, not to talk
-// to a gateway. After their probes answer, the Deployments run for a few more seconds and must
+// (agentgateway, third-party). koinon-preflight inspects the platform (Agent Substrate,
+// the gateway controller) that envtest does not have, so it must run its checks and report
+// (it fails them), without a flag error or a Forbidden answer. The reconciler and agentd get a
+// Substrate address that nothing listens on: they need to start and serve their probes, not to talk
+// to Substrate. After their probes answer, the Deployments run for a few more seconds and must
 // still be running and free of "forbidden" in their logs (RBAC rules the chart lacks fail there).
 //
 // The envtest API server listens on all interfaces, because the containers reach the host through

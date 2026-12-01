@@ -113,7 +113,7 @@ func (s *Server) bindGrants(ctx context.Context, org pgtype.UUID, t *templates.T
 
 // checkInstallation asks the code host, as the connection, for a metadata-read credential
 // narrowed to repos, and with it reads each repository's full name: the host matches names
-// case-insensitively but OpenShell matches the read grant's paths case-sensitively, so the
+// case-insensitively but the gateway's egress routes match the read grant's paths case-sensitively, so the
 // binding stores the host's spelling. It returns the repositories in that spelling, in the order
 // given. Nothing is written to the host.
 func (s *Server) checkInstallation(ctx context.Context, p codehost.Provider, conn store.Connection, field string, repos []string) ([]string, error) {

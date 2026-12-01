@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// HomeDir is where OpenShell mounts the sandbox's workspace volume: the home that is saved.
+// HomeDir is where the driver mounts the sandbox's home volume: the home that is saved.
 const HomeDir = "/sandbox"
 
 // excludedNames are directory or file names that are never saved, wherever they sit in the home:

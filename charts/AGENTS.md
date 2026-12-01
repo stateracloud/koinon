@@ -10,7 +10,6 @@ The root AGENTS.md applies too; this file adds rules for `charts/`.
 - Objects the reconciler owns are created by the reconciler.
 - Every image reference goes through `koinon.imageRef` and every pod spec gets
   `koinon.imagePullSecrets` (ADR 0061).
-- Values files without an OpenShell client TLS Secret must set `openshell.insecure: true`.
 
 ## Tests
 
@@ -22,8 +21,7 @@ The root AGENTS.md applies too; this file adds rules for `charts/`.
 - Anything that changes how a Koinon binary starts (a flag or env var it requires, a mount, a Secret
   key, an RBAC rule) is covered by `make test-chart-smoke`; extend it when you add a component or a
   startup input (old issue 284).
-- Sandbox admission policy (`charts/koinon/templates/sandbox-policy.yaml`): `make test-admission`.
-  Its OpenShell cases run on kind: `make dev-kind-up`, then `make test-escape-kind`.
+- Admission tests: `make test-admission`.
 - Admission policy of the Substrate driver's two namespaces (`charts/koinon/templates/substrate-policy.yaml`, ADR 0120 section 6): the
   `escape admission substrate` specs in `make test-admission`. A change to it needs an assertion in
   `hack/chart-check.d/44-substrate-worker.sh`.

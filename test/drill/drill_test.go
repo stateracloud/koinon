@@ -46,8 +46,11 @@ import (
 
 // side is one Koinon install the drill talks to.
 type side struct {
-	in    drill.Install
-	gw    drill.Gateway
+	in drill.Install
+	// kube is the client of the cluster this install lives on: the source and the restored copy are on two clusters,
+	// each with a Substrate of its own (Substrate holds one Koinon install per cluster, #1558).
+	kube  *drill.Kube
+	role  string // "source" or "target", for the report
 	org   string
 	agent string
 	token string // an admin token, once made
@@ -59,6 +62,9 @@ type side struct {
 
 func (s *side) name(component string) string { return s.in.Release + "-" + component }
 
+// kubeContext is the kube context of the side's cluster.
+func (s *side) kubeContext() string { return s.kube.Context }
+
 var (
 	src, dst side
 	// mcpTLS is the CA and certificate of this run's fake MCP server; the CA is the server record's caBundle.
@@ -67,8 +73,6 @@ var (
 	done = map[string]bool{}
 	// enqueued are the workflows the source had ENQUEUED when the backup began.
 	enqueued []string
-	// baseline is the source gateway's objects when the source was declared lost.
-	baseline []drill.Object
 	// markers records when each RPO marker was written: days value -> time.
 	markers sync.Map
 	// dstBefore are the dst's counters when the held window began.
@@ -175,14 +179,14 @@ var cleanups []func(context.Context)
 func onSuiteEnd(f func(context.Context)) { cleanups = append(cleanups, f) }
 
 // ensureNamespace creates a namespace carrying the run label, and removes it at the end of the suite.
-func ensureNamespace(ctx context.Context, ns string) {
+func ensureNamespace(ctx context.Context, k *drill.Kube, ns string) {
 	GinkgoHelper()
 	must(drill.CheckNamespace(ns), ns)
-	_, err := kube.KubectlStdin(ctx, drill.NamespaceManifest(ns, runID, top.NamespaceLabels), "apply", "-f", "-")
+	_, err := k.KubectlStdin(ctx, drill.NamespaceManifest(ns, runID, top.NamespaceLabels), "apply", "-f", "-")
 	must(err, "create namespace "+ns)
 	// The operator's hook (topology namespaceHook): the access objects this topology needs in every namespace.
 	if top.NamespaceHook != "" {
-		_, err = kube.Kubectl(ctx, "-n", ns, "apply", "-f", top.Path(repoRoot, top.NamespaceHook))
+		_, err = k.Kubectl(ctx, "-n", ns, "apply", "-f", top.Path(repoRoot, top.NamespaceHook))
 		must(err, "apply the namespace hook "+top.NamespaceHook+" in "+ns)
 	}
 	onSuiteEnd(func(ctx context.Context) {
@@ -190,43 +194,11 @@ func ensureNamespace(ctx context.Context, ns string) {
 			return
 		}
 		// Only a namespace that still carries this run's label is deleted.
-		_, _ = kube.Kubectl(ctx, "delete", "namespace", "-l", drill.RunLabel+"="+runID, "--field-selector", "metadata.name="+ns, "--wait=false")
+		_, _ = k.Kubectl(ctx, "delete", "namespace", "-l", drill.RunLabel+"="+runID, "--field-selector", "metadata.name="+ns, "--wait=false")
 	})
 }
 
-// gatewayChartRef pins the gateway chart to the digest test/e2e/kind/up.sh installs, so the digest has
-// one home (and one dependency-age check) in the repository.
-func gatewayChartRef() string {
-	GinkgoHelper()
-	b, err := os.ReadFile(filepath.Join(repoRoot, "test/e2e/kind/up.sh"))
-	must(err, "read test/e2e/kind/up.sh for the OpenShell chart digest")
-	for _, l := range strings.Split(string(b), "\n") {
-		if d, ok := strings.CutPrefix(l, "OS_DIGEST="); ok && strings.HasPrefix(d, "sha256:") {
-			return top.GatewayChart + "@" + d
-		}
-	}
-	Fail("no OS_DIGEST in test/e2e/kind/up.sh")
-	return ""
-}
-
-func installGateway(ctx context.Context, in drill.Install) drill.Gateway {
-	GinkgoHelper()
-	ensureNamespace(ctx, in.GatewayNamespace)
-	_, err := kube.Helm(ctx, "upgrade", "--install", in.GatewayRelease, gatewayChartRef(), "--version", top.GatewayVersion,
-		// The OpenShell chart has no top-level gatewayId; its gateway_id comes from server.sandboxJwt.gatewayId (default: the release name).
-		"--namespace", in.GatewayNamespace, "-f", top.Path(repoRoot, top.GatewayValues), "--set", "server.sandboxJwt.gatewayId="+in.GatewayID, "--wait", "--timeout", "8m")
-	must(err, "install the OpenShell gateway "+in.GatewayRelease)
-	onSuiteEnd(func(ctx context.Context) {
-		if os.Getenv("KOINON_DRILL_KEEP") != "1" {
-			_, _ = kube.Helm(ctx, "uninstall", in.GatewayRelease, "--namespace", in.GatewayNamespace, "--wait=false")
-		}
-	})
-	gw, err := drill.DiscoverGateway(ctx, kube, in.GatewayNamespace)
-	must(err, "find the gateway of "+in.GatewayNamespace)
-	return gw
-}
-
-// installKoinon installs the chart under test into a fresh namespace with the install's own gateway.
+// installKoinon installs the chart under test into a fresh namespace.
 // A source that is archived within minutes: the sandbox stops after 2 minutes without activity and is deleted
 // 1 minute later, once its stop checkpoint is complete. The target keeps the chart's defaults.
 var sourceCheckpoints = &drill.Checkpoints{ArchiveAfter: "1m", IdleTimeout: "2m"}
@@ -234,23 +206,12 @@ var sourceCheckpoints = &drill.Checkpoints{ArchiveAfter: "1m", IdleTimeout: "2m"
 func installKoinon(ctx context.Context, s *side, hold bool, cp *drill.Checkpoints) {
 	GinkgoHelper()
 	in := s.in
-	ensureNamespace(ctx, in.Namespace)
-	// The gateway's client certificate, copied into the install's namespace (the quickstart's client-cert block).
-	raw, err := kube.Kubectl(ctx, "-n", s.gw.Namespace, "get", "secret", s.gw.ClientTLSSecret, "-o", "json")
-	must(err, "read the gateway client certificate")
-	var sec map[string]any
-	must(json.Unmarshal([]byte(raw), &sec), "parse the client certificate Secret")
-	sec["metadata"] = map[string]any{"name": s.gw.ClientTLSSecret, "namespace": in.Namespace, "labels": map[string]string{drill.RunLabel: runID}}
-	b, err := json.Marshal(sec)
-	must(err, "marshal")
-	_, err = kube.KubectlStdin(ctx, string(b), "apply", "-f", "-")
-	must(err, "copy the client certificate")
-
+	ensureNamespace(ctx, s.kube, in.Namespace)
 	// Home checkpoints (phase 2): the Secret of the object store's endpoint and fake keys, before the chart needs it.
-	_, err = kube.KubectlStdin(ctx, drill.CheckpointSecretManifest(in.Namespace, runID, top.FakesNamespace), "apply", "-f", "-")
+	_, err := s.kube.KubectlStdin(ctx, drill.CheckpointSecretManifest(in.Namespace, runID, top.FakesNamespace), "apply", "-f", "-")
 	must(err, "create the checkpoint storage Secret")
 
-	overlay, err := drill.ValuesOverlay(top.FakesNamespace, s.gw, s.in.GatewayID, hold, top.StorageClass, cp, s.oidcPort)
+	overlay, err := drill.ValuesOverlay(top.FakesNamespace, hold, top.StorageClass, cp, s.oidcPort)
 	must(err, "values overlay")
 	overlayFile := filepath.Join(workDir, in.Release+"-values.yaml")
 	must(os.WriteFile(overlayFile, []byte(overlay), 0o600), "write values")
@@ -270,11 +231,11 @@ func installKoinon(ctx context.Context, s *side, hold bool, cp *drill.Checkpoint
 	}
 	// --wait for held and unheld alike (issue #530): a held install's gateway is ready but deny-all (ADR 0107).
 	args = append(args, "--wait")
-	_, err = kube.Helm(ctx, args...)
+	_, err = s.kube.Helm(ctx, args...)
 	must(err, "helm install "+in.Release)
 	if hold {
 		// The held gateway is ready (the wait above) and refuses a model request.
-		addr, stop, err := kube.PortForward(context.WithoutCancel(ctx), in.Namespace, "svc/"+s.name("gateway"), 8080)
+		addr, stop, err := s.kube.PortForward(context.WithoutCancel(ctx), in.Namespace, "svc/"+s.name("gateway"), 8080)
 		must(err, "port-forward the held gateway of "+in.Release)
 		defer stop()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/v1/chat/completions",
@@ -289,14 +250,14 @@ func installKoinon(ctx context.Context, s *side, hold bool, cp *drill.Checkpoint
 	}
 	onSuiteEnd(func(ctx context.Context) {
 		if os.Getenv("KOINON_DRILL_KEEP") != "1" {
-			_, _ = kube.Helm(ctx, "uninstall", in.Release, "--namespace", in.Namespace, "--wait=false")
+			_, _ = s.kube.Helm(ctx, "uninstall", in.Release, "--namespace", in.Namespace, "--wait=false")
 		}
 	})
 	// Label what outlives a namespace or is cluster-scoped, so the sweep finds it.
 	for _, suffix := range []string{"install-mark", "kek", "bootstrap-admin"} {
-		_, _ = kube.Kubectl(ctx, "-n", in.Namespace, "label", "--overwrite", "secret", in.Release+"-"+suffix, drill.RunLabel+"="+runID)
+		_, _ = s.kube.Kubectl(ctx, "-n", in.Namespace, "label", "--overwrite", "secret", in.Release+"-"+suffix, drill.RunLabel+"="+runID)
 	}
-	_, _ = kube.Kubectl(ctx, "label", "--overwrite", "clusterrole,clusterrolebinding,validatingadmissionpolicy,validatingadmissionpolicybinding",
+	_, _ = s.kube.Kubectl(ctx, "label", "--overwrite", "clusterrole,clusterrolebinding,validatingadmissionpolicy,validatingadmissionpolicybinding",
 		"-l", "app.kubernetes.io/instance="+in.Release, drill.RunLabel+"="+runID)
 }
 
@@ -306,7 +267,7 @@ func openAPI(ctx context.Context, s *side) {
 	if s.stopFwd != nil {
 		s.stopFwd()
 	}
-	addr, stop, err := kube.PortForward(context.WithoutCancel(ctx), s.in.Namespace, "svc/"+s.name("api"), 8080)
+	addr, stop, err := s.kube.PortForward(context.WithoutCancel(ctx), s.in.Namespace, "svc/"+s.name("api"), 8080)
 	must(err, "port-forward the API of "+s.in.Release)
 	s.stopFwd = stop
 	s.client = e2eclient.New("http://" + addr)
@@ -371,7 +332,7 @@ func adminError(body []byte) (code, message string) {
 
 func sql(ctx context.Context, s *side, q string) string {
 	GinkgoHelper()
-	out, err := kube.SQL(ctx, s.in.Namespace, s.in.Release, q)
+	out, err := s.kube.SQL(ctx, s.in.Namespace, s.in.Release, q)
 	must(err, q)
 	return out
 }
@@ -386,7 +347,7 @@ func sqlInt(ctx context.Context, s *side, q string) int {
 // fakeRequests reads the fake model's request log through a short port-forward.
 func fakeRequests(ctx context.Context) []e2eclient.FakeModelRequest {
 	GinkgoHelper()
-	addr, stop, err := kube.PortForward(ctx, top.FakesNamespace, "svc/fakemodel", 8080)
+	addr, stop, err := dst.kube.PortForward(ctx, top.FakesNamespace, "svc/fakemodel", 8080)
 	must(err, "port-forward the fake model")
 	defer stop()
 	reqs, err := e2eclient.FakeModelRequests(ctx, "http://"+addr)
@@ -397,7 +358,7 @@ func fakeRequests(ctx context.Context) []e2eclient.FakeModelRequest {
 // metric reads one gauge from a component's /metrics through a port-forward to its Deployment.
 func metric(ctx context.Context, s *side, component, name string) float64 {
 	GinkgoHelper()
-	addr, stop, err := kube.PortForward(ctx, s.in.Namespace, "deploy/"+s.name(component), 9090)
+	addr, stop, err := s.kube.PortForward(ctx, s.in.Namespace, "deploy/"+s.name(component), 9090)
 	must(err, "port-forward "+component+" metrics")
 	defer stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/metrics", nil)
@@ -425,13 +386,92 @@ func metric(ctx context.Context, s *side, component, name string) float64 {
 	return -1
 }
 
-func secretValue(ctx context.Context, ns, name, key string) string {
+func secretValue(ctx context.Context, s *side, name, key string) string {
 	GinkgoHelper()
-	out, err := kube.Kubectl(ctx, "-n", ns, "get", "secret", name, "-o", "jsonpath={.data."+key+"}")
+	out, err := s.kube.Kubectl(ctx, "-n", s.in.Namespace, "get", "secret", name, "-o", "jsonpath={.data."+key+"}")
 	must(err, "read secret "+name)
 	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
 	must(err, "decode secret "+name)
 	return string(b)
+}
+
+// installFakes puts the drill's fake model server, fake MCP server, OIDC provider and object store (with the
+// checkpoint bucket) into the fakes namespace of one cluster.
+func installFakes(ctx context.Context, k *drill.Kube) {
+	GinkgoHelper()
+	ensureNamespace(ctx, k, top.FakesNamespace)
+	script := readFile(filepath.Join(repoRoot, "test", "drill", "fakemodel", "drill.yaml"))
+	_, err := k.KubectlStdin(ctx, drill.FakeModelManifest(top.FakesNamespace, runID, top.FakeModelImage, script), "apply", "-f", "-")
+	must(err, "apply the fake model")
+	_, err = k.Kubectl(ctx, "-n", top.FakesNamespace, "rollout", "status", "deploy/fakemodel", "--timeout=3m")
+	must(err, "fake model rollout")
+
+	By("a fake MCP server: the seed's pending approval is an agent's call to its ask-tier write tool")
+	_, err = k.KubectlStdin(ctx, drill.FakeMCPManifest(top.FakesNamespace, runID, top.FakeMCPImage, mcpTLS), "apply", "-f", "-")
+	must(err, "apply the fake MCP server")
+	_, err = k.Kubectl(ctx, "-n", top.FakesNamespace, "rollout", "status", "deploy/fakemcp", "--timeout=3m")
+	must(err, "fake MCP rollout")
+
+	By("a drill-owned OIDC provider (Dex): the oidc-signin check needs no external one")
+	idp, err := drill.FakeIdPManifest(top.FakesNamespace, runID, top.FakeIdPImage, drill.IdPUsers())
+	must(err, "render the OIDC provider")
+	_, err = k.KubectlStdin(ctx, idp, "apply", "-f", "-")
+	must(err, "apply the OIDC provider")
+	_, err = k.Kubectl(ctx, "-n", top.FakesNamespace, "rollout", "status", "deploy/"+drill.FakeIdPName, "--timeout=5m")
+	must(err, "OIDC provider rollout")
+
+	By("an S3 server for home checkpoints, and the bucket")
+	_, err = k.KubectlStdin(ctx, drill.ObjectStoreManifest(top.FakesNamespace, runID, top.ObjectStoreImage), "apply", "-f", "-")
+	must(err, "apply the object store")
+	_, err = k.Kubectl(ctx, "-n", top.FakesNamespace, "rollout", "status", "deploy/"+drill.ObjectStoreName, "--timeout=5m")
+	must(err, "object store rollout")
+	mc, stop := objectStore(ctx, k)
+	defer stop()
+	Eventually(func() error {
+		err := mc.MakeBucket(ctx, drill.CheckpointBucket, minio.MakeBucketOptions{Region: drill.ObjectStoreRegion})
+		if resp := minio.ToErrorResponse(err); resp.Code == "BucketAlreadyOwnedByYou" || resp.Code == "BucketAlreadyExists" {
+			return nil
+		}
+		return err
+	}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+}
+
+// objectStore returns an S3 client for the object store of the cluster that k reaches, through a port-forward that
+// the returned func closes.
+func objectStore(ctx context.Context, k *drill.Kube) (*minio.Client, func()) {
+	GinkgoHelper()
+	addr, stop, err := k.PortForward(ctx, top.FakesNamespace, "svc/"+drill.ObjectStoreName, drill.ObjectStorePort)
+	must(err, "port-forward the object store")
+	// SeaweedFS listens on IPv4 only; the forward is 127.0.0.1. Its S3 gateway can be slow to accept the first call.
+	mc, err := minio.New(addr, &minio.Options{Creds: credentials.NewStaticV4(drill.ObjectStoreAccessKey, drill.ObjectStoreSecretKey, "")})
+	if err != nil {
+		stop()
+	}
+	must(err, "S3 client")
+	return mc, stop
+}
+
+// mirrorCheckpointBucket copies every object of the source cluster's checkpoint bucket into the target cluster's. A
+// real install keeps its checkpoints in an object store outside the cluster, which a restore into a new cluster still
+// reaches (or which a replica of the store serves); on kind each cluster has its own store, so the drill replicates it
+// after the source stopped. The bytes and the keys stay the same: the digests that the restored rows record still match.
+func mirrorCheckpointBucket(ctx context.Context) {
+	GinkgoHelper()
+	from, stopFrom := objectStore(ctx, src.kube)
+	defer stopFrom()
+	to, stopTo := objectStore(ctx, dst.kube)
+	defer stopTo()
+	n := 0
+	for obj := range from.ListObjects(ctx, drill.CheckpointBucket, minio.ListObjectsOptions{Recursive: true}) {
+		must(obj.Err, "list the source's checkpoint bucket")
+		o, err := from.GetObject(ctx, drill.CheckpointBucket, obj.Key, minio.GetObjectOptions{})
+		must(err, "read "+obj.Key)
+		_, err = to.PutObject(ctx, drill.CheckpointBucket, obj.Key, o, obj.Size, minio.PutObjectOptions{ContentType: obj.ContentType})
+		_ = o.Close()
+		must(err, "write "+obj.Key)
+		n++
+	}
+	GinkgoWriter.Printf("mirrored %d object(s) of the checkpoint bucket to the target's cluster\n", n)
 }
 
 var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
@@ -443,60 +483,27 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		}
 	}, NodeTimeout(15*time.Minute))
 
-	step("fakes: the drill's fake model server", func(ctx SpecContext) {
-		ensureNamespace(ctx, top.FakesNamespace)
-		script := readFile(filepath.Join(repoRoot, "test", "drill", "fakemodel", "drill.yaml"))
-		_, err := kube.KubectlStdin(ctx, drill.FakeModelManifest(top.FakesNamespace, runID, top.FakeModelImage, script), "apply", "-f", "-")
-		must(err, "apply the fake model")
-		_, err = kube.Kubectl(ctx, "-n", top.FakesNamespace, "rollout", "status", "deploy/fakemodel", "--timeout=3m")
-		must(err, "fake model rollout")
-
-		By("a fake MCP server: the seed's pending approval is an agent's call to its ask-tier write tool")
+	step("fakes: the drill's fake servers, on both clusters", func(ctx SpecContext) {
+		// One CA and certificate for the fake MCP server: the source's server record carries the CA (caBundle), and the
+		// restored copy of that record must trust the fake MCP server of the target's cluster.
+		var err error
 		mcpTLS, err = drill.FakeMCPTLS(top.FakesNamespace)
 		must(err, "make the fake MCP server's certificate")
-		_, err = kube.KubectlStdin(ctx, drill.FakeMCPManifest(top.FakesNamespace, runID, top.FakeMCPImage, mcpTLS), "apply", "-f", "-")
-		must(err, "apply the fake MCP server")
-		_, err = kube.Kubectl(ctx, "-n", top.FakesNamespace, "rollout", "status", "deploy/fakemcp", "--timeout=3m")
-		must(err, "fake MCP rollout")
-
-		By("a drill-owned OIDC provider (Dex): the oidc-signin check needs no external one")
-		idp, err := drill.FakeIdPManifest(top.FakesNamespace, runID, top.FakeIdPImage, drill.IdPUsers())
-		must(err, "render the OIDC provider")
-		_, err = kube.KubectlStdin(ctx, idp, "apply", "-f", "-")
-		must(err, "apply the OIDC provider")
-		_, err = kube.Kubectl(ctx, "-n", top.FakesNamespace, "rollout", "status", "deploy/"+drill.FakeIdPName, "--timeout=5m")
-		must(err, "OIDC provider rollout")
-
-		By("an S3 server for home checkpoints, and the bucket")
-		_, err = kube.KubectlStdin(ctx, drill.ObjectStoreManifest(top.FakesNamespace, runID, top.ObjectStoreImage), "apply", "-f", "-")
-		must(err, "apply the object store")
-		_, err = kube.Kubectl(ctx, "-n", top.FakesNamespace, "rollout", "status", "deploy/"+drill.ObjectStoreName, "--timeout=5m")
-		must(err, "object store rollout")
-		addr, stop, err := kube.PortForward(ctx, top.FakesNamespace, "svc/"+drill.ObjectStoreName, drill.ObjectStorePort)
-		must(err, "port-forward the object store")
-		defer stop()
-		// SeaweedFS listens on IPv4 only; the forward is 127.0.0.1. Its S3 gateway can be slow to accept the first call.
-		mc, err := minio.New(addr, &minio.Options{Creds: credentials.NewStaticV4(drill.ObjectStoreAccessKey, drill.ObjectStoreSecretKey, "")})
-		must(err, "S3 client")
-		Eventually(func() error {
-			err := mc.MakeBucket(ctx, drill.CheckpointBucket, minio.MakeBucketOptions{Region: drill.ObjectStoreRegion})
-			if resp := minio.ToErrorResponse(err); resp.Code == "BucketAlreadyOwnedByYou" || resp.Code == "BucketAlreadyExists" {
-				return nil
-			}
-			return err
-		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+		// The same namespace name on both clusters: the issuer URL of the OIDC provider and the object store's endpoint
+		// carry it, and the restored users and install values must find the same names on the target's cluster.
+		for _, s := range []*side{&src, &dst} {
+			By("fakes on the cluster of the " + s.role)
+			installFakes(ctx, s.kube)
+		}
 	})
 
-	step("gateways: one OpenShell gateway for each install", func(ctx SpecContext) {
+	step("installs: the source and the target", func(ctx SpecContext) {
 		src.in, dst.in = top.Source, top.Target
 		src.oidcPort, dst.oidcPort = drill.OIDCSourcePort, drill.OIDCTargetPort
-		src.gw = installGateway(ctx, top.Source)
-		dst.gw = installGateway(ctx, top.Target)
-		Expect(src.gw.Namespace).NotTo(Equal(dst.gw.Namespace))
 	})
 
 	step("source: install the Koinon under test", func(ctx SpecContext) {
-		needs("gateways")
+		needs("installs")
 		installKoinon(ctx, &src, false, sourceCheckpoints)
 	})
 
@@ -506,7 +513,7 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		c := src.client
 
 		By("the bootstrap password becomes a fixed fake one")
-		boot := secretValue(ctx, src.in.Namespace, src.name("bootstrap-admin"), "password")
+		boot := secretValue(ctx, &src, src.name("bootstrap-admin"), "password")
 		changeRequired, err := c.Login(ctx, "admin", boot)
 		must(err, "login with the bootstrap password")
 		Expect(changeRequired).To(BeTrue())
@@ -600,7 +607,7 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 
 		By("three local users, through koinon-api users create: an org admin, a member and a break-glass target (members of the default org)")
 		for _, u := range []struct{ name, role string }{{drill.OrgAdminUser, "admin"}, {drill.MemberUser, "member"}, {drill.BreakGlassUser, "member"}} {
-			out, err := kube.ExecStdin(ctx, src.in.Namespace, "deploy/"+src.name("api"), drill.SeededPassword, "koinon-api", "users", "create",
+			out, err := src.kube.ExecStdin(ctx, src.in.Namespace, "deploy/"+src.name("api"), drill.SeededPassword, "koinon-api", "users", "create",
 				"--org", "default", "--username", u.name, "--role", u.role, "--password-stdin", "--must-change-password=false")
 			must(err, "users create "+u.name+": "+out)
 		}
@@ -652,7 +659,7 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		Expect(pending.argsSHA256).NotTo(BeEmpty())
 
 		By("low org trigger limits, then Run now N times: N-1 stay ENQUEUED")
-		out, err := kube.Exec(ctx, src.in.Namespace, "deploy/"+src.name("api"), "koinon-api", "org-limits", "set", "--org", "default",
+		out, err := src.kube.Exec(ctx, src.in.Namespace, "deploy/"+src.name("api"), "koinon-api", "org-limits", "set", "--org", "default",
 			"--trigger-concurrency", "1", "--trigger-rate-per-minute", "1")
 		must(err, "org-limits set: "+out)
 		// Run now goes through the org's queue, so with the low limits only the first call is accepted at once.
@@ -734,10 +741,10 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		// kills the pod, and the lock session with it (a database restore carries no lock).
 		holdCtx, stopHold := context.WithCancel(context.WithoutCancel(ctx))
 		onSuiteEnd(func(context.Context) { stopHold() })
-		pod, err := kube.Primary(ctx, src.in.Namespace, src.in.Release)
+		pod, err := src.kube.Primary(ctx, src.in.Namespace, src.in.Release)
 		must(err, "find the source database")
 		go func() {
-			_, _ = kube.Kubectl(holdCtx, "-n", src.in.Namespace, "exec", pod, "-c", "postgres", "--", "psql", "--dbname=dbname=koinon application_name=drill-hold",
+			_, _ = src.kube.Kubectl(holdCtx, "-n", src.in.Namespace, "exec", pod, "-c", "postgres", "--", "psql", "--dbname=dbname=koinon application_name=drill-hold",
 				"-v", "ON_ERROR_STOP=1", "-Atq", "-c",
 				fmt.Sprintf("BEGIN; SELECT 1 FROM agent_sandboxes WHERE agent_id = '%s' FOR UPDATE; SELECT pg_sleep(900); COMMIT", src.agent))
 		}()
@@ -764,19 +771,19 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 
 		marks.DumpStart = time.Now()
 		for _, b := range []string{"backup-keys", "check-keys", "note-keys", "backup-gateway-key", "backup-db", "check-gateway-key", "verify-dump"} {
-			out, err := kube.GuideBlock(ctx, repoRoot, workDir, b, src.in.Namespace, src.in.Release)
+			out, err := src.kube.GuideBlock(ctx, repoRoot, workDir, b, src.in.Namespace, src.in.Release)
 			must(err, out)
 		}
 		marks.DumpEnd = time.Now()
 		Expect(filepath.Join(workDir, "koinon.dump")).To(BeARegularFile())
 
-		// t_disaster: the source is lost. Its components stop; its gateway and its objects stay, for the isolation check.
+		// t_disaster: the source is lost. Its components stop.
 		close(stopMarkers)
 		wg.Wait()
 		marks.Disaster = time.Now()
-		_, err = kube.Kubectl(ctx, "-n", src.in.Namespace, "scale", "deployment/"+src.name("agentd"), "deployment/"+src.name("reconciler"), "deployment/"+src.name("api"), "--replicas=0")
+		_, err = src.kube.Kubectl(ctx, "-n", src.in.Namespace, "scale", "deployment/"+src.name("agentd"), "deployment/"+src.name("reconciler"), "deployment/"+src.name("api"), "--replicas=0")
 		must(err, "scale the source to zero")
-		_, err = kube.Kubectl(ctx, "-n", src.in.Namespace, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/instance="+src.in.Release+",app.kubernetes.io/component in (api,reconciler,agentd)", "--timeout=5m")
+		_, err = src.kube.Kubectl(ctx, "-n", src.in.Namespace, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/instance="+src.in.Release+",app.kubernetes.io/component in (api,reconciler,agentd)", "--timeout=5m")
 		must(err, "the source pods stop")
 		if src.stopFwd != nil {
 			src.stopFwd()
@@ -784,29 +791,21 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		}
 
 		stopHold()
-		var err2 error
-		baseline, err2 = drill.SnapshotGateway(ctx, kube, src.gw, os.Getenv("KOINON_DRILL_OPENSHELL_SERVERNAME"))
-		must(err2, "snapshot the source gateway")
-		kinds := map[string]int{}
-		for _, o := range baseline {
-			kinds[o.Kind]++
-		}
-		Expect(kinds["sandbox"]).To(BeNumerically(">=", 1), "the seed left no sandbox on the source gateway: %v", kinds)
-		Expect(kinds["provider"]).To(BeNumerically(">=", 1), "the seed left no provider on the source gateway: %v", kinds)
-		AddReportEntry("source gateway objects", kinds)
 	})
 
-	step("target: a fresh namespace, its own gateway, held", func(ctx SpecContext) {
+	step("target: a fresh namespace, held", func(ctx SpecContext) {
 		needs("backup")
+		// The source stopped: its checkpoint bucket is final. The target's cluster has a store of its own.
+		mirrorCheckpointBucket(ctx)
 		installKoinon(ctx, &dst, true, &drill.Checkpoints{})
 		marks.TargetInstalled = time.Now()
 	})
 
 	step("restore: the guide's restore blocks", func(ctx SpecContext) {
 		needs("target")
-		// The export names the Secret after the source release; the target's release is another, because both
-		// installs share this cluster (and its cluster-scoped chart objects). A real restore into a fresh
-		// namespace keeps the release name and has no such step.
+		// The export names the Secret after the source release; the target's release is another, so that a run on a
+		// one-cluster topology (the cluster profile) keeps the cluster-scoped chart objects apart. A real restore into
+		// a fresh namespace keeps the release name and has no such step.
 		file := filepath.Join(workDir, "koinon-kek-backup.yaml")
 		renamed, err := drill.RenameKEKSecret(readFile(file), src.name("kek"), dst.name("kek"))
 		must(err, "rename the KEK Secret in the export")
@@ -821,7 +820,7 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		// The blocks run in the guide's order: resync follows start and runs while the install is held. The
 		// request persists in home_checkpoint_resyncs; agentd answers it after the release (the archive check).
 		for _, b := range []string{"stop", "restore-db", "restore-keys", "restore-gateway-key", "start", "verify-gateway-key", "resync", "compare-keys"} {
-			out, err := kube.GuideBlock(ctx, repoRoot, workDir, b, dst.in.Namespace, dst.in.Release)
+			out, err := dst.kube.GuideBlock(ctx, repoRoot, workDir, b, dst.in.Namespace, dst.in.Release)
 			must(err, out)
 			if b == "resync" {
 				Expect(out).To(MatchRegexp(`Requested a checkpoint resync for [1-9]`), "the resync request on a held install")
@@ -858,17 +857,17 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 
 		It("opens the restored keys", Label("keys"), func(ctx SpecContext) {
 			needs("restore")
-			out, err := kube.GuideBlock(ctx, repoRoot, workDir, "verify-keys", dst.in.Namespace, dst.in.Release)
+			out, err := dst.kube.GuideBlock(ctx, repoRoot, workDir, "verify-keys", dst.in.Namespace, dst.in.Release)
 			must(err, out)
 		})
 
 		It("has its own install mark", Label("mark"), func(ctx SpecContext) {
 			needs("restore")
-			a := secretValue(ctx, src.in.Namespace, src.name("install-mark"), "token")
-			b := secretValue(ctx, dst.in.Namespace, dst.name("install-mark"), "token")
+			a := secretValue(ctx, &src, src.name("install-mark"), "token")
+			b := secretValue(ctx, &dst, dst.name("install-mark"), "token")
 			Expect(a).NotTo(BeEmpty())
 			Expect(b).NotTo(BeEmpty())
-			Expect(b).NotTo(Equal(a), "the target must not own the source's OpenShell objects (ADR 0106)")
+			Expect(b).NotTo(Equal(a), "the target must not own the source's install mark (ADR 0106)")
 		})
 
 		It("only reports what its importer finds while held", Label("hold", "importer"), func(ctx SpecContext) {
@@ -891,7 +890,7 @@ stringData:
   models: |
     - name: drill
 `, dst.in.Namespace, project.Domain, project.Domain, drill.RunLabel, runID, drill.FakeModelURL(top.FakesNamespace))
-			_, err := kube.KubectlStdin(ctx, secret, "apply", "-f", "-")
+			_, err := dst.kube.KubectlStdin(ctx, secret, "apply", "-f", "-")
 			must(err, "declare a provider")
 			time.Sleep(60 * time.Second)
 			// The source's token is refused on the copy (ADR 0110 decision 3); the database is the
@@ -902,7 +901,7 @@ stringData:
 			code, body := admin(ctx, &dst, http.MethodGet, "/providers")
 			Expect(code).To(Equal(http.StatusOK), string(body))
 			Expect(string(body)).NotTo(ContainSubstring("drill-declared"), "the importer created the declared provider while the install was held (ADR 0110 decision 1)")
-			evs, err := kube.Kubectl(ctx, "-n", dst.in.Namespace, "get", "events", "--field-selector", "reason=HeldNotApplied", "-o", "name")
+			evs, err := dst.kube.Kubectl(ctx, "-n", dst.in.Namespace, "get", "events", "--field-selector", "reason=HeldNotApplied", "-o", "name")
 			must(err, "list the HeldNotApplied events")
 			Expect(evs).NotTo(BeEmpty(), "the importer left no HeldNotApplied Event on the declared Secret")
 		}, NodeTimeout(5*time.Minute))
@@ -965,14 +964,14 @@ stringData:
 		reqs := fakeRequests(ctx)
 		fakeAtRelease = len(reqs)
 		releasedUnix = time.Now().Unix()
-		out, err := kube.GuideBlock(ctx, repoRoot, workDir, "release", dst.in.Namespace, dst.in.Release)
+		out, err := dst.kube.GuideBlock(ctx, repoRoot, workDir, "release", dst.in.Namespace, dst.in.Release)
 		must(err, out)
 		marks.Released = time.Now()
 		releasedUnix = marks.Released.Unix()
 		for _, c := range []string{"api", "reconciler", "agentd"} {
 			Expect(metric(ctx, &dst, c, "koinon_restore_hold")).To(BeEquivalentTo(0), "%s is still held after the release", c)
 		}
-		cm, err := kube.Kubectl(ctx, "-n", dst.in.Namespace, "get", "deployment", dst.name("gateway"),
+		cm, err := dst.kube.Kubectl(ctx, "-n", dst.in.Namespace, "get", "deployment", dst.name("gateway"),
 			"-o", "jsonpath={.spec.template.spec.volumes[*].configMap.name}")
 		must(err, "read the gateway volumes")
 		Expect(cm).To(ContainSubstring(dst.in.Release+"-gateway-config"), "the released gateway mounts the reconciler's config")
@@ -1065,7 +1064,7 @@ stringData:
 		It("signs in with the result of a break-glass request", Label("recovery-signin"), func(ctx SpecContext) {
 			needs("release", "seed")
 			ns := dst.in.Namespace
-			who, err := kube.Kubectl(ctx, "auth", "whoami", "-o", "json")
+			who, err := dst.kube.Kubectl(ctx, "auth", "whoami", "-o", "json")
 			must(err, "kubectl auth whoami")
 			var me struct {
 				Status struct {
@@ -1078,7 +1077,7 @@ stringData:
 			must(json.Unmarshal([]byte(who), &me), "whoami")
 			user := me.Status.UserInfo.Username
 			Expect(user).NotTo(BeEmpty())
-			roles, err := kube.Kubectl(ctx, "-n", ns, "get", "role", "-o", "name")
+			roles, err := dst.kube.Kubectl(ctx, "-n", ns, "get", "role", "-o", "name")
 			must(err, "list roles")
 			role := ""
 			for _, r := range strings.Fields(roles) {
@@ -1088,7 +1087,7 @@ stringData:
 			}
 			Expect(role).NotTo(BeEmpty(), "the chart's recovery requester Role")
 			// Bind the drill's own Kubernetes user to it, as the guide tells an operator to (recovery.subjects).
-			if _, err := kube.Kubectl(ctx, "-n", ns, "create", "rolebinding", "drill-recovery", "--role="+role, "--user="+user); err != nil {
+			if _, err := dst.kube.Kubectl(ctx, "-n", ns, "create", "rolebinding", "drill-recovery", "--role="+role, "--user="+user); err != nil {
 				Expect(err.Error()).To(ContainSubstring("already exists"))
 			}
 
@@ -1108,11 +1107,11 @@ spec:
   nonce: %s
   recipientPublicKey: %s
 `, name, ns, drill.BreakGlassUser, user, groups, nonce, recoveryKey.Recipient().String())
-				_, err := kube.KubectlStdin(ctx, cr, "create", "-f", "-")
+				_, err := dst.kube.KubectlStdin(ctx, cr, "create", "-f", "-")
 				must(err, "create the PlatformAdminRecovery")
 			}
 			phase := func(name string) (string, string, error) {
-				out, err := kube.Kubectl(ctx, "-n", ns, "get", "platformadminrecoveries.recovery.koinon.dev", name, "-o", "jsonpath={.status.phase}{\"\\n\"}{.status.reason}")
+				out, err := dst.kube.Kubectl(ctx, "-n", ns, "get", "platformadminrecoveries.recovery.koinon.dev", name, "-o", "jsonpath={.status.phase}{\"\\n\"}{.status.reason}")
 				p, r, _ := strings.Cut(out, "\n")
 				return p, r, err
 			}
@@ -1132,7 +1131,7 @@ spec:
 			request(name, nonce)
 			until(name, "Done")
 
-			sealed, err := kube.Kubectl(ctx, "-n", ns, "get", "platformadminrecoveries.recovery.koinon.dev", name, "-o", "jsonpath={.status.sealedResult}")
+			sealed, err := dst.kube.Kubectl(ctx, "-n", ns, "get", "platformadminrecoveries.recovery.koinon.dev", name, "-o", "jsonpath={.status.sealedResult}")
 			must(err, "read the sealed result")
 			r, err := age.Decrypt(armor.NewReader(strings.NewReader(sealed)), recoveryKey)
 			must(err, "open the sealed result with the run's age key")
@@ -1168,7 +1167,7 @@ spec:
 			It("signs in through the browser", Label("browser-signin"), func(ctx SpecContext) {
 				needs("release")
 				// The browser gets its own port-forward: dst.client holds the signed-in session of later specs.
-				addr, stop, err := kube.PortForward(context.WithoutCancel(ctx), dst.in.Namespace, "svc/"+dst.name("api"), 8080)
+				addr, stop, err := dst.kube.PortForward(context.WithoutCancel(ctx), dst.in.Namespace, "svc/"+dst.name("api"), 8080)
 				must(err, "port-forward the API of "+dst.in.Release+" for the browser")
 				defer stop()
 				requireWebUI(ctx, "http://"+addr)
@@ -1244,7 +1243,7 @@ spec:
 			// A fire is the DBOS workflow "trigger-fire:<org>:<trigger>@<due unix time>". Fires with a due
 			// time after the snapshot and up to the release are catch-up fires; the dump holds the earlier ones.
 			dues := func() (catchUp []int64, normal int, err error) {
-				rows, err := kube.SQL(ctx, dst.in.Namespace, dst.in.Release, "SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid LIKE 'trigger-fire:%'")
+				rows, err := dst.kube.SQL(ctx, dst.in.Namespace, dst.in.Release, "SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid LIKE 'trigger-fire:%'")
 				if err != nil {
 					return nil, 0, err
 				}
@@ -1301,7 +1300,7 @@ spec:
 					return 0, 0, fmt.Errorf("workflow ID %q is not a trigger fire", id)
 				}
 				q := fmt.Sprintf("SELECT count(*) || ' ' || count(*) FILTER (WHERE r.state IN ('succeeded','failed','canceled')) FROM runs r JOIN dedupe_records d ON d.org_id = r.org_id AND d.effect_kind = 'task' AND d.effect_id = r.task_id WHERE d.source = '%s' AND d.key = '%s'", source, strings.ReplaceAll(key, "'", "''"))
-				out, err := kube.SQL(ctx, dst.in.Namespace, dst.in.Release, q)
+				out, err := dst.kube.SQL(ctx, dst.in.Namespace, dst.in.Release, q)
 				if err != nil {
 					return 0, 0, err
 				}
@@ -1312,7 +1311,7 @@ spec:
 			}
 			Eventually(func(g Gomega) {
 				for _, id := range enqueued {
-					status, err := kube.SQL(ctx, dst.in.Namespace, dst.in.Release, fmt.Sprintf("SELECT status FROM dbos.workflow_status WHERE workflow_uuid = '%s'", strings.ReplaceAll(id, "'", "''")))
+					status, err := dst.kube.SQL(ctx, dst.in.Namespace, dst.in.Release, fmt.Sprintf("SELECT status FROM dbos.workflow_status WHERE workflow_uuid = '%s'", strings.ReplaceAll(id, "'", "''")))
 					g.Expect(err).NotTo(HaveOccurred())
 					g.Expect(status).To(Equal("SUCCESS"), "workflow %s", id)
 					total, terminal, err := runs(id)
@@ -1381,16 +1380,6 @@ spec:
 			Expect(sqlInt(ctx, &dst, fmt.Sprintf("SELECT count(*) FROM agent_sandboxes WHERE agent_id = '%s' AND archived_at IS NOT NULL", archive.agent))).To(BeZero(), "the agent is no longer archived")
 		}, NodeTimeout(30*time.Minute))
 
-		It("keeps the source's sandboxes and providers as they were", Label("isolation"), func(ctx SpecContext) {
-			needs("backup", "release")
-			// Self-check: the cleanups run at the end of the container, so the gateway is still there.
-			_, err := kube.Kubectl(ctx, "get", "namespace", src.gw.Namespace)
-			must(err, "the source gateway's namespace is gone before the isolation check: cleanup ran too early")
-			after, err := drill.SnapshotGateway(ctx, kube, src.gw, os.Getenv("KOINON_DRILL_OPENSHELL_SERVERNAME"))
-			must(err, "snapshot the source gateway again")
-			Expect(drill.DiffObjects(baseline, after)).To(BeEmpty(), "the target changed objects of the source's gateway")
-		})
-
 		It("refuses a session token of the source", Label("isolation", "quarantine"), func(ctx SpecContext) {
 			needs("release")
 			c := e2eclient.New(dst.client.Base)
@@ -1400,7 +1389,7 @@ spec:
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnauthenticated), "the target must refuse the source's session cookie as unauthenticated (ADR 0110 decision 3), got: %v", err)
 		})
 
-		It("reports sandbox enforcement enforce for every run", Label("enforcement"), func(ctx SpecContext) {
+		It("reports no sandbox enforcement weaker than enforce for any run", Label("enforcement"), func(ctx SpecContext) {
 			needs("release")
 			// The evidence is read through `koinon-api run-evidence export` in the target's api pod (#926, #955):
 			// the code path the product and the lab use. Only the enforcement field is read, which no scrubber
@@ -1415,7 +1404,7 @@ spec:
 				}
 				org, run, ok := strings.Cut(strings.TrimSpace(row), " ")
 				Expect(ok).To(BeTrue(), "run row %q", row)
-				out, err := kube.Exec(ctx, dst.in.Namespace, "deploy/"+dst.name("api"), "koinon-api", "run-evidence", "export", "--org", org, "--run", run, "--out", "/tmp/drill-evidence-"+run, "--no-org-secrets")
+				out, err := dst.kube.Exec(ctx, dst.in.Namespace, "deploy/"+dst.name("api"), "koinon-api", "run-evidence", "export", "--org", org, "--run", run, "--out", "/tmp/drill-evidence-"+run, "--no-org-secrets")
 				must(err, "export the evidence of run "+run+": "+out)
 				mode, err := drill.ParseExportEnforcement(out)
 				must(err, "run "+run)
@@ -1462,9 +1451,9 @@ spec:
 			var out string
 			var err error
 			if from {
-				out, err = kube.GuideBlockFrom(ctx, repoRoot, workDir, name, dst.in.Namespace, dst.in.Release, src.in.Namespace, src.in.Release)
+				out, err = dst.kube.GuideBlockFrom(ctx, repoRoot, workDir, name, dst.in.Namespace, dst.in.Release, src.in.Namespace, src.in.Release, src.kubeContext())
 			} else {
-				out, err = kube.GuideBlock(ctx, repoRoot, workDir, name, dst.in.Namespace, dst.in.Release)
+				out, err = dst.kube.GuideBlock(ctx, repoRoot, workDir, name, dst.in.Namespace, dst.in.Release)
 			}
 			must(err, out)
 		}
@@ -1473,14 +1462,14 @@ spec:
 		block("pipe-db", true)
 		// The source api exports the keys; scale it up only for that block, and down again even if a block fails.
 		DeferCleanup(func(ctx SpecContext) {
-			_, _ = kube.Kubectl(ctx, "-n", src.in.Namespace, "scale", "deployment/"+src.name("api"), "--replicas=0")
+			_, _ = src.kube.Kubectl(ctx, "-n", src.in.Namespace, "scale", "deployment/"+src.name("api"), "--replicas=0")
 		})
-		_, err := kube.Kubectl(ctx, "-n", src.in.Namespace, "scale", "deployment/"+src.name("api"), "--replicas=1")
+		_, err := src.kube.Kubectl(ctx, "-n", src.in.Namespace, "scale", "deployment/"+src.name("api"), "--replicas=1")
 		must(err, "start the source api for the key export")
-		_, err = kube.Kubectl(ctx, "-n", src.in.Namespace, "rollout", "status", "deployment/"+src.name("api"), "--timeout=5m")
+		_, err = src.kube.Kubectl(ctx, "-n", src.in.Namespace, "rollout", "status", "deployment/"+src.name("api"), "--timeout=5m")
 		must(err, "the source api is ready")
 		block("pipe-keys", true)
-		_, err = kube.Kubectl(ctx, "-n", src.in.Namespace, "scale", "deployment/"+src.name("api"), "--replicas=0")
+		_, err = src.kube.Kubectl(ctx, "-n", src.in.Namespace, "scale", "deployment/"+src.name("api"), "--replicas=0")
 		must(err, "stop the source api again")
 		for _, b := range []string{"start", "verify-gateway-key", "compare-keys", "verify-keys"} {
 			block(b, false)

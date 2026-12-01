@@ -46,7 +46,6 @@ const launcherPolicyDir = "/etc/koinon/guest-launcher/"
 // section 4.3); the gVisor tiers get the policy that applies Landlock when the kernel has it, with
 // no read-only root behind it: their root is writable by decision (issue #1150). A tier
 // this function does not know has no prefix: ok is false and the driver must not start the guest.
-// OpenShell paths ignore it.
 func (d Descriptor) LauncherPrefix(tier Tier) (prefix []string, ok bool) {
 	var policy string
 	switch {
@@ -107,12 +106,6 @@ type Descriptor struct {
 	// link to the instruction file, which agentd restores before every prompt. "" when the
 	// harness needs none.
 	InstructionLink string
-	// DefaultBinaries are the network-calling executables of the harness
-	// (harnesses/<harness>/README.md). OpenShell matches the real path of the executable that
-	// opens a connection, or of one of its ancestors, never a symbolic link or a script: a
-	// script runs as its interpreter, so a harness written as scripts lists its interpreter's
-	// real path, which may name the architecture. OpenCode is a single binary.
-	DefaultBinaries []string
 	// PluginInstalls is set when the harness supports the template option
 	// harness.pluginInstalls: its launch command then takes PluginInstallsArg, and the
 	// reconciler opens the npm registry for its binaries.
@@ -189,7 +182,6 @@ var table = []Descriptor{
 		ThinkingArg: "--thinking",
 		// None: OpenCode 2.2.0 reads the instruction file through the "instructions" key of its
 		// read-only config (harnesses/opencode/README.md, ADR 0052 amendment 2026-10-28).
-		DefaultBinaries:   []string{"/usr/local/bin/opencode"},
 		PluginInstalls:    true,
 		PluginInstallsArg: "--plugin-installs",
 		// The entry script turns each into compatibility.cacheFormat of the koinon provider
@@ -226,7 +218,6 @@ func All() []Descriptor {
 
 // clone returns d with its own copy of the slices, so callers cannot change the table.
 func (d Descriptor) clone() Descriptor {
-	d.DefaultBinaries = slices.Clone(d.DefaultBinaries)
 	d.CacheArgs = maps.Clone(d.CacheArgs)
 	d.ModelEntries = maps.Clone(d.ModelEntries)
 	d.Tools = slices.Clone(d.Tools)

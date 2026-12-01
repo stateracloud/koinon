@@ -7,7 +7,7 @@
 //
 // A connector type is data: auth type, hosts, scopes with risk tiers, the
 // presets that map tiers to allow, ask or deny, and the setup guide. Code that
-// enforces a grant (the gateway's tool allowlist, OpenShell policy) derives it
+// enforces a grant (the gateway's tool allowlist and egress routes) derives it
 // from these values instead of hard-coding scopes.
 //
 // The embed lives here, next to the data, because go:embed cannot reach

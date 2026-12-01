@@ -1141,3 +1141,24 @@ that is now the fallback. The first choice keeps the home where it is.
 - **Limit.** A memory snapshot keeps the verify keys of its source template in guest memory. A sandbox restored from
   it accepts only those keys. An operator keeps the retired key until no such snapshot is left. We accept this: the
   alternative is a call to refresh the keys inside the guest, and the guest front has no such call.
+
+## Amendment (2026-11-30, issue #1094): the OpenShell driver profile of section 7 ends
+
+Issue #1094 removes the OpenShell driver. Section 7 (the OpenShell driver profile for the window) has no driver left to
+apply to, and its exit condition is met. Substrate is the only driver, so sections 1 to 6 hold as written, with no
+transition exception.
+
+- **Removed with the driver.** The `execution.driver` value `openshell` (the chart schema now allows `""` and
+  `substrate`), the `openshell.*` values, the OpenShell client certificate, the Agent Sandbox controller, the
+  `sandbox-policy` admission policies of the OpenShell sandbox namespaces, the gateway key path, the Ed25519 actor-token
+  verifier of koinon-gateway (the gateway always needs `--actor-jwt-issuer` and `--actor-jwt-ca-file`), the OpenShell
+  escape cases and their kind runners, and the `openshell` e2e driver option.
+- **The JWS signer.** The actor token `Minter` and `Verifier` of `actortoken` go with the driver. `internal/jws` (the
+  amendment above, issue #1362) stays, and `guestauth` is its only user. Guest API key rotation (issue #1326) is not
+  changed.
+- **Moved.** The runtime class value is `execution.runtimeClassName` (default `kata`). It was `openshell.runtimeClassName`.
+- **What stays.** Every rule of sections 1 to 6. The install requirements of 0048 decision 2 that guarded the OpenShell
+  vault and attachment have no object left to guard.
+- **Restore drill.** The restore drill (ADR 0109) runs on Substrate with two kind clusters, each with its own
+  Substrate, because one Substrate has one Koinon install (#1558; amendment of 2026-11-30 in ADR 0109). Nothing of
+  the removal stays open for it.

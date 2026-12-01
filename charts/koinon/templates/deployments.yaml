@@ -162,13 +162,6 @@ spec:
             {{- if eq $component "agentd" }}
             {{- include "koinon.otlpTracesTokenVolumeMount" $ | nindent 12 }}
             {{- include "koinon.savedWorkVolumeMount" $ | nindent 12 }}
-            {{- /* Not on substrate: atenet-egress adds the actor token there, and agentd signs nothing (issue #1386). */}}
-            {{- if include "koinon.ed25519ActorToken" $ }}
-            # The actor token seed only (#1086 part C2): koinon-agentd signs, the gateway verifies.
-            - name: actor-token-key
-              mountPath: /secrets/actor-token
-              readOnly: true
-            {{- end }}
             {{- if $.Values.checkpoints.enabled }}
             - name: checkpoints
               mountPath: /var/lib/koinon/checkpoints
@@ -180,7 +173,6 @@ spec:
             {{- end }}
             {{- end }}
             {{- if ne $component "api" }}
-            {{- include "koinon.openshellVolumeMount" $ | nindent 12 }}
             {{- with include "koinon.substrateVolumeMount" $ | trim }}
             {{- . | nindent 12 }}
             {{- end }}
@@ -215,15 +207,6 @@ spec:
         {{- if eq $component "agentd" }}
         {{- include "koinon.otlpTracesTokenVolume" $ | nindent 8 }}
         {{- include "koinon.savedWorkVolume" $ | nindent 8 }}
-        {{- if include "koinon.ed25519ActorToken" $ }}
-        - name: actor-token-key
-          secret:
-            secretName: {{ include "koinon.actorTokenKeyName" $ }}
-            defaultMode: 0440
-            items:
-              - key: key
-                path: key
-        {{- end }}
         {{- if $.Values.checkpoints.enabled }}
         - name: checkpoints
           emptyDir:
@@ -236,7 +219,6 @@ spec:
         {{- end }}
         {{- end }}
         {{- if ne $component "api" }}
-        {{- include "koinon.openshellVolume" $ | nindent 8 }}
         {{- with include "koinon.substrateVolume" $ | trim }}
         {{- . | nindent 8 }}
         {{- end }}

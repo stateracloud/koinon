@@ -11,7 +11,7 @@ import (
 )
 
 // LabelInstall is the label (and, on a provider profile, the annotation) that records which
-// install made an OpenShell object. Its value is [OwnerID]. An object without it was made before
+// install made a sandbox object. Its value is [OwnerID]. An object without it was made before
 // the label existed and counts as this install's (issue 461).
 var LabelInstall = project.Domain + "/install"
 
@@ -28,21 +28,19 @@ func OwnerID(mark string) string {
 	return shortHash("owner", mark)
 }
 
-// Names of the OpenShell objects Koinon owns. The reconciler derives them when it first
+// Names of the sandbox objects Koinon owns. The reconciler derives them when it first
 // renders an agent and records them in agent_sandboxes, which koinon-agentd reads; these
 // functions are the one place that derives them. Names come from IDs, never display names.
 
-// MaxSandboxName is OpenShell's limit on sandbox names (MAX_ROUTABLE_NAME_LEN, 19 in 0.1.5 and 0.1.7;
-// found on a real cluster, PR old issue 21).
-// Provider names follow the same limit to be safe.
+// MaxSandboxName is the limit on sandbox names. It was found on a real cluster (PR old issue 21) and
+// is kept.
 const MaxSandboxName = 19
 
 // WorkspacePrefix starts every name [WorkspaceName] returns.
 const WorkspacePrefix = "kw-"
 
-// WorkspaceName is the OpenShell workspace of an org (one per org, ADR 0002): "kw-" and 16 hex
-// characters. In managed mode OpenShell prefixes it to form the namespace name, so it is kept
-// short.
+// WorkspaceName is the workspace of an org (one per org, ADR 0002): "kw-" and 16 hex
+// characters.
 func WorkspaceName(org [16]byte) string {
 	return WorkspacePrefix + shortHash("workspace", UUIDString(org))
 }
@@ -105,7 +103,7 @@ func AgentObjectNames(org, agent [16]byte) AgentNames {
 	}
 }
 
-// AgentSandboxName is the OpenShell sandbox of an agent.
+// AgentSandboxName is the sandbox of an agent.
 func AgentSandboxName(org, agent [16]byte) string {
 	return AgentObjectNames(org, agent).Sandbox
 }
@@ -142,17 +140,4 @@ func UUIDString(b [16]byte) string {
 	out[23] = '-'
 	hex.Encode(out[24:], b[10:16])
 	return string(out[:])
-}
-
-// DefaultGatewayID is OpenShell's chart default for gateway_id (openshell.gatewayId).
-const DefaultGatewayID = "openshell"
-
-// WorkspaceNamespace is the Kubernetes namespace OpenShell's managed workspace mode gives a
-// workspace: "openshell-{gateway_id}-{workspace}" (OpenShell's documented convention; its API does
-// not return the namespace). The sandbox observer (ADR 0078) reads pods there.
-func WorkspaceNamespace(gatewayID, workspace string) string {
-	if gatewayID == "" {
-		gatewayID = DefaultGatewayID
-	}
-	return "openshell-" + gatewayID + "-" + workspace
 }

@@ -25,23 +25,18 @@ has "agentgateway still renders as the LLM path" 'ghcr.io/agentgateway/agentgate
 
 # The fallback (gateway.mcp.driver=agentgateway): agentgateway serves MCP as before, and nothing of koinon-gateway
 # renders. agentd sets no MCP URL, so the harness takes <gateway URL>/mcp.
-lacks "no koinon-gateway pods with the fallback" 'component: mcp-gateway' "${fb[@]}"
-env_is KOINON_GATEWAY_MCP_URL '"http://koinon-gateway.koinon.svc.cluster.local:8080/mcp"' "${fb[@]}"
-env_is KOINON_GATEWAY_MCP_CHECK_URL '"http://koinon-gateway.koinon.svc.cluster.local:8080/mcp"' "${fb[@]}"
-lacks "agentd sets no MCP URL with the fallback" 'KOINON_AGENT_MCP_URL' "${fb[@]}" --show-only templates/deployments.yaml
-lacks "the reconciler is told no MCP listener with the fallback" 'mcpUrl' "${fb[@]}" --show-only templates/config.yaml
 
 # Two replicas, rolling without a gap, spread over nodes.
 has "koinon-gateway runs two replicas" '^  replicas: 2$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway rollout keeps every pod until the new one is ready" 'maxUnavailable: 0$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway pods spread over nodes" 'topologyKey: kubernetes.io/hostname$' "${mcp[@]}" "${mcp_only[@]}"
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${mcp[@]}" --set gateway.mcp.koinon.replicas=1 >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.replicas=1 >/dev/null 2>&1; then
   fail "koinon-gateway accepts one replica"
 fi
 
 # The metrics (15020) and health (15021) listeners are fixed, so the serving port cannot take them.
 for p in 15020 15021; do
-  if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${mcp[@]}" --set gateway.mcp.koinon.port=$p >/dev/null 2>&1; then
+  if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.port=$p >/dev/null 2>&1; then
     fail "koinon-gateway accepts port $p, the fixed metrics or health port"
   fi
 done
@@ -53,7 +48,7 @@ has "koinon-gateway is told the shutdown delay" '--shutdown-delay=5s$' "${mcp[@]
 has "koinon-gateway grace period follows the drain timeout" 'terminationGracePeriodSeconds: 335$' "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=300 "${mcp_only[@]}"
 
 # A drain shorter than twice the call timeout (an approval wait and an upstream call, 120 s each) would cut each call in flight at a rollout (issue 1347).
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=200 >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=200 >/dev/null 2>&1; then
   fail "koinon-gateway accepts a drain timeout shorter than twice its call timeout"
 fi
 has "koinon-gateway accepts a drain timeout equal to twice its call timeout" '--drain-timeout=240s$' "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=240 "${mcp_only[@]}"
@@ -80,18 +75,14 @@ n=$(render "${mcp[@]}" "${mcp_only[@]}" | grep -c 'automountServiceAccountToken:
 # MCP targets whose credential it can open (the reconciler renders one State for both gateways).
 has "agentgateway mounts the provider keys" 'secretName: koinon-gateway-providers$' --show-only templates/gateway-standalone.yaml
 has "agentgateway mounts the MCP credentials" 'secretName: koinon-gateway-mcp-keys$' --show-only templates/gateway-standalone.yaml
-has "agentgateway mounts the MCP credentials with the fallback" 'secretName: koinon-gateway-mcp-keys$' "${fb[@]}" --show-only templates/gateway-standalone.yaml
 has "the reconciler is told the MCP credentials Secret" 'mcpKeysSecret: koinon-gateway-mcp-keys$' --show-only templates/config.yaml
 has "the reconciler is told the MCP credentials directory" 'mcpKeysDir: /secrets/mcp$' --show-only templates/config.yaml
-lacks "the reconciler serves no sealed credential with the fallback" 'mcpSealed' "${fb[@]}" --show-only templates/config.yaml
 has "the reconciler serves sealed credentials by default" 'mcpSealed: true$' --show-only templates/config.yaml
 # The database login (cnpg mode): its own role, a member of koinon_gateway only, with a Secret of its own.
 has "koinon-gateway database role koinon_mcpgateway" 'name: koinon_mcpgateway$' "${mcp[@]}" --show-only templates/postgres-cnpg.yaml
 has "koinon-gateway database role is a member of koinon_gateway only" 'inRoles: \[koinon_gateway\]$' "${mcp[@]}" --show-only templates/postgres-cnpg.yaml
 has "the group role koinon_gateway is created" 'CREATE ROLE koinon_gateway NOLOGIN$' --show-only templates/postgres-cnpg.yaml
-lacks "no koinon_mcpgateway role with the fallback" 'koinon_mcpgateway' "${fb[@]}" --show-only templates/postgres-cnpg.yaml
 has "the database login has a generated Secret" 'koinon-db-mcpgateway' "${mcp[@]}" --show-only templates/ensure-secrets.yaml
-lacks "no database login Secret with the fallback" 'koinon-db-mcpgateway' "${fb[@]}" --show-only templates/ensure-secrets.yaml
 has "koinon-gateway reads the database URL from a file" '--database-url-file=/etc/koinon/mcp-db/url$' "${mcp[@]}" "${mcp_only[@]}"
 has "the database URL has no password" 'url: "postgres://koinon_mcpgateway@koinon-pg-rw.koinon.svc:5432/koinon\?sslmode=verify-full&sslrootcert=/etc/koinon/db-ca/ca.crt"$' "${mcp[@]}" "${mcp_only[@]}"
 has "the password comes from the login Secret" 'name: koinon-db-mcpgateway$' "${mcp[@]}" "${mcp_only[@]}"
@@ -103,7 +94,7 @@ has "external mode mounts the login URI as the URL file" 'key: mcpgateway-uri$' 
 has "external mode names the key by postgres.external.keys.mcpgateway" 'key: my-gw-uri$' "${mcp[@]}" "${ext[@]}" --set postgres.external.keys.mcpgateway=my-gw-uri "${mcp_only[@]}"
 lacks "external mode has no PGPASSWORD" 'PGPASSWORD' "${mcp[@]}" "${ext[@]}" "${mcp_only[@]}"
 lacks "external mode renders no URL ConfigMap" 'kind: ConfigMap' "${mcp[@]}" "${ext[@]}" "${mcp_only[@]}"
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${mcp[@]}" "${ext[@]}" --set postgres.external.keys.mcpgateway= >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" "${ext[@]}" --set postgres.external.keys.mcpgateway= >/dev/null 2>&1; then
   fail "external mode renders with an empty postgres.external.keys.mcpgateway"
 fi
 has "koinon-gateway reads the State stream token from the OTLP token Secret" '--state-token-file=/secrets/otlp/token$' "${mcp[@]}" "${mcp_only[@]}"
@@ -119,22 +110,16 @@ netpol_doc() {
 }
 api_np=$(netpol_doc koinon-api "${mcp[@]}")
 grep -q 'component: mcp-gateway$' <<<"$api_np" || fail "the State stream port of koinon-api does not admit koinon-gateway"
-api_off=$(netpol_doc koinon-api "${fb[@]}")
-if grep -q 'component: mcp-gateway$' <<<"$api_off"; then fail "the State stream port admits koinon-gateway when it is not selected"; fi
-[ -z "$(netpol_doc koinon-mcp-gateway "${fb[@]}")" ] || fail "koinon-gateway has a NetworkPolicy with the fallback"
 mcp_np=$(netpol_doc koinon-mcp-gateway "${mcp[@]}")
 [ -n "$mcp_np" ] || fail "koinon-gateway has no NetworkPolicy of its own"
 grep -q '10.0.0.0/8' <<<"$mcp_np" || fail "koinon-gateway egress does not carve out the private ranges"
-# The agents reach the MCP port as they reach agentgateway's: from the sandbox namespaces (OpenShell), or from
-# Substrate's namespace through atenet. Koinon's own pods (koinon-api) reach it too.
+# The agents reach the MCP port as they reach agentgateway's: from Substrate's namespace through atenet. Koinon's own pods (koinon-api) reach it too.
 mcp_ing=$(awk '/^  ingress:/{f=1} f' <<<"$mcp_np")
-grep -q 'openshell.ai/managed-by' <<<"$mcp_ing" || fail "koinon-gateway does not admit the sandbox namespaces"
 grep -q 'app.kubernetes.io/instance: koinon$' <<<"$mcp_ing" || fail "koinon-gateway does not admit Koinon's own pods"
 if grep -q 'ipBlock' <<<"$mcp_ing"; then fail "koinon-gateway ingress admits an ipBlock"; fi
-sub_ing=$(awk '/^  ingress:/{f=1} f' <<<"$(netpol_doc koinon-mcp-gateway --set execution.driver=substrate \
+sub_ing=$(awk '/^  ingress:/{f=1} f' <<<"$(netpol_doc koinon-mcp-gateway \
   --set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443 --set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 \
-  --set execution.substrate.tokenAudience=ateapi --set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev \
-  --set sandboxObserver.enabled=false --set sandboxNetworkPolicy.enabled=false --set sandboxLimitRange.enabled=false)")
+  --set execution.substrate.tokenAudience=ateapi --set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev )")
 grep -q 'kubernetes.io/metadata.name: "ate-system"$' <<<"$sub_ing" || fail "koinon-gateway does not admit Substrate's namespace (execution.driver=substrate)"
 # Issue #1489: on Substrate the MCP port admits only atenet-egress, which adds the actor JWT, not the whole namespace.
 grep -q 'app: atenet-egress$' <<<"$sub_ing" || fail "koinon-gateway's MCP port does not admit atenet-egress on Substrate"
@@ -187,16 +172,14 @@ if grep -q 'component: mcp-gateway$' <<<"$(awk '/- port: guard/{f=1} f&&n++<12' 
 
 # The post-upgrade grants hook waits for the gateway role when the driver is on, and only then.
 has "the grants hook waits for the gateway role" '"--wait-gateway-role"' "${mcp[@]}" --set postgres.mode=cnpg --show-only templates/install-audit-grants.yaml
-lacks "the grants hook does not wait for the gateway role with the fallback" 'wait-gateway-role' "${fb[@]}" --set postgres.mode=cnpg --show-only templates/install-audit-grants.yaml
 
-# The koinon driver needs standalone mode: kubernetes mode is frozen. Kubernetes mode renders with the fallback.
+# Kubernetes gateway mode is refused with Substrate (issue #1489), so it cannot render at all.
 for args in "" "${mcp[*]}"; do
   # shellcheck disable=SC2086
-  if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" $args --set gateway.mode=kubernetes >/dev/null 2>&1; then
-    fail "gateway.mcp.driver=koinon renders with gateway.mode=kubernetes ('$args')"
+  if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true $args --set gateway.mode=kubernetes >/dev/null 2>&1; then
+    fail "gateway.mode=kubernetes renders ('$args')"
   fi
 done
-render "${fb[@]}" --set gateway.mode=kubernetes >/dev/null || fail "gateway.mode=kubernetes does not render with gateway.mcp.driver=agentgateway"
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" --set gateway.mcp.driver=other >/dev/null 2>&1; then
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true --set gateway.mcp.driver=other >/dev/null 2>&1; then
   fail "gateway.mcp.driver accepts an unknown driver"
 fi

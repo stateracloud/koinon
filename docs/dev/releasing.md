@@ -201,7 +201,7 @@ say what is specific to this release. Template:
   release: roll the images back.
 - **Schema:** the migrations that contract (rename, drop, retype) and what they remove.
 - **Values:** values added, renamed or removed, and what to change in `values.yaml`.
-- **OpenShell:** the pinned version, and whether it changed (a change recreates every sandbox over time).
+- **Substrate:** the pinned version, and whether it changed (a change recreates every sandbox over time).
 - **Other manual steps:** anything an operator must do before or after.
 ```
 

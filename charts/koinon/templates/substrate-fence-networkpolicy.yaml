@@ -25,7 +25,7 @@ Same switch as substrate-networkpolicy.yaml: workerNetworkPolicy.enabled.
   gives the control-plane apps egress to the collector on the OTLP ports only.
 A CNI that does not enforce NetworkPolicy ignores all of it (the preflight probe reports it).
 */ -}}
-{{- if and (eq (include "koinon.substrate" .) "true") .Values.execution.substrate.workerNetworkPolicy.enabled }}
+{{- if .Values.execution.substrate.workerNetworkPolicy.enabled }}
 {{- $s := .Values.execution.substrate }}
 {{- $np := $s.workerNetworkPolicy }}
 {{- $ns := $s.namespace }}

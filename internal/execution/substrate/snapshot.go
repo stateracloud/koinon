@@ -175,9 +175,6 @@ func (d *Driver) RestoreSandbox(ctx context.Context, workspace string, snap exec
 	if spec.Name == "" {
 		return execution.Sandbox{}, fail(op, execution.ErrInvalid, "sandbox name is empty")
 	}
-	if err := checkSpec(op, spec); err != nil {
-		return execution.Sandbox{}, err
-	}
 	if err := d.requireGatewayRoutes(op); err != nil {
 		return execution.Sandbox{}, err
 	}

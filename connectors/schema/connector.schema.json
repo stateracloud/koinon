@@ -183,7 +183,7 @@
       }
     },
     "networkRule": {
-      "description": "A direct call the sandbox may make (allow-tier scopes only), compiled to OpenShell policy (plan item C2). {owner} and {repo} are filled from the grant's targets.",
+      "description": "A direct call the sandbox may make (allow-tier scopes only), enforced at the gateway's egress listener (plan item C2). {owner} and {repo} are filled from the grant's targets.",
       "type": "object",
       "additionalProperties": false,
       "required": ["host", "methods", "paths"],
@@ -196,18 +196,18 @@
           "items": { "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] }
         },
         "paths": {
-          "description": "OpenShell REST path globs: * matches within one segment, a whole-segment ** matches one or more segments. Matching is case-sensitive.",
+          "description": "REST path globs: * matches within one segment, a whole-segment ** matches one or more segments. Matching is case-sensitive.",
           "type": "array",
           "minItems": 1,
           "items": { "type": "string", "pattern": "^/" }
         },
         "query": {
-          "description": "Query parameters the request must carry, each with a glob its every value must match (OpenShell L7 query matcher).",
+          "description": "Query parameters the request must carry, each with a glob its every value must match (the gateway's query matcher).",
           "type": "object",
           "additionalProperties": { "type": "string", "minLength": 1 }
         },
         "deny": {
-          "description": "A deny rule: requests it matches are refused even if an allow rule matches (OpenShell deny_rules). Deny rules may not use {owner} or {repo}.",
+          "description": "A deny rule: requests it matches are refused even if an allow rule matches (the gateway's deny rules). Deny rules may not use {owner} or {repo}.",
           "type": "boolean"
         }
       }

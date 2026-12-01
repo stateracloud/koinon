@@ -91,8 +91,8 @@ func harnessRetries(f string) bool {
 	return d.RetriesModelRequests
 }
 
-// launchCommand is the harness's ACP launch command. Binaries are absolute paths: OpenShell
-// does not pass the image's PATH to exec'd processes (ADR 0048).
+// launchCommand is the harness's ACP launch command. Binaries are absolute paths: the
+// driver does not pass the image's PATH to exec'd processes (ADR 0048).
 func launchCommand(f string, e endpoints) ([]string, error) {
 	d, ok := harness.Lookup(f)
 	if !ok || d.EntryScript == "" {

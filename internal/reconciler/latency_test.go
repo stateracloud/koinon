@@ -20,14 +20,12 @@ import (
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
-	openshellv1 "github.com/stateracloud/koinon/internal/gen/openshell/v1"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/questions"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/internal/wake"
 	"github.com/stateracloud/koinon/pricing"
@@ -37,8 +35,8 @@ import (
 // per-org tunables, the pre-wake signal, and sandbox jobs that do not wait for a gateway reload.
 var _ = Describe("Reconciler latency defaults", func() {
 	var (
-		osg     *fakegateway.Gateway
-		backend *openshell.Backend
+		osg     *fakebackend.Backend
+		backend *fakebackend.Backend
 		mg      *fakeModelGateway
 		now     atomic.Pointer[time.Time]
 		cfg     reconciler.Config
@@ -50,9 +48,9 @@ var _ = Describe("Reconciler latency defaults", func() {
 		t := time.Now().Add(d)
 		now.Store(&t)
 	}
-	phase := func(agent pgtype.UUID) openshellv1.SandboxPhase {
+	phase := func(agent pgtype.UUID) execution.Phase {
 		names := execution.AgentObjectNames(org.Bytes, agent.Bytes)
-		return osg.Sandbox(execution.WorkspaceName(org.Bytes), names.Sandbox).GetStatus().GetPhase()
+		return osg.Sandbox(execution.WorkspaceName(org.Bytes), names.Sandbox).Phase
 	}
 	pass := func(ctx context.Context) {
 		GinkgoHelper()
@@ -60,11 +58,8 @@ var _ = Describe("Reconciler latency defaults", func() {
 	}
 
 	BeforeEach(func(ctx SpecContext) {
-		osg = fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
-		backend = openshell.New(conn)
+		osg = fakebackend.New()
+		backend = osg
 		mg = &fakeModelGateway{}
 		now.Store(nil)
 		cfg = reconciler.Config{
@@ -76,7 +71,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 			ProviderKeyDir: "/secrets/providers",
 			URLPolicy:      testPolicy,
 			Harnesses: map[string]reconciler.Harness{
-				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+				harness.OpenCode: {Image: image},
 			},
 			RuntimeClassName: "kata",
 			Logger:           slog.New(slog.NewTextHandler(GinkgoWriter, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -113,15 +108,15 @@ var _ = Describe("Reconciler latency defaults", func() {
 			agent := parked(ctx, reason)
 			advance(9 * time.Minute)
 			pass(ctx)
-			Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "within the idle timeout")
+			Expect(phase(agent.ID)).To(Equal(execution.PhaseReady), "within the idle timeout")
 
 			advance(11 * time.Minute)
 			pass(ctx)
-			Expect(phase(agent.ID) == openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED).To(Equal(stoppedAt11), "11 minutes after the park")
+			Expect(phase(agent.ID) == execution.PhaseStopped).To(Equal(stoppedAt11), "11 minutes after the park")
 
 			advance(16 * time.Minute)
 			pass(ctx)
-			Expect(phase(agent.ID) == openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED).To(Equal(stoppedAt16), "16 minutes after the park")
+			Expect(phase(agent.ID) == execution.PhaseStopped).To(Equal(stoppedAt16), "16 minutes after the park")
 		},
 		Entry("a2a: 15 minutes", store.RunParkReasonA2a, false, true),
 		Entry("input_required: 15 minutes", store.RunParkReasonInputRequired, false, true),
@@ -136,16 +131,16 @@ var _ = Describe("Reconciler latency defaults", func() {
 		a2a := parked(ctx, store.RunParkReasonA2a)
 		advance(20 * time.Minute)
 		pass(ctx)
-		Expect(phase(a2a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "warm for the org's 30 minutes")
+		Expect(phase(a2a.ID)).To(Equal(execution.PhaseReady), "warm for the org's 30 minutes")
 		advance(31 * time.Minute)
 		pass(ctx)
-		Expect(phase(a2a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(a2a.ID)).To(Equal(execution.PhaseStopped))
 
 		now.Store(nil)
 		approval := parked(ctx, store.RunParkReasonApproval)
 		advance(3 * time.Minute)
 		pass(ctx)
-		Expect(phase(approval.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED), "idle after the org's 2 minutes")
+		Expect(phase(approval.ID)).To(Equal(execution.PhaseStopped), "idle after the org's 2 minutes")
 	})
 
 	// askParked brings the agent to a Ready sandbox with a run parked on an ask_user question
@@ -191,7 +186,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		creates, stops := osg.Calls("CreateSandbox"), osg.Calls("StopSandbox")
 		advance(14 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "still running 14 minutes after the park")
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady), "still running 14 minutes after the park")
 
 		answer(ctx, row)
 		now.Store(nil)
@@ -199,7 +194,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		got, err := q.GetRun(ctx, store.GetRunParams{OrgID: org, ID: run.ID})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.ReadyAt.Valid).To(BeTrue(), "the run is claimable")
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 		Expect(osg.Calls("CreateSandbox")).To(Equal(creates), "no sandbox was created for the answer")
 		Expect(osg.Calls("StopSandbox")).To(Equal(stops), "and none was stopped")
 	})
@@ -209,12 +204,12 @@ var _ = Describe("Reconciler latency defaults", func() {
 		creates := osg.Calls("CreateSandbox")
 		advance(16 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED), "stopped after the 15 minute window")
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped), "stopped after the 15 minute window")
 
 		answer(ctx, row)
 		now.Store(nil)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "the answer starts it for the resumed run")
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady), "the answer starts it for the resumed run")
 		Expect(osg.Calls("CreateSandbox")).To(Equal(creates), "the home volume stays: agentd resumes with session/load")
 	})
 
@@ -224,7 +219,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		coolDown(ctx, org, agent.ID)
 		advance(9 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 
 		By("a signal near the idle deadline restarts the idle clock")
 		woke, err := wake.Agent(ctx, q, org, agent.ID)
@@ -235,25 +230,25 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(err).NotTo(HaveOccurred())
 		advance(12 * time.Minute) // 3 minutes after the signal, 12 after the start
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "kept up by the signal")
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady), "kept up by the signal")
 
 		By("a stopped sandbox starts for a signal, before any run exists")
 		advance(30 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		now.Store(nil)
 		_, err = wake.CronDue(ctx, q, org, agent.ID)
 		Expect(err).NotTo(HaveOccurred())
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 
 		By("and stops again when no run follows")
 		advance(11 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		advance(12 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED), "an old signal does not start it again")
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped), "an old signal does not start it again")
 	})
 
 	// Issue #1544: while no Substrate worker has room, the start is refused with ResourceExhausted. The
@@ -261,7 +256,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 	// sandbox starts. The agent's lifecycle status is not touched (ADR 0020 amendment 2026-11-30).
 	It("records that it waits for a free worker while no worker has room, and clears it when the sandbox starts", func(ctx SpecContext) {
 		full := &atomic.Bool{}
-		refusing := &noRoomBackend{Backend: backend, full: full}
+		refusing := &noRoomBackend{Compute: backend, full: full}
 		var err error
 		r, err = reconciler.New(pool, refusing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
@@ -270,7 +265,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		coolDown(ctx, org, agent.ID)
 		advance(11 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		now.Store(nil)
 		reasonOf := func() (reason, message string) {
 			GinkgoHelper()
@@ -286,7 +281,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
 		Expect(message).To(Equal("waiting for a free worker"))
 		Expect(execution.RowWaitCause(reason)).To(Equal(execution.WaitCauseNoNodes))
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		var status string
 		Expect(pool.QueryRow(ctx, `SELECT status::text FROM agents WHERE id = $1`, agent.ID).Scan(&status)).To(Succeed())
 		Expect(status).To(Equal("active"), "the lifecycle status is not the place for the wait")
@@ -297,7 +292,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		By("a later pass with room places the agent and clears the reason")
 		full.Store(false)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 		Expect(reasonOf()).To(Equal(""))
 	})
 
@@ -306,7 +301,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 	It("records that it waits for a free worker when the first-boot resume of a create finds no room", func(ctx SpecContext) {
 		full := &atomic.Bool{}
 		full.Store(true)
-		refusing := &noRoomCreator{noRoomBackend: noRoomBackend{Backend: backend, full: full}}
+		refusing := &noRoomCreator{noRoomBackend: noRoomBackend{Compute: backend, full: full}}
 		var err error
 		r, err = reconciler.New(pool, refusing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
@@ -316,7 +311,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(pool.QueryRow(ctx, `SELECT reason, message FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason, &message)).To(Succeed())
 		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
 		Expect(message).To(Equal("waiting for a free worker"))
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		var st string
 		Expect(pool.QueryRow(ctx, `SELECT status::text FROM agents WHERE id = $1`, agent.ID).Scan(&st)).To(Succeed())
 		Expect(st).To(Equal("active"))
@@ -331,7 +326,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		full.Store(false)
 		pass(ctx)
 		Expect(refusing.creates.Load()).To(BeEquivalentTo(1))
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 		Expect(pool.QueryRow(ctx, `SELECT reason FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason)).To(Succeed())
 		Expect(reason).To(Equal(""))
 	})
@@ -339,13 +334,13 @@ var _ = Describe("Reconciler latency defaults", func() {
 	// Issue #1544: a repoint that cannot resume the actor for lack of a worker is the same wait, and the sandbox
 	// that the repoint kept is not deleted.
 	It("records that it waits for a free worker when the resume after a repoint finds no room", func(ctx SpecContext) {
-		repointing := &noRoomRepointer{Backend: backend}
+		repointing := &noRoomRepointer{Compute: backend}
 		var err error
 		r, err = reconciler.New(pool, repointing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		agent := newAgent(ctx, org, user)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
 		Expect(repointing.repoints.Load()).To(BeZero())
 
 		repointing.changed.Store(true) // the spec of the sandbox changed
@@ -355,7 +350,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(pool.QueryRow(ctx, `SELECT reason, message FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason, &message)).To(Succeed())
 		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
 		Expect(message).To(Equal("waiting for a free worker"))
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "the repointed sandbox is kept")
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady), "the repointed sandbox is kept")
 	})
 
 	It("starts a stopped sandbox while the gateway is still reloading", func(ctx SpecContext) {
@@ -364,7 +359,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		coolDown(ctx, org, agent.ID)
 		advance(11 * time.Minute)
 		pass(ctx)
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
 		now.Store(nil)
 		queueRun(ctx, org, user, agent.ID)
 
@@ -376,53 +371,10 @@ var _ = Describe("Reconciler latency defaults", func() {
 		go func() { done <- r.ReconcileAll(ctx) }()
 		Eventually(entered).Should(BeClosed(), "the pass is waiting for the gateway")
 
-		Eventually(func() openshellv1.SandboxPhase { return phase(agent.ID) }).WithTimeout(racescale.D(10*time.Second)).
-			Should(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "the start did not wait for the gateway reload")
+		Eventually(func() execution.Phase { return phase(agent.ID) }).WithTimeout(racescale.D(10*time.Second)).
+			Should(Equal(execution.PhaseReady), "the start did not wait for the gateway reload")
 		Consistently(done, 200*time.Millisecond).ShouldNot(Receive(), "the gateway is still reloading")
 
-		close(hold)
-		Eventually(done).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(BeNil()))
-	})
-	// Early jobs run while the gateway Apply is still in flight. They may do that only because the
-	// sandbox's policy names the gateway's MCP route whatever tools any agent has (the grants
-	// are applied by the Apply, not by the sandbox): so a policy rendered by an early job cannot
-	// name a route the gateway has not applied. This pins that ordering assumption.
-	It("renders the same sandbox policy in an early job as before, whatever tools the Apply is changing", func(ctx SpecContext) {
-		cfg.ToolServers = map[string]string{"github": toolsURL}
-		tr, err := reconciler.New(pool, backend, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
-		Expect(err).NotTo(HaveOccurred())
-		agent := newAgent(ctx, org, user)
-		Expect(tr.ReconcileAll(ctx)).To(Succeed())
-		coolDown(ctx, org, agent.ID)
-		routes := func() []string {
-			var paths []string
-			for _, rule := range osg.Profile(orgWorkspace(ctx, org), "koinon-agentgateway-opencode").GetEndpoints()[0].GetRules() {
-				paths = append(paths, rule.GetAllow().GetMethod()+" "+rule.GetAllow().GetPath())
-			}
-			return paths
-		}
-		before := routes()
-		Expect(before).To(ContainElement("POST /mcp"), "the route is named although no agent has a tool grant")
-
-		By("a tool grant arrives while an early job restarts the stopped sandbox")
-		advance(11 * time.Minute)
-		Expect(tr.ReconcileAll(ctx)).To(Succeed())
-		Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
-		now.Store(nil)
-		grant := newAgentWithConfig(ctx, org, user, `{"instructions":"help","grants":[`+
-			`{"connector":"github","scopes":["repo.read","pull_request.create"],"preset":"standard"}]}`)
-		queueRun(ctx, org, user, agent.ID)
-		hold, entered := make(chan struct{}), make(chan struct{})
-		mg.mu.Lock()
-		mg.hold, mg.entered = hold, entered
-		mg.mu.Unlock()
-		done := make(chan error, 1)
-		go func() { done <- tr.ReconcileAll(ctx) }()
-		Eventually(entered).Should(BeClosed())
-		Eventually(func() openshellv1.SandboxPhase { return phase(agent.ID) }).WithTimeout(racescale.D(10 * time.Second)).
-			Should(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
-		Expect(routes()).To(Equal(before), "the early job's policy does not depend on the Apply")
-		Expect(grant.ID.Valid).To(BeTrue())
 		close(hold)
 		Eventually(done).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(BeNil()))
 	})
@@ -458,7 +410,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 			queueRun(ctx, org, user, busy.ID)
 			pass(ctx)
 			Expect(created()).To(Equal(1))
-			Expect(phase(busy.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase(busy.ID)).To(Equal(execution.PhaseReady))
 			var n int
 			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM agent_sandboxes WHERE agent_id = $1 AND phase = 'Idle'`, idle.ID).Scan(&n)).To(Succeed())
 			Expect(n).To(Equal(1))
@@ -510,15 +462,15 @@ var _ = Describe("Reconciler latency defaults", func() {
 			a := onDemand(ctx)
 			keepWarm(ctx, org, a.ID)
 			pass(ctx)
-			Expect(phase(a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase(a.ID)).To(Equal(execution.PhaseReady))
 			advance(time.Hour)
 			pass(ctx)
-			Expect(phase(a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "keep-warm is never idle-stopped")
+			Expect(phase(a.ID)).To(Equal(execution.PhaseReady), "keep-warm is never idle-stopped")
 
 			By("turning it off lets the idle stop apply")
 			coolDown(ctx, org, a.ID)
 			pass(ctx)
-			Expect(phase(a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
+			Expect(phase(a.ID)).To(Equal(execution.PhaseStopped))
 		})
 
 		// #101: a keep-warm agent is prepared at activation (its sandbox, so its image pull and home
@@ -528,13 +480,13 @@ var _ = Describe("Reconciler latency defaults", func() {
 			keepWarm(ctx, org, warm.ID)
 			pass(ctx)
 			Expect(created()).To(Equal(1), "activation prepares the keep-warm agent and no other")
-			Expect(phase(warm.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase(warm.ID)).To(Equal(execution.PhaseReady))
 
 			queueRun(ctx, org, user, warm.ID)
 			pass(ctx)
 			Expect(created()).To(Equal(1), "the first run of the prepared agent creates no sandbox and no volume")
 			Expect(osg.Calls("StartSandbox")).To(BeZero(), "nor does it start one")
-			Expect(phase(warm.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase(warm.ID)).To(Equal(execution.PhaseReady))
 
 			queueRun(ctx, org, user, cold.ID)
 			pass(ctx)
@@ -553,7 +505,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(capped.ReconcileAll(ctx)).To(Succeed())
 			Expect(created()).To(Equal(3))
-			Expect(phase(agents[0].ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+			Expect(phase(agents[0].ID)).To(Equal(execution.PhaseReady))
 			var phaseOfLast string
 			Expect(pool.QueryRow(ctx, `SELECT phase FROM agent_sandboxes WHERE agent_id = $1`, agents[3].ID).Scan(&phaseOfLast)).To(Succeed())
 			Expect(phaseOfLast).To(Equal("Idle"), "over the cap: it starts on demand")
@@ -613,7 +565,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 			By("the first agent has no sandbox row, so its prepare needs the workspace, and that fails once")
 			_, err = pool.Exec(ctx, `DELETE FROM agent_sandboxes WHERE agent_id = $1`, first.ID)
 			Expect(err).NotTo(HaveOccurred())
-			osg.FailNext("GetWorkspace", errors.New("gateway unavailable"))
+			osg.FailNext("EnsureWorkspace", errors.New("gateway unavailable"))
 			Expect(one.ReconcileAll(ctx)).NotTo(Succeed(), "the failed prepare is reported")
 			Expect([]bool{granted(first), granted(second)}).To(Equal([]bool{true, false}),
 				"no decision for the first agent: it keeps its grant and the second does not take its place")
@@ -627,7 +579,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 
 // noRoomBackend refuses a sandbox start as Substrate does when no worker has room: ResourceExhausted.
 type noRoomBackend struct {
-	execution.Backend
+	execution.Compute
 	full *atomic.Bool
 }
 
@@ -635,7 +587,7 @@ func (b *noRoomBackend) StartSandbox(ctx context.Context, ws, name string) (exec
 	if b.full.Load() {
 		return execution.Sandbox{}, execution.GRPCError("StartSandbox", status.Error(codes.ResourceExhausted, "no worker has room"))
 	}
-	return b.Backend.StartSandbox(ctx, ws, name)
+	return b.Compute.StartSandbox(ctx, ws, name)
 }
 
 // noRoomCreator makes the sandbox as Substrate does and, while full is set, leaves it stopped and refuses the
@@ -647,7 +599,7 @@ type noRoomCreator struct {
 
 func (b *noRoomCreator) CreateSandbox(ctx context.Context, ws string, spec execution.SandboxSpec) (execution.Sandbox, error) {
 	b.creates.Add(1)
-	sb, err := b.Backend.CreateSandbox(ctx, ws, spec)
+	sb, err := b.Compute.CreateSandbox(ctx, ws, spec)
 	if err != nil || !b.full.Load() {
 		return sb, err
 	}
@@ -660,7 +612,7 @@ func (b *noRoomCreator) CreateSandbox(ctx context.Context, ws string, spec execu
 // noRoomRepointer is a Substrate-like backend for one repoint: once changed is set, its spec identity differs
 // from the sandbox's, and the repoint worked but the resume found no worker with room.
 type noRoomRepointer struct {
-	execution.Backend
+	execution.Compute
 	changed  atomic.Bool
 	repoints atomic.Int32
 }

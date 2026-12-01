@@ -38,7 +38,6 @@ var _ = Describe("the actor token effect of the gateway rules", func() {
 		Expect(substrate.AudienceModel).To(Equal(actortoken.AudienceModel))
 		Expect(substrate.AudienceMCP).To(Equal(actortoken.AudienceMCP))
 		Expect(substrate.AudienceEgress).To(Equal(actortoken.AudienceEgress))
-		Expect(substrate.AudienceEgress).NotTo(Equal(actortoken.Audience), "the Ed25519 audience is not a listener audience")
 	})
 
 	It("gives each listener its own rule, header and audience", func(ctx SpecContext) {
@@ -297,11 +296,11 @@ var _ = Describe("the actor name", func() {
 
 	It("is found through the adapter of the production wiring, and not on a backend without it", func() {
 		d, _ := newDriver()
-		n, ok := execution.ActorNamerOf(execution.WithoutEgress(d))
+		n, ok := execution.ActorNamerOf(d)
 		Expect(ok).To(BeTrue())
 		Expect(n).To(BeIdenticalTo(d))
 		Expect(n.NewActorName("a")).To(MatchRegexp(`^a-[0-9a-f]{16}$`))
-		_, ok = execution.ActorNamerOf(execution.WithoutEgress(struct{ execution.Compute }{}))
+		_, ok = execution.ActorNamerOf(struct{ execution.Compute }{})
 		Expect(ok).To(BeFalse())
 	})
 })

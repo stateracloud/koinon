@@ -718,7 +718,7 @@ SET state = $1::sandbox_state,
     message = $3,
     reason = $4::text,
     spec_hash = $5,
-    -- The home generation is the home's lineage (ADR 0051 amendment): the OpenShell ID of the
+    -- The home generation is the home's lineage (ADR 0051 amendment): the execution layer's ID of the
     -- first sandbox, kept by a sandbox that is restored from a checkpoint (restore_checkpoint_id,
     -- set when the old one was deleted). @home_generation is the observed sandbox's ID.
     home_generation = CASE

@@ -11,7 +11,7 @@ import (
 )
 
 // Error kinds. Backend errors match one of these with errors.Is; the backend's own error
-// (for OpenShell, the gRPC status) stays reachable through errors.As.
+// (for Substrate, the gRPC status) stays reachable through errors.As.
 var (
 	// ErrNotFound: the workspace, sandbox, provider or profile does not exist.
 	ErrNotFound = errors.New("not found")

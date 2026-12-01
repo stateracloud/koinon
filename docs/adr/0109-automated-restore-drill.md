@@ -256,12 +256,24 @@ _Superseded where it names a lab profile, a `drill-result-lab.json` asset or a f
 - **Prior art.** See "Why": gates on kind in project CI; real-cluster runs inform.
 - **Closes** #275 (the v0.1.0 restore drill is the kind drill of the tag).
 
+## Amendment 2026-11-30 (two kind clusters, #1094, #1558)
+
+The drill restores into a second kind cluster with its own Agent Substrate. One Substrate holds one Koinon install
+(#1558), so the namespace-level isolation of the first decision cannot hold on Substrate: the restored copy would
+share the control plane of the source. The kind topology now names two contexts. `test/drill/run.sh` makes both
+clusters, installs Substrate on both, and deletes both. The fakes run on both clusters in a namespace of the same
+name, so the issuer URL and the object store endpoint are the same strings on both sides. The guide's `pipe-db` and
+`pipe-keys` blocks read the source with `SRC_CONTEXT`. The drill copies the checkpoint bucket between the two object
+stores after the source stops. A topology without a target context keeps the old shape (both installs on one
+cluster), for a cluster that can hold two installs. The alternative "Two kind clusters" below was rejected for cost;
+the Substrate topology makes it the only shape that works on kind.
+
 ## Alternatives considered
 
 - **Extend `backup-restore.sh`.** Cheapest now, but bash assertions give no report, test only an
   in-place restore, and a pending workflow and an archived agent are fragile to seed in bash. It is kept
   as the `inplace` scenario.
-- **Two kind clusters.** Strongest isolation, but doubles the control planes on one runner, and a
+- **Two kind clusters.** (Chosen on Substrate, see the amendment of 2026-11-30.) Strongest isolation, but doubles the control planes on one runner, and a
   second namespace with its own gateway and its own gateway ID shows that nothing is shared. Revisit if a
   cluster-scoped object is added.
 - **A copy of live data as the gate.** Real shapes, but no fixtures, not repeatable, and the copy holds
