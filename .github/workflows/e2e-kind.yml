@@ -332,7 +332,7 @@ jobs:
           restore-keys: harnesses-
 
       # The pull-through caches (test/e2e/kind/registry.sh, #45) keep the third-party images the install pulls
-      # (CloudNativePG, Agent Sandbox, kube-network-policies, agentgateway) in this directory. Restore
+      # (CloudNativePG, Agent Sandbox, kube-network-policies) in this directory. Restore
       # only: main's quickstart job saves it, as for the harness cache above, so a pull request or a dispatch on an
       # arbitrary commit never writes what main reads. A miss still works, the caches pull through from upstream.
       # No restore-keys: the caches never expire blobs (TTL 0), so a new key starts empty and holds only what the
@@ -658,7 +658,7 @@ jobs:
         run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin || true
 
       # The pull-through caches (test/e2e/kind/registry.sh, #45) keep the third-party images the install pulls
-      # (CloudNativePG, Agent Sandbox, kube-network-policies, agentgateway) in this directory. Restore
+      # (CloudNativePG, Agent Sandbox, kube-network-policies) in this directory. Restore
       # only: main's quickstart job saves it, as for the harness cache above, so a pull request or a dispatch on an
       # arbitrary commit never writes what main reads. A miss still works, the caches pull through from upstream.
       # No restore-keys: the caches never expire blobs (TTL 0), so a new key starts empty and holds only what the
