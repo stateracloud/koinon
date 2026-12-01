@@ -36,9 +36,7 @@ const (
 	cnpgCRD = "clusters.postgresql.cnpg.io"
 )
 
-var (
-	crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
-)
+var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 
 // Status is a check's outcome.
 type Status int

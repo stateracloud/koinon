@@ -23,9 +23,7 @@ import (
 	"github.com/stateracloud/koinon/internal/preflight"
 )
 
-var (
-	crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
-)
+var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 
 func crd(name string, served ...string) *unstructured.Unstructured {
 	var versions []any
