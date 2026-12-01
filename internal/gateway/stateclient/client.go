@@ -40,9 +40,12 @@ const (
 	DefaultMinBackoff   = time.Second
 	DefaultMaxBackoff   = 30 * time.Second
 	DefaultApplyTimeout = 2 * time.Minute
-	// DefaultStaleAfter is how long a half may fail to apply before Stale reports it (#1347). A copy
-	// that cannot apply a revision keeps serving its old one: it accepts keys that were revoked.
-	DefaultStaleAfter = 2 * time.Minute
+	// DefaultStaleAfter is how long a half may go without acking a revision it received (failed to apply,
+	// or the ack not stored) before Stale reports it (#1347, #1610). A copy that cannot apply a revision
+	// keeps serving its old one: it accepts keys that were revoked. It is the bound after which the
+	// reconciler drops a lagging copy from the served set (staterev.LagBound, ADR 0132), so /readyz and
+	// the reconciler agree on when the copy stops serving.
+	DefaultStaleAfter = staterev.LagBound
 	ackAttempts       = 3
 	// maxBase leaves room in stateserver.MaxCopyIDLen (253) for "-" and the 16-digit boot nonce.
 	maxBase = 236
@@ -124,16 +127,17 @@ type Client struct {
 	failing map[gwv1.Half]time.Time
 }
 
-// Stale returns an error when a half has failed to apply for longer than StaleAfter. The copy then
-// serves an old revision (and accepts keys revoked since), so its /readyz must say so (#1347). It
-// returns nil while every half applies, and for a first failure that is still inside the bound.
+// Stale returns an error when a half has not acked a revision it received for longer than StaleAfter
+// (the apply failed, is still running, or the ack was lost). The copy then serves an old revision (and
+// accepts keys revoked since), so its /readyz must say so (#1347, #1610). It returns nil while every
+// half acks, and for a first delay that is still inside the bound.
 func (c *Client) Stale() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.cfg.Now()
 	for h, since := range c.failing {
 		if d := now.Sub(since); d >= c.cfg.StaleAfter {
-			return fmt.Errorf("the %s half has failed to apply a State revision for %s", halfLabel(h), d.Round(time.Second))
+			return fmt.Errorf("the %s half has not acked a State revision for %s", halfLabel(h), d.Round(time.Second))
 		}
 	}
 	return nil
@@ -326,6 +330,10 @@ func (c *Client) egress(ctx context.Context, rev int64, e gateway.EgressState) {
 
 func (c *Client) half(ctx context.Context, rev int64, h gwv1.Half, apply func(context.Context) error) error {
 	name := halfLabel(h)
+	if got, ok := c.acked[h]; !ok || got != rev {
+		// The copy lags until the ack is stored: /readyz fails once that takes longer than StaleAfter.
+		c.setFailing(h, true)
+	}
 	// Skipped only for the very revision already applied. A lower number (a restored database) is
 	// applied again, because the copy must follow the stream, not remember the highest.
 	if got, ok := c.applied[h]; !ok || got != rev {
@@ -349,10 +357,10 @@ func (c *Client) half(ctx context.Context, rev int64, h gwv1.Half, apply func(co
 			return fmt.Errorf("apply %s revision %d: %w", name, rev, err)
 		}
 		c.cfg.Metrics.Applied.WithLabelValues(name, resultOK).Inc()
-		c.setFailing(h, false)
 		c.applied[h] = rev
 	}
 	if got, ok := c.acked[h]; ok && got == rev {
+		c.setFailing(h, false)
 		return nil
 	}
 	var err error
@@ -360,6 +368,7 @@ func (c *Client) half(ctx context.Context, rev int64, h gwv1.Half, apply func(co
 		_, err = c.api.AckRevision(ctx, &gwv1.AckRevisionRequest{CopyId: c.cfg.CopyID, Revision: rev, Half: h})
 		if err == nil {
 			c.acked[h] = rev
+			c.setFailing(h, false)
 			return nil
 		}
 		if ctx.Err() != nil {

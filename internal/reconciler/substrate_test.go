@@ -1097,7 +1097,7 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 	// run waits for the model copies to ack the actor revision, not only the MCP copies.
 	It("holds the forge row until every live model gateway copy acked the actor revision", func(ctx SpecContext) {
 		// A copy that serves only the model half: it never acks the MCP half.
-		Expect(staterev.TouchCopy(ctx, pool, "model-copy-1", "test-stream", false)).To(Succeed())
+		keepCopyLive("model-copy-1", "test-stream", false)
 		DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "model-copy-1", "test-stream") })
 		agent := newAgent(ctx, org, user)
 		pass(ctx)

@@ -129,6 +129,46 @@ func (q *Queries) InsertMCPCallLog(ctx context.Context, arg InsertMCPCallLogPara
 	return err
 }
 
+const listLaggingGatewayStateCopies = `-- name: ListLaggingGatewayStateCopies :many
+SELECT c.copy_id FROM gateway_state_copies c
+WHERE c.last_seen > now() - make_interval(secs => $1::int)
+  AND (NOT $2::bool OR c.serves_mcp)
+  AND EXISTS (
+    SELECT 1 FROM gateway_state_revisions r
+    WHERE r.revision = (SELECT max(revision) FROM gateway_state_revisions)
+      AND r.created_at <= now() - make_interval(secs => $3::int)
+      AND NOT EXISTS (SELECT 1 FROM gateway_state_acks a WHERE a.copy_id = c.copy_id AND a.revision >= r.revision))
+ORDER BY c.copy_id
+`
+
+type ListLaggingGatewayStateCopiesParams struct {
+	MaxAgeSeconds int32
+	McpOnly       bool
+	LagSeconds    int32
+}
+
+// The live copies (as ListLiveGatewayStateCopies) that have acked no half of the newest revision although
+// it was stored @lag_seconds ago or more (the database clock). A copy that acks leaves the list.
+func (q *Queries) ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listLaggingGatewayStateCopies, arg.MaxAgeSeconds, arg.McpOnly, arg.LagSeconds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var copy_id string
+		if err := rows.Scan(&copy_id); err != nil {
+			return nil, err
+		}
+		items = append(items, copy_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveGatewayStateCopies = `-- name: ListLiveGatewayStateCopies :many
 SELECT copy_id FROM gateway_state_copies
 WHERE last_seen > now() - make_interval(secs => $1::int)

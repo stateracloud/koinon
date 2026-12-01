@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -230,6 +231,95 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 			Expect(staterev.ForgetCopy(ctx, pool, "copy-1", "old")).To(Succeed())
 			live, _ := staterev.LiveCopies(ctx, pool, 0, gwv1.Half_HALF_MCP)
 			Expect(live).To(Equal([]string{"copy-1"}))
+		})
+
+		// The clock is the database's now(), which is frozen inside a transaction: every age below is exact, so the
+		// 10 s edges are tested at the edge, not near it. The transaction is rolled back.
+		Describe("with the clock frozen (ADR 0132, #1610)", func() {
+			var tx pgx.Tx
+			BeforeEach(func(ctx SpecContext) {
+				var err error
+				tx, err = pool.Begin(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func(ctx SpecContext) { _ = tx.Rollback(ctx) })
+			})
+			seen := func(ctx context.Context, id, age string) {
+				GinkgoHelper()
+				_, err := tx.Exec(ctx, "INSERT INTO gateway_state_copies (copy_id, last_seen, serves_mcp, stream_id) VALUES ($1, now() - $2::interval, true, 's')", id, age)
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			It("uses a touch interval of 2 s, a live window of 10 s and a lag bound of 10 s", func() {
+				Expect(staterev.CopyTouchInterval).To(Equal(2 * time.Second))
+				Expect(staterev.LiveCopyMaxAge).To(Equal(10 * time.Second))
+				Expect(staterev.LagBound).To(Equal(10 * time.Second))
+			})
+
+			It("counts a copy as live up to 10 s after its last touch, and not at 10 s", func(ctx SpecContext) {
+				seen(ctx, "just-live", "9.999 seconds")
+				seen(ctx, "at-edge", "10 seconds")
+				seen(ctx, "expired", "10.001 seconds")
+				live, err := staterev.LiveCopies(ctx, tx, 0, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(live).To(Equal([]string{"just-live"}))
+			})
+
+			// stored publishes a revision and ages it by age.
+			stored := func(ctx context.Context, age string) int64 {
+				GinkgoHelper()
+				var rev int64
+				Expect(tx.QueryRow(ctx, "INSERT INTO gateway_state_revisions (snapshot, digest) VALUES ('{}', md5(random()::text) || md5(clock_timestamp()::text)) RETURNING revision").Scan(&rev)).To(Succeed())
+				_, err := tx.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - $1::interval WHERE revision = $2", age, rev)
+				Expect(err).NotTo(HaveOccurred())
+				return rev
+			}
+
+			It("drops a copy that has not acked the newest revision 10 s after it was stored, and serves it again after its ack", func(ctx SpecContext) {
+				seen(ctx, "acks", "1 second")
+				seen(ctx, "stuck", "1 second")
+				rev := stored(ctx, "9.999 seconds")
+				Expect(staterev.Ack(ctx, tx, "acks", rev, gwv1.Half_HALF_MCP)).To(Succeed())
+
+				served, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(ConsistOf("acks", "stuck"), "inside the bound a copy that has not acked yet is still served")
+				Expect(lagging).To(BeEmpty())
+
+				_, err = tx.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '10 seconds' WHERE revision = $1", rev)
+				Expect(err).NotTo(HaveOccurred())
+				served, lagging, err = staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(Equal([]string{"acks"}))
+				Expect(lagging).To(Equal([]string{"stuck"}))
+
+				Expect(staterev.Ack(ctx, tx, "stuck", rev, gwv1.Half_HALF_MCP)).To(Succeed())
+				served, lagging, err = staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(ConsistOf("acks", "stuck"), "readmitted after it acked")
+				Expect(lagging).To(BeEmpty())
+			})
+
+			It("gives a copy a new bound when a newer revision is stored, and ignores an expired copy", func(ctx SpecContext) {
+				seen(ctx, "behind", "1 second")
+				seen(ctx, "gone", "11 seconds")
+				stored(ctx, "30 seconds")
+				_, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(lagging).To(Equal([]string{"behind"}), "an expired copy is not live, so not lagging")
+				stored(ctx, "1 second")
+				served, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(Equal([]string{"behind"}))
+				Expect(lagging).To(BeEmpty())
+			})
+
+			It("serves every live copy when no revision is stored", func(ctx SpecContext) {
+				seen(ctx, "a", "1 second")
+				served, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(Equal([]string{"a"}))
+				Expect(lagging).To(BeEmpty())
+			})
 		})
 	})
 

@@ -44,6 +44,16 @@ installs that do not use Substrate. Two facts end that.
    after the ack, not at the next resync.
 5. The reconciler Role no longer has rules for Deployments, ConfigMaps or Gateway API objects: it reads and writes
    Secrets only.
+6. The live set and the lag bound (#1610). A copy touches its row at the State stream every 2 s
+   (`staterev.CopyTouchInterval`) and counts as live for 10 s after its last touch (`staterev.LiveCopyMaxAge`). A
+   live copy that has acked no half of the newest revision 10 s after that revision was stored
+   (`staterev.LagBound`, the database clock) is lagging. "Served" means every live copy that is not lagging acked.
+   The reconciler drops a lagging copy from the served set (`staterev.ServedCopies`), logs it once when it starts
+   to lag and once when it is served again, and counts it again after it acks. A newer revision starts a new
+   bound. The same bound is the default of `stateclient.DefaultStaleAfter`: a copy whose half has not acked a
+   received revision for 10 s (the apply failed or is running, or the ack was lost) fails its own `/readyz`, so
+   Kubernetes stops sending it traffic. If every live copy lags, the served set is empty and the rule of "no live
+   copy" holds: nothing is served and the work waits.
 
 ## Consequences
 
@@ -57,6 +67,15 @@ installs that do not use Substrate. Two facts end that.
   schema names the removed key.
 - Sealing MCP credentials to the gateway key (envelope v2) is the only behaviour: `KOINON_GATEWAY_MCP_SEAL_V2` and
   `gateway.mcpSealed` are removed; only the format gate (`--compat-expect`) holds v1 during a rolling upgrade.
+
+### Phase log (#1610)
+
+The reconciler logs one line per start phase when the phase ends: `msg="agent start phase" phase=<name>
+duration=<d>`. The phases are `key_acked` (the agent's sandbox work was held for the ack of its key, from the first
+hold to the release), `model_served` (a State revision from its store to the ack of every served copy; the models
+and provider key files count as served then) and `forge_served` (an agent's forge credential, from the first pass
+that waits for it to the ack). The phases `sandbox ready` and `first model request` of the table below are not
+logged yet.
 
 ### Phase table (kind e2e, 2026-12-01)
 

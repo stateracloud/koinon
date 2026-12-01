@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -302,7 +303,12 @@ type Reconciler struct {
 	probeMu sync.Mutex
 	// keyRevs maps each served key ID to the first State revision that held it, and pendingKeys holds
 	// the keys issued since the start that no stored revision holds yet (keyGate).
-	keyRevMu    sync.Mutex
+	keyRevMu sync.Mutex
+	// phases times the start phases that wait for koinon-gateway; lagLogged is the set of copies logged as
+	// lagging (a copy is logged when it starts to lag and when it is served again).
+	phases      startPhases
+	lagMu       sync.Mutex
+	lagLogged   map[string]bool
 	keyRevs     map[string]int64
 	pendingKeys map[string]bool
 	// forgeRevs maps each forge credential name in the stored State to the first revision that held it
@@ -451,6 +457,7 @@ func (r *Reconciler) publishState(ctx context.Context, s gateway.State) (int64, 
 		cancel()
 		if err == nil {
 			if p.Changed {
+				r.phaseBegin(phaseModelServed, strconv.FormatInt(p.Revision, 10))
 				r.m.StateRevisions.Inc()
 				r.log.Debug("gateway state revision stored", "revision", p.Revision)
 			}
@@ -860,6 +867,9 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	// one that is not acked yet, leaves both for a later pass: the ack wakes the loop (staterev.Ack).
 	acked := !res.Failed && (stateRev == 0 || gate.actorAckedRev(ctx, stateRev))
 	if acked {
+		if stateRev != 0 {
+			r.phaseEnd(phaseModelServed, strconv.FormatInt(stateRev, 10), "revision", stateRev)
+		}
 		if err := r.recordServed(ctx, outcome.Served); err != nil {
 			r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 			errs = append(errs, err)
@@ -900,7 +910,11 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	run, held, _ := gate.split(ctx, items, all)
 	heldBack := 0
 	defer func() { r.m.AgentsHeldBack.Set(float64(heldBack)) }()
+	for _, w := range workOf(items, run) {
+		r.phaseEnd(phaseKeyAcked, w.agent.ID.String(), w.logAttrs()...)
+	}
 	for _, w := range workOf(items, held) {
+		r.phaseBegin(phaseKeyAcked, w.agent.ID.String())
 		r.log.Info("koinon-gateway does not serve the agent's key yet; its sandbox work waits for the ack", w.logAttrs()...)
 		r.recordMessage(ctx, w, errors.New("waiting for koinon-gateway to serve the agent's key"))
 		heldBack++

@@ -206,9 +206,20 @@ func AllAcked(ctx context.Context, db store.DBTX, revision int64, half gwv1.Half
 	return n == int64(len(ids)), nil
 }
 
-// LiveCopyMaxAge is how long after its last touch a gateway copy still counts as live. A copy touches
-// its row at the stream's poll interval (5 s by default), so this allows several missed beats.
-const LiveCopyMaxAge = 30 * time.Second
+// CopyTouchInterval is how often a gateway copy touches its row while it holds the State stream (ADR 0132,
+// #1610). The stream server beats at this interval, apart from the poll of the newest revision.
+const CopyTouchInterval = 2 * time.Second
+
+// LiveCopyMaxAge is how long after its last touch a gateway copy still counts as live: five beats. A copy
+// that dies without a clean end leaves the live set after this bound, so the reconciler waits at most this
+// long for a copy that cannot ack any more.
+const LiveCopyMaxAge = 10 * time.Second
+
+// LagBound is how long a live copy may stay behind the newest revision. A copy that has not acked the
+// newest revision this long after it was stored is lagging: the reconciler drops it from the served set
+// (ServedCopies) until it acks, and the copy fails its own /readyz (stateclient.DefaultStaleAfter), so
+// Kubernetes stops sending it traffic.
+const LagBound = 10 * time.Second
 
 // TouchCopy records that copy holds the State stream streamID open now, and whether it serves the MCP
 // half.
@@ -229,6 +240,35 @@ func ForgetCopy(ctx context.Context, db store.DBTX, copyID, streamID string) err
 		return fmt.Errorf("staterev: forget copy: %w", err)
 	}
 	return nil
+}
+
+// ServedCopies splits the live copies of half (see LiveCopies) into the copies that serve the newest
+// revision and the lagging ones (LagBound). "Served" in the reconciler means every served copy acked: a
+// lagging copy is left out until it acks the newest revision, and the caller logs it. A copy that has
+// acked the newest revision, or that the newest revision is younger than LagBound for, is served.
+func ServedCopies(ctx context.Context, db store.DBTX, half gwv1.Half) (served, lagging []string, err error) {
+	live, err := LiveCopies(ctx, db, 0, half)
+	if err != nil {
+		return nil, nil, err
+	}
+	lag, err := store.New(db).ListLaggingGatewayStateCopies(ctx, store.ListLaggingGatewayStateCopiesParams{
+		MaxAgeSeconds: int32(LiveCopyMaxAge / time.Second), LagSeconds: int32(LagBound / time.Second), McpOnly: half == gwv1.Half_HALF_MCP,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("staterev: list lagging copies: %w", err)
+	}
+	isLag := make(map[string]bool, len(lag))
+	for _, c := range lag {
+		isLag[c] = true
+	}
+	for _, c := range live {
+		if isLag[c] {
+			lagging = append(lagging, c)
+		} else {
+			served = append(served, c)
+		}
+	}
+	return served, lagging, nil
 }
 
 // LiveCopies returns the copies that touched their row within maxAge (LiveCopyMaxAge when zero) and

@@ -373,11 +373,43 @@ type keyGate struct {
 }
 
 func (r *Reconciler) newKeyGate(ctx context.Context, served map[string]bool) *keyGate {
-	live, err := staterev.LiveCopies(ctx, r.pool, 0, gwv1.Half_HALF_MCP)
+	live, err := r.servedCopies(ctx, gwv1.Half_HALF_MCP)
 	if err != nil {
 		r.log.Warn("reading the live gateway copies failed; the work that waits for koinon-gateway (sandbox work with a key issued since the start, forge credentials, MCP probes) waits", "err", err)
 	}
 	return &keyGate{r: r, served: served, live: live, liveErr: err, acked: map[int64]bool{}}
+}
+
+// servedCopies returns the live koinon-gateway copies of half that serve the newest State revision: a live
+// copy that lags more than staterev.LagBound behind it is left out until it acks (ADR 0132, #1610), so one
+// stuck copy holds the sandbox work of no agent for longer than the bound. A copy is logged when it starts
+// to lag and when it is served again, not on every pass.
+func (r *Reconciler) servedCopies(ctx context.Context, half gwv1.Half) ([]string, error) {
+	served, lagging, err := staterev.ServedCopies(ctx, r.pool, half)
+	if err != nil {
+		return nil, err
+	}
+	r.lagMu.Lock()
+	defer r.lagMu.Unlock()
+	now := make(map[string]bool, len(lagging))
+	for _, c := range lagging {
+		now[c] = true
+		if !r.lagLogged[c] {
+			r.log.Warn("a koinon-gateway copy lags behind the newest State revision and is dropped from the served set until it acks",
+				"copy", c, "lagBound", staterev.LagBound)
+		}
+	}
+	servedNow := make(map[string]bool, len(served))
+	for _, c := range served {
+		servedNow[c] = true
+	}
+	for c := range r.lagLogged {
+		if servedNow[c] {
+			r.log.Info("a koinon-gateway copy acked the newest State revision and is served again", "copy", c)
+		}
+	}
+	r.lagLogged = now
+	return served, nil
 }
 
 // waits reports whether the work of w waits for koinon-gateway, and the revision it waits for (0 when
@@ -454,7 +486,7 @@ func (g *keyGate) actorAckedRev(ctx context.Context, rev int64) bool {
 }
 
 func (g *keyGate) allCopiesAcked(ctx context.Context, rev int64) bool {
-	live, err := staterev.LiveCopies(ctx, g.r.pool, 0, gwv1.Half_HALF_MODEL)
+	live, err := g.r.servedCopies(ctx, gwv1.Half_HALF_MODEL)
 	if err != nil {
 		g.r.log.Warn("reading the live gateway copies failed; the work that needs them waits", "err", err)
 		return false

@@ -404,3 +404,30 @@ func liveGatewayCopy() string {
 	})
 	return id
 }
+
+// keepCopyLive registers a gateway copy by hand and keeps it live (touched every 500 ms) until the spec ends. The
+// live window is 10 s (ADR 0132), shorter than a slow spec, so a copy touched once would expire half way.
+func keepCopyLive(copyID, streamID string, servesMCP bool) {
+	GinkgoHelper()
+	Expect(staterev.TouchCopy(context.Background(), pool, copyID, streamID, servesMCP)).To(Succeed())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				_ = staterev.TouchCopy(ctx, pool, copyID, streamID, servesMCP)
+			}
+		}
+	}()
+	DeferCleanup(func() {
+		cancel()
+		<-done
+		_ = staterev.ForgetCopy(context.Background(), pool, copyID, streamID)
+	})
+}

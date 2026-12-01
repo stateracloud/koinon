@@ -45,6 +45,21 @@ var _ = Describe("the readiness of the pod", func() {
 		stale = false
 		Expect(code()).To(Equal(http.StatusOK))
 	})
+	It("fails /readyz while the copy lags the newest State revision, and passes again after it acks (#1610)", func() {
+		// The source is stateclient.Client.Stale: an error from the lag bound (10 s) until the ack is stored.
+		var lagErr error
+		h := readyzHandler(context.Background(), func() bool { return true }, func() bool { return lagErr != nil })
+		code := func() int {
+			rec := httptest.NewRecorder()
+			h(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			return rec.Code
+		}
+		Expect(code()).To(Equal(http.StatusOK))
+		lagErr = errors.New("the mcp half has not acked a State revision for 10s")
+		Expect(code()).To(Equal(http.StatusServiceUnavailable))
+		lagErr = nil
+		Expect(code()).To(Equal(http.StatusOK))
+	})
 	It("keeps a latched config when the config callback turns false later", func() {
 		configured := true
 		h := readyzHandler(context.Background(), func() bool { return configured }, func() bool { return false })

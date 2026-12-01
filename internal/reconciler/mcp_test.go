@@ -439,7 +439,7 @@ var _ = Describe("Org MCP servers", func() {
 				DeferCleanup(g.stop)
 				copies := []string{"koinon-gateway-a/boot1", "koinon-gateway-b/boot1"}
 				for _, c := range copies {
-					Expect(staterev.TouchCopy(ctx, pool, c, "test-stream", true)).To(Succeed())
+					keepCopyLive(c, "test-stream", true)
 				}
 				DeferCleanup(func() {
 					for _, c := range copies {
@@ -471,7 +471,7 @@ var _ = Describe("Org MCP servers", func() {
 				g := newKeyedGW(slug+"-wiki", "read")
 				DeferCleanup(g.stop)
 				const copyID = "koinon-gateway-a/boot3"
-				Expect(staterev.TouchCopy(ctx, pool, copyID, "test-stream", true)).To(Succeed())
+				keepCopyLive(copyID, "test-stream", true)
 				DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, copyID, "test-stream") })
 				// The copy acked every revision stored so far: only the new probe key is missing.
 				if latest, err := staterev.Latest(ctx, pool); err == nil && latest != nil {
@@ -510,7 +510,7 @@ var _ = Describe("Org MCP servers", func() {
 				g := newKeyedGW(slug+"-wiki", "read")
 				DeferCleanup(g.stop)
 				const copyID = "koinon-gateway-stuck/boot1"
-				Expect(staterev.TouchCopy(ctx, pool, copyID, "test-stream", true)).To(Succeed())
+				keepCopyLive(copyID, "test-stream", true)
 				DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, copyID, "test-stream") })
 				m := reconciler.NewMetrics(nil)
 				rr := probing(ctx, g.host, g.port, fast, func(c *reconciler.Config) {
@@ -529,7 +529,7 @@ var _ = Describe("Org MCP servers", func() {
 				g := newKeyedGW(slug+"-wiki", "read")
 				DeferCleanup(g.stop)
 				const copyID = "koinon-gateway-a/boot2"
-				Expect(staterev.TouchCopy(ctx, pool, copyID, "test-stream", true)).To(Succeed())
+				keepCopyLive(copyID, "test-stream", true)
 				DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, copyID, "test-stream") })
 				// The first reconciler stored the revision and then went away before any probe.
 				first := probing(ctx, g.host, g.port, fast)
@@ -561,7 +561,7 @@ var _ = Describe("Org MCP servers", func() {
 				g := newKeyedGW(slug+"-wiki", "read")
 				g.keyed.Store(true)
 				DeferCleanup(g.stop)
-				Expect(staterev.TouchCopy(ctx, pool, "model-only/boot1", "test-stream", false)).To(Succeed())
+				keepCopyLive("model-only/boot1", "test-stream", false)
 				DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "model-only/boot1", "test-stream") })
 				rr := probing(ctx, g.host, g.port, fast)
 				runProber(rr)

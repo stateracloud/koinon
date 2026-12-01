@@ -60,5 +60,18 @@ WHERE last_seen > now() - make_interval(secs => @max_age_seconds::int)
   AND (NOT @mcp_only::bool OR serves_mcp)
 ORDER BY copy_id;
 
+-- name: ListLaggingGatewayStateCopies :many
+-- The live copies (as ListLiveGatewayStateCopies) that have acked no half of the newest revision although
+-- it was stored @lag_seconds ago or more (the database clock). A copy that acks leaves the list.
+SELECT c.copy_id FROM gateway_state_copies c
+WHERE c.last_seen > now() - make_interval(secs => @max_age_seconds::int)
+  AND (NOT @mcp_only::bool OR c.serves_mcp)
+  AND EXISTS (
+    SELECT 1 FROM gateway_state_revisions r
+    WHERE r.revision = (SELECT max(revision) FROM gateway_state_revisions)
+      AND r.created_at <= now() - make_interval(secs => @lag_seconds::int)
+      AND NOT EXISTS (SELECT 1 FROM gateway_state_acks a WHERE a.copy_id = c.copy_id AND a.revision >= r.revision))
+ORDER BY c.copy_id;
+
 -- name: PruneGatewayStateCopies :execrows
 DELETE FROM gateway_state_copies WHERE last_seen < now() - make_interval(secs => @max_age_seconds::int);

@@ -68,7 +68,7 @@ type Store interface {
 // so the reconciler knows which copies must ack a revision before it probes (#1260). The Postgres
 // store has it; a Store without it records nothing.
 type CopyTracker interface {
-	// Touch says the copy holds a stream now. It is called at connect and at the poll interval.
+	// Touch says the copy holds a stream now. It is called at connect and every TouchInterval.
 	// streamID names this stream; servesMCP says whether the copy acks the MCP half.
 	Touch(ctx context.Context, copyID, streamID string, servesMCP bool) error
 	// Forget says the stream ended; the copy stays if it reconnected on another stream.
@@ -136,8 +136,10 @@ type Config struct {
 	Notify func(ctx context.Context, wake func()) error
 	// PollInterval is how often the newest revision is read (default DefaultPollInterval).
 	PollInterval time.Duration
-	Metrics      *Metrics
-	Log          *slog.Logger
+	// TouchInterval is how often a copy touches its live row (default staterev.CopyTouchInterval, 2 s).
+	TouchInterval time.Duration
+	Metrics       *Metrics
+	Log           *slog.Logger
 }
 
 // Server serves the GatewayStateService. Run must be running for streams to see later revisions.
@@ -161,6 +163,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Auth == nil {
 		return nil, errors.New("stateserver: an authentication wrapper is required: the State stream is never served open")
+	}
+	if cfg.TouchInterval <= 0 {
+		cfg.TouchInterval = staterev.CopyTouchInterval
 	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = DefaultPollInterval
@@ -325,7 +330,7 @@ func (h rpcHandler) StreamState(ctx context.Context, req *gwv1.StreamStateReques
 				s.log.Warn("removing a live gateway copy failed; it goes stale on its own", "err", err)
 			}
 		}()
-		t := time.NewTicker(s.cfg.PollInterval)
+		t := time.NewTicker(s.cfg.TouchInterval)
 		defer t.Stop()
 		beat = t.C
 	}

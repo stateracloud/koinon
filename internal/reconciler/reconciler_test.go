@@ -159,6 +159,92 @@ var _ = Describe("Reconciler", func() {
 		Expect(osg.Sandbox(ws, names.Sandbox)).NotTo(BeNil(), "a live copy that acked the key serves it")
 	})
 
+	// A copy that lags more than the lag bound behind the newest revision is dropped from the served set, and
+	// served again once it acks (ADR 0132, #1610). The copies are the spec's own: ids that the fake ack trigger
+	// does not touch, so each ack below is by hand.
+	It("drops a gateway copy that lags 10 s behind the newest revision from the served set, logs it, and counts it again after its ack", Label(ownGatewayCopies), func(ctx SpecContext) {
+		fast := uniq("hand-gw-fast") + "/boot1"
+		slow := uniq("hand-gw-slow") + "/boot1"
+		for _, id := range []string{fast, slow} {
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, id, id) })
+		}
+		touch := func() {
+			GinkgoHelper()
+			for _, id := range []string{fast, slow} {
+				Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
+			}
+		}
+		ack := func(id string) int64 {
+			GinkgoHelper()
+			u, err := staterev.Latest(ctx, pool)
+			Expect(err).NotTo(HaveOccurred())
+			for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+				Expect(staterev.Ack(ctx, pool, id, u.GetRevision(), h)).To(Succeed())
+			}
+			return u.GetRevision()
+		}
+		sandboxOf := func(a store.Agent) *execution.Sandbox {
+			names := execution.AgentObjectNames(org.Bytes, a.ID.Bytes)
+			return osg.Sandbox(execution.WorkspaceName(org.Bytes), names.Sandbox)
+		}
+		r := newReconciler()
+
+		By("a new key waits for both live copies while the revision is young")
+		a1 := newAgent(ctx, org, user)
+		touch()
+		pass(ctx, r)
+		rev := ack(fast)
+		touch()
+		pass(ctx, r)
+		Expect(sandboxOf(a1)).To(BeNil(), "the slow copy is live, inside the bound, and has not acked")
+
+		By("10 s after the revision was stored the slow copy is dropped, and the agent starts")
+		_, err := pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '10 seconds' WHERE revision = $1", rev)
+		Expect(err).NotTo(HaveOccurred())
+		touch()
+		pass(ctx, r)
+		Expect(sandboxOf(a1)).NotTo(BeNil())
+		Expect(logs.String()).To(ContainSubstring("lags behind the newest State revision"))
+		Expect(logs.String()).To(ContainSubstring(slow))
+
+		By("it counts again once it acked: the next new key waits for it")
+		ack(slow)
+		touch()
+		pass(ctx, r)
+		Expect(logs.String()).To(ContainSubstring("served again"))
+		a2 := newAgent(ctx, org, user)
+		touch()
+		pass(ctx, r)
+		ack(fast)
+		touch()
+		pass(ctx, r)
+		Expect(sandboxOf(a2)).To(BeNil(), "the readmitted copy has not acked the new revision")
+		ack(slow)
+		touch()
+		pass(ctx, r)
+		Expect(sandboxOf(a2)).NotTo(BeNil())
+	})
+
+	It("logs one line per start phase with its duration (ADR 0132, #1610)", Label(ownGatewayCopies), func(ctx SpecContext) {
+		id := uniq("hand-gw-phase") + "/boot1"
+		DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, id, id) })
+		Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
+		r := newReconciler()
+		a := newAgent(ctx, org, user)
+		pass(ctx, r)
+		Expect(logs.String()).NotTo(ContainSubstring("agent start phase"), "nothing ended yet: the copy has not acked")
+		advance(3 * time.Second)
+		u, err := staterev.Latest(ctx, pool)
+		Expect(err).NotTo(HaveOccurred())
+		for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+			Expect(staterev.Ack(ctx, pool, id, u.GetRevision(), h)).To(Succeed())
+		}
+		Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
+		pass(ctx, r)
+		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=key_acked duration=\d+(\.\d+)?s`), a.ID.String())
+		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=model_served duration=\d`))
+	})
+
 	Describe("an active agent", func() {
 		var (
 			r     *reconciler.Reconciler
@@ -939,7 +1025,7 @@ var _ = Describe("Reconciler", func() {
 		BeforeEach(func(ctx SpecContext) {
 			cfg.MCPAckWait = racescale.D(300 * time.Millisecond)
 			cfg.MCPAckPoll = 20 * time.Millisecond
-			Expect(staterev.TouchCopy(ctx, pool, copyID, "test-stream", true)).To(Succeed())
+			keepCopyLive(copyID, "test-stream", true)
 			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, copyID, "test-stream") })
 		})
 

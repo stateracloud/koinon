@@ -451,7 +451,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		It("is served only when every live copy acked the revision: one copy of two lags", func(ctx SpecContext) {
 			const copyA, copyB = "koinon-gateway-test/boot-forge-a", "koinon-gateway-test/boot-forge-b"
 			for _, c := range []string{copyA, copyB} {
-				Expect(staterev.TouchCopy(ctx, pool, c, "test-stream", true)).To(Succeed())
+				keepCopyLive(c, "test-stream", true)
 				DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, c, "test-stream") })
 			}
 			r := newReconciler(staticRecipient{pub: gk.Public()})
