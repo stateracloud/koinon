@@ -369,6 +369,13 @@ describe('AgentPage continuation limits', () => {
 })
 
 describe('AgentPage tabs', () => {
+  it('shows the network, environment variable and setup script settings as off until their API exists (#1594)', async () => {
+    setup({ tab: 'settings' })
+    const env = await screen.findByRole('region', { name: 'Environment' })
+    expect(within(env).getByText('Coming soon')).toBeInTheDocument()
+    for (const label of ['Network access', 'Environment variables', 'Setup script']) expect(within(env).getByLabelText(label)).toBeDisabled()
+  })
+
   it('shows the resolved model and the one status word in the header', async () => {
     setup({ tab: 'activity', tasks: [{ id: 't-1', title: 'Fix it', agentId: 'a-1', state: TaskState.WORKING }] })
     expect(await screen.findByRole('heading', { name: 'Repo helper' })).toBeInTheDocument()

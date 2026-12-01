@@ -10,6 +10,7 @@ import { ConfirmAction } from '@/components/confirm-action'
 import { AgentApprovalScopes } from '@/components/agent-approval-scopes'
 import { AgentDraftEdit } from '@/components/agent-draft-edit'
 import { AgentSaveAsTemplate } from '@/components/save-as-template'
+import { AgentEnvironment } from '@/components/agent-environment'
 import { AgentKeepWarm } from '@/components/agent-keep-warm'
 import { AgentMcpServers } from '@/components/agent-mcp-servers'
 import { AgentModel } from '@/components/agent-model'
@@ -273,9 +274,8 @@ export function AgentPage() {
           {isApprover(org.role) && <AgentKeepWarm agent={a} />}
           {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentRunLimits agent={a} />}
           {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentContinuationLimits agent={a} />}
-          {/* Slot for the #616 components of web/src/components/agent-environment (Network access, Environment variables,
-              Setup script). They land here, between the limits and the triggers; no backend exists for them yet. */}
-          <div data-slot="agent-environment" className="contents" />
+          {/* Network access, environment variables and the setup script (#616): off until their API exists. */}
+          {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentEnvironment />}
           <AgentTriggers agent={a} canEdit={isApprover(org.role)} />
           {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && (
             <section aria-label="Danger zone" className="border-destructive/50 grid gap-2 rounded-lg border p-4 text-sm">

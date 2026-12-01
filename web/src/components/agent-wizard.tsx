@@ -219,7 +219,7 @@ export function AgentWizard({ template, connections, targetPatterns, codeHosts, 
                 {harnessLabel(chosenHarness)} <ChangeLink label="Change harness" onClick={() => change(HARNESS)} />
               </dd>
               <dt className="text-muted-foreground">Model</dt>
-              <dd>{template.model || 'default'}</dd>
+              <dd>{template.model && template.model !== 'default' ? template.model : 'The org default model'}</dd>
               <dt className="text-muted-foreground">Sandbox</dt>
               <dd>{ephemeral ? 'Ephemeral: fresh sandbox per task, no home' : 'Persistent home'}</dd>
               {template.runLimits && (

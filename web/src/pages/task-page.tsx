@@ -16,6 +16,7 @@ import { AuthService, OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import type { Cost, Run, RunState } from '@/gen/koinon/run/v1alpha1/run_pb'
 import { TaskService, TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { useAllAgents } from '@/hooks/use-all-agents'
+import { useFollowBottom } from '@/hooks/use-follow-bottom'
 import { useTaskConversation } from '@/hooks/use-task-conversation'
 import { describeError } from '@/lib/api-error'
 import { costDetail, costLabel, estimateNote, runProgress } from '@/lib/cost'
@@ -52,6 +53,8 @@ export function TaskPage() {
       })
     },
   })
+
+  const { unseen, jump } = useFollowBottom(items.length, !taskQuery.isPending)
 
   if (taskQuery.isPending) return <p role="status">Loading task…</p>
   if (taskQuery.isError) {
@@ -99,6 +102,12 @@ export function TaskPage() {
             )}
           </p>
           <RunCosts runs={runCosts} />
+          {runs.length > 0 && (
+            // A run's trace needs the trace destination's link, which no API sends yet (#1594).
+            <button type="button" disabled title="Coming soon: a link from a run to its trace." className="text-muted-foreground w-fit text-xs">
+              View trace (coming soon)
+            </button>
+          )}
         </div>
         {canEdit && t && !isEnded(t.state) && (
           <div className="ml-auto">
@@ -134,6 +143,16 @@ export function TaskPage() {
       <AgentNotes summary={t?.agentSummary ?? ''} at={t?.agentSummaryAt} />
 
       <Timeline items={items} meUserId={who.data?.user?.id} renderApproval={(id) => <ApprovalView approvalId={id} showPermalink />} />
+
+      {unseen > 0 && (
+        <button
+          type="button"
+          onClick={jump}
+          className="bg-primary text-primary-foreground sticky bottom-28 z-10 mx-auto w-fit rounded-full px-3 py-1 text-xs font-medium shadow-md"
+        >
+          New messages
+        </button>
+      )}
 
       {canEdit && (
         // Pinned to the bottom of the window, so the box is in reach on a long task (the page scrolls, the box stays).
