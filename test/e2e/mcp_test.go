@@ -174,18 +174,13 @@ func mcpServerE2E(ctx context.Context, admin func(context.Context, string, strin
 		Expect(r.ClientAuthorization).To(BeFalse(), "the gateway's own key must not reach the server: %+v", r)
 	}
 	Expect(anonymous).To(BeNumerically(">=", 1), "the OAuth check reached the server anonymously")
-	// The reconciler's probe lists the tools through koinon-gateway with driver koinon, and through
-	// agentgateway with the fallback (#1239). Only agentgateway sends the probe agent's header (#1235).
-	if probe := probeMCPPath(ctx, kubectl); probe.koinon {
-		Expect(recs).To(HaveEach(HaveField("Agent", BeEmpty())),
-			"koinon-gateway sends no agent header to an org's server, also not on the probe (#1235)")
-		// The probe did run through koinon-gateway: the server is healthy with synced tools (above), and
-		// before any agent call it saw a credentialed /mcp request, which is not the add-time check.
-		Expect(recs).To(ContainElement(SatisfyAll(HaveField("Path", "/mcp"), HaveField("Authorized", true))),
-			"the probe's requests through koinon-gateway")
-	} else {
-		Expect(recs).To(ContainElement(HaveField("Agent", "default/mcp-probe-tracker")))
-	}
+	// The reconciler's probe lists the tools through koinon-gateway, which sends no agent header (#1235).
+	Expect(recs).To(HaveEach(HaveField("Agent", BeEmpty())),
+		"koinon-gateway sends no agent header to an org's server, also not on the probe (#1235)")
+	// The probe did run through koinon-gateway: the server is healthy with synced tools (above), and
+	// before any agent call it saw a credentialed /mcp request, which is not the add-time check.
+	Expect(recs).To(ContainElement(SatisfyAll(HaveField("Path", "/mcp"), HaveField("Authorized", true))),
+		"the probe's requests through koinon-gateway")
 
 	By("a second server with insecureSkipVerify and no CA completes the real TLS handshake through the gateway")
 	// The fake's certificate is signed by a per-run CA that is in no root store, so only the skipped
@@ -208,14 +203,10 @@ func mcpServerE2E(ctx context.Context, admin func(context.Context, string, strin
 		g.Expect(s.Health).To(Equal("healthy"), s.HealthReason)
 		g.Expect(s.ToolsSyncedAt).NotTo(BeNil())
 	}).WithContext(ctx).WithTimeout(8 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
-	if probe := probeMCPPath(ctx, kubectl); probe.koinon {
-		// koinon-gateway sends no agent header (#1235). The healthy server with synced tools shows the
-		// probe's handshake passed; the fake also saw new credentialed /mcp requests from the gateway.
-		Expect(len(credentialedMCP(fakeMCPRequests(ctx, fake)))).To(BeNumerically(">", len(credentialedMCP(recs))),
-			"the scratch probe's requests through koinon-gateway")
-	} else {
-		Expect(fakeMCPRequests(ctx, fake)).To(ContainElement(HaveField("Agent", "default/mcp-probe-scratch")))
-	}
+	// koinon-gateway sends no agent header (#1235). The healthy server with synced tools shows the
+	// probe's handshake passed; the fake also saw new credentialed /mcp requests from the gateway.
+	Expect(len(credentialedMCP(fakeMCPRequests(ctx, fake)))).To(BeNumerically(">", len(credentialedMCP(recs))),
+		"the scratch probe's requests through koinon-gateway")
 
 	By("an admin confirms read_item as auto and write_item as ask, and allows the agent")
 	setToolTierE2E(ctx, admin, srv.ID, "read_item", "auto")
@@ -297,7 +288,7 @@ func mcpServerE2E(ctx context.Context, admin func(context.Context, string, strin
 		}
 	}
 	Expect(called).NotTo(BeNil(), "the server saw the tool call")
-	Expect(called.Agent).To(Equal(path.orgServerAgentHeader(agentID)), "the agent header on an org's server (#1235)")
+	Expect(called.Agent).To(Equal(orgServerAgentHeader), "the agent header on an org's server (#1235)")
 	Expect(called.Authorized).To(BeTrue())
 
 	leakGuardExfilE2E(ctx, admin, session, fake, srv.ID, agentID, key, res.Content[0].(*mcp.TextContent).Text)
@@ -389,8 +380,8 @@ func leakGuardExfilE2E(ctx context.Context, admin func(context.Context, string, 
 	// The same attack from a real sandbox (test/escape, label leakguard): the install is guarded and both
 	// tools are auto right now, which is why the suite runs from here and not as a job of its own (#348).
 	// test/e2e/run.sh sets the hook when ESCAPE_MCP=1.
-	// The sandbox dials the install's MCP path: koinon-gateway with driver koinon (the sandbox profile allows
-	// /mcp only there), agentgateway with the fallback (#1239).
+	// The sandbox dials the install's MCP path: koinon-gateway (the sandbox profile allows
+	// /mcp only there).
 	if hook := os.Getenv("KOINON_E2E_ESCAPE_HOOK"); hook != "" {
 		By("the same attack from a sandbox is stopped too (test/escape, label leakguard)")
 		path := installMCPPath(ctx, os.Getenv("KOINON_E2E_KUBECTL"))
@@ -435,84 +426,29 @@ func secretToken(ctx context.Context, kubectl, name string) string {
 	return string(raw)
 }
 
-// mcpPath is one MCP path of this install (ADR 0097 decision 5): koinon-gateway (gateway.mcp.driver=koinon)
-// or agentgateway, the fallback.
+// mcpPath is the MCP path of this install (ADR 0097 decision 5): koinon-gateway.
 type mcpPath struct {
-	koinon  bool
 	service string
 	port    string
 }
 
-// installMCPPath is the MCP path a client outside the cluster uses: koinon-gateway when the chart runs it
-// (the koinon-mcp-gateway Deployment exists), else agentgateway. The port is read from the Service. With
-// driver koinon, every step of mcpServerE2E (tool list, ask tier, leak guard) then runs on koinon-gateway.
+// installMCPPath is the MCP path a client outside the cluster uses: the koinon-mcp-gateway Service. The port
+// is read from the Service.
 func installMCPPath(ctx context.Context, kubectl string) mcpPath {
 	GinkgoHelper()
 	Expect(kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL")
-	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "deployment", "--ignore-not-found",
-		"koinon-mcp-gateway", "-o", "name").CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), "kubectl get deployment koinon-mcp-gateway: %s", out)
-	p := mcpPath{service: "svc/koinon-gateway"}
-	if strings.TrimSpace(string(out)) != "" {
-		p = mcpPath{koinon: true, service: "svc/koinon-mcp-gateway"}
-	}
-	out, err = exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", p.service,
-		"-o", `jsonpath={.spec.ports[?(@.name=="mcp")].port}{.spec.ports[?(@.name=="llm")].port}`).CombinedOutput()
+	p := mcpPath{service: "svc/koinon-mcp-gateway"}
+	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", p.service,
+		"-o", `jsonpath={.spec.ports[?(@.name=="mcp")].port}`).CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), "kubectl get %s: %s", p.service, out)
 	p.port = strings.TrimSpace(string(out))
 	Expect(p.port).NotTo(BeEmpty(), "the MCP port of %s", p.service)
 	return p
 }
 
-// agentMCPPath is the MCP path an agent in a sandbox uses. koinon-agentd gives the agent its MCP URL from
-// its environment, so the path is koinon-gateway exactly when one of those values names the
-// koinon-mcp-gateway Service: with driver koinon the chart sets KOINON_AGENT_MCP_URL to it (#1239).
-func agentMCPPath(ctx context.Context, kubectl string) mcpPath {
-	GinkgoHelper()
-	Expect(kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL")
-	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "deployment", "koinon-agentd",
-		"-o", "jsonpath={.spec.template.spec.containers[*].env[*].value}").CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), "kubectl get deployment koinon-agentd: %s", out)
-	if strings.Contains(string(out), "koinon-mcp-gateway.") {
-		return mcpPath{koinon: true}
-	}
-	return mcpPath{}
-}
-
-// probeMCPPath is the MCP path of the reconciler's tool probe: koinon-gateway when the reconciler's config
-// names koinon-gateway's MCP listener (gateway.mcpUrl, set with driver koinon, #1239), else
-// agentgateway.
-func probeMCPPath(ctx context.Context, kubectl string) mcpPath {
-	GinkgoHelper()
-	Expect(kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL")
-	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "configmap", "koinon-config",
-		"-o", "jsonpath={.data}").CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), "kubectl get configmap koinon-config: %s", out)
-	Expect(strings.TrimSpace(string(out))).NotTo(BeEmpty(), "the data of configmap koinon-config")
-	return mcpPath{koinon: strings.Contains(string(out), "mcpUrl: http://koinon-mcp-gateway.")}
-}
-
-// approvedCallMCPPath is the MCP path of a call a human approved: koinon-api makes it to
-// KOINON_GATEWAY_MCP_URL, which names the koinon-mcp-gateway Service when the driver is koinon.
-func approvedCallMCPPath(ctx context.Context, kubectl string) mcpPath {
-	GinkgoHelper()
-	Expect(kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL")
-	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "deployment", "koinon-api", "-o",
-		`jsonpath={.spec.template.spec.containers[*].env[?(@.name=="KOINON_GATEWAY_MCP_URL")].value}`).CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), "kubectl get deployment koinon-api: %s", out)
-	Expect(strings.TrimSpace(string(out))).NotTo(BeEmpty(), "KOINON_GATEWAY_MCP_URL of koinon-api")
-	return mcpPath{koinon: strings.Contains(string(out), "koinon-mcp-gateway.")}
-}
-
-// orgServerAgentHeader is the agent header a server an org registered sees on this path (#1235). Koinon's
-// MCP path never sends it, so the server sees none. The agentgateway render sets it on its one MCP route
-// for every target until that path is deleted, so the server sees the agent.
-func (p mcpPath) orgServerAgentHeader(agentID string) string {
-	if p.koinon {
-		return ""
-	}
-	return "default/" + agentID
-}
+// orgServerAgentHeader is the agent header a server an org registered sees (#1235). Koinon's MCP path
+// never sends it, so the server sees none.
+const orgServerAgentHeader = ""
 
 // portForward forwards a free local port to target's port in the koinon namespace until the spec ends.
 func portForward(ctx context.Context, kubectl, target, port string) string {
@@ -581,18 +517,14 @@ func guardDecisions(ctx context.Context, kubectl, decision, reason, sinkClass st
 // agent's MCP path. found is false when no target exports a matching series.
 func guardDecisionsMatching(ctx context.Context, kubectl, decision, reason, sinkClass string) (sum float64, found bool) {
 	GinkgoHelper()
-	// The guard counts its decisions in the process that runs it: koinon-api behind agentgateway, and
-	// each koinon-mcp-gateway pod with driver koinon (#1239). A call goes to one pod, so the sum counts it once.
-	targets := []string{"deploy/koinon-api"}
-	port := "9090"
-	if agentMCPPath(ctx, kubectl).koinon {
-		out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "pods", "-l", "app.kubernetes.io/component=mcp-gateway",
-			"--field-selector=status.phase=Running", "-o", "name").CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), "kubectl get pods koinon-mcp-gateway: %s", out)
-		targets = strings.Fields(string(out))
-		Expect(targets).NotTo(BeEmpty(), "a running koinon-mcp-gateway pod")
-		port = "15020"
-	}
+	// The guard counts its decisions in the process that runs it: each koinon-mcp-gateway pod (#1239). A call
+	// goes to one pod, so the sum counts it once.
+	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "pods", "-l", "app.kubernetes.io/component=mcp-gateway",
+		"--field-selector=status.phase=Running", "-o", "name").CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "kubectl get pods koinon-mcp-gateway: %s", out)
+	targets := strings.Fields(string(out))
+	Expect(targets).NotTo(BeEmpty(), "a running koinon-mcp-gateway pod")
+	port := "15020"
 	re := regexp.MustCompile(`(?m)^koinon_api_mcp_guard_decisions_total\{decision="(?:` + decision +
 		`)",reason="(?:` + reason + `)",sink_class="(?:` + sinkClass + `)"\} (\S+)$`)
 	for _, t := range targets {

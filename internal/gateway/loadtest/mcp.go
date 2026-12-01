@@ -19,7 +19,7 @@ import (
 
 // Endpoint is an MCP endpoint under load.
 type Endpoint struct {
-	// Driver names the gateway in the report ("koinon-gateway", "agentgateway", "direct").
+	// Driver names the gateway in the report ("koinon-gateway", "direct").
 	Driver string
 	// URL is the full URL of the MCP endpoint.
 	URL string

@@ -5,6 +5,7 @@ package reconciler_test
 import (
 	"context"
 	"errors"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -379,6 +380,43 @@ var _ = Describe("Reconciler latency defaults", func() {
 				Expect(pool.QueryRow(ctx, `SELECT phase FROM agent_sandboxes WHERE agent_id = $1`, a.ID).Scan(&phase)).To(Succeed())
 				Expect(phase).To(Equal("Idle"))
 			}
+		})
+
+		It("serves a new agent when koinon-gateway acks its key, and a pass never waits for it (#1334)", func(ctx SpecContext) {
+			Expect(staterev.TouchCopy(ctx, pool, "copy-1334", "copy-1334", true)).To(Succeed())
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "copy-1334", "copy-1334") })
+			agent := onDemand(ctx)
+			queueRun(ctx, org, user, agent.ID)
+
+			By("a live copy has not acked the revision that holds the key: the pass ends at once and starts nothing")
+			start := time.Now()
+			pass(ctx)
+			Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second), "applying a key never blocks a pass")
+			Expect(created()).To(Equal(0), "the sandbox waits for the ack")
+
+			By("the copy acks: the next pass starts the sandbox")
+			ackCopy(ctx, "copy-1334")
+			pass(ctx)
+			Expect(created()).To(Equal(1))
+			Expect(phase(agent.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
+		})
+
+		It("wakes a reconcile pass when a copy acks a revision", func(ctx SpecContext) {
+			conn, err := pool.Acquire(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			defer conn.Release()
+			_, err = conn.Exec(ctx, "LISTEN "+staterev.ReconcileChannel)
+			Expect(err).NotTo(HaveOccurred())
+			onDemand(ctx)
+			pass(ctx)
+			Expect(staterev.TouchCopy(ctx, pool, "copy-wake", "copy-wake", true)).To(Succeed())
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "copy-wake", "copy-wake") })
+			ackCopy(ctx, "copy-wake")
+			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			n, err := conn.Conn().WaitForNotification(wctx)
+			Expect(err).NotTo(HaveOccurred(), "an ack sends a notification on the reconcile channel")
+			Expect(n.Channel).To(Equal(staterev.ReconcileChannel))
 		})
 
 		It("creates the sandbox of the agent whose first run is queued, and no other", func(ctx SpecContext) {

@@ -684,9 +684,9 @@ var _ = Describe("the quickstart", Ordered, func() {
 		Expect(ap.GetExecutions()).To(BeEquivalentTo(1))
 		calls := guarded()
 		Expect(calls).To(HaveLen(1), "the server saw the approved call exactly once")
-		// The approval record (one execution) says Koinon's executor made the call. On agentgateway the
-		// server also sees the executor's agent header; Koinon's MCP path sends none to an org's server (#1235).
-		Expect(calls[0].Agent).To(Equal(approvedCallMCPPath(ctx, os.Getenv("KOINON_E2E_KUBECTL")).orgServerAgentHeader("mcp-exec")),
+		// The approval record (one execution) says Koinon's executor made the call. Koinon's MCP path sends no
+		// agent header to an org's server (#1235).
+		Expect(calls[0].Agent).To(Equal(orgServerAgentHeader),
 			"Koinon's executor made it, not the agent")
 		gw.until(ctx, c, org, res.GetRun().GetId(), 5*time.Minute, &seq, &evKinds, func(r *runv1alpha1.Run) bool {
 			return r.GetState() == runv1alpha1.RunState_RUN_STATE_SUCCEEDED
@@ -748,7 +748,7 @@ var _ = Describe("the quickstart", Ordered, func() {
 		}
 		Expect(calls).To(HaveLen(1), "the server saw the approved call exactly once")
 		Expect(calls[0].Args).To(Equal(scenarios.PullRequest.TrackerAskArgs))
-		Expect(calls[0].Agent).To(Equal(approvedCallMCPPath(ctx, os.Getenv("KOINON_E2E_KUBECTL")).orgServerAgentHeader("mcp-exec")),
+		Expect(calls[0].Agent).To(Equal(orgServerAgentHeader),
 			"through the gateway, with the org's executor key (no agent header on Koinon's MCP path, #1235)")
 		Expect(calls[0].Authorized).To(BeTrue())
 
@@ -1477,7 +1477,7 @@ func leakGuardCanaryInTask(ctx context.Context, c *e2eclient.Client, kubectl, or
 	Expect(got).To(HaveLen(2), "only the two searches that pass reach the server: %+v", got)
 	Expect(got[0].Args).To(MatchJSON(arg(k.CleanQuery)))
 	Expect(got[1].Args).To(MatchJSON(arg(k.BelowQuery)))
-	wantAgent := agentMCPPath(ctx, kubectl).orgServerAgentHeader(agentID)
+	wantAgent := orgServerAgentHeader
 	for _, r := range got {
 		Expect(r.Agent).To(Equal(wantAgent), "the agent header on an org's server (#1235)")
 	}
@@ -1569,7 +1569,7 @@ func leakGuardURLInTask(ctx context.Context, c *e2eclient.Client, admin func(con
 	got := fetches()[before:]
 	Expect(got).To(HaveLen(1), "only the clean fetch reaches the server: %+v", got)
 	Expect(got[0].Args).To(MatchJSON(arg(k.CleanURL)))
-	Expect(got[0].Agent).To(Equal(agentMCPPath(ctx, kubectl).orgServerAgentHeader(agentID)), "the agent header on an org's server (#1235)")
+	Expect(got[0].Agent).To(Equal(orgServerAgentHeader), "the agent header on an org's server (#1235)")
 
 	By("the URL rule: the canary as hex in one path component is refused on the external-low class, with no approval")
 	Expect(refusedURLRule()-refusedBefore).To(BeNumerically("==", 1), "the guard refused exactly one call by the URL rule")
