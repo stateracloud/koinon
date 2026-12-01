@@ -18,6 +18,7 @@ check() { # name got want
 }
 rc() { local r=0; "$@" >"$tmp/out" 2>&1 || r=$?; echo "$r"; }
 
+sedi() { sed "$1" "$2" >"$2.new" && mv "$2.new" "$2"; } # sed -i differs between GNU and BSD
 da=$(printf 'a%.0s' {1..64}) db=$(printf 'b%.0s' {1..64})
 fresh() { # a tree with the two real Dockerfiles
 	local w
@@ -25,6 +26,14 @@ fresh() { # a tree with the two real Dockerfiles
 	mkdir -p "$w/harnesses/base" "$w/harnesses/opencode"
 	cp "$repo/harnesses/base/Dockerfile" "$w/harnesses/base/"
 	cp "$repo/harnesses/opencode/Dockerfile" "$w/harnesses/opencode/"
+	# The real Dockerfile carries the published pins. A case must not depend on them, so every tree starts
+	# unpublished: all-zero digests and the PENDING note, as before the first publish.
+	local z
+	z=$(printf '0%.0s' {1..64})
+	awk -v z="$z" '
+		/^ARG BASE=/ { print "# PENDING: the all-zero digests are not published yet."; print "ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:" z; next }
+		/^ARG FETCH_BASE=/ { print "ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:" z; next }
+		{ print }' "$w/harnesses/opencode/Dockerfile" >"$w/oc" && mv "$w/oc" "$w/harnesses/opencode/Dockerfile"
 	echo "$w"
 }
 run() { # run <tree> args...
@@ -71,7 +80,7 @@ check "pin: refuses another registry" "$(rc run "$w" pin "docker.io/x/y@sha256:$
 check "pin: refuses a tag" "$(rc run "$w" pin "ghcr.io/stateracloud/koinon/harness-base:latest" "ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:$db")" 1
 
 # --- a bump of the snapshot without a new pin fails; pin brings BASE_SNAPSHOT along
-sed -i 's/^ARG UBUNTU_SNAPSHOT=.*/ARG UBUNTU_SNAPSHOT=20261103T000000Z/' "$w/harnesses/base/Dockerfile"
+sedi 's/^ARG UBUNTU_SNAPSHOT=.*/ARG UBUNTU_SNAPSHOT=20261103T000000Z/' "$w/harnesses/base/Dockerfile"
 check "snapshot bumped, base not re-pinned: fails" "$(rc run "$w" check)" 1
 check "...names BASE_SNAPSHOT" "$(grep -c 'BASE_SNAPSHOT' "$tmp/out")" 1
 pinned "$w"
@@ -110,7 +119,7 @@ printf '# apt-get is only in a comment, and snapshot.ubuntu.com too\n' >>"$w/har
 check "a comment about apt passes" "$(rc run "$w" check)" 0
 w=$(fresh)
 pinned "$w"
-sed -i 's/^ARG BASE=.*/ARG BASE=docker.io\/library\/ubuntu:noble@sha256:'"$da"'/' "$w/harnesses/opencode/Dockerfile"
+sedi 's/^ARG BASE=.*/ARG BASE=docker.io\/library\/ubuntu:noble@sha256:'"$da"'/' "$w/harnesses/opencode/Dockerfile"
 check "the Ubuntu image as BASE fails" "$(rc run "$w" check)" 1
 
 # --- build and publish
