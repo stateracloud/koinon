@@ -18,6 +18,11 @@ CTX="kind-${CLUSTER}"
 platform="linux/$(go env GOARCH)"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
+# ko reads its base images from hack/base-images/Dockerfile, the one source (#1579).
+# shellcheck source=hack/ko-base-lib.sh
+. "$root/hack/ko-base-lib.sh"
+ko_base_setup
+
 run() {
   echo "+ $*" >&2
   if [ "${DRY_RUN:-}" != 1 ]; then "$@"; fi

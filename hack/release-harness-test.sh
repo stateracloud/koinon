@@ -26,7 +26,13 @@ while (( \$# )); do
 	shift
 done
 STUB
-chmod +x "$work/bin/docker"
+# The cosign stub logs to its own file and fails when COSIGN_FAIL is set (hack/harness-apt-base.sh verify).
+cat >"$work/bin/cosign" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >>"$work/cosign-calls"
+[[ -z \${COSIGN_FAIL:-} ]]
+STUB
+chmod +x "$work/bin/docker" "$work/bin/cosign"
 export PATH="$work/bin:$PATH"
 
 R=localhost:5000
@@ -47,6 +53,17 @@ has platform "SOURCE_DATE_EPOCH="
 has platform "--sbom=true --provenance=mode=min"
 hasnt platform "--tag"
 echo "ok: --platform pushes by digest with a per-platform cache"
+
+# The pinned harness base is verified before the build: both refs, against the harness-base workflow (#1578).
+[[ $(grep -c '^verify --certificate-identity-regexp .*harness-base\\.yml.* ghcr\.io/stateracloud/koinon/harness-base\(-fetch\)\{0,1\}@sha256:' "$work/cosign-calls") -eq 2 ]] ||
+	fail "the build did not verify both base refs: $(cat "$work/cosign-calls")"
+: >"$work/calls"
+if COSIGN_FAIL=1 hack/release-harness.sh --platform linux/arm64 0.1.0-rc.1 $R "$commit" >/dev/null 2>&1; then fail "an unsigned base was accepted"; fi
+hasnt unsigned "buildx build"
+: >"$work/calls"
+if COSIGN_FAIL=1 hack/release-harness.sh 0.1.0-rc.1 $R "$commit" >/dev/null 2>&1; then fail "an unsigned base was accepted (one-call form)"; fi
+hasnt unsigned-all "buildx build"
+echo "ok: a base that does not verify stops the release before the build"
 
 : >"$work/calls"
 out=$(hack/release-harness.sh --merge 0.1.0 $R "$commit" "$d" "$d" 2>/dev/null)

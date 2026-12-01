@@ -28,17 +28,18 @@ Versions, digests and the `...` gaps are the only things that change between ima
 | --- | --- | --- |
 | Download per architecture, check a sha256 | Same bytes on `amd64` and `arm64`, on every build | `fetch-amd64`, `fetch-arm64`, `fetch-tools-*` stages |
 | Each download is one step, secret mounted there only | A token must not reach a layer, a log or the environment | `RUN --mount=type=secret,...` and `koinon-fetch` |
-| apt from `snapshot.ubuntu.com`, with retries | Same packages on any day; a 5xx is retried, and a real outage fails at `update`, not later at install | `UBUNTU_SNAPSHOT`, `Acquire::Retries=5` |
+| apt in a signed base image, pinned by digest | Same packages on any day; no harness build calls `snapshot.ubuntu.com` | `ARG BASE`, `ARG FETCH_BASE`, `harnesses/base/Dockerfile` |
 | A licences stage | Redistributed binaries ship their licence texts | `FROM scratch AS licenses` |
 | A non-root user | The sandbox runs as UID/GID 10001 | `groupadd` / `useradd`, `USER 10001:10001` |
 
-Pin the base too: the file starts with a `# syntax=` line carrying a digest and takes the base from
-one `ARG BASE` that carries its digest.
+Pin the base too: the file starts with a `# syntax=` line carrying a digest and takes its base from
+`ARG BASE`, which carries a digest. The base is the signed apt base image of section 3
+(`harnesses/base/Dockerfile`, which itself starts from plain Ubuntu 24.04, ADR 0035 amendment 2026-11-20,
+pinned by the multi-arch index digest of noble-20260917).
 
 ```dockerfile
 # syntax=docker/dockerfile:1.19@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
-# Plain Ubuntu 24.04 (ADR 0035, amendment 2026-11-20), multi-arch index digest of noble-20260917.
-ARG BASE=docker.io/library/ubuntu:noble-20260917@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:...
 ```
 
 `hack/harness-base.sh` lets a mirror replace the base, but only with the same digest, so the base
@@ -138,64 +139,64 @@ fails a new `ADD` of a release asset, or a token in an `ARG` or `ENV`, in `harne
 `hack/e2e-toolchain/*Dockerfile`. A bare `curl` in a Dockerfile is not checked by any script, so review
 catches it; an image outside those paths is not covered by that test at all. Details: [docs/dev/ci.md](ci.md#image-builds-authenticated-downloads-and-layer-cache-145).
 
-## 3. apt from snapshot.ubuntu.com, with retries
+## 3. apt from a signed base image, not from the network
 
-**Why.** Every apt package comes from one Ubuntu snapshot at an exact version, so a build on any day
-gets the same packages and a security update is a deliberate bump (`hack/ubuntu-snapshot-bump.sh`,
-three days old by construction, [ADR 0079](../adr/0079-dependency-cooldown.md)). The snapshot
-service answers 5xx now and then, so every apt call retries and times out (#149), and every
-`update` fails the build at once (`APT::Update::Error-Mode=any`, #141; without it a failed fetch only
-warns and the build fails later with "Unable to locate package"). `hack/apt-retries-test.sh` fails
-any `apt-get` without these options.
+**Why.** Every apt package comes from one Ubuntu snapshot at an exact version, so a build on any day gets the
+same packages and a security update is a deliberate bump (`hack/ubuntu-snapshot-bump.sh`, three days old by
+construction, [ADR 0079](../adr/0079-dependency-cooldown.md)). The snapshot service answers 5xx now and then,
+so a harness build that calls it fails at random (#149). Since #1578 no harness build calls
+`snapshot.ubuntu.com`. A separate build installs the apt layer once, into the base image
+`harnesses/base/Dockerfile`, and the harness image starts from that base ([ADR 0035](../adr/0035-v01-flavors.md),
+amendment 2026-11-30, [ADR 0052](../adr/0052-opencode-v2-flavor.md)).
 
-**The lines.** The snapshot is an `ARG` and a deb822 source written into the image. `apt --snapshot`
-is not used: it leaves the arm64 mirror unchanged, and the snapshot service serves both
-architectures under `/ubuntu/`. The update step prints one line that names the snapshot when it
-fails, and each pin is `name=version`:
+**The base image.** `harnesses/base/Dockerfile` holds what the harness `Dockerfile` held before: the
+`UBUNTU_SNAPSHOT` ARG, the `ca-bootstrap` stage, the deb822 source, the `name=version` pins and the retry options
+on every apt call. `hack/ubuntu-snapshot-bump.sh` edits this file. `hack/apt-retries-test.sh` checks it. The file
+has two published targets:
 
-```dockerfile
-ARG UBUNTU_SNAPSHOT=20261027T000000Z
-RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
- && printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$UBUNTU_SNAPSHOT" \
-      > /etc/apt/sources.list.d/koinon-snapshot.sources \
- && { apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o APT::Update::Error-Mode=any update \
-      || { echo "package index update from snapshot.ubuntu.com (snapshot ${UBUNTU_SNAPSHOT}) failed after retries: most likely the snapshot mirror is unreachable; otherwise check UBUNTU_SNAPSHOT and the archive keyring" >&2; exit 1; }; } \
- && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 upgrade -y \
- && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-      ca-certificates=20260816ubuntu0.24.04.1 \
-      git=1:2.43.0-1ubuntu7.4 \
-...
- && rm -rf /var/lib/apt/lists/* \
-      /var/log/apt/* /var/log/dpkg.log /var/log/alternatives.log \
-      /var/cache/ldconfig/aux-cache /var/cache/debconf/*-old
-```
+| Target | Image | Holds |
+| --- | --- | --- |
+| `runtime` | `ghcr.io/stateracloud/koinon/harness-base` | Ubuntu with every runtime apt package, and `/etc/koinon/ubuntu-snapshot` |
+| `fetch` | `ghcr.io/stateracloud/koinon/harness-base-fetch` | `runtime` plus `curl`, for the download stages |
 
-Plain Ubuntu has no CA bundle, which the snapshot's HTTPS needs. No apt call may reach the live archive
-(`archive.ubuntu.com`, `security.ubuntu.com`; #1577): they are unpinned, so a layer from them would be a
-supply-chain input outside the snapshot. A throwaway stage fetches the pinned `ca-certificates` .deb from the
-snapshot with `ADD --checksum` (BuildKit uses the builder's own CAs; the package is `arch:all`, so it is one file
-and one checksum for both platforms) and unpacks it with `dpkg-deb`. The final image copies only the bundle file;
-the pinned `ca-certificates` then regenerates it. The `dl` stage copies the same bundle and installs curl from the
-snapshot:
+`hack/harness-apt-base.sh publish` builds both targets for `linux/amd64` and `linux/arm64`, pushes them with
+`SOURCE_DATE_EPOCH` set to the snapshot date (so the same inputs give the same bytes), and signs each digest with
+cosign (keyless, from the `harness-base` workflow on `main`). A snapshot bump publishes first: the
+`ubuntu-snapshot` workflow starts `harness-base` on `main` with the new snapshot ID as an input, the workflow applies
+the bump on its runner, and builds and signs the base from `main`. Then `hack/harness-apt-base.sh pin` writes both
+digests into the harness `Dockerfile` and the workflow opens one pull request with the bump and the digests together
+(see [ci.md](ci.md#ubuntu-snapshot-bump-issue-33)). A hand edit of the base also publishes after it merges to `main` (route: [ci.md](ci.md#ubuntu-snapshot-bump-issue-33)). The pin looks like this:
 
 ```dockerfile
-ARG UBUNTU_SNAPSHOT=20261027T000000Z
-FROM ${BASE} AS ca-bootstrap
-ARG UBUNTU_SNAPSHOT
-ADD --checksum=sha256:... \
-    https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_<version>_all.deb /tmp/ca-certificates.deb
-RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
- && mkdir -p /out \
- && cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt
-...
-COPY --from=ca-bootstrap /out/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:...
+ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:...
+ARG BASE_SNAPSHOT=20261027T000000Z
+ARG BASE_SOURCE=<sha256 of harnesses/base/Dockerfile>
 ```
 
-`hack/ubuntu-snapshot-bump.sh` reads the .deb's `Filename` and `SHA256` from the signed, verified index and
-moves the URL and the checksum together with the `ca-certificates` pin; `hack/ubuntu-snapshot-bump_test.sh`
-checks this. Stages that never reach the final image (`dl`) still carry the retry options, because the checker
-applies to every apt call. A step that runs apt through another
-tool writes an `apt.conf.d` snippet with the same settings instead (see `hack/e2e-toolchain/web.Dockerfile`).
+The harness `Dockerfile` has no apt step and no ubuntu.com URL. The final stage checks that `BASE_SOURCE` is the sha256 of the base `Dockerfile` that built the base (so a changed pin cannot stay unpublished), and that `BASE_SNAPSHOT` is the
+snapshot that the base image reports, so a base and a pin that disagree fail the build.
+`hack/harness-apt-base.sh check` checks these rules. `check --strict` also refuses a pin that is still the
+placeholder (all zeros). `hack/harness-apt-base.sh verify` (`make harness-base-verify`) runs `cosign verify` on both
+pinned digests against the workflow identity. `HARNESS_BASE` and `HARNESS_FETCH_BASE` set a mirror of the same
+digests (`hack/harness-base.sh`).
+
+A step that runs apt through another tool writes an `apt.conf.d` snippet with the same settings instead (see
+`hack/e2e-toolchain/web.Dockerfile`). The test `hack/harness-apt-base-test.sh` covers the script.
+
+## 3a. One pin for each Go base image
+
+**Why.** A Go image has one base image, and a file that repeats its digest drifts (#1579). Dependabot could not
+update `.ko.yaml`, so the pins fell behind. Now `hack/base-images/Dockerfile` is the only file with these
+digests. It is not built. Dependabot (docker ecosystem, weekly, 3 day cooldown) reads its `FROM` lines, so a
+change to this file alone is a complete base image update.
+
+`hack/ko-config.sh` writes the ko config from that file, and `hack/ko-base-lib.sh` points `KO_CONFIG_PATH` at it
+for every `ko build`. goreleaser reads `KOINON_KOS_BASE_IMAGE` (`hack/ko-config.sh --kos-base`; the release
+workflow uses the `ghcr.io` mirror, `hack/release-base-mirror.sh`). There is no `.ko.yaml` in the repository.
+`hack/ko-config-test.sh` checks the form of each line and that no other file carries one of these digests.
+`hack/versions-check.sh` checks that every `ko build` (scripts and the Tiltfile) runs on the generated config and
+that `.goreleaser.yaml` has no base image of its own.
 
 ## 4. A licences stage
 
@@ -273,8 +274,8 @@ redirect) are already readable; this line is there for the rest.
 2. One fetch stage per architecture, `ADD --checksum` or `koinon-fetch`, a `--version` check, and a
    comment that says how each digest was obtained.
 3. Mount `github_token` with `required=false` in the download `RUN` only, never `ARG` or `ENV`.
-4. apt from one `UBUNTU_SNAPSHOT`, exact `name=version` pins, the retry options on every call,
-   `rm -rf /var/lib/apt/lists/*`; run `hack/apt-retries-test.sh`.
+4. No apt step in the image `Dockerfile`: start from the signed base image (`ARG BASE`, section 3). A package
+   you need goes into `harnesses/base/Dockerfile` with an exact `name=version` pin; run `hack/apt-retries-test.sh`.
 5. A `licenses` stage and the files copied under `/usr/share/doc/`.
 6. UID/GID 10001, root-owned read-only files, `USER 10001:10001`, no Koinon binary in the image
    ([ADR 0049](../adr/0049-v01-scope-decisions.md)). Include `/usr/share/doc/koinon-tools` in the

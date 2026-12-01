@@ -3,8 +3,8 @@
 #
 # Maintainer script (hack/README.md): runs in the upstream release workflow, before GoReleaser (#1224).
 #
-# Copies the pinned base image of the goreleaser kos pipe (.goreleaser.yaml base_image, kept equal to
-# hack/base-images/Dockerfile by hack/versions-check.sh) to the release registry, and prints the reference of the
+# Copies the pinned base image of the goreleaser kos pipe (the goreleaser-kos stage of
+# hack/base-images/Dockerfile, the one source of the pin, #1579) to the release registry, and prints the reference of the
 # copy. GoReleaser then pulls the base from the registry it pushes to: the layer blobs are mounted inside that
 # registry, and GoReleaser does not contact gcr.io. A short fault of the source registry (HTTP 500, "Too many
 # connections" on a blob GET) is waited out here, under push_retry, because GoReleaser itself cannot be repeated
@@ -26,9 +26,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=hack/push-retry-lib.sh
 . "$root/hack/push-retry-lib.sh"
 
-# The source is the digest-pinned default that .goreleaser.yaml carries (inside its envOrDefault template).
-src=$(grep -oE 'gcr\.io/distroless/static:nonroot@sha256:[0-9a-f]{64}' "$root/.goreleaser.yaml" | head -1)
-[[ -n $src ]] || { echo "release base mirror: no digest-pinned gcr.io/distroless/static base in .goreleaser.yaml" >&2; exit 1; }
+# The source is the goreleaser-kos stage of hack/base-images/Dockerfile, the one source of the pin (#1579).
+src=$("$root/hack/ko-config.sh" --kos-base) || { echo "release base mirror: no digest-pinned gcr.io/distroless/static base in hack/base-images/Dockerfile" >&2; exit 1; }
 digest=${src#*@}
 dst="$registry/base/distroless-static@$digest"
 

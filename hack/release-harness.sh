@@ -8,6 +8,9 @@
 # linux/amd64 and linux/arm64, tagged <version> and, for a final release, latest. Prints
 # "ref=<registry>/sandbox@sha256:<hex>" for the release workflow's sign job. Needs a buildx
 # builder that can build both platforms and a docker login to the registry.
+# Before it builds, it checks the pinned harness base (#1578): `hack/harness-apt-base.sh check --strict` (the pins
+# match harnesses/base/Dockerfile and are published) and `verify` (cosign keyless: each digest is signed by the
+# harness-base workflow on main). So it needs cosign too, and a release refuses an unsigned base.
 #
 #   hack/release-harness.sh 0.1.0-rc.1 ghcr.io/stateracloud/koinon <commit>
 #
@@ -78,6 +81,11 @@ secret=()
 # gives the same layers (hack/harness-repro-check.sh checks it). The attestations still vary.
 epoch=$(git show -s --format=%ct "$commit")
 [[ $epoch =~ ^[0-9]+$ ]] || { echo "no commit time for '$commit'" >&2; exit 1; }
+
+# The digest pin fixes the bytes of the base; the signature says who built them. A pin edited by hand to an
+# image that the harness-base workflow did not sign stops the release here. stdout is the workflow's output file.
+hack/harness-apt-base.sh check --strict >&2 || { echo "the harness base pin does not match harnesses/base/Dockerfile" >&2; exit 1; }
+hack/harness-apt-base.sh verify >&2 || { echo "the pinned harness base is not signed by the harness-base workflow" >&2; exit 1; }
 
 if [[ $mode == platform ]]; then
 	[[ $platform =~ ^linux/(amd64|arm64)$ ]] || { echo "platform '$platform' is not linux/amd64 or linux/arm64" >&2; exit 2; }
