@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 )
@@ -82,6 +84,13 @@ const (
 	ReasonPrivateHost     Reason = "private_host"
 	ReasonBlocked         Reason = "platform_block_list"
 	ReasonReservedEnvName Reason = "reserved_env_name"
+	// ReasonPublicSuffix: a glob over a public suffix ("*.co.uk", "*.github.io") or over a cloud domain
+	// whose names belong to many owners ("*.amazonaws.com"). It reaches hosts of many owners, like "*",
+	// so a human always decides.
+	ReasonPublicSuffix Reason = "public_suffix"
+	// ReasonCoversBlocked: a glob or "*" that is wider than an entry of the platform block list. A human
+	// decides; the gateway still refuses the blocked hosts with deny routes (ADR 0129 decision 3).
+	ReasonCoversBlocked Reason = "covers_blocked_host"
 )
 
 // Presets is the default list of registries, by name (ADR 0113 decision 5): language registries, OS
@@ -164,6 +173,9 @@ func Decide(req Request, level Level, c Ceiling) Decision {
 		}
 		return Decision{Auto, ReasonInLevel, ""}
 	case KindEnvVar:
+		if level == LevelOff {
+			return Decision{Deny, ReasonLevelOff, ""}
+		}
 		if err := ValidEnvName(req.Name); err != nil {
 			return Decision{Deny, reasonOfEnv(err), req.Name}
 		}
@@ -172,6 +184,9 @@ func Decide(req Request, level Level, c Ceiling) Decision {
 		}
 		return Decision{Auto, ReasonInLevel, ""}
 	case KindSetupStep:
+		if level == LevelOff {
+			return Decision{Deny, ReasonLevelOff, ""}
+		}
 		if strings.TrimSpace(req.Command) == "" || len(req.Command) > MaxCommand || strings.ContainsRune(req.Command, 0) {
 			return Decision{Deny, ReasonBadRequest, "the command is empty, too long or has a NUL"}
 		}
@@ -233,10 +248,21 @@ func decideNetwork(req Request, level Level, c Ceiling) Decision {
 			break
 		}
 	}
+	// Wide patterns always go to a human, at every level that may have patterns (decision 5): "*", a glob
+	// over a public suffix, and a pattern wider than a block list entry. The gateway refuses the blocked
+	// hosts of an approved wide pattern with deny routes (decision 3).
 	for _, p := range req.Patterns {
 		switch {
 		case p == "*":
-			return Decision{Ask, ReasonAllHosts, p} // always a human (decision 5)
+			return Decision{Ask, ReasonAllHosts, p}
+		case PublicSuffixGlob(p):
+			return Decision{Ask, ReasonPublicSuffix, p}
+		case coversBlocked(p, c.Blocked):
+			return Decision{Ask, ReasonCoversBlocked, p}
+		}
+	}
+	for _, p := range req.Patterns {
+		switch {
 		case level == LevelUnrestricted:
 		case level == LevelDefault && !inPresets(p):
 			return Decision{Ask, ReasonOutsideCeiling, p}
@@ -278,6 +304,58 @@ func covered(p string, allowed []string) bool {
 func blockedBy(p string, blocked []string) bool {
 	for _, b := range blocked {
 		if b == p || covered(p, []string{b}) {
+			return true
+		}
+	}
+	return false
+}
+
+// coversBlocked reports whether the pattern p reaches a host that an entry of the block list names, while
+// p itself is not inside that entry (blockedBy covers that case): "*" with any block list entry, or
+// "*.example.com" with "bad.example.com" or "*.bad.example.com".
+func coversBlocked(p string, blocked []string) bool {
+	if p == "*" {
+		return len(blocked) > 0
+	}
+	suffix, ok := strings.CutPrefix(p, "*")
+	if !ok {
+		return false
+	}
+	for _, b := range blocked {
+		if b == "*" || strings.HasSuffix(strings.TrimPrefix(b, "*"), suffix) && strings.TrimPrefix(b, "*") != suffix {
+			return true
+		}
+	}
+	return false
+}
+
+// multiTenantParents are cloud domains that are not public suffixes themselves but under which the public
+// suffix list names many per-tenant suffixes (s3.amazonaws.com, *.compute.amazonaws.com, ...). A glob over
+// one of them reaches the hosts of many owners, like a glob over a public suffix.
+var multiTenantParents = []string{"amazonaws.com", "azure.com", "windows.net", "googleusercontent.com", "oraclecloud.com"}
+
+// PublicSuffixGlob reports whether the glob "*.D" reaches the hosts of many owners: D is a public suffix
+// of the public suffix list (ICANN or private section: "co.uk", "github.io"), the list has a wildcard rule
+// at D (so every name below D is a public suffix), or D is or is under a multi-tenant cloud domain
+// ("amazonaws.com"). Such a glob always asks a human, like "*" (ADR 0129 decision 5). "*" itself and an
+// exact host return false.
+func PublicSuffixGlob(p string) bool {
+	d, ok := strings.CutPrefix(p, "*.")
+	if !ok || d == "" {
+		return false
+	}
+	if s, _ := publicsuffix.PublicSuffix(d); s == d {
+		return true
+	}
+	probe := "koinon-probe." + d
+	if s, _ := publicsuffix.PublicSuffix(probe); s == probe {
+		return true
+	}
+	// Under a multi-tenant parent, a glob is narrow only when it is inside one tenant's suffix
+	// ("*.my-bucket.s3.amazonaws.com"); "*.us-east-1.amazonaws.com" is still wide.
+	_, icann := publicsuffix.PublicSuffix(d)
+	for _, m := range multiTenantParents {
+		if d == m || strings.HasSuffix(d, "."+m) && icann {
 			return true
 		}
 	}
@@ -390,7 +468,11 @@ func RoutePrefix(ref gateway.AgentRef) string {
 // Every pattern is checked again here, so a row that the policy never saw cannot open a route; a bad
 // pattern is an error and the caller serves the agent no pattern route at all (fail closed). Extra
 // methods are upper case and need a human decision, so they are taken as given from the entry.
-func Routes(ref gateway.AgentRef, patterns []Pattern) ([]route.Route, error) {
+//
+// When a pattern is a glob or "*", each entry of the platform block list becomes a block route of the agent
+// (ADR 0129 decisions 3 and 5): the gateway refuses a blocked host before it consults any pattern, so an
+// approved "*.example.com" or "*" never reaches "bad.example.com".
+func Routes(ref gateway.AgentRef, patterns []Pattern, blocked []string) ([]route.Route, error) {
 	if ref.Org == "" || ref.Name == "" {
 		return nil, fmt.Errorf("agent environment routes: the agent ref %q/%q is incomplete", ref.Org, ref.Name)
 	}
@@ -413,6 +495,17 @@ func Routes(ref gateway.AgentRef, patterns []Pattern) ([]route.Route, error) {
 			rt.Host = p.Host
 		}
 		out = append(out, rt)
+	}
+	if slices.ContainsFunc(out, func(r route.Route) bool { return r.HostPattern != "" }) {
+		for i, b := range blocked {
+			rt := route.Route{Name: fmt.Sprintf("%sblock-%d", RoutePrefix(ref), i), Class: route.ClassRegistry, Org: ref.Org, Agent: ref.Name, Block: true}
+			if strings.Contains(b, "*") {
+				rt.HostPattern = b
+			} else {
+				rt.Host = b
+			}
+			out = append(out, rt)
+		}
 	}
 	if _, err := route.Compile(out); err != nil {
 		return nil, fmt.Errorf("agent environment routes: %w", err)

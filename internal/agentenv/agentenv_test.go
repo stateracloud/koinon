@@ -120,7 +120,7 @@ var _ = Describe("the routes of a spec", func() {
 	ref := gateway.AgentRef{Org: "acme", Name: "researcher"}
 
 	It("makes one agent route per pattern, read-only, with no credential", func() {
-		rs, err := agentenv.Routes(ref, []agentenv.Pattern{{Host: "*"}, {Host: "pypi.org"}, {Host: "*.example.org", Methods: []string{"POST"}}})
+		rs, err := agentenv.Routes(ref, []agentenv.Pattern{{Host: "*"}, {Host: "pypi.org"}, {Host: "*.example.org", Methods: []string{"POST"}}}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rs).To(HaveLen(3))
 		Expect(rs[0].HostPattern).To(Equal("*"))
@@ -139,14 +139,14 @@ var _ = Describe("the routes of a spec", func() {
 
 	It("fails closed on a row that the policy never saw", func() {
 		for _, h := range []string{"10.0.0.1", "*.com", "a*.example.org", "localhost", ""} {
-			rs, err := agentenv.Routes(ref, []agentenv.Pattern{{Host: "pypi.org"}, {Host: h}})
+			rs, err := agentenv.Routes(ref, []agentenv.Pattern{{Host: "pypi.org"}, {Host: h}}, nil)
 			Expect(err).To(HaveOccurred(), h)
 			Expect(rs).To(BeNil())
 		}
 	})
 
 	It("refuses an incomplete agent ref", func() {
-		_, err := agentenv.Routes(gateway.AgentRef{}, nil)
+		_, err := agentenv.Routes(gateway.AgentRef{}, nil, nil)
 		Expect(err).To(HaveOccurred())
 	})
 })
@@ -174,5 +174,81 @@ var _ = Describe("CeilingFromConfig", func() {
 		Entry("an IP literal", []string{"10.0.0.1"}, nil),
 		Entry("a bare TLD glob", []string{"*.com"}, nil),
 		Entry("a bad blocked entry", nil, []string{"exa mple.org"}),
+		Entry("a public suffix glob in the allowed list", []string{"*.github.io"}, nil),
 	)
+})
+
+var _ = Describe("wide patterns", func() {
+	blocked := agentenv.Ceiling{Patterns: []string{"*.example.com"}, UnrestrictedEnabled: true, Blocked: []string{"bad.example.com", "*.exfil.example.org"}}
+	net := func(ps ...string) agentenv.Request { return agentenv.Request{Kind: agentenv.KindNetwork, Patterns: ps} }
+
+	DescribeTable("a pattern wider than a block list entry asks a human at every level that has patterns, and the off level denies",
+		func(p string, level agentenv.Level, outcome agentenv.Outcome, reason agentenv.Reason) {
+			d := agentenv.Decide(net(p), level, blocked)
+			Expect(d.Outcome).To(Equal(outcome), string(d.Reason))
+			Expect(d.Reason).To(Equal(reason))
+		},
+		Entry("*.example.com vs bad.example.com, default", "*.example.com", agentenv.LevelDefault, agentenv.Ask, agentenv.ReasonCoversBlocked),
+		Entry("*.example.com vs bad.example.com, custom (inside the ceiling)", "*.example.com", agentenv.LevelCustom, agentenv.Ask, agentenv.ReasonCoversBlocked),
+		Entry("*.example.com vs bad.example.com, unrestricted", "*.example.com", agentenv.LevelUnrestricted, agentenv.Ask, agentenv.ReasonCoversBlocked),
+		Entry("*.example.com vs bad.example.com, off", "*.example.com", agentenv.LevelOff, agentenv.Deny, agentenv.ReasonLevelOff),
+		Entry("a glob over a blocked glob", "*.example.org", agentenv.LevelUnrestricted, agentenv.Ask, agentenv.ReasonCoversBlocked),
+		Entry("* vs a blocked host, default", "*", agentenv.LevelDefault, agentenv.Ask, agentenv.ReasonAllHosts),
+		Entry("* vs a blocked host, custom", "*", agentenv.LevelCustom, agentenv.Ask, agentenv.ReasonAllHosts),
+		Entry("* vs a blocked host, unrestricted", "*", agentenv.LevelUnrestricted, agentenv.Ask, agentenv.ReasonAllHosts),
+		Entry("* vs a blocked host, off", "*", agentenv.LevelOff, agentenv.Deny, agentenv.ReasonLevelOff),
+		Entry("a sibling glob is not wider", "*.good.example.com", agentenv.LevelUnrestricted, agentenv.Auto, agentenv.ReasonInLevel),
+		Entry("the blocked host itself is denied", "bad.example.com", agentenv.LevelUnrestricted, agentenv.Deny, agentenv.ReasonBlocked),
+	)
+
+	DescribeTable("a glob over a public suffix asks like *, also at the unrestricted level",
+		func(p string) {
+			Expect(agentenv.PublicSuffixGlob(p)).To(BeTrue())
+			for _, level := range []agentenv.Level{agentenv.LevelDefault, agentenv.LevelCustom, agentenv.LevelUnrestricted} {
+				d := agentenv.Decide(net(p), level, agentenv.Ceiling{UnrestrictedEnabled: true, Patterns: []string{p}})
+				Expect(d.Outcome).To(Equal(agentenv.Ask), string(level))
+				Expect(d.Reason).To(Equal(agentenv.ReasonPublicSuffix), string(level))
+			}
+			Expect(agentenv.Decide(net(p), agentenv.LevelOff, agentenv.Ceiling{}).Outcome).To(Equal(agentenv.Deny))
+		},
+		Entry("an ICANN suffix", "*.co.uk"),
+		Entry("a private suffix", "*.github.io"),
+		Entry("a cloud parent", "*.amazonaws.com"),
+		Entry("a region under a cloud parent", "*.us-east-1.amazonaws.com"),
+		Entry("a wildcard rule of the list", "*.compute.amazonaws.com"),
+		Entry("a hosting suffix", "*.githubusercontent.com"),
+	)
+
+	DescribeTable("a glob inside one owner's names is not a public suffix glob",
+		func(p string) { Expect(agentenv.PublicSuffixGlob(p)).To(BeFalse()) },
+		Entry("a registrable domain", "*.example.com"),
+		Entry("one tenant of a private suffix", "*.acme.github.io"),
+		Entry("one bucket", "*.my-bucket.s3.amazonaws.com"),
+		Entry("an exact host", "pypi.org"),
+		Entry("star", "*"),
+	)
+
+	It("denies env_var and setup_step at the off level", func() {
+		for _, req := range []agentenv.Request{
+			{Kind: agentenv.KindEnvVar, Name: "PIP_INDEX_STRATEGY", Value: "first-index"},
+			{Kind: agentenv.KindSetupStep, Command: "make deps"},
+		} {
+			d := agentenv.Decide(req, agentenv.LevelOff, agentenv.Ceiling{})
+			Expect(d.Outcome).To(Equal(agentenv.Deny), string(req.Kind))
+			Expect(d.Reason).To(Equal(agentenv.ReasonLevelOff))
+		}
+	})
+
+	It("gives an agent with a glob a block route per block list entry, and none without a glob", func() {
+		ref := gateway.AgentRef{Org: "acme", Name: "researcher"}
+		rs, err := agentenv.Routes(ref, []agentenv.Pattern{{Host: "*"}}, blocked.Blocked)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rs).To(HaveLen(3))
+		Expect(rs[1].Block).To(BeTrue())
+		Expect(rs[1].Host).To(Equal("bad.example.com"))
+		Expect(rs[2].HostPattern).To(Equal("*.exfil.example.org"))
+		rs, err = agentenv.Routes(ref, []agentenv.Pattern{{Host: "pypi.org"}}, blocked.Blocked)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rs).To(HaveLen(1))
+	})
 })

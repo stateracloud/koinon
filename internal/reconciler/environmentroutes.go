@@ -38,7 +38,7 @@ func (r *Reconciler) environmentRoutes(ctx context.Context, w *work) ([]route.Ro
 	if len(spec.Patterns) == 0 {
 		return nil, nil
 	}
-	return agentenv.Routes(agentRef(w.org, w.agent.ID), spec.Patterns)
+	return agentenv.Routes(agentRef(w.org, w.agent.ID), spec.Patterns, r.environmentCeiling().Blocked)
 }
 
 func (r *Reconciler) environmentCeiling() agentenv.Ceiling {

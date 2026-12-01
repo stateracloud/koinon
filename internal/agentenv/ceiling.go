@@ -31,6 +31,9 @@ func CeilingFromConfig(allowed, blocked []string, unrestricted bool) (Ceiling, e
 			if !validExact(p) && !validGlob(p) {
 				return nil, fmt.Errorf("agentEnvironment.%s: %q is not an exact host or a *.suffix glob", name, p)
 			}
+			if name == "allowedHosts" && PublicSuffixGlob(p) {
+				return nil, fmt.Errorf("agentEnvironment.allowedHosts: %q is a glob over a public suffix: it reaches hosts of many owners, like \"*\", so a human decides each request", p)
+			}
 			out = append(out, p)
 		}
 		slices.Sort(out)
