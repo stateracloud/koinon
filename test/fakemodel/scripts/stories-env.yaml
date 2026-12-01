@@ -83,6 +83,64 @@ turns:
       inputTokens: 1400
       cachedInputTokens: 1250
       outputTokens: 10
+  # A diagnosis for the e2e failure message: the check did not print the marker because the sandbox has no PIP_INDEX_URL.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+      toolResultContains: "KeyError"
+    text: "Diagnosis: the sandbox has no PIP_INDEX_URL."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  # A diagnosis for the e2e failure message: the check did not print the marker because TLS to the gateway failed.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+      toolResultContains: "SSL"
+    text: "Diagnosis: TLS to the gateway failed."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  # A diagnosis for the e2e failure message: the check did not print the marker because the gateway could not be reached.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+      toolResultContains: "URLError"
+    text: "Diagnosis: the gateway could not be reached."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  # A diagnosis for the e2e failure message: the check did not print the marker because the gateway answered without a refusal.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+      toolResultContains: "refusal None"
+    text: "Diagnosis: the gateway answered without a refusal."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  # A diagnosis for the e2e failure message: the check did not print the marker because the check failed with an error.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+      toolResultContains: "Traceback"
+    text: "Diagnosis: the check failed with an error."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env no route"
+      toolResult: bash
+    text: "Diagnosis: the gateway refused with another reason."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
   - when:
       systemContains: "# Web researcher"
       userContains: "env no route"
@@ -90,7 +148,7 @@ turns:
       - name: bash
         arguments:
           command: |
-            python3 - <<'PY'
+            python3 - 2>&1 <<'PY'
             import os, ssl, subprocess, urllib.error, urllib.request
             # The egress base comes from the pypi preset of E4 (PIP_INDEX_URL); the actor token is the one git
             # uses, when this agent has one (only with a code host on OpenShell). The token is never printed.
@@ -110,7 +168,7 @@ turns:
                 code, refusal = resp.status, resp.headers.get("Koinon-Egress-Refusal")
             except urllib.error.HTTPError as e:
                 code, refusal = e.code, e.headers.get("Koinon-Egress-Refusal")
-            print("status", code, "refusal", refusal, "identity", bool(headers))
+            print("status", code, "refusal", refusal, "identity", bool(headers), flush=True)
             # no_route with an identity; no_token without one (ADR 0129 decision 14, open).
             if refusal == ("no_route" if headers else "no_token"):
                 print("env-unrouted-" + "refused")
