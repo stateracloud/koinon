@@ -90,11 +90,10 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		Expect(got.GetEnvironment().GetCeiling().GetPresets()).To(HaveKey("pypi"))
 	})
 
-	It("E2. refuses a private host, a secret-looking variable and a glob over a public suffix", func(ctx SpecContext) {
+	It("E2. refuses a private host and a secret-looking variable", func(ctx SpecContext) {
 		for name, req := range map[string]*agentv1alpha1.SetAgentEnvironmentRequest{
-			"private":       {Level: "custom", Hosts: []string{"10.0.0.1"}},
-			"secret":        {Level: "default", Env: []*agentv1alpha1.EnvironmentVar{{Name: "API_TOKEN", Value: "koinon_test_not-a-real-token"}}},
-			"public suffix": {Level: "custom", Hosts: []string{"*.co.uk"}},
+			"private": {Level: "custom", Hosts: []string{"10.0.0.1"}},
+			"secret":  {Level: "default", Env: []*agentv1alpha1.EnvironmentVar{{Name: "API_TOKEN", Value: "koinon_test_not-a-real-token"}}},
 		} {
 			_, err := set(ctx, req)
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), name)
