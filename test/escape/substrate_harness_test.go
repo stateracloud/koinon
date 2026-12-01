@@ -123,7 +123,7 @@ type substrateRig struct {
 	tier                      harness.Tier
 	snapshots                 bool
 	// identity is the code-host egress route of the run: the identity stand-in, or nil when
-	// KOINON_ESCAPE_SUBSTRATE_IDENTITY_GATEWAY is not set. Only a sandbox with CodeHostEgress access
+	// KOINON_ESCAPE_SUBSTRATE_IDENTITY_GATEWAY is not set. Only a sandbox with EgressListener access
 	// (SetGatewayAccess before the create) gets it in its egress policy.
 	identity *substrate.GatewayRoute
 }

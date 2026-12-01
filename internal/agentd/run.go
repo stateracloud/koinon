@@ -630,6 +630,11 @@ func (r *runner) execute(ctx context.Context) error {
 	if err := r.writeGitConfig(fctx, workspace, sandbox); err != nil {
 		return r.execErr(ctx, "write the git configuration", err)
 	}
+	if r.egressNPM(agent.Harness, vc) {
+		if err := r.writeNPMConfig(fctx, workspace, sandbox); err != nil {
+			return r.execErr(ctx, "write the npm configuration", err)
+		}
+	}
 	if r.egress || r.p.cfg.ActorIdentityOutside {
 		// The agent clones through koinon-gateway: its forge credential must be served first. Every model,
 		// MCP and egress call carries the actor JWT, and koinon-gateway knows the actor only from the State

@@ -249,6 +249,21 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		Expect(cl.State(ws, forgeActor)).To(Equal(ateapiv1.ActorState_ACTOR_STATE_RUNNING))
 	})
 
+	// Issue #1086: npm reaches the registry route through the egress listener, so an agent with plugin installs
+	// and no code-host grant gets the listener, and an agent without either does not.
+	It("gives the egress listener to an agent with plugin installs and no code-host grant", func(ctx SpecContext) {
+		gw, egressPort := fakeate.GatewayHost, fakeate.EgressPort
+		plain := newAgent(ctx, org, user)
+		plugins := newAgentWithConfig(ctx, org, user, `{"instructions":"help","harness":{"pluginInstalls":true}}`)
+		pass(ctx)
+		plainActor, pluginActor := actorOf(ctx, plain.ID), actorOf(ctx, plugins.ID)
+		for _, n := range []string{plainActor, pluginActor} {
+			Eventually(func() ateapiv1.ActorState { return cl.State(ws, n) }).Should(Equal(ateapiv1.ActorState_ACTOR_STATE_RUNNING))
+		}
+		Expect(cl.EgressAllowed(ws, plainActor, gw, egressPort)).To(BeFalse())
+		Expect(cl.EgressAllowed(ws, pluginActor, gw, egressPort)).To(BeTrue(), "the registry route is served through the listener")
+	})
+
 	It("recreates nothing on later passes", func(ctx SpecContext) {
 		agent := newAgent(ctx, org, user)
 		pass(ctx)

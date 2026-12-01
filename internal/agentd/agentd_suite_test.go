@@ -194,7 +194,7 @@ func (f *files) sh(_ context.Context, args []string, stdin io.Reader, stdout, st
 		return 2
 	}
 	in, _ := io.ReadAll(stdin)
-	if strings.Contains(args[1], "koinon-gitconfig") || strings.Contains(args[1], "koinon-gitca") {
+	if strings.Contains(args[1], "koinon-gitconfig") || strings.Contains(args[1], "koinon-gitca") || strings.Contains(args[1], "koinon-npmrc") {
 		// The rendered git configuration and CA file (gitconfig.go); the file is kept by path.
 		f.mu.Lock()
 		defer f.mu.Unlock()

@@ -339,13 +339,27 @@ func FromHTTP(r *http.Request) Request {
 	}
 }
 
-// TokenOf returns the first value of [TokenHeader] in h, and whether h holds more than one value.
+// TokenOf returns the actor token of h, and whether h holds more than one value of it. The token is the
+// value of [TokenHeader] (git, curl) or, when that header is absent, the bearer of Authorization, for a client
+// that cannot set a header (npm's _authToken, the password of a pip or uv index URL: the egress layer replaces
+// the whole header with "Bearer <JWT>", issue #1086). The token header wins when both are present: the
+// egress layer replaces each of them that the guest sent, so the guest cannot choose between two real tokens,
+// and a client that also sends its own Authorization for the upstream still works. Several values of the
+// header in use are repeated: no value is chosen. An Authorization of another scheme is no token.
 func TokenOf(h http.Header) (token string, repeated bool) {
-	v := h.Values(TokenHeader)
-	if len(v) == 0 {
-		return "", false
+	if v := h.Values(TokenHeader); len(v) > 0 {
+		return v[0], len(v) > 1
 	}
-	return v[0], len(v) > 1
+	a := h.Values("Authorization")
+	if len(a) > 1 {
+		return "", true
+	}
+	if len(a) == 1 {
+		if scheme, bearer, ok := strings.Cut(a[0], " "); ok && strings.EqualFold(scheme, "Bearer") {
+			return strings.TrimSpace(bearer), false
+		}
+	}
+	return "", false
 }
 
 // TokenHeader carries the actor token from the guest to the gateway. The gateway removes it before

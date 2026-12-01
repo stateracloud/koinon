@@ -92,3 +92,33 @@ func writeEgressRewrite(b *strings.Builder, base string, loc connectors.Location
 	b.WriteString("[credential \"" + strings.TrimRight(base, "/") + "/egress/\"]\n")
 	b.WriteString("\thelper =\n")
 }
+
+// NPMRegistryHost is the registry that plugin installs read from, and the host of the gateway's registry route.
+const NPMRegistryHost = "registry.npmjs.org"
+
+// SandboxNPMConfig is npm's user configuration in the sandbox's home (HOME=/sandbox, the default userconfig).
+const SandboxNPMConfig = "/sandbox/.npmrc"
+
+// NPMScriptMarker is in the first line of the script that writes SandboxNPMConfig, and NPMConfigMarker is the
+// first line of the file it writes. A file without the marker is the agent's own and is never replaced.
+const (
+	NPMScriptMarker = "koinon-npmrc"
+	NPMConfigMarker = "# " + NPMScriptMarker + ": written by koinon-agentd, replaced at every run"
+)
+
+// EgressNPMConfig renders npm's configuration for a registry through the gateway (issue #1086, ADR 0120
+// section 2): npm sends its registry requests to <base>/egress/<host>/, and sends the public actor token
+// placeholder as its bearer token. atenet-egress, outside the guest, replaces the whole Authorization header
+// with "Bearer <actor JWT>" on the egress listener's rule, as it does for git's actor token header, and
+// the gateway attaches whatever credential the route has. The file holds nothing secret. base is the gateway's
+// egress listener (http://host:port, no trailing slash) and host the registry's (registry.npmjs.org).
+func EgressNPMConfig(base, host string) []byte {
+	base = strings.TrimRight(base, "/")
+	prefix := base + "/egress/" + host + "/"
+	var b strings.Builder
+	b.WriteString(NPMConfigMarker + "\n")
+	b.WriteString("registry=" + prefix + "\n")
+	// The key is the registry URL without its scheme: npm's "nerf dart" of the registry above.
+	b.WriteString("//" + strings.TrimPrefix(strings.TrimPrefix(prefix, "http://"), "https://") + ":_authToken=" + actortoken.Placeholder + "\n")
+	return []byte(b.String())
+}

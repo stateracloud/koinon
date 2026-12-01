@@ -1593,7 +1593,9 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	// never replaces the sandbox, and a removed one takes the listener away at once (within the data plane's
 	// policy cache TTL). It is not in spec or
 	// hash for that reason.
-	access := execution.GatewayAccess{CodeHostEgress: hasRead && r.cfg.Egress != nil}
+	// The registry route of an agent with plugin installs needs the listener too (issue #1086): npm reaches
+	// the registry through it, with no code-host grant.
+	access := execution.GatewayAccess{EgressListener: (hasRead || PluginInstallsOn(w.cfg, w.agent.Harness)) && r.cfg.Egress != nil}
 	if s := execution.GatewayAccessSetterOf(r.backend); s != nil {
 		if err := s.SetGatewayAccess(ctx, ws, names.Sandbox, access); err != nil {
 			return err

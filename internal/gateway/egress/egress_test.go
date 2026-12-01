@@ -269,9 +269,19 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Entry("garbage", func() string { return "not.a.token" }, "bad_token"),
 		)
 
-		It("refuses a token in the Authorization header: only the actor token header counts", func() {
+		// Issue #1086: npm, pip and uv send the actor token as the bearer of Authorization, where the egress
+		// layer puts it. The gateway never sends that header upstream (see "never sends the actor token").
+		It("takes a token from the Authorization bearer when the actor token header is absent", func() {
 			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs", "",
 				http.Header{"Authorization": {"Bearer " + token(minter, acme)}})
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+			Expect(upstreamCalls()[0].Header.Get("Authorization")).To(BeEmpty(), "the token never goes upstream")
+		})
+
+		It("refuses a bad token in the Authorization bearer", func() {
+			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs", "",
+				http.Header{"Authorization": {"Bearer not.a.token"}})
 			Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
 			Expect(upstreamCalls()).To(BeEmpty())
 		})

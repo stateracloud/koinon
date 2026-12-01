@@ -95,7 +95,7 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 	// does before the create, then creates it and waits until it is ready.
 	newActor := func(ctx context.Context, ws, sb string) actortoken.SubstrateActor {
 		GinkgoHelper()
-		Expect(rig.driver.SetGatewayAccess(ctx, ws, sb, execution.GatewayAccess{CodeHostEgress: true})).To(Succeed())
+		Expect(rig.driver.SetGatewayAccess(ctx, ws, sb, execution.GatewayAccess{EgressListener: true})).To(Succeed())
 		_, err := rig.driver.CreateSandbox(ctx, ws, rig.sandboxSpec(sb))
 		Expect(err).NotTo(HaveOccurred())
 		var got execution.Sandbox
@@ -207,6 +207,18 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 		Expect([]any{status, refusal}).To(Equal([]any{401, string(route.ReasonNoToken)}), "what the guest got")
 	}, NodeTimeout(3*time.Minute))
 
+	// Issue #1086: npm, pip and uv cannot set a header of their own. They send the placeholder in Authorization
+	// (npm as its bearer token, pip and uv as the password of the index URL, which is HTTP basic), and the egress
+	// rule replaces the whole header with "Bearer <JWT>" whatever its scheme.
+	It("(b2) the Authorization header of a client that sets no other header is replaced with the actor JWT", func(ctx SpecContext) {
+		basic := base64.StdEncoding.EncodeToString([]byte("__token__:" + actortoken.Placeholder))
+		for client, v := range map[string]string{"npm": "Bearer " + actortoken.Placeholder, "pip": "Basic " + basic} {
+			probe := fmt.Sprintf("b2%s-%d", client, suffix())
+			a := expectAccepted(guestGet(ctx, rig.workspace, name, probe, [][]string{{"Authorization", v}}, false), probe, self)
+			Expect(a.Placeholder).To(BeFalse(), "%s: the placeholder reached the gateway", client)
+		}
+	}, NodeTimeout(3*time.Minute))
+
 	It("(c) a JWT that the guest forged is replaced, not passed through", func(ctx SpecContext) {
 		forged := forgedJWT(self)
 		probe := fmt.Sprintf("c-%d", suffix())
@@ -301,7 +313,7 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 		Expect([]any{r.Status, r.Refusal}).To(Equal([]any{403, string(route.ReasonUnknownActor)}), "the token of the deleted actor")
 
 		By("the driver refuses an actor of the same name, and creates nothing")
-		Expect(rig.driver.SetGatewayAccess(ctx, rig.workspace, sb, execution.GatewayAccess{CodeHostEgress: true})).To(Succeed())
+		Expect(rig.driver.SetGatewayAccess(ctx, rig.workspace, sb, execution.GatewayAccess{EgressListener: true})).To(Succeed())
 		_, err := rig.driver.CreateSandbox(ctx, rig.workspace, rig.sandboxSpec(sb))
 		Expect(err).To(MatchError(execution.ErrNameReused), "a new actor under the name of the deleted one")
 		_, err = rig.driver.GetSandbox(ctx, rig.workspace, sb)

@@ -239,6 +239,10 @@ func (g *identityGateway) observe(next http.Handler) http.Handler {
 			probe, _, _ = strings.Cut(rest, "/")
 		}
 		values := r.Header.Values(route.TokenHeader)
+		if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && len(values) == 0 {
+			// npm, pip and uv carry the token in Authorization (issue #1086): the same one value.
+			values = []string{bearer}
+		}
 		a := arrival{Probe: probe, Tokens: len(values), TLS: r.TLS != nil, Forwarded: http.Header{}, Verify: "none"}
 		for _, v := range values {
 			a.SHA = append(a.SHA, sha256Hex(v))
