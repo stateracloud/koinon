@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +54,8 @@ func TestReconciler(t *testing.T) {
 var _ = BeforeSuite(func(ctx SpecContext) {
 	pool = pgtest.Start(ctx)
 	q = store.New(pool)
+	_, err := pool.Exec(ctx, fakeGatewayAckTrigger)
+	Expect(err).NotTo(HaveOccurred())
 }, NodeTimeout(3*time.Minute))
 
 // Every spec starts from an empty database, because a pass walks every org.
@@ -330,3 +333,74 @@ var testPolicy = catalog.URLPolicy{
 
 // deleteErr is the error of a DeleteSandbox call, for the specs that check only that.
 func deleteErr(_ execution.DeleteOutcome, err error) error { return err }
+
+// ownGatewayCopies labels a spec that registers and acks its own koinon-gateway copies (or needs none live):
+// the default copy below is not started for it.
+const ownGatewayCopies = "own-gateway-copies"
+
+// Every spec starts with one live, acking gateway copy, so the reconciler serves keys, MCP servers and forge
+// credentials as it does in an install (ADR 0132: with no live copy nothing is served). The copy belongs to
+// the spec and is gone when it ends.
+var _ = BeforeEach(func() {
+	if !slices.Contains(CurrentSpecReport().Labels(), ownGatewayCopies) {
+		liveGatewayCopy()
+	}
+})
+
+// fakeGatewayPrefix starts the copy id of every copy liveGatewayCopy registers.
+const fakeGatewayPrefix = "fake-gw-"
+
+// fakeGatewayAckTrigger plays the apply step of a koinon-gateway copy that is fast: a stored revision is
+// acked, both halves, by every copy whose id starts with fakeGatewayPrefix, in the transaction that stores
+// it. So a pass sees the ack of the revision it just stored, as the pass of a real install sees it after the
+// copy's wake-up, and a spec needs no second pass. A copy of any other id (a spec that acks by hand) is not
+// touched.
+const fakeGatewayAckTrigger = `
+CREATE OR REPLACE FUNCTION fake_gateway_ack() RETURNS trigger AS $$
+BEGIN
+  INSERT INTO gateway_state_acks (copy_id, revision, half)
+  SELECT c.copy_id, NEW.revision, h.half
+  FROM gateway_state_copies c CROSS JOIN (VALUES ('model'), ('mcp')) AS h(half)
+  WHERE c.copy_id LIKE 'fake-gw-%'
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS fake_gateway_ack ON gateway_state_revisions;
+CREATE TRIGGER fake_gateway_ack AFTER INSERT ON gateway_state_revisions
+  FOR EACH ROW EXECUTE FUNCTION fake_gateway_ack();`
+
+// liveGatewayCopy registers a koinon-gateway copy that is live and acks every State revision (see
+// fakeGatewayAckTrigger), until the spec ends. A spec that needs a key, an MCP server or a forge credential
+// to be served has one (ADR 0132: with no live copy nothing is served). The copy id is unique to the spec,
+// so specs share no copy row. It returns the copy id.
+func liveGatewayCopy() string {
+	GinkgoHelper()
+	id := uniq(fakeGatewayPrefix+"copy") + "/boot1"
+	Expect(staterev.TouchCopy(context.Background(), pool, id, id, true)).To(Succeed())
+	if u, err := staterev.Latest(context.Background(), pool); err == nil && u != nil {
+		for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+			Expect(staterev.Ack(context.Background(), pool, id, u.Revision, h)).To(Succeed())
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				_ = staterev.TouchCopy(ctx, pool, id, id, true)
+			}
+		}
+	}()
+	DeferCleanup(func() {
+		cancel()
+		<-done
+		_ = staterev.ForgetCopy(context.Background(), pool, id, id)
+	})
+	return id
+}

@@ -356,7 +356,7 @@ func (r *Reconciler) keyRev(id string) (int64, bool) {
 // revision holds (the publish failed) waits only when this process issued it (keyPending). So an agent
 // that is not active (a draft keeps its key), an agent with no key (archived), a key the copies already
 // serve and a key gateway.State drops never wait: a stop or a teardown is never held, and a change of
-// the State for other agents holds nobody. With no live copy nothing waits.
+// the State for other agents holds nobody. With no live copy every such key waits: nothing serves it.
 // When the copy list cannot be read, every key first held by a revision stored since the start waits.
 type keyGate struct {
 	r       *Reconciler
@@ -393,7 +393,8 @@ func (g *keyGate) keyWaits(ctx context.Context, id string) (bool, int64) {
 		return g.r.keyPending(id) || (ok && rev > 0), rev
 	}
 	if len(g.live) == 0 {
-		return false, 0
+		// Fail closed (ADR 0132): with no live koinon-gateway copy nothing serves the key.
+		return true, rev
 	}
 	if !ok {
 		return g.r.keyPending(id), 0
@@ -405,14 +406,14 @@ func (g *keyGate) keyWaits(ctx context.Context, id string) (bool, int64) {
 }
 
 // ackedRev reports whether every live koinon-gateway copy acked the MCP half of State revision rev
-// (staterev.AllAcked). With no live copy it is true: nothing serves from the stream. When the copy list
-// or the acks cannot be read it is false, so the work that needs them waits.
+// (staterev.AllAcked). With no live copy it is false: nothing serves the revision (ADR 0132). When the copy
+// list or the acks cannot be read it is false too, so the work that needs them waits.
 func (g *keyGate) ackedRev(ctx context.Context, rev int64) bool {
 	if g.liveErr != nil {
 		return false
 	}
 	if len(g.live) == 0 {
-		return true
+		return false
 	}
 	done, seen := g.acked[rev]
 	if !seen {
@@ -431,7 +432,7 @@ func (g *keyGate) ackedRev(ctx context.Context, rev int64) bool {
 // checks the actor JWT against the actor table of its own copy (issue #1489), so a run that waits for an
 // actor waits for the copies that serve only the model half too, not only the MCP copies (ackedRev). A copy
 // counts when it acked either half: a copy that serves one half acks only that half, and a copy that serves
-// both applies both in one step. With no live copy it is true. When the copy list or the acks cannot be
+// both applies both in one step. With no live copy it is false. When the copy list or the acks cannot be
 // read it is false.
 func (g *keyGate) actorAckedRev(ctx context.Context, rev int64) bool {
 	if !g.ackedRev(ctx, rev) {
