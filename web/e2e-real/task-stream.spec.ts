@@ -143,7 +143,7 @@ test('sign in, create an agent and a task, watch the reply stream, approve, run 
   await expect(timeline.getByText(/The pull request is open: https:\/\/github\.test\/koinon-demo\/hello\/pull\/1/)).toHaveCount(1, {
     timeout: 5 * 60_000,
   })
-  await expect(page.getByRole('region', { name: 'Run costs' })).toContainText('succeeded')
+  await expect(page.getByRole('region', { name: 'Run costs' })).toContainText('Completed')
   // The message box stays at the bottom of the window while the history scrolls (the rc.35 UI pass).
   await expect(page.getByTestId('composer-pin')).toBeInViewport()
 
@@ -152,7 +152,7 @@ test('sign in, create an agent and a task, watch the reply stream, approve, run 
   const agents = page.getByRole('table', { name: 'Agents' })
   await expect(agents.getByRole('link', { name: 'Repo helper', exact: true })).toBeVisible()
   await agents.getByRole('link', { name: 'Repo helper', exact: true }).click()
-  await expect(page.getByRole('list', { name: 'Tasks of Repo helper' }).getByRole('link', { name: title })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Runs of Repo helper' }).getByRole('link', { name: title })).toBeVisible()
 
   // 8. The other path (ADR 0126 section 5): a blank agent from the form, saved as an org template,
   // then activated by the admin. It comes last so that the task above has one agent to pick.

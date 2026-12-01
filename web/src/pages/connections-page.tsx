@@ -3,7 +3,7 @@
 import { skipToken, useQuery } from '@connectrpc/connect-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { AddConnection } from '@/components/connection-catalog'
-import { HealthBadge } from '@/components/server-tools'
+import { HealthBadge, isNotServed } from '@/components/server-tools'
 import { GitHubLinks } from '@/components/github-links'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -90,7 +90,7 @@ export function ConnectionsPage() {
                     <HealthBadge health={sv.health} reason={sv.healthReason} />
                   </span>
                 </div>
-                {sv.healthReason.startsWith('Not served: ') && <p className="text-destructive text-sm">{sv.healthReason}</p>}
+                {isNotServed(sv) && <p className="text-destructive text-sm">{sv.healthReason}</p>}
               </li>
             ))}
           </ul>
