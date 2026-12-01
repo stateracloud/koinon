@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -58,9 +60,20 @@ var _ = Describe("Org MCP servers", func() {
 		org  pgtype.UUID
 		user pgtype.UUID
 		slug string
+		// gone holds the hosts that the reconciler's resolver answers with NXDOMAIN (#1594). The service that saves a
+		// server keeps testPolicy, so a spec can save a server and then let its name stop resolving.
+		gone map[string]bool
 	)
 
 	BeforeEach(func(ctx SpecContext) {
+		gone = map[string]bool{}
+		policy := testPolicy
+		policy.Resolver = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			if gone[host] {
+				return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+			}
+			return testPolicy.Resolver(ctx, host)
+		}
 		osg := fakegateway.New()
 		cc, err := osg.Start()
 		Expect(err).NotTo(HaveOccurred())
@@ -74,7 +87,7 @@ var _ = Describe("Org MCP servers", func() {
 			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
 			Keys:           ring,
 			ProviderKeys:   reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: secretName},
-			ProviderKeyDir: "/secrets/providers", URLPolicy: testPolicy,
+			ProviderKeyDir: "/secrets/providers", URLPolicy: policy,
 			MCPAskURL: "http://koinon-api-tools.koinon.svc:8081/mcp-ask",
 			Harnesses: map[string]reconciler.Harness{
 				harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
@@ -839,10 +852,43 @@ var _ = Describe("Org MCP servers", func() {
 		Expect(pool.QueryRow(ctx, `SELECT health::text, health_reason FROM mcp_servers WHERE id = $1`, bad.ID).Scan(&health, &reason)).To(Succeed())
 		Expect(health).To(Equal("unhealthy"))
 		Expect(reason).NotTo(BeNil())
-		Expect(*reason).To(HavePrefix("Not served: "))
+		Expect(*reason).To(HavePrefix(mcpservers.NotServedPrefix))
 		Expect(*reason).To(ContainSubstring("127.0.0.1"))
 		Expect(pool.QueryRow(ctx, `SELECT health::text FROM mcp_servers WHERE name = 'good' AND org_id = $1`, org).Scan(&health)).To(Succeed())
 		Expect(health).To(Equal("unknown"))
+	})
+
+	// The case that started #1594: a host that does not resolve (NXDOMAIN) left the server at "Not yet" with no reason.
+	// The reason shows after one pass, and a name that only fails for now (a timeout) is a different text.
+	It("shows 'Not served' with the reason within one pass for a host that does not resolve (NXDOMAIN)", func(ctx SpecContext) {
+		lost := server(ctx, org, "lost", "", map[string]string{"read": "auto"})
+		gone["mcp.example.com"] = true
+
+		err := r.ReconcileAll(ctx)
+		Expect(err).To(MatchError(ContainSubstring(slug + "/lost not served")))
+		_, ok := targetOf(mg.last(), slug+"-lost")
+		Expect(ok).To(BeFalse())
+
+		var health string
+		var reason *string
+		Expect(pool.QueryRow(ctx, `SELECT health::text, health_reason FROM mcp_servers WHERE id = $1`, lost.ID).Scan(&health, &reason)).To(Succeed())
+		Expect(health).To(Equal("unhealthy"))
+		Expect(reason).NotTo(BeNil())
+		Expect(*reason).To(HavePrefix(mcpservers.NotServedPrefix))
+		Expect(*reason).To(ContainSubstring("does not exist"))
+		Expect(*reason).NotTo(ContainSubstring("allowedInternalHosts"), "the hint cannot help for a name that does not exist")
+
+		By("a second pass with the same reason writes no second audit event")
+		Expect(r.ReconcileAll(ctx)).NotTo(Succeed())
+		var n int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_server.health' AND target_id = $2`, org, lost.ID).Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(1))
+
+		By("the name resolves again: the server is served on the next pass")
+		delete(gone, "mcp.example.com")
+		Expect(r.ReconcileAll(ctx)).To(Succeed())
+		_, ok = targetOf(mg.last(), slug+"-lost")
+		Expect(ok).To(BeTrue())
 	})
 
 	// A row saved before ValidateRemote refused '$' (#668) can hold one in its credential header or

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
@@ -47,6 +48,7 @@ type servedMCP struct {
 type notServedMCP struct {
 	org    pgtype.UUID
 	server pgtype.UUID
+	name   string
 	reason string
 }
 
@@ -63,7 +65,7 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 	refuse := func(orgSlug, name string, id pgtype.UUID, format string, args ...any) {
 		why := fmt.Errorf(format, args...)
 		errs = append(errs, fmt.Errorf("MCP server %s/%s not served: %w", orgSlug, name, why))
-		out.notServed = append(out.notServed, notServedMCP{org: cur, server: id, reason: "Not served: " + why.Error()})
+		out.notServed = append(out.notServed, notServedMCP{org: cur, server: id, name: name, reason: mcpservers.NotServedReason(why.Error())})
 	}
 	rendersCA := true
 	if g, ok := r.gw.(gateway.MCPTargetCA); ok {
@@ -190,8 +192,20 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 // logged and retried by the next pass.
 func (r *Reconciler) recordMCPNotServed(ctx context.Context, list []notServedMCP) {
 	for _, n := range list {
-		if _, err := r.q.RecordMCPServerNotServed(ctx, store.RecordMCPServerNotServedParams{OrgID: n.org, ID: n.server, Reason: n.reason}); err != nil {
+		changed, err := r.q.RecordMCPServerNotServed(ctx, store.RecordMCPServerNotServedParams{OrgID: n.org, ID: n.server, Reason: n.reason})
+		if err != nil {
 			r.log.Warn("record why an MCP server is not served", "server", execution.UUIDString(n.server.Bytes), "err", err)
+			continue
+		}
+		if changed == 0 {
+			continue
+		}
+		// The query writes only when the health or the reason is new, so the event is one per change, as for a probe.
+		if err := audit.RecordAfter(ctx, r.db, audit.Event{
+			Org: n.org, Actor: audit.System("koinon-reconciler:mcp-sync"), Action: "mcp_server.health", TargetKind: "mcp_server", TargetID: execution.UUIDString(n.server.Bytes),
+			After: map[string]any{"name": n.name, "health": string(store.McpHealthUnhealthy), "reason": n.reason},
+		}); err != nil {
+			r.log.Warn("record the audit event of an MCP server that is not served", "server", execution.UUIDString(n.server.Bytes), "err", err)
 		}
 	}
 }

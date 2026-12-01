@@ -1459,12 +1459,12 @@ func (q *Queries) NotifyMCPProbe(ctx context.Context, arg NotifyMCPProbeParams) 
 const recordMCPServerNotServed = `-- name: RecordMCPServerNotServed :execrows
 UPDATE mcp_servers
 SET health = 'unhealthy'::mcp_health,
-    health_reason = $1::text,
+    health_reason = left($1::text, 500),
     consecutive_failures = GREATEST(consecutive_failures, 1),
     health_since = CASE WHEN health <> 'unhealthy' THEN now() ELSE health_since END,
     health_checked_at = now()
 WHERE org_id = $2 AND id = $3
-  AND (health <> 'unhealthy' OR health_reason IS DISTINCT FROM $1::text)
+  AND (health <> 'unhealthy' OR health_reason IS DISTINCT FROM left($1::text, 500))
 `
 
 type RecordMCPServerNotServedParams struct {
@@ -1475,7 +1475,8 @@ type RecordMCPServerNotServedParams struct {
 
 // The reconciler left an enabled server out of the gateway state (its URL breaks the policy, its credential cannot be
 // opened, ...). The reason becomes the server's health, so the API and the UI show it and the agent notices name it
-// (#1594). It runs every pass, so it writes only when the reason is new. The prober sets the health again when the
+// (#1594). The reason is capped at 500 characters here, and at 500 bytes by the caller, like a probe's. It runs every
+// pass, so it writes only when the reason is new; the caller writes the audit event when a row changed. The prober sets the health again when the
 // server is served and a probe runs.
 func (q *Queries) RecordMCPServerNotServed(ctx context.Context, arg RecordMCPServerNotServedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordMCPServerNotServed, arg.Reason, arg.OrgID, arg.ID)

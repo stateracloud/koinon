@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -72,6 +74,56 @@ var _ = Describe("Service", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return s
 	}
+
+	// A name that does not exist is a verdict on the URL, a lookup that failed for now is not (#1594).
+	Describe("a host that does not resolve", func() {
+		var answer error
+		BeforeEach(func() {
+			answer = nil
+			svc = svc.WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: func(ctx context.Context, host string) ([]netip.Addr, error) {
+				if answer != nil {
+					return nil, answer
+				}
+				return pgtest.PublicResolver(ctx, host)
+			}})
+		})
+		nxdomain := &net.DNSError{Err: "no such host", Name: "typo.example.com", IsNotFound: true}
+
+		It("is refused by Create with its own text", func(ctx SpecContext) {
+			answer = nxdomain
+			_, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "typo", URL: "https://typo.example.com/mcp"})
+			var inv *mcpservers.InvalidError
+			Expect(errors.As(err, &inv)).To(BeTrue())
+			Expect(err).To(MatchError(ContainSubstring("does not exist")))
+			Expect(err.Error()).NotTo(ContainSubstring("allowedInternalHosts"))
+		})
+
+		It("is refused by Update, and the old URL stays", func(ctx SpecContext) {
+			s := create(ctx, "wiki", "not-a-real-token")
+			answer = nxdomain
+			u := "https://typo.example.com/mcp"
+			_, err := svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{URL: &u})
+			var inv *mcpservers.InvalidError
+			Expect(errors.As(err, &inv)).To(BeTrue())
+			Expect(err).To(MatchError(ContainSubstring("does not exist")))
+			var url string
+			Expect(pool.QueryRow(ctx, `SELECT url FROM mcp_servers WHERE id = $1`, s.ID).Scan(&url)).To(Succeed())
+			Expect(url).To(Equal("https://mcp.example.com/mcp"))
+		})
+
+		DescribeTable("stays a soft failure when the lookup only failed for now",
+			func(ctx SpecContext, failure error) {
+				answer = failure
+				s, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "slow", URL: "https://slow.example.com/mcp"})
+				Expect(err).NotTo(HaveOccurred())
+				u := "https://slow2.example.com/mcp"
+				_, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{URL: &u})
+				Expect(err).NotTo(HaveOccurred())
+			},
+			Entry("timeout", &net.DNSError{Err: "i/o timeout", Name: "slow.example.com", IsTimeout: true}),
+			Entry("SERVFAIL", &net.DNSError{Err: "server misbehaving", Name: "slow.example.com", IsTemporary: true}),
+		)
+	})
 
 	Describe("servers", func() {
 		It("seals the credential bound to its row and never returns it", func(ctx SpecContext) {
