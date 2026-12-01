@@ -10,14 +10,20 @@ minimumReleaseAge: 4320
 minimumReleaseAgeStrict: true
 trustPolicy: no-downgrade
 minimumReleaseAgeExcludePrune: true
-minimumReleaseAgeExclude: []
 autoInstallPeers: false
 bootConfig:
   minimumReleaseAge: 4320
   minimumReleaseAgeStrict: true
   trustPolicy: no-downgrade
-# GHSA-g3hv-75wg-m249 (minimatch >= 7.0.0, < 11.0.1), issue #895: pulled in through
-# @opencode/plugin's dependency tree; 11.0.1 is the first patched release. Remove when the tree
-# no longer resolves a vulnerable range.
+# GHSA-g3hv-75wg-m249 (minimatch >= 7.0.0, < 11.0.1, issue #895) and GHSA-cf2h-pxjq-68xw
+# (minimatch >= 11.0.0, <= 11.0.6): pulled in through @opencode/plugin's dependency tree. 11.0.7 is
+# the first release that fixes both; 11.0.9 is the version glob 14.0.6 already resolves. Remove
+# when the tree no longer resolves a vulnerable range.
+# GHSA-ghv9-86vm-4v8m (cross-spawn >= 7.0.0, < 7.1.0) and GHSA-qxr8-q827-836c (glob >= 13.0.5,
+# <= 14.0.5): @opencode/util 2.2.6 pins cross-spawn 7.0.6 and glob 13.0.5 exactly, so no parent
+# bump inside the pinned OpenCode release fixes them. 7.1.0 and 14.0.6 are the first patched
+# releases. Remove when the tree no longer resolves a vulnerable range.
 overrides:
-  'minimatch@>=7.0.0 <11.0.1': 11.0.1
+  'minimatch@>=7.0.0 <11.0.7': 11.0.9
+  'cross-spawn@>=7.0.0 <7.1.0': 7.1.0
+  'glob@>=13.0.5 <14.0.6': 14.0.6
