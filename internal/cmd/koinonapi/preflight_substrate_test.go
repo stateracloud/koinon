@@ -11,7 +11,7 @@ import (
 	"github.com/stateracloud/koinon/internal/preflight"
 )
 
-var _ = Describe("preflight --driver substrate", func() {
+var _ = Describe("preflight substrate", func() {
 	parse := func(args ...string) (*preflightConfig, error) {
 		var c preflightConfig
 		fs := pflag.NewFlagSet("preflight", pflag.ContinueOnError)
@@ -22,39 +22,33 @@ var _ = Describe("preflight --driver substrate", func() {
 		return &c, c.validate()
 	}
 
-	It("runs the Substrate checks by default since #1093, and the OpenShell checks with --driver=openshell", func() {
+	It("runs the Substrate checks", func() {
 		c, err := parse("--substrate-probes=false", "--netpol-probe=false")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.check.Substrate).NotTo(BeNil())
-		c, err = parse("--driver=openshell", "--seccomp-probe=false", "--netpol-probe=false")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.check.Substrate).To(BeNil())
 	})
 
-	It("selects the Substrate checks, turns the Kata seccomp probe off and reads pools and selectors", func() {
-		c, err := parse("--driver=substrate", "--substrate-probes=false", "--netpol-probe=false",
+	It("reads the pools and the selectors of the Substrate checks", func() {
+		c, err := parse("--substrate-probes=false", "--netpol-probe=false",
 			"--substrate-worker-pool=vm=pool-vm", "--substrate-node-selector=koinon.dev/pool=workers")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.check.Substrate.WorkerPools).To(Equal(map[string]string{"vm": "pool-vm"}))
 		Expect(c.check.Substrate.NodeSelector).To(Equal(map[string]string{"koinon.dev/pool": "workers"}))
-		Expect(c.seccompProbe).To(BeFalse())
 	})
 
-	It("refuses a bad driver, a bad pool and probes without an image", func() {
-		_, err := parse("--driver=kata")
-		Expect(err).To(MatchError(ContainSubstring("openshell or substrate")))
-		_, err = parse("--driver=substrate", "--substrate-worker-pool=vm", "--netpol-probe=false")
+	It("refuses a bad pool and probes without an image", func() {
+		_, err := parse("--substrate-worker-pool=vm", "--netpol-probe=false")
 		Expect(err).To(MatchError(ContainSubstring("<tier>=<name>")))
-		_, err = parse("--driver=substrate", "--netpol-probe=false")
+		_, err = parse("--netpol-probe=false")
 		Expect(err).To(MatchError(ContainSubstring("--substrate-probes needs --probe-image")))
 	})
 
 	// Issue #1176: the probe pods run outside Substrate's namespaces, whose admission policies refuse a bare pod.
 	It("runs the probe pods in a namespace of their own, and refuses a Substrate namespace for them", func() {
-		c, err := parse("--driver=substrate", "--probe-image=img", "--netpol-probe=false")
+		c, err := parse("--probe-image=img", "--netpol-probe=false")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.check.Substrate.ProbeNamespace).To(Equal(preflight.DefaultSubstrateProbeNamespace))
-		c, err = parse("--driver=substrate", "--probe-image=img", "--netpol-probe=false", "--substrate-probe-namespace=probes")
+		c, err = parse("--probe-image=img", "--netpol-probe=false", "--substrate-probe-namespace=probes")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.check.Substrate.ProbeNamespace).To(Equal("probes"))
 		for _, args := range [][]string{
@@ -63,14 +57,14 @@ var _ = Describe("preflight --driver substrate", func() {
 			{"--substrate-namespace=sub", "--substrate-probe-namespace=sub"},
 			{"--substrate-worker-namespace=wk", "--substrate-probe-namespace=wk"},
 		} {
-			_, err := parse(append([]string{"--driver=substrate", "--probe-image=img", "--netpol-probe=false"}, args...)...)
+			_, err := parse(append([]string{"--probe-image=img", "--netpol-probe=false"}, args...)...)
 			Expect(err).To(MatchError(ContainSubstring("is a Substrate namespace")), "%v", args)
 		}
 	})
 
 	It("gives the Substrate prober the probe namespace, not a Substrate namespace", func() {
 		for _, args := range [][]string{nil, {"--substrate-probe-namespace=probes"}} {
-			c, err := parse(append([]string{"--driver=substrate", "--probe-image=img", "--netpol-probe=false"}, args...)...)
+			c, err := parse(append([]string{"--probe-image=img", "--netpol-probe=false"}, args...)...)
 			Expect(err).NotTo(HaveOccurred())
 			p := substrateProber(*c, fake.NewClientset(), *c.check.Substrate)
 			Expect(p.Namespace).To(Equal(c.check.Substrate.ProbeNamespace))

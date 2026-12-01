@@ -7,12 +7,11 @@ objects. It reads nothing else and writes nothing: the Role has only get, list a
 Secret, no pods/exec, pods/log or pods/proxy rule (the CONNECT policy denies those verbs to every
 identity in this namespace anyway).
 
-This replaces the OpenShell pod observer (sandbox-observer.yaml, ADR 0078), which the substrate
-driver cannot use (its namespaces and pods are OpenShell's). It is an ordinary Role and RoleBinding
+It is an ordinary Role and RoleBinding
 that Helm applies: the chart creates the worker namespace (substrate-workernamespace.yaml) and the
 reconciler needs no right to create RoleBindings. Off with execution.substrate.workerObserver.enabled=false.
 */ -}}
-{{- if and (eq (include "koinon.substrate" .) "true") .Values.execution.substrate.workerObserver.enabled (or .Values.execution.substrate.workerPolicy.enabled .Values.execution.substrate.workerPool.enabled .Values.execution.substrate.workerNetworkPolicy.enabled) }}
+{{- if and .Values.execution.substrate.workerObserver.enabled (or .Values.execution.substrate.workerPolicy.enabled .Values.execution.substrate.workerPool.enabled .Values.execution.substrate.workerNetworkPolicy.enabled) }}
 {{- $name := printf "%s-worker-observer" (include "koinon.fullname" .) }}
 {{- $ns := .Values.execution.substrate.workerNamespace }}
 apiVersion: rbac.authorization.k8s.io/v1

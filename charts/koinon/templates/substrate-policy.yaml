@@ -42,7 +42,7 @@ namespace and Koinon's namespace. Open point: the controller may still change or
 operator's own fence (workerNetworkPolicy.enabled=false); the controller's policies carry no marker that the rule can key on. Kubernetes' own controllers may delete a policy and
 change its metadata (garbage collection, namespace deletion), never its spec.
 */ -}}
-{{- if and (eq (include "koinon.substrate" .) "true") .Values.execution.substrate.workerPolicy.enabled }}
+{{- if .Values.execution.substrate.workerPolicy.enabled }}
 {{- $s := .Values.execution.substrate }}
 {{- $w := $s.workerPolicy }}
 {{- $ns := $s.namespace }}

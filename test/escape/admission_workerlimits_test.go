@@ -72,7 +72,7 @@ var _ = Describe("Worker namespace limits", Label("escape", "admission", "substr
 			"--set", "execution.substrate.workerNamespace="+ns,
 			"--set-string", "execution.substrate.workerLimits.quota.hard.pods=2",
 			"--set-string", "execution.substrate.workerLimits.quota.hard.requests\\.cpu=1",
-			"--set", "sandboxObserver.enabled=false", "--set", "sandboxNetworkPolicy.enabled=false", "--set", "sandboxLimitRange.enabled=false",
+
 			"--show-only", "templates/substrate-workerlimits.yaml")
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		Expect(cmd.Run()).To(Succeed(), stderr.String())

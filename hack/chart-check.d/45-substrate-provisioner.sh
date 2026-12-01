@@ -5,15 +5,13 @@
 # uses that script's helpers (render, has, lacks, fail, ...). The provisioner is the one Koinon pod with a global
 # role in Substrate; the reconciler and agentd hold none.
 
-psub=(--set execution.driver=substrate --set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
+psub=(--set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
 	--set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 --set execution.substrate.tokenAudience=ateapi
-	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev
-	--set sandboxObserver.enabled=false --set sandboxNetworkPolicy.enabled=false --set sandboxLimitRange.enabled=false
+	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev 
 	--set execution.substrate.imageCache.enabled=false)
 pfile=(--show-only templates/substrate-provisioner.yaml)
 
 # Nothing of it renders with the default driver, or when it is turned off.
-lacks "no provisioner with the openshell driver" 'koinon-provisioner'
 lacks "no provisioner when it is off" 'koinon-provisioner' "${psub[@]}" --set execution.substrate.provisioner.enabled=false
 lacks "the reconciler does not ask the provisioner when it is off" 'provisioner' "${psub[@]}" --set execution.substrate.provisioner.enabled=false --show-only templates/config.yaml
 

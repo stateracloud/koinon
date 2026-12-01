@@ -23,6 +23,8 @@
 # images, or cannot get the tag. run.sh turns 77 into a skip (exit 0), or a failure when KOINON_REQUIRE lists
 # e2e-upgrade or all (testenv semantics).
 #
+# The N-1 install runs on the Substrate that run.sh installed (the installer of this build); N-1 must be a Substrate release.
+#
 # Needs from run.sh (see its header): OUT (bin/kubectl and bin/helm pinned to the kind context, quickstart/values.yaml,
 # bin/e2e.test built from this tree, faketls/), CLUSTER, the ports, FAKES and the fakes deployed.
 # Only the kube context kind-$CLUSTER is used.
@@ -52,7 +54,7 @@ check() {
   git -C "$root" rev-parse -q --verify "refs/tags/$V^{commit}" >/dev/null 2>&1 ||
     git -C "$root" fetch --quiet --no-tags origin "refs/tags/$V:refs/tags/$V" 2>"$work/git.err" ||
     { echo "SKIP: tag $V is not in this clone and cannot be fetched: $(head -c 300 "$work/git.err")"; return 77; }
-  # kind/up.sh pulls the Agent Sandbox and network-policy images from registry.k8s.io (some lane VMs cannot reach it).
+  # kind/up.sh pulls the network-policy images from registry.k8s.io (some lane VMs cannot reach it).
   curl -sS -m 15 -o /dev/null "https://registry.k8s.io/v2/" 2>"$work/curl.err" ||
     { echo "SKIP: registry.k8s.io is not reachable from this machine, so kind/up.sh cannot start the cluster: $(head -c 200 "$work/curl.err")"; return 77; }
   helm pull "$CHART_REF" --version "$V" --destination "$work" >"$work/helm.out" 2>&1 ||
@@ -61,6 +63,10 @@ check() {
   # install of N-1 would hang in ImagePullBackOff, which is not a result about the upgrade.
   if err=$(docker manifest inspect "$IMAGE_REGISTRY/api:${UPGRADE_IMAGE_TAG:-${V#v}}" 2>&1 >/dev/null); then :; else
     echo "SKIP: cannot read $IMAGE_REGISTRY/api:${UPGRADE_IMAGE_TAG:-${V#v}}: $(head -c 300 <<<"$err")"; return 77
+  fi
+  # A tag from before the Substrate driver (#1093) published no sandbox-substrate image, and its chart cannot run on Substrate.
+  if err=$(docker manifest inspect "$IMAGE_REGISTRY/sandbox-substrate:${UPGRADE_IMAGE_TAG:-${V#v}}" 2>&1 >/dev/null); then :; else
+    echo "SKIP: $V published no Substrate harness image ($IMAGE_REGISTRY/sandbox-substrate): $(head -c 300 <<<"$err")"; return 77
   fi
   echo "ok: tag, chart and images of $V are reachable"
 }
@@ -137,8 +143,21 @@ check || { rc=$?; exit "$rc"; }
 git -C "$root" worktree add --detach "$work/prev" "refs/tags/$V" >/dev/null
 helm pull "$CHART_REF" --version "$V" --untar --untardir "$work/prev-chart" >/dev/null
 # The tag's own values file, pointed at the published images: no local registry, no e2e tag (the chart's tag is its appVersion).
+# The file is the Substrate one of that tag: kind/substrate-values.yaml while the tag still had an OpenShell leg (rc.35 and
+# older), kind/koinon-values.yaml after #1094. Substrate is installed on this cluster already (run.sh), by this build's installer.
+prev_values="$work/prev/test/e2e/kind/substrate-values.yaml"
+[[ -f $prev_values ]] || prev_values="$work/prev/test/e2e/kind/koinon-values.yaml"
+# The harness image is digest-pinned (#1192): the digest of the sandbox-substrate image that the tag published. A tag from before
+# the Substrate driver published none: that is a skip (check), not a pass.
+prev_tag=${UPGRADE_IMAGE_TAG:-${V#v}}
+harness_digest=$(docker buildx imagetools inspect "$IMAGE_REGISTRY/sandbox-substrate:$prev_tag" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
+[[ $harness_digest =~ ^sha256:[0-9a-f]{64}$ ]] || fail "no digest for $IMAGE_REGISTRY/sandbox-substrate:$prev_tag: $V has no Substrate harness image to install"
+kind_cidr=$(docker network inspect kind --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/' | head -n1 || true)
+[[ -n $kind_cidr ]] || fail "no IPv4 subnet in docker network inspect kind"
 sed -e "s#registry: localhost:5001#registry: $IMAGE_REGISTRY#" -e '/^  tag: e2e$/d' -e 's#pullPolicy: Always#pullPolicy: IfNotPresent#' \
-  "$work/prev/test/e2e/kind/koinon-values.yaml" >"$work/values-prev.yaml"
+  -e "s#sha256:0\\{64\\}#$harness_digest#" -e "s#172\\.18\\.0\\.0/16#$kind_cidr#" \
+  "$prev_values" >"$work/values-prev.yaml"
+grep -q "$harness_digest" "$work/values-prev.yaml" || fail "the values file of $V has no harness digest placeholder to fill"
 if [[ -n ${UPGRADE_IMAGE_TAG:-} ]]; then
   sed "s#^  registry: .*#&\\
   tag: \"$UPGRADE_IMAGE_TAG\"#" "$work/values-prev.yaml" >"$work/values-prev.tmp" && mv "$work/values-prev.tmp" "$work/values-prev.yaml"

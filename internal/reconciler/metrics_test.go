@@ -3,7 +3,6 @@
 package reconciler_test
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 
@@ -16,46 +15,35 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/execution/openshell"
-	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/gateway"
-	openshellv1 "github.com/stateracloud/koinon/internal/gen/openshell/v1"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/reconciler"
+	"github.com/stateracloud/koinon/internal/testing/fakebackend"
 	"github.com/stateracloud/koinon/pricing"
 )
 
-// fixedGatewayID is a GatewayIDSource that answers a fixed ID.
-type fixedGatewayID struct{ id string }
-
-func (f *fixedGatewayID) GatewayID(context.Context) (string, error) { return f.id, nil }
-
 var _ = Describe("Reconciler metrics", func() {
 	var (
-		osg   *fakegateway.Gateway
-		mg    *fakeModelGateway
-		reg   *prometheus.Registry
-		m     *reconciler.Metrics
-		r     *reconciler.Reconciler
-		gwIDs *fixedGatewayID
-		org   pgtype.UUID
-		user  pgtype.UUID
+		osg  *fakebackend.Backend
+		mg   *fakeModelGateway
+		reg  *prometheus.Registry
+		m    *reconciler.Metrics
+		r    *reconciler.Reconciler
+		org  pgtype.UUID
+		user pgtype.UUID
 	)
 
 	BeforeEach(func(ctx SpecContext) {
-		osg = fakegateway.New()
-		conn, err := osg.Start()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = conn.Close(); osg.Stop() })
+		osg = fakebackend.New()
 		mg = &fakeModelGateway{}
 		kube := fake.NewClientset()
 		reg = prometheus.NewRegistry()
 		m = reconciler.NewMetrics(reg)
-		gwIDs = &fixedGatewayID{id: "openshell"}
 		org, user = newOrg(ctx)
 		addProvider(ctx, org, user, "upstream", "", "fake")
-		r, err = reconciler.New(pool, openshell.New(conn), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace},
+		var err error
+		r, err = reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace},
 			reconciler.Config{
 				KeepWarmPerOrg: 2,
 				Prices:         prices.NewResolver(pricing.Embedded()),
@@ -65,13 +53,11 @@ var _ = Describe("Reconciler metrics", func() {
 				ProviderKeyDir: "/secrets/providers",
 				URLPolicy:      testPolicy,
 				Harnesses: map[string]reconciler.Harness{
-					harness.OpenCode: {Image: image, Binaries: reconciler.DefaultBinaries[harness.OpenCode]},
+					harness.OpenCode: {Image: image},
 				},
 				RuntimeClassName: "kata",
 				Logger:           slog.New(slog.DiscardHandler),
 				Metrics:          m,
-				GatewayID:        "openshell",
-				GatewayIDs:       gwIDs,
 			})
 		Expect(err).NotTo(HaveOccurred())
 	})
@@ -118,15 +104,6 @@ var _ = Describe("Reconciler metrics", func() {
 		Expect(testutil.ToFloat64(m.PassErrors.WithLabelValues("gateway_config"))).To(Equal(1.0), "a counter does not go back")
 	})
 
-	It("raises the gateway ID mismatch gauge in a pass when the gateway runs with another ID", func(ctx SpecContext) {
-		Expect(r.ReconcileAll(ctx)).To(Succeed())
-		Expect(testutil.ToFloat64(m.GatewayIDMismatch)).To(Equal(0.0), "matching IDs")
-
-		gwIDs.id = "prod"
-		Expect(r.ReconcileAll(ctx)).To(Succeed())
-		Expect(testutil.ToFloat64(m.GatewayIDMismatch)).To(Equal(1.0), "the pass checks the gateway ID")
-	})
-
 	It("counts sandbox repairs and agents marked unhealthy", func(ctx SpecContext) {
 		agent := newAgent(ctx, org, user)
 		Expect(r.ReconcileAll(ctx)).To(Succeed())
@@ -135,14 +112,14 @@ var _ = Describe("Reconciler metrics", func() {
 		names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 
 		for range 3 { // ADR 0054: three recreations in 24 hours are allowed
-			osg.SetPhase(row.Workspace, names.Sandbox, openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+			osg.SetPhase(row.Workspace, names.Sandbox, execution.PhaseError)
 			Expect(r.ReconcileAll(ctx)).To(Succeed()) // deletes
 			Expect(r.ReconcileAll(ctx)).To(Succeed()) // creates
 		}
 		Expect(testutil.ToFloat64(m.SandboxRepairs)).To(Equal(3.0))
 		Expect(testutil.ToFloat64(m.AgentsUnhealthy)).To(Equal(0.0))
 
-		osg.SetPhase(row.Workspace, names.Sandbox, openshellv1.SandboxPhase_SANDBOX_PHASE_ERROR)
+		osg.SetPhase(row.Workspace, names.Sandbox, execution.PhaseError)
 		Expect(r.ReconcileAll(ctx)).To(Succeed())
 		Expect(testutil.ToFloat64(m.SandboxRepairs)).To(Equal(3.0))
 		Expect(testutil.ToFloat64(m.AgentsUnhealthy)).To(Equal(1.0))

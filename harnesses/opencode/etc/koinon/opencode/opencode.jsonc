@@ -3,9 +3,8 @@
 // OpenCode 2.2.6 configuration for the Koinon OpenCode harness. Read-only in the image at
 // /etc/koinon/opencode/opencode.jsonc, which is OpenCode's global config because koinon-opencode
 // sets OPENCODE_CONFIG_DIR=/etc/koinon/opencode. The KOINON_* values come from koinon-opencode's
-// arguments; KOINON_MODEL_KEY is the agent's agentgateway key, an OpenShell placeholder inside a
-// sandbox, or on Agent Substrate the public placeholder that Substrate replaces with the actor
-// JWT. See harnesses/opencode/README.md.
+// arguments; KOINON_MODEL_KEY is the agent's agentgateway key, the public placeholder inside
+// an actor, which the egress layer outside the guest replaces with the actor JWT. See harnesses/opencode/README.md.
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "koinon/{env:KOINON_MODEL}",
@@ -118,7 +117,7 @@
     },
     // The same gateway, for a model whose format is Anthropic Messages (ADR 0069). The base URL is
     // the same <gateway>/v1; the provider posts to <baseURL>/messages. authToken makes it send
-    // "Authorization: Bearer", the header OpenShell rewrites the placeholder in and the gateway's
+    // "Authorization: Bearer", the header the egress layer rewrites the placeholder in and the gateway's
     // key policy reads. Never set apiKey as well: the provider refuses both
     // (packages/ai/src/providers/anthropic.ts). The entry script and koinon-agentd choose the entry
     // from the model's format (--model-format, internal/harness).

@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package execution is Koinon's contract with the execution layer (ADR 0016): workspaces,
-// provider records, policy, sandbox lifecycle and exec streams. The seam has two halves:
-// [Compute] (sandbox lifecycle, exec, upload) and [Egress] (provider records and L7 policy, which
-// ADR 0097 moves to the Koinon gateway). The OpenShell gateway is the only driver today (package
-// execution/openshell); the types here carry no OpenShell types so that upstream churn stays inside
-// the implementation. Package executiontest holds the contract every driver must pass.
+// Package execution is Koinon's contract with the execution layer (ADR 0016): workspaces, sandbox
+// lifecycle, exec streams and upload. The seam is [Compute]. Egress is not part of it: the Koinon
+// gateway holds the credentials and the per-route rules (ADR 0097), and the network of a sandbox is
+// default-deny. Agent Substrate is the only driver (package execution/substrate); the types here carry
+// no Substrate types, so that upstream churn stays inside the implementation. Package executiontest
+// holds the contract every driver must pass.
 //
-// The types are deliberately narrower than the OpenShell API. They cannot express the
-// settings ADR 0045 and ADR 0048 forbid: there is no audit enforcement, no TLS skip, no
-// uninspected credentials, no sandbox environment variables, Landlock is always a hard
-// requirement and every provider credential gets a stable placeholder.
+// The types cannot express what ADR 0045 and ADR 0120 forbid: there is no sandbox environment variable
+// and no credential in a spec.
 package execution
 
 import (
@@ -28,8 +26,7 @@ import (
 // A driver may also implement the optional capabilities [Suspender] and [Snapshotter].
 type Compute interface {
 	// EnsureWorkspace makes sure the org's workspace exists (one per org, ADR 0002). Labels
-	// apply only on creation; OpenShell 0.1.7 has no workspace update (its UpdateSandbox, off by
-	// default, changes a stopped sandbox, not a workspace).
+	// apply only on creation.
 	EnsureWorkspace(ctx context.Context, name string, labels map[string]string) (Workspace, error)
 
 	// CreateSandbox creates a sandbox, or returns the existing one with the same name.
@@ -69,42 +66,8 @@ type Compute interface {
 	Upload(ctx context.Context, workspace, sandbox, destDir string, tar io.Reader) error
 }
 
-// Egress is the network and credential half of the seam: provider records, the credentials in
-// them and the L7 policy of a sandbox. It exists only because OpenShell enforces egress inside the
-// sandbox. ADR 0097 moves L7 rules and credential injection to the Koinon gateway, which holds
-// per-route rules (epic 1082, D2), so a driver behind the gateway does not implement Egress and no
-// new caller may depend on it. The OpenShell driver keeps it until it is removed (epic 1082, D9).
-// Code that needs no egress takes [Compute], not [Backend].
-type Egress interface {
-	// EnsureProvider makes sure the provider's workspace-scoped profile and the provider
-	// record exist and match. Credential values are write-only: they are pushed when the
-	// record is created and whenever CredentialRevision changes.
-	EnsureProvider(ctx context.Context, workspace string, p Provider) error
-
-	// DeleteProvider removes a provider record. A missing record is not an error.
-	DeleteProvider(ctx context.Context, workspace, name string) error
-
-	// DeleteProviderProfile removes a workspace-scoped provider profile. A missing profile is
-	// not an error. OpenShell refuses while a provider attached to a sandbox uses it.
-	DeleteProviderProfile(ctx context.Context, workspace, id string) error
-
-	// EnsurePolicy makes the sandbox's policy match p and returns the policy version. On a
-	// running sandbox only the network rules may change (OpenShell rejects other changes);
-	// those need a new sandbox.
-	EnsurePolicy(ctx context.Context, workspace, sandbox string, p Policy) (uint32, error)
-}
-
-// Backend drives the execution layer as OpenShell shapes it: [Compute] and [Egress] together.
-// The reconciler takes a Backend while OpenShell is the only driver. It is the one place that
-// joins the halves, so removing Egress later changes this line and its callers, not the drivers.
-type Backend interface {
-	Compute
-	Egress
-}
-
 // Suspender is an optional capability of a driver: suspend a sandbox keeping its memory, and
-// resume it. A sandbox that is suspended is observed as PhaseSuspended. The OpenShell driver
-// does not implement it (StopSandbox keeps the home volume only).
+// resume it. A sandbox that is suspended is observed as PhaseSuspended.
 type Suspender interface {
 	// SuspendSandbox suspends a running sandbox. Suspending a suspended one is a no-op.
 	SuspendSandbox(ctx context.Context, workspace, name string) (Sandbox, error)
@@ -113,7 +76,7 @@ type Suspender interface {
 }
 
 // Snapshotter is an optional capability of a driver: save the state of a sandbox and start a new
-// sandbox from it (epic 1082, D5). The OpenShell driver does not implement it. A snapshot belongs
+// sandbox from it (epic 1082, D5). A snapshot belongs
 // to the workspace it was taken in (ADR 0002): restoring it in another workspace fails with
 // ErrNotFound. Snapshot.Kind says what the driver saved; D5 wants SnapshotDiskMemory, which a
 // driver that can save memory must use, and the contract suite accepts both kinds.
@@ -132,14 +95,12 @@ type Snapshotter interface {
 // access never replaces a sandbox.
 type GatewayAccess struct {
 	// CodeHostEgress lets the sandbox reach the gateway's egress listener. The reconciler sets it
-	// only for an agent with a code-host grant, on an install with an egress listener: the same
-	// condition as the OpenShell policy entry of that listener.
+	// only for an agent with a code-host grant, on an install with an egress listener.
 	CodeHostEgress bool
 }
 
 // GatewayAccessSetter is an optional capability of a driver that keeps a per-sandbox allow list to
-// the gateway (the actor egress policy of Agent Substrate). The OpenShell driver does not implement
-// it: its policy entries carry the same rule.
+// the gateway (the actor egress policy of Agent Substrate).
 type GatewayAccessSetter interface {
 	// SetGatewayAccess records the access of sandbox name and applies it at once to a sandbox that
 	// exists, in place (in the control plane; the data plane can cache the old policy for a short
@@ -152,12 +113,8 @@ type GatewayAccessSetter interface {
 	ForgetGatewayAccess(workspace, name string)
 }
 
-// GatewayAccessSetterOf returns the capability of b, or nil when b has none. It looks through the
-// adapter of [WithoutEgress].
+// GatewayAccessSetterOf returns the capability of b, or nil when b has none.
 func GatewayAccessSetterOf(b any) GatewayAccessSetter {
-	if n, ok := b.(noEgress); ok {
-		b = n.Compute
-	}
 	s, _ := b.(GatewayAccessSetter)
 	return s
 }
@@ -171,9 +128,9 @@ type ActorNamer interface {
 	NewActorName(sandbox string) string
 }
 
-// ActorNamerOf returns the [ActorNamer] of b, or false when b has none (the OpenShell driver has none). It looks
-// through the adapter of [WithoutEgress] and any wrapper with an Unwrap method that returns a [Compute].
-func ActorNamerOf(b Backend) (ActorNamer, bool) {
+// ActorNamerOf returns the [ActorNamer] of b, or false when b has none. It looks
+// through any wrapper with an Unwrap method that returns a [Compute].
+func ActorNamerOf(b Compute) (ActorNamer, bool) {
 	var cur any = b
 	for range 8 { // bounded: a wrapper chain is short, and a cycle must not hang
 		if n, ok := cur.(ActorNamer); ok {
@@ -189,7 +146,7 @@ func ActorNamerOf(b Backend) (ActorNamer, bool) {
 }
 
 // Reverter is an optional capability of a driver: revert a crashed or dead sandbox to its last snapshot
-// and check that its guest front answers (issue #1481). The OpenShell driver does not implement it.
+// and check that its guest front answers (issue #1481).
 type Reverter interface {
 	// RevertSandbox reverts a sandbox that is CRASHED, or RUNNING with a dead front, to its last
 	// snapshot and resumes it. RevertActor accepts both states (Substrate cmd/ateapi/internal/controlapi/
@@ -208,7 +165,7 @@ type Reverter interface {
 
 // ReverterOf returns the [Reverter] of b, or false when b has none. It looks through wrappers like
 // [ActorNamerOf].
-func ReverterOf(b Backend) (Reverter, bool) {
+func ReverterOf(b Compute) (Reverter, bool) {
 	var cur any = b
 	for range 8 {
 		if n, ok := cur.(Reverter); ok {
@@ -224,7 +181,7 @@ func ReverterOf(b Backend) (Reverter, bool) {
 }
 
 // Repointer is an optional capability of a driver: give a sandbox another spec and keep its home, with no
-// delete and no restore (issue #1482). The OpenShell driver does not implement it.
+// delete and no restore (issue #1482).
 type Repointer interface {
 	// RepointSandbox makes the sandbox run spec. A running sandbox is suspended first, with a durable
 	// snapshot. It fails with ErrRepointRefused, and changes nothing, when the new spec would not keep the
@@ -236,15 +193,9 @@ type Repointer interface {
 
 // RepointerOf returns the [Repointer] of b, or false when b has none. It looks through wrappers like
 // [ActorNamerOf].
-func RepointerOf(b Backend) (Repointer, bool) {
+func RepointerOf(b Compute) (Repointer, bool) {
 	var cur any = b
 	for range 8 {
-		// The adapter of WithoutEgress drops the fields of the Egress half from a spec before the driver sees it.
-		if ne, ok := cur.(noEgress); ok {
-			if n, ok := ne.Compute.(Repointer); ok {
-				return strippedRepointer{n}, true
-			}
-		}
 		if n, ok := cur.(Repointer); ok {
 			return n, true
 		}
@@ -286,88 +237,12 @@ type Snapshot struct {
 	CreatedAt time.Time
 }
 
-// Workspace is an OpenShell workspace.
+// Workspace is the org's workspace on the driver.
 type Workspace struct {
 	Name   string
 	ID     string
 	Labels map[string]string
 	Active bool
-}
-
-// Provider is a provider record plus the workspace-scoped profile it is created from.
-type Provider struct {
-	// Name of the provider record; sandboxes attach it by this name.
-	Name string
-	// Profile describes the credential and the endpoints it may be sent to.
-	Profile ProviderProfile
-	// Credentials maps each credential's environment variable to its value. Values never
-	// leave the gateway; the sandbox sees placeholders.
-	Credentials map[string]string
-	// CredentialRevision identifies the credential values (for example the Secret's
-	// resourceVersion). Values are pushed when it changes; with an empty revision they are
-	// pushed only when the record is created. It must not be derived from the values.
-	CredentialRevision string
-	// Config is non-secret provider configuration.
-	Config map[string]string
-	// Labels are applied to the provider record.
-	Labels map[string]string
-}
-
-// ProviderProfile is the type of a provider: which credentials it holds and where they may
-// be sent. Every credential gets a stable placeholder (ADR 0048), so a rotated value
-// reaches running processes without a restart.
-type ProviderProfile struct {
-	ID          string
-	DisplayName string
-	Description string
-	Category    ProfileCategory
-	Credentials []ProfileCredential
-	Endpoints   []Endpoint
-	// Binaries are the absolute paths of the executables allowed to use the endpoints.
-	Binaries []string
-}
-
-// ProfileCategory classifies a provider profile.
-type ProfileCategory string
-
-// Profile categories.
-const (
-	CategoryOther         ProfileCategory = "other"
-	CategoryInference     ProfileCategory = "inference"
-	CategorySourceControl ProfileCategory = "source_control"
-)
-
-// ProfileCredential is one credential of a provider profile.
-type ProfileCredential struct {
-	Name string
-	// EnvVars are the environment variables that carry the credential's placeholder.
-	EnvVars  []string
-	Required bool
-	// AuthStyle is how the credential is injected, for example "bearer".
-	AuthStyle string
-	// HeaderName is the header that carries the credential, for example "authorization".
-	HeaderName string
-}
-
-// Policy is a sandbox policy. Network access is denied unless a rule allows it.
-type Policy struct {
-	Filesystem FilesystemPolicy
-	// Network rules keyed by name.
-	Network map[string]NetworkRule
-}
-
-// FilesystemPolicy lists the paths a sandboxed process may read and write.
-type FilesystemPolicy struct {
-	IncludeWorkdir bool
-	ReadOnly       []string
-	ReadWrite      []string
-}
-
-// NetworkRule allows a set of binaries to reach a set of endpoints.
-type NetworkRule struct {
-	Endpoints []Endpoint
-	// Binaries are absolute executable paths.
-	Binaries []string
 }
 
 // Endpoint is one network destination. Endpoints with a Protocol are inspected at L7 and
@@ -402,25 +277,22 @@ type L7Rule struct {
 	Path   string
 	// Query maps a query parameter name to a glob. In an allow rule every value of the
 	// parameter must match; in a deny rule the parameter must be present and one matching
-	// value is enough (OpenShell policy schema, unchanged from 0.1.5 to 0.1.7).
+	// value is enough (the semantics of the gateway's egress routes).
 	Query map[string]string
 }
 
 // SandboxSpec describes a sandbox to create. There is intentionally no environment field:
-// configuration comes from the image and credentials from provider records (ADR 0045).
+// configuration comes from the image and credentials from the gateway (ADR 0097).
 type SandboxSpec struct {
 	Name  string
 	Image string
 	// RuntimeClassName is empty for the gateway default (kata, ADR 0045).
 	RuntimeClassName string
 	// Command is the sandbox's main process. Empty uses the gateway's default.
-	Command   []string
-	Providers []string
-	Policy    Policy
-	Labels    map[string]string
+	Command []string
+	Labels  map[string]string
 	// The agent container's CPU and memory requests and limits, as Kubernetes quantities such as
-	// "250m" and "2Gi" (ADR 0083). An empty value is left out. OpenShell mirrors a limit into the
-	// request when the request is absent, so a spec that gives limits only reserves its limits.
+	// "250m" and "2Gi" (ADR 0083). An empty value is left out.
 	CPURequest, CPULimit       string
 	MemoryRequest, MemoryLimit string
 }
@@ -433,9 +305,8 @@ type Sandbox struct {
 	Labels    map[string]string
 	// SpecID names the spec the sandbox was made from, for a backend that keeps no labels (see
 	// [SpecIdentifier]). Empty for a backend that does.
-	SpecID        string
-	Phase         Phase
-	PolicyVersion uint32
+	SpecID string
+	Phase  Phase
 	// Enforcement is the network enforcement mode of the sandbox's policy as the gateway reports it
 	// (ADR 0045): see the Enforcement constants. Empty when the backend does not report a policy.
 	Enforcement string
@@ -535,3 +406,9 @@ const (
 	// EnforcementUnknown: the gateway reported no policy.
 	EnforcementUnknown = "unknown"
 )
+
+// IdentifiesSpecs reports whether b identifies a sandbox's spec by [SpecIdentifier] and not by labels.
+func IdentifiesSpecs(b any) bool {
+	_, ok := b.(SpecIdentifier)
+	return ok
+}

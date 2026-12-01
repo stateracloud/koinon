@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # charts/koinon values shared by every Tilt profile (see Tiltfile and docs/dev/loop.md).
-# The registry, OpenShell and harness values come from values-kind.yaml or
+# The registry, Substrate and harness values come from values-kind.yaml or
 # the local profile (hack/dev/local.yaml); the Tiltfile adds the image tags. No secret goes here: the ensure-secrets hook
 # Job (an ordinary Job under Tilt) creates the database and bootstrap-admin passwords once.
 
@@ -23,14 +23,3 @@ postgres:
 
 gateway:
   mode: standalone
-
-# The chart's default driver is substrate (#1093). The dev loop still runs OpenShell until the
-# substrate kind leg (#1091) and #1094 replace it.
-execution:
-  driver: openshell
-sandboxObserver:
-  enabled: true
-sandboxNetworkPolicy:
-  enabled: true
-sandboxLimitRange:
-  enabled: true

@@ -566,8 +566,6 @@ done < <(added_lines "${dockerfile_specs[@]}")
 # pin_repo <VARIABLE>: "<owner/repo> <tag prefix>" for the pins in test/e2e/kind/up.sh.
 pin_repo() {
 	case $1 in
-	AS_VERSION) echo "kubernetes-sigs/agent-sandbox v" ;;
-	OS_VERSION) echo "NVIDIA/OpenShell v" ;;
 	KNP_VERSION) echo "kubernetes-sigs/kube-network-policies v" ;;
 	CNPG_VERSION) echo "cloudnative-pg/cloudnative-pg v" ;;
 	esac

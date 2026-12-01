@@ -50,7 +50,6 @@ func TestText(t *testing.T) {
 	}{
 		// always rules
 		{"gateway key", "use " + fakeGatewayKey + " now", "use " + redacted(scrub.KindGatewayKey) + " now", ""},
-		{"placeholder", "OPENAI_API_KEY=openshell:resolve:env:KOINON_GATEWAY_KEY", "OPENAI_API_KEY=" + redacted(scrub.KindPlaceholder), ""},
 		{"jwt", "passport " + fakeJWT + ".", "passport " + redacted(scrub.KindJWT) + ".", ""},
 		{"authorization header", "Authorization: Basic dXNlcjpwYXNz\nHost: x", "Authorization: " + redacted(scrub.KindAuthHeader) + "\nHost: x", ""},
 		{"authorization json", `{"Authorization": "Bearer abc"}`, `{"Authorization": "` + redacted(scrub.KindAuthHeader) + `"}`, ""},

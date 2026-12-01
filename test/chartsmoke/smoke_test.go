@@ -52,7 +52,7 @@ const (
 // image cache (issue #1170); the chart-check assertions and the substrate spec cover its render.
 var thirdPartyDeployments = []string{"koinon-gateway", "koinon-imagecache"}
 
-// platformJobs are Jobs that inspect the cluster platform (Agent Sandbox, OpenShell, Kata, the
+// platformJobs are Jobs that inspect the cluster platform (Agent Substrate, the
 // gateway controller), which envtest does not have. They must run their checks and report: exit 1
 // with the report is the expected outcome here, a crash before the report (a flag or config error)
 // or a permission error is not.
@@ -790,15 +790,10 @@ func describeMode(name, valuesFile string) {
 			Eventually(func() string { return w.Logs(ctx) }).WithTimeout(time.Minute).
 				Should(ContainSubstring("the leak guard reached its database"), "the gateway's login and grants work; logs:\n%s", w.Logs(ctx))
 			if slices.ContainsFunc(c.Args, func(a string) bool { return strings.HasPrefix(a, "--egress-addr=") }) {
-				// The egress listener (#1086 part C2) loads the public actor token key that the ensure-secrets
-				// Job made, before any listener starts; a missing or bad key stops the pod. With the Substrate
-				// verifier (#1386) it loads the issuer's CA instead and reads the keys on the first token.
-				want := `egress routes loaded"?,? ?"?actor_token_verifier"?[=:]"?ed25519"?,? ?"?keys"?[=:]1\b`
-				if slices.Contains(c.Args, "--actor-token-verifier=substrate") {
-					want = `egress routes loaded"?,? ?"?actor_token_verifier"?[=:]"?substrate"?,? ?"?keys"?[=:]0\b`
-				}
+				// The egress listener (#1086 part C2) checks the Substrate actor JWT (#1386): it loads the issuer's CA
+				// before any listener starts, and reads the issuer's keys on the first token. A bad CA stops the pod.
 				Eventually(func() string { return w.Logs(ctx) }).WithTimeout(time.Minute).
-					Should(MatchRegexp(want), "the egress listener loaded its actor token check; logs:\n%s", w.Logs(ctx))
+					Should(ContainSubstring("egress routes loaded"), "the egress listener loaded its routes; logs:\n%s", w.Logs(ctx))
 			}
 			Expect(c.ReadinessProbe).NotTo(BeNil())
 			status, why := w.ProbeStatus(ctx, c.ReadinessProbe, 10*time.Second)

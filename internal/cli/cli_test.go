@@ -4,7 +4,6 @@ package cli_test
 
 import (
 	"flag"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -63,19 +62,5 @@ var _ = Describe("BindEnv", func() {
 		GinkgoT().Setenv("KOINON_WORKERS", "5")
 		Expect(cli.BindEnv(fs, nil)).To(Succeed())
 		Expect(workers).To(Equal(5))
-	})
-})
-
-var _ = Describe("OpenShell.Dial", func() {
-	It("connects without TLS when no TLS directory is set", func() {
-		b, err := cli.OpenShell{Address: "127.0.0.1:1"}.Dial()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(b.Close()).To(Succeed())
-	})
-
-	It("loads the client bundle from the TLS directory", func() {
-		dir := GinkgoT().TempDir()
-		_, err := cli.OpenShell{Address: "127.0.0.1:1", TLSDir: dir}.Dial()
-		Expect(err).To(MatchError(ContainSubstring(filepath.Join(dir, "tls.crt"))))
 	})
 })

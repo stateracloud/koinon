@@ -6,7 +6,6 @@
 # (render, has, lacks, fail, ...) and the wsub and docof helpers of 44-substrate-worker.sh.
 
 fence=(--show-only templates/substrate-fence-networkpolicy.yaml)
-lacks "no fence with the openshell driver" 'substrate-(otel|podcert|telemetry)'
 fdocs=$(render "${wsub[@]}" "${fence[@]}")
 for n in telemetry otel-default-deny otel-collector otel-trace-backend otel-prometheus podcert-default-deny podcert-controller; do
 	has "fence policy $n" "name: koinon-substrate-$n\$" "${wsub[@]}"

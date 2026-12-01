@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Default modes with OpenShell mTLS, ingress on and a KEK Secret you manage.
+# Default modes, ingress on and a KEK Secret you manage.
 secrets:
   kek:
     existingSecret: koinon-kek-gitops
-openshell:
-  address: openshell.openshell.svc:8080
-  address: openshell.openshell.svc:8080
-  clientTLSSecret: koinon-openshell-client
 ingress:
   enabled: true
   className: nginx
@@ -53,7 +49,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

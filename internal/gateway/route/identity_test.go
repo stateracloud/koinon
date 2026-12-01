@@ -5,7 +5,6 @@ package route_test
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/testing/fakeactor"
 )
 
 // idp is a small ate-idp-server stand-in: OIDC discovery and a JWK set of one EC key, over TLS.
@@ -205,22 +205,18 @@ var _ = Describe("actor identity (issue #1386)", func() {
 		})
 	})
 
-	Describe("the Ed25519 identifier (exit: #1386 PR B, after #1094)", func() {
-		var minter *actortoken.Minter
+	Describe("the placeholder and repeated tokens", func() {
+		var minter *fakeactor.Minter
 
 		BeforeEach(func() {
-			pub, priv, err := ed25519.GenerateKey(rand.Reader)
-			Expect(err).NotTo(HaveOccurred())
-			minter, err = actortoken.NewMinter("koinon-test", "k1", priv)
-			Expect(err).NotTo(HaveOccurred())
-			ver, err := actortoken.NewVerifier("koinon-test", map[string]ed25519.PublicKey{"k1": pub})
-			Expect(err).NotTo(HaveOccurred())
+			tbl := fakeactor.NewTable()
+			minter = tbl.Minter()
 			t, err := route.Compile([]route.Route{forge})
 			Expect(err).NotTo(HaveOccurred())
-			gate = route.NewGate(ver, t)
+			gate = route.NewGate(tbl, t)
 		})
 
-		It("still takes the actor from the token", func() {
+		It("takes the actor from the identifier", func() {
 			tok, err := minter.Mint(acme, 0)
 			Expect(err).NotTo(HaveOccurred())
 			d := gate.Check(req(tok))
@@ -240,11 +236,8 @@ var _ = Describe("actor identity (issue #1386)", func() {
 			Expect(d.TokenReason).To(Equal("multiple_tokens"))
 		})
 
-		It("refuses a bad token as bad_token, and a nil verifier refuses", func() {
+		It("refuses a bad token as bad_token", func() {
 			Expect(gate.Check(req("not-a-token")).Reason).To(Equal(route.ReasonBadToken))
-			var nilVer *actortoken.Verifier
-			_, err := nilVer.Identify("x")
-			Expect(err).To(MatchError(actortoken.ErrInvalid))
 		})
 	})
 })

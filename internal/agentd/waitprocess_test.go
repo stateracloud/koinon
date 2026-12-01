@@ -20,7 +20,7 @@ type stuckProcess struct {
 	closed   chan struct{}
 	once     sync.Once
 	stubborn bool
-	// closeBlocks makes Close hang, as an OpenShell exec's does while its command runs.
+	// closeBlocks makes Close hang, as an execution layer exec's does while its command runs.
 	closeBlocks bool
 }
 

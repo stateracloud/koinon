@@ -26,7 +26,7 @@ if render_default -f "$CHART/ci/substrate-values.yaml" --set gateway.mode=kubern
 	fail "Substrate with gateway.mode=kubernetes must not render"
 else
 	grep -q 'gateway.mode=standalone' "$out/sgw-k8s.err" || fail "the refusal of Substrate in kubernetes mode does not name gateway.mode=standalone"
-	grep -q 'gateway.mode=kubernetes is not supported with execution.driver=substrate in v0.1.0' "$out/sgw-k8s.err" || fail "the refusal of Substrate in kubernetes mode does not say it is unsupported in v0.1.0"
+	grep -q 'gateway.mode=kubernetes is not supported in v0.1.0' "$out/sgw-k8s.err" || fail "the refusal of Substrate in kubernetes mode does not say it is unsupported in v0.1.0"
 fi
 
 # Default driver: with Substrate and no gateway.model.driver, the chart uses koinon (ADR 0097 section 16). The null

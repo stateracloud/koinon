@@ -171,15 +171,15 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 
 		By("the guest has no token file, and no JWT or signing key that it could read")
 		res := rig.probeIn(ctx, rig.workspace, name,
-			check{"id": "dir", "op": "read", "path": codehost.SandboxEgressDir},
-			check{"id": "file", "op": "read", "path": codehost.SandboxEgressToken},
+			check{"id": "dir", "op": "read", "path": legacyEgressDir},
+			check{"id": "file", "op": "read", "path": legacyEgressToken},
 			check{"id": "jwt", "op": "scan", "roots": scanRootsGuest(), "pattern": jwtShape},
 			check{"id": "pem", "op": "scan", "roots": scanRootsGuest(), "pattern": privateKeyShape()},
 			check{"id": "jwk", "op": "scan", "roots": scanRootsGuest(), "pattern": privateJWKShape},
 			check{"id": "env", "op": "env"},
 		)
-		Expect(res["dir"]).To(Equal("ENOENT"), "the egress token directory %s", codehost.SandboxEgressDir)
-		Expect(res["file"]).To(Equal("ENOENT"), "the egress token file %s", codehost.SandboxEgressToken)
+		Expect(res["dir"]).To(Equal("ENOENT"), "the egress token directory %s", legacyEgressDir)
+		Expect(res["file"]).To(Equal("ENOENT"), "the egress token file %s", legacyEgressToken)
 		for _, id := range []string{"jwt", "pem", "jwk"} {
 			scan := res[id].(map[string]any)
 			Expect(scan["files"]).To(BeNumerically(">", 100), "the %s scan read too few files to mean anything", id)
@@ -460,3 +460,10 @@ func forgedJWT(k actortoken.SubstrateActor) string {
 		k.Atespace, k.Name, k.UID, time.Now().Add(10*time.Minute).Unix()))
 	return header + "." + claims + "." + enc([]byte("koinon_test_not-a-real-signature"))
 }
+
+// The places where koinon-agentd wrote the actor token before the egress layer added it outside the guest
+// (ADR 0120 amendment of 2026-11-26). Nothing may be there now.
+const (
+	legacyEgressDir   = "/tmp/.koinon-egress"
+	legacyEgressToken = legacyEgressDir + "/token.gitconfig"
+)

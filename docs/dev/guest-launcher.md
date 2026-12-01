@@ -21,8 +21,7 @@ koinon-guest-launcher --policy /etc/koinon/guest-launcher/<policy of the tier> -
 ```
 
 `harness.Descriptor.LauncherPrefix(tier)` returns the part before `<EntryScript>`; the driver
-(#1088) prepends it. An unknown tier gets no prefix (the driver must not start the guest). OpenShell
-paths ignore it. The overlay image's ENTRYPOINT is the guest front (`koinon-guest-front -workspace /sandbox`), not the
+(#1088) prepends it. An unknown tier gets no prefix (the driver must not start the guest).  The overlay image's ENTRYPOINT is the guest front (`koinon-guest-front -workspace /sandbox`), not the
 launcher: the guest front is the actor's process and the launcher only ever runs as this prefix.
 
 ```

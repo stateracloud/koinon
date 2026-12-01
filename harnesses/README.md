@@ -25,9 +25,10 @@ For any other harness koinon-agentd repeats the turn with the same policy.
 Every image also ships what `common/` holds, through the `common` build context (`make
 harness-<name>` passes it): `koinon-git-credential`, git's credential helper for
 `https://github.com`, configured in the read-only `/etc/koinon/git/config` and included from
-`/etc/gitconfig`. It prints the GitHub provider's OpenShell placeholder from `$GITHUB_TOKEN`,
-which OpenShell swaps for the installation token on the wire, and stores nothing
-(`connectors/README.md`). For a connection on another host (GitHub Enterprise Server),
+`/etc/gitconfig`. It prints the value of `$GITHUB_TOKEN` (or `$GH_TOKEN`) when one is set and stores nothing. On Substrate
+no actor has such a variable: git reaches the code host through the gateway's egress listener, where the git
+configuration of koinon-agentd sets no helper and sends the actor token placeholder in a header, and the gateway
+attaches the credential (`connectors/README.md`). For a connection on another host (GitHub Enterprise Server),
 koinon-agentd renders the same sections for that host, and `http.sslCAInfo` for its CA bundle,
 into `/sandbox/.koinon/git/config` before every run, which `/etc/gitconfig` also includes; the
 helper then takes `--host HOST[:PORT]`.
@@ -76,8 +77,7 @@ earlier one: no harness daemon, no background job of the agent's that could chan
 between the entry script's checks and the harness reading it. It sweeps again once the run's
 harness has ended, before the run is finished or parked and so while it still holds the agent;
 a fenced worker (taken over, canceled, given up) skips that sweep, and the next run's sweep
-catches what is left. Under OpenShell, PID 1 is the supervisor and the main process its first
-child; under Substrate, PID 1 is `koinon-guest-front` and it is the main process; the contract
+catches what is left. Under Substrate, PID 1 is `koinon-guest-front` and it is the main process; the contract
 suite's Docker stand-in marks its PID 1 as the main process (`KOINON_SANDBOX_STANDIN=1`). Under
 any other PID 1 the sweep ends nothing and the run fails.
 The script needs `/bin/sh`, `grep`, `sleep` and `/proc`, which every harness image has.

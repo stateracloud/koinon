@@ -6,20 +6,15 @@
 # script's helpers (render, has, lacks, ...). The operator image source (imageCache.enabled=false) is in
 # 44-substrate-worker.sh.
 
-isub=(--set execution.driver=substrate --set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
+isub=(--set gateway.model.driver=koinon --set gateway.mcp.driver=koinon --set execution.substrate.controlAddress=api.ate-system.svc:443
 	--set execution.substrate.routerAddress=atenet-router.ate-system.svc:443 --set execution.substrate.tokenAudience=ateapi
-	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev
-	--set sandboxObserver.enabled=false --set sandboxNetworkPolicy.enabled=false --set sandboxLimitRange.enabled=false)
+	--set execution.substrate.allowUnhardened=true --set execution.substrate.defaultTier=dev )
 icache=(--show-only templates/substrate-imagecache.yaml)
 inp=(--show-only templates/substrate-networkpolicy.yaml)
 icfg=(--show-only templates/config.yaml)
 iens=(--show-only templates/ensure-secrets.yaml)
 # idoc <awk regex>: the YAML documents of stdin that match the regex (documents split on ---).
 idoc() { awk -v pat="$1" '/^---$/{ if (buf ~ pat) printf "%s\n---\n", buf; buf=""; next } { buf = buf $0 "\n" } END { if (buf ~ pat) printf "%s", buf }'; }
-
-# Not with the OpenShell driver.
-lacks "no image cache with the openshell driver" 'imagecache'
-lacks "no image cache with the openshell driver (the zot image)" 'project-zot'
 
 # The default render has the cache.
 icdocs=$(render "${isub[@]}" "${icache[@]}")

@@ -4,10 +4,10 @@
 # the harness images with `make harness-*`, and deploys charts/koinon (values: hack/dev/values*.yaml)
 # into the namespace `koinon`. Two profiles, chosen by the kube context:
 #
-#   kind     context kind-koinon-*: images loaded into the node, runc, the fake model server and the
+#   kind     context kind-koinon-*: images pushed to the local registry, the gVisor class, the fake model server and the
 #            fake GitHub. Prerequisites: `make dev-kind-up`. Needs no configuration.
 #   remote   any other context listed in the git-ignored hack/dev/local.yaml (template:
-#            hack/dev/local.example.yaml): your registry, model provider, runtime class and OpenShell.
+#            hack/dev/local.example.yaml): your registry, model provider, runtime class and Substrate.
 #            A maintainer's own lab is one example: keep its profile in the git-ignored local.yaml.
 #
 # `tilt up`, or for example `tilt up -- --harnesses=opencode`. See docs/dev/loop.md.
@@ -15,10 +15,7 @@
 config.define_string('mode', usage='kind or remote; default: from the kube context')
 config.define_string('harnesses', usage='comma-separated harness images to build (default: opencode)')
 config.define_string('platform', usage='linux/amd64 or linux/arm64; default: local.yaml platform (else amd64) on remote, the host on kind')
-config.define_string('openshell-tls-secret', usage='Secret in the openshell namespace holding the client certificate (tls.crt, tls.key, ca.crt); copied into koinon. Empty: no mTLS (default: openshell.clientTLSSecret of local.yaml, else openshell-client-tls)')
-config.define_string('openshell-namespace', usage='namespace of the OpenShell gateway (default: openshell.namespace of local.yaml, else openshell)')
 config.define_string_list('helm-set', usage='extra chart values, key=value (helm --set)')
-config.define_bool('sandbox-policy', usage='render the chart\'s cluster-wide sandbox ValidatingAdmissionPolicies on a remote cluster (default: sandboxPolicy of local.yaml, else off; always on for kind)')
 config.define_bool('web', usage='run the Vite dev server for web/ (default: true)')
 cfg = config.parse()
 
@@ -52,16 +49,13 @@ allow_k8s_contexts([ctx])
 
 NS = 'koinon'
 KIND = mode == 'kind'
-os_cfg = local_cfg.get('openshell', {})
+sub_cfg = local_cfg.get('substrate', {})
 platform = cfg.get('platform', '') or ('linux/' + str(local('go env GOARCH', quiet=True)).strip() if KIND else local_cfg.get('platform', 'linux/amd64'))
 registry = 'localhost:5001' if KIND else local_cfg.get('registry', '')
-if not KIND and not os_cfg.get('address'):
-    fail('%s needs `openshell.address` (the OpenShell gateway, e.g. openshell.openshell.svc:8080)' % LOCAL_FILE)
+if not KIND and not sub_cfg.get('controlAddress'):
+    fail('%s needs `substrate.controlAddress` (the Substrate control plane, e.g. api.ate-system.svc:443)' % LOCAL_FILE)
 if not KIND and not registry:
     fail('%s needs `registry` (the registry and path Tilt pushes images to, e.g. registry.example.com/koinon)' % LOCAL_FILE)
-os_ns = cfg.get('openshell-namespace', os_cfg.get('namespace', 'openshell'))
-os_tls = cfg.get('openshell-tls-secret', os_cfg.get('clientTLSSecret', 'openshell-client-tls'))
-sandbox_policy = KIND or cfg.get('sandbox-policy', local_cfg.get('sandboxPolicy', False))
 harnesses = [f for f in cfg.get('harnesses', 'opencode').split(',') if f]
 ALL_HARNESSES = ['opencode']
 for f in harnesses:
@@ -193,29 +187,19 @@ else:
     sets.append('image.registry=' + registry)
     if local_cfg.get('imagePullSecret'):
         sets.append('imagePullSecrets[0].name=' + local_cfg['imagePullSecret'])
-    sets.append('openshell.address=' + os_cfg['address'])
-    if os_cfg.get('runtimeClassName'):
-        sets.append('openshell.runtimeClassName=' + os_cfg['runtimeClassName'])
+    sets.append('execution.substrate.controlAddress=' + sub_cfg['controlAddress'])
+    for k in ['routerAddress', 'tokenAudience', 'caSecret']:
+        if sub_cfg.get(k):
+            sets.append('execution.substrate.%s=%s' % (k, sub_cfg[k]))
+    if sub_cfg.get('runtimeClassName'):
+        sets.append('execution.runtimeClassName=' + sub_cfg['runtimeClassName'])
     # Extra values files for what the keys above do not cover (network policy, egress hosts, ...).
     values += local_cfg.get('values', [])
-if not sandbox_policy:
-    # The policy's ValidatingAdmissionPolicy bindings are cluster-wide and would also deny writes in
-    # the OpenShell sandbox namespaces the cluster already has.
-    sets.append('sandboxPolicy.enabled=false')
-    # The observer, NetworkPolicy writer and LimitRange writer all need the sandbox policy: the chart
-    # refuses to render any of them without it (ADR 0078, spike 8.15, #76).
-    sets.append('sandboxObserver.enabled=false')
-    sets.append('sandboxNetworkPolicy.enabled=false')
-    sets.append('sandboxLimitRange.enabled=false')
 for f in ALL_HARNESSES:
     if f in harnesses:
         sets.append('harnesses.%s.image.tag=%s' % (f, harness_tags[f]))
     else:
         sets.append('harnesses.%s=null' % f)  # not built, so not offered to agents
-if os_tls:
-    sets.append('openshell.clientTLSSecret=' + os_tls)
-else:
-    sets.append('openshell.insecure=true')  # the chart needs one or the other
 sets += cfg.get('helm-set', [])
 watch_file('charts/koinon')
 for v in values:
@@ -245,19 +229,6 @@ for o in objs:
     if o['kind'] not in ['Deployment', 'Job', 'Service', 'Cluster']:
         config_objs.append('%s:%s' % (o['metadata']['name'], o['kind'].lower()))
 
-cert_dep = []
-if os_tls:
-    # The OpenShell chart generates the client bundle in its own namespace; Koinon mounts a copy.
-    local_resource(
-        'openshell-client-cert',
-        'kubectl --context %s -n %s get secret %s -o json | ' % (ctx, os_ns, os_tls) +
-        "jq --arg ns %s '{apiVersion, kind, type, data, metadata: {name: .metadata.name, namespace: $ns}}' | " % NS +
-        'kubectl --context %s apply -f -' % ctx,
-        resource_deps=['namespace'],
-        labels=['platform'],
-    )
-    cert_dep = ['openshell-client-cert']
-
 # ---- resources ------------------------------------------------------------------------------
 
 # The default org's model provider, declared with a labelled Secret that koinon-api imports (ADR 0056,
@@ -281,9 +252,9 @@ k8s_resource(new_name='postgres', objects=['koinon-pg:cluster'], resource_deps=[
 k8s_resource('koinon-migrate-install', resource_deps=['postgres'], labels=['data'])
 k8s_resource('koinon-preflight', resource_deps=['koinon-config'], labels=['platform'])
 k8s_resource('koinon-gateway', resource_deps=['koinon-config'], labels=['koinon'])
-k8s_resource('koinon-api', port_forwards='8080:8080', resource_deps=['koinon-migrate-install'] + cert_dep, labels=['koinon'])
-k8s_resource('koinon-reconciler', resource_deps=['koinon-migrate-install'] + cert_dep + ['harness-' + f for f in harnesses], labels=['koinon'])
-k8s_resource('koinon-agentd', resource_deps=['koinon-migrate-install'] + cert_dep, labels=['koinon'])
+k8s_resource('koinon-api', port_forwards='8080:8080', resource_deps=['koinon-migrate-install'], labels=['koinon'])
+k8s_resource('koinon-reconciler', resource_deps=['koinon-migrate-install'] + ['harness-' + f for f in harnesses], labels=['koinon'])
+k8s_resource('koinon-agentd', resource_deps=['koinon-migrate-install'], labels=['koinon'])
 
 if cfg.get('web', True):
     local_resource(

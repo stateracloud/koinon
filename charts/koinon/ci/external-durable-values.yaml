@@ -1,10 +1,3 @@
-# SPDX-License-Identifier: Apache-2.0
-# The DBOS runtime on (ADR 0066, 0085): koinon-api gets its pod name as the executor ID and the
-# migrate Job creates the DBOS tables and the executor heartbeat table. No client TLS Secret: the mesh
-# provides mTLS (openshell.insecure).
-openshell:
-  address: openshell.openshell.svc:8080
-  insecure: true
 postgres:
   mode: external
   external:
@@ -19,8 +12,6 @@ gateway:
     driver: koinon
 networkPolicy:
   enabled: false
-sandboxPolicy:
-  enabled: false
 # The KEK guard policy and the reconciler Secret fence are cluster-scoped too (issue #604), so both
 # are off here: this install may not create cluster-scoped objects.
 secrets:
@@ -29,16 +20,6 @@ secrets:
   kek:
     guard:
       enabled: false
-# The observer, NetworkPolicy writer and LimitRange writer need the policy.
-sandboxObserver:
-  enabled: false
-sandboxNetworkPolicy:
-  enabled: false
-sandboxLimitRange:
-  enabled: false
-preflight:
-  seccompProbe:
-    enabled: false
 api:
   durable:
     enabled: true
@@ -63,7 +44,5 @@ harnesses:
 
 # Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
 execution:
-  # Named, not left empty: with openshell.address set an empty driver fails to render (#1093 upgrade guard).
-  driver: substrate
   substrate:
     allowUnhardened: true

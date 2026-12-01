@@ -138,11 +138,11 @@ example "a Go file alone does not run govulncheck" "chartsmoke go scripts tidy" 
 example "documentation" "" 1 docs/design.md
 
 # The `vuln` rule itself (`everything` turns every job on for go.mod and go.sum, so the changes-level tests
-# cannot see a narrowed rule): go.mod and go.sum each trigger it, a nested spike module does not.
+# cannot see a narrowed rule): go.mod and go.sum each trigger it, other files do not.
 for f in go.mod go.sum hack/govulncheck.sh .github/workflows/govulncheck.yml hack/versions.env; do
 	if paths_job_triggers vuln "$f"; then ok; else bad "the vuln rule must match $f"; fi
 done
-for f in hack/spike/approver/go.mod hack/spike/approver/go.sum internal/foo/go.mod docs/go.sum internal/x.go hack/govulncheck-test.sh; do
+for f in internal/foo/go.mod docs/go.sum internal/x.go hack/govulncheck-test.sh; do
 	if paths_job_triggers vuln "$f"; then bad "the vuln rule must not match $f"; else ok; fi
 done
 # The `fuzz` rule (#684): the fuzzed packages and the script, not every Go file.

@@ -16,7 +16,7 @@
 //
 // -expect names the machine prerequisites this run is meant to have (testenv.Required syntax, default
 // "all"). A SKIPPED or PARTIAL suite is incomplete when a requirement it lacks is expected; the
-// others are opt-in targets (e2e, openshell, ...) whose skips are normal here and only listed.
+// others are opt-in targets (e2e, escape, ...) whose skips are normal here and only listed.
 //
 // Exit codes: 1 when any suite is FAIL or NOT RUN; else 3 when any suite is incomplete (an
 // expected requirement was missing, so the run did not prove everything); else 0. A requirement

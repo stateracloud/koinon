@@ -23,7 +23,7 @@ import (
 // into the home before every harness start: the credential helper scoped to that host and, with
 // a CA bundle, http.sslCAInfo. /etc/gitconfig includes the file. The agent can write the home,
 // but nothing in these files is secret, and the credential only ever leaves the sandbox through
-// OpenShell's endpoints for the connection's host.
+// the gateway's egress routes for the connection's host.
 
 // gitScriptMarker names the scripts below, for logs and for tests that fake the sandbox.
 const (
@@ -36,8 +36,7 @@ const writeGitScript = `# ` + gitConfigMarker + `
 umask 077 && mkdir -p "$1" && t=$(mktemp "$1/.git.XXXXXX") && cat > "$t" && rm -rf -- "$2" && mv -f -- "$t" "$2"`
 
 // writeCAScript writes $2 as the sandbox's system roots followed by stdin. http.sslCAInfo
-// replaces git's default trust store, so the roots are taken from SSL_CERT_FILE (where OpenShell
-// may deliver its interception CA) or else the image's bundle; with neither present the script
+// replaces git's default trust store, so the roots are taken from SSL_CERT_FILE or else the image's bundle; with neither present the script
 // fails rather than leave a file holding only the connection's bundle.
 const writeCAScript = `# ` + gitCAMarker + `
 src="${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}"
@@ -128,11 +127,7 @@ func (r *runner) writeGitConfig(ctx context.Context, workspace, sandbox string) 
 	cfg := codehost.GitConfig(h.loc, hasCA)
 	r.egress = r.egressGit(h)
 	if r.egress {
-		egress, err := r.egressGitConfig(ctx, workspace, sandbox, h.loc)
-		if err != nil {
-			return &failure{reason: "git through the Koinon gateway: " + err.Error()}
-		}
-		cfg = append(cfg, egress...)
+		cfg = append(cfg, r.egressGitConfig(h.loc)...)
 	}
 	dir := dirOf(codehost.SandboxGitConfig)
 	_, code, stderr, err := r.sandboxExec(ctx, workspace, sandbox,
