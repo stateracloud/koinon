@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli_test
+package keyset_test
 
 import (
 	"bytes"
@@ -31,7 +31,7 @@ import (
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -58,7 +58,7 @@ func auditMark(ctx context.Context) int64 {
 // intentsSince lists the target IDs of the keys.add.intent events after mark; keyEventsSince leaves them out.
 func intentsSince(ctx context.Context, mark int64) []string {
 	GinkgoHelper()
-	rows, err := pool.Query(ctx, `SELECT target_id FROM install_audit_events WHERE chain_seq > $1 AND action = $2 ORDER BY chain_seq`, mark, keyscli.ActionAddIntent)
+	rows, err := pool.Query(ctx, `SELECT target_id FROM install_audit_events WHERE chain_seq > $1 AND action = $2 ORDER BY chain_seq`, mark, keyset.ActionAddIntent)
 	Expect(err).NotTo(HaveOccurred())
 	defer rows.Close()
 	var out []string
@@ -73,11 +73,11 @@ func intentsSince(ctx context.Context, mark int64) []string {
 
 // saveProbe runs before on every Save, and saves only when it returns nil.
 type saveProbe struct {
-	keyscli.Store
+	keyset.Store
 	before func(ctx context.Context) error
 }
 
-func (p saveProbe) Save(ctx context.Context, ks keyscli.KeySet) error {
+func (p saveProbe) Save(ctx context.Context, ks keyset.KeySet) error {
 	if err := p.before(ctx); err != nil {
 		return err
 	}
@@ -155,15 +155,15 @@ var _ = BeforeEach(func() { kekB, kekC = freshKEK("b"), freshKEK("c") })
 
 // recordLive records the key set load returns as the chain's last state (a start-up observation with
 // no generated Secrets), so the next command or check starts from it.
-func recordLive(ctx context.Context, load keyscli.KeyLoader) {
+func recordLive(ctx context.Context, load keyset.KeyLoader) {
 	GinkgoHelper()
-	_, err := (&keyscli.Auditor{Pool: pool, Authoritative: true}).Observe(ctx, load)
+	_, err := (&keyset.Auditor{Pool: pool, Authoritative: true}).Observe(ctx, load)
 	Expect(err).NotTo(HaveOccurred())
 }
 
 // loaderOf returns a loader of set that hands out copies of its keys: a check clears the keys it loaded.
-func loaderOf(set *keyscli.KeySet) keyscli.KeyLoader {
-	return func(context.Context) (keyscli.KeySet, error) {
+func loaderOf(set *keyset.KeySet) keyset.KeyLoader {
+	return func(context.Context) (keyset.KeySet, error) {
 		c := *set
 		c.Keys = map[string][]byte{}
 		for id, k := range set.Keys {
@@ -175,7 +175,7 @@ func loaderOf(set *keyscli.KeySet) keyscli.KeyLoader {
 
 // observed is the outcome of a start-up check that observeAfterSave started.
 type observed struct {
-	res keyscli.ObserveResult
+	res keyset.ObserveResult
 	err error
 }
 
@@ -193,14 +193,14 @@ func advisoryWaiting(ctx context.Context) bool {
 // event. The check loads the key set with load from a mirror of kube's Secrets (the fake clientset
 // holds its lock while a reactor runs, so the check cannot read kube itself then). Its outcome arrives
 // on the returned channel.
-func observeAfterSave(ctx context.Context, kube *fake.Clientset, load func(kubernetes.Interface) keyscli.KeyLoader) <-chan observed {
+func observeAfterSave(ctx context.Context, kube *fake.Clientset, load func(kubernetes.Interface) keyset.KeyLoader) <-chan observed {
 	GinkgoHelper()
 	return observeAfter(ctx, kube, "update", load)
 }
 
 // observeAfter is observeAfterSave for the first Secret write of verb ("update", or "create" for the
 // Job's creation of the KEK Secret).
-func observeAfter(ctx context.Context, kube *fake.Clientset, verb string, load func(kubernetes.Interface) keyscli.KeyLoader) <-chan observed {
+func observeAfter(ctx context.Context, kube *fake.Clientset, verb string, load func(kubernetes.Interface) keyset.KeyLoader) <-chan observed {
 	GinkgoHelper()
 	write := func(t k8stesting.ObjectTracker, action k8stesting.Action, obj runtime.Object) error {
 		if verb == "create" {
@@ -238,7 +238,7 @@ func observeAfter(ctx context.Context, kube *fake.Clientset, verb string, load f
 			}
 			go func() {
 				defer GinkgoRecover()
-				res, err := (&keyscli.Auditor{Pool: pool, Authoritative: true}).Observe(ctx, load(mirror))
+				res, err := (&keyset.Auditor{Pool: pool, Authoritative: true}).Observe(ctx, load(mirror))
 				checked <- observed{res: res, err: err}
 			}()
 			Eventually(func() bool { return len(checked) > 0 || advisoryWaiting(ctx) }).Should(BeTrue())
@@ -251,8 +251,8 @@ func observeAfter(ctx context.Context, kube *fake.Clientset, verb string, load f
 var _ = Describe("key events in the install audit chain", func() {
 	var (
 		kube *fake.Clientset
-		ks   keyscli.KubeStore
-		tool *keyscli.Tool
+		ks   keyset.KubeStore
+		tool *keyset.Tool
 		out  *bytes.Buffer
 		now  time.Time
 		org  pgtype.UUID
@@ -260,7 +260,7 @@ var _ = Describe("key events in the install audit chain", func() {
 	)
 	const first = "kek-20260101-aaaa"
 
-	newKeySet := func(ctx SpecContext) keyscli.KeySet {
+	newKeySet := func(ctx SpecContext) keyset.KeySet {
 		GinkgoHelper()
 		set, err := ks.Load(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -292,9 +292,9 @@ var _ = Describe("key events in the install audit chain", func() {
 			Data:       map[string][]byte{first: secretstore.EncodeKey(raw), "active": []byte(first)},
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		ks = keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
+		ks = keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
 		out = &bytes.Buffer{}
-		tool = &keyscli.Tool{Pool: pool, Store: ks, Out: out, Now: func() time.Time { return now }}
+		tool = &keyset.Tool{Pool: pool, Store: ks, Out: out, Now: func() time.Time { return now }}
 		org, user, _ = pgtest.NewOrg(ctx, pool)
 		// The chain's last state is whatever an earlier spec left: record this Secret as it is, so a
 		// command's "before" is not preceded by a keys.observed that only reflects the leftovers.
@@ -310,7 +310,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			Expect(tool.Retire(ctx, first)).To(Succeed())
 
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionAdd, keyscli.ActionActivate, keyscli.ActionRetire}))
+			Expect(actions(es)).To(Equal([]string{keyset.ActionAdd, keyset.ActionActivate, keyset.ActionRetire}))
 			for i, cmd := range []string{"add", "activate", "retire"} {
 				Expect(es[i].ActorKind).To(Equal("cli"))
 				Expect(es[i].ActorID).To(Equal("keys " + cmd))
@@ -349,7 +349,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			Expect(tool.Import(ctx)).To(Succeed())
 
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionImport}))
+			Expect(actions(es)).To(Equal([]string{keyset.ActionImport}))
 			Expect(es[0].ActorKind).To(Equal("cli"))
 			Expect(es[0].ActorID).To(Equal("keys import"))
 			Expect(kekIDs(section(es[0], "before"))).To(Equal([]string{first}))
@@ -372,9 +372,9 @@ var _ = Describe("key events in the install audit chain", func() {
 			Expect(tool.Import(ctx)).To(Succeed())
 
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(ContainElement(keyscli.ActionImport))
+			Expect(actions(es)).To(ContainElement(keyset.ActionImport))
 			imp := es[len(es)-1]
-			Expect(imp.Action).To(Equal(keyscli.ActionImport))
+			Expect(imp.Action).To(Equal(keyset.ActionImport))
 			Expect(imp.ActorID).To(Equal("keys import"))
 			Expect(kekIDs(section(imp, "before"))).To(BeEmpty())
 			Expect(kekIDs(section(imp, "after"))).To(Equal([]string{"kek-20261001-crea"}))
@@ -417,13 +417,13 @@ var _ = Describe("key events in the install audit chain", func() {
 		})
 
 		It("fails closed on add when the audit write fails: no Secret change, no unrecorded ID", func(ctx SpecContext) {
-			tool.Audit = &keyscli.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return errors.New("koinon_test database down") }}
+			tool.Audit = &keyset.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return errors.New("koinon_test database down") }}
 			tool.AuditOptional = true
 			err := tool.Add(ctx, kekB)
 			Expect(err).To(MatchError(ContainSubstring("the KEK was not added")))
-			Expect(errors.Is(err, keyscli.ErrNotAudited)).To(BeFalse())
+			Expect(errors.Is(err, keyset.ErrNotAudited)).To(BeFalse())
 			Expect(newKeySet(ctx).Keys).NotTo(HaveKey(kekB), "no Secret was saved")
-			seen, err := keyscli.RecordedID(ctx, pool, kekB)
+			seen, err := keyset.RecordedID(ctx, pool, kekB)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(seen).To(BeFalse())
 		})
@@ -433,7 +433,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			var recordedAtSave bool
 			tool.Store = saveProbe{Store: tool.Store, before: func(ctx context.Context) error {
 				var err error
-				recordedAtSave, err = keyscli.RecordedID(ctx, pool, kekB)
+				recordedAtSave, err = keyset.RecordedID(ctx, pool, kekB)
 				Expect(err).NotTo(HaveOccurred())
 				return errors.New("koinon_test save refused")
 			}}
@@ -447,10 +447,10 @@ var _ = Describe("key events in the install audit chain", func() {
 		It("frees the ID when the Save failed before it wrote the Secret, so the same add succeeds", func(ctx SpecContext) {
 			mark := auditMark(ctx)
 			tool.Store = saveProbe{Store: tool.Store, before: func(context.Context) error {
-				return fmt.Errorf("koinon_test kms refused: %w", keyscli.ErrNotSaved)
+				return fmt.Errorf("koinon_test kms refused: %w", keyset.ErrNotSaved)
 			}}
 			Expect(tool.Add(ctx, kekB)).To(MatchError(ContainSubstring("the ID " + kekB + " is free")))
-			seen, err := keyscli.RecordedID(ctx, pool, kekB)
+			seen, err := keyset.RecordedID(ctx, pool, kekB)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(seen).To(BeFalse())
 			Expect(intentsSince(ctx, mark)).To(Equal([]string{kekB}), "the intent stays in the chain, followed by its abort")
@@ -462,18 +462,18 @@ var _ = Describe("key events in the install audit chain", func() {
 
 		It("keeps the ID spent when one abort meets two intents, or when the abort cannot be written", func(ctx SpecContext) {
 			write := func(action string) {
-				Expect((&keyscli.Auditor{Pool: pool}).Record(ctx, keyscli.Event{Command: "add", Action: action, TargetKind: "kek", TargetID: kekB})).To(Succeed())
+				Expect((&keyset.Auditor{Pool: pool}).Record(ctx, keyset.Event{Command: "add", Action: action, TargetKind: "kek", TargetID: kekB})).To(Succeed())
 			}
-			write(keyscli.ActionAddIntent)
-			write(keyscli.ActionAddIntent)
-			write(keyscli.ActionAddAborted)
-			seen, err := keyscli.RecordedID(ctx, pool, kekB)
+			write(keyset.ActionAddIntent)
+			write(keyset.ActionAddIntent)
+			write(keyset.ActionAddAborted)
+			seen, err := keyset.RecordedID(ctx, pool, kekB)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(seen).To(BeTrue(), "an abort undoes one intent only")
 
-			tool.Store = saveProbe{Store: tool.Store, before: func(context.Context) error { return keyscli.ErrNotSaved }}
-			tool.Audit = &keyscli.Auditor{Pool: pool, Write: func(_ context.Context, e audit.InstallEvent) error {
-				if e.Action == keyscli.ActionAddAborted {
+			tool.Store = saveProbe{Store: tool.Store, before: func(context.Context) error { return keyset.ErrNotSaved }}
+			tool.Audit = &keyset.Auditor{Pool: pool, Write: func(_ context.Context, e audit.InstallEvent) error {
+				if e.Action == keyset.ActionAddAborted {
 					return errors.New("koinon_test database down")
 				}
 				_, err := audit.InTx(ctx, pool, func(_ *store.Queries, b audit.Batch) error {
@@ -483,21 +483,21 @@ var _ = Describe("key events in the install audit chain", func() {
 				return err
 			}}
 			Expect(tool.Add(ctx, "kek-20261023-abrt")).To(MatchError(ContainSubstring("stays spent: pick a new ID")))
-			seen, err = keyscli.RecordedID(ctx, pool, "kek-20261023-abrt")
+			seen, err = keyset.RecordedID(ctx, pool, "kek-20261023-abrt")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(seen).To(BeTrue())
 		})
 
 		It("keeps the change and says so when only the add event cannot be written", func(ctx SpecContext) {
 			var n int
-			tool.Audit = &keyscli.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error {
+			tool.Audit = &keyset.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error {
 				n++
 				if n == 1 {
 					return nil // the intent
 				}
 				return errors.New("koinon_test database down")
 			}}
-			Expect(tool.Add(ctx, kekB)).To(MatchError(keyscli.ErrNotAudited))
+			Expect(tool.Add(ctx, kekB)).To(MatchError(keyset.ErrNotAudited))
 			Expect(newKeySet(ctx).Keys).To(HaveKey(kekB), "the change stands")
 		})
 
@@ -505,7 +505,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			func(ctx SpecContext, prepare, run func(ctx SpecContext) error, want string) {
 				Expect(prepare(ctx)).To(Succeed())
 				mark := auditMark(ctx)
-				checked := observeAfterSave(ctx, kube, func(c kubernetes.Interface) keyscli.KeyLoader {
+				checked := observeAfterSave(ctx, kube, func(c kubernetes.Interface) keyset.KeyLoader {
 					m := ks
 					m.Client = c
 					return m.Load
@@ -520,11 +520,11 @@ var _ = Describe("key events in the install audit chain", func() {
 			Entry("add",
 				func(SpecContext) error { return nil },
 				func(ctx SpecContext) error { return tool.Add(ctx, kekB) },
-				keyscli.ActionAdd),
+				keyset.ActionAdd),
 			Entry("activate",
 				func(ctx SpecContext) error { return tool.Add(ctx, kekB) },
 				func(ctx SpecContext) error { return tool.Activate(ctx, kekB) },
-				keyscli.ActionActivate),
+				keyset.ActionActivate),
 			Entry("retire",
 				func(ctx SpecContext) error {
 					if err := tool.Add(ctx, kekB); err != nil {
@@ -537,7 +537,7 @@ var _ = Describe("key events in the install audit chain", func() {
 					return nil
 				},
 				func(ctx SpecContext) error { return tool.Retire(ctx, first) },
-				keyscli.ActionRetire),
+				keyset.ActionRetire),
 		)
 	})
 
@@ -570,10 +570,10 @@ var _ = Describe("key events in the install audit chain", func() {
 			mark := auditMark(ctx)
 			err = tool.Rewrap(ctx)
 			Expect(err).To(HaveOccurred(), "the failed row is reported")
-			Expect(errors.Is(err, keyscli.ErrNotAudited)).To(BeFalse())
+			Expect(errors.Is(err, keyset.ErrNotAudited)).To(BeFalse())
 
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionRewrap}))
+			Expect(actions(es)).To(Equal([]string{keyset.ActionRewrap}))
 			e := es[0]
 			Expect(e.ActorKind).To(Equal("cli"))
 			Expect(e.ActorID).To(Equal("keys rewrap"))
@@ -590,7 +590,7 @@ var _ = Describe("key events in the install audit chain", func() {
 		// Issue #706: rewrap and new-repositories read the active KEK, then work for a long time. Without
 		// the key events' lock an activate in between leaves the run on a KEK that is no longer active.
 		It("rewrap waits for a key command that holds the key events' lock", func(ctx SpecContext) {
-			a := &keyscli.Auditor{Pool: pool}
+			a := &keyset.Auditor{Pool: pool}
 			c, _, err := a.Baseline(ctx, ks.Load, "activate")
 			Expect(err).NotTo(HaveOccurred())
 
@@ -635,10 +635,10 @@ var _ = Describe("key events in the install audit chain", func() {
 			es := keyEventsSince(ctx, mark)
 			Expect(actions(es)).To(HaveLen(2))
 			rewrapAt, activeBefore := 0, kekB
-			if es[0].Action == keyscli.ActionActivate {
+			if es[0].Action == keyset.ActionActivate {
 				rewrapAt, activeBefore = 1, kekC
 			}
-			Expect(es[rewrapAt].Action).To(Equal(keyscli.ActionRewrap))
+			Expect(es[rewrapAt].Action).To(Equal(keyset.ActionRewrap))
 			Expect(section(es[rewrapAt], "after")["active"]).To(Equal(activeBefore))
 			Expect(section(es[rewrapAt], "after")["kek_usage"]).To(Equal(map[string]any{activeBefore: float64(4)}))
 		})
@@ -649,9 +649,9 @@ var _ = Describe("key events in the install audit chain", func() {
 			mark := auditMark(ctx)
 			err := run(ctx)
 			Expect(err).To(HaveOccurred(), "the failed rows are reported")
-			Expect(errors.Is(err, keyscli.ErrNotAudited)).To(BeFalse())
+			Expect(errors.Is(err, keyset.ErrNotAudited)).To(BeFalse())
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionRewrap}))
+			Expect(actions(es)).To(Equal([]string{keyset.ActionRewrap}))
 			noKeyMaterial(ctx, es)
 			return section(es[0], "after")
 		}
@@ -696,8 +696,8 @@ var _ = Describe("key events in the install audit chain", func() {
 			// After the count and before the loop, the second column (providers.cost_api_key) goes away: its
 			// rows cannot be listed. The first column's rows are done; the remaining columns are not tried.
 			tool.RecordStarted = true
-			tool.Audit = &keyscli.Auditor{Pool: pool, Write: func(ctx context.Context, e audit.InstallEvent) error {
-				if e.Action == keyscli.ActionRewrap+keyscli.StartedSuffix {
+			tool.Audit = &keyset.Auditor{Pool: pool, Write: func(ctx context.Context, e audit.InstallEvent) error {
+				if e.Action == keyset.ActionRewrap+keyset.StartedSuffix {
 					_, err := pool.Exec(ctx, `ALTER TABLE providers RENAME COLUMN cost_api_key TO koinon_test_gone`)
 					Expect(err).NotTo(HaveOccurred())
 					DeferCleanup(func(ctx SpecContext) {
@@ -710,7 +710,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			mark := auditMark(ctx)
 			Expect(tool.Rewrap(ctx)).To(HaveOccurred())
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionRewrap + keyscli.StartedSuffix, keyscli.ActionRewrap}))
+			Expect(actions(es)).To(Equal([]string{keyset.ActionRewrap + keyset.StartedSuffix, keyset.ActionRewrap}))
 			after := section(es[1], "after")
 			Expect(after["failures"]).To(Equal(map[string]any{"database": float64(1)}))
 			Expect(after["failed"]).To(BeEquivalentTo(1))
@@ -731,7 +731,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			tool.RecordStarted = true
 			Expect(tool.Rewrap(ctx)).To(Succeed())
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionRewrap + keyscli.StartedSuffix, keyscli.ActionRewrap}))
+			Expect(actions(es)).To(Equal([]string{keyset.ActionRewrap + keyset.StartedSuffix, keyset.ActionRewrap}))
 			Expect(section(es[0], "after")["rows"]).To(BeEquivalentTo(4))
 			Expect(section(es[1], "after")["done"]).To(BeEquivalentTo(4))
 		})
@@ -750,14 +750,14 @@ var _ = Describe("key events in the install audit chain", func() {
 				Expect(section(closing, "after")["failed"]).To(BeEquivalentTo(4))
 				noKeyMaterial(ctx, es)
 			},
-			Entry("without --record-started", false, []string{keyscli.ActionRewrap}),
-			Entry("with --record-started", true, []string{keyscli.ActionRewrap + keyscli.StartedSuffix, keyscli.ActionRewrap}),
+			Entry("without --record-started", false, []string{keyset.ActionRewrap}),
+			Entry("with --record-started", true, []string{keyset.ActionRewrap + keyset.StartedSuffix, keyset.ActionRewrap}),
 		)
 
 		It("writes the closing event of a run whose rows were all done between the count and the loop", func(ctx SpecContext) {
 			tool.RecordStarted = true
-			tool.Audit = &keyscli.Auditor{Pool: pool, Write: func(ctx context.Context, e audit.InstallEvent) error {
-				if e.Action == keyscli.ActionRewrap+keyscli.StartedSuffix {
+			tool.Audit = &keyset.Auditor{Pool: pool, Write: func(ctx context.Context, e audit.InstallEvent) error {
+				if e.Action == keyset.ActionRewrap+keyset.StartedSuffix {
 					// Out of band, after the count and before the loop: the pending rows are rewrapped.
 					// Not through another Rewrap: it would wait for the lock this run holds.
 					_, err := pool.Exec(ctx, `UPDATE providers SET api_key = jsonb_set(api_key, '{kek_id}', to_jsonb($1::text))`, kekB)
@@ -769,7 +769,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			Expect(tool.Rewrap(ctx)).To(Succeed())
 			Expect(out.String()).To(ContainSubstring("0 value(s) rewrapped"))
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionRewrap + keyscli.StartedSuffix, keyscli.ActionRewrap}), "the .started never stays open")
+			Expect(actions(es)).To(Equal([]string{keyset.ActionRewrap + keyset.StartedSuffix, keyset.ActionRewrap}), "the .started never stays open")
 			Expect(section(es[1], "after")["done"]).To(BeEquivalentTo(0))
 			Expect(section(es[1], "after")["failed"]).To(BeEquivalentTo(0))
 		})
@@ -778,7 +778,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			mark := auditMark(ctx)
 			Expect(tool.Reencrypt(ctx)).To(Succeed())
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionReencrypt}))
+			Expect(actions(es)).To(Equal([]string{keyset.ActionReencrypt}))
 			Expect(es[0].ActorID).To(Equal("keys reencrypt"))
 			Expect(section(es[0], "after")["done"]).To(BeEquivalentTo(4))
 			Expect(section(es[0], "after")["failed"]).To(BeEquivalentTo(0))
@@ -788,16 +788,16 @@ var _ = Describe("key events in the install audit chain", func() {
 
 	Describe("the start-up check (Observe)", func() {
 		var (
-			generated []keyscli.GeneratedSecret
-			observer  *keyscli.Auditor
-			set       keyscli.KeySet
+			generated []keyset.GeneratedSecret
+			observer  *keyset.Auditor
+			set       keyset.KeySet
 		)
 		kek := func(seed string) []byte {
 			k := make([]byte, secretstore.KeySize)
 			copy(k, "koinon_test_not-a-real-kek-"+seed)
 			return k
 		}
-		observe := func(ctx SpecContext) (keyscli.ObserveResult, []keyEvent) {
+		observe := func(ctx SpecContext) (keyset.ObserveResult, []keyEvent) {
 			GinkgoHelper()
 			mark := auditMark(ctx)
 			res, err := observer.Observe(ctx, loaderOf(&set))
@@ -805,7 +805,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			es := keyEventsSince(ctx, mark)
 			if res.Wrote {
 				Expect(es).To(HaveLen(1))
-				Expect(es[0].Action).To(Equal(keyscli.ActionObserved))
+				Expect(es[0].Action).To(Equal(keyset.ActionObserved))
 				Expect(es[0].ActorKind).To(Equal("system"))
 				Expect(es[0].ActorID).To(Equal("koinon-api:startup"))
 			} else {
@@ -815,9 +815,9 @@ var _ = Describe("key events in the install audit chain", func() {
 		}
 
 		BeforeEach(func(ctx SpecContext) {
-			generated = []keyscli.GeneratedSecret{{SecretName: "koinon-session", UID: "uid-1", CreatedAt: "2026-10-01T00:00:00Z"}}
-			observer = &keyscli.Auditor{Pool: pool, Authoritative: true, Generated: func(context.Context) ([]keyscli.GeneratedSecret, error) { return generated, nil }}
-			set = keyscli.KeySet{Keys: map[string][]byte{first: kek("aaaa")}, Active: first}
+			generated = []keyset.GeneratedSecret{{SecretName: "koinon-session", UID: "uid-1", CreatedAt: "2026-10-01T00:00:00Z"}}
+			observer = &keyset.Auditor{Pool: pool, Authoritative: true, Generated: func(context.Context) ([]keyset.GeneratedSecret, error) { return generated, nil }}
+			set = keyset.KeySet{Keys: map[string][]byte{first: kek("aaaa")}, Active: first}
 			observe(ctx) // the baseline: whatever earlier specs recorded, this is the last state now
 		})
 
@@ -872,7 +872,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			Expect(res.Wrote).To(BeTrue())
 			Expect(section(es[0], "after")["generated"]).To(ConsistOf(map[string]any{"secret_name": "koinon-session", "uid": "uid-2", "created_at": "2026-11-01T00:00:00Z"}))
 
-			generated = append(generated, keyscli.GeneratedSecret{SecretName: "koinon-saved-work", UID: "uid-3", CreatedAt: "2026-11-01T00:00:00Z"})
+			generated = append(generated, keyset.GeneratedSecret{SecretName: "koinon-saved-work", UID: "uid-3", CreatedAt: "2026-11-01T00:00:00Z"})
 			res, _ = observe(ctx)
 			Expect(res.Wrote).To(BeTrue())
 			res, _ = observe(ctx)
@@ -881,8 +881,8 @@ var _ = Describe("key events in the install audit chain", func() {
 
 		It("sees a KEK that no command made (an existing Secret, or the ensure-secrets Job) as keys.observed", func(ctx SpecContext) {
 			// The baseline above recorded the first KEK: this one was never written by a command, only found.
-			set = keyscli.KeySet{Keys: map[string][]byte{"kek-20260601-eeee": kek("eeee")}, Active: "kek-20260601-eeee"}
-			generated = append(generated, keyscli.GeneratedSecret{SecretName: "koinon-kek", UID: "uid-kek", CreatedAt: "2026-06-01T00:00:00Z"})
+			set = keyset.KeySet{Keys: map[string][]byte{"kek-20260601-eeee": kek("eeee")}, Active: "kek-20260601-eeee"}
+			generated = append(generated, keyset.GeneratedSecret{SecretName: "koinon-kek", UID: "uid-kek", CreatedAt: "2026-06-01T00:00:00Z"})
 			res, es := observe(ctx)
 			Expect(res.Wrote).To(BeTrue())
 			Expect(kekIDs(section(es[0], "after"))).To(Equal([]string{"kek-20260601-eeee"}))
@@ -891,10 +891,10 @@ var _ = Describe("key events in the install audit chain", func() {
 
 		It("catches an activate and a retire whose event was not written", func(ctx SpecContext) {
 			Expect(tool.Add(ctx, kekB)).To(Succeed())
-			tool.Audit = &keyscli.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return errors.New("koinon_test database down") }}
-			Expect(tool.Activate(ctx, kekB)).To(MatchError(keyscli.ErrNotAudited))
+			tool.Audit = &keyset.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return errors.New("koinon_test database down") }}
+			Expect(tool.Activate(ctx, kekB)).To(MatchError(keyset.ErrNotAudited))
 			now = now.Add(6 * time.Minute)
-			Expect(tool.Retire(ctx, first)).To(MatchError(keyscli.ErrNotAudited))
+			Expect(tool.Retire(ctx, first)).To(MatchError(keyset.ErrNotAudited))
 
 			set = newKeySet(ctx)
 			generated = nil
@@ -911,14 +911,14 @@ var _ = Describe("key events in the install audit chain", func() {
 
 		It("keeps an activation whose event was lost: the next command records it as keys.observed before its own event", func(ctx SpecContext) {
 			Expect(tool.Add(ctx, kekB)).To(Succeed())
-			tool.Audit = &keyscli.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return errors.New("koinon_test database down") }}
-			Expect(tool.Activate(ctx, kekB)).To(MatchError(keyscli.ErrNotAudited))
+			tool.Audit = &keyset.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return errors.New("koinon_test database down") }}
+			Expect(tool.Activate(ctx, kekB)).To(MatchError(keyset.ErrNotAudited))
 			tool.Audit = nil
 
 			mark := auditMark(ctx)
 			Expect(tool.Add(ctx, kekC)).To(Succeed())
 			es := keyEventsSince(ctx, mark)
-			Expect(actions(es)).To(Equal([]string{keyscli.ActionObserved, keyscli.ActionAdd}))
+			Expect(actions(es)).To(Equal([]string{keyset.ActionObserved, keyset.ActionAdd}))
 			observed, add := es[0], es[1]
 			Expect(observed.ActorKind).To(Equal("cli"), "the command that found the gap writes it")
 			Expect(observed.ActorID).To(Equal("keys add"))
@@ -943,7 +943,7 @@ var _ = Describe("key events in the install audit chain", func() {
 			loaded := make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
-				_, err := observer.Observe(ctx, func(ctx context.Context) (keyscli.KeySet, error) {
+				_, err := observer.Observe(ctx, func(ctx context.Context) (keyset.KeySet, error) {
 					close(loaded)
 					return ks.Load(ctx)
 				})
@@ -956,12 +956,12 @@ var _ = Describe("key events in the install audit chain", func() {
 			added := newKeySet(ctx)
 			added.Keys[kekB] = kek("bbbb")
 			Expect(ks.Save(ctx, added)).To(Succeed())
-			recorder := &keyscli.Auditor{Pool: pool, Authoritative: true, Generated: observer.Generated}
+			recorder := &keyset.Auditor{Pool: pool, Authoritative: true, Generated: observer.Generated}
 			prevState, err := recorder.Snapshot(ctx, before)
 			Expect(err).NotTo(HaveOccurred())
 			afterState, err := recorder.After(ctx, newKeySet(ctx), prevState)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(recorder.Record(ctx, keyscli.Event{Command: "add", Action: keyscli.ActionAdd, TargetKind: "kek", TargetID: kekB, Before: prevState, After: afterState})).To(Succeed())
+			Expect(recorder.Record(ctx, keyset.Event{Command: "add", Action: keyset.ActionAdd, TargetKind: "kek", TargetID: kekB, Before: prevState, After: afterState})).To(Succeed())
 
 			mark := auditMark(ctx)
 			Expect(lock.Rollback(ctx)).To(Succeed())
@@ -988,7 +988,7 @@ var _ = Describe("key events in the install audit chain", func() {
 })
 
 // noKeyMaterial2 fails when an event carries a key of set.
-func noKeyMaterial2(es []keyEvent, set keyscli.KeySet) {
+func noKeyMaterial2(es []keyEvent, set keyset.KeySet) {
 	GinkgoHelper()
 	for id, k := range set.Keys {
 		for _, form := range []string{string(secretstore.EncodeKey(k)), base64.StdEncoding.EncodeToString(k), string(k)} {
@@ -1011,21 +1011,21 @@ var _ = Describe("key-admin Job events", func() {
 		out    *bytes.Buffer
 		marker *memMarker
 	)
-	job := func(create bool, add string) keyscli.KeyAdmin {
-		return keyscli.KeyAdmin{
-			Store:  keyscli.KubeStore{Client: kube, Namespace: jobNS, Name: secret, Wrappers: admin},
+	job := func(create bool, add string) keyset.KeyAdmin {
+		return keyset.KeyAdmin{
+			Store:  keyset.KubeStore{Client: kube, Namespace: jobNS, Name: secret, Wrappers: admin},
 			Create: create, AddID: add, Out: out, Marker: marker,
 			Now:       func() time.Time { return time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC) },
 			HasValues: func(context.Context) (bool, error) { return false, nil },
-			UsedID:    func(ctx context.Context, id string) (bool, error) { return keyscli.AddableID(ctx, pool, id) },
-			Audit: &keyscli.Auditor{Pool: pool, Actor: keyscli.ActorKeyAdmin, Generated: func(context.Context) ([]keyscli.GeneratedSecret, error) {
+			UsedID:    func(ctx context.Context, id string) (bool, error) { return keyset.AddableID(ctx, pool, id) },
+			Audit: &keyset.Auditor{Pool: pool, Actor: keyset.ActorKeyAdmin, Generated: func(context.Context) ([]keyset.GeneratedSecret, error) {
 				return nil, nil
 			}},
 		}
 	}
 
-	jobStore := func() keyscli.KubeStore {
-		return keyscli.KubeStore{Client: kube, Namespace: jobNS, Name: secret, Wrappers: admin}
+	jobStore := func() keyset.KubeStore {
+		return keyset.KubeStore{Client: kube, Namespace: jobNS, Name: secret, Wrappers: admin}
 	}
 
 	jobStoreKeys := func(ctx context.Context) map[string][]byte {
@@ -1045,7 +1045,7 @@ var _ = Describe("key-admin Job events", func() {
 		admin = admin.WithInstallID(secretstore.StaticInstallID(secretstoretest.InstallA))
 		out = &bytes.Buffer{}
 		// The chain's last state is whatever an earlier spec left; these specs start from no Secret.
-		recordLive(ctx, func(context.Context) (keyscli.KeySet, error) { return keyscli.KeySet{}, nil })
+		recordLive(ctx, func(context.Context) (keyset.KeySet, error) { return keyset.KeySet{}, nil })
 	})
 
 	It("frees the KEK ID when the KMS refuses to wrap it, so the same --add-key retry succeeds", func(ctx SpecContext) {
@@ -1054,16 +1054,16 @@ var _ = Describe("key-admin Job events", func() {
 		kms.DecryptOnly.Store(true)
 		err := job(true, kekB).Run(ctx)
 		Expect(err).To(MatchError(ContainSubstring("the ID " + kekB + " is free")))
-		Expect(err).To(MatchError(keyscli.ErrNotSaved))
+		Expect(err).To(MatchError(keyset.ErrNotSaved))
 		Expect(jobStoreKeys(ctx)).NotTo(HaveKey(kekB), "the Secret is unchanged")
-		seen, err := keyscli.RecordedID(ctx, pool, kekB)
+		seen, err := keyset.RecordedID(ctx, pool, kekB)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(seen).To(BeFalse(), "the intent was aborted")
 
 		kms.DecryptOnly.Store(false)
 		Expect(job(true, kekB).Run(ctx)).To(Succeed())
 		Expect(jobStoreKeys(ctx)).To(HaveKey(kekB))
-		Expect(actions(keyEventsSince(ctx, mark))).To(Equal([]string{keyscli.ActionAdd}))
+		Expect(actions(keyEventsSince(ctx, mark))).To(Equal([]string{keyset.ActionAdd}))
 	})
 
 	It("keeps the ID spent when the Secret update fails after it may have written", func(ctx SpecContext) {
@@ -1072,7 +1072,7 @@ var _ = Describe("key-admin Job events", func() {
 			return true, nil, errors.New("koinon_test update refused")
 		})
 		Expect(job(true, kekB).Run(ctx)).To(MatchError(ContainSubstring("update refused")))
-		seen, err := keyscli.RecordedID(ctx, pool, kekB)
+		seen, err := keyset.RecordedID(ctx, pool, kekB)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(seen).To(BeTrue(), "the write may have landed, so the ID stays spent")
 	})
@@ -1081,7 +1081,7 @@ var _ = Describe("key-admin Job events", func() {
 		mark := auditMark(ctx)
 		Expect(job(true, "").Run(ctx)).To(Succeed())
 		es := keyEventsSince(ctx, mark)
-		Expect(actions(es)).To(Equal([]string{keyscli.ActionSecretCreated}))
+		Expect(actions(es)).To(Equal([]string{keyset.ActionSecretCreated}))
 		Expect(es[0].ActorKind).To(Equal("system"))
 		Expect(es[0].ActorID).To(Equal("koinon-api:key-admin"))
 		Expect(es[0].TargetKind).To(Equal("secret"))
@@ -1091,7 +1091,7 @@ var _ = Describe("key-admin Job events", func() {
 		mark = auditMark(ctx)
 		Expect(job(true, kekB).Run(ctx)).To(Succeed())
 		es = keyEventsSince(ctx, mark)
-		Expect(actions(es)).To(Equal([]string{keyscli.ActionAdd}))
+		Expect(actions(es)).To(Equal([]string{keyset.ActionAdd}))
 		Expect(es[0].ActorID).To(Equal("koinon-api:key-admin"))
 		Expect(es[0].TargetID).To(Equal(kekB))
 		Expect(kekIDs(section(es[0], "after"))).To(HaveLen(2))
@@ -1102,7 +1102,7 @@ var _ = Describe("key-admin Job events", func() {
 		Expect(keyEventsSince(ctx, mark)).To(BeEmpty())
 
 		By("the start-up check finds the key set as the Job recorded it, and writes nothing")
-		res, err := (&keyscli.Auditor{Pool: pool, Authoritative: true}).Observe(ctx, jobStore().Load)
+		res, err := (&keyset.Auditor{Pool: pool, Authoritative: true}).Observe(ctx, jobStore().Load)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Wrote).To(BeFalse())
 		Expect(keyEventsSince(ctx, mark)).To(BeEmpty())
@@ -1110,13 +1110,13 @@ var _ = Describe("key-admin Job events", func() {
 
 	It("holds the lock from the Secret's creation to its event, so a start-up check in between records nothing", func(ctx SpecContext) {
 		mark := auditMark(ctx)
-		checked := observeAfter(ctx, kube, "create", func(c kubernetes.Interface) keyscli.KeyLoader {
+		checked := observeAfter(ctx, kube, "create", func(c kubernetes.Interface) keyset.KeyLoader {
 			m := jobStore()
 			m.Client = c
-			return func(ctx context.Context) (keyscli.KeySet, error) {
+			return func(ctx context.Context) (keyset.KeySet, error) {
 				ks, err := m.Load(ctx)
 				if apierrors.IsNotFound(err) {
-					return keyscli.KeySet{}, nil
+					return keyset.KeySet{}, nil
 				}
 				return ks, err
 			}
@@ -1126,13 +1126,13 @@ var _ = Describe("key-admin Job events", func() {
 		Eventually(checked).Should(Receive(&o))
 		Expect(o.err).NotTo(HaveOccurred())
 		Expect(o.res.Wrote).To(BeFalse(), "the check found the creation recorded")
-		Expect(actions(keyEventsSince(ctx, mark))).To(Equal([]string{keyscli.ActionSecretCreated}))
+		Expect(actions(keyEventsSince(ctx, mark))).To(Equal([]string{keyset.ActionSecretCreated}))
 	})
 
 	It("holds the lock from the added KEK's Secret update to its event", func(ctx SpecContext) {
 		Expect(job(true, "").Run(ctx)).To(Succeed())
 		mark := auditMark(ctx)
-		checked := observeAfterSave(ctx, kube, func(c kubernetes.Interface) keyscli.KeyLoader {
+		checked := observeAfterSave(ctx, kube, func(c kubernetes.Interface) keyset.KeyLoader {
 			m := jobStore()
 			m.Client = c
 			return m.Load
@@ -1142,7 +1142,7 @@ var _ = Describe("key-admin Job events", func() {
 		Eventually(checked).Should(Receive(&o))
 		Expect(o.err).NotTo(HaveOccurred())
 		Expect(o.res.Wrote).To(BeFalse(), "the check found the add recorded")
-		Expect(actions(keyEventsSince(ctx, mark))).To(Equal([]string{keyscli.ActionAdd}))
+		Expect(actions(keyEventsSince(ctx, mark))).To(Equal([]string{keyset.ActionAdd}))
 	})
 
 	It("warns when the Secret exists but does not load, and creates nothing", func(ctx SpecContext) {
@@ -1174,7 +1174,7 @@ var _ = Describe("key-admin Job events", func() {
 		a.RewrapUnbound = true
 		mark := auditMark(ctx)
 		// A start-up check between the rewrap's Secret update and its event waits for the event.
-		checked := observeAfterSave(ctx, kube, func(c kubernetes.Interface) keyscli.KeyLoader {
+		checked := observeAfterSave(ctx, kube, func(c kubernetes.Interface) keyset.KeyLoader {
 			m := jobStore()
 			m.Client = c
 			return m.Load
@@ -1185,7 +1185,7 @@ var _ = Describe("key-admin Job events", func() {
 		Expect(o.err).NotTo(HaveOccurred())
 		Expect(o.res.Wrote).To(BeFalse(), "the check found the binding recorded")
 		es := keyEventsSince(ctx, mark)
-		Expect(actions(es)).To(Equal([]string{keyscli.ActionBound}))
+		Expect(actions(es)).To(Equal([]string{keyset.ActionBound}))
 		Expect(es[0].ActorID).To(Equal("koinon-api:key-admin"))
 		Expect(es[0].TargetKind).To(Equal("keys"))
 		Expect(es[0].TargetID).To(Equal("keyset"))
@@ -1196,23 +1196,23 @@ var _ = Describe("key-admin Job events", func() {
 		Expect(bindingOf(es[0], "after")).To(Equal("bound"))
 		Expect(es[0].Raw).NotTo(ContainSubstring(base64.StdEncoding.EncodeToString(prim)))
 
-		res, err := (&keyscli.Auditor{Pool: pool, Authoritative: true}).Observe(ctx, jobStore().Load)
+		res, err := (&keyset.Auditor{Pool: pool, Authoritative: true}).Observe(ctx, jobStore().Load)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Wrote).To(BeFalse())
 	})
 
 	It("records a retire whose event was lost as keys.observed, before the Job's own event", func(ctx SpecContext) {
 		Expect(job(true, kekB).Run(ctx)).To(Succeed())
-		tool := &keyscli.Tool{
+		tool := &keyset.Tool{
 			Pool: pool, Store: jobStore(), Out: io.Discard, Wrappers: admin,
-			Audit: &keyscli.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return errors.New("koinon_test database down") }},
+			Audit: &keyset.Auditor{Pool: pool, Write: func(context.Context, audit.InstallEvent) error { return errors.New("koinon_test database down") }},
 		}
-		Expect(tool.Retire(ctx, kekB)).To(MatchError(keyscli.ErrNotAudited))
+		Expect(tool.Retire(ctx, kekB)).To(MatchError(keyset.ErrNotAudited))
 
 		mark := auditMark(ctx)
 		Expect(job(true, kekC).Run(ctx)).To(Succeed())
 		es := keyEventsSince(ctx, mark)
-		Expect(actions(es)).To(Equal([]string{keyscli.ActionObserved, keyscli.ActionAdd}))
+		Expect(actions(es)).To(Equal([]string{keyset.ActionObserved, keyset.ActionAdd}))
 		Expect(es[0].ActorID).To(Equal("koinon-api:key-admin"))
 		Expect(strs(section(es[0], "after")["retired"])).To(ContainElement(kekB))
 		Expect(strs(section(es[1], "before")["retired"])).To(ContainElement(kekB), "the add starts from the observed state")
@@ -1224,7 +1224,7 @@ var _ = Describe("key-admin Job events", func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(unmigrated.Close)
 		a := job(true, kekB)
-		a.Audit = &keyscli.Auditor{Pool: unmigrated, Actor: keyscli.ActorKeyAdmin, Wait: time.Second}
+		a.Audit = &keyset.Auditor{Pool: unmigrated, Actor: keyset.ActorKeyAdmin, Wait: time.Second}
 
 		start := time.Now()
 		// The Secret is created with a warning; the KEK add fails closed, because its ID cannot be recorded.
@@ -1254,7 +1254,7 @@ var _ = Describe("key-admin Job events", func() {
 		recordLive(ctx, jobStore().LoadWithoutActive) // the Secret was provisioned before the Job; the chain has seen it
 		mark := auditMark(ctx)
 		// A start-up check between the Secret update and the two events waits for them.
-		checked := observeAfterSave(ctx, kube, func(c kubernetes.Interface) keyscli.KeyLoader {
+		checked := observeAfterSave(ctx, kube, func(c kubernetes.Interface) keyset.KeyLoader {
 			m := jobStore()
 			m.Client = c
 			return m.LoadWithoutActive
@@ -1265,7 +1265,7 @@ var _ = Describe("key-admin Job events", func() {
 		Expect(o.err).NotTo(HaveOccurred())
 		Expect(o.res.Wrote).To(BeFalse(), "the check found the recovery recorded")
 		es := keyEventsSince(ctx, mark)
-		Expect(actions(es)).To(Equal([]string{keyscli.ActionAdd, keyscli.ActionActivate}))
+		Expect(actions(es)).To(Equal([]string{keyset.ActionAdd, keyset.ActionActivate}))
 		for _, e := range es {
 			Expect(e.ActorID).To(Equal("koinon-api:key-admin"))
 			Expect(e.TargetID).To(Equal(kekB))
@@ -1305,8 +1305,8 @@ var _ = Describe("GeneratedReader with two releases in one namespace", func() {
 				Namespace: ns,
 				UID:       types.UID(uid),
 				Labels: map[string]string{
-					keyscli.GeneratedLabel: "password",
-					keyscli.ReleaseLabel:   release,
+					keyset.GeneratedLabel: "password",
+					keyset.ReleaseLabel:   release,
 				},
 			},
 			Data: map[string][]byte{"password": []byte("koinon_test_not-a-real-token")},
@@ -1321,7 +1321,7 @@ var _ = Describe("GeneratedReader with two releases in one namespace", func() {
 		)
 		read := func(release string) []string {
 			GinkgoHelper()
-			got, err := keyscli.GeneratedReader{Client: kube, Namespace: ns, ListLabelled: true, Release: release}.Read(ctx)
+			got, err := keyset.GeneratedReader{Client: kube, Namespace: ns, ListLabelled: true, Release: release}.Read(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			names := make([]string, len(got))
 			for i, g := range got {

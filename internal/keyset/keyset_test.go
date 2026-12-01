@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli_test
+package keyset_test
 
 import (
 	"bytes"
@@ -34,7 +34,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/kekhealth"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
@@ -48,8 +48,8 @@ const ns = "koinon"
 var _ = Describe("koinon-api keys", func() {
 	var (
 		kube *fake.Clientset
-		ks   keyscli.KubeStore
-		tool *keyscli.Tool
+		ks   keyset.KubeStore
+		tool *keyset.Tool
 		out  *bytes.Buffer
 		now  time.Time
 		org  pgtype.UUID
@@ -94,9 +94,9 @@ var _ = Describe("koinon-api keys", func() {
 			},
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		ks = keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
+		ks = keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
 		out = &bytes.Buffer{}
-		tool = &keyscli.Tool{Pool: pool, Store: ks, Out: out, Now: func() time.Time { return now }, ProbeTimeout: 5 * time.Second, ProbePoll: 10 * time.Millisecond}
+		tool = &keyset.Tool{Pool: pool, Store: ks, Out: out, Now: func() time.Time { return now }, ProbeTimeout: 5 * time.Second, ProbePoll: 10 * time.Millisecond}
 		freeStorage()
 		org, user, _ = pgtest.NewOrg(ctx, pool)
 	})
@@ -178,7 +178,7 @@ var _ = Describe("koinon-api keys", func() {
 		out.Reset()
 		_, err := pool.Exec(ctx, `UPDATE providers SET api_key = jsonb_set(api_key, '{kek_id}', '"gone"') WHERE id = $1`, ids[0])
 		Expect(err).NotTo(HaveOccurred())
-		Expect(tool.Verify(ctx)).To(MatchError(keyscli.ErrVerifyFailed))
+		Expect(tool.Verify(ctx)).To(MatchError(keyset.ErrVerifyFailed))
 		Expect(out.String()).To(And(
 			ContainSubstring("FAIL providers.api_key org "+org.String()+" row "+ids[0]+": unknown_kek"),
 			ContainSubstring("2 value(s) opened, 1 failed."),
@@ -370,8 +370,8 @@ var _ = Describe("koinon-api keys", func() {
 		seed(ctx, 1)
 		fresh := fake.NewClientset() // the Secret was deleted
 		used := func(ctx context.Context) (bool, error) { return registry.Set().Any(ctx, pool) }
-		created, err := keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, used)
-		Expect(err).To(MatchError(keyscli.ErrKEKMissing))
+		created, err := keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, used)
+		Expect(err).To(MatchError(keyset.ErrKEKMissing))
 		Expect(err.Error()).To(ContainSubstring("restore the Secret from your backup"))
 		Expect(created).To(BeFalse())
 		list, _ := fresh.CoreV1().Secrets(ns).List(ctx, metav1.ListOptions{})
@@ -381,12 +381,12 @@ var _ = Describe("koinon-api keys", func() {
 		pgtest.TruncateOrgs(ctx, pool)
 		org, user, _ = pgtest.NewOrg(ctx, pool)
 		seedMCP(ctx)
-		_, err = keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, used)
-		Expect(err).To(MatchError(keyscli.ErrKEKMissing))
+		_, err = keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, used)
+		Expect(err).To(MatchError(keyset.ErrKEKMissing))
 
 		By("with no encrypted value yet, a fresh install creates it")
 		pgtest.TruncateOrgs(ctx, pool)
-		created, err = keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, used)
+		created, err = keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, used)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(created).To(BeTrue())
 	})
@@ -426,8 +426,8 @@ var _ = Describe("koinon-api keys", func() {
 	})
 
 	It("cannot change a key set it only reads from a directory", func(ctx SpecContext) {
-		dir := keyscli.DirStore{Dir: GinkgoT().TempDir()}
-		Expect(dir.Save(ctx, keyscli.KeySet{})).To(MatchError(ContainSubstring("cannot be changed here")))
+		dir := keyset.DirStore{Dir: GinkgoT().TempDir()}
+		Expect(dir.Save(ctx, keyset.KeySet{})).To(MatchError(ContainSubstring("cannot be changed here")))
 	})
 
 	It("refuses an existing or invalid KEK ID", func(ctx SpecContext) {
@@ -437,16 +437,16 @@ var _ = Describe("koinon-api keys", func() {
 
 	It("creates the KEK Secret once and never overwrites it", func(ctx SpecContext) {
 		fresh := fake.NewClientset()
-		created, err := keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, nil)
+		created, err := keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(created).To(BeTrue())
-		store := keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}
+		store := keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}
 		first, err := store.Load(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(first.Keys).To(HaveLen(1))
 		Expect(first.Active).To(MatchRegexp(`^kek-20261023-[0-9a-f]{4}$`))
 
-		created, err = keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now.Add(24*time.Hour), nil)
+		created, err = keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek"}.Ensure(ctx, now.Add(24*time.Hour), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(created).To(BeFalse())
 		again, _ := store.Load(ctx)
@@ -455,7 +455,7 @@ var _ = Describe("koinon-api keys", func() {
 		By("a Secret someone else made is left alone, whatever it holds")
 		_, err = fresh.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "mine", Namespace: ns}, Data: map[string][]byte{"x": []byte("y")}}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		created, err = keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "mine"}.Ensure(ctx, now, nil)
+		created, err = keyset.KubeStore{Client: fresh, Namespace: ns, Name: "mine"}.Ensure(ctx, now, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(created).To(BeFalse())
 		got, _ := fresh.CoreV1().Secrets(ns).Get(ctx, "mine", metav1.GetOptions{})
@@ -474,7 +474,7 @@ var _ = Describe("koinon-api keys", func() {
 		sec.Namespace = "restored"
 		_, err := restored.CoreV1().Secrets("restored").Create(ctx, &sec, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		back := keyscli.KubeStore{Client: restored, Namespace: "restored", Name: "koinon-kek"}
+		back := keyset.KubeStore{Client: restored, Namespace: "restored", Name: "koinon-kek"}
 		r, err := back.Load(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		orig, _ := ks.Load(ctx)
@@ -490,10 +490,10 @@ var _ = Describe("koinon-api keys", func() {
 		// of the old install is imported over it.
 		var (
 			backup  string
-			orig    keyscli.KeySet
+			orig    keyset.KeySet
 			ids     []string
-			target  keyscli.KubeStore
-			mineKey keyscli.KeySet
+			target  keyset.KubeStore
+			mineKey keyset.KeySet
 		)
 		BeforeEach(func(ctx SpecContext) {
 			ids = seed(ctx, 1)
@@ -502,15 +502,15 @@ var _ = Describe("koinon-api keys", func() {
 			var err error
 			orig, err = ks.Load(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			target = keyscli.KubeStore{Client: fake.NewClientset(), Namespace: "restored", Name: "koinon-kek"}
+			target = keyset.KubeStore{Client: fake.NewClientset(), Namespace: "restored", Name: "koinon-kek"}
 			_, err = target.Ensure(ctx, now, nil)
 			Expect(err).NotTo(HaveOccurred())
 			mineKey, err = target.Load(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mineKey.Keys).NotTo(Equal(orig.Keys))
 		})
-		importer := func(in string, yes bool) *keyscli.Tool {
-			return &keyscli.Tool{Store: target, Out: &bytes.Buffer{}, In: strings.NewReader(in), Yes: yes, NoDatabase: true, Now: func() time.Time { return now }}
+		importer := func(in string, yes bool) *keyset.Tool {
+			return &keyset.Tool{Store: target, Out: &bytes.Buffer{}, In: strings.NewReader(in), Yes: yes, NoDatabase: true, Now: func() time.Time { return now }}
 		}
 
 		It("merges: the install's own keys stay, the manifest's are added, the manifest's active key becomes active", func(ctx SpecContext) {
@@ -538,8 +538,8 @@ var _ = Describe("koinon-api keys", func() {
 		})
 
 		It("creates the Secret when there is none", func(ctx SpecContext) {
-			empty := keyscli.KubeStore{Client: fake.NewClientset(), Namespace: "n", Name: "koinon-kek"}
-			Expect((&keyscli.Tool{Store: empty, Out: &bytes.Buffer{}, In: strings.NewReader(backup), Yes: true, NoDatabase: true}).Import(ctx)).To(Succeed())
+			empty := keyset.KubeStore{Client: fake.NewClientset(), Namespace: "n", Name: "koinon-kek"}
+			Expect((&keyset.Tool{Store: empty, Out: &bytes.Buffer{}, In: strings.NewReader(backup), Yes: true, NoDatabase: true}).Import(ctx)).To(Succeed())
 			got, err := empty.Load(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got.Keys).To(Equal(orig.Keys))
@@ -602,8 +602,8 @@ var _ = Describe("koinon-api keys", func() {
 			raw, err := yaml.Marshal(sec)
 			Expect(err).NotTo(HaveOccurred())
 			cs := fake.NewClientset()
-			empty := keyscli.KubeStore{Client: cs, Namespace: "n", Name: "koinon-kek"}
-			Expect((&keyscli.Tool{Store: empty, Out: &bytes.Buffer{}, In: strings.NewReader(string(raw)), Yes: true, NoDatabase: true}).Import(ctx)).To(Succeed())
+			empty := keyset.KubeStore{Client: cs, Namespace: "n", Name: "koinon-kek"}
+			Expect((&keyset.Tool{Store: empty, Out: &bytes.Buffer{}, In: strings.NewReader(string(raw)), Yes: true, NoDatabase: true}).Import(ctx)).To(Succeed())
 			got, err := cs.CoreV1().Secrets("n").Get(ctx, "koinon-kek", metav1.GetOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got.Data).NotTo(HaveKey("..extra-file"))
@@ -637,8 +637,8 @@ var _ = Describe("koinon-api keys", func() {
 			})
 
 			It("is refused on the create path when it is the manifest's active KEK, even with the flag", func(ctx SpecContext) {
-				empty := keyscli.KubeStore{Client: fake.NewClientset(), Namespace: "n", Name: "koinon-kek"}
-				t := &keyscli.Tool{Store: empty, Out: &bytes.Buffer{}, In: strings.NewReader(backup), Yes: true, NoDatabase: true, AllowRetired: true, Retired: retiredAs(orig.Active)}
+				empty := keyset.KubeStore{Client: fake.NewClientset(), Namespace: "n", Name: "koinon-kek"}
+				t := &keyset.Tool{Store: empty, Out: &bytes.Buffer{}, In: strings.NewReader(backup), Yes: true, NoDatabase: true, AllowRetired: true, Retired: retiredAs(orig.Active)}
 				Expect(t.Import(ctx)).To(MatchError(ContainSubstring("was retired")))
 				_, err := empty.Load(ctx)
 				Expect(err).To(HaveOccurred())
@@ -662,7 +662,7 @@ var _ = Describe("koinon-api keys", func() {
 				}
 				return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), "koinon-kek", errors.New("the object has been modified"))
 			})
-			store := keyscli.KubeStore{Client: cs, Namespace: ns, Name: "koinon-kek"}
+			store := keyset.KubeStore{Client: cs, Namespace: ns, Name: "koinon-kek"}
 			loaded, err := store.Load(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(loaded.ResourceVersion).To(Equal("1"))
@@ -884,7 +884,7 @@ var _ = Describe("koinon-api keys", func() {
 			Expect(tool.Add(ctx, "kek-20261023-kmsb")).To(MatchError(ContainSubstring("new KEKs are wrapped by the key-admin Job")))
 
 			fresh := fake.NewClientset()
-			store := keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek", Wrappers: service}
+			store := keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek", Wrappers: service}
 			created, err := store.Ensure(ctx, now, nil)
 			Expect(err).To(MatchError(secretstore.ErrKeyAdminWraps))
 			Expect(created).To(BeFalse())
@@ -897,7 +897,7 @@ var _ = Describe("koinon-api keys", func() {
 
 		It("the key-admin Job creates the first KEK wrapped", func(ctx SpecContext) {
 			fresh := fake.NewClientset()
-			store := keyscli.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
+			store := keyset.KubeStore{Client: fresh, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
 			created, err := store.Ensure(ctx, now, nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(created).To(BeTrue())
@@ -917,18 +917,18 @@ var _ = Describe("koinon-api keys", func() {
 			out.Reset()
 			Expect(tool.Export(ctx)).To(Succeed())
 			backup := out.String()
-			importAs := func(store keyscli.KubeStore) error {
-				return (&keyscli.Tool{Store: store, Pool: pool, Wrappers: service, Retired: func(context.Context, string) (bool, error) { return false, nil }, Out: &bytes.Buffer{}, In: strings.NewReader(backup), Yes: true, Now: func() time.Time { return now }}).Import(ctx)
+			importAs := func(store keyset.KubeStore) error {
+				return (&keyset.Tool{Store: store, Pool: pool, Wrappers: service, Retired: func(context.Context, string) (bool, error) { return false, nil }, Out: &bytes.Buffer{}, In: strings.NewReader(backup), Yes: true, Now: func() time.Time { return now }}).Import(ctx)
 			}
 
 			created := fake.NewClientset()
-			store := keyscli.KubeStore{Client: created, Namespace: ns, Name: "koinon-kek", Wrappers: service}
+			store := keyset.KubeStore{Client: created, Namespace: ns, Name: "koinon-kek", Wrappers: service}
 			Expect(importAs(store)).To(MatchError(ContainSubstring("is a local key and the KMS")))
 			list, _ := created.CoreV1().Secrets(ns).List(ctx, metav1.ListOptions{})
 			Expect(list.Items).To(BeEmpty())
 
 			merged := fake.NewClientset()
-			mstore := keyscli.KubeStore{Client: merged, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
+			mstore := keyset.KubeStore{Client: merged, Namespace: ns, Name: "koinon-kek", Wrappers: admin}
 			_, err := mstore.Ensure(ctx, now, nil)
 			Expect(err).NotTo(HaveOccurred())
 			mstore.Wrappers = service

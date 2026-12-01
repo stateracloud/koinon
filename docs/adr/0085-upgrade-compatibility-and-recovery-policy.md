@@ -119,7 +119,7 @@ the commit this ADR was written on.
   (`internal/db/migrations/00025_home_checkpoints.sql:9-16`; ADR 0032 lines 134-137). **Losing the
   KEK therefore loses every home checkpoint**, not only the provider keys. Trace-destination
   credentials are lost the same way (`00042_trace_destinations.sql:14-29`).
-- `keys reencrypt` after a compromise (`internal/keyscli/keyscli.go:292-305`) reseals the kopia
+- `keys reencrypt` after a compromise (`internal/keyset/keyset.go:292-305`) reseals the kopia
   passwords under new DEKs but does not change them, so a leaked password still opens the
   repository for anyone who also reaches the bucket.
 - Nothing checks that the active KEK is in a backup. ADR 0076 (decision 5) copies the KEK into each

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli_test
+package keyset_test
 
 import (
 	"bytes"
@@ -19,7 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -29,7 +29,7 @@ import (
 var _ = Describe("koinon-api keys seal-mcp", func() {
 	const plaintext = "koinon_test_not-a-real-token-seal-mcp"
 	var (
-		tool *keyscli.Tool
+		tool *keyset.Tool
 		out  *bytes.Buffer
 		gk   *secretstore.RecipientKey
 		ring *secretstore.Keyring
@@ -46,13 +46,13 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 			Data:       map[string][]byte{id: secretstore.EncodeKey(kek), "active": []byte(id)},
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		store := keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
+		store := keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}
 		set, err := store.Load(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		ring, err = secretstore.NewKeyring(set.Keys, set.Active)
 		Expect(err).NotTo(HaveOccurred())
 		out = &bytes.Buffer{}
-		tool = &keyscli.Tool{Pool: pool, Store: store, Out: out, Now: time.Now}
+		tool = &keyset.Tool{Pool: pool, Store: store, Out: out, Now: time.Now}
 		gk, err = secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
 		Expect(err).NotTo(HaveOccurred())
 	})
@@ -88,7 +88,7 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 	It("refuses while no gateway key is active, and writes nothing", func(ctx SpecContext) {
 		org, user, _ := pgtest.NewOrg(ctx, pool)
 		seed(ctx, org, user)
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{})).To(MatchError(keyscli.ErrNoActiveGatewayKey))
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{})).To(MatchError(keyset.ErrNoActiveGatewayKey))
 		v1, v2 := formats(ctx)
 		Expect([]int{v1, v2}).To(Equal([]int{1, 0}))
 	})
@@ -100,21 +100,21 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 		a1, a2, b1 := seed(ctx, orgA, userA), seed(ctx, orgA, userA), seed(ctx, orgB, userB)
 
 		By("a dry run reports and writes nothing")
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{DryRun: true})).To(Succeed())
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{DryRun: true})).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("3 MCP credential(s) would move"))
 		v1, v2 := formats(ctx)
 		Expect([]int{v1, v2}).To(Equal([]int{3, 0}))
 
 		By("--org moves one org only")
 		out.Reset()
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{Org: orgA.String()})).To(Succeed())
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{Org: orgA.String()})).To(Succeed())
 		v1, v2 = formats(ctx)
 		Expect([]int{v1, v2}).To(Equal([]int{1, 2}))
 
 		By("a full run moves the rest, and a rerun moves none")
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{})).To(Succeed())
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{})).To(Succeed())
 		out.Reset()
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{})).To(Succeed())
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{})).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("0 MCP credential(s) moved"))
 		v1, v2 = formats(ctx)
 		Expect([]int{v1, v2}).To(Equal([]int{0, 3}))
@@ -138,13 +138,13 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 		activate(ctx)
 		org, user, _ := pgtest.NewOrg(ctx, pool)
 		id := seed(ctx, org, user)
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{})).To(Succeed())
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{ToV1: true})).To(MatchError(keyscli.ErrToV1Unavailable))
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{})).To(Succeed())
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{ToV1: true})).To(MatchError(keyset.ErrToV1Unavailable))
 
 		tool.GatewayKeyring = func(ctx context.Context) (*secretstore.RecipientKeyring, error) {
 			return secretstore.NewRecipientKeyring(gk), nil
 		}
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{ToV1: true})).To(Succeed())
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{ToV1: true})).To(Succeed())
 		v1, v2 := formats(ctx)
 		Expect([]int{v1, v2}).To(Equal([]int{1, 0}))
 		var raw []byte
@@ -159,7 +159,7 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 		org, user, _ := pgtest.NewOrg(ctx, pool)
 		seed(ctx, org, user)
 		tool.SealGate = func(context.Context) error { return errors.New("1 gateway pod(s) do not read mcp-credential-v2") }
-		err := tool.SealMCP(ctx, keyscli.SealMCPOptions{})
+		err := tool.SealMCP(ctx, keyset.SealMCPOptions{})
 		Expect(err).To(MatchError(ContainSubstring("nothing was changed")))
 		v1, v2 := formats(ctx)
 		Expect([]int{v1, v2}).To(Equal([]int{1, 0}))
@@ -170,7 +170,7 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 		org, user, _ := pgtest.NewOrg(ctx, pool)
 		seed(ctx, org, user)
 		seed(ctx, org, user)
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{Org: org.String()})).To(Succeed())
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{Org: org.String()})).To(Succeed())
 		v2, v1, err := tool.V2Usage(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(v1).To(Equal(0))
@@ -181,6 +181,6 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 	})
 
 	It("refuses an --org that is not a UUID", func(ctx SpecContext) {
-		Expect(tool.SealMCP(ctx, keyscli.SealMCPOptions{Org: "acme"})).To(MatchError(ContainSubstring("not a UUID")))
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{Org: "acme"})).To(MatchError(ContainSubstring("not a UUID")))
 	})
 })

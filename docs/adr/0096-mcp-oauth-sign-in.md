@@ -180,7 +180,7 @@ refreshes and attaches them.
   the `Authorization` header into a result). Sink classes do not change: a server that needs a
   sign-in declares its tools like any other, and its results count as private data (ADR 0091).
 - **`keys forget` takes the same "sign in again" path.** Every sign-in envelope, the pending verifier
-  and the admin-entered or DCR client secrets are listed in the keys tool (`internal/keyscli`). A
+  and the admin-entered or DCR client secrets are listed in the keys tool (`internal/keyset`). A
   forgotten key marks the sign-ins `lost`, which parks runs and posts "Sign in again" like
   `needs_sign_in`.
 - **Deleting a server or removing a user revokes at the provider.** Deleting a server, removing a user

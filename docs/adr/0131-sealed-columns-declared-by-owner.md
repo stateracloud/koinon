@@ -55,8 +55,10 @@ a trace. Tests caught only some of these.
 5. **Facts that stay.** The behaviour of the key commands, the audit events, the `lost` map of the `keys.forget` event and
    the column order do not change. Saved work has no `Secrets`: it is files, not a credential. The platform trace
    destination is a platform column (one row, no org): the router does not scrub it.
-6. **`keyset` is a separate package** (delivered by #833, in a later pull request). The key set, its stores and the key-admin and audit code that `koinon-api serve`
-   uses move from `internal/keyscli` to `internal/keyset`. The commands stay in `keyscli`.
+6. **The package is `keyset`.** The key set, its stores, the audit code, the key-admin Job and the key commands (`Tool`,
+   with rotation, `verify`, `forget` and `seal-mcp`) are in `internal/keyset`. The package `internal/keyscli` no longer
+   exists (#833). One package owns the key set and its rotation. A split would need an import cycle: the key-admin Job
+   calls `Tool.Add`, and the commands are methods of `Tool`, which Go cannot spread over two packages.
 
 ## Alternatives considered
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli_test
+package keyset_test
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ import (
 	"github.com/stateracloud/koinon/internal/checkpoint"
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
@@ -34,7 +34,7 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 	var (
 		newKEK string
 		kube   *fake.Clientset
-		tool   *keyscli.Tool
+		tool   *keyset.Tool
 		out    *bytes.Buffer
 		now    time.Time
 		q      *store.Queries
@@ -105,7 +105,7 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 		Expect(err).NotTo(HaveOccurred())
 		out = &bytes.Buffer{}
 		newKEK = freshKEK("n")
-		tool = &keyscli.Tool{Pool: pool, Store: keyscli.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}, Out: out, Now: func() time.Time { return now }, ProbeTimeout: 5 * time.Second, ProbePoll: 10 * time.Millisecond}
+		tool = &keyset.Tool{Pool: pool, Store: keyset.KubeStore{Client: kube, Namespace: ns, Name: "koinon-kek"}, Out: out, Now: func() time.Time { return now }, ProbeTimeout: 5 * time.Second, ProbePoll: 10 * time.Millisecond}
 		q = store.New(pool)
 		pw = checkpoint.Passwords{Q: q, Keys: ring(ctx), Begin: pool.Begin}
 		freeStorage()
@@ -195,7 +195,7 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 		Expect(err).To(HaveOccurred(), "an agent without a repository gets its first one under the active KEK, later")
 
 		By("one audit event per agent, in the agent's org, by the cli actor")
-		rows, err := pool.Query(ctx, `SELECT org_id, actor_kind, actor_id, target_kind, target_id, summary::text FROM audit_events WHERE action = $1 ORDER BY target_id`, keyscli.NewRepositoriesAction)
+		rows, err := pool.Query(ctx, `SELECT org_id, actor_kind, actor_id, target_kind, target_id, summary::text FROM audit_events WHERE action = $1 ORDER BY target_id`, keyset.NewRepositoriesAction)
 		Expect(err).NotTo(HaveOccurred())
 		got := map[string]string{}
 		for rows.Next() {
@@ -235,7 +235,7 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 		org, _, _ := pgtest.NewOrg(ctx, pool)
 		a := withRepository(ctx, org)
 		tool.Yes = true
-		held, _, err := (&keyscli.Auditor{Pool: pool}).Baseline(ctx, tool.Store.Load, "activate")
+		held, _, err := (&keyset.Auditor{Pool: pool}).Baseline(ctx, tool.Store.Load, "activate")
 		Expect(err).NotTo(HaveOccurred())
 
 		done := make(chan error, 1)
@@ -306,7 +306,7 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 		Expect(e.Prefix).To(Equal(checkpoint.EpochPrefix(org.String(), a.String(), 4)))
 		Expect(e.SeedFromEpoch).To(Equal(pgtype.Int4{Int32: 1, Valid: true}), "the epoch replaced, not 3, which this database never had")
 		var summary string
-		Expect(pool.QueryRow(ctx, `SELECT summary::text FROM audit_events WHERE action = $1 AND target_id = $2`, keyscli.NewRepositoriesAction, a.String()).Scan(&summary)).To(Succeed())
+		Expect(pool.QueryRow(ctx, `SELECT summary::text FROM audit_events WHERE action = $1 AND target_id = $2`, keyset.NewRepositoriesAction, a.String()).Scan(&summary)).To(Succeed())
 		Expect(summary).To(And(ContainSubstring(`"repositoryEpoch": 4`), ContainSubstring(`"seedFromEpoch": 1`)))
 		r, err := pw.At(ctx, org, a, 4)
 		Expect(err).NotTo(HaveOccurred(), "the password is bound to epoch 4")
@@ -327,7 +327,7 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 			Expect(pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM home_repository_epochs),
 				(SELECT count(*) FROM home_repository_epochs WHERE seed_from_epoch IS NOT NULL),
 				(SELECT count(*) FROM audit_events WHERE action = $1),
-				(SELECT count(*) FROM home_repository_probes)`, keyscli.NewRepositoriesAction).Scan(&w.epochs, &w.seeds, &w.audited, &w.probes)).To(Succeed())
+				(SELECT count(*) FROM home_repository_probes)`, keyset.NewRepositoriesAction).Scan(&w.epochs, &w.seeds, &w.audited, &w.probes)).To(Succeed())
 			return w
 		}
 

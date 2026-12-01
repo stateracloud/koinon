@@ -19,7 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/installid"
-	"github.com/stateracloud/koinon/internal/keyscli"
+	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 )
@@ -74,7 +74,7 @@ func newKeysCommand() *cobra.Command {
 	pf.StringVar(&o.kekDir, "kek-dir", "", "mounted KEK directory, read-only; used when --kek-secret is not set")
 	pf.StringVar(&o.namespace, "namespace", "", "namespace of the KEK Secret")
 	pf.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig file; empty uses the in-cluster config")
-	pf.DurationVar(&o.period, "kek-active-period", keyscli.DefaultActivePeriod, "status warns when the active KEK is older than this")
+	pf.DurationVar(&o.period, "kek-active-period", keyset.DefaultActivePeriod, "status warns when the active KEK is older than this")
 	pf.DurationVar(&o.probeTimeout, "probe-timeout", 0, "how long new-repositories and forget wait for koinon-agentd to check the storage before they refuse (default 2m plus 250ms per agent)")
 	o.wrapping.Flags(pf)
 	cli.EnvAlias(keys, "database-url", "DATABASE_URL")
@@ -148,7 +148,7 @@ func newKeysCommand() *cobra.Command {
 }
 
 func runKeys(ctx context.Context, o keysOptions, cmd string, rest []string, out io.Writer, prompt *cli.Prompter) error {
-	var store keyscli.Store
+	var store keyset.Store
 	// These commands run in the koinon-api pod, so they are a service: with the default local KEK
 	// they add keys as before; with an opted-in KMS, only the key-admin Job adds them.
 	// KMS-wrapped KEKs are bound to the install ID in the database (old issue 615), and the bound-only marker
@@ -180,14 +180,14 @@ func runKeys(ctx context.Context, o keysOptions, cmd string, rest []string, out 
 		if err != nil {
 			return err
 		}
-		store = keyscli.KubeStore{Client: client, Namespace: o.namespace, Name: o.kekSecret, Wrappers: wrappers}
+		store = keyset.KubeStore{Client: client, Namespace: o.namespace, Name: o.kekSecret, Wrappers: wrappers}
 	case o.kekDir != "":
-		store = keyscli.DirStore{Dir: o.kekDir, Wrappers: wrappers}
+		store = keyset.DirStore{Dir: o.kekDir, Wrappers: wrappers}
 	default:
 		return errors.New("set --kek-secret or --kek-dir")
 	}
 
-	tool := &keyscli.Tool{AllowRetired: o.allowRetired, NoDatabase: o.noDatabase, Store: store, Out: out, In: o.in, ActivePeriod: o.period, Prompt: prompt, Yes: o.yes, RecordStarted: o.recordStarted, SecretName: o.kekSecret, Wrappers: wrappers, ProbeTimeout: o.probeTimeout}
+	tool := &keyset.Tool{AllowRetired: o.allowRetired, NoDatabase: o.noDatabase, Store: store, Out: out, In: o.in, ActivePeriod: o.period, Prompt: prompt, Yes: o.yes, RecordStarted: o.recordStarted, SecretName: o.kekSecret, Wrappers: wrappers, ProbeTimeout: o.probeTimeout}
 	// activate uses the database to record the activation and to show, in its picker, the values each KEK wraps.
 	// With the database, every command that changes the key set also records it in the install audit chain
 	// (actor cli, "keys <command>").
@@ -208,7 +208,7 @@ func runKeys(ctx context.Context, o keysOptions, cmd string, rest []string, out 
 			gate := formatgate.Gate{DB: pool, Expect: expect}
 			tool.SealGate = func(ctx context.Context) error { return gate.Ready(ctx, formatgate.MCPCredentialV2) }
 		}
-		return tool.SealMCP(ctx, keyscli.SealMCPOptions{Org: o.org, DryRun: o.dryRun, ToV1: o.toV1})
+		return tool.SealMCP(ctx, keyset.SealMCPOptions{Org: o.org, DryRun: o.dryRun, ToV1: o.toV1})
 	case "status":
 		return tool.Status(ctx)
 	case "add":

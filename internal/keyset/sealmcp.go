@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli
+package keyset
 
 import (
 	"bytes"
@@ -374,5 +374,5 @@ func mcpColumn() sealed.Column {
 			return c
 		}
 	}
-	panic("keyscli: mcpservers declares no column of " + mcpservers.ServersTable)
+	panic("keyset: mcpservers declares no column of " + mcpservers.ServersTable)
 }

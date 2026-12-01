@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package keyscli
+package keyset
 
 import (
 	"context"
@@ -126,7 +126,7 @@ const rollbackNote = "a rollback below old issue 615 no longer works (those rele
 
 // ErrLocalKeyAdmin means the key-admin Job ran without a KMS: a local install adds KEKs from
 // koinon-api and has no Job.
-var ErrLocalKeyAdmin = errors.New("keyscli: the key-admin Job wraps KEKs with a KMS, and the configured wrapping is local")
+var ErrLocalKeyAdmin = errors.New("keyset: the key-admin Job wraps KEKs with a KMS, and the configured wrapping is local")
 
 // Run does what a is configured for.
 func (a KeyAdmin) Run(ctx context.Context) error {
@@ -140,15 +140,15 @@ func (a KeyAdmin) Run(ctx context.Context) error {
 	}
 	wrappedBy := primary.Backend() + ":" + primary.KeyID()
 	if (a.Create || a.RewrapUnbound) && a.Marker == nil {
-		return errors.New("keyscli: the key-admin Job needs the bound-only marker (the database) to create or bind KEKs")
+		return errors.New("keyset: the key-admin Job needs the bound-only marker (the database) to create or bind KEKs")
 	}
 	if a.ActivateIfNoActive && a.AddID == "" {
 		// Checked before anything is written, so a misconfigured Job changes nothing.
-		return errors.New("keyscli: recovering from a lost active KEK needs the ID of the KEK to add")
+		return errors.New("keyset: recovering from a lost active KEK needs the ID of the KEK to add")
 	}
 	if a.AddID != "" && a.UsedID == nil {
 		// Fail closed: without the probe a retired or dead KEK's ID could be reused.
-		return errors.New("keyscli: adding a KEK needs the database to check that the new KEK ID is unused")
+		return errors.New("keyset: adding a KEK needs the database to check that the new KEK ID is unused")
 	}
 	if a.Create {
 		if err := a.create(ctx, now, wrappedBy); err != nil {
