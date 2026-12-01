@@ -1389,7 +1389,7 @@ spec:
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnauthenticated), "the target must refuse the source's session cookie as unauthenticated (ADR 0110 decision 3), got: %v", err)
 		})
 
-		It("reports sandbox enforcement enforce for every run", Label("enforcement"), func(ctx SpecContext) {
+		It("reports no sandbox enforcement weaker than enforce for any run", Label("enforcement"), func(ctx SpecContext) {
 			needs("release")
 			// The evidence is read through `koinon-api run-evidence export` in the target's api pod (#926, #955):
 			// the code path the product and the lab use. Only the enforcement field is read, which no scrubber

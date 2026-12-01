@@ -430,8 +430,9 @@ scripted approver for any install, GitHub and Gitea targets (sign in at `/auth/l
 `hack/answer-question.sh` answers one pending `ask_user` question by run and question ID.
 
 The check `enforcement` (#955) runs `koinon-api run-evidence export` (#926) in the target's api pod for every run of the restored
-copy and reads the sandbox enforcement mode it prints. It passes only with at least one run and `enforce` on every run; `unknown`, `audit`,
-`none` and zero runs fail. It runs on every profile.
+copy and reads the sandbox enforcement mode it prints. It passes only with at least one run and no mode weaker than `enforce` on any run:
+`audit`, `none` and zero runs fail. `unknown` passes, because the Substrate driver keeps no network policy on an actor and
+observes no mode (egress is the gateway's, by the actor's identity, ADR 0120; the escape suite proves that boundary). It runs on every profile.
 
 The step `pipe` (#910) runs the guide's `pipe-db` and `pipe-keys` blocks (`pg_dump | pg_restore`, `keys export | keys import`)
 from the live source into the released target, after the checks above, and compares install ID, tasks and runs.
