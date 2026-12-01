@@ -193,6 +193,9 @@ type runner struct {
 	// sandboxID is the OpenShell ID of the sandbox the run uses (the home generation is the
 	// home's lineage and outlives sandboxes restored from checkpoints).
 	sandboxID string
+	// envNotice is the notice of a failed environment replay in this sandbox (environment.go); empty
+	// when the replay worked or had nothing to do.
+	envNotice string
 
 	// sum is the summary prompt in progress (summary.go), nil otherwise.
 	sumMu sync.Mutex
@@ -651,9 +654,11 @@ func (r *runner) execute(ctx context.Context) error {
 		}
 	}
 
-	if err := r.replay(fctx, workspace, sandbox, cwd, genv); err != nil {
+	envNotice, err := r.replay(fctx, workspace, sandbox, cwd, genv)
+	if err != nil {
 		return r.execErr(ctx, "replay the agent environment", err)
 	}
+	r.envNotice = envNotice
 
 	var stderr tail
 	proc, err := r.p.backend.Exec(ctx, workspace, sandbox, execution.ExecRequest{
@@ -1026,6 +1031,10 @@ func (r *runner) prompt(ctx context.Context, task store.Task, loaded, reset, res
 		if notice, err = r.mcpNotice(ctx); err != nil {
 			return "", 0, err
 		}
+	}
+	if r.envNotice != "" {
+		// A failed environment replay opens the prompt of every kind of turn (environment.go).
+		notice = strings.TrimSpace(r.envNotice + "\n\n" + notice)
 	}
 	if restart {
 		return r.handoffPrompt(ctx, task, outcomes, notice)

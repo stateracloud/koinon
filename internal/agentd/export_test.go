@@ -194,6 +194,7 @@ var (
 	PackageEnv            = packageEnv
 	WithEnvironment       = withEnvironment
 	BuildGuestEnvironment = buildGuestEnvironment
+	ReplayNotice          = replayNotice
 )
 
 // GuestEnvironment is the part of the spec that runs in the sandbox.

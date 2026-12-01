@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -122,8 +123,11 @@ func reaches(hosts []string, host string) bool {
 
 // packageEnv points the package managers of the presets at the gateway's egress base URL, for each registry
 // the agent may reach (ADR 0129 decision 7): <egress>/egress/<host>/ serves the host with the agent's actor
-// identity, the gateway's route table and its logs. Nothing here is secret. A manager whose index links to a
-// second host (pip: files.pythonhosted.org) works only when its links go through the gateway too.
+// identity, the gateway's route table and its logs. Nothing here is secret. The downloads of a manager go
+// through the gateway too: the gateway rewrites the absolute links of a PyPI index page to its own form
+// (internal/gateway/egress/indexlinks.go), npm replaces registry.npmjs.org in tarball URLs with the configured
+// registry by itself (its replace-registry-host default), the Go proxy protocol has only relative paths, and
+// mise rewrites every URL of the agent's host patterns with its url_replacements setting.
 func packageEnv(egressURL string, hosts []string) []string {
 	if egressURL == "" {
 		return nil
@@ -142,7 +146,47 @@ func packageEnv(egressURL string, hosts []string) []string {
 			out = append(out, "GOSUMDB=sum.golang.org "+base+"sum.golang.org")
 		}
 	}
+	if r := miseReplacements(base, hosts); r != "" {
+		out = append(out, "MISE_URL_REPLACEMENTS="+r)
+	}
 	return out
+}
+
+// miseReplacements is the JSON object of mise's url_replacements setting (MISE_URL_REPLACEMENTS): one
+// anchored regex rule per host pattern, which sends https://<host>/... to <base><host>/... . mise applies
+// the rules in order and the first that changes the URL wins, so the object is written in the order of the
+// patterns (exact hosts first), not in the sorted order of a Go map. A redirect (a GitHub release to
+// objects.githubusercontent.com) comes back from the gateway already in its form.
+func miseReplacements(base string, hosts []string) string {
+	var exact, globs []string
+	for _, h := range hosts {
+		switch {
+		case h == "*":
+			globs = append(globs, `regex:^https://([^/?#]+)/`)
+		case strings.HasPrefix(h, "*."):
+			globs = append(globs, `regex:^https://((?:[A-Za-z0-9-]+\.)+`+regexp.QuoteMeta(h[2:])+`)/`)
+		default:
+			exact = append(exact, `regex:^https://(`+regexp.QuoteMeta(h)+`)/`)
+		}
+	}
+	keys := append(exact, globs...)
+	if len(keys) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		kj, _ := json.Marshal(k)
+		vj, _ := json.Marshal(base + "$1/")
+		b.Write(kj)
+		b.WriteByte(':')
+		b.Write(vj)
+	}
+	b.WriteByte('}')
+	return b.String()
 }
 
 // withEnvironment puts the variables in front of the launch command. The command is not run through a
@@ -159,18 +203,29 @@ func withEnvironment(cmd, vars []string) []string {
 // lines is avoided: the variables are arguments of env). It is used as: sh -c script sh cwd env -- VARS... cmd.
 const replayScript = `cd "$1" && shift && exec "$@"`
 
+// environmentReplayFailedKind is the run event of a replay whose step failed. The web timeline shows it to the
+// operator; the agent reads the same text at the top of its prompt.
+const environmentReplayFailedKind = "run.environment_replay_failed"
+
 // replay runs the spec's setup in the sandbox unless this sandbox already ran the same spec. It runs after
 // koinon-gateway serves the agent, because the setup uses the network.
-func (r *runner) replay(ctx context.Context, workspace, sandbox, cwd string, g guestEnvironment) error {
+//
+// A step that exits non-zero does not fail the run: a setup that cannot work (a pinned tool gone upstream, a
+// host the agent lost) would otherwise fail every run of the agent, and the agent could never fix it. The
+// replay stops at that step, writes no marker (the next new sandbox tries again), records the event
+// run.environment_replay_failed for the operator and returns a notice that opens the agent's prompt, with
+// the step and the end of its error output. An error of the sandbox itself (the exec failed) still fails the
+// run.
+func (r *runner) replay(ctx context.Context, workspace, sandbox, cwd string, g guestEnvironment) (notice string, err error) {
 	if !g.needsReplay() {
-		return nil
+		return "", nil
 	}
 	got, code, _, err := r.sandboxExec(ctx, workspace, sandbox, []string{"/bin/sh", "-c", readScript, "sh", environmentMarker}, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if code == 0 && strings.TrimSpace(string(got)) == g.Hash {
-		return nil
+		return "", nil
 	}
 	var steps []string
 	if g.Mise {
@@ -182,25 +237,42 @@ func (r *runner) replay(ctx context.Context, workspace, sandbox, cwd string, g g
 		cmd = append(cmd, "/bin/sh", "-c", step)
 		_, code, stderr, err := r.sandboxExecLimit(ctx, workspace, sandbox, cmd, nil, replayTimeout, 1<<20)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if code != 0 {
 			what := fmt.Sprintf("setup step %d", i-btoi(g.Mise)+1)
 			if g.Mise && i == 0 {
 				what = "mise install --locked"
 			}
-			return &failure{reason: fmt.Sprintf("replay the agent environment: %s exited %d: %s", what, code, clipLine(stderr))}
+			return r.noteReplayFailed(ctx, what, code, clipLine(stderr)), nil
 		}
 	}
 	_, code, stderr, err := r.sandboxExec(ctx, workspace, sandbox,
 		[]string{"/bin/sh", "-c", writeScript, "sh", dirOf(environmentMarker), environmentMarker}, []byte(g.Hash+"\n"))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if code != 0 {
-		return &failure{reason: fmt.Sprintf("replay the agent environment: write the marker: exit %d: %s", code, clipLine(stderr))}
+		return "", &failure{reason: fmt.Sprintf("replay the agent environment: write the marker: exit %d: %s", code, clipLine(stderr))}
 	}
-	return nil
+	return "", nil
+}
+
+// noteReplayFailed records the failed step for the operator and returns the notice for the agent. A lost
+// event is logged; the notice still reaches the agent.
+func (r *runner) noteReplayFailed(ctx context.Context, step string, code int, stderr string) string {
+	r.log.Warn("the agent environment replay failed; the run goes on without it", "step", step, "exit", code)
+	if err := r.own.Record(ctx, environmentReplayFailedKind, map[string]any{"step": step, "exit": code, "stderr": stderr}); err != nil {
+		r.log.Warn("recording the failed environment replay failed", "err", err)
+	}
+	return replayNotice(step, code, stderr)
+}
+
+// replayNotice is the text that opens the agent's prompt after a failed replay.
+func replayNotice(step string, code int, stderr string) string {
+	return fmt.Sprintf("Note: the setup of your saved environment did not finish in this new sandbox. %s exited %d: %s\n"+
+		"Tools, packages and later setup steps may be missing. Fix the cause (for example, ask for a host with the tool %s, "+
+		"or change the step), then run the setup again yourself.", step, code, stderr, "environment_request")
 }
 
 // clipLine is the last 300 bytes of s on one line, for a failure reason.

@@ -5,6 +5,10 @@
 package agentd_test
 
 import (
+	"encoding/json"
+	"regexp"
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -17,19 +21,62 @@ import (
 var _ = Describe("the agent environment in the sandbox", func() {
 	const egress = "https://gw.koinon.svc:8443"
 
+	// managers leaves out mise's URL rules, which every host pattern adds.
+	managers := func(vs []string) []string {
+		out := []string{}
+		for _, v := range vs {
+			if !strings.HasPrefix(v, "MISE_URL_REPLACEMENTS=") {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+
 	It("points a package manager at the gateway only for a registry the agent may reach", func() {
-		Expect(agentd.PackageEnv(egress, []string{"registry.npmjs.org"})).To(Equal([]string{
+		Expect(managers(agentd.PackageEnv(egress, []string{"registry.npmjs.org"}))).To(Equal([]string{
 			"npm_config_registry=https://gw.koinon.svc:8443/egress/registry.npmjs.org/",
 		}))
-		Expect(agentd.PackageEnv(egress, []string{"example.org"})).To(BeEmpty())
+		Expect(managers(agentd.PackageEnv(egress, []string{"example.org"}))).To(BeEmpty())
 		Expect(agentd.PackageEnv(egress, nil)).To(BeEmpty())
 	})
 
+	It("sends mise's downloads of every host pattern through the gateway, exact hosts first", func() {
+		var got string
+		for _, v := range agentd.PackageEnv(egress, []string{"*", "github.com", "*.jdx.dev"}) {
+			if r, ok := strings.CutPrefix(v, "MISE_URL_REPLACEMENTS="); ok {
+				got = r
+			}
+		}
+		Expect(got).To(HavePrefix(`{"regex:^https://(github\\.com)/":`))
+		var rules map[string]string
+		Expect(json.Unmarshal([]byte(got), &rules)).To(Succeed())
+		Expect(rules).To(HaveLen(3))
+		apply := func(u string) string {
+			// The keys and values in the order mise reads them: the first rule that changes the URL wins.
+			for _, k := range []string{`regex:^https://(github\.com)/`, `regex:^https://((?:[A-Za-z0-9-]+\.)+jdx\.dev)/`, `regex:^https://([^/?#]+)/`} {
+				re := regexp.MustCompile(strings.TrimPrefix(k, "regex:"))
+				if re.MatchString(u) {
+					return re.ReplaceAllString(u, strings.ReplaceAll(rules[k], "$1", "${1}"))
+				}
+			}
+			return u
+		}
+		Expect(apply("https://github.com/jdx/mise/releases/x.tar.gz")).To(Equal(egress + "/egress/github.com/jdx/mise/releases/x.tar.gz"))
+		Expect(apply("https://mise-versions.jdx.dev/node")).To(Equal(egress + "/egress/mise-versions.jdx.dev/node"))
+		Expect(apply("https://nodejs.org/dist/v22/x.tar.gz")).To(Equal(egress + "/egress/nodejs.org/dist/v22/x.tar.gz"))
+	})
+
+	It("tells the agent which setup step failed and how to go on", func() {
+		n := agentd.ReplayNotice("mise install --locked", 1, "no route for this host")
+		Expect(n).To(ContainSubstring("mise install --locked exited 1: no route for this host"))
+		Expect(n).To(ContainSubstring("environment_request"))
+	})
+
 	It("covers a registry by a glob and by *", func() {
-		Expect(agentd.PackageEnv(egress, []string{"*.golang.org"})).To(ConsistOf(
+		Expect(managers(agentd.PackageEnv(egress, []string{"*.golang.org"}))).To(ConsistOf(
 			"GOPROXY=https://gw.koinon.svc:8443/egress/proxy.golang.org,off",
 			"GOSUMDB=sum.golang.org https://gw.koinon.svc:8443/egress/sum.golang.org"))
-		Expect(agentd.PackageEnv(egress, []string{"*"})).To(HaveLen(5))
+		Expect(agentd.PackageEnv(egress, []string{"*"})).To(HaveLen(6))
 	})
 
 	It("sets nothing without an egress URL", func() {
