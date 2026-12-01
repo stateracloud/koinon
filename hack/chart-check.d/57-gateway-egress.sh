@@ -4,21 +4,16 @@
 # Chart assertions: koinon-gateway's egress listener and the actor token (ADR 0097, ADR 0120 sections 1
 # and 2, issue #1086 part C2). Sourced in order by hack/chart-check.sh; it uses that script's helpers.
 
-eg=(--set gateway.mcp.driver=koinon --set gateway.mcp.koinon.egress.enabled=true)
+eg=( --set gateway.mcp.koinon.egress.enabled=true)
 eg_gw=(--show-only templates/gateway-koinon-mcp.yaml)
 eg_agentd=(--show-only templates/deployments.yaml)
 
-# Off by default, and off with the koinon driver alone: no listener, no key, no agentd setting.
-lacks "no egress listener by default" '--egress-addr' --set gateway.mcp.driver=koinon "${eg_gw[@]}"
-lacks "no actor token key by default" 'actor-token' --set gateway.mcp.driver=koinon
+# Off by default: no listener, no key, no agentd setting.
+lacks "no egress listener by default" '--egress-addr' "${eg_gw[@]}"
+lacks "no actor token key by default" 'actor-token'
 lacks "agentd sends no git to the gateway by default" 'KOINON_EGRESS_URL'
-lacks "the reconciler adds no egress sandbox rule by default" 'egressUrl' --set gateway.mcp.driver=koinon --show-only templates/config.yaml
+lacks "the reconciler adds no egress sandbox rule by default" 'egressUrl' --show-only templates/config.yaml
 
-# Only koinon-gateway opens the sealed forge credentials, so the listener needs the koinon driver.
-if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" \
-  --set gateway.mcp.driver=agentgateway --set gateway.mcp.koinon.egress.enabled=true >/dev/null 2>&1; then
-  fail "the egress listener renders with gateway.mcp.driver=agentgateway"
-fi
 if "$HELM" template koinon "$CHART" --namespace koinon --set openshell.insecure=true --set "$ADDRESS" "${eg[@]}" \
   --set gateway.mcp.koinon.egress.port=8080 >/dev/null 2>&1; then
   fail "the egress listener takes the MCP listener's port"
@@ -60,7 +55,7 @@ done
 msg=$("$HELM" template koinon "$CHART" --namespace koinon -f test/e2e/kind/koinon-values.yaml 2>&1 >/dev/null || true)
 [[ $msg == *"egress.caBundle holds no PEM certificate"* ]] ||
   fail "the kind e2e values with an unfilled egress CA placeholder render, or fail for another reason: $msg"
-has "the egress CA guard is off with the listener off" 'kind: Deployment' --set gateway.mcp.driver=koinon \
+has "the egress CA guard is off with the listener off" 'kind: Deployment' \
   --set-string gateway.mcp.koinon.egress.caBundle=koinon-test-not-a-real-ca "${eg_gw[@]}"
 
 # koinon-agentd: the URL, the seed (data key "key") only, the key ID and the issuer.
@@ -87,18 +82,16 @@ render "${eg[@]}" "${es[@]}" | awk '/^  - apiGroups/{r=""} {r=r $0 "\n"} /verbs:
 render "${eg[@]}" "${es[@]}" | awk '/^  - apiGroups/{r=""} {r=r $0 "\n"} /verbs: \[patch\]/{printf "%s", r}' | hit -E 'session|otlp|install-mark' &&
   fail "the patch rule names a Secret that is not an Ed25519 key"
 lacks "ensure-secrets never updates a Secret" 'update' "${eg[@]}" "${es[@]}"
-lacks "no patch rule without an Ed25519 key Secret" 'patch' --set gateway.mcp.driver=agentgateway "${es[@]}"
 has "a supplied actor token Secret is mounted" 'secretName: mine-actor-key$' "${eg[@]}" \
   --set gateway.mcp.koinon.egress.actorToken.existingSecret=mine-actor-key "${eg_gw[@]}"
 
 # The reconciler adds the enforced L7 sandbox rule for the listener.
 has "the reconciler is told the egress URL" 'egressUrl: http://koinon-mcp-gateway.koinon.svc.cluster.local:8081$' "${eg[@]}" --show-only templates/config.yaml
 
-# Network: sandboxes reach the egress port (as agentgateway's llm port), the MCP port stays koinon-api's only.
+# Network: sandboxes reach the egress port (as the model port), the MCP port stays koinon-api's only.
 has "sandboxes may reach the egress port" '^        - port: egress$' "${eg[@]}" --show-only templates/networkpolicy.yaml
-lacks "no egress port in the network policy by default" 'port: egress$' --set gateway.mcp.driver=koinon --show-only templates/networkpolicy.yaml
+lacks "no egress port in the network policy by default" 'port: egress$' --show-only templates/networkpolicy.yaml
 
-# Substrate: the egress listener needs gateway.mcp.driver=koinon, and with it the worker namespace reaches
-# koinon-gateway's pods (#1239), the egress port too. This PR adds no rule of its own there.
+# Substrate: the worker namespace reaches koinon-gateway's pods (#1239), the egress port too. This PR adds no rule of its own there.
 has "Substrate workers reach koinon-gateway's pods with the listener on" 'component: mcp-gateway$' "${wsub[@]}" "${eg[@]}" \
   --show-only templates/substrate-networkpolicy.yaml

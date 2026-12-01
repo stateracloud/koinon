@@ -135,8 +135,8 @@ func healthySubstrate() *substrateCluster {
 	}
 	c.dynamic = append(c.dynamic, workerPool("vm-pool", "True"))
 	c.config = preflight.Config{
-		PostgresMode: "external", GatewayMode: "standalone",
-		Substrate: &preflight.SubstrateConfig{VMTier: true, WorkerPools: map[string]string{"vm": "vm-pool"}},
+		PostgresMode: "external",
+		Substrate:    &preflight.SubstrateConfig{VMTier: true, WorkerPools: map[string]string{"vm": "vm-pool"}},
 	}
 	return c
 }

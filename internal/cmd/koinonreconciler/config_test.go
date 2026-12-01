@@ -17,28 +17,20 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/harness"
-	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 	"github.com/stateracloud/koinon/templates"
 )
 
-// chartConfig is config.yaml as charts/koinon renders it for an OpenShell install (standalone gateway,
+// chartConfig is config.yaml as charts/koinon renders it for an OpenShell install (koinon-gateway,
 // execution.driver=openshell: the default driver is substrate since #1093).
 const chartConfig = `
 execution:
   driver: openshell
 gateway:
-  mode: standalone
-  configMap: koinon-gateway-config
   url: http://koinon-gateway.koinon.svc:8080
-  statsUrl: http://koinon-gateway.koinon.svc:15020
-  port: 8080
-  databaseUrl: sqlite:///data/agentgateway.db?mode=rwc
   providerKeysSecret: koinon-gateway-providers
   providerKeysDir: /secrets/providers
-  accessLogOtlp: koinon-api.koinon.svc:4318
-  accessLogOtlpTokenFile: /secrets/otlp/token
 openshell:
   address: openshell.openshell.svc:8080
   tls: /etc/koinon/openshell-tls
@@ -112,7 +104,6 @@ var _ = Describe("parseConfig for the sandbox observer", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.sandboxObserver).To(BeFalse())
 		Expect(c.openshellGateway).To(Equal("openshell"))
-		Expect(c.otlpTokenFile).To(Equal("/secrets/otlp/token"))
 	})
 
 	It("reads the cluster domain from the flag, and refuses a value that is not a DNS name (#1054)", func() {
@@ -196,9 +187,7 @@ var _ = Describe("parseConfig", func() {
 		Expect(c.sandboxNetworkPolicyName).To(Equal("koinon-koinon-sandbox-default-deny"))
 		Expect(c.sandboxLimitRange).To(BeTrue())
 		Expect(c.sandboxLimitRangeName).To(Equal("koinon-koinon-sandbox-limitrange"))
-		Expect(c.accessLogOTLP).To(Equal("koinon-api.koinon.svc:4318"))
 		Expect(c.gatewayURL).To(Equal("http://koinon-gateway.koinon.svc:8080"))
-		Expect(c.gatewayStatsURL).To(Equal("http://koinon-gateway.koinon.svc:15020"))
 
 		ep, err := c.gatewayEndpoint()
 		Expect(err).NotTo(HaveOccurred())
@@ -219,49 +208,10 @@ var _ = Describe("parseConfig", func() {
 		Expect(f.Binaries).To(HaveLen(1))
 	})
 
-	It("reads the Kubernetes-mode config and defaults the key settle time to seconds, not the kubelet's minute", func() {
-		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-		cfg := `
-gateway:
-  mode: kubernetes
-  name: koinon-gateway
-  gatewayClassName: agentgateway
-  url: http://koinon-gateway.koinon.svc.cluster.local:4000
-  port: 4000
-  accessLogOtlp: koinon-api.koinon.svc:4318
-  accessLogOtlpTokenSecret: koinon-otlp-token
-  providerKeysSecret: koinon-gateway-providers
-  providerKeysDir: /secrets/providers
-execution:
-  driver: openshell
-openshell:
-  address: openshell.openshell.svc:8080
-`
-		Expect(os.WriteFile(path, []byte(cfg), 0o600)).To(Succeed())
-		env := map[string]string{
-			"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k",
-		}
-		c, err := parseConfig(nil, env)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(c.gatewayMode).To(Equal(project.GatewayKubernetes))
-		Expect(c.gatewayName).To(Equal("koinon-gateway"))
-		Expect(c.gatewayClass).To(Equal("agentgateway"))
-		Expect(c.gatewayPort).To(Equal(4000))
-		Expect(c.otlpTokenSecret).To(Equal("koinon-otlp-token"))
-		Expect(c.keySettle).To(Equal(2 * time.Second))
-
-		delete(env, "KOINON_CONFIG")
-		env["KOINON_GATEWAY_MODE"], env["KOINON_GATEWAY_URL"] = "kubernetes", "http://g:4000"
-		env["KOINON_OPENSHELL_ADDRESS"], env["KOINON_PROVIDER_KEYS_SECRET"], env["KOINON_PROVIDER_KEYS_DIR"] = "o:1", "s", "/d"
-		env["KOINON_EXECUTION_DRIVER"] = "openshell"
-		_, err = parseConfig(nil, env)
-		Expect(err).To(MatchError(ContainSubstring("--gateway-name is required in kubernetes mode")))
-	})
-
 	// gateway.mcp.driver=koinon (#1239): the sandbox profile allows /mcp on koinon-gateway's MCP listener.
-	It("reads koinon-gateway's MCP URL, needs standalone mode for it and leaves it empty by default", func() {
+	It("reads koinon-gateway's MCP URL and leaves it empty by default", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-		withMCP := strings.Replace(chartConfig, "  port: 8080\n", "  port: 8080\n  mcpUrl: http://koinon-mcp-gateway.koinon.svc:8080\n", 1)
+		withMCP := strings.Replace(chartConfig, "  providerKeysDir: /secrets/providers\n", "  providerKeysDir: /secrets/providers\n  mcpUrl: http://koinon-mcp-gateway.koinon.svc:8080\n", 1)
 		Expect(os.WriteFile(path, []byte(withMCP), 0o600)).To(Succeed())
 		env := map[string]string{
 			"KOINON_CONFIG": path, "DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k",
@@ -276,27 +226,20 @@ openshell:
 		_, err = parseConfig(nil, env)
 		Expect(err).To(MatchError(ContainSubstring("--gateway-mcp-url")))
 
-		env["KOINON_GATEWAY_MCP_URL"] = "http://m:8080"
-		env["KOINON_GATEWAY_MODE"], env["KOINON_GATEWAY_NAME"] = "kubernetes", "koinon-gateway"
-		_, err = parseConfig(nil, env)
-		Expect(err).To(MatchError(ContainSubstring("--gateway-mcp-url needs standalone mode")))
-
 		Expect(os.WriteFile(path, []byte(chartConfig), 0o600)).To(Succeed())
 		delete(env, "KOINON_GATEWAY_MCP_URL")
-		delete(env, "KOINON_GATEWAY_MODE")
-		delete(env, "KOINON_GATEWAY_NAME")
 		c, err = parseConfig(nil, env)
 		Expect(err).NotTo(HaveOccurred())
 		ep, err = c.mcpGatewayEndpoint()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(ep).To(Equal(reconciler.Endpoint{}), "agentgateway serves /mcp")
+		Expect(ep).To(Equal(reconciler.Endpoint{}), "no MCP URL by default")
 	})
 
 	It("reads archiveAfter: a negative file value turns the tier off, a flag overrides it, empty leaves the default to the reconciler", func() {
 		base := map[string]string{"DATABASE_URL": "postgres://x@db/koinon", "POD_NAMESPACE": "koinon", "KOINON_KEK_DIR": "/k"}
 		write := func(archiveAfter string) map[string]string {
 			path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-			cfg := "gateway:\n  mode: kubernetes\n  name: g\n  url: http://g:8080\n  port: 8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\nopenshell:\n  address: o:1\n"
+			cfg := "gateway:\n  url: http://g:8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\nopenshell:\n  address: o:1\n"
 			if archiveAfter != "" {
 				cfg += "reconciler:\n  archiveAfter: " + archiveAfter + "\n"
 			}
@@ -320,7 +263,7 @@ openshell:
 	It("reads the legacy atespace hold: 7 days unless set, 0 only when set so, never negative (issue #1563)", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
 		write := func(legacy string) map[string]string {
-			cfg := "gateway:\n  mode: kubernetes\n  name: g\n  url: http://g:8080\n  port: 8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\n"
+			cfg := "gateway:\n  url: http://g:8080\n  providerKeysSecret: s\n  providerKeysDir: /d\nexecution:\n  driver: openshell\n"
 			if legacy != "" {
 				cfg += "  substrate:\n    legacyCleanup:\n" + legacy
 			}

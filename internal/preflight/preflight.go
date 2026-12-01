@@ -50,25 +50,6 @@ const (
 		"https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.10/sandbox-with-extensions.yaml"
 )
 
-// AgentgatewayAPIVersion is the agentgateway.dev version Koinon's objects use, and
-// agentgatewayVersion matches the tested controller line, v1.7.x (plan item G2).
-const AgentgatewayAPIVersion = "v1alpha1"
-
-// agentgatewayControllerName is the controllerName of agentgateway's GatewayClass (verified on a
-// kind cluster with controller v1.7.0; research/agentgateway-k8s-crds.md).
-const agentgatewayControllerName = "agentgateway.dev/agentgateway"
-
-var (
-	agentgatewayVersion = regexp.MustCompile(`^v1\.7\.[0-9]+$`)
-	agentgatewayCRDs    = []string{
-		"agentgatewaybackends.agentgateway.dev", "agentgatewaymodels.agentgateway.dev",
-		"agentgatewayparameters.agentgateway.dev", "agentgatewaypolicies.agentgateway.dev",
-	}
-)
-
-const agentgatewayInstall = "helm upgrade -i agentgateway-crds oci://cr.agentgateway.dev/charts/agentgateway-crds --version v1.7.0 -n agentgateway-system --create-namespace " +
-	"&& helm upgrade -i agentgateway oci://cr.agentgateway.dev/charts/agentgateway --version v1.7.0 -n agentgateway-system"
-
 // agentSandboxVersion matches the supported Agent Sandbox releases, v1.0.x.
 var agentSandboxVersion = regexp.MustCompile(`^v1\.0\.[0-9]+$`)
 
@@ -115,10 +96,6 @@ type Result struct {
 type Config struct {
 	// PostgresMode is postgres.mode.
 	PostgresMode project.PostgresMode
-	// GatewayMode is gateway.mode.
-	GatewayMode project.GatewayMode
-	// GatewayClassName is gateway.kubernetes.gatewayClassName.
-	GatewayClassName string
 	// RuntimeClassName is openshell.runtimeClassName.
 	RuntimeClassName string
 	// OpenShellAddress is openshell.address, for messages.
@@ -130,10 +107,6 @@ type Config struct {
 	// Deployment, whose image tag carries the release version.
 	AgentSandboxNamespace  string
 	AgentSandboxController string
-	// AgentgatewayNamespace and AgentgatewayController locate agentgateway's controller Deployment
-	// (kubernetes mode), whose image tag carries its release.
-	AgentgatewayNamespace  string
-	AgentgatewayController string
 	// OpenShellConfigNamespace and OpenShellConfigMap locate OpenShell's gateway configuration
 	// (preflight.openshell). An empty ConfigMap skips the sandbox image checks.
 	OpenShellConfigNamespace string
@@ -214,9 +187,6 @@ func (c *Checker) Run(ctx context.Context) []Result {
 	results = append(results, c.checkSandboxObserver()...)
 	if c.Config.PostgresMode == project.PostgresCNPG {
 		results = append(results, c.checkCNPG(ctx))
-	}
-	if c.Config.GatewayMode == project.GatewayKubernetes {
-		results = append(results, c.checkGatewayClass(ctx))
 	}
 	return append(results, c.checkGuestSeccomp(ctx), <-netpol)
 }
@@ -561,108 +531,6 @@ func coversCNPGClusters(rules []admissionregistrationv1.RuleWithOperations) bool
 		}
 	}
 	return false
-}
-
-func (c *Checker) checkGatewayClass(ctx context.Context) Result {
-	name := c.Config.GatewayClassName
-	check := fmt.Sprintf("GatewayClass %q", name)
-	ctx, cancel := c.callCtx(ctx)
-	defer cancel()
-	gc, err := c.Dynamic.Resource(gatewayClassGVR).Get(ctx, name, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err):
-		return Result{
-			Check: check, Status: Fail,
-			Message: "not found: agentgateway's Kubernetes controller is not installed (gateway.mode=kubernetes)",
-			Fix:     "install agentgateway in Kubernetes mode, set gateway.kubernetes.gatewayClassName, or use gateway.mode=standalone",
-		}
-	case err != nil:
-		return apiFailure(check, "GatewayClass "+name, err)
-	}
-	// A class of that name that another controller serves is not agentgateway's.
-	if controller, _, _ := unstructured.NestedString(gc.Object, "spec", "controllerName"); controller != agentgatewayControllerName {
-		return Result{
-			Check: check, Status: Fail,
-			Message: fmt.Sprintf("served by controller %q, not %s: this GatewayClass is not agentgateway's", controller, agentgatewayControllerName),
-			Fix:     "set gateway.kubernetes.gatewayClassName to the GatewayClass of agentgateway's controller, or use gateway.mode=standalone",
-		}
-	}
-	conditions, _, _ := unstructured.NestedSlice(gc.Object, "status", "conditions")
-	for _, cond := range conditions {
-		m, ok := cond.(map[string]any)
-		if !ok || m["type"] != "Accepted" {
-			continue
-		}
-		if m["status"] == "True" {
-			controller, _, _ := unstructured.NestedString(gc.Object, "spec", "controllerName")
-			return c.checkAgentgateway(ctx, check, controller)
-		}
-		return Result{
-			Check: check, Status: Fail,
-			Message: fmt.Sprintf("not accepted: %v: %v", m["reason"], m["message"]),
-			Fix:     "check the agentgateway controller's logs",
-		}
-	}
-	return Result{
-		Check: check, Status: Fail,
-		Message: "no Accepted condition: no controller has picked it up",
-		Fix:     "check that the agentgateway controller is running",
-	}
-}
-
-// checkAgentgateway checks what Koinon's native objects need beyond an accepted GatewayClass: the four
-// agentgateway.dev CRDs at v1alpha1 and a controller of the tested v1.7 line. There is no fallback
-// to standalone mode: a missing piece fails the install.
-func (c *Checker) checkAgentgateway(ctx context.Context, check, controllerName string) Result {
-	for _, name := range agentgatewayCRDs {
-		crd, err := c.getCRD(ctx, name)
-		switch {
-		case apierrors.IsNotFound(err):
-			return Result{
-				Check: check, Status: Fail,
-				Message: fmt.Sprintf("CRD %s not found: the agentgateway CRDs are not installed", name),
-				Fix:     "install the agentgateway CRDs and controller v1.7.x: " + agentgatewayInstall,
-			}
-		case err != nil:
-			return apiFailure(check, "CRD "+name, err)
-		}
-		if served := servedVersions(crd); !slices.Contains(served, AgentgatewayAPIVersion) {
-			return Result{
-				Check: check, Status: Fail,
-				Message: fmt.Sprintf("CRD %s serves %v, not %s: unsupported agentgateway version", name, served, AgentgatewayAPIVersion),
-				Fix:     "install agentgateway v1.7.x: " + agentgatewayInstall,
-			}
-		}
-	}
-	ns, name := c.Config.AgentgatewayNamespace, c.Config.AgentgatewayController
-	dctx, cancel := c.callCtx(ctx)
-	defer cancel()
-	deploy, err := c.Kube.AppsV1().Deployments(ns).Get(dctx, name, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err):
-		return Result{
-			Check: check, Status: Fail,
-			Message: fmt.Sprintf("controller Deployment %s/%s not found, so its version is unknown", ns, name),
-			Fix:     "install agentgateway v1.7.x, or set preflight.agentgateway.namespace and .controller to where its controller runs",
-		}
-	case err != nil:
-		return apiFailure(check, fmt.Sprintf("Deployment %s/%s", ns, name), err)
-	}
-	var image string
-	for _, ctr := range deploy.Spec.Template.Spec.Containers {
-		if image == "" || strings.Contains(ctr.Image, "controller") {
-			image = ctr.Image
-		}
-	}
-	tag := imageTag(image)
-	if !agentgatewayVersion.MatchString(tag) {
-		return Result{
-			Check: check, Status: Fail,
-			Message: fmt.Sprintf("controller image %q is not a tested release (kubernetes mode is tested with v1.7.x)", image),
-			Fix:     "install agentgateway v1.7.x: " + agentgatewayInstall,
-		}
-	}
-	return Result{Check: check, Status: Pass, Message: fmt.Sprintf("accepted by %s; CRDs agentgateway.dev/%s; controller %s", controllerName, AgentgatewayAPIVersion, tag)}
 }
 
 // verifySeccomp tells the operator how to check guest seccomp by hand.

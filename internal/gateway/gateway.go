@@ -37,12 +37,19 @@ import (
 	"github.com/stateracloud/koinon/internal/thinking"
 )
 
-// ModelGateway is implemented by each gateway driver.
-type ModelGateway interface {
-	// IssueKey mints a new API key for agent. The returned material is shown
-	// once and is not retained by the driver. The key takes effect when a State
-	// containing issued.Key is applied.
+// KeyIssuer mints gateway keys. Koinon generates the keys itself (NewKey): koinon-gateway accepts a key by
+// its hash, from the State stream, so issuing needs no call to a gateway.
+type KeyIssuer interface {
+	// IssueKey mints a new API key for agent. The returned material is shown once and is not retained
+	// by the issuer. The key takes effect when a State containing issued.Key is published.
 	IssueKey(ctx context.Context, agent AgentRef) (IssuedKey, error)
+}
+
+// ModelGateway is what the gateway behaviour suite (package gatewaytest) holds a gateway to: the key
+// issue of [KeyIssuer], and the converge of a State. The reconciler does not call Apply: it stores each
+// State as a revision of the State stream, and koinon-gateway acknowledges it (ADR 0097, amendment 2026-12-01).
+type ModelGateway interface {
+	KeyIssuer
 
 	// Apply converges the gateway to s and returns once the gateway serves it,
 	// or with an error when the gateway rejected it or ctx expired. Apply is
@@ -50,12 +57,8 @@ type ModelGateway interface {
 	// without that key or with the new limit (see State.RevokeKey and
 	// ModelState.SetLimit).
 	//
-	// Apply converges both halves of s (the model path and the MCP path), as the agentgateway
-	// drivers serve both from one config. The per-half model call, next to [MCPGateway.ApplyMCP],
-	// is [ModelPathGateway.ApplyModel].
-	//
-	// A driver whose gateway judges objects one by one (Kubernetes mode) may return the
-	// revision together with a *RejectedError: everything but the named objects is live.
+	// Apply converges both halves of s (the model path and the MCP path). The per-half model call, next
+	// to [MCPGateway.ApplyMCP], is [ModelPathGateway.ApplyModel].
 	Apply(ctx context.Context, s State) (Revision, error)
 
 	// Usage returns the per-request usage source for the spend ledger (L1).
@@ -64,9 +67,7 @@ type ModelGateway interface {
 
 // MCPGateway is implemented by a driver that serves the MCP path (ADR 0097 decision 2.1). It is the
 // MCP counterpart of [ModelGateway], so the two paths are built, applied and acknowledged apart and
-// a driver may serve one of them only. The standalone and Kubernetes drivers serve both paths from
-// one config and implement neither half separately yet; Koinon's own gateway (ADR 0097 step 2) is
-// the first driver of this interface.
+// a driver may serve one of them only. Koinon's own gateway (ADR 0097 step 2) is its driver.
 type MCPGateway interface {
 	// ApplyMCP converges the gateway's MCP path to c and returns once the gateway serves it, or
 	// with an error when the gateway rejected it or ctx expired. ApplyMCP is idempotent. It takes
@@ -126,50 +127,6 @@ func (e *RejectedError) Orgs() []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-// ErrConfigRejected means the gateway failed to load the whole config it was given and keeps
-// serving its previous one (standalone mode). Unlike a RejectedError, nothing in the new config
-// is live.
-var ErrConfigRejected = errors.New("standalone: agentgateway rejected the config")
-
-// ConfigRejectedError is ErrConfigRejected with the revision and the gateway's own reason
-// ("USD budget limits support at most 9 fractional digits"), so an operator does not have to read
-// the gateway's log to learn it. errors.Is(err, ErrConfigRejected) matches it.
-type ConfigRejectedError struct {
-	Revision Revision
-	// Reason is the gateway's reload error, or empty when it could not be read.
-	Reason string
-}
-
-func (e *ConfigRejectedError) Error() string {
-	msg := fmt.Sprintf("%s (revision %s)", ErrConfigRejected.Error(), e.Revision)
-	if e.Reason != "" {
-		msg += ": " + e.Reason
-	}
-	return msg
-}
-
-// Is makes errors.Is(err, ErrConfigRejected) true.
-func (e *ConfigRejectedError) Is(target error) bool { return target == ErrConfigRejected }
-
-// LedgerBudgets is implemented by a driver whose gateway cannot enforce a spend limit itself: the
-// only limit it honours is an amount of zero, which it enforces by revoking the agent's keys (the
-// Kubernetes driver). A caller that cannot compute a budget must then fail closed to zero, because a
-// positive amount is not enforced by anything between two ledger passes.
-type LedgerBudgets interface {
-	LedgerEnforcesBudgets() bool
-}
-
-// MCPTargetCA is implemented by a driver that cannot render a per-target TLS policy for an MCP target:
-// a TLS root of its own or a skipped certificate check (the Kubernetes driver: the CRD path is frozen
-// for MCP, ADR 0097 decision 4). koinon-api refuses a save that sets either when gateway.mode is
-// kubernetes (mcpservers.Service.WithoutTargetTLS). The reconciler, as a guard for a row saved
-// earlier, leaves such a server out of the state and reports it on that server, because a driver that
-// refused the whole state for one target would hold back every other org's change. A driver that does not implement it renders
-// per-target TLS policy.
-type MCPTargetCA interface {
-	RendersMCPTargetCA() bool
 }
 
 // Revision identifies an applied configuration. Drivers derive it from the

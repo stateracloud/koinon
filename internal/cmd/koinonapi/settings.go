@@ -79,9 +79,7 @@ var recordedSettings = []platformSetting{
 	// network and gateway
 	setting("egress-allowed-hosts", kindValue),
 	setting("provider-allowed-hosts", kindValue),
-	setting("guard-addr", kindValue),
 	setting("leak-guard-byte-cap", kindValue),
-	setting("gateway-mode", kindValue),
 	setting("gateway-url", kindURL),
 	setting("gateway-mcp-url", kindURL),
 	setting("gateway-mcp-check-url", kindURL),

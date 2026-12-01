@@ -15,22 +15,6 @@ sgw_control() {
 		docof 'NetworkPolicy\nmetadata:\n  name: koinon-substrate-control\n' | nocomment
 }
 
-# Standalone mode: the control plane egress reaches the chart's gateway pods, and selects no controller's proxy.
+# The control plane egress reaches the chart's gateway pods.
 sgw_std=$(sgw_control)
-[ -n "$(awk '/component: gateway$/' <<<"$sgw_std")" ] || fail "standalone: the Substrate control plane egress does not reach the gateway"
-if grep -q 'gateway.networking.k8s.io/gateway-name' <<<"$sgw_std"; then fail "standalone: the Substrate control plane egress selects a controller's proxy"; fi
-
-# Kubernetes mode: refused, and the error names the fix.
-if render_default -f "$CHART/ci/substrate-values.yaml" --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway \
-	>/dev/null 2>"$out/sgw-k8s.err"; then
-	fail "Substrate with gateway.mode=kubernetes must not render"
-else
-	grep -q 'gateway.mode=standalone' "$out/sgw-k8s.err" || fail "the refusal of Substrate in kubernetes mode does not name gateway.mode=standalone"
-	grep -q 'gateway.mode=kubernetes is not supported with execution.driver=substrate in v0.1.0' "$out/sgw-k8s.err" || fail "the refusal of Substrate in kubernetes mode does not say it is unsupported in v0.1.0"
-fi
-
-# Default driver: with Substrate and no gateway.model.driver, the chart uses koinon (ADR 0097 section 16). The null
-# removes the fixture's explicit value.
-sgw_def=$(render_default -f "$CHART/ci/substrate-values.yaml" --set gateway.model.driver=null) || fail "Substrate without gateway.model.driver does not render"
-hit 'name: koinon-model-gateway' <<<"$sgw_def" || fail "Substrate without gateway.model.driver does not render koinon-model-gateway"
-hit 'modelUrl: http://koinon-model-gateway' <<<"$sgw_def" || fail "Substrate without gateway.model.driver does not set the reconciler modelUrl to koinon-model-gateway"
+[ -n "$(awk '/component: (mcp|model)-gateway$/' <<<"$sgw_std")" ] || fail "the Substrate control plane egress does not reach the gateway"

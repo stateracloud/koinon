@@ -20,34 +20,11 @@ has "restore-hold alert renders without durable" 'alert: KoinonRestoreHoldOn$' "
 has "restore-hold alert reads the max of the gauge" 'expr: max\(koinon_restore_hold\) == 1$' "${rh[@]}"
 has "restore-hold alert waits 30m" 'for: 30m$' "${rh[@]}"
 
-# A held standalone gateway is ready but deny-all (issue #530, ADR 0107 amendment): the chart renders a
-# fixed config ConfigMap and the gateway Deployment mounts it, so helm --wait and GitOps health checks
-# finish while nothing can go out. The reconciler's ConfigMap (koinon-gateway-config) stays unrendered.
-gw=(--set gateway.mode=standalone --show-only templates/gateway-standalone.yaml)
-lacks "unheld standalone renders no held gateway config" 'koinon-gateway-config-held' "${gw[@]}"
-has "unheld gateway mounts the reconciler's config" 'name: koinon-gateway-config$' "${gw[@]}"
-has "held install renders the held gateway config" 'name: koinon-gateway-config-held$' "${gw[@]}" --set restoreHold=true
-has "held gateway config admits no request" '- "false"$' "${gw[@]}" --set restoreHold=true
-has "held gateway config has no models" 'models: \[\]$' "${gw[@]}" --set restoreHold=true
-has "held gateway config keeps the readiness listener" "readinessAddr: '\[::\]:15021'" "${gw[@]}" --set restoreHold=true
-held_mounts=$(render "${gw[@]}" --set restoreHold=true | grep -c -E -- '^            name: koinon-gateway-config-held$' || true)
-[[ $held_mounts == 1 ]] || fail "held gateway Deployment mounts the held config once, got $held_mounts"
-lacks "held gateway Deployment does not mount the reconciler's config" '^            name: koinon-gateway-config$' "${gw[@]}" --set restoreHold=true
-lacks "kubernetes gateway mode renders no held gateway config" 'koinon-gateway-config-held' --set gateway.mode=kubernetes --set gateway.mcp.driver=agentgateway --set restoreHold=true
-
-# The held name keeps its "-held" suffix when the fullname is long enough for the 63-character cut to
-# apply (issue #530): 48 characters would make it equal the reconciler's koinon-gateway-config name.
-long48=aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeee
-cfg_names() { render "${gw[@]}" --set restoreHold=true --set fullnameOverride="$long48" | grep -E -- 'name: .*gateway-config' | sort -u; }
-long_names=$(cfg_names)
-grep -q -E -- "name: .*gateway-config-held\$" <<<"$long_names" || fail "long fullname keeps the held config name suffix: $long_names"
-[[ $(grep -c -E -- 'gateway-config-held$' <<<"$long_names") == $(wc -l <<<"$long_names" | tr -d ' ') ]] || fail "long fullname: the held Deployment mounts only the held config: $long_names"
-
 # A held koinon-gateway (the mcp-gateway Deployment, issue #1358) takes --restore-hold: it is ready with
 # no State revision (the held reconciler publishes none) and refuses every call. Unheld, no flag.
-mcpgw=(--set gateway.mode=standalone --set gateway.mcp.driver=koinon --show-only templates/gateway-koinon-mcp.yaml)
+mcpgw=( --show-only templates/gateway-koinon-mcp.yaml)
 has "held koinon-gateway Deployment gets --restore-hold" '^ +- --restore-hold$' "${mcpgw[@]}" --set restoreHold=true
 lacks "unheld koinon-gateway Deployment has no --restore-hold" 'restore-hold' "${mcpgw[@]}"
-mdlgw=(--set gateway.mode=standalone --set gateway.model.driver=koinon --show-only templates/gateway-koinon-model.yaml)
+mdlgw=( --show-only templates/gateway-koinon-model.yaml)
 has "held koinon model gateway Deployment gets --restore-hold" '^ +- --restore-hold$' "${mdlgw[@]}" --set restoreHold=true
 lacks "unheld koinon model gateway Deployment has no --restore-hold" 'restore-hold' "${mdlgw[@]}"

@@ -15,7 +15,6 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
 	"github.com/stateracloud/koinon/internal/gateway/gatewaytest"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/modelgateway"
@@ -37,7 +36,7 @@ func (s *sink) put(r gateway.UsageRecord) {
 	defer s.mu.Unlock()
 	// The suite judges the record the ledger reads: it goes through the wire encoding and the
 	// receiver's decoder, as it does between koinon-gateway and koinon-api.
-	out, rejected, _ := agentgateway.Decode(usagewire.Encode([]gateway.UsageRecord{r}))
+	out, rejected, _ := usagewire.Decode(usagewire.Encode([]gateway.UsageRecord{r}))
 	if rejected != 0 || len(out) != 1 {
 		panic("modelgateway test: the usage record does not survive the wire")
 	}

@@ -40,8 +40,6 @@ import (
 	"github.com/stateracloud/koinon/internal/execution/substrate/actornames"
 	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gateway"
-	gwk8s "github.com/stateracloud/koinon/internal/gateway/kubernetes"
-	"github.com/stateracloud/koinon/internal/gateway/standalone"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/installbinding"
 	"github.com/stateracloud/koinon/internal/installid"
@@ -137,11 +135,6 @@ func serve(ctx context.Context, cfg config) error {
 	defer func() { _ = conn.Close() }()
 	backend := conn.Backend
 	log.Info("execution driver", "driver", cfg.execution.Driver)
-
-	driver, err := newGatewayDriver(cfg, kube, log)
-	if err != nil {
-		return err
-	}
 
 	// koinon-api creates the KEK Secret on its first start, so on a fresh install it may not be there
 	// (or mounted) yet: wait for it.
@@ -272,7 +265,7 @@ func serve(ctx context.Context, cfg config) error {
 		gatewayKeys = &gatewaykeys.PublicKeys{}
 		forgeRecipient = gatewayKeys
 	}
-	r, err := reconciler.New(pool, backend, driver,
+	r, err := reconciler.New(pool, backend, keyIssuer{},
 		reconciler.KubeSecrets{Client: kube, Namespace: cfg.namespace},
 		reconciler.Config{
 			InstallOwner:        installOwner(cfg),
@@ -437,97 +430,16 @@ func splitHosts(s string) []string {
 	return out
 }
 
-// newGatewayDriver builds the ModelGateway for cfg.gatewayMode: standalone writes agentgateway's
-// config file into a ConfigMap and detects the reload with a probe key; kubernetes applies native
-// agentgateway CRDs next to the existing controller (plan item G2, ADR 0058) and confirms each
-// revision with the same probe key.
-func newGatewayDriver(cfg config, kube kubernetes.Interface, log *slog.Logger) (gateway.ModelGateway, error) {
-	if err := gateway.ValidateGuardURL(cfg.mcpGuardURL); err != nil {
-		return nil, fmt.Errorf("--mcp-guard-url: %w", err)
-	}
-	if cfg.mcpGuardURL == "" {
-		log.Warn("no --mcp-guard-url: the gateway refuses every call to an org's MCP server (the leak guard fails closed)")
-	}
-	switch cfg.gatewayMode {
-	case project.GatewayStandalone:
-		driver := &standalone.Driver{
-			Options: standalone.Options{Port: cfg.gatewayPort, DatabaseURL: cfg.gatewayDBURL, GuardURL: cfg.mcpGuardURL},
-			Deliverer: standalone.ConfigMapDeliverer{
-				Client: kube, Namespace: cfg.namespace, Name: cfg.gatewayConfigMap, FieldManager: reconciler.ManagedByValue,
-				OwnerDeployment: cfg.gatewayDeployment,
-				// The labels of a ConfigMap the reconciler creates: a fixed set, with no instance or
-				// chart label (the chart does not own the object, so GitOps tools must not claim it).
-				Labels: map[string]string{
-					"app.kubernetes.io/name":      project.Name,
-					"app.kubernetes.io/component": "gateway",
-					"app.kubernetes.io/part-of":   project.Name,
-					project.Domain + "/owner":     "reconciler",
-				},
-			},
-		}
-		if cfg.accessLogOTLP != "" {
-			if cfg.otlpTokenFile == "" {
-				return nil, errors.New("--gateway-access-log-otlp-token-file is required with --gateway-access-log-otlp: the OTLP receiver refuses requests without its bearer token")
-			}
-			driver.Options.AccessLogOTLP = &standalone.OTLPExport{HostPort: cfg.accessLogOTLP, TokenFile: cfg.otlpTokenFile}
-		} else {
-			log.Warn("no --gateway-access-log-otlp: the spend ledger records nothing and spend limits are not netted")
-		}
-		// Reloads are detected on the data plane, with the revision's probe key; agentgateway's
-		// admin listener stays on localhost.
-		// agentgateway reports a refused config only in its log, so the waiter reads the gateway
-		// pods' logs for the reason (ADR 0050, amendment 2026-10-29).
-		driver.Waiter = standalone.ProbeWaiter{
-			GatewayURL: cfg.gatewayURL, StatsURL: cfg.gatewayStatsURL, Log: log,
-			Reload: standalone.PodLogReload{Client: kube, Namespace: cfg.namespace, Deployment: cfg.gatewayDeployment},
-		}
-		return driver, nil
-	case project.GatewayKubernetes:
-		// FROZEN (ADR 0097 decision 4, ADR 0058, issue #274): Kubernetes mode keeps passing the
-		// gateway behaviour suite and gets no new features. Koinon's own gateway never gets this
-		// mode, and it is deleted with agentgateway in ADR 0097 step 3 (v0.3). Put new gateway behaviour in the
-		// standalone driver and the ModelGateway contract only.
-		rc, err := restConfig(cfg.kubeconfig)
-		if err != nil {
-			return nil, err
-		}
-		// A pass applies about a dozen objects and lists seven kinds; client-go's default of 5 requests
-		// per second would make every Apply take seconds, and a key revocation with it.
-		rc.QPS, rc.Burst = 50, 100
-		dyn, err := dynamic.NewForConfig(rc)
-		if err != nil {
-			return nil, err
-		}
-		driver := &gwk8s.Driver{
-			Options: gwk8s.Options{
-				Namespace: cfg.namespace, GatewayName: cfg.gatewayName, GatewayClassName: cfg.gatewayClass,
-				Port: cfg.gatewayPort, ProviderKeysSecret: cfg.providerKeysSecret, ManagedBy: reconciler.ManagedByValue,
-				GuardURL: cfg.mcpGuardURL,
-			},
-			Store:  gwk8s.DynamicStore{Client: dyn, FieldManager: reconciler.ManagedByValue},
-			Events: kube,
-			Waiter: standalone.ProbeWaiter{GatewayURL: cfg.gatewayURL, Log: log},
-			Log:    log,
-		}
-		if cfg.accessLogOTLP != "" {
-			if cfg.otlpTokenSecret == "" {
-				return nil, errors.New("--gateway-access-log-otlp-token-secret is required with --gateway-access-log-otlp: the OTLP receiver refuses requests without its bearer token")
-			}
-			export := &standalone.OTLPExport{HostPort: cfg.accessLogOTLP, TokenSecret: cfg.otlpTokenSecret, TokenSecretKey: "token"}
-			if _, _, err := export.SplitHostPort(); err != nil {
-				return nil, fmt.Errorf("--gateway-access-log-otlp: %w; the token cannot be attached to a malformed receiver", err)
-			}
-			driver.Options.AccessLogOTLP = export
-		} else {
-			log.Warn("no --gateway-access-log-otlp: the spend ledger records nothing, so budgets cannot revoke keys")
-		}
-		return driver, nil
-	}
-	return nil, fmt.Errorf("gateway mode %q is not supported", cfg.gatewayMode)
+// keyIssuer issues the gateway keys: Koinon generates them itself, and koinon-gateway accepts a key by its
+// hash from the State stream.
+type keyIssuer struct{}
+
+func (keyIssuer) IssueKey(_ context.Context, agent gateway.AgentRef) (gateway.IssuedKey, error) {
+	return gateway.NewKey(agent)
 }
 
-// mcpKeyStore is the Secret of the MCP credentials, or nil when none is configured (kubernetes mode: the
-// credentials share the provider keys Secret).
+// mcpKeyStore is the Secret of the MCP credentials, or nil when none is configured (the credentials then
+// share the provider keys Secret).
 func mcpKeyStore(kube kubernetes.Interface, cfg config) reconciler.ProviderKeyStore {
 	if cfg.mcpKeysSecret == "" {
 		return nil

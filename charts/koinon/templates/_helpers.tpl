@@ -264,49 +264,15 @@ by koinon.dbVolume).
     name: {{ include "koinon.componentName" (list . "config") }}
 {{- end }}
 
-{{/*
-agentgateway's Service as sandboxes reach it: fully qualified, because OpenShell's policy DNS
-resolves names without search domains (koinon-gateway.koinon.svc is NXDOMAIN there).
-*/}}
-{{- define "koinon.gatewayHost" -}}
-{{- printf "%s.%s.svc.%s" (include "koinon.componentName" (list . "gateway")) .Release.Namespace (.Values.clusterDomain | default "cluster.local") -}}
-{{- end }}
-
-{{/* The port of the gateway's LLM and MCP listener. */}}
-{{- define "koinon.gatewayPort" -}}
-{{- if eq .Values.gateway.mode "standalone" }}{{ int .Values.gateway.standalone.port }}{{ else }}{{ int .Values.gateway.kubernetes.port }}{{ end -}}
-{{- end }}
-
-{{/* True when koinon-gateway serves the MCP path (gateway.mcp.driver=koinon). Empty otherwise. */}}
-{{- define "koinon.mcpKoinon" -}}
-{{- if eq .Values.gateway.mcp.driver "koinon" }}true{{ end -}}
-{{- end }}
-
-{{/* The model driver. gateway.model.driver when set; empty means koinon with execution.driver=substrate (only
-koinon-gateway checks the actor JWT, issue #1489, ADR 0097 amendment of 2026-11-27) and agentgateway otherwise. */}}
-{{- define "koinon.modelDriver" -}}
-{{- if .Values.gateway.model.driver }}{{ .Values.gateway.model.driver }}
-{{- else if eq (include "koinon.substrate" .) "true" }}koinon
-{{- else }}agentgateway{{ end -}}
-{{- end }}
-
-{{/* True when koinon-gateway serves the model path (see koinon.modelDriver). Empty otherwise. */}}
-{{- define "koinon.modelKoinon" -}}
-{{- if eq (include "koinon.modelDriver" .) "koinon" }}true{{ end -}}
-{{- end }}
-
-{{/* The MCP gateway's Service, fully qualified like koinon.gatewayHost. */}}
+{{/* The MCP gateway's Service, fully qualified: OpenShell's policy DNS resolves names without search domains. */}}
 {{- define "koinon.mcpGatewayHost" -}}
 {{- printf "%s.%s.svc.%s" (include "koinon.componentName" (list . "mcp-gateway")) .Release.Namespace (.Values.clusterDomain | default "cluster.local") -}}
 {{- end }}
 
 {{/* True when koinon-gateway serves the egress listener (gateway.mcp.koinon.egress.enabled, #1086 part
-C2). It needs gateway.mcp.driver=koinon: only koinon-gateway opens the sealed forge credentials. */}}
+C2). Only koinon-gateway opens the sealed forge credentials. */}}
 {{- define "koinon.egressListener" -}}
 {{- if .Values.gateway.mcp.koinon.egress.enabled -}}
-{{- if not (include "koinon.mcpKoinon" .) -}}
-{{- fail "gateway.mcp.koinon.egress.enabled needs gateway.mcp.driver=koinon: only koinon-gateway holds the key the forge credentials are sealed to" -}}
-{{- end -}}
 true
 {{- end -}}
 {{- end }}
@@ -392,12 +358,12 @@ which adds the actor JWT. A pod that skips that hop, a sandbox pod included, get
 {{- end }}
 {{- end }}
 
-{{/* The model gateway's Service, fully qualified like koinon.gatewayHost. */}}
+{{/* The model gateway's Service, fully qualified like koinon.mcpGatewayHost. */}}
 {{- define "koinon.modelGatewayHost" -}}
 {{- printf "%s.%s.svc.%s" (include "koinon.componentName" (list . "model-gateway")) .Release.Namespace (.Values.clusterDomain | default "cluster.local") -}}
 {{- end }}
 
-{{/* koinon-gateway's model listener as sandboxes and the reconciler name it (gateway.model.driver=koinon). */}}
+{{/* koinon-gateway's model listener as sandboxes and the reconciler name it . */}}
 {{- define "koinon.modelGatewayURL" -}}
 {{- printf "http://%s:%d" (include "koinon.modelGatewayHost" .) (int .Values.gateway.model.koinon.port) -}}
 {{- end }}
@@ -456,41 +422,15 @@ replaces it, for an issuer that a different CA signs (an issuer outside the clus
 {{- end }}
 {{- end }}
 
-{{/* The URL koinon-api sends approved MCP calls to. */}}
+{{/* The URL koinon-api sends approved MCP calls to, and the URL of its live check of an agent's MCP tools. */}}
 {{- define "koinon.gatewayMCPURL" -}}
-{{- if include "koinon.mcpKoinon" . -}}
 {{- printf "http://%s:%d/mcp" (include "koinon.mcpGatewayHost" .) (int .Values.gateway.mcp.koinon.port) -}}
-{{- else -}}
-{{- printf "http://%s:%s/mcp" (include "koinon.gatewayHost" .) (include "koinon.gatewayPort" .) -}}
-{{- end -}}
-{{- end }}
-
-{{/*
-The URL koinon-api uses for its live check of an agent's MCP tools: the gateway that serves the agents'
-MCP path (koinon.agentMCPURL as koinon-api reaches it). With driver koinon that is koinon-gateway
-(koinon.gatewayMCPURL); with agentgateway it is agentgateway's /mcp (ADR 0097 decision 5, #1239).
-*/}}
-{{- define "koinon.gatewayMCPCheckURL" -}}
-{{- include "koinon.gatewayMCPURL" . -}}
-{{- end }}
-
-{{/*
-The MCP URL an agent's harness gets (koinon-agentd's KOINON_AGENT_MCP_URL). Only with driver koinon:
-koinon-gateway's /mcp. With agentgateway the chart sets nothing, and koinon-agentd uses <KOINON_GATEWAY_URL>/mcp
-as before (agentd.gatewayURL can name another agentgateway address). The model path (/v1) stays on
-agentgateway in both cases.
-*/}}
-{{- define "koinon.agentMCPURL" -}}
-{{- if include "koinon.mcpKoinon" . -}}
-{{- include "koinon.gatewayMCPURL" . -}}
-{{- end -}}
 {{- end }}
 
 {{/*
 The Secret that holds the MCP credential files and CA bundles the reconciler opens (mcp-<id>-<hash>,
 mcpca-<id>-<hash>). It is separate from the provider keys Secret, so koinon-gateway mounts no LLM key
-(ADR 0097 decision 5). Standalone mode only; agentgateway mounts both (it serves MCP with the agentgateway driver,
-and with either driver its config keeps the MCP targets whose credential it can open).
+(ADR 0097 decision 5).
 */}}
 {{- define "koinon.gatewayMCPKeysName" -}}
 {{- include "koinon.componentName" (list . "gateway-mcp-keys") }}
@@ -500,7 +440,7 @@ and with either driver its config keeps the MCP targets whose credential it can 
 {{- define "koinon.gatewayMCPKeysDir" -}}/secrets/mcp{{- end }}
 
 {{/*
-koinon-gateway's own database login (gateway.mcp.driver=koinon). In cnpg mode the URL file is a
+koinon-gateway's own database login. In cnpg mode the URL file is a
 ConfigMap (no password in it: the password is PGPASSWORD, from the generated Secret); in external mode the
 file is a key of the external Secret.
 */}}
@@ -509,14 +449,6 @@ file is a key of the external Secret.
 {{- end }}
 
 {{- define "koinon.mcpGatewayDBURLDir" -}}/etc/koinon/mcp-db{{- end }}
-
-{{/*
-The labels the agentgateway controller puts on the proxy pods of Koinon's Gateway (kubernetes mode):
-the Gateway's name is the label value. NetworkPolicies select the proxy by them.
-*/}}
-{{- define "koinon.proxySelectorLabels" -}}
-gateway.networking.k8s.io/gateway-name: {{ include "koinon.componentName" (list . "gateway") }}
-{{- end }}
 
 {{- define "koinon.configEnv" -}}
 - name: KOINON_CONFIG
@@ -576,27 +508,20 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 # Approved calls to remote MCP servers go through the gateway (ADR 0057): it holds the credentials.
 - name: KOINON_GATEWAY_MCP_URL
   value: {{ include "koinon.gatewayMCPURL" . | quote }}
-# The live check of an agent's MCP tools uses the gateway the agents use: koinon-gateway with driver koinon, else agentgateway.
+# The live check of an agent's MCP tools uses the same gateway.
 - name: KOINON_GATEWAY_MCP_CHECK_URL
-  value: {{ include "koinon.gatewayMCPCheckURL" . | quote }}
-# kubernetes mode cannot render a server's own CA or a skipped certificate check; the API refuses them (#278).
-- name: KOINON_GATEWAY_MODE
-  value: {{ .Values.gateway.mode | quote }}
-{{- if include "koinon.mcpKoinon" . }}
+  value: {{ include "koinon.gatewayMCPURL" . | quote }}
 # koinon-api seals a stored MCP credential to the gateway's public key once a key is active (ADR 0097 decision
-# 12.5 step 0). With this driver koinon-gateway serves every MCP path of the agents and of koinon-api, and
-# opens v2. With agentgateway koinon-api seals v1, which agentgateway can read. agentgateway leaves a sealed
-# target out of its config; with this driver the reconciler's MCP prober lists tools through koinon-gateway.
+# 12.5 step 0). koinon-gateway serves every MCP path of the agents and of koinon-api, and opens v2.
 - name: KOINON_GATEWAY_MCP_SEAL_V2
   value: "true"
 # Sealing starts only when this many pods of every component report that they read the sealed format
 # (ADR 0097 decision 12.5 step 1, internal/formatgate); KOINON_GATEWAY_MCP_SEAL_V2 can only close that gate.
 - name: KOINON_COMPAT_EXPECT
   value: {{ printf "api=%d,reconciler=%d,gateway=%d" (int .Values.api.replicas) (int .Values.reconciler.replicas) (int .Values.gateway.mcp.koinon.replicas) | quote }}
-{{- end }}
-# The provider echo check (rc.6) sends one request through the gateway's LLM listener.
+# The provider echo check (rc.6) sends one request through the gateway's model listener.
 - name: KOINON_GATEWAY_URL
-  value: {{ printf "http://%s:%s" (include "koinon.gatewayHost" .) (include "koinon.gatewayPort" .) | quote }}
+  value: {{ include "koinon.modelGatewayURL" . | quote }}
 # Every request to the internal OTLP listener needs a bearer token: /v1/logs the gateway's (first directory),
 # /v1/traces the one only koinon-agentd holds (second directory); neither admits the other's path.
 - name: KOINON_OTLP_TOKEN_DIR
@@ -1137,7 +1062,7 @@ koinon.ensureSecrets. Roles and the bootstrap admin that come from an existing S
 {{- $specs := list -}}
 {{- if eq .Values.postgres.mode "cnpg" -}}
 {{- $roles := list "migrate" "api" "reconciler" "agentd" -}}
-{{- if include "koinon.mcpKoinon" . -}}{{- $roles = append $roles "mcpgateway" -}}{{- end -}}
+{{- $roles = append $roles "mcpgateway" -}}
 {{- if include "koinon.gwKey" . -}}{{- $roles = concat $roles (list "gwkeyadmin" "reseal") -}}{{- end -}}
 {{- range $role := $roles -}}
 {{- if not (index $.Values.postgres.cnpg.existingSecrets $role) -}}
@@ -1148,9 +1073,6 @@ koinon.ensureSecrets. Roles and the bootstrap admin that come from an existing S
 {{- end -}}
 {{- if and .Values.bootstrapAdmin.enabled (not .Values.bootstrapAdmin.existingSecret) -}}
 {{- $specs = append $specs (dict "name" (include "koinon.bootstrapSecretName" .) "type" "Opaque" "username" .Values.bootstrapAdmin.username "labels" (fromYaml (include "koinon.generatedLabels" (list . "api")))) -}}
-{{- end -}}
-{{- if and (eq .Values.gateway.mode "standalone") (not .Values.gateway.standalone.sessionKey.existingSecret) -}}
-{{- $specs = append $specs (dict "name" (include "koinon.gatewaySessionKeyName" .) "type" "Opaque" "kind" "aes256-key" "labels" (fromYaml (include "koinon.generatedLabels" (list . "gateway")))) -}}
 {{- end -}}
 {{- if not .Values.api.otlpToken.existingSecret -}}
 {{- $specs = append $specs (dict "name" (include "koinon.otlpTokenName" .) "type" "Opaque" "kind" "bearer-token" "labels" (fromYaml (include "koinon.generatedLabels" (list . "api")))) -}}
@@ -1197,8 +1119,7 @@ the pod), but it is a Secret so that it is not rendered into a manifest or a Con
 
 {{/*
 The Secret with the bearer token of koinon-api's internal OTLP listener for /v1/logs (ADR 0074, old issue 52):
-key "token", plus "previous" during a rotation. koinon-api mounts it; the standalone gateway mounts it too, and
-in kubernetes mode the agentgateway controller reads it by name. koinon-agentd does NOT mount it (issue 55):
+key "token", plus "previous" during a rotation. koinon-api mounts it; the gateway pods mount it too (the State stream). koinon-agentd does NOT mount it (issue 55):
 agentd's token for /v1/traces is the separate Secret below, so neither token admits the other's path.
 Never mounted into a sandbox.
 */}}
@@ -1250,11 +1171,6 @@ mount it; the gateway and the sandboxes never do, so a holder of the gateway's t
     defaultMode: 0440
 {{- end }}
 
-{{/* The Secret with the standalone gateway's MCP session key (agentgateway SESSION_KEY, key "key"). */}}
-{{- define "koinon.gatewaySessionKeyName" -}}
-{{- .Values.gateway.standalone.sessionKey.existingSecret | default (include "koinon.componentName" (list . "gateway-session-key")) }}
-{{- end }}
-
 {{/*
 Hook annotations of the preflight objects: koinon.preflightHook (list $ "<weight>"). They run
 before every other hook; a failed run is kept for inspection and replaced on the next attempt.
@@ -1272,20 +1188,9 @@ helm.sh/hook-weight: {{ index . 1 | quote }}
 helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 {{- end }}
 
-{{- define "koinon.gatewayConfigName" -}}
-{{- include "koinon.componentName" (list . "gateway-config") }}
-{{- end }}
-
 {{/* "true" when the install is held (restoreHold, ADR 0107), else empty. The one test every held-only render uses. */}}
 {{- define "koinon.restoreHold" -}}
 {{- if eq (toString .Values.restoreHold) "true" }}true{{- end }}
-{{- end }}
-
-{{/* The deny-all gateway config a held install mounts instead of the reconciler's (restoreHold, issue #530). */}}
-{{/* The suffix is appended after the base is cut, so the 63-character limit cannot drop it and the name always differs from koinon.gatewayConfigName. */}}
-{{- define "koinon.gatewayHeldConfigName" -}}
-{{- $suffix := "-gateway-config-held" -}}
-{{- printf "%s%s" (include "koinon.fullname" . | trunc (int (sub 63 (len $suffix))) | trimSuffix "-") $suffix }}
 {{- end }}
 
 {{/* The Secret with the key-encryption keys (KEKs) for provider keys and connection secrets (ADR 0056). */}}
@@ -1753,9 +1658,6 @@ that of k8s resource.ParseQuantity: a render must never refuse a value the binar
 {{- if not (has .Values.postgres.mode (list "cnpg" "external")) }}
 {{- fail "postgres.mode must be cnpg or external" }}
 {{- end }}
-{{- if not (has .Values.gateway.mode (list "standalone" "kubernetes")) }}
-{{- fail "gateway.mode must be standalone or kubernetes" }}
-{{- end }}
 {{- if and (eq .Values.postgres.mode "external") (not .Values.postgres.external.secretName) }}
 {{- fail "postgres.external.secretName is required when postgres.mode is external" }}
 {{- end }}
@@ -1785,17 +1687,6 @@ openshell.address, so it must name its driver: a silent switch to Substrate woul
 {{- end }}
 {{- if not .Values.execution.substrate.tokenAudience }}
 {{- fail "execution.substrate.tokenAudience is required with execution.driver=substrate" }}
-{{- end }}
-{{- /* Issue #1489, ADR 0120 amendment of 2026-11-27: the guest holds no gateway key; atenet-egress adds the actor JWT,
-and only koinon-gateway checks it. agentgateway cannot, so the model and MCP paths must be koinon-gateway's. */}}
-{{- if eq .Values.gateway.mode "kubernetes" }}
-{{- fail "gateway.mode=kubernetes is not supported with execution.driver=substrate in v0.1.0: the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to a model or MCP call, so agentgateway cannot carry them (issue #1489, ADR 0097 amendment of 2026-11-27). Use gateway.mode=standalone with gateway.model.driver=koinon and gateway.mcp.driver=koinon" }}
-{{- end }}
-{{- if not (include "koinon.modelKoinon" .) }}
-{{- fail "execution.driver=substrate needs gateway.model.driver=koinon (the default with Substrate): the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to a model call (issue #1489). Remove gateway.model.driver=agentgateway. gateway.mode=kubernetes is not supported with the Substrate driver in v0.1.0 (ADR 0097 amendment of 2026-11-27)" }}
-{{- end }}
-{{- if not (include "koinon.mcpKoinon" .) }}
-{{- fail "execution.driver=substrate needs gateway.mcp.driver=koinon: the guest holds no gateway key, and only koinon-gateway checks the actor JWT that atenet-egress adds to an MCP call (issue #1489). Set gateway.mode=standalone: gateway.mode=kubernetes is not supported with the Substrate driver in v0.1.0 (ADR 0097 amendment of 2026-11-27)" }}
 {{- end }}
 {{- if not .Values.execution.substrate.allowUnhardened }}
 {{- fail "execution.driver=substrate needs execution.substrate.allowUnhardened=true: the substrate overlay of the harness image (guest server and guest launcher, issue #1087) has not yet run in a real Substrate actor with its probe results recorded. The gVisor tiers keep a writable root (issue #1150). Open items that the flag acknowledges are listed in docs/dev/guest-launcher.md (Open items 2, 4 and 7: probe results not recorded; the payload runs as non-root on the gVisor tiers (issue #1387) and can still run as root only on the vm tier (issue #1462); writable root on the gVisor tiers without Landlock)" }}
@@ -1829,7 +1720,7 @@ and only koinon-gateway checks it. agentgateway cannot, so the model and MCP pat
 {{- end }}
 
 {{/*
-koinon-agentd's settings (plan item AG1). The gateway URL tells sandboxes where agentgateway is;
+koinon-agentd's settings (plan item AG1). The gateway URL tells sandboxes where the model gateway is;
 it carries no credentials.
 */}}
 {{/* The Secret koinon-api creates on its first checkpoint for the Ed25519 key that signs audit checkpoints (ADR 0100 decision 4.2). Helm never renders it, so an upgrade never overwrites the key. Only koinon-api reads it, through the Kubernetes API: no workload mounts it and no Role other than koinon-api's names it. Rotation: delete it (ADR 0100, signed checkpoints). */}}
@@ -1921,12 +1812,9 @@ it carries no credentials.
 {{- end }}
 {{- end }}
 {{- $gatewayURL := .Values.agentd.gatewayURL }}
-{{- if and (not $gatewayURL) (eq (include "koinon.substrate" .) "true") }}
-{{- /* Substrate (issue #1489): the agents' model calls go to koinon-gateway's model path, which checks the actor JWT. */}}
-{{- $gatewayURL = include "koinon.modelGatewayURL" . }}
-{{- end }}
 {{- if not $gatewayURL }}
-{{- $gatewayURL = printf "http://%s:%s" (include "koinon.gatewayHost" .) (include "koinon.gatewayPort" .) }}
+{{- /* The agents' model calls go to koinon-gateway's model path (on Substrate it checks the actor JWT, issue #1489). */}}
+{{- $gatewayURL = include "koinon.modelGatewayURL" . }}
 {{- end }}
 {{- with $gatewayURL }}
 - name: KOINON_GATEWAY_URL
@@ -1945,11 +1833,9 @@ it carries no credentials.
   value: {{ .Values.gateway.mcp.koinon.egress.actorToken.issuer | quote }}
 {{- end }}
 {{- end }}
-{{- with include "koinon.agentMCPURL" . }}
-{{- /* gateway.mcp.driver=koinon: the agents' MCP calls go to koinon-gateway; the model path stays on KOINON_GATEWAY_URL (ADR 0097 decision 5, #1239). */}}
+{{- /* The agents' MCP calls go to koinon-gateway's MCP listener; the model path is KOINON_GATEWAY_URL (ADR 0097 decision 5, #1239). */}}
 - name: KOINON_AGENT_MCP_URL
-  value: {{ . | quote }}
-{{- end }}
+  value: {{ include "koinon.gatewayMCPURL" . | quote }}
 - name: KOINON_WORKERS
   value: {{ .Values.agentd.workers | default 8 | quote }}
 - name: KOINON_LEASE
@@ -2236,7 +2122,7 @@ The gateway recipient key (ADR 0097 decision 12, issue #1151): true when koinon-
 and gateway.mcp.koinon.recipientKey.enabled is on. Empty otherwise.
 */}}
 {{- define "koinon.gwKey" -}}
-{{- if and (include "koinon.mcpKoinon" .) .Values.gateway.mcp.koinon.recipientKey.enabled }}true{{ end -}}
+{{- if .Values.gateway.mcp.koinon.recipientKey.enabled }}true{{ end -}}
 {{- end }}
 
 {{/* The Secret that holds the wrapped gateway private keys. Only the key-admin Job writes it. */}}

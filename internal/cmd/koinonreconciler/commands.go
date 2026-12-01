@@ -18,7 +18,6 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/metrics"
-	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/sandboxres"
@@ -55,79 +54,67 @@ func newRootCommand(run func(context.Context, config) error) *cobra.Command {
 // configKeys maps a flag to its key in the chart's config.yaml (charts/koinon/templates/config.yaml).
 // A flag that is not here is not in the file.
 var configKeys = map[string]string{ //nolint:gosec // flag and config key names, not credentials
-	"execution-driver":                     "execution.driver",
-	"substrate-control-address":            "execution.substrate.controlAddress",
-	"substrate-router-address":             "execution.substrate.routerAddress",
-	"substrate-ca-file":                    "execution.substrate.caFile",
-	"substrate-server-name":                "execution.substrate.serverName",
-	"substrate-allow-unhardened":           "execution.substrate.allowUnhardened",
-	"substrate-token-file":                 "execution.substrate.tokenFile",
-	"substrate-provisioner-url":            "execution.substrate.provisioner.url",
-	"substrate-provisioner-token-file":     "execution.substrate.provisioner.tokenFile",
-	"legacy-cleanup-hold":                  "execution.substrate.legacyCleanup.holdAfter",
-	"legacy-cleanup-grace":                 "execution.substrate.legacyCleanup.grace",
-	"substrate-guest-key-file":             "execution.substrate.guestKeyFile",
-	"substrate-guest-next-key-file":        "execution.substrate.guestNextKeyFile",
-	"substrate-guest-retired-key-file":     "execution.substrate.guestRetiredKeyFiles",
-	"substrate-runtime-class-tiers":        "execution.substrate.runtimeClassTiers",
-	"substrate-default-tier":               "execution.substrate.defaultTier",
-	"substrate-golden-snapshots":           "execution.substrate.goldenSnapshots",
-	"substrate-image-mirrors":              "execution.substrate.imageMirrors",
-	"substrate-image-registry":             "execution.substrate.imageRegistry",
-	"substrate-snapshot-endpoint":          "execution.substrate.snapshotStore.endpoint",
-	"substrate-snapshot-region":            "execution.substrate.snapshotStore.region",
-	"substrate-snapshot-bucket":            "execution.substrate.snapshotStore.bucket",
-	"substrate-snapshot-access-key-file":   "execution.substrate.snapshotStore.accessKeyFile",
-	"substrate-snapshot-secret-key-file":   "execution.substrate.snapshotStore.secretKeyFile",
-	"openshell-address":                    "openshell.address",
-	"openshell-tls-dir":                    "openshell.tls",
-	"runtime-class":                        "openshell.runtimeClassName",
-	"openshell-gateway-id":                 "openshell.gatewayId",
-	"openshell-config-namespace":           "openshell.gatewayConfig.namespace",
-	"openshell-config-map":                 "openshell.gatewayConfig.configMap",
-	"sandbox-observer":                     "sandboxObserver.enabled",
-	"sandbox-observer-cluster-role":        "sandboxObserver.clusterRole",
-	"sandbox-observer-service-account":     "sandboxObserver.serviceAccount",
-	"sandbox-network-policy":               "sandboxNetworkPolicy.enabled",
-	"sandbox-network-policy-name":          "sandboxNetworkPolicy.name",
-	"sandbox-limit-range":                  "sandboxLimitRange.enabled",
-	"sandbox-limit-range-name":             "sandboxLimitRange.name",
-	"gateway-mode":                         "gateway.mode",
-	"gateway-url":                          "gateway.url",
-	"gateway-mcp-url":                      "gateway.mcpUrl",
-	"gateway-model-url":                    "gateway.modelUrl",
-	"gateway-config-map":                   "gateway.configMap",
-	"gateway-deployment":                   "gateway.deployment",
-	"gateway-stats-url":                    "gateway.statsUrl",
-	"gateway-name":                         "gateway.name",
-	"gateway-class":                        "gateway.gatewayClassName",
-	"gateway-port":                         "gateway.port",
-	"gateway-database-url":                 "gateway.databaseUrl",
-	"provider-keys-secret":                 "gateway.providerKeysSecret",
-	"provider-keys-dir":                    "gateway.providerKeysDir",
-	"mcp-keys-secret":                      "gateway.mcpKeysSecret",
-	"mcp-keys-dir":                         "gateway.mcpKeysDir",
-	"gateway-mcp-sealed":                   "gateway.mcpSealed",
-	"gateway-egress-url":                   "gateway.egressUrl",
-	"gateway-access-log-otlp":              "gateway.accessLogOtlp",
-	"gateway-access-log-otlp-token-file":   "gateway.accessLogOtlpTokenFile",
-	"gateway-access-log-otlp-token-secret": "gateway.accessLogOtlpTokenSecret",
-	"idle-timeout":                         "reconciler.idleTimeout",
-	"park-warm":                            "reconciler.parkWarm",
-	"archive-after":                        "reconciler.archiveAfter",
-	"sandbox-jobs":                         "reconciler.sandboxJobs",
-	"keep-warm-per-org":                    "reconciler.keepWarmPerOrg",
-	"max-recreates-per-pass":               "reconciler.maxRecreatesPerPass",
-	"resync-interval":                      "reconciler.resyncInterval",
-	"home-retention":                       "reconciler.homeRetention",
-	"checkpoints":                          "reconciler.checkpoints",
-	"checkpoints-read-only":                "reconciler.checkpointsReadOnly",
-	"github-tools-url":                     "githubTools.url",
-	"mcp-ask-url":                          "mcpAsk.url",
-	"mcp-guard-url":                        "mcpGuard.url",
-	"koinon-tools-url":                     "koinonTools.url",
-	"recovery-policy":                      "recovery.policy",
-	"recovery-binding":                     "recovery.binding",
+	"execution-driver":                   "execution.driver",
+	"substrate-control-address":          "execution.substrate.controlAddress",
+	"substrate-router-address":           "execution.substrate.routerAddress",
+	"substrate-ca-file":                  "execution.substrate.caFile",
+	"substrate-server-name":              "execution.substrate.serverName",
+	"substrate-allow-unhardened":         "execution.substrate.allowUnhardened",
+	"substrate-token-file":               "execution.substrate.tokenFile",
+	"substrate-provisioner-url":          "execution.substrate.provisioner.url",
+	"substrate-provisioner-token-file":   "execution.substrate.provisioner.tokenFile",
+	"legacy-cleanup-hold":                "execution.substrate.legacyCleanup.holdAfter",
+	"legacy-cleanup-grace":               "execution.substrate.legacyCleanup.grace",
+	"substrate-guest-key-file":           "execution.substrate.guestKeyFile",
+	"substrate-guest-next-key-file":      "execution.substrate.guestNextKeyFile",
+	"substrate-guest-retired-key-file":   "execution.substrate.guestRetiredKeyFiles",
+	"substrate-runtime-class-tiers":      "execution.substrate.runtimeClassTiers",
+	"substrate-default-tier":             "execution.substrate.defaultTier",
+	"substrate-golden-snapshots":         "execution.substrate.goldenSnapshots",
+	"substrate-image-mirrors":            "execution.substrate.imageMirrors",
+	"substrate-image-registry":           "execution.substrate.imageRegistry",
+	"substrate-snapshot-endpoint":        "execution.substrate.snapshotStore.endpoint",
+	"substrate-snapshot-region":          "execution.substrate.snapshotStore.region",
+	"substrate-snapshot-bucket":          "execution.substrate.snapshotStore.bucket",
+	"substrate-snapshot-access-key-file": "execution.substrate.snapshotStore.accessKeyFile",
+	"substrate-snapshot-secret-key-file": "execution.substrate.snapshotStore.secretKeyFile",
+	"openshell-address":                  "openshell.address",
+	"openshell-tls-dir":                  "openshell.tls",
+	"runtime-class":                      "openshell.runtimeClassName",
+	"openshell-gateway-id":               "openshell.gatewayId",
+	"openshell-config-namespace":         "openshell.gatewayConfig.namespace",
+	"openshell-config-map":               "openshell.gatewayConfig.configMap",
+	"sandbox-observer":                   "sandboxObserver.enabled",
+	"sandbox-observer-cluster-role":      "sandboxObserver.clusterRole",
+	"sandbox-observer-service-account":   "sandboxObserver.serviceAccount",
+	"sandbox-network-policy":             "sandboxNetworkPolicy.enabled",
+	"sandbox-network-policy-name":        "sandboxNetworkPolicy.name",
+	"sandbox-limit-range":                "sandboxLimitRange.enabled",
+	"sandbox-limit-range-name":           "sandboxLimitRange.name",
+	"gateway-url":                        "gateway.url",
+	"gateway-mcp-url":                    "gateway.mcpUrl",
+	"gateway-model-url":                  "gateway.modelUrl",
+	"provider-keys-secret":               "gateway.providerKeysSecret",
+	"provider-keys-dir":                  "gateway.providerKeysDir",
+	"mcp-keys-secret":                    "gateway.mcpKeysSecret",
+	"mcp-keys-dir":                       "gateway.mcpKeysDir",
+	"gateway-mcp-sealed":                 "gateway.mcpSealed",
+	"gateway-egress-url":                 "gateway.egressUrl",
+	"idle-timeout":                       "reconciler.idleTimeout",
+	"park-warm":                          "reconciler.parkWarm",
+	"archive-after":                      "reconciler.archiveAfter",
+	"sandbox-jobs":                       "reconciler.sandboxJobs",
+	"keep-warm-per-org":                  "reconciler.keepWarmPerOrg",
+	"max-recreates-per-pass":             "reconciler.maxRecreatesPerPass",
+	"resync-interval":                    "reconciler.resyncInterval",
+	"home-retention":                     "reconciler.homeRetention",
+	"checkpoints":                        "reconciler.checkpoints",
+	"checkpoints-read-only":              "reconciler.checkpointsReadOnly",
+	"github-tools-url":                   "githubTools.url",
+	"mcp-ask-url":                        "mcpAsk.url",
+	"koinon-tools-url":                   "koinonTools.url",
+	"recovery-policy":                    "recovery.policy",
+	"recovery-binding":                   "recovery.binding",
 }
 
 // requiredFlags are the settings the reconciler cannot start without, from any source.
@@ -204,11 +191,6 @@ func (c *config) finish(v *viper.Viper) error {
 	if err := catalog.ValidateClusterDomain(c.clusterDomain); err != nil {
 		return fmt.Errorf("--cluster-domain: %w", err)
 	}
-	orDefault(&c.gatewayClass, "agentgateway")
-	orDefault(&c.gatewayMode, project.GatewayStandalone)
-	if c.gatewayMode == project.GatewayKubernetes {
-		orDefault(&c.keySettle, 2*time.Second)
-	}
 	orDefault(&c.keySettle, 90*time.Second)
 
 	if c.sandboxObserver && (c.sandboxObserverClusterRole == "" || c.sandboxObserverServiceAccount == "") {
@@ -220,17 +202,7 @@ func (c *config) finish(v *viper.Viper) error {
 	if c.sandboxLimitRange && c.sandboxLimitRangeName == "" {
 		return fmt.Errorf("--sandbox-limit-range-name is required with --sandbox-limit-range")
 	}
-	if c.gatewayMode == project.GatewayStandalone && c.gatewayConfigMap == "" {
-		return fmt.Errorf("--gateway-config-map is required in standalone mode")
-	}
-	if c.gatewayMode == project.GatewayKubernetes && c.gatewayName == "" {
-		return fmt.Errorf("--gateway-name is required in kubernetes mode")
-	}
 	if c.gatewayMCPURL != "" {
-		// koinon-gateway runs in standalone mode only (ADR 0097 decision 4).
-		if c.gatewayMode != project.GatewayStandalone {
-			return fmt.Errorf("--gateway-mcp-url needs standalone mode")
-		}
 		if _, err := c.mcpGatewayEndpoint(); err != nil {
 			return err
 		}
@@ -304,39 +276,24 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.sandboxNetworkPolicyName, "sandbox-network-policy-name", "", "name of the default-deny NetworkPolicy in each workspace namespace")
 	fs.BoolVar(&c.sandboxLimitRange, "sandbox-limit-range", false, "apply a LimitRange in each OpenShell workspace namespace so the supervisor and init containers are sized (#76)")
 	fs.StringVar(&c.sandboxLimitRangeName, "sandbox-limit-range-name", "", "name of the LimitRange in each workspace namespace")
-	c.gatewayMode = project.GatewayStandalone
-	fs.Var(&c.gatewayMode, "gateway-mode", "standalone or kubernetes")
-	fs.StringVar(&c.gatewayURL, "gateway-url", "", "agentgateway's LLM listener URL as sandboxes reach it; the reconciler also sends its reload probe there")
-	fs.StringVar(&c.gatewayModelURL, "gateway-model-url", "", "koinon-gateway's model listener URL as sandboxes reach it (gateway.model.driver=koinon); required with --execution-driver=substrate, where agent model calls go there and the listener checks the actor JWT (issue #1489)")
-	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "koinon-gateway's MCP listener URL as sandboxes reach it (gateway.mcp.driver=koinon): agent sandboxes may send /mcp there and not to agentgateway, and the MCP prober lists tools there; empty: agentgateway serves /mcp")
-	fs.StringVar(&c.gatewayConfigMap, "gateway-config-map", "", "ConfigMap holding the standalone agentgateway config; created when missing")
-	fs.StringVar(&c.gatewayDeployment, "gateway-deployment", "", "standalone agentgateway Deployment that owns the ConfigMap when the reconciler creates it")
-	fs.StringVar(&c.gatewayStatsURL, "gateway-stats-url", "", "agentgateway stats URL, to detect rejected configs")
-	fs.StringVar(&c.gatewayName, "gateway-name", "", "name of Koinon's Gateway in kubernetes mode")
-	fs.StringVar(&c.gatewayClass, "gateway-class", "agentgateway", "GatewayClass of agentgateway's controller in kubernetes mode")
-	fs.IntVar(&c.gatewayPort, "gateway-port", 0, "agentgateway LLM listener port in the rendered config")
-	fs.StringVar(&c.gatewayDBURL, "gateway-database-url", "", "agentgateway budget store URL in the rendered config")
-	fs.StringVar(&c.providerKeysSecret, "provider-keys-secret", "", "Secret that receives the opened provider keys for agentgateway")
-	fs.StringVar(&c.providerKeysDir, "provider-keys-dir", "", "directory where agentgateway mounts the provider keys Secret")
+	fs.StringVar(&c.gatewayURL, "gateway-url", "", "the gateway's listener URL as sandboxes reach it")
+	fs.StringVar(&c.gatewayModelURL, "gateway-model-url", "", "koinon-gateway's model listener URL as sandboxes reach it ; required with --execution-driver=substrate, where agent model calls go there and the listener checks the actor JWT (issue #1489)")
+	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "koinon-gateway's MCP listener URL as sandboxes reach it: agent sandboxes may send /mcp there, and the MCP prober lists tools there")
+	fs.StringVar(&c.providerKeysSecret, "provider-keys-secret", "", "Secret that receives the opened provider keys for koinon-gateway")
+	fs.StringVar(&c.providerKeysDir, "provider-keys-dir", "", "directory where koinon-gateway mounts the provider keys Secret")
 	fs.StringVar(&c.mcpKeysSecret, "mcp-keys-secret", "", "Secret that receives the MCP credential files and CA bundles, apart from the provider keys; empty: they go to the provider keys Secret")
-	fs.BoolVar(&c.mcpSealed, "gateway-mcp-sealed", false, "serve sealed (v2) MCP credentials: koinon-gateway serves every MCP path (gateway.mcp.driver=koinon)")
+	fs.BoolVar(&c.mcpSealed, "gateway-mcp-sealed", false, "serve sealed (v2) MCP credentials: koinon-gateway serves every MCP path")
 	fs.StringVar(&c.egressURL, "gateway-egress-url", "",
 		"koinon-gateway's egress listener as sandboxes reach it (#1086 part C2); with it the sandbox of an agent with a code-host grant may send git to the forge routes there. Needs --gateway-mcp-sealed")
 	fs.StringVar(&c.mcpKeysDir, "mcp-keys-dir", "", "directory where the gateway pods mount the MCP credentials Secret, for the rendered config; empty: --provider-keys-dir")
 	fs.StringVar(&c.kekDir, "kek-dir", "", "directory with the mounted key-encryption keys Secret (files named by KEK ID plus \"active\")")
-	fs.StringVar(&c.accessLogOTLP, "gateway-access-log-otlp", "",
-		"host:port of koinon-api's OTLP/HTTP receiver, where agentgateway exports its access log for the spend ledger; empty exports nothing")
-	fs.StringVar(&c.otlpTokenFile, "gateway-access-log-otlp-token-file", "",
-		"file, as the standalone gateway pod sees it, with the bearer token the OTLP receiver requires; agentgateway reads it and sends it with the access log")
-	fs.StringVar(&c.otlpTokenSecret, "gateway-access-log-otlp-token-secret", "",
-		"Secret (key token) with the bearer token the OTLP receiver requires, for kubernetes mode: the agentgateway controller reads it and hands it to the proxy")
 	fs.StringVar(&c.metricsAddr, "metrics-addr", metrics.DefaultPort, "listen address of /metrics (Prometheus); empty disables it")
 	c.kekWrapping.Flags(fs)
 	fs.StringVar(&c.healthAddr, "health-addr", ":8082", "listen address of /healthz and /readyz (not ready until the key-encryption keys are loaded and the schema version is supported); empty disables it")
 	fs.StringVar(&c.egressHosts, "egress-allowed-hosts", "", "comma-separated hosts (optionally host:port) providers and MCP servers may name although they are internal")
 	fs.StringVar(&c.allowedHosts, "provider-allowed-hosts", "", "deprecated alias of --egress-allowed-hosts, kept for one release")
 	fs.DurationVar(&c.keySettle, "provider-key-settle", 0,
-		"how long to wait after writing a new provider key file before applying a gateway config that names it (default 90s in standalone mode: kubelet updates a mounted Secret within about a minute; 2s in kubernetes mode: the controller reads the Secret through the API)")
+		"how long to wait after writing a new provider key file before a state that names it is published (default 90s: kubelet updates a mounted Secret within about a minute)")
 	fs.DurationVar(&c.archiveAfter, "archive-after", 0, "archive a sandbox (delete it and its volume, home checkpointed) after this long stopped (default 168h; negative turns it off; needs checkpoints)")
 	fs.DurationVar(&c.legacyHold, "legacy-cleanup-hold", reconciler.DefaultLegacyHold,
 		"how long a legacy kw-<hex> atespace stays after no row names it, so an operator can copy an old home out (issue #1563); 0 turns the hold off and must be set explicitly")
@@ -358,7 +315,6 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.homeRetention, "home-retention", "", "home volume on archive: delete or retain (default delete)")
 	fs.StringVar(&c.clusterDomain, "cluster-domain", "", "the cluster's DNS domain (chart value clusterDomain); the connector URL check accepts a Service name only in its full <service>.<namespace>.svc.<domain> form (default cluster.local)")
 	fs.StringVar(&c.githubAPIURL, "github-api-url", "", "GitHub REST API base URL for minting installation tokens (default https://api.github.com)")
-	fs.StringVar(&c.mcpGuardURL, "mcp-guard-url", "", "koinon-api's MCP leak guard as agentgateway reaches it, http://host:port (ADR 0091); empty makes the gateway refuse every call to an org's MCP server")
 	fs.StringVar(&c.mcpAskURL, "mcp-ask-url", "", "base URL of koinon-api's approval-gated MCP proxy as agentgateway reaches it; empty offers no ask-tier tools of org MCP servers")
 	fs.StringVar(&c.koinonToolsURL, "koinon-tools-url", "", "URL of Koinon's own agent tools (ask_user) MCP server as agentgateway reaches it; empty offers no ask_user")
 	fs.StringVar(&c.githubToolsURL, "github-tools-url", "", "URL of the GitHub tools MCP server as agentgateway reaches it; empty serves no GitHub tools")

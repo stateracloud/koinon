@@ -29,8 +29,7 @@ import (
 )
 
 var (
-	crdGVR          = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
-	gatewayClassGVR = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"}
+	crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 )
 
 func crd(name string, served ...string) *unstructured.Unstructured {
@@ -45,22 +44,6 @@ func crd(name string, served ...string) *unstructured.Unstructured {
 		"metadata":   map[string]any{"name": name},
 		"spec":       map[string]any{"versions": versions},
 	}}
-}
-
-func gatewayClass(name, accepted, reason string) *unstructured.Unstructured {
-	gc := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "gateway.networking.k8s.io/v1",
-		"kind":       "GatewayClass",
-		"metadata":   map[string]any{"name": name},
-		"spec":       map[string]any{"controllerName": "agentgateway.dev/agentgateway"},
-	}}
-	if accepted != "" {
-		gc.Object["status"] = map[string]any{"conditions": []any{
-			map[string]any{"type": "SupportedVersion", "status": "True"},
-			map[string]any{"type": "Accepted", "status": accepted, "reason": reason, "message": "details"},
-		}}
-	}
-	return gc
 }
 
 func controller(image string) *appsv1.Deployment {
@@ -114,15 +97,6 @@ func webhookEndpoints(ready bool) *discoveryv1.EndpointSlice {
 		Endpoints: []discoveryv1.Endpoint{{
 			Addresses: []string{"10.0.0.7"}, Conditions: discoveryv1.EndpointConditions{Ready: &ready},
 		}},
-	}
-}
-
-func agentgatewayController(image string) *appsv1.Deployment {
-	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "agentgateway", Namespace: "agentgateway-system"},
-		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-			Containers: []corev1.Container{{Name: "agentgateway", Image: image}},
-		}}},
 	}
 }
 
@@ -180,7 +154,6 @@ func healthyCluster() *cluster {
 	return &cluster{
 		kube: []runtime.Object{
 			controller("registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.10"),
-			agentgatewayController("cr.agentgateway.dev/controller:v1.7.0"),
 			runtimeClass("kata", map[string]string{preflight.AttachableLabel: "true"}),
 			cnpgWebhook(),
 			webhookEndpoints(true),
@@ -196,11 +169,6 @@ func healthyCluster() *cluster {
 		dynamic: []runtime.Object{
 			crd("sandboxes.agents.x-k8s.io", "v1beta1"),
 			crd("clusters.postgresql.cnpg.io", "v1"),
-			crd("agentgatewaybackends.agentgateway.dev", "v1alpha1"),
-			crd("agentgatewaymodels.agentgateway.dev", "v1alpha1"),
-			crd("agentgatewayparameters.agentgateway.dev", "v1alpha1"),
-			crd("agentgatewaypolicies.agentgateway.dev", "v1alpha1"),
-			gatewayClass("agentgateway", "True", "Accepted"),
 		},
 		gateway: fakeGateway{resp: &openshellv1.HealthResponse{
 			Status: openshellv1.ServiceStatus_SERVICE_STATUS_HEALTHY, Version: "0.1.7",
@@ -208,27 +176,11 @@ func healthyCluster() *cluster {
 		prober: fakeProber{res: preflight.ProbeResult{Seccomp: 2, Filters: 1, Keyctl: "EPERM"}},
 		netpol: fakeNetPol{res: preflight.NetPolResult{ControlReached: true}},
 		config: preflight.Config{
-			PostgresMode: "cnpg", GatewayMode: "kubernetes", GatewayClassName: "agentgateway",
+			PostgresMode:     "cnpg",
 			RuntimeClassName: "kata", OpenShellAddress: "openshell.openshell.svc:8080",
 			AgentSandboxNamespace: "agent-sandbox-system", AgentSandboxController: "agent-sandbox-controller",
-			AgentgatewayNamespace: "agentgateway-system", AgentgatewayController: "agentgateway",
 		},
 	}
-}
-
-// setAgentgatewayController replaces the controller Deployment, which shares its name with the
-// GatewayClass; nil removes it.
-func (c *cluster) setAgentgatewayController(d *appsv1.Deployment) {
-	var out []runtime.Object
-	for _, o := range c.kube {
-		if dep, ok := o.(*appsv1.Deployment); !ok || dep.Namespace != "agentgateway-system" {
-			out = append(out, o)
-		}
-	}
-	if d != nil {
-		out = append(out, d)
-	}
-	c.kube = out
 }
 
 func (c *cluster) without(name string) *cluster {
@@ -262,8 +214,7 @@ func (c *cluster) run(ctx context.Context) []preflight.Result {
 	kube := fake.NewClientset(c.kube...)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{
-			crdGVR:          "CustomResourceDefinitionList",
-			gatewayClassGVR: "GatewayClassList",
+			crdGVR: "CustomResourceDefinitionList",
 		}, c.dynamic...)
 	if c.forbid != "" {
 		forbidden := func(a k8stesting.Action) (bool, runtime.Object, error) {
@@ -301,7 +252,7 @@ var _ = Describe("Checker", func() {
 		results := healthyCluster().run(ctx)
 		Expect(checks(results)).To(Equal([]string{
 			"Agent Sandbox", "OpenShell gateway", `RuntimeClass "kata"`, "CloudNativePG",
-			`GatewayClass "agentgateway"`, "Kata guest seccomp", "NetworkPolicy enforcement",
+			"Kata guest seccomp", "NetworkPolicy enforcement",
 		}))
 		for _, r := range results {
 			Expect(r.Status).To(Equal(preflight.Pass), "%s: %s", r.Check, r.Message)
@@ -316,9 +267,9 @@ var _ = Describe("Checker", func() {
 		Expect(out.String()).To(HaveSuffix("Preflight passed.\n"))
 	})
 
-	It("skips the CNPG and GatewayClass checks in external and standalone mode", func(ctx SpecContext) {
-		c := healthyCluster().without("clusters.postgresql.cnpg.io").without("agentgateway")
-		c.config.PostgresMode, c.config.GatewayMode = "external", "standalone"
+	It("skips the CNPG check in external mode", func(ctx SpecContext) {
+		c := healthyCluster().without("clusters.postgresql.cnpg.io")
+		c.config.PostgresMode = "external"
 		results := c.run(ctx)
 		Expect(checks(results)).To(Equal([]string{
 			"Agent Sandbox", "OpenShell gateway", `RuntimeClass "kata"`, "Kata guest seccomp",
@@ -356,7 +307,7 @@ var _ = Describe("Checker", func() {
 			Expect(preflight.Write(&out, results)).To(Equal(1))
 			Expect(out.String()).To(ContainSubstring("FAIL  " + r.Check + ": " + r.Message))
 			Expect(out.String()).To(ContainSubstring("fix: "))
-			Expect(out.String()).To(ContainSubstring("Preflight failed: 1 of 7 checks failed"))
+			Expect(out.String()).To(ContainSubstring("Preflight failed: 1 of 6 checks failed"))
 		},
 		Entry("Agent Sandbox CRD", func(c *cluster) { c.without("sandboxes.agents.x-k8s.io") },
 			"Agent Sandbox", "CRD sandboxes.agents.x-k8s.io not found", "v1.0.10/sandbox-with-extensions.yaml"),
@@ -396,27 +347,6 @@ var _ = Describe("Checker", func() {
 			"kubectl -n cnpg-system get deployments,pods"),
 		Entry("CNPG operator scaled to zero", func(c *cluster) { c.without("cnpg-webhook-service-x7k2p") },
 			"CloudNativePG", "has no ready endpoints", "kubectl -n cnpg-system"),
-		Entry("GatewayClass", func(c *cluster) { c.without("agentgateway") },
-			"GatewayClass", "agentgateway's Kubernetes controller is not installed", "gateway.mode=standalone"),
-		Entry("GatewayClass not accepted", func(c *cluster) { c.with(gatewayClass("agentgateway", "False", "InvalidParameters")) },
-			"GatewayClass", "not accepted: InvalidParameters: details", "controller's logs"),
-		Entry("GatewayClass of another controller", func(c *cluster) {
-			gc := gatewayClass("agentgateway", "True", "Accepted")
-			_ = unstructured.SetNestedField(gc.Object, "example.com/other-gateway", "spec", "controllerName")
-			c.with(gc)
-		}, "GatewayClass", `served by controller "example.com/other-gateway"`, "gateway.kubernetes.gatewayClassName"),
-		Entry("GatewayClass without status", func(c *cluster) { c.with(gatewayClass("agentgateway", "", "")) },
-			"GatewayClass", "no Accepted condition", "controller is running"),
-		Entry("agentgateway CRDs", func(c *cluster) { c.without("agentgatewaymodels.agentgateway.dev") },
-			"GatewayClass", "CRD agentgatewaymodels.agentgateway.dev not found", "agentgateway-crds"),
-		Entry("agentgateway CRD version", func(c *cluster) { c.with(crd("agentgatewaypolicies.agentgateway.dev", "v1beta1")) },
-			"GatewayClass", "serves [v1beta1], not v1alpha1", "v1.7.x"),
-		Entry("agentgateway controller", func(c *cluster) { c.setAgentgatewayController(nil) },
-			"GatewayClass", "controller Deployment agentgateway-system/agentgateway not found", "preflight.agentgateway.namespace"),
-		Entry("agentgateway release", func(c *cluster) {
-			c.setAgentgatewayController(agentgatewayController("cr.agentgateway.dev/controller:v1.6.0"))
-		},
-			"GatewayClass", "is not a tested release", "v1.7.x"),
 		Entry("RBAC", func(c *cluster) { c.forbid = "runtimeclasses" },
 			"RuntimeClass", "the preflight ServiceAccount may not read RuntimeClass kata", "ClusterRole"),
 	)

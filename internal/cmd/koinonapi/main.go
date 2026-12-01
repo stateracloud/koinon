@@ -46,7 +46,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver for goose
 	"github.com/pressly/goose/v3"
 	"github.com/spf13/pflag"
-	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -73,11 +72,10 @@ import (
 	"github.com/stateracloud/koinon/internal/durable"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/formatgate"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
+	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
-	"github.com/stateracloud/koinon/internal/gen/agentgateway/extmcp"
 	"github.com/stateracloud/koinon/internal/githubtools"
 	"github.com/stateracloud/koinon/internal/installbinding"
 	"github.com/stateracloud/koinon/internal/installid"
@@ -184,7 +182,6 @@ type config struct {
 	metricsAddr                                                          string
 	toolsAddr                                                            string
 	savedWorkAddr                                                        string
-	guardAddr                                                            string
 	guardByteCap                                                         int
 	savedWorkSecret                                                      string
 	// auditSigningSecret names the Secret with the Ed25519 seed that signs audit checkpoints (ADR 0100
@@ -222,8 +219,6 @@ type config struct {
 	gatewayMCPCheckURL string
 	// gatewayURL is agentgateway's LLM listener, for the provider echo check.
 	gatewayURL string
-	// gatewayMode is the chart's gateway.mode (standalone or kubernetes).
-	gatewayMode project.GatewayMode
 	// sealMCPv2 is set by the chart when koinon-gateway serves every MCP path (gateway.mcp.driver=koinon): then
 	// a stored MCP credential is sealed to the gateway's key when one is active (ADR 0097 decision 12.5 step 0).
 	sealMCPv2 bool
@@ -335,8 +330,6 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 		"listen address of the saved-work upload endpoint, for koinon-agentd only; empty disables it")
 	fs.StringVar(&c.savedWorkSecret, "saved-work-secret", "koinon-saved-work",
 		"Secret with the key that signs saved-work uploads; created on first use, never overwritten")
-	fs.StringVar(&c.guardAddr, "guard-addr", ":8083",
-		"listen address of the MCP leak guard (agentgateway's mcpGuardrails, ADR 0091); reachable only from agentgateway. Empty disables it, and the gateway then refuses every org MCP call")
 	fs.IntVar(&c.guardByteCap, "leak-guard-byte-cap", mcpguard.DefaultByteCap,
 		"payload bytes a run that holds both legs may send through external-low tools before the guard records one over-threshold event; no call is refused for it (ADR 0091 decision 5, amendment 2026-11-17)")
 	fs.StringVar(&c.toolsAddr, "tools-addr", ":8081",
@@ -354,8 +347,6 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.kekSecret, "kek-secret", "",
 		"Secret with the key-encryption keys, read through the Kubernetes API; takes precedence over --kek-dir")
 	fs.StringVar(&c.gatewayURL, "gateway-url", "", "agentgateway's LLM listener as koinon-api reaches it (for example http://koinon-gateway.koinon.svc:8080), for the provider echo check; empty disables the check")
-	c.gatewayMode = project.GatewayStandalone
-	fs.Var(&c.gatewayMode, "gateway-mode", "gateway.mode: standalone or kubernetes; kubernetes cannot render a server's own CA, so the API refuses caBundle and insecureSkipVerify")
 	fs.BoolVar(&c.sealMCPv2, "gateway-mcp-seal-v2", false,
 		"seal a stored MCP credential to the gateway's public key (envelope v2) when a key is active, and as v1 otherwise; set only when koinon-gateway serves every MCP path, because agentgateway reads the credential as plaintext")
 	fs.StringVar(&c.compatExpect, "compat-expect", "", "pods of each component the chart runs, as component=count pairs; with --gateway-mcp-seal-v2 a credential is sealed to the gateway key only when that many pods of every reader report that they read it, and empty keeps sealing off")
@@ -778,7 +769,7 @@ func serve(ctx context.Context, cfg config) error {
 		Pool: pool, Kube: kube, Keyring: keyring, Binding: binding, BindingOwner: bindingOwner, Ready: gate.ReadyHandler(),
 	}, apiassembly.Settings{
 		SandboxResources: cfg.sandboxResources, EgressAllowedHosts: splitList(cfg.egressAllowedHosts + "," + cfg.providerAllowedHosts),
-		Namespace: cfg.secretsNamespace, GatewayMCPURL: cfg.gatewayMCPURL, GatewayURL: cfg.gatewayURL, GatewayMode: cfg.gatewayMode, GitHubAPIURL: cfg.githubAPIURL, ClusterDomain: cfg.clusterDomain,
+		Namespace: cfg.secretsNamespace, GatewayMCPURL: cfg.gatewayMCPURL, GatewayURL: cfg.gatewayURL, GitHubAPIURL: cfg.githubAPIURL, ClusterDomain: cfg.clusterDomain,
 		WatchPoll: cfg.watchPoll, TrustedOrigins: splitList(cfg.trustedOrigins), RestoreHold: cfg.restoreHold,
 		GuardByteCap: cfg.guardByteCap, PublicURL: cfg.publicURL, OIDCIssuer: cfg.oidcIssuer, OIDCRedirectURL: cfg.oidcRedirectURL,
 		AcceptImporterDeletions: cfg.restoreAcceptImporterDeletions,
@@ -973,7 +964,7 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		safego.GoOrStop(ctx, slog.Default(), "ledger-otlp", stop, func(context.Context) {
 			slog.Info("starting the internal OTLP receiver", "addr", cfg.otlpAddr)
-			if err := agentgateway.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: prices.NewResolver(pricing.Embedded())}, slog.Default(), gwAuth, stateSrv.Mount(), approvalSrv.Mount(), traceRouter.Mount()); err != nil {
+			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: prices.NewResolver(pricing.Embedded())}, slog.Default(), gwAuth, stateSrv.Mount(), approvalSrv.Mount(), traceRouter.Mount()); err != nil {
 				slog.Error("spend ledger OTLP receiver failed", "err", err)
 				stop()
 			}
@@ -1068,31 +1059,10 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		startObservingSettings(bgCtx, stop, audit.NewRunner(pool), settings)
 	}
-	var guardSrv *grpc.Server
-	if cfg.guardAddr != "" {
-		lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.guardAddr)
-		if err != nil {
-			return fmt.Errorf("--guard-addr: %w", err)
-		}
-		guardSrv = grpc.NewServer()
-		extmcp.RegisterExtMcpServer(guardSrv, mcpguard.NewServer(asm.Guard))
-		safego.GoOrStop(ctx, slog.Default(), "mcp-guard", stop, func(context.Context) {
-			slog.Info("serving the MCP leak guard", "addr", cfg.guardAddr)
-			if err := guardSrv.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-				toolsErr <- fmt.Errorf("mcp leak guard: %w", err)
-				stop()
-			}
-		})
-	} else {
-		slog.Warn("the MCP leak guard is off (--guard-addr empty): the gateway refuses every org MCP call")
-	}
 	shutdownDone := make(chan struct{})
 	safego.Go(ctx, slog.Default(), "shutdown", func(context.Context) {
 		defer close(shutdownDone)
 		<-ctx.Done()
-		if guardSrv != nil {
-			guardSrv.GracefulStop()
-		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		for _, s := range servers {

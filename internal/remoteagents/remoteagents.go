@@ -133,14 +133,13 @@ type Card struct {
 
 // Service is the remote agent service layer.
 type Service struct {
-	pool        *pgxpool.Pool
-	keys        Keys
-	opener      catalog.Opener
-	log         *slog.Logger
-	policy      catalog.URLPolicy
-	fetch       CardFetcher
-	hold        *restorehold.Guard
-	noTargetTLS bool
+	pool   *pgxpool.Pool
+	keys   Keys
+	opener catalog.Opener
+	log    *slog.Logger
+	policy catalog.URLPolicy
+	fetch  CardFetcher
+	hold   *restorehold.Guard
 }
 
 // New returns a Service. keys may be nil; agents with a credential then cannot be written.
@@ -178,20 +177,6 @@ func (s *Service) WithFetcher(f CardFetcher) *Service {
 func (s *Service) WithRestoreHold(g *restorehold.Guard) *Service {
 	s.hold = g
 	return s
-}
-
-// WithoutTargetTLS says the configured gateway cannot render a per-target TLS policy: a CA bundle or a
-// skipped certificate check is then refused, as for MCP servers.
-func (s *Service) WithoutTargetTLS() *Service {
-	s.noTargetTLS = true
-	return s
-}
-
-func (s *Service) checkTargetTLS(caBundle string, insecure bool) error {
-	if s.noTargetTLS && (caBundle != "" || insecure) {
-		return invalid("this installation's gateway (gateway.mode=kubernetes) cannot trust an agent's own CA or skip the certificate check, so caBundle and insecureSkipVerify are refused; use gateway.mode=standalone, or an agent with a certificate from a public CA")
-	}
-	return nil
 }
 
 func (s *Service) tx(ctx context.Context, fn func(q *store.Queries, b audit.Batch) error) error {
@@ -428,9 +413,6 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 	if err := mcpservers.ValidateTLSTrust(in.CardURL, in.CABundle, in.InsecureSkipVerify); err != nil {
 		return RemoteAgent{}, err
 	}
-	if err := s.checkTargetTLS(in.CABundle, in.InsecureSkipVerify); err != nil {
-		return RemoteAgent{}, err
-	}
 	if err := s.policy.Check(ctx, in.CardURL); err != nil {
 		return RemoteAgent{}, err
 	}
@@ -531,9 +513,6 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		return RemoteAgent{}, mapErr(err)
 	}
 	if err := mcpservers.ValidateTLSTrust(u, caBundle, insecure); err != nil {
-		return RemoteAgent{}, mapErr(err)
-	}
-	if err := s.checkTargetTLS(caBundle, insecure); err != nil {
 		return RemoteAgent{}, mapErr(err)
 	}
 	if err := s.policy.Check(ctx, u); err != nil {

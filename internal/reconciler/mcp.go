@@ -49,10 +49,6 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 	out := servedMCP{files: map[string][]byte{}}
 	var errs []error
 	owner := map[string]string{}
-	rendersCA := true
-	if g, ok := r.gw.(gateway.MCPTargetCA); ok {
-		rendersCA = g.RendersMCPTargetCA()
-	}
 	for _, org := range orgs {
 		orgBytes := 0
 		rows, err := r.q.ListServedMCPServers(ctx, org.ID)
@@ -119,14 +115,6 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 			if row.CaBundle != "" || row.InsecureSkipVerify {
 				if err := mcpservers.ValidateTLSTrust(row.Url, row.CaBundle, row.InsecureSkipVerify); err != nil {
 					errs = append(errs, fmt.Errorf("MCP server %s/%s not served: %w", org.Slug, row.Name, err))
-					continue
-				}
-				if !rendersCA {
-					what := "a CA bundle"
-					if row.InsecureSkipVerify {
-						what = "insecureSkipVerify"
-					}
-					errs = append(errs, fmt.Errorf("MCP server %s/%s not served: it has %s, which gateway.mode=kubernetes cannot render; use gateway.mode=standalone", org.Slug, row.Name, what))
 					continue
 				}
 			}

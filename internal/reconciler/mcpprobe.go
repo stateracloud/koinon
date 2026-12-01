@@ -526,11 +526,6 @@ func (r *Reconciler) awaitGatewayAcked(ctx context.Context, rev int64) bool {
 	return r.awaitAcked(ctx, rev, func(g *keyGate) bool { return g.ackedRev(ctx, rev) })
 }
 
-// awaitActorAcked is awaitGatewayAcked for a revision that holds an actor: the model copies must ack it too.
-func (r *Reconciler) awaitActorAcked(ctx context.Context, rev int64) bool {
-	return r.awaitAcked(ctx, rev, func(g *keyGate) bool { return g.actorAckedRev(ctx, rev) })
-}
-
 func (r *Reconciler) awaitAcked(ctx context.Context, rev int64, acked func(*keyGate) bool) bool {
 	if rev <= 0 {
 		return true

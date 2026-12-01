@@ -13,55 +13,23 @@ metadata:
 data:
   config.yaml: |
     gateway:
-      mode: {{ .Values.gateway.mode }}
-      {{- if eq .Values.gateway.mode "standalone" }}
-      configMap: {{ include "koinon.gatewayConfigName" . }}
-      # The reconciler creates the ConfigMap when it is missing, owned by this Deployment.
-      deployment: {{ include "koinon.componentName" (list . "gateway") }}
-      {{- $gwHost := include "koinon.gatewayHost" . }}
-      url: http://{{ $gwHost }}:{{ .Values.gateway.standalone.port }}
-      statsUrl: http://{{ $gwHost }}:15020
-      port: {{ .Values.gateway.standalone.port }}
-      databaseUrl: sqlite:///data/agentgateway.db?mode=rwc
-      # agentgateway exports its access log here, for the spend ledger (plan item L1).
-      accessLogOtlp: {{ include "koinon.componentName" (list . "api") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.otlpPort }}
-      # The bearer token the receiver requires: a file in the gateway pod (the Secret is mounted there).
-      accessLogOtlpTokenFile: {{ include "koinon.otlpTokenDir" . }}/token
-      # The reconciler writes the opened provider keys into this Secret; the gateway mounts it.
+      # koinon-gateway's model listener as sandboxes and the reconciler reach it (ADR 0097).
+      url: {{ include "koinon.modelGatewayURL" . }}
+      modelUrl: {{ include "koinon.modelGatewayURL" . }}
+      # The reconciler writes the opened provider keys into this Secret; the model gateway mounts it.
       providerKeysSecret: {{ include "koinon.gatewayProvidersName" . }}
       providerKeysDir: /secrets/providers
-      # The MCP credential files and CA bundles go to a Secret of their own, so koinon-gateway mounts no provider key.
+      # The MCP credential files and CA bundles go to a Secret of their own, so the MCP gateway mounts no provider key.
       mcpKeysSecret: {{ include "koinon.gatewayMCPKeysName" . }}
       mcpKeysDir: {{ include "koinon.gatewayMCPKeysDir" . }}
-      {{- if include "koinon.mcpKoinon" . }}
-      # koinon-gateway opens sealed MCP credentials; with agentgateway the reconciler refuses them.
+      # koinon-gateway opens sealed MCP credentials.
       mcpSealed: true
       {{- if include "koinon.egressListener" . }}
       # koinon-gateway's egress listener: the reconciler adds an enforced L7 sandbox rule for it (#1086 part C2).
       egressUrl: {{ include "koinon.egressURL" . }}
       {{- end }}
-      # koinon-gateway's MCP listener as sandboxes reach it: the sandbox profile allows /mcp there, and not on
-      # agentgateway (ADR 0097 decision 5, #1239).
+      # koinon-gateway's MCP listener as sandboxes reach it: the sandbox profile allows /mcp there (ADR 0097 decision 5, #1239).
       mcpUrl: http://{{ include "koinon.mcpGatewayHost" . }}:{{ int .Values.gateway.mcp.koinon.port }}
-      {{- end }}
-      {{- if eq (include "koinon.substrate" .) "true" }}
-      # koinon-gateway's model listener as sandboxes reach it. On Substrate (which needs gateway.model.driver=koinon) the
-      # agents' model calls go there, and the driver adds the actor JWT for the model audience on that host and port (issue #1489).
-      modelUrl: {{ include "koinon.modelGatewayURL" . }}
-      {{- end }}
-      {{- else }}
-      # Koinon's own Gateway; the controller names the proxy's Service after it.
-      name: {{ include "koinon.componentName" (list . "gateway") }}
-      gatewayClassName: {{ .Values.gateway.kubernetes.gatewayClassName }}
-      url: http://{{ include "koinon.gatewayHost" . }}:{{ .Values.gateway.kubernetes.port }}
-      port: {{ .Values.gateway.kubernetes.port }}
-      accessLogOtlp: {{ include "koinon.componentName" (list . "api") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.otlpPort }}
-      # The Secret (key token) with the bearer token the receiver requires; the controller reads it.
-      accessLogOtlpTokenSecret: {{ include "koinon.otlpTokenName" . }}
-      # The Secret the proxy reads provider keys and MCP credentials from, through the controller.
-      providerKeysSecret: {{ include "koinon.gatewayProvidersName" . }}
-      providerKeysDir: /secrets/providers
-      {{- end }}
     execution:
       driver: {{ include "koinon.driver" . }}
       {{- if eq (include "koinon.substrate" .) "true" }}
@@ -166,9 +134,6 @@ data:
           request: {min: {{ .Values.sandbox.resources.bounds.memory.request.min | quote }}, max: {{ .Values.sandbox.resources.bounds.memory.request.max | quote }}}
           limit: {min: {{ .Values.sandbox.resources.bounds.memory.limit.min | quote }}, max: {{ .Values.sandbox.resources.bounds.memory.limit.max | quote }}}
       memoryRequestEqualsLimit: {{ .Values.sandbox.resources.memoryRequestEqualsLimit }}
-    # The MCP leak guard (ADR 0091): every org MCP route's mcpGuardrails, failClosed.
-    mcpGuard:
-      url: http://{{ include "koinon.componentName" (list . "api-guard") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.guardPort }}
     mcpAsk:
       url: http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp-ask
     koinonTools:

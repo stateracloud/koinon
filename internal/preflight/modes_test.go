@@ -14,26 +14,23 @@ import (
 
 // The modes the preflight and the reconciler read from flags and config files.
 var _ = Describe("install modes", func() {
-	It("parses the chart's gateway and Postgres modes from flags and refuses others", func() {
-		gw, pg := project.GatewayStandalone, project.PostgresCNPG
+	It("parses the chart's Postgres mode from flags and refuses others", func() {
+		pg := project.PostgresCNPG
 		fs := flag.NewFlagSet("t", flag.ContinueOnError)
-		fs.Var(&gw, "gateway-mode", "")
 		fs.Var(&pg, "postgres-mode", "")
-		Expect(fs.Parse([]string{"--gateway-mode=kubernetes", "--postgres-mode=external"})).To(Succeed())
-		Expect(gw).To(Equal(project.GatewayKubernetes))
+		Expect(fs.Parse([]string{"--postgres-mode=external"})).To(Succeed())
 		Expect(pg).To(Equal(project.PostgresExternal))
 
-		Expect(gw.Set("k8s")).To(MatchError(`gateway mode "k8s" is neither standalone nor kubernetes`))
 		Expect(pg.Set("")).To(MatchError(`postgres mode "" is neither cnpg nor external`))
-		Expect(gw).To(Equal(project.GatewayKubernetes), "a refused value changes nothing")
+		Expect(pg).To(Equal(project.PostgresExternal), "a refused value changes nothing")
 	})
 
 	It("parses them from YAML", func() {
 		var v struct {
-			Gateway project.GatewayMode `yaml:"gateway"`
+			Postgres project.PostgresMode `yaml:"postgres"`
 		}
-		Expect(yaml.Unmarshal([]byte("gateway: standalone"), &v)).To(Succeed())
-		Expect(v.Gateway).To(Equal(project.GatewayStandalone))
-		Expect(yaml.Unmarshal([]byte("gateway: istio"), &v)).To(MatchError(ContainSubstring(`gateway mode "istio"`)))
+		Expect(yaml.Unmarshal([]byte("postgres: cnpg"), &v)).To(Succeed())
+		Expect(v.Postgres).To(Equal(project.PostgresCNPG))
+		Expect(yaml.Unmarshal([]byte("postgres: istio"), &v)).To(MatchError(ContainSubstring(`postgres mode "istio"`)))
 	})
 })

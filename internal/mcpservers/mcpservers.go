@@ -332,24 +332,6 @@ type Service struct {
 	hold      *restorehold.Guard
 	// recipient, when set, is the public key MCP credentials are sealed to (see WithRecipient).
 	recipient RecipientSource
-	// noTargetTLS is set when the configured gateway cannot render a per-target TLS policy.
-	noTargetTLS bool
-}
-
-// WithoutTargetTLS says the configured gateway cannot render a server's own CA or a skipped
-// certificate check (gateway.mode=kubernetes, see gateway.MCPTargetCA). The service then refuses a
-// save that sets either, instead of accepting a server the reconciler would leave out.
-func (s *Service) WithoutTargetTLS() *Service {
-	s.noTargetTLS = true
-	return s
-}
-
-// checkTargetTLS refuses a CA bundle or insecureSkipVerify when the gateway cannot render it.
-func (s *Service) checkTargetTLS(caBundle string, insecure bool) error {
-	if s.noTargetTLS && (caBundle != "" || insecure) {
-		return invalid("this installation's gateway (gateway.mode=kubernetes) cannot trust a server's own CA or skip the certificate check, so caBundle and insecureSkipVerify are refused; use gateway.mode=standalone, or a server with a certificate from a public CA")
-	}
-	return nil
 }
 
 // WithRestoreHold makes the preflight (the only outward call of this service) refuse with
@@ -867,9 +849,6 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 	if err := ValidateTLSTrust(in.URL, in.CABundle, in.InsecureSkipVerify); err != nil {
 		return Server{}, err
 	}
-	if err := s.checkTargetTLS(in.CABundle, in.InsecureSkipVerify); err != nil {
-		return Server{}, err
-	}
 	if in.Class != nil {
 		d, err := in.Class.Normalize()
 		if err != nil {
@@ -1006,9 +985,6 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 			return err
 		}
 		if err := ValidateTLSTrust(u, caBundle, insecure); err != nil {
-			return err
-		}
-		if err := s.checkTargetTLS(caBundle, insecure); err != nil {
 			return err
 		}
 		if err := s.policy.Check(ctx, u); err != nil {

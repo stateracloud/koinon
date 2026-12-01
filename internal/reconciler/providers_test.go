@@ -3,7 +3,7 @@
 package reconciler_test
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"log/slog"
 	"path"
@@ -21,6 +21,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution/openshell"
 	"github.com/stateracloud/koinon/internal/execution/openshell/fakegateway"
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/money"
@@ -416,26 +417,21 @@ var _ = Describe("Provider delivery", func() {
 			}
 			Expect(status().State).To(Equal(catalog.ServingSaved), "nothing is applied yet")
 
-			By("a gateway that cannot be reached fails it with that reason")
-			mg.fail = errors.New("gateway unreachable")
-			Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
-			Expect(status()).To(Equal(catalog.Serving{State: catalog.ServingFailed, Reason: catalog.ReasonUnreachable, Detail: status().Detail}))
+			By("a live koinon-gateway copy that has not acked the revision: not serving yet")
+			Expect(staterev.TouchCopy(ctx, pool, "copy-status", "copy-status", true)).To(Succeed())
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "copy-status", "copy-status") })
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(status().State).To(Equal(catalog.ServingSaved), "the pass published the state and did not wait")
 
-			By("a refused config fails it with the gateway's reason")
-			mg.fail = &gateway.ConfigRejectedError{Revision: "abc", Reason: "bad budget"}
-			Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
-			Expect(status()).To(Equal(catalog.Serving{State: catalog.ServingFailed, Reason: catalog.ReasonGatewayRejects, Detail: "bad budget"}))
-
-			By("an applied state serves it and clears the failure")
-			mg.fail = nil
+			By("the copy acks: the provider serves")
+			ackCopy(ctx, "copy-status")
 			Expect(r.ReconcileAll(ctx)).To(Succeed())
 			Expect(status()).To(Equal(catalog.Serving{State: catalog.ServingServing}))
 
-			By("a later failure does not fail a provider that is fully served")
-			mg.fail = errors.New("gateway unreachable")
-			Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
+			By("a later revision that the copy has not acked does not fail a provider that is served")
+			newAgent(ctx, org, user)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
 			Expect(status().State).To(Equal(catalog.ServingServing))
-			mg.fail = nil
 		})
 
 		It("records a model without a price as not served", func(ctx SpecContext) {
@@ -477,23 +473,6 @@ var _ = Describe("Provider delivery", func() {
 			Expect(got.Serving.State).To(Equal(catalog.ServingServing))
 		})
 
-		It("keeps a left-out provider's own detail when the whole apply fails (issue 17)", func(ctx SpecContext) {
-			org, user := newOrg(ctx)
-			blocked := addProvider(ctx, org, user, "up", "sk-a", "m1")
-			cleanup(ctx, org, blocked.ID)
-			_, err := pool.Exec(ctx, `UPDATE providers SET url = 'http://169.254.169.254/v1' WHERE org_id = $1 AND id = $2`, org, blocked.ID)
-			Expect(err).NotTo(HaveOccurred())
-			mg.mu.Lock()
-			mg.fail = errors.New("gateway unreachable")
-			mg.mu.Unlock()
-			DeferCleanup(func() { mg.mu.Lock(); mg.fail = nil; mg.mu.Unlock() })
-			Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
-			got, err := svc.GetProvider(ctx, org, blocked.ID)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(got.Serving.State).To(Equal(catalog.ServingFailed))
-			Expect(got.Serving.Detail).To(ContainSubstring("the base URL is not allowed"))
-		})
-
 		It("fails a provider whose model has no price, with a reason, instead of leaving it saved (issue 17)", func(ctx SpecContext) {
 			org, user := newOrg(ctx)
 			p := addProvider(ctx, org, user, "up", "", "priced")
@@ -520,39 +499,6 @@ var _ = Describe("Provider delivery", func() {
 			Expect(got.Serving.State).To(Equal(catalog.ServingNone))
 		})
 
-		It("keeps the rows when the gateway did not apply the state", func(ctx SpecContext) {
-			org, user := newOrg(ctx)
-			p := addProvider(ctx, org, user, "up", "", "m")
-			cleanup(ctx, org, p.ID)
-			Expect(r.ReconcileAll(ctx)).To(Succeed())
-			Expect(servedRows(ctx, org)).To(HaveKey("m"))
-
-			mg.mu.Lock()
-			mg.fail = errors.New("the reload did not complete")
-			mg.mu.Unlock()
-			DeferCleanup(func() { mg.mu.Lock(); mg.fail = nil; mg.mu.Unlock() })
-			_, err := pool.Exec(ctx, `UPDATE providers SET disabled_reason = 'test' WHERE org_id = $1 AND id = $2`, org, p.ID)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(r.ReconcileAll(ctx)).NotTo(Succeed())
-			Expect(servedRows(ctx, org)).To(HaveKey("m"), "what the gateway serves is unknown, so nothing changes")
-		})
-
-		It("keeps the rows of an org whose model objects the gateway rejected, and records nothing new", func(ctx SpecContext) {
-			org, user := newOrg(ctx)
-			old := addProvider(ctx, org, user, "up", "", "old-model")
-			cleanup(ctx, org, old.ID)
-			Expect(r.ReconcileAll(ctx)).To(Succeed())
-			Expect(servedRows(ctx, org)).To(HaveKey("old-model"))
-
-			added := addProvider(ctx, org, user, "other", "", "new-model")
-			cleanup(ctx, org, added.ID)
-			mg.mu.Lock()
-			mg.fail = &gateway.RejectedError{Rejected: []gateway.Rejection{{Org: orgSlug(ctx, org), Kind: "AgentgatewayModel", Name: "m-1", Reason: "refused"}}}
-			mg.mu.Unlock()
-			DeferCleanup(func() { mg.mu.Lock(); mg.fail = nil; mg.mu.Unlock() })
-			Expect(r.ReconcileAll(ctx)).NotTo(Succeed())
-			Expect(servedRows(ctx, org)).To(Equal(map[string]string{"old-model": ""}))
-		})
 	})
 
 	Describe("a new key file still reaching the gateway", func() {
@@ -658,7 +604,7 @@ var _ = Describe("Provider delivery", func() {
 			cleanup(ctx, orgB, keyless.ID)
 
 			Expect(r.ReconcileAll(ctx)).To(Succeed())
-			Expect(mg.applied).NotTo(BeEmpty(), "one org's settling key must not block the gateway config of every org")
+			Expect(mg.last().Keys).NotTo(BeNil(), "one org's settling key must not block the state of every org")
 			_, okA := providerOf(mg.last(), orgSlug(ctx, orgA))
 			_, okB := providerOf(mg.last(), orgSlug(ctx, orgB))
 			Expect(okA).To(BeFalse(), "no previous file to fall back on")

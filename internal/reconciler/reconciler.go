@@ -36,7 +36,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -276,7 +275,7 @@ type Reconciler struct {
 	backend execution.Backend
 	// crash holds the counters of the crash and liveness path (crash.go).
 	crash   crashTracker
-	gw      gateway.ModelGateway
+	gw      gateway.KeyIssuer
 	secrets SecretStore
 	// states stores the revisions of the gateway State (the State stream, ADR 0097).
 	states staterev.Publisher
@@ -360,7 +359,7 @@ type Reconciler struct {
 }
 
 // New returns a Reconciler.
-func New(pool *pgxpool.Pool, backend execution.Backend, gw gateway.ModelGateway, secrets SecretStore, cfg Config) (*Reconciler, error) {
+func New(pool *pgxpool.Pool, backend execution.Backend, gw gateway.KeyIssuer, secrets SecretStore, cfg Config) (*Reconciler, error) {
 	if cfg.Gateway.Host == "" || cfg.Gateway.Port == 0 {
 		return nil, errors.New("reconciler: the agentgateway endpoint is required")
 	}
@@ -831,10 +830,6 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	for i, o := range orgs {
 		orgRefs[i] = gatewayplan.Org{ID: o.ID, Slug: o.Slug}
 	}
-	ledgerEnforces := false
-	if g, ok := r.gw.(gateway.LedgerBudgets); ok {
-		ledgerEnforces = g.LedgerEnforcesBudgets()
-	}
 	// The MCP allowlists are read before any key file is written: a failure after the Put would leave
 	// the written files unrecorded as settling (the next pass would see them unchanged).
 	var allowances map[string]map[pgtype.UUID][]gatewayplan.Allowed
@@ -848,7 +843,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	draft := r.plan.Begin(gatewayplan.Input{
 		Now: now, Orgs: orgRefs, Agents: agents,
 		Providers: served.providers, ProviderFiles: served.files, ModelIDs: served.modelIDs,
-		MCP: mcpServed.servers, MCPFiles: mcpServed.files, EgressFiles: egressFiles, LedgerEnforcesBudgets: ledgerEnforces, Allowances: allowances,
+		MCP: mcpServed.servers, MCPFiles: mcpServed.files, EgressFiles: egressFiles, Allowances: allowances,
 	})
 	// An agent whose budget cannot be computed fails closed (its last pushed limit, or zero) and is
 	// reported; it never stops the pass for the other agents and orgs.
@@ -901,8 +896,9 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 		r.m.PassErrors.WithLabelValues(kind).Inc()
 		errs = append(errs, pr.Err)
 	}
-	// The State stream first, on its own path (D3 of #1239): koinon-gateway serves the MCP half from
-	// it, whatever the agentgateway Apply below does.
+	// The State stream is the gateway: koinon-gateway serves from the revision that this pass stores, and
+	// it acknowledges each revision when it serves it (ADR 0097 decision 2.1, ADR 0097, amendment 2026-12-01). Storing a revision
+	// never waits for a gateway copy, so a slow copy holds up only the work that needs its ack.
 	// servedKeys are the keys koinon-gateway is to serve (keyGate).
 	servedKeys := map[string]bool{}
 	servedState, _ := plan.State.WithoutInvalidLimits()
@@ -913,68 +909,27 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	if pubErr != nil {
 		errs = append(errs, pubErr)
 	}
-	// Sandbox work is a per-agent work queue, outside the sequential pass (plan item LT1, practice B4,
-	// issue 573). An agent whose key the gateway already serves does not depend on the Apply below,
-	// which may wait for agentgateway's hot reload for about a minute: its sandbox work is queued now,
-	// concurrently with it. An agent with a new key is queued after the Apply, as before. The pass
-	// never waits for the queue: a slow call for one agent holds only that agent. koinon-gateway must
-	// serve the key too: an early agent whose key the live copies have not acked waits with the others.
-	early, deferred, _ := r.newKeyGate(ctx, servedKeys).split(ctx, items, plan.Early)
 	// What the run start of each agent waits for on its forge credential (#1086 part C2), before any
 	// sandbox work of this pass: a run must never find no row for an agent that expects one, because
-	// the pass has not written it yet. The rows are marked served at the end of the pass.
-	if err := r.recordForge(ctx, items, false); err != nil {
+	// the pass has not written it yet. The rows are marked served once every copy acked the revision.
+	if err := r.recordForge(ctx, items); err != nil {
 		r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 		errs = append(errs, err)
 	}
-	r.submit(q, b, workOf(items, early), workspaces)
 
-	var res gatewayplan.ApplyResult
-	rejectedReason := ""
-	applyStart := time.Now()
-	_, applyErr := r.gw.Apply(ctx, plan.State)
-	r.m.GatewayApply.Observe(time.Since(applyStart).Seconds())
-	if err := applyErr; err != nil {
-		// A Kubernetes-mode gateway judges objects one by one: the revision is live for everything
-		// but the objects named, which are reported on their org and do not hold back the others.
-		var rej *gateway.RejectedError
-		if !errors.As(err, &rej) {
-			// The gateway is unreachable or the reload did not complete. Sandbox work does not
-			// depend on it (start on demand, idle stop), so it goes on, except for agents whose
-			// new key is not live yet. Nothing is recorded as applied and nothing is pruned.
-			res.Failed = true
-			var cfgRej *gateway.ConfigRejectedError
-			if errors.As(err, &cfgRej) {
-				// The whole file was refused and the gateway keeps its previous config, so no key,
-				// revocation, model or limit of this pass is live. Its reason is only in the gateway's
-				// log; say it here, on the agents waiting for it and in the metrics (ADR 0050).
-				rejectedReason = cfgRej.Reason
-				if rejectedReason == "" {
-					rejectedReason = "the reason could not be read from the gateway's log"
-				}
-				r.m.PassErrors.WithLabelValues(errKindGatewayConfig).Inc()
-				r.log.Error("agentgateway rejected the config; it keeps serving the previous one, so no change of this pass is live",
-					"revision", string(cfgRej.Revision), "reason", rejectedReason)
-			} else {
-				r.m.PassErrors.WithLabelValues(errKindGatewayApply).Inc()
-			}
-			errs = append(errs, fmt.Errorf("reconciler: apply gateway state: %w", err))
-		} else {
-			res.Rejections = rej.Rejected
-			r.m.PassErrors.WithLabelValues(errKindGatewayRejected).Inc()
-			for _, x := range rej.Rejected {
-				r.log.Error("the gateway rejected an object; the rest is live", "org", x.Org, "kind", x.Kind, "object", x.Name, "reason", x.Reason)
-			}
-			errs = append(errs, fmt.Errorf("reconciler: %w", rej))
-		}
-	}
-	r.m.GatewayConfigRejected.Set(b2f(rejectedReason != ""))
+	res := gatewayplan.ApplyResult{Failed: pubErr != nil}
 	outcome := plan.Applied(res)
 	r.probeSoon(outcome.Probe, stateRev)
 	if pubErr == nil {
 		r.probeSoon(r.takeParked(), stateRev)
 	}
-	if !res.Failed {
+	gate := r.newKeyGate(ctx, servedKeys)
+	// The models and key files of the pass count as served, and the key files they replaced are pruned,
+	// only once every live koinon-gateway copy acked the revision: koinon-agentd starts a harness on the
+	// served models, and a pruned file may still be in use until then. A pass that stored no revision, or
+	// one that is not acked yet, leaves both for a later pass: the ack wakes the loop (staterev.Ack).
+	acked := !res.Failed && (stateRev == 0 || gate.actorAckedRev(ctx, stateRev))
+	if acked {
 		if err := r.recordServed(ctx, outcome.Served); err != nil {
 			r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 			errs = append(errs, err)
@@ -999,57 +954,31 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 		}
 	}
 
-	if err := r.recordProviderStatus(ctx, orgRefs, res, applyErr, rejectedReason, outcome.Served, served.skipped); err != nil {
+	if err := r.recordProviderStatus(ctx, orgRefs, res, pubErr, outcome.Served, served.skipped); err != nil {
 		r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 		errs = append(errs, err)
 	}
 
+	// An agent whose key a live koinon-gateway copy has not acked yet is held: its first MCP and model
+	// call carries the key (D1 of #1239). The pass does not wait for the ack: the ack wakes the loop
+	// (staterev.Ack), and the next pass starts the agent. An agent whose key the copies already serve starts now, so one new
+	// agent holds nobody else.
+	all := make([]int, len(items))
+	for i := range items {
+		all[i] = i
+	}
+	run, held, _ := gate.split(ctx, items, all)
 	heldBack := 0
 	defer func() { r.m.AgentsHeldBack.Set(float64(heldBack)) }()
-	for _, w := range workOf(items, outcome.Held) {
-		r.log.Warn("the gateway does not serve the agent's new key yet; its sandbox work waits", w.logAttrs()...)
-		msg := "waiting for the gateway to serve the agent's new key"
-		if rejectedReason != "" {
-			msg += ": agentgateway rejected the config: " + rejectedReason
-		}
-		r.recordMessage(ctx, w, errors.New(msg))
+	for _, w := range workOf(items, held) {
+		r.log.Info("koinon-gateway does not serve the agent's key yet; its sandbox work waits for the ack", w.logAttrs()...)
+		r.recordMessage(ctx, w, errors.New("waiting for koinon-gateway to serve the agent's key"))
 		heldBack++
 	}
-	// Run start waits until koinon-gateway serves the agent's key too (D1 of #1239): agentd's first
-	// MCP call carries it. The wait is bounded (MCPAckWait) and happens only when an agent waits; after
-	// it those agents are held, and the next pass looks again.
-	run := append(append([]int(nil), outcome.Run...), deferred...)
-	if _, wait, maxRev := r.newKeyGate(ctx, servedKeys).split(ctx, items, run); len(wait) > 0 {
-		if maxRev > 0 {
-			r.awaitGatewayAcked(ctx, maxRev)
-		}
-		var held []int
-		run, held, _ = r.newKeyGate(ctx, servedKeys).split(ctx, items, run)
-		for _, w := range workOf(items, held) {
-			r.log.Warn("koinon-gateway does not serve the agent's key yet; its sandbox work waits", w.logAttrs()...)
-			r.recordMessage(ctx, w, errors.New("waiting for koinon-gateway to serve the agent's key"))
-			heldBack++
-		}
-	}
 	r.submit(q, b, workOf(items, run), workspaces)
-	// Mark the forge rows whose revision every live koinon-gateway copy acked. It comes after the submit:
-	// the sandbox work does not wait for it, only the harness start in koinon-agentd does.
-	if err := r.recordForge(ctx, items, true); err != nil {
-		r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
-		errs = append(errs, err)
-	}
-	// Each rejected object is reported on its org's agents, after their own work item has recorded its
-	// state (recordRejection). Several rejections of one org are joined into one message, not overwritten.
-	byOrg := map[string][]string{}
-	for _, x := range res.Rejections {
-		byOrg[x.Org] = append(byOrg[x.Org], fmt.Sprintf("the gateway rejected %s %s: %s", x.Kind, x.Name, x.Reason))
-	}
 	for _, w := range items {
 		if !w.submitted {
 			w.markDone()
-		}
-		if msgs := byOrg[w.org.Slug]; len(msgs) > 0 && w.setRejection(strings.Join(msgs, "; ")) {
-			r.recordMessage(ctx, w, errors.New(strings.Join(msgs, "; ")))
 		}
 	}
 	return errors.Join(errs...)
@@ -1200,19 +1129,13 @@ func (r *Reconciler) mcpAllowancesOf(ctx context.Context, items []*work) (map[st
 	return out, nil
 }
 
-// recordServed writes, for every org, the models the applied state serves to gateway_served_models,
-// which koinon-agentd waits on before a run starts its harness (old issue 174). An org whose model objects
-// the gateway rejected gets nothing new recorded, but models no longer in state are removed. Only the
+// recordServed writes, for every org, the models the acked state serves to gateway_served_models,
+// which koinon-agentd waits on before a run starts its harness (old issue 174). Only the
 // leader reconciles, so only the leader writes.
 func (r *Reconciler) recordServed(ctx context.Context, served []gatewayplan.ServedModels) error {
 	var errs []error
 	for _, s := range served {
-		var err error
-		if s.PruneOnly {
-			err = r.q.PruneGatewayServedModels(ctx, store.PruneGatewayServedModelsParams{OrgID: s.Org.ID, ModelIds: s.IDs})
-		} else {
-			err = r.q.SyncGatewayServedModels(ctx, store.SyncGatewayServedModelsParams{OrgID: s.Org.ID, ModelIds: s.IDs, KeyFiles: s.Files})
-		}
+		err := r.q.SyncGatewayServedModels(ctx, store.SyncGatewayServedModelsParams{OrgID: s.Org.ID, ModelIds: s.IDs, KeyFiles: s.Files})
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -1389,9 +1312,8 @@ func (r *Reconciler) ensureKey(ctx context.Context, w *work) (gateway.Key, strin
 		return gateway.Key{}, "", fmt.Errorf("record gateway key: %w", err)
 	}
 	w.sb = sb
-	r.plan.KeyIssued(issued.ID)
 	r.keyIssued(issued.ID)
-	r.log.Info("issued agentgateway key", append(w.logAttrs(), "key_id", issued.ID, "reason", reason)...)
+	r.log.Info("issued gateway key", append(w.logAttrs(), "key_id", issued.ID, "reason", reason)...)
 	return issued.Key, issued.Material, nil
 }
 

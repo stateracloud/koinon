@@ -13,8 +13,6 @@ sandboxNetworkPolicy:
   enabled: true
 sandboxLimitRange:
   enabled: true
-gateway:
-  mode: standalone
 postgres:
   cnpg:
     instances: 1

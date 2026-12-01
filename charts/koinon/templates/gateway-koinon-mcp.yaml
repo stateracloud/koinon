@@ -1,11 +1,11 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
 {{- /*
-gateway.mcp.driver=koinon: koinon-gateway serves the MCP path (ADR 0097 step 2, issue #278). It is
-its own Deployment and Service next to agentgateway, which keeps the LLM path and stays the fallback.
+koinon-gateway serves the MCP path (ADR 0097, issue #278). It is its own Deployment and Service next to the
+model gateway (agentgateway is removed, issue #1334).
 
 The pods keep no state, so there are two or more, spread over nodes, with a PodDisruptionBudget. Each
-follows the State stream of koinon-api (the OTLP listener, with the same bearer token as agentgateway's
-access log) and applies the revision the reconciler published. A pod is not ready before its first
+follows the State stream of koinon-api (the OTLP listener, with the same bearer token as the model gateway's
+usage log) and applies the revision the reconciler published. A pod is not ready before its first
 revision applied, so a rollout never takes the old pods away before the new ones can serve.
 
 Secret custody (ADR 0097 decision 5, ADR 0120): the pod has no key-encryption key and no Kubernetes API
@@ -19,10 +19,6 @@ The database login in each mode: cnpg mode renders a ConfigMap with the URL (no 
 against the cluster CA) and the pod takes the generated password as PGPASSWORD; external mode mounts a
 key of the external Secret (postgres.external.keys.mcpgateway) as the URL file.
 */ -}}
-{{- if include "koinon.mcpKoinon" . }}
-{{- if ne .Values.gateway.mode "standalone" }}
-{{- fail "gateway.mcp.driver=koinon (the default) needs gateway.mode=standalone: koinon-gateway reads the Secret the standalone reconciler fills, and kubernetes mode is frozen (ADR 0097 decision 4). With gateway.mode=kubernetes set gateway.mcp.driver=agentgateway" }}
-{{- end }}
 {{- $name := include "koinon.componentName" (list . "mcp-gateway") }}
 {{- $m := .Values.gateway.mcp.koinon }}
 {{- $drain := int $m.drainTimeoutSeconds }}
@@ -91,7 +87,7 @@ metadata:
     {{- include "koinon.labels" (list . "mcp-gateway") | nindent 4 }}
   annotations:
     # Argo CD only: it is not ready before koinon-api serves the State stream and the reconciler has
-    # published a revision, as for the agentgateway Deployment.
+    # published a revision.
     argocd.argoproj.io/sync-wave: "2"
 spec:
   replicas: {{ int $m.replicas }}
@@ -148,7 +144,7 @@ spec:
             {{- end }}
             {{- if include "koinon.restoreHold" . }}
             # Held install (restoreHold, ADR 0107, issue #1358): ready with no State revision (a held
-            # reconciler publishes none) and deny-all, as the held standalone gateway of issue #530.
+            # reconciler publishes none) and deny-all.
             - --restore-hold
             {{- end }}
             {{- with include "koinon.substrateActorJWTArgs" . | trim }}
@@ -281,7 +277,7 @@ spec:
             secretName: {{ required "postgres.external.secretName is required in external mode" .Values.postgres.external.secretName }}
             defaultMode: 0440
             items:
-              - key: {{ required "postgres.external.keys.mcpgateway is required when gateway.mcp.driver=koinon" .Values.postgres.external.keys.mcpgateway }}
+              - key: {{ required "postgres.external.keys.mcpgateway is required" .Values.postgres.external.keys.mcpgateway }}
                 path: url
         {{- end }}
         {{- include "koinon.dbVolume" . | nindent 8 }}
@@ -372,4 +368,3 @@ spec:
   selector:
     matchLabels:
       {{- include "koinon.selectorLabels" (list . "mcp-gateway") | nindent 6 }}
-{{- end }}

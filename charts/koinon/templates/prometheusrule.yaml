@@ -28,16 +28,13 @@ KoinonSandboxFrontsSilentAcrossFleet. It fires while the reconciler's front chec
 silent front because the fronts are silent across the fleet (koinon_reconciler_front_breaker_open). Only the leader
 sets the gauge, so the rule takes the max over the replicas.
 
-Provider key echo (ADR 0097 section 15, issue #1332): with gateway.model.driver=koinon, the koinon-gateway group
+Provider key echo (ADR 0097 section 15, issue #1332): the koinon-gateway group
 holds KoinonModelKeyEcho. It fires when the model path saw a provider key in a response (header or body) that
 went back to an agent (koinon_gateway_model_key_echo_total). The body is not changed in v0.2, so the key must be rotated.
 The window is 1h, so the alert stays on for an hour after one echo and an operator can see it.
 
-Spend ledger and gateway config (issue #683): the koinon-gateway group always renders. With gateway.model.driver=koinon
-it holds KoinonLedgerIngestSilent: model requests that reached a provider (koinon_gateway_model_requests_total, results ok, failed and canceled) and the
-ledger took no record (koinon_api_ledger_records_ingested_total), so spend goes unrecorded. GatewayConfigRejected fires
-while the gateway refuses the whole config of the last apply and serves the previous one
-(koinon_reconciler_gateway_config_rejected). KoinonKeyReloadStale fires when the age of the last good key reload
+Spend ledger (issue #683): the koinon-gateway group holds KoinonLedgerIngestSilent: model requests that reached a provider (koinon_gateway_model_requests_total, results ok, failed and canceled) and the
+ledger took no record (koinon_api_ledger_records_ingested_total), so spend goes unrecorded. KoinonKeyReloadStale fires when the age of the last good key reload
 (koinon_kek_last_good_reload_timestamp_seconds) is over 10 minutes (a process with no key source reports 0 and is skipped): a load that fails keeps the previous keys, so
 nothing else shows it. Every series has a fixed label set (ADR 0023).
 */ -}}
@@ -133,7 +130,6 @@ spec:
     {{- end }}
     - name: koinon-gateway
       rules:
-    {{- if include "koinon.modelKoinon" . }}
         - alert: KoinonModelKeyEcho
           expr: sum by (answer) (increase(koinon_gateway_model_key_echo_total[1h])) > 0
           labels:
@@ -160,17 +156,6 @@ spec:
               the same time. Spend is not counted, so budgets and the cost view are too low. Check that koinon-gateway
               can reach koinon-api, the koinon-gateway log for usage export errors, and the reconciliation view
               (GET /admin/v1/cost-reconciliations) for the days that miss spend.
-    {{- end }}
-        - alert: GatewayConfigRejected
-          expr: max(koinon_reconciler_gateway_config_rejected) == 1
-          for: 5m
-          labels:
-            severity: warning
-          annotations:
-            summary: The gateway refused the whole config of the last apply and serves the previous one
-            description: >-
-              The reconciler applied a gateway config and the gateway refused all of it. The gateway keeps the
-              config it had, so a new route, provider or limit is not live. The reason is in the reconciler log.
         - alert: KoinonKeyReloadStale
           expr: time() - min(koinon_kek_last_good_reload_timestamp_seconds > 0) > 600
           for: 5m

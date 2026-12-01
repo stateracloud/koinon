@@ -39,7 +39,7 @@ svc=$(render --show-only templates/deployments.yaml | awk '/^kind: Service$/{s=1
 env_is KOINON_SAVED_WORK_KEY_FILE '/secrets/saved-work/key'
 n=$(render --show-only templates/deployments.yaml | grep -c 'mountPath: /secrets/saved-work$' || true)
 [ "$n" = 1 ] || fail "the saved-work key is mounted into $n components, want only koinon-agentd"
-# The saved-work port admits agentd only; the tools port stays agentgateway's alone.
+# The saved-work port admits agentd only; the tools port stays koinon-gateway's alone.
 np=$(render --show-only templates/networkpolicy.yaml)
 sw=$(printf '%s\n' "$np" | grep -A8 -- '- port: savedwork' || true)
 printf '%s\n' "$sw" | hit 'component: agentd' || fail "the saved-work port does not admit koinon-agentd"
@@ -49,15 +49,14 @@ printf '%s\n' "$tl" | hit 'component: agentd' && fail "the tools port admits koi
 # koinon-api cannot delete Secrets unless the legacy connection migration is on.
 lacks "no Secret delete by default" 'verbs: \[delete\]'
 has "Secret delete with the legacy migration" 'verbs: \[delete\]' --set secrets.migrateLegacyConnections=true
-n=$(render --show-only templates/gateway-standalone.yaml | grep -c 'kek' || true)
-[ "$n" = 0 ] || fail "the gateway references the KEK Secret"
+n=$(render --show-only templates/gateway-koinon-model.yaml --show-only templates/gateway-koinon-mcp.yaml | grep -c 'kek' || true)
+[ "$n" = 0 ] || fail "a gateway references the KEK Secret"
 # The DBOS runtime (ADR 0066) is opt-in; its tables come from the migration Job.
 lacks "the DBOS runtime is off by default" '"--durable"' --show-only templates/deployments.yaml
 lacks "the migration Job leaves the DBOS schema alone by default" '"--durable"' --show-only templates/migrate-job.yaml
 has "api.durable.enabled makes the migration Job create the DBOS tables" '"migrate", "--wait", "4m", "--durable"' --set api.durable.enabled=true --show-only templates/migrate-job.yaml
 has "api.durable.enabled starts the DBOS runtime" '"--durable"' --set api.durable.enabled=true --show-only templates/deployments.yaml
 # The gateway mounts the provider keys Secret, and that Secret only.
-has "gateway mounts the provider keys" 'mountPath: /secrets/providers$' --show-only templates/gateway-standalone.yaml
 n=$(render | grep -c 'secretName: koinon-gateway-providers$' || true)
 [ "$n" = 1 ] || fail "the provider keys Secret is mounted by $n pods, want only the gateway"
 # The gateway's egress is restricted by a standard NetworkPolicy; internal upstreams are added by value.

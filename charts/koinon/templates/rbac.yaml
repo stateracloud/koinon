@@ -11,22 +11,13 @@ Secret (<release>-audit-signing, ADR 0100 decision 4.2), which no other Role nam
 Secrets; and delete on Secrets only while secrets.migrateLegacyConnections is set, to remove a
 legacy connection Secret after its fields were moved.
 The reconciler gets what it renders:
-- on the standalone agentgateway ConfigMap: patch by name, and create (the chart does not render
-  the ConfigMap, so that a render never resets it: standalone.ConfigMapDeliverer creates it when
-  missing, owned by the gateway Deployment, which it reads by name); create cannot be limited by
-  name; and the per-agent key Secrets (plan items G1, R2) in this
+- the per-agent key Secrets (plan items G1, R2) in this
   namespace; Secrets have no list or watch, so it can only reach names it already knows (they are
   recorded in Postgres);
 - the same Secret verbs write the provider keys Secret (koinon-gateway-providers, plan item PV1);
 - those Secret verbs cannot be named (per-agent Secrets), so the policy reconciler-secrets in
   templates/kek-guard.yaml limits them to Secrets labelled koinon.dev/managed-by=koinon-reconciler:
   the reconciler cannot write the KEK Secret (issue #604);
-- in kubernetes mode (plan item G2), in this namespace only: create, patch, get, list and delete on the
-  Gateway API and agentgateway objects it renders (Gateway, HTTPRoute, AgentgatewayModel, -Policy,
-  -Backend, -Parameters) and on ConfigMaps (the per-org key lists and the model catalog; create and list
-  cannot be limited by name, so it can reach every ConfigMap here), and list on Events, to read the
-  controller's NACK warnings. It never reads or writes objects of other namespaces, and its apply and
-  prune only touch objects that carry its labels.
 Nothing in this file is cluster-scoped, and nothing here touches Agent Sandbox objects: sandboxes,
 workspaces, providers and policies go through the OpenShell gateway, not the Kubernetes API.
 Garbage-collecting orphaned sandboxes is not built; when it is, scope it to the sandbox namespaces
@@ -93,42 +84,6 @@ metadata:
   labels:
     {{- include "koinon.labels" (list . "reconciler") | nindent 4 }}
 rules:
-  {{- if eq .Values.gateway.mode "standalone" }}
-  - apiGroups: [""]
-    resources: [configmaps]
-    resourceNames: [{{ include "koinon.gatewayConfigName" . }}]
-    verbs: [patch]
-  # create cannot be limited by resourceNames.
-  - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [create]
-  - apiGroups: [apps]
-    resources: [deployments]
-    resourceNames: [{{ include "koinon.componentName" (list . "gateway") }}]
-    verbs: [get]
-  # The reason agentgateway refused a config is only in its log (ADR 0050): the reconciler reads
-  # the gateway pods' logs to report it. pods/log cannot be limited by resourceNames of pods.
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [list]
-  - apiGroups: [""]
-    resources: [pods/log]
-    verbs: [get]
-  {{- end }}
-  {{- if eq .Values.gateway.mode "kubernetes" }}
-  - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [get, list, create, patch, delete]
-  - apiGroups: [""]
-    resources: [events]
-    verbs: [list]
-  - apiGroups: [gateway.networking.k8s.io]
-    resources: [gateways, httproutes]
-    verbs: [get, list, create, patch, delete]
-  - apiGroups: [agentgateway.dev]
-    resources: [agentgatewaybackends, agentgatewaymodels, agentgatewayparameters, agentgatewaypolicies]
-    verbs: [get, list, create, patch, delete]
-  {{- end }}
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, get, update, delete]

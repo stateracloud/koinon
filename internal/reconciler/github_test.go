@@ -355,7 +355,7 @@ var _ = Describe("The repo.read grant in the sandbox", func() {
 		Expect(pool.QueryRow(ctx, `SELECT coalesce((SELECT json_agg(s)::text FROM agent_sandboxes s), '') ||
 			coalesce((SELECT json_agg(v)::text FROM agent_versions v), '') ||
 			coalesce((SELECT json_agg(c)::text FROM connections c), '')`).Scan(&rows)).To(Succeed())
-		seen = append(seen, rows, fmt.Sprintf("%+v", mg.applied), logs.String())
+		seen = append(seen, rows, fmt.Sprintf("%+v", mg.last()), logs.String())
 		secrets, err := kube.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		for _, s := range secrets.Items {

@@ -7,9 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -20,7 +18,6 @@ import (
 	"github.com/stateracloud/koinon/internal/budget"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
-	"github.com/stateracloud/koinon/internal/gateway/standalone"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/money"
@@ -164,8 +161,8 @@ var _ = Describe("Planner", func() {
 			a.Limit, a.LimitErr = nil, errors.New("ledger unreachable")
 			return a
 		}
-		run := func(p *gatewayplan.Planner, now time.Time, enforces bool, a gatewayplan.Agent) (*gatewayplan.Draft, *gateway.Limit) {
-			d := p.Begin(gatewayplan.Input{Now: now, Orgs: []gatewayplan.Org{acme}, Agents: []gatewayplan.Agent{a}, LedgerEnforcesBudgets: enforces})
+		run := func(p *gatewayplan.Planner, now time.Time, a gatewayplan.Agent) (*gatewayplan.Draft, *gateway.Limit) {
+			d := p.Begin(gatewayplan.Input{Now: now, Orgs: []gatewayplan.Org{acme}, Agents: []gatewayplan.Agent{a}})
 			pl := settle(d, nil, nil, lk)
 			l, ok := pl.State.Limits[a.Key.Agent]
 			Expect(ok).To(BeTrue())
@@ -175,8 +172,8 @@ var _ = Describe("Planner", func() {
 		It("keeps the last pushed limit of the same UTC day", func() {
 			p := newPlanner(0)
 			a := agent(acme, 1, "a1")
-			run(p, t0, false, a)
-			d, l := run(p, t0.Add(time.Hour), false, failing(a))
+			run(p, t0, a)
+			d, l := run(p, t0.Add(time.Hour), failing(a))
 			Expect(l.Amount).To(Equal(money.MustParse("5")))
 			Expect(d.LimitFailures).To(HaveLen(1))
 			Expect(d.LimitFailures[0].Agent).To(Equal(0))
@@ -185,27 +182,19 @@ var _ = Describe("Planner", func() {
 		It("goes to zero on a later day, so a failing computation does not regrant it", func() {
 			p := newPlanner(0)
 			a := agent(acme, 1, "a1")
-			run(p, t0, false, a)
-			_, l := run(p, t0.Add(24*time.Hour), false, failing(a))
+			run(p, t0, a)
+			_, l := run(p, t0.Add(24*time.Hour), failing(a))
 			Expect(l.Amount).To(Equal(money.MustParse("0")))
 			Expect(l.Generation).To(Equal("failed"))
 		})
 
 		It("goes to zero for an agent that never had a limit", func() {
-			_, l := run(newPlanner(0), t0, false, failing(agent(acme, 1, "a1")))
-			Expect(l.Amount).To(Equal(money.MustParse("0")))
-		})
-
-		It("goes to zero when the ledger enforces budgets (Kubernetes mode), whatever it pushed before", func() {
-			p := newPlanner(0)
-			a := agent(acme, 1, "a1")
-			run(p, t0, true, a)
-			_, l := run(p, t0, true, failing(a))
+			_, l := run(newPlanner(0), t0, failing(agent(acme, 1, "a1")))
 			Expect(l.Amount).To(Equal(money.MustParse("0")))
 		})
 
 		It("stops nothing for it: it is not known to be spent", func() {
-			d, _ := run(newPlanner(0), t0, false, failing(agent(acme, 1, "a1")))
+			d, _ := run(newPlanner(0), t0, failing(agent(acme, 1, "a1")))
 			Expect(d.Stops).To(BeEmpty())
 		})
 	})
@@ -275,25 +264,10 @@ var _ = Describe("Planner", func() {
 			Expect(pl.State.Providers).To(BeEmpty())
 		})
 
-		It("does not record a file for an org whose model objects the gateway rejected", func() {
-			p := newPlanner(time.Minute)
-			old := in("prov-f1")
-			old.Now = t0.Add(-time.Hour)
-			pl := settle(p.Begin(old), nil, nil, lk)
-			out := pl.Applied(gatewayplan.ApplyResult{Rejections: []gateway.Rejection{{Org: "acme", Kind: "AgentgatewayModel", Name: "m", Reason: "bad"}}})
-			Expect(out.Served).To(HaveLen(1))
-			Expect(out.Served[0].PruneOnly).To(BeTrue())
-
-			// Nothing was applied for acme, so a rotated file settling has no previous file to serve with.
-			pl = settle(p.Begin(in("prov-f2")), []string{"prov-f2"}, nil, lk)
-			Expect(pl.State.Providers).To(BeEmpty())
-		})
-
 		It("records the models served with their key files", func() {
 			pl := settle(newPlanner(0).Begin(withModels(in("prov-f1"))), nil, nil, lk)
 			out := pl.Applied(gatewayplan.ApplyResult{})
 			Expect(out.Served).To(HaveLen(1))
-			Expect(out.Served[0].PruneOnly).To(BeFalse())
 			Expect(out.Served[0].IDs).To(Equal([]pgtype.UUID{uuid(50)}))
 			Expect(out.Served[0].Files).To(Equal([]string{"prov-f1"}))
 		})
@@ -305,75 +279,6 @@ func withModels(in gatewayplan.Input) gatewayplan.Input {
 	in.ModelIDs = map[string]pgtype.UUID{gateway.ModelRef("acme", "open/model"): uuid(50)}
 	return in
 }
-
-var _ = Describe("Key liveness", func() {
-	var lk *fakeLookups
-	BeforeEach(func() { lk = &fakeLookups{servedFile: map[pgtype.UUID]string{}} })
-
-	in := func(agents ...gatewayplan.Agent) gatewayplan.Input {
-		return gatewayplan.Input{Now: t0, Orgs: []gatewayplan.Org{acme}, Agents: agents}
-	}
-
-	It("holds everything back after a restart until something is applied", func() {
-		p := newPlanner(0)
-		pl := settle(p.Begin(in(agent(acme, 1, "a1"), agent(acme, 2, "a2"))), nil, nil, lk)
-		// Nothing was issued by this process, but nothing was applied either: no key counts as live.
-		Expect(pl.Early).To(BeEmpty())
-		Expect(pl.Late).To(Equal([]int{0, 1}))
-
-		out := pl.Applied(gatewayplan.ApplyResult{Failed: true})
-		Expect(out.Held).To(Equal([]int{0, 1}))
-		Expect(out.Run).To(BeEmpty())
-		Expect(out.Served).To(BeNil())
-
-		out = pl.Applied(gatewayplan.ApplyResult{})
-		Expect(out.Run).To(Equal([]int{0, 1}))
-
-		// Once applied, keys the gateway serves start without waiting.
-		pl = settle(p.Begin(in(agent(acme, 1, "a1"), agent(acme, 2, "a2"))), nil, nil, lk)
-		Expect(pl.Early).To(Equal([]int{0, 1}))
-		Expect(pl.Late).To(BeEmpty())
-	})
-
-	It("makes only a new key wait for the Apply", func() {
-		p := newPlanner(0)
-		settle(p.Begin(in(agent(acme, 1, "a1"))), nil, nil, lk).Applied(gatewayplan.ApplyResult{})
-
-		p.KeyIssued("key-a2")
-		pl := settle(p.Begin(in(agent(acme, 1, "a1"), agent(acme, 2, "a2"))), nil, nil, lk)
-		Expect(pl.Early).To(Equal([]int{0}))
-		Expect(pl.Late).To(Equal([]int{1}))
-
-		// A failing Apply holds the new key back; the next successful one releases it.
-		Expect(pl.Applied(gatewayplan.ApplyResult{Failed: true}).Held).To(Equal([]int{1}))
-		Expect(pl.Applied(gatewayplan.ApplyResult{}).Run).To(Equal([]int{1}))
-		Expect(p.KeyNotLive("key-a2")).To(BeFalse())
-	})
-
-	It("fails one rejected key alone", func() {
-		p := newPlanner(0)
-		settle(p.Begin(in(agent(acme, 1, "a1"))), nil, nil, lk).Applied(gatewayplan.ApplyResult{})
-		p.KeyIssued("key-a2")
-		p.KeyIssued("key-a3")
-		pl := settle(p.Begin(in(agent(acme, 2, "a2"), agent(acme, 3, "a3"))), nil, nil, lk)
-
-		out := pl.Applied(gatewayplan.ApplyResult{Rejections: []gateway.Rejection{{Org: "acme", Kind: "Key", Name: "key-a2", Reason: "bad hash"}}})
-		Expect(out.Held).To(Equal([]int{0}))
-		Expect(out.Run).To(Equal([]int{1}))
-		Expect(p.KeyNotLive("key-a2")).To(BeTrue())
-		Expect(p.KeyNotLive("key-a3")).To(BeFalse())
-	})
-
-	It("does not treat an agent without a key, or an archived one, as waiting", func() {
-		p := newPlanner(0)
-		archived := agent(acme, 2, "archived")
-		archived.Active = false
-		keyless := agent(acme, 3, "keyless")
-		keyless.Key = gateway.Key{}
-		pl := settle(p.Begin(in(archived, keyless)), nil, nil, lk)
-		Expect(pl.Early).To(Equal([]int{0, 1}))
-	})
-})
 
 var _ = Describe("Model check", func() {
 	var lk *fakeLookups
@@ -688,37 +593,5 @@ var _ = Describe("MCP servers", func() {
 		ca, served = caOf(settle(p.Begin(in), nil, nil, lk))
 		Expect(served).To(BeTrue())
 		Expect(ca).To(Equal(path.Join(keyDir, "mcpca-wiki-f2")))
-	})
-})
-
-var _ = Describe("Rendered state", func() {
-	// The plan's state is what the gateway renders, so its rendering is the byte-level check that a
-	// change of the plan changes nothing the gateway would see (old issue 455: behaviour identical).
-	It("matches testdata/plan-state.yaml", func() {
-		lk := &fakeLookups{servedFile: map[pgtype.UUID]string{}}
-		in := mcpInput()
-		in.Orgs = []gatewayplan.Org{acme, globex}
-		a2 := agent(acme, 2, "a2")
-		a2.Tools = []gateway.ToolGrant{{Target: "github", Tools: []string{"get_issue"}}}
-		spent := agent(globex, 3, "spent")
-		spent.Limit = &gateway.Limit{Unit: gateway.USD, Amount: 0, Window: budget.DayWindow, Generation: dayGen(t0, "3")}
-		in.Agents = append(in.Agents, a2, spent)
-		in.Providers = []gatewayplan.Provider{provider(acme, 10, "openrouter", "prov-f1"), provider(globex, 11, "local", "")}
-		in.ProviderFiles = map[string][]byte{"prov-f1": []byte("koinon_test_not-a-real-token")}
-		in.ModelIDs = map[string]pgtype.UUID{gateway.ModelRef("acme", "open/model"): uuid(50), gateway.ModelRef("globex", "open/model"): uuid(51)}
-
-		in.Allowances = map[string]map[pgtype.UUID][]gatewayplan.Allowed{"acme": {uuid(1): {{Server: uuid(20)}}, uuid(2): {{Server: uuid(20), Tools: []string{"search"}}}}}
-		d := newPlanner(0).Begin(in)
-		pl := settle(d, []string{"prov-f1"}, nil, lk)
-		got, _, err := standalone.Render(pl.State, standalone.Options{DatabaseURL: "sqlite:///data/agentgateway.db?mode=rwc"})
-		Expect(err).NotTo(HaveOccurred())
-
-		file := filepath.Join("testdata", "plan-state.yaml")
-		if *update {
-			Expect(os.WriteFile(file, got, 0o600)).To(Succeed())
-		}
-		want, err := os.ReadFile(file)
-		Expect(err).NotTo(HaveOccurred(), "run with -args -update to create it")
-		Expect(string(got)).To(Equal(string(want)))
 	})
 })

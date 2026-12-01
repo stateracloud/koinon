@@ -1,25 +1,19 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
 {{- /*
-gateway.model.driver=koinon: koinon-gateway serves the model path (ADR 0097 step 2, issue #279, slice 1:
-the proxy and the usage tap). It is its own Deployment and Service next to agentgateway, which keeps
-serving every agent and stays the default. With execution.driver=openshell nothing routes agents to this
-Service yet: the switch only brings the gateway up, so it can be tested. With execution.driver=substrate the
-agents' model calls come here (issue #1489): the guest holds no gateway key, and this gateway checks the actor
-JWT that atenet-egress adds.
+koinon-gateway serves the model path (ADR 0097, issue #279): the proxy and the usage tap. It is its own
+Deployment and Service next to the MCP gateway (agentgateway is removed, issue #1334). With
+execution.driver=substrate the agents' model calls come here (issue #1489): the guest holds no gateway key, and
+this gateway checks the actor JWT that atenet-egress adds.
 
 The pods keep no state, so there are two or more, spread over nodes, with a PodDisruptionBudget. Each
-follows the State stream of koinon-api (the OTLP listener, with the same bearer token as agentgateway's
-access log), applies the model half of each revision, and sends its usage records to koinon-api's OTLP
+follows the State stream of koinon-api (the OTLP listener, with the same bearer token as the MCP gateway's
+state stream), applies the model half of each revision, and sends its usage records to koinon-api's OTLP
 logs receiver with the same token. A pod is not ready before its first revision applied.
 
 Secret custody (ADR 0097 decision 5, ADR 0120): the pod has no database login, no key-encryption key and
 no Kubernetes API access (no token is mounted). It reads the provider keys the reconciler opens from the
-provider-keys Secret, at the path agentgateway reads them from.
+provider-keys Secret, at the path the reconciler writes them to.
 */ -}}
-{{- if include "koinon.modelKoinon" . }}
-{{- if ne .Values.gateway.mode "standalone" }}
-{{- fail "gateway.model.driver=koinon needs gateway.mode=standalone: koinon-gateway reads the Secret the standalone reconciler fills, and kubernetes mode is frozen (ADR 0097 decision 4)" }}
-{{- end }}
 {{- $name := include "koinon.componentName" (list . "model-gateway") }}
 {{- $m := .Values.gateway.model.koinon }}
 {{- $drain := int $m.drainTimeoutSeconds }}
@@ -41,7 +35,7 @@ metadata:
     {{- include "koinon.labels" (list . "model-gateway") | nindent 4 }}
   annotations:
     # Argo CD only: it is not ready before koinon-api serves the State stream and the reconciler has
-    # published a revision, as for the agentgateway Deployment.
+    # published a revision.
     argocd.argoproj.io/sync-wave: "2"
 spec:
   replicas: {{ int $m.replicas }}
@@ -134,7 +128,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            # The provider keys, as in the agentgateway pod: a directory mount,
+            # The provider keys: a directory mount,
             # so a rotated credential needs no restart.
             - name: provider-keys
               mountPath: /secrets/providers
@@ -198,4 +192,3 @@ spec:
   selector:
     matchLabels:
       {{- include "koinon.selectorLabels" (list . "model-gateway") | nindent 6 }}
-{{- end }}

@@ -25,6 +25,11 @@ import (
 // the table is the truth.
 const NotifyChannel = "koinon_gateway_state"
 
+// ReconcileChannel is the channel the reconciler's loop listens on (migration 00006). An ack of a revision
+// wakes it, so work that waits for koinon-gateway to serve a revision (a new agent's key, the models and
+// the forge credential of a pass) starts when the ack arrives, not at the next resync.
+const ReconcileChannel = "koinon_reconcile"
+
 // DefaultKeep is how many revisions the table keeps. A gateway copy needs only the latest; the rest
 // is history for an operator and for the ack check of a copy that is a few revisions behind.
 const DefaultKeep = 100
@@ -168,6 +173,8 @@ func Ack(ctx context.Context, db store.DBTX, copyID string, revision int64, half
 	if err := store.New(db).AckGatewayStateRevision(ctx, store.AckGatewayStateRevisionParams{CopyID: copyID, Revision: revision, Half: h}); err != nil {
 		return fmt.Errorf("staterev: ack: %w", err)
 	}
+	// A failed wake is no failure of the ack: the loop's resync reads the acks anyway.
+	_, _ = db.Exec(ctx, "SELECT pg_notify($1, '')", ReconcileChannel)
 	return nil
 }
 

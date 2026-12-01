@@ -7,33 +7,26 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 )
 
-// Guard is the MCP leak guard a spec starts for a gateway, in the two forms a gateway can call it. The
-// zero Guard is no guard: every call to an org's server is refused.
-//
-// A gateway that calls the guard over the network (agentgateway's ExtMcp hook) uses URL. A gateway that
-// runs the guard in its own process (koinon-gateway, ADR 0097 decision 5) uses Local. Both forms are one
-// guard: a refusal set on it, the checks it records and a stop hold for both.
+// Guard is the MCP leak guard a spec starts for a gateway: the gateway runs it in its own process
+// (koinon-gateway, ADR 0097 decision 5). The zero Guard is no guard: every call to an org's server is
+// refused.
 type Guard struct {
-	// URL is the ExtMcp processor as a gateway reaches it at Env.Host ("" for none).
-	URL string
 	// Local is the guard as an mcpgateway.Gateway calls it (nil for none).
 	Local mcpgateway.Guard
 }
 
-// Ref is the guard in both forms, as a gateway reaches it on host.
-func (g *FakeGuard) Ref(host string) Guard {
-	return Guard{URL: g.URL(host), Local: fakeLocal{g}}
+// Ref is the guard as the gateway calls it.
+func (g *FakeGuard) Ref() Guard {
+	return Guard{Local: fakeLocal{g}}
 }
 
 // errGuardStopped is what the in-process form reports once the guard is stopped.
 var errGuardStopped = errors.New("gatewaytest: the guard is stopped")
 
-// fakeLocal is a FakeGuard as an in-process gateway calls it. It records what the ExtMcp form records:
-// a call check as a request, and each message a target sent as a response. The method of a response is
+// fakeLocal is a FakeGuard as an in-process gateway calls it. It records a call check as a request, and each message a target sent as a response. The method of a response is
 // the method of the message (or of the request it answers), so a spec can tell a tools/call result from
 // a tools/list result or a notification. Body is the raw message, which holds the result.
 type fakeLocal struct{ g *FakeGuard }
@@ -65,7 +58,7 @@ func (l fakeLocal) CheckCall(_ context.Context, c mcpgateway.Call) mcpgateway.Ve
 	l.g.mu.Lock()
 	defer l.g.mu.Unlock()
 	l.g.requests = append(l.g.requests, GuardCall{
-		Targets: []string{c.Target}, Method: gateway.GuardMethod, Agent: c.Agent.String(), Tool: c.Tool, Body: string(body),
+		Targets: []string{c.Target}, Method: guardMethod, Agent: c.Agent.String(), Tool: c.Tool, Body: string(body),
 	})
 	if reason, refused := l.g.refuse[c.Tool]; refused {
 		return mcpgateway.Verdict{Refuse: true, Reason: reason}
@@ -88,3 +81,6 @@ func (l fakeLocal) Inspect(_ context.Context, m mcpgateway.Message) mcpgateway.V
 	}
 	return mcpgateway.Verdict{}
 }
+
+// guardMethod is the only JSON-RPC method a guard check records: tools/call, in both phases.
+const guardMethod = "tools/call"

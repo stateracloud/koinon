@@ -2,8 +2,8 @@
 {{- /*
 Install preflight ("koinon-api preflight", plan item H2) as a pre-install and pre-upgrade hook that
 runs before everything else, the migration Job included. It fails the install with a clear message
-when Agent Sandbox, the OpenShell gateway, the sandbox RuntimeClass, the CNPG operator (cnpg mode)
-or agentgateway's GatewayClass (kubernetes mode) is missing, and warns when Kata guest seccomp is
+when Agent Sandbox, the OpenShell gateway, the sandbox RuntimeClass, or the CNPG operator (cnpg mode)
+is missing, and warns when Kata guest seccomp is
 off (ADRs 0048, 0049) or when the cluster does not enforce NetworkPolicy.
 
 With execution.driver=substrate (issue #1089) it runs "koinon-api preflight --driver substrate" instead: it
@@ -58,12 +58,6 @@ rules:
       {{- else }}
       - sandboxes.agents.x-k8s.io
       {{- end }}
-      {{- if eq .Values.gateway.mode "kubernetes" }}
-      - agentgatewaybackends.agentgateway.dev
-      - agentgatewaymodels.agentgateway.dev
-      - agentgatewayparameters.agentgateway.dev
-      - agentgatewaypolicies.agentgateway.dev
-      {{- end }}
       {{- if eq .Values.postgres.mode "cnpg" }}
       - clusters.postgresql.cnpg.io
       {{- end }}
@@ -92,7 +86,7 @@ rules:
   # The Agent Sandbox controller, for its release version (its namespace is checked by name).
   - apiGroups: [apps]
     resources: [deployments]
-    resourceNames: [{{ .Values.preflight.agentSandbox.controller }}{{ if eq .Values.gateway.mode "kubernetes" }}, {{ .Values.preflight.agentgateway.controller }}{{ end }}]
+    resourceNames: [{{ .Values.preflight.agentSandbox.controller }}]
     verbs: [get]
   {{- end }}
   {{- if eq .Values.postgres.mode "cnpg" }}
@@ -124,12 +118,6 @@ rules:
   - apiGroups: [node.k8s.io]
     resources: [runtimeclasses]
     resourceNames: [{{ .Values.openshell.runtimeClassName }}]
-    verbs: [get]
-  {{- end }}
-  {{- if eq .Values.gateway.mode "kubernetes" }}
-  - apiGroups: [gateway.networking.k8s.io]
-    resources: [gatewayclasses]
-    resourceNames: [{{ .Values.gateway.kubernetes.gatewayClassName }}]
     verbs: [get]
   {{- end }}
 ---
@@ -225,10 +213,6 @@ spec:
           args:
             - preflight
             - --postgres-mode={{ .Values.postgres.mode }}
-            - --gateway-mode={{ .Values.gateway.mode }}
-            - --gateway-class={{ .Values.gateway.kubernetes.gatewayClassName }}
-            - --agentgateway-namespace={{ .Values.preflight.agentgateway.namespace }}
-            - --agentgateway-controller={{ .Values.preflight.agentgateway.controller }}
             {{- if $substrate }}
             - --driver=substrate
             - --substrate-namespace={{ $sub.namespace }}

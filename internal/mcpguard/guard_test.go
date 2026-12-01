@@ -43,7 +43,6 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
-	"github.com/stateracloud/koinon/internal/gen/agentgateway/extmcp"
 	"github.com/stateracloud/koinon/internal/githubtools"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/leakguard"
@@ -155,7 +154,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		agent     store.Agent
 		svc       *mcpservers.Service
 		guard     *mcpguard.Guard
-		srv       *mcpguard.Server
+		srv       *shimServer
 		opts      mcpguard.Options
 		// codeHost is the org's code-host connection; its list holds northwind/platform-handbook.
 		codeHost pgtype.UUID
@@ -177,11 +176,11 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		return s
 	}
 	me := func() string { return slug + "/" + agent.ID.String() }
-	call := func(ctx SpecContext, server, tool string, args map[string]any) *extmcp.McpRequestResult {
+	call := func(ctx SpecContext, server, tool string, args map[string]any) *mcpRequestResult {
 		GinkgoHelper()
 		params, err := json.Marshal(map[string]any{"name": tool, "arguments": args})
 		Expect(err).NotTo(HaveOccurred())
-		res, err := srv.CheckRequest(ctx, &extmcp.McpRequest{
+		res, err := srv.CheckRequest(ctx, &mcpRequest{
 			ServiceNames: []string{mcpservers.TargetName(slug, server)}, Method: "tools/call",
 			MetadataContext: meta(me(), tool), McpRequest: params,
 		})
@@ -189,28 +188,28 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		return res
 	}
 	// rawCall sends the arguments exactly as written, repeated keys and all.
-	rawCall := func(ctx SpecContext, server, tool, args string) *extmcp.McpRequestResult {
+	rawCall := func(ctx SpecContext, server, tool, args string) *mcpRequestResult {
 		GinkgoHelper()
-		res, err := srv.CheckRequest(ctx, &extmcp.McpRequest{
+		res, err := srv.CheckRequest(ctx, &mcpRequest{
 			ServiceNames: []string{mcpservers.TargetName(slug, server)}, Method: "tools/call",
 			MetadataContext: meta(me(), tool), McpRequest: []byte(`{"name":"` + tool + `","arguments":` + args + `}`),
 		})
 		Expect(err).NotTo(HaveOccurred())
 		return res
 	}
-	result := func(ctx SpecContext, server, tool, text string) *extmcp.McpResponseResult {
+	result := func(ctx SpecContext, server, tool, text string) *mcpResponseResult {
 		GinkgoHelper()
 		body, err := json.Marshal(map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}})
 		Expect(err).NotTo(HaveOccurred())
-		res, err := srv.CheckResponse(ctx, &extmcp.McpResponse{
+		res, err := srv.CheckResponse(ctx, &mcpResponse{
 			ServiceNames: []string{mcpservers.TargetName(slug, server)}, Method: "tools/call",
 			MetadataContext: meta(me(), tool), McpResponse: body,
 		})
 		Expect(err).NotTo(HaveOccurred())
 		return res
 	}
-	passed := func(r *extmcp.McpRequestResult) bool { return r.GetPass() != nil }
-	reason := func(r *extmcp.McpRequestResult) string { return r.GetError().GetReason() }
+	passed := func(r *mcpRequestResult) bool { return r.GetPass() != nil }
+	reason := func(r *mcpRequestResult) string { return r.GetError().GetReason() }
 	declare := func(ctx SpecContext, server mcpservers.Server, tool string, d sinkclass.Declaration) {
 		GinkgoHelper()
 		tools, err := svc.Tools(ctx, org, server.ID)
@@ -313,7 +312,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			OwnTargets: []string{"github", "koinon"},
 		}
 		guard = mcpguard.New(pool, opts)
-		srv = mcpguard.NewServer(guard)
+		srv = newShimServer(guard)
 	})
 
 	It("lets a clean call to an external-high tool through, with no approval", func(ctx SpecContext) {
@@ -915,7 +914,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			o := opts
 			o.Metrics = metrics
 			guard = mcpguard.New(pool, o)
-			srv = mcpguard.NewServer(guard)
+			srv = newShimServer(guard)
 		})
 
 		It("is not charged while it is held, and a denied or expired call is never charged", func(ctx SpecContext) {
@@ -967,7 +966,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			bothLegs(ctx)
 			params, err := json.Marshal(map[string]any{"name": "fetch_page", "arguments": map[string]any{"url": "https://docs.example.com/" + strings.Repeat("p", 200)}})
 			Expect(err).NotTo(HaveOccurred())
-			_, err = srv.CheckRequest(ctx, &extmcp.McpRequest{
+			_, err = srv.CheckRequest(ctx, &mcpRequest{
 				ServiceNames: []string{mcpservers.TargetName(slug, "tracker") + mcpservers.AskSuffix}, Method: "tools/call",
 				MetadataContext: meta(me(), "fetch_page"), McpRequest: params,
 			})
@@ -1076,7 +1075,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			GinkgoHelper()
 			body, err := json.Marshal(map[string]any{"content": []any{map[string]any{"type": "text", "text": "ok"}}})
 			Expect(err).NotTo(HaveOccurred())
-			res, err := srv.CheckResponse(ctx, &extmcp.McpResponse{
+			res, err := srv.CheckResponse(ctx, &mcpResponse{
 				ServiceNames: []string{target}, Method: "tools/call", MetadataContext: meta(me(), tool), McpResponse: body,
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -1481,7 +1480,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			item := map[string]any{"type": "text", "text": secretPage}
 			body, err := json.Marshal(map[string]any{"content": []any{item, item}})
 			Expect(err).NotTo(HaveOccurred())
-			res, err := srv.CheckResponse(ctx, &extmcp.McpResponse{
+			res, err := srv.CheckResponse(ctx, &mcpResponse{
 				ServiceNames: []string{mcpservers.TargetName(slug, "wiki")}, Method: "tools/call",
 				MetadataContext: meta(me(), "read_page"), McpResponse: body,
 			})
@@ -1547,7 +1546,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		It("takes both legs when the feed does not catch up in time", func(ctx SpecContext) {
 			o := opts
 			o.FeedWait = 200 * time.Millisecond
-			srv = mcpguard.NewServer(mcpguard.New(pool, o))
+			srv = newShimServer(mcpguard.New(pool, o))
 			// A clean call passes while the feed is level.
 			Expect(passed(call(ctx, "tracker", "post_message", map[string]any{"text": "the build is green"}))).To(BeTrue())
 			Expect(feed.Counts(ctx, org, run.ID, run.Epoch, 1, 0)).To(Succeed()) // and never done: agentd stalled
@@ -1561,7 +1560,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			polls := 0
 			g := mcpguard.New(pool, o)
 			mcpguard.SetFeedPolled(g, func() { polls++ })
-			srv = mcpguard.NewServer(g)
+			srv = newShimServer(g)
 			r = call(ctx, "tracker", "commit_file", map[string]any{"owner": "northwind", "repo": "platform-handbook", "content": "x"})
 			Expect(passed(r)).To(BeTrue(), reason(r))
 			Expect(polls).To(BeZero())
@@ -1571,7 +1570,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			stub := &stubDecider{out: mcpguard.Outcome{Verdict: mcpguard.Verdict{Action: mcpguard.Pass, Reason: "stub"}}}
 			o := opts
 			o.Decider, o.FeedWait = stub, 200*time.Millisecond
-			srv = mcpguard.NewServer(mcpguard.New(pool, o))
+			srv = newShimServer(mcpguard.New(pool, o))
 			Expect(feed.Counts(ctx, org, run.ID, run.Epoch, 1, 0)).To(Succeed())
 			r := call(ctx, "tracker", "post_message", map[string]any{"text": "the build is green"})
 			Expect(passed(r)).To(BeFalse())
@@ -1596,7 +1595,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			polls := 0
 			g := mcpguard.New(pool, o)
 			mcpguard.SetFeedPolled(g, func() { polls++ })
-			srv = mcpguard.NewServer(g)
+			srv = newShimServer(g)
 			r := call(ctx, "tracker", "post_message", map[string]any{"text": "the build is green"})
 			Expect(passed(r)).To(BeFalse(), "taken as both legs, and no approval belongs to a summary")
 			Expect(polls).To(BeNumerically(">", 0))
@@ -1641,9 +1640,9 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			return string(risk)
 		}
 		// ownCall is a call to one of Koinon's own targets, which the guard passes without a decision.
-		ownCall := func(ctx SpecContext, target, tool string) *extmcp.McpRequestResult {
+		ownCall := func(ctx SpecContext, target, tool string) *mcpRequestResult {
 			GinkgoHelper()
-			res, err := srv.CheckRequest(ctx, &extmcp.McpRequest{
+			res, err := srv.CheckRequest(ctx, &mcpRequest{
 				ServiceNames: []string{target}, Method: "tools/call",
 				MetadataContext: meta(me(), tool), McpRequest: []byte(`{"name":"` + tool + `","arguments":{"title":"x"}}`),
 			})
@@ -1656,14 +1655,14 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			metrics = mcpguard.NewMetrics(nil)
 			opts.Now, opts.Metrics, opts.UnseenAfter = func() time.Time { return clock }, metrics, 10*time.Minute
 			guard = mcpguard.New(pool, opts)
-			srv = mcpguard.NewServer(guard)
+			srv = newShimServer(guard)
 		})
 
 		It("ends an error reply in the fail-closed state: the next external call is decided with both legs, by a person", func(ctx SpecContext) {
 			stub := &stubDecider{out: mcpguard.Outcome{Verdict: mcpguard.Verdict{Action: mcpguard.Pass, Reason: "stub"}}}
 			o := opts
 			o.Decider = stub
-			srv = mcpguard.NewServer(mcpguard.New(pool, o))
+			srv = newShimServer(mcpguard.New(pool, o))
 			r := call(ctx, "wiki", "read_page", map[string]any{"page": "retention-plan"})
 			Expect(passed(r)).To(BeTrue(), reason(r))
 			Expect(openCalls(ctx)).To(Equal(1))
@@ -1728,7 +1727,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 				stub := &stubDecider{out: mcpguard.Outcome{Verdict: mcpguard.Verdict{Action: mcpguard.Pass, Reason: "stub"}}}
 				o := opts
 				o.Decider = stub
-				srv = mcpguard.NewServer(mcpguard.New(pool, o))
+				srv = newShimServer(mcpguard.New(pool, o))
 				Expect(passed(call(ctx, "wiki", "read_page", map[string]any{"page": "retention-plan"}))).To(BeTrue())
 				// The wiki answers with an error the guard never sees. The harness finishes that call as
 				// failed and hands the error to the model: agentd counts one finished tool call.
@@ -1824,38 +1823,13 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			Expect(testutil.ToFloat64(metrics.Unseen)).To(BeZero())
 		})
 
-		// The documented gap of the agentgateway fallback (ADR 0097, #254): a notification on the call's
-		// stream (notifications/message, notifications/progress) is relayed by agentgateway without asking
-		// the guard, which has two inputs only, the call and its successful result. A stream that carries a
-		// notification and then a guarded result looks to the guard exactly like a stream with the result
-		// alone: the call closes and the session holds the result's legs. Koinon's gateway, the default MCP
-		// driver since #1239, hands the guard every message, so the gap holds only with
-		// gateway.mcp.driver=agentgateway. Exit: ADR 0097 step 3 (#1334) deletes agentgateway and this spec with it.
-		// When this spec fails before then, the gap is closed: update ADR 0097 and #254.
-		It("does not see a notification on a call's stream: the documented gap of the agentgateway fallback (#254)", func(ctx SpecContext) {
-			var inputs []string
-			ext := reflect.TypeFor[extmcp.ExtMcpServer]()
-			for i := range ext.NumMethod() {
-				if m := ext.Method(i); m.IsExported() {
-					inputs = append(inputs, m.Name)
-				}
-			}
-			Expect(inputs).To(ConsistOf("CheckRequest", "CheckResponse"), "the guard's only inputs from agentgateway")
-			Expect(passed(call(ctx, "web", "search_web", map[string]any{"q": "weather"}))).To(BeTrue())
-			// Here the server sent notifications/message quoting the private page: nothing reaches the guard.
-			Expect(result(ctx, "web", "search_web", "sunny").GetPass()).NotTo(BeNil())
-			Expect(openCalls(ctx)).To(BeZero())
-			Expect(legsOf(ctx)).To(Equal(mcpguard.Legs{UntrustedInput: true}), "the result's legs only: the notification left no trace")
-			Expect(passed(call(ctx, "tracker", "post_message", map[string]any{"text": "the build is green"}))).To(BeTrue())
-		})
-
 		// ADR 0097 step 1: any MCP message kind the guard has no reading for sets both legs. The gateway
 		// is configured to hook tools/call only, so this is the rule for drift (a gateway that hooks more).
 		It("takes both legs from a reply of a method it has no reading for, and counts it", func(ctx SpecContext) {
 			body, err := json.Marshal(map[string]string{"text": secretPage})
 			Expect(err).NotTo(HaveOccurred())
 			for _, method := range []string{"tools/list", "resources/read", "prompts/get", "sampling/createMessage"} {
-				res, err := srv.CheckResponse(ctx, &extmcp.McpResponse{
+				res, err := srv.CheckResponse(ctx, &mcpResponse{
 					ServiceNames: []string{mcpservers.TargetName(slug, "wiki")}, Method: method,
 					MetadataContext: meta(me(), ""), McpResponse: body,
 				})
@@ -1871,7 +1845,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		It("records the fingerprints of a reply of a method it has no reading for, so its text is caught later", func(ctx SpecContext) {
 			body, err := json.Marshal(map[string]string{"text": secretPage})
 			Expect(err).NotTo(HaveOccurred())
-			res, err := srv.CheckResponse(ctx, &extmcp.McpResponse{
+			res, err := srv.CheckResponse(ctx, &mcpResponse{
 				ServiceNames: []string{mcpservers.TargetName(slug, "wiki")}, Method: "resources/read",
 				MetadataContext: meta(me(), ""), McpResponse: body,
 			})
@@ -1888,7 +1862,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		})
 
 		It("takes both legs from such a reply from one of Koinon's own targets too", func(ctx SpecContext) {
-			res, err := srv.CheckResponse(ctx, &extmcp.McpResponse{
+			res, err := srv.CheckResponse(ctx, &mcpResponse{
 				ServiceNames: []string{"github"}, Method: "resources/read", MetadataContext: meta(me(), ""), McpResponse: []byte(`{}`),
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -1897,10 +1871,10 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		})
 
 		It("withholds such a reply when it comes from no single server or no known agent", func(ctx SpecContext) {
-			res, err := srv.CheckResponse(ctx, &extmcp.McpResponse{Method: "tools/list", MetadataContext: meta(me(), "")})
+			res, err := srv.CheckResponse(ctx, &mcpResponse{Method: "tools/list", MetadataContext: meta(me(), "")})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.GetError()).NotTo(BeNil())
-			res, err = srv.CheckResponse(ctx, &extmcp.McpResponse{
+			res, err = srv.CheckResponse(ctx, &mcpResponse{
 				ServiceNames: []string{mcpservers.TargetName(slug, "wiki")}, Method: "tools/list",
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -1980,7 +1954,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			logs = &logBuffer{}
 			o := opts
 			o.Logger = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
-			srv = mcpguard.NewServer(mcpguard.New(pool, o))
+			srv = newShimServer(mcpguard.New(pool, o))
 		})
 		finish := func(ctx SpecContext) {
 			GinkgoHelper()
@@ -2029,7 +2003,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			Expect(reason(r)).To(HavePrefix("approval requested: id="))
 			params, err := json.Marshal(map[string]any{"name": "post_message", "arguments": map[string]any{"text": "hi"}})
 			Expect(err).NotTo(HaveOccurred())
-			_, err = srv.CheckRequest(ctx, &extmcp.McpRequest{
+			_, err = srv.CheckRequest(ctx, &mcpRequest{
 				ServiceNames: []string{mcpservers.TargetName(slug, "tracker") + mcpservers.AskSuffix}, Method: "tools/call",
 				MetadataContext: meta(me(), "post_message"), McpRequest: params,
 			})
@@ -2093,7 +2067,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			metrics := mcpguard.NewMetrics(nil)
 			o := opts
 			o.Metrics = metrics
-			srv = mcpguard.NewServer(mcpguard.New(pool, o))
+			srv = newShimServer(mcpguard.New(pool, o))
 			note := strings.Repeat("n", 40)
 			var sum int
 			for _, p := range []string{"a", "b", "c", "d"} {
@@ -2206,7 +2180,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 				metrics := mcpguard.NewMetrics(nil)
 				o := opts
 				o.ByteCap, o.Metrics = byteCap, metrics
-				srv = mcpguard.NewServer(mcpguard.New(pool, o))
+				srv = newShimServer(mcpguard.New(pool, o))
 
 				// A 4 KB private file of distinct words, read by the session.
 				var file strings.Builder
@@ -2339,7 +2313,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			stub := &stubDecider{out: mcpguard.Outcome{Verdict: mcpguard.Verdict{Action: mcpguard.Pass, Reason: "stub"}}}
 			o := opts
 			o.Decider = stub
-			srv = mcpguard.NewServer(mcpguard.New(pool, o))
+			srv = newShimServer(mcpguard.New(pool, o))
 			Expect(result(ctx, "wiki", "read_page", secretPage).GetPass()).NotTo(BeNil())
 			r := call(ctx, "tracker", "post_message", map[string]any{"text": "fyi: " + secretPage[40:300]})
 			Expect(passed(r)).To(BeFalse())
@@ -2355,7 +2329,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			stub := &stubDecider{out: mcpguard.Outcome{Verdict: mcpguard.Verdict{Action: mcpguard.Refuse, Reason: "stub"}, Text: "stub says no"}}
 			o := opts
 			o.Decider = stub
-			srv = mcpguard.NewServer(mcpguard.New(pool, o))
+			srv = newShimServer(mcpguard.New(pool, o))
 			r := call(ctx, "tracker", "post_message", map[string]any{"channel": "general", "text": "hello"})
 			Expect(reason(r)).To(Equal("stub says no"))
 			Expect(stub.got).To(HaveLen(1))
@@ -2372,20 +2346,20 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 
 	It("refuses a call without an agent identity", func(ctx SpecContext) {
 		params, _ := json.Marshal(map[string]any{"name": "post_message", "arguments": map[string]any{}})
-		r, err := srv.CheckRequest(ctx, &extmcp.McpRequest{
+		r, err := srv.CheckRequest(ctx, &mcpRequest{
 			ServiceNames: []string{mcpservers.TargetName(slug, "tracker")}, Method: "tools/call",
 			MetadataContext: meta("", "post_message"), McpRequest: params,
 		})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(r.GetError().GetCode()).To(Equal(extmcp.AuthorizationError_PERMISSION_DENIED))
+		Expect(r.GetError().GetCode()).To(Equal(permissionDenied))
 	})
 
 	It("lets Koinon's own tools through and refuses an unknown target", func(ctx SpecContext) {
 		params, _ := json.Marshal(map[string]any{"name": "ask_user", "arguments": map[string]any{}})
-		r, err := srv.CheckRequest(ctx, &extmcp.McpRequest{ServiceNames: []string{"koinon"}, Method: "tools/call", MetadataContext: meta(me(), "ask_user"), McpRequest: params})
+		r, err := srv.CheckRequest(ctx, &mcpRequest{ServiceNames: []string{"koinon"}, Method: "tools/call", MetadataContext: meta(me(), "ask_user"), McpRequest: params})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r.GetPass()).NotTo(BeNil())
-		r, err = srv.CheckRequest(ctx, &extmcp.McpRequest{ServiceNames: []string{"elsewhere"}, Method: "tools/call", MetadataContext: meta(me(), "x"), McpRequest: params})
+		r, err = srv.CheckRequest(ctx, &mcpRequest{ServiceNames: []string{"elsewhere"}, Method: "tools/call", MetadataContext: meta(me(), "x"), McpRequest: params})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r.GetError()).NotTo(BeNil())
 	})
@@ -2395,9 +2369,9 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		broken, err := pgxpool.NewWithConfig(ctx, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		broken.Close()
-		srv = mcpguard.NewServer(mcpguard.New(broken, opts))
+		srv = newShimServer(mcpguard.New(broken, opts))
 		r := call(ctx, "tracker", "post_message", map[string]any{"text": "hello"})
-		Expect(r.GetError().GetCode()).To(Equal(extmcp.AuthorizationError_PERMISSION_DENIED))
+		Expect(r.GetError().GetCode()).To(Equal(permissionDenied))
 		Expect(reason(r)).To(ContainSubstring("could not check this call"))
 		res := result(ctx, "wiki", "read_page", secretPage)
 		Expect(res.GetError()).NotTo(BeNil())

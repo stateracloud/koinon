@@ -6,14 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/reconciler/gatewayplan"
 )
 
@@ -23,9 +21,7 @@ const failureDetailMax = 500
 // recordProviderStatus records why the gateway does not serve providers (issue #17), so the UI can
 // show failed with a reason instead of a provider that stays saved. The served models themselves are
 // recorded by recordServed; this adds only the failures:
-//   - the apply failed whole: the config was refused (configRejected, with its reason) or the gateway
-//     was unreachable or the reload did not complete (applyErr);
-//   - the gateway rejected the org's model objects one by one (a PruneOnly entry).
+//   - the pass could not store the gateway state (storeErr).
 //
 // A provider with an enabled model that has no price is failed as unknown ("no price: model"): the
 // gateway does not serve it by design (ADR 0041), and the page must not show it as waiting forever.
@@ -33,9 +29,9 @@ const failureDetailMax = 500
 // A provider the pass left out of the render (its URL is not allowed, its key cannot be opened, a
 // price is unusable) is failed as unknown with the reason as detail.
 //
-// An org whose apply took effect without a rejection has its failures cleared. Only providers with an
+// An org whose state was stored has its failures cleared. Only providers with an
 // unserved model get a failure; a fully served provider keeps serving with the previous config.
-func (r *Reconciler) recordProviderStatus(ctx context.Context, orgs []gatewayplan.Org, res gatewayplan.ApplyResult, applyErr error, configRejected string, served []gatewayplan.ServedModels, skipped []skippedProvider) error {
+func (r *Reconciler) recordProviderStatus(ctx context.Context, orgs []gatewayplan.Org, res gatewayplan.ApplyResult, storeErr error, served []gatewayplan.ServedModels, skipped []skippedProvider) error {
 	var errs []error
 	// set writes the skipped providers' own rows first, then the org-wide reason for the others.
 	set := func(org gatewayplan.Org, reason, detail string) {
@@ -57,26 +53,16 @@ func (r *Reconciler) recordProviderStatus(ctx context.Context, orgs []gatewaypla
 		}
 	}
 	if res.Failed {
-		reason, detail := catalog.ReasonUnreachable, "the gateway could not be reached or did not finish reloading"
-		if configRejected != "" {
-			reason, detail = catalog.ReasonGatewayRejects, configRejected
-		} else if applyErr != nil {
-			detail = applyErr.Error()
+		reason, detail := catalog.ReasonUnreachable, "the gateway state could not be stored"
+		if storeErr != nil {
+			detail = storeErr.Error()
 		}
 		for _, org := range orgs {
 			set(org, reason, detail)
 		}
 		return errors.Join(errs...)
 	}
-	rejected := map[string]string{}
-	for _, x := range res.Rejections {
-		rejected[x.Org] = joinReason(rejected[x.Org], rejectionText(x))
-	}
 	for _, s := range served {
-		if s.PruneOnly {
-			set(s.Org, catalog.ReasonGatewayRejects, rejected[s.Org.Slug])
-			continue
-		}
 		if err := r.q.ClearGatewayProviderFailures(ctx, s.Org.ID); err != nil {
 			errs = append(errs, fmt.Errorf("reconciler: clear provider failures for org %s: %w", s.Org.Slug, err))
 			continue
@@ -109,13 +95,4 @@ func truncateUTF8(s string, n int) string {
 		n--
 	}
 	return s[:n]
-}
-
-func rejectionText(x gateway.Rejection) string { return x.Kind + " " + x.Name + ": " + x.Reason }
-
-func joinReason(a, b string) string {
-	if a == "" {
-		return b
-	}
-	return strings.Join([]string{a, b}, "; ")
 }

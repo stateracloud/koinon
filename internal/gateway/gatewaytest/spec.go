@@ -92,9 +92,8 @@ type Gateway struct {
 	Logs func(ctx context.Context) string
 	// Usage returns the usage records the gateway kept of the requests of one key (Key.ID), oldest
 	// first: the gateway.UsageRecord the spend ledger reads (ADR 0097 decision 3), with disjoint
-	// token buckets. Optional: when nil the specs read it from Logs as agentgateway's access log
-	// ([UsageFromAgentgatewayLog]). A gateway of Koinon's own sets it to read the records it pushes
-	// to the ledger, so both gateways are judged on the record and never on a gateway's own fields.
+	// token buckets. It reads the records the gateway pushes to the ledger, so the gateway is judged on
+	// the record and never on a log field.
 	Usage func(ctx context.Context, keyID string) ([]gateway.UsageRecord, error)
 	// Stop tears the gateway down. Optional.
 	Stop func(ctx context.Context) error
@@ -759,9 +758,9 @@ func mcpServersSpec(env Env) {
 
 			// A trailing newline is part of the file as kubelet writes it only if the Secret has one.
 			guard := startGuard()
-			gw, err := env.Start(ctx, []int{port(acme), port(bearerSrv), port(globex), port(tools), port(open), guard.Port()}, map[string]string{
+			gw, err := env.Start(ctx, []int{port(acme), port(bearerSrv), port(globex), port(tools), port(open)}, map[string]string{
 				"acme-wiki-key": "not-a-real-token-acme", "acme-bearer-key": "not-a-real-token-bearer", "globex-wiki-key": "not-a-real-token-globex",
-			}, guard.Ref(env.Host))
+			}, guard.Ref())
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(gw.Stop)
 			logs, llmURL = gw.Logs, gw.URL
@@ -941,7 +940,7 @@ func loneTargetSpec(env Env) {
 			state.GrantTools(keyAcme.Agent, gateway.ToolGrant{Target: "acme-only", Tools: []string{"read_item"}})
 			state.GrantTools(keyGl.Agent, gateway.ToolGrant{Target: "acme-only", Tools: []string{"read_item"}})
 			guard := startGuard()
-			gw, err := env.Start(ctx, []int{port(srv), guard.Port()}, nil, guard.Ref(env.Host))
+			gw, err := env.Start(ctx, []int{port(srv)}, nil, guard.Ref())
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(gw.Stop)
 			llmURL = gw.URL
@@ -987,13 +986,10 @@ func loneTargetSpec(env Env) {
 	})
 }
 
-// usage returns the usage records of keyID, from the driver's Usage or from its log.
+// usage returns the usage records of keyID, from the driver's Usage.
 func (g *Gateway) usage(ctx context.Context, keyID string) ([]gateway.UsageRecord, error) {
-	switch {
-	case g.Usage != nil:
-		return g.Usage(ctx, keyID)
-	case g.Logs != nil:
-		return UsageFromAgentgatewayLog(g.Logs(ctx), keyID)
+	if g.Usage == nil {
+		return nil, fmt.Errorf("the driver exposes no Usage")
 	}
-	return nil, fmt.Errorf("the driver exposes neither Usage nor Logs")
+	return g.Usage(ctx, keyID)
 }

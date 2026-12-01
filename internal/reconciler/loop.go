@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/reconciler/leaderterm"
 	"github.com/stateracloud/koinon/internal/safego"
@@ -22,15 +23,14 @@ import (
 
 const (
 	// NotifyChannel is the channel the agents and runs triggers notify (migration 00006).
-	NotifyChannel = "koinon_reconcile"
+	NotifyChannel = staterev.ReconcileChannel
 	// leaderLock is the advisory lock key held by the reconciling replica ("koinonrc").
 	leaderLock int64 = 0x6b6f696e6f6e7263
 	// debounce collects a burst of notifications (a claim touches agents and runs) into one
 	// pass.
 	debounce = 200 * time.Millisecond
-	// passTimeout bounds one pass; Apply may wait for agentgateway's hot reload, which
-	// follows the kubelet's ConfigMap sync (about a minute by default). It does not bound the
-	// sandbox work of the pass, which has its own timeout per agent (Config.WorkTimeout).
+	// passTimeout bounds one pass. It does not bound the sandbox work of the pass, which has its own
+	// timeout per agent (Config.WorkTimeout).
 	passTimeout = 5 * time.Minute
 )
 

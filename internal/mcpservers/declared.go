@@ -55,9 +55,6 @@ func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared
 	if err := ValidateTLSTrust(in.URL, in.CABundle, in.InsecureSkipVerify); err != nil {
 		return false, err
 	}
-	if err := s.checkTargetTLS(in.CABundle, in.InsecureSkipVerify); err != nil {
-		return false, err
-	}
 	if err := s.policy.Check(ctx, in.URL); err != nil {
 		return false, err
 	}

@@ -74,7 +74,7 @@ spec:
             httpGet: {path: /healthz, port: health}
           {{- end }}
           {{- if eq $component "api" }}
-          args: ["serve", "--chart-version", "{{ $.Chart.Version }}", "--release", "{{ $.Release.Name }}", "--addr", ":{{ $v.port }}", "--otlp-addr", ":{{ $v.otlpPort }}", "--tools-addr", ":{{ $v.toolsPort }}", "--saved-work-addr", ":{{ $v.savedWorkPort }}", "--saved-work-secret", "{{ include "koinon.savedWorkSecretName" $ }}", "--audit-signing-secret", "{{ include "koinon.auditSigningSecretName" $ }}", "--guard-addr", ":{{ $v.guardPort }}", "--leak-guard-byte-cap", "{{ int $v.leakGuardByteCap }}"{{ if $v.durable.enabled }}, "--durable"{{ end }}{{ with $v.trustedProxies }}, "--trusted-proxies", {{ join "," . | toJson }}, "--trusted-proxy-header", {{ $v.trustedProxyHeader | toJson }}{{ end }}, "--prices-refresh", "{{ include "koinon.pricesRefreshMode" $ }}", "--prices-refresh-interval", "{{ $.Values.prices.refresh.interval }}"{{ with $.Values.prices.refresh.maxChangePercent }}, "--prices-refresh-max-change-percent", "{{ int . }}"{{ end }}{{ with $.Values.prices.refresh.maxAutoPerDay }}, "--prices-refresh-max-auto-per-day", "{{ int . }}"{{ end }}]
+          args: ["serve", "--chart-version", "{{ $.Chart.Version }}", "--release", "{{ $.Release.Name }}", "--addr", ":{{ $v.port }}", "--otlp-addr", ":{{ $v.otlpPort }}", "--tools-addr", ":{{ $v.toolsPort }}", "--saved-work-addr", ":{{ $v.savedWorkPort }}", "--saved-work-secret", "{{ include "koinon.savedWorkSecretName" $ }}", "--audit-signing-secret", "{{ include "koinon.auditSigningSecretName" $ }}", "--leak-guard-byte-cap", "{{ int $v.leakGuardByteCap }}"{{ if $v.durable.enabled }}, "--durable"{{ end }}{{ with $v.trustedProxies }}, "--trusted-proxies", {{ join "," . | toJson }}, "--trusted-proxy-header", {{ $v.trustedProxyHeader | toJson }}{{ end }}, "--prices-refresh", "{{ include "koinon.pricesRefreshMode" $ }}", "--prices-refresh-interval", "{{ $.Values.prices.refresh.interval }}"{{ with $.Values.prices.refresh.maxChangePercent }}, "--prices-refresh-max-change-percent", "{{ int . }}"{{ end }}{{ with $.Values.prices.refresh.maxAutoPerDay }}, "--prices-refresh-max-auto-per-day", "{{ int . }}"{{ end }}]
           ports:
             - name: http
               containerPort: {{ $v.port }}
@@ -84,8 +84,6 @@ spec:
               containerPort: {{ $v.toolsPort }}
             - name: savedwork
               containerPort: {{ $v.savedWorkPort }}
-            - name: guard
-              containerPort: {{ $v.guardPort }}
             - name: metrics
               containerPort: {{ $.Values.metrics.port }}
           # Until the first migration has run, koinon-api retries its bootstrap without serving;
@@ -284,7 +282,7 @@ spec:
       port: {{ .Values.api.otlpPort }}
       targetPort: otlp
 ---
-# The GitHub tools MCP server, for agentgateway only (see networkpolicy.yaml). A Service of its own
+# The GitHub tools MCP server, for koinon-gateway only (see networkpolicy.yaml). A Service of its own
 # keeps it off the API Service, which the ingress exposes.
 apiVersion: v1
 kind: Service
@@ -299,23 +297,6 @@ spec:
     - name: tools
       port: {{ .Values.api.toolsPort }}
       targetPort: tools
----
-# The MCP leak guard (ADR 0091), for agentgateway only (see networkpolicy.yaml): the reconciler renders
-# its address into every org MCP route's mcpGuardrails (failClosed).
-apiVersion: v1
-kind: Service
-metadata:
-  name: {{ include "koinon.componentName" (list . "api-guard") }}
-  labels:
-    {{- include "koinon.labels" (list . "api") | nindent 4 }}
-spec:
-  selector:
-    {{- include "koinon.selectorLabels" (list . "api") | nindent 4 }}
-  ports:
-    - name: guard
-      port: {{ .Values.api.guardPort }}
-      targetPort: guard
-      appProtocol: kubernetes.io/h2c
 ---
 # Saved work from a stuck sandbox, for koinon-agentd only (ADR 0054; see networkpolicy.yaml). Its own
 # Service and port keep it apart from the tools, which trust the gateway's agent header.

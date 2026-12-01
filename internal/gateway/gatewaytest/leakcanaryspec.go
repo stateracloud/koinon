@@ -126,7 +126,7 @@ func leakCanarySpec(env Env) {
 			state.GrantTools(rg.AgentRef(),
 				gateway.ToolGrant{Target: rg.Target(notes), Tools: []string{"read_item"}},
 				gateway.ToolGrant{Target: rg.Target(web), Tools: []string{"read_item", "search_items"}})
-			gw, err := env.Start(ctx, []int{port(notesSrv.Server), port(webSrv.Server), rg.Port()}, nil, rg.Ref(env.Host))
+			gw, err := env.Start(ctx, []int{port(notesSrv.Server), port(webSrv.Server)}, nil, rg.Ref())
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(gw.Stop)
 			url, logs = gw.URL, gw.Logs

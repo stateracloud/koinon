@@ -12,7 +12,6 @@ import (
 	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/reconciler"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
@@ -49,22 +48,14 @@ type config struct {
 	sandboxLimitRange     bool
 	sandboxLimitRangeName string
 
-	gatewayMode project.GatewayMode
-	gatewayURL  string
-	// gatewayMCPURL is koinon-gateway's MCP listener as sandboxes reach it (gateway.mcp.driver=koinon):
-	// the sandbox profile allows /mcp there and not on agentgateway. Empty: agentgateway serves /mcp.
+	gatewayURL string
+	// gatewayMCPURL is koinon-gateway's MCP listener as sandboxes reach it: the sandbox profile allows /mcp
+	// there.
 	gatewayMCPURL string
-	// gatewayModelURL is koinon-gateway's model listener as sandboxes reach it (gateway.model.driver=koinon).
-	// On Agent Substrate the guest's model calls go there and not to agentgateway, so the listener checks the
-	// actor JWT (issue #1489, ADR 0097). Required with --execution-driver=substrate.
+	// gatewayModelURL is koinon-gateway's model listener as sandboxes reach it. On Agent Substrate the
+	// guest's model calls go there, so the listener checks the actor JWT (issue #1489, ADR 0097). Required
+	// with --execution-driver=substrate.
 	gatewayModelURL    string
-	gatewayConfigMap   string
-	gatewayDeployment  string
-	gatewayStatsURL    string
-	gatewayName        string
-	gatewayClass       string
-	gatewayPort        int
-	gatewayDBURL       string
 	providerKeysSecret string
 	providerKeysDir    string
 	// mcpKeysSecret and mcpKeysDir: the MCP credential files and CA bundles live in a Secret of their own,
@@ -78,15 +69,12 @@ type config struct {
 	egressURL string
 	kekDir    string
 	// kekWrapping is how the KEKs are wrapped (wrapping.New); zero is the default local KEK.
-	kekWrapping     wrapping.Config
-	keySettle       time.Duration
-	allowedHosts    string
-	egressHosts     string
-	healthAddr      string
-	metricsAddr     string
-	accessLogOTLP   string
-	otlpTokenFile   string
-	otlpTokenSecret string
+	kekWrapping  wrapping.Config
+	keySettle    time.Duration
+	allowedHosts string
+	egressHosts  string
+	healthAddr   string
+	metricsAddr  string
 
 	idleTimeout    time.Duration
 	archiveAfter   time.Duration
@@ -116,7 +104,6 @@ type config struct {
 
 	githubToolsURL string
 	mcpAskURL      string
-	mcpGuardURL    string
 	koinonToolsURL string
 	githubAPIURL   string
 	clusterDomain  string

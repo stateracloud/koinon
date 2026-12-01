@@ -274,7 +274,7 @@ var _ = Describe("Reconciler", func() {
 			Expect(sb.GetSpec().GetPolicy().GetLandlock().GetCompatibility()).To(Equal("hard_requirement"))
 		})
 
-		It("keeps key material out of the sandbox spec, the profile, the gateway state and the logs", func(ctx SpecContext) {
+		It("keeps key material out of the sandbox spec, the profile, the published state and the logs", func(ctx SpecContext) {
 			names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
 			key := material(ctx, row)
 
@@ -293,9 +293,9 @@ var _ = Describe("Reconciler", func() {
 			profile, err := protojson.Marshal(osg.Profile(row.Workspace, "koinon-agentgateway-opencode"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(profile)).NotTo(ContainSubstring(key))
-			state := fmt.Sprintf("%+v", mg.applied)
+			state := fmt.Sprintf("%+v", mg.last())
 			Expect(state).NotTo(ContainSubstring(key))
-			Expect(logs.String()).To(ContainSubstring("issued agentgateway key"))
+			Expect(logs.String()).To(ContainSubstring("issued gateway key"))
 			Expect(logs.String()).NotTo(ContainSubstring(key))
 			Expect(logs.String()).NotTo(ContainSubstring(gateway.KeyPrefix))
 		})
@@ -1250,31 +1250,8 @@ var _ = Describe("Reconciler", func() {
 		Expect(mg.last().Limits[ref].Amount).To(BeZero(), "a new UTC day: a failing computation does not regrant yesterday's amount")
 	})
 
-	It("fails a key closed to zero at once when the gateway only honours a limit of zero (Kubernetes mode)", func(ctx SpecContext) {
-		agent := newAgentWithConfig(ctx, org, user, `{"instructions":"help","limits":{"spendUSD":"10.00"}}`)
-		mg.ledgerBudgets = true
-		failing := false
-		cfg2 := cfg
-		cfg2.AgentLimit = func(ctx context.Context, q *store.Queries, a store.Agent, at time.Time) (*gateway.Limit, error) {
-			if failing && a.ID == agent.ID {
-				return nil, errors.New("simulated budget failure")
-			}
-			return ledger.AgentLimit(ctx, q, a, at)
-		}
-		r, err := reconciler.New(pool, backend, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, cfg2)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(r.ReconcileAll(ctx)).To(Succeed())
-		ref := agentKeys(mg.last())[0].Agent
-		Expect(mg.last().Limits[ref].Amount).To(Equal(money.MustParse("10")))
-
-		failing = true
-		Expect(r.ReconcileAll(ctx)).NotTo(Succeed())
-		Expect(mg.last().Limits[ref].Amount).To(BeZero(), "a positive last limit would not bind: the key is revoked")
-	})
-
-	It("stops a spent agent's runs with the budget reason before the key is revoked (old issue 188)", func(ctx SpecContext) {
+	It("stops a spent agent's runs with the budget reason and revokes the key (old issue 188)", func(ctx SpecContext) {
 		agent := newAgentWithConfig(ctx, org, user, `{"instructions":"help","limits":{"spendUSD":"1.00"}}`)
-		mg.ledgerBudgets = true
 		r := newReconciler()
 		pass(ctx, r)
 		row := sandboxRow(ctx, agent.ID)
@@ -1290,21 +1267,8 @@ var _ = Describe("Reconciler", func() {
 			VALUES ($1, $2, $3, $4, 'm', 1, 1, 1.25, true, now())`, org, agent.ID, uniq("req"), row.GatewayKeyID.String)
 		Expect(err).NotTo(HaveOccurred())
 
-		var atRevoke []store.RunState
-		mg.onApply = func(s gateway.State) {
-			for ref, l := range s.Limits {
-				if ref.Name == agent.ID.String() && l.Amount <= 0 {
-					for _, id := range []pgtype.UUID{running.ID, queued.ID} {
-						got, err := q.GetRun(ctx, store.GetRunParams{OrgID: org, ID: id})
-						Expect(err).NotTo(HaveOccurred())
-						atRevoke = append(atRevoke, got.State)
-					}
-				}
-			}
-		}
 		pass(ctx, r)
-		Expect(atRevoke).To(Equal([]store.RunState{store.RunStateCanceled, store.RunStateCanceled}),
-			"both runs are stopped when the gateway is told to revoke the key")
+		Expect(mg.last().Limits[agentKeys(mg.last())[0].Agent].Amount).To(BeZero(), "the key is revoked")
 		for _, id := range []pgtype.UUID{running.ID, queued.ID} {
 			got, err := q.GetRun(ctx, store.GetRunParams{OrgID: org, ID: id})
 			Expect(err).NotTo(HaveOccurred())
@@ -1320,9 +1284,8 @@ var _ = Describe("Reconciler", func() {
 		Expect(err).To(MatchError(pgx.ErrNoRows))
 	})
 
-	It("revokes the key after spend crosses the limit: ledger transaction, NOTIFY, reconcile pass (Kubernetes mode, #20)", func(ctx SpecContext) {
+	It("revokes the key after spend crosses the limit: ledger transaction, NOTIFY, reconcile pass (#20)", func(ctx SpecContext) {
 		agent := newAgentWithConfig(ctx, org, user, `{"instructions":"help","limits":{"spendUSD":"0.05"}}`)
-		mg.ledgerBudgets = true
 		var slug string
 		Expect(pool.QueryRow(ctx, `SELECT slug FROM orgs WHERE id = $1`, org).Scan(&slug)).To(Succeed())
 
@@ -1337,13 +1300,21 @@ var _ = Describe("Reconciler", func() {
 
 		var applies atomic.Int64
 		var revokedAt atomic.Pointer[time.Time]
-		mg.onApply = func(s gateway.State) {
-			applies.Add(1)
-			if l, ok := s.Limits[ref]; ok && l.Amount <= 0 {
-				t := time.Now()
-				revokedAt.CompareAndSwap(nil, &t)
+		// The spec reads the published revisions, as koinon-gateway does.
+		watchCtx, stopWatch := context.WithCancel(context.Background())
+		DeferCleanup(stopWatch)
+		go func() {
+			for watchCtx.Err() == nil {
+				if u, err := staterev.Latest(watchCtx, pool); err == nil && u != nil {
+					applies.Store(1)
+					if l, ok := staterev.FromProto(u).Limits[ref]; ok && l.Amount <= 0 {
+						t := time.Now()
+						revokedAt.CompareAndSwap(nil, &t)
+					}
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
-		}
+		}()
 		runCtx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() { done <- r.Run(runCtx) }()
@@ -1418,28 +1389,12 @@ var _ = Describe("Reconciler", func() {
 
 		ledgerTx, reconcilePass, total := committed.Sub(start), revoked.Sub(committed), revoked.Sub(start)
 		AddReportEntry("budget overshoot window", fmt.Sprintf("ledger transaction %s + NOTIFY and reconcile pass %s = %s from the crossing request to the revoke", ledgerTx, reconcilePass, total))
-		// The measured window ends when the gateway driver receives the zero limit. Then
-		// internal/gateway/kubernetes/render.go drops the key from the ConfigMap (covered by
-		// render_test.go). The ConfigMap write and the agentgateway hot reload add to the real window.
-		// The gateway keeps serving until the revoke, so this window (times the spend rate) is the
+		// The measured window ends when the reconciler publishes the zero limit. koinon-gateway drops the
+		// key when it applies the revision. The gateway keeps serving until the revoke, so this window (times the spend rate) is the
 		// overshoot beyond the one in-flight response of ADR 0097. The bound is generous for a loaded
 		// CI host and far below the one-hour resync, which proves the NOTIFY path did the waking.
 		Expect(total).To(BeNumerically("<", 5*time.Second))
 		Expect(mg.last().Limits[ref].Amount).To(BeZero())
-	})
-
-	It("joins several rejections of one org into one message", func(ctx SpecContext) {
-		agent := newAgent(ctx, org, user)
-		var slug string
-		Expect(pool.QueryRow(ctx, `SELECT slug FROM orgs WHERE id = $1`, org).Scan(&slug)).To(Succeed())
-		mg.fail = &gateway.RejectedError{Rejected: []gateway.Rejection{
-			{Org: slug, Kind: "AgentgatewayModel", Name: "m-1", Reason: "first"},
-			{Org: slug, Kind: "ConfigMap", Name: "keys", Reason: "second"},
-		}}
-		Expect(newReconciler().ReconcileAll(ctx)).To(HaveOccurred())
-		msg := sandboxRow(ctx, agent.ID).Message
-		Expect(msg).To(ContainSubstring("AgentgatewayModel m-1: first"))
-		Expect(msg).To(ContainSubstring("ConfigMap keys: second"))
 	})
 
 	It("uses one workspace per org", func(ctx SpecContext) {
@@ -1454,164 +1409,6 @@ var _ = Describe("Reconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(row3.Workspace).To(Equal(execution.WorkspaceName(org2.Bytes)))
 		Expect(agentKeys(mg.last())).To(HaveLen(3))
-	})
-
-	It("does not touch OpenShell when the gateway rejects the state", func(ctx SpecContext) {
-		newAgent(ctx, org, user)
-		mg.fail = errors.New("rejected")
-		Expect(newReconciler().ReconcileAll(ctx)).To(MatchError(ContainSubstring("rejected")))
-		Expect(osg.Calls("CreateSandbox")).To(Equal(0))
-		Expect(osg.Calls("CreateProvider")).To(Equal(0))
-	})
-
-	Describe("when the gateway cannot apply the state", func() {
-		phase := func(row store.AgentSandbox, agent pgtype.UUID) openshellv1.SandboxPhase {
-			names := execution.AgentObjectNames(org.Bytes, agent.Bytes)
-			return osg.Sandbox(row.Workspace, names.Sandbox).GetStatus().GetPhase()
-		}
-
-		It("still starts a stopped sandbox with demand and stops an idle one, and reports the error", func(ctx SpecContext) {
-			a := newAgent(ctx, org, user)
-			b := newAgent(ctx, org, user)
-			r := newReconciler()
-			pass(ctx, r)
-			coolDown(ctx, org, a.ID, b.ID)
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
-
-			mg.fail = errors.New("gateway unreachable")
-			advance(11 * time.Minute)
-			Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("gateway unreachable")))
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED), "idle stop")
-			Expect(sandboxRow(ctx, b.ID).State).To(Equal(store.SandboxStateStopped))
-
-			now.Store(nil)
-			queueRun(ctx, org, user, a.ID)
-			Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("gateway unreachable")))
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY), "start on demand")
-			Expect(sandboxRow(ctx, a.ID).State).To(Equal(store.SandboxStateReady))
-			Expect(sandboxRow(ctx, b.ID).State).To(Equal(store.SandboxStateStopped), "no demand for b")
-		})
-
-		It("records sandbox state of agents whose keys did not change, and holds back an agent whose new key is not live", func(ctx SpecContext) {
-			a := newAgent(ctx, org, user)
-			r := newReconciler()
-			pass(ctx, r)
-			coolDown(ctx, org, a.ID)
-			keyBefore := sandboxRow(ctx, a.ID).GatewayKeyID
-			Expect(osg.Calls("CreateSandbox")).To(Equal(1))
-
-			// A reload that does not complete in time, as a slow Waiter reports it.
-			mg.fail = fmt.Errorf("wait for revision: %w", context.DeadlineExceeded)
-			fresh := newAgent(ctx, org, user)
-			advance(11 * time.Minute)
-			Expect(r.ReconcileAll(ctx)).To(MatchError(context.DeadlineExceeded))
-			Expect(sandboxRow(ctx, a.ID).State).To(Equal(store.SandboxStateStopped), "a's state is recorded")
-			Expect(sandboxRow(ctx, a.ID).GatewayKeyID).To(Equal(keyBefore))
-			Expect(osg.Calls("CreateSandbox")).To(Equal(1), "the fresh agent's key is not live: no sandbox yet")
-			Expect(sandboxRow(ctx, fresh.ID).Message).To(ContainSubstring("waiting for the gateway"))
-
-			By("the gateway is back")
-			mg.fail = nil
-			now.Store(nil)
-			pass(ctx, r)
-			Expect(osg.Calls("CreateSandbox")).To(Equal(2))
-			Expect(sandboxRow(ctx, fresh.ID).State).To(Equal(store.SandboxStateReady))
-		})
-
-		It("names agentgateway's reason on the agents it holds back when the whole config is refused (old issue 245)", func(ctx SpecContext) {
-			a := newAgent(ctx, org, user)
-			r := newReconciler()
-			pass(ctx, r)
-			coolDown(ctx, org, a.ID)
-			mg.fail = &gateway.ConfigRejectedError{Revision: "abc", Reason: "USD budget limits support at most 9 fractional digits"}
-			fresh := newAgent(ctx, org, user)
-			advance(11 * time.Minute)
-			Expect(r.ReconcileAll(ctx)).To(MatchError(gateway.ErrConfigRejected))
-			Expect(osg.Calls("CreateSandbox")).To(Equal(1), "the fresh agent's key is not live")
-			msg := sandboxRow(ctx, fresh.ID).Message
-			Expect(msg).To(ContainSubstring("waiting for the gateway"))
-			Expect(msg).To(ContainSubstring("USD budget limits support at most 9 fractional digits"))
-			Expect(sandboxRow(ctx, a.ID).State).To(Equal(store.SandboxStateStopped), "an agent with a live key is still converged")
-
-			By("a good file loads")
-			mg.fail = nil
-			now.Store(nil)
-			pass(ctx, r)
-			Expect(sandboxRow(ctx, fresh.ID).State).To(Equal(store.SandboxStateReady))
-		})
-
-		It("keeps a key the gateway refused not live and holds its agent back, while served keys are converged (old issue 245)", func(ctx SpecContext) {
-			a := newAgent(ctx, org, user)
-			r := newReconciler()
-			pass(ctx, r)
-			coolDown(ctx, org, a.ID)
-			served := map[string]bool{}
-			for _, k := range mg.last().Keys {
-				served[k.ID] = true
-			}
-			fresh := newAgent(ctx, org, user)
-			// The gateway judges the new key alone: everything else of the state is live.
-			mg.onApply = func(s gateway.State) {
-				for _, k := range s.Keys {
-					if !served[k.ID] {
-						mg.fail = &gateway.RejectedError{Rejected: []gateway.Rejection{
-							{Kind: "Key", Name: k.ID, Reason: "USD budget limits support at most 9 fractional digits"},
-						}}
-					}
-				}
-			}
-			advance(11 * time.Minute)
-			Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
-			Expect(osg.Calls("CreateSandbox")).To(Equal(1), "the refused key is not live: no sandbox for the fresh agent")
-			Expect(sandboxRow(ctx, fresh.ID).Message).To(ContainSubstring("waiting for the gateway"))
-			Expect(sandboxRow(ctx, a.ID).State).To(Equal(store.SandboxStateStopped), "the live key's agent is converged")
-
-			By("the key is accepted")
-			mg.onApply, mg.fail = nil, nil
-			now.Store(nil)
-			pass(ctx, r)
-			Expect(sandboxRow(ctx, fresh.ID).State).To(Equal(store.SandboxStateReady))
-		})
-
-		It("holds back every agent after a restart until one Apply has succeeded", func(ctx SpecContext) {
-			a := newAgent(ctx, org, user)
-			pass(ctx, newReconciler())
-			coolDown(ctx, org, a.ID)
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY))
-
-			restarted := newReconciler()
-			mg.fail = errors.New("gateway unreachable")
-			advance(11 * time.Minute)
-			Expect(restarted.ReconcileAll(ctx)).To(HaveOccurred())
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_READY),
-				"the recorded key may not be live: no sandbox work")
-
-			mg.fail = nil
-			pass(ctx, restarted)
-			Expect(phase(sandboxRow(ctx, a.ID), a.ID)).To(Equal(openshellv1.SandboxPhase_SANDBOX_PHASE_STOPPED))
-		})
-
-		It("keeps holding back a new key over later failed passes", func(ctx SpecContext) {
-			r := newReconciler()
-			newAgent(ctx, org, user)
-			mg.fail = errors.New("gateway unreachable")
-			Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
-			Expect(r.ReconcileAll(ctx)).To(HaveOccurred())
-			Expect(osg.Calls("CreateSandbox")).To(Equal(0))
-			Expect(osg.Calls("CreateProvider")).To(Equal(0))
-		})
-	})
-
-	It("goes on when the gateway rejects only some orgs' objects, and reports them on the org's agents", func(ctx SpecContext) {
-		agent := newAgent(ctx, org, user)
-		var slug string
-		Expect(pool.QueryRow(ctx, `SELECT slug FROM orgs WHERE id = $1`, org).Scan(&slug)).To(Succeed())
-		mg.fail = &gateway.RejectedError{Rejected: []gateway.Rejection{{Org: slug, Kind: "AgentgatewayModel", Name: "m-1", Reason: "not CEL"}}}
-		err := newReconciler().ReconcileAll(ctx)
-		Expect(err).To(MatchError(ContainSubstring("AgentgatewayModel m-1 rejected")))
-		// The agent was still converged: the rest of the gateway state is live.
-		Expect(osg.Calls("CreateSandbox")).To(Equal(1))
-		Expect(sandboxRow(ctx, agent.ID).Message).To(ContainSubstring("the gateway rejected AgentgatewayModel m-1: not CEL"))
 	})
 
 	It("wakes up on NOTIFY when a run is queued", func(ctx SpecContext) {
@@ -1786,22 +1583,6 @@ var _ = Describe("Reconciler", func() {
 			Expect(osg.Calls("CreateSandbox")).To(Equal(1))
 		})
 
-		It("stores the revision when agentgateway cannot apply the state, so koinon-gateway still gets key changes", func(ctx SpecContext) {
-			before, err := staterev.Latest(ctx, pool)
-			Expect(err).NotTo(HaveOccurred())
-			mg.fail = errors.New("gateway unreachable")
-			newAgent(ctx, org, user)
-			r := newReconciler()
-			Expect(r.ReconcileAll(ctx)).To(MatchError(ContainSubstring("gateway unreachable")))
-			after, err := staterev.Latest(ctx, pool)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(after).NotTo(BeNil())
-			if before != nil {
-				Expect(after.Revision).To(BeNumerically(">", before.Revision))
-			}
-			Expect(after.Keys).NotTo(BeEmpty(), "the new agent's key is in the stream")
-			Expect(osg.Calls("CreateSandbox")).To(BeZero())
-		})
 	})
 
 	Describe("the leader lock (#573)", func() {
@@ -1973,6 +1754,7 @@ var _ = Describe("Reconciler", func() {
 					GinkgoWriter.Println("reconciler log of the failed spec:\n" + logs.String())
 				}
 			})
+			newAgent(ctx, org, user) // its key is issued in the pass, where the hold is
 			mg.mu.Lock()
 			mg.hold, mg.entered = make(chan struct{}), make(chan struct{})
 			entered := mg.entered
@@ -1985,7 +1767,7 @@ var _ = Describe("Reconciler", func() {
 				}
 			})
 			run(newReconciler())
-			Eventually(entered).Should(BeClosed(), "the leader's pass is inside Apply")
+			Eventually(entered).Should(BeClosed(), "the leader's pass is inside IssueKey")
 			// entered is closed once; an Apply of the old reconciler after this one waits on hold and
 			// fails the spec below.
 			mg.mu.Lock()
@@ -2017,12 +1799,6 @@ var _ = Describe("Reconciler", func() {
 			// applyTimes records the start of an Apply and appliedCount its end, so the new leader's
 			// pass can have started and not yet finished (#861): wait for the finish.
 			Eventually(follower.appliedCount).Should(BeNumerically(">=", 1), "the new leader's pass finished")
-			// A wake-up starts one more pass of the new leader. The spec makes this happen in every
-			// run, so the checks below always see an extra pass and do not depend on timing.
-			before := follower.appliedCount()
-			_, err := pool.Exec(ctx, "SELECT pg_notify($1, '')", reconciler.NotifyChannel)
-			Expect(err).NotTo(HaveOccurred())
-			Eventually(follower.appliedCount).WithTimeout(racescale.D(2*time.Second)).Should(BeNumerically(">", before), "the new leader ran another pass")
 			// The old pass was cancelled and never adds to the count, and the old reconciler starts no
 			// other Apply: it waits for the lock again.
 			Consistently(func(g Gomega) {
@@ -2039,6 +1815,7 @@ var _ = Describe("Reconciler", func() {
 			const cancelLag = 600 * time.Millisecond
 			cfg.ResyncInterval = time.Hour
 			cfg.LeaderHeartbeat, cfg.LeaderPingTimeout = heartbeat, pingTimeout
+			newAgent(ctx, org, user) // its key is issued in the pass, where the hold is
 			mg.mu.Lock()
 			mg.hold, mg.entered = make(chan struct{}), make(chan struct{})
 			mg.cancelLag = cancelLag
@@ -2062,7 +1839,7 @@ var _ = Describe("Reconciler", func() {
 			old, err := reconciler.New(viaProxy, backend, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, cfg)
 			Expect(err).NotTo(HaveOccurred())
 			run(old)
-			Eventually(entered).Should(BeClosed(), "the old leader's pass is inside Apply")
+			Eventually(entered).Should(BeClosed(), "the old leader's pass is inside IssueKey")
 			Expect(holders(ctx)).To(Equal(1))
 
 			// The connection goes silent: no reset, the server keeps the lock. Nothing but the
@@ -2083,6 +1860,7 @@ var _ = Describe("Reconciler", func() {
 			const heartbeat, pingTimeout = 200 * time.Millisecond, 400 * time.Millisecond
 			cfg.ResyncInterval = time.Hour
 			cfg.LeaderHeartbeat, cfg.LeaderPingTimeout = heartbeat, pingTimeout
+			newAgent(ctx, org, user) // its key is issued in the pass, where the hold is
 			mg.mu.Lock()
 			mg.hold, mg.entered = make(chan struct{}), make(chan struct{})
 			entered := mg.entered
@@ -2102,7 +1880,7 @@ var _ = Describe("Reconciler", func() {
 			r, err := reconciler.New(viaProxy, backend, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, cfg)
 			Expect(err).NotTo(HaveOccurred())
 			run(r)
-			Eventually(entered).Should(BeClosed(), "the leader's pass is inside Apply")
+			Eventually(entered).Should(BeClosed(), "the leader's pass is inside IssueKey")
 
 			// The connection is idle between heartbeats but answers each one: no false step-down.
 			Consistently(mg.canceledAt, 6*heartbeat, 50*time.Millisecond).Should(BeZero(), "the lead was not cancelled")

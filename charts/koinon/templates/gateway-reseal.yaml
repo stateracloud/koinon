@@ -1,6 +1,6 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
 {{- /*
-The gateway re-seal Job (ADR 0097 decision 12, issue #1151, slice 4): only with gateway.mcp.driver=koinon,
+The gateway re-seal Job (ADR 0097 decision 12, issue #1151, slice 4): only with
 gateway.mcp.koinon.recipientKey.enabled and recipientKey.reseal.enabled. It runs "koinon-gateway keys reseal":
 it opens each MCP credential that is sealed to an older gateway key and seals it again to the active key. The
 write is a compare-and-swap, so a credential that changed meanwhile is skipped and the next run takes it.

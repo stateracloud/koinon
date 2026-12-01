@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package usagewire is the sending side of the usage record (ADR 0097 decision 3). The spend ledger
-// reads usage records from OTLP logs exports, and agentgateway is not the only gateway that sends
-// them: koinon-gateway's model path (package modelgateway) encodes its own records into the same
-// attributes, so koinon-api has one receiver (package agentgateway) and the ledger one record.
+// Package usagewire is the wire of the usage record (ADR 0097 decision 3). The spend ledger reads usage
+// records from OTLP logs exports: koinon-gateway's model path (package modelgateway) encodes its records
+// into the attributes of fields.go and exports them, and koinon-api's receiver ([Serve], [Decode]) maps
+// them back to [gateway.UsageRecord]s. The ledger imports none of it.
 package usagewire
 
 import (
@@ -15,20 +15,12 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 
 	"github.com/stateracloud/koinon/internal/gateway"
-	"github.com/stateracloud/koinon/internal/gateway/agentgateway"
-)
-
-// attrRequestModel and attrCostTotal are the two attributes of agentgateway's own access log that
-// the receiver reads next to the koinon.* ones.
-const (
-	attrRequestModel = "gen_ai.request.model"
-	attrCostTotal    = "agw.ai.usage.cost.total"
 )
 
 // scopeName names the instrumentation scope of the exported records.
 const scopeName = "koinon-gateway"
 
-// Encode returns the OTLP logs export of records. The receiver (agentgateway.Decode) maps it back to
+// Encode returns the OTLP logs export of records. The receiver (Decode) maps it back to
 // the same records: the encoder adds the cache and reasoning parts to the totals the receiver's
 // attributes carry (agentgateway reports totals), and the receiver subtracts them again, so the
 // record's buckets stay disjoint end to end.
@@ -49,30 +41,30 @@ func logRecord(r gateway.UsageRecord) *logspb.LogRecord {
 		at = time.Now()
 	}
 	attrs := []*commonpb.KeyValue{
-		str(agentgateway.LogFieldKey, r.KeyID),
-		str(agentgateway.LogFieldAgent, r.Agent.String()),
-		str(agentgateway.LogFieldRequest, r.RequestID),
+		str(LogFieldKey, r.KeyID),
+		str(LogFieldAgent, r.Agent.String()),
+		str(LogFieldRequest, r.RequestID),
 		str(attrRequestModel, r.Model),
-		str(agentgateway.LogFieldFormat, string(r.Format)),
-		boolean(agentgateway.LogFieldStream, r.Stream),
+		str(LogFieldFormat, string(r.Format)),
+		boolean(LogFieldStream, r.Stream),
 	}
 	if r.Status > 0 {
-		attrs = append(attrs, integer(agentgateway.LogFieldStatus, r.Status))
+		attrs = append(attrs, integer(LogFieldStatus, r.Status))
 	}
 	if r.UpstreamKnown {
-		attrs = append(attrs, boolean(agentgateway.LogFieldUpstream, r.Upstream))
+		attrs = append(attrs, boolean(LogFieldUpstream, r.Upstream))
 	}
 	if r.Error != "" {
-		attrs = append(attrs, str(agentgateway.LogFieldError, r.Error))
+		attrs = append(attrs, str(LogFieldError, r.Error))
 	}
 	if r.MaxTokens > 0 {
-		attrs = append(attrs, integer(agentgateway.LogFieldMaxTokens, r.MaxTokens))
+		attrs = append(attrs, integer(LogFieldMaxTokens, r.MaxTokens))
 	}
 	if r.RequestBytes >= 0 {
-		attrs = append(attrs, integer(agentgateway.LogFieldRequestBytes, r.RequestBytes))
+		attrs = append(attrs, integer(LogFieldRequestBytes, r.RequestBytes))
 	}
 	if r.ResponseID != "" {
-		attrs = append(attrs, str(agentgateway.LogFieldResponseID, r.ResponseID))
+		attrs = append(attrs, str(LogFieldResponseID, r.ResponseID))
 	}
 	if r.CostUSD != "" {
 		attrs = append(attrs, str(attrCostTotal, r.CostUSD))
@@ -81,19 +73,19 @@ func logRecord(r gateway.UsageRecord) *logspb.LogRecord {
 	// includes the reasoning. The receiver takes the parts out again.
 	if r.InputKnown {
 		attrs = append(attrs,
-			integer(agentgateway.LogFieldInput, r.InputTokens+r.CacheReadTokens+r.CacheWriteTokens),
-			integer(agentgateway.LogFieldCacheRead, r.CacheReadTokens),
-			integer(agentgateway.LogFieldCacheWrite, r.CacheWriteTokens))
+			integer(LogFieldInput, r.InputTokens+r.CacheReadTokens+r.CacheWriteTokens),
+			integer(LogFieldCacheRead, r.CacheReadTokens),
+			integer(LogFieldCacheWrite, r.CacheWriteTokens))
 	}
 	if r.OutputKnown {
 		out := r.OutputTokens
 		if r.ReasoningKnown {
 			out += r.ReasoningTokens
 		}
-		attrs = append(attrs, integer(agentgateway.LogFieldOutput, out))
+		attrs = append(attrs, integer(LogFieldOutput, out))
 	}
 	if r.ReasoningKnown {
-		attrs = append(attrs, integer(agentgateway.LogFieldReasoning, r.ReasoningTokens))
+		attrs = append(attrs, integer(LogFieldReasoning, r.ReasoningTokens))
 	}
 	ns := uint64(at.UnixNano())
 	return &logspb.LogRecord{TimeUnixNano: ns, ObservedTimeUnixNano: ns, Attributes: attrs}

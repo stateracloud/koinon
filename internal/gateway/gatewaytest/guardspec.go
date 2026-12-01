@@ -73,7 +73,7 @@ func guardSpec(env Env) {
 			state := gateway.State{MCP: []gateway.MCPTarget{{Name: target, Org: "acme", URL: "http://" + env.Host + ":" + itoa(port(srv)) + "/mcp"}}}
 			state.AddKey(k.Key)
 			state.GrantTools(agent, gateway.ToolGrant{Target: target, Tools: []string{"read_item", "write_item"}})
-			gw, err := env.Start(ctx, []int{port(srv), guard.Port()}, nil, guard.Ref(env.Host))
+			gw, err := env.Start(ctx, []int{port(srv)}, nil, guard.Ref())
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(gw.Stop)
 			url, logs = gw.URL, gw.Logs
@@ -94,14 +94,9 @@ func guardSpec(env Env) {
 
 			reqs := guard.Requests()
 			Expect(reqs).To(ContainElement(SatisfyAll(
-				HaveField("Targets", ConsistOf(target)), HaveField("Method", gateway.GuardMethod),
+				HaveField("Targets", ConsistOf(target)), HaveField("Method", guardMethod),
 				HaveField("Agent", agent.String()), HaveField("Tool", "read_item"),
 				HaveField("Body", ContainSubstring(`"read_item"`)))))
-			for _, r := range reqs {
-				for _, h := range r.Headers {
-					Expect(gateway.GuardDisallowedHeaders).NotTo(ContainElement(h), "the gateway forwarded "+h+" to the guard")
-				}
-			}
 			Expect(guard.Responses()).To(ContainElement(SatisfyAll(
 				HaveField("Targets", ConsistOf(target)), HaveField("Agent", agent.String()), HaveField("Tool", "read_item"),
 				HaveField("Body", ContainSubstring(target+" saw ")))))
@@ -158,7 +153,7 @@ func guardSpec(env Env) {
 			state := gateway.State{MCP: []gateway.MCPTarget{{Name: faulty, Org: "acme", URL: "http://" + env.Host + ":" + itoa(port(srv)) + "/mcp"}}}
 			state.AddKey(k.Key)
 			state.GrantTools(agent, gateway.ToolGrant{Target: faulty, Tools: []string{"read_item", "fail_item", "stray_item"}})
-			gw, err := env.Start(ctx, []int{port(srv), guard.Port()}, nil, guard.Ref(env.Host))
+			gw, err := env.Start(ctx, []int{port(srv)}, nil, guard.Ref())
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(gw.Stop)
 			url, logs = gw.URL, gw.Logs
@@ -274,7 +269,7 @@ func guardSpec(env Env) {
 			state.GrantTools(rg.AgentRef(),
 				gateway.ToolGrant{Target: rg.Target(wiki), Tools: []string{"read_item", "fail_item"}},
 				gateway.ToolGrant{Target: rg.Target(sink), Tools: []string{"write_item"}})
-			gw, err := env.Start(ctx, []int{port(wikiSrv), port(sinkSrv), rg.Port()}, nil, rg.Ref(env.Host))
+			gw, err := env.Start(ctx, []int{port(wikiSrv), port(sinkSrv)}, nil, rg.Ref())
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(gw.Stop)
 			url, logs = gw.URL, gw.Logs
