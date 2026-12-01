@@ -190,7 +190,7 @@ func startRealGuard(ctx context.Context) *RealGuard {
 
 	g := &RealGuard{
 		Pool: pool, Org: org, User: user, Slug: slug, Agent: agent, srv: grpc.NewServer(), ids: map[string]string{},
-		svc: mcpservers.New(pool, secretstoretest.Keyring(), nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon"}),
+		svc: mcpservers.New(pool, secretstoretest.Keyring(), nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}),
 	}
 	guard := mcpguard.New(pool, mcpguard.Options{
 		ByteCap: 64, Approve: mcpask.New(pool, mcpask.Options{}).RequestApproval, OwnTargets: []string{"github", "koinon"},

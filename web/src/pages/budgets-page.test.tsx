@@ -155,11 +155,11 @@ describe('Budgets page', () => {
     expect(within(cap).getByText('$100.00')).toBeInTheDocument()
     expect(within(cap).getByText('$40.00')).toBeInTheDocument()
     expect(within(cap).getByText('$60.00')).toBeInTheDocument()
-    expect(within(cap).getByText(/25% of the spend/)).toBeInTheDocument()
-    expect(within(cap).getByText(/\$500.00. Platform admins set it/)).toBeInTheDocument()
+    expect(within(cap).getByText(/25% of the spend is estimated/)).toBeInTheDocument()
+    expect(within(cap).getByText(/Platform ceiling \$500.00. Platform admins set it/)).toBeInTheDocument()
     expect(within(cap).queryByLabelText(/ceiling/i)).not.toBeInTheDocument()
-    expect(within(cap).getByLabelText('Share of the monthly cap spent')).toHaveAttribute('value', '40')
-    expect(within(cap).getByText('System checks').nextElementSibling).toHaveTextContent('$0.30')
+    expect(within(cap).getByRole('meter', { name: 'Share of the monthly cap spent' })).toHaveAttribute('aria-valuenow', '40')
+    expect(within(cap).getByText(/System checks/)).toHaveTextContent('$0.30')
   })
 
   it('sets the cap, and refuses a bad amount before sending', async () => {
@@ -180,11 +180,11 @@ describe('Budgets page', () => {
 
   it('lists the agents with their template default and spend, and changes one limit', async () => {
     const calls = setup()
-    const list = await screen.findByRole('list', { name: 'Agent daily limits' })
-    const row = within(list).getByRole('heading', { name: 'Repo helper' }).closest('li')!
-    expect(within(row).getByText('Changed from the template')).toBeInTheDocument()
-    expect(within(row).getByText('$1.25')).toBeInTheDocument()
-    expect(within(list).getByRole('heading', { name: 'Docs bot' }).closest('li')).toHaveTextContent('Template default')
+    const list = await screen.findByRole('table', { name: 'Agent daily limits' })
+    const row = within(list).getByRole('rowheader', { name: 'Repo helper' }).closest('tr')!
+    expect(within(row).getByText('(changed)')).toBeInTheDocument()
+    expect(within(row).getByText(/\$1.25/)).toBeInTheDocument()
+    expect(within(list).getByRole('rowheader', { name: 'Docs bot' }).closest('tr')).not.toHaveTextContent('(changed)')
     await userEvent.click(within(row).getByRole('button', { name: 'Change limit of Repo helper' }))
     const input = within(row).getByLabelText('Daily limit for Repo helper, in US dollars')
     await userEvent.clear(input)
@@ -195,10 +195,10 @@ describe('Budgets page', () => {
 
   it('keeps another agent\'s limit form open while a save is still refreshing (old issue 111)', async () => {
     const calls = setup()
-    const list = await screen.findByRole('list', { name: 'Agent daily limits' })
-    const one = within(list).getByRole('heading', { name: 'Repo helper' }).closest('li')
+    const list = await screen.findByRole('table', { name: 'Agent daily limits' })
+    const one = within(list).getByRole('rowheader', { name: 'Repo helper' }).closest('tr')
     if (!one) throw new Error('Repo helper row not found')
-    const two = within(list).getByRole('heading', { name: 'Docs bot' }).closest('li')
+    const two = within(list).getByRole('rowheader', { name: 'Docs bot' }).closest('tr')
     if (!two) throw new Error('Docs bot row not found')
     await userEvent.click(within(one).getByRole('button', { name: 'Change limit of Repo helper' }))
     let release: () => void = () => undefined

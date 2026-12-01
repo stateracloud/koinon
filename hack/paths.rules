@@ -180,7 +180,7 @@ except chartsmoke ^(cmd|internal|connectors|api|pricing|web)/.*_test\.go$
 job escape ^(charts/|test/escape/|internal/testing/testenv/)
 
 # --- harnesses: the suite's Go imports are added by hack/ci-changes.sh (go list graph) ----------------
-job harnesses ^(harnesses/|internal/(agentd|harness|acp)/|test/harnesses/|hack/harness-tag\.sh|hack/release-harness\.sh|templates/)
+job harnesses ^(harnesses/|internal/(agentd|harness|acp)/|test/harnesses/|hack/harness-tag\.sh|hack/harness-apt-base[^/]*\.sh|hack/release-harness\.sh|templates/)
 
 # --- opencodeplugin: tsc and node --test of Koinon's OpenCode plugins' CI-only dev project ----------
 # (ADR 0093 decision 4). A change under harnesses/opencode/plugins/ also matches `job harnesses` above
@@ -243,7 +243,9 @@ script-check - inputs=guard hack/commit-subject-check.sh @BASE@ HEAD
 script-check - inputs=hack/git-identities.allowed,hack/git-identity-check-test.sh,hack/git-identity-check.sh,hack/githooks/ hack/git-identity-check-test.sh
 script-check - inputs=guard hack/git-identity-check.sh range @BASE@ HEAD
 script-check - inputs=hack/koinon-fetch-test.sh,harnesses/common/koinon-fetch hack/koinon-fetch-test.sh
-script-check - inputs=hack/release-harness-test.sh,hack/release-harness.sh hack/release-harness-test.sh
+script-check - inputs=hack/ko-config-test.sh,hack/ko-config.sh,hack/ko-base-lib.sh,hack/base-images/Dockerfile,hack/testdata/ hack/ko-config-test.sh
+script-check - inputs=hack/harness-apt-base-test.sh,hack/harness-apt-base.sh,harnesses/base/Dockerfile,harnesses/opencode/Dockerfile hack/harness-apt-base-test.sh
+script-check - inputs=hack/release-harness-test.sh,hack/release-harness.sh,hack/harness-apt-base.sh hack/release-harness-test.sh
 script-check - inputs=hack/fetch-pinned-test.sh,hack/fetch-pinned.sh hack/fetch-pinned-test.sh
 script-check - inputs=hack/e2e-parts-test.sh,test/e2e/kind/parts.sh hack/e2e-parts-test.sh
 script-check - inputs=hack/apt-retries-test.sh hack/apt-retries-test.sh --self-test
@@ -378,8 +380,6 @@ e2e-needed - ^go\.(mod|sum)$
 e2e-needed - ^go\.work(\.sum)?$
 # test-e2e-kind is `make test-e2e-kind`.
 e2e-needed - ^Makefile$
-# How ko builds the six images.
-e2e-needed - ^\.ko\.yaml$
 # The chart's image pins, if present.
 e2e-needed - ^release/versions\.yaml$
 # Forced: the e2e runs the quickstart's shell blocks, so the quickstart page is an input although it
@@ -396,6 +396,11 @@ e2e-forced - ^hack/harness-tag\.sh$
 e2e-forced - ^hack/harness-base\.sh$
 # images.sh sources the retry library for its ko builds (#1224).
 e2e-forced - ^hack/push-retry-lib\.sh$
+# images.sh sources the ko base library, which runs hack/ko-config.sh (#1579).
+e2e-forced - ^hack/ko-(base-lib|config)\.sh$
+# The base images of those ko builds (the one source, #1579). Forced, not needed: hack/ is ignored, so a change of
+# this file alone (a Dependabot digest bump) must still select the e2e.
+e2e-forced - ^hack/base-images/Dockerfile$
 # The earlier names, alias links the workflows still call until they use the new names (#610).
 e2e-forced - ^hack/flavor-(tag|base)\.sh$
 # The kind, ko and helm versions e2e-kind.yml installs (old issue 565), the filter that loads them

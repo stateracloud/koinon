@@ -33,7 +33,7 @@ function setup(role: OrgRole, model: MessageInitShape<typeof GetAgentModelRespon
       },
     })
   })
-  renderApp(transport, '/agents/a-1')
+  renderApp(transport, '/agents/a-1?tab=settings')
   return { sets }
 }
 
@@ -114,7 +114,7 @@ describe('AgentThinking', () => {
         },
       })
     })
-    renderApp(transport, '/agents/a-1')
+    renderApp(transport, '/agents/a-1?tab=settings')
     return { sets }
   }
 

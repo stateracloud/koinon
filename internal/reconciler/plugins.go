@@ -2,5 +2,8 @@
 
 package reconciler
 
-// NPMRegistryHost is the registry plugin installs read from.
-const NPMRegistryHost = "registry.npmjs.org"
+import "github.com/stateracloud/koinon/internal/codehost"
+
+// NPMRegistryHost is the registry plugin installs read from. koinon-agentd points npm at the gateway's
+// route for it (codehost.EgressNPMConfig).
+const NPMRegistryHost = codehost.NPMRegistryHost

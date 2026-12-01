@@ -199,3 +199,6 @@ var (
 
 // GuestEnvironment is the part of the spec that runs in the sandbox.
 type GuestEnvironment = guestEnvironment
+
+// WriteNPMScript exposes the script that writes npm's configuration to the external test package.
+const WriteNPMScript = writeNPMScript

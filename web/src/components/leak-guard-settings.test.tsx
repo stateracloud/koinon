@@ -57,7 +57,7 @@ function setup(opts: { hosts?: string[]; threshold?: number; failAdd?: string; s
       },
     })
   })
-  renderApp(transport, '/mcp-servers')
+  renderApp(transport, '/settings/data-safety')
   return calls
 }
 
@@ -129,5 +129,24 @@ describe('LeakGuardSettings', () => {
     await userEvent.type(await screen.findByLabelText('Host'), 'https://x.example.com')
     await userEvent.click(screen.getByRole('button', { name: 'Add host' }))
     expect(await screen.findByText(/host must be a DNS name/)).toBeInTheDocument()
+  })
+})
+
+describe('Data safety page (#1594)', () => {
+  it('holds the leak guard settings and leaves them off the MCP servers list', async () => {
+    renderApp(
+      createRouterTransport(({ service }) => {
+        service(AuthService, { whoAmI: () => whoAmI({ role: OrgRole.ADMIN }) })
+        service(ConnectionService, { listConnections: () => ({ connections: [] }) })
+        service(McpServerService, { listServers: () => ({ servers: [] }), listTools: () => ({ tools: [] }) })
+        service(LeakGuardService, {
+          getLeakGuard: () => ({ leakGuard: { matchThreshold: 24, defaultMatchThreshold: 24, minMatchThreshold: 12, maxMatchThreshold: 256, trustedHosts: [] } }),
+        })
+      }),
+      '/mcp-servers',
+    )
+    expect(await screen.findByRole('heading', { name: 'MCP servers', level: 1 })).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Match threshold' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Data safety' }).length).toBe(2)
   })
 })

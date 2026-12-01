@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { SkeletonRows } from '@/components/ui/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { PriceService, type PriceEntry, type PriceVersion } from '@/gen/koinon/budget/v1alpha1/price_pb'
 import { usePriceActions } from '@/hooks/use-spend-actions'
 import { useOrg } from '@/lib/org-context'
@@ -34,12 +35,13 @@ import {
   type FlagReason,
 } from '@/lib/prices'
 import { formatUSD } from '@/lib/cost'
-import { overrideForm, rowFromModel, type PriceRow } from '@/lib/price-table'
+import { overrideForm, rowFromModel, sourceLabels, unpricedText, type PriceRow, type PriceSource } from '@/lib/price-table'
+import { workspaceWidth } from '@/lib/layout'
 
 /** PricesPage is where org admins and owners see the default prices and manage their own (ADR 0056, plan item PV2). */
 export function PricesPage() {
   return (
-    <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6">
+    <div className={workspaceWidth}>
       <RequireAdmin what="prices">
         <PricesContent />
       </RequireAdmin>
@@ -58,24 +60,34 @@ function PricesContent() {
   const [warnings, setWarnings] = useState<string[]>([])
   const prices = useQuery(PriceService.method.listPrices, { orgId })
   const groups = useMemo(() => groupPrices(prices.data?.prices ?? []), [prices.data])
+  const retire = async (name: string) => {
+    setRefused(undefined)
+    await actions.retirePrice(name)
+    setNotice(`Retired ${name}.`)
+  }
   const saved = (name: string, warns: string[]) => {
     setRefused(undefined)
     setWarnings(warns)
     setNotice(`Saved ${name}. It applies to new requests from its start date.`)
   }
 
+  const flagged = useQuery(PriceService.method.listFlaggedPrices, { orgId, since: sinceTimestamp(7, Date.now()) })
+  const flaggedCount = flagged.data?.flagged.length ?? 0
+  const [tab, setTab] = useState('models')
+  const editOrgPrice = (name: string) => {
+    setEditing(name)
+    setTab('yours')
+  }
+
   return (
     <>
-      <div className="flex items-center gap-3">
+      <div className="grid gap-1">
         <h1 className="text-xl font-semibold">Prices</h1>
-        <Button size="sm" className="ml-auto" onClick={() => setAdding(true)} disabled={adding}>
-          Add price
-        </Button>
+        <p className="text-muted-foreground text-sm">
+          What each model costs, in $ per 1M tokens. Koinon prices every model request itself, from the tokens the provider reports and the price valid at that time. The prices you add win over the platform prices and the default list
+          that ships with Koinon. Nothing you change here alters a request that was already charged.
+        </p>
       </div>
-      <p className="text-muted-foreground text-sm">
-        Koinon prices every model request itself, from the tokens the provider reports and the price valid at that time. The prices you add win over the platform prices and the default list that ships with Koinon. Nothing you change here alters
-        a request that was already charged.
-      </p>
       {notice && (
         <p role="status" className="text-sm">
           {notice}
@@ -96,12 +108,28 @@ function PricesContent() {
         </Alert>
       )}
 
-      <PricesInUse orgId={orgId} actions={actions} takenNames={groups.map((g) => g.name)} namesLoaded={!!prices.data} onSaved={saved} />
-
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList aria-label="Prices views">
+          <TabsTrigger value="models">Models</TabsTrigger>
+          <TabsTrigger value="yours">Add price</TabsTrigger>
+          <TabsTrigger value="flagged">
+            Flagged requests {flaggedCount > 0 && <Badge variant="secondary">{flaggedCount}</Badge>}
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="models" className="grid gap-6">
+          <PricesInUse orgId={orgId} actions={actions} takenNames={groups.map((g) => g.name)} namesLoaded={!!prices.data} onSaved={saved} groups={groups} onEditOrgPrice={editOrgPrice} onRetire={retire} />
+          <DefaultPrices orgId={orgId} />
+        </TabsContent>
+        <TabsContent value="yours" className="grid gap-6">
       <section aria-labelledby="org-prices" className="grid gap-3">
-        <h2 id="org-prices" className="text-lg font-semibold">
-          Your prices
-        </h2>
+        <div className="flex items-center gap-3">
+          <h2 id="org-prices" className="text-lg font-semibold">
+            Your prices
+          </h2>
+          <Button size="sm" className="ml-auto" onClick={() => setAdding(true)} disabled={adding}>
+            Add price
+          </Button>
+        </div>
         {adding && <PriceForm orgId={orgId} actions={actions} onDone={() => setAdding(false)} onSaved={saved} />}
         {prices.error && (
           <Alert variant="destructive" role="alert">
@@ -162,11 +190,7 @@ function PricesContent() {
                           subject={`price ${g.name}`}
                           consequence={`Retire ${g.name}? New requests use the next matching price, and past requests keep this one.`}
                           confirmLabel="Retire price"
-                          onConfirm={async () => {
-                            setRefused(undefined)
-                            await actions.retirePrice(g.name)
-                            setNotice(`Retired ${g.name}.`)
-                          }}
+                          onConfirm={() => retire(g.name)}
                           onError={setRefused}
                         />
                       </div>
@@ -180,9 +204,11 @@ function PricesContent() {
           </ul>
         )}
       </section>
-
-      <DefaultPrices orgId={orgId} />
-      <FlaggedPrices orgId={orgId} />
+        </TabsContent>
+        <TabsContent value="flagged">
+          <FlaggedPrices orgId={orgId} />
+        </TabsContent>
+      </Tabs>
     </>
   )
 }
@@ -194,7 +220,25 @@ function PricesContent() {
  * has them. The Override buttons wait until the org prices have loaded: the name of an override must differ from the
  * names the org has.
  */
-function PricesInUse({ orgId, actions, takenNames, namesLoaded, onSaved }: { orgId: string; actions: ReturnType<typeof usePriceActions>; takenNames: string[]; namesLoaded: boolean; onSaved: (name: string, warnings: string[]) => void }) {
+function PricesInUse({
+  orgId,
+  actions,
+  takenNames,
+  namesLoaded,
+  onSaved,
+  groups,
+  onEditOrgPrice,
+  onRetire,
+}: {
+  orgId: string
+  actions: ReturnType<typeof usePriceActions>
+  takenNames: string[]
+  namesLoaded: boolean
+  onSaved: (name: string, warnings: string[]) => void
+  groups: ReturnType<typeof groupPrices>
+  onEditOrgPrice: (name: string) => void
+  onRetire: (name: string) => Promise<void>
+}) {
   const explained = useQuery(PriceService.method.explainOrgPrices, { orgId })
   const rows = useMemo(() => (explained.data?.models ?? []).map(rowFromModel), [explained.data])
   const [overriding, setOverriding] = useState<PriceRow>()
@@ -242,9 +286,114 @@ function PricesInUse({ orgId, actions, takenNames, namesLoaded, onSaved }: { org
       {explained.isPending ? (
         <SkeletonRows label="Loading prices in use…" />
       ) : explained.error ? null : (
-        <PriceTable caption="Prices in use" searchId="price-search" rows={rows} onOverride={namesLoaded ? setOverriding : undefined} emptyTitle="No enabled models. Enable a model on a provider to see its price." />
+        <PriceTable
+          caption="Prices in use"
+          searchId="price-search"
+          rows={rows}
+          onOverride={namesLoaded ? setOverriding : undefined}
+          emptyTitle="No enabled models. Enable a model on a provider to see its price."
+          renderDetails={(row) => (
+            <PriceDetails row={row} group={groupOfRow(groups, row)} onOverride={namesLoaded ? () => setOverriding(row) : undefined} onEditOrgPrice={onEditOrgPrice} onRetire={onRetire} />
+          )}
+        />
       )}
     </section>
+  )
+}
+
+/** groupOfRow finds the org price that an org row shows: its price ref is "org#<version id>". */
+function groupOfRow(groups: ReturnType<typeof groupPrices>, row: PriceRow) {
+  if (row.source !== 'org') return undefined
+  const id = row.priceRef.split('#')[1]
+  return groups.find((g) => g.versions.some((v) => v.id === id))
+}
+
+const sourceText: Record<PriceSource, string> = {
+  org: 'Org price, set by your org.',
+  platform: 'Platform price, set by the platform admin for all orgs.',
+  default: 'Default price, from the list that ships with Koinon.',
+}
+
+/** PriceDetails is the body of the panel beside the prices table: where the price comes from, its tiers and what it replaces. */
+function PriceDetails({
+  row,
+  group,
+  onOverride,
+  onEditOrgPrice,
+  onRetire,
+}: {
+  row: PriceRow
+  group: ReturnType<typeof groupOfRow>
+  onOverride?: () => void
+  onEditOrgPrice: (name: string) => void
+  onRetire: (name: string) => Promise<void>
+}) {
+  const e = row.entry
+  const [failed, setFailed] = useState<string>()
+  return (
+    <>
+      <p className="text-muted-foreground">
+        {row.provider}
+        {row.providerType && row.providerType !== row.provider ? ` (${row.providerType})` : ''}
+      </p>
+      <section aria-label="Where this price comes from" className="grid gap-1">
+        <h4 className="text-sm font-semibold">Where this price comes from</h4>
+        <p>{row.source ? sourceText[row.source] : unpricedText(row.unpricedReason)}</p>
+        {row.source === 'org' && row.replaced && row.replacedSource && (
+          <p className="text-muted-foreground">
+            It replaces the {sourceLabels[row.replacedSource].toLowerCase()} price ({ratesLine(row.replaced)}).
+          </p>
+        )}
+        {row.source && e && <p>Prices: {ratesLine(row.rates)}</p>}
+      </section>
+      {e && e.tiers.length > 0 && (
+        <section aria-label="Tiers" className="grid gap-1">
+          <h4 className="text-sm font-semibold">Above a context size</h4>
+          {e.tiers.map((t) => (
+            <p key={String(t.contextOver)}>
+              Above {Number(t.contextOver).toLocaleString('en-US')} input tokens: {ratesLine(t.rates)}
+            </p>
+          ))}
+        </section>
+      )}
+      {e && (
+        <section aria-label="Estimates" className="grid gap-1">
+          <h4 className="text-sm font-semibold">Estimates</h4>
+          <p>
+            {e.tokenizer || 'bytes'}, {e.ratio || '3.0'} bytes per token
+          </p>
+          <p>Largest output: {e.maxOutput ? `${e.maxOutput.toLocaleString('en-US')} tokens` : 'not set'}</p>
+        </section>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {row.source === 'org' && group ? (
+          <>
+            <Button variant="outline" size="sm" onClick={() => onEditOrgPrice(group.name)}>
+              Edit org price
+            </Button>
+            <ConfirmAction
+              label="Use default"
+              subject={`price ${group.name}`}
+              consequence={`Stop using the org price ${group.name}? New requests use the next matching price, and past requests keep this one.`}
+              confirmLabel="Use default price"
+              onConfirm={() => onRetire(group.name)}
+              onError={setFailed}
+            />
+          </>
+        ) : (
+          onOverride && (
+            <Button variant="outline" size="sm" onClick={onOverride}>
+              Override
+            </Button>
+          )
+        )}
+      </div>
+      {failed && (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{failed}</AlertDescription>
+        </Alert>
+      )}
+    </>
   )
 }
 

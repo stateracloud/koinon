@@ -36,6 +36,10 @@ export HARNESS_BASE=${HARNESS_BASE:-${FLAVOR_BASE:-}}
 # push_retry: one short registry fault (cgr.dev HTTP 500 on the base image pull) must not fail the run (#1224).
 # shellcheck source=hack/push-retry-lib.sh
 . "$(dirname "$0")/../../../hack/push-retry-lib.sh"
+# ko reads its base images from hack/base-images/Dockerfile, the one source (#1579).
+# shellcheck source=hack/ko-base-lib.sh
+. "$(dirname "$0")/../../../hack/ko-base-lib.sh"
+ko_base_setup
 
 REGISTRY=${KIND_REGISTRY:-localhost:5001}
 root="$(cd "$(dirname "$0")/../../.." && pwd)"

@@ -894,10 +894,11 @@ call with no paging; anything else fails the gate), and also accepts a green `me
 
 ## Ubuntu snapshot bump (issue 33)
 
-The OpenCode harness image installs its apt packages at exact versions from one `snapshot.ubuntu.com`
-ID (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/opencode/Dockerfile`). The
+The OpenCode harness image gets its apt packages at exact versions from one `snapshot.ubuntu.com` ID, through
+its base image (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/base/Dockerfile`, #1578; see
+[docs/dev/images.md](images.md#3-apt-from-a-signed-base-image-not-from-the-network)). The
 `ubuntu-snapshot` workflow (`.github/workflows/ubuntu-snapshot.yml`, Mondays and `workflow_dispatch`;
-it arrives in a follow-up pull request, so until then the script is run by hand) keeps them current with `hack/ubuntu-snapshot-bump.sh`:
+it starts the `harness-base` workflow, see below) keeps them current with `hack/ubuntu-snapshot-bump.sh`:
 
 - The snapshot is midnight UTC of today minus 3 days. A snapshot holds nothing published after its
   ID, so ADR 0079's 3 days hold by construction; the script refuses an explicit younger ID, and
@@ -908,7 +909,8 @@ it arrives in a follow-up pull request, so until then the script is run by hand)
   (`dpkg --compare-versions`), and fails when amd64 and arm64 differ or a pin would go backwards.
   `--check` exits 10 when a pin changes, or when the `ca-bootstrap` `ADD` of the ca-certificates .deb
   does not match the ca-certificates pin (#1577). `--write` edits only the snapshot ARG, the changed
-  pins, the URL and `--checksum` of that `ADD`, and the snapshot ID in `harnesses/opencode/README.md`.
+  pins, the URL and `--checksum` of that `ADD`, and the snapshot ID in `harnesses/opencode/README.md`. It edits
+  `harnesses/base/Dockerfile`, which no build of a harness image reads at build time.
 - Unpinned dependencies count too. Most of the image's security surface is not in the pin list
   (python3.12 behind python3, curl and expat behind git, oniguruma behind jq): apt takes those from
   whatever snapshot the ARG names. The script resolves the dependency closure of the pins (Depends and
@@ -920,11 +922,40 @@ it arrives in a follow-up pull request, so until then the script is run by hand)
   `osv/usn`, Ubuntu:24.04:LTS records matched on the binary version) between the old and new pin.
   A security-pocket version can exist without a notice, so "none found" is a finding, not an error;
   a lookup that could not run says FAILED in the pull request body.
-- Two jobs: `resolve` (read-only token) runs the script and hands over a patch and the body;
-  `propose` (`contents: write`, `pull-requests: write`) applies it on a fresh checkout, commits as
-  `github-actions[bot]` with a `Signed-off-by` (DCO), force-updates only `bot/ubuntu-snapshot`
-  (a guard refuses any other ref) and opens or updates one draft pull request with `GITHUB_TOKEN`.
-  It never touches the base image digest, and it never merges.
+- Publish first, then one pull request (#1578). The signature of the base names the `harness-base` workflow on
+  `refs/heads/main` only, so a pull request branch cannot publish. So the design is that `ubuntu-snapshot` does not
+  open a pull request that changes `harnesses/base/Dockerfile` alone: its `resolve` job (read-only token) runs
+  `--check` and, when something changes, a `dispatch` job (`actions: write`) starts `harness-base` on `main` with
+  `workflow_dispatch` and the new snapshot ID as the input `snapshot`. That `dispatch` job is not in
+  `.github/workflows/ubuntu-snapshot.yml` yet; a separate change of the workflow adds it and removes the `propose` job
+  of the old snapshot-only pull request. Until it lands, the weekly run cannot propose a bump (its `resolve` job reads
+  the snapshot from `harnesses/opencode/Dockerfile`, which no longer has it), and the only path to a new signed base
+  is a manual dispatch: `gh workflow run harness-base.yml --ref main -f snapshot=<ID>`. `harness-base` has three jobs:
+  `prepare` (read-only token) runs `hack/ubuntu-snapshot-bump.sh --write --snapshot ID` on its runner and keeps the
+  patch and the report; `publish` (`packages: write`, `id-token: write`) applies the patch, builds both targets from
+  `main`, signs each digest and verifies the signature; `pin` (`contents: write`, `pull-requests: write`) applies the
+  same patch, runs `hack/harness-apt-base.sh pin` and `check --strict`, commits as `github-actions[bot]` with a
+  `Signed-off-by`, force-updates only `bot/harness-base-pin` and opens or updates one draft pull request with
+  `GITHUB_TOKEN`. That pull request carries the bump (`harnesses/base/Dockerfile`, the snapshot ID in
+  `harnesses/opencode/README.md`) and the new digests (`harnesses/opencode/Dockerfile`) together, so `check --strict`
+  passes on it and no gate is waived. It never merges. `harness-base` also starts on a push to `main` that changes
+  the base files: it publishes only when `check --strict` fails on `main`, and it does nothing after the merge of its
+  own pull request. A hand edit of the base (the security fast path of ADR 0079 with a snapshot younger than 3 days,
+  a new package) has this route: a human pull request with the `dependency-age-waiver` label (a young snapshot) edits
+  the base, `BASE_SNAPSHOT` and `BASE_SOURCE`, and keeps the all-zero digests. It merges with the `harnesses` gate
+  waived by a human, because no signed base exists before the merge. This is the only waiver. The push to `main` then
+  publishes from `main`, and the pin pull request follows. Until that pull request merges, `main` has the all-zero
+  digests, so every build of the harness image (the `harnesses` job in the merge queue and on `main`, the nightly
+  `harness-repro` run) cannot pull its base and fails; merge the pin pull request first.
+- `hack/harness-apt-base.sh check --strict` (`make harness-base-check`) refuses a pin that is still the placeholder,
+  a harness `Dockerfile` with an apt step and a pin that does not match `BASE_SNAPSHOT` or `BASE_SOURCE` (the sha256
+  of `harnesses/base/Dockerfile`). `make harness-base-verify` adds `verify`, the cosign signature of both digests
+  against the `harness-base` workflow on `main`. What runs them today: the `harness-base` workflow (`check --strict`
+  on a push to `main` and in its `pin` job, the signature in its `publish` job) and `hack/release-harness.sh` (both,
+  before every release build of the harness image, so a release refuses an unsigned base). No `ci.yml` job and not
+  the nightly `harness-repro` run them, so a pull request that edits `harnesses/base/` or the pins without a re-pin
+  passes CI until the image build fails. A `quick checks` step that runs `make harness-base-check` on every pull
+  request is a separate change of `.github/workflows/ci.yml`; run the target yourself before you push such a change.
 
 Setting (an owner's): Settings, Actions, General, "Allow GitHub Actions to create and approve pull
 requests" must be on for `gh pr create` to work (nothing is auto-approved).
@@ -979,6 +1010,7 @@ reports on every pull request, push and merge group build); it also runs in `hac
 | `contributor-gate.yml` | `pull_request`, `merge_group` (the `contributor gate` job, off by default, #848) | `GITHUB_TOKEN` only; `contents: read` at top level, the job adds `pull-requests: read` (the queued pull request, `check-pr`); no secret, no Environment | ok: checks out the base branch's tip (`pull_request.base.ref`) or `merge_group.base_sha` and runs the base's `hack/contributor-gate.sh`; the PR's code never runs. The workflow file is the PR head's, so the guard is the code-owner review of `.github/`, as for `claims.yml` |
 | `release.yml`, `e2e-toolchain.yml`, `mirror-agentgateway-test-image.yml` | tag push, schedule, dispatch (write access) | `permissions: {}` at top level; `release.yml` has `contents: write` (draft release) and `packages: write` in the release jobs and `id-token: write` in the signing job only; `e2e-toolchain.yml` and `mirror-agentgateway-test-image.yml` have `packages: write` | ok: not reachable from a fork |
 | `ubuntu-snapshot.yml` | schedule, dispatch (write access) | `permissions: {}` at top level; `resolve` has `contents: read` and no write token; `propose` has `contents: write, pull-requests: write` and pushes only `bot/ubuntu-snapshot` (guarded) | ok: not reachable from a fork; no secret besides `GITHUB_TOKEN`; needs the "create and approve pull requests" repository setting |
+| `harness-base.yml` | push to `main` (paths `harnesses/base/**`, `hack/harness-apt-base.sh`), dispatch (write access) | `permissions: {}` at top level; `prepare` has `contents: read`; `publish` has `contents: read`, `packages: write` (the images) and `id-token: write` (the keyless cosign signature); `pin` has `contents: write` and `pull-requests: write` and pushes only `bot/harness-base-pin` (guarded) | ok: not reachable from a fork; no secret besides `GITHUB_TOKEN`; needs the "create and approve pull requests" repository setting |
 | `scorecard.yml`, `govulncheck.yml`, `web-isolated.yml`, `review-prices.yml`, `g2-kind.yml` | schedule, push, dispatch | `govulncheck.yml`, `web-isolated.yml` and `g2-kind.yml` are `contents: read`; `review-prices.yml` has `issues: write`; `scorecard.yml` is `read-all` plus `security-events: write, id-token: write` | ok |
 
 Checks behind the table:

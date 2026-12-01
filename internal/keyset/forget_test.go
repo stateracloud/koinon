@@ -209,7 +209,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			Name: pgtest.Uniq("p"), Type: "openai", URL: "https://x.example.com/v1", APIKey: "sk-b",
 		})
 		Expect(err).NotTo(HaveOccurred())
-		mcp, err := mcpservers.New(pool, r, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns}).Create(ctx, org, audit.User(user), user, mcpservers.Input{
+		mcp, err := mcpservers.New(pool, r, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver}).Create(ctx, org, audit.User(user), user, mcpservers.Input{
 			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp", CredentialPrefix: "Bearer ", CredentialValue: "fake-mcp-token",
 		})
 		Expect(err).NotTo(HaveOccurred())

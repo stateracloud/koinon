@@ -4,10 +4,12 @@ import { useNavigate } from '@tanstack/react-router'
 import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { AgentAvatar } from '@/components/agent-avatar'
-import { AgentStatusBadge } from '@/components/status-badge'
+import { AgentActivityBadge, AgentStatusBadge } from '@/components/status-badge'
+import { Meter } from '@/components/ui/meter'
+import { agentActivity } from '@/lib/agent-status'
 import { Button } from '@/components/ui/button'
 import type { AgentSummary } from '@/gen/koinon/agent/v1alpha1/agent_pb'
-import { cardState, reportsToForest, type ChartNode, type TeamGroup } from '@/lib/overview'
+import { cardState, reportsToForest, spendToday, type ChartNode, type TeamGroup } from '@/lib/overview'
 import { cn } from '@/lib/utils'
 
 /** A team with more agents than this starts with only its roots open; the viewer opens the rest. */
@@ -170,6 +172,8 @@ function TeamTree({ team }: { team: TeamGroup<AgentSummary> }) {
               className={cn(
                 'bg-card hover:bg-accent focus-visible:ring-ring/50 flex max-w-xl cursor-pointer flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm outline-none focus-visible:ring-[3px]',
                 row.level > 1 && 'border-l-primary border-l-4',
+                cardState(a) === 'active' && agentActivity(a) === 'working' && 'agent-glow',
+                cardState(a) === 'draft' && 'border-dashed',
               )}
             >
               {/* The chevron is for the mouse; the keyboard uses Right and Left, and aria-expanded says the state. */}
@@ -185,8 +189,11 @@ function TeamTree({ team }: { team: TeamGroup<AgentSummary> }) {
               </span>
               <AgentAvatar agentId={a.agentId} name={a.displayName} className="size-5 text-[0.625rem]" />
               <span className="font-medium">{a.displayName}</span>
-              <AgentStatusBadge status={a.status} unhealthy={cardState(a) === 'unhealthy'} />
+              {cardState(a) === 'active' ? <AgentActivityBadge activity={agentActivity(a)} /> : <AgentStatusBadge status={a.status} unhealthy={cardState(a) === 'unhealthy'} />}
               {row.node.reportsToLabel && <span className="text-muted-foreground text-xs">{row.node.reportsToLabel}</span>}
+              {spendToday(a).percent !== undefined && (
+                <Meter compact className="w-24" label={`Spend today of ${a.displayName}`} value={spendToday(a).percent ?? 0} max={100} valueText={spendToday(a).text} />
+              )}
               {hasChildren && !isOpen && (
                 <span className="text-muted-foreground text-xs">
                   {row.node.children.length === 1 ? '1 direct report' : `${row.node.children.length} direct reports`}

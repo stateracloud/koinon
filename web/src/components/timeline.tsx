@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from 'react'
+import { MarkdownText } from '@/components/markdown-text'
 import { ActorKind } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { isMine, type TimelineItem } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
@@ -63,7 +64,7 @@ function TimelineEntry({ item, renderApproval, meUserId }: { item: TimelineItem;
             {item.actor === ActorKind.EXTERNAL && <span data-testid="external-actor">No Koinon account</span>}
             <time dateTime={new Date(item.at).toISOString()}>{time(item.at)}</time>
           </header>
-          <p className="whitespace-pre-wrap">{item.text}</p>
+          {item.actor === ActorKind.AGENT ? <MarkdownText text={item.text} /> : <p className="whitespace-pre-wrap">{item.text}</p>}
         </article>
       )
     }
@@ -74,16 +75,11 @@ function TimelineEntry({ item, renderApproval, meUserId }: { item: TimelineItem;
             <span className="text-foreground font-medium">{item.thought ? 'Agent (thinking)' : 'Agent'}</span>
             <time dateTime={new Date(item.at).toISOString()}>{time(item.at)}</time>
           </header>
-          <p className="whitespace-pre-wrap">{item.text}</p>
+          {item.thought ? <p className="whitespace-pre-wrap">{item.text}</p> : <MarkdownText text={item.text} />}
         </article>
       )
     case 'tool':
-      return (
-        <p className="text-muted-foreground font-mono text-xs">
-          Tool: {item.title}
-          {item.status && ` (${item.status})`}
-        </p>
-      )
+      return <ToolLine title={item.title} status={item.status} />
     case 'approval':
       if (item.ask && item.approvalId && renderApproval) return renderApproval(item.approvalId)
       return (
@@ -109,4 +105,20 @@ function TimelineEntry({ item, renderApproval, meUserId }: { item: TimelineItem;
         </p>
       )
   }
+}
+
+/** ToolLine is one tool call on one line; a long title (a raw shell line with a full URL) opens in full on click. */
+function ToolLine({ title, status }: { title: string; status?: string }) {
+  const long = title.length > 80 || title.includes('\n')
+  const line = title.split('\n')[0]
+  const short = long ? `${line.slice(0, 80)}…` : line
+  return (
+    <details className="text-muted-foreground font-mono text-xs">
+      <summary className={long ? 'cursor-pointer' : 'list-none'}>
+        Tool: {short}
+        {status && ` (${status})`}
+      </summary>
+      {long && <pre className="mt-1 break-all whitespace-pre-wrap">{title}</pre>}
+    </details>
+  )
 }

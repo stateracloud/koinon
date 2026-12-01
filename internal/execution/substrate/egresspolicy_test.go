@@ -211,7 +211,7 @@ var _ = Describe("the actor egress policy", func() {
 // the template, so a change never replaces the sandbox.
 var _ = Describe("the egress listener in the actor egress policy", func() {
 	const gw, gwPort, egressPort = fakeate.GatewayHost, fakeate.GatewayPort, fakeate.EgressPort
-	grant := execution.GatewayAccess{CodeHostEgress: true}
+	grant := execution.GatewayAccess{EgressListener: true}
 	noGrant := execution.GatewayAccess{}
 
 	It("gives an actor without a code-host grant no route to the egress listener", func(ctx SpecContext) {

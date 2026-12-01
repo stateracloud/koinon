@@ -22,6 +22,8 @@ function api(role = 'ORG_ROLE_OWNER') {
       }),
       'koinon.connection.v1alpha1.ConnectionService/ListConnections': () => ({ connections: [] }),
       'koinon.agent.v1alpha1.AgentService/GetAgent': () => ({ agent: { id: 'a-1', orgId: org, displayName: 'Helper', status: 'ACTIVE', latestVersion: 1, activeVersion: 1 } }),
+      'koinon.task.v1alpha1.TaskService/ListTasks': () => ({ tasks: [] }),
+      'koinon.agent.v1alpha1.AgentService/GetAgentModel': () => ({ setting: '', versionModel: 'vendor/b-model', effective: 'vendor/b-model', source: 'MODEL_SOURCE_VERSION', available: [] }),
       ...mcp.unary,
     },
     stream: {},
@@ -133,7 +135,7 @@ test('owner connects a remote server and lands on its page', async ({ page }) =>
 test('owner edits the agent allowlist', async ({ page }) => {
   const { handlers, seen } = api()
   await mockApi(page, handlers)
-  await page.goto('/agents/a-1')
+  await page.goto('/agents/a-1?tab=access')
   const section = page.getByRole('region', { name: 'MCP servers' })
   await expect(section.getByText(/issues is unhealthy/)).toBeVisible()
   await section.getByRole('checkbox', { name: /Allow docs/ }).check()
@@ -152,13 +154,13 @@ test('a member does not see the MCP servers link or the allowlist', async ({ pag
   await page.goto('/servers')
   await expect(page.getByRole('alert')).toContainText('Only org admins and owners can manage remote MCP servers.')
   await expect(page.getByRole('link', { name: 'MCP servers' })).toHaveCount(0)
-  await page.goto('/agents/a-1')
+  await page.goto('/agents/a-1?tab=access')
   await expect(page.getByRole('heading', { name: 'Helper' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'MCP servers' })).toHaveCount(0)
 })
 
 // WCAG 1.4.10 Reflow (AA): at 320 CSS px wide there is no horizontal scrolling and axe still passes.
-for (const path of ['/mcp-servers', '/mcp-servers/s-docs', '/mcp-servers/new', '/agents/a-1']) {
+for (const path of ['/mcp-servers', '/mcp-servers/s-docs', '/mcp-servers/new', '/agents/a-1?tab=access']) {
   test(`${path} reflows at 320px`, async ({ page }) => {
     const { handlers } = api()
     await mockApi(page, handlers)

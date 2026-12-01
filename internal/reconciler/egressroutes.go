@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/stateracloud/koinon/internal/agentconfig"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
-	harnessdesc "github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/reconciler/gatewayplan"
 )
 
@@ -73,13 +71,6 @@ func EgressRoutes(ref gateway.AgentRef, forge []execution.Endpoint, registry boo
 // routes. It is a name, never a value; #1086 part C resolves it in the gateway.
 func CodeHostCredentialName(ref gateway.AgentRef) string {
 	return "org/" + ref.Org + "/agent/" + ref.Name + "/codehost"
-}
-
-// PluginInstallsOn reports whether cfg turns plugin installs on for a harness that has the option.
-// It is the condition of the plugin installs option.
-
-func PluginInstallsOn(cfg agentconfig.Config, harness string) bool {
-	return cfg.Harness.PluginInstalls && harnessdesc.SupportsPluginInstalls(harness)
 }
 
 func npmEndpoints() []execution.Endpoint {
@@ -187,7 +178,7 @@ func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.R
 	if hasRead {
 		forge = read.Endpoints
 	}
-	routes, err = EgressRoutes(ref, forge, PluginInstallsOn(w.cfg, w.agent.Harness))
+	routes, err = EgressRoutes(ref, forge, w.cfg.PluginInstallsOn(w.agent.Harness))
 	if err != nil {
 		return nil, nil, nil, fail("the agent's forge routes", err)
 	}

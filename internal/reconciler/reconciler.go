@@ -739,6 +739,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	}
 	r.m.PassErrors.WithLabelValues(errKindMCP).Add(float64(len(mcpErrs)))
 	errs = append(errs, mcpErrs...)
+	r.recordMCPNotServed(ctx, mcpServed.notServed)
 
 	// The gateway side is decided by the plan (internal/reconciler/gatewayplan): one state for every
 	// agent, keys of archived agents revoked by omission. The reconciler loads its inputs and runs its
@@ -1604,10 +1605,12 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 	// before this pass creates or starts the sandbox, and the driver applies it in place: a changed grant
 	// never replaces the sandbox, and a removed one takes the listener away at once (within the data plane's
 	// policy cache TTL). It is not in spec or
-	// hash for that reason. An agent with environment routes (ADR 0129: an approved host, a preset or "*")
-	// needs the listener too: its package managers and its HTTP clients reach those hosts through it. A
-	// revoked entry takes the route away in the gateway at once, and the listener with the last one.
-	access := execution.GatewayAccess{CodeHostEgress: (hasRead || w.environmentRoutes) && r.cfg.Egress != nil}
+	// hash for that reason. Two more cases need the listener without a code-host grant: an agent with
+	// environment routes (ADR 0129: an approved host, a preset or "*"), whose package managers and HTTP clients
+	// reach those hosts through it (a revoked entry takes the route away in the gateway at once, and the
+	// listener with the last one), and the registry route of an agent with plugin installs (issue #1086), which
+	// npm reaches through it.
+	access := execution.GatewayAccess{EgressListener: (hasRead || w.environmentRoutes || w.cfg.PluginInstallsOn(w.agent.Harness)) && r.cfg.Egress != nil}
 	if s := execution.GatewayAccessSetterOf(r.backend); s != nil {
 		if err := s.SetGatewayAccess(ctx, ws, names.Sandbox, access); err != nil {
 			return err

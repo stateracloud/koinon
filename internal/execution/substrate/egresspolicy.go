@@ -21,7 +21,7 @@ import (
 // matches: atenet-egress refuses the connection and its DNS relay answers NXDOMAIN. The driver writes one policy
 // per actor that allows cleartext HTTP to the Koinon gateway and nothing else: the model and MCP listeners for
 // every actor (Config.GatewayRoutes), and the egress listener (Config.CodeHostEgressRoute) only for an actor whose
-// gateway access has CodeHostEgress, which the reconciler gives an agent with a code-host grant
+// gateway access has EgressListener, which the reconciler gives an agent with a code-host grant
 // (SetGatewayAccess). The policy holds no org host and no credential; the gateway does the per-actor checks again
 // (ADR 0097). Every gateway rule carries the replace_headers effect of issues #1386 and #1489: Substrate puts a JWT
 // for the actor, minted for the audience of that one listener, in the listener's header, so the guest holds no
@@ -51,6 +51,12 @@ type GatewayRoute struct {
 	// Audience is the one audience of the JWT: the listener's own (issue #1489), so a token for one listener is
 	// refused on every other listener.
 	Audience string
+	// AlsoAuthorization makes Substrate replace a request's Authorization header with "Bearer <JWT>" too (the
+	// same audience). It is for a listener whose clients cannot set a header of their own: npm sends the
+	// placeholder as its bearer token, and pip and uv send it as the password of the index URL (HTTP basic).
+	// Substrate replaces the header whatever its scheme and value. It must not be set on a route whose Header
+	// is Authorization.
+	AlsoAuthorization bool
 }
 
 // ModelRoute is koinon-gateway's model listener at host:port.
@@ -63,10 +69,12 @@ func MCPRoute(host string, port uint32) GatewayRoute {
 	return GatewayRoute{Host: host, Port: port, Header: AuthorizationHeader, Prefix: BearerPrefix, Audience: AudienceMCP}
 }
 
-// EgressRoute is koinon-gateway's egress listener at host:port. It keeps the Koinon-Actor-Token header: the
-// guest's git and HTTP clients set Authorization for the upstream host themselves.
+// EgressRoute is koinon-gateway's egress listener at host:port. The JWT goes in the Koinon-Actor-Token header
+// (git's http.extraHeader, curl -H) and, for clients that cannot set a header, in Authorization (npm's
+// _authToken, the password of a pip or uv index URL; issue #1086). The guest never holds the credential of the
+// upstream host: the gateway removes the guest's Authorization before it sends the request on.
 func EgressRoute(host string, port uint32) GatewayRoute {
-	return GatewayRoute{Host: host, Port: port, Header: ActorTokenHeader, Audience: AudienceEgress}
+	return GatewayRoute{Host: host, Port: port, Header: ActorTokenHeader, Audience: AudienceEgress, AlsoAuthorization: true}
 }
 
 // sameListener reports whether r and o are the same host and port.
@@ -100,6 +108,9 @@ func ValidateGatewayRoutes(routes []GatewayRoute, egress *GatewayRoute) error {
 		}
 		if r.Header == "" {
 			return fmt.Errorf("gateway route %s: no actor token header", r)
+		}
+		if r.AlsoAuthorization && strings.EqualFold(r.Header, AuthorizationHeader) {
+			return fmt.Errorf("gateway route %s: Authorization is already its header", r)
 		}
 		if !slices.Contains(listenerAudiences, r.Audience) {
 			return fmt.Errorf("gateway route %s: audience %q is not a gateway listener audience", r, r.Audience)
@@ -162,14 +173,14 @@ var listenerAudiences = []string{AudienceModel, AudienceMCP, AudienceEgress}
 // actorTokenEffects is the effect of the rule of route r: Substrate replaces r's header with a JWT that it signs for
 // the actor that sent the request, for r's audience only. The guest holds no token, only a public placeholder.
 func actorTokenEffects(r GatewayRoute) *ateapiv1.HttpRuleEffects {
-	return &ateapiv1.HttpRuleEffects{ReplaceHeaders: []*ateapiv1.CredentialHeader{{
-		Header: r.Header,
-		Prefix: r.Prefix,
-		ActorJwt: &ateapiv1.ActorJwtSource{
-			Audiences:         []string{r.Audience},
-			ExpirationSeconds: ActorTokenLifetimeSeconds,
-		},
-	}}}
+	source := func() *ateapiv1.ActorJwtSource {
+		return &ateapiv1.ActorJwtSource{Audiences: []string{r.Audience}, ExpirationSeconds: ActorTokenLifetimeSeconds}
+	}
+	headers := []*ateapiv1.CredentialHeader{{Header: r.Header, Prefix: r.Prefix, ActorJwt: source()}}
+	if r.AlsoAuthorization {
+		headers = append(headers, &ateapiv1.CredentialHeader{Header: AuthorizationHeader, Prefix: BearerPrefix, ActorJwt: source()})
+	}
+	return &ateapiv1.HttpRuleEffects{ReplaceHeaders: headers}
 }
 
 // policyRoutes are the routes of one actor's policy: the routes of every actor, and egress when it is set.
@@ -294,9 +305,9 @@ func (d *Driver) accessOf(k key) execution.GatewayAccess {
 }
 
 // egressRoute is the egress listener route of the actor's policy: the install's one when the access has
-// CodeHostEgress, else nil.
+// EgressListener, else nil.
 func (d *Driver) egressRoute(k key) *GatewayRoute {
-	if d.cfg.CodeHostEgressRoute != nil && d.accessOf(k).CodeHostEgress {
+	if d.cfg.CodeHostEgressRoute != nil && d.accessOf(k).EgressListener {
 		return d.cfg.CodeHostEgressRoute
 	}
 	return nil

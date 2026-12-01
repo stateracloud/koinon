@@ -42,6 +42,7 @@ function api() {
         memberships: [{ orgId: org, orgSlug: 'default', orgDisplayName: 'Default', role: 'ORG_ROLE_OWNER' }],
       }),
       'koinon.connection.v1alpha1.ConnectionService/ListConnections': () => ({ connections: [] }),
+      'koinon.task.v1alpha1.TaskService/ListTasks': () => ({ tasks: [] }),
       'koinon.budget.v1alpha1.BudgetService/ListNotifications': () => ({ notifications: [] }),
       'koinon.mcpserver.v1alpha1.McpServerService/GetAgentServers': () => ({ servers: [] }),
       'koinon.mcpserver.v1alpha1.McpServerService/ListServers': () => ({ servers: [] }),
@@ -72,7 +73,7 @@ for (const vp of [
     test('agent page: pick the person a trigger asks and see it in the list', async ({ page }) => {
       const { handlers, seen } = api()
       await mockApi(page, handlers)
-      await page.goto(`/agents/${agentId}`)
+      await page.goto(`/agents/${agentId}?tab=settings`)
 
       const section = page.getByRole('region', { name: 'Triggers' })
       await expect(section).toContainText("asks the org's admins")

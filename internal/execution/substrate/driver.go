@@ -144,7 +144,7 @@ type Config struct {
 	// with [execution.ErrFailedPrecondition]. Check them with [ValidateGatewayRoutes].
 	GatewayRoutes []GatewayRoute
 	// CodeHostEgressRoute is the gateway's egress listener, or nil when the install has none. Only an
-	// actor whose [execution.GatewayAccess] has CodeHostEgress gets it in its policy
+	// actor whose [execution.GatewayAccess] has EgressListener gets it in its policy
 	// ([Driver.SetGatewayAccess]). It must not be one of GatewayRoutes: then every actor would reach
 	// it. Check it with [ValidateGatewayRoutes].
 	CodeHostEgressRoute *GatewayRoute

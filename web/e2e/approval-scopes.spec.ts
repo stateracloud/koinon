@@ -75,6 +75,8 @@ test('approve a pull request for this agent until a date, see it on the agent pa
         return { scope: { id: 'sc-1' } }
       },
       'koinon.connection.v1alpha1.ConnectionService/ListConnections': () => ({ connections: [] }),
+      'koinon.task.v1alpha1.TaskService/ListTasks': () => ({ tasks: [] }),
+      'koinon.agent.v1alpha1.AgentService/GetAgentModel': () => ({ setting: '', versionModel: 'vendor/b-model', effective: 'vendor/b-model', source: 'MODEL_SOURCE_VERSION', available: [] }),
       'koinon.agent.v1alpha1.AgentService/GetAgent': () => ({
         agent: { id: 'a-1', orgId: org, displayName: 'LCM agent', status: 'AGENT_STATUS_ACTIVE', harness: 'opencode', latestVersion: 1, activeVersion: 1 },
       }),
@@ -100,7 +102,7 @@ test('approve a pull request for this agent until a date, see it on the agent pa
   expect(approves[0]).toMatchObject({ approvalId: 'ap-1', argsSha256: sha, scope: 'SCOPE_KIND_AGENT' })
   expect(typeof (approves[0].scopeUntil as string)).toBe('string')
 
-  await page.goto('/agents/a-1')
+  await page.goto('/agents/a-1?tab=access')
   const section = page.getByRole('region', { name: 'Scoped approvals' })
   const row = section.getByTestId('approval-scope')
   await expect(row).toContainText('create_pull_request on acme/widgets')

@@ -62,10 +62,10 @@ describe('old URLs', () => {
 })
 
 describe('the org sidebar', () => {
-  it('shows a member Overview, Inbox and Connections, and no settings or console', async () => {
+  it('shows a member Overview, Inbox, Agents and Connections, and no settings or console', async () => {
     renderApp(transport({ role: OrgRole.MEMBER }), '/inbox')
     const main = await screen.findByRole('navigation', { name: 'Main' })
-    expect(linkNames(main)).toEqual(['Overview', 'Inbox', 'Connections'])
+    expect(linkNames(main)).toEqual(['Overview', 'Inbox', 'Agents', 'Teams', 'Skills', 'Connections'])
     expect(screen.queryByRole('navigation', { name: 'Settings' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Platform console' })).not.toBeInTheDocument()
   })
@@ -73,7 +73,7 @@ describe('the org sidebar', () => {
   it('shows an admin the Settings group in the order of ADR 0126', async () => {
     renderApp(transport({ role: OrgRole.ADMIN }), '/inbox')
     const settings = await screen.findByRole('navigation', { name: 'Settings' })
-    expect(linkNames(settings)).toEqual(['Org settings', 'Providers', 'MCP servers', 'Prices', 'Budgets', 'Observability', 'API tokens'])
+    expect(linkNames(settings)).toEqual(['Org settings', 'Providers', 'MCP servers', 'Data safety', 'Prices', 'Budgets', 'Observability', 'API tokens'])
     expect(within(settings).getByRole('link', { name: 'MCP servers' })).toHaveAttribute('href', '/mcp-servers')
     expect(within(settings).getByRole('link', { name: 'Org settings' })).toHaveAttribute('href', '/settings/org')
     expect(screen.queryByRole('link', { name: 'Platform console' })).not.toBeInTheDocument()

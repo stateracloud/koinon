@@ -3,6 +3,8 @@
 package apiassembly
 
 import (
+	"context"
+	"net/netip"
 	"time"
 
 	"github.com/stateracloud/koinon/internal/agentenv"
@@ -21,6 +23,9 @@ type Settings struct {
 	SandboxResources sandboxres.Policy
 	// EgressAllowedHosts are the internal hosts that providers and MCP servers may name.
 	EgressAllowedHosts []string
+	// Resolver looks names up for the egress policy. Empty is the system resolver; a test sets it so a spec does not
+	// depend on real DNS.
+	Resolver func(ctx context.Context, host string) ([]netip.Addr, error)
 	// ClusterDomain is the cluster's DNS domain (the chart value clusterDomain). The connector URL check reads it
 	// to know which full Service name a sandbox guest resolves (#1054). Empty means catalog.DefaultClusterDomain.
 	ClusterDomain string

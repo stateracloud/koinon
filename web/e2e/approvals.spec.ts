@@ -190,7 +190,8 @@ test('connect GitHub, create and activate an agent, then approve its pull reques
 
   // 1. Connect GitHub through the setup guide.
   await page.goto('/connections')
-  await page.getByRole('link', { name: 'Connect GitHub' }).click()
+  await page.getByRole('button', { name: 'Add connection' }).click()
+  await page.getByRole('link', { name: 'Add GitHub' }).click()
   await expect(page.getByRole('heading', { name: '2. Generate a private key' })).toBeVisible()
   await page.getByLabel('Name', { exact: true }).fill('Acme GitHub')
   await page.getByLabel('App ID').fill('12')
@@ -198,6 +199,8 @@ test('connect GitHub, create and activate an agent, then approve its pull reques
   await page.getByLabel('Private key', { exact: true }).fill(pem)
   await page.getByRole('button', { name: 'Create and test connection' }).click()
   await expect(page.getByRole('heading', { name: 'Acme GitHub' })).toBeVisible()
+  // Passed checks fold into one line (the rc.35 UI pass); open it to read them.
+  await page.getByText(/All \d+ checks passed|The check passed/).click()
   await expect(page.getByRole('list', { name: 'Checks for Test the connection' })).toContainText('token minted')
   expect(created[0]).toMatchObject({ appId: '12', installationId: '34', privateKey: pem, test: true })
   await expect(page.locator('body')).not.toContainText('E2E-ONLY-NOT-A-KEY')
@@ -234,7 +237,7 @@ test('connect GitHub, create and activate an agent, then approve its pull reques
   await expect(files.getByRole('note')).toContainText('GitHub answered 502')
 
   // 4. The inbox lists it; approve from the standalone view.
-  await page.getByRole('link', { name: '← Inbox' }).click()
+  await page.getByRole('button', { name: '← Back' }).click()
   const waiting = page.getByRole('list', { name: 'Waiting on you' })
   await waiting.getByRole('link', { name: 'Review create_pull_request on acme/widgets' }).click()
   await expect(page.getByRole('heading', { name: 'Approval request' })).toBeVisible()

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/money"
 	"github.com/stateracloud/koinon/templates"
 )
@@ -110,6 +111,14 @@ func (c Config) QuestionTimers() (reminder, expiry time.Duration) {
 // and web research goes through an MCP tool the gateway runs), so it is false for every version;
 // a grant type that opens the web adds its case here.
 func (c Config) WebEgress() bool { return false }
+
+// PluginInstallsOn reports whether this version turns plugin installs on for the harness named
+// harnessName: the template sets harness.pluginInstalls and the harness has the option. It is the
+// one predicate behind the npm registry: the reconciler writes the gateway's registry route and
+// grants the egress listener for it, and koinon-agentd writes npm's configuration (issue #1086).
+func (c Config) PluginInstallsOn(harnessName string) bool {
+	return c.Harness.PluginInstalls && harness.SupportsPluginInstalls(harnessName)
+}
 
 // IsEphemeral reports whether the agent version with config c is ephemeral. It is the one
 // predicate behind every ephemeral special case: the reconciler's sandbox-per-task lifecycle and

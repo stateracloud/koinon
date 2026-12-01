@@ -85,7 +85,7 @@ describe('Inbox home', () => {
     expect(screen.getByRole('tab', { name: 'Blocked on you 2' })).toHaveAttribute('aria-selected', 'true')
     // Each blocked row has the state badge, the agent's avatar and name, and its age.
     for (const r of rows) {
-      expect(within(r).getByTestId('status-badge')).toHaveTextContent('Blocked on you')
+      expect(within(r).getByTestId('status-badge')).toHaveTextContent('Waiting on you')
       expect(within(r).getByTestId('agent-avatar')).toHaveAttribute('aria-hidden', 'true')
       expect(within(r).getByText(/^waiting /)).toBeInTheDocument()
     }
@@ -192,7 +192,7 @@ describe('Inbox tabs', () => {
     expect(rows.map((r) => r.dataset.state).sort()).toEqual(['INPUT_REQUIRED', 'INPUT_REQUIRED', 'SUBMITTED', 'WORKING'])
     expect(titlesIn('Open tasks').sort()).toEqual(['Review Fix the login bug', 'Review Triage issues', 'Review Which branch?', 'Review Write release notes'])
     const triage = rows.find((r) => r.dataset.state === 'SUBMITTED')!
-    expect(within(triage).getByTestId('status-badge')).toHaveTextContent('Submitted')
+    expect(within(triage).getByTestId('status-badge')).toHaveTextContent('Starting')
     expect(within(triage).getByTestId('agent-avatar')).toHaveTextContent('D')
     expect(within(triage).getByText(/^Docs writer/)).toBeInTheDocument()
     expect(within(triage).getByRole('link', { name: 'Review Triage issues' })).toHaveAttribute('href', '/tasks/t-3')
@@ -207,8 +207,8 @@ describe('Inbox tabs', () => {
     const badge = (title: string) => within(rows.find((r) => within(r).queryByText(title))!).getByTestId('status-badge')
     expect(badge('Waits on Sam')).toHaveTextContent('Input required')
     expect(badge('Waits on Sam')).toHaveAttribute('data-tone', 'attention')
-    expect(badge('Fix the login bug')).toHaveTextContent('Blocked on you')
-    expect(badge('Which branch?')).toHaveTextContent('Blocked on you')
+    expect(badge('Fix the login bug')).toHaveTextContent('Waiting on you')
+    expect(badge('Which branch?')).toHaveTextContent('Waiting on you')
   })
 
   it('writes the tab to the URL and removes it for Blocked on you', async () => {
@@ -246,7 +246,7 @@ describe('Inbox tabs', () => {
   it('has a legend with every task state as text', async () => {
     renderApp(transport(), '/inbox')
     const legend = await screen.findByRole('list', { name: 'State legend' })
-    expect(within(legend).getAllByTestId('status-badge').map((b) => b.textContent)).toEqual(['Submitted', 'Working', 'Blocked on you', 'Completed', 'Failed', 'Canceled'])
+    expect(within(legend).getAllByTestId('status-badge').map((b) => b.textContent)).toEqual(['Starting', 'Working', 'Waiting on you', 'Completed', 'Failed', 'Canceled'])
   })
 
   it('says so when a task tab is empty', async () => {

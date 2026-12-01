@@ -129,6 +129,27 @@ and the pin. The image sets its own title, vendor, description and licenses labe
 licenses label points to the notices in `/usr/share/doc/koinon-tools`. See
 [0015](0015-agent-environment-and-browser.md).
 
+## Amendment (2026-11-30)
+
+A harness build does not call `snapshot.ubuntu.com` any more (#1578). The apt layer that the 2026-11-20 amendment
+describes is built once into a base image, `ghcr.io/stateracloud/koinon/harness-base`, from
+`harnesses/base/Dockerfile`. A second target, `harness-base-fetch`, adds `curl` for the download stages. The
+`harness-base` workflow builds them only when `UBUNTU_SNAPSHOT` or another input of the base changes. The workflow
+signs each digest with cosign (keyless, from `main`). The harness `Dockerfile` has no apt step: it starts `FROM` the
+digest in `ARG BASE` (and `ARG FETCH_BASE`), and `ARG BASE_SNAPSHOT` must equal the snapshot of the base, which the
+build checks. The base is the only place that holds the `name=version` pins and the `ca-bootstrap` stage, and its
+`UBUNTU_SNAPSHOT` is the source of the snapshot ID. The harness `Dockerfile` repeats the ID and the sha256 of the base
+file (`BASE_SNAPSHOT`, `BASE_SOURCE`) only to check the base against them. `hack/ubuntu-snapshot-bump.sh` edits `harnesses/base/Dockerfile`. A build with no network to
+`*.ubuntu.com` now passes. The gain: the harness build no longer fails when the snapshot service fails, and a
+reviewer can verify the base with `cosign verify` and its digest. A snapshot bump publishes first: the `ubuntu-snapshot`
+workflow does not open a pull request that changes the base alone. It starts the `harness-base` workflow on `main` with
+the new snapshot as an input. That workflow applies the bump on its runner, builds and signs the base from `main`
+(the signature identity stays `refs/heads/main` only), and then opens one pull request that carries the bump and the
+new digests together. So `harness-apt-base.sh check --strict` passes on that pull request and no gate is waived. The
+cost: a security update goes through a publish before review, and the image registry becomes a build input. The base must pass the age
+check of [0079](0079-dependency-cooldown.md): its Ubuntu base image and its snapshot ID are checked, and its own
+timestamps are the snapshot date.
+
 ## Links
 
 - [0016 Execution backend and agentd](0016-harness-and-deployment.md), [0029 Run-level resume](0029-run-level-resume.md)

@@ -15,7 +15,8 @@ import { useDirectMessage } from '@/hooks/use-direct-message'
 import { useTaskConversation } from '@/hooks/use-task-conversation'
 import { describeError } from '@/lib/api-error'
 import { isReplyThread, noDirectMessagesText, takesDirectMessages } from '@/lib/direct-message'
-import { isEnded, runFinished, runStateLabel } from '@/lib/labels'
+import { activeRunLabel } from '@/lib/agent-status'
+import { isEnded, runFinished } from '@/lib/labels'
 
 export type ChatPanelProps = {
   orgId: string
@@ -98,7 +99,7 @@ function Conversation({ orgId, task, agentName, agent, canEdit }: { orgId: strin
         <p role="status">Loading the thread…</p>
       ) : (
         <>
-          <RunStatus runs={active.map((r) => ({ id: r.id, state: runStateLabel(r.state), watch: watches[r.id] }))} />
+          <RunStatus runs={active.map((r) => ({ id: r.id, state: activeRunLabel(r.state), watch: watches[r.id] }))} />
           <Timeline items={items} meUserId={who.data?.user?.id} renderApproval={(id) => <ApprovalView approvalId={id} showPermalink />} />
         </>
       )}

@@ -60,6 +60,17 @@ const issues = create(ServerSchema, {
   healthCheckedAt: checked,
   gatewayTarget: 'default-issues',
 })
+const unserved = create(ServerSchema, {
+  id: 's-typo',
+  name: 'typo',
+  url: 'https://mcp.exmaple.com/mcp',
+  transport: 'streamable-http',
+  source: 'ui',
+  health: Health.UNHEALTHY,
+  healthReason: 'Not served: the url\'s host "mcp.exmaple.com" does not exist: the DNS lookup found no such name. Check the spelling of the host',
+  healthCheckedAt: checked,
+  gatewayTarget: 'default-typo',
+})
 const managed = create(ServerSchema, {
   id: 's-sec',
   name: 'wiki',
@@ -281,6 +292,15 @@ describe('Servers page', () => {
     expect(d.getByText('default-docs')).toBeInTheDocument()
     expect(d.getByText(/public roots/)).toBeInTheDocument()
     expect(d.getByRole('button', { name: 'Edit server docs' })).toBeInTheDocument()
+  })
+
+  it('says why a server was left out of the gateway, in place of "Unhealthy" (#1594)', async () => {
+    setup({ path: '/mcp-servers/s-typo', extraServers: [unserved] })
+    const i = await serverPage('typo')
+    expect(i.getByText('Not served', { selector: '[data-slot=badge]' })).toBeInTheDocument()
+    expect(i.queryByText('Unhealthy', { selector: '[data-slot=badge]' })).not.toBeInTheDocument()
+    expect(i.getByText(/does not exist: the DNS lookup found no such name/)).toBeInTheDocument()
+    expect(i.getByText(/Koinon checks again on every pass/)).toBeInTheDocument()
   })
 
   it('says why an unhealthy server has no tools for agents', async () => {
@@ -609,6 +629,31 @@ describe('Servers page', () => {
     await waitFor(() => expect(calls.deletes).toEqual([expect.objectContaining({ serverId: 's-docs' })]))
   })
 
+  it('does not ask for the tool list of a server after it deleted the server (#1594)', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete server docs' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete server' }))
+    await waitFor(() => expect(calls.deletes).toHaveLength(1))
+    const asked = calls.listed
+    await new Promise((r) => setTimeout(r, 100))
+    expect(calls.listed).toBe(asked)
+  })
+
+  it('shows the probe state, and a "Check now" button that is off until an API exists (#1594)', async () => {
+    setup({ path: '/mcp-servers/s-sec' })
+    const i = await serverPage('wiki')
+    const check = i.getByRole('region', { name: 'Connection check' })
+    expect(within(check).getByText(/Not checked yet/)).toBeInTheDocument()
+    expect(within(check).getByRole('button', { name: 'Check now' })).toBeDisabled()
+    expect(within(check).getByText(/Coming soon/)).toBeInTheDocument()
+  })
+
+  it('names the failed check of an unhealthy server in the connection check', async () => {
+    setup({ path: '/mcp-servers/s-issues' })
+    const i = await serverPage('issues')
+    expect(within(i.getByRole('region', { name: 'Connection check' })).getByText(/the last check failed/)).toBeInTheDocument()
+  })
+
   it('refuses members without asking the API', async () => {
     const calls = setup({ role: OrgRole.MEMBER })
     expect(await screen.findByRole('alert')).toHaveTextContent('Only org admins and owners can manage remote MCP servers.')
@@ -619,7 +664,7 @@ describe('Servers page', () => {
 
 describe('Agent MCP allowlist', () => {
   it('saves the whole server by default and a limited list of tools when asked', async () => {
-    const calls = setup({ path: '/agents/a-1' })
+    const calls = setup({ path: '/agents/a-1?tab=access' })
     const list = await screen.findByRole('list', { name: 'MCP servers of this agent' })
     expect(screen.getByText(/Ask means a human approves each call/)).toBeInTheDocument()
     expect(within(list).getByText(/issues is unhealthy/)).toBeInTheDocument()
@@ -640,7 +685,7 @@ describe('Agent MCP allowlist', () => {
   })
 
   it('starts from the saved allowances', async () => {
-    setup({ path: '/agents/a-1', allowed: [{ serverId: 's-docs', tools: ['search'] }] })
+    setup({ path: '/agents/a-1?tab=access', allowed: [{ serverId: 's-docs', tools: ['search'] }] })
     const list = await screen.findByRole('list', { name: 'MCP servers of this agent' })
     await waitFor(() => expect(within(list).getByRole('checkbox', { name: /Allow docs/ })).toBeChecked())
     expect(within(list).getByRole('checkbox', { name: 'Limit to some tools' })).toBeChecked()
@@ -649,7 +694,7 @@ describe('Agent MCP allowlist', () => {
   })
 
   it('is not shown to members', async () => {
-    setup({ path: '/agents/a-1', role: OrgRole.MEMBER })
+    setup({ path: '/agents/a-1?tab=access', role: OrgRole.MEMBER })
     await screen.findByRole('heading', { name: 'Helper' })
     expect(screen.queryByText('MCP servers')).not.toBeInTheDocument()
   })

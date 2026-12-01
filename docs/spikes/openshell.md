@@ -1,5 +1,7 @@
 # Spike: OpenShell, Agent Sandbox and agentgateway on the maintainer cluster
 
+> History: this spike records the first execution driver (OpenShell on Agent Sandbox). #1094 removed that driver; Agent Substrate (ADR 0119) replaced it. Kept as a record only.
+
 - Status: Complete (run complete, steps 1–8, re-runs and gap checks on 2026-10-21); ADR 0048 proposed; teardown pending;
   results in `hack/spike/results/`)
 - Date: 2026-10-21

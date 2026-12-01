@@ -73,7 +73,7 @@ function PlatformPrices() {
       {priceSettings && (
         <p className="text-muted-foreground text-sm" role="group" aria-label="Refresh setting">
           Scheduled refresh: {priceSettings.mode}
-          {priceSettings.mode !== 'off' && `, every ${priceSettings.interval}`}; auto-apply up to {priceSettings.maxChangePercent}% and {priceSettings.maxAutoPerDay} a day. Set by the install’s Helm values.
+          {priceSettings.mode !== 'off' && `, every ${priceSettings.interval}`}; auto-apply up to {priceSettings.maxChangePercent}% and {priceSettings.maxAutoPerDay} a day. Set by the operator of this install.
           {!priceSettings.recorded && ' (Defaults: koinon-api has not recorded a setting yet.)'}
         </p>
       )}

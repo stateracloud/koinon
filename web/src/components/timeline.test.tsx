@@ -57,3 +57,21 @@ describe('Timeline messages from a person without a Koinon account (ADR 0130)', 
     expect(screen.getByRole('article')).toHaveTextContent('Teams user 29:abc')
   })
 })
+
+describe('Timeline agent text and tool lines', () => {
+  it('renders an agent reply as Markdown and a user message as plain text', () => {
+    const agent: TimelineItem = { key: 'a', at: 1000, type: 'agent-text', runId: 'r-1', thought: false, text: 'It is **done**.\n\n- one\n- two' }
+    const user: TimelineItem = { key: 'u', at: 1000, type: 'message', actor: ActorKind.USER, actorUserId: 'u-1', actorName: '', text: 'keep **this** as typed' }
+    render(<Timeline meUserId="u-1" items={[agent, user]} />)
+    expect(screen.getByText('done').tagName).toBe('STRONG')
+    expect(screen.getAllByRole('listitem')).toHaveLength(4)
+    expect(screen.getByText('keep **this** as typed')).toBeInTheDocument()
+  })
+
+  it('shows a long tool call on one line that opens in full', () => {
+    const title = `git clone https://git.example.test/${'x'.repeat(120)}`
+    render(<Timeline items={[{ key: 't', at: 1000, type: 'tool', title, status: 'completed' } as TimelineItem]} />)
+    expect(screen.getByText(/^Tool: git clone/)).toHaveTextContent('…')
+    expect(screen.getByText(title)).toBeInTheDocument()
+  })
+})

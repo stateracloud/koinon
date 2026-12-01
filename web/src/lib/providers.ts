@@ -104,6 +104,11 @@ export function formatTime(ts: Timestamp | undefined, none = 'Never'): string {
   return ts ? timestampDate(ts).toLocaleString() : none
 }
 
+/** formatDay is a date with no time, one format on every page that shows one: "2 Nov 2026" (#1594). */
+export function formatDay(ts: Timestamp | undefined, none = 'Never'): string {
+  return ts ? timestampDate(ts).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : none
+}
+
 /** createdByLabel names who made a token and, for a token made by a token, which one. */
 export function createdByLabel(t: Token, all: readonly Token[]): string {
   const who = t.createdByName || 'unknown user'

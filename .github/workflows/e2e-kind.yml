@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# E1 quickstart e2e on kind (plan item E1): test/e2e/run.sh on a GitHub-hosted runner (ubuntu-24.04: its kernel has
-# Landlock, which the OpenShell sandbox supervisor requires, old issue 159). It calls no external service besides image and manifest
+# E1 quickstart e2e on kind (plan item E1): test/e2e/run.sh on a GitHub-hosted runner (ubuntu-24.04). It calls no external service besides image and manifest
 # downloads: the model is the fake model server and GitHub is the fake GitHub, both in the cluster.
 #
 # When it runs (the `decide` job, hack/e2e-decide.sh):
@@ -69,18 +68,13 @@ on:
         options: [go, web, drill]
         default: go
       backup_restore:
-        description: 'Also run the backup-and-restore step (test/e2e/backup-restore.sh, go suite only). The nightly run always does. With driver=substrate: the home restore drill (test/e2e/home_restore_test.go, issue 1090).'
+        description: 'Also run the backup-and-restore steps (go suite only): the database and keys drill (test/e2e/backup-restore.sh), then the home restore drill (test/e2e/home_restore_test.go, issue 1090). The nightly run always does.'
         type: boolean
         default: false
       stories:
         description: 'Also run the run-1 story suite (test/e2e/stories_test.go, go suite only). The nightly run always does; the bisect passes it.'
         type: boolean
         default: false
-      driver:
-        description: 'The execution driver of the quickstart. substrate: the default run (gVisor class, issue 1091). openshell: the old leg, until #1094. Go suite only.'
-        type: choice
-        options: [substrate, openshell]
-        default: substrate
       commit:
         description: 'Run on this full commit sha instead of the ref (used by hack/e2e-bisect.sh).'
         type: string
@@ -182,7 +176,7 @@ jobs:
     # (S4, the slow run, about 100 seconds); the stories pass has a 15 minute timeout (about 3 times that). A timeout is `cancelled`, which the bisect does not see, so the limit covers the
     # worst case on the schedule and on a dispatch with stories=true; other runs keep 35. The worst case is about 69 minutes
     # (test/e2e/run.sh: set-up 10, quickstart pass 30, stories pass 15, escape 8, backup 1, tear-down 5), so the limit is 75.
-    # A dispatch with backup_restore=true gets it too: on driver=substrate that step is the home restore drill (#1090, about 15).
+    # A dispatch with backup_restore=true gets it too: that adds the home restore drill (#1090, about 15).
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.stories || inputs.backup_restore) && 75 || 35 }}
     outputs:
       stories_red: ${{ steps.storiesverdict.outputs.red }}
@@ -289,15 +283,6 @@ jobs:
           cat /sys/kernel/security/lsm || true
           docker info --format '{{.ServerVersion}} {{.CgroupVersion}} {{.SecurityOptions}}'
 
-      # The OpenShell sandbox supervisor refuses to start without Landlock ABI v3 (Linux 6.2+).
-      # Fail here, in seconds, rather than as "sandbox not ready" minutes into the quickstart.
-      - name: Kernel has Landlock
-        run: |
-          if ! grep -qw landlock /sys/kernel/security/lsm; then
-            echo "::error::this runner's kernel ($(uname -r)) has no Landlock; OpenShell's sandbox supervisor needs it (old issue 159)"
-            exit 1
-          fi
-
       # No cache and no local action here: this job checks out inputs.commit (an arbitrary commit),
       # so a local action would be that commit's code, and a cache entry it saved would sit in the
       # default branch's cache scope (CodeQL: cache poisoning). The helper retries and checks the sha256.
@@ -347,7 +332,7 @@ jobs:
           restore-keys: harnesses-
 
       # The pull-through caches (test/e2e/kind/registry.sh, #45) keep the third-party images the install pulls
-      # (CloudNativePG, OpenShell, Agent Sandbox, kube-network-policies, agentgateway) in this directory. Restore
+      # (CloudNativePG, Agent Sandbox, kube-network-policies, agentgateway) in this directory. Restore
       # only: main's quickstart job saves it, as for the harness cache above, so a pull request or a dispatch on an
       # arbitrary commit never writes what main reads. A miss still works, the caches pull through from upstream.
       # No restore-keys: the caches never expire blobs (TTL 0), so a new key starts empty and holds only what the
@@ -362,8 +347,6 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/e2e
           SUITE: ${{ inputs.suite || 'go' }}
-          # Substrate is the default driver (#1093). The browser suite has no Substrate leg yet (run.sh refuses it), so SUITE=web stays on OpenShell.
-          E2E_DRIVER: ${{ (inputs.suite || 'go') == 'web' && 'openshell' || inputs.driver || 'substrate' }}
           # The nightly run (and a dispatch that asks) backs up, restores and verifies the install after the
           # driver (ADR 0085 decision 18, #90); pull requests and pushes skip it to keep their run short.
           BACKUP_RESTORE: ${{ (github.event_name == 'schedule' || inputs.backup_restore) && (inputs.suite || 'go') == 'go' && '1' || '0' }}
@@ -380,21 +363,15 @@ jobs:
           # The harness image the step above pulled (the harnesses job pushed it for this harnesses/ tree). Empty after
           # a miss, so images.sh goes straight to the build and does not try the pull again.
           HARNESS_PULL_REPO: ${{ steps.harnesspull.outputs.pulled == 'true' && format('ghcr.io/{0}/harnesses/opencode', github.repository) || '' }}
-          # The escape suite's probe image: pulled when harness-publish pushed this hack/spike/probe tree
-          # (hack/probe-tag.sh), so the run needs no apt mirror (#482). A miss builds it.
-          PROBE_PULL_REPO: ghcr.io/${{ github.repository }}/spike-probe
           # A harness build (the pull missed) imports the restored layer cache and authenticates the
           # Dockerfile's GitHub release downloads with the workflow token as a BuildKit secret.
           HARNESS_CACHE: ${{ runner.temp }}/harness-cache
           KIND_PROXY_CACHE: ${{ runner.temp }}/kind-proxy-cache
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$E2E_DRIVER" == substrate ]]; then
-            make -n test-e2e-kind-substrate >/dev/null 2>&1 || { echo "this ref has no test-e2e-kind-substrate target" >&2; exit 1; }
-            make test-e2e-kind-substrate 2>&1 | tee "$RUNNER_TEMP/e2e.log"
-          else
-            DRIVER=openshell test/e2e/run.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"
-          fi
+          # Agent Substrate is the only driver (#1094), for the go suite and for SUITE=web alike (run.sh reads SUITE).
+          make -n test-e2e-kind-substrate >/dev/null 2>&1 || { echo "this ref has no test-e2e-kind-substrate target" >&2; exit 1; }
+          make test-e2e-kind-substrate 2>&1 | tee "$RUNNER_TEMP/e2e.log"
 
       - name: Story suite verdict
         id: storiesverdict
@@ -427,7 +404,7 @@ jobs:
           kubectl --context "kind-${CLUSTER:-koinon-e1}" get pods -A -o wide || true
           docker stats --no-stream || true
           free -m
-          # Old issue 159: what the runner's kernel offers the OpenShell sandbox supervisor.
+          # What the runner's kernel offers the gVisor sandbox (old issue 159).
           uname -a
           cat /sys/kernel/security/lsm 2>/dev/null; echo
           sysctl kernel.unprivileged_userns_clone user.max_user_namespaces kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true
@@ -657,13 +634,6 @@ jobs:
         with:
           version: v4.3.1
 
-      - name: Kernel has Landlock
-        run: |
-          if ! grep -qw landlock /sys/kernel/security/lsm; then
-            echo "::error::this runner's kernel ($(uname -r)) has no Landlock; OpenShell's sandbox supervisor needs it (old issue 159)"
-            exit 1
-          fi
-
       - name: Download kind and ko (hack/fetch-pinned.sh)
         run: |
           hack/fetch-pinned.sh "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64" "$KIND_SHA256_AMD64" "$RUNNER_TEMP/bin/kind"
@@ -688,7 +658,7 @@ jobs:
         run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin || true
 
       # The pull-through caches (test/e2e/kind/registry.sh, #45) keep the third-party images the install pulls
-      # (CloudNativePG, OpenShell, Agent Sandbox, kube-network-policies, agentgateway) in this directory. Restore
+      # (CloudNativePG, Agent Sandbox, kube-network-policies, agentgateway) in this directory. Restore
       # only: main's quickstart job saves it, as for the harness cache above, so a pull request or a dispatch on an
       # arbitrary commit never writes what main reads. A miss still works, the caches pull through from upstream.
       # No restore-keys: the caches never expire blobs (TTL 0), so a new key starts empty and holds only what the
@@ -705,7 +675,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/drill
           KEEP: "0"
-          DRILL_KEEP_CLUSTER: "1" # the workflow deletes the cluster in its own step, after collecting resource use
+          DRILL_KEEP_CLUSTER: "1" # the workflow deletes both clusters in its own step, after collecting resource use
           HARNESS_PULL_REPO: ghcr.io/${{ github.repository }}/harnesses/opencode
           HARNESS_CACHE: ${{ runner.temp }}/harness-cache
           KIND_PROXY_CACHE: ${{ runner.temp }}/kind-proxy-cache
@@ -728,7 +698,9 @@ jobs:
       - name: Resource use
         if: always()
         run: |
+          # Two clusters: the source's and the restore's (#1558, ADR 0109 amendment of 2026-11-30).
           kubectl --context "kind-${CLUSTER:-koinon-e1}" get pods -A -o wide || true
+          kubectl --context "kind-${CLUSTER_DST:-${CLUSTER:-koinon-e1}-dst}" get pods -A -o wide || true
           docker stats --no-stream || true
           free -m
 
@@ -746,9 +718,11 @@ jobs:
             !${{ runner.temp }}/drill/kubeconfig
           retention-days: 14
 
-      - name: Delete cluster
+      - name: Delete clusters
         if: always()
-        run: test/e2e/kind/down.sh
+        run: |
+          CLUSTER="${CLUSTER:-koinon-e1}" test/e2e/kind/down.sh
+          CLUSTER="${CLUSTER_DST:-${CLUSTER:-koinon-e1}-dst}" test/e2e/kind/down.sh
 
       # Last step, after the cleanup: `job.status` is failure when any step above failed, the drill step's own
       # timeout included. A cancel of the whole run (a person, the concurrency group) is `cancelled`, not red.

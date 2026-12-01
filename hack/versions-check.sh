@@ -8,8 +8,9 @@
 #     (GOLANGCI_LINT_VERSION) in .github/workflows
 #   - the tool table in CONTRIBUTING.md
 #   - mise.toml and mise.lock (ADR 0124): the five lint tools, their versions and linux-x64 checksums
-#   - .ko.yaml (#1224): the default base image of ko is cgr.dev/chainguard/static pinned by digest, and every
-#     baseImageOverrides entry is pinned by digest too (a tag makes each image build ask the registry)
+#   - hack/base-images/Dockerfile (#1224, #1579): the one source of the Go base images, each a digest pin; no
+#     .ko.yaml and no digest in .goreleaser.yaml (a copy would fail every Dependabot update); every `ko build`
+#     script calls ko_base_setup
 # and on a second literal of any versions.env name where a consumer should read the file instead: a
 # `NAME: value` workflow env entry or a `NAME=value` assignment in hack/*.sh or test/e2e/**/*.sh.
 # Also checks the file's own format. Go itself is not here (go.mod is its source).
@@ -178,52 +179,45 @@ if [[ -f mise.toml && -f mise.lock ]]; then
 	done
 fi
 
-# 7. .ko.yaml (#1224): ko's default base image is a digest pin, not the tag `latest`, so one registry fault on a tag
-# lookup cannot fail an image build, and the base only changes in a reviewed commit. The re-pin command is in the file.
-ko=.ko.yaml
-if [[ ! -f $ko ]]; then
-	fail "$ko is missing: it pins the default base image of ko by digest (#1224)"
-else
-	# One value per line, without comments, quotes and trailing blanks.
-	ko_clean() { sed -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*#.*$//' -e "s/[\"']//g" -e 's/[[:space:]]*$//'; }
-	ko_body=$(ko_clean <"$ko")
-	default_ref=$(sed -n 's/^defaultBaseImage:[[:space:]]*//p' <<<"$ko_body" | head -1)
-	if [[ $default_ref =~ ^cgr\.dev/chainguard/static@sha256:[0-9a-f]{64}$ ]]; then
-		grep -qF 'crane digest cgr.dev/chainguard/static' "$ko" || fail "$ko: no re-pin command ('crane digest cgr.dev/chainguard/static:latest') in a comment"
-	else
-		fail "$ko: defaultBaseImage is '${default_ref:-<missing>}', want cgr.dev/chainguard/static@sha256:<64 hex> (re-pin: crane digest cgr.dev/chainguard/static:latest; the digest must be 3 days old, ADR 0079, hack/dep-age-check.sh)"
-	fi
-	# Every base image under baseImageOverrides (the indented lines after it, up to the next top-level key) is a
-	# digest pin as well.
-	while IFS= read -r ref; do
-		[[ $ref =~ @sha256:[0-9a-f]{64}$ ]] || fail "$ko: baseImageOverrides entry '$ref' is not pinned by digest"
-	done < <(awk '/^[^[:space:]]/ { in_o = ($0 ~ /^baseImageOverrides:/); next } in_o && /^[[:space:]]+[^[:space:]]+:[[:space:]]*[^[:space:]]/ { sub(/^[^:]*:[[:space:]]*/, ""); print }' <<<"$ko_body")
-fi
-
-# 8. The goreleaser kos base and the mirror (#1224): hack/base-images/Dockerfile is what Dependabot updates, so
-# .goreleaser.yaml's base_image and .ko.yaml's default base must be the digests it names (a tag in the release
-# path made one registry fault fail the release).
+# 7. The base images of the Go images (#1224, #1579): hack/base-images/Dockerfile is the ONE source, and Dependabot
+# updates it alone. Its three stages (ko-default, ko-git, goreleaser-kos) are digest pins, so one registry fault on
+# a tag lookup cannot fail an image build and the base only changes in a reviewed commit. No other file holds a
+# copy: there is no .ko.yaml (hack/ko-config.sh writes ko's config from the source), and .goreleaser.yaml reads the
+# kos base from KOINON_KOS_BASE_IMAGE. A copy would make each Dependabot update fail this check.
 mirror=hack/base-images/Dockerfile
 gr=.goreleaser.yaml
+koconf="$(cd "$(dirname "$0")" && pwd)/ko-config.sh"
 if [[ ! -f $mirror ]]; then
-	fail "$mirror is missing: it is the file Dependabot reads to update the base images (#1224)"
-elif [[ ! -f $gr ]]; then
-	fail "$gr is missing"
+	fail "$mirror is missing: it is the one source of the base images of the Go images (#1579)"
 else
-	mirror_ref() { sed -n "s/^FROM[[:space:]]*\\([^[:space:]]*\\)[[:space:]]*AS[[:space:]]*$1\$/\\1/p" "$mirror" | head -1; }
-	m_ko=$(mirror_ref ko-default | sed -E 's/:[A-Za-z0-9._-]+@/@/')
-	m_kos=$(mirror_ref goreleaser-kos)
-	[[ $m_kos =~ ^gcr\.io/distroless/static:nonroot@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: goreleaser-kos is '${m_kos:-<missing>}', want gcr.io/distroless/static:nonroot@sha256:<64 hex>"
-	[[ $m_ko =~ ^cgr\.dev/chainguard/static@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: ko-default is '${m_ko:-<missing>}', want cgr.dev/chainguard/static:latest@sha256:<64 hex>"
-	[[ -z ${default_ref:-} || $m_ko == "$default_ref" ]] || fail "$ko defaultBaseImage ($default_ref) differs from $mirror ($m_ko)"
-	# Every kos base_image of goreleaser is that one pinned image.
-	# The value is the pinned ref itself or an envOrDefault template whose default is the pinned ref (the release
-	# workflow overrides it with a copy in ghcr.io, hack/release-base-mirror.sh); the default is what is compared.
-	kos_refs=$(sed -n 's/^[[:space:]]*base_image:[[:space:]]*//p' "$gr" | sed -e 's/[[:space:]]#.*$//' -e 's/^.*envOrDefault[[:space:]]*\\*"[A-Z_]*\\*"[[:space:]]*\\*"\([^"\\]*\).*$/\1/' -e "s/[\"']//g" -e 's/[[:space:]]*$//')
-	[[ -n $kos_refs ]] || fail "$gr: no kos base_image"
-	while IFS= read -r ref; do
-		[[ -z $ref || $ref == "$m_kos" ]] || fail "$gr: base_image '$ref' is not the pinned '$m_kos' of $mirror (re-pin: crane digest gcr.io/distroless/static:nonroot)"
-	done <<<"$kos_refs"
+	for stage in ko-default ko-git goreleaser-kos; do
+		out=$(KO_BASE_IMAGES_FILE="$root/$mirror" "$koconf" --stage "$stage" 2>&1) || { fail "$mirror: ${out#ko-config: } (re-pin: crane digest <image>; the digest must be 3 days old, ADR 0079, hack/dep-age-check.sh)"; continue; }
+		case $stage in
+		ko-default) [[ $out =~ ^cgr\.dev/chainguard/static@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: ko-default is '$out', want cgr.dev/chainguard/static@sha256:<64 hex>" ;;
+		ko-git) [[ $out =~ ^cgr\.dev/chainguard/git@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: ko-git is '$out', want cgr.dev/chainguard/git@sha256:<64 hex>" ;;
+		goreleaser-kos)
+			[[ $out =~ ^gcr\.io/distroless/static@sha256:[0-9a-f]{64}$ ]] || fail "$mirror: goreleaser-kos is '$out', want gcr.io/distroless/static:nonroot@sha256:<64 hex>"
+			# --stage drops the tag, so it also takes static:debug@sha256:.... The release reads this stage with
+			# --kos-base (hack/release-base-mirror.sh), which needs the tag nonroot: check it the same way.
+			out=$(KO_BASE_IMAGES_FILE="$root/$mirror" "$koconf" --kos-base 2>&1) || fail "$mirror: ${out#ko-config: }"
+			;;
+		esac
+	done
+	[[ ! -e .ko.yaml ]] || fail ".ko.yaml exists: it would be a second copy of the ko base pins. Delete it; hack/ko-config.sh writes ko's config from $mirror (#1579)"
+	if [[ ! -f $gr ]]; then
+		fail "$gr is missing"
+	else
+		kos_refs=$(sed -n 's/^[[:space:]]*base_image:[[:space:]]*//p' "$gr" | sed -e 's/[[:space:]]#.*$//' -e "s/[\"']//g" -e 's/[[:space:]]*$//')
+		[[ -n $kos_refs ]] || fail "$gr: no kos base_image"
+		while IFS= read -r ref; do
+			[[ -z $ref || $ref == '{{ .Env.KOINON_KOS_BASE_IMAGE }}' ]] || fail "$gr: base_image '$ref' must be '{{ .Env.KOINON_KOS_BASE_IMAGE }}': the pin lives in $mirror only"
+		done <<<"$kos_refs"
+	fi
+	# Every `ko build` of a script runs on the config of that source: the script calls ko_base_setup (hack/ko-base-lib.sh).
+	# Without it, ko would build on its own unpinned default base.
+	while IFS= read -r f; do
+		grep -qE 'ko_base_setup|ko-config\.sh' "$f" || fail "$f runs 'ko build' without ko_base_setup (hack/ko-base-lib.sh): ko would build on its unpinned default base"
+	done < <({ grep -rlE '^[^#]*(^|[^[:alnum:]_.-])(ko|"\$\{KO:-ko\}") build[[:space:]]+(-|\./)' --include='*.sh' hack test; grep -lE "ko build[[:space:]]+--" Tiltfile; } 2>/dev/null | grep -vE '(-test\.sh|_test\.sh|ko-base-lib\.sh|ko-config\.sh|versions-check\.sh)$' || true)
 fi
 
 if ((fails > 0)); then

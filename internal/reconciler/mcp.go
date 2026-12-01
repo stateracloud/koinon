@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
@@ -39,6 +40,16 @@ type servedMCP struct {
 	servers []gatewayplan.MCPServer
 	files   map[string][]byte
 	bytes   int // bytes of CA bundles in files, against mcpservers.MaxGlobalCABundleBytes
+	// notServed holds each enabled server that was left out, with the reason. recordNotServed writes the reason to
+	// the server's health, so the API and the UI show it and the agent notices name it (#1594).
+	notServed []notServedMCP
+}
+
+type notServedMCP struct {
+	org    pgtype.UUID
+	server pgtype.UUID
+	name   string
+	reason string
 }
 
 // loadMCP reads every org's enabled servers and their tools. A server that cannot be served (its URL
@@ -49,11 +60,19 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 	out := servedMCP{files: map[string][]byte{}}
 	var errs []error
 	owner := map[string]string{}
+	var cur pgtype.UUID
+	// refuse leaves a server out: it reports the error and keeps the reason for the server's health.
+	refuse := func(orgSlug, name string, id pgtype.UUID, format string, args ...any) {
+		why := fmt.Errorf(format, args...)
+		errs = append(errs, fmt.Errorf("MCP server %s/%s not served: %w", orgSlug, name, why))
+		out.notServed = append(out.notServed, notServedMCP{org: cur, server: id, name: name, reason: mcpservers.NotServedReason(why.Error())})
+	}
 	rendersCA := true
 	if g, ok := r.gw.(gateway.MCPTargetCA); ok {
 		rendersCA = g.RendersMCPTargetCA()
 	}
 	for _, org := range orgs {
+		cur = org.ID
 		orgBytes := 0
 		rows, err := r.q.ListServedMCPServers(ctx, org.ID)
 		if err != nil {
@@ -63,19 +82,19 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 			name := mcpservers.TargetName(org.Slug, row.Name)
 			ask := mcpservers.AskTargetName(org.Slug, row.Name)
 			if other, ok := owner[name]; ok {
-				errs = append(errs, fmt.Errorf("MCP server %s/%s not served: its gateway target %q is also the target of %s", org.Slug, row.Name, name, other))
+				refuse(org.Slug, row.Name, row.ID, "its gateway target %q is also the target of %s", name, other)
 				continue
 			}
 			if other, ok := owner[ask]; ok {
-				errs = append(errs, fmt.Errorf("MCP server %s/%s not served: its approval target %q is also the target of %s", org.Slug, row.Name, ask, other))
+				refuse(org.Slug, row.Name, row.ID, "its approval target %q is also the target of %s", ask, other)
 				continue
 			}
 			if err := r.cfg.URLPolicy.CheckStrict(ctx, row.Url); err != nil {
-				errs = append(errs, fmt.Errorf("MCP server %s/%s not served: %w", org.Slug, row.Name, err))
+				refuse(org.Slug, row.Name, row.ID, "%w", err)
 				continue
 			}
 			if row.CredentialHeader.Valid && !gateway.CredentialSafeURL(row.Url) {
-				errs = append(errs, fmt.Errorf("MCP server %s/%s not served: it has a credential and its URL is not https", org.Slug, row.Name))
+				refuse(org.Slug, row.Name, row.ID, "it has a credential and its URL is not https")
 				continue
 			}
 			s := gatewayplan.MCPServer{
@@ -88,19 +107,19 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 			var credential []byte
 			if len(row.Credential) > 0 {
 				if err := mcpservers.CheckCredentialLoader(row.CredentialHeader.String, row.CredentialPrefix); err != nil {
-					errs = append(errs, fmt.Errorf("MCP server %s/%s not served: %w", org.Slug, row.Name, err))
+					refuse(org.Slug, row.Name, row.ID, "%w", err)
 					continue
 				}
 				format, err := secretstore.EnvelopeFormat(row.Credential)
 				switch {
 				case err == nil && format == secretstore.FormatV2 && !r.cfg.MCPSealed:
-					errs = append(errs, fmt.Errorf("MCP server %s/%s not served: its credential is sealed to the gateway key and gateway.mcp.driver is not koinon; set the driver back to koinon or save the credential again", org.Slug, row.Name))
+					refuse(org.Slug, row.Name, row.ID, "its credential is sealed to the gateway key and gateway.mcp.driver is not koinon; set the driver back to koinon or save the credential again")
 					continue
 				case err == nil && format == secretstore.FormatV2:
 					// Ciphertext (ADR 0097 decision 12): the reconciler copies the stored bytes and never opens
 					// them. Only the gateway holds the key. The check below reads the envelope's fields and no key.
 					if _, err := mcpservers.ParseSealedCredential(row.Credential); err != nil {
-						errs = append(errs, fmt.Errorf("MCP server %s/%s not served: %w", org.Slug, row.Name, err))
+						refuse(org.Slug, row.Name, row.ID, "%w", err)
 						continue
 					}
 					credential = row.Credential
@@ -108,7 +127,7 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 				default:
 					cred, err := mcpservers.OpenCredential(r.cfg.Keys, org.ID, row.ID, row.Credential)
 					if err != nil {
-						errs = append(errs, fmt.Errorf("MCP server %s/%s not served: its credential cannot be opened: %w", org.Slug, row.Name, err))
+						refuse(org.Slug, row.Name, row.ID, "its credential cannot be opened: %w", err)
 						continue
 					}
 					credential = []byte(cred)
@@ -118,7 +137,7 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 			}
 			if row.CaBundle != "" || row.InsecureSkipVerify {
 				if err := mcpservers.ValidateTLSTrust(row.Url, row.CaBundle, row.InsecureSkipVerify); err != nil {
-					errs = append(errs, fmt.Errorf("MCP server %s/%s not served: %w", org.Slug, row.Name, err))
+					refuse(org.Slug, row.Name, row.ID, "%w", err)
 					continue
 				}
 				if !rendersCA {
@@ -126,7 +145,7 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 					if row.InsecureSkipVerify {
 						what = "insecureSkipVerify"
 					}
-					errs = append(errs, fmt.Errorf("MCP server %s/%s not served: it has %s, which gateway.mode=kubernetes cannot render; use gateway.mode=standalone", org.Slug, row.Name, what))
+					refuse(org.Slug, row.Name, row.ID, "it has %s, which gateway.mode=kubernetes cannot render; use gateway.mode=standalone", what)
 					continue
 				}
 			}
@@ -134,11 +153,11 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 				// The bundle is public: it goes in the same Secret as a credential file, named by its
 				// content, so a changed bundle is a new file and settles like a new credential.
 				if orgBytes+len(row.CaBundle) > mcpservers.MaxOrgCABundleBytes {
-					errs = append(errs, fmt.Errorf("MCP server %s/%s not served: the CA bundles of the org's servers are over %d KiB in total", org.Slug, row.Name, mcpservers.MaxOrgCABundleBytes>>10))
+					refuse(org.Slug, row.Name, row.ID, "the CA bundles of the org's servers are over %d KiB in total", mcpservers.MaxOrgCABundleBytes>>10)
 					continue
 				}
 				if out.bytes+len(row.CaBundle) > mcpservers.MaxGlobalCABundleBytes {
-					errs = append(errs, fmt.Errorf("MCP server %s/%s not served: the CA bundles of all servers are over %d KiB in total", org.Slug, row.Name, mcpservers.MaxGlobalCABundleBytes>>10))
+					refuse(org.Slug, row.Name, row.ID, "the CA bundles of all servers are over %d KiB in total", mcpservers.MaxGlobalCABundleBytes>>10)
 					continue
 				}
 				sum := sha256.Sum256([]byte(row.CaBundle))
@@ -167,6 +186,28 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 		return out, errs, errors.New("reconciler: MCP servers have credentials but no key store is configured")
 	}
 	return out, errs, nil
+}
+
+// recordMCPNotServed writes the reason of every server left out of the pass to its health (#1594). A failed write is
+// logged and retried by the next pass.
+func (r *Reconciler) recordMCPNotServed(ctx context.Context, list []notServedMCP) {
+	for _, n := range list {
+		changed, err := r.q.RecordMCPServerNotServed(ctx, store.RecordMCPServerNotServedParams{OrgID: n.org, ID: n.server, Reason: n.reason})
+		if err != nil {
+			r.log.Warn("record why an MCP server is not served", "server", execution.UUIDString(n.server.Bytes), "err", err)
+			continue
+		}
+		if changed == 0 {
+			continue
+		}
+		// The query writes only when the health or the reason is new, so the event is one per change, as for a probe.
+		if err := audit.RecordAfter(ctx, r.db, audit.Event{
+			Org: n.org, Actor: audit.System("koinon-reconciler:mcp-sync"), Action: "mcp_server.health", TargetKind: "mcp_server", TargetID: execution.UUIDString(n.server.Bytes),
+			After: map[string]any{"name": n.name, "health": string(store.McpHealthUnhealthy), "reason": n.reason},
+		}); err != nil {
+			r.log.Warn("record the audit event of an MCP server that is not served", "server", execution.UUIDString(n.server.Bytes), "err", err)
+		}
+	}
 }
 
 // planTier maps a tool's stored tier.

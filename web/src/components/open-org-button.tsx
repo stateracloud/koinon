@@ -8,8 +8,8 @@ import { orgSummaryName } from '@/lib/platform-orgs'
 
 /**
  * OpenOrgButton opens an org from the platform console (ADR 0126 section 4). A team org of the admin opens as usual
- * ("Open"). Any other org opens with the "acting as platform admin" banner ("Open as platform admin"). The accessible
- * name is the visible text and then the org name, so each button in a list has its own name (WCAG 2.5.3).
+ * ("Open"). Any other org opens with the "acting as platform admin" banner. The visible text is "Open" for both (#1594); the
+ * accessible name says which, and then the org name, so each button in a list has its own name (WCAG 2.5.3).
  */
 export function OpenOrgButton({ org }: { org: OrgSummary }) {
   const s = useOrgSession()
@@ -24,7 +24,7 @@ export function OpenOrgButton({ org }: { org: OrgSummary }) {
   }
   return (
     <Button variant="outline" size="sm" onClick={open} aria-label={`${label}: ${name}`}>
-      {label}
+      Open
     </Button>
   )
 }
