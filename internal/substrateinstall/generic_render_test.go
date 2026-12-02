@@ -261,8 +261,14 @@ func TestGenericOverlayRendersThePinnedTree(t *testing.T) {
 	}
 	// At the pin, postgres is a kustomization of its own (kind/postgres) that ate-setup applies on its own, so the
 	// kind render does not hold it: render both and check them as one tree (#1638).
+	checkGenericRender(NewWithT(t), renderKindRoute(t, dir), p.StorageBucket)
+}
+
+// renderKindRoute renders what ate-setup applies on the kind route: the kind bundle and kind/postgres.
+func renderKindRoute(t *testing.T, dir string) rendered {
+	t.Helper()
 	kind := filepath.Join(dir, "manifests", "ate-install", "kind")
-	checkGenericRender(NewWithT(t), mergeRenders(renderKustomize(t, kind), renderKustomize(t, filepath.Join(kind, "postgres"))), p.StorageBucket)
+	return mergeRenders(renderKustomize(t, kind), renderKustomize(t, filepath.Join(kind, "postgres")))
 }
 
 // mergeRenders joins renders of kustomizations that the installer applies one after the other.
@@ -280,7 +286,7 @@ func upstreamShapedTree() map[string]string {
 	const kind = "manifests/ate-install/kind/"
 	env := "env:\n  - {name: AWS_ACCESS_KEY_ID, value: rustfsadmin}\n  - {name: AWS_SECRET_ACCESS_KEY, value: rustfsadmin}\n"
 	return map[string]string{
-		kind + "kustomization.yaml": "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - rustfs.yaml\n  - api-server.yaml\n  - ./atelet\n  - ./postgres\n",
+		kind + "kustomization.yaml": "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - rustfs.yaml\n  - api-server.yaml\n  - ./atelet\n",
 		kind + "rustfs.yaml": `apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: rustfs-data, namespace: ate-system}
@@ -451,10 +457,9 @@ func firstContainer(o object, list, name string) map[string]any {
 
 func TestRenderChecksFindWhatTheyLookFor(t *testing.T) {
 	testenv.RequireT(t, kubectlBinary)
-	kind := func(dir string) string { return filepath.Join(dir, "manifests", "ate-install", "kind") }
 
 	// Without the overlay the checks fail: the tree holds the fixed credentials and the laptop sizes.
-	if len(failures(renderKustomize(t, kind(writeTree(t, upstreamShapedTree()))), "koinon-snaps")) == 0 {
+	if len(failures(renderKindRoute(t, writeTree(t, upstreamShapedTree())), "koinon-snaps")) == 0 {
 		t.Fatal("the checks pass on the tree without the generic overlay")
 	}
 
@@ -464,7 +469,7 @@ func TestRenderChecksFindWhatTheyLookFor(t *testing.T) {
 	if err := p.ApplyGenericOverlay(dir, genericNamespace); err != nil {
 		t.Fatal(err)
 	}
-	r := renderKustomize(t, kind(dir))
+	r := renderKindRoute(t, dir)
 	if f := failures(r, p.StorageBucket); len(f) != 0 {
 		t.Fatalf("the checks fail on the corrected tree: %v", f)
 	}
