@@ -66,7 +66,7 @@ var _ = Describe("the admin API and request values in responses (issue 1365)", f
 	)
 })
 
-// The response wrapper is the sink that CodeQL reports. It is the last guard: a handler that writes a body
+// The response wrapper is the last guard (CodeQL alerts 54 and 61 were reported at its Write): a handler that writes a body
 // without a Content-Type cannot make a browser render a request value as HTML.
 var _ = Describe("the response wrapper (issue 1365)", func() {
 	const payload = `<img src=x onerror=alert(1)>`
