@@ -399,15 +399,22 @@ func (c *Client) session(ctx context.Context) (int, bool, error) {
 			c.cfg.Metrics.Connects.WithLabelValues(connectEstablished).Inc()
 		}
 		n++
-		c.mu.Lock()
-		c.received = u.GetRevision()
-		c.mu.Unlock()
+		c.delivered(u.GetRevision())
 		if err := c.handle(ctx, u); err != nil {
 			// A failed apply: reconnecting replays the newest revision, which is applied again (the half
 			// that applied is skipped).
 			return n, false, err
 		}
 	}
+}
+
+// delivered records that the stream delivered rev. A delivery proves the stream is not silent: it clears the
+// miss streak, so a Report answer that the delivery overtook cannot count as a second miss and end the
+// session (which would cancel the apply of rev).
+func (c *Client) delivered(rev int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.received, c.behind = rev, 0
 }
 
 // handle applies both halves of u. The halves are independent: one failing to apply does not hold back the
