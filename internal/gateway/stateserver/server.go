@@ -2,7 +2,9 @@
 
 // Package stateserver serves the gateway State stream (ADR 0097 decision 2.1, issue 279 slice 3):
 // the GatewayStateService of koinon-api. A gateway copy opens StreamState and gets the newest stored
-// revision at once and every later one; it confirms each half it serves with AckRevision.
+// revision at once and every later one, and it calls Report every 2 s: the unary call that stores its acks,
+// renews its live row and returns the newest revision, so the copy can prove that it is current (ADR 0132
+// decision 6). The stream only pushes revisions fast.
 //
 // The service is not part of the session-authenticated API. It mounts on the internal listener that
 // already carries the gateway's bearer token (internal/otlpauth), so the only caller that can reach
@@ -17,13 +19,10 @@ package stateserver
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,8 +43,11 @@ import (
 const (
 	// Prefix is the URL path prefix of every procedure of the service.
 	Prefix = "/koinon.gateway.v1alpha1.GatewayStateService/"
-	// DefaultPollInterval is how often the newest revision is read when no notification arrives.
+	// DefaultPollInterval is how often the newest revision is read when no notification arrives. It only
+	// affects how fast a stream pushes a revision: readiness does not depend on it (ADR 0132 decision 6).
 	DefaultPollInterval = 5 * time.Second
+	// ReportTimeout bounds the work of one Report call.
+	ReportTimeout = 2 * time.Second
 	// MaxCopyIDLen is the longest copy id (see the proto comment).
 	MaxCopyIDLen = 253
 
@@ -62,23 +64,25 @@ type Store interface {
 	Latest(ctx context.Context) (*gwv1.StateUpdate, error)
 	// Ack records the confirmation; ErrUnknownRevision when the revision is not stored.
 	Ack(ctx context.Context, copyID string, revision int64, half gwv1.Half) error
+	// Report touches the copy's live row, stores the acks and returns the newest revision number (0 when
+	// none), read after the writes (staterev.Report). acksStored is false when an ack names a revision
+	// that is not stored.
+	Report(ctx context.Context, copyID string, servesMCP bool, applied map[gwv1.Half]int64) (latest int64, acksStored bool, err error)
+	// Leave removes the copy from the live set at once: the last Report of a copy that stops cleanly
+	// (ReportRequest.leaving, staterev.LeaveCopy).
+	Leave(ctx context.Context, copyID string) error
 }
 
-// CopyTracker is the optional part of a Store that records which gateway copies hold a stream open,
-// so the reconciler knows which copies must ack a revision before it probes (#1260). The Postgres
-// store has it; a Store without it records nothing.
-type CopyTracker interface {
-	// Touch says the copy holds a stream now. It is called at connect and at the poll interval.
-	// streamID names this stream; servesMCP says whether the copy acks the MCP half.
-	Touch(ctx context.Context, copyID, streamID string, servesMCP bool) error
-	// Forget says the stream ended; the copy stays if it reconnected on another stream.
-	Forget(ctx context.Context, copyID, streamID string) error
+// PGDB is what the Postgres store needs of the pool: queries and transactions.
+type PGDB interface {
+	store.DBTX
+	staterev.DB
 }
 
-// NewPGStore returns the Store over the gateway_state_* tables.
-func NewPGStore(db store.DBTX) Store { return pgStore{db} }
+// NewPGStore returns the Store over the gateway_state_* tables. db must start transactions (a pool).
+func NewPGStore(db PGDB) Store { return pgStore{db} }
 
-type pgStore struct{ db store.DBTX }
+type pgStore struct{ db PGDB }
 
 func (s pgStore) Latest(ctx context.Context) (*gwv1.StateUpdate, error) {
 	return staterev.Latest(ctx, s.db)
@@ -93,12 +97,12 @@ func (s pgStore) Ack(ctx context.Context, copyID string, revision int64, half gw
 	return err
 }
 
-func (s pgStore) Touch(ctx context.Context, copyID, streamID string, servesMCP bool) error {
-	return staterev.TouchCopy(ctx, s.db, copyID, streamID, servesMCP)
+func (s pgStore) Report(ctx context.Context, copyID string, servesMCP bool, applied map[gwv1.Half]int64) (int64, bool, error) {
+	return staterev.Report(ctx, s.db, copyID, servesMCP, applied)
 }
 
-func (s pgStore) Forget(ctx context.Context, copyID, streamID string) error {
-	return staterev.ForgetCopy(ctx, s.db, copyID, streamID)
+func (s pgStore) Leave(ctx context.Context, copyID string) error {
+	return staterev.LeaveCopy(ctx, s.db, copyID)
 }
 
 // PoolNotify returns a Config.Notify that LISTENs on the publish channel over a connection taken out
@@ -303,33 +307,6 @@ func (h rpcHandler) StreamState(ctx context.Context, req *gwv1.StreamStateReques
 		sent    int64
 		hasSent bool
 	)
-	// The live set: the copy is live while it holds this stream. A failed touch is logged and the
-	// stream goes on: a stale row only makes the reconciler wait for the ack of fewer copies, and the
-	// next beat repairs it.
-	touch := func() {}
-	var beat <-chan time.Time
-	if tr, ok := s.cfg.Store.(CopyTracker); ok {
-		var nonce [12]byte
-		_, _ = rand.Read(nonce[:])
-		streamID := hex.EncodeToString(nonce[:])
-		servesMCP := len(req.GetHalves()) == 0 || slices.Contains(req.GetHalves(), gwv1.Half_HALF_MCP)
-		touch = func() {
-			if err := tr.Touch(ctx, req.GetCopyId(), streamID, servesMCP); err != nil && ctx.Err() == nil {
-				s.log.Warn("recording a live gateway copy failed", "err", err)
-			}
-		}
-		defer func() {
-			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if err := tr.Forget(fctx, req.GetCopyId(), streamID); err != nil {
-				s.log.Warn("removing a live gateway copy failed; it goes stale on its own", "err", err)
-			}
-		}()
-		t := time.NewTicker(s.cfg.PollInterval)
-		defer t.Stop()
-		beat = t.C
-	}
-	touch()
 	for {
 		cur, changed := s.view() // the channel first: a change after this read closes it
 		if cur != nil && (!hasSent || cur.GetRevision() != sent) {
@@ -341,8 +318,6 @@ func (h rpcHandler) StreamState(ctx context.Context, req *gwv1.StreamStateReques
 		}
 		select {
 		case <-changed:
-		case <-beat:
-			touch()
 		case <-s.stopped:
 			return connect.NewError(connect.CodeUnavailable, "koinon-api is shutting down")
 		case <-ctx.Done():
@@ -381,6 +356,52 @@ func (h rpcHandler) AckRevision(ctx context.Context, req *gwv1.AckRevisionReques
 	return &gwv1.AckRevisionResponse{}, nil
 }
 
+func (h rpcHandler) Report(ctx context.Context, req *gwv1.ReportRequest) (*gwv1.ReportResponse, error) {
+	s := h.s
+	reject := func(msg string) error {
+		s.cfg.Metrics.Reports.WithLabelValues(resultRejected).Inc()
+		return connect.NewError(connect.CodeInvalidArgument, msg)
+	}
+	if err := validCopyID(req.GetCopyId()); err != nil {
+		return nil, reject(err.Error())
+	}
+	applied := map[gwv1.Half]int64{}
+	for _, a := range req.GetApplied() {
+		if a.GetHalf() != gwv1.Half_HALF_MODEL && a.GetHalf() != gwv1.Half_HALF_MCP {
+			return nil, reject("half must be HALF_MODEL or HALF_MCP")
+		}
+		if a.GetRevision() <= 0 {
+			return nil, reject("revision must be positive")
+		}
+		applied[a.GetHalf()] = max(applied[a.GetHalf()], a.GetRevision())
+	}
+	ctx, cancel := context.WithTimeout(ctx, ReportTimeout)
+	defer cancel()
+	if req.GetLeaving() {
+		// A copy that stops cleanly leaves the live set at once, so no gated start waits up to
+		// staterev.LiveCopyMaxAge for its ack. Its acks are not stored: it serves nothing more.
+		if err := s.cfg.Store.Leave(ctx, req.GetCopyId()); err != nil {
+			s.cfg.Metrics.Reports.WithLabelValues(resultError).Inc()
+			s.log.Error("removing a leaving gateway copy failed", "err", err)
+			return nil, connect.NewError(connect.CodeInternal, "internal error")
+		}
+		s.cfg.Metrics.Reports.WithLabelValues(resultOK).Inc()
+		return &gwv1.ReportResponse{}, nil
+	}
+	latest, stored, err := s.cfg.Store.Report(ctx, req.GetCopyId(), req.GetServesMcp(), applied)
+	if err != nil {
+		// The server cannot vouch for the newest revision: the copy gets an error and its lease runs on.
+		s.cfg.Metrics.Reports.WithLabelValues(resultError).Inc()
+		s.log.Error("recording a gateway copy report failed", "err", err)
+		return nil, connect.NewError(connect.CodeInternal, "internal error")
+	}
+	s.cfg.Metrics.Reports.WithLabelValues(resultOK).Inc()
+	if !stored {
+		s.cfg.Metrics.AckFailures.Inc()
+	}
+	return &gwv1.ReportResponse{LatestRevision: latest, AcksStored: stored}, nil
+}
+
 // Fixed label values: no copy, org or agent ids in any label (ADR 0023).
 const (
 	sourcePoll     = "poll"
@@ -405,6 +426,8 @@ type Metrics struct {
 	Streams       prometheus.Gauge
 	Sent          prometheus.Counter
 	Acks          *prometheus.CounterVec
+	Reports       *prometheus.CounterVec
+	AckFailures   prometheus.Counter
 	Refreshes     *prometheus.CounterVec
 	RefreshErrors prometheus.Counter
 }
@@ -424,6 +447,14 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_api_gateway_state_acks_total",
 			Help: "Gateway State acks by half (model, mcp, invalid) and result (ok, rejected, error).",
 		}, []string{"half", "result"}),
+		Reports: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_api_gateway_state_reports_total",
+			Help: "Gateway copy Report calls by result (ok, rejected, error).",
+		}, []string{"result"}),
+		AckFailures: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "koinon_api_gateway_state_report_acks_not_stored_total",
+			Help: "Report calls that answered with an ack that could not be stored.",
+		}),
 		Refreshes: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "koinon_api_gateway_state_refreshes_total",
 			Help: "Reads of the newest State revision by what woke them (poll, notify).",
@@ -438,10 +469,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			m.Acks.WithLabelValues(h, r)
 		}
 	}
+	for _, r := range []string{resultOK, resultRejected, resultError} {
+		m.Reports.WithLabelValues(r)
+	}
 	m.Refreshes.WithLabelValues(sourcePoll)
 	m.Refreshes.WithLabelValues(sourceNotify)
 	if reg != nil {
-		reg.MustRegister(m.Streams, m.Sent, m.Acks, m.Refreshes, m.RefreshErrors)
+		reg.MustRegister(m.Streams, m.Sent, m.Acks, m.Reports, m.AckFailures, m.Refreshes, m.RefreshErrors)
 	}
 	return m
 }

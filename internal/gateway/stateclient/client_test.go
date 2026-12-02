@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,8 +40,13 @@ type memStore struct {
 	acks []ack
 	// failAcks makes Ack fail while > 0, counting down.
 	failAcks int
+	// failReports makes Report fail while > 0; reports counts the calls.
+	failReports int
+	reports     int
 	// unknownAcks makes Ack answer ErrUnknownRevision (FailedPrecondition on the wire) while > 0.
 	unknownAcks int
+	// left lists the copies whose last Report said leaving.
+	left []string
 }
 
 type ack struct {
@@ -77,6 +83,39 @@ func (m *memStore) Ack(_ context.Context, copyID string, rev int64, half gwv1.Ha
 		return errors.New("database unavailable")
 	}
 	m.acks = append(m.acks, ack{copyID, rev, half})
+	return nil
+}
+
+// Report stores the acks (one per copy, revision and half) and answers the newest revision. failAcks makes an
+// ack fail to store while > 0 (the answer says so), failReports makes the whole call fail.
+func (m *memStore) Report(_ context.Context, copyID string, _ bool, applied map[gwv1.Half]int64) (int64, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reports++
+	if m.failReports > 0 {
+		m.failReports--
+		return 0, false, errors.New("database unavailable")
+	}
+	stored := true
+	for h, rev := range applied {
+		if m.failAcks > 0 {
+			m.failAcks--
+			stored = false
+			continue
+		}
+		a := ack{copyID, rev, h}
+		if !slices.Contains(m.acks, a) {
+			m.acks = append(m.acks, a)
+		}
+	}
+	return m.cur.GetRevision(), stored, nil
+}
+
+// Leave records the copy that stopped cleanly (the last Report, with leaving set).
+func (m *memStore) Leave(_ context.Context, copyID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.left = append(m.left, copyID)
 	return nil
 }
 
@@ -215,6 +254,7 @@ var _ = Describe("the gateway State client", func() {
 		c, err := stateclient.New(stateclient.Config{
 			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
 			Model: model, MCP: mcp, Egress: egress, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond, Metrics: m,
+			ReportInterval: 20 * time.Millisecond,
 		})
 		Expect(err).NotTo(HaveOccurred())
 		var ctx context.Context
@@ -222,6 +262,24 @@ var _ = Describe("the gateway State client", func() {
 		done = make(chan error, 1)
 		go func() { done <- c.Run(ctx) }()
 		DeferCleanup(func() { cancel(); Eventually(done).Should(Receive()) })
+	}
+
+	// runClient starts a client like run does, with tune applied to its config, and returns it.
+	runClient := func(tune func(*stateclient.Config)) *stateclient.Client {
+		cfg := stateclient.Config{
+			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
+			Model: model, MCP: mcp, Egress: egress, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
+			ReportInterval: 20 * time.Millisecond,
+		}
+		tune(&cfg)
+		c, err := stateclient.New(cfg)
+		Expect(err).NotTo(HaveOccurred())
+		var ctx context.Context
+		ctx, cancel = context.WithCancel(context.Background())
+		done = make(chan error, 1)
+		go func() { done <- c.Run(ctx) }()
+		DeferCleanup(func() { cancel(); Eventually(done).Should(Receive()) })
+		return c
 	}
 
 	acked := func(rev int64, h gwv1.Half) func() bool {
@@ -353,35 +411,57 @@ var _ = Describe("the gateway State client", func() {
 		Expect(failed).To(BeNumerically("<", 25))
 	})
 
-	It("reports a half that has failed to apply for longer than StaleAfter, and clears it on the next success (#1347)", func() {
+	It("makes a copy ready by its report only: it is current once it applied the newest revision, and stays so while the stream is silent (#1610)", func() {
 		start(20 * time.Millisecond)
-		st.publish(7, "wiki")
-		mcp.setErr(errors.New("gateway rejected the config"))
+		st.publish(3, "wiki")
+		st.failReports = 1 << 20 // no Report confirms until the assertion below ran
+		c := runClient(func(cfg *stateclient.Config) {})
+		Expect(c.Current()).NotTo(Succeed(), "before the first confirmation")
+		st.mu.Lock()
+		st.failReports = 0
+		st.mu.Unlock()
+		Eventually(c.Current, 10*time.Second, 10*time.Millisecond).Should(Succeed())
+		Eventually(acked(3, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+		// No revision for a while: the reports keep the lease, the stream is not what readiness follows.
+		Consistently(c.Current, 300*time.Millisecond, 10*time.Millisecond).Should(Succeed())
+	})
+
+	It("stores a lost ack with the next report, without a new session (#1610)", func() {
+		start(20 * time.Millisecond)
+		st.publish(1, "one")
+		st.failAcks = 3 // three acks are not stored
+		m := stateclient.NewMetrics(nil)
+		run(m)
+		Eventually(acked(1, gwv1.Half_HALF_MODEL), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+		Eventually(acked(1, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+		Expect(mcp.names()).To(Equal([]string{"one"}), "applied once")
+		Expect(testutil.ToFloat64(m.AckFailures)).To(BeNumerically(">=", 1))
+		Expect(testutil.ToFloat64(m.Connects.WithLabelValues("established"))).To(Equal(1.0), "an ack does not end the session")
+	})
+
+	It("keeps its stream session when its reports fail, and is ready again after they recover (#1610)", func() {
+		start(20 * time.Millisecond)
+		st.publish(1, "one")
+		st.failReports = 1 << 20
+		m := stateclient.NewMetrics(nil)
 		var mu sync.Mutex
-		clock := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+		clock := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 		now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
 		advance := func(d time.Duration) { mu.Lock(); defer mu.Unlock(); clock = clock.Add(d) }
-		m := stateclient.NewMetrics(nil)
-		c, err := stateclient.New(stateclient.Config{
-			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
-			Model: model, MCP: mcp, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond, Metrics: m,
-			StaleAfter: time.Minute, Now: now,
-		})
-		Expect(err).NotTo(HaveOccurred())
-		ctx, stop := context.WithCancel(context.Background())
-		fin := make(chan error, 1)
-		go func() { fin <- c.Run(ctx) }()
-		DeferCleanup(func() { stop(); Eventually(fin).Should(Receive()) })
-
-		Eventually(func() float64 { return testutil.ToFloat64(m.Applied.WithLabelValues("mcp", "failed")) }, 10*time.Second, 10*time.Millisecond).
-			Should(BeNumerically(">=", 1))
-		Expect(c.Stale()).To(Succeed(), "a first failure is inside the bound")
-		advance(2 * time.Minute)
-		Eventually(c.Stale, 5*time.Second, 10*time.Millisecond).Should(MatchError(ContainSubstring("mcp half has failed")))
-
-		mcp.setErr(nil)
-		Eventually(acked(7, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
-		Expect(c.Stale()).To(Succeed(), "an applied revision clears it")
+		c := runClient(func(cfg *stateclient.Config) { cfg.Metrics, cfg.Now = m, now })
+		Eventually(func() int { mcp.mu.Lock(); defer mcp.mu.Unlock(); return len(mcp.seen) }, 10*time.Second, 10*time.Millisecond).Should(Equal(1))
+		Expect(c.Current()).NotTo(Succeed(), "no report was answered")
+		st.mu.Lock()
+		st.failReports = 0
+		st.mu.Unlock()
+		Eventually(c.Current, 10*time.Second, 10*time.Millisecond).Should(Succeed())
+		st.mu.Lock()
+		st.failReports = 1 << 20
+		st.mu.Unlock()
+		time.Sleep(100 * time.Millisecond) // a report in flight finishes first
+		advance(staterev.CopyFreshFor)
+		Eventually(c.Current, 10*time.Second, 10*time.Millisecond).ShouldNot(Succeed(), "the lease ran out and no report renewed it")
+		Expect(testutil.ToFloat64(m.Connects.WithLabelValues("established"))).To(Equal(1.0), "the stream was not the cause")
 	})
 
 	It("retries a half whose apply failed, without a new publish", func() {
@@ -431,18 +511,6 @@ var _ = Describe("the gateway State client", func() {
 		Expect(mcp.names()).To(Equal([]string{"one", "two"}))
 	})
 
-	It("re-acks after a lost ack by reconnecting, without applying again", func() {
-		start(20 * time.Millisecond)
-		st.publish(1, "one")
-		st.failAcks = 3 // the whole retry budget of the first ack
-		m := stateclient.NewMetrics(nil)
-		run(m)
-		Eventually(acked(1, gwv1.Half_HALF_MODEL), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
-		Eventually(acked(1, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
-		Expect(mcp.names()).To(Equal([]string{"one"}), "applied once")
-		Expect(testutil.ToFloat64(m.AckFailures.WithLabelValues("model"))).To(Equal(1.0))
-	})
-
 	It("follows a lower revision after a database restore: applies both halves again and acks it", func() {
 		start(20 * time.Millisecond)
 		st.publish(5, "five")
@@ -455,19 +523,6 @@ var _ = Describe("the gateway State client", func() {
 		Eventually(acked(3, gwv1.Half_HALF_MODEL), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
 		Expect(mcp.names()).To(Equal([]string{"five", "three"}))
 		Expect(model.names()).To(HaveLen(2))
-	})
-
-	It("does not retry an ack that cannot succeed: it ends the session and reconnects", func() {
-		start(20 * time.Millisecond)
-		st.publish(1, "one")
-		st.unknownAcks = 1 // FailedPrecondition once; a retry inside the loop would then succeed
-		m := stateclient.NewMetrics(nil)
-		run(m)
-		Eventually(acked(1, gwv1.Half_HALF_MODEL), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
-		Eventually(acked(1, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
-		failures := testutil.ToFloat64(m.AckFailures.WithLabelValues("model")) + testutil.ToFloat64(m.AckFailures.WithLabelValues("mcp"))
-		Expect(failures).To(Equal(1.0), "one failed ack ended the session; no retry masked it")
-		Expect(mcp.names()).To(Equal([]string{"one"}), "applied once")
 	})
 
 	It("keeps retrying while the server is down", func() {

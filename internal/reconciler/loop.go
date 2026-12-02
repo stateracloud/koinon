@@ -132,6 +132,8 @@ func (r *Reconciler) lead(ctx context.Context) (led bool, _ error) {
 	// A refused term ends the whole lead, as a lost lock connection does: a newer leader works now.
 	lctx = leaderterm.WithTerm(lctx, term, cancel)
 	wake := make(chan struct{}, 1)
+	// wakeAt is the time of the first NOTIFY that no pass has answered yet (the wake_pass phase).
+	var wakeAt atomic.Int64
 	readerDone := make(chan struct{})
 	// alive is the time of the last proof that the lock connection works: a notification or the
 	// answer to a heartbeat. The fence (gateway.WithFence) refuses a destructive step once it is older
@@ -160,6 +162,7 @@ func (r *Reconciler) lead(ctx context.Context) (led bool, _ error) {
 				r.wakeProbe(lctx, n.Payload)
 				continue
 			}
+			wakeAt.CompareAndSwap(0, r.cfg.Now().UnixNano())
 			select {
 			case wake <- struct{}{}:
 			default:
@@ -183,6 +186,10 @@ func (r *Reconciler) lead(ctx context.Context) (led bool, _ error) {
 	safego.Go(fctx, r.log, "legacy-atespace-cleanup", func(ctx context.Context) { r.RunLegacyCleanup(ctx) })
 
 	for {
+		if t := wakeAt.Swap(0); t != 0 {
+			ms := r.cfg.Now().Sub(time.Unix(0, t)).Milliseconds()
+			r.log.Info("agent start phase", "phase", phaseWakePass, "ms", ms)
+		}
 		pctx, pcancel := context.WithTimeout(fctx, passTimeout)
 		_, err := r.reconcilePass(pctx, queue)
 		pcancel()

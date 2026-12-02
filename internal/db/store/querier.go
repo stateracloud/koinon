@@ -15,6 +15,10 @@ type Querier interface {
 	// the observed hash is the one the admin read.
 	AcceptRemoteAgentCard(ctx context.Context, arg AcceptRemoteAgentCardParams) (RemoteAgent, error)
 	AckGatewayStateRevision(ctx context.Context, arg AckGatewayStateRevisionParams) error
+	// The ack of Report: no error for a revision that is not stored (pruned, or never published), because
+	// that must not abort the transaction that also touches the live row. stored says the revision exists;
+	// inserted says this call made the ack (a repeated ack inserts nothing).
+	AckGatewayStateRevisionIfStored(ctx context.Context, arg AckGatewayStateRevisionIfStoredParams) (AckGatewayStateRevisionIfStoredRow, error)
 	AcknowledgeMCPToolReview(ctx context.Context, arg AcknowledgeMCPToolReviewParams) (McpTool, error)
 	// draft -> active with the given version (ADR 0020), or an active agent moving to a newer version
 	// (a trigger-only proposal, ADR 0066). No row: archived, or the agent already runs this version
@@ -642,6 +646,9 @@ type Querier interface {
 	// refused nothing in the window.
 	GetLastUpstreamRefusal(ctx context.Context, arg GetLastUpstreamRefusalParams) (GetLastUpstreamRefusalRow, error)
 	GetLatestGatewayStateRevision(ctx context.Context) (GatewayStateRevision, error)
+	// A separate statement after the writes of Report: at READ COMMITTED it sees every revision that
+	// committed before it started, which is after the copy sent its request.
+	GetLatestGatewayStateRevisionNumber(ctx context.Context) (int64, error)
 	GetLeakGuardFeed(ctx context.Context, arg GetLeakGuardFeedParams) (GetLeakGuardFeedRow, error)
 	GetLeakGuardSession(ctx context.Context, arg GetLeakGuardSessionParams) (LeakGuardSession, error)
 	// The agent's running run, during its end-of-turn summary too: its harness runs until the run ends,
@@ -1096,6 +1103,14 @@ type Querier interface {
 	// KEK fingerprints (old issue 591, ADR 0085 decision 12): what each key-encryption key was when a process
 	// first loaded it. No key material.
 	ListKEKFingerprints(ctx context.Context) ([]KekFingerprint, error)
+	// The live copies (as ListLiveGatewayStateCopies) for which some stored revision is unacked although it
+	// was stored @lag_seconds ago or more (the database clock). The bound runs from the OLDEST unacked
+	// revision: a newer revision does not restart it, so a stuck copy lags during a burst of publishes too.
+	// An ack covers every earlier revision of its half, so "unacked" means newer than the copy's newest ack,
+	// and the scan reads only those revisions (the primary key range; at most the 100 that pruning keeps).
+	// With @mcp_only the ack must be of the MCP half (a copy whose ApplyMCP keeps failing lags for HALF_MCP
+	// although its model half acks); otherwise either half counts. An ack of the newest revision readmits.
+	ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]string, error)
 	// The copies seen within @max_age_seconds (the database clock, so replicas need no common clock).
 	// With @mcp_only, only the copies that serve the MCP half.
 	ListLiveGatewayStateCopies(ctx context.Context, arg ListLiveGatewayStateCopiesParams) ([]string, error)
@@ -1942,7 +1957,7 @@ type Querier interface {
 	TaskLockHeld(ctx context.Context, arg TaskLockHeldParams) (pgtype.Bool, error)
 	// Records use, at most once a minute per token.
 	TouchAPIToken(ctx context.Context, arg TouchAPITokenParams) error
-	// A gateway copy holds the State stream open: it is live now.
+	// A gateway copy is live now (Report; stream_id is empty there).
 	TouchGatewayStateCopy(ctx context.Context, arg TouchGatewayStateCopyParams) error
 	// The sanitised content is unchanged; the report columns still follow what the server published, so a
 	// row synced before they existed gets its values on the next sync.

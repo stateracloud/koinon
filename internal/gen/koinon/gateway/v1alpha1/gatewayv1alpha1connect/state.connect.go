@@ -32,6 +32,8 @@ const (
 	// GatewayStateServiceAckRevisionProcedure is the procedure name of the GatewayStateService's
 	// AckRevision RPC.
 	GatewayStateServiceAckRevisionProcedure = "/koinon.gateway.v1alpha1.GatewayStateService/AckRevision"
+	// GatewayStateServiceReportProcedure is the procedure name of the GatewayStateService's Report RPC.
+	GatewayStateServiceReportProcedure = "/koinon.gateway.v1alpha1.GatewayStateService/Report"
 )
 
 var (
@@ -50,6 +52,14 @@ var (
 			IdempotencyLevel: connect.IdempotencyIdempotent,
 		}
 	})
+	gatewayStateServiceReportSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_koinon_gateway_v1alpha1_state_proto.Services().ByName("GatewayStateService").Methods().ByName("Report"),
+			Procedure:        GatewayStateServiceReportProcedure,
+			IdempotencyLevel: connect.IdempotencyIdempotent,
+		}
+	})
 )
 
 // GatewayStateServiceClient is a client for the koinon.gateway.v1alpha1.GatewayStateService
@@ -65,6 +75,12 @@ type GatewayStateServiceClient interface {
 	// half and the MCP half apart, because the two paths are applied apart (MCPGateway.ApplyMCP). An
 	// ack of a revision covers every earlier one for that half. Idempotent.
 	AckRevision(context.Context, *v1alpha1.AckRevisionRequest) (*v1alpha1.AckRevisionResponse, error)
+	// Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction
+	// koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and
+	// answers with that revision. The copy is current when it applied that revision for every half it
+	// serves, and it counts the confirmation from the time it SENT the request. It calls Report every
+	// 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.
+	Report(context.Context, *v1alpha1.ReportRequest) (*v1alpha1.ReportResponse, error)
 }
 
 // NewGatewayStateServiceClient constructs a client for the
@@ -108,6 +124,12 @@ type GatewayStateServiceHandler interface {
 	// half and the MCP half apart, because the two paths are applied apart (MCPGateway.ApplyMCP). An
 	// ack of a revision covers every earlier one for that half. Idempotent.
 	AckRevision(context.Context, *v1alpha1.AckRevisionRequest) (*v1alpha1.AckRevisionResponse, error)
+	// Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction
+	// koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and
+	// answers with that revision. The copy is current when it applied that revision for every half it
+	// serves, and it counts the confirmation from the time it SENT the request. It calls Report every
+	// 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.
+	Report(context.Context, *v1alpha1.ReportRequest) (*v1alpha1.ReportResponse, error)
 }
 
 // RegisterGatewayStateServiceHandler registers svc as the
@@ -117,6 +139,7 @@ func RegisterGatewayStateServiceHandler(server *connect.Server, svc GatewayState
 	server.Register(
 		connect.Method{Spec: gatewayStateServiceStreamStateSpec(), Handler: adapter.streamState},
 		connect.Method{Spec: gatewayStateServiceAckRevisionSpec(), Handler: adapter.ackRevision},
+		connect.Method{Spec: gatewayStateServiceReportSpec(), Handler: adapter.report},
 	)
 }
 
@@ -147,6 +170,10 @@ func (UnimplementedGatewayStateServiceHandler) AckRevision(context.Context, *v1a
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.gateway.v1alpha1.GatewayStateService.AckRevision is not implemented")
 }
 
+func (UnimplementedGatewayStateServiceHandler) Report(context.Context, *v1alpha1.ReportRequest) (*v1alpha1.ReportResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.gateway.v1alpha1.GatewayStateService.Report is not implemented")
+}
+
 type gatewayStateServiceClient struct {
 	client *connect.Client
 }
@@ -162,6 +189,14 @@ func (c *gatewayStateServiceClient) StreamState(ctx context.Context, req *v1alph
 func (c *gatewayStateServiceClient) AckRevision(ctx context.Context, req *v1alpha1.AckRevisionRequest) (*v1alpha1.AckRevisionResponse, error) {
 	var res v1alpha1.AckRevisionResponse
 	if err := c.client.CallUnary(ctx, gatewayStateServiceAckRevisionSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *gatewayStateServiceClient) Report(ctx context.Context, req *v1alpha1.ReportRequest) (*v1alpha1.ReportResponse, error) {
+	var res v1alpha1.ReportResponse
+	if err := c.client.CallUnary(ctx, gatewayStateServiceReportSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -183,6 +218,18 @@ func (h gatewayStateServiceHandler) ackRevision(ctx context.Context, _ connect.S
 		return err
 	}
 	res, err := h.svc.AckRevision(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h gatewayStateServiceHandler) report(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.ReportRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Report(ctx, &req)
 	if err != nil {
 		return err
 	}

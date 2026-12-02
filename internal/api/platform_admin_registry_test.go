@@ -71,6 +71,7 @@ var installWideNotPlatform = map[string]string{
 	connectionv1alpha1connect.ConnectionServiceListConnectorTypesProcedure:      "every signed-in user reads the connector types",
 	gatewayv1alpha1connect.GatewayStateServiceStreamStateProcedure:              "only the gateway's bearer token reaches it, not a user",
 	gatewayv1alpha1connect.GatewayStateServiceAckRevisionProcedure:              "only the gateway's bearer token reaches it, not a user",
+	gatewayv1alpha1connect.GatewayStateServiceReportProcedure:                   "only the gateway's bearer token reaches it, not a user",
 	gatewayv1alpha1connect.GatewayApprovalServiceRequestApprovalProcedure:       "only the gateway's bearer token reaches it, not a user",
 	gatewayv1alpha1connect.GatewayEnvironmentServiceRequestEnvironmentProcedure: "only the gateway's bearer token reaches it, not a user",
 }

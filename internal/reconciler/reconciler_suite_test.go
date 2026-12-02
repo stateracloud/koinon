@@ -377,11 +377,7 @@ func liveGatewayCopy() string {
 	GinkgoHelper()
 	id := uniq(fakeGatewayPrefix+"copy") + "/boot1"
 	Expect(staterev.TouchCopy(context.Background(), pool, id, id, true)).To(Succeed())
-	if u, err := staterev.Latest(context.Background(), pool); err == nil && u != nil {
-		for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
-			Expect(staterev.Ack(context.Background(), pool, id, u.Revision, h)).To(Succeed())
-		}
-	}
+	syncCopy(context.Background(), id)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -403,4 +399,49 @@ func liveGatewayCopy() string {
 		_ = staterev.ForgetCopy(context.Background(), pool, id, id)
 	})
 	return id
+}
+
+// syncCopy acks the newest stored revision (both halves) for copy id, if one is stored: the copy applied
+// the state that earlier specs left before this spec starts. The suite shares one database, so revisions of
+// earlier specs can be older than staterev.LagBound, and a copy that never acked them would lag at once
+// (ADR 0132: the bound runs from the oldest revision the copy has not acked).
+func syncCopy(ctx context.Context, id string) {
+	GinkgoHelper()
+	u, err := staterev.Latest(ctx, pool)
+	Expect(err).NotTo(HaveOccurred())
+	if u == nil {
+		return
+	}
+	for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+		Expect(staterev.Ack(ctx, pool, id, u.Revision, h)).To(Succeed())
+	}
+}
+
+// keepCopyLive registers a gateway copy by hand and keeps it live (touched every 500 ms) until the spec ends. The
+// live window is 16 s (ADR 0132), shorter than a slow spec, so a copy touched once would expire half way. The
+// copy starts in sync (syncCopy): it has not acked only the revisions that the spec stores.
+func keepCopyLive(copyID, streamID string, servesMCP bool) {
+	GinkgoHelper()
+	Expect(staterev.TouchCopy(context.Background(), pool, copyID, streamID, servesMCP)).To(Succeed())
+	syncCopy(context.Background(), copyID)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				_ = staterev.TouchCopy(ctx, pool, copyID, streamID, servesMCP)
+			}
+		}
+	}()
+	DeferCleanup(func() {
+		cancel()
+		<-done
+		_ = staterev.ForgetCopy(context.Background(), pool, copyID, streamID)
+	})
 }

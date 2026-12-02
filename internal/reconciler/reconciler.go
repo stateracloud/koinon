@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,6 +55,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
+	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/orgsettings"
@@ -302,7 +304,12 @@ type Reconciler struct {
 	probeMu sync.Mutex
 	// keyRevs maps each served key ID to the first State revision that held it, and pendingKeys holds
 	// the keys issued since the start that no stored revision holds yet (keyGate).
-	keyRevMu    sync.Mutex
+	keyRevMu sync.Mutex
+	// phases times the start phases that wait for koinon-gateway; lagLogged is the set of copies logged as
+	// lagging (a copy is logged when it starts to lag and when it is served again).
+	phases      startPhases
+	lagMu       sync.Mutex
+	lagLogged   map[gwv1.Half]map[string]bool
 	keyRevs     map[string]int64
 	pendingKeys map[string]bool
 	// forgeRevs maps each forge credential name in the stored State to the first revision that held it
@@ -450,7 +457,11 @@ func (r *Reconciler) publishState(ctx context.Context, s gateway.State) (int64, 
 		p, err = r.states.Publish(pctx, served)
 		cancel()
 		if err == nil {
+			if p.RetentionErr != nil {
+				r.log.Warn("pruning old gateway state revisions failed; the next publish tries again", "err", p.RetentionErr)
+			}
 			if p.Changed {
+				r.phaseBeginLatest(phaseModelServed, strconv.FormatInt(p.Revision, 10)) // a newer revision supersedes the older ones
 				r.m.StateRevisions.Inc()
 				r.log.Debug("gateway state revision stored", "revision", p.Revision)
 			}
@@ -860,6 +871,9 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	// one that is not acked yet, leaves both for a later pass: the ack wakes the loop (staterev.Ack).
 	acked := !res.Failed && (stateRev == 0 || gate.actorAckedRev(ctx, stateRev))
 	if acked {
+		if stateRev != 0 {
+			r.phaseEnd(phaseModelServed, strconv.FormatInt(stateRev, 10), pgtype.Timestamptz{}, "revision", stateRev)
+		}
 		if err := r.recordServed(ctx, outcome.Served); err != nil {
 			r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 			errs = append(errs, err)
@@ -900,7 +914,11 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	run, held, _ := gate.split(ctx, items, all)
 	heldBack := 0
 	defer func() { r.m.AgentsHeldBack.Set(float64(heldBack)) }()
+	for _, w := range workOf(items, run) {
+		r.phaseEnd(phaseKeyAcked, w.agent.ID.String(), w.agent.CreatedAt, r.keyPhaseAttrs(w)...)
+	}
 	for _, w := range workOf(items, held) {
+		r.phaseBegin(phaseKeyAcked, w.agent.ID.String())
 		r.log.Info("koinon-gateway does not serve the agent's key yet; its sandbox work waits for the ack", w.logAttrs()...)
 		r.recordMessage(ctx, w, errors.New("waiting for koinon-gateway to serve the agent's key"))
 		heldBack++
@@ -1244,6 +1262,7 @@ func (r *Reconciler) ensureKey(ctx context.Context, w *work) (gateway.Key, strin
 	}
 	w.sb = sb
 	r.keyIssued(issued.ID)
+	r.phasePoint(phaseKeyIssued, w.agent.CreatedAt, w.logAttrs()...)
 	r.log.Info("issued gateway key", append(w.logAttrs(), "key_id", issued.ID, "reason", reason)...)
 	return issued.Key, issued.Material, nil
 }
@@ -1575,6 +1594,7 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 			return err
 		}
 		r.log.Info("created sandbox", w.logAttrs()...)
+		r.phaseBegin(phaseSandboxReady, w.agent.ID.String())
 		return r.record(ctx, w, sb, hash, "")
 	}
 	if err != nil {
@@ -2100,6 +2120,9 @@ func (r *Reconciler) record(ctx context.Context, w *work, sb execution.Sandbox, 
 	}
 	if err := r.recordRow(ctx, w, sandboxState(sb.Phase), string(sb.Phase), msg, reason, hash, sb.ID, snapshotAt); err != nil {
 		return err
+	}
+	if sb.Phase == execution.PhaseReady {
+		r.phaseEnd(phaseSandboxReady, w.agent.ID.String(), w.agent.CreatedAt, w.logAttrs()...)
 	}
 	if err := r.recordActor(ctx, w, sb); err != nil {
 		return err

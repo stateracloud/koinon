@@ -24,7 +24,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -417,10 +416,8 @@ func run(ctx context.Context, cfg config) error {
 		keyReady = keys
 	}
 	if err := serveHealth(healthCtx, ctx, cfg.healthAddr, func() bool {
-		// A held install has no revision to wait for: the held reconciler publishes none (ADR 0107).
-		held := cfg.restoreHold || ((!cfg.mcpPath || gw.Revision() != "") && (mg == nil || mg.Revision() != ""))
-		return podReady(guardLoad, keyReady, held)
-	}, func() bool { return sc != nil && sc.Stale() != nil }, log); err != nil {
+		return podReady(guardLoad, keyReady, copyCurrent(cfg.restoreHold, sc.Current))
+	}, log); err != nil {
 		return err
 	}
 
@@ -661,7 +658,7 @@ type loadChecker interface{ Loaded() error }
 // keyReadier is the key loader's readiness (gatewaykeys.Loader.Ready).
 type keyReadier interface{ Ready() (bool, error) }
 
-// podReady is the /readyz answer of the pod. A pod is ready when it applied a config (configured), its key
+// podReady is the /readyz answer of the pod. A pod is ready when its copy is current (configured, see copyCurrent), its key
 // loader holds the keys it needs, and the leak guard reached its database. The guard opens a lazy pool
 // and retries every 2 s: a broken login would leave every org target closed behind a ready pod, and a
 // rollout would not stop. A nil guard or loader means the pod runs without one. Each later outage is not
@@ -690,18 +687,22 @@ func heldRefuse(held bool, next http.Handler) http.Handler {
 	})
 }
 
-// readyzHandler answers /readyz. A replica with no config would refuse every key: it is not ready until the
-// first revision applied (configured). Once one has, a later State stream outage keeps the config in force,
-// so that answer latches. degraded does not latch: it is asked on every probe, and a pod that fails to
-// apply a newer revision (stateclient.Client.Stale) leaves the Service although it was ready before. Without
-// that, a copy stuck on an old revision would go on to accept keys that a later revision revoked (#1347).
-func readyzHandler(term context.Context, configured, degraded func() bool) http.HandlerFunc {
-	var applied atomic.Bool
+// copyCurrent is the State part of /readyz (ADR 0132 decision 6, #1610): the copy proved within the last 10 s
+// that it applied the newest revision for every half it serves (stateclient.Client.Current, the freshness
+// lease). Nothing else decides, so a copy that cannot prove it is not ready: it fails closed, and a copy
+// that never applied a revision is not ready either. A held copy (ADR 0107) refuses every call, so it serves
+// no revision at all, and its stream may never carry one: it is always current, so a restore-hold rollout is
+// not held up by the stream.
+func copyCurrent(held bool, current func() error) bool {
+	return held || (current != nil && current() == nil)
+}
+
+// readyzHandler answers /readyz. ready is asked on every probe and never latches: a pod whose lease ran out
+// leaves the Service although it was ready before. Without that, a copy stuck on an old revision would go on
+// to accept keys that a later revision revoked (#1347, #1610). A draining pod (term) is not ready.
+func readyzHandler(term context.Context, ready func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
-		if !applied.Load() && configured() {
-			applied.Store(true)
-		}
-		if term.Err() != nil || !applied.Load() || degraded() {
+		if term.Err() != nil || !ready() {
 			http.Error(w, "not ready", http.StatusServiceUnavailable)
 			return
 		}
@@ -709,15 +710,15 @@ func readyzHandler(term context.Context, configured, degraded func() bool) http.
 	}
 }
 
-// serveHealth serves /healthz (the process runs) and /readyz (the gateway applied a config, is not
-// degraded and is not draining) on addr. An empty addr serves nothing.
-func serveHealth(life, term context.Context, addr string, configured, degraded func() bool, log *slog.Logger) error {
+// serveHealth serves /healthz (the process runs) and /readyz (the gateway is ready and is not draining) on
+// addr. An empty addr serves nothing.
+func serveHealth(life, term context.Context, addr string, ready func() bool, log *slog.Logger) error {
 	if addr == "" {
 		return nil
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("GET /readyz", readyzHandler(term, configured, degraded))
+	mux.HandleFunc("GET /readyz", readyzHandler(term, ready))
 	ln, err := (&net.ListenConfig{}).Listen(life, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("health listener: %w", err)

@@ -57,12 +57,31 @@ type Published struct {
 	Revision int64
 	// Changed is true when this call stored a new revision.
 	Changed bool
+	// RetentionErr is why the retention delete after the commit failed (nil when it ran). It does not fail
+	// the publish; the caller logs it.
+	RetentionErr error
 }
 
+// pruneLockTimeout bounds the wait of the retention delete on a row lock (a Report that acks a revision it
+// deletes holds one). Retention is best effort: a skipped run is repeated by the next Publish.
+const pruneLockTimeout = "1s"
+
 // Publish stores s as the next revision and notifies, only when its snapshot differs from the latest
-// stored one. It is one transaction: the insert, the notify (delivered on commit) and the retention
-// delete happen together or not at all.
+// stored one. The insert and the notify (delivered on commit) are one transaction. Retention runs after the
+// commit in its own transaction: between the stamp of created_at and the commit there is only the insert, the
+// notify and the commit (ClockMargin), never a wait on the lock of a row that the retention deletes.
 func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, error) {
+	pub, err := p.publish(ctx, s)
+	if err != nil {
+		return Published{}, err
+	}
+	// A retention failure does not fail the publish: the revision is committed, and a retry would see it as
+	// unchanged. Every later Publish runs retention again.
+	pub.RetentionErr = p.prune(ctx)
+	return pub, nil
+}
+
+func (p Publisher) publish(ctx context.Context, s gateway.State) (Published, error) {
 	snap := Snapshot(s)
 	body, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(snap)
 	if err != nil {
@@ -92,11 +111,8 @@ func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, err
 		return Published{}, fmt.Errorf("staterev: read the latest revision: %w", err)
 	default:
 		if latest.Digest == digest {
-			// Unchanged: no new revision, but retention still runs, so a quiet install does not keep
-			// revisions past the ADR 0097 age bound. The newest is never pruned.
-			if err := p.prune(ctx, q); err != nil {
-				return Published{}, err
-			}
+			// Unchanged: no new revision, but retention still runs (in Publish), so a quiet install does not
+			// keep revisions past the ADR 0097 age bound. The newest is never pruned.
 			if err := tx.Commit(ctx); err != nil {
 				return Published{}, fmt.Errorf("staterev: commit: %w", err)
 			}
@@ -110,22 +126,32 @@ func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, err
 	if err := q.NotifyGatewayStateRevision(ctx, strconv.FormatInt(rev, 10)); err != nil {
 		return Published{}, fmt.Errorf("staterev: notify: %w", err)
 	}
-	if err := p.prune(ctx, q); err != nil {
-		return Published{}, err
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return Published{}, fmt.Errorf("staterev: commit: %w", err)
 	}
 	return Published{Revision: rev, Changed: true}, nil
 }
 
-func (p Publisher) prune(ctx context.Context, q *store.Queries) error {
+// prune deletes the revisions past Keep and MaxAge in its own transaction, and waits at most pruneLockTimeout
+// on a row lock.
+func (p Publisher) prune(ctx context.Context) error {
 	keep := p.Keep
 	if keep <= 0 {
 		keep = DefaultKeep
 	}
-	if _, err := q.PruneGatewayStateRevisions(ctx, store.PruneGatewayStateRevisionsParams{Keep: int32(keep), MaxAgeSeconds: int32(MaxAge / time.Second)}); err != nil {
+	tx, err := p.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("staterev: retention: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+pruneLockTimeout+"'"); err != nil {
 		return fmt.Errorf("staterev: retention: %w", err)
+	}
+	if _, err := store.New(tx).PruneGatewayStateRevisions(ctx, store.PruneGatewayStateRevisionsParams{Keep: int32(keep), MaxAgeSeconds: int32(MaxAge / time.Second)}); err != nil {
+		return fmt.Errorf("staterev: retention: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("staterev: retention: commit: %w", err)
 	}
 	return nil
 }
@@ -206,12 +232,104 @@ func AllAcked(ctx context.Context, db store.DBTX, revision int64, half gwv1.Half
 	return n == int64(len(ids)), nil
 }
 
-// LiveCopyMaxAge is how long after its last touch a gateway copy still counts as live. A copy touches
-// its row at the stream's poll interval (5 s by default), so this allows several missed beats.
-const LiveCopyMaxAge = 30 * time.Second
+// ReportInterval is how often a gateway copy calls Report (ADR 0132 decision 6, #1610). Each call stores the
+// copy's acks, touches its live row and renews the copy's freshness lease.
+const ReportInterval = 2 * time.Second
 
-// TouchCopy records that copy holds the State stream streamID open now, and whether it serves the MCP
-// half.
+// LiveCopyMaxAge is how long after its last Report a gateway copy still counts as live. A copy that dies
+// without a clean end leaves the live set after this bound, so the reconciler waits at most this long for a
+// copy that cannot ack any more. It is the copy's lease plus the time Kubernetes may still route to it after
+// the lease ends (the probe, the endpoint propagation and the clock margin), so a copy leaves the live set
+// only once it can no longer get traffic: at CopyFreshFor alone the ack gate could pass while the copy that
+// did not ack still serves requests for about ReadinessProbeWindow + EndpointMargin more. A copy that stops
+// cleanly leaves at once (LeaveCopy).
+const LiveCopyMaxAge = CopyFreshFor + ReadinessProbeWindow + EndpointMargin + ClockMargin
+
+// The timing order of a lagging copy (ADR 0132 decision 6, #1610): Kubernetes must stop sending traffic to a
+// copy no later than the reconciler drops it from the served set. A copy is ready only while its freshness
+// lease is valid: its last Report that saw it current was sent less than CopyFreshFor ago. The reconciler
+// drops a copy LagBound after the store of the oldest revision it has not acked. The bound is one inequality:
+//
+//	CopyFreshFor + ReadinessProbeWindow + EndpointMargin + ClockMargin <= LagBound
+//
+// Delivery of a revision, the length of an outage, reconnects, a silent stream and the poll interval are not
+// in it: they only delay the confirmation, which makes the copy unready sooner.
+const (
+	// CopyFreshFor is S: how long after the send of a confirming Report a copy stays ready
+	// (stateclient.DefaultFreshFor). A copy not yet current for revision R, whose Report read the table before
+	// R committed, is unready S after that Report was sent, so at most S after R committed.
+	CopyFreshFor = 10 * time.Second
+	// ReadinessProbeWindow is the time from a failing /readyz to the kubelet marking the pod not ready: the
+	// readinessProbe of koinon-gateway runs every 2 s (periodSeconds), fails at the first failure
+	// (failureThreshold 1) and waits at most 1 s for the answer (timeoutSeconds). The chart
+	// (templates/gateway-koinon-model.yaml and gateway-koinon-mcp.yaml) must keep these numbers.
+	ReadinessProbeWindow = 3 * time.Second
+	// EndpointMargin is the time this order leaves for the not-ready pod to leave the EndpointSlices and
+	// for the clients of the Service to see that. Kubernetes gives no bound for that propagation; it is
+	// usually well under a second, so this is a margin, not a guarantee.
+	EndpointMargin = 2 * time.Second
+	// ClockMargin covers the time from the stamp of created_at to the commit of the revision and the drift
+	// between the clocks of the copy and the database over S (about 1e-4 of 10 s). The stamp is taken after
+	// the publish lock, and retention runs after the commit in its own transaction, so the gap holds only
+	// the insert, the notify and the commit: no wait on a lock.
+	ClockMargin = 1 * time.Second
+	// LagBound is how long a live copy may stay behind before the reconciler drops it from the served set
+	// (ServedCopies). The bound runs from the oldest revision the copy has not acked (the database clock),
+	// and a newer revision does not restart it.
+	LagBound = 20 * time.Second
+)
+
+// Report is what koinon-api does for one gateway copy's Report call (ADR 0132 decision 6, #1610), in one
+// transaction: it touches the live row of copy, stores the acks, and then, in a separate statement that
+// starts after the writes (so it sees every revision committed before the copy sent the request), reads the
+// newest revision number. acksStored is false when an ack names a revision that is not stored. Applied maps
+// a half to the newest revision that half applied.
+func Report(ctx context.Context, db DB, copyID string, servesMCP bool, applied map[gwv1.Half]int64) (latest int64, acksStored bool, err error) {
+	if copyID == "" {
+		return 0, false, errors.New("staterev: report without a copy id")
+	}
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return 0, false, fmt.Errorf("staterev: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := store.New(tx)
+	if err := q.TouchGatewayStateCopy(ctx, store.TouchGatewayStateCopyParams{CopyID: copyID, ServesMcp: servesMCP, StreamID: ""}); err != nil {
+		return 0, false, fmt.Errorf("staterev: touch copy: %w", err)
+	}
+	acksStored, woke := true, false
+	for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+		rev, ok := applied[h]
+		if !ok || rev <= 0 {
+			continue
+		}
+		name, err := halfName(h)
+		if err != nil {
+			return 0, false, err
+		}
+		r, err := q.AckGatewayStateRevisionIfStored(ctx, store.AckGatewayStateRevisionIfStoredParams{CopyID: copyID, Revision: rev, Half: name})
+		if err != nil {
+			return 0, false, fmt.Errorf("staterev: ack: %w", err)
+		}
+		acksStored = acksStored && r.Stored
+		woke = woke || r.Inserted
+	}
+	if woke {
+		// A new ack wakes the reconciler's loop, as Ack does; a repeated ack must not, or every copy would wake it every 2 s.
+		_, _ = tx.Exec(ctx, "SELECT pg_notify($1, '')", ReconcileChannel)
+	}
+	latest, err = q.GetLatestGatewayStateRevisionNumber(ctx)
+	if err != nil {
+		return 0, false, fmt.Errorf("staterev: read the newest revision: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, fmt.Errorf("staterev: commit: %w", err)
+	}
+	return latest, acksStored, nil
+}
+
+// TouchCopy records that copy is live now, and whether it serves the MCP half. Report does this in
+// production; the stream id is kept for the column (Report leaves it empty).
 func TouchCopy(ctx context.Context, db store.DBTX, copyID, streamID string, servesMCP bool) error {
 	if copyID == "" {
 		return errors.New("staterev: touch without a copy id")
@@ -222,8 +340,19 @@ func TouchCopy(ctx context.Context, db store.DBTX, copyID, streamID string, serv
 	return nil
 }
 
-// ForgetCopy removes copy from the live set: its stream streamID ended. A copy that reconnected since
-// (its row belongs to another stream) stays.
+// LeaveCopy removes copy from the live set at once. koinon-api calls it for the last Report of a copy that
+// stops cleanly (ReportRequest.leaving), so no gated start waits up to LiveCopyMaxAge for an ack that never
+// comes. Report touches the row with an empty stream id, so this is ForgetCopy for that id. A copy that
+// crashes sends no leaving Report and leaves the live set LiveCopyMaxAge after its last Report.
+func LeaveCopy(ctx context.Context, db store.DBTX, copyID string) error {
+	if copyID == "" {
+		return errors.New("staterev: leave without a copy id")
+	}
+	return ForgetCopy(ctx, db, copyID, "")
+}
+
+// ForgetCopy removes copy from the live set when its row belongs to streamID (LeaveCopy for a row that
+// Report touched; tests use it to clean up).
 func ForgetCopy(ctx context.Context, db store.DBTX, copyID, streamID string) error {
 	if err := store.New(db).DeleteGatewayStateCopy(ctx, store.DeleteGatewayStateCopyParams{CopyID: copyID, StreamID: streamID}); err != nil {
 		return fmt.Errorf("staterev: forget copy: %w", err)
@@ -231,7 +360,36 @@ func ForgetCopy(ctx context.Context, db store.DBTX, copyID, streamID string) err
 	return nil
 }
 
-// LiveCopies returns the copies that touched their row within maxAge (LiveCopyMaxAge when zero) and
+// ServedCopies splits the live copies of half (see LiveCopies) into the copies that serve the newest
+// revision and the lagging ones (LagBound). "Served" in the reconciler means every served copy acked: a
+// lagging copy is left out until it acks the newest revision, and the caller logs it. A copy is served
+// when every revision newer than its newest ack is younger than LagBound (oldest-unacked rule, ADR 0132).
+func ServedCopies(ctx context.Context, db store.DBTX, half gwv1.Half) (served, lagging []string, err error) {
+	live, err := LiveCopies(ctx, db, 0, half)
+	if err != nil {
+		return nil, nil, err
+	}
+	lag, err := store.New(db).ListLaggingGatewayStateCopies(ctx, store.ListLaggingGatewayStateCopiesParams{
+		MaxAgeSeconds: int32(LiveCopyMaxAge / time.Second), LagSeconds: int32(LagBound / time.Second), McpOnly: half == gwv1.Half_HALF_MCP,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("staterev: list lagging copies: %w", err)
+	}
+	isLag := make(map[string]bool, len(lag))
+	for _, c := range lag {
+		isLag[c] = true
+	}
+	for _, c := range live {
+		if isLag[c] {
+			lagging = append(lagging, c)
+		} else {
+			served = append(served, c)
+		}
+	}
+	return served, lagging, nil
+}
+
+// LiveCopies returns the copies that reported within maxAge (LiveCopyMaxAge when zero) and
 // serve half (HALF_MCP: only the copies that ack it; any other value: all). Rows of copies that died
 // without a clean end are removed after they pass ten times that bound.
 func LiveCopies(ctx context.Context, db store.DBTX, maxAge time.Duration, half gwv1.Half) ([]string, error) {

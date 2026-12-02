@@ -31,30 +31,38 @@ var _ = Describe("the readiness of the pod", func() {
 		Expect(podReady(fakeGuard{}, fakeKeys{ok: true}, false)).To(BeFalse())
 		Expect(podReady(fakeGuard{}, fakeKeys{ok: false}, true)).To(BeFalse())
 	})
-	It("leaves the Service when a half fails to apply a State revision after the pod was ready (#1347)", func() {
-		stale := false
-		h := readyzHandler(context.Background(), func() bool { return true }, func() bool { return stale })
+	It("is ready only while the copy is current, and never latches (#1347, #1610)", func() {
+		// The source is stateclient.Client.Current: nil while a Report sent less than 10 s ago saw the copy
+		// current. A stored ack plays no part, and a copy that never confirmed is not ready.
+		lagErr := errors.New("no State report confirmed that the copy is current yet")
+		h := readyzHandler(context.Background(), func() bool {
+			return podReady(fakeGuard{}, fakeKeys{ok: true}, copyCurrent(false, func() error { return lagErr }))
+		})
 		code := func() int {
 			rec := httptest.NewRecorder()
 			h(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 			return rec.Code
 		}
+		Expect(code()).To(Equal(http.StatusServiceUnavailable), "before the first confirmation")
+		lagErr = nil
 		Expect(code()).To(Equal(http.StatusOK))
-		stale = true
-		Expect(code()).To(Equal(http.StatusServiceUnavailable))
-		stale = false
-		Expect(code()).To(Equal(http.StatusOK))
+		lagErr = errors.New("the last State report that confirmed the copy is current was sent 10s ago")
+		Expect(code()).To(Equal(http.StatusServiceUnavailable), "the lease ran out")
+		lagErr = nil
+		Expect(code()).To(Equal(http.StatusOK), "the next confirmation renews it")
 	})
-	It("keeps a latched config when the config callback turns false later", func() {
-		configured := true
-		h := readyzHandler(context.Background(), func() bool { return configured }, func() bool { return false })
+	It("is not ready while draining", func() {
+		term, stop := context.WithCancel(context.Background())
+		h := readyzHandler(term, func() bool { return true })
+		stop()
 		rec := httptest.NewRecorder()
 		h(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-		Expect(rec.Code).To(Equal(http.StatusOK))
-		configured = false
-		rec = httptest.NewRecorder()
-		h(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable))
+	})
+	It("counts a held copy as current: it serves no revision (ADR 0107, #1610)", func() {
+		Expect(copyCurrent(true, func() error { return errors.New("no report") })).To(BeTrue())
+		Expect(copyCurrent(true, nil)).To(BeTrue())
+		Expect(copyCurrent(false, nil)).To(BeFalse())
 	})
 	It("is ready with no guard and no key loader (a pod that runs the model path alone)", func() {
 		Expect(podReady(nil, nil, true)).To(BeTrue())

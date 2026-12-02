@@ -379,7 +379,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 		})
 
 		It("serves a new agent when koinon-gateway acks its key, and a pass never waits for it (#1334)", func(ctx SpecContext) {
-			Expect(staterev.TouchCopy(ctx, pool, "copy-1334", "copy-1334", true)).To(Succeed())
+			keepCopyLive("copy-1334", "copy-1334", true)
 			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "copy-1334", "copy-1334") })
 			agent := onDemand(ctx)
 			queueRun(ctx, org, user, agent.ID)
@@ -405,7 +405,7 @@ var _ = Describe("Reconciler latency defaults", func() {
 			Expect(err).NotTo(HaveOccurred())
 			onDemand(ctx)
 			pass(ctx)
-			Expect(staterev.TouchCopy(ctx, pool, "copy-wake", "copy-wake", true)).To(Succeed())
+			keepCopyLive("copy-wake", "copy-wake", true)
 			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "copy-wake", "copy-wake") })
 			ackCopy(ctx, "copy-wake")
 			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)

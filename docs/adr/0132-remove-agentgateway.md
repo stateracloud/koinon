@@ -37,13 +37,100 @@ installs that do not use Substrate. Two facts end that.
 2. Everything agentgateway still served moves to koinon-gateway: the OTLP usage wire (package `usagewire`, formerly
    under the agentgateway package name), the provider keys, the MCP keys and the leak guard.
 3. A key reaches koinon-gateway through the State stream. The reconciler publishes a revision and never waits for
-   it. koinon-gateway acks the revision per half (model, MCP). A sandbox, a forge credential or an MCP probe that
+   it. koinon-gateway acks the revision per half (model, MCP) in its `Report` call. A sandbox, a forge credential or an MCP probe that
    needs a key waits until every live copy has acked the revision that holds the key (`keyGate`). The wait is on
    that unit of work only: a reconcile pass always ends at once.
 4. An ack sends `pg_notify` on `koinon_reconcile`. The reconciler wakes and starts the waiting work in the pass
    after the ack, not at the next resync.
 5. The reconciler Role no longer has rules for Deployments, ConfigMaps or Gateway API objects: it reads and writes
    Secrets only.
+6. The live set, readiness and the lag bound (#1610). A copy calls the unary `Report` RPC of the State service every
+   2 s (`staterev.ReportInterval`). In one transaction koinon-api stores the acks of the copy, touches its live row
+   and reads the newest revision, and it answers with that revision. A copy counts as live for 16 s after its last
+   `Report` (`staterev.LiveCopyMaxAge`). This age is `S + ReadinessProbeWindow + EndpointMargin + ClockMargin` (the
+   terms of the timing order below): a copy leaves the live set only when Kubernetes can no longer send traffic to
+   it, so the ack gate cannot pass while a copy that did not ack still gets requests. The State stream stays, only
+   to push a revision fast: it has no meaning for the live set or for readiness.
+
+   **A copy that stops cleanly leaves the live set at once.** When the run context of a copy ends (a rollout or a
+   scale-down), the copy makes one last `Report` with `leaving = true`, bounded by 1 s
+   (`stateclient.DefaultLeaveTimeout`). koinon-api deletes the live row of the copy (`staterev.LeaveCopy`) and
+   stores no ack. Without this, a gated start (`key_acked`, `forge_served`, the MCP probe) can wait up to 16 s for an
+   ack that never comes. If the last `Report` fails, shutdown is at most 1 s longer, and the copy leaves the live set
+   16 s after its last `Report`, as a crashed copy does.
+
+   **The upgrade window.** Before v0.1 there is no rolling-upgrade promise, so koinon-api has no compatibility path
+   for copies of the previous build. The chart rolls koinon-api and the gateway Deployments at the same time, in no
+   fixed order. A copy of the old build against a new koinon-api does not call `Report`: it drops from the live set
+   `LiveCopyMaxAge` after its last renewal, so the ack gates no longer wait for it, until the rollout replaces it.
+   A copy of the new build against an old koinon-api gets no answer to `Report`: it stays unready, and the gateway
+   rollout (`maxUnavailable: 0`) waits, until koinon-api is updated.
+
+   **Readiness of a copy: a freshness lease.** "Current" is a comparison of versions, and time only measures the age
+   of the last proof. When a `Report` answers a revision that the copy has applied for every half that it serves,
+   the copy sets `confirmedAt` to the time that it SENT that request (its own monotonic clock). `/readyz` is ready
+   if and only if `now - confirmedAt < S`, with `S = staterev.CopyFreshFor` (10 s, `stateclient.DefaultFreshFor`).
+   Nothing else decides. A copy that has no confirmation is not ready, so every unknown gap (a slow delivery, a silent
+   stream, a hung apply, a hung egress apply, a lost ack, a forgotten outage) makes the copy unready and never ready.
+   A copy in restore hold (ADR 0107) refuses every call and is always ready. The design follows the node leases of
+   Kubernetes (the replica renews, the age of the renewal decides) and the durations of client-go leader election
+   (each side measures with its own clock).
+   - This replaces the rule of ADR 0097 "A copy that cannot apply a State revision turns unready, and the prober
+     keeps its interval" (`stateclient.Client.Stale`, `DefaultStaleAfter`, 2 minutes); both are deleted. **The new
+     cost: a revision that every copy fails to apply removes all endpoints after `S` (10 s), not after 2 minutes.**
+     The reason is the same as in ADR 0097: the other choice is to serve revoked keys while the config stays bad.
+     The failure shows in the log and in `koinon_gateway_state_revisions_applied_total{result="failed"}`.
+   - A `Report` that fails or times out (2 s) renews nothing. A healthy copy rides out three failed `Report` calls.
+   - A stored ack is not a condition. If only the ack write fails, the answer says `acks_stored = false` and the copy
+     stays ready; the next `Report` sends the ack again.
+   - If two `Report` calls in a row see a revision that the stream never delivered, the copy restarts the stream
+     (a silent stream). The reconnect backoff is capped at 5 s.
+   - A failed apply ends the stream session, as before, and the copy does not report that half as applied.
+   - **A koinon-api outage, or an outage of its database, longer than `S` makes every copy unready.** The maintainer
+     accepted this on 2026-12-02: a copy that cannot read the newest revision cannot prove that it is current, and
+     the reconciler may still publish and drop it. Raise `S` and `LagBound` together if a failover must not stop
+     model traffic (for example `S` 30 s and `LagBound` 40 s); the cost is that a stuck copy holds back work longer.
+
+   **The lag bound of the reconciler.** Only the reconciler uses the stored ack. A live copy is lagging when a
+   revision that it has not acked was stored `staterev.LagBound` (20 s) ago or more (the database clock; `created_at`
+   is stamped with `clock_timestamp()` after the publish lock). An ack covers every earlier revision of its half.
+   The bound runs from the oldest revision that the copy has not acked: a newer revision does not start a new bound.
+   The check is per half: for the MCP half the copy must have acked the MCP half (a copy whose MCP apply keeps failing
+   lags although its model half acks); for the model half an ack of either half counts. "Served" means every live
+   copy that is not lagging acked. The reconciler drops a lagging copy from the served set (`staterev.ServedCopies`),
+   logs it once when it starts to lag and once when it is served again, and counts it again after it acks. An ack of
+   the newest revision always readmits it. If every live copy lags, the served set is empty and the rule of "no
+   live copy" holds: nothing is served and the work waits.
+
+   **Timing order.** Kubernetes must stop sending traffic to a lagging copy no later than the reconciler drops it.
+   The order is ONE inequality (`internal/gateway/staterev/store.go`, checked by a test and by a timeline test with a
+   fake clock):
+
+   `S + ReadinessProbeWindow + EndpointMargin + ClockMargin <= LagBound`, that is `10 + 3 + 2 + 1 = 16 s <= 20 s`.
+
+   - `S` (`CopyFreshFor`): a copy that has not applied revision R was last confirmed by a `Report` that read the table
+     before R committed, so its lease ends at most `S` after the commit. The lease counts from the send, so a delayed
+     answer only shortens it.
+   - `ReadinessProbeWindow` (3 s): the probe of the chart runs every 2 s, waits 1 s and fails at the first failure
+     (`periodSeconds: 2`, `timeoutSeconds: 1`, `failureThreshold: 1`). The trade-off: one slow answer of `/readyz`
+     (it only reads memory) takes a copy out of the Service for one period; the cost of a longer window is a longer
+     `LagBound`.
+   - `EndpointMargin` (2 s): the pod leaves the EndpointSlices and the clients of the Service see it. Kubernetes gives
+     no bound for that; it is usually well under a second, so 2 s is a margin, not a guarantee.
+   - `ClockMargin` (1 s): the time from the stamp of `created_at` to the commit, and the drift of the two clocks
+     over `S`.
+
+   Delivery of a revision, the poll interval, the length of an outage, reconnects and backoff are not in the
+   inequality: they only delay the confirmation, and a later confirmation makes the copy unready sooner. A stuck copy
+   holds back work that waits for an ack for up to 20 s.
+
+   **Moved to slice 1c.** Two gaps stay open:
+   - A new copy with no ack yet lags at once when the newest revision is older than `LagBound`: the bound runs from
+     the store of a revision that the copy never saw. The fix is a `first_seen` column for the copy, so that the
+     bound starts no earlier than the first touch of the copy.
+   - On a copy that serves both halves, an MCP ack counts for the model half. A copy whose model apply fails but
+     whose MCP apply succeeds is served for the model half. The fix is a serves-model flag for the copy, or a
+     model-half ack that is counted alone.
 
 ## Consequences
 
@@ -57,6 +144,31 @@ installs that do not use Substrate. Two facts end that.
   schema names the removed key.
 - Sealing MCP credentials to the gateway key (envelope v2) is the only behaviour: `KOINON_GATEWAY_MCP_SEAL_V2` and
   `gateway.mcpSealed` are removed; only the format gate (`--compat-expect`) holds v1 during a rolling upgrade.
+
+### Phase log (#1610)
+
+Each start phase logs one line when it ends: `msg="agent start phase" phase=<name> ms=<duration>`, with
+`since_create_ms` (from the create of the agent or run) when the phase belongs to one agent. The phases, in the
+order of a start:
+
+| Phase | Logged by | What it measures |
+| --- | --- | --- |
+| `wake_pass` | koinon-reconciler | from a NOTIFY that wakes the loop to the start of the pass that answers it |
+| `key_issued` | koinon-reconciler | from the create of the agent to its gateway key issued (a point: `ms` equals `since_create_ms`) |
+| `key_acked` | koinon-reconciler | the sandbox work of the agent held for the ack of its key; has `revision` (the State revision that holds the key) |
+| `sandbox_ready` | koinon-reconciler | from the create of the sandbox to the first record of it as Ready |
+| `model_served` | koinon-reconciler | a State revision from its store to the ack of every served copy (models, provider key files); a newer revision drops the open phase of an older one, with no line |
+| `forge_served` | koinon-reconciler | the forge credential of an agent, from the first pass that waits for it to the ack; has `revision` |
+| `forge_wait` | koinon-agentd | the poll of `internal/agentd/forgewait.go`, from the start of the wait to the served row; has `run` |
+
+The first model request is logged by koinon-gateway as a request, not as a phase. A copy that lags is logged
+once for each half when it starts to lag and once when it is served again in that half.
+
+The table has 7 of the 16 places that #1610 asks for, from task create to the first model request. These are
+not logged yet: the agentd spans of a start (from the claim of the run to the start of the harness and to its
+first model request), the time from task create to the create of its run, the receipt, apply and ack of a State
+revision in each koinon-gateway copy, and the settle of a new key file as a phase apart from `model_served` and
+`forge_served`. A later slice of #1610 adds them, and until then the phase table does not attribute all of the time.
 
 ### Phase table (kind e2e, 2026-12-01)
 

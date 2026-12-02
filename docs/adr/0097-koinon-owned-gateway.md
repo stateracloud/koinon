@@ -9,7 +9,8 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 # 0097. A Koinon-owned gateway, in three steps
 
 - Status: Accepted (2026-11-06)
-- Amended by: [0132](0132-remove-agentgateway.md) (step 3 in v0.1: agentgateway deleted); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
+- Amended by: [0132](0132-remove-agentgateway.md) (step 3 in v0.1: agentgateway deleted; decision 6 replaces
+  the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
 - Area: models-spend
 - Tags: agentgateway, mcp, models, spend-ledger, leak-guard
@@ -1233,7 +1234,10 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
   the value against `MinDrain`, so the two cannot drift. The later fix
   is to forward upstream progress notifications on an SSE reply. Build it when an org MCP server needs calls
   longer than the call timeout. It changes the reply type and the response bound, so it needs its own slice.
-- **A copy that cannot apply a State revision turns unready, and the prober keeps its interval.** A copy whose
+- _Amended by ADR 0132 decision 6 (#1610): `Client.Stale` and `DefaultStaleAfter` are gone. A copy is ready only
+  while a `Report` confirmed it current less than `S` (10 s) ago, so a revision that every copy fails to apply
+  removes all endpoints after 10 s, not after 2 minutes. The text below is the earlier rule._
+  **A copy that cannot apply a State revision turns unready, and the prober keeps its interval.** A copy whose
   `ApplyMCP` keeps failing stays live on its old revision, and it still accepts keys revoked since. The State
   client (`stateclient.Client.Stale`) reports a half that has failed to apply for `DefaultStaleAfter` (2
   minutes), and `/readyz` returns 503 for that time. The copy keeps serving what it has; the rollout and the

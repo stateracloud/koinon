@@ -43,6 +43,10 @@ if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate
 fi
 has "koinon-gateway accepts a drain timeout equal to twice its call timeout" '--drain-timeout=240s$' "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=240 "${mcp_only[@]}"
 has "koinon-gateway readiness is /readyz" 'path: /readyz,' "${mcp[@]}" "${mcp_only[@]}"
+# The probe sees a copy without a fresh lease within 3 s (every 2 s, 1 s timeout, first failure), before the reconciler drops it (ADR 0132 decision 6).
+has "koinon-gateway readiness runs every 2 s" 'periodSeconds: 2$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway readiness times out after 1 s" 'timeoutSeconds: 1$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway readiness fails at the first failure" 'failureThreshold: 1$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway liveness is /healthz" 'path: /healthz,' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway has a PodDisruptionBudget" '^kind: PodDisruptionBudget$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway PodDisruptionBudget takes one pod at a time" '^  maxUnavailable: 1$' "${mcp[@]}" "${mcp_only[@]}"

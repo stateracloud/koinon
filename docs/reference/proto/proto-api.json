@@ -10995,6 +10995,15 @@
               "deprecated": false
             },
             {
+              "name": "Report",
+              "description": "Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction\nkoinon-api stores the acks of the copy, touches its live row and reads the newest revision, and\nanswers with that revision. The copy is current when it applied that revision for every half it\nserves, and it counts the confirmation from the time it SENT the request. It calls Report every\n2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.",
+              "requestType": "koinon.gateway.v1alpha1.ReportRequest",
+              "responseType": "koinon.gateway.v1alpha1.ReportResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "StreamState",
               "description": "StreamState sends the latest revision at once and every later one when it is published. Each\nmessage is a full snapshot (state of the world), not a delta, so a copy that reconnects needs\nnothing but the next message.\nbuf:lint:ignore RPC_RESPONSE_STANDARD_NAME\nThe stream message is StateUpdate, the name ADR 0097 and the State types use for a revision.",
               "requestType": "koinon.gateway.v1alpha1.StreamStateRequest",
@@ -11525,6 +11534,33 @@
               "oneof": "",
               "deprecated": false,
               "description": "approval_id is set for a pending item."
+            }
+          ]
+        },
+        {
+          "name": "HalfApplied",
+          "fullName": "koinon.gateway.v1alpha1.HalfApplied",
+          "file": "koinon/gateway/v1alpha1/state.proto",
+          "description": "HalfApplied is the newest revision one half of a copy applied successfully.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "half",
+              "number": 1,
+              "type": "koinon.gateway.v1alpha1.Half",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "revision",
+              "number": 2,
+              "type": "int64",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },
@@ -12146,6 +12182,78 @@
               "oneof": "",
               "deprecated": false,
               "description": "agents are the names of the Koinon agents that may call this remote agent."
+            }
+          ]
+        },
+        {
+          "name": "ReportRequest",
+          "fullName": "koinon.gateway.v1alpha1.ReportRequest",
+          "file": "koinon/gateway/v1alpha1/state.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "copy_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "copy_id is the id of StreamStateRequest."
+            },
+            {
+              "name": "applied",
+              "number": 2,
+              "type": "koinon.gateway.v1alpha1.HalfApplied",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "applied lists the halves that applied a revision, each with its newest applied revision. A half that\napplied none is left out. Each entry is stored as an ack."
+            },
+            {
+              "name": "serves_mcp",
+              "number": 3,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "serves_mcp says whether the copy serves the MCP half, so the reconciler waits for its MCP ack."
+            },
+            {
+              "name": "leaving",
+              "number": 4,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "leaving is true on the last Report of a copy that stops cleanly (a rollout or a scale-down). The server\nremoves the copy from the live set at once and stores no ack, so no gated start waits for this copy.\nA copy that crashes sends no such Report and leaves the live set when its last Report ages out."
+            }
+          ]
+        },
+        {
+          "name": "ReportResponse",
+          "fullName": "koinon.gateway.v1alpha1.ReportResponse",
+          "file": "koinon/gateway/v1alpha1/state.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "latest_revision",
+              "number": 1,
+              "type": "int64",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "latest_revision is the newest stored revision, read after the request arrived. 0 when none exists."
+            },
+            {
+              "name": "acks_stored",
+              "number": 2,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "acks_stored is false when an entry of applied could not be stored (its revision is not stored any\nmore). The copy is current by latest_revision alone: only the reconciler uses the stored ack."
             }
           ]
         },

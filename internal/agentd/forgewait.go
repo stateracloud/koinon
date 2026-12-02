@@ -158,6 +158,9 @@ func (r *runner) waitForge(ctx context.Context) error {
 			if recorded {
 				r.log.Info("koinon-gateway serves "+what+" now", "waited", now().Sub(started))
 			}
+			// The start phase of this poll (the phase table of ADR 0132, #1610).
+			r.log.Info("agent start phase", "phase", "forge_wait", "ms", now().Sub(started).Milliseconds(),
+				"since_create_ms", now().Sub(r.run.CreatedAt.Time).Milliseconds(), "run", r.run.ID.String())
 			return nil
 		}
 		if !recorded {

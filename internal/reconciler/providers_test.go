@@ -415,7 +415,7 @@ var _ = Describe("Provider delivery", func() {
 			Expect(status().State).To(Equal(catalog.ServingSaved), "nothing is applied yet")
 
 			By("a live koinon-gateway copy that has not acked the revision: not serving yet")
-			Expect(staterev.TouchCopy(ctx, pool, "copy-status", "copy-status", true)).To(Succeed())
+			keepCopyLive("copy-status", "copy-status", true)
 			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, "copy-status", "copy-status") })
 			Expect(r.ReconcileAll(ctx)).To(Succeed())
 			Expect(status().State).To(Equal(catalog.ServingSaved), "the pass published the state and did not wait")
