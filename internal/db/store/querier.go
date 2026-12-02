@@ -15,6 +15,10 @@ type Querier interface {
 	// the observed hash is the one the admin read.
 	AcceptRemoteAgentCard(ctx context.Context, arg AcceptRemoteAgentCardParams) (RemoteAgent, error)
 	AckGatewayStateRevision(ctx context.Context, arg AckGatewayStateRevisionParams) error
+	// The ack of Report: no error for a revision that is not stored (pruned, or never published), because
+	// that must not abort the transaction that also touches the live row. stored says the revision exists;
+	// inserted says this call made the ack (a repeated ack inserts nothing).
+	AckGatewayStateRevisionIfStored(ctx context.Context, arg AckGatewayStateRevisionIfStoredParams) (AckGatewayStateRevisionIfStoredRow, error)
 	AcknowledgeMCPToolReview(ctx context.Context, arg AcknowledgeMCPToolReviewParams) (McpTool, error)
 	// draft -> active with the given version (ADR 0020), or an active agent moving to a newer version
 	// (a trigger-only proposal, ADR 0066). No row: archived, or the agent already runs this version
@@ -642,6 +646,9 @@ type Querier interface {
 	// refused nothing in the window.
 	GetLastUpstreamRefusal(ctx context.Context, arg GetLastUpstreamRefusalParams) (GetLastUpstreamRefusalRow, error)
 	GetLatestGatewayStateRevision(ctx context.Context) (GatewayStateRevision, error)
+	// A separate statement after the writes of Report: at READ COMMITTED it sees every revision that
+	// committed before it started, which is after the copy sent its request.
+	GetLatestGatewayStateRevisionNumber(ctx context.Context) (int64, error)
 	GetLeakGuardFeed(ctx context.Context, arg GetLeakGuardFeedParams) (GetLeakGuardFeedRow, error)
 	GetLeakGuardSession(ctx context.Context, arg GetLeakGuardSessionParams) (LeakGuardSession, error)
 	// The agent's running run, during its end-of-turn summary too: its harness runs until the run ends,
@@ -1950,7 +1957,7 @@ type Querier interface {
 	TaskLockHeld(ctx context.Context, arg TaskLockHeldParams) (pgtype.Bool, error)
 	// Records use, at most once a minute per token.
 	TouchAPIToken(ctx context.Context, arg TouchAPITokenParams) error
-	// A gateway copy holds the State stream open: it is live now.
+	// A gateway copy is live now (Report; stream_id is empty there).
 	TouchGatewayStateCopy(ctx context.Context, arg TouchGatewayStateCopyParams) error
 	// The sanitised content is unchanged; the report columns still follow what the server published, so a
 	// row synced before they existed gets its values on the next sync.

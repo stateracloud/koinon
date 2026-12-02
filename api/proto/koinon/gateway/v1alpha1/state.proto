@@ -26,6 +26,14 @@ service GatewayStateService {
   rpc AckRevision(AckRevisionRequest) returns (AckRevisionResponse) {
     option idempotency_level = IDEMPOTENT;
   }
+  // Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction
+  // koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and
+  // answers with that revision. The copy is current when it applied that revision for every half it
+  // serves, and it counts the confirmation from the time it SENT the request. It calls Report every
+  // 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.
+  rpc Report(ReportRequest) returns (ReportResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 message StreamStateRequest {
@@ -52,6 +60,30 @@ message AckRevisionRequest {
 }
 
 message AckRevisionResponse {}
+
+// HalfApplied is the newest revision one half of a copy applied successfully.
+message HalfApplied {
+  Half half = 1;
+  int64 revision = 2;
+}
+
+message ReportRequest {
+  // copy_id is the id of StreamStateRequest.
+  string copy_id = 1;
+  // applied lists the halves that applied a revision, each with its newest applied revision. A half that
+  // applied none is left out. Each entry is stored as an ack.
+  repeated HalfApplied applied = 2;
+  // serves_mcp says whether the copy serves the MCP half, so the reconciler waits for its MCP ack.
+  bool serves_mcp = 3;
+}
+
+message ReportResponse {
+  // latest_revision is the newest stored revision, read after the request arrived. 0 when none exists.
+  int64 latest_revision = 1;
+  // acks_stored is false when an entry of applied could not be stored (its revision is not stored any
+  // more). The copy is current by latest_revision alone: only the reconciler uses the stored ack.
+  bool acks_stored = 2;
+}
 
 // StateUpdate is one revision of the gateway's desired state: the keys both halves need, then the
 // model half and the MCP half (gateway.State, ADR 0097 decision 2.1). The keys are at the top level

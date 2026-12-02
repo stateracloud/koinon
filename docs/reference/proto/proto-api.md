@@ -2653,6 +2653,7 @@ names the file a credential is mounted at, never its content (ADR 0097 decision 
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | AckRevision | `koinon.gateway.v1alpha1.AckRevisionRequest` | `koinon.gateway.v1alpha1.AckRevisionResponse` | - | AckRevision tells koinon-api that the copy serves one half of a revision. A copy acks the model half and the MCP half apart, because the two paths are applied apart (MCPGateway.ApplyMCP). An ack of a revision covers every earlier one for that half. Idempotent. |
+| Report | `koinon.gateway.v1alpha1.ReportRequest` | `koinon.gateway.v1alpha1.ReportResponse` | - | Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and answers with that revision. The copy is current when it applied that revision for every half it serves, and it counts the confirmation from the time it SENT the request. It calls Report every 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent. |
 | StreamState | `koinon.gateway.v1alpha1.StreamStateRequest` | `koinon.gateway.v1alpha1.StateUpdate` | server | StreamState sends the latest revision at once and every later one when it is published. Each message is a full snapshot (state of the world), not a delta, so a copy that reconnects needs nothing but the next message. buf:lint:ignore RPC_RESPONSE_STANDARD_NAME The stream message is StateUpdate, the name ADR 0097 and the State types use for a revision. |
 
 ### Message AckRevisionRequest
@@ -2771,6 +2772,15 @@ EnvironmentItem is the decision on one part of a request (one host pattern, one 
 | reason | 3 | `string` | singular |  | reason is a fixed reason code (agentenv.Reason), empty for an applied request. |
 | detail | 4 | `string` | singular |  | detail names the offending pattern or name; never a value that looked like a secret. |
 | approval_id | 5 | `string` | singular |  | approval_id is set for a pending item. |
+
+### Message HalfApplied
+
+HalfApplied is the newest revision one half of a copy applied successfully.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| half | 1 | `koinon.gateway.v1alpha1.Half` | singular |  |  |
+| revision | 2 | `int64` | singular |  |  |
 
 ### Message Key
 
@@ -2895,6 +2905,21 @@ RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decis
 | insecure_skip_verify | 8 | `bool` | singular |  |  |
 | card_hash | 9 | `string` | singular |  | card_hash is the pin: the SHA-256 of the canonical agent card, in hex. |
 | agents | 10 | `string` | repeated |  | agents are the names of the Koinon agents that may call this remote agent. |
+
+### Message ReportRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| copy_id | 1 | `string` | singular |  | copy_id is the id of StreamStateRequest. |
+| applied | 2 | `koinon.gateway.v1alpha1.HalfApplied` | repeated |  | applied lists the halves that applied a revision, each with its newest applied revision. A half that applied none is left out. Each entry is stored as an ack. |
+| serves_mcp | 3 | `bool` | singular |  | serves_mcp says whether the copy serves the MCP half, so the reconciler waits for its MCP ack. |
+
+### Message ReportResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| latest_revision | 1 | `int64` | singular |  | latest_revision is the newest stored revision, read after the request arrived. 0 when none exists. |
+| acks_stored | 2 | `bool` | singular |  | acks_stored is false when an entry of applied could not be stored (its revision is not stored any more). The copy is current by latest_revision alone: only the reconciler uses the stored ack. |
 
 ### Message RequestApprovalRequest
 

@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file koinon/gateway/v1alpha1/state.proto.
  */
 export const file_koinon_gateway_v1alpha1_state: GenFile = /*@__PURE__*/
-  fileDesc("CiNrb2lub24vZ2F0ZXdheS92MWFscGhhMS9zdGF0ZS5wcm90bxIXa29pbm9uLmdhdGV3YXkudjFhbHBoYTEiVAoSU3RyZWFtU3RhdGVSZXF1ZXN0Eg8KB2NvcHlfaWQYASABKAkSLQoGaGFsdmVzGAIgAygOMh0ua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuSGFsZiJkChJBY2tSZXZpc2lvblJlcXVlc3QSDwoHY29weV9pZBgBIAEoCRIQCghyZXZpc2lvbhgCIAEoAxIrCgRoYWxmGAMgASgOMh0ua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuSGFsZiIVChNBY2tSZXZpc2lvblJlc3BvbnNlIuUBCgtTdGF0ZVVwZGF0ZRIQCghyZXZpc2lvbhgBIAEoAxIqCgRrZXlzGAIgAygLMhwua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuS2V5EjIKBW1vZGVsGAMgASgLMiMua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuTW9kZWxTdGF0ZRIuCgNtY3AYBCABKAsyIS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5NQ1BTdGF0ZRI0CgZlZ3Jlc3MYBSABKAsyJC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5FZ3Jlc3NTdGF0ZSIlCghBZ2VudFJlZhILCgNvcmcYASABKAkSDAoEbmFtZRgCIAEoCSJRCgNLZXkSCgoCaWQYASABKAkSMAoFYWdlbnQYAiABKAsyIS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5BZ2VudFJlZhIMCgRoYXNoGAMgASgJIq0BCgpNb2RlbFN0YXRlEjMKBmxpbWl0cxgBIAMoCzIjLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLkFnZW50TGltaXQSNAoJcHJvdmlkZXJzGAIgAygLMiEua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuUHJvdmlkZXISNAoGbW9kZWxzGAMgAygLMiQua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuQWdlbnRNb2RlbHMibQoKQWdlbnRMaW1pdBIwCgVhZ2VudBgBIAEoCzIhLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLkFnZW50UmVmEi0KBWxpbWl0GAIgASgLMh4ua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuTGltaXQiWgoFTGltaXQSDAoEdW5pdBgBIAEoCRIXCg9hbW91bnRfcGljb191c2QYAiABKAMSFgoOd2luZG93X3NlY29uZHMYAyABKAMSEgoKZ2VuZXJhdGlvbhgEIAEoCSKrAQoIUHJvdmlkZXISCwoDb3JnGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEdHlwZRgDIAEoCRIQCghiYXNlX3VybBgEIAEoCRIUCgxhcGlfa2V5X2ZpbGUYBSABKAkSHgoWYW50aHJvcGljX3dvcmtzcGFjZV9pZBgGIAEoCRIuCgZtb2RlbHMYByADKAsyHi5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5Nb2RlbCKYAQoFTW9kZWwSDAoEbmFtZRgBIAEoCRIOCgZmb3JtYXQYAiABKAkSMwoIdGhpbmtpbmcYAyABKAsyIS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5UaGlua2luZxINCgVndWFyZBgEIAEoCBItCgVwcmljZRgFIAEoCzIeLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLlByaWNlImgKCFRoaW5raW5nEg4KBnRoaW5rcxgBIAEoCRIKCgJvbhgCIAEoCRILCgNvZmYYAyABKAkSDwoHZGlzcGxheRgEIAEoCRINCgViZXRhcxgFIAMoCRITCgt1c2FnZV9zcGxpdBgGIAEoCSKVAQoFUHJpY2USDQoFaW5wdXQYASABKAkSDgoGb3V0cHV0GAIgASgJEhIKCmNhY2hlX3JlYWQYAyABKAkSEwoLY2FjaGVfd3JpdGUYBCABKAkSEQoJcmVhc29uaW5nGAUgASgJEjEKBXRpZXJzGAYgAygLMiIua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuUHJpY2VUaWVyInwKCVByaWNlVGllchIUCgxjb250ZXh0X292ZXIYASABKAMSDQoFaW5wdXQYAiABKAkSDgoGb3V0cHV0GAMgASgJEhIKCmNhY2hlX3JlYWQYBCABKAkSEwoLY2FjaGVfd3JpdGUYBSABKAkSEQoJcmVhc29uaW5nGAYgASgJIk8KC0FnZW50TW9kZWxzEjAKBWFnZW50GAEgASgLMiEua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuQWdlbnRSZWYSDgoGbW9kZWxzGAIgAygJInMKCE1DUFN0YXRlEjMKB3RhcmdldHMYASADKAsyIi5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5NQ1BUYXJnZXQSMgoFdG9vbHMYAiADKAsyIy5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5BZ2VudFRvb2xzIrICCglNQ1BUYXJnZXQSDAoEbmFtZRgBIAEoCRILCgN1cmwYAiABKAkSCwoDc3NlGAMgASgIEgsKA29yZxgEIAEoCRIZChFjcmVkZW50aWFsX2hlYWRlchgFIAEoCRIZChFjcmVkZW50aWFsX3ByZWZpeBgGIAEoCRIXCg9jcmVkZW50aWFsX2ZpbGUYByABKAkSDwoHY2FfZmlsZRgIIAEoCRIcChRpbnNlY3VyZV9za2lwX3ZlcmlmeRgJIAEoCBIPCgdidWlsdGluGAogASgJEjsKDXJlbW90ZV9hZ2VudHMYCyADKAsyJC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5SZW1vdGVBZ2VudBIXCg9oYW5kbGVfa2V5X2ZpbGUYDCABKAkSCwoDYXNrGA0gASgIItoBCgtSZW1vdGVBZ2VudBIMCgRuYW1lGAEgASgJEgoKAmlkGAIgASgJEhAKCGNhcmRfdXJsGAMgASgJEhkKEWNyZWRlbnRpYWxfaGVhZGVyGAQgASgJEhkKEWNyZWRlbnRpYWxfcHJlZml4GAUgASgJEhcKD2NyZWRlbnRpYWxfZmlsZRgGIAEoCRIPCgdjYV9maWxlGAcgASgJEhwKFGluc2VjdXJlX3NraXBfdmVyaWZ5GAggASgIEhEKCWNhcmRfaGFzaBgJIAEoCRIOCgZhZ2VudHMYCiADKAkicgoKQWdlbnRUb29scxIwCgVhZ2VudBgBIAEoCzIhLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLkFnZW50UmVmEjIKBmdyYW50cxgCIAMoCzIiLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLlRvb2xHcmFudCI3CglUb29sR3JhbnQSDgoGdGFyZ2V0GAEgASgJEg0KBXRvb2xzGAIgAygJEgsKA2FsbBgDIAEoCCK5AQoLRWdyZXNzU3RhdGUSNAoGcm91dGVzGAEgAygLMiQua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuRWdyZXNzUm91dGUSPgoLY3JlZGVudGlhbHMYAiADKAsyKS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5FZ3Jlc3NDcmVkZW50aWFsEjQKBmFjdG9ycxgDIAMoCzIkLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLkVncmVzc0FjdG9yImMKC0VncmVzc0FjdG9yEhAKCGF0ZXNwYWNlGAEgASgJEgwKBG5hbWUYAiABKAkSCwoDdWlkGAMgASgJEgsKA29yZxgEIAEoCRINCgVhZ2VudBgFIAEoCRILCgNydW4YBiABKAkiaAoQRWdyZXNzQ3JlZGVudGlhbBIMCgRuYW1lGAEgASgJEgsKA29yZxgCIAEoCRINCgVhZ2VudBgDIAEoCRIMCgRmaWxlGAQgASgJEg4KBnNjaGVtZRgFIAEoCRIMCgR1c2VyGAYgASgJIogDCgtFZ3Jlc3NSb3V0ZRIMCgRuYW1lGAEgASgJEg0KBWNsYXNzGAIgASgJEgsKA29yZxgDIAEoCRINCgVhZ2VudBgEIAEoCRIMCgRob3N0GAUgASgJEgwKBHBvcnQYBiABKAUSDwoHbWV0aG9kcxgHIAMoCRIVCg1wYXRoX3ByZWZpeGVzGAggAygJEg0KBXBhdGhzGAkgAygJEhIKCnF1ZXJ5X2tleXMYCiADKAkSSwoMcXVlcnlfdmFsdWVzGAsgAygLMjUua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuRWdyZXNzUm91dGUuUXVlcnlWYWx1ZXNFbnRyeRIRCglhbnlfcXVlcnkYDCABKAgSDAoEZGVueRgNIAEoCBISCgpjcmVkZW50aWFsGA4gASgJEhQKDGhvc3RfcGF0dGVybhgPIAEoCRINCgVibG9jaxgQIAEoCBoyChBRdWVyeVZhbHVlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEqOgoESGFsZhIUChBIQUxGX1VOU1BFQ0lGSUVEEAASDgoKSEFMRl9NT0RFTBABEgwKCEhBTEZfTUNQEAIy6AEKE0dhdGV3YXlTdGF0ZVNlcnZpY2USYgoLU3RyZWFtU3RhdGUSKy5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5TdHJlYW1TdGF0ZVJlcXVlc3QaJC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5TdGF0ZVVwZGF0ZTABEm0KC0Fja1JldmlzaW9uEisua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuQWNrUmV2aXNpb25SZXF1ZXN0Giwua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuQWNrUmV2aXNpb25SZXNwb25zZSIDkAICQlVaU2dpdGh1Yi5jb20vc3RhdGVyYWNsb3VkL2tvaW5vbi9pbnRlcm5hbC9nZW4va29pbm9uL2dhdGV3YXkvdjFhbHBoYTE7Z2F0ZXdheXYxYWxwaGExYgZwcm90bzM");
+  fileDesc("CiNrb2lub24vZ2F0ZXdheS92MWFscGhhMS9zdGF0ZS5wcm90bxIXa29pbm9uLmdhdGV3YXkudjFhbHBoYTEiVAoSU3RyZWFtU3RhdGVSZXF1ZXN0Eg8KB2NvcHlfaWQYASABKAkSLQoGaGFsdmVzGAIgAygOMh0ua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuSGFsZiJkChJBY2tSZXZpc2lvblJlcXVlc3QSDwoHY29weV9pZBgBIAEoCRIQCghyZXZpc2lvbhgCIAEoAxIrCgRoYWxmGAMgASgOMh0ua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuSGFsZiIVChNBY2tSZXZpc2lvblJlc3BvbnNlIkwKC0hhbGZBcHBsaWVkEisKBGhhbGYYASABKA4yHS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5IYWxmEhAKCHJldmlzaW9uGAIgASgDImsKDVJlcG9ydFJlcXVlc3QSDwoHY29weV9pZBgBIAEoCRI1CgdhcHBsaWVkGAIgAygLMiQua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuSGFsZkFwcGxpZWQSEgoKc2VydmVzX21jcBgDIAEoCCI+Cg5SZXBvcnRSZXNwb25zZRIXCg9sYXRlc3RfcmV2aXNpb24YASABKAMSEwoLYWNrc19zdG9yZWQYAiABKAgi5QEKC1N0YXRlVXBkYXRlEhAKCHJldmlzaW9uGAEgASgDEioKBGtleXMYAiADKAsyHC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5LZXkSMgoFbW9kZWwYAyABKAsyIy5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5Nb2RlbFN0YXRlEi4KA21jcBgEIAEoCzIhLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLk1DUFN0YXRlEjQKBmVncmVzcxgFIAEoCzIkLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLkVncmVzc1N0YXRlIiUKCEFnZW50UmVmEgsKA29yZxgBIAEoCRIMCgRuYW1lGAIgASgJIlEKA0tleRIKCgJpZBgBIAEoCRIwCgVhZ2VudBgCIAEoCzIhLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLkFnZW50UmVmEgwKBGhhc2gYAyABKAkirQEKCk1vZGVsU3RhdGUSMwoGbGltaXRzGAEgAygLMiMua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuQWdlbnRMaW1pdBI0Cglwcm92aWRlcnMYAiADKAsyIS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5Qcm92aWRlchI0CgZtb2RlbHMYAyADKAsyJC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5BZ2VudE1vZGVscyJtCgpBZ2VudExpbWl0EjAKBWFnZW50GAEgASgLMiEua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuQWdlbnRSZWYSLQoFbGltaXQYAiABKAsyHi5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5MaW1pdCJaCgVMaW1pdBIMCgR1bml0GAEgASgJEhcKD2Ftb3VudF9waWNvX3VzZBgCIAEoAxIWCg53aW5kb3dfc2Vjb25kcxgDIAEoAxISCgpnZW5lcmF0aW9uGAQgASgJIqsBCghQcm92aWRlchILCgNvcmcYASABKAkSDAoEbmFtZRgCIAEoCRIMCgR0eXBlGAMgASgJEhAKCGJhc2VfdXJsGAQgASgJEhQKDGFwaV9rZXlfZmlsZRgFIAEoCRIeChZhbnRocm9waWNfd29ya3NwYWNlX2lkGAYgASgJEi4KBm1vZGVscxgHIAMoCzIeLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLk1vZGVsIpgBCgVNb2RlbBIMCgRuYW1lGAEgASgJEg4KBmZvcm1hdBgCIAEoCRIzCgh0aGlua2luZxgDIAEoCzIhLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLlRoaW5raW5nEg0KBWd1YXJkGAQgASgIEi0KBXByaWNlGAUgASgLMh4ua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuUHJpY2UiaAoIVGhpbmtpbmcSDgoGdGhpbmtzGAEgASgJEgoKAm9uGAIgASgJEgsKA29mZhgDIAEoCRIPCgdkaXNwbGF5GAQgASgJEg0KBWJldGFzGAUgAygJEhMKC3VzYWdlX3NwbGl0GAYgASgJIpUBCgVQcmljZRINCgVpbnB1dBgBIAEoCRIOCgZvdXRwdXQYAiABKAkSEgoKY2FjaGVfcmVhZBgDIAEoCRITCgtjYWNoZV93cml0ZRgEIAEoCRIRCglyZWFzb25pbmcYBSABKAkSMQoFdGllcnMYBiADKAsyIi5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5QcmljZVRpZXIifAoJUHJpY2VUaWVyEhQKDGNvbnRleHRfb3ZlchgBIAEoAxINCgVpbnB1dBgCIAEoCRIOCgZvdXRwdXQYAyABKAkSEgoKY2FjaGVfcmVhZBgEIAEoCRITCgtjYWNoZV93cml0ZRgFIAEoCRIRCglyZWFzb25pbmcYBiABKAkiTwoLQWdlbnRNb2RlbHMSMAoFYWdlbnQYASABKAsyIS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5BZ2VudFJlZhIOCgZtb2RlbHMYAiADKAkicwoITUNQU3RhdGUSMwoHdGFyZ2V0cxgBIAMoCzIiLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLk1DUFRhcmdldBIyCgV0b29scxgCIAMoCzIjLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLkFnZW50VG9vbHMisgIKCU1DUFRhcmdldBIMCgRuYW1lGAEgASgJEgsKA3VybBgCIAEoCRILCgNzc2UYAyABKAgSCwoDb3JnGAQgASgJEhkKEWNyZWRlbnRpYWxfaGVhZGVyGAUgASgJEhkKEWNyZWRlbnRpYWxfcHJlZml4GAYgASgJEhcKD2NyZWRlbnRpYWxfZmlsZRgHIAEoCRIPCgdjYV9maWxlGAggASgJEhwKFGluc2VjdXJlX3NraXBfdmVyaWZ5GAkgASgIEg8KB2J1aWx0aW4YCiABKAkSOwoNcmVtb3RlX2FnZW50cxgLIAMoCzIkLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLlJlbW90ZUFnZW50EhcKD2hhbmRsZV9rZXlfZmlsZRgMIAEoCRILCgNhc2sYDSABKAgi2gEKC1JlbW90ZUFnZW50EgwKBG5hbWUYASABKAkSCgoCaWQYAiABKAkSEAoIY2FyZF91cmwYAyABKAkSGQoRY3JlZGVudGlhbF9oZWFkZXIYBCABKAkSGQoRY3JlZGVudGlhbF9wcmVmaXgYBSABKAkSFwoPY3JlZGVudGlhbF9maWxlGAYgASgJEg8KB2NhX2ZpbGUYByABKAkSHAoUaW5zZWN1cmVfc2tpcF92ZXJpZnkYCCABKAgSEQoJY2FyZF9oYXNoGAkgASgJEg4KBmFnZW50cxgKIAMoCSJyCgpBZ2VudFRvb2xzEjAKBWFnZW50GAEgASgLMiEua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuQWdlbnRSZWYSMgoGZ3JhbnRzGAIgAygLMiIua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuVG9vbEdyYW50IjcKCVRvb2xHcmFudBIOCgZ0YXJnZXQYASABKAkSDQoFdG9vbHMYAiADKAkSCwoDYWxsGAMgASgIIrkBCgtFZ3Jlc3NTdGF0ZRI0CgZyb3V0ZXMYASADKAsyJC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5FZ3Jlc3NSb3V0ZRI+CgtjcmVkZW50aWFscxgCIAMoCzIpLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLkVncmVzc0NyZWRlbnRpYWwSNAoGYWN0b3JzGAMgAygLMiQua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuRWdyZXNzQWN0b3IiYwoLRWdyZXNzQWN0b3ISEAoIYXRlc3BhY2UYASABKAkSDAoEbmFtZRgCIAEoCRILCgN1aWQYAyABKAkSCwoDb3JnGAQgASgJEg0KBWFnZW50GAUgASgJEgsKA3J1bhgGIAEoCSJoChBFZ3Jlc3NDcmVkZW50aWFsEgwKBG5hbWUYASABKAkSCwoDb3JnGAIgASgJEg0KBWFnZW50GAMgASgJEgwKBGZpbGUYBCABKAkSDgoGc2NoZW1lGAUgASgJEgwKBHVzZXIYBiABKAkiiAMKC0VncmVzc1JvdXRlEgwKBG5hbWUYASABKAkSDQoFY2xhc3MYAiABKAkSCwoDb3JnGAMgASgJEg0KBWFnZW50GAQgASgJEgwKBGhvc3QYBSABKAkSDAoEcG9ydBgGIAEoBRIPCgdtZXRob2RzGAcgAygJEhUKDXBhdGhfcHJlZml4ZXMYCCADKAkSDQoFcGF0aHMYCSADKAkSEgoKcXVlcnlfa2V5cxgKIAMoCRJLCgxxdWVyeV92YWx1ZXMYCyADKAsyNS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5FZ3Jlc3NSb3V0ZS5RdWVyeVZhbHVlc0VudHJ5EhEKCWFueV9xdWVyeRgMIAEoCBIMCgRkZW55GA0gASgIEhIKCmNyZWRlbnRpYWwYDiABKAkSFAoMaG9zdF9wYXR0ZXJuGA8gASgJEg0KBWJsb2NrGBAgASgIGjIKEFF1ZXJ5VmFsdWVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASo6CgRIYWxmEhQKEEhBTEZfVU5TUEVDSUZJRUQQABIOCgpIQUxGX01PREVMEAESDAoISEFMRl9NQ1AQAjLIAgoTR2F0ZXdheVN0YXRlU2VydmljZRJiCgtTdHJlYW1TdGF0ZRIrLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLlN0cmVhbVN0YXRlUmVxdWVzdBokLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLlN0YXRlVXBkYXRlMAESbQoLQWNrUmV2aXNpb24SKy5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5BY2tSZXZpc2lvblJlcXVlc3QaLC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5BY2tSZXZpc2lvblJlc3BvbnNlIgOQAgISXgoGUmVwb3J0EiYua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuUmVwb3J0UmVxdWVzdBonLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLlJlcG9ydFJlc3BvbnNlIgOQAgJCVVpTZ2l0aHViLmNvbS9zdGF0ZXJhY2xvdWQva29pbm9uL2ludGVybmFsL2dlbi9rb2lub24vZ2F0ZXdheS92MWFscGhhMTtnYXRld2F5djFhbHBoYTFiBnByb3RvMw");
 
 /**
  * @generated from message koinon.gateway.v1alpha1.StreamStateRequest
@@ -85,6 +85,91 @@ export const AckRevisionResponseSchema: GenMessage<AckRevisionResponse> = /*@__P
   messageDesc(file_koinon_gateway_v1alpha1_state, 2);
 
 /**
+ * HalfApplied is the newest revision one half of a copy applied successfully.
+ *
+ * @generated from message koinon.gateway.v1alpha1.HalfApplied
+ */
+export type HalfApplied = Message<"koinon.gateway.v1alpha1.HalfApplied"> & {
+  /**
+   * @generated from field: koinon.gateway.v1alpha1.Half half = 1;
+   */
+  half: Half;
+
+  /**
+   * @generated from field: int64 revision = 2;
+   */
+  revision: bigint;
+};
+
+/**
+ * Describes the message koinon.gateway.v1alpha1.HalfApplied.
+ * Use `create(HalfAppliedSchema)` to create a new message.
+ */
+export const HalfAppliedSchema: GenMessage<HalfApplied> = /*@__PURE__*/
+  messageDesc(file_koinon_gateway_v1alpha1_state, 3);
+
+/**
+ * @generated from message koinon.gateway.v1alpha1.ReportRequest
+ */
+export type ReportRequest = Message<"koinon.gateway.v1alpha1.ReportRequest"> & {
+  /**
+   * copy_id is the id of StreamStateRequest.
+   *
+   * @generated from field: string copy_id = 1;
+   */
+  copyId: string;
+
+  /**
+   * applied lists the halves that applied a revision, each with its newest applied revision. A half that
+   * applied none is left out. Each entry is stored as an ack.
+   *
+   * @generated from field: repeated koinon.gateway.v1alpha1.HalfApplied applied = 2;
+   */
+  applied: HalfApplied[];
+
+  /**
+   * serves_mcp says whether the copy serves the MCP half, so the reconciler waits for its MCP ack.
+   *
+   * @generated from field: bool serves_mcp = 3;
+   */
+  servesMcp: boolean;
+};
+
+/**
+ * Describes the message koinon.gateway.v1alpha1.ReportRequest.
+ * Use `create(ReportRequestSchema)` to create a new message.
+ */
+export const ReportRequestSchema: GenMessage<ReportRequest> = /*@__PURE__*/
+  messageDesc(file_koinon_gateway_v1alpha1_state, 4);
+
+/**
+ * @generated from message koinon.gateway.v1alpha1.ReportResponse
+ */
+export type ReportResponse = Message<"koinon.gateway.v1alpha1.ReportResponse"> & {
+  /**
+   * latest_revision is the newest stored revision, read after the request arrived. 0 when none exists.
+   *
+   * @generated from field: int64 latest_revision = 1;
+   */
+  latestRevision: bigint;
+
+  /**
+   * acks_stored is false when an entry of applied could not be stored (its revision is not stored any
+   * more). The copy is current by latest_revision alone: only the reconciler uses the stored ack.
+   *
+   * @generated from field: bool acks_stored = 2;
+   */
+  acksStored: boolean;
+};
+
+/**
+ * Describes the message koinon.gateway.v1alpha1.ReportResponse.
+ * Use `create(ReportResponseSchema)` to create a new message.
+ */
+export const ReportResponseSchema: GenMessage<ReportResponse> = /*@__PURE__*/
+  messageDesc(file_koinon_gateway_v1alpha1_state, 5);
+
+/**
  * StateUpdate is one revision of the gateway's desired state: the keys both halves need, then the
  * model half and the MCP half (gateway.State, ADR 0097 decision 2.1). The keys are at the top level
  * so neither half is a copy of them.
@@ -129,7 +214,7 @@ export type StateUpdate = Message<"koinon.gateway.v1alpha1.StateUpdate"> & {
  * Use `create(StateUpdateSchema)` to create a new message.
  */
 export const StateUpdateSchema: GenMessage<StateUpdate> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 3);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 6);
 
 /**
  * AgentRef names an agent.
@@ -153,7 +238,7 @@ export type AgentRef = Message<"koinon.gateway.v1alpha1.AgentRef"> & {
  * Use `create(AgentRefSchema)` to create a new message.
  */
 export const AgentRefSchema: GenMessage<AgentRef> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 4);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 7);
 
 /**
  * Key is the gateway-side record of an API key: id, owner and hash. The key itself never enters it.
@@ -184,7 +269,7 @@ export type Key = Message<"koinon.gateway.v1alpha1.Key"> & {
  * Use `create(KeySchema)` to create a new message.
  */
 export const KeySchema: GenMessage<Key> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 5);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 8);
 
 /**
  * @generated from message koinon.gateway.v1alpha1.ModelState
@@ -211,7 +296,7 @@ export type ModelState = Message<"koinon.gateway.v1alpha1.ModelState"> & {
  * Use `create(ModelStateSchema)` to create a new message.
  */
 export const ModelStateSchema: GenMessage<ModelState> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 6);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 9);
 
 /**
  * @generated from message koinon.gateway.v1alpha1.AgentLimit
@@ -233,7 +318,7 @@ export type AgentLimit = Message<"koinon.gateway.v1alpha1.AgentLimit"> & {
  * Use `create(AgentLimitSchema)` to create a new message.
  */
 export const AgentLimitSchema: GenMessage<AgentLimit> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 7);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 10);
 
 /**
  * Limit is a per-agent spend limit (gateway.Limit).
@@ -273,7 +358,7 @@ export type Limit = Message<"koinon.gateway.v1alpha1.Limit"> & {
  * Use `create(LimitSchema)` to create a new message.
  */
 export const LimitSchema: GenMessage<Limit> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 8);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 11);
 
 /**
  * Provider is an org's OpenAI-compatible upstream. api_key_file is where the provider key is mounted
@@ -323,7 +408,7 @@ export type Provider = Message<"koinon.gateway.v1alpha1.Provider"> & {
  * Use `create(ProviderSchema)` to create a new message.
  */
 export const ProviderSchema: GenMessage<Provider> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 9);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 12);
 
 /**
  * @generated from message koinon.gateway.v1alpha1.Model
@@ -362,7 +447,7 @@ export type Model = Message<"koinon.gateway.v1alpha1.Model"> & {
  * Use `create(ModelSchema)` to create a new message.
  */
 export const ModelSchema: GenMessage<Model> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 10);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 13);
 
 /**
  * Thinking is internal/thinking.Capability as the table records it.
@@ -406,7 +491,7 @@ export type Thinking = Message<"koinon.gateway.v1alpha1.Thinking"> & {
  * Use `create(ThinkingSchema)` to create a new message.
  */
 export const ThinkingSchema: GenMessage<Thinking> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 11);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 14);
 
 /**
  * Price is per million tokens in USD, as decimal strings.
@@ -450,7 +535,7 @@ export type Price = Message<"koinon.gateway.v1alpha1.Price"> & {
  * Use `create(PriceSchema)` to create a new message.
  */
 export const PriceSchema: GenMessage<Price> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 12);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 15);
 
 /**
  * @generated from message koinon.gateway.v1alpha1.PriceTier
@@ -492,7 +577,7 @@ export type PriceTier = Message<"koinon.gateway.v1alpha1.PriceTier"> & {
  * Use `create(PriceTierSchema)` to create a new message.
  */
 export const PriceTierSchema: GenMessage<PriceTier> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 13);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 16);
 
 /**
  * @generated from message koinon.gateway.v1alpha1.AgentModels
@@ -514,7 +599,7 @@ export type AgentModels = Message<"koinon.gateway.v1alpha1.AgentModels"> & {
  * Use `create(AgentModelsSchema)` to create a new message.
  */
 export const AgentModelsSchema: GenMessage<AgentModels> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 14);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 17);
 
 /**
  * @generated from message koinon.gateway.v1alpha1.MCPState
@@ -536,7 +621,7 @@ export type MCPState = Message<"koinon.gateway.v1alpha1.MCPState"> & {
  * Use `create(MCPStateSchema)` to create a new message.
  */
 export const MCPStateSchema: GenMessage<MCPState> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 15);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 18);
 
 /**
  * MCPTarget is an upstream MCP server. credential_file is where the target's credential is mounted in
@@ -624,7 +709,7 @@ export type MCPTarget = Message<"koinon.gateway.v1alpha1.MCPTarget"> & {
  * Use `create(MCPTargetSchema)` to create a new message.
  */
 export const MCPTargetSchema: GenMessage<MCPTarget> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 16);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 19);
 
 /**
  * RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decision 9).
@@ -692,7 +777,7 @@ export type RemoteAgent = Message<"koinon.gateway.v1alpha1.RemoteAgent"> & {
  * Use `create(RemoteAgentSchema)` to create a new message.
  */
 export const RemoteAgentSchema: GenMessage<RemoteAgent> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 17);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 20);
 
 /**
  * @generated from message koinon.gateway.v1alpha1.AgentTools
@@ -714,7 +799,7 @@ export type AgentTools = Message<"koinon.gateway.v1alpha1.AgentTools"> & {
  * Use `create(AgentToolsSchema)` to create a new message.
  */
 export const AgentToolsSchema: GenMessage<AgentTools> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 18);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 21);
 
 /**
  * @generated from message koinon.gateway.v1alpha1.ToolGrant
@@ -741,7 +826,7 @@ export type ToolGrant = Message<"koinon.gateway.v1alpha1.ToolGrant"> & {
  * Use `create(ToolGrantSchema)` to create a new message.
  */
 export const ToolGrantSchema: GenMessage<ToolGrant> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 19);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 22);
 
 /**
  * EgressState is the org routes of the egress listener. The gateway merges them with its platform
@@ -778,7 +863,7 @@ export type EgressState = Message<"koinon.gateway.v1alpha1.EgressState"> & {
  * Use `create(EgressStateSchema)` to create a new message.
  */
 export const EgressStateSchema: GenMessage<EgressState> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 20);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 23);
 
 /**
  * EgressActor is one Agent Substrate actor of a sandbox that is not deleted or archived. It holds no
@@ -829,7 +914,7 @@ export type EgressActor = Message<"koinon.gateway.v1alpha1.EgressActor"> & {
  * Use `create(EgressActorSchema)` to create a new message.
  */
 export const EgressActorSchema: GenMessage<EgressActor> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 21);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 24);
 
 /**
  * EgressCredential is one credential of the egress routes. file is where a sealed envelope (v2, ADR
@@ -885,7 +970,7 @@ export type EgressCredential = Message<"koinon.gateway.v1alpha1.EgressCredential
  * Use `create(EgressCredentialSchema)` to create a new message.
  */
 export const EgressCredentialSchema: GenMessage<EgressCredential> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 22);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 25);
 
 /**
  * EgressRoute is one org route (gateway route.Route). It names a credential, never its value.
@@ -1004,7 +1089,7 @@ export type EgressRoute = Message<"koinon.gateway.v1alpha1.EgressRoute"> & {
  * Use `create(EgressRouteSchema)` to create a new message.
  */
 export const EgressRouteSchema: GenMessage<EgressRoute> = /*@__PURE__*/
-  messageDesc(file_koinon_gateway_v1alpha1_state, 23);
+  messageDesc(file_koinon_gateway_v1alpha1_state, 26);
 
 /**
  * Half is one of the two paths a gateway copy serves.
@@ -1071,6 +1156,20 @@ export const GatewayStateService: GenService<{
     methodKind: "unary";
     input: typeof AckRevisionRequestSchema;
     output: typeof AckRevisionResponseSchema;
+  },
+  /**
+   * Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction
+   * koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and
+   * answers with that revision. The copy is current when it applied that revision for every half it
+   * serves, and it counts the confirmation from the time it SENT the request. It calls Report every
+   * 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.
+   *
+   * @generated from rpc koinon.gateway.v1alpha1.GatewayStateService.Report
+   */
+  report: {
+    methodKind: "unary";
+    input: typeof ReportRequestSchema;
+    output: typeof ReportResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_koinon_gateway_v1alpha1_state, 0);

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package stateclient is the gateway copy's side of the State stream (ADR 0097 decision 2.1, issue
-// 279 slice 3). It opens StreamState on koinon-api, applies the model half and the MCP half of each
-// revision through the half's own apply call, and acknowledges each half once that half is applied.
+// Package stateclient is the gateway copy's side of the State service (ADR 0097 decision 2.1, issue 279
+// slice 3, ADR 0132 decision 6). It opens StreamState on koinon-api and applies the model half and the MCP
+// half of each revision through the half's own apply call. Every 2 s it also calls Report, the unary call
+// that stores its acks and returns the newest revision, and keeps a freshness lease from it.
 //
-// The model after xDS (Envoy's aggregated discovery service): versioned full snapshots, the client
-// acks what it applied, and a reconnect starts from the newest snapshot. It differs in three ways:
-// one install-wide revision number for both halves (the ack names the half), no NACK (a half that
-// fails to apply is not acked, and the failure is logged and counted), and no nonce (the copy id,
-// unique per process incarnation, plays that part).
+// The model after xDS (Envoy's aggregated discovery service): versioned full snapshots, and a reconnect
+// starts from the newest snapshot. It differs in four ways: one install-wide revision number for both
+// halves, no NACK (a half that fails to apply is not reported as applied, and the failure is logged and
+// counted), no nonce (the copy id, unique per process incarnation, plays that part), and the confirmation
+// is a lease: "current" is a comparison of versions (the revision the copy applied against the newest one
+// the server read), and time only measures the age of the last positive proof, as in Kubernetes Node Leases
+// and client-go leader election. A copy with no recent proof is not ready (it fails closed).
 package stateclient
 
 import (
@@ -37,16 +40,23 @@ import (
 
 // Defaults of Config.
 const (
-	DefaultMinBackoff   = time.Second
-	DefaultMaxBackoff   = 30 * time.Second
+	DefaultMinBackoff = time.Second
+	// DefaultMaxBackoff caps the wait between stream connections. The stream only pushes revisions fast, so a
+	// long wait costs latency, not correctness; 5 s keeps the recovery after an outage short.
+	DefaultMaxBackoff   = 5 * time.Second
 	DefaultApplyTimeout = 2 * time.Minute
-	// DefaultStaleAfter is how long a half may go without applying a revision it received, and how long the
-	// copy may go without a State stream session, before Stale reports it (#1347, #1610). A copy that
-	// cannot apply a revision keeps serving its old one: it accepts keys that were revoked. It is shorter
-	// than staterev.LagBound, after which the reconciler drops a lagging copy from the served set, so the
-	// copy leaves the Service first (the timing order of ADR 0132 decision 6).
-	DefaultStaleAfter = staterev.CopyStaleAfter
-	ackAttempts       = 3
+	// DefaultFreshFor is S: how long after the send of a confirming Report the copy stays ready. It is
+	// shorter than staterev.LagBound by the margins of the one inequality in staterev (ADR 0132 decision 6):
+	// a copy that cannot prove it is current leaves the Service before the reconciler drops it.
+	DefaultFreshFor = staterev.CopyFreshFor
+	// DefaultReportInterval is how often the copy calls Report.
+	DefaultReportInterval = staterev.ReportInterval
+	// DefaultReportTimeout bounds one Report call. The lease counts from the send, so a slow call only
+	// shortens the time that a success leaves.
+	DefaultReportTimeout = 2 * time.Second
+	// restartAfter is the number of Reports in a row that see a revision the stream never delivered
+	// before the copy restarts the stream (a silent stream, or a lost wake-up).
+	restartAfter = 2
 	// maxBase leaves room in stateserver.MaxCopyIDLen (253) for "-" and the 16-digit boot nonce.
 	maxBase = 236
 )
@@ -84,7 +94,7 @@ type Config struct {
 	// CopyID is this process incarnation's id (NewCopyID).
 	CopyID string
 	// Model and MCP apply the two halves. A copy that serves one path only leaves the other nil, and
-	// then does not ack that half.
+	// then does not report that half.
 	Model gateway.ModelPathGateway
 	MCP   gateway.MCPGateway
 	// Egress applies the org egress routes of each revision (#1086 part B); nil when the copy has no
@@ -96,13 +106,15 @@ type Config struct {
 	MinBackoff, MaxBackoff time.Duration
 	// ApplyTimeout bounds one apply call (default DefaultApplyTimeout).
 	ApplyTimeout time.Duration
-	// StaleAfter is how long a half may go without applying a received revision, or the copy without a
-	// State stream session, before Stale reports it (default DefaultStaleAfter). Now is the clock (default
-	// time.Now); a test sets it.
-	StaleAfter time.Duration
-	Now        func() time.Time
-	Metrics    *Metrics
-	Log        *slog.Logger
+	// FreshFor is S, the lease (default DefaultFreshFor). ReportInterval and ReportTimeout set the cadence
+	// and the bound of the Report call. Now is the clock (default time.Now; its readings must carry the
+	// monotonic clock); a test sets it.
+	FreshFor       time.Duration
+	ReportInterval time.Duration
+	ReportTimeout  time.Duration
+	Now            func() time.Time
+	Metrics        *Metrics
+	Log            *slog.Logger
 }
 
 // EgressApplier installs the org egress routes of a revision and the credentials they name
@@ -111,71 +123,41 @@ type EgressApplier interface {
 	ApplyEgress(ctx context.Context, e gateway.EgressState) error
 }
 
-// Client keeps one gateway copy in step with the State stream.
+// Client keeps one gateway copy in step with the State stream and renews its freshness lease.
 type Client struct {
 	cfg Config
 	log *slog.Logger
 	api gatewayv1alpha1connect.GatewayStateServiceClient
 
-	// applied is the revision each half last applied successfully, acked the last one acked, so a
-	// reconnect that replays the same revision neither re-applies it nor loses a failed ack.
-	applied map[gwv1.Half]int64
-	acked   map[gwv1.Half]int64
-
-	// mu guards what the health listener reads. failing is when each half received a revision that it has
-	// not applied, with no successful apply since: a newer revision does not restart the clock. open says
-	// a State stream session is open (it carried a revision); downSince is when the last session ended, or
-	// when the client started, before its first session.
-	mu        sync.Mutex
-	failing   map[gwv1.Half]time.Time
-	open      bool
-	downSince time.Time
+	// mu guards what the report loop and the health listener read. applied is the revision each half last
+	// applied successfully (a reconnect that replays the same revision does not apply it again). received
+	// is the newest revision the stream delivered, and behind counts the Reports in a row that saw a newer
+	// one. confirmedAt is the SEND time of the newest Report that saw the copy current (the copy's own
+	// monotonic clock). restart ends the open stream session.
+	mu          sync.Mutex
+	applied     map[gwv1.Half]int64
+	received    int64
+	behind      int
+	confirmed   bool
+	confirmedAt time.Time
+	restart     context.CancelFunc
 }
 
-// Stale returns an error when the copy may serve an old revision, so its /readyz must fail (#1347, #1610,
-// ADR 0132 decision 6). There are two conditions, each with the bound StaleAfter:
-//   - a half has not applied the newest revision it received (the apply failed or still runs). The clock
-//     starts when the half receives a revision it has not applied, and only a successful apply stops it.
-//   - the copy has no State stream session, so it cannot learn of a newer revision. The clock starts when
-//     the last session ended, or when the client started.
-//
-// A stored ack is not a condition: only the reconciler uses it (staterev.ServedCopies). A copy that applied
-// the newest revision but cannot store the ack still serves that revision. Stale returns nil inside the bound.
-func (c *Client) Stale() error {
+// Current returns nil while the copy proved that it is current, and an error otherwise, so its /readyz
+// fails (#1347, #1610, ADR 0132 decision 6). The proof is a Report that the copy sent less than FreshFor ago,
+// whose answer named the newest revision that the copy had applied for every half it serves. Nothing else
+// decides: not the stream, not a stored ack, not the time since the last revision. A copy that never had a
+// confirmation is not current.
+func (c *Client) Current() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := c.cfg.Now()
-	for h, since := range c.failing {
-		if d := now.Sub(since); d >= c.cfg.StaleAfter {
-			return fmt.Errorf("the %s half has not applied a received State revision for %s", halfLabel(h), d.Round(time.Second))
-		}
+	if !c.confirmed {
+		return errors.New("no State report confirmed that the copy is current yet")
 	}
-	if d := now.Sub(c.downSince); !c.open && d >= c.cfg.StaleAfter {
-		return fmt.Errorf("no State stream session for %s", d.Round(time.Second))
+	if d := c.cfg.Now().Sub(c.confirmedAt); d >= c.cfg.FreshFor {
+		return fmt.Errorf("the last State report that confirmed the copy is current was sent %s ago", d.Round(time.Second))
 	}
 	return nil
-}
-
-// setOpen records that a State stream session opened (it carried a revision) or ended.
-func (c *Client) setOpen(open bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.open && !open {
-		c.downSince = c.cfg.Now()
-	}
-	c.open = open
-}
-
-func (c *Client) setFailing(h gwv1.Half, failed bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !failed {
-		delete(c.failing, h)
-		return
-	}
-	if _, ok := c.failing[h]; !ok {
-		c.failing[h] = c.cfg.Now()
-	}
 }
 
 // New returns a Client.
@@ -202,8 +184,14 @@ func New(cfg Config) (*Client, error) {
 	if cfg.ApplyTimeout <= 0 {
 		cfg.ApplyTimeout = DefaultApplyTimeout
 	}
-	if cfg.StaleAfter <= 0 {
-		cfg.StaleAfter = DefaultStaleAfter
+	if cfg.FreshFor <= 0 {
+		cfg.FreshFor = DefaultFreshFor
+	}
+	if cfg.ReportInterval <= 0 {
+		cfg.ReportInterval = DefaultReportInterval
+	}
+	if cfg.ReportTimeout <= 0 {
+		cfg.ReportTimeout = DefaultReportTimeout
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -224,8 +212,7 @@ func New(cfg Config) (*Client, error) {
 	return &Client{
 		cfg: cfg, log: log,
 		api:     gatewayv1alpha1connect.NewGatewayStateServiceClient(connect.NewClient(connecthttp.NewTransport(&hc, cfg.URL))),
-		applied: map[gwv1.Half]int64{}, acked: map[gwv1.Half]int64{},
-		failing: map[gwv1.Half]time.Time{}, downSince: cfg.Now(),
+		applied: map[gwv1.Half]int64{},
 	}, nil
 }
 
@@ -244,15 +231,14 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.base.RoundTrip(r)
 }
 
-// Run follows the stream until ctx ends, reconnecting with backoff (and jitter) after any failure.
-// On each connect the server sends the newest revision as a full snapshot, so a reconnect needs no
-// state of its own. It returns ctx's error.
+// Run follows the stream and renews the lease until ctx ends. The stream reconnects with backoff (and
+// jitter) after any failure; on each connect the server sends the newest revision as a full snapshot, so a
+// reconnect needs no state of its own. It returns ctx's error.
 func (c *Client) Run(ctx context.Context) error {
-	c.mu.Lock()
-	if !c.open {
-		c.downSince = c.cfg.Now() // the clock of "no session" starts here, before the first session
-	}
-	c.mu.Unlock()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); c.reportLoop(ctx) }()
+	defer wg.Wait()
 	backoff := c.cfg.MinBackoff
 	for ctx.Err() == nil {
 		n, handled, err := c.session(ctx)
@@ -261,10 +247,8 @@ func (c *Client) Run(ctx context.Context) error {
 		}
 		c.log.Warn("gateway State stream ended; reconnecting", "err", err, "revisions", n, "retry_in", backoff)
 		if handled {
-			// The stream worked and every revision it carried applied. An ack that was not stored is
-			// retried by this reconnect at the minimum interval: a growing backoff would hold the copy
-			// without a session for longer than StaleAfter, and /readyz would fail for a copy that serves
-			// the newest revision. A database that is down fails the connect itself, which backs off.
+			// The stream worked and every revision it carried applied: the next failure starts from the
+			// minimum again. A persistent apply failure keeps growing the wait.
 			backoff = c.cfg.MinBackoff
 		}
 		select {
@@ -276,21 +260,96 @@ func (c *Client) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// reportLoop calls Report every ReportInterval. It never waits for an apply: a hung apply only means that
+// no Report confirms, so the copy goes unready when the lease runs out.
+func (c *Client) reportLoop(ctx context.Context) {
+	for ctx.Err() == nil {
+		c.Report(ctx)
+		select {
+		case <-ctx.Done():
+		case <-time.After(c.cfg.ReportInterval):
+		}
+	}
+}
+
+// Report makes one Report call and renews the lease when the answer says that the copy is current. The
+// lease counts from the time that the request was SENT: whatever the server read, it read after that
+// moment, and a delayed answer must not extend the lease. A copy is current when it applied the newest
+// revision for every half it serves; a restored database may hold a lower number, which is not current
+// until the copy applied it. Two Reports in a row that see a revision the stream never delivered end the
+// stream session, so the reconnect brings the newest snapshot.
+func (c *Client) Report(ctx context.Context) {
+	req := &gwv1.ReportRequest{CopyId: c.cfg.CopyID, ServesMcp: c.cfg.MCP != nil}
+	c.mu.Lock()
+	sent := c.cfg.Now()
+	applied := map[gwv1.Half]int64{}
+	for _, h := range c.halves() {
+		if rev, ok := c.applied[h]; ok {
+			applied[h] = rev
+			req.Applied = append(req.Applied, &gwv1.HalfApplied{Half: h, Revision: rev})
+		}
+	}
+	c.mu.Unlock()
+	rctx, cancel := context.WithTimeout(ctx, c.cfg.ReportTimeout)
+	resp, err := c.api.Report(rctx, req)
+	cancel()
+	if err != nil {
+		if ctx.Err() == nil {
+			c.cfg.Metrics.Reports.WithLabelValues(resultFailed).Inc()
+			c.log.Warn("gateway State report failed; the lease is not renewed", "err", err)
+		}
+		return
+	}
+	c.cfg.Metrics.Reports.WithLabelValues(resultOK).Inc()
+	if !resp.GetAcksStored() {
+		c.cfg.Metrics.AckFailures.Inc()
+	}
+	latest := resp.GetLatestRevision()
+	current := latest > 0
+	for _, h := range c.halves() {
+		if applied[h] != latest {
+			current = false
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if current {
+		if !c.confirmed || sent.After(c.confirmedAt) {
+			c.confirmed, c.confirmedAt = true, sent
+		}
+	}
+	if latest > 0 && latest != c.received && !current {
+		if c.behind++; c.behind >= restartAfter && c.restart != nil {
+			c.log.Warn("gateway State reports see a revision the stream never delivered; restarting the stream", "latest", latest, "received", c.received)
+			c.restart()
+			c.behind = 0
+		}
+		return
+	}
+	c.behind = 0
+}
+
+func (c *Client) halves() []gwv1.Half {
+	var hs []gwv1.Half
+	if c.cfg.Model != nil {
+		hs = append(hs, gwv1.Half_HALF_MODEL)
+	}
+	if c.cfg.MCP != nil {
+		hs = append(hs, gwv1.Half_HALF_MCP)
+	}
+	return hs
+}
+
 // session runs one connection and returns how many revisions it received, whether the session
 // ended with every received revision applied (only then does Run reset its backoff; a persistent apply
-// failure must keep growing it), and why it ended. The session counts as open for Stale from its first
-// revision to its end: the server sends the newest revision at connect, so a session that carries none
-// never reached it.
+// failure must keep growing it), and why it ended.
 func (c *Client) session(ctx context.Context) (int, bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	req := &gwv1.StreamStateRequest{CopyId: c.cfg.CopyID}
-	if c.cfg.Model != nil {
-		req.Halves = append(req.Halves, gwv1.Half_HALF_MODEL)
-	}
-	if c.cfg.MCP != nil {
-		req.Halves = append(req.Halves, gwv1.Half_HALF_MCP)
-	}
+	c.mu.Lock()
+	c.restart, c.behind = cancel, 0
+	c.mu.Unlock()
+	req := &gwv1.StreamStateRequest{CopyId: c.cfg.CopyID, Halves: c.halves()}
 	stream, err := c.api.StreamState(ctx, req)
 	if err != nil {
 		c.cfg.Metrics.Connects.WithLabelValues(connectFailed).Inc()
@@ -311,44 +370,43 @@ func (c *Client) session(ctx context.Context) (int, bool, error) {
 		}
 		if n == 0 {
 			c.cfg.Metrics.Connects.WithLabelValues(connectEstablished).Inc()
-			c.setOpen(true)
-			defer c.setOpen(false)
 		}
 		n++
-		if applyErr, ackErr := c.handle(ctx, u); applyErr != nil || ackErr != nil {
-			// A failed apply or an ack that could not be stored: reconnecting replays the newest
-			// revision, which is applied again (idempotent) or skipped, and acked again.
-			return n, applyErr == nil, errors.Join(applyErr, ackErr)
+		c.mu.Lock()
+		c.received = u.GetRevision()
+		c.mu.Unlock()
+		if err := c.handle(ctx, u); err != nil {
+			// A failed apply: reconnecting replays the newest revision, which is applied again (the half
+			// that applied is skipped).
+			return n, false, err
 		}
 	}
 }
 
-// handle applies both halves of u and acks each one that applied. The halves are independent: one
-// failing to apply does not hold back the other. It returns the failed applies and the acks that were
-// not stored apart; either ends the session, so that Run reconnects and the replayed newest revision
-// retries the half. The org egress routes go first: the reconciler reads an ack of the MCP half as "this
-// copy serves the revision's forge credentials" too (#1086 part C2), so a run's first clone never meets
-// the routes of an older revision.
-func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) (applyErr, ackErr error) {
+// handle applies both halves of u. The halves are independent: one failing to apply does not hold back the
+// other. A failure ends the session, so that Run reconnects and the replayed newest revision retries the
+// half. The org egress routes go first: the reconciler reads an ack of the MCP half as "this copy serves the
+// revision's forge credentials" too (#1086 part C2), so a run's first clone never meets the routes of an
+// older revision.
+func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 	state := staterev.FromProto(u)
 	if c.cfg.Egress != nil {
 		c.egress(ctx, u.GetRevision(), state.EgressState)
 	}
+	var err error
 	if c.cfg.Model != nil {
-		ap, ak := c.half(ctx, u.GetRevision(), gwv1.Half_HALF_MODEL, func(ctx context.Context) error {
+		err = errors.Join(err, c.half(ctx, u.GetRevision(), gwv1.Half_HALF_MODEL, func(ctx context.Context) error {
 			_, err := c.cfg.Model.ApplyModel(ctx, state.ModelConfig())
 			return err
-		})
-		applyErr, ackErr = errors.Join(applyErr, ap), errors.Join(ackErr, ak)
+		}))
 	}
 	if c.cfg.MCP != nil {
-		ap, ak := c.half(ctx, u.GetRevision(), gwv1.Half_HALF_MCP, func(ctx context.Context) error {
+		err = errors.Join(err, c.half(ctx, u.GetRevision(), gwv1.Half_HALF_MCP, func(ctx context.Context) error {
 			_, err := c.cfg.MCP.ApplyMCP(ctx, state.MCPConfig())
 			return err
-		})
-		applyErr, ackErr = errors.Join(applyErr, ap), errors.Join(ackErr, ak)
+		}))
 	}
-	return applyErr, ackErr
+	return err
 }
 
 // egress applies the org egress routes of every revision, also a replayed one: the apply is cheap
@@ -366,68 +424,41 @@ func (c *Client) egress(ctx context.Context, rev int64, e gateway.EgressState) {
 	c.cfg.Metrics.Applied.WithLabelValues(halfEgress, resultOK).Inc()
 }
 
-// half applies one half of revision rev and acks it. applyErr is a failed apply: the half still serves an
-// older revision, and Stale counts from the receipt of rev. ackErr is an ack that was not stored: the half
-// serves rev, so it is not stale, and only the reconciler waits for the ack (ADR 0132 decision 6).
-func (c *Client) half(ctx context.Context, rev int64, h gwv1.Half, apply func(context.Context) error) (applyErr, ackErr error) {
+// half applies one half of revision rev. A failed apply leaves the half unreported: it still serves an
+// older revision, so no Report can confirm the copy until an apply succeeds.
+func (c *Client) half(ctx context.Context, rev int64, h gwv1.Half, apply func(context.Context) error) error {
 	name := halfLabel(h)
 	// Skipped only for the very revision already applied. A lower number (a restored database) is
 	// applied again, because the copy must follow the stream, not remember the highest.
-	if got, ok := c.applied[h]; !ok || got != rev {
-		// The half lags from the receipt of a revision it has not applied until an apply succeeds: /readyz
-		// fails once that takes StaleAfter. A clock that already runs (an older revision) goes on.
-		c.setFailing(h, true)
-		actx, cancel := context.WithTimeout(ctx, c.cfg.ApplyTimeout)
-		err := apply(actx)
-		cancel()
-		var rejected *gateway.RejectedError
-		switch {
-		case err == nil:
-		case errors.As(err, &rejected):
-			// The gateway serves everything but the rejected objects: the half is live, so it is acked
-			// (the reconciler reports each rejection on its org).
-			c.log.Warn("gateway rejected objects of a State revision", "half", name, "revision", rev, "err", err)
-		default:
-			c.cfg.Metrics.Applied.WithLabelValues(name, resultFailed).Inc()
-			c.log.Error("applying a State revision failed; not acked", "half", name, "revision", rev, "err", err)
-			delete(c.applied, h)
-			// The clock set above goes on. End the session: Run reconnects with backoff and the server replays the newest
-			// revision, which applies this half again (the other half is skipped as applied).
-			return fmt.Errorf("apply %s revision %d: %w", name, rev, err), nil
-		}
-		c.cfg.Metrics.Applied.WithLabelValues(name, resultOK).Inc()
-		c.applied[h] = rev
+	c.mu.Lock()
+	got, ok := c.applied[h]
+	c.mu.Unlock()
+	if ok && got == rev {
+		return nil
 	}
-	c.setFailing(h, false) // the half serves rev: it is current, whether or not the ack is stored
-	if got, ok := c.acked[h]; ok && got == rev {
-		return nil, nil
+	actx, cancel := context.WithTimeout(ctx, c.cfg.ApplyTimeout)
+	err := apply(actx)
+	cancel()
+	var rejected *gateway.RejectedError
+	switch {
+	case err == nil:
+	case errors.As(err, &rejected):
+		// The gateway serves everything but the rejected objects: the half is live, so it counts as applied
+		// (the reconciler reports each rejection on its org).
+		c.log.Warn("gateway rejected objects of a State revision", "half", name, "revision", rev, "err", err)
+	default:
+		c.cfg.Metrics.Applied.WithLabelValues(name, resultFailed).Inc()
+		c.log.Error("applying a State revision failed; not reported", "half", name, "revision", rev, "err", err)
+		c.mu.Lock()
+		delete(c.applied, h)
+		c.mu.Unlock()
+		return fmt.Errorf("apply %s revision %d: %w", name, rev, err)
 	}
-	var err error
-	for attempt := 1; attempt <= ackAttempts; attempt++ {
-		_, err = c.api.AckRevision(ctx, &gwv1.AckRevisionRequest{CopyId: c.cfg.CopyID, Revision: rev, Half: h})
-		if err == nil {
-			c.acked[h] = rev
-			return nil, nil
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		switch connect.CodeOf(err) {
-		case connect.CodeFailedPrecondition, connect.CodeInvalidArgument, connect.CodeUnauthenticated:
-			// Waiting cannot make these succeed (a pruned revision, a bad request, a bad token):
-			// end the session so Run reconnects and gets the newest revision.
-			attempt = ackAttempts
-		}
-		if attempt == ackAttempts {
-			break
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Duration(attempt) * 100 * time.Millisecond):
-		}
-	}
-	c.cfg.Metrics.AckFailures.WithLabelValues(name).Inc()
-	return nil, fmt.Errorf("ack %s revision %d: %w", name, rev, err)
+	c.cfg.Metrics.Applied.WithLabelValues(name, resultOK).Inc()
+	c.mu.Lock()
+	c.applied[h] = rev
+	c.mu.Unlock()
+	return nil
 }
 
 const (
@@ -447,9 +478,11 @@ func halfLabel(h gwv1.Half) string {
 
 // Metrics are the client's metrics. Labels are fixed sets: never the copy, an org or an agent.
 type Metrics struct {
-	Connects    *prometheus.CounterVec
-	Applied     *prometheus.CounterVec
-	AckFailures *prometheus.CounterVec
+	Connects *prometheus.CounterVec
+	Applied  *prometheus.CounterVec
+	Reports  *prometheus.CounterVec
+	// AckFailures counts Reports that answered with an ack that the server could not store.
+	AckFailures prometheus.Counter
 }
 
 // NewMetrics creates the metrics and registers them with reg (nil: not registered).
@@ -463,16 +496,20 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_state_revisions_applied_total",
 			Help: "State revisions applied by half (model, mcp, egress) and result (ok, failed).",
 		}, []string{"half", "result"}),
-		AckFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+		Reports: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_state_reports_total",
+			Help: "State Report calls by result (ok, failed). A failed call does not renew the readiness lease.",
+		}, []string{"result"}),
+		AckFailures: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "koinon_gateway_state_ack_failures_total",
-			Help: "State acks that could not be recorded after retries, by half.",
-		}, []string{"half"}),
+			Help: "State Report answers that said an ack could not be stored.",
+		}),
 	}
 	for _, r := range []string{connectEstablished, connectFailed} {
 		m.Connects.WithLabelValues(r)
 	}
-	for _, h := range []string{"model", "mcp"} {
-		m.AckFailures.WithLabelValues(h)
+	for _, r := range []string{resultOK, resultFailed} {
+		m.Reports.WithLabelValues(r)
 	}
 	for _, h := range []string{"model", "mcp", halfEgress} {
 		for _, r := range []string{resultOK, resultFailed} {
@@ -480,7 +517,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}
 	}
 	if reg != nil {
-		reg.MustRegister(m.Connects, m.Applied, m.AckFailures)
+		reg.MustRegister(m.Connects, m.Applied, m.Reports, m.AckFailures)
 	}
 	return m
 }

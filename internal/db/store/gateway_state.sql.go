@@ -26,6 +26,38 @@ func (q *Queries) AckGatewayStateRevision(ctx context.Context, arg AckGatewaySta
 	return err
 }
 
+const ackGatewayStateRevisionIfStored = `-- name: AckGatewayStateRevisionIfStored :one
+WITH ins AS (
+    INSERT INTO gateway_state_acks (copy_id, revision, half)
+    SELECT $2::text, r.revision, $3::text FROM gateway_state_revisions r WHERE r.revision = $1::bigint
+    ON CONFLICT DO NOTHING
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM gateway_state_revisions WHERE revision = $1::bigint) AS stored,
+       EXISTS (SELECT 1 FROM ins) AS inserted
+`
+
+type AckGatewayStateRevisionIfStoredParams struct {
+	Revision int64
+	CopyID   string
+	Half     string
+}
+
+type AckGatewayStateRevisionIfStoredRow struct {
+	Stored   bool
+	Inserted bool
+}
+
+// The ack of Report: no error for a revision that is not stored (pruned, or never published), because
+// that must not abort the transaction that also touches the live row. stored says the revision exists;
+// inserted says this call made the ack (a repeated ack inserts nothing).
+func (q *Queries) AckGatewayStateRevisionIfStored(ctx context.Context, arg AckGatewayStateRevisionIfStoredParams) (AckGatewayStateRevisionIfStoredRow, error) {
+	row := q.db.QueryRow(ctx, ackGatewayStateRevisionIfStored, arg.Revision, arg.CopyID, arg.Half)
+	var i AckGatewayStateRevisionIfStoredRow
+	err := row.Scan(&i.Stored, &i.Inserted)
+	return i, err
+}
+
 const countGatewayCopiesAcked = `-- name: CountGatewayCopiesAcked :one
 SELECT count(DISTINCT copy_id) FROM gateway_state_acks
 WHERE half = $1 AND revision >= $2 AND copy_id = ANY($3::text[])
@@ -77,6 +109,19 @@ func (q *Queries) GetLatestGatewayStateRevision(ctx context.Context) (GatewaySta
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const getLatestGatewayStateRevisionNumber = `-- name: GetLatestGatewayStateRevisionNumber :one
+SELECT COALESCE(max(revision), 0)::bigint FROM gateway_state_revisions
+`
+
+// A separate statement after the writes of Report: at READ COMMITTED it sees every revision that
+// committed before it started, which is after the copy sent its request.
+func (q *Queries) GetLatestGatewayStateRevisionNumber(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, getLatestGatewayStateRevisionNumber)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const insertGatewayStateRevision = `-- name: InsertGatewayStateRevision :one
@@ -278,7 +323,7 @@ type TouchGatewayStateCopyParams struct {
 	StreamID  string
 }
 
-// A gateway copy holds the State stream open: it is live now.
+// A gateway copy is live now (Report; stream_id is empty there).
 func (q *Queries) TouchGatewayStateCopy(ctx context.Context, arg TouchGatewayStateCopyParams) error {
 	_, err := q.db.Exec(ctx, touchGatewayStateCopy, arg.CopyID, arg.ServesMcp, arg.StreamID)
 	return err

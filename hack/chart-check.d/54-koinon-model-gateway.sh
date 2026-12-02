@@ -27,7 +27,7 @@ has "model gateway grace period is the drain timeout plus 30" 'terminationGraceP
 has "model gateway is told the drain timeout" '--drain-timeout=30s$' "${model[@]}" "${model_only[@]}"
 has "model gateway is told the shutdown delay" '--shutdown-delay=5s$' "${model[@]}" "${model_only[@]}"
 has "model gateway readiness is /readyz" 'path: /readyz,' "${model[@]}" "${model_only[@]}"
-# The probe sees a stale copy within 3 s (every 2 s, 1 s timeout, first failure), before the reconciler drops it (ADR 0132 decision 6).
+# The probe sees a copy without a fresh lease within 3 s (every 2 s, 1 s timeout, first failure), before the reconciler drops it (ADR 0132 decision 6).
 has "model gateway readiness runs every 2 s" 'periodSeconds: 2$' "${model[@]}" "${model_only[@]}"
 has "model gateway readiness times out after 1 s" 'timeoutSeconds: 1$' "${model[@]}" "${model_only[@]}"
 has "model gateway readiness fails at the first failure" 'failureThreshold: 1$' "${model[@]}" "${model_only[@]}"

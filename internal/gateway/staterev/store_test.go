@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
@@ -205,6 +206,24 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		Expect(acks).To(BeZero(), "the ack of a pruned revision goes with it")
 	})
 
+	It("stamps created_at after the publish lock, so the reconciler's bound never starts before the commit (#1610)", func(ctx SpecContext) {
+		var before, after time.Time
+		holder, err := pool.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) { _ = holder.Rollback(ctx) })
+		Expect(holder.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&before)).To(Succeed())
+		Expect(store.New(holder).LockGatewayStatePublish(ctx)).To(Succeed())
+		done := make(chan error, 1)
+		go func() { _, err := pub.Publish(ctx, richState()); done <- err }()
+		time.Sleep(1200 * time.Millisecond) // the publisher's transaction began before this, and waits on the lock
+		Expect(holder.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&after)).To(Succeed())
+		Expect(holder.Commit(ctx)).To(Succeed())
+		Eventually(done).WithTimeout(10 * time.Second).Should(Receive(BeNil()))
+		var created time.Time
+		Expect(pool.QueryRow(ctx, "SELECT created_at FROM gateway_state_revisions").Scan(&created)).To(Succeed())
+		Expect(created).To(BeTemporally(">=", after), "stamped after the lock wait, not at the start of the transaction (before %s)", before)
+	})
+
 	Describe("live copies", func() {
 		It("lists a copy that touched its row, drops one that is stale or ended, and one touch is one row", func(ctx SpecContext) {
 			Expect(staterev.TouchCopy(ctx, pool, "copy-1", "s1", true)).To(Succeed())
@@ -249,13 +268,19 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				Expect(err).NotTo(HaveOccurred())
 			}
 
-			It("uses a touch interval of 2 s, a live window of 10 s and a lag bound of 20 s", func() {
-				Expect(staterev.CopyTouchInterval).To(Equal(2 * time.Second))
+			It("keeps the copy's lease, the probe and the margins inside the lag bound (ADR 0132 decision 6, #1610)", func() {
+				Expect(staterev.ReportInterval).To(Equal(2 * time.Second))
 				Expect(staterev.LiveCopyMaxAge).To(Equal(10 * time.Second))
-				Expect(staterev.CopyStaleAfter).To(Equal(10 * time.Second))
-				// The copy fails /readyz 10 s after it received the revision, at most 5 s after the store; the probe
-				// sees that within 3 s; 2 s is left for the endpoints (ADR 0132 decision 6).
+				Expect(staterev.CopyFreshFor).To(Equal(10 * time.Second))
 				Expect(staterev.LagBound).To(Equal(20 * time.Second))
+				// The one inequality: no delivery, poll, outage or backoff term is in it. A copy that has not
+				// applied a revision is unready CopyFreshFor after the Report that read the table before the
+				// commit, out of the kubelet's view ReadinessProbeWindow later, out of the clients' view
+				// EndpointMargin later; the reconciler drops it LagBound after created_at, which is at most
+				// ClockMargin before the commit.
+				Expect(staterev.CopyFreshFor + staterev.ReadinessProbeWindow + staterev.EndpointMargin + staterev.ClockMargin).
+					To(BeNumerically("<=", staterev.LagBound))
+				Expect(staterev.ReportInterval+2*time.Second).To(BeNumerically("<", staterev.CopyFreshFor), "a healthy copy rides out a failed Report")
 			})
 
 			It("counts a copy as live up to 10 s after its last touch, and not at 10 s", func(ctx SpecContext) {

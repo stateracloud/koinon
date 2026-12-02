@@ -4,12 +4,11 @@ package stateserver_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -57,28 +56,11 @@ func (w withToken) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// touchRecorder is a Store and CopyTracker that records the time of each Touch and passes it on.
-type touchRecorder struct {
-	stateserver.Store
-	mu      sync.Mutex
-	touches []time.Time
-}
+// failingReport is a Store whose Report fails, as when koinon-api cannot reach the database.
+type failingReport struct{ stateserver.Store }
 
-func (r *touchRecorder) Touch(ctx context.Context, copyID, streamID string, servesMCP bool) error {
-	r.mu.Lock()
-	r.touches = append(r.touches, time.Now())
-	r.mu.Unlock()
-	return r.Store.(stateserver.CopyTracker).Touch(ctx, copyID, streamID, servesMCP)
-}
-
-func (r *touchRecorder) Forget(ctx context.Context, copyID, streamID string) error {
-	return r.Store.(stateserver.CopyTracker).Forget(ctx, copyID, streamID)
-}
-
-func (r *touchRecorder) times() []time.Time {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.touches)
+func (failingReport) Report(context.Context, string, bool, map[gwv1.Half]int64) (int64, bool, error) {
+	return 0, false, errors.New("database unavailable")
 }
 
 func stateOf(name string) gateway.State {
@@ -201,54 +183,115 @@ var _ = Describe("the gateway State stream", Ordered, func() {
 		Expect(u.GetMcp().GetTargets()[0].GetName()).To(Equal("one"))
 	})
 
-	It("keeps a copy in the live set while its stream is open and removes it when the stream ends (#1260)", func(ctx SpecContext) {
+	It("makes a copy live by its Report, not by an open stream (ADR 0132, #1610)", func(ctx SpecContext) {
 		publish(ctx, "one")
 		_, c, _ := serve(stateserver.Config{PollInterval: 50 * time.Millisecond})
-		sctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		st, err := c.StreamState(sctx, &gwv1.StreamStateRequest{CopyId: "copy-live", Halves: []gwv1.Half{gwv1.Half_HALF_MODEL}})
+		st, err := c.StreamState(ctx, &gwv1.StreamStateRequest{CopyId: "copy-live", Halves: []gwv1.Half{gwv1.Half_HALF_MODEL}})
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(st.Close)
 		_, err = receive(ctx, st)
 		Expect(err).NotTo(HaveOccurred())
-		live := func() []string {
-			ids, err := staterev.LiveCopies(ctx, pool, 0, gwv1.Half_HALF_MODEL)
+		live := func(h gwv1.Half) []string {
+			ids, err := staterev.LiveCopies(ctx, pool, 0, h)
 			Expect(err).NotTo(HaveOccurred())
 			return ids
 		}
-		Eventually(live).WithTimeout(5 * time.Second).Should(Equal([]string{"copy-live"}))
-		mcpLive, err := staterev.LiveCopies(ctx, pool, 0, gwv1.Half_HALF_MCP)
+		Consistently(func() []string { return live(gwv1.Half_HALF_MODEL) }).WithTimeout(300*time.Millisecond).Should(BeEmpty(), "an open stream is not a sign of life")
+
+		_, err = c.Report(ctx, &gwv1.ReportRequest{CopyId: "copy-live"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(mcpLive).To(BeEmpty(), "a copy that serves only the model half is not asked to ack the MCP half")
-		// The beat keeps last_seen moving while the stream is open.
-		var first, later time.Time
-		Expect(pool.QueryRow(ctx, "SELECT last_seen FROM gateway_state_copies WHERE copy_id = 'copy-live'").Scan(&first)).To(Succeed())
-		Eventually(func() time.Time {
-			Expect(pool.QueryRow(ctx, "SELECT last_seen FROM gateway_state_copies WHERE copy_id = 'copy-live'").Scan(&later)).To(Succeed())
-			return later
-		}).WithTimeout(5 * time.Second).Should(BeTemporally(">", first))
-		cancel()
-		Eventually(live).WithTimeout(5 * time.Second).Should(BeEmpty())
+		Expect(live(gwv1.Half_HALF_MODEL)).To(Equal([]string{"copy-live"}))
+		Expect(live(gwv1.Half_HALF_MCP)).To(BeEmpty(), "a copy that serves only the model half is not asked to ack the MCP half")
+		_, err = c.Report(ctx, &gwv1.ReportRequest{CopyId: "copy-live", ServesMcp: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(live(gwv1.Half_HALF_MCP)).To(Equal([]string{"copy-live"}))
+
+		// A copy that stops reporting leaves the live set after LiveCopyMaxAge, whatever its stream does.
+		_, err = pool.Exec(ctx, "UPDATE gateway_state_copies SET last_seen = now() - interval '11 seconds' WHERE copy_id = 'copy-live'")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(live(gwv1.Half_HALF_MODEL)).To(BeEmpty())
 	})
 
-	It("touches the live row every TouchInterval, not every PollInterval (ADR 0132, #1610)", func(ctx SpecContext) {
-		publish(ctx, "one")
-		const touchEvery = 50 * time.Millisecond
-		rec := &touchRecorder{Store: stateserver.NewPGStore(pool)}
-		_, c, _ := serve(stateserver.Config{Store: rec, PollInterval: time.Hour, TouchInterval: touchEvery})
-		st, err := c.StreamState(ctx, &gwv1.StreamStateRequest{CopyId: "copy-beat"})
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(st.Close)
-		_, err = receive(ctx, st)
-		Expect(err).NotTo(HaveOccurred())
-
-		// With an hour between polls, only the touch ticker can make more than the touch at connect.
-		Eventually(func() int { return len(rec.times()) }).WithTimeout(5 * time.Second).Should(BeNumerically(">=", 5))
-		ts := rec.times()
-		for i := 1; i < len(ts); i++ {
-			Expect(ts[i].Sub(ts[i-1])).To(BeNumerically("<", time.Second), "a beat far shorter than the poll interval")
+	Context("Report", func() {
+		report := func(c gatewayv1alpha1connect.GatewayStateServiceClient, ctx context.Context, id string, applied ...*gwv1.HalfApplied) (*gwv1.ReportResponse, error) {
+			return c.Report(ctx, &gwv1.ReportRequest{CopyId: id, Applied: applied, ServesMcp: true})
 		}
-		Expect(ts[4].Sub(ts[0])).To(BeNumerically(">=", 3*touchEvery), "a ticker, not a touch on each loop pass")
+		applied := func(h gwv1.Half, rev int64) *gwv1.HalfApplied { return &gwv1.HalfApplied{Half: h, Revision: rev} }
+
+		It("answers 0 before the first revision, and a revision committed before the call started", func(ctx SpecContext) {
+			_, c, _ := serve(stateserver.Config{PollInterval: time.Hour}) // the poll cannot be what finds it
+			resp, err := report(c, ctx, "copy-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.GetLatestRevision()).To(BeZero())
+			r1 := publish(ctx, "one")
+			resp, err = report(c, ctx, "copy-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.GetLatestRevision()).To(Equal(r1))
+			Expect(resp.GetAcksStored()).To(BeTrue())
+		})
+
+		It("stores the acks of both halves in one call, idempotently, and touches the row each time", func(ctx SpecContext) {
+			r1 := publish(ctx, "one")
+			_, c, _ := serve(stateserver.Config{PollInterval: time.Hour})
+			var first, later time.Time
+			for i := range 2 {
+				resp, err := report(c, ctx, "copy-1", applied(gwv1.Half_HALF_MODEL, r1), applied(gwv1.Half_HALF_MCP, r1))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.GetAcksStored()).To(BeTrue())
+				Expect(pool.QueryRow(ctx, "SELECT last_seen FROM gateway_state_copies WHERE copy_id = 'copy-1'").Scan(&later)).To(Succeed())
+				if i == 0 {
+					first = later
+				}
+			}
+			Expect(later).To(BeTemporally(">", first))
+			for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+				ok, err := staterev.AllAcked(ctx, pool, r1, h, []string{"copy-1"})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(ok).To(BeTrue())
+			}
+			var n int
+			Expect(pool.QueryRow(ctx, "SELECT count(*) FROM gateway_state_acks").Scan(&n)).To(Succeed())
+			Expect(n).To(Equal(2), "a repeated report stores nothing new")
+		})
+
+		It("still answers the newest revision and touches the row when an ack names a revision that is not stored", func(ctx SpecContext) {
+			r1 := publish(ctx, "one")
+			m := stateserver.NewMetrics(nil)
+			_, c, _ := serve(stateserver.Config{PollInterval: time.Hour, Metrics: m})
+			resp, err := report(c, ctx, "copy-1", applied(gwv1.Half_HALF_MODEL, r1+1000), applied(gwv1.Half_HALF_MCP, r1))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.GetLatestRevision()).To(Equal(r1))
+			Expect(resp.GetAcksStored()).To(BeFalse())
+			Expect(testutil.ToFloat64(m.AckFailures)).To(Equal(1.0))
+			live, err := staterev.LiveCopies(ctx, pool, 0, gwv1.Half_HALF_MCP)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(live).To(Equal([]string{"copy-1"}))
+			ok, err := staterev.AllAcked(ctx, pool, r1, gwv1.Half_HALF_MCP, []string{"copy-1"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ok).To(BeTrue(), "the stored ack of the other half is kept")
+		})
+
+		It("rejects a bad request and records nothing", func(ctx SpecContext) {
+			r1 := publish(ctx, "one")
+			_, c, _ := serve(stateserver.Config{PollInterval: time.Hour})
+			code := func(id string, a ...*gwv1.HalfApplied) connect.Code {
+				_, err := report(c, ctx, id, a...)
+				Expect(err).To(HaveOccurred())
+				return connect.CodeOf(err)
+			}
+			Expect(code("", applied(gwv1.Half_HALF_MCP, r1))).To(Equal(connect.CodeInvalidArgument), "no copy id")
+			Expect(code("copy-1", applied(gwv1.Half_HALF_UNSPECIFIED, r1))).To(Equal(connect.CodeInvalidArgument), "no half")
+			Expect(code("copy-1", applied(gwv1.Half_HALF_MCP, 0))).To(Equal(connect.CodeInvalidArgument), "no revision")
+			var n int
+			Expect(pool.QueryRow(ctx, "SELECT count(*) FROM gateway_state_copies").Scan(&n)).To(Succeed())
+			Expect(n).To(BeZero())
+		})
+
+		It("answers an error when the database fails, so the copy cannot confirm", func(ctx SpecContext) {
+			_, c, _ := serve(stateserver.Config{Store: failingReport{stateserver.NewPGStore(pool)}, PollInterval: time.Hour})
+			_, err := report(c, ctx, "copy-1")
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
+		})
 	})
 
 	It("sends nothing before the first revision exists, then the first one", func(ctx SpecContext) {
@@ -303,10 +346,14 @@ var _ = Describe("the gateway State stream", Ordered, func() {
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnauthenticated), name)
 			_, err = c.AckRevision(ctx, &gwv1.AckRevisionRequest{CopyId: "copy-1", Revision: 1, Half: gwv1.Half_HALF_MODEL})
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnauthenticated), name)
+			_, err = c.Report(ctx, &gwv1.ReportRequest{CopyId: "copy-1"})
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnauthenticated), name)
 		}
 		var n int
 		Expect(pool.QueryRow(ctx, "SELECT count(*) FROM gateway_state_acks").Scan(&n)).To(Succeed())
 		Expect(n).To(BeZero(), "a refused caller records nothing")
+		Expect(pool.QueryRow(ctx, "SELECT count(*) FROM gateway_state_copies").Scan(&n)).To(Succeed())
+		Expect(n).To(BeZero(), "a refused report touches no row")
 	})
 
 	It("does not start without an authentication wrapper", func() {

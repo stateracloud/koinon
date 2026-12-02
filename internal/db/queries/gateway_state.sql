@@ -32,6 +32,24 @@ INSERT INTO gateway_state_acks (copy_id, revision, half)
 VALUES (@copy_id, @revision, @half)
 ON CONFLICT DO NOTHING;
 
+-- name: AckGatewayStateRevisionIfStored :one
+-- The ack of Report: no error for a revision that is not stored (pruned, or never published), because
+-- that must not abort the transaction that also touches the live row. stored says the revision exists;
+-- inserted says this call made the ack (a repeated ack inserts nothing).
+WITH ins AS (
+    INSERT INTO gateway_state_acks (copy_id, revision, half)
+    SELECT @copy_id::text, r.revision, @half::text FROM gateway_state_revisions r WHERE r.revision = @revision::bigint
+    ON CONFLICT DO NOTHING
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM gateway_state_revisions WHERE revision = @revision::bigint) AS stored,
+       EXISTS (SELECT 1 FROM ins) AS inserted;
+
+-- name: GetLatestGatewayStateRevisionNumber :one
+-- A separate statement after the writes of Report: at READ COMMITTED it sees every revision that
+-- committed before it started, which is after the copy sent its request.
+SELECT COALESCE(max(revision), 0)::bigint FROM gateway_state_revisions;
+
 -- name: CountGatewayCopiesAcked :one
 -- How many of the given copies confirmed @half at @revision or later (an ack covers every earlier
 -- revision of its half).
@@ -44,7 +62,7 @@ INSERT INTO mcp_call_log (org_slug, agent, target, tool, outcome, verdict, crede
 VALUES (@org_slug, @agent, @target, @tool, @outcome, @verdict, @credential_kind, @recipient_key_id, @duration_ms);
 
 -- name: TouchGatewayStateCopy :exec
--- A gateway copy holds the State stream open: it is live now.
+-- A gateway copy is live now (Report; stream_id is empty there).
 INSERT INTO gateway_state_copies (copy_id, last_seen, serves_mcp, stream_id) VALUES (@copy_id, now(), @serves_mcp, @stream_id)
 ON CONFLICT (copy_id) DO UPDATE SET last_seen = now(), serves_mcp = EXCLUDED.serves_mcp, stream_id = EXCLUDED.stream_id;
 
