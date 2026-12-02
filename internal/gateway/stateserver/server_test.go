@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,6 +57,30 @@ func (w withToken) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+// touchRecorder is a Store and CopyTracker that records the time of each Touch and passes it on.
+type touchRecorder struct {
+	stateserver.Store
+	mu      sync.Mutex
+	touches []time.Time
+}
+
+func (r *touchRecorder) Touch(ctx context.Context, copyID, streamID string, servesMCP bool) error {
+	r.mu.Lock()
+	r.touches = append(r.touches, time.Now())
+	r.mu.Unlock()
+	return r.Store.(stateserver.CopyTracker).Touch(ctx, copyID, streamID, servesMCP)
+}
+
+func (r *touchRecorder) Forget(ctx context.Context, copyID, streamID string) error {
+	return r.Store.(stateserver.CopyTracker).Forget(ctx, copyID, streamID)
+}
+
+func (r *touchRecorder) times() []time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.touches)
+}
+
 func stateOf(name string) gateway.State {
 	var s gateway.State
 	s.MCP = []gateway.MCPTarget{{Name: name, URL: "http://" + name + "/mcp"}}
@@ -87,7 +113,9 @@ var _ = Describe("the gateway State stream", Ordered, func() {
 	// serve starts a Server behind the real token check on an httptest listener.
 	serve := func(cfg stateserver.Config) (*httptest.Server, gatewayv1alpha1connect.GatewayStateServiceClient, *stateserver.Server) {
 		dir := GinkgoT().TempDir()
-		cfg.Store = stateserver.NewPGStore(pool)
+		if cfg.Store == nil {
+			cfg.Store = stateserver.NewPGStore(pool)
+		}
 		cfg.Auth = otlpauth.ScopedMiddleware(tokens(filepath.Join(dir, "gw"), gatewayToken),
 			map[string]*otlpauth.Tokens{"/v1/traces": tokens(filepath.Join(dir, "tr"), traceToken)}, nil)
 		srv, err := stateserver.New(cfg)
@@ -201,6 +229,26 @@ var _ = Describe("the gateway State stream", Ordered, func() {
 		}).WithTimeout(5 * time.Second).Should(BeTemporally(">", first))
 		cancel()
 		Eventually(live).WithTimeout(5 * time.Second).Should(BeEmpty())
+	})
+
+	It("touches the live row every TouchInterval, not every PollInterval (ADR 0132, #1610)", func(ctx SpecContext) {
+		publish(ctx, "one")
+		const touchEvery = 50 * time.Millisecond
+		rec := &touchRecorder{Store: stateserver.NewPGStore(pool)}
+		_, c, _ := serve(stateserver.Config{Store: rec, PollInterval: time.Hour, TouchInterval: touchEvery})
+		st, err := c.StreamState(ctx, &gwv1.StreamStateRequest{CopyId: "copy-beat"})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(st.Close)
+		_, err = receive(ctx, st)
+		Expect(err).NotTo(HaveOccurred())
+
+		// With an hour between polls, only the touch ticker can make more than the touch at connect.
+		Eventually(func() int { return len(rec.times()) }).WithTimeout(5 * time.Second).Should(BeNumerically(">=", 5))
+		ts := rec.times()
+		for i := 1; i < len(ts); i++ {
+			Expect(ts[i].Sub(ts[i-1])).To(BeNumerically("<", time.Second), "a beat far shorter than the poll interval")
+		}
+		Expect(ts[4].Sub(ts[0])).To(BeNumerically(">=", 3*touchEvery), "a ticker, not a touch on each loop pass")
 	})
 
 	It("sends nothing before the first revision exists, then the first one", func(ctx SpecContext) {
