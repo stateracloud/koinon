@@ -420,7 +420,7 @@ func run(ctx context.Context, cfg config) error {
 		// A held install has no revision to wait for: the held reconciler publishes none (ADR 0107).
 		held := cfg.restoreHold || ((!cfg.mcpPath || gw.Revision() != "") && (mg == nil || mg.Revision() != ""))
 		return podReady(guardLoad, keyReady, held)
-	}, func() bool { return sc != nil && sc.Stale() != nil }, log); err != nil {
+	}, copyStale(cfg.restoreHold, sc.Stale), log); err != nil {
 		return err
 	}
 
@@ -690,11 +690,19 @@ func heldRefuse(held bool, next http.Handler) http.Handler {
 	})
 }
 
+// copyStale is the degraded check of /readyz: the copy may serve an old revision (stateclient.Client.Stale:
+// a half has not applied a received revision, or no State stream session, for 10 s; ADR 0132 decision 6). A
+// held copy (ADR 0107) refuses every call, so it serves no revision at all, and its stream may never carry
+// one: it is never stale, so a restore-hold rollout is not held up by the stream.
+func copyStale(held bool, stale func() error) func() bool {
+	return func() bool { return !held && stale != nil && stale() != nil }
+}
+
 // readyzHandler answers /readyz. A replica with no config would refuse every key: it is not ready until the
-// first revision applied (configured). Once one has, a later State stream outage keeps the config in force,
-// so that answer latches. degraded does not latch: it is asked on every probe, and a pod that fails to
-// apply a newer revision (stateclient.Client.Stale) leaves the Service although it was ready before. Without
-// that, a copy stuck on an old revision would go on to accept keys that a later revision revoked (#1347).
+// first revision applied (configured), and that answer latches. degraded does not latch: it is asked on every
+// probe, and a pod that fails to apply a newer revision, or that has had no State stream session for 10 s
+// (stateclient.Client.Stale), leaves the Service although it was ready before. Without that, a copy stuck on
+// an old revision would go on to accept keys that a later revision revoked (#1347, #1610).
 func readyzHandler(term context.Context, configured, degraded func() bool) http.HandlerFunc {
 	var applied atomic.Bool
 	return func(w http.ResponseWriter, _ *http.Request) {

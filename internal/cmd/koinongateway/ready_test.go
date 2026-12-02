@@ -45,20 +45,27 @@ var _ = Describe("the readiness of the pod", func() {
 		stale = false
 		Expect(code()).To(Equal(http.StatusOK))
 	})
-	It("fails /readyz while the copy lags the newest State revision, and passes again after it acks (#1610)", func() {
-		// The source is stateclient.Client.Stale: an error from the lag bound (10 s) until the ack is stored.
+	It("fails /readyz while the copy is stale, and passes again once it is current (#1610)", func() {
+		// The source is stateclient.Client.Stale: an error after 10 s without an apply of a received revision,
+		// or without a State stream session. A stored ack plays no part.
 		var lagErr error
-		h := readyzHandler(context.Background(), func() bool { return true }, func() bool { return lagErr != nil })
+		h := readyzHandler(context.Background(), func() bool { return true }, copyStale(false, func() error { return lagErr }))
 		code := func() int {
 			rec := httptest.NewRecorder()
 			h(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 			return rec.Code
 		}
 		Expect(code()).To(Equal(http.StatusOK))
-		lagErr = errors.New("the mcp half has not acked a State revision for 10s")
+		lagErr = errors.New("the mcp half has not applied a received State revision for 10s")
+		Expect(code()).To(Equal(http.StatusServiceUnavailable))
+		lagErr = errors.New("no State stream session for 10s")
 		Expect(code()).To(Equal(http.StatusServiceUnavailable))
 		lagErr = nil
 		Expect(code()).To(Equal(http.StatusOK))
+	})
+	It("never counts a held copy as stale: it serves no revision (ADR 0107, #1610)", func() {
+		Expect(copyStale(true, func() error { return errors.New("no State stream session for 10s") })()).To(BeFalse())
+		Expect(copyStale(false, nil)()).To(BeFalse())
 	})
 	It("keeps a latched config when the config callback turns false later", func() {
 		configured := true

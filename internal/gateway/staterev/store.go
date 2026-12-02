@@ -222,6 +222,10 @@ const LiveCopyMaxAge = 10 * time.Second
 // its clock also starts at the first unacked revision), so Kubernetes stops sending it traffic.
 const LagBound = 10 * time.Second
 
+// CopyStaleAfter is how long a copy may go without applying the newest revision it received, or without a
+// State stream session, before its /readyz fails (stateclient.DefaultStaleAfter, ADR 0132 decision 6).
+const CopyStaleAfter = 10 * time.Second
+
 // TouchCopy records that copy holds the State stream streamID open now, and whether it serves the MCP
 // half.
 func TouchCopy(ctx context.Context, db store.DBTX, copyID, streamID string, servesMCP bool) error {

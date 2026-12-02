@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -353,7 +354,7 @@ var _ = Describe("the gateway State client", func() {
 		Expect(failed).To(BeNumerically("<", 25))
 	})
 
-	It("reports a half that has not acked for longer than StaleAfter, and clears it on the next success (#1347)", func() {
+	It("reports a half that has not applied a received revision for StaleAfter, and clears it on the next success (#1347)", func() {
 		start(20 * time.Millisecond)
 		st.publish(7, "wiki")
 		mcp.setErr(errors.New("gateway rejected the config"))
@@ -365,7 +366,7 @@ var _ = Describe("the gateway State client", func() {
 		c, err := stateclient.New(stateclient.Config{
 			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
 			Model: model, MCP: mcp, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond, Metrics: m,
-			Now: now, // StaleAfter is the default: the lag bound of ADR 0132 (#1610)
+			Now: now, // StaleAfter is the default: the copy's bound of ADR 0132 decision 6 (#1610)
 		})
 		Expect(err).NotTo(HaveOccurred())
 		ctx, stop := context.WithCancel(context.Background())
@@ -373,21 +374,21 @@ var _ = Describe("the gateway State client", func() {
 		go func() { fin <- c.Run(ctx) }()
 		DeferCleanup(func() { stop(); Eventually(fin).Should(Receive()) })
 
-		Expect(stateclient.DefaultStaleAfter).To(Equal(staterev.LagBound))
+		Expect(stateclient.DefaultStaleAfter).To(Equal(staterev.CopyStaleAfter))
 		Eventually(func() float64 { return testutil.ToFloat64(m.Applied.WithLabelValues("mcp", "failed")) }, 10*time.Second, 10*time.Millisecond).
 			Should(BeNumerically(">=", 1))
 		Expect(c.Stale()).To(Succeed(), "a first failure is inside the bound")
-		advance(staterev.LagBound - time.Nanosecond)
-		Expect(c.Stale()).To(Succeed(), "just inside the lag bound")
+		advance(staterev.CopyStaleAfter - time.Nanosecond)
+		Expect(c.Stale()).To(Succeed(), "just inside the bound")
 		advance(time.Nanosecond)
-		Eventually(c.Stale, 5*time.Second, 10*time.Millisecond).Should(MatchError(ContainSubstring("mcp half has not acked")))
+		Eventually(c.Stale, 5*time.Second, 10*time.Millisecond).Should(MatchError(ContainSubstring("mcp half has not applied")))
 
 		mcp.setErr(nil)
 		Eventually(acked(7, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
 		Expect(c.Stale()).To(Succeed(), "an applied revision clears it")
 	})
 
-	It("lags while an ack cannot be stored, and is ready again once it is (#1610)", func() {
+	It("stays ready while it applied the newest revision but cannot store the ack, and retries the ack (#1610)", func() {
 		start(20 * time.Millisecond)
 		st.publish(8, "wiki")
 		st.mu.Lock()
@@ -396,6 +397,7 @@ var _ = Describe("the gateway State client", func() {
 		var mu sync.Mutex
 		clock := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 		now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+		advance := func(d time.Duration) { mu.Lock(); defer mu.Unlock(); clock = clock.Add(d) }
 		m := stateclient.NewMetrics(nil)
 		c, err := stateclient.New(stateclient.Config{
 			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
@@ -407,25 +409,108 @@ var _ = Describe("the gateway State client", func() {
 		go func() { fin <- c.Run(ctx) }()
 		DeferCleanup(func() { stop(); Eventually(fin).Should(Receive()) })
 
-		Eventually(func() float64 { return testutil.ToFloat64(m.AckFailures.WithLabelValues("mcp")) }, 10*time.Second, 10*time.Millisecond).Should(BeNumerically(">=", 1))
+		ackFailures := func() float64 { return testutil.ToFloat64(m.AckFailures.WithLabelValues("mcp")) }
+		Eventually(ackFailures, 10*time.Second, 10*time.Millisecond).Should(BeNumerically(">=", 1))
+		Expect(mcp.names()).To(Equal([]string{"wiki"}), "the half applied revision 8")
 		Expect(c.Stale()).To(Succeed(), "inside the bound")
-		mu.Lock()
-		clock = clock.Add(staterev.LagBound / 2)
-		mu.Unlock()
-		// A newer revision arrives while the acks still fail: the clock keeps the first unacked revision,
-		// as the reconciler does (staterev.LagBound, the oldest-unacked rule of ADR 0132).
+
+		// Past the bound with no ack stored: the copy serves revision 8, so it stays ready. Each failed ack
+		// ends the session, and the reconnect retries it; a reconnect that began before the clock moved
+		// may still count from the old session end, so the first check waits for one new session.
+		advance(2 * staterev.CopyStaleAfter)
+		Eventually(c.Stale, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+		before := ackFailures()
+		Consistently(c.Stale, 300*time.Millisecond, 10*time.Millisecond).Should(Succeed(), "a lost ack does not make the copy stale")
+		Eventually(ackFailures, 10*time.Second, 10*time.Millisecond).Should(BeNumerically(">", before), "the ack is retried")
+		Expect(c.Stale()).To(Succeed())
+		Expect(acked(8, gwv1.Half_HALF_MCP)()).To(BeFalse())
+
+		// A newer revision arrives while the acks still fail: it applies, and the copy stays ready.
 		st.publish(9, "docs")
 		Eventually(mcp.names, 10*time.Second, 10*time.Millisecond).Should(ContainElement("docs"))
-		Expect(c.Stale()).To(Succeed(), "inside the bound of the first unacked revision")
-		mu.Lock()
-		clock = clock.Add(staterev.LagBound / 2)
-		mu.Unlock()
-		Expect(c.Stale()).To(HaveOccurred(), "at the bound of the first unacked revision the copy lags; the newer one did not reset it")
+		advance(2 * staterev.CopyStaleAfter)
+		Eventually(c.Stale, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+		Consistently(c.Stale, 300*time.Millisecond, 10*time.Millisecond).Should(Succeed())
+
 		st.mu.Lock()
 		st.failAcks = 0
 		st.mu.Unlock()
 		Eventually(acked(9, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
-		Eventually(c.Stale, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+		Expect(c.Stale()).To(Succeed())
+	})
+
+	Context("the State stream session (#1610)", func() {
+		var (
+			mu    sync.Mutex
+			clock time.Time
+			down  atomic.Bool
+			m     *stateclient.Metrics
+			c     *stateclient.Client
+		)
+		now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+		advance := func(d time.Duration) { mu.Lock(); defer mu.Unlock(); clock = clock.Add(d) }
+		refused := func() float64 { return testutil.ToFloat64(m.Connects.WithLabelValues("failed")) }
+
+		BeforeEach(func() {
+			start(20 * time.Millisecond)
+			clock = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+			down.Store(true) // koinon-api refuses the stream: a wrong token gets 401
+			m = stateclient.NewMetrics(nil)
+			var err error
+			c, err = stateclient.New(stateclient.Config{
+				URL: ts.URL, CopyID: "copy-test-1", Model: model, MCP: mcp, Metrics: m, Now: now,
+				Token: func() (string, error) {
+					if down.Load() {
+						return "koinon_test_not-a-real-token-wrong", nil
+					}
+					return token, nil
+				},
+				MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			ctx, stop := context.WithCancel(context.Background())
+			fin := make(chan error, 1)
+			go func() { fin <- c.Run(ctx) }()
+			DeferCleanup(func() { stop(); Eventually(fin).Should(Receive()) })
+		})
+
+		It("is not ready when no session opened for StaleAfter since the start, and is ready once a session applies", func() {
+			st.publish(3, "wiki")
+			Eventually(refused, 10*time.Second, 10*time.Millisecond).Should(BeNumerically(">=", 1))
+			Expect(c.Stale()).To(Succeed(), "inside the bound")
+			advance(staterev.CopyStaleAfter - time.Nanosecond)
+			Expect(c.Stale()).To(Succeed(), "just inside the bound")
+			advance(time.Nanosecond)
+			Expect(c.Stale()).To(MatchError(ContainSubstring("no State stream session")))
+
+			down.Store(false)
+			Eventually(acked(3, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+			Expect(c.Stale()).To(Succeed(), "the session is open and the copy applied the newest revision")
+		})
+
+		It("is not ready when the stream is down for StaleAfter, and is ready again after it reconnects and applies", func() {
+			st.publish(3, "wiki")
+			down.Store(false)
+			Eventually(acked(3, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+			advance(time.Hour)
+			Expect(c.Stale()).To(Succeed(), "an open session has no bound")
+
+			n := refused()
+			down.Store(true)
+			ts.CloseClientConnections()
+			Eventually(refused, 10*time.Second, 10*time.Millisecond).Should(BeNumerically(">", n), "the session ended and a reconnect was refused")
+			Expect(c.Stale()).To(Succeed(), "inside the bound")
+			advance(staterev.CopyStaleAfter - time.Nanosecond)
+			Expect(c.Stale()).To(Succeed(), "just inside the bound, counted from the end of the session")
+			advance(time.Nanosecond)
+			Expect(c.Stale()).To(MatchError(ContainSubstring("no State stream session")))
+
+			st.publish(4, "docs")
+			down.Store(false)
+			Eventually(acked(4, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+			Expect(c.Stale()).To(Succeed())
+			Expect(mcp.names()).To(Equal([]string{"wiki", "docs"}))
+		})
 	})
 
 	It("retries a half whose apply failed, without a new publish", func() {
