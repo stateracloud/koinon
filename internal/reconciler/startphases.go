@@ -3,6 +3,7 @@
 package reconciler
 
 import (
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +44,22 @@ func (p *startPhases) begin(at time.Time, phase, id string) {
 	p.began[k] = at
 }
 
+// beginLatest begins phase for id and drops every other open id of the same phase: the phase has one open
+// instance at a time. model_served is begun for each stored revision, and an ack of a newer revision covers
+// the older ones, so the phase of a superseded revision would never end and would fill the map.
+func (p *startPhases) beginLatest(at time.Time, phase, id string) {
+	p.mu.Lock()
+	prefix := phase + "\x00"
+	keep := prefix + id
+	for k := range p.began {
+		if k != keep && strings.HasPrefix(k, prefix) {
+			delete(p.began, k)
+		}
+	}
+	p.mu.Unlock()
+	p.begin(at, phase, id)
+}
+
 // end returns how long the phase ran and true when it began; the phase is closed.
 func (p *startPhases) end(at time.Time, phase, id string) (time.Duration, bool) {
 	p.mu.Lock()
@@ -58,6 +75,10 @@ func (p *startPhases) end(at time.Time, phase, id string) (time.Duration, bool) 
 
 // phaseBegin starts the clock of a phase for id.
 func (r *Reconciler) phaseBegin(phase, id string) { r.phases.begin(r.cfg.Now(), phase, id) }
+
+// phaseBeginLatest starts the clock of a phase for id and drops the open instances of that phase for other
+// ids (beginLatest).
+func (r *Reconciler) phaseBeginLatest(phase, id string) { r.phases.beginLatest(r.cfg.Now(), phase, id) }
 
 // phaseEnd logs the phase of id when it began: `ms` is the phase duration and, when created is set (the create
 // time of the agent), `since_create_ms` is the time from that create to now, so a slow start can be read as one

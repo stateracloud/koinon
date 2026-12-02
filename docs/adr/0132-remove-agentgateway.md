@@ -118,7 +118,7 @@ order of a start:
 | `key_issued` | koinon-reconciler | from the create of the agent to its gateway key issued (a point: `ms` equals `since_create_ms`) |
 | `key_acked` | koinon-reconciler | the sandbox work of the agent held for the ack of its key; has `revision` (the State revision that holds the key) |
 | `sandbox_ready` | koinon-reconciler | from the create of the sandbox to the first record of it as Ready |
-| `model_served` | koinon-reconciler | a State revision from its store to the ack of every served copy (models, provider key files) |
+| `model_served` | koinon-reconciler | a State revision from its store to the ack of every served copy (models, provider key files); a newer revision drops the open phase of an older one, with no line |
 | `forge_served` | koinon-reconciler | the forge credential of an agent, from the first pass that waits for it to the ack; has `revision` |
 | `forge_wait` | koinon-agentd | the poll of `internal/agentd/forgewait.go`, from the start of the wait to the served row; has `run` |
 
