@@ -32,6 +32,11 @@ type Credential struct {
 	// Scheme is SchemeBasic or SchemeBearer. User is the user name of SchemeBasic.
 	Scheme string
 	User   string
+	// ID and Hash name the sealed credential in a fault of the acknowledgement (#1610 slice 1c): the ID of
+	// the sealed envelope and "sha256:<hex>" of its bytes. Both are empty until koinon-api names sealed
+	// credentials (slice 1d). They are not part of Validate: a credential without them works as before.
+	ID   string
+	Hash string
 }
 
 // Validate checks one credential on its own.

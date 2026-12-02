@@ -93,6 +93,15 @@ func (q *Queries) DeleteGatewayStateCopy(ctx context.Context, arg DeleteGatewayS
 	return err
 }
 
+const deleteGatewayStateFaultsOfCopy = `-- name: DeleteGatewayStateFaultsOfCopy :exec
+DELETE FROM gateway_state_faults WHERE copy_id = $1
+`
+
+func (q *Queries) DeleteGatewayStateFaultsOfCopy(ctx context.Context, copyID string) error {
+	_, err := q.db.Exec(ctx, deleteGatewayStateFaultsOfCopy, copyID)
+	return err
+}
+
 const getLatestGatewayStateRevision = `-- name: GetLatestGatewayStateRevision :one
 SELECT revision, snapshot, digest, created_at FROM gateway_state_revisions
 ORDER BY revision DESC
@@ -174,23 +183,81 @@ func (q *Queries) InsertMCPCallLog(ctx context.Context, arg InsertMCPCallLogPara
 	return err
 }
 
+const listGatewayStateFaults = `-- name: ListGatewayStateFaults :many
+SELECT copy_id, half, generation, revision, faults FROM gateway_state_faults
+WHERE half = $1 AND copy_id = ANY($2::text[])
+ORDER BY copy_id
+`
+
+type ListGatewayStateFaultsParams struct {
+	Half    string
+	CopyIds []string
+}
+
+type ListGatewayStateFaultsRow struct {
+	CopyID     string
+	Half       string
+	Generation int64
+	Revision   int64
+	Faults     []byte
+}
+
+// The newest fault list of each of the given copies for @half (rows with an empty list included).
+func (q *Queries) ListGatewayStateFaults(ctx context.Context, arg ListGatewayStateFaultsParams) ([]ListGatewayStateFaultsRow, error) {
+	rows, err := q.db.Query(ctx, listGatewayStateFaults, arg.Half, arg.CopyIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGatewayStateFaultsRow
+	for rows.Next() {
+		var i ListGatewayStateFaultsRow
+		if err := rows.Scan(
+			&i.CopyID,
+			&i.Half,
+			&i.Generation,
+			&i.Revision,
+			&i.Faults,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLaggingGatewayStateCopies = `-- name: ListLaggingGatewayStateCopies :many
-SELECT c.copy_id FROM gateway_state_copies c
-WHERE c.last_seen > now() - make_interval(secs => $1::int)
-  AND (NOT $2::bool OR c.serves_mcp)
+SELECT c.copy_id,
+  NOT EXISTS (
+    SELECT 1 FROM gateway_state_acks a3
+    WHERE a3.copy_id = c.copy_id AND ($1::text NOT IN ('mcp', 'model') OR a3.half = $1::text)) AS is_new
+FROM gateway_state_copies c
+WHERE c.last_seen > now() - make_interval(secs => $2::int)
+  AND ($1::text NOT IN ('mcp', 'model') OR ($1::text = 'mcp' AND c.serves_mcp) OR ($1::text = 'model' AND c.serves_model))
   AND EXISTS (
     SELECT 1 FROM gateway_state_revisions r
     WHERE r.revision > COALESCE((
         SELECT max(a.revision) FROM gateway_state_acks a
-        WHERE a.copy_id = c.copy_id AND (NOT $2::bool OR a.half = 'mcp')), 0)
-      AND r.created_at <= now() - make_interval(secs => $3::int))
+        WHERE a.copy_id = c.copy_id AND ($1::text NOT IN ('mcp', 'model') OR a.half = $1::text)), 0)
+      AND (r.created_at <= now() - make_interval(secs => $3::int)
+           OR NOT EXISTS (
+             SELECT 1 FROM gateway_state_acks a2
+             WHERE a2.copy_id = c.copy_id AND ($1::text NOT IN ('mcp', 'model') OR a2.half = $1::text))))
 ORDER BY c.copy_id
 `
 
 type ListLaggingGatewayStateCopiesParams struct {
+	Half          string
 	MaxAgeSeconds int32
-	McpOnly       bool
 	LagSeconds    int32
+}
+
+type ListLaggingGatewayStateCopiesRow struct {
+	CopyID string
+	IsNew  bool
 }
 
 // The live copies (as ListLiveGatewayStateCopies) for which some stored revision is unacked although it
@@ -198,21 +265,25 @@ type ListLaggingGatewayStateCopiesParams struct {
 // revision: a newer revision does not restart it, so a stuck copy lags during a burst of publishes too.
 // An ack covers every earlier revision of its half, so "unacked" means newer than the copy's newest ack,
 // and the scan reads only those revisions (the primary key range; at most the 100 that pruning keeps).
-// With @mcp_only the ack must be of the MCP half (a copy whose ApplyMCP keeps failing lags for HALF_MCP
-// although its model half acks); otherwise either half counts. An ack of the newest revision readmits.
-func (q *Queries) ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listLaggingGatewayStateCopies, arg.MaxAgeSeconds, arg.McpOnly, arg.LagSeconds)
+// @half is 'mcp' or 'model': the ack must be of that half, so a copy that serves both halves lags for the
+// half whose apply keeps failing although the other half acks. Any other value: an ack of either half counts.
+// A copy with no ack of the half yet is new: it lags as soon as any revision is stored, without the bound,
+// because it is not ready before its first ack and gets no traffic (ADR 0132). An ack of the newest
+// revision readmits. is_new is true for such a copy, so the caller can tell it apart from a copy that lags
+// after an ack (a new copy is normal at every rollout and is not a warning).
+func (q *Queries) ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]ListLaggingGatewayStateCopiesRow, error) {
+	rows, err := q.db.Query(ctx, listLaggingGatewayStateCopies, arg.Half, arg.MaxAgeSeconds, arg.LagSeconds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListLaggingGatewayStateCopiesRow
 	for rows.Next() {
-		var copy_id string
-		if err := rows.Scan(&copy_id); err != nil {
+		var i ListLaggingGatewayStateCopiesRow
+		if err := rows.Scan(&i.CopyID, &i.IsNew); err != nil {
 			return nil, err
 		}
-		items = append(items, copy_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -223,19 +294,19 @@ func (q *Queries) ListLaggingGatewayStateCopies(ctx context.Context, arg ListLag
 const listLiveGatewayStateCopies = `-- name: ListLiveGatewayStateCopies :many
 SELECT copy_id FROM gateway_state_copies
 WHERE last_seen > now() - make_interval(secs => $1::int)
-  AND (NOT $2::bool OR serves_mcp)
+  AND ($2::text NOT IN ('mcp', 'model') OR ($2::text = 'mcp' AND serves_mcp) OR ($2::text = 'model' AND serves_model))
 ORDER BY copy_id
 `
 
 type ListLiveGatewayStateCopiesParams struct {
 	MaxAgeSeconds int32
-	McpOnly       bool
+	Half          string
 }
 
 // The copies seen within @max_age_seconds (the database clock, so replicas need no common clock).
-// With @mcp_only, only the copies that serve the MCP half.
+// @half is 'mcp' or 'model': only the copies that serve that half. Any other value: every live copy.
 func (q *Queries) ListLiveGatewayStateCopies(ctx context.Context, arg ListLiveGatewayStateCopiesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listLiveGatewayStateCopies, arg.MaxAgeSeconds, arg.McpOnly)
+	rows, err := q.db.Query(ctx, listLiveGatewayStateCopies, arg.MaxAgeSeconds, arg.Half)
 	if err != nil {
 		return nil, err
 	}
@@ -290,6 +361,20 @@ func (q *Queries) PruneGatewayStateCopies(ctx context.Context, maxAgeSeconds int
 	return result.RowsAffected(), nil
 }
 
+const pruneGatewayStateFaults = `-- name: PruneGatewayStateFaults :execrows
+DELETE FROM gateway_state_faults f
+WHERE NOT EXISTS (SELECT 1 FROM gateway_state_copies c WHERE c.copy_id = f.copy_id)
+`
+
+// Removes the fault lists of copies that have no live row any more.
+func (q *Queries) PruneGatewayStateFaults(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneGatewayStateFaults)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const pruneGatewayStateRevisions = `-- name: PruneGatewayStateRevisions :execrows
 DELETE FROM gateway_state_revisions
 WHERE revision < (SELECT max(revision) FROM gateway_state_revisions)
@@ -313,18 +398,56 @@ func (q *Queries) PruneGatewayStateRevisions(ctx context.Context, arg PruneGatew
 }
 
 const touchGatewayStateCopy = `-- name: TouchGatewayStateCopy :exec
-INSERT INTO gateway_state_copies (copy_id, last_seen, serves_mcp, stream_id) VALUES ($1, now(), $2, $3)
-ON CONFLICT (copy_id) DO UPDATE SET last_seen = now(), serves_mcp = EXCLUDED.serves_mcp, stream_id = EXCLUDED.stream_id
+INSERT INTO gateway_state_copies (copy_id, last_seen, serves_mcp, serves_model, stream_id) VALUES ($1, now(), $2, $3, $4)
+ON CONFLICT (copy_id) DO UPDATE SET last_seen = now(), serves_mcp = EXCLUDED.serves_mcp, serves_model = EXCLUDED.serves_model, stream_id = EXCLUDED.stream_id
 `
 
 type TouchGatewayStateCopyParams struct {
-	CopyID    string
-	ServesMcp bool
-	StreamID  string
+	CopyID      string
+	ServesMcp   bool
+	ServesModel bool
+	StreamID    string
 }
 
 // A gateway copy is live now (Report; stream_id is empty there).
 func (q *Queries) TouchGatewayStateCopy(ctx context.Context, arg TouchGatewayStateCopyParams) error {
-	_, err := q.db.Exec(ctx, touchGatewayStateCopy, arg.CopyID, arg.ServesMcp, arg.StreamID)
+	_, err := q.db.Exec(ctx, touchGatewayStateCopy,
+		arg.CopyID,
+		arg.ServesMcp,
+		arg.ServesModel,
+		arg.StreamID,
+	)
 	return err
+}
+
+const upsertGatewayStateFaults = `-- name: UpsertGatewayStateFaults :execrows
+INSERT INTO gateway_state_faults (copy_id, half, generation, revision, faults)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (copy_id, half) DO UPDATE
+SET generation = EXCLUDED.generation, revision = EXCLUDED.revision, faults = EXCLUDED.faults, updated_at = now()
+WHERE gateway_state_faults.generation < EXCLUDED.generation
+`
+
+type UpsertGatewayStateFaultsParams struct {
+	CopyID     string
+	Half       string
+	Generation int64
+	Revision   int64
+	Faults     []byte
+}
+
+// Stores the credential fault list of one copy and half when its generation is higher than the stored one
+// (a Report that arrives late never overwrites a newer list). Returns 1 when the row changed.
+func (q *Queries) UpsertGatewayStateFaults(ctx context.Context, arg UpsertGatewayStateFaultsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertGatewayStateFaults,
+		arg.CopyID,
+		arg.Half,
+		arg.Generation,
+		arg.Revision,
+		arg.Faults,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

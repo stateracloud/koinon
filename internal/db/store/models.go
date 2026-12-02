@@ -2153,10 +2153,20 @@ type GatewayStateAck struct {
 }
 
 type GatewayStateCopy struct {
-	CopyID    string
-	LastSeen  pgtype.Timestamptz
-	ServesMcp bool
-	StreamID  string
+	CopyID      string
+	LastSeen    pgtype.Timestamptz
+	ServesMcp   bool
+	StreamID    string
+	ServesModel bool
+}
+
+type GatewayStateFault struct {
+	CopyID     string
+	Half       string
+	Generation int64
+	Revision   int64
+	Faults     []byte
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type GatewayStateRevision struct {

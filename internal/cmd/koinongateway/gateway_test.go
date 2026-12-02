@@ -152,7 +152,8 @@ func (s *memStore) Ack(_ context.Context, _ string, rev int64, _ gwv1.Half) erro
 	return nil
 }
 
-func (s *memStore) Report(_ context.Context, _ string, _ bool, applied map[gwv1.Half]int64) (int64, bool, error) {
+func (s *memStore) Report(_ context.Context, in staterev.ReportInput) (int64, bool, error) {
+	applied := in.Applied
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, rev := range applied {

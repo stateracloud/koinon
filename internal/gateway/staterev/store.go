@@ -279,13 +279,25 @@ const (
 	LagBound = 20 * time.Second
 )
 
+// ReportInput is what one Report call carries (ADR 0132 decision 6, #1610).
+type ReportInput struct {
+	CopyID string
+	// ServesMCP and ServesModel say which halves the copy serves, so the reconciler waits for the ack of
+	// each half that it serves, and for no other.
+	ServesMCP, ServesModel bool
+	// Applied maps a half to the newest revision that half applied.
+	Applied map[gwv1.Half]int64
+	// Faults maps a half to its credential fault list (slice 1c). A half that is left out keeps its stored list.
+	Faults map[gwv1.Half]HalfFaults
+}
+
 // Report is what koinon-api does for one gateway copy's Report call (ADR 0132 decision 6, #1610), in one
-// transaction: it touches the live row of copy, stores the acks, and then, in a separate statement that
-// starts after the writes (so it sees every revision committed before the copy sent the request), reads the
-// newest revision number. acksStored is false when an ack names a revision that is not stored. Applied maps
-// a half to the newest revision that half applied.
-func Report(ctx context.Context, db DB, copyID string, servesMCP bool, applied map[gwv1.Half]int64) (latest int64, acksStored bool, err error) {
-	if copyID == "" {
+// transaction: it touches the live row of the copy, stores the acks and the fault lists, and then, in a
+// separate statement that starts after the writes (so it sees every revision committed before the copy sent
+// the request), reads the newest revision number. acksStored is false when an ack names a revision that is
+// not stored.
+func Report(ctx context.Context, db DB, in ReportInput) (latest int64, acksStored bool, err error) {
+	if in.CopyID == "" {
 		return 0, false, errors.New("staterev: report without a copy id")
 	}
 	tx, err := db.Begin(ctx)
@@ -294,20 +306,28 @@ func Report(ctx context.Context, db DB, copyID string, servesMCP bool, applied m
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := store.New(tx)
-	if err := q.TouchGatewayStateCopy(ctx, store.TouchGatewayStateCopyParams{CopyID: copyID, ServesMcp: servesMCP, StreamID: ""}); err != nil {
+	if err := q.TouchGatewayStateCopy(ctx, store.TouchGatewayStateCopyParams{CopyID: in.CopyID, ServesMcp: in.ServesMCP, ServesModel: in.ServesModel, StreamID: ""}); err != nil {
 		return 0, false, fmt.Errorf("staterev: touch copy: %w", err)
 	}
 	acksStored, woke := true, false
 	for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
-		rev, ok := applied[h]
-		if !ok || rev <= 0 {
-			continue
-		}
 		name, err := halfName(h)
 		if err != nil {
 			return 0, false, err
 		}
-		r, err := q.AckGatewayStateRevisionIfStored(ctx, store.AckGatewayStateRevisionIfStoredParams{CopyID: copyID, Revision: rev, Half: name})
+		if hf, ok := in.Faults[h]; ok {
+			// Before the ack, so the reconciler that the ack wakes reads the faults of the same Report.
+			changed, err := StoreFaults(ctx, tx, in.CopyID, h, hf)
+			if err != nil {
+				return 0, false, err
+			}
+			woke = woke || changed
+		}
+		rev, ok := in.Applied[h]
+		if !ok || rev <= 0 {
+			continue
+		}
+		r, err := q.AckGatewayStateRevisionIfStored(ctx, store.AckGatewayStateRevisionIfStoredParams{CopyID: in.CopyID, Revision: rev, Half: name})
 		if err != nil {
 			return 0, false, fmt.Errorf("staterev: ack: %w", err)
 		}
@@ -315,7 +335,8 @@ func Report(ctx context.Context, db DB, copyID string, servesMCP bool, applied m
 		woke = woke || r.Inserted
 	}
 	if woke {
-		// A new ack wakes the reconciler's loop, as Ack does; a repeated ack must not, or every copy would wake it every 2 s.
+		// A new ack or a changed fault list wakes the reconciler's loop, as Ack does; a repeated one must
+		// not, or every copy would wake it every 2 s.
 		_, _ = tx.Exec(ctx, "SELECT pg_notify($1, '')", ReconcileChannel)
 	}
 	latest, err = q.GetLatestGatewayStateRevisionNumber(ctx)
@@ -334,7 +355,7 @@ func TouchCopy(ctx context.Context, db store.DBTX, copyID, streamID string, serv
 	if copyID == "" {
 		return errors.New("staterev: touch without a copy id")
 	}
-	if err := store.New(db).TouchGatewayStateCopy(ctx, store.TouchGatewayStateCopyParams{CopyID: copyID, ServesMcp: servesMCP, StreamID: streamID}); err != nil {
+	if err := store.New(db).TouchGatewayStateCopy(ctx, store.TouchGatewayStateCopyParams{CopyID: copyID, ServesMcp: servesMCP, ServesModel: true, StreamID: streamID}); err != nil {
 		return fmt.Errorf("staterev: touch copy: %w", err)
 	}
 	return nil
@@ -347,6 +368,9 @@ func TouchCopy(ctx context.Context, db store.DBTX, copyID, streamID string, serv
 func LeaveCopy(ctx context.Context, db store.DBTX, copyID string) error {
 	if copyID == "" {
 		return errors.New("staterev: leave without a copy id")
+	}
+	if err := store.New(db).DeleteGatewayStateFaultsOfCopy(ctx, copyID); err != nil {
+		return fmt.Errorf("staterev: leave: forget faults: %w", err)
 	}
 	return ForgetCopy(ctx, db, copyID, "")
 }
@@ -364,33 +388,55 @@ func ForgetCopy(ctx context.Context, db store.DBTX, copyID, streamID string) err
 // revision and the lagging ones (LagBound). "Served" in the reconciler means every served copy acked: a
 // lagging copy is left out until it acks the newest revision, and the caller logs it. A copy is served
 // when every revision newer than its newest ack is younger than LagBound (oldest-unacked rule, ADR 0132).
-func ServedCopies(ctx context.Context, db store.DBTX, half gwv1.Half) (served, lagging []string, err error) {
+// The ack must be of half itself: a copy that serves both halves acks each apart, and a half that fails
+// to apply is lagging although the other half acks (#1610 slice 1c). A new copy that has no ack of half yet
+// is out of the served set as soon as a revision is stored: it is not ready before its first ack, so it gets
+// no traffic and nothing waits for it. Such a copy is returned in fresh, not in lagging, because a new copy
+// is normal at every rollout and the caller does not warn about it. HALF_UNSPECIFIED counts an ack of either
+// half.
+func ServedCopies(ctx context.Context, db store.DBTX, half gwv1.Half) (served, lagging, fresh []string, err error) {
 	live, err := LiveCopies(ctx, db, 0, half)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	lag, err := store.New(db).ListLaggingGatewayStateCopies(ctx, store.ListLaggingGatewayStateCopiesParams{
-		MaxAgeSeconds: int32(LiveCopyMaxAge / time.Second), LagSeconds: int32(LagBound / time.Second), McpOnly: half == gwv1.Half_HALF_MCP,
+		MaxAgeSeconds: int32(LiveCopyMaxAge / time.Second), LagSeconds: int32(LagBound / time.Second), Half: halfFilter(half),
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("staterev: list lagging copies: %w", err)
+		return nil, nil, nil, fmt.Errorf("staterev: list lagging copies: %w", err)
 	}
-	isLag := make(map[string]bool, len(lag))
+	out := make(map[string]bool, len(lag)) // copy id -> is new
 	for _, c := range lag {
-		isLag[c] = true
+		out[c.CopyID] = c.IsNew
 	}
 	for _, c := range live {
-		if isLag[c] {
-			lagging = append(lagging, c)
-		} else {
+		isNew, isOut := out[c]
+		switch {
+		case !isOut:
 			served = append(served, c)
+		case isNew:
+			fresh = append(fresh, c)
+		default:
+			lagging = append(lagging, c)
 		}
 	}
-	return served, lagging, nil
+	return served, lagging, fresh, nil
+}
+
+// halfFilter is the half that the live and lagging queries filter by: "mcp", "model", or "" for every
+// copy (HALF_UNSPECIFIED).
+func halfFilter(h gwv1.Half) string {
+	switch h {
+	case gwv1.Half_HALF_MCP:
+		return "mcp"
+	case gwv1.Half_HALF_MODEL:
+		return "model"
+	}
+	return ""
 }
 
 // LiveCopies returns the copies that reported within maxAge (LiveCopyMaxAge when zero) and
-// serve half (HALF_MCP: only the copies that ack it; any other value: all). Rows of copies that died
+// serve half (HALF_MCP or HALF_MODEL: only the copies that ack that half; HALF_UNSPECIFIED: all). Rows of copies that died
 // without a clean end are removed after they pass ten times that bound.
 func LiveCopies(ctx context.Context, db store.DBTX, maxAge time.Duration, half gwv1.Half) ([]string, error) {
 	if maxAge <= 0 {
@@ -398,10 +444,11 @@ func LiveCopies(ctx context.Context, db store.DBTX, maxAge time.Duration, half g
 	}
 	q := store.New(db)
 	secs := int32(maxAge / time.Second)
-	ids, err := q.ListLiveGatewayStateCopies(ctx, store.ListLiveGatewayStateCopiesParams{MaxAgeSeconds: secs, McpOnly: half == gwv1.Half_HALF_MCP})
+	ids, err := q.ListLiveGatewayStateCopies(ctx, store.ListLiveGatewayStateCopiesParams{MaxAgeSeconds: secs, Half: halfFilter(half)})
 	if err != nil {
 		return nil, fmt.Errorf("staterev: list live copies: %w", err)
 	}
 	_, _ = q.PruneGatewayStateCopies(ctx, secs*10)
+	_, _ = q.PruneGatewayStateFaults(ctx)
 	return ids, nil
 }

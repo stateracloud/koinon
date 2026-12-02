@@ -7,14 +7,16 @@
 //
 // The model after xDS (Envoy's aggregated discovery service): versioned full snapshots, and a reconnect
 // starts from the newest snapshot. It differs in four ways: one install-wide revision number for both
-// halves, no NACK (a half that fails to apply is not reported as applied, and the failure is logged and
-// counted), no nonce (the copy id, unique per process incarnation, plays that part), and the confirmation
+// halves, no NACK of a whole revision (a half that fails to apply is not reported as applied, and the failure
+// is logged and counted; a credential that the copy cannot use is a fault in the list of its half, as in the
+// error_detail of xDS, and the copy serves every other credential), no nonce (the copy id, unique per process incarnation, plays that part), and the confirmation
 // is a lease: "current" is a comparison of versions (the revision the copy applied against the newest one
 // the server read), and time only measures the age of the last positive proof, as in Kubernetes Node Leases
 // and client-go leader election. A copy with no recent proof is not ready (it fails closed).
 package stateclient
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -24,6 +26,7 @@ import (
 	"log/slog"
 	mrand "math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -63,6 +66,8 @@ const (
 	restartAfter = 2
 	// maxBase leaves room in stateserver.MaxCopyIDLen (253) for "-" and the 16-digit boot nonce.
 	maxBase = 236
+	// kickFloor is the shortest wait after a Report that a changed fault list started.
+	kickFloor = 250 * time.Millisecond
 )
 
 // NewCopyID returns a copy id for this process incarnation: base and a random boot nonce of 16 hex
@@ -148,6 +153,16 @@ type Client struct {
 	confirmed   bool
 	confirmedAt time.Time
 	restart     context.CancelFunc
+	// faults keeps the last credential fault list of each half and the generation that the copy raised for
+	// each change of it (slice 1c of #1610). kick wakes the report loop when a list changed.
+	faults map[gwv1.Half]*faultState
+	kick   chan struct{}
+}
+
+// faultState is the last list that a half reported, and its generation.
+type faultState struct {
+	generation int64
+	list       []gateway.CredentialFault
 }
 
 // Current returns nil while the copy proved that it is current, and an error otherwise, so its /readyz
@@ -223,6 +238,8 @@ func New(cfg Config) (*Client, error) {
 		cfg: cfg, log: log,
 		api:     gatewayv1alpha1connect.NewGatewayStateServiceClient(connect.NewClient(connecthttp.NewTransport(&hc, cfg.URL))),
 		applied: map[gwv1.Half]int64{},
+		faults:  map[gwv1.Half]*faultState{},
+		kick:    make(chan struct{}, 1),
 	}, nil
 }
 
@@ -278,11 +295,103 @@ func (c *Client) reportLoop(ctx context.Context) {
 	defer c.leave(ctx)
 	for ctx.Err() == nil {
 		c.Report(ctx)
+		wait := c.cfg.ReportInterval
 		select {
 		case <-ctx.Done():
-		case <-time.After(c.cfg.ReportInterval):
+		case <-time.After(wait):
+		case <-c.kick:
+			// A fault list changed: the next Report is the new acknowledgement. The floor keeps a flapping
+			// fault from sending a Report for each flap.
+			select {
+			case <-ctx.Done():
+			case <-time.After(kickFloor):
+			}
 		}
 	}
+}
+
+// FaultsChanged tells the client that the credential fault list of a half may have changed, so it sends a new
+// acknowledgement at once and not at the next Report. It never blocks and may be called from any goroutine.
+func (c *Client) FaultsChanged() {
+	select {
+	case c.kick <- struct{}{}:
+	default:
+	}
+}
+
+// faultSource returns the fault source of half h, nil when the gateway of that half does not find faults.
+func (c *Client) faultSource(h gwv1.Half) gateway.FaultSource {
+	var g any
+	switch h {
+	case gwv1.Half_HALF_MODEL:
+		if c.cfg.Model != nil {
+			g = c.cfg.Model
+		}
+	case gwv1.Half_HALF_MCP:
+		if c.cfg.MCP != nil {
+			g = c.cfg.MCP
+		}
+	}
+	fs, _ := g.(gateway.FaultSource)
+	return fs
+}
+
+// faultLists reads the fault list of each half that has a source and returns the lists to send. A list is
+// sent with each Report once its generation is above 0 (the full list, never a delta, so a Report that was
+// lost costs nothing). The generation grows only when the list differs from the last one. The caller holds mu.
+func (c *Client) faultLists(applied map[gwv1.Half]int64) []*gwv1.HalfFaults {
+	var out []*gwv1.HalfFaults
+	for _, h := range c.halves() {
+		fs := c.faultSource(h)
+		if fs == nil {
+			continue
+		}
+		list := canonicalFaults(c.validFaults(h, fs.Faults()))
+		if len(list) > staterev.MaxFaults {
+			// The server drops a longer list. The first MaxFaults of the sorted list is stable, so the list does not flap.
+			list = list[:staterev.MaxFaults]
+		}
+		st := c.faults[h]
+		if st == nil {
+			st = &faultState{}
+			c.faults[h] = st
+		}
+		if !slices.Equal(list, st.list) && (st.generation > 0 || len(list) > 0) {
+			// An empty first list is no change: no fault was ever reported.
+			st.generation++
+		}
+		st.list = list
+		if st.generation == 0 {
+			continue
+		}
+		out = append(out, &gwv1.HalfFaults{Half: h, Generation: st.generation, Revision: applied[h], Faults: staterev.FaultsToProto(list)})
+	}
+	return out
+}
+
+// validFaults keeps the faults that the server takes (staterev.ValidateFault). The server refuses a list
+// with one bad entry, so a bad entry is dropped here and logged, and the other faults still reach the store.
+func (c *Client) validFaults(h gwv1.Half, in []gateway.CredentialFault) []gateway.CredentialFault {
+	out := make([]gateway.CredentialFault, 0, len(in))
+	for _, f := range in {
+		if err := staterev.ValidateFault(f); err != nil {
+			c.log.Warn("gateway dropped a credential fault that the server would refuse", "half", h.String(),
+				"credential_id_len", len(f.ID), "hash_len", len(f.Hash), "reason", string(f.Reason), "err", err)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// canonicalFaults sorts a fault list and removes a repeated entry, so two lists with the same faults in
+// another order are one list. It returns a copy.
+func canonicalFaults(in []gateway.CredentialFault) []gateway.CredentialFault {
+	out := slices.Clone(in)
+	slices.SortFunc(out, func(a, b gateway.CredentialFault) int {
+		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Hash, b.Hash), cmp.Compare(a.Reason, b.Reason))
+	})
+	return slices.Compact(out)
 }
 
 // leave makes one Report with leaving set, bounded by LeaveTimeout, so that koinon-api removes the copy from
@@ -291,7 +400,7 @@ func (c *Client) reportLoop(ctx context.Context) {
 func (c *Client) leave(ctx context.Context) {
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.cfg.LeaveTimeout)
 	defer cancel()
-	req := &gwv1.ReportRequest{CopyId: c.cfg.CopyID, ServesMcp: c.cfg.MCP != nil, Leaving: true}
+	req := &gwv1.ReportRequest{CopyId: c.cfg.CopyID, ServesMcp: c.cfg.MCP != nil, NoModel: c.cfg.Model == nil, Leaving: true}
 	if _, err := c.api.Report(lctx, req); err != nil {
 		c.cfg.Metrics.Reports.WithLabelValues(resultFailed).Inc()
 		c.log.Warn("gateway State leaving report failed; the copy leaves the live set when its last report ages out", "err", err)
@@ -307,7 +416,7 @@ func (c *Client) leave(ctx context.Context) {
 // until the copy applied it. Two Reports in a row that see a revision the stream never delivered end the
 // stream session, so the reconnect brings the newest snapshot.
 func (c *Client) Report(ctx context.Context) {
-	req := &gwv1.ReportRequest{CopyId: c.cfg.CopyID, ServesMcp: c.cfg.MCP != nil}
+	req := &gwv1.ReportRequest{CopyId: c.cfg.CopyID, ServesMcp: c.cfg.MCP != nil, NoModel: c.cfg.Model == nil}
 	c.mu.Lock()
 	sent := c.cfg.Now()
 	applied := map[gwv1.Half]int64{}
@@ -317,6 +426,7 @@ func (c *Client) Report(ctx context.Context) {
 			req.Applied = append(req.Applied, &gwv1.HalfApplied{Half: h, Revision: rev})
 		}
 	}
+	req.Faults = c.faultLists(applied)
 	c.mu.Unlock()
 	rctx, cancel := context.WithTimeout(ctx, c.cfg.ReportTimeout)
 	resp, err := c.api.Report(rctx, req)

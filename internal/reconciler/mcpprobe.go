@@ -383,11 +383,16 @@ func (r *Reconciler) newKeyGate(ctx context.Context, served map[string]bool) *ke
 // servedCopies returns the live koinon-gateway copies of half that serve the newest State revision: a live
 // copy that lags more than staterev.LagBound behind it is left out until it acks (ADR 0132, #1610), so one
 // stuck copy holds the sandbox work of no agent for longer than the bound. A copy is logged when it starts
-// to lag and when it is served again, not on every pass.
+// to lag and when it is served again, not on every pass. A new copy that has acked nothing of half yet is
+// also left out, but it is normal at every rollout: it is logged at debug, not as a lagging copy.
 func (r *Reconciler) servedCopies(ctx context.Context, half gwv1.Half) ([]string, error) {
-	served, lagging, err := staterev.ServedCopies(ctx, r.pool, half)
+	served, lagging, fresh, err := staterev.ServedCopies(ctx, r.pool, half)
 	if err != nil {
 		return nil, err
+	}
+	for _, c := range fresh {
+		r.log.Debug("a new koinon-gateway copy has not acked a State revision yet and is not served until it acks",
+			"copy", c, "half", half.String())
 	}
 	r.lagMu.Lock()
 	defer r.lagMu.Unlock()
@@ -474,10 +479,9 @@ func (g *keyGate) ackedRev(ctx context.Context, rev int64) bool {
 
 // actorAckedRev reports whether every live koinon-gateway copy acked State revision rev. The model listener
 // checks the actor JWT against the actor table of its own copy (issue #1489), so a run that waits for an
-// actor waits for the copies that serve only the model half too, not only the MCP copies (ackedRev). A copy
-// counts when it acked either half: a copy that serves one half acks only that half, and a copy that serves
-// both applies both in one step. With no live copy it is false. When the copy list or the acks cannot be
-// read it is false.
+// actor waits for the copies that serve the model half too, not only the MCP copies (ackedRev). A copy must
+// ack every half that it serves (allCopiesAcked). With no live copy it is false. When the copy list or the
+// acks cannot be read it is false.
 func (g *keyGate) actorAckedRev(ctx context.Context, rev int64) bool {
 	if !g.ackedRev(ctx, rev) {
 		return false
@@ -492,22 +496,32 @@ func (g *keyGate) actorAckedRev(ctx context.Context, rev int64) bool {
 }
 
 func (g *keyGate) allCopiesAcked(ctx context.Context, rev int64) bool {
-	live, err := g.r.servedCopies(ctx, gwv1.Half_HALF_MODEL)
-	if err != nil {
-		g.r.log.Warn("reading the live gateway copies failed; the work that needs them waits", "err", err)
-		return false
-	}
-	for _, c := range live {
-		acked := false
-		for _, half := range []gwv1.Half{gwv1.Half_HALF_MCP, gwv1.Half_HALF_MODEL} {
-			ok, err := staterev.AllAcked(ctx, g.r.pool, rev, half, []string{c})
-			if err != nil {
-				g.r.log.Warn("reading the gateway acks failed; the work that needs them waits", "err", err)
-				return false
-			}
-			acked = acked || ok
+	// Each half is its own ack (#1610 slice 1c): a copy that serves both halves must ack the model half too,
+	// so a model apply that keeps failing holds the actor wait although the MCP half acks. A copy counts for
+	// a half only when it serves that half, and a lagging copy is out of that half's served set.
+	for _, half := range []gwv1.Half{gwv1.Half_HALF_MCP, gwv1.Half_HALF_MODEL} {
+		all, err := staterev.LiveCopies(ctx, g.r.pool, 0, half)
+		if err != nil {
+			g.r.log.Warn("reading the live gateway copies failed; the work that needs them waits", "err", err)
+			return false
 		}
-		if !acked {
+		if len(all) == 0 {
+			continue // no live copy serves this half: nothing to wait for (the MCP half is checked first by ackedRev)
+		}
+		live, err := g.r.servedCopies(ctx, half)
+		if err != nil {
+			g.r.log.Warn("reading the live gateway copies failed; the work that needs them waits", "err", err)
+			return false
+		}
+		if len(live) == 0 {
+			return false // copies serve this half but every one lags or is new: no copy applied the revision (ADR 0132)
+		}
+		ok, err := staterev.AllAcked(ctx, g.r.pool, rev, half, live)
+		if err != nil {
+			g.r.log.Warn("reading the gateway acks failed; the work that needs them waits", "err", err)
+			return false
+		}
+		if !ok {
 			return false
 		}
 	}

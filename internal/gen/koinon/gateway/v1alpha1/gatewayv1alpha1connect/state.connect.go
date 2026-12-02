@@ -79,7 +79,9 @@ type GatewayStateServiceClient interface {
 	// koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and
 	// answers with that revision. The copy is current when it applied that revision for every half it
 	// serves, and it counts the confirmation from the time it SENT the request. It calls Report every
-	// 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.
+	// 2 s; the stream only pushes revisions fast and carries no meaning for readiness. The request also
+	// carries the credential fault list of each half (slice 1c of #1610): a copy sends it again, as a new
+	// acknowledgement, when the list changes. Idempotent.
 	Report(context.Context, *v1alpha1.ReportRequest) (*v1alpha1.ReportResponse, error)
 }
 
@@ -128,7 +130,9 @@ type GatewayStateServiceHandler interface {
 	// koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and
 	// answers with that revision. The copy is current when it applied that revision for every half it
 	// serves, and it counts the confirmation from the time it SENT the request. It calls Report every
-	// 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.
+	// 2 s; the stream only pushes revisions fast and carries no meaning for readiness. The request also
+	// carries the credential fault list of each half (slice 1c of #1610): a copy sends it again, as a new
+	// acknowledgement, when the list changes. Idempotent.
 	Report(context.Context, *v1alpha1.ReportRequest) (*v1alpha1.ReportResponse, error)
 }
 

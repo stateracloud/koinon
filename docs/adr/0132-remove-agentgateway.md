@@ -96,9 +96,11 @@ installs that do not use Substrate. Two facts end that.
    is stamped with `clock_timestamp()` after the publish lock). An ack covers every earlier revision of its half.
    The bound runs from the oldest revision that the copy has not acked: a newer revision does not start a new bound.
    The check is per half: for the MCP half the copy must have acked the MCP half (a copy whose MCP apply keeps failing
-   lags although its model half acks); for the model half an ack of either half counts. "Served" means every live
+   lags although its model half acks); for the model half the copy must have acked the model half (slice 1c,
+   below). "Served" means every live
    copy that is not lagging acked. The reconciler drops a lagging copy from the served set (`staterev.ServedCopies`),
-   logs it once when it starts to lag and once when it is served again, and counts it again after it acks. An ack of
+   logs it once when it starts to lag and once when it is served again (a new copy with no ack is not logged as
+   lagging, see below), and counts it again after it acks. An ack of
    the newest revision always readmits it. If every live copy lags, the served set is empty and the rule of "no
    live copy" holds: nothing is served and the work waits.
 
@@ -124,13 +126,44 @@ installs that do not use Substrate. Two facts end that.
    inequality: they only delay the confirmation, and a later confirmation makes the copy unready sooner. A stuck copy
    holds back work that waits for an ack for up to 20 s.
 
-   **Moved to slice 1c.** Two gaps stay open:
-   - A new copy with no ack yet lags at once when the newest revision is older than `LagBound`: the bound runs from
-     the store of a revision that the copy never saw. The fix is a `first_seen` column for the copy, so that the
-     bound starts no earlier than the first touch of the copy.
-   - On a copy that serves both halves, an MCP ack counts for the model half. A copy whose model apply fails but
-     whose MCP apply succeeds is served for the model half. The fix is a serves-model flag for the copy, or a
-     model-half ack that is counted alone.
+   **Slice 1c: the protocol.** These parts are in, as add-only fields of `state.proto`:
+   - **A fault for each credential.** The `Report` of a copy carries, for each half, the full list of the credentials
+     that the copy cannot use (`HalfFaults`, `CredentialFault`): the credential ID, its hash and one fixed reason.
+     The transient reasons are `fetch_unavailable`, `not_found` and `unknown_key`; the permanent reasons are
+     `hash_mismatch`, `open_failed` and `format`. A reason never carries text from an envelope or a credential.
+     The copy serves every other credential, and a transient fault keeps only the route of its credential "not
+     served". The State names a credential by `credential_id` and `hash` (`EgressCredential`; the same fields
+     exist for MCP targets and provider keys and stay empty until their slices). The prior art is the
+     `error_detail` of an xDS NACK (a check for each resource) and the proxy sync status of Istio.
+   - **A new acknowledgement when the list changes.** The copy gives each change of a list a new `generation` and
+     sends the whole list with every `Report`, so a lost call costs nothing. A change also wakes the report loop
+     (`Client.FaultsChanged`), so the acknowledgement does not wait for the next 2 s tick. koinon-api keeps the
+     newest list for each copy and half (`gateway_state_faults`), takes a list only when its generation is higher
+     than the stored one (a late `Report` from another koinon-api replica never overwrites a newer list), wakes the
+     reconciler when the list changes, and deletes the list when the copy leaves or its live row ages out.
+     A fault does not touch the lease: a copy that lists a fault stays ready, because it serves every other credential.
+     A list that koinon-api cannot take (a reason that this build does not know, as a newer gateway may send during
+     a rolling upgrade, or more than 256 entries) is dropped with a log line: the acks and the lease of the same
+     `Report` are stored, and the stored list of that half stays. The copy cuts its own list at 256 entries.
+   - **Not yet in 1c.** The reconciler reads the lists (`staterev.CredentialFaults`) but does not yet change a run
+     because of them: the one reseal and the failed run for a permanent fault come with the delivery slice (1d),
+     which also gives a gateway copy the means to find a fault (the hash check and the open of a fetched envelope).
+     Until then the gateway copy has no fault source and sends no list.
+
+   **A new copy with no ack yet.** A live copy that has acked nothing of a half is out of the served set of that
+   half as soon as one revision is stored, without the 20 s bound (`ServedCopies`, the lagging query). This
+   replaces the `first_seen` idea that this ADR first named. The reason: a copy becomes ready only after a `Report`
+   that has stored its ack (the ack and the touch are one transaction, and the copy is ready after the answer), so
+   a copy with no ack gets no traffic and nothing needs to wait for it. A rollout in which every copy is new
+   leaves the served set empty for a short time, and "no served copy" holds: the work waits. `ServedCopies`
+   returns a new copy apart from the lagging copies, and the reconciler logs it at debug level, not as a warning.
+
+   **The model half is its own acknowledgement.** A copy that serves both halves acks each apart. The live row has
+   `serves_model` (the `no_model` field of `ReportRequest` clears it; a client from before the field serves the
+   model half by default and, if it never acks it, is treated as a new copy). The model-half served set counts
+   only the copies that serve the model half, and only a model ack counts. A copy whose model apply fails but whose
+   MCP apply succeeds is lagging for the model half; the wait of a run for an actor (`actorAckedRev`) needs the ack
+   of each half that a copy serves.
 
 ## Consequences
 
@@ -161,8 +194,10 @@ order of a start:
 | `forge_served` | koinon-reconciler | the forge credential of an agent, from the first pass that waits for it to the ack; has `revision` |
 | `forge_wait` | koinon-agentd | the poll of `internal/agentd/forgewait.go`, from the start of the wait to the served row; has `run` |
 
-The first model request is logged by koinon-gateway as a request, not as a phase. A copy that lags is logged
-once for each half when it starts to lag and once when it is served again in that half.
+The first model request is logged by koinon-gateway as a request, not as a phase. A copy that lags after an ack is
+logged as a warning once for each half when it starts to lag and once when it is served again in that half. A new
+copy that has not acked a half yet is not a lagging copy: it is logged at debug level only, because a new copy
+comes with every rollout.
 
 The table has 7 of the 16 places that #1610 asks for, from task create to the first model request. These are
 not logged yet: the agentd spans of a start (from the claim of the run to the start of the harness and to its

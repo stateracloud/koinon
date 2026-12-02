@@ -63,8 +63,8 @@ VALUES (@org_slug, @agent, @target, @tool, @outcome, @verdict, @credential_kind,
 
 -- name: TouchGatewayStateCopy :exec
 -- A gateway copy is live now (Report; stream_id is empty there).
-INSERT INTO gateway_state_copies (copy_id, last_seen, serves_mcp, stream_id) VALUES (@copy_id, now(), @serves_mcp, @stream_id)
-ON CONFLICT (copy_id) DO UPDATE SET last_seen = now(), serves_mcp = EXCLUDED.serves_mcp, stream_id = EXCLUDED.stream_id;
+INSERT INTO gateway_state_copies (copy_id, last_seen, serves_mcp, serves_model, stream_id) VALUES (@copy_id, now(), @serves_mcp, @serves_model, @stream_id)
+ON CONFLICT (copy_id) DO UPDATE SET last_seen = now(), serves_mcp = EXCLUDED.serves_mcp, serves_model = EXCLUDED.serves_model, stream_id = EXCLUDED.stream_id;
 
 -- name: DeleteGatewayStateCopy :exec
 -- Only the stream that touched the row last removes it.
@@ -72,10 +72,10 @@ DELETE FROM gateway_state_copies WHERE copy_id = @copy_id AND stream_id = @strea
 
 -- name: ListLiveGatewayStateCopies :many
 -- The copies seen within @max_age_seconds (the database clock, so replicas need no common clock).
--- With @mcp_only, only the copies that serve the MCP half.
+-- @half is 'mcp' or 'model': only the copies that serve that half. Any other value: every live copy.
 SELECT copy_id FROM gateway_state_copies
 WHERE last_seen > now() - make_interval(secs => @max_age_seconds::int)
-  AND (NOT @mcp_only::bool OR serves_mcp)
+  AND (@half::text NOT IN ('mcp', 'model') OR (@half::text = 'mcp' AND serves_mcp) OR (@half::text = 'model' AND serves_model))
 ORDER BY copy_id;
 
 -- name: ListLaggingGatewayStateCopies :many
@@ -84,18 +84,52 @@ ORDER BY copy_id;
 -- revision: a newer revision does not restart it, so a stuck copy lags during a burst of publishes too.
 -- An ack covers every earlier revision of its half, so "unacked" means newer than the copy's newest ack,
 -- and the scan reads only those revisions (the primary key range; at most the 100 that pruning keeps).
--- With @mcp_only the ack must be of the MCP half (a copy whose ApplyMCP keeps failing lags for HALF_MCP
--- although its model half acks); otherwise either half counts. An ack of the newest revision readmits.
-SELECT c.copy_id FROM gateway_state_copies c
+-- @half is 'mcp' or 'model': the ack must be of that half, so a copy that serves both halves lags for the
+-- half whose apply keeps failing although the other half acks. Any other value: an ack of either half counts.
+-- A copy with no ack of the half yet is new: it lags as soon as any revision is stored, without the bound,
+-- because it is not ready before its first ack and gets no traffic (ADR 0132). An ack of the newest
+-- revision readmits. is_new is true for such a copy, so the caller can tell it apart from a copy that lags
+-- after an ack (a new copy is normal at every rollout and is not a warning).
+SELECT c.copy_id,
+  NOT EXISTS (
+    SELECT 1 FROM gateway_state_acks a3
+    WHERE a3.copy_id = c.copy_id AND (@half::text NOT IN ('mcp', 'model') OR a3.half = @half::text)) AS is_new
+FROM gateway_state_copies c
 WHERE c.last_seen > now() - make_interval(secs => @max_age_seconds::int)
-  AND (NOT @mcp_only::bool OR c.serves_mcp)
+  AND (@half::text NOT IN ('mcp', 'model') OR (@half::text = 'mcp' AND c.serves_mcp) OR (@half::text = 'model' AND c.serves_model))
   AND EXISTS (
     SELECT 1 FROM gateway_state_revisions r
     WHERE r.revision > COALESCE((
         SELECT max(a.revision) FROM gateway_state_acks a
-        WHERE a.copy_id = c.copy_id AND (NOT @mcp_only::bool OR a.half = 'mcp')), 0)
-      AND r.created_at <= now() - make_interval(secs => @lag_seconds::int))
+        WHERE a.copy_id = c.copy_id AND (@half::text NOT IN ('mcp', 'model') OR a.half = @half::text)), 0)
+      AND (r.created_at <= now() - make_interval(secs => @lag_seconds::int)
+           OR NOT EXISTS (
+             SELECT 1 FROM gateway_state_acks a2
+             WHERE a2.copy_id = c.copy_id AND (@half::text NOT IN ('mcp', 'model') OR a2.half = @half::text))))
 ORDER BY c.copy_id;
 
 -- name: PruneGatewayStateCopies :execrows
 DELETE FROM gateway_state_copies WHERE last_seen < now() - make_interval(secs => @max_age_seconds::int);
+
+-- name: UpsertGatewayStateFaults :execrows
+-- Stores the credential fault list of one copy and half when its generation is higher than the stored one
+-- (a Report that arrives late never overwrites a newer list). Returns 1 when the row changed.
+INSERT INTO gateway_state_faults (copy_id, half, generation, revision, faults)
+VALUES (@copy_id, @half, @generation, @revision, @faults)
+ON CONFLICT (copy_id, half) DO UPDATE
+SET generation = EXCLUDED.generation, revision = EXCLUDED.revision, faults = EXCLUDED.faults, updated_at = now()
+WHERE gateway_state_faults.generation < EXCLUDED.generation;
+
+-- name: ListGatewayStateFaults :many
+-- The newest fault list of each of the given copies for @half (rows with an empty list included).
+SELECT copy_id, half, generation, revision, faults FROM gateway_state_faults
+WHERE half = @half AND copy_id = ANY(@copy_ids::text[])
+ORDER BY copy_id;
+
+-- name: DeleteGatewayStateFaultsOfCopy :exec
+DELETE FROM gateway_state_faults WHERE copy_id = @copy_id;
+
+-- name: PruneGatewayStateFaults :execrows
+-- Removes the fault lists of copies that have no live row any more.
+DELETE FROM gateway_state_faults f
+WHERE NOT EXISTS (SELECT 1 FROM gateway_state_copies c WHERE c.copy_id = f.copy_id);

@@ -253,6 +253,9 @@ var _ = Describe("secret material", func() {
 		// envelope that only the gateway key opens; the other fields name and scope it.
 		"EgressCredentials[].Agent", "EgressCredentials[].File", "EgressCredentials[].Name",
 		"EgressCredentials[].Org", "EgressCredentials[].Scheme", "EgressCredentials[].User",
+		// The ID and the hash of the sealed credential (#1610 slice 1c), reviewed 2026-12-02: the name that a
+		// fault of the acknowledgement uses, and "sha256:<hex>" of the envelope bytes. Never a value.
+		"EgressCredentials[].ID", "EgressCredentials[].Hash",
 		// The Substrate actors (issue #1386), reviewed 2026-11-26: the actor identity and the org, agent and
 		// run it works for. Names and UIDs only, no token.
 		"EgressActors[].Agent", "EgressActors[].Atespace", "EgressActors[].Name", "EgressActors[].Org",

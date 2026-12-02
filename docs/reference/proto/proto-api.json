@@ -10996,7 +10996,7 @@
             },
             {
               "name": "Report",
-              "description": "Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction\nkoinon-api stores the acks of the copy, touches its live row and reads the newest revision, and\nanswers with that revision. The copy is current when it applied that revision for every half it\nserves, and it counts the confirmation from the time it SENT the request. It calls Report every\n2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.",
+              "description": "Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction\nkoinon-api stores the acks of the copy, touches its live row and reads the newest revision, and\nanswers with that revision. The copy is current when it applied that revision for every half it\nserves, and it counts the confirmation from the time it SENT the request. It calls Report every\n2 s; the stream only pushes revisions fast and carries no meaning for readiness. The request also\ncarries the credential fault list of each half (slice 1c of #1610): a copy sends it again, as a new\nacknowledgement, when the list changes. Idempotent.",
               "requestType": "koinon.gateway.v1alpha1.ReportRequest",
               "responseType": "koinon.gateway.v1alpha1.ReportResponse",
               "clientStreaming": false,
@@ -11169,6 +11169,42 @@
           ]
         },
         {
+          "name": "CredentialFault",
+          "fullName": "koinon.gateway.v1alpha1.CredentialFault",
+          "file": "koinon/gateway/v1alpha1/state.proto",
+          "description": "CredentialFault is one credential that a gateway copy could not use. It names the credential by the ID\nand the hash that the State gave (EgressCredential.credential_id and hash), never by a value.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "credential_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "hash",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "reason",
+              "number": 3,
+              "type": "koinon.gateway.v1alpha1.FaultReason",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "EgressActor",
           "fullName": "koinon.gateway.v1alpha1.EgressActor",
           "file": "koinon/gateway/v1alpha1/state.proto",
@@ -11291,6 +11327,24 @@
               "oneof": "",
               "deprecated": false,
               "description": "user is the user name of the basic scheme, for example \"x-access-token\" for a forge token."
+            },
+            {
+              "name": "credential_id",
+              "number": 7,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "credential_id and hash name the sealed credential in a fault of the acknowledgement (slice 1c of\n#1610): the ID of the sealed envelope and \"sha256:<hex>\" of its bytes. Empty until koinon-api names\nsealed credentials (slice 1d); a copy then reports no fault for the credential."
+            },
+            {
+              "name": "hash",
+              "number": 8,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },
@@ -11565,6 +11619,51 @@
           ]
         },
         {
+          "name": "HalfFaults",
+          "fullName": "koinon.gateway.v1alpha1.HalfFaults",
+          "file": "koinon/gateway/v1alpha1/state.proto",
+          "description": "HalfFaults is the complete credential fault list of one half of a copy: a list that is empty says that\nevery credential works, and clears the older list.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "half",
+              "number": 1,
+              "type": "koinon.gateway.v1alpha1.Half",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "generation",
+              "number": 2,
+              "type": "int64",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "generation is a number that the copy raises by one for each change of the list, so the server keeps\nthe newest list even when two koinon-api replicas receive Reports out of order. 0: the list never\nchanged and the server stores nothing."
+            },
+            {
+              "name": "revision",
+              "number": 3,
+              "type": "int64",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "revision is the State revision that the copy served when it made the list."
+            },
+            {
+              "name": "faults",
+              "number": 4,
+              "type": "koinon.gateway.v1alpha1.CredentialFault",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "Key",
           "fullName": "koinon.gateway.v1alpha1.Key",
           "file": "koinon/gateway/v1alpha1/state.proto",
@@ -11795,6 +11894,24 @@
               "oneof": "",
               "deprecated": false,
               "description": "ask marks Koinon's approval-gated proxy for the ask-tier tools of an org's server (internal/mcpask).\nThe gateway sends it the agent header; an org's own server never gets that header."
+            },
+            {
+              "name": "credential_id",
+              "number": 14,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "credential_id and credential_hash name the credential in a fault of the acknowledgement (see\nEgressCredential). Empty until the MCP slice of #1610."
+            },
+            {
+              "name": "credential_hash",
+              "number": 15,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },
@@ -12083,6 +12200,24 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "api_key_id",
+              "number": 8,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "api_key_id and api_key_hash name the provider key in a fault of the acknowledgement. Empty until the\nprovider key slice of #1610."
+            },
+            {
+              "name": "api_key_hash",
+              "number": 9,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },
@@ -12227,6 +12362,24 @@
               "oneof": "",
               "deprecated": false,
               "description": "leaving is true on the last Report of a copy that stops cleanly (a rollout or a scale-down). The server\nremoves the copy from the live set at once and stores no ack, so no gated start waits for this copy.\nA copy that crashes sends no such Report and leaves the live set when its last Report ages out."
+            },
+            {
+              "name": "faults",
+              "number": 5,
+              "type": "koinon.gateway.v1alpha1.HalfFaults",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "faults is the credential fault list of each half (slice 1c of #1610), newest list wins. A half that\nis left out keeps its stored list."
+            },
+            {
+              "name": "no_model",
+              "number": 6,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "no_model says the copy does not serve the model half, so the reconciler does not wait for its model\nack. It is false for a client from before this field, which served the model half or acked none."
             }
           ]
         },
@@ -12574,6 +12727,57 @@
         }
       ],
       "enums": [
+        {
+          "name": "FaultReason",
+          "fullName": "koinon.gateway.v1alpha1.FaultReason",
+          "file": "koinon/gateway/v1alpha1/state.proto",
+          "description": "FaultReason is the fixed reason of a credential fault (ADR 0132 decision 6, after the error_detail of\nEnvoy xDS). No free text: a reason never carries a byte of an envelope or a credential.",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "FAULT_REASON_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "FAULT_REASON_FETCH_UNAVAILABLE",
+              "number": 1,
+              "deprecated": false,
+              "description": "Transient: the reconciler waits, the route stays \"not served\" and the copy acks again when it clears."
+            },
+            {
+              "name": "FAULT_REASON_NOT_FOUND",
+              "number": 2,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "FAULT_REASON_UNKNOWN_KEY",
+              "number": 3,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "FAULT_REASON_HASH_MISMATCH",
+              "number": 4,
+              "deprecated": false,
+              "description": "Permanent: the reconciler seals the credential again one time, then fails the run."
+            },
+            {
+              "name": "FAULT_REASON_OPEN_FAILED",
+              "number": 5,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "FAULT_REASON_FORMAT",
+              "number": 6,
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
         {
           "name": "Half",
           "fullName": "koinon.gateway.v1alpha1.Half",
