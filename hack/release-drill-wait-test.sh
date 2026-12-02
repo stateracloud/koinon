@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests hack/release-drill-wait.sh with a stubbed gh: it waits for the tag push's e2e-kind run to finish,
-# gives up (exit 0, the gate decides) when no run appears or the run outlasts the limit, and waits for a
-# final tag the same way (every tag has its own drill).
+# gives up with exit 0 (the gate decides) when the run outlasts the limit, fails (exit 1) when no run appears,
+# finds the run only in the unfiltered list (#1639: the API leaves the tag-push run out of a head_sha= or
+# event= filtered list), and waits for a final tag the same way (every tag has its own drill).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -21,6 +22,8 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 shift # api
+path=$1
+echo "$path" >>"$TMP/paths"
 expr=.
 while (($#)); do
 	case $1 in
@@ -37,6 +40,8 @@ for a in "$TMP"/runs-after-*.json; do
 	((n >= k)) && f=$a
 done
 [[ -e $TMP/api-error ]] && exit 1
+# A server-side filter (head_sha=, event=, branch=) hides the tag-push run, as the real API does (#1639).
+if [[ $path == *head_sha=* || $path == *event=* || $path == *branch=* ]]; then f=$TMP/filtered.json; fi
 jq -r "$expr" "$f"
 EOF
 chmod +x "$tmp/bin/gh"
@@ -46,7 +51,7 @@ check() { # name got want
 	if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; fails=$((fails + 1)); fi
 }
 run_json() { # status [tag]
-	echo '{"workflow_runs":[{"id":7,"status":"'"$1"'","head_branch":"'"${2:-v1.2.3-rc.1}"'","created_at":"2026-11-13T10:00:00Z"}]}'
+	echo '{"workflow_runs":[{"id":7,"status":"'"$1"'","head_branch":"'"${2:-v1.2.3-rc.1}"'","event":"push","head_sha":"aaaa111","created_at":"2026-11-13T10:00:00Z"}]}'
 }
 wait_rc() { # env as given: exit code; output in $tmp/out
 	local rc=0
@@ -54,7 +59,7 @@ wait_rc() { # env as given: exit code; output in $tmp/out
 		DRILL_WAIT_POLL=1 bash "$wait_script" >"$tmp/out" 2>&1 || rc=$?
 	echo "$rc"
 }
-reset() { rm -f "$tmp"/calls "$tmp"/runs*.json "$tmp/api-error"; }
+reset() { rm -f "$tmp"/calls "$tmp"/paths "$tmp"/runs*.json "$tmp"/filtered.json "$tmp/api-error"; }
 
 reset
 run_json completed >"$tmp/runs.json"
@@ -75,18 +80,18 @@ check "...and says it gave up" "$(grep -c 'still going after 2 s' "$tmp/out")" 1
 
 reset
 echo '{"workflow_runs":[]}' >"$tmp/runs.json"
-check "no run for the tag ends the wait with exit 0 (the gate decides)" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 0
-check "...and says so" "$(grep -c 'no e2e-kind run for v1.2.3-rc.1' "$tmp/out")" 1
+check "no run for the tag fails the wait" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
+check "...and says so" "$(grep -c 'no e2e-kind push run for v1.2.3-rc.1' "$tmp/out")" 1
 
 reset
 run_json completed v1.2.3-rc.2 >"$tmp/runs.json"
-check "a run of another tag does not count" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 0
-check "...it was waited out" "$(grep -c 'no e2e-kind run' "$tmp/out")" 1
+check "a run of another tag does not count" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
+check "...it was waited out" "$(grep -c 'no e2e-kind push run' "$tmp/out")" 1
 
 reset
 : >"$tmp/api-error"
 echo '{}' >"$tmp/runs.json"
-check "an API error is waited out, not fatal (the gate decides)" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 0
+check "an API error that never clears fails the wait" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
 
 reset
 run_json in_progress >"$tmp/runs.json"
@@ -100,6 +105,18 @@ run_json completed v1.2.3 >"$tmp/runs.json"
 check "a final tag waits for its own run" "$(TAG=v1.2.3 wait_rc)" 0
 check "...and looks at the API" "$([[ $(cat "$tmp/calls" 2>/dev/null || echo 0) -ge 1 ]] && echo yes || echo no)" yes
 check "...and says it found the run" "$(grep -c 'drill run of v1.2.3 is' "$tmp/out")" 1
+
+# The #1639 case: the filtered list has only the main push run of the commit; the tag run is in the plain list.
+reset
+run_json completed >"$tmp/runs.json"
+run_json completed main >"$tmp/filtered.json"
+check "a tag run missing from a server-filtered list is found in the plain list" "$(wait_rc)" 0
+check "...the call carries no head_sha, event or branch filter" "$(grep -cE 'head_sha=|event=|branch=' "$tmp/paths" || true)" 0
+check "...and says it found the run" "$(grep -c 'drill run of v1.2.3-rc.1 is' "$tmp/out")" 1
+
+reset
+echo '{"workflow_runs":[{"id":8,"status":"completed","head_branch":"v1.2.3-rc.1","event":"workflow_dispatch","head_sha":"aaaa111","created_at":"2026-11-13T10:00:00Z"},{"id":9,"status":"completed","head_branch":"v1.2.3-rc.1","event":"push","head_sha":"bbbb222","created_at":"2026-11-13T10:00:00Z"}]}' >"$tmp/runs.json"
+check "a dispatch run or a run of another commit does not count" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
 
 reset
 check "a limit that is not a number is refused" "$(DRILL_WAIT_MAX=soon wait_rc)" 1

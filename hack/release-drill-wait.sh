@@ -5,10 +5,11 @@
 #
 # Waits for the restore drill that the push of a tag starts, rc or final (the `drill` job of e2e-kind.yml, ADR 0109,
 # #1039; it takes about half an hour), so the release `gate` job does not fail only because the drill is still
-# running. It only waits: it never reads a result and never makes anything pass. hack/release-gate.sh stays
-# the single judge and fails closed on a missing, red or unreadable drill result, so a timeout here, a run
-# that never appears, or an API error all end in the gate's own failure and never in a release. Every tag has
-# its own drill, so every tag waits.
+# running. It never reads a result and never makes anything pass. hack/release-gate.sh stays the single judge
+# and fails closed on a missing, red or unreadable drill result. A run that outlasts the wait limit ends the
+# wait with exit 0 (the gate decides on what exists). A run that never appears (or an API that never answers)
+# within the appear limit is an error here: exit 1, so the job does not go on as if there were nothing to wait
+# for (#1639). Every tag has its own drill, so every tag waits.
 #
 # Environment: TAG, SHA, GITHUB_REPOSITORY, GH_TOKEN (actions:read). Optional, in seconds:
 #   DRILL_WAIT_APPEAR (600)  how long to wait for the tag's e2e-kind run to exist at all
@@ -29,9 +30,11 @@ for v in "$appear" "$max" "$poll"; do
 done
 
 # The newest e2e-kind run that this tag push started, as "<id> <status>"; empty when there is none.
+# The list is not filtered on the server: with head_sha=, event= or branch= the API leaves the tag-push run out
+# (it returns only the main push run of the same commit; #1639). The filter is in jq.
 run_of_tag() {
-	gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e-kind.yml/runs?head_sha=$SHA&event=push&per_page=30" \
-		--jq "[.workflow_runs[] | select(.head_branch == \"$TAG\")] | sort_by(.created_at) | last | select(. != null) | \"\\(.id) \\(.status)\""
+	gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e-kind.yml/runs?per_page=50" \
+		--jq "[.workflow_runs[] | select(.head_branch == \"$TAG\" and .event == \"push\" and .head_sha == \"$SHA\")] | sort_by(.created_at) | last | select(. != null) | \"\\(.id) \\(.status)\""
 }
 
 start=$SECONDS
@@ -55,8 +58,8 @@ while :; do
 			exit 0
 		fi
 	elif ((SECONDS - start >= appear)); then
-		echo "release drill wait: no e2e-kind run for $TAG after $appear s; the gate decides on what exists" >&2
-		exit 0
+		echo "release drill wait: no e2e-kind push run for $TAG at $SHA after $appear s; the drill did not start (or the API did not list it)" >&2
+		exit 1
 	fi
 	sleep "$poll"
 done
