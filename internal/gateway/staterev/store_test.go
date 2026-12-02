@@ -329,7 +329,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 					staterev.CopyFreshFor+staterev.ReadinessProbeWindow+staterev.EndpointMargin+staterev.ClockMargin))
 				// A copy that crashed holds the ack gate no longer than a live copy that lags would.
 				Expect(staterev.LiveCopyMaxAge).To(BeNumerically("<=", staterev.LagBound))
-				Expect(staterev.LiveCopyMaxAge % time.Second).To(BeZero(), "the queries take whole seconds")
+				Expect(staterev.LiveCopyMaxAge%time.Second).To(BeZero(), "the queries take whole seconds")
 				Expect(staterev.CopyFreshFor).To(Equal(10 * time.Second))
 				Expect(staterev.LagBound).To(Equal(20 * time.Second))
 				// The one inequality: no delivery, poll, outage or backoff term is in it. A copy that has not
