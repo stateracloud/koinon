@@ -226,7 +226,7 @@ contract, and that the binding is not visible in a table. A pod can still make m
 expire from the live set as before.
 
 **Cost.** One TokenReview for each call to the listener (about one per copy every 2 s for `Report`, plus usage
-records). koinon-api does not cache the answer, so a deleted pod loses access at once. If the API server load shows
+records). The listener and each service wrap the same check, and the inner wrap passes a request that already carries the pod identity, so the cost is one review and not two. koinon-api does not cache the answer, so a deleted pod loses access at once. If the API server load shows
 in a measurement, a cache of a few seconds that is keyed by the token hash is the next step.
 
 ## Prior art

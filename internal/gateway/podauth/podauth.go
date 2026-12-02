@@ -95,7 +95,8 @@ func isLowerHex(s string) bool {
 // Middleware wraps next so that only a request with the token of a gateway pod reaches it. Every path is covered. A
 // refusal is a 401 (no token, a token the API server does not accept for the audience, or a token without a pod
 // binding) or a 403 (a valid token of a ServiceAccount that is not a gateway's), with no body and no detail; the
-// cause goes to the log, the token never does.
+// cause goes to the log, the token never does. A request that already carries a pod identity from an outer
+// Middleware passes at once, so a nested wrap costs one TokenReview, not two.
 func Middleware(cfg Config) (func(http.Handler) http.Handler, error) {
 	if cfg.Reviewer == nil {
 		return nil, errors.New("podauth: a Reviewer is required")
@@ -120,6 +121,13 @@ func Middleware(cfg Config) (func(http.Handler) http.Handler, error) {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// An outer Middleware already reviewed this request (the listener and each service wrap the same
+			// check): the identity in the context is only ever set here, so the inner wrap needs no second
+			// TokenReview.
+			if _, ok := IdentityFrom(r.Context()); ok {
+				next.ServeHTTP(w, r)
+				return
+			}
 			scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
 			token = strings.TrimSpace(token)
 			if !found || !strings.EqualFold(scheme, "Bearer") || token == "" {

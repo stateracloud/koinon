@@ -124,3 +124,27 @@ func TestScoped(t *testing.T) {
 		}
 	}
 }
+
+type counting struct{ n int }
+
+func (c *counting) Review(context.Context, string) (tokenreview.Identity, error) {
+	c.n++
+	return tokenreview.Identity{Username: account, PodUID: podA}, nil
+}
+
+// A listener wrap and a service wrap around the same handler cost one TokenReview per request.
+func TestNestedMiddlewareReviewsOnce(t *testing.T) {
+	rv := &counting{}
+	mw, err := podauth.Middleware(podauth.Config{Reviewer: rv, Callers: []string{account}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := mw(mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/koinon.gateway.v1alpha1.GatewayStateService/Report", nil)
+	r.Header.Set("Authorization", "Bearer koinon_test_not-a-real-token-a")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || rv.n != 1 {
+		t.Errorf("status %d with %d reviews, want 200 with 1", w.Code, rv.n)
+	}
+}
