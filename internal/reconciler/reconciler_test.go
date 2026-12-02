@@ -201,8 +201,8 @@ var _ = Describe("Reconciler", func() {
 		pass(ctx, r)
 		Expect(sandboxOf(a1)).To(BeNil(), "the slow copy is live, inside the bound, and has not acked")
 
-		By("10 s after the revision was stored the slow copy is dropped, and the agent starts")
-		_, err := pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '10 seconds' WHERE revision = $1", rev)
+		By("LagBound after the revision was stored the slow copy is dropped, and the agent starts")
+		_, err := pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - make_interval(secs => $2) WHERE revision = $1", rev, staterev.LagBound.Seconds())
 		Expect(err).NotTo(HaveOccurred())
 		touch()
 		pass(ctx, r)
@@ -255,7 +255,7 @@ var _ = Describe("Reconciler", func() {
 			Expect(staterev.Ack(ctx, pool, fast, u.GetRevision(), h)).To(Succeed())
 		}
 		Expect(staterev.Ack(ctx, pool, half, u.GetRevision(), gwv1.Half_HALF_MODEL)).To(Succeed())
-		_, err = pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '10 seconds' WHERE revision = $1", u.GetRevision())
+		_, err = pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - make_interval(secs => $2) WHERE revision = $1", u.GetRevision(), staterev.LagBound.Seconds())
 		Expect(err).NotTo(HaveOccurred())
 		for range 3 {
 			touch()

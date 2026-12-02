@@ -249,10 +249,13 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				Expect(err).NotTo(HaveOccurred())
 			}
 
-			It("uses a touch interval of 2 s, a live window of 10 s and a lag bound of 10 s", func() {
+			It("uses a touch interval of 2 s, a live window of 10 s and a lag bound of 20 s", func() {
 				Expect(staterev.CopyTouchInterval).To(Equal(2 * time.Second))
 				Expect(staterev.LiveCopyMaxAge).To(Equal(10 * time.Second))
-				Expect(staterev.LagBound).To(Equal(10 * time.Second))
+				Expect(staterev.CopyStaleAfter).To(Equal(10 * time.Second))
+				// The copy fails /readyz 10 s after it received the revision, at most 5 s after the store; the probe
+				// sees that within 3 s; 2 s is left for the endpoints (ADR 0132 decision 6).
+				Expect(staterev.LagBound).To(Equal(20 * time.Second))
 			})
 
 			It("counts a copy as live up to 10 s after its last touch, and not at 10 s", func(ctx SpecContext) {
@@ -274,10 +277,10 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				return rev
 			}
 
-			It("drops a copy that has not acked the newest revision 10 s after it was stored, and serves it again after its ack", func(ctx SpecContext) {
+			It("drops a copy that has not acked the newest revision 20 s after it was stored, and serves it again after its ack", func(ctx SpecContext) {
 				seen(ctx, "acks", "1 second")
 				seen(ctx, "stuck", "1 second")
-				rev := stored(ctx, "9.999 seconds")
+				rev := stored(ctx, "19.999 seconds")
 				Expect(staterev.Ack(ctx, tx, "acks", rev, gwv1.Half_HALF_MCP)).To(Succeed())
 
 				served, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
@@ -285,7 +288,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				Expect(served).To(ConsistOf("acks", "stuck"), "inside the bound a copy that has not acked yet is still served")
 				Expect(lagging).To(BeEmpty())
 
-				_, err = tx.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '10 seconds' WHERE revision = $1", rev)
+				_, err = tx.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '20 seconds' WHERE revision = $1", rev)
 				Expect(err).NotTo(HaveOccurred())
 				served, lagging, err = staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
 				Expect(err).NotTo(HaveOccurred())
@@ -301,7 +304,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 
 			It("counts only an MCP ack for the MCP half, and either half for the model half", func(ctx SpecContext) {
 				seen(ctx, "model-only", "1 second")
-				rev := stored(ctx, "10 seconds")
+				rev := stored(ctx, "20 seconds")
 				Expect(staterev.Ack(ctx, tx, "model-only", rev, gwv1.Half_HALF_MODEL)).To(Succeed())
 
 				served, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
@@ -323,7 +326,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				seen(ctx, "behind", "1 second")
 				seen(ctx, "current", "1 second")
 				seen(ctx, "gone", "11 seconds")
-				old := stored(ctx, "10 seconds")
+				old := stored(ctx, "20 seconds")
 				Expect(staterev.Ack(ctx, tx, "current", old, gwv1.Half_HALF_MCP)).To(Succeed())
 				_, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
 				Expect(err).NotTo(HaveOccurred())

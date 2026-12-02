@@ -375,6 +375,7 @@ var _ = Describe("the gateway State client", func() {
 		DeferCleanup(func() { stop(); Eventually(fin).Should(Receive()) })
 
 		Expect(stateclient.DefaultStaleAfter).To(Equal(staterev.CopyStaleAfter))
+		Expect(stateclient.DefaultStaleAfter).To(BeNumerically("<", staterev.LagBound), "the copy leaves the Service before the reconciler drops it")
 		Eventually(func() float64 { return testutil.ToFloat64(m.Applied.WithLabelValues("mcp", "failed")) }, 10*time.Second, 10*time.Millisecond).
 			Should(BeNumerically(">=", 1))
 		Expect(c.Stale()).To(Succeed(), "a first failure is inside the bound")

@@ -44,23 +44,47 @@ installs that do not use Substrate. Two facts end that.
    after the ack, not at the next resync.
 5. The reconciler Role no longer has rules for Deployments, ConfigMaps or Gateway API objects: it reads and writes
    Secrets only.
-6. The live set and the lag bound (#1610). A copy touches its row at the State stream every 2 s
-   (`staterev.CopyTouchInterval`) and counts as live for 10 s after its last touch (`staterev.LiveCopyMaxAge`). A
-   live copy is lagging when a revision that it has not acked was stored 10 s ago or more (`staterev.LagBound`, the
-   database clock). An ack covers every earlier revision of its half. The bound runs from the oldest revision that
-   the copy has not acked: a newer revision does not start a new bound. Thus in a burst of agent creates, a stuck
-   copy lags 10 s after the first revision that it did not ack. The check is per half: for the MCP half the copy
-   must have acked the MCP half (a copy whose MCP apply keeps failing lags although its model half acks); for the
-   model half an ack of either half counts. "Served" means every live copy that is not lagging acked.
-   The reconciler drops a lagging copy from the served set (`staterev.ServedCopies`), logs it once when it starts
-   to lag and once when it is served again, and counts it again after it acks. An ack of the newest revision
-   always readmits it. The same bound is the default of `stateclient.DefaultStaleAfter`: a copy whose half has not
-   acked a received revision for 10 s (the apply failed or is running, or the ack was lost) fails its own
-   `/readyz`, so Kubernetes stops sending it traffic. The copy and the reconciler agree: the clock of the copy also
-   starts at the first revision that it did not ack, a newer revision does not reset it, and only an ack stops it.
-   A copy receives a revision after the revision is stored, so the reconciler drops the copy before or when its
-   `/readyz` fails. If every live copy lags, the served set is empty and the rule of "no live copy" holds: nothing
-   is served and the work waits.
+6. The live set, readiness and the lag bound (#1610). A copy touches its row at the State stream every 2 s
+   (`staterev.CopyTouchInterval`) and counts as live for 10 s after its last touch (`staterev.LiveCopyMaxAge`).
+
+   **Readiness of a copy.** The `/readyz` of a koinon-gateway copy follows two conditions, each with the bound
+   `staterev.CopyStaleAfter` (10 s, `stateclient.DefaultStaleAfter`):
+   - the copy has applied the newest revision that it received. The clock of a half starts when the half receives a
+     revision that it has not applied, and only a successful apply stops it. A newer revision does not restart it.
+   - the copy is connected to the State stream. A session counts from its first revision to its end. The clock
+     starts at the end of the last session, or at the start of the client before the first session.
+
+   A stored ack does not affect readiness. A copy that applied the newest revision but cannot store the ack serves
+   that revision correctly; it stays ready, and its reconnect retries the ack. Thus a database or koinon-api outage
+   does not make every copy unready together at the 10 s mark, unless the stream itself is down for 10 s. A copy
+   in restore hold (ADR 0107) refuses every call and is never stale.
+
+   **The lag bound of the reconciler.** Only the reconciler uses the stored ack. A live copy is lagging when a
+   revision that it has not acked was stored `staterev.LagBound` (20 s) ago or more (the database clock). An ack
+   covers every earlier revision of its half. The bound runs from the oldest revision that the copy has not acked:
+   a newer revision does not start a new bound. The check is per half: for the MCP half the copy must have acked
+   the MCP half (a copy whose MCP apply keeps failing lags although its model half acks); for the model half an ack
+   of either half counts. "Served" means every live copy that is not lagging acked. The reconciler drops a lagging
+   copy from the served set (`staterev.ServedCopies`), logs it once when it starts to lag and once when it is served
+   again, and counts it again after it acks. An ack of the newest revision always readmits it. If every live copy
+   lags, the served set is empty and the rule of "no live copy" holds: nothing is served and the work waits.
+
+   **Timing order.** Kubernetes must stop sending traffic to a lagging copy no later than the reconciler drops it.
+   The numbers, all from the store of the revision (`internal/gateway/staterev/store.go`):
+
+   | Step | Bound | Constant |
+   | --- | --- | --- |
+   | The copy receives the revision: at once by NOTIFY, or at the next poll when a NOTIFY is lost | 5 s | `staterev.RevisionPollInterval` (`stateserver.DefaultPollInterval`) |
+   | The copy fails `/readyz` when it did not apply the revision | 10 s after receipt | `staterev.CopyStaleAfter` |
+   | The kubelet marks the pod not ready: the probe runs every 2 s, waits 1 s, fails at the first failure | 3 s | `staterev.ReadinessProbeWindow` (chart `readinessProbe`) |
+   | The pod leaves the EndpointSlices and the clients of the Service see it | margin of 2 s | `staterev.EndpointMargin` |
+   | The reconciler drops the copy | 20 s after the store | `staterev.LagBound` = 5 + 10 + 3 + 2 s |
+
+   The first three steps are bounds. The last is not: Kubernetes gives no bound for endpoint propagation. It is
+   usually well under a second, so 2 s is a margin, not a guarantee. In the common case (the NOTIFY arrives) the
+   copy is unready about 13 s after the store and the reconciler drops it at 20 s. The cost of the order is that a
+   stuck copy holds back work that waits for an ack for up to 20 s, not 10 s.
+
 
 ## Consequences
 

@@ -201,13 +201,18 @@ spec:
               containerPort: 15020
             - name: health
               containerPort: 15021
-          # Liveness stays 200 while the pod drains, readiness turns 503 on SIGTERM and before the
-          # first revision applied.
+          # Liveness stays 200 while the pod drains, readiness turns 503 on SIGTERM, before the
+          # first revision applied, and when the copy is stale (10 s without applying a received
+          # revision or without a State stream session). The probe runs every 2 s and fails at the
+          # first 503 within 1 s, so the pod leaves the Service before the reconciler drops the copy:
+          # staterev.ReadinessProbeWindow and LagBound use these numbers (ADR 0132 decision 6).
           livenessProbe:
             httpGet: {path: /healthz, port: health}
           readinessProbe:
             httpGet: {path: /readyz, port: health}
-            periodSeconds: 5
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 1
           securityContext:
             {{- include "koinon.containerSecurityContext" . | nindent 12 }}
           resources:

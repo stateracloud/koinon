@@ -44,8 +44,9 @@ import (
 const (
 	// Prefix is the URL path prefix of every procedure of the service.
 	Prefix = "/koinon.gateway.v1alpha1.GatewayStateService/"
-	// DefaultPollInterval is how often the newest revision is read when no notification arrives.
-	DefaultPollInterval = 5 * time.Second
+	// DefaultPollInterval is how often the newest revision is read when no notification arrives. It bounds
+	// the delivery of a revision in the timing order of a lagging copy (staterev.LagBound, ADR 0132).
+	DefaultPollInterval = staterev.RevisionPollInterval
 	// MaxCopyIDLen is the longest copy id (see the proto comment).
 	MaxCopyIDLen = 253
 

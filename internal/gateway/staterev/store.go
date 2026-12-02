@@ -215,16 +215,33 @@ const CopyTouchInterval = 2 * time.Second
 // long for a copy that cannot ack any more.
 const LiveCopyMaxAge = 10 * time.Second
 
-// LagBound is how long a live copy may stay behind. The bound runs from the oldest revision the copy has
-// not acked, and a newer revision does not restart it: a copy with a revision stored this long ago or more
-// that is newer than its newest ack is lagging. The reconciler drops it from the served set (ServedCopies)
-// until it acks the newest revision, and the copy fails its own /readyz (stateclient.DefaultStaleAfter;
-// its clock also starts at the first unacked revision), so Kubernetes stops sending it traffic.
-const LagBound = 10 * time.Second
-
-// CopyStaleAfter is how long a copy may go without applying the newest revision it received, or without a
-// State stream session, before its /readyz fails (stateclient.DefaultStaleAfter, ADR 0132 decision 6).
-const CopyStaleAfter = 10 * time.Second
+// The timing order of a lagging copy (ADR 0132 decision 6, #1610): Kubernetes must stop sending traffic to a
+// copy no later than the reconciler drops it from the served set. The copy fails its own /readyz first; the
+// reconciler waits for the delivery of the revision, the readiness probe and a margin before it drops it.
+const (
+	// CopyStaleAfter is how long a copy may go without applying the newest revision it received, or without
+	// a State stream session, before its /readyz fails (stateclient.DefaultStaleAfter). Its clock starts
+	// when the copy receives the revision, which is after the revision is stored.
+	CopyStaleAfter = 10 * time.Second
+	// RevisionPollInterval bounds the time from the store of a revision to its receipt by a copy: koinon-api
+	// sends a revision at its NOTIFY at once, and reads the newest revision this often when a NOTIFY is
+	// lost (stateserver.DefaultPollInterval).
+	RevisionPollInterval = 5 * time.Second
+	// ReadinessProbeWindow is the time from a failing /readyz to the kubelet marking the pod not ready: the
+	// readinessProbe of koinon-gateway runs every 2 s (periodSeconds), fails at the first failure
+	// (failureThreshold 1) and waits at most 1 s for the answer (timeoutSeconds). The chart
+	// (templates/gateway-koinon-model.yaml and gateway-koinon-mcp.yaml) must keep these numbers.
+	ReadinessProbeWindow = 3 * time.Second
+	// EndpointMargin is the time this order leaves for the not-ready pod to leave the EndpointSlices and
+	// for the clients of the Service to see that. Kubernetes gives no bound for that propagation; it is
+	// usually well under a second, so this is a margin, not a guarantee.
+	EndpointMargin = 2 * time.Second
+	// LagBound is how long a live copy may stay behind before the reconciler drops it from the served set
+	// (ServedCopies). The bound runs from the oldest revision the copy has not acked (the database clock),
+	// and a newer revision does not restart it. It is the copy's own bound plus the delivery, the probe
+	// and the margin, so the copy leaves the Service before the reconciler stops waiting for it.
+	LagBound = CopyStaleAfter + RevisionPollInterval + ReadinessProbeWindow + EndpointMargin
+)
 
 // TouchCopy records that copy holds the State stream streamID open now, and whether it serves the MCP
 // half.
