@@ -414,8 +414,12 @@ var _ = Describe("the gateway State client", func() {
 	It("makes a copy ready by its report only: it is current once it applied the newest revision, and stays so while the stream is silent (#1610)", func() {
 		start(20 * time.Millisecond)
 		st.publish(3, "wiki")
+		st.failReports = 1 << 20 // no Report confirms until the assertion below ran
 		c := runClient(func(cfg *stateclient.Config) {})
 		Expect(c.Current()).NotTo(Succeed(), "before the first confirmation")
+		st.mu.Lock()
+		st.failReports = 0
+		st.mu.Unlock()
 		Eventually(c.Current, 10*time.Second, 10*time.Millisecond).Should(Succeed())
 		Eventually(acked(3, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
 		// No revision for a while: the reports keep the lease, the stream is not what readiness follows.

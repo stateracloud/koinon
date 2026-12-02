@@ -221,15 +221,35 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 	It("never moves the confirmation back when a slow earlier report finishes after a later one", func() {
 		latest = 3
 		apply(3)
+		// The first Report is sent at 1 s and its answer is held until a later Report confirmed.
+		entered, release := make(chan struct{}), make(chan struct{})
+		var calls int
+		api.onRerpt = func(context.Context, *gwv1.ReportRequest) (*gwv1.ReportResponse, error) {
+			api.mu.Lock()
+			calls++
+			first := calls == 1
+			api.mu.Unlock()
+			if first {
+				close(entered)
+				<-release
+			}
+			return &gwv1.ReportResponse{LatestRevision: 3, AcksStored: true}, nil
+		}
+		at(time.Second)
+		slow := make(chan struct{})
+		go func() { defer close(slow); report() }()
+		DeferCleanup(func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		})
+		Eventually(entered).Should(BeClosed())
 		at(5 * time.Second)
 		report() // confirmed at 5 s
-		// A report sent earlier (at 1 s) finishes now.
-		c.mu.Lock()
-		sent := epoch.Add(time.Second)
-		if sent.After(c.confirmedAt) {
-			c.confirmedAt = sent
-		}
-		c.mu.Unlock()
+		close(release)
+		Eventually(slow).Should(BeClosed()) // the report sent at 1 s finishes now
 		at(14*time.Second + 999*time.Millisecond)
 		Expect(c.Current()).To(Succeed())
 		at(15 * time.Second)
@@ -285,6 +305,37 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 		Expect(restarts).To(Equal(1))
 	})
 
+	It("does not restart the stream when a delivery overtakes a Report answer (#1610)", func() {
+		restarts := 0
+		c.mu.Lock()
+		c.restart = func() { restarts++ }
+		c.mu.Unlock()
+		latest = 2
+		apply(2)
+		report()
+		at(2 * time.Second)
+		latest = 3 // published, not yet delivered
+		report()
+		Expect(restarts).To(BeZero(), "one miss")
+		// The next Report reads 4; before its answer is handled, the stream delivers 5.
+		api.onRerpt = func(context.Context, *gwv1.ReportRequest) (*gwv1.ReportResponse, error) {
+			clock.advance(100 * time.Millisecond)
+			c.delivered(5)
+			return &gwv1.ReportResponse{LatestRevision: 4, AcksStored: true}, nil
+		}
+		at(4 * time.Second)
+		report()
+		Expect(restarts).To(BeZero(), "the stale answer 4 is no second miss: the stream delivered 5 meanwhile")
+
+		// A stream that stays silent still restarts after two misses.
+		api.onRerpt = func(context.Context, *gwv1.ReportRequest) (*gwv1.ReportResponse, error) {
+			return &gwv1.ReportResponse{LatestRevision: 6, AcksStored: true}, nil
+		}
+		at(6 * time.Second)
+		report()
+		Expect(restarts).To(Equal(1))
+	})
+
 	It("is unready at S when the stream stays silent after the restart too", func() {
 		latest = 3
 		apply(3)
@@ -337,14 +388,17 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 	})
 
 	It("is unready at S when the egress apply of a new revision hangs, and ready again when it ends", func() {
-		release := make(chan struct{})
-		newClient(Config{Egress: blockingEgress{release}})
+		release, entered := make(chan struct{}), make(chan struct{})
+		newClient(Config{Egress: blockingEgress{release: release, entered: entered}})
 		latest = 3
 		apply(3)
 		report()
 		latest = 4
+		ctx, cancel := context.WithCancel(context.Background())
+		DeferCleanup(cancel) // ends a blocked apply when an assertion fails
 		done := make(chan error, 1)
-		go func() { done <- c.handle(context.Background(), &gwv1.StateUpdate{Revision: 4}) }()
+		go func() { done <- c.handle(ctx, &gwv1.StateUpdate{Revision: 4}) }()
+		Eventually(entered).Should(BeClosed(), "the egress apply of 4 is blocked")
 		for t := 2 * time.Second; t <= 8*time.Second; t += 2 * time.Second {
 			at(t)
 			report() // the report loop is not held up by the apply
@@ -526,9 +580,11 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 	})
 })
 
-type blockingEgress struct{ release chan struct{} }
+// blockingEgress closes entered when its apply starts, then blocks until release or the end of ctx.
+type blockingEgress struct{ release, entered chan struct{} }
 
 func (b blockingEgress) ApplyEgress(ctx context.Context, _ gateway.EgressState) error {
+	close(b.entered)
 	select {
 	case <-b.release:
 	case <-ctx.Done():
