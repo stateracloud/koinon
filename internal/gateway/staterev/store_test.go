@@ -319,17 +319,27 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				Expect(served).To(Equal([]string{"model-only"}), "readmitted after the MCP ack")
 			})
 
-			It("gives a copy a new bound when a newer revision is stored, and ignores an expired copy", func(ctx SpecContext) {
+			It("keeps the bound of the oldest unacked revision when a young newer one is stored, and ignores an expired copy", func(ctx SpecContext) {
 				seen(ctx, "behind", "1 second")
+				seen(ctx, "current", "1 second")
 				seen(ctx, "gone", "11 seconds")
-				stored(ctx, "30 seconds")
+				old := stored(ctx, "10 seconds")
+				Expect(staterev.Ack(ctx, tx, "current", old, gwv1.Half_HALF_MCP)).To(Succeed())
 				_, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(lagging).To(Equal([]string{"behind"}), "an expired copy is not live, so not lagging")
-				stored(ctx, "1 second")
+
+				// A burst of creates: a newer revision, still young, that no copy acked yet.
+				young := stored(ctx, "1 second")
 				served, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(served).To(Equal([]string{"behind"}))
+				Expect(lagging).To(Equal([]string{"behind"}), "the young revision does not restart the bound of the old one")
+				Expect(served).To(Equal([]string{"current"}), "inside the young revision's bound a copy that acked the old one is served")
+
+				Expect(staterev.Ack(ctx, tx, "behind", young, gwv1.Half_HALF_MCP)).To(Succeed())
+				served, lagging, err = staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(ConsistOf("behind", "current"), "an ack of the newest revision readmits the copy")
 				Expect(lagging).To(BeEmpty())
 			})
 

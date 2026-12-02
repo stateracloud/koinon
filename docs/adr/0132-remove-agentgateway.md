@@ -46,16 +46,21 @@ installs that do not use Substrate. Two facts end that.
    Secrets only.
 6. The live set and the lag bound (#1610). A copy touches its row at the State stream every 2 s
    (`staterev.CopyTouchInterval`) and counts as live for 10 s after its last touch (`staterev.LiveCopyMaxAge`). A
-   live copy that has not acked the newest revision 10 s after that revision was stored
-   (`staterev.LagBound`, the database clock) is lagging. The check is per half: for the MCP half the copy must have
-   acked the MCP half (a copy whose MCP apply keeps failing lags although its model half acks); for the model half
-   an ack of either half counts. "Served" means every live copy that is not lagging acked.
+   live copy is lagging when a revision that it has not acked was stored 10 s ago or more (`staterev.LagBound`, the
+   database clock). An ack covers every earlier revision of its half. The bound runs from the oldest revision that
+   the copy has not acked: a newer revision does not start a new bound. Thus in a burst of agent creates, a stuck
+   copy lags 10 s after the first revision that it did not ack. The check is per half: for the MCP half the copy
+   must have acked the MCP half (a copy whose MCP apply keeps failing lags although its model half acks); for the
+   model half an ack of either half counts. "Served" means every live copy that is not lagging acked.
    The reconciler drops a lagging copy from the served set (`staterev.ServedCopies`), logs it once when it starts
-   to lag and once when it is served again, and counts it again after it acks. A newer revision starts a new
-   bound. The same bound is the default of `stateclient.DefaultStaleAfter`: a copy whose half has not acked a
-   received revision for 10 s (the apply failed or is running, or the ack was lost) fails its own `/readyz`, so
-   Kubernetes stops sending it traffic. If every live copy lags, the served set is empty and the rule of "no live
-   copy" holds: nothing is served and the work waits.
+   to lag and once when it is served again, and counts it again after it acks. An ack of the newest revision
+   always readmits it. The same bound is the default of `stateclient.DefaultStaleAfter`: a copy whose half has not
+   acked a received revision for 10 s (the apply failed or is running, or the ack was lost) fails its own
+   `/readyz`, so Kubernetes stops sending it traffic. The copy and the reconciler agree: the clock of the copy also
+   starts at the first revision that it did not ack, a newer revision does not reset it, and only an ack stops it.
+   A copy receives a revision after the revision is stored, so the reconciler drops the copy before or when its
+   `/readyz` fails. If every live copy lags, the served set is empty and the rule of "no live copy" holds: nothing
+   is served and the work waits.
 
 ## Consequences
 

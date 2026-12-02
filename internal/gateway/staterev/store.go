@@ -215,10 +215,11 @@ const CopyTouchInterval = 2 * time.Second
 // long for a copy that cannot ack any more.
 const LiveCopyMaxAge = 10 * time.Second
 
-// LagBound is how long a live copy may stay behind the newest revision. A copy that has not acked the
-// newest revision this long after it was stored is lagging: the reconciler drops it from the served set
-// (ServedCopies) until it acks, and the copy fails its own /readyz (stateclient.DefaultStaleAfter), so
-// Kubernetes stops sending it traffic.
+// LagBound is how long a live copy may stay behind. The bound runs from the oldest revision the copy has
+// not acked, and a newer revision does not restart it: a copy with a revision stored this long ago or more
+// that is newer than its newest ack is lagging. The reconciler drops it from the served set (ServedCopies)
+// until it acks the newest revision, and the copy fails its own /readyz (stateclient.DefaultStaleAfter;
+// its clock also starts at the first unacked revision), so Kubernetes stops sending it traffic.
 const LagBound = 10 * time.Second
 
 // TouchCopy records that copy holds the State stream streamID open now, and whether it serves the MCP
@@ -244,8 +245,8 @@ func ForgetCopy(ctx context.Context, db store.DBTX, copyID, streamID string) err
 
 // ServedCopies splits the live copies of half (see LiveCopies) into the copies that serve the newest
 // revision and the lagging ones (LagBound). "Served" in the reconciler means every served copy acked: a
-// lagging copy is left out until it acks the newest revision, and the caller logs it. A copy that has
-// acked the newest revision, or that the newest revision is younger than LagBound for, is served.
+// lagging copy is left out until it acks the newest revision, and the caller logs it. A copy is served
+// when every revision newer than its newest ack is younger than LagBound (oldest-unacked rule, ADR 0132).
 func ServedCopies(ctx context.Context, db store.DBTX, half gwv1.Half) (served, lagging []string, err error) {
 	live, err := LiveCopies(ctx, db, 0, half)
 	if err != nil {

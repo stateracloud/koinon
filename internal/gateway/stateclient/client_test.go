@@ -410,13 +410,21 @@ var _ = Describe("the gateway State client", func() {
 		Eventually(func() float64 { return testutil.ToFloat64(m.AckFailures.WithLabelValues("mcp")) }, 10*time.Second, 10*time.Millisecond).Should(BeNumerically(">=", 1))
 		Expect(c.Stale()).To(Succeed(), "inside the bound")
 		mu.Lock()
-		clock = clock.Add(staterev.LagBound)
+		clock = clock.Add(staterev.LagBound / 2)
 		mu.Unlock()
-		Expect(c.Stale()).To(HaveOccurred(), "at the bound the copy lags")
+		// A newer revision arrives while the acks still fail: the clock keeps the first unacked revision,
+		// as the reconciler does (staterev.LagBound, the oldest-unacked rule of ADR 0132).
+		st.publish(9, "docs")
+		Eventually(mcp.names, 10*time.Second, 10*time.Millisecond).Should(ContainElement("docs"))
+		Expect(c.Stale()).To(Succeed(), "inside the bound of the first unacked revision")
+		mu.Lock()
+		clock = clock.Add(staterev.LagBound / 2)
+		mu.Unlock()
+		Expect(c.Stale()).To(HaveOccurred(), "at the bound of the first unacked revision the copy lags; the newer one did not reset it")
 		st.mu.Lock()
 		st.failAcks = 0
 		st.mu.Unlock()
-		Eventually(acked(8, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+		Eventually(acked(9, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
 		Eventually(c.Stale, 5*time.Second, 10*time.Millisecond).Should(Succeed())
 	})
 

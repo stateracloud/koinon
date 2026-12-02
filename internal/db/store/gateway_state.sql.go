@@ -135,9 +135,10 @@ WHERE c.last_seen > now() - make_interval(secs => $1::int)
   AND (NOT $2::bool OR c.serves_mcp)
   AND EXISTS (
     SELECT 1 FROM gateway_state_revisions r
-    WHERE r.revision = (SELECT max(revision) FROM gateway_state_revisions)
-      AND r.created_at <= now() - make_interval(secs => $3::int)
-      AND NOT EXISTS (SELECT 1 FROM gateway_state_acks a WHERE a.copy_id = c.copy_id AND a.revision >= r.revision AND (NOT $2::bool OR a.half = 'mcp')))
+    WHERE r.revision > COALESCE((
+        SELECT max(a.revision) FROM gateway_state_acks a
+        WHERE a.copy_id = c.copy_id AND (NOT $2::bool OR a.half = 'mcp')), 0)
+      AND r.created_at <= now() - make_interval(secs => $3::int))
 ORDER BY c.copy_id
 `
 
@@ -147,10 +148,13 @@ type ListLaggingGatewayStateCopiesParams struct {
 	LagSeconds    int32
 }
 
-// The live copies (as ListLiveGatewayStateCopies) that have not acked the newest revision although it was
-// stored @lag_seconds ago or more (the database clock). With @mcp_only the ack must be of the MCP half (a
-// copy whose ApplyMCP keeps failing lags for HALF_MCP although its model half acks); otherwise either half
-// counts. A copy that acks leaves the list.
+// The live copies (as ListLiveGatewayStateCopies) for which some stored revision is unacked although it
+// was stored @lag_seconds ago or more (the database clock). The bound runs from the OLDEST unacked
+// revision: a newer revision does not restart it, so a stuck copy lags during a burst of publishes too.
+// An ack covers every earlier revision of its half, so "unacked" means newer than the copy's newest ack,
+// and the scan reads only those revisions (the primary key range; at most the 100 that pruning keeps).
+// With @mcp_only the ack must be of the MCP half (a copy whose ApplyMCP keeps failing lags for HALF_MCP
+// although its model half acks); otherwise either half counts. An ack of the newest revision readmits.
 func (q *Queries) ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listLaggingGatewayStateCopies, arg.MaxAgeSeconds, arg.McpOnly, arg.LagSeconds)
 	if err != nil {
