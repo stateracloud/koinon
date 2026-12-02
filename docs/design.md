@@ -230,7 +230,7 @@ What we keep:
 ## Key sources
 
 - NVIDIA OpenShell (history, removed in #1094): https://github.com/NVIDIA/OpenShell
-- Kubernetes Agent Sandbox: https://agent-sandbox.sigs.k8s.io/docs/getting_started/overview/
+- Kubernetes Agent Sandbox (history, removed in #1094): https://agent-sandbox.sigs.k8s.io/docs/getting_started/overview/
 - OpenSandbox review: https://wavect.io/blog/opensandbox-ai-agent-sandbox-review/
 - Multica: https://github.com/multica-ai/multica
 - Atlas Community Edition limits: https://www.atlasgo.io/community-edition
