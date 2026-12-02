@@ -17,7 +17,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Only the pure helpers: the script itself needs git and the network for a full check.
 eval "$(sed -n \
-	'/^image_location() {/,/^}/p; /^expand_vars() {/,/^}/p; /^pm_pin() {/,/^}/p; /^snapshot_pin() {/,/^}/p; /^check_snapshot() {/,/^}/p; /^age_days() {/,/^}/p; /^report() {/,/^}/p; /^dockerfile_specs=/p; /^mise_pin() {/,/^}/p; /^oci_annotation_created() {/,/^}/p; /^lock_pkg() {/,/^}/p; /^pnpm_excluded() {/,/^}/p' \
+	'/^image_location() {/,/^}/p; /^expand_vars() {/,/^}/p; /^pm_pin() {/,/^}/p; /^snapshot_pin() {/,/^}/p; /^check_snapshot() {/,/^}/p; /^age_days() {/,/^}/p; /^report() {/,/^}/p; /^dockerfile_specs=/p; /^mise_pin() {/,/^}/p; /^oci_annotation_created() {/,/^}/p; /^lock_pkg() {/,/^}/p' \
 	"$repo/hack/dep-age-check.sh")"
 
 fail=0
@@ -248,29 +248,7 @@ lockpkg "lock dependency line is not a key" "    foo: 1.0.0" ""
 lockpkg "lock git or tarball key is not dated" "  foo@https://example.invalid/foo.tgz:" ""
 lockpkg "lock section header" "packages:" ""
 
-ws="$tmp/pnpm-workspace.yaml"
-cat >"$ws" <<'YAML'
-minimumReleaseAge: 4320
-minimumReleaseAgeExclude:
-  - exact-pkg@1.2.3 # GHSA-xxxx, 2026-11-02
-  - '@s/two@2.0.0 || 2.0.1'
-  - bare-pkg
-YAML
-excl() { # excl <name> <package> <version> <yes|no>
-	local got=no
-	pnpm_excluded "$ws" "$2" "$3" && got=yes
-	if [[ $got == "$4" ]]; then echo "ok   $1"; else echo "FAIL $1: got $got, want $4"; fail=1; fi
-}
-excl "exempt: the exact version" exact-pkg 1.2.3 yes
-excl "exempt: another version of it is not" exact-pkg 1.2.4 no
-excl "exempt: scoped, first version" "@s/two" 2.0.0 yes
-excl "exempt: scoped, || version" "@s/two" 2.0.1 yes
-excl "exempt: a bare name never exempts" bare-pkg 1.0.0 no
-excl "exempt: a name prefix is not the name" exact 1.2.3 no
-rm -f "$ws"
-excl "exempt: no workspace file" other 1.0.0 no
-
-# A lockfile in a nested project is checked, with that project's exemptions (no network: a stub curl).
+# A lockfile in a nested project is checked,  (no network: a stub curl).
 w=$(mktemp -d "$tmp/lock.XXXXXX") || exit 1
 mkdir -p "$w/hack" "$w/stub" "$w/plugins/sub"
 cp "$repo/hack/dep-age-check.sh" "$w/hack/"
@@ -288,7 +266,7 @@ chmod +x "$w/stub/curl"
 	printf "lockfileVersion: '9.0'\n\npackages:\n\n  old@2.0.0:\n    resolution: {integrity: x}\n" >plugins/sub/pnpm-lock.yaml
 	git add -A && git commit -q -m old
 )
-run_lock() { # run_lock <name> <lock lines to add> <workspace yaml or empty> <expected rc> <expected output pattern>
+run_lock() { # run_lock <name> <lock lines to add> <workspace yaml or empty> <expected rc> <expected output pattern> [waiver]
 	local rc=0
 	(
 		cd "$w" || exit 1
@@ -296,13 +274,14 @@ run_lock() { # run_lock <name> <lock lines to add> <workspace yaml or empty> <ex
 		printf '%b' "$2" >>plugins/sub/pnpm-lock.yaml
 		if [[ -n $3 ]]; then printf '%b' "$3" >plugins/sub/pnpm-workspace.yaml; fi
 		git add -A && git commit -q --allow-empty -m "case"
-		PATH="$w/stub:$PATH" hack/dep-age-check.sh HEAD~1 >"$w/out" 2>&1
+		DEP_AGE_WAIVER="${6:-}" PATH="$w/stub:$PATH" hack/dep-age-check.sh HEAD~1 >"$w/out" 2>&1
 	) || rc=$?
 	if [[ $rc -eq $4 ]] && grep -q -- "$5" "$w/out"; then echo "ok   dep-age-check lockfile: $1"; else echo "FAIL dep-age-check lockfile: $1 (rc $rc, want $4)"; cat "$w/out"; fail=1; fi
 }
 run_lock "an old version in a nested lockfile passes" "\n  older@2.0.0:\n" "" 0 "npm older 2.0.0"
 run_lock "a young version in a nested lockfile fails" "\n  young@1.0.0:\n" "" 1 "FAIL.*npm young 1.0.0"
-run_lock "an exact exemption in the project's workspace file passes" "\n  young@1.0.0:\n" "minimumReleaseAgeExclude:\n  - young@1.0.0\n" 0 "EXEMPT  npm young 1.0.0"
+run_lock "an exclude entry in the project's workspace file does not exempt" "\n  young@1.0.0:\n" "minimumReleaseAgeExclude:\n  - young@1.0.0\n" 1 "FAIL.*npm young 1.0.0"
+run_lock "the waiver label exempts a young version" "\n  young@1.0.0:\n" "" 0 "WAIVED.*npm young 1.0.0" someone
 run_lock "an exemption of another version does not pass" "\n  young@1.0.0:\n" "minimumReleaseAgeExclude:\n  - young@1.0.1\n" 1 "FAIL.*npm young 1.0.0"
 
 [[ $fail -eq 0 ]] && echo "dep-age-check tests passed"

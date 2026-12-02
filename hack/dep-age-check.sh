@@ -20,8 +20,8 @@
 #     or another file records a pin; the first version-looking token on the line is checked)
 #   - chart dependencies in charts/*/Chart.yaml
 #   - every pnpm-lock.yaml in the tree (web/, harnesses/opencode/plugins/, any new project): the
-#     package versions a changed lockfile adds, minus the exact versions that the
-#     pnpm-workspace.yaml next to it lists in `minimumReleaseAgeExclude` (ADR 0079 step 5)
+#     package versions a changed lockfile adds. `minimumReleaseAgeExclude` does not exempt a version here
+#     (the pull request controls that file); only the waiver label does (ADR 0079)
 #
 # Timestamps are a guard against accidents (a bot or a person picking up yesterday's release), not
 # proof. A publisher can back-date a Go tag or an image `created` field, and the check cannot see a
@@ -634,30 +634,10 @@ lock_pkg() {
 	[[ $1 =~ $re ]] && echo "${BASH_REMATCH[1]} ${BASH_REMATCH[3]}"
 	return 0
 }
-# pnpm_excluded <workspace-yaml> <package> <version>: true when minimumReleaseAgeExclude lists the exact
-# version (`pkg@1.2.3` or `pkg@1.2.3 || 1.2.4`, with or without quotes). A bare name never exempts (ADR 0079).
-pnpm_excluded() {
-	local ws=$1 pkg=$2 ver=$3 entry head v
-	[[ -f $ws ]] || return 1
-	while IFS= read -r entry; do
-		[[ $entry == "$pkg"@* ]] || continue
-		head=${entry#"$pkg"@}
-		while IFS= read -r v; do
-			v=${v//[[:space:]]/}
-			[[ $v == "$ver" ]] && return 0
-		done <<<"${head//||/$'\n'}"
-	done < <(yq -r '.minimumReleaseAgeExclude[]? | tostring' "$ws" 2>/dev/null)
-	return 1
-}
 while IFS=$'\t' read -r file line; do
 	pin=$(lock_pkg "$line")
 	[[ -n $pin ]] || continue
 	read -r lock_name lock_ver <<<"$pin"
-	ws="$(dirname "$file")/pnpm-workspace.yaml"
-	if pnpm_excluded "$ws" "$lock_name" "$lock_ver"; then
-		once "npm $lock_name $lock_ver" && echo "EXEMPT  npm $lock_name $lock_ver (minimumReleaseAgeExclude in $ws)"
-		continue
-	fi
 	once "npm $lock_name $lock_ver" && check_npm "$lock_name" "$lock_ver"
 done < <(added_lines 'pnpm-lock.yaml' '**/pnpm-lock.yaml')
 
