@@ -46,16 +46,25 @@ installs that do not use Substrate. Two facts end that.
    Secrets only.
 6. The live set, readiness and the lag bound (#1610). A copy calls the unary `Report` RPC of the State service every
    2 s (`staterev.ReportInterval`). In one transaction koinon-api stores the acks of the copy, touches its live row
-   and reads the newest revision, and it answers with that revision. A copy counts as live for 10 s after its last
-   `Report` (`staterev.LiveCopyMaxAge`). The State stream stays, only to push a revision fast: it has no meaning for
-   the live set or for readiness.
+   and reads the newest revision, and it answers with that revision. A copy counts as live for 16 s after its last
+   `Report` (`staterev.LiveCopyMaxAge`). This age is `S + ReadinessProbeWindow + EndpointMargin + ClockMargin` (the
+   terms of the timing order below): a copy leaves the live set only when Kubernetes can no longer send traffic to
+   it, so the ack gate cannot pass while a copy that did not ack still gets requests. The State stream stays, only
+   to push a revision fast: it has no meaning for the live set or for readiness.
 
    **A copy that stops cleanly leaves the live set at once.** When the run context of a copy ends (a rollout or a
    scale-down), the copy makes one last `Report` with `leaving = true`, bounded by 1 s
    (`stateclient.DefaultLeaveTimeout`). koinon-api deletes the live row of the copy (`staterev.LeaveCopy`) and
-   stores no ack. Without this, a gated start (`key_acked`, `forge_served`, the MCP probe) can wait up to 10 s for an
+   stores no ack. Without this, a gated start (`key_acked`, `forge_served`, the MCP probe) can wait up to 16 s for an
    ack that never comes. If the last `Report` fails, shutdown is at most 1 s longer, and the copy leaves the live set
-   10 s after its last `Report`, as a crashed copy does.
+   16 s after its last `Report`, as a crashed copy does.
+
+   **The upgrade window.** Before v0.1 there is no rolling-upgrade promise, so koinon-api has no compatibility path
+   for copies of the previous build. The chart rolls koinon-api and the gateway Deployments at the same time, in no
+   fixed order. A copy of the old build against a new koinon-api does not call `Report`: it drops from the live set
+   `LiveCopyMaxAge` after its last renewal, so the ack gates no longer wait for it, until the rollout replaces it.
+   A copy of the new build against an old koinon-api gets no answer to `Report`: it stays unready, and the gateway
+   rollout (`maxUnavailable: 0`) waits, until koinon-api is updated.
 
    **Readiness of a copy: a freshness lease.** "Current" is a comparison of versions, and time only measures the age
    of the last proof. When a `Report` answers a revision that the copy has applied for every half that it serves,

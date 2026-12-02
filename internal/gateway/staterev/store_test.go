@@ -267,7 +267,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		})
 
 		// The clock is the database's now(), which is frozen inside a transaction: every age below is exact, so the
-		// 10 s edges are tested at the edge, not near it. The transaction is rolled back.
+		// 16 s and 20 s edges are tested at the edge, not near it. The transaction is rolled back.
 		Describe("with the clock frozen (ADR 0132, #1610)", func() {
 			var tx pgx.Tx
 			BeforeEach(func(ctx SpecContext) {
@@ -284,7 +284,15 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 
 			It("keeps the copy's lease, the probe and the margins inside the lag bound (ADR 0132 decision 6, #1610)", func() {
 				Expect(staterev.ReportInterval).To(Equal(2 * time.Second))
-				Expect(staterev.LiveCopyMaxAge).To(Equal(10 * time.Second))
+				Expect(staterev.LiveCopyMaxAge).To(Equal(16 * time.Second))
+				// A copy leaves the live set only when Kubernetes can no longer route to it: its lease, then the
+				// probe, the endpoint propagation and the clock margin. Earlier, the ack gate could pass while the
+				// copy that did not ack still got traffic.
+				Expect(staterev.LiveCopyMaxAge).To(BeNumerically(">=",
+					staterev.CopyFreshFor+staterev.ReadinessProbeWindow+staterev.EndpointMargin+staterev.ClockMargin))
+				// A copy that crashed holds the ack gate no longer than a live copy that lags would.
+				Expect(staterev.LiveCopyMaxAge).To(BeNumerically("<=", staterev.LagBound))
+				Expect(staterev.LiveCopyMaxAge % time.Second).To(BeZero(), "the queries take whole seconds")
 				Expect(staterev.CopyFreshFor).To(Equal(10 * time.Second))
 				Expect(staterev.LagBound).To(Equal(20 * time.Second))
 				// The one inequality: no delivery, poll, outage or backoff term is in it. A copy that has not
@@ -297,13 +305,24 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				Expect(staterev.ReportInterval+2*time.Second).To(BeNumerically("<", staterev.CopyFreshFor), "a healthy copy rides out a failed Report")
 			})
 
-			It("counts a copy as live up to 10 s after its last touch, and not at 10 s", func(ctx SpecContext) {
-				seen(ctx, "just-live", "9.999 seconds")
-				seen(ctx, "at-edge", "10 seconds")
-				seen(ctx, "expired", "10.001 seconds")
+			It("counts a copy as live up to 16 s after its last touch, and not at 16 s", func(ctx SpecContext) {
+				seen(ctx, "just-live", "15.999 seconds")
+				seen(ctx, "at-edge", "16 seconds")
+				seen(ctx, "expired", "16.001 seconds")
 				live, err := staterev.LiveCopies(ctx, tx, 0, gwv1.Half_HALF_MCP)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(live).To(Equal([]string{"just-live"}))
+			})
+
+			It("keeps a copy live 12 s after its last Report, when its lease ended but Kubernetes may still route to it", func(ctx SpecContext) {
+				seen(ctx, "lease-ended", "12 seconds")
+				live, err := staterev.LiveCopies(ctx, tx, 0, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(live).To(Equal([]string{"lease-ended"}))
+				served, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(Equal([]string{"lease-ended"}), "no revision is stored, so nothing lags")
+				Expect(lagging).To(BeEmpty())
 			})
 
 			// stored publishes a revision and ages it by age.
@@ -364,7 +383,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 			It("keeps the bound of the oldest unacked revision when a young newer one is stored, and ignores an expired copy", func(ctx SpecContext) {
 				seen(ctx, "behind", "1 second")
 				seen(ctx, "current", "1 second")
-				seen(ctx, "gone", "11 seconds")
+				seen(ctx, "gone", "17 seconds")
 				old := stored(ctx, "20 seconds")
 				Expect(staterev.Ack(ctx, tx, "current", old, gwv1.Half_HALF_MCP)).To(Succeed())
 				_, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)

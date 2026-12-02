@@ -210,10 +210,14 @@ func AllAcked(ctx context.Context, db store.DBTX, revision int64, half gwv1.Half
 // copy's acks, touches its live row and renews the copy's freshness lease.
 const ReportInterval = 2 * time.Second
 
-// LiveCopyMaxAge is how long after its last Report a gateway copy still counts as live: five calls. A copy
-// that dies without a clean end leaves the live set after this bound, so the reconciler waits at most this
-// long for a copy that cannot ack any more.
-const LiveCopyMaxAge = 10 * time.Second
+// LiveCopyMaxAge is how long after its last Report a gateway copy still counts as live. A copy that dies
+// without a clean end leaves the live set after this bound, so the reconciler waits at most this long for a
+// copy that cannot ack any more. It is the copy's lease plus the time Kubernetes may still route to it after
+// the lease ends (the probe, the endpoint propagation and the clock margin), so a copy leaves the live set
+// only once it can no longer get traffic: at CopyFreshFor alone the ack gate could pass while the copy that
+// did not ack still serves requests for about ReadinessProbeWindow + EndpointMargin more. A copy that stops
+// cleanly leaves at once (LeaveCopy).
+const LiveCopyMaxAge = CopyFreshFor + ReadinessProbeWindow + EndpointMargin + ClockMargin
 
 // The timing order of a lagging copy (ADR 0132 decision 6, #1610): Kubernetes must stop sending traffic to a
 // copy no later than the reconciler drops it from the served set. A copy is ready only while its freshness

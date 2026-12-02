@@ -418,7 +418,7 @@ func syncCopy(ctx context.Context, id string) {
 }
 
 // keepCopyLive registers a gateway copy by hand and keeps it live (touched every 500 ms) until the spec ends. The
-// live window is 10 s (ADR 0132), shorter than a slow spec, so a copy touched once would expire half way. The
+// live window is 16 s (ADR 0132), shorter than a slow spec, so a copy touched once would expire half way. The
 // copy starts in sync (syncCopy): it has not acked only the revisions that the spec stores.
 func keepCopyLive(copyID, streamID string, servesMCP bool) {
 	GinkgoHelper()

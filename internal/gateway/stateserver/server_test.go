@@ -207,7 +207,7 @@ var _ = Describe("the gateway State stream", Ordered, func() {
 		Expect(live(gwv1.Half_HALF_MCP)).To(Equal([]string{"copy-live"}))
 
 		// A copy that stops reporting leaves the live set after LiveCopyMaxAge, whatever its stream does.
-		_, err = pool.Exec(ctx, "UPDATE gateway_state_copies SET last_seen = now() - interval '11 seconds' WHERE copy_id = 'copy-live'")
+		_, err = pool.Exec(ctx, "UPDATE gateway_state_copies SET last_seen = now() - interval '17 seconds' WHERE copy_id = 'copy-live'")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(live(gwv1.Half_HALF_MODEL)).To(BeEmpty())
 	})
