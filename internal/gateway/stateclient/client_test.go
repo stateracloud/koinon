@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -229,14 +230,21 @@ var _ = Describe("the gateway State client", func() {
 		mcp    *mcpApplier
 		cancel context.CancelFunc
 		done   chan error
+		// reviewDown makes the auth answer 503, as podauth.Middleware does when the TokenReview call fails.
+		reviewDown atomic.Bool
 	)
 
 	start := func(poll time.Duration) {
 		st = &memStore{}
+		reviewDown.Store(false)
 		srv, err := stateserver.New(stateserver.Config{
 			Store: st, PollInterval: poll,
 			Auth: func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if reviewDown.Load() {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
 					if r.Header.Get("Authorization") != "Bearer "+token {
 						w.WriteHeader(http.StatusUnauthorized)
 						return
@@ -549,6 +557,23 @@ var _ = Describe("the gateway State client", func() {
 		defer stop()
 		Expect(c.Run(ctx)).To(MatchError(context.DeadlineExceeded))
 		Expect(testutil.ToFloat64(m.Connects.WithLabelValues("failed"))).To(BeNumerically(">", 2))
+	})
+
+	It("retries with its backoff while the token review answers 503, and recovers without a restart (issue 1623)", func() {
+		start(20 * time.Millisecond)
+		st.publish(1, "one")
+		reviewDown.Store(true)
+		m := stateclient.NewMetrics(nil)
+		c := runClient(func(cfg *stateclient.Config) { cfg.Metrics = m })
+		Eventually(func() float64 { return testutil.ToFloat64(m.Connects.WithLabelValues("failed")) }, 10*time.Second, 10*time.Millisecond).
+			Should(BeNumerically(">", 2), "the stream keeps reconnecting")
+		Eventually(func() float64 { return testutil.ToFloat64(m.Reports.WithLabelValues("failed")) }, 10*time.Second, 10*time.Millisecond).
+			Should(BeNumerically(">", 1), "the reports keep coming")
+		Expect(c.Current()).NotTo(Succeed())
+		reviewDown.Store(false)
+		Eventually(acked(1, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+		Eventually(c.Current, 10*time.Second, 10*time.Millisecond).Should(Succeed())
+		Expect(done).NotTo(Receive(), "Run did not end on the 503")
 	})
 
 	It("refuses a configuration that could not work", func() {

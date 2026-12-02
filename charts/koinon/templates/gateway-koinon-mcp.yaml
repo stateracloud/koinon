@@ -9,7 +9,8 @@ bound to the pod UID: issue 1623) and applies the revision the reconciler publis
 revision applied, so a rollout never takes the old pods away before the new ones can serve.
 
 Secret custody (ADR 0097 decision 5, ADR 0120): the pod has no key-encryption key and no Kubernetes API
-access (no token is mounted). Its only database access is the leak guard's own login: koinon_mcpgateway,
+rights: the only mounted token is the projected one with audience koinon-api, which gives no Kubernetes API
+rights. Its only database access is the leak guard's own login: koinon_mcpgateway,
 a member of the group role koinon_gateway and of no other (koinon_gateway gets exactly what the guard reads
 and writes, `koinon-api migrate`). It reads the credential files of the MCP targets from the Secret of the
 MCP credentials, which the reconciler writes apart from the LLM provider keys: the pod mounts no provider

@@ -48,6 +48,9 @@ const (
 const (
 	reasonMissing = "missing" // no Authorization header, or not a Bearer one
 	reasonInvalid = "invalid" // a token that is neither the current nor the previous one
+	// reasonReviewError is a gateway pod token whose TokenReview call failed (internal/gateway/podauth): the
+	// listener answers 503 and the gateway retries. Pre-registered here so the series exists from start.
+	reasonReviewError = "review_error"
 )
 
 // tokenRE is the characters of a header-safe token (RFC 6750 token68 without padding games).
@@ -201,9 +204,11 @@ type Metrics struct {
 func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{Rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "koinon_api_otlp_auth_rejected_total",
-		Help: "Requests to the internal OTLP listener refused for a missing or wrong bearer token, by reason.",
+		Help: "Requests to the internal OTLP listener refused, by reason: missing (401), invalid (a wrong or " +
+			"unbound token, 401; a ServiceAccount that is not a gateway's, 403) and review_error (the TokenReview " +
+			"call failed, 503).",
 	}, []string{"reason"})}
-	for _, r := range []string{reasonMissing, reasonInvalid} {
+	for _, r := range []string{reasonMissing, reasonInvalid, reasonReviewError} {
 		m.Rejected.WithLabelValues(r)
 	}
 	if reg != nil {

@@ -217,6 +217,10 @@ look "served" on a copy that does not hold it. After #1610 the acknowledgement d
    refused there and the agentd token is refused on the gateway paths.
 5. koinon-api's ServiceAccount gets `create` on `tokenreviews` (a ClusterRole, as the provisioner has). A namespace-scoped
    install (`external-minimal-values.yaml`) now renders that one more cluster-scoped object.
+6. The platform settings that koinon-api records ([ADR 0100](0100-install-audit-chain.md), section 3) change:
+   `otlp-auth-dir` (the summary key of `--otlp-token-dir`) is gone, and `gateway-audience` (the summary key of
+   `--gateway-token-audience`) and `gateway-service-accounts` are added. The first start after the upgrade records
+   one `platform.settings.observed` event with these changed keys.
 
 **Why derived and not stored.** The alternative is a table `copy_id -> pod_uid` that is written on first contact and
 checked afterwards. It needs a migration, a race rule for the first contact, and a clean-up rule for dead pods. The
@@ -225,10 +229,10 @@ B, and the nonce keeps a restarted container from reusing an id. The cost is tha
 contract, and that the binding is not visible in a table. A pod can still make many copy ids of its own; they all
 expire from the live set as before.
 
-**Cost.** One TokenReview for each call to the listener (about one per copy every 2 s for `Report`, plus usage
-records). The listener and each service wrap the same check, and the inner wrap passes a request that already carries the pod identity, so the cost is one review and not two. koinon-api caches a successful review, keyed by the SHA-256 of the token, for 45 s and never past the exp of the token. A deleted pod therefore loses access within 45 s, not at once. Only a successful review is cached.
+**Cost.** About one TokenReview for each token every 45 s (the cache below), not one for each call: a copy calls
+`Report` about every 2 s and sends usage records, and all of these calls use the same token. The listener and each service wrap the same check, and the inner wrap passes a request that already carries the pod identity, so the cost is one review and not two. koinon-api caches a successful review, keyed by the SHA-256 of the token, for 45 s and never past the exp of the token. A deleted pod therefore loses access within 45 s, not at once. Only a successful review is cached.
 
-A review that fails without a verdict (a timeout, a network error, an error of the kube-apiserver) is not a refused token. koinon-api answers 503 and counts it under the reason `review_error`, apart from `invalid`. The gateway client then retries and does not treat the failure as an auth refusal. Without the cache and the 503, an outage of the kube-apiserver longer than the freshness lease would make every gateway copy unready, and the shared static token never had that dependency. With them, a copy whose token was reviewed in the last 45 s keeps working, and the others recover when the API server returns.
+A review that fails without a verdict (a timeout, a network error, an error of the kube-apiserver) is not a refused token. koinon-api answers 503 and counts it under the reason `review_error`, apart from `invalid`. The gateway client then retries and does not treat the failure as an auth refusal: the State stream reconnects with its backoff, `Report` tries again at its next interval, and the usage exporter keeps the batch and retries it with its backoff (a unit test of `internal/gateway/stateclient` checks the State client). Without the cache and the 503, an outage of the kube-apiserver longer than the freshness lease would make every gateway copy unready, and the shared static token never had that dependency. With them, a copy whose token was reviewed in the last 45 s keeps working, and the others recover when the API server returns.
 
 ## Prior art
 

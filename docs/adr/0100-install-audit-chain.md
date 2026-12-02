@@ -574,6 +574,10 @@ looks like a secret value: `bootstrap-password-file` as `bootstrap-admin-pw-file
 `saved-work-secret` as `saved-work-object`, `otlp-token-dir` as `otlp-auth-dir`, `otlp-traces-token-dir` as `otlp-traces-auth-dir`, and
 `openbao-token-file` as `openbao-auth-file`. Every other flag is recorded under its own name.
 
+**Note (2026-12-02, issue #1623).** `otlp-token-dir` (`otlp-auth-dir`) is removed from the list, and
+`gateway-token-audience` (recorded as `gateway-audience`) and `gateway-service-accounts` are added. See the
+amendment of 2026-12-02 in [ADR 0132](0132-remove-agentgateway.md), decision 6.
+
 ### 4. Anchors in v0.1; signed checkpoints designed now, built after v0.1
 
 Maintainer decision 2026-11-07: anchors (4.1) ship in v0.1; signed checkpoints (4.2) stay after

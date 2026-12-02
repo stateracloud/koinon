@@ -77,7 +77,7 @@ has "external mode still ensures the bootstrap admin" 'koinon-bootstrap-admin' -
 lacks "ensure-secrets can update or delete" 'verbs: \[(update|delete)' --show-only templates/ensure-secrets.yaml
 # The internal OTLP listener's bearer token for /v1/traces (ADR 0074; issue 55): one only koinon-agentd holds. The
 # hook Job generates it (never a template value); koinon-api and koinon-agentd mount it; no ConfigMap holds it.
-# The gateways have no token Secret: each pod sends its projected ServiceAccount token (issue 1623, 46-gateway-pod-token.sh).
+# The gateways have no token Secret: each pod sends its projected ServiceAccount token (issue 1623, 54-gateway-pod-token.sh).
 has "the hook ensures the OTLP token as a bearer token" 'bearer-token' --show-only templates/ensure-secrets.yaml
 lacks "the hook makes no shared gateway token Secret (issue 1623)" 'koinon-otlp-token$' --show-only templates/ensure-secrets.yaml
 has "the hook ensures koinon-otlp-traces-token" 'koinon-otlp-traces-token' --show-only templates/ensure-secrets.yaml
