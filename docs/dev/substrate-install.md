@@ -546,6 +546,21 @@ namespaces reaches `storage.googleapis.com`.
 
 Cost: a repeat run reads each object through the port-forward to compare its SHA-256 (about 60 MB for each architecture).
 
+### Image preload on kind
+
+On the kind platform the installer pulls the images of Substrate into every kind node before it runs `ate-setup`
+(`PreloadKindImages` in `internal/substrateinstall/imagecache.go`). `ate-setup` waits 60 s for each rollout. A node
+that pulls `ghcr.io` for the first time needs more than 45 s for one image, and the second replica of
+`ate-api-server` then starts after the deadline (issue #1635).
+
+- The list comes from the exported tree of the pin: the kind bundle, `pod-certificate-controller.yaml` and the database. A release
+  image is `<image repo>/<name>:<pinned version>`; the other images keep the name of the manifest. A test renders the
+  kind bundle of the pin and checks that every image is in the list (`TestKindPreloadImagesMatchThePinnedTree`).
+- The pull runs in the node (`docker exec <node> crictl pull`, 8 at a time), so the host image store and the host
+  architecture do not matter. `ate-setup` then pins the tag to a digest and the node already holds that digest.
+- A failed preload is a warning. `ate-setup` pulls the image itself, as before. `ate-setup --rollout-timeout` also
+  exists; the installer does not pass it, because the preload removes the cause.
+
 ## Talos: user namespaces for gVisor
 
 The gVisor class cannot start an agent on a node with `user.max_user_namespaces=0`. Talos sets that value

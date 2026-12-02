@@ -617,6 +617,10 @@ func (i *Installer) Install(ctx context.Context) error {
 			return err
 		}
 	}
+	if platform == PlatformKind {
+		// Pull the images into the nodes first: ate-setup waits 60 s for a rollout (issue #1635).
+		i.PreloadKindImages(ctx, setup.Dir())
+	}
 	// ate-setup writes the flag whole, so it gets every identity the router already allows (issue #1558): a second
 	// install on this Substrate adds its own and never drops the live install's.
 	liveIDs, err := i.liveRouterIDs(ctx)
