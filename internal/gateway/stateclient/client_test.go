@@ -45,6 +45,8 @@ type memStore struct {
 	reports     int
 	// unknownAcks makes Ack answer ErrUnknownRevision (FailedPrecondition on the wire) while > 0.
 	unknownAcks int
+	// left lists the copies whose last Report said leaving.
+	left []string
 }
 
 type ack struct {
@@ -107,6 +109,14 @@ func (m *memStore) Report(_ context.Context, copyID string, _ bool, applied map[
 		}
 	}
 	return m.cur.GetRevision(), stored, nil
+}
+
+// Leave records the copy that stopped cleanly (the last Report, with leaving set).
+func (m *memStore) Leave(_ context.Context, copyID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.left = append(m.left, copyID)
+	return nil
 }
 
 func (m *memStore) ackList() []ack {

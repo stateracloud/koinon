@@ -252,6 +252,19 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 			Expect(live).To(Equal([]string{"copy-1"}))
 		})
 
+		It("drops a copy that leaves cleanly at once, not after LiveCopyMaxAge (#1610)", func(ctx SpecContext) {
+			_, _, err := staterev.Report(ctx, pool, "copy-leaving", true, nil)
+			Expect(err).NotTo(HaveOccurred())
+			_, _, err = staterev.Report(ctx, pool, "copy-staying", true, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(staterev.LeaveCopy(ctx, pool, "copy-leaving")).To(Succeed())
+			live, err := staterev.LiveCopies(ctx, pool, 0, gwv1.Half_HALF_MODEL)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(live).To(Equal([]string{"copy-staying"}))
+			Expect(staterev.LeaveCopy(ctx, pool, "copy-leaving")).To(Succeed(), "a second leave is a no-op")
+			Expect(staterev.LeaveCopy(ctx, pool, "")).NotTo(Succeed())
+		})
+
 		// The clock is the database's now(), which is frozen inside a transaction: every age below is exact, so the
 		// 10 s edges are tested at the edge, not near it. The transaction is rolled back.
 		Describe("with the clock frozen (ADR 0132, #1610)", func() {

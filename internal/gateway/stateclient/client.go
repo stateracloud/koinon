@@ -54,6 +54,10 @@ const (
 	// DefaultReportTimeout bounds one Report call. The lease counts from the send, so a slow call only
 	// shortens the time that a success leaves.
 	DefaultReportTimeout = 2 * time.Second
+	// DefaultLeaveTimeout bounds the last Report (leaving set) that a copy makes when Run's ctx ends. A failed
+	// or slow call delays shutdown by this much at most; the copy then leaves the live set when its last
+	// Report ages out (staterev.LiveCopyMaxAge), as a crashed copy does.
+	DefaultLeaveTimeout = time.Second
 	// restartAfter is the number of Reports in a row that see a revision the stream never delivered
 	// before the copy restarts the stream (a silent stream, or a lost wake-up).
 	restartAfter = 2
@@ -107,11 +111,13 @@ type Config struct {
 	// ApplyTimeout bounds one apply call (default DefaultApplyTimeout).
 	ApplyTimeout time.Duration
 	// FreshFor is S, the lease (default DefaultFreshFor). ReportInterval and ReportTimeout set the cadence
-	// and the bound of the Report call. Now is the clock (default time.Now; its readings must carry the
-	// monotonic clock); a test sets it.
+	// and the bound of the Report call; LeaveTimeout bounds the last Report at shutdown (default
+	// DefaultLeaveTimeout). Now is the clock (default time.Now; its readings must carry the monotonic
+	// clock); a test sets it.
 	FreshFor       time.Duration
 	ReportInterval time.Duration
 	ReportTimeout  time.Duration
+	LeaveTimeout   time.Duration
 	Now            func() time.Time
 	Metrics        *Metrics
 	Log            *slog.Logger
@@ -193,6 +199,9 @@ func New(cfg Config) (*Client, error) {
 	if cfg.ReportTimeout <= 0 {
 		cfg.ReportTimeout = DefaultReportTimeout
 	}
+	if cfg.LeaveTimeout <= 0 {
+		cfg.LeaveTimeout = DefaultLeaveTimeout
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -233,7 +242,8 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Run follows the stream and renews the lease until ctx ends. The stream reconnects with backoff (and
 // jitter) after any failure; on each connect the server sends the newest revision as a full snapshot, so a
-// reconnect needs no state of its own. It returns ctx's error.
+// reconnect needs no state of its own. When ctx ends it sends the last Report (leaving set, at most
+// LeaveTimeout) so the copy leaves the live set at once. It returns ctx's error.
 func (c *Client) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -261,8 +271,10 @@ func (c *Client) Run(ctx context.Context) error {
 }
 
 // reportLoop calls Report every ReportInterval. It never waits for an apply: a hung apply only means that
-// no Report confirms, so the copy goes unready when the lease runs out.
+// no Report confirms, so the copy goes unready when the lease runs out. When ctx ends it makes the last
+// Report (leave); a Report in flight is cancelled first, so no Report touches the row after it.
 func (c *Client) reportLoop(ctx context.Context) {
+	defer c.leave(ctx)
 	for ctx.Err() == nil {
 		c.Report(ctx)
 		select {
@@ -270,6 +282,21 @@ func (c *Client) reportLoop(ctx context.Context) {
 		case <-time.After(c.cfg.ReportInterval):
 		}
 	}
+}
+
+// leave makes one Report with leaving set, bounded by LeaveTimeout, so that koinon-api removes the copy from
+// the live set at once and no gated start waits for an ack this copy will never send (ADR 0132 decision 6).
+// A failure only costs time: the copy then leaves the live set when its last Report ages out.
+func (c *Client) leave(ctx context.Context) {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.cfg.LeaveTimeout)
+	defer cancel()
+	req := &gwv1.ReportRequest{CopyId: c.cfg.CopyID, ServesMcp: c.cfg.MCP != nil, Leaving: true}
+	if _, err := c.api.Report(lctx, req); err != nil {
+		c.cfg.Metrics.Reports.WithLabelValues(resultFailed).Inc()
+		c.log.Warn("gateway State leaving report failed; the copy leaves the live set when its last report ages out", "err", err)
+		return
+	}
+	c.cfg.Metrics.Reports.WithLabelValues(resultOK).Inc()
 }
 
 // Report makes one Report call and renews the lease when the answer says that the copy is current. The

@@ -376,6 +376,49 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 		Expect(DefaultFreshFor + staterev.ReadinessProbeWindow + staterev.EndpointMargin + staterev.ClockMargin).To(BeNumerically("<=", staterev.LagBound))
 		Expect(DefaultMaxBackoff).To(Equal(5 * time.Second))
 		Expect(DefaultReportInterval).To(Equal(staterev.ReportInterval))
+		Expect(DefaultLeaveTimeout).To(BeNumerically("<", staterev.LiveCopyMaxAge), "a leave that fails must cost less than the age-out it avoids")
+	})
+
+	It("sends one last Report with leaving set when it stops, after every other Report (#1610)", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); c.reportLoop(ctx) }()
+		Eventually(func() int { return len(api.requests()) }).Should(BeNumerically(">=", 1))
+		cancel()
+		Eventually(done).Should(BeClosed())
+		reqs := api.requests()
+		last := reqs[len(reqs)-1]
+		Expect(last.GetLeaving()).To(BeTrue())
+		Expect(last.GetCopyId()).To(Equal("copy-lease-1"))
+		for _, r := range reqs[:len(reqs)-1] {
+			Expect(r.GetLeaving()).To(BeFalse(), "only the last Report leaves")
+		}
+	})
+
+	It("does not hold up shutdown longer than LeaveTimeout when the leaving Report hangs or fails (#1610)", func() {
+		newClient(Config{LeaveTimeout: 100 * time.Millisecond})
+		api.onRerpt = func(ctx context.Context, req *gwv1.ReportRequest) (*gwv1.ReportResponse, error) {
+			if req.GetLeaving() {
+				<-ctx.Done() // koinon-api does not answer
+				return nil, ctx.Err()
+			}
+			return &gwv1.ReportResponse{}, nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		start := time.Now()
+		c.reportLoop(ctx)
+		Expect(time.Since(start)).To(BeNumerically("<", time.Second))
+		Expect(api.requests()).To(HaveLen(1))
+		Expect(api.requests()[0].GetLeaving()).To(BeTrue())
+		Expect(testutil.ToFloat64(reports.Reports.WithLabelValues(resultFailed))).To(Equal(1.0))
+
+		newClient(Config{LeaveTimeout: 100 * time.Millisecond})
+		api.onRerpt = func(context.Context, *gwv1.ReportRequest) (*gwv1.ReportResponse, error) {
+			return nil, errors.New("koinon-api unavailable")
+		}
+		c.reportLoop(ctx)
+		Expect(testutil.ToFloat64(reports.Reports.WithLabelValues(resultFailed))).To(Equal(1.0))
 	})
 
 	// The timeline check: whatever the copy does, it leaves the Service (unready on its own clock, W + E

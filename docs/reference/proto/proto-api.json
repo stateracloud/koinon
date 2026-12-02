@@ -12218,6 +12218,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "serves_mcp says whether the copy serves the MCP half, so the reconciler waits for its MCP ack."
+            },
+            {
+              "name": "leaving",
+              "number": 4,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "leaving is true on the last Report of a copy that stops cleanly (a rollout or a scale-down). The server\nremoves the copy from the live set at once and stores no ack, so no gated start waits for this copy.\nA copy that crashes sends no such Report and leaves the live set when its last Report ages out."
             }
           ]
         },

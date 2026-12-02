@@ -309,8 +309,19 @@ func TouchCopy(ctx context.Context, db store.DBTX, copyID, streamID string, serv
 	return nil
 }
 
-// ForgetCopy removes copy from the live set when its row belongs to streamID. Production code does not use it
-// any more (a copy leaves the live set LiveCopyMaxAge after its last Report); tests use it to clean up.
+// LeaveCopy removes copy from the live set at once. koinon-api calls it for the last Report of a copy that
+// stops cleanly (ReportRequest.leaving), so no gated start waits up to LiveCopyMaxAge for an ack that never
+// comes. Report touches the row with an empty stream id, so this is ForgetCopy for that id. A copy that
+// crashes sends no leaving Report and leaves the live set LiveCopyMaxAge after its last Report.
+func LeaveCopy(ctx context.Context, db store.DBTX, copyID string) error {
+	if copyID == "" {
+		return errors.New("staterev: leave without a copy id")
+	}
+	return ForgetCopy(ctx, db, copyID, "")
+}
+
+// ForgetCopy removes copy from the live set when its row belongs to streamID (LeaveCopy for a row that
+// Report touched; tests use it to clean up).
 func ForgetCopy(ctx context.Context, db store.DBTX, copyID, streamID string) error {
 	if err := store.New(db).DeleteGatewayStateCopy(ctx, store.DeleteGatewayStateCopyParams{CopyID: copyID, StreamID: streamID}); err != nil {
 		return fmt.Errorf("staterev: forget copy: %w", err)

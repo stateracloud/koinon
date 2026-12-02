@@ -212,6 +212,32 @@ var _ = Describe("the gateway State stream", Ordered, func() {
 		Expect(live(gwv1.Half_HALF_MODEL)).To(BeEmpty())
 	})
 
+	It("drops a copy from the live set at once when its last Report says leaving (#1610)", func(ctx SpecContext) {
+		rev := publish(ctx, "one")
+		_, c, _ := serve(stateserver.Config{PollInterval: time.Hour})
+		live := func() []string {
+			ids, err := staterev.LiveCopies(ctx, pool, 0, gwv1.Half_HALF_MCP)
+			Expect(err).NotTo(HaveOccurred())
+			return ids
+		}
+		for _, id := range []string{"copy-leaving", "copy-staying"} {
+			_, err := c.Report(ctx, &gwv1.ReportRequest{CopyId: id, ServesMcp: true})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(live()).To(Equal([]string{"copy-leaving", "copy-staying"}))
+
+		resp, err := c.Report(ctx, &gwv1.ReportRequest{
+			CopyId: "copy-leaving", ServesMcp: true, Leaving: true,
+			Applied: []*gwv1.HalfApplied{{Half: gwv1.Half_HALF_MCP, Revision: rev}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.GetLatestRevision()).To(BeZero(), "a leaving copy gets no revision: it serves nothing more")
+		Expect(live()).To(Equal([]string{"copy-staying"}), "not after LiveCopyMaxAge: gated starts must not wait for it")
+		var acks int
+		Expect(pool.QueryRow(ctx, "SELECT count(*) FROM gateway_state_acks WHERE copy_id = 'copy-leaving'").Scan(&acks)).To(Succeed())
+		Expect(acks).To(BeZero(), "a leaving Report stores no ack")
+	})
+
 	Context("Report", func() {
 		report := func(c gatewayv1alpha1connect.GatewayStateServiceClient, ctx context.Context, id string, applied ...*gwv1.HalfApplied) (*gwv1.ReportResponse, error) {
 			return c.Report(ctx, &gwv1.ReportRequest{CopyId: id, Applied: applied, ServesMcp: true})

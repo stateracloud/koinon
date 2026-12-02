@@ -287,7 +287,11 @@ type ReportRequest struct {
 	// applied none is left out. Each entry is stored as an ack.
 	Applied []*HalfApplied `protobuf:"bytes,2,rep,name=applied,proto3" json:"applied,omitempty"`
 	// serves_mcp says whether the copy serves the MCP half, so the reconciler waits for its MCP ack.
-	ServesMcp     bool `protobuf:"varint,3,opt,name=serves_mcp,json=servesMcp,proto3" json:"serves_mcp,omitempty"`
+	ServesMcp bool `protobuf:"varint,3,opt,name=serves_mcp,json=servesMcp,proto3" json:"serves_mcp,omitempty"`
+	// leaving is true on the last Report of a copy that stops cleanly (a rollout or a scale-down). The server
+	// removes the copy from the live set at once and stores no ack, so no gated start waits for this copy.
+	// A copy that crashes sends no such Report and leaves the live set when its last Report ages out.
+	Leaving       bool `protobuf:"varint,4,opt,name=leaving,proto3" json:"leaving,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -339,6 +343,13 @@ func (x *ReportRequest) GetApplied() []*HalfApplied {
 func (x *ReportRequest) GetServesMcp() bool {
 	if x != nil {
 		return x.ServesMcp
+	}
+	return false
+}
+
+func (x *ReportRequest) GetLeaving() bool {
+	if x != nil {
+		return x.Leaving
 	}
 	return false
 }
@@ -2131,12 +2142,13 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x13AckRevisionResponse\"\\\n" +
 	"\vHalfApplied\x121\n" +
 	"\x04half\x18\x01 \x01(\x0e2\x1d.koinon.gateway.v1alpha1.HalfR\x04half\x12\x1a\n" +
-	"\brevision\x18\x02 \x01(\x03R\brevision\"\x87\x01\n" +
+	"\brevision\x18\x02 \x01(\x03R\brevision\"\xa1\x01\n" +
 	"\rReportRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\tR\x06copyId\x12>\n" +
 	"\aapplied\x18\x02 \x03(\v2$.koinon.gateway.v1alpha1.HalfAppliedR\aapplied\x12\x1d\n" +
 	"\n" +
-	"serves_mcp\x18\x03 \x01(\bR\tservesMcp\"Z\n" +
+	"serves_mcp\x18\x03 \x01(\bR\tservesMcp\x12\x18\n" +
+	"\aleaving\x18\x04 \x01(\bR\aleaving\"Z\n" +
 	"\x0eReportResponse\x12'\n" +
 	"\x0flatest_revision\x18\x01 \x01(\x03R\x0elatestRevision\x12\x1f\n" +
 	"\vacks_stored\x18\x02 \x01(\bR\n" +

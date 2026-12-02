@@ -50,6 +50,13 @@ installs that do not use Substrate. Two facts end that.
    `Report` (`staterev.LiveCopyMaxAge`). The State stream stays, only to push a revision fast: it has no meaning for
    the live set or for readiness.
 
+   **A copy that stops cleanly leaves the live set at once.** When the run context of a copy ends (a rollout or a
+   scale-down), the copy makes one last `Report` with `leaving = true`, bounded by 1 s
+   (`stateclient.DefaultLeaveTimeout`). koinon-api deletes the live row of the copy (`staterev.LeaveCopy`) and
+   stores no ack. Without this, a gated start (`key_acked`, `forge_served`, the MCP probe) can wait up to 10 s for an
+   ack that never comes. If the last `Report` fails, shutdown is at most 1 s longer, and the copy leaves the live set
+   10 s after its last `Report`, as a crashed copy does.
+
    **Readiness of a copy: a freshness lease.** "Current" is a comparison of versions, and time only measures the age
    of the last proof. When a `Report` answers a revision that the copy has applied for every half that it serves,
    the copy sets `confirmedAt` to the time that it SENT that request (its own monotonic clock). `/readyz` is ready
@@ -59,6 +66,11 @@ installs that do not use Substrate. Two facts end that.
    A copy in restore hold (ADR 0107) refuses every call and is always ready. The design follows the node leases of
    Kubernetes (the replica renews, the age of the renewal decides) and the durations of client-go leader election
    (each side measures with its own clock).
+   - This replaces the rule of ADR 0097 "A copy that cannot apply a State revision turns unready, and the prober
+     keeps its interval" (`stateclient.Client.Stale`, `DefaultStaleAfter`, 2 minutes); both are deleted. **The new
+     cost: a revision that every copy fails to apply removes all endpoints after `S` (10 s), not after 2 minutes.**
+     The reason is the same as in ADR 0097: the other choice is to serve revoked keys while the config stays bad.
+     The failure shows in the log and in `koinon_gateway_state_revisions_applied_total{result="failed"}`.
    - A `Report` that fails or times out (2 s) renews nothing. A healthy copy rides out three failed `Report` calls.
    - A stored ack is not a condition. If only the ack write fails, the answer says `acks_stored = false` and the copy
      stays ready; the next `Report` sends the ack again.

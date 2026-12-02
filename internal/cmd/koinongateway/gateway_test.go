@@ -159,6 +159,8 @@ func (s *memStore) Report(_ context.Context, _ string, _ bool, applied map[gwv1.
 	return s.cur.GetRevision(), true, nil
 }
 
+func (s *memStore) Leave(context.Context, string) error { return nil }
+
 func (s *memStore) acked() []int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()

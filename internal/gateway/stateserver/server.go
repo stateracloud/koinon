@@ -68,6 +68,9 @@ type Store interface {
 	// none), read after the writes (staterev.Report). acksStored is false when an ack names a revision
 	// that is not stored.
 	Report(ctx context.Context, copyID string, servesMCP bool, applied map[gwv1.Half]int64) (latest int64, acksStored bool, err error)
+	// Leave removes the copy from the live set at once: the last Report of a copy that stops cleanly
+	// (ReportRequest.leaving, staterev.LeaveCopy).
+	Leave(ctx context.Context, copyID string) error
 }
 
 // PGDB is what the Postgres store needs of the pool: queries and transactions.
@@ -96,6 +99,10 @@ func (s pgStore) Ack(ctx context.Context, copyID string, revision int64, half gw
 
 func (s pgStore) Report(ctx context.Context, copyID string, servesMCP bool, applied map[gwv1.Half]int64) (int64, bool, error) {
 	return staterev.Report(ctx, s.db, copyID, servesMCP, applied)
+}
+
+func (s pgStore) Leave(ctx context.Context, copyID string) error {
+	return staterev.LeaveCopy(ctx, s.db, copyID)
 }
 
 // PoolNotify returns a Config.Notify that LISTENs on the publish channel over a connection taken out
@@ -370,6 +377,17 @@ func (h rpcHandler) Report(ctx context.Context, req *gwv1.ReportRequest) (*gwv1.
 	}
 	ctx, cancel := context.WithTimeout(ctx, ReportTimeout)
 	defer cancel()
+	if req.GetLeaving() {
+		// A copy that stops cleanly leaves the live set at once, so no gated start waits up to
+		// staterev.LiveCopyMaxAge for its ack. Its acks are not stored: it serves nothing more.
+		if err := s.cfg.Store.Leave(ctx, req.GetCopyId()); err != nil {
+			s.cfg.Metrics.Reports.WithLabelValues(resultError).Inc()
+			s.log.Error("removing a leaving gateway copy failed", "err", err)
+			return nil, connect.NewError(connect.CodeInternal, "internal error")
+		}
+		s.cfg.Metrics.Reports.WithLabelValues(resultOK).Inc()
+		return &gwv1.ReportResponse{}, nil
+	}
 	latest, stored, err := s.cfg.Store.Report(ctx, req.GetCopyId(), req.GetServesMcp(), applied)
 	if err != nil {
 		// The server cannot vouch for the newest revision: the copy gets an error and its lease runs on.

@@ -2913,6 +2913,7 @@ RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decis
 | copy_id | 1 | `string` | singular |  | copy_id is the id of StreamStateRequest. |
 | applied | 2 | `koinon.gateway.v1alpha1.HalfApplied` | repeated |  | applied lists the halves that applied a revision, each with its newest applied revision. A half that applied none is left out. Each entry is stored as an ack. |
 | serves_mcp | 3 | `bool` | singular |  | serves_mcp says whether the copy serves the MCP half, so the reconciler waits for its MCP ack. |
+| leaving | 4 | `bool` | singular |  | leaving is true on the last Report of a copy that stops cleanly (a rollout or a scale-down). The server removes the copy from the live set at once and stores no ack, so no gated start waits for this copy. A copy that crashes sends no such Report and leaves the live set when its last Report ages out. |
 
 ### Message ReportResponse
 
