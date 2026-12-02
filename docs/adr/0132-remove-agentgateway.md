@@ -94,6 +94,12 @@ order of a start:
 The first model request is logged by koinon-gateway as a request, not as a phase. A copy that lags is logged
 once for each half when it starts to lag and once when it is served again in that half.
 
+The table has 7 of the 16 places that #1610 asks for, from task create to the first model request. These are
+not logged yet: the agentd spans of a start (from the claim of the run to the start of the harness and to its
+first model request), the time from task create to the create of its run, the receipt, apply and ack of a State
+revision in each koinon-gateway copy, and the settle of a new key file as a phase apart from `model_served` and
+`forge_served`. A later slice of #1610 adds them, and until then the phase table does not attribute all of the time.
+
 ### Phase table (kind e2e, 2026-12-01)
 
 The quickstart e2e on kind (gVisor class), read from the database after the run. Times are from task create.
