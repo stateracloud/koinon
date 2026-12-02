@@ -32,7 +32,6 @@ const dbSecretPassword = "koinon_test_not-a-real-password"
 // wholeSecretKeys are the keys of a Secret that a pod mounts as a whole directory (no items),
 // by volume name: the chart documents them in values.yaml.
 var wholeSecretKeys = map[string][]string{
-	"otlp-token":        {"token"},
 	"otlp-traces-token": {"token"},
 }
 

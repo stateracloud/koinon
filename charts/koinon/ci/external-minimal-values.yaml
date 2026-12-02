@@ -15,7 +15,7 @@ networkPolicy:
 # Secret fence, issue #604; the gateway key guard; the Substrate worker policies, pool and namespace). The
 # only cluster-scoped objects left are the ones it needs, and hack/chart-check.d/59-external-minimal-scope.sh
 # fails on any other: the ClusterRoles and ClusterRoleBindings of platform-recovery, preflight,
-# the Substrate provisioner, and the platform-recovery
+# the Substrate provisioner, koinon-api's TokenReview (issue 1623: it checks the gateway pods' tokens), and the platform-recovery
 # ValidatingAdmissionPolicy and its binding.
 secrets:
   reconcilerFence:

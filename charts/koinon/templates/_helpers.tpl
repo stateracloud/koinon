@@ -466,10 +466,14 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 # The provider echo check (rc.6) sends one request through the gateway's model listener.
 - name: KOINON_GATEWAY_URL
   value: {{ include "koinon.modelGatewayURL" . | quote }}
-# Every request to the internal OTLP listener needs a bearer token: /v1/logs the gateway's (first directory),
-# /v1/traces the one only koinon-agentd holds (second directory); neither admits the other's path.
-- name: KOINON_OTLP_TOKEN_DIR
-  value: {{ include "koinon.otlpTokenDir" . | quote }}
+# Every request to the internal OTLP listener needs a bearer token. The gateway paths (State service, usage, approvals,
+# environment routes) take the projected ServiceAccount token of a gateway pod: TokenReview checks it for this audience,
+# the token must be bound to the pod, and only the gateway ServiceAccounts pass (issue 1623). /v1/traces takes the token
+# that only koinon-agentd holds; neither admits the other's path.
+- name: KOINON_GATEWAY_TOKEN_AUDIENCE
+  value: {{ .Values.api.gatewayTokenAudience | quote }}
+- name: KOINON_GATEWAY_SERVICE_ACCOUNTS
+  value: {{ include "koinon.gatewayServiceAccounts" . | quote }}
 - name: KOINON_OTLP_TRACES_TOKEN_DIR
   value: {{ include "koinon.otlpTracesTokenDir" . | quote }}
 - name: KOINON_KEK_ACTIVE_PERIOD
@@ -528,7 +532,6 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 {{- end }}
 
 {{- define "koinon.apiSecretVolumeMounts" -}}
-{{ include "koinon.otlpTokenVolumeMount" . }}
 {{ include "koinon.otlpTracesTokenVolumeMount" . }}
 {{- if .Values.bootstrapAdmin.enabled }}
 - name: bootstrap-admin
@@ -543,7 +546,6 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 {{- end }}
 
 {{- define "koinon.apiSecretVolumes" -}}
-{{ include "koinon.otlpTokenVolume" . }}
 {{ include "koinon.otlpTracesTokenVolume" . }}
 {{- if .Values.bootstrapAdmin.enabled }}
 - name: bootstrap-admin
@@ -954,9 +956,6 @@ koinon.ensureSecrets. Roles and the bootstrap admin that come from an existing S
 {{- if and .Values.bootstrapAdmin.enabled (not .Values.bootstrapAdmin.existingSecret) -}}
 {{- $specs = append $specs (dict "name" (include "koinon.bootstrapSecretName" .) "type" "Opaque" "username" .Values.bootstrapAdmin.username "labels" (fromYaml (include "koinon.generatedLabels" (list . "api")))) -}}
 {{- end -}}
-{{- if not .Values.api.otlpToken.existingSecret -}}
-{{- $specs = append $specs (dict "name" (include "koinon.otlpTokenName" .) "type" "Opaque" "kind" "bearer-token" "labels" (fromYaml (include "koinon.generatedLabels" (list . "api")))) -}}
-{{- end -}}
 {{- if not .Values.api.otlpTracesToken.existingSecret -}}
 {{- $specs = append $specs (dict "name" (include "koinon.otlpTracesTokenName" .) "type" "Opaque" "kind" "bearer-token" "labels" (fromYaml (include "koinon.generatedLabels" (list . "api")))) -}}
 {{- end -}}
@@ -995,41 +994,42 @@ the pod), but it is a Secret so that it is not rendered into a manifest or a Con
 {{- end }}
 
 {{/*
-The Secret with the bearer token of koinon-api's internal OTLP listener for /v1/logs (ADR 0074, old issue 52):
-key "token", plus "previous" during a rotation. koinon-api mounts it; the gateway pods mount it too (the State stream). koinon-agentd does NOT mount it (issue 55):
-agentd's token for /v1/traces is the separate Secret below, so neither token admits the other's path.
-Never mounted into a sandbox.
+The gateway pods' token for koinon-api's internal OTLP listener (issue 1623, ADR 0132 amendment of 2026-12-02): a
+projected ServiceAccount token of the pod itself, for the audience api.gatewayTokenAudience. The kubelet binds it to the
+pod (its name and UID) and refreshes the file in place; it expires after 3600 s, as the provisioner's token does. koinon-api
+checks it with TokenReview and binds each copy id to the pod UID. There is no shared secret: a Secret holds no token of
+the gateway, and nothing but the gateway pods mounts this volume.
 */}}
-{{- define "koinon.otlpTokenName" -}}
-{{- .Values.api.otlpToken.existingSecret | default (include "koinon.componentName" (list . "otlp-token")) }}
-{{- end }}
+{{- define "koinon.gatewayTokenDir" -}}/var/run/koinon/api{{- end }}
 
-{{/* Where the OTLP token Secret is mounted (a directory, not subPath, so a rotation reaches the pod). */}}
-{{- define "koinon.otlpTokenDir" -}}/secrets/otlp{{- end }}
-
-{{- define "koinon.otlpTokenVolumeMount" -}}
-- name: otlp-token
-  mountPath: {{ include "koinon.otlpTokenDir" . }}
+{{- define "koinon.gatewayTokenVolumeMount" -}}
+- name: api-token
+  mountPath: {{ include "koinon.gatewayTokenDir" . }}
   readOnly: true
 {{- end }}
 
-{{- define "koinon.otlpTokenVolume" -}}
-- name: otlp-token
-  secret:
-    secretName: {{ include "koinon.otlpTokenName" . }}
-    # The keys are the files: token, and previous while a rotation is under way.
-    defaultMode: 0440
+{{- define "koinon.gatewayTokenVolume" -}}
+- name: api-token
+  projected:
+    sources:
+      - serviceAccountToken:
+          audience: {{ .Values.api.gatewayTokenAudience | quote }}
+          expirationSeconds: 3600
+          path: token
+{{- end }}
+
+{{/* The usernames TokenReview returns for the two gateway ServiceAccounts (comma separated): koinon-api accepts no other. */}}
+{{- define "koinon.gatewayServiceAccounts" -}}
+{{- $ns := .Release.Namespace -}}
+{{- printf "system:serviceaccount:%s:%s,system:serviceaccount:%s:%s" $ns (include "koinon.componentName" (list . "mcp-gateway")) $ns (include "koinon.componentName" (list . "model-gateway")) -}}
 {{- end }}
 
 {{/*
 The Secret with the bearer token for /v1/traces on the same listener (issue 55): key "token", plus "previous"
 during a rotation, the same design as the one above. Only koinon-agentd (the sender) and koinon-api (the checker)
-mount it; the gateway and the sandboxes never do, so a holder of the gateway's token cannot post spans into a run.
+mount it; the gateway and the sandboxes never do, and the gateway's projected token is not accepted on /v1/traces.
 */}}
 {{- define "koinon.otlpTracesTokenName" -}}
-{{- if and .Values.api.otlpToken.existingSecret (eq .Values.api.otlpToken.existingSecret .Values.api.otlpTracesToken.existingSecret) }}
-{{- fail "api.otlpToken.existingSecret and api.otlpTracesToken.existingSecret name the same Secret: /v1/traces needs a token of its own (issue 55)" }}
-{{- end }}
 {{- .Values.api.otlpTracesToken.existingSecret | default (include "koinon.componentName" (list . "otlp-traces-token")) }}
 {{- end }}
 

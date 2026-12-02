@@ -87,7 +87,7 @@ lacks "external mode renders no URL ConfigMap" 'kind: ConfigMap' "${mcp[@]}" "${
 if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" "${ext[@]}" --set postgres.external.keys.mcpgateway= >/dev/null 2>&1; then
   fail "external mode renders with an empty postgres.external.keys.mcpgateway"
 fi
-has "koinon-gateway reads the State stream token from the OTLP token Secret" '--state-token-file=/secrets/otlp/token$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway reads the State stream token from its projected pod token" '--state-token-file=/var/run/koinon/api/token$' "${mcp[@]}" "${mcp_only[@]}"
 lacks "koinon-gateway has no RBAC" 'name: koinon-mcp-gateway$' "${mcp[@]}" --show-only templates/rbac.yaml
 has "koinon-gateway runs non-root with a read-only root" 'readOnlyRootFilesystem: true$' "${mcp[@]}" "${mcp_only[@]}"
 

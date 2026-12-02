@@ -6,17 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
-
-	authnv1 "k8s.io/api/authentication/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 
 	"github.com/stateracloud/koinon/internal/execution"
 )
@@ -182,31 +177,4 @@ func (s *Server) ensure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-}
-
-// TokenReviewer authenticates a ServiceAccount token with the Kubernetes TokenReview API, for one audience.
-// The provisioner's ServiceAccount needs the right to create a TokenReview (a ClusterRole in the chart).
-type TokenReviewer struct {
-	Kube     kubernetes.Interface
-	Audience string
-}
-
-// Authenticate implements [Authenticator].
-func (t TokenReviewer) Authenticate(ctx context.Context, token string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	got, err := t.Kube.AuthenticationV1().TokenReviews().Create(ctx, &authnv1.TokenReview{
-		Spec: authnv1.TokenReviewSpec{Token: token, Audiences: []string{t.Audience}},
-	}, metav1.CreateOptions{})
-	if err != nil {
-		return "", fmt.Errorf("token review: %w", err)
-	}
-	if !got.Status.Authenticated {
-		return "", errors.New("token review: not authenticated")
-	}
-	// A reviewer that ignores Spec.Audiences returns none: then the token is not for this audience.
-	if !slices.Contains(got.Status.Audiences, t.Audience) {
-		return "", errors.New("token review: the token is not for this audience")
-	}
-	return got.Status.User.Username, nil
 }

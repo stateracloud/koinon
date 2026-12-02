@@ -17,6 +17,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
 	"github.com/stateracloud/koinon/internal/substrateauthz"
+	"github.com/stateracloud/koinon/internal/tokenreview"
 )
 
 // provisionConfig is the setting of "koinon-reconciler provision" (ADR 0128).
@@ -111,7 +112,7 @@ func provision(ctx context.Context, c provisionConfig) error {
 	srv := &substrateauthz.Server{
 		Ensurer: prov,
 		Cleaner: prov,
-		Auth:    substrateauthz.TokenReviewer{Kube: kube, Audience: c.audience},
+		Auth:    tokenreview.Reviewer{Kube: kube, Audience: c.audience},
 		Callers: c.callers,
 		Log:     log,
 	}

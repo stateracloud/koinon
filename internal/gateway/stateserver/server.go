@@ -6,10 +6,10 @@
 // renews its live row and returns the newest revision, so the copy can prove that it is current (ADR 0132
 // decision 6). The stream only pushes revisions fast.
 //
-// The service is not part of the session-authenticated API. It mounts on the internal listener that
-// already carries the gateway's bearer token (internal/otlpauth), so the only caller that can reach
-// it is a holder of the gateway's token; Config.Auth is required, and a Server without it does not
-// start. Nothing here gates anything yet: acks are recorded, and the reconciler still pushes state
+// The service is not part of the session-authenticated API. It mounts on the internal listener whose gateway
+// paths take only the projected ServiceAccount token of a gateway pod (internal/gateway/podauth, issue 1623);
+// Config.Auth is required, and a Server without it does not start. Each RPC also binds its copy_id to the pod
+// of the token (podauth.BindCopy): a token for pod A cannot report, acknowledge or stream as a copy of pod B. Nothing here gates anything yet: acks are recorded, and the reconciler still pushes state
 // with Apply (slice 4 moves the gate).
 //
 // The server does not depend on LISTEN/NOTIFY. One loop reads the newest revision at a fixed
@@ -34,6 +34,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1/gatewayv1alpha1connect"
@@ -132,8 +133,9 @@ func PoolNotify(pool *pgxpool.Pool) func(ctx context.Context, wake func()) error
 // Config configures a Server.
 type Config struct {
 	Store Store
-	// Auth wraps the service's HTTP handler and must refuse every caller that is not a gateway copy
-	// (koinon-api passes the bearer-token check of internal/otlpauth). Required.
+	// Auth wraps the service's HTTP handler and must refuse every caller that is not a gateway pod and put the
+	// pod's identity in the request context (koinon-api passes podauth.Middleware). Without that identity every
+	// RPC is refused. Required.
 	Auth func(http.Handler) http.Handler
 	// Notify, when set, blocks and calls wake for each publish notification; it returns on any error
 	// and is retried. Nil disables notifications: the poll alone drives the stream.
@@ -286,10 +288,25 @@ func validCopyID(id string) error {
 	return nil
 }
 
+// bindCopy refuses a copy id that does not belong to the pod whose token authenticated the call (issue 1623).
+func bindCopy(ctx context.Context, id string) error {
+	switch err := podauth.BindCopy(ctx, id); {
+	case err == nil:
+		return nil
+	case errors.Is(err, podauth.ErrNoIdentity):
+		return connect.NewError(connect.CodeUnauthenticated, "the call carries no gateway pod identity")
+	default:
+		return connect.NewError(connect.CodePermissionDenied, "copy_id does not belong to the calling pod")
+	}
+}
+
 func (h rpcHandler) StreamState(ctx context.Context, req *gwv1.StreamStateRequest, stream gatewayv1alpha1connect.GatewayStateServiceStreamStateServerStream) error {
 	s := h.s
 	if err := validCopyID(req.GetCopyId()); err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	if err := bindCopy(ctx, req.GetCopyId()); err != nil {
+		return err
 	}
 	// The newest revision at connect is read from the table, not from the cache: "newest at connect"
 	// must not wait for the next poll.
@@ -336,6 +353,10 @@ func (h rpcHandler) AckRevision(ctx context.Context, req *gwv1.AckRevisionReques
 	if err := validCopyID(req.GetCopyId()); err != nil {
 		return nil, reject(err.Error())
 	}
+	if err := bindCopy(ctx, req.GetCopyId()); err != nil {
+		s.cfg.Metrics.Acks.WithLabelValues(half, resultRejected).Inc()
+		return nil, err
+	}
 	if req.GetHalf() != gwv1.Half_HALF_MODEL && req.GetHalf() != gwv1.Half_HALF_MCP {
 		return nil, reject("half must be HALF_MODEL or HALF_MCP")
 	}
@@ -364,6 +385,10 @@ func (h rpcHandler) Report(ctx context.Context, req *gwv1.ReportRequest) (*gwv1.
 	}
 	if err := validCopyID(req.GetCopyId()); err != nil {
 		return nil, reject(err.Error())
+	}
+	if err := bindCopy(ctx, req.GetCopyId()); err != nil {
+		s.cfg.Metrics.Reports.WithLabelValues(resultRejected).Inc()
+		return nil, err
 	}
 	applied := map[gwv1.Half]int64{}
 	for _, a := range req.GetApplied() {

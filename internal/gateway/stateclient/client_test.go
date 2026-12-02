@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
@@ -32,6 +33,12 @@ func TestStateClient(t *testing.T) {
 }
 
 const token = "koinon_test_not-a-real-token-gateway-0001"
+
+// podUID is the pod of the fake token. A copy id is "<pod UID>-<16 hex>" (podauth.BindCopy, issue 1623).
+const (
+	podUID   = "00000000-0000-4000-8000-00000000000a"
+	copyTest = podUID + "-0000000000000001"
+)
 
 // memStore is an in-memory stateserver.Store.
 type memStore struct {
@@ -234,7 +241,8 @@ var _ = Describe("the gateway State client", func() {
 						w.WriteHeader(http.StatusUnauthorized)
 						return
 					}
-					next.ServeHTTP(w, r)
+					// What podauth.Middleware does after TokenReview: the call is the pod podUID.
+					next.ServeHTTP(w, r.WithContext(podauth.WithIdentity(r.Context(), podauth.Identity{PodUID: podUID})))
 				})
 			},
 		})
@@ -252,7 +260,7 @@ var _ = Describe("the gateway State client", func() {
 
 	run := func(m *stateclient.Metrics) {
 		c, err := stateclient.New(stateclient.Config{
-			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
+			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: copyTest,
 			Model: model, MCP: mcp, Egress: egress, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond, Metrics: m,
 			ReportInterval: 20 * time.Millisecond,
 		})
@@ -267,7 +275,7 @@ var _ = Describe("the gateway State client", func() {
 	// runClient starts a client like run does, with tune applied to its config, and returns it.
 	runClient := func(tune func(*stateclient.Config)) *stateclient.Client {
 		cfg := stateclient.Config{
-			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
+			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: copyTest,
 			Model: model, MCP: mcp, Egress: egress, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
 			ReportInterval: 20 * time.Millisecond,
 		}
@@ -285,7 +293,7 @@ var _ = Describe("the gateway State client", func() {
 	acked := func(rev int64, h gwv1.Half) func() bool {
 		return func() bool {
 			for _, a := range st.ackList() {
-				if a.rev == rev && a.half == h && a.copyID == "copy-test-1" {
+				if a.rev == rev && a.half == h && a.copyID == copyTest {
 					return true
 				}
 			}
@@ -533,7 +541,7 @@ var _ = Describe("the gateway State client", func() {
 		ts.Close()
 		m := stateclient.NewMetrics(nil)
 		c, err := stateclient.New(stateclient.Config{
-			URL: url, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
+			URL: url, Token: func() (string, error) { return token, nil }, CopyID: copyTest,
 			MCP: mcp, MinBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond, Metrics: m,
 		})
 		Expect(err).NotTo(HaveOccurred())

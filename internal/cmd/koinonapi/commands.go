@@ -74,8 +74,11 @@ func newServeCommand(v *viper.Viper) *cobra.Command {
 		PreRunE: func(*cobra.Command, []string) error {
 			// Only the server opens the OTLP receiver; "migrate" (the chart's migrate Job, which
 			// mounts no token) must not need its token.
-			if c.otlpAddr != "" && c.otlpTokenDir == "" {
-				return errors.New("--otlp-token-dir is required with --otlp-addr: the OTLP receiver never runs without its bearer token (pass --otlp-addr= to turn the receiver off)")
+			if c.otlpAddr != "" && c.gatewayTokenAudience == "" {
+				return errors.New("--gateway-token-audience is required with --otlp-addr: the gateway paths of the OTLP receiver take only the projected token of a gateway pod (pass --otlp-addr= to turn the receiver off)")
+			}
+			if c.otlpAddr != "" && len(splitList(c.gatewayServiceAccounts)) == 0 {
+				return errors.New("--gateway-service-accounts is required with --otlp-addr: it names the ServiceAccounts of the koinon-gateway Deployments (pass --otlp-addr= to turn the receiver off)")
 			}
 			if c.otlpAddr != "" && c.otlpTracesTokenDir == "" {
 				return errors.New("--otlp-traces-token-dir is required with --otlp-addr: /v1/traces has its own bearer token, held only by koinon-agentd (pass --otlp-addr= to turn the receiver off)")

@@ -82,7 +82,7 @@ type config struct {
 
 	stateURL       string
 	stateTokenFile string
-	podName        string
+	podUID         string
 	// databaseURLFile holds the connection string of the gateway's own database login (role
 	// migrations.GatewayRole). Empty: no guard, so org targets are not served (fail closed).
 	databaseURLFile string
@@ -127,7 +127,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.stateURL, "state-url", "",
 		"base URL of koinon-api's internal listener that serves the gateway State stream (for example http://koinon-api.koinon.svc:4318)")
 	fs.StringVar(&c.stateTokenFile, "state-token-file", "",
-		"file with the gateway's bearer token for that listener (the OTLP token Secret, key token, mounted read-only); read on every request, so a rotation needs no restart")
+		"file with the projected ServiceAccount token of this pod for that listener (audience of koinon-api; the kubelet refreshes it in place); read on every request, so a refreshed token needs no restart")
 	fs.StringVar(&c.databaseURLFile, "database-url-file", "",
 		"file with the Postgres connection string of the gateway's own login (a member of the role "+migrations.GatewayRole+"). "+
 			"With it the leak guard runs in the process and org MCP targets are served; without it the gateway serves platform targets only")
@@ -136,7 +136,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 			"it is not ready while a row needs a key it cannot unwrap. The key-wrapping flags (--kek-backend and the --openbao-* or --awskms-* flags) name the gateway's own wrapping key")
 	c.wrapping.Flags(fs)
 	restorehold.Flag(fs, &c.restoreHold)
-	fs.StringVar(&c.podName, "pod-name", "", "base of this process's copy id on the State stream (the pod name); a random boot nonce is appended")
+	fs.StringVar(&c.podUID, "pod-uid", "", "UID of this pod (the downward API field metadata.uid): the base of this process's copy id on the State stream, to which a random boot nonce is appended; koinon-api accepts a copy id only for the pod whose token sends it")
 	fs.StringVar(&c.egressAddr, "egress-addr", "",
 		"address of the egress listener that serves the forge and registry routes at "+egress.PathPrefix+"<host>[:port]/<path>; empty disables it")
 	fs.StringVar(&c.actorJWTIssuer, "actor-jwt-issuer", "",
@@ -163,6 +163,9 @@ const defaultDrain = mcpgateway.MinDrain + 30*time.Second
 func (c *config) validate() error {
 	if c.stateURL == "" || c.stateTokenFile == "" {
 		return errors.New("--state-url and --state-token-file are required: the gateway has no config without the State stream")
+	}
+	if c.podUID == "" {
+		return errors.New("--pod-uid is required (the chart passes the pod UID from the downward API as POD_UID): koinon-api binds each copy id to the UID of the pod whose token calls it")
 	}
 	u, err := url.Parse(c.stateURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" {
@@ -232,7 +235,7 @@ func NewRootCommand() *cobra.Command {
 	cli.AllowEnv(cmd, "KOINON_MEMORY_LIMIT_BYTES")
 	c.flags(cmd.Flags())
 	cmd.AddCommand(newKeysCommand())
-	cli.EnvAlias(cmd, "pod-name", "POD_NAME")
+	cli.EnvAlias(cmd, "pod-uid", "POD_UID")
 	cli.EnvAlias(cmd, "namespace", "POD_NAMESPACE")
 	for _, n := range []string{"state-url", "state-token-file"} {
 		if err := cmd.MarkFlagRequired(n); err != nil {
@@ -251,7 +254,9 @@ func Main(ctx context.Context, args []string) int {
 }
 
 // readToken reads the bearer token from file, trimmed of the trailing newline.
-func readToken(file string) (string, error) { return readSecretFile(file, "the State stream token") }
+func readToken(file string) (string, error) {
+	return readSecretFile(file, "the pod's ServiceAccount token")
+}
 
 // readSecretFile reads a secret from file, trimmed. An error names the file, never its content.
 func readSecretFile(file, what string) (string, error) {
@@ -383,7 +388,7 @@ func run(ctx context.Context, cfg config) error {
 	if cfg.mcpPath {
 		mcpHalf = gw
 	}
-	copyID, err := stateclient.NewCopyID(cfg.podName)
+	copyID, err := stateclient.NewCopyID(cfg.podUID)
 	if err != nil {
 		return err
 	}
@@ -801,7 +806,7 @@ func startKeyLoader(ctx context.Context, cfg config, pool *pgxpool.Pool, reg pro
 	if err != nil {
 		return nil, fmt.Errorf("the gateway's key-wrapping key: %w", err)
 	}
-	copyID, err := stateclient.NewCopyID(cfg.podName)
+	copyID, err := stateclient.NewCopyID(cfg.podUID)
 	if err != nil {
 		return nil, err
 	}

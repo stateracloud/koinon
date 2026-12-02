@@ -190,6 +190,45 @@ is no longer a phase. The largest phase now is the settle of a new key file (`--
 credentials from files that kubelet copies from a Secret. The 15 s target needs that settle to go. That is
 follow-up work.
 
+## Amendment (2026-12-02, issue #1623): each gateway copy is bound to its pod
+
+**Problem.** All gateway copies shared one bearer token (the OTLP token Secret) for the State service and the other
+gateway paths of koinon-api. A holder of it could `Report` or acknowledge under any `copy_id`, and so make a credential
+look "served" on a copy that does not hold it. After #1610 the acknowledgement decides when an agent starts.
+
+**Decision.**
+
+1. Each koinon-gateway pod sends the projected ServiceAccount token of its own pod. The chart projects it with the
+   audience `api.gatewayTokenAudience` (default `koinon-api`) and `expirationSeconds: 3600`, the value of the
+   provisioner's token. The kubelet refreshes the file in place and the gateway reads it on every request.
+2. koinon-api checks the token with TokenReview, with the verifier that the Substrate provisioner uses
+   (`internal/tokenreview`, moved out of `internal/substrateauthz`; there is one verifier). It accepts only the two
+   gateway ServiceAccounts (`--gateway-service-accounts`) and refuses a token that has no pod binding: TokenReview
+   returns the pod UID in the user extra field `authentication.kubernetes.io/pod-uid` only for a token bound to a pod.
+   The refusal is the `401` of the listener, before any RPC runs.
+3. **`copy_id` is derived from the pod UID, not stored.** A copy id is `<pod UID>-<16 hex characters>`: the pod UID
+   and the boot nonce that a process incarnation already had (`stateclient.NewCopyID`). Every RPC of the State service
+   (`StreamState`, `AckRevision`, `Report`, and so the leave call) refuses a `copy_id` that does not have that form for
+   the pod UID of the token (`PermissionDenied`). The credential fetch of slice 1d of #1610 must call the same check
+   (`podauth.BindCopy`) before it reads a key. The chart passes the pod UID with the downward API (`POD_UID`).
+4. The shared token is removed: the Secret `koinon-otlp-token`, `api.otlpToken`, `--otlp-token-dir` and the gateway
+   mounts are gone. The usage, approval and environment routes on the same listener take the pod token too, so no
+   gateway path keeps a shared secret. `/v1/traces` keeps the token that only koinon-agentd holds; a gateway token is
+   refused there and the agentd token is refused on the gateway paths.
+5. koinon-api's ServiceAccount gets `create` on `tokenreviews` (a ClusterRole, as the provisioner has). A namespace-scoped
+   install (`external-minimal-values.yaml`) now renders that one more cluster-scoped object.
+
+**Why derived and not stored.** The alternative is a table `copy_id -> pod_uid` that is written on first contact and
+checked afterwards. It needs a migration, a race rule for the first contact, and a clean-up rule for dead pods. The
+derived form needs none: a token for pod A can only name copy ids that start with A's UID, so it cannot name one of pod
+B, and the nonce keeps a restarted container from reusing an id. The cost is that the copy id format is now part of the
+contract, and that the binding is not visible in a table. A pod can still make many copy ids of its own; they all
+expire from the live set as before.
+
+**Cost.** One TokenReview for each call to the listener (about one per copy every 2 s for `Report`, plus usage
+records). koinon-api does not cache the answer, so a deleted pod loses access at once. If the API server load shows
+in a measurement, a cache of a few seconds that is keyed by the token hash is the next step.
+
 ## Prior art
 
 Envoy's xDS has the same shape: the control plane sends a versioned resource, the proxy answers with an ACK or a
@@ -200,6 +239,11 @@ Gateway API reports whether a controller accepted a resource in status condition
 the reader confirm. This ADR uses the ack as the signal for work that needs the key. It was a check of about 15
 minutes. A full research pass on ack semantics (a copy that dies after it acked; a slow copy that holds up a new
 agent) is still needed.
+
+The pod binding of the gateway token uses Kubernetes bound ServiceAccount tokens and TokenReview, as the provisioner
+does (ADR 0128); the TokenReview answer carries the pod name and UID of a pod-bound token
+([KEP-4193, bound service account token improvements](https://github.com/kubernetes/enhancements/tree/master/keps/sig-auth/4193-bound-service-account-token-improvements)).
+A full research pass is not done; the decision follows the existing mechanism.
 
 ## Links
 

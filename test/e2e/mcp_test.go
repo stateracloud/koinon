@@ -405,6 +405,26 @@ func secretToken(ctx context.Context, kubectl, name string) string {
 	return string(raw)
 }
 
+// podBoundToken mints a short-lived token of ServiceAccount sa for the audience of koinon-api (the chart's
+// api.gatewayTokenAudience, koinon-api by default). With bound it is bound to a running pod of component, as the
+// kubelet binds the projected token of that pod; without, it is a plain ServiceAccount token. The token is used in
+// this spec only and never stored.
+func podBoundToken(ctx context.Context, kubectl, sa, component string, bound bool) string {
+	GinkgoHelper()
+	args := []string{"-n", "koinon", "create", "token", sa, "--audience", "koinon-api", "--duration", "10m"}
+	if bound {
+		out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "pod", "-l", "app.kubernetes.io/component="+component,
+			"-o", "jsonpath={.items[0].metadata.name} {.items[0].metadata.uid}").Output()
+		Expect(err).NotTo(HaveOccurred())
+		f := strings.Fields(string(out))
+		Expect(f).To(HaveLen(2), "a running pod of "+component)
+		args = append(args, "--bound-object-kind", "Pod", "--bound-object-name", f[0], "--bound-object-uid", f[1])
+	}
+	out, err := exec.CommandContext(ctx, kubectl, args...).Output()
+	Expect(err).NotTo(HaveOccurred())
+	return strings.TrimSpace(string(out))
+}
+
 // mcpPath is the MCP path of this install (ADR 0097 decision 5): koinon-gateway.
 type mcpPath struct {
 	service string

@@ -41,7 +41,7 @@ lacks "model gateway has no database login" 'KOINON_DATABASE|secretKeyRef|postgr
 n=$(render "${model[@]}" "${model_only[@]}" | grep -c 'automountServiceAccountToken: false' || true)
 [ "$n" = 2 ] || fail "model gateway mounts a service account token ($n of 2 places say false)"
 has "model gateway mounts the provider keys read-only" 'mountPath: /secrets/providers$' "${model[@]}" "${model_only[@]}"
-has "model gateway reads the State stream token from the OTLP token Secret" '--state-token-file=/secrets/otlp/token$' "${model[@]}" "${model_only[@]}"
+has "model gateway reads the State stream token from its projected pod token" '--state-token-file=/var/run/koinon/api/token$' "${model[@]}" "${model_only[@]}"
 has "model gateway runs with a read-only root" 'readOnlyRootFilesystem: true$' "${model[@]}" "${model_only[@]}"
 
 # Network: the State listener admits the pods, and the pods have a NetworkPolicy of their own.

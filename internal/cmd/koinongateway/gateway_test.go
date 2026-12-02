@@ -27,6 +27,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
@@ -54,6 +55,7 @@ const (
 	stateURL = "http://koinon-api.koinon.svc:4318"
 	// Obviously fake: the gitleaks rules never match it.
 	fakeStreamToken = "koinon_test_not-a-real-token"
+	fakePodUID      = "00000000-0000-4000-8000-00000000000a"
 	fakeKey         = gateway.KeyPrefix + "koinon_test_not-a-real-key"
 )
 
@@ -65,9 +67,9 @@ var _ = Describe("koinon-gateway's startup", func() {
 	})
 
 	It("starts with the State stream URL and token file, from flags or the environment", func() {
-		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile}, nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID}, nil)).To(Succeed())
 		Expect(checkWithJWT(NewRootCommand(), []string{}, map[string]string{
-			"KOINON_STATE_URL": stateURL, "KOINON_STATE_TOKEN_FILE": tokenFile, "POD_NAME": "koinon-gateway-0",
+			"KOINON_STATE_URL": stateURL, "KOINON_STATE_TOKEN_FILE": tokenFile, "POD_UID": "koinon-gateway-0",
 		})).To(Succeed())
 	})
 
@@ -78,7 +80,7 @@ var _ = Describe("koinon-gateway's startup", func() {
 				args = append(args, "--state-url", stateURL)
 			}
 			if missing != "state-token-file" {
-				args = append(args, "--state-token-file", tokenFile)
+				args = append(args, "--state-token-file", tokenFile, "--pod-uid", fakePodUID)
 			}
 			err := checkWithJWT(NewRootCommand(), args, nil)
 			Expect(err).To(HaveOccurred())
@@ -88,14 +90,14 @@ var _ = Describe("koinon-gateway's startup", func() {
 
 	It("refuses a State URL that is not http(s) with a host, and a drain of no time", func() {
 		for _, bad := range []string{"koinon-api:4318", "ftp://koinon-api", "http://", "http://u:p@koinon-api"} {
-			Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", bad, "--state-token-file", tokenFile}, nil)).NotTo(Succeed(), bad)
+			Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", bad, "--state-token-file", tokenFile, "--pod-uid", fakePodUID}, nil)).NotTo(Succeed(), bad)
 		}
-		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--drain-timeout", "0s"}, nil)).NotTo(Succeed())
-		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--shutdown-delay", "-1s"}, nil)).NotTo(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--drain-timeout", "0s"}, nil)).NotTo(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--shutdown-delay", "-1s"}, nil)).NotTo(Succeed())
 	})
 
 	It("refuses a drain shorter than twice the MCP call timeout, and accepts it on a model-only pod", func() {
-		base := []string{"--state-url", stateURL, "--state-token-file", tokenFile}
+		base := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID}
 		err := checkWithJWT(NewRootCommand(), append(base, "--drain-timeout", "3m"), nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("call timeout twice"))
@@ -108,9 +110,9 @@ var _ = Describe("koinon-gateway's startup", func() {
 	It("takes the guard's database login from --database-url-file, and refuses an empty or missing file before it serves anything", func() {
 		dsn := filepath.Join(GinkgoT().TempDir(), "dsn")
 		Expect(os.WriteFile(dsn, []byte("postgres://koinon_gateway@db.example/koinon\n"), 0o600)).To(Succeed())
-		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--database-url-file", dsn}, nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--database-url-file", dsn}, nil)).To(Succeed())
 		Expect(checkWithJWT(NewRootCommand(), []string{}, map[string]string{
-			"KOINON_STATE_URL": stateURL, "KOINON_STATE_TOKEN_FILE": tokenFile, "KOINON_DATABASE_URL_FILE": dsn,
+			"KOINON_STATE_URL": stateURL, "KOINON_STATE_TOKEN_FILE": tokenFile, "POD_UID": fakePodUID, "KOINON_DATABASE_URL_FILE": dsn,
 		})).To(Succeed())
 		empty := filepath.Join(GinkgoT().TempDir(), "empty")
 		Expect(os.WriteFile(empty, []byte("\n"), 0o600)).To(Succeed())
@@ -202,7 +204,8 @@ var _ = Describe("koinon-gateway, served", func() {
 					http.Error(w, "no", http.StatusUnauthorized)
 					return
 				}
-				next.ServeHTTP(w, r)
+				// What podauth.Middleware does after TokenReview: the call is the pod fakePodUID.
+				next.ServeHTTP(w, r.WithContext(podauth.WithIdentity(r.Context(), podauth.Identity{PodUID: fakePodUID})))
 			})
 		}
 		ss, err := stateserver.New(stateserver.Config{Store: store, Auth: auth, PollInterval: 50 * time.Millisecond})
@@ -218,7 +221,7 @@ var _ = Describe("koinon-gateway, served", func() {
 		cfg := config{
 			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
 			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, mcpPath: true,
-			podName: "koinon-gateway-0", drain: 5 * time.Second, shutdownDelay: 600 * time.Millisecond,
+			podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 600 * time.Millisecond,
 		}
 		ctx, term := context.WithCancel(context.Background())
 		DeferCleanup(term)
@@ -274,7 +277,7 @@ var _ = Describe("koinon-gateway, restore hold", func() {
 		cfg := config{
 			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
 			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, mcpPath: true,
-			restoreHold: true, podName: "koinon-gateway-2", drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
+			restoreHold: true, podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		}
 		ctx, term := context.WithCancel(context.Background())
 		DeferCleanup(term)
@@ -344,7 +347,8 @@ var _ = Describe("koinon-gateway, model path", func() {
 					http.Error(w, "no", http.StatusUnauthorized)
 					return
 				}
-				next.ServeHTTP(w, r)
+				// What podauth.Middleware does after TokenReview: the call is the pod fakePodUID.
+				next.ServeHTTP(w, r.WithContext(podauth.WithIdentity(r.Context(), podauth.Identity{PodUID: fakePodUID})))
 			})
 		}
 		ss, err := stateserver.New(stateserver.Config{Store: store, Auth: auth, PollInterval: 50 * time.Millisecond})
@@ -360,7 +364,7 @@ var _ = Describe("koinon-gateway, model path", func() {
 		cfg := config{
 			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
 			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, modelPath: true, mcpPath: false,
-			podName: "koinon-gateway-1", drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
+			podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		}
 		ctx, term := context.WithCancel(context.Background())
 		DeferCleanup(term)

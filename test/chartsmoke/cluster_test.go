@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -118,6 +119,50 @@ func (c *cluster) Token(ctx context.Context, sa string) string {
 	}, metav1.CreateOptions{})
 	if err != nil {
 		panic(fmt.Sprintf("token for ServiceAccount %s: %v", sa, err))
+	}
+	return tr.Status.Token
+}
+
+// PodUID returns the UID of the Pod object that stands for a running pod of the smoke suite, creating it on first
+// use. The suite runs containers in Docker, so the Pod has no node and never runs; it exists so that the API server
+// can bind a token to it, as the kubelet's projected token is bound to its pod (issue 1623).
+func (c *cluster) PodUID(ctx context.Context, name, sa string) string {
+	if sa == "" {
+		sa = "default"
+	}
+	got, err := c.Admin.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		got, err = c.Admin.CoreV1().Pods(namespace).Create(ctx, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: corev1.PodSpec{
+				ServiceAccountName: sa,
+				Containers:         []corev1.Container{{Name: "stand-in", Image: "registry.invalid/stand-in"}},
+			},
+		}, metav1.CreateOptions{})
+	}
+	if err != nil {
+		panic(fmt.Sprintf("Pod %s as a token's bound object: %v", name, err))
+	}
+	return string(got.UID)
+}
+
+// PodToken is a ServiceAccount token for audience, bound to the Pod object of PodUID, as the kubelet projects it
+// into a pod (a serviceAccountToken source). The API server reports the pod's name and UID in a TokenReview.
+func (c *cluster) PodToken(ctx context.Context, podName, sa, audience string) string {
+	if sa == "" {
+		sa = "default"
+	}
+	uid := c.PodUID(ctx, podName, sa)
+	req := &authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{
+		ExpirationSeconds: new(int64(3600)),
+		BoundObjectRef:    &authenticationv1.BoundObjectReference{Kind: "Pod", APIVersion: "v1", Name: podName, UID: types.UID(uid)},
+	}}
+	if audience != "" {
+		req.Spec.Audiences = []string{audience}
+	}
+	tr, err := c.Admin.CoreV1().ServiceAccounts(namespace).CreateToken(ctx, sa, req, metav1.CreateOptions{})
+	if err != nil {
+		panic(fmt.Sprintf("pod-bound token for ServiceAccount %s, pod %s: %v", sa, podName, err))
 	}
 	return tr.Status.Token
 }

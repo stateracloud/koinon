@@ -438,6 +438,8 @@ func (r *runner) env(ctx context.Context, owner string, ps corev1.PodSpec, c cor
 				set(e.Name, namespace)
 			case "metadata.name":
 				set(e.Name, owner+"-0")
+			case "metadata.uid":
+				set(e.Name, r.cl.PodUID(ctx, owner+"-0", ps.ServiceAccountName))
 			case "spec.serviceAccountName":
 				set(e.Name, ps.ServiceAccountName)
 			case "spec.nodeName":
@@ -585,7 +587,8 @@ func (r *runner) volumes(ctx context.Context, owner string, ps corev1.PodSpec, c
 					if sa == "" {
 						sa = "default"
 					}
-					files[src.ServiceAccountToken.Path] = volumeFile{[]byte(r.cl.Token(ctx, sa)), mode}
+					// Bound to the pod, for the source's audience, as the kubelet projects it (issue 1623).
+					files[src.ServiceAccountToken.Path] = volumeFile{[]byte(r.cl.PodToken(ctx, owner+"-0", sa, src.ServiceAccountToken.Audience)), mode}
 				case src.Secret != nil:
 					sec := r.cl.Secret(ctx, src.Secret.Name)
 					data := map[string][]byte{}
