@@ -15,7 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Issue 1365 (CodeQL alert 54, go/reflected-xss at statusRecorder.Write): no response of the admin API
+// Issue 1365 (CodeQL alerts 54 and 61, go/reflected-xss at statusRecorder.Write): no response of the admin API
 // shows a request value as markup. Each case sends an HTML payload through one place where a request
 // value can reach a response: a path value, a query value, a body that does not decode, an unknown
 // path and a wrong method. A body that echoes the value is JSON with Content-Type application/json,
@@ -66,7 +66,7 @@ var _ = Describe("the admin API and request values in responses (issue 1365)", f
 	)
 })
 
-// The response wrapper is the sink that CodeQL reports. It is the last guard: a handler that writes a body
+// The response wrapper is the last guard (CodeQL alerts 54 and 61 were reported at its Write): a handler that writes a body
 // without a Content-Type cannot make a browser render a request value as HTML.
 var _ = Describe("the response wrapper (issue 1365)", func() {
 	const payload = `<img src=x onerror=alert(1)>`

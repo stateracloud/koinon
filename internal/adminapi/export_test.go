@@ -22,6 +22,6 @@ func Problem(s *Server, err error) (int, Error) { return s.problem(err) }
 // WithStatusRecorder runs h behind the response wrapper of the authenticated handler. Tests only.
 func WithStatusRecorder(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeHTTP(&statusRecorder{ResponseWriter: w, status: http.StatusOK}, r)
+		h.ServeHTTP(newStatusRecorder(w), r)
 	})
 }
