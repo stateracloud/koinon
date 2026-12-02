@@ -19,6 +19,7 @@ import (
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/money"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 var _ = Describe("Publisher and acks", Ordered, func() {
@@ -218,7 +219,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		time.Sleep(1200 * time.Millisecond) // the publisher's transaction began before this, and waits on the lock
 		Expect(holder.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&after)).To(Succeed())
 		Expect(holder.Commit(ctx)).To(Succeed())
-		Eventually(done).WithTimeout(10 * time.Second).Should(Receive(BeNil()))
+		Eventually(done).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(BeNil()))
 		var created time.Time
 		Expect(pool.QueryRow(ctx, "SELECT created_at FROM gateway_state_revisions").Scan(&created)).To(Succeed())
 		Expect(created).To(BeTemporally(">=", after), "stamped after the lock wait, not at the start of the transaction (before %s)", before)
