@@ -89,7 +89,7 @@ the images, the chart's `version` and `appVersion` all come from the tag, withou
    `hack/e2e-dispatch.sh --ref vX.Y.Z-rc.N --suite drill` (it prints `run=<id> url=<url>`; not with `--commit`, and not on a
    branch: the gate matches the run's own commit and ref). The drill takes about half an hour, so the
    release `gate` job first runs `hack/release-drill-wait.sh`: it waits (75 minutes at most) for the tag push's
-   `e2e-kind` run (the tag push, or a drill dispatched on the tag) to finish, and only waits. It never reads a result and cannot make anything pass; the gate
+   `e2e-kind` run (only the run of the tag push: a dispatch on the tag can be any suite and the API does not show which, #1643) to finish, and only waits. It never reads a result and cannot make anything pass; the gate
    then judges the `drill-logs` artifact as above. A wait that runs out ends in the gate's own failure
    ("no green result"), which fails closed. A run that never appears (or an API that never answers) within
    10 minutes fails the wait step itself (exit 1), so the job stops there, unless the job is a re-run or a
