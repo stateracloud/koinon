@@ -4,10 +4,13 @@ package podauth_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
@@ -146,5 +149,86 @@ func TestNestedMiddlewareReviewsOnce(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusOK || rv.n != 1 {
 		t.Errorf("status %d with %d reviews, want 200 with 1", w.Code, rv.n)
+	}
+}
+
+type scripted struct {
+	calls int
+	err   error
+	id    tokenreview.Identity
+}
+
+func (s *scripted) Review(context.Context, string) (tokenreview.Identity, error) {
+	s.calls++
+	return s.id, s.err
+}
+
+func serve(t *testing.T, h http.Handler, tok string) int {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/koinon.gateway.v1alpha1.GatewayStateService/Report", nil)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code
+}
+
+// A review that fails without a verdict is a 503, not a 401, and nothing is cached from it.
+func TestReviewErrorIs503(t *testing.T) {
+	rv := &scripted{err: fmt.Errorf("token review: %w: %w", tokenreview.ErrUnavailable, errors.New("timeout"))}
+	mw, err := podauth.Middleware(podauth.Config{Reviewer: rv, Callers: []string{account}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	for range 2 {
+		if got := serve(t, h, "koinon_test_not-a-real-token-a"); got != http.StatusServiceUnavailable {
+			t.Fatalf("status %d, want 503", got)
+		}
+	}
+	if rv.calls != 2 {
+		t.Errorf("reviews = %d, want 2 (a failure is not cached)", rv.calls)
+	}
+}
+
+// A successful review is reused for the TTL and then checked again.
+func TestReviewCache(t *testing.T) {
+	rv := &scripted{id: tokenreview.Identity{Username: account, PodUID: podA}}
+	now := time.Unix(1_000_000, 0)
+	mw, err := podauth.Middleware(podauth.Config{Reviewer: rv, Callers: []string{account}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	for range 3 {
+		if got := serve(t, h, "koinon_test_not-a-real-token-a"); got != http.StatusOK {
+			t.Fatalf("status %d, want 200", got)
+		}
+	}
+	if rv.calls != 1 {
+		t.Errorf("reviews = %d, want 1", rv.calls)
+	}
+	now = now.Add(time.Minute)
+	rv.err = errors.New("token review: not authenticated")
+	if got := serve(t, h, "koinon_test_not-a-real-token-a"); got != http.StatusUnauthorized {
+		t.Errorf("after the TTL: status %d, want 401", got)
+	}
+}
+
+// The cache never outlives the exp of the token.
+func TestReviewCacheStopsAtExp(t *testing.T) {
+	rv := &scripted{id: tokenreview.Identity{Username: account, PodUID: podA}}
+	now := time.Unix(1_000_000, 0)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%d}`, now.Add(5*time.Second).Unix())))
+	tok := "koinon_test." + payload + ".not-a-real-signature"
+	mw, err := podauth.Middleware(podauth.Config{Reviewer: rv, Callers: []string{account}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	serve(t, h, tok)
+	now = now.Add(10 * time.Second)
+	serve(t, h, tok)
+	if rv.calls != 2 {
+		t.Errorf("reviews = %d, want 2 (the token expired at 5 s)", rv.calls)
 	}
 }

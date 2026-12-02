@@ -226,8 +226,9 @@ contract, and that the binding is not visible in a table. A pod can still make m
 expire from the live set as before.
 
 **Cost.** One TokenReview for each call to the listener (about one per copy every 2 s for `Report`, plus usage
-records). The listener and each service wrap the same check, and the inner wrap passes a request that already carries the pod identity, so the cost is one review and not two. koinon-api does not cache the answer, so a deleted pod loses access at once. If the API server load shows
-in a measurement, a cache of a few seconds that is keyed by the token hash is the next step.
+records). The listener and each service wrap the same check, and the inner wrap passes a request that already carries the pod identity, so the cost is one review and not two. koinon-api caches a successful review, keyed by the SHA-256 of the token, for 45 s and never past the exp of the token. A deleted pod therefore loses access within 45 s, not at once. Only a successful review is cached.
+
+A review that fails without a verdict (a timeout, a network error, an error of the kube-apiserver) is not a refused token. koinon-api answers 503 and counts it under the reason `review_error`, apart from `invalid`. The gateway client then retries and does not treat the failure as an auth refusal. Without the cache and the 503, an outage of the kube-apiserver longer than the freshness lease would make every gateway copy unready, and the shared static token never had that dependency. With them, a copy whose token was reviewed in the last 45 s keeps working, and the others recover when the API server returns.
 
 ## Prior art
 

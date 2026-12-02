@@ -15,15 +15,27 @@ package podauth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/stateracloud/koinon/internal/otlpauth"
 	"github.com/stateracloud/koinon/internal/tokenreview"
 )
+
+// reviewTTL is how long a successful review is reused. It is short: a deleted pod loses access within this time,
+// and never later than the exp of its token.
+const reviewTTL = 45 * time.Second
+
+// maxCached bounds the review cache; a full cache is cleared, never grown.
+const maxCached = 4096
 
 // NonceLen is the length of the boot nonce after the pod UID in a copy id (8 random bytes in hex).
 const NonceLen = 16
@@ -45,9 +57,65 @@ type Config struct {
 	// Callers are the usernames ("system:serviceaccount:<namespace>:<name>") of the gateway ServiceAccounts. A valid
 	// token of any other ServiceAccount gets a 403. Required.
 	Callers []string
-	// Metrics counts the refusals (the "missing" and "invalid" reasons of the OTLP listener); may be nil.
+	// Metrics counts the refusals (the "missing" and "invalid" reasons of the OTLP listener, and "review_error" for a failed TokenReview call); may be nil.
 	Metrics *otlpauth.Metrics
 	Log     *slog.Logger
+	// Now is the clock of the review cache; nil means time.Now. Tests set it.
+	Now func() time.Time
+}
+
+type cached struct {
+	id      Identity
+	expires time.Time
+}
+
+// reviewCache keeps successful reviews, keyed by the SHA-256 of the token (the token itself is never stored).
+type reviewCache struct {
+	mu sync.Mutex
+	m  map[[sha256.Size]byte]cached
+}
+
+func (c *reviewCache) get(key [sha256.Size]byte, now time.Time) (Identity, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[key]
+	if !ok {
+		return Identity{}, false
+	}
+	if !now.Before(e.expires) {
+		delete(c.m, key)
+		return Identity{}, false
+	}
+	return e.id, true
+}
+
+func (c *reviewCache) put(key [sha256.Size]byte, id Identity, expires time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.m) >= maxCached {
+		clear(c.m)
+	}
+	c.m[key] = cached{id: id, expires: expires}
+}
+
+// tokenExp reads the exp claim of a JWT without checking the signature. The value only ever shortens the cache
+// time of a token that TokenReview already accepted; it never grants anything.
+func tokenExp(token string) (time.Time, bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return time.Time{}, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return time.Time{}, false
+	}
+	var claims struct {
+		Exp int64 `json:"exp"`
+	}
+	if json.Unmarshal(raw, &claims) != nil || claims.Exp == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(claims.Exp, 0), true
 }
 
 type ctxKey struct{}
@@ -93,7 +161,7 @@ func isLowerHex(s string) bool {
 }
 
 // Middleware wraps next so that only a request with the token of a gateway pod reaches it. Every path is covered. A
-// refusal is a 401 (no token, a token the API server does not accept for the audience, or a token without a pod
+// review that fails without a verdict (the API server is unreachable) is a 503. A refusal is a 401 (no token, a token the API server does not accept for the audience, or a token without a pod
 // binding) or a 403 (a valid token of a ServiceAccount that is not a gateway's), with no body and no detail; the
 // cause goes to the log, the token never does. A request that already carries a pod identity from an outer
 // Middleware passes at once, so a nested wrap costs one TokenReview, not two.
@@ -113,6 +181,11 @@ func Middleware(cfg Config) (func(http.Handler) http.Handler, error) {
 			cfg.Metrics.Rejected.WithLabelValues(reason).Inc()
 		}
 	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	cache := &reviewCache{m: map[[sha256.Size]byte]cached{}}
 	refuse := func(w http.ResponseWriter, code int) {
 		if code == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", "Bearer")
@@ -135,12 +208,31 @@ func Middleware(cfg Config) (func(http.Handler) http.Handler, error) {
 				refuse(w, http.StatusUnauthorized)
 				return
 			}
-			id, err := cfg.Reviewer.Review(r.Context(), token)
-			if err != nil {
-				count("invalid")
-				log.Warn("gateway token not accepted", "err", err)
-				refuse(w, http.StatusUnauthorized)
-				return
+			key := sha256.Sum256([]byte(token))
+			id, hit := cache.get(key, now())
+			if !hit {
+				var err error
+				id, err = cfg.Reviewer.Review(r.Context(), token)
+				if err != nil {
+					if errors.Is(err, tokenreview.ErrUnavailable) {
+						// No verdict: the client retries and does not treat it as a refused token.
+						count("review_error")
+						log.Error("gateway token review failed", "err", err)
+						refuse(w, http.StatusServiceUnavailable)
+						return
+					}
+					count("invalid")
+					log.Warn("gateway token not accepted", "err", err)
+					refuse(w, http.StatusUnauthorized)
+					return
+				}
+				if id.PodUID != "" {
+					expires := now().Add(reviewTTL)
+					if exp, ok := tokenExp(token); ok && exp.Before(expires) {
+						expires = exp
+					}
+					cache.put(key, id, expires)
+				}
 			}
 			if id.PodUID == "" {
 				count("invalid")

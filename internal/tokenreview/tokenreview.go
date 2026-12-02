@@ -30,6 +30,11 @@ const (
 	reviewTimeout = 10 * time.Second
 )
 
+// ErrUnavailable marks a review that did not reach a verdict: the TokenReview call failed (a timeout, a network
+// error, a kube-apiserver error). The token may be fine. A caller that serves a request must answer "unavailable",
+// not "unauthorized".
+var ErrUnavailable = errors.New("token review unavailable")
+
 // Identity is who a reviewed token belongs to.
 type Identity struct {
 	// Username is "system:serviceaccount:<namespace>:<name>".
@@ -54,7 +59,7 @@ func (t Reviewer) Review(ctx context.Context, token string) (Identity, error) {
 		Spec: authnv1.TokenReviewSpec{Token: token, Audiences: []string{t.Audience}},
 	}, metav1.CreateOptions{})
 	if err != nil {
-		return Identity{}, fmt.Errorf("token review: %w", err)
+		return Identity{}, fmt.Errorf("token review: %w: %w", ErrUnavailable, err)
 	}
 	if !got.Status.Authenticated {
 		return Identity{}, errors.New("token review: not authenticated")
