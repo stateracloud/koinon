@@ -259,7 +259,20 @@ func TestGenericOverlayRendersThePinnedTree(t *testing.T) {
 	if err := p.ApplyGenericOverlay(dir, genericNamespace); err != nil {
 		t.Fatalf("the generic overlay does not fit the pinned tree: %v", err)
 	}
-	checkGenericRender(NewWithT(t), renderKustomize(t, filepath.Join(dir, "manifests", "ate-install", "kind")), p.StorageBucket)
+	// At the pin, postgres is a kustomization of its own (kind/postgres) that ate-setup applies on its own, so the
+	// kind render does not hold it: render both and check them as one tree (#1638).
+	kind := filepath.Join(dir, "manifests", "ate-install", "kind")
+	checkGenericRender(NewWithT(t), mergeRenders(renderKustomize(t, kind), renderKustomize(t, filepath.Join(kind, "postgres"))), p.StorageBucket)
+}
+
+// mergeRenders joins renders of kustomizations that the installer applies one after the other.
+func mergeRenders(rs ...rendered) rendered {
+	var out rendered
+	for _, r := range rs {
+		out.text += r.text + "\n---\n"
+		out.objects = append(out.objects, r.objects...)
+	}
+	return out
 }
 
 // The upstream objects the corrections patch, with the fixed credentials and the laptop sizes.
