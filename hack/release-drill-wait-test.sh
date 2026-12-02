@@ -122,11 +122,14 @@ reset
 echo '{"workflow_runs":[{"id":9,"status":"completed","head_branch":"v1.2.3-rc.1","event":"push","head_sha":"bbbb222","created_at":"2026-11-13T10:00:00Z"}]}' >"$tmp/runs.json"
 check "a run of another commit does not count" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
 
-# A drill dispatched on the tag (releasing.md recovery) counts like the tag push run.
+# #1643: a dispatch on the tag may be any suite, and the API does not say which. Only the tag push run counts.
+reset
+echo '{"workflow_runs":[{"id":7,"status":"in_progress","head_branch":"v1.2.3-rc.1","event":"push","head_sha":"aaaa111","created_at":"2026-11-13T10:00:00Z"},{"id":8,"status":"completed","head_branch":"v1.2.3-rc.1","event":"workflow_dispatch","head_sha":"aaaa111","created_at":"2026-11-13T11:00:00Z"}]}' >"$tmp/runs.json"
+check "a newer dispatch on the tag does not replace the tag push run" "$(DRILL_WAIT_MAX=1 DRILL_WAIT_POLL=1 wait_rc)" 0
+check "...the tag push run is the one found" "$(grep -c 'drill run of v1.2.3-rc.1 is 7' "$tmp/out")" 1
 reset
 echo '{"workflow_runs":[{"id":8,"status":"completed","head_branch":"v1.2.3-rc.1","event":"workflow_dispatch","head_sha":"aaaa111","created_at":"2026-11-13T10:00:00Z"}]}' >"$tmp/runs.json"
-check "a dispatched run on the tag counts" "$(wait_rc)" 0
-check "...and is the one found" "$(grep -c 'drill run of v1.2.3-rc.1 is' "$tmp/out")" 1
+check "a dispatch alone on the tag does not count" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
 
 # A re-run with no run in the list leaves the verdict to the gate.
 reset
