@@ -15,6 +15,7 @@
 #   DRILL_WAIT_APPEAR (600)  how long to wait for the tag's e2e-kind run to exist at all
 #   DRILL_WAIT_MAX (4500)    how long to wait for that run to finish (75 minutes; the job's own limit is 60)
 #   DRILL_WAIT_POLL (60)     seconds between two looks
+#   DRILL_ARTIFACT_LIMIT (30) how many newest drill-logs artifacts to look at (1 to 100; as in hack/release-gate.sh)
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -25,6 +26,8 @@ set -euo pipefail
 appear=${DRILL_WAIT_APPEAR:-600}
 max=${DRILL_WAIT_MAX:-4500}
 poll=${DRILL_WAIT_POLL:-60}
+limit=${DRILL_ARTIFACT_LIMIT:-30}
+[[ $limit =~ ^([1-9][0-9]?|100)$ ]] || { echo "release drill wait: DRILL_ARTIFACT_LIMIT '$limit' is not an integer from 1 to 100" >&2; exit 1; }
 for v in "$appear" "$max" "$poll"; do
 	[[ $v =~ ^[0-9]+$ ]] || { echo "release drill wait: '$v' is not a number of seconds" >&2; exit 1; }
 done
@@ -37,11 +40,12 @@ run_of_tag() {
 		--jq "[.workflow_runs[] | select(.head_branch == \"$TAG\" and (.event == \"push\" or .event == \"workflow_dispatch\") and .head_sha == \"$SHA\")] | sort_by(.created_at) | last | select(. != null) | \"\\(.id) \\(.status)\""
 }
 
-# 0 when a drill-logs artifact of this tag and commit exists (same selection as hack/release-gate.sh): the gate can judge it.
+# 0 when a drill-logs artifact of this tag and commit exists (same selection as hack/release-gate.sh: not expired, same
+# sha and tag, from a run of this repository, not of a fork; same DRILL_ARTIFACT_LIMIT): the gate can judge it.
 artifact_of_tag() {
 	local n
-	n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=drill-logs&per_page=30" \
-		--jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_sha == \"$SHA\" and .workflow_run.head_branch == \"$TAG\")] | length") || return 1
+	n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=drill-logs&per_page=$limit" \
+		--jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_sha == \"$SHA\" and .workflow_run.head_branch == \"$TAG\" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length") || return 1
 	[[ $n =~ ^[0-9]+$ ]] && ((n > 0))
 }
 

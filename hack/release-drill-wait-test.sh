@@ -137,10 +137,12 @@ check "...first attempt still fails" "$(GITHUB_RUN_ATTEMPT=1 DRILL_WAIT_APPEAR=2
 # A drill-logs artifact of the tag and commit leaves the verdict to the gate.
 reset
 echo '{"workflow_runs":[]}' >"$tmp/runs.json"
-echo '{"artifacts":[{"expired":false,"workflow_run":{"head_sha":"aaaa111","head_branch":"v1.2.3-rc.1"}}]}' >"$tmp/artifacts.json"
+echo '{"artifacts":[{"expired":false,"workflow_run":{"head_sha":"aaaa111","head_branch":"v1.2.3-rc.1","head_repository_id":7,"repository_id":7}}]}' >"$tmp/artifacts.json"
 check "no run in the list but a drill-logs artifact of the tag: exit 0" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 0
-echo '{"artifacts":[{"expired":false,"workflow_run":{"head_sha":"aaaa111","head_branch":"v1.2.3-rc.2"}}]}' >"$tmp/artifacts.json"
+echo '{"artifacts":[{"expired":false,"workflow_run":{"head_sha":"aaaa111","head_branch":"v1.2.3-rc.2","head_repository_id":7,"repository_id":7}}]}' >"$tmp/artifacts.json"
 check "an artifact of another tag does not excuse it" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
+echo '{"artifacts":[{"expired":false,"workflow_run":{"head_sha":"aaaa111","head_branch":"v1.2.3-rc.1","head_repository_id":9,"repository_id":7}}]}' >"$tmp/artifacts.json"
+check "an artifact of a fork run does not excuse it" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
 
 reset
 check "a limit that is not a number is refused" "$(DRILL_WAIT_MAX=soon wait_rc)" 1
