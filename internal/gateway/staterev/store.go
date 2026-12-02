@@ -69,7 +69,9 @@ const pruneLockTimeout = "1s"
 // Publish stores s as the next revision and notifies, only when its snapshot differs from the latest
 // stored one. The insert and the notify (delivered on commit) are one transaction. Retention runs after the
 // commit in its own transaction: between the stamp of created_at and the commit there is only the insert, the
-// notify and the commit (ClockMargin), never a wait on the lock of a row that the retention deletes.
+// link of the envelopes (an index join, rows of the revision only), the notify and the commit (ClockMargin),
+// never a wait on the lock of a row that the retention deletes or on a key lock of an envelope insert (the
+// envelopes are stored before the revision row).
 func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, error) {
 	return p.PublishWith(ctx, s, nil)
 }
@@ -127,13 +129,18 @@ func (p Publisher) publish(ctx context.Context, s gateway.State, envelopes []Env
 			return Published{Revision: latest.Revision}, nil
 		}
 	}
+	// The envelopes first, in the same transaction: they take locks that may wait, so they come before the
+	// revision row gets its time. No stored revision names a credential that does not exist, and a rollback
+	// leaves nothing behind.
+	refs, err := storeEnvelopes(ctx, q, s.EgressCredentials, envelopes)
+	if err != nil {
+		return Published{}, err
+	}
 	rev, err := q.InsertGatewayStateRevision(ctx, store.InsertGatewayStateRevisionParams{Snapshot: body, Digest: digest})
 	if err != nil {
 		return Published{}, fmt.Errorf("staterev: insert: %w", err)
 	}
-	// The envelopes first (the links refer to them), in the same transaction: no stored revision names a
-	// credential that does not exist, and a rollback leaves nothing behind.
-	if err := storeAndLink(ctx, q, rev, s.EgressCredentials, envelopes); err != nil {
+	if err := linkEnvelopes(ctx, q, rev, refs); err != nil {
 		return Published{}, err
 	}
 	if err := q.NotifyGatewayStateRevision(ctx, strconv.FormatInt(rev, 10)); err != nil {

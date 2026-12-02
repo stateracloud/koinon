@@ -85,12 +85,12 @@ func ValidRef(r gateway.SealedRef) error {
 	return nil
 }
 
-// storeAndLink stores the envelopes that s names (the ones in given) and records that revision names each
-// credential of s. It runs in the transaction of the revision. A credential that s names is either in
-// given or stored already; otherwise ErrEnvelopeMissing.
-func storeAndLink(ctx context.Context, q *store.Queries, rev int64, creds []route.Credential, given []Envelope) error {
+// storeEnvelopes stores the envelopes that s names (the ones in given) and returns the sorted refs of every
+// credential that s names. It runs in the transaction of the revision, BEFORE the revision row gets its time:
+// the insert takes a key lock and foreign key locks, which may wait (see Publish).
+func storeEnvelopes(ctx context.Context, q *store.Queries, creds []route.Credential, given []Envelope) ([]string, error) {
 	if len(creds) == 0 {
-		return nil
+		return nil, nil
 	}
 	refs := make([]string, 0, len(creds))
 	byRef := make(map[string]Envelope, len(given))
@@ -99,24 +99,32 @@ func storeAndLink(ctx context.Context, q *store.Queries, rev int64, creds []rout
 	}
 	for _, c := range creds {
 		if err := ValidRef(c.Ref()); err != nil {
-			return fmt.Errorf("credential %q: %w", c.Name, err)
+			return nil, fmt.Errorf("credential %q: %w", c.Name, err)
 		}
 		k := RefKey(c.Ref())
 		if e, ok := byRef[k]; ok {
 			if err := e.Validate(); err != nil {
-				return err
+				return nil, err
 			}
 			org, _ := parseUUID(e.Ref.OrgID)
 			if err := q.InsertGatewaySealedEnvelope(ctx, store.InsertGatewaySealedEnvelopeParams{
 				OrgID: org, ID: e.Ref.ID, Hash: e.Ref.Hash, Kind: e.Kind, RecipientKeyID: e.RecipientKeyID, Envelope: e.Bytes,
 			}); err != nil {
-				return fmt.Errorf("staterev: store a sealed envelope: %w", err)
+				return nil, fmt.Errorf("staterev: store a sealed envelope: %w", err)
 			}
 		}
 		refs = append(refs, k)
 	}
 	slices.Sort(refs)
-	refs = slices.Compact(refs)
+	return slices.Compact(refs), nil
+}
+
+// linkEnvelopes records that revision names each of refs (from storeEnvelopes). It is an index join on the
+// primary key and writes only the link rows. ErrEnvelopeMissing when a ref names no stored envelope.
+func linkEnvelopes(ctx context.Context, q *store.Queries, rev int64, refs []string) error {
+	if len(refs) == 0 {
+		return nil
+	}
 	n, err := q.LinkGatewayStateRevisionEnvelopes(ctx, store.LinkGatewayStateRevisionEnvelopesParams{Revision: rev, Refs: refs})
 	if err != nil {
 		return fmt.Errorf("staterev: link the sealed envelopes: %w", err)

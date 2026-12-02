@@ -24,9 +24,24 @@ type fakeFetcher struct {
 	envs  map[gateway.SealedRef][]byte
 	down  bool
 	calls [][]gateway.SealedRef
+	// hold, when set, makes a call that names a ref with this ID tell entered and wait for release.
+	hold    string
+	entered chan struct{}
+	release chan struct{}
 }
 
 func (f *fakeFetcher) Fetch(_ context.Context, refs []gateway.SealedRef) (map[gateway.SealedRef]credentialroute.FetchResult, error) {
+	f.mu.Lock()
+	hold, entered, release := f.hold, f.entered, f.release
+	f.mu.Unlock()
+	if hold != "" {
+		for _, r := range refs {
+			if r.ID == hold {
+				entered <- struct{}{}
+				<-release
+			}
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, append([]gateway.SealedRef(nil), refs...))
@@ -105,6 +120,27 @@ var _ = Describe("Store", func() {
 		_, ok := s.Envelope(b)
 		Expect(ok).To(BeTrue())
 		Expect(changes.Load()).To(Equal(int32(2)))
+	})
+
+	It("does not undo a newer Sync when a retry runs while that Sync fetches", func(ctx SpecContext) {
+		c := gateway.SealedRef{OrgID: "o", ID: "forge-c", Hash: "sha256:c"}
+		missing := gateway.SealedRef{OrgID: "o", ID: "forge-m", Hash: "sha256:m"}
+		f.set(func() {
+			f.envs[c] = []byte("ec")
+			f.hold, f.entered, f.release = "forge-c", make(chan struct{}), make(chan struct{})
+		})
+		s.Sync(ctx, []gateway.SealedRef{a, missing}) // a transient fault: Run retries
+		runCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go s.Run(runCtx)
+		done := make(chan struct{})
+		go func() { defer close(done); s.Sync(ctx, []gateway.SealedRef{a, missing, c}) }()
+		Eventually(f.entered).Should(Receive()) // the newer Sync holds the fetch
+		time.Sleep(100 * time.Millisecond)      // several retry ticks wait behind it
+		close(f.release)
+		Eventually(done).Should(BeClosed())
+		Consistently(func() bool { _, ok := s.Envelope(c); return ok }, 200*time.Millisecond, 10*time.Millisecond).Should(BeTrue())
+		Expect(s.Faults()).To(HaveLen(1), "only the missing credential is a fault")
 	})
 
 	It("reports a fetch that failed as fetch_unavailable for every credential of the batch", func(ctx SpecContext) {

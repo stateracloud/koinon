@@ -217,15 +217,27 @@ func (s *Store) Run(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		s.mu.RLock()
-		retry := false
-		for _, f := range s.faults {
-			retry = retry || !f.Permanent()
-		}
-		want := s.want
-		s.mu.RUnlock()
-		if retry {
-			s.Sync(ctx, want)
-		}
+		s.retry(ctx)
+	}
+}
+
+// retry fetches again when a transient fault is held. It reads the wanted refs under syncMu, so a Sync for a
+// newer revision that ran first is never undone by a stale list.
+func (s *Store) retry(ctx context.Context) {
+	s.syncMu.Lock()
+	s.mu.RLock()
+	again := false
+	for _, f := range s.faults {
+		again = again || !f.Permanent()
+	}
+	want := s.want
+	s.mu.RUnlock()
+	changed := false
+	if again {
+		changed = s.sync(ctx, want)
+	}
+	s.syncMu.Unlock()
+	if changed && s.cfg.OnChange != nil {
+		s.cfg.OnChange()
 	}
 }

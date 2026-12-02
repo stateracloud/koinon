@@ -932,6 +932,7 @@ type Querier interface {
 	// Records that revision names each of the given envelopes. @refs are "<org id> <id> <hash>" (single spaces;
 	// an id never holds a space). Returns how many of them exist, so the caller can refuse a revision that
 	// names an envelope that is not stored.
+	// An index join on the primary key of the envelopes: the cost follows the refs, not the table.
 	LinkGatewayStateRevisionEnvelopes(ctx context.Context, arg LinkGatewayStateRevisionEnvelopesParams) (int64, error)
 	ListAPITokens(ctx context.Context, orgID pgtype.UUID) ([]ApiToken, error)
 	// The entries that count now: active, not expired. A task-scoped entry counts only while its task is

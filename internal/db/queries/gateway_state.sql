@@ -145,17 +145,20 @@ ON CONFLICT (org_id, id, hash) DO NOTHING;
 -- an id never holds a space). Returns how many of them exist, so the caller can refuse a revision that
 -- names an envelope that is not stored.
 INSERT INTO gateway_state_revision_envelopes (revision, org_id, id, hash)
+-- An index join on the primary key of the envelopes: the cost follows the refs, not the table.
 SELECT @revision::bigint, e.org_id, e.id, e.hash
-FROM gateway_sealed_envelopes e
-WHERE e.org_id::text || ' ' || e.id || ' ' || e.hash = ANY(@refs::text[])
+FROM unnest(@refs::text[]) AS r(k)
+JOIN gateway_sealed_envelopes e
+  ON e.org_id = split_part(r.k, ' ', 1)::uuid AND e.id = split_part(r.k, ' ', 2) AND e.hash = split_part(r.k, ' ', 3)
 ON CONFLICT DO NOTHING;
 
 -- name: ListNamedGatewaySealedEnvelopes :many
 -- The envelopes among the given refs (as above) that a stored revision names. A copy may fetch only these.
 SELECT e.org_id, e.id, e.hash, e.kind, e.envelope
-FROM gateway_sealed_envelopes e
-WHERE e.org_id::text || ' ' || e.id || ' ' || e.hash = ANY(@refs::text[])
-  AND EXISTS (
+FROM unnest(@refs::text[]) AS r(k)
+JOIN gateway_sealed_envelopes e
+  ON e.org_id = split_part(r.k, ' ', 1)::uuid AND e.id = split_part(r.k, ' ', 2) AND e.hash = split_part(r.k, ' ', 3)
+WHERE EXISTS (
     SELECT 1 FROM gateway_state_revision_envelopes l
     WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash);
 
