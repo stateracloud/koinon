@@ -299,6 +299,26 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				Expect(lagging).To(BeEmpty())
 			})
 
+			It("counts only an MCP ack for the MCP half, and either half for the model half", func(ctx SpecContext) {
+				seen(ctx, "model-only", "1 second")
+				rev := stored(ctx, "10 seconds")
+				Expect(staterev.Ack(ctx, tx, "model-only", rev, gwv1.Half_HALF_MODEL)).To(Succeed())
+
+				served, lagging, err := staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(BeEmpty())
+				Expect(lagging).To(Equal([]string{"model-only"}), "its MCP apply fails: lagging for the MCP half")
+				served, lagging, err = staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MODEL)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(Equal([]string{"model-only"}))
+				Expect(lagging).To(BeEmpty())
+
+				Expect(staterev.Ack(ctx, tx, "model-only", rev, gwv1.Half_HALF_MCP)).To(Succeed())
+				served, _, err = staterev.ServedCopies(ctx, tx, gwv1.Half_HALF_MCP)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(served).To(Equal([]string{"model-only"}), "readmitted after the MCP ack")
+			})
+
 			It("gives a copy a new bound when a newer revision is stored, and ignores an expired copy", func(ctx SpecContext) {
 				seen(ctx, "behind", "1 second")
 				seen(ctx, "gone", "11 seconds")

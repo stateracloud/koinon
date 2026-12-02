@@ -46,8 +46,10 @@ installs that do not use Substrate. Two facts end that.
    Secrets only.
 6. The live set and the lag bound (#1610). A copy touches its row at the State stream every 2 s
    (`staterev.CopyTouchInterval`) and counts as live for 10 s after its last touch (`staterev.LiveCopyMaxAge`). A
-   live copy that has acked no half of the newest revision 10 s after that revision was stored
-   (`staterev.LagBound`, the database clock) is lagging. "Served" means every live copy that is not lagging acked.
+   live copy that has not acked the newest revision 10 s after that revision was stored
+   (`staterev.LagBound`, the database clock) is lagging. The check is per half: for the MCP half the copy must have
+   acked the MCP half (a copy whose MCP apply keeps failing lags although its model half acks); for the model half
+   an ack of either half counts. "Served" means every live copy that is not lagging acked.
    The reconciler drops a lagging copy from the served set (`staterev.ServedCopies`), logs it once when it starts
    to lag and once when it is served again, and counts it again after it acks. A newer revision starts a new
    bound. The same bound is the default of `stateclient.DefaultStaleAfter`: a copy whose half has not acked a
@@ -71,11 +73,12 @@ installs that do not use Substrate. Two facts end that.
 ### Phase log (#1610)
 
 The reconciler logs one line per start phase when the phase ends: `msg="agent start phase" phase=<name>
-duration=<d>`. The phases are `key_acked` (the agent's sandbox work was held for the ack of its key, from the first
+ms=<duration>`, with `since_create_ms` (from the create of the agent) when the phase belongs to one agent. The phases are `key_acked` (the agent's sandbox work was held for the ack of its key, from the first
 hold to the release), `model_served` (a State revision from its store to the ack of every served copy; the models
 and provider key files count as served then) and `forge_served` (an agent's forge credential, from the first pass
-that waits for it to the ack). The phases `sandbox ready` and `first model request` of the table below are not
-logged yet.
+that waits for it to the ack). The other phases of the table below (task create to file write, the wake pass, sandbox ready, the koinon-agentd
+poll of `internal/agentd/forgewait.go`, the first model request) are not logged yet: the decision of #1610 asks for
+them, and the slice that adds them is open work on that issue.
 
 ### Phase table (kind e2e, 2026-12-01)
 

@@ -241,8 +241,8 @@ var _ = Describe("Reconciler", func() {
 		}
 		Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
 		pass(ctx, r)
-		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=key_acked duration=\d+(\.\d+)?s`), a.ID.String())
-		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=model_served duration=\d`))
+		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=key_acked ms=\d+ since_create_ms=\d+`), a.ID.String())
+		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=model_served ms=\d+`))
 	})
 
 	Describe("an active agent", func() {

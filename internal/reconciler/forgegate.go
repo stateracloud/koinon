@@ -164,6 +164,10 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 		}
 		want[k] = row
 	}
+	created := make(map[agentKey]pgtype.Timestamptz, len(items))
+	for _, w := range items {
+		created[agentKey{w.org.ID, w.agent.ID}] = w.agent.CreatedAt
+	}
 	var gate *keyGate
 	if maxRev > 0 {
 		gate = r.newKeyGate(ctx, nil)
@@ -175,7 +179,7 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 			r.phaseBegin(phaseForgeServed, id)
 			row.served = gate.actorAckedRev(ctx, row.rev)
 			if row.served {
-				r.phaseEnd(phaseForgeServed, id, "agent", id, "revision", row.rev)
+				r.phaseEnd(phaseForgeServed, id, created[k], "agent", id, "revision", row.rev)
 			}
 		}
 		old, had := r.forgeRows[k]

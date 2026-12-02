@@ -868,7 +868,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	acked := !res.Failed && (stateRev == 0 || gate.actorAckedRev(ctx, stateRev))
 	if acked {
 		if stateRev != 0 {
-			r.phaseEnd(phaseModelServed, strconv.FormatInt(stateRev, 10), "revision", stateRev)
+			r.phaseEnd(phaseModelServed, strconv.FormatInt(stateRev, 10), pgtype.Timestamptz{}, "revision", stateRev)
 		}
 		if err := r.recordServed(ctx, outcome.Served); err != nil {
 			r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
@@ -911,7 +911,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	heldBack := 0
 	defer func() { r.m.AgentsHeldBack.Set(float64(heldBack)) }()
 	for _, w := range workOf(items, run) {
-		r.phaseEnd(phaseKeyAcked, w.agent.ID.String(), w.logAttrs()...)
+		r.phaseEnd(phaseKeyAcked, w.agent.ID.String(), w.agent.CreatedAt, w.logAttrs()...)
 	}
 	for _, w := range workOf(items, held) {
 		r.phaseBegin(phaseKeyAcked, w.agent.ID.String())

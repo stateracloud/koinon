@@ -5,6 +5,8 @@ package reconciler
 import (
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Start phases of an agent that wait for koinon-gateway (the phase table of ADR 0132). Each one is logged once,
@@ -54,9 +56,18 @@ func (p *startPhases) end(at time.Time, phase, id string) (time.Duration, bool) 
 // phaseBegin starts the clock of a phase for id.
 func (r *Reconciler) phaseBegin(phase, id string) { r.phases.begin(r.cfg.Now(), phase, id) }
 
-// phaseEnd logs the phase of id with its duration, when it began. attrs name the agent or revision.
-func (r *Reconciler) phaseEnd(phase, id string, attrs ...any) {
-	if d, ok := r.phases.end(r.cfg.Now(), phase, id); ok {
-		r.log.Info("agent start phase", append([]any{"phase", phase, "duration", d.Round(time.Millisecond)}, attrs...)...)
+// phaseEnd logs the phase of id when it began: `ms` is the phase duration and, when created is set (the create
+// time of the agent), `since_create_ms` is the time from that create to now, so a slow start can be read as one
+// timeline (#1610). attrs name the agent or revision.
+func (r *Reconciler) phaseEnd(phase, id string, created pgtype.Timestamptz, attrs ...any) {
+	now := r.cfg.Now()
+	d, ok := r.phases.end(now, phase, id)
+	if !ok {
+		return
 	}
+	kv := []any{"phase", phase, "ms", d.Milliseconds()}
+	if created.Valid {
+		kv = append(kv, "since_create_ms", now.Sub(created.Time).Milliseconds())
+	}
+	r.log.Info("agent start phase", append(kv, attrs...)...)
 }

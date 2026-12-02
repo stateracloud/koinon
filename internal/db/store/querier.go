@@ -1096,8 +1096,10 @@ type Querier interface {
 	// KEK fingerprints (old issue 591, ADR 0085 decision 12): what each key-encryption key was when a process
 	// first loaded it. No key material.
 	ListKEKFingerprints(ctx context.Context) ([]KekFingerprint, error)
-	// The live copies (as ListLiveGatewayStateCopies) that have acked no half of the newest revision although
-	// it was stored @lag_seconds ago or more (the database clock). A copy that acks leaves the list.
+	// The live copies (as ListLiveGatewayStateCopies) that have not acked the newest revision although it was
+	// stored @lag_seconds ago or more (the database clock). With @mcp_only the ack must be of the MCP half (a
+	// copy whose ApplyMCP keeps failing lags for HALF_MCP although its model half acks); otherwise either half
+	// counts. A copy that acks leaves the list.
 	ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]string, error)
 	// The copies seen within @max_age_seconds (the database clock, so replicas need no common clock).
 	// With @mcp_only, only the copies that serve the MCP half.

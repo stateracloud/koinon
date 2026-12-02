@@ -137,7 +137,7 @@ WHERE c.last_seen > now() - make_interval(secs => $1::int)
     SELECT 1 FROM gateway_state_revisions r
     WHERE r.revision = (SELECT max(revision) FROM gateway_state_revisions)
       AND r.created_at <= now() - make_interval(secs => $3::int)
-      AND NOT EXISTS (SELECT 1 FROM gateway_state_acks a WHERE a.copy_id = c.copy_id AND a.revision >= r.revision))
+      AND NOT EXISTS (SELECT 1 FROM gateway_state_acks a WHERE a.copy_id = c.copy_id AND a.revision >= r.revision AND (NOT $2::bool OR a.half = 'mcp')))
 ORDER BY c.copy_id
 `
 
@@ -147,8 +147,10 @@ type ListLaggingGatewayStateCopiesParams struct {
 	LagSeconds    int32
 }
 
-// The live copies (as ListLiveGatewayStateCopies) that have acked no half of the newest revision although
-// it was stored @lag_seconds ago or more (the database clock). A copy that acks leaves the list.
+// The live copies (as ListLiveGatewayStateCopies) that have not acked the newest revision although it was
+// stored @lag_seconds ago or more (the database clock). With @mcp_only the ack must be of the MCP half (a
+// copy whose ApplyMCP keeps failing lags for HALF_MCP although its model half acks); otherwise either half
+// counts. A copy that acks leaves the list.
 func (q *Queries) ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listLaggingGatewayStateCopies, arg.MaxAgeSeconds, arg.McpOnly, arg.LagSeconds)
 	if err != nil {
