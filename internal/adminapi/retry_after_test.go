@@ -11,7 +11,7 @@ import (
 // Service Unavailable responses carry Retry-After so clients know when to try again (#529).
 func TestServiceUnavailableSetsRetryAfter(t *testing.T) {
 	rec := httptest.NewRecorder()
-	w := &statusRecorder{ResponseWriter: rec, status: http.StatusOK}
+	w := newStatusRecorder(rec)
 	w.WriteHeader(http.StatusServiceUnavailable)
 	if got := rec.Header().Get("Retry-After"); got != "30" {
 		t.Fatalf("Retry-After = %q, want 30", got)

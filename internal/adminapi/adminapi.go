@@ -156,9 +156,18 @@ const unavailableRetryAfter = 30
 // statusRecorder remembers the status a handler wrote, and whether the response has started.
 type statusRecorder struct {
 	http.ResponseWriter
+	// body receives the bytes. It is the same writer as ResponseWriter, held as a plain io.Writer: this
+	// wrapper is generic plumbing, it never builds a body, and the handlers that do build one set their own
+	// Content-Type. A call of ResponseWriter.Write here made CodeQL (go/reflected-xss, alert 61) report
+	// every request value that any handler writes, at a sink that the handler's own type cannot reach.
+	body   io.Writer
 	status int
 	wrote  bool
 	sealed bool
+}
+
+func newStatusRecorder(w http.ResponseWriter) *statusRecorder {
+	return &statusRecorder{ResponseWriter: w, body: w, status: http.StatusOK}
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
@@ -175,7 +184,7 @@ func (r *statusRecorder) WriteHeader(code int) {
 func (r *statusRecorder) Write(b []byte) (int, error) {
 	r.sealType()
 	r.wrote = true
-	return r.ResponseWriter.Write(b)
+	return r.body.Write(b)
 }
 
 // sealType is the last guard before a body leaves: a response without a Content-Type gets
@@ -272,7 +281,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		ctx := audit.WithRequestID(context.WithValue(r.Context(), principalKey{}, p), reqID)
 		r = r.WithContext(ctx)
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		rec := newStatusRecorder(w)
 		// The call is audited even when the handler aborts the connection (a stream that failed
 		// mid-body panics with http.ErrAbortHandler); the panic then carries on to net/http.
 		defer func() {

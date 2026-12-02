@@ -15,7 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Issue 1365 (CodeQL alert 54, go/reflected-xss at statusRecorder.Write): no response of the admin API
+// Issue 1365 (CodeQL alerts 54 and 61, go/reflected-xss at statusRecorder.Write): no response of the admin API
 // shows a request value as markup. Each case sends an HTML payload through one place where a request
 // value can reach a response: a path value, a query value, a body that does not decode, an unknown
 // path and a wrong method. A body that echoes the value is JSON with Content-Type application/json,
