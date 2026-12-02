@@ -14,7 +14,7 @@ for f in "${gwfiles[@]}"; do
 	grep -Eq 'expirationSeconds: 3600$' <<<"$doc" || fail "$f: the projected token has no 3600 s expiry"
 	grep -Fq -- '--state-token-file=/var/run/koinon/api/token' <<<"$doc" || fail "$f: the gateway does not read the projected token"
 	# The copy id is based on the pod UID, which the downward API gives.
-	grep -A4 -E -- '- name: POD_UID$' <<<"$doc" | grep -Fq 'fieldPath: metadata.uid' || fail "$f: POD_UID is not the pod UID (downward API metadata.uid)"
+	grep -A4 -E -- '- name: POD_UID$' <<<"$doc" | hit -F 'fieldPath: metadata.uid' || fail "$f: POD_UID is not the pod UID (downward API metadata.uid)"
 	# The shared token is gone from the pod.
 	if grep -Eq 'otlp-token|/secrets/otlp$|koinon-otlp-token' <<<"$doc"; then fail "$f: the pod still mounts the shared OTLP token"; fi
 done
