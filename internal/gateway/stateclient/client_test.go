@@ -96,7 +96,8 @@ func (m *memStore) Ack(_ context.Context, copyID string, rev int64, half gwv1.Ha
 
 // Report stores the acks (one per copy, revision and half) and answers the newest revision. failAcks makes an
 // ack fail to store while > 0 (the answer says so), failReports makes the whole call fail.
-func (m *memStore) Report(_ context.Context, copyID string, _ bool, applied map[gwv1.Half]int64) (int64, bool, error) {
+func (m *memStore) Report(_ context.Context, in staterev.ReportInput) (int64, bool, error) {
+	copyID, applied := in.CopyID, in.Applied
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reports++

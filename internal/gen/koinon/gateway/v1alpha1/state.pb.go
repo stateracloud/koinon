@@ -73,6 +73,71 @@ func (Half) EnumDescriptor() ([]byte, []int) {
 	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{0}
 }
 
+// FaultReason is the fixed reason of a credential fault (ADR 0132 decision 6, after the error_detail of
+// Envoy xDS). No free text: a reason never carries a byte of an envelope or a credential.
+type FaultReason int32
+
+const (
+	FaultReason_FAULT_REASON_UNSPECIFIED FaultReason = 0
+	// Transient: the reconciler waits, the route stays "not served" and the copy acks again when it clears.
+	FaultReason_FAULT_REASON_FETCH_UNAVAILABLE FaultReason = 1
+	FaultReason_FAULT_REASON_NOT_FOUND         FaultReason = 2
+	FaultReason_FAULT_REASON_UNKNOWN_KEY       FaultReason = 3
+	// Permanent: the reconciler seals the credential again one time, then fails the run.
+	FaultReason_FAULT_REASON_HASH_MISMATCH FaultReason = 4
+	FaultReason_FAULT_REASON_OPEN_FAILED   FaultReason = 5
+	FaultReason_FAULT_REASON_FORMAT        FaultReason = 6
+)
+
+// Enum value maps for FaultReason.
+var (
+	FaultReason_name = map[int32]string{
+		0: "FAULT_REASON_UNSPECIFIED",
+		1: "FAULT_REASON_FETCH_UNAVAILABLE",
+		2: "FAULT_REASON_NOT_FOUND",
+		3: "FAULT_REASON_UNKNOWN_KEY",
+		4: "FAULT_REASON_HASH_MISMATCH",
+		5: "FAULT_REASON_OPEN_FAILED",
+		6: "FAULT_REASON_FORMAT",
+	}
+	FaultReason_value = map[string]int32{
+		"FAULT_REASON_UNSPECIFIED":       0,
+		"FAULT_REASON_FETCH_UNAVAILABLE": 1,
+		"FAULT_REASON_NOT_FOUND":         2,
+		"FAULT_REASON_UNKNOWN_KEY":       3,
+		"FAULT_REASON_HASH_MISMATCH":     4,
+		"FAULT_REASON_OPEN_FAILED":       5,
+		"FAULT_REASON_FORMAT":            6,
+	}
+)
+
+func (x FaultReason) Enum() *FaultReason {
+	p := new(FaultReason)
+	*p = x
+	return p
+}
+
+func (x FaultReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FaultReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_koinon_gateway_v1alpha1_state_proto_enumTypes[1].Descriptor()
+}
+
+func (FaultReason) Type() protoreflect.EnumType {
+	return &file_koinon_gateway_v1alpha1_state_proto_enumTypes[1]
+}
+
+func (x FaultReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FaultReason.Descriptor instead.
+func (FaultReason) EnumDescriptor() ([]byte, []int) {
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{1}
+}
+
 type StreamStateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// copy_id names one process incarnation of a gateway copy (for example pod UID plus a boot nonce),
@@ -291,7 +356,13 @@ type ReportRequest struct {
 	// leaving is true on the last Report of a copy that stops cleanly (a rollout or a scale-down). The server
 	// removes the copy from the live set at once and stores no ack, so no gated start waits for this copy.
 	// A copy that crashes sends no such Report and leaves the live set when its last Report ages out.
-	Leaving       bool `protobuf:"varint,4,opt,name=leaving,proto3" json:"leaving,omitempty"`
+	Leaving bool `protobuf:"varint,4,opt,name=leaving,proto3" json:"leaving,omitempty"`
+	// faults is the credential fault list of each half (slice 1c of #1610), newest list wins. A half that
+	// is left out keeps its stored list.
+	Faults []*HalfFaults `protobuf:"bytes,5,rep,name=faults,proto3" json:"faults,omitempty"`
+	// no_model says the copy does not serve the model half, so the reconciler does not wait for its model
+	// ack. It is false for a client from before this field, which served the model half or acked none.
+	NoModel       bool `protobuf:"varint,6,opt,name=no_model,json=noModel,proto3" json:"no_model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -354,6 +425,156 @@ func (x *ReportRequest) GetLeaving() bool {
 	return false
 }
 
+func (x *ReportRequest) GetFaults() []*HalfFaults {
+	if x != nil {
+		return x.Faults
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetNoModel() bool {
+	if x != nil {
+		return x.NoModel
+	}
+	return false
+}
+
+// CredentialFault is one credential that a gateway copy could not use. It names the credential by the ID
+// and the hash that the State gave (EgressCredential.credential_id and hash), never by a value.
+type CredentialFault struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CredentialId  string                 `protobuf:"bytes,1,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	Hash          string                 `protobuf:"bytes,2,opt,name=hash,proto3" json:"hash,omitempty"`
+	Reason        FaultReason            `protobuf:"varint,3,opt,name=reason,proto3,enum=koinon.gateway.v1alpha1.FaultReason" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CredentialFault) Reset() {
+	*x = CredentialFault{}
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CredentialFault) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CredentialFault) ProtoMessage() {}
+
+func (x *CredentialFault) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CredentialFault.ProtoReflect.Descriptor instead.
+func (*CredentialFault) Descriptor() ([]byte, []int) {
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *CredentialFault) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *CredentialFault) GetHash() string {
+	if x != nil {
+		return x.Hash
+	}
+	return ""
+}
+
+func (x *CredentialFault) GetReason() FaultReason {
+	if x != nil {
+		return x.Reason
+	}
+	return FaultReason_FAULT_REASON_UNSPECIFIED
+}
+
+// HalfFaults is the complete credential fault list of one half of a copy: a list that is empty says that
+// every credential works, and clears the older list.
+type HalfFaults struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Half  Half                   `protobuf:"varint,1,opt,name=half,proto3,enum=koinon.gateway.v1alpha1.Half" json:"half,omitempty"`
+	// generation is a number that the copy raises by one for each change of the list, so the server keeps
+	// the newest list even when two koinon-api replicas receive Reports out of order. 0: the list never
+	// changed and the server stores nothing.
+	Generation int64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	// revision is the State revision that the copy served when it made the list.
+	Revision      int64              `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	Faults        []*CredentialFault `protobuf:"bytes,4,rep,name=faults,proto3" json:"faults,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HalfFaults) Reset() {
+	*x = HalfFaults{}
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HalfFaults) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HalfFaults) ProtoMessage() {}
+
+func (x *HalfFaults) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HalfFaults.ProtoReflect.Descriptor instead.
+func (*HalfFaults) Descriptor() ([]byte, []int) {
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *HalfFaults) GetHalf() Half {
+	if x != nil {
+		return x.Half
+	}
+	return Half_HALF_UNSPECIFIED
+}
+
+func (x *HalfFaults) GetGeneration() int64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *HalfFaults) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *HalfFaults) GetFaults() []*CredentialFault {
+	if x != nil {
+		return x.Faults
+	}
+	return nil
+}
+
 type ReportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// latest_revision is the newest stored revision, read after the request arrived. 0 when none exists.
@@ -367,7 +588,7 @@ type ReportResponse struct {
 
 func (x *ReportResponse) Reset() {
 	*x = ReportResponse{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[5]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -379,7 +600,7 @@ func (x *ReportResponse) String() string {
 func (*ReportResponse) ProtoMessage() {}
 
 func (x *ReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[5]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -392,7 +613,7 @@ func (x *ReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportResponse.ProtoReflect.Descriptor instead.
 func (*ReportResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{5}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ReportResponse) GetLatestRevision() int64 {
@@ -429,7 +650,7 @@ type StateUpdate struct {
 
 func (x *StateUpdate) Reset() {
 	*x = StateUpdate{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[6]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -441,7 +662,7 @@ func (x *StateUpdate) String() string {
 func (*StateUpdate) ProtoMessage() {}
 
 func (x *StateUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[6]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -454,7 +675,7 @@ func (x *StateUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateUpdate.ProtoReflect.Descriptor instead.
 func (*StateUpdate) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{6}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *StateUpdate) GetRevision() int64 {
@@ -503,7 +724,7 @@ type AgentRef struct {
 
 func (x *AgentRef) Reset() {
 	*x = AgentRef{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[7]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -515,7 +736,7 @@ func (x *AgentRef) String() string {
 func (*AgentRef) ProtoMessage() {}
 
 func (x *AgentRef) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[7]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -528,7 +749,7 @@ func (x *AgentRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRef.ProtoReflect.Descriptor instead.
 func (*AgentRef) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{7}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *AgentRef) GetOrg() string {
@@ -558,7 +779,7 @@ type Key struct {
 
 func (x *Key) Reset() {
 	*x = Key{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[8]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -570,7 +791,7 @@ func (x *Key) String() string {
 func (*Key) ProtoMessage() {}
 
 func (x *Key) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[8]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -583,7 +804,7 @@ func (x *Key) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Key.ProtoReflect.Descriptor instead.
 func (*Key) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{8}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Key) GetId() string {
@@ -618,7 +839,7 @@ type ModelState struct {
 
 func (x *ModelState) Reset() {
 	*x = ModelState{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[9]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -630,7 +851,7 @@ func (x *ModelState) String() string {
 func (*ModelState) ProtoMessage() {}
 
 func (x *ModelState) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[9]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -643,7 +864,7 @@ func (x *ModelState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelState.ProtoReflect.Descriptor instead.
 func (*ModelState) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{9}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ModelState) GetLimits() []*AgentLimit {
@@ -677,7 +898,7 @@ type AgentLimit struct {
 
 func (x *AgentLimit) Reset() {
 	*x = AgentLimit{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[10]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -689,7 +910,7 @@ func (x *AgentLimit) String() string {
 func (*AgentLimit) ProtoMessage() {}
 
 func (x *AgentLimit) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[10]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -702,7 +923,7 @@ func (x *AgentLimit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentLimit.ProtoReflect.Descriptor instead.
 func (*AgentLimit) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{10}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *AgentLimit) GetAgent() *AgentRef {
@@ -735,7 +956,7 @@ type Limit struct {
 
 func (x *Limit) Reset() {
 	*x = Limit{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[11]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -747,7 +968,7 @@ func (x *Limit) String() string {
 func (*Limit) ProtoMessage() {}
 
 func (x *Limit) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[11]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -760,7 +981,7 @@ func (x *Limit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Limit.ProtoReflect.Descriptor instead.
 func (*Limit) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{11}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Limit) GetUnit() string {
@@ -802,13 +1023,17 @@ type Provider struct {
 	ApiKeyFile           string                 `protobuf:"bytes,5,opt,name=api_key_file,json=apiKeyFile,proto3" json:"api_key_file,omitempty"`
 	AnthropicWorkspaceId string                 `protobuf:"bytes,6,opt,name=anthropic_workspace_id,json=anthropicWorkspaceId,proto3" json:"anthropic_workspace_id,omitempty"`
 	Models               []*Model               `protobuf:"bytes,7,rep,name=models,proto3" json:"models,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// api_key_id and api_key_hash name the provider key in a fault of the acknowledgement. Empty until the
+	// provider key slice of #1610.
+	ApiKeyId      string `protobuf:"bytes,8,opt,name=api_key_id,json=apiKeyId,proto3" json:"api_key_id,omitempty"`
+	ApiKeyHash    string `protobuf:"bytes,9,opt,name=api_key_hash,json=apiKeyHash,proto3" json:"api_key_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Provider) Reset() {
 	*x = Provider{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[12]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -820,7 +1045,7 @@ func (x *Provider) String() string {
 func (*Provider) ProtoMessage() {}
 
 func (x *Provider) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[12]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -833,7 +1058,7 @@ func (x *Provider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Provider.ProtoReflect.Descriptor instead.
 func (*Provider) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{12}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Provider) GetOrg() string {
@@ -885,6 +1110,20 @@ func (x *Provider) GetModels() []*Model {
 	return nil
 }
 
+func (x *Provider) GetApiKeyId() string {
+	if x != nil {
+		return x.ApiKeyId
+	}
+	return ""
+}
+
+func (x *Provider) GetApiKeyHash() string {
+	if x != nil {
+		return x.ApiKeyHash
+	}
+	return ""
+}
+
 type Model struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Name     string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -899,7 +1138,7 @@ type Model struct {
 
 func (x *Model) Reset() {
 	*x = Model{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[13]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -911,7 +1150,7 @@ func (x *Model) String() string {
 func (*Model) ProtoMessage() {}
 
 func (x *Model) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[13]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -924,7 +1163,7 @@ func (x *Model) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Model.ProtoReflect.Descriptor instead.
 func (*Model) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{13}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Model) GetName() string {
@@ -977,7 +1216,7 @@ type Thinking struct {
 
 func (x *Thinking) Reset() {
 	*x = Thinking{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[14]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -989,7 +1228,7 @@ func (x *Thinking) String() string {
 func (*Thinking) ProtoMessage() {}
 
 func (x *Thinking) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[14]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1002,7 +1241,7 @@ func (x *Thinking) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Thinking.ProtoReflect.Descriptor instead.
 func (*Thinking) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{14}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Thinking) GetThinks() string {
@@ -1062,7 +1301,7 @@ type Price struct {
 
 func (x *Price) Reset() {
 	*x = Price{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[15]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1074,7 +1313,7 @@ func (x *Price) String() string {
 func (*Price) ProtoMessage() {}
 
 func (x *Price) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[15]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1087,7 +1326,7 @@ func (x *Price) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Price.ProtoReflect.Descriptor instead.
 func (*Price) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{15}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Price) GetInput() string {
@@ -1146,7 +1385,7 @@ type PriceTier struct {
 
 func (x *PriceTier) Reset() {
 	*x = PriceTier{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[16]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1397,7 @@ func (x *PriceTier) String() string {
 func (*PriceTier) ProtoMessage() {}
 
 func (x *PriceTier) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[16]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1410,7 @@ func (x *PriceTier) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceTier.ProtoReflect.Descriptor instead.
 func (*PriceTier) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{16}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *PriceTier) GetContextOver() int64 {
@@ -1226,7 +1465,7 @@ type AgentModels struct {
 
 func (x *AgentModels) Reset() {
 	*x = AgentModels{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[17]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1238,7 +1477,7 @@ func (x *AgentModels) String() string {
 func (*AgentModels) ProtoMessage() {}
 
 func (x *AgentModels) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[17]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1251,7 +1490,7 @@ func (x *AgentModels) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentModels.ProtoReflect.Descriptor instead.
 func (*AgentModels) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{17}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *AgentModels) GetAgent() *AgentRef {
@@ -1278,7 +1517,7 @@ type MCPState struct {
 
 func (x *MCPState) Reset() {
 	*x = MCPState{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[18]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1290,7 +1529,7 @@ func (x *MCPState) String() string {
 func (*MCPState) ProtoMessage() {}
 
 func (x *MCPState) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[18]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1303,7 +1542,7 @@ func (x *MCPState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPState.ProtoReflect.Descriptor instead.
 func (*MCPState) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{18}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MCPState) GetTargets() []*MCPTarget {
@@ -1341,14 +1580,18 @@ type MCPTarget struct {
 	HandleKeyFile string `protobuf:"bytes,12,opt,name=handle_key_file,json=handleKeyFile,proto3" json:"handle_key_file,omitempty"`
 	// ask marks Koinon's approval-gated proxy for the ask-tier tools of an org's server (internal/mcpask).
 	// The gateway sends it the agent header; an org's own server never gets that header.
-	Ask           bool `protobuf:"varint,13,opt,name=ask,proto3" json:"ask,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Ask bool `protobuf:"varint,13,opt,name=ask,proto3" json:"ask,omitempty"`
+	// credential_id and credential_hash name the credential in a fault of the acknowledgement (see
+	// EgressCredential). Empty until the MCP slice of #1610.
+	CredentialId   string `protobuf:"bytes,14,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	CredentialHash string `protobuf:"bytes,15,opt,name=credential_hash,json=credentialHash,proto3" json:"credential_hash,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MCPTarget) Reset() {
 	*x = MCPTarget{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[19]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1360,7 +1603,7 @@ func (x *MCPTarget) String() string {
 func (*MCPTarget) ProtoMessage() {}
 
 func (x *MCPTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[19]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1373,7 +1616,7 @@ func (x *MCPTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPTarget.ProtoReflect.Descriptor instead.
 func (*MCPTarget) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{19}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *MCPTarget) GetName() string {
@@ -1467,6 +1710,20 @@ func (x *MCPTarget) GetAsk() bool {
 	return false
 }
 
+func (x *MCPTarget) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *MCPTarget) GetCredentialHash() string {
+	if x != nil {
+		return x.CredentialHash
+	}
+	return ""
+}
+
 // RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decision 9).
 type RemoteAgent struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -1488,7 +1745,7 @@ type RemoteAgent struct {
 
 func (x *RemoteAgent) Reset() {
 	*x = RemoteAgent{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[20]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1500,7 +1757,7 @@ func (x *RemoteAgent) String() string {
 func (*RemoteAgent) ProtoMessage() {}
 
 func (x *RemoteAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[20]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1513,7 +1770,7 @@ func (x *RemoteAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteAgent.ProtoReflect.Descriptor instead.
 func (*RemoteAgent) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{20}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *RemoteAgent) GetName() string {
@@ -1596,7 +1853,7 @@ type AgentTools struct {
 
 func (x *AgentTools) Reset() {
 	*x = AgentTools{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[21]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1608,7 +1865,7 @@ func (x *AgentTools) String() string {
 func (*AgentTools) ProtoMessage() {}
 
 func (x *AgentTools) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[21]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1621,7 +1878,7 @@ func (x *AgentTools) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTools.ProtoReflect.Descriptor instead.
 func (*AgentTools) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{21}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AgentTools) GetAgent() *AgentRef {
@@ -1649,7 +1906,7 @@ type ToolGrant struct {
 
 func (x *ToolGrant) Reset() {
 	*x = ToolGrant{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[22]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1661,7 +1918,7 @@ func (x *ToolGrant) String() string {
 func (*ToolGrant) ProtoMessage() {}
 
 func (x *ToolGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[22]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1674,7 +1931,7 @@ func (x *ToolGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolGrant.ProtoReflect.Descriptor instead.
 func (*ToolGrant) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{22}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ToolGrant) GetTarget() string {
@@ -1716,7 +1973,7 @@ type EgressState struct {
 
 func (x *EgressState) Reset() {
 	*x = EgressState{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[23]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1728,7 +1985,7 @@ func (x *EgressState) String() string {
 func (*EgressState) ProtoMessage() {}
 
 func (x *EgressState) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[23]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1741,7 +1998,7 @@ func (x *EgressState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressState.ProtoReflect.Descriptor instead.
 func (*EgressState) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{23}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *EgressState) GetRoutes() []*EgressRoute {
@@ -1785,7 +2042,7 @@ type EgressActor struct {
 
 func (x *EgressActor) Reset() {
 	*x = EgressActor{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[24]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1797,7 +2054,7 @@ func (x *EgressActor) String() string {
 func (*EgressActor) ProtoMessage() {}
 
 func (x *EgressActor) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[24]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1810,7 +2067,7 @@ func (x *EgressActor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressActor.ProtoReflect.Descriptor instead.
 func (*EgressActor) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{24}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EgressActor) GetAtespace() string {
@@ -1871,14 +2128,19 @@ type EgressCredential struct {
 	// user ":" value) or "bearer".
 	Scheme string `protobuf:"bytes,5,opt,name=scheme,proto3" json:"scheme,omitempty"`
 	// user is the user name of the basic scheme, for example "x-access-token" for a forge token.
-	User          string `protobuf:"bytes,6,opt,name=user,proto3" json:"user,omitempty"`
+	User string `protobuf:"bytes,6,opt,name=user,proto3" json:"user,omitempty"`
+	// credential_id and hash name the sealed credential in a fault of the acknowledgement (slice 1c of
+	// #1610): the ID of the sealed envelope and "sha256:<hex>" of its bytes. Empty until koinon-api names
+	// sealed credentials (slice 1d); a copy then reports no fault for the credential.
+	CredentialId  string `protobuf:"bytes,7,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	Hash          string `protobuf:"bytes,8,opt,name=hash,proto3" json:"hash,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EgressCredential) Reset() {
 	*x = EgressCredential{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[25]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1890,7 +2152,7 @@ func (x *EgressCredential) String() string {
 func (*EgressCredential) ProtoMessage() {}
 
 func (x *EgressCredential) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[25]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1903,7 +2165,7 @@ func (x *EgressCredential) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressCredential.ProtoReflect.Descriptor instead.
 func (*EgressCredential) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{25}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *EgressCredential) GetName() string {
@@ -1948,6 +2210,20 @@ func (x *EgressCredential) GetUser() string {
 	return ""
 }
 
+func (x *EgressCredential) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *EgressCredential) GetHash() string {
+	if x != nil {
+		return x.Hash
+	}
+	return ""
+}
+
 // EgressRoute is one org route (gateway route.Route). It names a credential, never its value.
 type EgressRoute struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1987,7 +2263,7 @@ type EgressRoute struct {
 
 func (x *EgressRoute) Reset() {
 	*x = EgressRoute{}
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[26]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1999,7 +2275,7 @@ func (x *EgressRoute) String() string {
 func (*EgressRoute) ProtoMessage() {}
 
 func (x *EgressRoute) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[26]
+	mi := &file_koinon_gateway_v1alpha1_state_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2012,7 +2288,7 @@ func (x *EgressRoute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressRoute.ProtoReflect.Descriptor instead.
 func (*EgressRoute) Descriptor() ([]byte, []int) {
-	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{26}
+	return file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *EgressRoute) GetName() string {
@@ -2142,13 +2418,27 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x13AckRevisionResponse\"\\\n" +
 	"\vHalfApplied\x121\n" +
 	"\x04half\x18\x01 \x01(\x0e2\x1d.koinon.gateway.v1alpha1.HalfR\x04half\x12\x1a\n" +
-	"\brevision\x18\x02 \x01(\x03R\brevision\"\xa1\x01\n" +
+	"\brevision\x18\x02 \x01(\x03R\brevision\"\xf9\x01\n" +
 	"\rReportRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\tR\x06copyId\x12>\n" +
 	"\aapplied\x18\x02 \x03(\v2$.koinon.gateway.v1alpha1.HalfAppliedR\aapplied\x12\x1d\n" +
 	"\n" +
 	"serves_mcp\x18\x03 \x01(\bR\tservesMcp\x12\x18\n" +
-	"\aleaving\x18\x04 \x01(\bR\aleaving\"Z\n" +
+	"\aleaving\x18\x04 \x01(\bR\aleaving\x12;\n" +
+	"\x06faults\x18\x05 \x03(\v2#.koinon.gateway.v1alpha1.HalfFaultsR\x06faults\x12\x19\n" +
+	"\bno_model\x18\x06 \x01(\bR\anoModel\"\x88\x01\n" +
+	"\x0fCredentialFault\x12#\n" +
+	"\rcredential_id\x18\x01 \x01(\tR\fcredentialId\x12\x12\n" +
+	"\x04hash\x18\x02 \x01(\tR\x04hash\x12<\n" +
+	"\x06reason\x18\x03 \x01(\x0e2$.koinon.gateway.v1alpha1.FaultReasonR\x06reason\"\xbd\x01\n" +
+	"\n" +
+	"HalfFaults\x121\n" +
+	"\x04half\x18\x01 \x01(\x0e2\x1d.koinon.gateway.v1alpha1.HalfR\x04half\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\x03R\n" +
+	"generation\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\x03R\brevision\x12@\n" +
+	"\x06faults\x18\x04 \x03(\v2(.koinon.gateway.v1alpha1.CredentialFaultR\x06faults\"Z\n" +
 	"\x0eReportResponse\x12'\n" +
 	"\x0flatest_revision\x18\x01 \x01(\x03R\x0elatestRevision\x12\x1f\n" +
 	"\vacks_stored\x18\x02 \x01(\bR\n" +
@@ -2181,7 +2471,7 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x0ewindow_seconds\x18\x03 \x01(\x03R\rwindowSeconds\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x04 \x01(\tR\n" +
-	"generation\"\xef\x01\n" +
+	"generation\"\xaf\x02\n" +
 	"\bProvider\x12\x10\n" +
 	"\x03org\x18\x01 \x01(\tR\x03org\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -2190,7 +2480,11 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\fapi_key_file\x18\x05 \x01(\tR\n" +
 	"apiKeyFile\x124\n" +
 	"\x16anthropic_workspace_id\x18\x06 \x01(\tR\x14anthropicWorkspaceId\x126\n" +
-	"\x06models\x18\a \x03(\v2\x1e.koinon.gateway.v1alpha1.ModelR\x06models\"\xbe\x01\n" +
+	"\x06models\x18\a \x03(\v2\x1e.koinon.gateway.v1alpha1.ModelR\x06models\x12\x1c\n" +
+	"\n" +
+	"api_key_id\x18\b \x01(\tR\bapiKeyId\x12 \n" +
+	"\fapi_key_hash\x18\t \x01(\tR\n" +
+	"apiKeyHash\"\xbe\x01\n" +
 	"\x05Model\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06format\x18\x02 \x01(\tR\x06format\x12=\n" +
@@ -2228,7 +2522,7 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x06models\x18\x02 \x03(\tR\x06models\"\x83\x01\n" +
 	"\bMCPState\x12<\n" +
 	"\atargets\x18\x01 \x03(\v2\".koinon.gateway.v1alpha1.MCPTargetR\atargets\x129\n" +
-	"\x05tools\x18\x02 \x03(\v2#.koinon.gateway.v1alpha1.AgentToolsR\x05tools\"\xc2\x03\n" +
+	"\x05tools\x18\x02 \x03(\v2#.koinon.gateway.v1alpha1.AgentToolsR\x05tools\"\x90\x04\n" +
 	"\tMCPTarget\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x10\n" +
@@ -2243,7 +2537,9 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	" \x01(\tR\abuiltin\x12I\n" +
 	"\rremote_agents\x18\v \x03(\v2$.koinon.gateway.v1alpha1.RemoteAgentR\fremoteAgents\x12&\n" +
 	"\x0fhandle_key_file\x18\f \x01(\tR\rhandleKeyFile\x12\x10\n" +
-	"\x03ask\x18\r \x01(\bR\x03ask\"\xcf\x02\n" +
+	"\x03ask\x18\r \x01(\bR\x03ask\x12#\n" +
+	"\rcredential_id\x18\x0e \x01(\tR\fcredentialId\x12'\n" +
+	"\x0fcredential_hash\x18\x0f \x01(\tR\x0ecredentialHash\"\xcf\x02\n" +
 	"\vRemoteAgent\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x19\n" +
@@ -2274,14 +2570,16 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x03uid\x18\x03 \x01(\tR\x03uid\x12\x10\n" +
 	"\x03org\x18\x04 \x01(\tR\x03org\x12\x14\n" +
 	"\x05agent\x18\x05 \x01(\tR\x05agent\x12\x10\n" +
-	"\x03run\x18\x06 \x01(\tR\x03run\"\x8e\x01\n" +
+	"\x03run\x18\x06 \x01(\tR\x03run\"\xc7\x01\n" +
 	"\x10EgressCredential\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03org\x18\x02 \x01(\tR\x03org\x12\x14\n" +
 	"\x05agent\x18\x03 \x01(\tR\x05agent\x12\x12\n" +
 	"\x04file\x18\x04 \x01(\tR\x04file\x12\x16\n" +
 	"\x06scheme\x18\x05 \x01(\tR\x06scheme\x12\x12\n" +
-	"\x04user\x18\x06 \x01(\tR\x04user\"\x9f\x04\n" +
+	"\x04user\x18\x06 \x01(\tR\x04user\x12#\n" +
+	"\rcredential_id\x18\a \x01(\tR\fcredentialId\x12\x12\n" +
+	"\x04hash\x18\b \x01(\tR\x04hash\"\x9f\x04\n" +
 	"\vEgressRoute\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05class\x18\x02 \x01(\tR\x05class\x12\x10\n" +
@@ -2310,7 +2608,15 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x10HALF_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"HALF_MODEL\x10\x01\x12\f\n" +
-	"\bHALF_MCP\x10\x022\xc8\x02\n" +
+	"\bHALF_MCP\x10\x02*\xe0\x01\n" +
+	"\vFaultReason\x12\x1c\n" +
+	"\x18FAULT_REASON_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eFAULT_REASON_FETCH_UNAVAILABLE\x10\x01\x12\x1a\n" +
+	"\x16FAULT_REASON_NOT_FOUND\x10\x02\x12\x1c\n" +
+	"\x18FAULT_REASON_UNKNOWN_KEY\x10\x03\x12\x1e\n" +
+	"\x1aFAULT_REASON_HASH_MISMATCH\x10\x04\x12\x1c\n" +
+	"\x18FAULT_REASON_OPEN_FAILED\x10\x05\x12\x17\n" +
+	"\x13FAULT_REASON_FORMAT\x10\x062\xc8\x02\n" +
 	"\x13GatewayStateService\x12b\n" +
 	"\vStreamState\x12+.koinon.gateway.v1alpha1.StreamStateRequest\x1a$.koinon.gateway.v1alpha1.StateUpdate0\x01\x12m\n" +
 	"\vAckRevision\x12+.koinon.gateway.v1alpha1.AckRevisionRequest\x1a,.koinon.gateway.v1alpha1.AckRevisionResponse\"\x03\x90\x02\x02\x12^\n" +
@@ -2328,79 +2634,86 @@ func file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP() []byte {
 	return file_koinon_gateway_v1alpha1_state_proto_rawDescData
 }
 
-var file_koinon_gateway_v1alpha1_state_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_koinon_gateway_v1alpha1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_koinon_gateway_v1alpha1_state_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_koinon_gateway_v1alpha1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_koinon_gateway_v1alpha1_state_proto_goTypes = []any{
 	(Half)(0),                   // 0: koinon.gateway.v1alpha1.Half
-	(*StreamStateRequest)(nil),  // 1: koinon.gateway.v1alpha1.StreamStateRequest
-	(*AckRevisionRequest)(nil),  // 2: koinon.gateway.v1alpha1.AckRevisionRequest
-	(*AckRevisionResponse)(nil), // 3: koinon.gateway.v1alpha1.AckRevisionResponse
-	(*HalfApplied)(nil),         // 4: koinon.gateway.v1alpha1.HalfApplied
-	(*ReportRequest)(nil),       // 5: koinon.gateway.v1alpha1.ReportRequest
-	(*ReportResponse)(nil),      // 6: koinon.gateway.v1alpha1.ReportResponse
-	(*StateUpdate)(nil),         // 7: koinon.gateway.v1alpha1.StateUpdate
-	(*AgentRef)(nil),            // 8: koinon.gateway.v1alpha1.AgentRef
-	(*Key)(nil),                 // 9: koinon.gateway.v1alpha1.Key
-	(*ModelState)(nil),          // 10: koinon.gateway.v1alpha1.ModelState
-	(*AgentLimit)(nil),          // 11: koinon.gateway.v1alpha1.AgentLimit
-	(*Limit)(nil),               // 12: koinon.gateway.v1alpha1.Limit
-	(*Provider)(nil),            // 13: koinon.gateway.v1alpha1.Provider
-	(*Model)(nil),               // 14: koinon.gateway.v1alpha1.Model
-	(*Thinking)(nil),            // 15: koinon.gateway.v1alpha1.Thinking
-	(*Price)(nil),               // 16: koinon.gateway.v1alpha1.Price
-	(*PriceTier)(nil),           // 17: koinon.gateway.v1alpha1.PriceTier
-	(*AgentModels)(nil),         // 18: koinon.gateway.v1alpha1.AgentModels
-	(*MCPState)(nil),            // 19: koinon.gateway.v1alpha1.MCPState
-	(*MCPTarget)(nil),           // 20: koinon.gateway.v1alpha1.MCPTarget
-	(*RemoteAgent)(nil),         // 21: koinon.gateway.v1alpha1.RemoteAgent
-	(*AgentTools)(nil),          // 22: koinon.gateway.v1alpha1.AgentTools
-	(*ToolGrant)(nil),           // 23: koinon.gateway.v1alpha1.ToolGrant
-	(*EgressState)(nil),         // 24: koinon.gateway.v1alpha1.EgressState
-	(*EgressActor)(nil),         // 25: koinon.gateway.v1alpha1.EgressActor
-	(*EgressCredential)(nil),    // 26: koinon.gateway.v1alpha1.EgressCredential
-	(*EgressRoute)(nil),         // 27: koinon.gateway.v1alpha1.EgressRoute
-	nil,                         // 28: koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
+	(FaultReason)(0),            // 1: koinon.gateway.v1alpha1.FaultReason
+	(*StreamStateRequest)(nil),  // 2: koinon.gateway.v1alpha1.StreamStateRequest
+	(*AckRevisionRequest)(nil),  // 3: koinon.gateway.v1alpha1.AckRevisionRequest
+	(*AckRevisionResponse)(nil), // 4: koinon.gateway.v1alpha1.AckRevisionResponse
+	(*HalfApplied)(nil),         // 5: koinon.gateway.v1alpha1.HalfApplied
+	(*ReportRequest)(nil),       // 6: koinon.gateway.v1alpha1.ReportRequest
+	(*CredentialFault)(nil),     // 7: koinon.gateway.v1alpha1.CredentialFault
+	(*HalfFaults)(nil),          // 8: koinon.gateway.v1alpha1.HalfFaults
+	(*ReportResponse)(nil),      // 9: koinon.gateway.v1alpha1.ReportResponse
+	(*StateUpdate)(nil),         // 10: koinon.gateway.v1alpha1.StateUpdate
+	(*AgentRef)(nil),            // 11: koinon.gateway.v1alpha1.AgentRef
+	(*Key)(nil),                 // 12: koinon.gateway.v1alpha1.Key
+	(*ModelState)(nil),          // 13: koinon.gateway.v1alpha1.ModelState
+	(*AgentLimit)(nil),          // 14: koinon.gateway.v1alpha1.AgentLimit
+	(*Limit)(nil),               // 15: koinon.gateway.v1alpha1.Limit
+	(*Provider)(nil),            // 16: koinon.gateway.v1alpha1.Provider
+	(*Model)(nil),               // 17: koinon.gateway.v1alpha1.Model
+	(*Thinking)(nil),            // 18: koinon.gateway.v1alpha1.Thinking
+	(*Price)(nil),               // 19: koinon.gateway.v1alpha1.Price
+	(*PriceTier)(nil),           // 20: koinon.gateway.v1alpha1.PriceTier
+	(*AgentModels)(nil),         // 21: koinon.gateway.v1alpha1.AgentModels
+	(*MCPState)(nil),            // 22: koinon.gateway.v1alpha1.MCPState
+	(*MCPTarget)(nil),           // 23: koinon.gateway.v1alpha1.MCPTarget
+	(*RemoteAgent)(nil),         // 24: koinon.gateway.v1alpha1.RemoteAgent
+	(*AgentTools)(nil),          // 25: koinon.gateway.v1alpha1.AgentTools
+	(*ToolGrant)(nil),           // 26: koinon.gateway.v1alpha1.ToolGrant
+	(*EgressState)(nil),         // 27: koinon.gateway.v1alpha1.EgressState
+	(*EgressActor)(nil),         // 28: koinon.gateway.v1alpha1.EgressActor
+	(*EgressCredential)(nil),    // 29: koinon.gateway.v1alpha1.EgressCredential
+	(*EgressRoute)(nil),         // 30: koinon.gateway.v1alpha1.EgressRoute
+	nil,                         // 31: koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
 }
 var file_koinon_gateway_v1alpha1_state_proto_depIdxs = []int32{
 	0,  // 0: koinon.gateway.v1alpha1.StreamStateRequest.halves:type_name -> koinon.gateway.v1alpha1.Half
 	0,  // 1: koinon.gateway.v1alpha1.AckRevisionRequest.half:type_name -> koinon.gateway.v1alpha1.Half
 	0,  // 2: koinon.gateway.v1alpha1.HalfApplied.half:type_name -> koinon.gateway.v1alpha1.Half
-	4,  // 3: koinon.gateway.v1alpha1.ReportRequest.applied:type_name -> koinon.gateway.v1alpha1.HalfApplied
-	9,  // 4: koinon.gateway.v1alpha1.StateUpdate.keys:type_name -> koinon.gateway.v1alpha1.Key
-	10, // 5: koinon.gateway.v1alpha1.StateUpdate.model:type_name -> koinon.gateway.v1alpha1.ModelState
-	19, // 6: koinon.gateway.v1alpha1.StateUpdate.mcp:type_name -> koinon.gateway.v1alpha1.MCPState
-	24, // 7: koinon.gateway.v1alpha1.StateUpdate.egress:type_name -> koinon.gateway.v1alpha1.EgressState
-	8,  // 8: koinon.gateway.v1alpha1.Key.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
-	11, // 9: koinon.gateway.v1alpha1.ModelState.limits:type_name -> koinon.gateway.v1alpha1.AgentLimit
-	13, // 10: koinon.gateway.v1alpha1.ModelState.providers:type_name -> koinon.gateway.v1alpha1.Provider
-	18, // 11: koinon.gateway.v1alpha1.ModelState.models:type_name -> koinon.gateway.v1alpha1.AgentModels
-	8,  // 12: koinon.gateway.v1alpha1.AgentLimit.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
-	12, // 13: koinon.gateway.v1alpha1.AgentLimit.limit:type_name -> koinon.gateway.v1alpha1.Limit
-	14, // 14: koinon.gateway.v1alpha1.Provider.models:type_name -> koinon.gateway.v1alpha1.Model
-	15, // 15: koinon.gateway.v1alpha1.Model.thinking:type_name -> koinon.gateway.v1alpha1.Thinking
-	16, // 16: koinon.gateway.v1alpha1.Model.price:type_name -> koinon.gateway.v1alpha1.Price
-	17, // 17: koinon.gateway.v1alpha1.Price.tiers:type_name -> koinon.gateway.v1alpha1.PriceTier
-	8,  // 18: koinon.gateway.v1alpha1.AgentModels.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
-	20, // 19: koinon.gateway.v1alpha1.MCPState.targets:type_name -> koinon.gateway.v1alpha1.MCPTarget
-	22, // 20: koinon.gateway.v1alpha1.MCPState.tools:type_name -> koinon.gateway.v1alpha1.AgentTools
-	21, // 21: koinon.gateway.v1alpha1.MCPTarget.remote_agents:type_name -> koinon.gateway.v1alpha1.RemoteAgent
-	8,  // 22: koinon.gateway.v1alpha1.AgentTools.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
-	23, // 23: koinon.gateway.v1alpha1.AgentTools.grants:type_name -> koinon.gateway.v1alpha1.ToolGrant
-	27, // 24: koinon.gateway.v1alpha1.EgressState.routes:type_name -> koinon.gateway.v1alpha1.EgressRoute
-	26, // 25: koinon.gateway.v1alpha1.EgressState.credentials:type_name -> koinon.gateway.v1alpha1.EgressCredential
-	25, // 26: koinon.gateway.v1alpha1.EgressState.actors:type_name -> koinon.gateway.v1alpha1.EgressActor
-	28, // 27: koinon.gateway.v1alpha1.EgressRoute.query_values:type_name -> koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
-	1,  // 28: koinon.gateway.v1alpha1.GatewayStateService.StreamState:input_type -> koinon.gateway.v1alpha1.StreamStateRequest
-	2,  // 29: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:input_type -> koinon.gateway.v1alpha1.AckRevisionRequest
-	5,  // 30: koinon.gateway.v1alpha1.GatewayStateService.Report:input_type -> koinon.gateway.v1alpha1.ReportRequest
-	7,  // 31: koinon.gateway.v1alpha1.GatewayStateService.StreamState:output_type -> koinon.gateway.v1alpha1.StateUpdate
-	3,  // 32: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:output_type -> koinon.gateway.v1alpha1.AckRevisionResponse
-	6,  // 33: koinon.gateway.v1alpha1.GatewayStateService.Report:output_type -> koinon.gateway.v1alpha1.ReportResponse
-	31, // [31:34] is the sub-list for method output_type
-	28, // [28:31] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	5,  // 3: koinon.gateway.v1alpha1.ReportRequest.applied:type_name -> koinon.gateway.v1alpha1.HalfApplied
+	8,  // 4: koinon.gateway.v1alpha1.ReportRequest.faults:type_name -> koinon.gateway.v1alpha1.HalfFaults
+	1,  // 5: koinon.gateway.v1alpha1.CredentialFault.reason:type_name -> koinon.gateway.v1alpha1.FaultReason
+	0,  // 6: koinon.gateway.v1alpha1.HalfFaults.half:type_name -> koinon.gateway.v1alpha1.Half
+	7,  // 7: koinon.gateway.v1alpha1.HalfFaults.faults:type_name -> koinon.gateway.v1alpha1.CredentialFault
+	12, // 8: koinon.gateway.v1alpha1.StateUpdate.keys:type_name -> koinon.gateway.v1alpha1.Key
+	13, // 9: koinon.gateway.v1alpha1.StateUpdate.model:type_name -> koinon.gateway.v1alpha1.ModelState
+	22, // 10: koinon.gateway.v1alpha1.StateUpdate.mcp:type_name -> koinon.gateway.v1alpha1.MCPState
+	27, // 11: koinon.gateway.v1alpha1.StateUpdate.egress:type_name -> koinon.gateway.v1alpha1.EgressState
+	11, // 12: koinon.gateway.v1alpha1.Key.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
+	14, // 13: koinon.gateway.v1alpha1.ModelState.limits:type_name -> koinon.gateway.v1alpha1.AgentLimit
+	16, // 14: koinon.gateway.v1alpha1.ModelState.providers:type_name -> koinon.gateway.v1alpha1.Provider
+	21, // 15: koinon.gateway.v1alpha1.ModelState.models:type_name -> koinon.gateway.v1alpha1.AgentModels
+	11, // 16: koinon.gateway.v1alpha1.AgentLimit.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
+	15, // 17: koinon.gateway.v1alpha1.AgentLimit.limit:type_name -> koinon.gateway.v1alpha1.Limit
+	17, // 18: koinon.gateway.v1alpha1.Provider.models:type_name -> koinon.gateway.v1alpha1.Model
+	18, // 19: koinon.gateway.v1alpha1.Model.thinking:type_name -> koinon.gateway.v1alpha1.Thinking
+	19, // 20: koinon.gateway.v1alpha1.Model.price:type_name -> koinon.gateway.v1alpha1.Price
+	20, // 21: koinon.gateway.v1alpha1.Price.tiers:type_name -> koinon.gateway.v1alpha1.PriceTier
+	11, // 22: koinon.gateway.v1alpha1.AgentModels.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
+	23, // 23: koinon.gateway.v1alpha1.MCPState.targets:type_name -> koinon.gateway.v1alpha1.MCPTarget
+	25, // 24: koinon.gateway.v1alpha1.MCPState.tools:type_name -> koinon.gateway.v1alpha1.AgentTools
+	24, // 25: koinon.gateway.v1alpha1.MCPTarget.remote_agents:type_name -> koinon.gateway.v1alpha1.RemoteAgent
+	11, // 26: koinon.gateway.v1alpha1.AgentTools.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
+	26, // 27: koinon.gateway.v1alpha1.AgentTools.grants:type_name -> koinon.gateway.v1alpha1.ToolGrant
+	30, // 28: koinon.gateway.v1alpha1.EgressState.routes:type_name -> koinon.gateway.v1alpha1.EgressRoute
+	29, // 29: koinon.gateway.v1alpha1.EgressState.credentials:type_name -> koinon.gateway.v1alpha1.EgressCredential
+	28, // 30: koinon.gateway.v1alpha1.EgressState.actors:type_name -> koinon.gateway.v1alpha1.EgressActor
+	31, // 31: koinon.gateway.v1alpha1.EgressRoute.query_values:type_name -> koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
+	2,  // 32: koinon.gateway.v1alpha1.GatewayStateService.StreamState:input_type -> koinon.gateway.v1alpha1.StreamStateRequest
+	3,  // 33: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:input_type -> koinon.gateway.v1alpha1.AckRevisionRequest
+	6,  // 34: koinon.gateway.v1alpha1.GatewayStateService.Report:input_type -> koinon.gateway.v1alpha1.ReportRequest
+	10, // 35: koinon.gateway.v1alpha1.GatewayStateService.StreamState:output_type -> koinon.gateway.v1alpha1.StateUpdate
+	4,  // 36: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:output_type -> koinon.gateway.v1alpha1.AckRevisionResponse
+	9,  // 37: koinon.gateway.v1alpha1.GatewayStateService.Report:output_type -> koinon.gateway.v1alpha1.ReportResponse
+	35, // [35:38] is the sub-list for method output_type
+	32, // [32:35] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_koinon_gateway_v1alpha1_state_proto_init() }
@@ -2413,8 +2726,8 @@ func file_koinon_gateway_v1alpha1_state_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koinon_gateway_v1alpha1_state_proto_rawDesc), len(file_koinon_gateway_v1alpha1_state_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   28,
+			NumEnums:      2,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

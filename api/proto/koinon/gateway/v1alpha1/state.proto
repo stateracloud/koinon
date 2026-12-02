@@ -30,7 +30,9 @@ service GatewayStateService {
   // koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and
   // answers with that revision. The copy is current when it applied that revision for every half it
   // serves, and it counts the confirmation from the time it SENT the request. It calls Report every
-  // 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent.
+  // 2 s; the stream only pushes revisions fast and carries no meaning for readiness. The request also
+  // carries the credential fault list of each half (slice 1c of #1610): a copy sends it again, as a new
+  // acknowledgement, when the list changes. Idempotent.
   rpc Report(ReportRequest) returns (ReportResponse) {
     option idempotency_level = IDEMPOTENT;
   }
@@ -79,6 +81,47 @@ message ReportRequest {
   // removes the copy from the live set at once and stores no ack, so no gated start waits for this copy.
   // A copy that crashes sends no such Report and leaves the live set when its last Report ages out.
   bool leaving = 4;
+  // faults is the credential fault list of each half (slice 1c of #1610), newest list wins. A half that
+  // is left out keeps its stored list.
+  repeated HalfFaults faults = 5;
+  // no_model says the copy does not serve the model half, so the reconciler does not wait for its model
+  // ack. It is false for a client from before this field, which served the model half or acked none.
+  bool no_model = 6;
+}
+
+// FaultReason is the fixed reason of a credential fault (ADR 0132 decision 6, after the error_detail of
+// Envoy xDS). No free text: a reason never carries a byte of an envelope or a credential.
+enum FaultReason {
+  FAULT_REASON_UNSPECIFIED = 0;
+  // Transient: the reconciler waits, the route stays "not served" and the copy acks again when it clears.
+  FAULT_REASON_FETCH_UNAVAILABLE = 1;
+  FAULT_REASON_NOT_FOUND = 2;
+  FAULT_REASON_UNKNOWN_KEY = 3;
+  // Permanent: the reconciler seals the credential again one time, then fails the run.
+  FAULT_REASON_HASH_MISMATCH = 4;
+  FAULT_REASON_OPEN_FAILED = 5;
+  FAULT_REASON_FORMAT = 6;
+}
+
+// CredentialFault is one credential that a gateway copy could not use. It names the credential by the ID
+// and the hash that the State gave (EgressCredential.credential_id and hash), never by a value.
+message CredentialFault {
+  string credential_id = 1;
+  string hash = 2;
+  FaultReason reason = 3;
+}
+
+// HalfFaults is the complete credential fault list of one half of a copy: a list that is empty says that
+// every credential works, and clears the older list.
+message HalfFaults {
+  Half half = 1;
+  // generation is a number that the copy raises by one for each change of the list, so the server keeps
+  // the newest list even when two koinon-api replicas receive Reports out of order. 0: the list never
+  // changed and the server stores nothing.
+  int64 generation = 2;
+  // revision is the State revision that the copy served when it made the list.
+  int64 revision = 3;
+  repeated CredentialFault faults = 4;
 }
 
 message ReportResponse {
@@ -150,6 +193,10 @@ message Provider {
   string api_key_file = 5;
   string anthropic_workspace_id = 6;
   repeated Model models = 7;
+  // api_key_id and api_key_hash name the provider key in a fault of the acknowledgement. Empty until the
+  // provider key slice of #1610.
+  string api_key_id = 8;
+  string api_key_hash = 9;
 }
 
 message Model {
@@ -221,6 +268,10 @@ message MCPTarget {
   // ask marks Koinon's approval-gated proxy for the ask-tier tools of an org's server (internal/mcpask).
   // The gateway sends it the agent header; an org's own server never gets that header.
   bool ask = 13;
+  // credential_id and credential_hash name the credential in a fault of the acknowledgement (see
+  // EgressCredential). Empty until the MCP slice of #1610.
+  string credential_id = 14;
+  string credential_hash = 15;
 }
 
 // RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decision 9).
@@ -294,6 +345,11 @@ message EgressCredential {
   string scheme = 5;
   // user is the user name of the basic scheme, for example "x-access-token" for a forge token.
   string user = 6;
+  // credential_id and hash name the sealed credential in a fault of the acknowledgement (slice 1c of
+  // #1610): the ID of the sealed envelope and "sha256:<hex>" of its bytes. Empty until koinon-api names
+  // sealed credentials (slice 1d); a copy then reports no fault for the credential.
+  string credential_id = 7;
+  string hash = 8;
 }
 
 // EgressRoute is one org route (gateway route.Route). It names a credential, never its value.

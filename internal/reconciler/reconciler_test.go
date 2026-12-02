@@ -271,6 +271,59 @@ var _ = Describe("Reconciler", func() {
 		Expect(logs.String()).NotTo(ContainSubstring("served again"), "the model half acked, but the MCP half did not")
 	})
 
+	// A new copy (a rollout) has acked nothing yet. It is out of the served set, so nothing waits for it, but
+	// that is normal: the reconciler logs it at debug, never as a lagging copy, and its first ack is not
+	// "served again" (ADR 0132, #1610 slice 1c).
+	It("logs a new copy with no ack at debug, not as lagging, and does not wait for it", Label(ownGatewayCopies), func(ctx SpecContext) {
+		veteran := uniq("hand-gw-veteran") + "/boot1"
+		fresh := uniq("hand-gw-fresh") + "/boot1"
+		for _, id := range []string{veteran, fresh} {
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, id, id) })
+		}
+		touch := func() {
+			GinkgoHelper()
+			for _, id := range []string{veteran, fresh} {
+				Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
+			}
+		}
+		sandboxOf := func(a store.Agent) *execution.Sandbox {
+			names := execution.AgentObjectNames(org.Bytes, a.ID.Bytes)
+			return osg.Sandbox(execution.WorkspaceName(org.Bytes), names.Sandbox)
+		}
+		r := newReconciler()
+		syncCopy(ctx, veteran)
+		a1 := newAgent(ctx, org, user)
+		touch()
+		pass(ctx, r)
+		syncCopy(ctx, veteran)
+		touch()
+		pass(ctx, r)
+		Expect(sandboxOf(a1)).NotTo(BeNil(), "the new copy is not served, so the young revision does not wait for it")
+
+		var debug, warn int
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if !strings.Contains(l, fresh) {
+				continue
+			}
+			if strings.Contains(l, "level=DEBUG") && strings.Contains(l, "has not acked a State revision yet") {
+				debug++
+			}
+			if strings.Contains(l, "level=WARN") {
+				warn++
+			}
+		}
+		Expect(debug).To(BeNumerically(">=", 1))
+		Expect(warn).To(BeZero(), "a new copy is not a lagging copy")
+
+		syncCopy(ctx, fresh)
+		newAgent(ctx, org, user)
+		touch()
+		pass(ctx, r)
+		for _, l := range strings.Split(logs.String(), "\n") {
+			Expect(strings.Contains(l, "served again") && strings.Contains(l, fresh)).To(BeFalse(), "a new copy was never logged as lagging: %s", l)
+		}
+	})
+
 	It("logs one line per start phase with its duration (ADR 0132, #1610)", Label(ownGatewayCopies), func(ctx SpecContext) {
 		id := uniq("hand-gw-phase") + "/boot1"
 		DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, id, id) })

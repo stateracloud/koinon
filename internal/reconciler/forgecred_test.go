@@ -448,8 +448,35 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			Expect(row.ServedAt.Valid).To(BeFalse())
 		})
 
+		It("keeps the actor wait when the live copies of the model half are all new or lagging (#1610 slice 1c)", Label(ownGatewayCopies), func(ctx SpecContext) {
+			const copyMCP, copyModel = "koinon-gateway-test/boot-half-mcp", "koinon-gateway-test/boot-half-model"
+			pub, err := staterev.Publisher{DB: pool}.Publish(ctx, gateway.State{})
+			Expect(err).NotTo(HaveOccurred())
+			rev := pub.Revision
+			for _, c := range []string{copyMCP, copyModel} {
+				DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, c, "") })
+			}
+			report := func(in staterev.ReportInput) {
+				GinkgoHelper()
+				_, _, err := staterev.Report(ctx, pool, in)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			// One MCP-only copy that acked the revision, and one model-only copy that acked nothing yet.
+			report(staterev.ReportInput{CopyID: copyMCP, ServesMCP: true, ServesModel: false, Applied: map[gwv1.Half]int64{gwv1.Half_HALF_MCP: rev}})
+			report(staterev.ReportInput{CopyID: copyModel, ServesMCP: false, ServesModel: true})
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			Expect(r.ActorAckedForTest(ctx, rev)).To(BeFalse(), "a model copy exists, serves the model half and has not acked it: the actor is not served")
+
+			report(staterev.ReportInput{CopyID: copyModel, ServesMCP: false, ServesModel: true, Applied: map[gwv1.Half]int64{gwv1.Half_HALF_MODEL: rev}})
+			Expect(r.ActorAckedForTest(ctx, rev)).To(BeTrue())
+		})
+
 		It("is served only when every live copy acked the revision: one copy of two lags", func(ctx SpecContext) {
 			const copyA, copyB = "koinon-gateway-test/boot-forge-a", "koinon-gateway-test/boot-forge-b"
+			// Both copies must have acked an older revision, or they are new copies that the served set leaves out
+			// until their first ack (#1610 slice 1c): a revision must exist before keepCopyLive syncs them.
+			_, err := staterev.Publisher{DB: pool}.Publish(ctx, gateway.State{})
+			Expect(err).NotTo(HaveOccurred())
 			for _, c := range []string{copyA, copyB} {
 				keepCopyLive(c, "test-stream", true)
 				DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, c, "test-stream") })
@@ -471,6 +498,12 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			Expect(row.ServedAt.Valid).To(BeFalse(), "copy B acked only the model half")
 
 			Expect(staterev.Ack(ctx, pool, copyB, rev, gwv1.Half_HALF_MCP)).To(Succeed())
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			row, err = forgeRow(ctx, org, agent)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(row.ServedAt.Valid).To(BeFalse(), "copy A serves both halves and acked only the MCP half: the model half is its own ack (#1610 slice 1c)")
+
+			Expect(staterev.Ack(ctx, pool, copyA, rev, gwv1.Half_HALF_MODEL)).To(Succeed())
 			Expect(r.ReconcileAll(ctx)).To(Succeed())
 			row, err = forgeRow(ctx, org, agent)
 			Expect(err).NotTo(HaveOccurred())

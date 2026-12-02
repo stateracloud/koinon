@@ -409,6 +409,7 @@ type Querier interface {
 	DeleteGatewayAgentForge(ctx context.Context, arg DeleteGatewayAgentForgeParams) error
 	// Only the stream that touched the row last removes it.
 	DeleteGatewayStateCopy(ctx context.Context, arg DeleteGatewayStateCopyParams) error
+	DeleteGatewayStateFaultsOfCopy(ctx context.Context, copyID string) error
 	DeleteGitHubAppSetup(ctx context.Context, arg DeleteGitHubAppSetupParams) (int64, error)
 	DeleteGitHubUserLink(ctx context.Context, arg DeleteGitHubUserLinkParams) (GithubUserLink, error)
 	// Removing a mapping cascades to the memberships it granted.
@@ -1065,6 +1066,8 @@ type Querier interface {
 	// provider reported no usage (usage_missing), an estimated output was capped at the entry's
 	// max_output, or the price could not be used (price_error).
 	ListFlaggedPrices(ctx context.Context, arg ListFlaggedPricesParams) ([]ListFlaggedPricesRow, error)
+	// The newest fault list of each of the given copies for @half (rows with an empty list included).
+	ListGatewayStateFaults(ctx context.Context, arg ListGatewayStateFaultsParams) ([]ListGatewayStateFaultsRow, error)
 	ListGitHubUserLinks(ctx context.Context, orgID pgtype.UUID) ([]ListGitHubUserLinksRow, error)
 	ListGitHubUserLinksOfUser(ctx context.Context, arg ListGitHubUserLinksOfUserParams) ([]GithubUserLink, error)
 	// The complete checkpoints that ListCompleteHomeCheckpoints hides and that are newer than the one a
@@ -1108,11 +1111,15 @@ type Querier interface {
 	// revision: a newer revision does not restart it, so a stuck copy lags during a burst of publishes too.
 	// An ack covers every earlier revision of its half, so "unacked" means newer than the copy's newest ack,
 	// and the scan reads only those revisions (the primary key range; at most the 100 that pruning keeps).
-	// With @mcp_only the ack must be of the MCP half (a copy whose ApplyMCP keeps failing lags for HALF_MCP
-	// although its model half acks); otherwise either half counts. An ack of the newest revision readmits.
-	ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]string, error)
+	// @half is 'mcp' or 'model': the ack must be of that half, so a copy that serves both halves lags for the
+	// half whose apply keeps failing although the other half acks. Any other value: an ack of either half counts.
+	// A copy with no ack of the half yet is new: it lags as soon as any revision is stored, without the bound,
+	// because it is not ready before its first ack and gets no traffic (ADR 0132). An ack of the newest
+	// revision readmits. is_new is true for such a copy, so the caller can tell it apart from a copy that lags
+	// after an ack (a new copy is normal at every rollout and is not a warning).
+	ListLaggingGatewayStateCopies(ctx context.Context, arg ListLaggingGatewayStateCopiesParams) ([]ListLaggingGatewayStateCopiesRow, error)
 	// The copies seen within @max_age_seconds (the database clock, so replicas need no common clock).
-	// With @mcp_only, only the copies that serve the MCP half.
+	// @half is 'mcp' or 'model': only the copies that serve that half. Any other value: every live copy.
 	ListLiveGatewayStateCopies(ctx context.Context, arg ListLiveGatewayStateCopiesParams) ([]string, error)
 	ListMCPServers(ctx context.Context, orgID pgtype.UUID) ([]McpServer, error)
 	// The servers whose code-host connection is the one being deleted, locked so the delete can audit the
@@ -1549,6 +1556,8 @@ type Querier interface {
 	// models the state no longer serves are removed.
 	PruneGatewayServedModels(ctx context.Context, arg PruneGatewayServedModelsParams) error
 	PruneGatewayStateCopies(ctx context.Context, maxAgeSeconds int32) (int64, error)
+	// Removes the fault lists of copies that have no live row any more.
+	PruneGatewayStateFaults(ctx context.Context) (int64, error)
 	// Keeps the newest @keep revisions and drops any older than @max_age_seconds; never the newest one.
 	// Their acks go with them.
 	PruneGatewayStateRevisions(ctx context.Context, arg PruneGatewayStateRevisionsParams) (int64, error)
@@ -2013,6 +2022,9 @@ type Querier interface {
 	// the render keeps its own reason and detail (a blocked URL says so), not the org-wide one. Replaces an
 	// older row, since no Clear runs in this path.
 	UpsertGatewayProviderFailure(ctx context.Context, arg UpsertGatewayProviderFailureParams) error
+	// Stores the credential fault list of one copy and half when its generation is higher than the stored one
+	// (a Report that arrives late never overwrites a newer list). Returns 1 when the row changed.
+	UpsertGatewayStateFaults(ctx context.Context, arg UpsertGatewayStateFaultsParams) (int64, error)
 	// A new link replaces the user's earlier one on the same host. A GitHub account linked to another
 	// user of the org violates the unique key.
 	UpsertGitHubUserLink(ctx context.Context, arg UpsertGitHubUserLinkParams) (GithubUserLink, error)

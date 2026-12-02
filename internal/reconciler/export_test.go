@@ -69,3 +69,8 @@ func (r *Reconciler) WrapQueriesForTest(wrap func(store.DBTX) store.DBTX) {
 
 // SetNowForTest replaces the clock of the reconciler.
 func (r *Reconciler) SetNowForTest(now func() time.Time) { r.cfg.Now = now }
+
+// ActorAckedForTest reports whether every live gateway copy acked State revision rev for each half that it serves.
+func (r *Reconciler) ActorAckedForTest(ctx context.Context, rev int64) bool {
+	return r.newKeyGate(ctx, map[string]bool{}).actorAckedRev(ctx, rev)
+}

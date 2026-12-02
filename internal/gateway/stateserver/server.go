@@ -65,10 +65,10 @@ type Store interface {
 	Latest(ctx context.Context) (*gwv1.StateUpdate, error)
 	// Ack records the confirmation; ErrUnknownRevision when the revision is not stored.
 	Ack(ctx context.Context, copyID string, revision int64, half gwv1.Half) error
-	// Report touches the copy's live row, stores the acks and returns the newest revision number (0 when
-	// none), read after the writes (staterev.Report). acksStored is false when an ack names a revision
-	// that is not stored.
-	Report(ctx context.Context, copyID string, servesMCP bool, applied map[gwv1.Half]int64) (latest int64, acksStored bool, err error)
+	// Report touches the copy's live row, stores the acks and the credential fault lists and returns the
+	// newest revision number (0 when none), read after the writes (staterev.Report). acksStored is false
+	// when an ack names a revision that is not stored.
+	Report(ctx context.Context, in staterev.ReportInput) (latest int64, acksStored bool, err error)
 	// Leave removes the copy from the live set at once: the last Report of a copy that stops cleanly
 	// (ReportRequest.leaving, staterev.LeaveCopy).
 	Leave(ctx context.Context, copyID string) error
@@ -98,8 +98,8 @@ func (s pgStore) Ack(ctx context.Context, copyID string, revision int64, half gw
 	return err
 }
 
-func (s pgStore) Report(ctx context.Context, copyID string, servesMCP bool, applied map[gwv1.Half]int64) (int64, bool, error) {
-	return staterev.Report(ctx, s.db, copyID, servesMCP, applied)
+func (s pgStore) Report(ctx context.Context, in staterev.ReportInput) (int64, bool, error) {
+	return staterev.Report(ctx, s.db, in)
 }
 
 func (s pgStore) Leave(ctx context.Context, copyID string) error {
@@ -400,6 +400,28 @@ func (h rpcHandler) Report(ctx context.Context, req *gwv1.ReportRequest) (*gwv1.
 		}
 		applied[a.GetHalf()] = max(applied[a.GetHalf()], a.GetRevision())
 	}
+	faults := map[gwv1.Half]staterev.HalfFaults{}
+	for _, hf := range req.GetFaults() {
+		if hf.GetHalf() != gwv1.Half_HALF_MODEL && hf.GetHalf() != gwv1.Half_HALF_MCP {
+			return nil, reject("half must be HALF_MODEL or HALF_MCP")
+		}
+		if hf.GetGeneration() < 0 || hf.GetRevision() < 0 {
+			return nil, reject("generation and revision must not be negative")
+		}
+		list, err := staterev.FaultsFromProto(hf.GetFaults())
+		if err == nil {
+			err = staterev.ValidateFaults(list)
+		}
+		if err != nil {
+			// A fault list never costs the acks or the lease (ADR 0132): a newer gateway may add a reason during a
+			// rolling upgrade. The stored list of that half stays as it is, and the Report goes on.
+			s.log.Info("dropping a gateway copy fault list that this build cannot take", "half", hf.GetHalf().String(), "err", err)
+			continue
+		}
+		if prev, ok := faults[hf.GetHalf()]; !ok || hf.GetGeneration() >= prev.Generation {
+			faults[hf.GetHalf()] = staterev.HalfFaults{Generation: hf.GetGeneration(), Revision: hf.GetRevision(), Faults: list}
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, ReportTimeout)
 	defer cancel()
 	if req.GetLeaving() {
@@ -413,7 +435,9 @@ func (h rpcHandler) Report(ctx context.Context, req *gwv1.ReportRequest) (*gwv1.
 		s.cfg.Metrics.Reports.WithLabelValues(resultOK).Inc()
 		return &gwv1.ReportResponse{}, nil
 	}
-	latest, stored, err := s.cfg.Store.Report(ctx, req.GetCopyId(), req.GetServesMcp(), applied)
+	latest, stored, err := s.cfg.Store.Report(ctx, staterev.ReportInput{
+		CopyID: req.GetCopyId(), ServesMCP: req.GetServesMcp(), ServesModel: !req.GetNoModel(), Applied: applied, Faults: faults,
+	})
 	if err != nil {
 		// The server cannot vouch for the newest revision: the copy gets an error and its lease runs on.
 		s.cfg.Metrics.Reports.WithLabelValues(resultError).Inc()

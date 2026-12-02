@@ -2653,7 +2653,7 @@ names the file a credential is mounted at, never its content (ADR 0097 decision 
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | AckRevision | `koinon.gateway.v1alpha1.AckRevisionRequest` | `koinon.gateway.v1alpha1.AckRevisionResponse` | - | AckRevision tells koinon-api that the copy serves one half of a revision. A copy acks the model half and the MCP half apart, because the two paths are applied apart (MCPGateway.ApplyMCP). An ack of a revision covers every earlier one for that half. Idempotent. |
-| Report | `koinon.gateway.v1alpha1.ReportRequest` | `koinon.gateway.v1alpha1.ReportResponse` | - | Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and answers with that revision. The copy is current when it applied that revision for every half it serves, and it counts the confirmation from the time it SENT the request. It calls Report every 2 s; the stream only pushes revisions fast and carries no meaning for readiness. Idempotent. |
+| Report | `koinon.gateway.v1alpha1.ReportRequest` | `koinon.gateway.v1alpha1.ReportResponse` | - | Report is the freshness lease of a gateway copy (ADR 0132 decision 6, #1610). In one transaction koinon-api stores the acks of the copy, touches its live row and reads the newest revision, and answers with that revision. The copy is current when it applied that revision for every half it serves, and it counts the confirmation from the time it SENT the request. It calls Report every 2 s; the stream only pushes revisions fast and carries no meaning for readiness. The request also carries the credential fault list of each half (slice 1c of #1610): a copy sends it again, as a new acknowledgement, when the list changes. Idempotent. |
 | StreamState | `koinon.gateway.v1alpha1.StreamStateRequest` | `koinon.gateway.v1alpha1.StateUpdate` | server | StreamState sends the latest revision at once and every later one when it is published. Each message is a full snapshot (state of the world), not a delta, so a copy that reconnects needs nothing but the next message. buf:lint:ignore RPC_RESPONSE_STANDARD_NAME The stream message is StateUpdate, the name ADR 0097 and the State types use for a revision. |
 
 ### Message AckRevisionRequest
@@ -2698,6 +2698,17 @@ AgentRef names an agent.
 | agent | 1 | `koinon.gateway.v1alpha1.AgentRef` | singular |  |  |
 | grants | 2 | `koinon.gateway.v1alpha1.ToolGrant` | repeated |  |  |
 
+### Message CredentialFault
+
+CredentialFault is one credential that a gateway copy could not use. It names the credential by the ID
+and the hash that the State gave (EgressCredential.credential_id and hash), never by a value.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| credential_id | 1 | `string` | singular |  |  |
+| hash | 2 | `string` | singular |  |  |
+| reason | 3 | `koinon.gateway.v1alpha1.FaultReason` | singular |  |  |
+
 ### Message EgressActor
 
 EgressActor is one Agent Substrate actor of a sandbox that is not deleted or archived. It holds no
@@ -2726,6 +2737,8 @@ value. The envelope is bound to the org ID and the agent ID in the file name.
 | file | 4 | `string` | singular |  |  |
 | scheme | 5 | `string` | singular |  | scheme is how the value goes upstream in the Authorization header: "basic" (base64 of user ":" value) or "bearer". |
 | user | 6 | `string` | singular |  | user is the user name of the basic scheme, for example "x-access-token" for a forge token. |
+| credential_id | 7 | `string` | singular |  | credential_id and hash name the sealed credential in a fault of the acknowledgement (slice 1c of #1610): the ID of the sealed envelope and "sha256:&lt;hex&gt;" of its bytes. Empty until koinon-api names sealed credentials (slice 1d); a copy then reports no fault for the credential. |
+| hash | 8 | `string` | singular |  |  |
 
 ### Message EgressRoute
 
@@ -2782,6 +2795,18 @@ HalfApplied is the newest revision one half of a copy applied successfully.
 | half | 1 | `koinon.gateway.v1alpha1.Half` | singular |  |  |
 | revision | 2 | `int64` | singular |  |  |
 
+### Message HalfFaults
+
+HalfFaults is the complete credential fault list of one half of a copy: a list that is empty says that
+every credential works, and clears the older list.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| half | 1 | `koinon.gateway.v1alpha1.Half` | singular |  |  |
+| generation | 2 | `int64` | singular |  | generation is a number that the copy raises by one for each change of the list, so the server keeps the newest list even when two koinon-api replicas receive Reports out of order. 0: the list never changed and the server stores nothing. |
+| revision | 3 | `int64` | singular |  | revision is the State revision that the copy served when it made the list. |
+| faults | 4 | `koinon.gateway.v1alpha1.CredentialFault` | repeated |  |  |
+
 ### Message Key
 
 Key is the gateway-side record of an API key: id, owner and hash. The key itself never enters it.
@@ -2831,6 +2856,8 @@ where the target's own CA bundle (public certificates) is mounted, empty for the
 | remote_agents | 11 | `koinon.gateway.v1alpha1.RemoteAgent` | repeated |  |  |
 | handle_key_file | 12 | `string` | singular |  | handle_key_file holds the key that signs the task and context handles of the built-in target. |
 | ask | 13 | `bool` | singular |  | ask marks Koinon's approval-gated proxy for the ask-tier tools of an org's server (internal/mcpask). The gateway sends it the agent header; an org's own server never gets that header. |
+| credential_id | 14 | `string` | singular |  | credential_id and credential_hash name the credential in a fault of the acknowledgement (see EgressCredential). Empty until the MCP slice of #1610. |
+| credential_hash | 15 | `string` | singular |  |  |
 
 ### Message Model
 
@@ -2888,6 +2915,8 @@ in the gateway, not the key.
 | api_key_file | 5 | `string` | singular |  |  |
 | anthropic_workspace_id | 6 | `string` | singular |  |  |
 | models | 7 | `koinon.gateway.v1alpha1.Model` | repeated |  |  |
+| api_key_id | 8 | `string` | singular |  | api_key_id and api_key_hash name the provider key in a fault of the acknowledgement. Empty until the provider key slice of #1610. |
+| api_key_hash | 9 | `string` | singular |  |  |
 
 ### Message RemoteAgent
 
@@ -2914,6 +2943,8 @@ RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decis
 | applied | 2 | `koinon.gateway.v1alpha1.HalfApplied` | repeated |  | applied lists the halves that applied a revision, each with its newest applied revision. A half that applied none is left out. Each entry is stored as an ack. |
 | serves_mcp | 3 | `bool` | singular |  | serves_mcp says whether the copy serves the MCP half, so the reconciler waits for its MCP ack. |
 | leaving | 4 | `bool` | singular |  | leaving is true on the last Report of a copy that stops cleanly (a rollout or a scale-down). The server removes the copy from the live set at once and stores no ack, so no gated start waits for this copy. A copy that crashes sends no such Report and leaves the live set when its last Report ages out. |
+| faults | 5 | `koinon.gateway.v1alpha1.HalfFaults` | repeated |  | faults is the credential fault list of each half (slice 1c of #1610), newest list wins. A half that is left out keeps its stored list. |
+| no_model | 6 | `bool` | singular |  | no_model says the copy does not serve the model half, so the reconciler does not wait for its model ack. It is false for a client from before this field, which served the model half or acked none. |
 
 ### Message ReportResponse
 
@@ -2994,6 +3025,21 @@ Thinking is internal/thinking.Capability as the table records it.
 | target | 1 | `string` | singular |  |  |
 | tools | 2 | `string` | repeated |  |  |
 | all | 3 | `bool` | singular |  |  |
+
+### Enum FaultReason
+
+FaultReason is the fixed reason of a credential fault (ADR 0132 decision 6, after the error_detail of
+Envoy xDS). No free text: a reason never carries a byte of an envelope or a credential.
+
+| Value | Number | Description |
+| --- | --- | --- |
+| FAULT_REASON_UNSPECIFIED | 0 |  |
+| FAULT_REASON_FETCH_UNAVAILABLE | 1 | Transient: the reconciler waits, the route stays "not served" and the copy acks again when it clears. |
+| FAULT_REASON_NOT_FOUND | 2 |  |
+| FAULT_REASON_UNKNOWN_KEY | 3 |  |
+| FAULT_REASON_HASH_MISMATCH | 4 | Permanent: the reconciler seals the credential again one time, then fails the run. |
+| FAULT_REASON_OPEN_FAILED | 5 |  |
+| FAULT_REASON_FORMAT | 6 |  |
 
 ### Enum Half
 

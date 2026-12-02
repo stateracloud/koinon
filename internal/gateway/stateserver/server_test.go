@@ -5,6 +5,7 @@ package stateserver_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -86,7 +87,7 @@ func (w withToken) RoundTrip(r *http.Request) (*http.Response, error) {
 // failingReport is a Store whose Report fails, as when koinon-api cannot reach the database.
 type failingReport struct{ stateserver.Store }
 
-func (failingReport) Report(context.Context, string, bool, map[gwv1.Half]int64) (int64, bool, error) {
+func (failingReport) Report(context.Context, staterev.ReportInput) (int64, bool, error) {
 	return 0, false, errors.New("database unavailable")
 }
 
@@ -325,6 +326,55 @@ var _ = Describe("the gateway State stream", Ordered, func() {
 			ok, err := staterev.AllAcked(ctx, pool, r1, gwv1.Half_HALF_MCP, []string{"00000000-0000-4000-8000-00000000000a-0000000000000001"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeTrue(), "the stored ack of the other half is kept")
+		})
+
+		It("stores the credential fault list of a half with its ack, and drops a list with an unknown reason without losing the acks (#1610 slice 1c)", func(ctx SpecContext) {
+			const id = "00000000-0000-4000-8000-00000000000a-0000000000000001"
+			r1 := publish(ctx, "one")
+			_, c, _ := serve(stateserver.Config{PollInterval: time.Hour})
+			faults := func(gen int64, fs ...*gwv1.CredentialFault) []*gwv1.HalfFaults {
+				return []*gwv1.HalfFaults{{Half: gwv1.Half_HALF_MCP, Generation: gen, Revision: r1, Faults: fs}}
+			}
+			nf := &gwv1.CredentialFault{CredentialId: "cred-1", Hash: "sha256:aa", Reason: gwv1.FaultReason_FAULT_REASON_NOT_FOUND}
+			_, err := c.Report(ctx, &gwv1.ReportRequest{CopyId: id, ServesMcp: true, NoModel: true, Applied: []*gwv1.HalfApplied{applied(gwv1.Half_HALF_MCP, r1)}, Faults: faults(1, nf)})
+			Expect(err).NotTo(HaveOccurred())
+			lists, err := staterev.CopyFaults(ctx, pool, gwv1.Half_HALF_MCP, []string{id})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(lists[id].Faults).To(HaveLen(1))
+			Expect(lists[id].Faults[0].Reason).To(Equal(gateway.FaultNotFound))
+			var serves bool
+			Expect(pool.QueryRow(ctx, "SELECT serves_model FROM gateway_state_copies WHERE copy_id = $1", id).Scan(&serves)).To(Succeed())
+			Expect(serves).To(BeFalse(), "no_model reaches the live row")
+
+			_, err = c.Report(ctx, &gwv1.ReportRequest{CopyId: id, ServesMcp: true, Faults: faults(2)})
+			Expect(err).NotTo(HaveOccurred())
+			lists, err = staterev.CopyFaults(ctx, pool, gwv1.Half_HALF_MCP, []string{id})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(lists[id].Faults).To(BeEmpty(), "an empty list of a higher generation clears the faults")
+
+			bad := &gwv1.CredentialFault{CredentialId: "cred-1", Reason: gwv1.FaultReason_FAULT_REASON_UNSPECIFIED}
+			// A list that this build cannot take is dropped, not refused: the acks and the lease are kept and the
+			// stored list stays (a newer gateway may add a reason during a rolling upgrade).
+			r2 := publish(ctx, "two")
+			badReport := &gwv1.ReportRequest{CopyId: id, ServesMcp: true, Applied: []*gwv1.HalfApplied{applied(gwv1.Half_HALF_MCP, r2)}, Faults: faults(3, bad)}
+			resp, err := c.Report(ctx, badReport)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.GetAcksStored()).To(BeTrue(), "the acks of a Report with a bad fault list are stored")
+			ok, err := staterev.AllAcked(ctx, pool, r2, gwv1.Half_HALF_MCP, []string{id})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ok).To(BeTrue())
+			lists, err = staterev.CopyFaults(ctx, pool, gwv1.Half_HALF_MCP, []string{id})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(lists[id].Generation).To(Equal(int64(2)), "the stored fault list is unchanged")
+			many := make([]*gwv1.CredentialFault, staterev.MaxFaults+1)
+			for i := range many {
+				many[i] = &gwv1.CredentialFault{CredentialId: fmt.Sprintf("cred-%d", i), Reason: gwv1.FaultReason_FAULT_REASON_NOT_FOUND}
+			}
+			resp, err = c.Report(ctx, &gwv1.ReportRequest{CopyId: id, ServesMcp: true, Applied: []*gwv1.HalfApplied{applied(gwv1.Half_HALF_MCP, r2)}, Faults: faults(4, many...)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.GetAcksStored()).To(BeTrue())
+			_, err = c.Report(ctx, &gwv1.ReportRequest{CopyId: id, Faults: []*gwv1.HalfFaults{{Half: gwv1.Half_HALF_UNSPECIFIED, Generation: 1}}})
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
 		})
 
 		It("rejects a bad request and records nothing", func(ctx SpecContext) {
