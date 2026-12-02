@@ -6,12 +6,13 @@ come here (issue #1489): the guest holds no gateway key, and this gateway checks
 adds.
 
 The pods keep no state, so there are two or more, spread over nodes, with a PodDisruptionBudget. Each
-follows the State stream of koinon-api (the OTLP listener, with the same bearer token as the MCP gateway's
-state stream), applies the model half of each revision, and sends its usage records to koinon-api's OTLP
-logs receiver with the same token. A pod is not ready before its first revision applied.
+follows the State stream of koinon-api (the OTLP listener, with the projected ServiceAccount token of its own pod,
+bound to the pod UID: issue 1623), applies the model half of each revision, and sends its usage records to koinon-api's
+OTLP logs receiver with the same token. A pod is not ready before its first revision applied.
 
 Secret custody (ADR 0097 decision 5, ADR 0120): the pod has no database login, no key-encryption key and
-no Kubernetes API access (no token is mounted). It reads the provider keys the reconciler opens from the
+no Kubernetes API rights: the only mounted token is the projected one with audience koinon-api, which gives
+no Kubernetes API rights. It reads the provider keys the reconciler opens from the
 provider-keys Secret, at the path the reconciler writes them to.
 */ -}}
 {{- $name := include "koinon.componentName" (list . "model-gateway") }}
@@ -85,7 +86,7 @@ spec:
             - --health-addr=:15021
             - --metrics-addr=:15020
             - --state-url=http://{{ include "koinon.componentName" (list . "api") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.otlpPort }}
-            - --state-token-file={{ include "koinon.otlpTokenDir" . }}/token
+            - --state-token-file={{ include "koinon.gatewayTokenDir" . }}/token
             - --shutdown-delay={{ $delay }}s
             - --drain-timeout={{ $drain }}s
             {{- if include "koinon.restoreHold" . }}
@@ -98,10 +99,11 @@ spec:
             {{- . | nindent 12 }}
             {{- end }}
           env:
-            - name: POD_NAME
+            # The pod UID is the base of the copy id: koinon-api binds each copy id to the pod of the token (issue 1623).
+            - name: POD_UID
               valueFrom:
                 fieldRef:
-                  fieldPath: metadata.name
+                  fieldPath: metadata.uid
             - name: KOINON_MEMORY_LIMIT_BYTES
               valueFrom:
                 resourceFieldRef:
@@ -138,7 +140,7 @@ spec:
             - name: provider-keys
               mountPath: /secrets/providers
               readOnly: true
-            {{- include "koinon.otlpTokenVolumeMount" . | nindent 12 }}
+            {{- include "koinon.gatewayTokenVolumeMount" . | nindent 12 }}
             {{- with include "koinon.substrateActorJWTCAVolumeMount" . | trim }}
             # The CA bundle of the Substrate issuer (issue #1489): public certificates only.
             {{- . | nindent 12 }}
@@ -151,7 +153,7 @@ spec:
           secret:
             secretName: {{ include "koinon.gatewayProvidersName" . }}
             defaultMode: 0444
-        {{- include "koinon.otlpTokenVolume" . | nindent 8 }}
+        {{- include "koinon.gatewayTokenVolume" . | nindent 8 }}
         {{- with include "koinon.substrateActorJWTCAVolume" . | trim }}
         {{- . | nindent 8 }}
         {{- end }}

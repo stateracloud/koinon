@@ -47,7 +47,7 @@ var _ = Describe("koinon-gateway's egress listener", func() {
 	})
 
 	base := func(extra ...string) []string {
-		return append([]string{"--state-url", stateURL, "--state-token-file", tokenFile}, extra...)
+		return append([]string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID}, extra...)
 	}
 
 	sub := func() []string { return []string{"--actor-jwt-issuer", actorIssuer, "--actor-jwt-ca-file", caFile} }
@@ -70,7 +70,7 @@ var _ = Describe("koinon-gateway's egress listener", func() {
 		Expect(os.WriteFile(routes, []byte(`{"routes":[{"name":"reg","class":"registry","host":"registry.example.test","methods":["GET"],"pathPrefixes":["/"]}]}`), 0o600)).To(Succeed())
 		cfg := config{
 			mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, listenAddr: freeAddr(), healthAddr: freeAddr(), egressAddr: freeAddr(),
-			drain: 5 * time.Second, podName: "koinon-gateway-0", namespace: "koinon", egressRoutesFile: routes,
+			drain: 5 * time.Second, podUID: fakePodUID, namespace: "koinon", egressRoutesFile: routes,
 			// No server listens at the issuer: the start must not need it.
 			actorJWTIssuer: "https://" + freeAddr(),
 			actorJWTCAFile: filepath.Join(GinkgoT().TempDir(), "missing.pem"),
@@ -170,7 +170,7 @@ var _ = Describe("koinon-gateway's egress listener", func() {
 
 		cfg := config{
 			listenAddr: freeAddr(), healthAddr: freeAddr(), egressAddr: freeAddr(),
-			mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, podName: "koinon-gateway-0",
+			mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
 			drain: 5 * time.Second, shutdownDelay: time.Second,
 			actorJWTIssuer: "https://" + freeAddr(), actorJWTCAFile: caFile, egressRoutesFile: routes, namespace: "koinon",
 		}
@@ -227,7 +227,7 @@ var _ = Describe("koinon-gateway's egress listener", func() {
 		start := func(held bool, routesFile string) (string, func()) {
 			cfg := config{
 				listenAddr: freeAddr(), healthAddr: freeAddr(), egressAddr: freeAddr(),
-				mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, podName: "koinon-gateway-0",
+				mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
 				drain: time.Second, actorJWTIssuer: "https://" + freeAddr(), actorJWTCAFile: caFile, egressRoutesFile: routesFile,
 				namespace: "koinon", restoreHold: held,
 			}

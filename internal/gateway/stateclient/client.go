@@ -65,9 +65,10 @@ const (
 	maxBase = 236
 )
 
-// NewCopyID returns a copy id for this process incarnation: base (for example the pod UID) and a
-// random boot nonce. Call it once per process start; a copy must never reuse an id after a restart
-// (acks are recorded under it).
+// NewCopyID returns a copy id for this process incarnation: base and a random boot nonce of 16 hex
+// characters. base is the pod UID: koinon-api accepts a copy id only when it is "<UID of the calling
+// pod>-<16 hex>" (podauth.BindCopy, issue 1623). Call it once per process start; a copy must never reuse
+// an id after a restart (acks are recorded under it).
 func NewCopyID(base string) (string, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -90,7 +91,7 @@ func NewCopyID(base string) (string, error) {
 type Config struct {
 	// URL is the base URL of the koinon-api listener that serves the stream.
 	URL string
-	// Token returns the gateway's bearer token. It is called for each request, so a rotated token
+	// Token returns the gateway pod's projected ServiceAccount token. It is called for each request, so a refreshed token
 	// is picked up without a restart.
 	Token func() (string, error)
 	// HTTP is the client to use; it must have no overall timeout (the stream is long-lived).

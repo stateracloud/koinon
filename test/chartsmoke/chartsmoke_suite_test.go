@@ -16,7 +16,7 @@
 // container with a CA of its own would test that TLS set-up, not the startup contract, and the
 // rest of the pod specs does not depend on the database mode). The operator-supplied Secrets the
 // pods reference (database URIs, OIDC client secret, existing
-// KEK, bootstrap-admin and OTLP token Secrets, the checkpoints' S3 credentials) are created with
+// KEK, bootstrap-admin and OTLP traces token Secrets, the checkpoints' S3 credentials) are created with
 // fake data, so the mounts and keys they reach start for real. Helm's order is modelled: pre-install
 // hooks by weight, then the other objects, then the Deployments. Not run: koinon-gateway
 // (agentgateway, third-party). koinon-preflight inspects the platform (Agent Substrate,
@@ -30,9 +30,9 @@
 // host-gateway, which on Docker Desktop and OrbStack is not an address of a host interface. It is
 // short-lived and only answers authenticated requests (RBAC).
 //
-// What it proves, for example: moving the serve-only OTLP token check from serve to the root of
-// internal/cmd/koinonapi (old issue 285) makes "runs the migrate Job to completion" fail with "--otlp-token-dir is required with
-// --otlp-addr", the install failure of old issue 284.
+// What it proves, for example: moving the serve-only OTLP receiver check from serve to the root of
+// internal/cmd/koinonapi (old issue 285) makes "runs the migrate Job to completion" fail with "--gateway-token-audience is
+// required with --otlp-addr", the install failure of old issue 284.
 //
 // Needs Docker, helm, Go (to build the images) and KUBEBUILDER_ASSETS (setup-envtest, as for
 // the admission suite); `make test-chart-smoke` sets it up. Skips without Docker or

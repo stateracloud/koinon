@@ -30,8 +30,9 @@ spec:
               {{- toYaml $release | nindent 14 }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
-    # The internal OTLP receiver needs a bearer token: koinon.otlpTokenName for the gateways' State stream and usage
-    # records, koinon.otlpTracesTokenName for /v1/traces (koinon-agentd's only). As a second layer only
+    # The internal OTLP receiver needs a bearer token: each gateway pod's projected ServiceAccount token (audience
+    # koinon-api, checked by TokenReview) for the State stream and usage records, koinon.otlpTracesTokenName for
+    # /v1/traces (koinon-agentd's only). As a second layer only
     # its senders may reach it: the gateway pods and koinon-agentd (run spans).
     - ports:
         - port: otlp

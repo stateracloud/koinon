@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package otlpauth authenticates the requests to koinon-api's internal OTLP listener with bearer
-// tokens, one set per scope (issue 55): the gateway's token admits /v1/logs (and is the default for
-// every other path), a token only koinon-agentd holds admits /v1/traces. A token of one scope never
-// admits the other, so a holder of the gateway's token cannot post spans into a traced run.
+// Package otlpauth authenticates requests to koinon-api's internal OTLP listener with a bearer token
+// from a mounted Secret. Today the only such token is the one that admits /v1/traces and that only
+// koinon-agentd holds (issue 55). The gateway paths of the listener take the projected ServiceAccount
+// token of a gateway pod instead (internal/gateway/podauth, issue 1623); the shared gateway token is
+// gone. The two never admit each other's path, so a gateway pod cannot post spans into a traced run.
 //
 // Each token set is a Secret the chart's ensure-secrets Job generates and the pods mount as files. The
 // Secret has two keys: "token", the one senders use, and an optional "previous", the one it replaced.
@@ -47,6 +48,9 @@ const (
 const (
 	reasonMissing = "missing" // no Authorization header, or not a Bearer one
 	reasonInvalid = "invalid" // a token that is neither the current nor the previous one
+	// reasonReviewError is a gateway pod token whose TokenReview call failed (internal/gateway/podauth): the
+	// listener answers 503 and the gateway retries. Pre-registered here so the series exists from start.
+	reasonReviewError = "review_error"
 )
 
 // tokenRE is the characters of a header-safe token (RFC 6750 token68 without padding games).
@@ -200,9 +204,11 @@ type Metrics struct {
 func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{Rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "koinon_api_otlp_auth_rejected_total",
-		Help: "Requests to the internal OTLP listener refused for a missing or wrong bearer token, by reason.",
+		Help: "Requests to the internal OTLP listener refused, by reason: missing (401), invalid (a wrong or " +
+			"unbound token, 401; a ServiceAccount that is not a gateway's, 403) and review_error (the TokenReview " +
+			"call failed, 503).",
 	}, []string{"reason"})}
-	for _, r := range []string{reasonMissing, reasonInvalid} {
+	for _, r := range []string{reasonMissing, reasonInvalid, reasonReviewError} {
 		m.Rejected.WithLabelValues(r)
 	}
 	if reg != nil {

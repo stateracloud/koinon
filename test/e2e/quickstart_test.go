@@ -552,9 +552,9 @@ var _ = Describe("the quickstart", Ordered, func() {
 		Expect(post(portForward(ctx, kubectl, "svc/koinon-api-saved-work", "8082"), "/internal/saved-work")).To(Equal(http.StatusUnauthorized))
 		// The tools port, which agentd cannot reach, does not serve the path at all.
 		Expect(post(portForward(ctx, kubectl, "svc/koinon-api-tools", "8081"), "/internal/saved-work")).To(Equal(http.StatusNotFound))
-		// The internal OTLP listener (the gateway's access log, agentd's spans) requires its bearer token:
-		// no token and a wrong one are refused, whatever the path. (The gateway's own exports carry the
-		// real token, which is what keeps the spend ledger filling in the steps above.)
+		// The internal OTLP listener (the gateway's access log, agentd's spans) requires a bearer token:
+		// no token and a wrong one are refused, whatever the path. (The gateway's own exports carry its
+		// projected pod token, which is what keeps the spend ledger filling in the steps above.)
 		otlp := portForward(ctx, kubectl, "svc/koinon-api", "4318")
 		otlpStatus := func(path, auth string) int {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+otlp+path, strings.NewReader("x"))
@@ -573,15 +573,18 @@ var _ = Describe("the quickstart", Ordered, func() {
 				Expect(otlpStatus(path, auth)).To(Equal(http.StatusUnauthorized), path+" with Authorization %q", auth)
 			}
 		}
-		// The two tokens have separate scopes (issue 55): the gateway's token gets 401 on /v1/traces
-		// and agentd's token gets 401 on /v1/logs. (Each is admitted on its own path: the gateway's
-		// exports fill the spend ledger, agentd's spans reach the trace router, in the steps above.)
-		gatewayToken := "Bearer " + secretToken(ctx, kubectl, "koinon-otlp-token")
+		// The credentials have separate scopes (issues 55 and 1623): a gateway pod's projected token gets 401 on
+		// /v1/traces and agentd's token gets 401 on /v1/logs. (Each is admitted on its own path: the gateway's
+		// exports fill the spend ledger, agentd's spans reach the trace router, in the steps above.) A
+		// ServiceAccount token of the gateway that is not bound to a pod is refused too.
 		agentdToken := "Bearer " + secretToken(ctx, kubectl, "koinon-otlp-traces-token")
-		Expect(otlpStatus("/v1/traces", gatewayToken)).To(Equal(http.StatusUnauthorized), "the gateway's token on /v1/traces")
+		podToken := "Bearer " + podBoundToken(ctx, kubectl, "koinon-mcp-gateway", "mcp-gateway", true)
+		unboundToken := "Bearer " + podBoundToken(ctx, kubectl, "koinon-mcp-gateway", "mcp-gateway", false)
+		Expect(otlpStatus("/v1/traces", podToken)).To(Equal(http.StatusUnauthorized), "a gateway pod's token on /v1/traces")
 		Expect(otlpStatus("/v1/logs", agentdToken)).To(Equal(http.StatusUnauthorized), "agentd's token on /v1/logs")
 		Expect(otlpStatus("/v1/traces", agentdToken)).NotTo(Equal(http.StatusUnauthorized), "agentd's token on /v1/traces")
-		Expect(otlpStatus("/v1/logs", gatewayToken)).NotTo(Equal(http.StatusUnauthorized), "the gateway's token on /v1/logs")
+		Expect(otlpStatus("/v1/logs", podToken)).NotTo(Equal(http.StatusUnauthorized), "a gateway pod's token on /v1/logs")
+		Expect(otlpStatus("/v1/logs", unboundToken)).To(Equal(http.StatusUnauthorized), "a gateway ServiceAccount token with no pod binding on /v1/logs")
 		t.end("6a2. Saved-work upload Service")
 	})
 

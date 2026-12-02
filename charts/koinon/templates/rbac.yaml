@@ -18,10 +18,38 @@ The reconciler gets what it renders:
 - those Secret verbs cannot be named (per-agent Secrets), so the policy reconciler-secrets in
   templates/kek-guard.yaml limits them to Secrets labelled koinon.dev/managed-by=koinon-reconciler:
   the reconciler cannot write the KEK Secret (issue #604);
-Nothing in this file is cluster-scoped, and nothing here touches sandbox objects: sandboxes go
+The one cluster-scoped grant is create on tokenreviews for the API (below): it checks the projected ServiceAccount
+token of each gateway pod (issue 1623, ADR 0132 amendment of 2026-12-02), as the provisioner checks the reconciler's. Nothing here
+touches sandbox objects: sandboxes go
 through Agent Substrate's API (execution.substrate), not the Kubernetes API of the worker namespace.
 */ -}}
 {{- $api := include "koinon.componentName" (list . "api") }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $api }}-tokenreview-{{ .Release.Namespace }}
+  labels:
+    {{- include "koinon.labels" (list . "api") | nindent 4 }}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $api }}-tokenreview-{{ .Release.Namespace }}
+  labels:
+    {{- include "koinon.labels" (list . "api") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $api }}-tokenreview-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $api }}
+    namespace: {{ .Release.Namespace }}
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

@@ -66,26 +66,20 @@ api:
   # The internal OTLP/HTTP receiver (spend ledger, plan item L1; run traces, ADR 0074).
   # koinon-gateway follows the State stream and exports its usage records here, and koinon-agentd exports run
   # spans. Every request needs a bearer token; the NetworkPolicy admits only those senders as a second layer.
-  # The listener has two tokens with separate scopes (issue 55): otlpToken admits the gateways' paths, otlpTracesToken admits /v1/traces (only koinon-agentd's). Each path refuses the other's.
+  # The listener has two kinds of caller with separate credentials. A gateway pod sends its own projected
+  # ServiceAccount token (issue 1623; no Secret): koinon-api checks it with TokenReview for the audience below, accepts
+  # only the two gateway ServiceAccounts, refuses a token that is not bound to a pod, and binds each copy id of the
+  # State service to the pod UID of the token, so a token for one pod cannot report, acknowledge or fetch as another.
+  # koinon-agentd sends otlpTracesToken to /v1/traces. Each path refuses the other's credential.
   otlpPort: 4318
-  # The /v1/logs bearer token. By default the ensure-secrets hook Job generates the Secret
-  # koinon-otlp-token (key "token": 64 hex characters) and never changes it. koinon-api and the
-  # gateway mount it; koinon-agentd and sandboxes never see it. existingSecret names your own Secret
-  # with a "token" key instead.
-  #
-  # Rotation: accepting the current and the previous token needs no downtime. Edit the Secret: copy
-  # the old "token" value to a key "previous" and put a new random value (`openssl rand -hex 32`) in
-  # "token". koinon-api and koinon-agentd pick the files up within about a minute (kubelet refreshes
-  # the mounted Secret; they re-read every few seconds). koinon-gateway re-reads the token file the same
-  # way, so its next call carries the new token without a restart. When every sender sends
-  # the new token, delete "previous". See https://koinon.stateracloud.com/docs/operate/secret-keys/.
-  # With a Secret you manage (existingSecret), rotate the same way.
-  otlpToken:
-    existingSecret: ""
+  # The audience of the gateway pods' projected token (expires after 3600 s; the kubelet refreshes it in place) and of
+  # the TokenReview that koinon-api makes. The API's ServiceAccount gets create on tokenreviews (a ClusterRole).
+  gatewayTokenAudience: koinon-api
   # The /v1/traces bearer token, held only by koinon-agentd (the sender) and koinon-api (the check);
   # the gateway and sandboxes never see it. The hook Job generates the Secret koinon-otlp-traces-token
-  # (key "token") unless existingSecret names your own. Rotation is the same as for otlpToken
-  # ("previous" plus a new "token"); only koinon-agentd sends it, so there is no gateway to reload.
+  # (key "token") unless existingSecret names your own. Rotation: copy the old "token" value to a key "previous"
+  # and put a new random value (`openssl rand -hex 32`) in "token"; koinon-api accepts both until you delete "previous".
+  # Only koinon-agentd sends it. See https://koinon.stateracloud.com/docs/operate/secret-keys/.
   otlpTracesToken:
     existingSecret: ""
   # The GitHub tools MCP server (plan item C3): its own listener and Service, reachable only from

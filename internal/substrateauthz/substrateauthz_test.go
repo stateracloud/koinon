@@ -13,10 +13,6 @@ import (
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	authnv1 "k8s.io/api/authentication/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/execution/substrate"
@@ -460,29 +456,6 @@ var _ = Describe("the Substrate access grants", func() {
 			d := substrate.New(conn, conn, substrate.Config{Provisioner: client("nonsense")})
 			_, err = d.EnsureWorkspace(ctx, org, nil)
 			Expect(err).To(MatchError(execution.ErrUnavailable))
-		})
-	})
-
-	Describe("the TokenReview authenticator", func() {
-		review := func(authenticated bool, user string, audiences ...string) *fake.Clientset {
-			k := fake.NewSimpleClientset()
-			k.PrependReactor("create", "tokenreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
-				return true, &authnv1.TokenReview{Status: authnv1.TokenReviewStatus{
-					Authenticated: authenticated, User: authnv1.UserInfo{Username: user}, Audiences: audiences,
-				}}, nil
-			})
-			return k
-		}
-		It("returns the username of a token for its audience", func(ctx SpecContext) {
-			u, err := substrateauthz.TokenReviewer{Kube: review(true, reconciler, "koinon-provisioner"), Audience: "koinon-provisioner"}.Authenticate(ctx, "t")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(u).To(Equal(reconciler))
-		})
-		It("refuses a token that is not authenticated or is for another audience", func(ctx SpecContext) {
-			_, err := substrateauthz.TokenReviewer{Kube: review(false, ""), Audience: "koinon-provisioner"}.Authenticate(ctx, "t")
-			Expect(err).To(HaveOccurred())
-			_, err = substrateauthz.TokenReviewer{Kube: review(true, reconciler, "api.ate-system.svc"), Audience: "koinon-provisioner"}.Authenticate(ctx, "t")
-			Expect(err).To(HaveOccurred())
 		})
 	})
 })

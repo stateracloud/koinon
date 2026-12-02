@@ -133,7 +133,8 @@ var recordedSettings = []platformSetting{
 
 	// telemetry and scheduling
 	setting("otlp-addr", kindValue),
-	{Flag: "otlp-token-dir", Key: "otlp-auth-dir", Kind: kindRef},
+	{Flag: "gateway-token-audience", Key: "gateway-audience", Kind: kindValue},
+	setting("gateway-service-accounts", kindValue),
 	{Flag: "otlp-traces-token-dir", Key: "otlp-traces-auth-dir", Kind: kindRef},
 	setting("durable", kindValue),
 	setting("restore-hold", kindValue),

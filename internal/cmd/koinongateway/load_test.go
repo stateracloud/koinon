@@ -48,7 +48,7 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 	replica := func(shutdownDelay time.Duration) (addr string, term func(), done <-chan error) {
 		cfg := config{
 			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFn,
-			podName: "koinon-gateway-load", drain: 20 * time.Second, shutdownDelay: shutdownDelay,
+			podUID: fakePodUID, drain: 20 * time.Second, shutdownDelay: shutdownDelay,
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		ch := make(chan error, 1)

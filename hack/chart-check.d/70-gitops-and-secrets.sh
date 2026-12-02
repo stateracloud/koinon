@@ -37,7 +37,7 @@ for want in koinon-db-migrate koinon-db-api koinon-db-reconciler koinon-db-agent
 done
 # (d) With every Secret supplied there is no hook Job, and the given names are referenced.
 own=(--set bootstrapAdmin.existingSecret=mine-admin
-	--set api.otlpToken.existingSecret=mine-otlp --set api.otlpTracesToken.existingSecret=mine-otlp-traces
+	--set api.otlpTracesToken.existingSecret=mine-otlp-traces
 	--set installMark.existingSecret=mine-mark --set postgres.cnpg.existingSecrets.migrate=mine-migrate --set postgres.cnpg.existingSecrets.api=mine-api
 	--set postgres.cnpg.existingSecrets.reconciler=mine-reconciler --set postgres.cnpg.existingSecrets.agentd=mine-agentd
 	--set postgres.cnpg.existingSecrets.mcpgateway=mine-mcpgateway --set postgres.cnpg.existingSecrets.gwkeyadmin=mine-gwkeyadmin
@@ -67,7 +67,7 @@ lacks "the hook leaves out a supplied role" 'koinon-db-api' --set postgres.cnpg.
 has "the hook still ensures the others" 'koinon-db-migrate' --set postgres.cnpg.existingSecrets.api=mine-api --show-only templates/ensure-secrets.yaml
 # External Postgres with a given admin Secret: no Job either.
 if render --set postgres.mode=external --set postgres.external.secretName=dsns --set bootstrapAdmin.existingSecret=mine-admin \
-	--set api.otlpToken.existingSecret=mine-otlp --set api.otlpTracesToken.existingSecret=mine-otlp-traces --set installMark.existingSecret=mine-mark --set execution.substrate.guestKey.existingSecret=mine-guest-key --set execution.substrate.imageCache.enabled=false \
+	--set api.otlpTracesToken.existingSecret=mine-otlp-traces --set installMark.existingSecret=mine-mark --set execution.substrate.guestKey.existingSecret=mine-guest-key --set execution.substrate.imageCache.enabled=false \
 	--show-only templates/ensure-secrets.yaml >/dev/null 2>&1; then
 	fail "the ensure-secrets hook renders in external mode with an existing admin Secret"
 fi
@@ -75,11 +75,11 @@ has "external mode still ensures the bootstrap admin" 'koinon-bootstrap-admin' -
 	--set postgres.external.secretName=dsns --show-only templates/ensure-secrets.yaml
 # The hook Job reads exactly the Secrets it ensures and creates; it updates and deletes nothing.
 lacks "ensure-secrets can update or delete" 'verbs: \[(update|delete)' --show-only templates/ensure-secrets.yaml
-# The internal OTLP listener's two bearer tokens (ADR 0074, old issue 52; issue 55): the gateway's, for /v1/logs,
-# and one only koinon-agentd holds, for /v1/traces. The hook Job generates both (never a template value); koinon-api
-# mounts both, koinon-agentd only the traces one, the gateways only the logs one; no ConfigMap holds either.
+# The internal OTLP listener's bearer token for /v1/traces (ADR 0074; issue 55): one only koinon-agentd holds. The
+# hook Job generates it (never a template value); koinon-api and koinon-agentd mount it; no ConfigMap holds it.
+# The gateways have no token Secret: each pod sends its projected ServiceAccount token (issue 1623, 54-gateway-pod-token.sh).
 has "the hook ensures the OTLP token as a bearer token" 'bearer-token' --show-only templates/ensure-secrets.yaml
-has "the hook ensures koinon-otlp-token" 'koinon-otlp-token' --show-only templates/ensure-secrets.yaml
+lacks "the hook makes no shared gateway token Secret (issue 1623)" 'koinon-otlp-token$' --show-only templates/ensure-secrets.yaml
 has "the hook ensures koinon-otlp-traces-token" 'koinon-otlp-traces-token' --show-only templates/ensure-secrets.yaml
 # deployment NAME renders one Deployment of templates/deployments.yaml.
 deployment() {
@@ -97,7 +97,7 @@ mode=default
 	api=$(deployment api "${m[@]}")
 	agentd=$(deployment agentd "${m[@]}")
 	[ -n "$api" ] && [ -n "$agentd" ] || fail "could not pick the koinon-api and koinon-agentd Deployments in $mode mode"
-	grep -q 'secretName: koinon-otlp-token$' <<<"$api" || fail "koinon-api does not mount the logs token Secret in $mode mode"
+	grep -q 'secretName: koinon-otlp-token$' <<<"$api" && fail "koinon-api mounts a shared gateway token Secret in $mode mode (issue 1623)"
 	grep -q 'secretName: koinon-otlp-traces-token$' <<<"$api" || fail "koinon-api does not mount the traces token Secret in $mode mode"
 	grep -q 'secretName: koinon-otlp-traces-token$' <<<"$agentd" || fail "koinon-agentd does not mount the traces token Secret in $mode mode"
 	grep -q 'koinon-otlp-token$' <<<"$agentd" && fail "koinon-agentd mounts the gateway's logs token Secret in $mode mode (issue 55)"
@@ -106,8 +106,8 @@ mode=default
 	n=$(render "${m[@]}" --show-only templates/deployments.yaml | grep -c 'mountPath: /secrets/otlp-traces$' || true)
 	[ "$n" = 2 ] || fail "$n OTLP traces token mounts in $mode mode, want 2 (koinon-api and koinon-agentd, not the reconciler)"
 	n=$(render "${m[@]}" --show-only templates/deployments.yaml | grep -c 'mountPath: /secrets/otlp$' || true)
-	[ "$n" = 1 ] || fail "$n OTLP logs token mounts in $mode mode, want 1 (koinon-api only)"
-	env_is KOINON_OTLP_TOKEN_DIR '"/secrets/otlp"' "${m[@]}"
+	[ "$n" = 0 ] || fail "$n shared gateway token mounts in $mode mode, want 0 (issue 1623)"
+	lacks "no component is given a KOINON_OTLP_TOKEN_DIR in $mode mode" 'KOINON_OTLP_TOKEN_DIR' "${m[@]}" --show-only templates/deployments.yaml
 	env_is KOINON_OTLP_TRACES_TOKEN_DIR '"/secrets/otlp-traces"' "${m[@]}"
 	has "agentd gets the OTLP endpoint in $mode mode" 'value: "http://koinon-api\.koinon\.svc\.cluster\.local:4318"' "${m[@]}" --show-only templates/deployments.yaml
 	has "agentd gets the OTLP traces token file in $mode mode" 'value: "/secrets/otlp-traces/token"' "${m[@]}" --show-only templates/deployments.yaml
@@ -119,15 +119,8 @@ mode=default
 }
 # The token file is mode 0440 and group-readable by the pod's fsGroup, so the non-root gateway, api and agentd read it.
 lacks "the config names no token Secret or file" 'accessLogOtlpToken' --show-only templates/config.yaml
-has "an existing OTLP token Secret is mounted" 'secretName: mine-otlp$' --set api.otlpToken.existingSecret=mine-otlp --show-only templates/deployments.yaml
-lacks "an existing OTLP token Secret is not ensured" 'koinon-otlp-token' --set api.otlpToken.existingSecret=mine-otlp --show-only templates/ensure-secrets.yaml
 has "an existing OTLP traces token Secret is mounted" 'secretName: mine-otlp-traces$' --set api.otlpTracesToken.existingSecret=mine-otlp-traces --show-only templates/deployments.yaml
 lacks "an existing OTLP traces token Secret is not ensured" 'koinon-otlp-traces-token' --set api.otlpTracesToken.existingSecret=mine-otlp-traces --show-only templates/ensure-secrets.yaml
-# One Secret for both scopes would give both one token, the hole issue 55 closes: the render fails.
-if render --set api.otlpToken.existingSecret=same --set api.otlpTracesToken.existingSecret=same >/dev/null 2>&1; then
-	fail "a render with one existing Secret for both OTLP tokens must fail"
-fi
-has "the ensure-secrets Job still makes the logs token when only the traces one is supplied" 'koinon-otlp-token' --set api.otlpTracesToken.existingSecret=mine-otlp-traces --show-only templates/ensure-secrets.yaml
 lacks "the reconciler config never names the traces token" 'otlp-traces' --show-only templates/config.yaml
 # The install mark (issue 461): a random value the hook Job generates once, in a Secret and not in Postgres.
 # koinon-reconciler and koinon-agentd read it from the environment, and since ADR 0110 so does koinon-api: it

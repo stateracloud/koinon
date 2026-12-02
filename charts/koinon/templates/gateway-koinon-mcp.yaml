@@ -4,12 +4,13 @@ koinon-gateway serves the MCP path (ADR 0097, issue #278). It is its own Deploym
 model gateway (agentgateway is removed, issue #1334).
 
 The pods keep no state, so there are two or more, spread over nodes, with a PodDisruptionBudget. Each
-follows the State stream of koinon-api (the OTLP listener, with the same bearer token as the model gateway's
-usage log) and applies the revision the reconciler published. A pod is not ready before its first
+follows the State stream of koinon-api (the OTLP listener, with the projected ServiceAccount token of its own pod,
+bound to the pod UID: issue 1623) and applies the revision the reconciler published. A pod is not ready before its first
 revision applied, so a rollout never takes the old pods away before the new ones can serve.
 
 Secret custody (ADR 0097 decision 5, ADR 0120): the pod has no key-encryption key and no Kubernetes API
-access (no token is mounted). Its only database access is the leak guard's own login: koinon_mcpgateway,
+rights: the only mounted token is the projected one with audience koinon-api, which gives no Kubernetes API
+rights. Its only database access is the leak guard's own login: koinon_mcpgateway,
 a member of the group role koinon_gateway and of no other (koinon_gateway gets exactly what the guard reads
 and writes, `koinon-api migrate`). It reads the credential files of the MCP targets from the Secret of the
 MCP credentials, which the reconciler writes apart from the LLM provider keys: the pod mounts no provider
@@ -135,7 +136,7 @@ spec:
             - --health-addr=:15021
             - --metrics-addr=:15020
             - --state-url=http://{{ include "koinon.componentName" (list . "api") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.otlpPort }}
-            - --state-token-file={{ include "koinon.otlpTokenDir" . }}/token
+            - --state-token-file={{ include "koinon.gatewayTokenDir" . }}/token
             - --database-url-file={{ $dbDir }}/url
             - --shutdown-delay={{ $delay }}s
             - --drain-timeout={{ $drain }}s
@@ -171,10 +172,11 @@ spec:
                   name: {{ include "koinon.pgSecret" (list . "mcpgateway") }}
                   key: password
             {{- end }}
-            - name: POD_NAME
+            # The pod UID is the base of the copy id: koinon-api binds each copy id to the pod of the token (issue 1623).
+            - name: POD_UID
               valueFrom:
                 fieldRef:
-                  fieldPath: metadata.name
+                  fieldPath: metadata.uid
             {{- if $egress }}
             # The egress dialer refuses every Service in Koinon's namespace.
             - name: POD_NAMESPACE
@@ -229,7 +231,7 @@ spec:
               mountPath: {{ $dbDir }}
               readOnly: true
             {{- include "koinon.dbVolumeMount" . | nindent 12 }}
-            {{- include "koinon.otlpTokenVolumeMount" . | nindent 12 }}
+            {{- include "koinon.gatewayTokenVolumeMount" . | nindent 12 }}
             {{- if $egress }}
             {{- if $eg.caBundle }}
             - name: egress-ca
@@ -276,7 +278,7 @@ spec:
                 path: url
         {{- end }}
         {{- include "koinon.dbVolume" . | nindent 8 }}
-        {{- include "koinon.otlpTokenVolume" . | nindent 8 }}
+        {{- include "koinon.gatewayTokenVolume" . | nindent 8 }}
         {{- if $egress }}
         {{- if $eg.caBundle }}
         - name: egress-ca

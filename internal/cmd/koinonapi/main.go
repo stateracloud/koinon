@@ -75,6 +75,7 @@ import (
 	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
+	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
@@ -107,6 +108,7 @@ import (
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 	"github.com/stateracloud/koinon/internal/services"
+	"github.com/stateracloud/koinon/internal/tokenreview"
 	"github.com/stateracloud/koinon/internal/tracing/export"
 	tracerouter "github.com/stateracloud/koinon/internal/tracing/router"
 	"github.com/stateracloud/koinon/internal/triggers/poll"
@@ -173,9 +175,13 @@ type config struct {
 	anchorInterval time.Duration
 	watchPoll      time.Duration
 
-	otlpAddr     string
-	otlpTokenDir string
-	// otlpTracesTokenDir holds the token only koinon-agentd sends (/v1/traces), apart from the gateway's (issue 55).
+	otlpAddr string
+	// gatewayTokenAudience and gatewayServiceAccounts say which projected ServiceAccount tokens the gateway paths of
+	// the OTLP listener accept (issue 1623): the audience that TokenReview checks and the usernames of the
+	// gateway ServiceAccounts ("system:serviceaccount:<namespace>:<name>", comma separated).
+	gatewayTokenAudience   string
+	gatewayServiceAccounts string
+	// otlpTracesTokenDir holds the token only koinon-agentd sends (/v1/traces); the gateway has none (issue 55).
 	otlpTracesTokenDir string
 	// The trace router's byte budgets; 0 derives each from the container memory limit (its cgroup's,
 	// or KOINON_MEMORY_LIMIT_BYTES when that is lower; 20% queues, 5% intake, 3% held roots, 8% requests).
@@ -303,14 +309,17 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.watchPoll, "watch-poll-interval", services.DefaultWatchPollInterval,
 		"how often a WatchRun stream re-reads its run without a notification (a backstop for missed NOTIFYs)")
 	fs.StringVar(&c.otlpAddr, "otlp-addr", ":4318",
-		"listen address of the internal OTLP/HTTP receiver (the spend ledger's logs from koinon-gateway); "+
-			"every request needs the bearer token in --otlp-token-dir; empty disables it")
-	fs.StringVar(&c.otlpTokenDir, "otlp-token-dir", "",
-		"directory with the bearer token of the OTLP receiver's /v1/logs, the gateway's (file token) and, during a rotation, the one it replaced (file previous); "+
+		"listen address of the internal OTLP/HTTP receiver (the gateway State service, usage records and routes; run spans); "+
+			"every request needs a bearer token; empty disables it")
+	fs.StringVar(&c.gatewayTokenAudience, "gateway-token-audience", "",
+		"audience of the projected ServiceAccount token that each koinon-gateway pod sends to the OTLP receiver; TokenReview checks it, and the token must be bound to the pod (issue 1623); "+
+			"required with --otlp-addr")
+	fs.StringVar(&c.gatewayServiceAccounts, "gateway-service-accounts", "",
+		"comma-separated usernames of the ServiceAccounts of the koinon-gateway Deployments (system:serviceaccount:<namespace>:<name>); a token of any other account is refused; "+
 			"required with --otlp-addr")
 	fs.StringVar(&c.otlpTracesTokenDir, "otlp-traces-token-dir", "",
-		"directory with the bearer token of the OTLP receiver's /v1/traces, held only by koinon-agentd (same files as --otlp-token-dir); "+
-			"the two tokens never admit each other's path; required with --otlp-addr")
+		"directory with the bearer token of the OTLP receiver's /v1/traces, held only by koinon-agentd (file token and, during a rotation, the one it replaced, file previous); "+
+			"the gateway's token never admits that path; required with --otlp-addr")
 
 	fs.IntVar(&c.traceQueueBytes, "trace-queue-bytes", 0,
 		"bytes all run-trace destination queues may hold together (ADR 0074); 0 is 20% of the container memory limit (the cgroup's or KOINON_MEMORY_LIMIT_BYTES, the lower) (128 MiB without one)")
@@ -917,18 +926,14 @@ func serve(ctx context.Context, cfg config) error {
 	if cfg.otlpAddr != "" {
 		// The spend ledger's receiver (plan item L1). It runs on its own listener, outside
 		// the session-authenticated API handler.
-		otlpTokens, err := otlpauth.NewTokens(cfg.otlpTokenDir, slog.Default())
-		if err != nil {
-			return fmt.Errorf("--otlp-token-dir: %w", err)
-		}
-		// /v1/traces has its own token, held only by koinon-agentd (issue 55); every other path,
-		// /v1/logs included, takes the gateway's.
+		// /v1/traces has its own token, held only by koinon-agentd (issue 55). Every other path takes the
+		// projected ServiceAccount token of a gateway pod, checked by TokenReview (issue 1623).
 		otlpTraceTokens, err := otlpauth.NewTokens(cfg.otlpTracesTokenDir, slog.Default())
 		if err != nil {
 			return fmt.Errorf("--otlp-traces-token-dir: %w", err)
 		}
-		if otlpTokens.SharesToken(otlpTraceTokens) {
-			return errors.New("--otlp-token-dir and --otlp-traces-token-dir hold the same token: /v1/traces needs a token of its own, held only by koinon-agentd (issue 55)")
+		if kube == nil {
+			return errors.New("the gateway paths of the OTLP receiver need a Kubernetes client for TokenReview: run in a cluster or pass --kubeconfig (or pass --otlp-addr= to turn the receiver off)")
 		}
 		otlpMetrics := otlpauth.NewMetrics(reg)
 		// The trace router (ADR 0074): agentd's spans arrive at /v1/traces, inside the token check.
@@ -947,11 +952,20 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		traceRouter.Start(bgCtx)
 		defer traceRouter.Close()
-		// The gateway State stream (ADR 0097, issue 279 slice 3) shares this listener and the gateway's
-		// token: only a holder of it can open the stream or ack a revision, and agentd's trace token
-		// never admits it. The server also sits behind the same check on its own (it refuses to start
-		// without one). Acks are recorded and gate nothing yet.
-		gwAuth := otlpauth.ScopedMiddleware(otlpTokens, map[string]*otlpauth.Tokens{tracerouter.TracesPath: otlpTraceTokens}, otlpMetrics)
+		// The gateway State service (ADR 0097, ADR 0132) shares this listener and takes the projected token of
+		// a gateway pod: only that pod can open the stream, report or ack under a copy id of its own, and
+		// agentd's trace token never admits it. The server also sits behind the same check on its own (it
+		// refuses to start without one).
+		podAuth, err := podauth.Middleware(podauth.Config{
+			Reviewer: tokenreview.Reviewer{Kube: kube, Audience: cfg.gatewayTokenAudience},
+			Callers:  splitList(cfg.gatewayServiceAccounts), Metrics: otlpMetrics, Log: slog.Default(),
+		})
+		if err != nil {
+			return err
+		}
+		gwAuth := podauth.Scoped(podAuth, map[string]func(http.Handler) http.Handler{
+			tracerouter.TracesPath: otlpauth.Middleware(otlpTraceTokens, otlpMetrics),
+		})
 		stateSrv, err := stateserver.New(stateserver.Config{
 			Store: stateserver.NewPGStore(pool), Auth: gwAuth, Notify: stateserver.PoolNotify(pool),
 			Metrics: stateserver.NewMetrics(reg), Log: slog.Default(),

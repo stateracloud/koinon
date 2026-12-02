@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
@@ -32,6 +34,12 @@ func TestStateClient(t *testing.T) {
 }
 
 const token = "koinon_test_not-a-real-token-gateway-0001"
+
+// podUID is the pod of the fake token. A copy id is "<pod UID>-<16 hex>" (podauth.BindCopy, issue 1623).
+const (
+	podUID   = "00000000-0000-4000-8000-00000000000a"
+	copyTest = podUID + "-0000000000000001"
+)
 
 // memStore is an in-memory stateserver.Store.
 type memStore struct {
@@ -222,19 +230,27 @@ var _ = Describe("the gateway State client", func() {
 		mcp    *mcpApplier
 		cancel context.CancelFunc
 		done   chan error
+		// reviewDown makes the auth answer 503, as podauth.Middleware does when the TokenReview call fails.
+		reviewDown atomic.Bool
 	)
 
 	start := func(poll time.Duration) {
 		st = &memStore{}
+		reviewDown.Store(false)
 		srv, err := stateserver.New(stateserver.Config{
 			Store: st, PollInterval: poll,
 			Auth: func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if reviewDown.Load() {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
 					if r.Header.Get("Authorization") != "Bearer "+token {
 						w.WriteHeader(http.StatusUnauthorized)
 						return
 					}
-					next.ServeHTTP(w, r)
+					// What podauth.Middleware does after TokenReview: the call is the pod podUID.
+					next.ServeHTTP(w, r.WithContext(podauth.WithIdentity(r.Context(), podauth.Identity{PodUID: podUID})))
 				})
 			},
 		})
@@ -252,7 +268,7 @@ var _ = Describe("the gateway State client", func() {
 
 	run := func(m *stateclient.Metrics) {
 		c, err := stateclient.New(stateclient.Config{
-			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
+			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: copyTest,
 			Model: model, MCP: mcp, Egress: egress, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond, Metrics: m,
 			ReportInterval: 20 * time.Millisecond,
 		})
@@ -267,7 +283,7 @@ var _ = Describe("the gateway State client", func() {
 	// runClient starts a client like run does, with tune applied to its config, and returns it.
 	runClient := func(tune func(*stateclient.Config)) *stateclient.Client {
 		cfg := stateclient.Config{
-			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
+			URL: ts.URL, Token: func() (string, error) { return token, nil }, CopyID: copyTest,
 			Model: model, MCP: mcp, Egress: egress, MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
 			ReportInterval: 20 * time.Millisecond,
 		}
@@ -285,7 +301,7 @@ var _ = Describe("the gateway State client", func() {
 	acked := func(rev int64, h gwv1.Half) func() bool {
 		return func() bool {
 			for _, a := range st.ackList() {
-				if a.rev == rev && a.half == h && a.copyID == "copy-test-1" {
+				if a.rev == rev && a.half == h && a.copyID == copyTest {
 					return true
 				}
 			}
@@ -533,7 +549,7 @@ var _ = Describe("the gateway State client", func() {
 		ts.Close()
 		m := stateclient.NewMetrics(nil)
 		c, err := stateclient.New(stateclient.Config{
-			URL: url, Token: func() (string, error) { return token, nil }, CopyID: "copy-test-1",
+			URL: url, Token: func() (string, error) { return token, nil }, CopyID: copyTest,
 			MCP: mcp, MinBackoff: 5 * time.Millisecond, MaxBackoff: 10 * time.Millisecond, Metrics: m,
 		})
 		Expect(err).NotTo(HaveOccurred())
@@ -541,6 +557,23 @@ var _ = Describe("the gateway State client", func() {
 		defer stop()
 		Expect(c.Run(ctx)).To(MatchError(context.DeadlineExceeded))
 		Expect(testutil.ToFloat64(m.Connects.WithLabelValues("failed"))).To(BeNumerically(">", 2))
+	})
+
+	It("retries with its backoff while the token review answers 503, and recovers without a restart (issue 1623)", func() {
+		start(20 * time.Millisecond)
+		st.publish(1, "one")
+		reviewDown.Store(true)
+		m := stateclient.NewMetrics(nil)
+		c := runClient(func(cfg *stateclient.Config) { cfg.Metrics = m })
+		Eventually(func() float64 { return testutil.ToFloat64(m.Connects.WithLabelValues("failed")) }, 10*time.Second, 10*time.Millisecond).
+			Should(BeNumerically(">", 2), "the stream keeps reconnecting")
+		Eventually(func() float64 { return testutil.ToFloat64(m.Reports.WithLabelValues("failed")) }, 10*time.Second, 10*time.Millisecond).
+			Should(BeNumerically(">", 1), "the reports keep coming")
+		Expect(c.Current()).NotTo(Succeed())
+		reviewDown.Store(false)
+		Eventually(acked(1, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+		Eventually(c.Current, 10*time.Second, 10*time.Millisecond).Should(Succeed())
+		Expect(done).NotTo(Receive(), "Run did not end on the 503")
 	})
 
 	It("refuses a configuration that could not work", func() {
