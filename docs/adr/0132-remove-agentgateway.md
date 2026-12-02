@@ -51,8 +51,8 @@ installs that do not use Substrate. Two facts end that.
   create to the first model request. The kind e2e phase table below is the measure: it does not reach the target yet.
 - One gateway to run, patch and monitor. The agentgateway image, its proxy chart and its test image mirror leave
   the supply chain.
-- An install with no live koinon-gateway copy has no wait, and so no serving either: the status of a provider shows
-  "saved" until a copy acks.
+- With no live koinon-gateway copy, nothing is served. Work that needs a key (sandbox work, forge credentials, MCP
+  probes) waits until a copy is live and acks (#1610). The status of a provider shows "saved" until a copy acks.
 - Installs that used `gateway.mode=kubernetes` or the agentgateway drivers must move to the defaults. The values
   schema names the removed key.
 - Sealing MCP credentials to the gateway key (envelope v2) is the only behaviour: `KOINON_GATEWAY_MCP_SEAL_V2` and

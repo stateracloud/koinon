@@ -142,6 +142,23 @@ var _ = Describe("Reconciler", func() {
 		addProvider(ctx, org, user, "upstream", "", "fake")
 	})
 
+	It("starts no sandbox work while no koinon-gateway copy is live, however much time passes, and starts it once one acks (ADR 0132)", Label(ownGatewayCopies), func(ctx SpecContext) {
+		agent := newAgent(ctx, org, user)
+		r := newReconciler()
+		names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
+		ws := execution.WorkspaceName(org.Bytes)
+		pass(ctx, r)
+		Expect(osg.Sandbox(ws, names.Sandbox)).To(BeNil(), "no copy serves the agent's key")
+		advance(10 * time.Minute)
+		pass(ctx, r)
+		Expect(osg.Sandbox(ws, names.Sandbox)).To(BeNil(), "time alone never serves it")
+
+		liveGatewayCopy()
+		advance(10*time.Minute + time.Second)
+		pass(ctx, r)
+		Expect(osg.Sandbox(ws, names.Sandbox)).NotTo(BeNil(), "a live copy that acked the key serves it")
+	})
+
 	Describe("an active agent", func() {
 		var (
 			r     *reconciler.Reconciler

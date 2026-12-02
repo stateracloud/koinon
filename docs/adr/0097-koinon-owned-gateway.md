@@ -450,6 +450,10 @@ copies cannot be read, the gate fails closed. With no live copy (the agentgatewa
 a restart the reconciler does not know which revision first held an old key, so only the keys it issued
 since the start wait; the keys of the first stored revision count as served.
 
+Amendment (2026-12-02): the rule "with no live copy nothing waits" no longer holds. With no live koinon-gateway
+copy the key gate fails closed: nothing is served, and work that needs a key waits until a copy is live and acks.
+See [ADR 0132](0132-remove-agentgateway.md) and #1610.
+
 Record (2026-11-12, #279 slice 3; the choices below are decided): the stream is served and consumed,
 with no cut-over. `internal/gateway/stateserver` serves `GatewayStateService` on the internal listener
 that already carries the gateway's bearer token (`internal/otlpauth`, the token the OTLP receiver

@@ -364,7 +364,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			return q.GetGatewayAgentForge(ctx, store.GetGatewayAgentForgeParams{OrgID: org, AgentID: agent})
 		}
 
-		It("records the revision that holds the credential; with no live copy it is served; an archived agent has no row", func(ctx SpecContext) {
+		It("records the revision that holds the credential; an archived agent has no row", func(ctx SpecContext) {
 			r := newReconciler(staticRecipient{pub: gk.Public()})
 			org, agent := readAgent(ctx)
 			Expect(r.ReconcileAll(ctx)).To(Succeed())
@@ -376,13 +376,46 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			Expect(row.StateRevision.Valid).To(BeTrue())
 			Expect(row.StateRevision.Int64).To(BeNumerically("<=", latest.Revision))
 			Expect(row.Failure).To(BeEmpty())
-			Expect(row.ServedAt.Valid).To(BeTrue(), "no copy serves from the stream, so nothing has to ack")
 
 			_, err = q.ArchiveAgent(ctx, store.ArchiveAgentParams{OrgID: org, ID: agent})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(r.ReconcileAll(ctx)).To(Succeed())
 			_, err = forgeRow(ctx, org, agent)
 			Expect(err).To(MatchError(pgx.ErrNoRows), "an agent that expects no credential has no row")
+		})
+
+		It("is not served while no koinon-gateway copy is live, however much time passes (ADR 0132)", Label(ownGatewayCopies), func(ctx SpecContext) {
+			clock := time.Now()
+			r := newReconcilerWith(staticRecipient{pub: gk.Public()}, fixedTokens{}, func(c *reconciler.Config) {
+				c.Now = func() time.Time { return clock }
+			})
+			org, agent := readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			row, err := forgeRow(ctx, org, agent)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(row.StateRevision.Valid).To(BeTrue())
+			Expect(row.ServedAt.Valid).To(BeFalse(), "no copy serves the credential")
+
+			clock = clock.Add(10 * time.Minute)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			row, err = forgeRow(ctx, org, agent)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(row.ServedAt.Valid).To(BeFalse(), "time alone never serves it")
+		})
+
+		It("is served within 2 s once the live copy acks, on a frozen clock", func(ctx SpecContext) {
+			frozen := time.Now()
+			r := newReconcilerWith(staticRecipient{pub: gk.Public()}, fixedTokens{}, func(c *reconciler.Config) {
+				c.Now = func() time.Time { return frozen }
+			})
+			org, agent := readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Eventually(func(g Gomega) {
+				g.Expect(r.ReconcileAll(ctx)).To(Succeed())
+				row, err := forgeRow(ctx, org, agent)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(row.ServedAt.Valid).To(BeTrue())
+			}).WithTimeout(racescale.D(2 * time.Second)).WithPolling(50 * time.Millisecond).Should(Succeed())
 		})
 
 		It("writes no row for an agent without a forge read grant, so its runs start at once", func(ctx SpecContext) {
