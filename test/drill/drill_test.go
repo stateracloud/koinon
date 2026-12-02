@@ -540,7 +540,8 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		Expect(code).To(Equal(http.StatusOK), string(body))
 
 		By("an MCP server, which the copy turns off while it is held (ADR 0110 decision 5)")
-		code, body = admin(ctx, &src, http.MethodPost, "/mcp-servers", `{"name":"drill-mcp","url":"https://mcp.example.com/mcp"}`)
+		code, body = admin(ctx, &src, http.MethodPost, "/mcp-servers",
+			fmt.Sprintf(`{"name":"drill-mcp","url":%q,"caBundle":%q}`, drill.FakeMCPURL(top.FakesNamespace), string(mcpTLS.CA)))
 		Expect(code).To(Equal(http.StatusCreated), string(body))
 		var drillMCP struct{ ID string }
 		must(json.Unmarshal(body, &drillMCP), "mcp server")
