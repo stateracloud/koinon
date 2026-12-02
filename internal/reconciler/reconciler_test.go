@@ -188,6 +188,9 @@ var _ = Describe("Reconciler", func() {
 			return osg.Sandbox(execution.WorkspaceName(org.Bytes), names.Sandbox)
 		}
 		r := newReconciler()
+		for _, id := range []string{fast, slow} {
+			syncCopy(ctx, id)
+		}
 
 		By("a new key waits for both live copies while the revision is young")
 		a1 := newAgent(ctx, org, user)
@@ -240,6 +243,9 @@ var _ = Describe("Reconciler", func() {
 			}
 		}
 		r := newReconciler()
+		for _, id := range []string{fast, half} {
+			syncCopy(ctx, id)
+		}
 		newAgent(ctx, org, user)
 		touch()
 		pass(ctx, r)
@@ -269,6 +275,7 @@ var _ = Describe("Reconciler", func() {
 		id := uniq("hand-gw-phase") + "/boot1"
 		DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, id, id) })
 		Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
+		syncCopy(ctx, id)
 		r := newReconciler()
 		a := newAgent(ctx, org, user)
 		pass(ctx, r)
