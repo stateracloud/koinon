@@ -85,6 +85,13 @@ installs that do not use Substrate. Two facts end that.
    copy is unready about 13 s after the store and the reconciler drops it at 20 s. The cost of the order is that a
    stuck copy holds back work that waits for an ack for up to 20 s, not 10 s.
 
+   **Moved to slice 1c.** Two gaps stay open:
+   - A new copy with no ack yet lags at once when the newest revision is older than `LagBound`: the bound runs from
+     the store of a revision that the copy never saw. The fix is a `first_seen` column for the copy, so that the
+     bound starts no earlier than the first touch of the copy.
+   - On a copy that serves both halves, an MCP ack counts for the model half. A copy whose model apply fails but
+     whose MCP apply succeeds is served for the model half. The fix is a serves-model flag for the copy, or a
+     model-half ack that is counted alone.
 
 ## Consequences
 
