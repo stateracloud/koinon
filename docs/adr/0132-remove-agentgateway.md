@@ -72,13 +72,22 @@ installs that do not use Substrate. Two facts end that.
 
 ### Phase log (#1610)
 
-The reconciler logs one line per start phase when the phase ends: `msg="agent start phase" phase=<name>
-ms=<duration>`, with `since_create_ms` (from the create of the agent) when the phase belongs to one agent. The phases are `key_acked` (the agent's sandbox work was held for the ack of its key, from the first
-hold to the release), `model_served` (a State revision from its store to the ack of every served copy; the models
-and provider key files count as served then) and `forge_served` (an agent's forge credential, from the first pass
-that waits for it to the ack). The other phases of the table below (task create to file write, the wake pass, sandbox ready, the koinon-agentd
-poll of `internal/agentd/forgewait.go`, the first model request) are not logged yet: the decision of #1610 asks for
-them, and the slice that adds them is open work on that issue.
+Each start phase logs one line when it ends: `msg="agent start phase" phase=<name> ms=<duration>`, with
+`since_create_ms` (from the create of the agent or run) when the phase belongs to one agent. The phases, in the
+order of a start:
+
+| Phase | Logged by | What it measures |
+| --- | --- | --- |
+| `wake_pass` | koinon-reconciler | from a NOTIFY that wakes the loop to the start of the pass that answers it |
+| `key_issued` | koinon-reconciler | from the create of the agent to its gateway key issued (a point: `ms` equals `since_create_ms`) |
+| `key_acked` | koinon-reconciler | the sandbox work of the agent held for the ack of its key; has `revision` (the State revision that holds the key) |
+| `sandbox_ready` | koinon-reconciler | from the create of the sandbox to the first record of it as Ready |
+| `model_served` | koinon-reconciler | a State revision from its store to the ack of every served copy (models, provider key files) |
+| `forge_served` | koinon-reconciler | the forge credential of an agent, from the first pass that waits for it to the ack; has `revision` |
+| `forge_wait` | koinon-agentd | the poll of `internal/agentd/forgewait.go`, from the start of the wait to the served row; has `run` |
+
+The first model request is logged by koinon-gateway as a request, not as a phase. A copy that lags is logged
+once for each half when it starts to lag and once when it is served again in that half.
 
 ### Phase table (kind e2e, 2026-12-01)
 

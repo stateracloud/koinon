@@ -12,9 +12,12 @@ import (
 // Start phases of an agent that wait for koinon-gateway (the phase table of ADR 0132). Each one is logged once,
 // when it ends, with how long it took, so a slow start shows which phase waited (#1610).
 const (
-	phaseKeyAcked    = "key_acked"    // the agent's key is held back until every served copy acked the revision that holds it
-	phaseModelServed = "model_served" // a stored State revision until every served copy acked it (models, provider key files)
-	phaseForgeServed = "forge_served" // the forge credential of an agent until every served copy acked its revision
+	phaseKeyAcked     = "key_acked"     // the agent's key is held back until every served copy acked the revision that holds it
+	phaseModelServed  = "model_served"  // a stored State revision until every served copy acked it (models, provider key files)
+	phaseForgeServed  = "forge_served"  // the forge credential of an agent until every served copy acked its revision
+	phaseKeyIssued    = "key_issued"    // from the create of the agent to its gateway key issued (the key file write)
+	phaseWakePass     = "wake_pass"     // from a NOTIFY that wakes the loop to the start of the pass that answers it
+	phaseSandboxReady = "sandbox_ready" // from the create of the sandbox to the first pass that sees it Ready
 )
 
 // maxOpenPhases bounds the phases that began and never ended (an agent that left, a revision that no copy acks).
@@ -70,4 +73,22 @@ func (r *Reconciler) phaseEnd(phase, id string, created pgtype.Timestamptz, attr
 		kv = append(kv, "since_create_ms", now.Sub(created.Time).Milliseconds())
 	}
 	r.log.Info("agent start phase", append(kv, attrs...)...)
+}
+
+// phasePoint logs a phase that is one moment: ms is the time from since (the create time of the agent) to now.
+func (r *Reconciler) phasePoint(phase string, since pgtype.Timestamptz, attrs ...any) {
+	if !since.Valid {
+		return
+	}
+	ms := r.cfg.Now().Sub(since.Time).Milliseconds()
+	r.log.Info("agent start phase", append([]any{"phase", phase, "ms", ms, "since_create_ms", ms}, attrs...)...)
+}
+
+// keyPhaseAttrs are the log attributes of the key_acked line: the agent and the State revision that holds its key.
+func (r *Reconciler) keyPhaseAttrs(w *work) []any {
+	attrs := w.logAttrs()
+	if rev, ok := r.keyRev(w.key.ID); ok {
+		attrs = append(attrs, "revision", rev)
+	}
+	return attrs
 }

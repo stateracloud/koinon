@@ -55,6 +55,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
+	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/orgsettings"
@@ -308,7 +309,7 @@ type Reconciler struct {
 	// lagging (a copy is logged when it starts to lag and when it is served again).
 	phases      startPhases
 	lagMu       sync.Mutex
-	lagLogged   map[string]bool
+	lagLogged   map[gwv1.Half]map[string]bool
 	keyRevs     map[string]int64
 	pendingKeys map[string]bool
 	// forgeRevs maps each forge credential name in the stored State to the first revision that held it
@@ -911,7 +912,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	heldBack := 0
 	defer func() { r.m.AgentsHeldBack.Set(float64(heldBack)) }()
 	for _, w := range workOf(items, run) {
-		r.phaseEnd(phaseKeyAcked, w.agent.ID.String(), w.agent.CreatedAt, w.logAttrs()...)
+		r.phaseEnd(phaseKeyAcked, w.agent.ID.String(), w.agent.CreatedAt, r.keyPhaseAttrs(w)...)
 	}
 	for _, w := range workOf(items, held) {
 		r.phaseBegin(phaseKeyAcked, w.agent.ID.String())
@@ -1258,6 +1259,7 @@ func (r *Reconciler) ensureKey(ctx context.Context, w *work) (gateway.Key, strin
 	}
 	w.sb = sb
 	r.keyIssued(issued.ID)
+	r.phasePoint(phaseKeyIssued, w.agent.CreatedAt, w.logAttrs()...)
 	r.log.Info("issued gateway key", append(w.logAttrs(), "key_id", issued.ID, "reason", reason)...)
 	return issued.Key, issued.Material, nil
 }
@@ -1589,6 +1591,7 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 			return err
 		}
 		r.log.Info("created sandbox", w.logAttrs()...)
+		r.phaseBegin(phaseSandboxReady, w.agent.ID.String())
 		return r.record(ctx, w, sb, hash, "")
 	}
 	if err != nil {
@@ -2114,6 +2117,9 @@ func (r *Reconciler) record(ctx context.Context, w *work, sb execution.Sandbox, 
 	}
 	if err := r.recordRow(ctx, w, sandboxState(sb.Phase), string(sb.Phase), msg, reason, hash, sb.ID, snapshotAt); err != nil {
 		return err
+	}
+	if sb.Phase == execution.PhaseReady {
+		r.phaseEnd(phaseSandboxReady, w.agent.ID.String(), w.agent.CreatedAt, w.logAttrs()...)
 	}
 	if err := r.recordActor(ctx, w, sb); err != nil {
 		return err

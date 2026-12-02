@@ -391,24 +391,30 @@ func (r *Reconciler) servedCopies(ctx context.Context, half gwv1.Half) ([]string
 	}
 	r.lagMu.Lock()
 	defer r.lagMu.Unlock()
+	// lagLogged is kept for each half: a copy can lag in one half and serve the other, and a call that
+	// reads one half must not clear or report what another half logged.
+	was := r.lagLogged[half]
 	now := make(map[string]bool, len(lagging))
 	for _, c := range lagging {
 		now[c] = true
-		if !r.lagLogged[c] {
+		if !was[c] {
 			r.log.Warn("a koinon-gateway copy lags behind the newest State revision and is dropped from the served set until it acks",
-				"copy", c, "lagBound", staterev.LagBound)
+				"copy", c, "half", half.String(), "lagBound", staterev.LagBound)
 		}
 	}
 	servedNow := make(map[string]bool, len(served))
 	for _, c := range served {
 		servedNow[c] = true
 	}
-	for c := range r.lagLogged {
+	for c := range was {
 		if servedNow[c] {
-			r.log.Info("a koinon-gateway copy acked the newest State revision and is served again", "copy", c)
+			r.log.Info("a koinon-gateway copy acked the newest State revision and is served again", "copy", c, "half", half.String())
 		}
 	}
-	r.lagLogged = now
+	if r.lagLogged == nil {
+		r.lagLogged = map[gwv1.Half]map[string]bool{}
+	}
+	r.lagLogged[half] = now
 	return served, nil
 }
 

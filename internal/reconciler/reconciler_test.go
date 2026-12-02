@@ -225,6 +225,46 @@ var _ = Describe("Reconciler", func() {
 		Expect(sandboxOf(a2)).NotTo(BeNil())
 	})
 
+	// A copy can lag in one half only (its model half acks, its MCP apply keeps failing). A pass reads the MCP
+	// half and then the model half: the lag must be logged once, and "served again" must not appear (ADR 0132).
+	It("logs a copy that lags in the MCP half only once over many passes, and never as served again", Label(ownGatewayCopies), func(ctx SpecContext) {
+		fast := uniq("hand-gw-halffast") + "/boot1"
+		half := uniq("hand-gw-halfslow") + "/boot1"
+		for _, id := range []string{fast, half} {
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, id, id) })
+		}
+		touch := func() {
+			GinkgoHelper()
+			for _, id := range []string{fast, half} {
+				Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
+			}
+		}
+		r := newReconciler()
+		newAgent(ctx, org, user)
+		touch()
+		pass(ctx, r)
+		u, err := staterev.Latest(ctx, pool)
+		Expect(err).NotTo(HaveOccurred())
+		for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+			Expect(staterev.Ack(ctx, pool, fast, u.GetRevision(), h)).To(Succeed())
+		}
+		Expect(staterev.Ack(ctx, pool, half, u.GetRevision(), gwv1.Half_HALF_MODEL)).To(Succeed())
+		_, err = pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '10 seconds' WHERE revision = $1", u.GetRevision())
+		Expect(err).NotTo(HaveOccurred())
+		for range 3 {
+			touch()
+			pass(ctx, r)
+		}
+		lagLines := 0
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(l, "lags behind the newest State revision") && strings.Contains(l, half) {
+				lagLines++
+			}
+		}
+		Expect(lagLines).To(Equal(1), "one Warn when the copy starts to lag, not one per pass")
+		Expect(logs.String()).NotTo(ContainSubstring("served again"), "the model half acked, but the MCP half did not")
+	})
+
 	It("logs one line per start phase with its duration (ADR 0132, #1610)", Label(ownGatewayCopies), func(ctx SpecContext) {
 		id := uniq("hand-gw-phase") + "/boot1"
 		DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, id, id) })
@@ -232,7 +272,9 @@ var _ = Describe("Reconciler", func() {
 		r := newReconciler()
 		a := newAgent(ctx, org, user)
 		pass(ctx, r)
-		Expect(logs.String()).NotTo(ContainSubstring("agent start phase"), "nothing ended yet: the copy has not acked")
+		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=key_issued ms=\d+ since_create_ms=\d+`))
+		Expect(logs.String()).NotTo(ContainSubstring("phase=key_acked"), "nothing waited for the ack to end yet: the copy has not acked")
+		Expect(logs.String()).NotTo(ContainSubstring("phase=model_served"))
 		advance(3 * time.Second)
 		u, err := staterev.Latest(ctx, pool)
 		Expect(err).NotTo(HaveOccurred())
@@ -241,7 +283,8 @@ var _ = Describe("Reconciler", func() {
 		}
 		Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
 		pass(ctx, r)
-		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=key_acked ms=\d+ since_create_ms=\d+`), a.ID.String())
+		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=key_acked ms=\d+ since_create_ms=\d+ .*revision=\d+`), a.ID.String())
+		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=sandbox_ready ms=\d+`))
 		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=model_served ms=\d+`))
 	})
 
