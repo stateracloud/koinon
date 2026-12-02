@@ -133,3 +133,53 @@ DELETE FROM gateway_state_faults WHERE copy_id = @copy_id;
 -- Removes the fault lists of copies that have no live row any more.
 DELETE FROM gateway_state_faults f
 WHERE NOT EXISTS (SELECT 1 FROM gateway_state_copies c WHERE c.copy_id = f.copy_id);
+
+-- name: InsertGatewaySealedEnvelope :exec
+-- Stores one seal. A row never changes: the same (org, id, hash) is the same envelope, so a repeat is a no-op.
+INSERT INTO gateway_sealed_envelopes (org_id, id, hash, kind, recipient_key_id, envelope)
+VALUES (@org_id, @id, @hash, @kind, @recipient_key_id, @envelope)
+ON CONFLICT (org_id, id, hash) DO NOTHING;
+
+-- name: LinkGatewayStateRevisionEnvelopes :execrows
+-- Records that revision names each of the given envelopes. @refs are "<org id> <id> <hash>" (single spaces;
+-- an id never holds a space). Returns how many of them exist, so the caller can refuse a revision that
+-- names an envelope that is not stored.
+INSERT INTO gateway_state_revision_envelopes (revision, org_id, id, hash)
+SELECT @revision::bigint, e.org_id, e.id, e.hash
+FROM gateway_sealed_envelopes e
+WHERE e.org_id::text || ' ' || e.id || ' ' || e.hash = ANY(@refs::text[])
+ON CONFLICT DO NOTHING;
+
+-- name: ListNamedGatewaySealedEnvelopes :many
+-- The envelopes among the given refs (as above) that a stored revision names. A copy may fetch only these.
+SELECT e.org_id, e.id, e.hash, e.kind, e.envelope
+FROM gateway_sealed_envelopes e
+WHERE e.org_id::text || ' ' || e.id || ' ' || e.hash = ANY(@refs::text[])
+  AND EXISTS (
+    SELECT 1 FROM gateway_state_revision_envelopes l
+    WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash);
+
+-- name: GetGatewayStateCopyHalves :one
+-- The halves a copy serves, as its last Report said. No row: the copy never reported (or left).
+SELECT serves_mcp, serves_model FROM gateway_state_copies WHERE copy_id = @copy_id;
+
+-- name: MarkUnnamedGatewaySealedEnvelopes :execrows
+-- Retention step 1: an envelope that no stored revision names gets the time it was first seen so.
+UPDATE gateway_sealed_envelopes e SET unnamed_at = now()
+WHERE e.unnamed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gateway_state_revision_envelopes l
+                  WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash);
+
+-- name: ClearNamedGatewaySealedEnvelopes :execrows
+-- Retention step 2: an envelope that a stored revision names again is no longer unnamed.
+UPDATE gateway_sealed_envelopes e SET unnamed_at = NULL
+WHERE e.unnamed_at IS NOT NULL
+  AND EXISTS (SELECT 1 FROM gateway_state_revision_envelopes l
+              WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash);
+
+-- name: PruneGatewaySealedEnvelopes :execrows
+-- Retention step 3: an envelope that was unnamed for @grace_seconds goes.
+DELETE FROM gateway_sealed_envelopes e
+WHERE e.unnamed_at < now() - make_interval(secs => @grace_seconds::int)
+  AND NOT EXISTS (SELECT 1 FROM gateway_state_revision_envelopes l
+                  WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash);

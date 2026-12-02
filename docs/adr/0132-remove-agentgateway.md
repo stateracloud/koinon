@@ -145,10 +145,53 @@ installs that do not use Substrate. Two facts end that.
      A list that koinon-api cannot take (a reason that this build does not know, as a newer gateway may send during
      a rolling upgrade, or more than 256 entries) is dropped with a log line: the acks and the lease of the same
      `Report` are stored, and the stored list of that half stays. The copy cuts its own list at 256 entries.
-   - **Not yet in 1c.** The reconciler reads the lists (`staterev.CredentialFaults`) but does not yet change a run
-     because of them: the one reseal and the failed run for a permanent fault come with the delivery slice (1d),
-     which also gives a gateway copy the means to find a fault (the hash check and the open of a fetched envelope).
-     Until then the gateway copy has no fault source and sends no list.
+   - **What 1c left to 1d.** The gateway copy had no fault source and sent no list, and the reconciler did not act
+     on a list. Slice 1d (below) closes both.
+
+   **Slice 1d: the credential delivery.** The State names a forge credential by `(org ID, ID, hash)` and a gateway
+   copy fetches the envelope from koinon-api. The files `forgev2-...` and `settleForge` are gone; the Secret
+   `gateway-mcp-keys` and its mount stay, because MCP credentials still use them.
+   - **The RPC.** `GatewayCredentialService.FetchCredentials` (`credential.proto`, add-only) takes at most 64
+     `SealedRef` (org ID, ID, hash) and the `copy_id`, and answers for each ref `OK` with the envelope, or
+     `NOT_FOUND`. It is mounted on the internal listener of the State stream and takes the same pod token. It calls
+     `podauth.BindCopy` before it reads a row, so a token of pod A cannot fetch as a copy of pod B. The prior art is
+     Envoy SDS and Istio: the proxy asks for a secret by name and version and acks after it loaded it. The
+     differences are the Postgres tables, the HPKE v2 envelope (only the gateway key opens it) and the hash in the
+     name, so a new seal is a new name and an envelope never changes.
+   - **Server checks.** A copy gets an envelope only when a stored revision names it (the table
+     `gateway_state_revision_envelopes`) and the half that the copy serves (its last `Report`, `serves_mcp`) serves
+     the kind of the envelope (`forge` belongs to the MCP half). The refs must be well formed (a UUID, an ID of at
+     most 128 characters of `a-z0-9-`, `sha256:` and 64 hex digits). Every refusal has one answer, `NOT_FOUND`, so a
+     copy learns nothing about the envelopes of other orgs. A copy that has not reported yet gets
+     `FailedPrecondition` and asks again. The metrics have fixed label sets.
+   - **The tables** (migration `00129`). `gateway_sealed_envelopes` has one row for each seal, keyed by
+     `(org_id, id, hash)`. The envelope, its hash, its kind and its key never change (a trigger refuses the change; a
+     new seal is a new row); only `unnamed_at` moves, because retention needs a clock for the grace. A trigger
+     refuses an insert for a key that is not active or retiring. `gateway_state_revision_envelopes` says which
+     revision names which envelope, and its rows go with the revision. The publisher writes the envelopes and the
+     links in the transaction of the revision (`PublishWith`), and refuses a State that names an envelope that is
+     not stored (`ErrEnvelopeMissing`), so no stored revision names a missing envelope.
+   - **Retention.** An envelope stays while one of the kept revisions (100) names it and for 10 minutes after the
+     last one is gone: retention sets `unnamed_at` when no revision names the row, clears it when one does again,
+     and deletes the row when it was unnamed for 600 s. `gateway_recipient_key_in_use()` counts the table, so the
+     key-admin Job never retires a key that a stored envelope still names.
+   - **The gateway copy** (`internal/gateway/credfetch`). Before it applies a revision, the copy fetches each named
+     envelope that it does not hold, checks the hash, and opens it with its key (`egress.OpenEnvelope`: format,
+     binding to the org ID and the agent ID, a value that can go in a header). It acks the revision after that. A
+     failure is a fault with a fixed reason in the `Report` of the MCP half (forge credentials ride on that half;
+     the egress apply is not a half). The copy serves every other credential. A transient fault is fetched again
+     every 2 s until it clears; a permanent fault is not fetched again, because the same bytes fail again. A
+     credential with a fault is never served: its routes answer 503 `credential_unavailable`. The reasons are fixed
+     and no text of an envelope or a value is ever logged.
+   - **The reconciler** (rule 1). `forgeFaults` reads the fault lists of the serving copies for the current seal of
+     each agent. A transient fault keeps the credential "not served". A permanent fault seals the token again once
+     (a new hash, so a new envelope and a new revision), and the run waits for the first revision that names it. If
+     the fault returns for that seal, the reconciler records it and the run fails at once with the reason
+     (`gateway_agent_forge.failure`), and it seals no third time. A new token or a new key starts over. A credential
+     that was already served when a later fault arrives stays served: the run has started, and the fault shows in
+     the metrics and the log of the copy.
+   - **Not done in 1d.** MCP credentials and provider keys still use files in `gateway-mcp-keys` and
+     `gateway-providers`; they move in their own slices with the same RPC (a new `kind`).
 
    **A new copy with no ack yet.** A live copy that has acked nothing of a half is out of the served set of that
    half as soon as one revision is stored, without the 20 s bound (`ServedCopies`, the lagging query). This
@@ -244,7 +287,7 @@ look "served" on a copy that does not hold it. After #1610 the acknowledgement d
 3. **`copy_id` is derived from the pod UID, not stored.** A copy id is `<pod UID>-<16 hex characters>`: the pod UID
    and the boot nonce that a process incarnation already had (`stateclient.NewCopyID`). Every RPC of the State service
    (`StreamState`, `AckRevision`, `Report`, and so the leave call) refuses a `copy_id` that does not have that form for
-   the pod UID of the token (`PermissionDenied`). The credential fetch of slice 1d of #1610 must call the same check
+   the pod UID of the token (`PermissionDenied`). The credential fetch of slice 1d of #1610 calls the same check
    (`podauth.BindCopy`) before it reads a key. The chart passes the pod UID with the downward API (`POD_UID`).
 4. The shared token is removed: the Secret `koinon-otlp-token`, `api.otlpToken`, `--otlp-token-dir` and the gateway
    mounts are gone. The usage, approval and environment routes on the same listener take the pod token too, so no

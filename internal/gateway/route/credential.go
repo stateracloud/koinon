@@ -17,9 +17,9 @@ const (
 	SchemeBearer = "bearer"
 )
 
-// Credential says where the gateway reads one credential that routes name, and how it sends it
-// (#1086 part C). It holds no value: File is a sealed envelope (v2, ADR 0097 decision 12) that only
-// the gateway key opens.
+// Credential says which sealed envelope holds one credential that routes name, and how the gateway sends it
+// (#1086 part C, slice 1d of #1610). It holds no value: the envelope (v2, ADR 0097 decision 12) is ciphertext
+// that only the gateway key opens, and the gateway fetches it from koinon-api by OrgID, ID and Hash.
 type Credential struct {
 	// Name is the name that routes give in Route.Credential.
 	Name string
@@ -27,16 +27,28 @@ type Credential struct {
 	// the same agent, so one agent's credential never serves another agent's route.
 	Org   string
 	Agent string
-	// File is the path of the sealed envelope in the gateway.
-	File string
 	// Scheme is SchemeBasic or SchemeBearer. User is the user name of SchemeBasic.
 	Scheme string
 	User   string
-	// ID and Hash name the sealed credential in a fault of the acknowledgement (#1610 slice 1c): the ID of
-	// the sealed envelope and "sha256:<hex>" of its bytes. Both are empty until koinon-api names sealed
-	// credentials (slice 1d). They are not part of Validate: a credential without them works as before.
-	ID   string
-	Hash string
+	// OrgID is the org's UUID, ID the credential ID and Hash "sha256:<hex>" of the envelope bytes: the name of
+	// the envelope (gateway.SealedRef), and the name of a fault in the acknowledgement (#1610 slice 1c).
+	OrgID string
+	ID    string
+	Hash  string
+}
+
+// Ref is the name of the credential's sealed envelope.
+func (c Credential) Ref() SealedRef {
+	return SealedRef{OrgID: c.OrgID, ID: c.ID, Hash: c.Hash}
+}
+
+// SealedRef names one sealed envelope that the State refers to (ADR 0132 decision 6, slice 1d of #1610):
+// the org's UUID, the credential ID and "sha256:<hex>" of the envelope bytes. A new seal of the same
+// credential has a new Hash.
+type SealedRef struct {
+	OrgID string
+	ID    string
+	Hash  string
 }
 
 // Validate checks one credential on its own.
@@ -46,8 +58,8 @@ func (c Credential) Validate() error {
 		return errors.New("a credential needs a name")
 	case c.Org == "" || c.Agent == "":
 		return fmt.Errorf("credential %q: a credential belongs to one org and one agent", c.Name)
-	case c.File == "":
-		return fmt.Errorf("credential %q: no file", c.Name)
+	case c.OrgID == "" || c.ID == "" || c.Hash == "":
+		return fmt.Errorf("credential %q: no sealed envelope is named (org ID, ID and hash)", c.Name)
 	}
 	switch c.Scheme {
 	case SchemeBasic:

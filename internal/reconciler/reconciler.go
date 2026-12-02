@@ -440,7 +440,7 @@ const (
 // changed). A failure is retried a few times in the pass; then it is a pass error, and the sandbox
 // work of an agent whose key no stored revision holds waits (keyGate). The next pass
 // stores the state again. A probe of a new MCP server waits for the ack of this revision (#1260).
-func (r *Reconciler) publishState(ctx context.Context, s gateway.State) (int64, error) {
+func (r *Reconciler) publishState(ctx context.Context, s gateway.State, envelopes []staterev.Envelope) (int64, error) {
 	served, _ := s.WithoutInvalidLimits()
 	var err error
 	for attempt := range statePublishAttempts {
@@ -454,7 +454,7 @@ func (r *Reconciler) publishState(ctx context.Context, s gateway.State) (int64, 
 		// Its own short deadline: a slow database must not hold the pass.
 		pctx, cancel := context.WithTimeout(ctx, statePublishTimeout)
 		var p staterev.Published
-		p, err = r.states.Publish(pctx, served)
+		p, err = r.states.PublishWith(pctx, served, envelopes)
 		cancel()
 		if err == nil {
 			if p.RetentionErr != nil {
@@ -523,10 +523,10 @@ type work struct {
 	// environmentRoutes says egress holds route(s) of the agent's environment spec (ADR 0129): the sandbox
 	// then needs the gateway's egress listener, with or without a code-host grant.
 	environmentRoutes bool
-	// forge is the sealed code-host credential that egress names, and forgeFile its envelope; nil
+	// forge is the sealed code-host credential that egress names, and forgeEnv its envelope; nil
 	// when the agent has none.
-	forge     *gatewayplan.ForgeCredential
-	forgeFile []byte
+	forge    *gatewayplan.ForgeCredential
+	forgeEnv *staterev.Envelope
 	// forgeErr says why an agent with a forge read grant has no credential (recordForge).
 	forgeErr error
 	// forgeExpects says the agent's run start waits for its forge credential (agentEgress).
@@ -757,11 +757,11 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	r.releaseRecreatesExcept(live, q.Busy)
 	r.pruneForgeSeals(live)
 	agents := make([]gatewayplan.Agent, len(items))
-	egressFiles := map[string][]byte{}
+	var envelopes []staterev.Envelope
 	for i, w := range items {
 		agents[i] = r.planAgent(w)
-		if w.forge != nil {
-			egressFiles[w.forge.File] = w.forgeFile
+		if w.forge != nil && w.forgeEnv != nil {
+			envelopes = append(envelopes, *w.forgeEnv)
 		}
 		if w.key.ID != "" {
 			agents[i].Limit, agents[i].LimitErr = limitFor(ctx, r.q, w.agent, now)
@@ -784,7 +784,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	draft := r.plan.Begin(gatewayplan.Input{
 		Now: now, Orgs: orgRefs, Agents: agents,
 		Providers: served.providers, ProviderFiles: served.files, ModelIDs: served.modelIDs,
-		MCP: mcpServed.servers, MCPFiles: mcpServed.files, EgressFiles: egressFiles, Allowances: allowances,
+		MCP: mcpServed.servers, MCPFiles: mcpServed.files, Allowances: allowances,
 	})
 	// An agent whose budget cannot be computed fails closed (its last pushed limit, or zero) and is
 	// reported; it never stops the pass for the other agents and orgs.
@@ -846,7 +846,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	for _, k := range servedState.Keys {
 		servedKeys[k.ID] = true
 	}
-	stateRev, pubErr := r.publishState(ctx, plan.State)
+	stateRev, pubErr := r.publishState(ctx, plan.State, envelopes)
 	if pubErr != nil {
 		errs = append(errs, pubErr)
 	}
@@ -1188,7 +1188,7 @@ func (r *Reconciler) prepare(ctx context.Context, org store.ListOrgsToReconcileR
 		if len(r.cfg.ToolServers) > 0 {
 			w.tools = ToolGrants(cfg, r.cfg.ToolServers)
 		}
-		w.egress, w.forge, w.forgeFile, w.forgeErr = r.agentEgress(ctx, w)
+		w.egress, w.forge, w.forgeEnv, w.forgeErr = r.agentEgress(ctx, w)
 		w.egress = r.withEnvironmentRoutes(ctx, w, w.egress)
 		key, material, err := r.ensureKey(ctx, w)
 		if err != nil {
@@ -1281,7 +1281,7 @@ func (r *Reconciler) workspaceOf(org [16]byte) string {
 func (r *Reconciler) planAgent(w *work) gatewayplan.Agent {
 	w.planned, w.blocked = true, r.sandboxBlocked(w)
 	if w.blocked {
-		w.forge, w.forgeFile = nil, nil
+		w.forge, w.forgeEnv = nil, nil
 	}
 	w.actor = r.actorOf(w)
 	return gatewayplan.Agent{

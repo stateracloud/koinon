@@ -41,7 +41,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/budget"
 	"github.com/stateracloud/koinon/internal/execution"
-	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/ledger"
@@ -90,14 +89,15 @@ type Actor struct {
 	Atespace, Name, UID string
 }
 
-// ForgeCredential is an agent's sealed code-host token (#1086 part C): the gateway opens the file and
-// sends the token on the agent's forge routes. The plan never sees the value.
+// ForgeCredential is an agent's sealed code-host token (#1086 part C, slice 1d of #1610): the State names its
+// envelope by org ID, credential ID and hash, and the gateway fetches and opens it, then sends the token on
+// the agent's forge routes. The plan never sees the value or the envelope (the reconciler stores it with the
+// revision, staterev.Publisher.PublishWith).
 type ForgeCredential struct {
 	// Name is the credential name the agent's forge routes give.
 	Name string
-	// File is the sealed envelope's data key in the key store (forgecredfile.SealedName); its content
-	// is in Input.EgressFiles.
-	File string
+	// OrgID, ID and Hash name the sealed envelope (route.Credential).
+	OrgID, ID, Hash string
 	// Scheme and User say how the gateway sends the value (route.Credential).
 	Scheme, User string
 }
@@ -171,8 +171,6 @@ type Input struct {
 	// MCP are the orgs' servers and their credential files.
 	MCP      []MCPServer
 	MCPFiles map[string][]byte
-	// EgressFiles are the agents' sealed forge credential files, by data key.
-	EgressFiles map[string][]byte
 	// Allowances are the active agents' MCP allowlists, by org slug and agent ID. The caller loads them
 	// before Begin when the pass serves MCP servers, so nothing can fail between writing the key files
 	// and Settle recording their write time.
@@ -276,8 +274,6 @@ type Planner struct {
 	// appliedMCPSig is what each served MCP server was last applied as (its URL, transport and
 	// credential file); a server whose signature is new or changed is probed at once (old issue 226).
 	appliedMCPSig map[string]string
-	// appliedForge is the file each egress credential (by name) was last applied with.
-	appliedForge map[string]string
 	// probeKeys are the prober's keys, in memory only; probes are the servers the last applied state
 	// lets the prober list.
 	probeKeys map[gateway.AgentRef]gateway.IssuedKey
@@ -393,7 +389,6 @@ func (p *Planner) Begin(in Input) *Draft {
 	}
 	maps.Copy(d.Files, in.ProviderFiles)
 	maps.Copy(d.Files, in.MCPFiles)
-	maps.Copy(d.Files, in.EgressFiles)
 	return d
 }
 
@@ -434,9 +429,7 @@ func (d *Draft) Settle(ctx context.Context, written []string, present map[string
 	servers, keepMCP = p.settleMCP(servers, in.MCPFiles, settling)
 	pl.servers = servers
 	maps.Copy(pl.Keep, keepMCP)
-	var keepForge map[string]bool
-	pl.State.EgressCredentials, keepForge = p.settleForge(in.Agents, in.EgressFiles, settling, present)
-	maps.Copy(pl.Keep, keepForge)
+	pl.State.EgressCredentials = forgeCredentials(in.Agents)
 	probes, err := pl.applyMCP(ctx, lk)
 	if err != nil {
 		return nil, err
@@ -479,7 +472,6 @@ func (pl *Plan) Applied(res ApplyResult) Outcome {
 		pl.p.recordApplied(pl.providers, pl.State)
 		out.Served = pl.served()
 		out.Probe = pl.p.recordAppliedMCP(pl.servers, pl.probes)
-		pl.p.recordAppliedForge(pl.State.EgressCredentials)
 	}
 	return out
 }
@@ -737,70 +729,22 @@ func (p *Planner) settleMCP(servers []*MCPServer, files map[string][]byte, settl
 	return out, keep
 }
 
-// settleForge returns the egress credentials of the active agents and the data keys to keep. A credential
-// whose new file is still reaching the gateway pod keeps its previously applied file, else (after a
-// restart of the reconciler) a file that the key store still holds, in both cases only a file of the
-// same family (the same agent and scope, forgecredfile.Family); without one it is left out, and its routes fail closed (503 credential_unavailable) until the file has arrived.
-func (p *Planner) settleForge(agents []Agent, files map[string][]byte, settling, present map[string]bool) ([]route.Credential, map[string]bool) {
-	keep := map[string]bool{}
-	for name := range files {
-		keep[name] = true
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+// forgeCredentials returns the egress credentials of the active agents. Each names its sealed envelope; the
+// gateway fetches it, and a route whose credential it does not hold refuses its requests (503
+// credential_unavailable), so a credential that is not served opens nothing.
+func forgeCredentials(agents []Agent) []route.Credential {
 	var out []route.Credential
 	for _, a := range agents {
 		if !a.Active || a.Forge == nil {
 			continue
 		}
 		f := a.Forge
-		file := f.File
-		if settling[file] {
-			family, _ := forgecredfile.FamilyOf(file)
-			prev := p.appliedForge[f.Name]
-			if family == "" || !strings.HasPrefix(prev, family) {
-				// A file of another scope (connection, grant or host) is never served in its place.
-				prev = presentForgeFile(family, file, present)
-			}
-			if prev == "" {
-				p.log.Info("a new forge credential is still reaching the gateway; the agent's forge routes wait for it", "org", a.Ref.Org, "agent", a.Ref.Name)
-				continue
-			}
-			file = prev
-			keep[prev] = true
-		}
 		out = append(out, route.Credential{
-			Name: f.Name, Org: a.Ref.Org, Agent: a.Ref.Name, File: path.Join(p.mcpKeyDir(), file), Scheme: f.Scheme, User: f.User,
+			Name: f.Name, Org: a.Ref.Org, Agent: a.Ref.Name, Scheme: f.Scheme, User: f.User,
+			OrgID: f.OrgID, ID: f.ID, Hash: f.Hash,
 		})
 	}
-	return out, keep
-}
-
-// presentForgeFile returns a file of the same family as file (the same agent and scope), other than
-// file, that the key store holds: the last name in sort order, so the choice is stable. Its token may be
-// older, but it was minted for the same agent, connection, grant and hosts.
-func presentForgeFile(family, file string, present map[string]bool) string {
-	if family == "" {
-		return ""
-	}
-	best := ""
-	for name, ok := range present {
-		if ok && name != file && strings.HasPrefix(name, family) && name > best {
-			best = name
-		}
-	}
-	return best
-}
-
-// recordAppliedForge remembers the file each egress credential was applied with.
-func (p *Planner) recordAppliedForge(creds []route.Credential) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	next := make(map[string]string, len(creds))
-	for _, c := range creds {
-		next[c.Name] = path.Base(c.File)
-	}
-	p.appliedForge = next
+	return out
 }
 
 // recordApplied remembers which key file each served provider was applied with.
@@ -872,11 +816,11 @@ func (p *Planner) mcpKeyDir() string {
 }
 
 // IsMCPFile reports whether a key file name is an MCP server's credential or CA bundle (mcp-..., mcpv2-...,
-// mcpca-...) or an agent's sealed forge credential (forgev2-..., #1086 part C), as the reconciler names
-// them: koinon-gateway mounts these, never a provider key. A provider key file is named by a UUID and a hash, so the names never collide.
+// mcpca-...), as the reconciler names them: koinon-gateway mounts these, never a provider key. (An agent's
+// sealed forge credential is no file any more: koinon-gateway fetches it, slice 1d of #1610.) A provider key file is named by a UUID and a hash, so the names never collide.
 func IsMCPFile(name string) bool {
 	return strings.HasPrefix(name, mcpcredfile.PlainPrefix) || strings.HasPrefix(name, mcpcredfile.SealedPrefix) ||
-		strings.HasPrefix(name, "mcpca-") || forgecredfile.IsSealed(name)
+		strings.HasPrefix(name, "mcpca-")
 }
 
 func (s *MCPServer) target() string { return mcpservers.TargetName(s.Org.Slug, s.Name) }

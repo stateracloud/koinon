@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package forgecredfile names the credential file of an agent's forge token and the binding of its
-// envelope (#1086 part C, ADR 0097 decision 12). It holds no key and opens nothing: the reconciler seals
-// the token and writes the file, the gateway opens it, and neither may drift from the other.
+// Package forgecredfile names the sealed credential of an agent's forge token and the binding of its
+// envelope (#1086 part C, ADR 0097 decision 12, slice 1d of #1610). It holds no key and opens nothing:
+// the reconciler seals the token and stores the envelope, the gateway fetches and opens it, and neither
+// may drift from the other. The package keeps its old name; no file is written any more.
 //
-// The file is one entry of the gateway's key Secret:
+// A forge credential is named by the State as (org ID, credential ID, hash):
 //
-//	forgev2-<org ID>-<agent ID>-<8 hex of the scope>-<8 hex of the envelope>     ciphertext (envelope v2, opened by the gateway)
+//	credential ID  forge-<agent ID>        one for each agent, the same for every seal of its token
+//	hash           sha256:<hex>            of the envelope bytes, so a new seal is a new name
 //
-// The name carries the org ID and the agent ID because the binding of the envelope names them. The name
-// is not trusted: a wrong org or agent ID makes the envelope fail to open, and the gateway also checks
-// that the agent ID is the agent of the route that names the credential.
-//
-// The scope tag is a hash of what the token was minted for: the connection, its repositories and
-// permissions, and the forge hosts of the routes that send it. While a new file settles, the reconciler
-// may keep serving an older file of the same agent only when its scope tag is the same, so a token is
-// never sent to a host or a connection it was not minted for.
+// The ID carries the agent ID because the binding of the envelope names it. The name is not trusted: a
+// wrong org or agent ID makes the envelope fail to open, and the gateway also checks that the agent ID is
+// the agent of the route that names the credential.
 package forgecredfile
 
 import (
@@ -35,68 +32,32 @@ const (
 	TokenColumn = "forge_token"
 )
 
-// SealedPrefix starts the name of every forge credential file.
-const SealedPrefix = "forgev2-"
+// IDPrefix starts the credential ID of every forge credential.
+const IDPrefix = "forge-"
 
 // Binding is the AAD binding of an agent's forge token.
 func Binding(org, agent string) secretstore.Binding {
 	return secretstore.Binding{OrgID: org, Table: AgentsTable, RowID: agent, Column: TokenColumn}
 }
 
-// SealedName is the file name of a v2 envelope of an agent's forge token minted for scope.
-func SealedName(org, agent pgtype.UUID, scope string, envelope []byte) string {
-	return Family(org, agent, scope) + tag(envelope)
-}
+// ID is the credential ID of an agent's forge token.
+func ID(agent pgtype.UUID) string { return IDPrefix + agent.String() }
 
-// Family is the start of the name of every file of the agent's forge token minted for scope: two files
-// of one family differ only in the envelope.
-func Family(org, agent pgtype.UUID, scope string) string {
-	return SealedPrefix + org.String() + "-" + agent.String() + "-" + tag([]byte(scope)) + "-"
-}
-
-func tag(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:4])
-}
-
-const (
-	uuidLen = 36
-	tagLen  = 8
-	// nameLen is the length of a name after the prefix: two IDs and two tags, each after a '-' but the first.
-	nameLen = 2*uuidLen + 2*tagLen + 3
-)
-
-// ParseSealed reads the org ID and the agent ID from the base name of a forge credential file. It
-// reports false for any other name.
-func ParseSealed(base string) (org, agent string, ok bool) {
-	rest, found := strings.CutPrefix(base, SealedPrefix)
-	scopeAt := 2*uuidLen + 2
-	if !found || len(rest) != nameLen || rest[uuidLen] != '-' || rest[scopeAt-1] != '-' || rest[scopeAt+tagLen] != '-' {
-		return "", "", false
-	}
-	org, agent = rest[:uuidLen], rest[uuidLen+1:2*uuidLen+1]
-	for i, c := range rest[scopeAt:] {
-		if i == tagLen {
-			continue
-		}
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return "", "", false
-		}
-	}
-	var u pgtype.UUID
-	if u.Scan(org) != nil || !u.Valid || u.Scan(agent) != nil || !u.Valid {
-		return "", "", false
-	}
-	return org, agent, true
-}
-
-// FamilyOf returns the family of a forge credential file name (see Family), or false for any other name.
-func FamilyOf(base string) (string, bool) {
-	if _, _, ok := ParseSealed(base); !ok {
+// ParseID reads the agent ID from a forge credential ID. It reports false for any other ID.
+func ParseID(id string) (agent string, ok bool) {
+	rest, found := strings.CutPrefix(id, IDPrefix)
+	if !found {
 		return "", false
 	}
-	return base[:len(base)-tagLen], true
+	var u pgtype.UUID
+	if u.Scan(rest) != nil || !u.Valid || u.String() != rest {
+		return "", false
+	}
+	return rest, true
 }
 
-// IsSealed reports whether a base name is a forge credential file name.
-func IsSealed(base string) bool { return strings.HasPrefix(base, SealedPrefix) }
+// Hash is the hash that names an envelope: "sha256:" and the hex of its bytes.
+func Hash(envelope []byte) string {
+	sum := sha256.Sum256(envelope)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/reconciler/gatewayplan"
 )
 
@@ -143,7 +144,7 @@ func exactQuery(q map[string]string) (map[string]string, error) {
 // forgeErr is set only for an agent that expects a forge credential (codehost.Registry.ReadGrant, the
 // rule koinon-agentd also reads): it says why that agent has no credential, and its run start fails with
 // it (recordForge). So every agent that expects a credential gets a row, served or with its cause.
-func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.Route, cred *gatewayplan.ForgeCredential, file []byte, forgeErr error) {
+func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.Route, cred *gatewayplan.ForgeCredential, env *staterev.Envelope, forgeErr error) {
 	ref := agentRef(w.org, w.agent.ID)
 	// The agent's git goes through the egress listener only when the install has one (Egress, the same
 	// chart setting that turns on koinon-agentd's egress prefix); without it the driver's own rule serves
@@ -185,7 +186,7 @@ func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.R
 	if !hasRead {
 		return routes, nil, nil, nil
 	}
-	cred, file, err = r.forgeCredential(ctx, w, read, routes)
+	cred, env, err = r.forgeCredential(ctx, w, read, routes)
 	if err == nil && cred == nil && expects {
 		err = errors.New("koinon-reconciler has no key source for gateway credentials, so koinon-gateway refuses the agent's forge routes")
 	}
@@ -194,5 +195,5 @@ func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.R
 		r.log.Error("the agent's forge routes have no credential; they fail closed", "org", w.org.Slug, "agent", ref.Name, "err", err)
 		return routes, nil, nil, err
 	}
-	return routes, cred, file, nil
+	return routes, cred, env, nil
 }

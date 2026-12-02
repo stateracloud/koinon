@@ -13,16 +13,20 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
+	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
+	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
+	"github.com/stateracloud/koinon/internal/reconciler/gatewayplan"
 )
 
 // The forge gate (#1086 part C2), and on Agent Substrate the actor gate (issue #1489). An agent with a
-// forge read grant clones through koinon-gateway's egress listener, and the gateway attaches the agent's sealed code-host token there. A new credential
-// reaches the gateway only after its file settled in the gateway pod (gatewayplan settleForge), and then
-// every live copy must apply the State revision that holds it. Until then a clone fails with 503
-// credential_unavailable. So the reconciler records, per agent, the revision that serves the credential,
-// and koinon-agentd starts the harness only when every live copy acked it (agentd waitForge). The
-// sandbox work does not wait: the sandbox is made while the file settles.
+// forge read grant clones through koinon-gateway's egress listener, and the gateway attaches the agent's sealed code-host token there. The State
+// names the sealed envelope (org ID, ID, hash); the gateway fetches it from koinon-api, checks the hash, opens
+// it, and acks the revision only then (slice 1d of #1610). Until every live copy acked the revision, a clone
+// fails with 503 credential_unavailable. So the reconciler records, per agent, the revision that serves the
+// credential, and koinon-agentd starts the harness only when every live copy acked it (agentd waitForge) and
+// no copy reports a fault for the credential (forgeFaults). The sandbox work does not wait.
 
 // forgeFailureMax bounds the stored cause. The cause is an error of the reconciler, never a token.
 const forgeFailureMax = 1000
@@ -61,6 +65,68 @@ func forgeFailure(cause string) string {
 		return msg
 	}
 	return strings.ToValidUTF8(msg[:forgeFailureMax], "")
+}
+
+// forgeRef is the name of the sealed envelope of an agent's forge credential.
+func forgeRef(c *gatewayplan.ForgeCredential) gateway.SealedRef {
+	return gateway.SealedRef{OrgID: c.OrgID, ID: c.ID, Hash: c.Hash}
+}
+
+// forgeFaultCause is the text of a final fault: the fixed reason and nothing of the envelope.
+func forgeFaultCause(reason gateway.FaultReason) string {
+	return "koinon-gateway cannot use the sealed credential (" + string(reason) + ") although it was sealed again once"
+}
+
+// forgeFaults reads the credential faults that the serving koinon-gateway copies report for the forge
+// credential of each agent (ADR 0132 decision 6, rule 1) and acts on them:
+//
+//   - a transient fault (fetch_unavailable, not_found, unknown_key) keeps the credential "not served": the
+//     copies try again and report again when it clears;
+//   - a permanent fault (hash_mismatch, open_failed, format) seals the token again once, with a new hash, and
+//     the first revision that names the new envelope is the one the run waits for;
+//   - a permanent fault that comes back for the new seal is final: forgeWant gives the row its failure.
+//
+// It returns the agents whose credential has a fault of any kind, so recordForge does not mark them served.
+// When the copies or their faults cannot be read, no agent is marked faulty here: the ack wait still holds
+// the first start, and the next pass reads again.
+func (r *Reconciler) forgeFaults(ctx context.Context, gate *keyGate, refs map[agentKey]*gatewayplan.ForgeCredential) map[agentKey]bool {
+	faulty := map[agentKey]bool{}
+	if len(refs) == 0 || gate == nil || gate.liveErr != nil || len(gate.live) == 0 {
+		return faulty
+	}
+	lists, err := staterev.CopyFaults(ctx, r.pool, gwv1.Half_HALF_MCP, gate.live)
+	if err != nil {
+		r.log.Warn("reading the gateway credential faults failed; the forge credentials that wait for koinon-gateway keep waiting", "err", err)
+		return faulty
+	}
+	reseal := false
+	for k, c := range refs {
+		ref := forgeRef(c)
+		for _, hf := range lists {
+			for _, f := range hf.Faults {
+				if f.ID != ref.ID || f.Hash != ref.Hash {
+					continue // a fault of an older seal does not block this one
+				}
+				faulty[k] = true
+				if !f.Reason.Permanent() {
+					continue
+				}
+				if r.forgeFault(k, ref, f.Reason) {
+					continue // final: forgeWant gives the row its failure on this and the next passes
+				}
+				// Sealed again on the next pass. The new envelope has a new hash, so the run waits for the
+				// first revision that names it, not for the one that named the faulty envelope.
+				r.keyRevMu.Lock()
+				delete(r.forgeRevs, c.Name)
+				r.keyRevMu.Unlock()
+				reseal = true
+			}
+		}
+	}
+	if reseal {
+		notifySelf(r.pool, r.log)
+	}
+	return faulty
 }
 
 // forgeRev is the first stored revision that holds the forge credential name, if one does.
@@ -114,6 +180,11 @@ func (r *Reconciler) forgeWant(w *work) (forgeRow, bool) {
 			if rev, ok = r.forgeRev(w.forge.Name); !ok {
 				return forgeRow{}, true
 			}
+			// A permanent fault that came back after the one seal again is final (ADR 0132 decision 6, rule 1):
+			// the run fails at once with the reason of the fault. The failure stays while this seal is current.
+			if reason := r.forgeFailureOf(agentKey{w.org.ID, w.agent.ID}, forgeRef(w.forge)); reason != "" {
+				failure = forgeFailure(forgeFaultCause(reason))
+			}
 		}
 	}
 	if !names {
@@ -147,8 +218,12 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 	want := map[agentKey]forgeRow{}
 	drop := map[pgtype.UUID][]pgtype.UUID{}
 	var maxRev int64
+	refs := map[agentKey]*gatewayplan.ForgeCredential{}
 	for _, w := range items {
 		k := agentKey{w.org.ID, w.agent.ID}
+		if w.forge != nil && w.agent.Status == store.AgentStatusActive {
+			refs[k] = w.forge
+		}
 		row, ok := r.forgeWant(w)
 		if !ok {
 			if _, had := r.forgeRows[k]; had || first {
@@ -169,15 +244,17 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 		created[agentKey{w.org.ID, w.agent.ID}] = w.agent.CreatedAt
 	}
 	var gate *keyGate
-	if maxRev > 0 {
+	if maxRev > 0 || len(refs) > 0 {
 		gate = r.newKeyGate(ctx, nil)
 	}
+	faulty := r.forgeFaults(ctx, gate, refs)
 	var errs []error
 	for k, row := range want {
 		if row.rev > 0 && !row.served {
 			id := k.agent.String()
 			r.phaseBegin(phaseForgeServed, id)
-			row.served = gate.actorAckedRev(ctx, row.rev)
+			// Served: every serving copy acked the revision and none reports a fault for the credential.
+			row.served = gate.actorAckedRev(ctx, row.rev) && !faulty[k]
 			if row.served {
 				r.phaseEnd(phaseForgeServed, id, created[k], "agent", id, "revision", row.rev)
 			}

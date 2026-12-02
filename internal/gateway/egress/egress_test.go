@@ -678,7 +678,7 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 		var kinds []credkind.Kind
 
 		BeforeEach(func() {
-			opener = &fakeOpener{values: map[string]string{"/keys/forgev2-builder": value}}
+			opener = &fakeOpener{values: map[string]string{"forge-builder": value}}
 			scrubbed = nil
 			kinds = nil
 			var err error
@@ -700,7 +700,7 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			st = egress.StateRoutes{Gateway: gw}
 			cred = route.Credential{
 				Name: "org/acme/agent/builder/codehost", Org: "acme", Agent: "builder",
-				File: "/keys/forgev2-builder", Scheme: route.SchemeBasic, User: "x-access-token",
+				OrgID: "org-1", ID: "forge-builder", Hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000", Scheme: route.SchemeBasic, User: "x-access-token",
 			}
 		})
 
@@ -759,12 +759,12 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 				Expect(logs.String()).NotTo(ContainSubstring(value))
 			},
 			Entry("no credential in the State", func() { apply() }),
-			Entry("a file that cannot be opened", func() {
-				cred.File = "/keys/missing"
+			Entry("an envelope that is not held", func() {
+				cred.ID = "forge-missing"
 				apply(cred)
 			}),
 			Entry("a value too short to scrub", func() {
-				opener.values[cred.File] = "short"
+				opener.values[cred.ID] = "short"
 				apply(cred)
 			}),
 		)
@@ -906,9 +906,9 @@ func (f *fakeOpener) Open(c route.Credential) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
-	v, ok := f.values[c.File]
+	v, ok := f.values[c.ID]
 	if !ok {
-		return "", &egress.OpenError{Reason: "open", Err: errors.New("no such file")}
+		return "", &egress.OpenError{Reason: "open", Err: errors.New("not fetched")}
 	}
 	return v, nil
 }

@@ -51,6 +51,8 @@ type memStore struct {
 	// failReports makes Report fail while > 0; reports counts the calls.
 	failReports int
 	reports     int
+	// faults is the newest fault list of each half that a Report carried.
+	faults map[gwv1.Half]staterev.HalfFaults
 	// unknownAcks makes Ack answer ErrUnknownRevision (FailedPrecondition on the wire) while > 0.
 	unknownAcks int
 	// left lists the copies whose last Report said leaving.
@@ -101,6 +103,12 @@ func (m *memStore) Report(_ context.Context, in staterev.ReportInput) (int64, bo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reports++
+	for h, hf := range in.Faults {
+		if m.faults == nil {
+			m.faults = map[gwv1.Half]staterev.HalfFaults{}
+		}
+		m.faults[h] = hf
+	}
 	if m.failReports > 0 {
 		m.failReports--
 		return 0, false, errors.New("database unavailable")
@@ -205,6 +213,32 @@ func (e *egressApplier) calls() [][]route.Route {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([][]route.Route(nil), e.got...)
+}
+
+func (m *memStore) faultsOf(h gwv1.Half) []gateway.CredentialFault {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.faults[h].Faults
+}
+
+// credSyncer is a stateclient.CredentialSyncer: it records what each revision named and the order against the
+// egress apply, and reports the faults that the spec sets.
+type credSyncer struct {
+	mu     sync.Mutex
+	synced [][]gateway.SealedRef
+	faults []gateway.CredentialFault
+}
+
+func (c *credSyncer) Sync(_ context.Context, refs []gateway.SealedRef) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.synced = append(c.synced, refs)
+}
+
+func (c *credSyncer) Faults() []gateway.CredentialFault {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]gateway.CredentialFault(nil), c.faults...)
 }
 
 func (m *memStore) publishEgress(rev int64, name string, routes []route.Route, creds ...route.Credential) {
@@ -322,7 +356,7 @@ var _ = Describe("the gateway State client", func() {
 			eg := &egressApplier{}
 			egress = eg
 			cred := route.Credential{
-				Name: "org/acme/agent/a1/codehost", Org: "acme", Agent: "a1", File: "/keys/forgev2-x",
+				Name: "org/acme/agent/a1/codehost", Org: "acme", Agent: "a1", OrgID: "org-1", ID: "forge-a1", Hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
 				Scheme: route.SchemeBasic, User: "x-access-token",
 			}
 			st.publishEgress(3, "wiki", []route.Route{forgeRoute}, cred)
@@ -343,6 +377,28 @@ var _ = Describe("the gateway State client", func() {
 			Eventually(eg.calls, 10*time.Second, 10*time.Millisecond).Should(HaveLen(2))
 			Expect(eg.calls()[1]).To(BeEmpty())
 			Expect(testutil.ToFloat64(m.Applied.WithLabelValues("egress", "ok"))).To(Equal(2.0))
+		})
+
+		It("fetches the sealed credentials of a revision before it applies it, and reports their faults with the MCP half (slice 1d of #1610)", func() {
+			start(20 * time.Millisecond)
+			eg := &egressApplier{}
+			egress = eg
+			cs := &credSyncer{faults: []gateway.CredentialFault{{ID: "forge-a1", Hash: "sha256:" + strings.Repeat("0", 64), Reason: gateway.FaultNotFound}}}
+			cred := route.Credential{
+				Name: "org/acme/agent/a1/codehost", Org: "acme", Agent: "a1", OrgID: "org-1", ID: "forge-a1",
+				Hash: "sha256:" + strings.Repeat("0", 64), Scheme: route.SchemeBasic, User: "x-access-token",
+			}
+			st.publishEgress(3, "wiki", []route.Route{forgeRoute}, cred)
+			runClient(func(cfg *stateclient.Config) { cfg.Credentials = cs })
+			Eventually(eg.calls, 10*time.Second, 10*time.Millisecond).Should(HaveLen(1))
+			cs.mu.Lock()
+			Expect(cs.synced).NotTo(BeEmpty())
+			Expect(cs.synced[0]).To(Equal([]gateway.SealedRef{cred.Ref()}))
+			cs.mu.Unlock()
+			Eventually(acked(3, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+			Eventually(func() []gateway.CredentialFault { return st.faultsOf(gwv1.Half_HALF_MCP) }, 10*time.Second, 10*time.Millisecond).
+				Should(Equal(cs.faults))
+			Expect(st.faultsOf(gwv1.Half_HALF_MODEL)).To(BeEmpty(), "the model half has no forge credential")
 		})
 
 		It("carries the Substrate actors of a revision to the egress applier (issue #1386)", func() {

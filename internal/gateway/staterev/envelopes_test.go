@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package staterev_test
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/forgecredfile"
+	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
+	"github.com/stateracloud/koinon/internal/testing/pgtest"
+)
+
+const testKeyID = "gk-0123456789abcdef"
+
+// seedEnvelopeParents makes the org of testOrgID and an active gateway key, which the envelope tables need.
+func seedEnvelopeParents(ctx context.Context, pool *pgxpool.Pool) {
+	GinkgoHelper()
+	var have int
+	Expect(pool.QueryRow(ctx, `SELECT count(*) FROM orgs WHERE id = $1`, testOrgID).Scan(&have)).To(Succeed())
+	if have == 0 {
+		Expect(pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `INSERT INTO orgs (id, slug, display_name, kind) VALUES ($1, 'envelopes-org', 'Envelopes', 'personal')`, testOrgID); err != nil {
+				return err
+			}
+			var user string
+			if err := tx.QueryRow(ctx, `INSERT INTO users (oidc_issuer, oidc_subject, personal_org_id) VALUES ('https://idp.test', 'envelopes', $1) RETURNING id::text`, testOrgID).Scan(&user); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `INSERT INTO org_memberships (org_id, user_id, source, role) VALUES ($1, $2, 'manual', 'owner')`, testOrgID, user)
+			return err
+		})).To(Succeed())
+	}
+	var err error
+	var n int
+	Expect(pool.QueryRow(ctx, `SELECT count(*) FROM gateway_recipient_keys WHERE key_id = $1`, testKeyID).Scan(&n)).To(Succeed())
+	if n == 0 {
+		_, err = pool.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at)
+			VALUES ($1, 'hpke-aaaa-bbbb-cccc', $2, 'active', now())`, testKeyID, []byte("koinon_test_not-a-real-public-key-padding"))
+		Expect(err).NotTo(HaveOccurred())
+	}
+}
+
+// testEnvelopesOf gives the envelope of each credential of s, all with the bytes of testEnvelope.
+func testEnvelopesOf(s gateway.State) []staterev.Envelope {
+	var out []staterev.Envelope
+	for _, c := range s.EgressCredentials {
+		out = append(out, staterev.Envelope{Ref: c.Ref(), Kind: gateway.KindForge, RecipientKeyID: testKeyID, Bytes: testEnvelope})
+	}
+	return out
+}
+
+var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d of #1610)", Ordered, func() {
+	var (
+		pool *pgxpool.Pool
+		pub  staterev.Publisher
+	)
+	BeforeAll(func(ctx SpecContext) { pool = pgtest.Start(ctx) }, NodeTimeout(3*time.Minute))
+	BeforeEach(func(ctx SpecContext) {
+		_, err := pool.Exec(ctx, "DELETE FROM gateway_state_revisions; DELETE FROM gateway_sealed_envelopes")
+		Expect(err).NotTo(HaveOccurred())
+		seedEnvelopeParents(ctx, pool)
+		pub = staterev.Publisher{DB: pool, Keep: 2}
+	})
+
+	count := func(ctx context.Context, q string) int {
+		var n int
+		Expect(pool.QueryRow(ctx, q).Scan(&n)).To(Succeed())
+		return n
+	}
+	// stateWith is a State with one forge credential named by the bytes b; n tells states apart.
+	stateWith := func(b []byte, n string) (gateway.State, staterev.Envelope) {
+		var s gateway.State
+		ref := gateway.SealedRef{OrgID: testOrgID, ID: "forge-" + n, Hash: forgecredfile.Hash(b)}
+		s.EgressCredentials = []route.Credential{{Name: "c-" + n, Org: "acme", Agent: n, Scheme: route.SchemeBearer, OrgID: ref.OrgID, ID: ref.ID, Hash: ref.Hash}}
+		return s, staterev.Envelope{Ref: ref, Kind: gateway.KindForge, RecipientKeyID: testKeyID, Bytes: b}
+	}
+	named := func(ctx context.Context) int {
+		return count(ctx, "SELECT count(*) FROM gateway_state_revision_envelopes")
+	}
+
+	It("stores the envelope and the link in the transaction of the revision", func(ctx SpecContext) {
+		s, e := stateWith([]byte("envelope-1"), "a")
+		r, err := pub.PublishWith(ctx, s, []staterev.Envelope{e})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Changed).To(BeTrue())
+		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes")).To(Equal(1))
+		Expect(named(ctx)).To(Equal(1))
+	})
+
+	It("refuses a state that names an envelope that is not stored, and stores no revision", func(ctx SpecContext) {
+		s, _ := stateWith([]byte("envelope-2"), "b")
+		_, err := pub.PublishWith(ctx, s, nil)
+		Expect(err).To(MatchError(staterev.ErrEnvelopeMissing))
+		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revisions")).To(BeZero())
+	})
+
+	It("accepts an envelope that an earlier revision stored, with none given", func(ctx SpecContext) {
+		s, e := stateWith([]byte("envelope-3"), "c")
+		_, err := pub.PublishWith(ctx, s, []staterev.Envelope{e})
+		Expect(err).NotTo(HaveOccurred())
+		s.EgressCredentials[0].Name = "c-renamed"
+		r, err := pub.PublishWith(ctx, s, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Changed).To(BeTrue())
+		Expect(named(ctx)).To(Equal(2))
+	})
+
+	It("refuses an envelope whose bytes do not match the hash, and one for a key that is not active", func(ctx SpecContext) {
+		s, e := stateWith([]byte("envelope-4"), "d")
+		bad := e
+		bad.Bytes = []byte("other bytes")
+		_, err := pub.PublishWith(ctx, s, []staterev.Envelope{bad})
+		Expect(err).To(HaveOccurred())
+
+		stale := e
+		stale.RecipientKeyID = "gk-ffffffffffffffff"
+		_, err = pub.PublishWith(ctx, s, []staterev.Envelope{stale})
+		Expect(err).To(MatchError(ContainSubstring("active or retiring")))
+		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revisions")).To(BeZero())
+	})
+
+	It("never changes a stored envelope: only unnamed_at moves", func(ctx SpecContext) {
+		s, e := stateWith([]byte("envelope-5"), "e")
+		_, err := pub.PublishWith(ctx, s, []staterev.Envelope{e})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `UPDATE gateway_sealed_envelopes SET envelope = '\x00'`)
+		Expect(err).To(MatchError(ContainSubstring("never changes")))
+		_, err = pool.Exec(ctx, `UPDATE gateway_sealed_envelopes SET unnamed_at = now()`)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("keeps an envelope while a kept revision names it, then 10 minutes more, and counts it for its key", func(ctx SpecContext) {
+		// Keep is 2: revisions 1 and 2 name envelope A; 3 and 4 name B, so 1 and 2 are pruned.
+		a, ea := stateWith([]byte("envelope-A"), "f")
+		b, eb := stateWith([]byte("envelope-B"), "f")
+		_, err := pub.PublishWith(ctx, a, []staterev.Envelope{ea})
+		Expect(err).NotTo(HaveOccurred())
+		a.EgressCredentials[0].Name = "c-f2"
+		_, err = pub.PublishWith(ctx, a, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes")).To(Equal(1))
+		Expect(count(ctx, "SELECT gateway_recipient_key_in_use('"+testKeyID+"')::int")).To(Equal(1))
+
+		_, err = pub.PublishWith(ctx, b, []staterev.Envelope{eb})
+		Expect(err).NotTo(HaveOccurred())
+		b.EgressCredentials[0].Name = "c-f3"
+		_, err = pub.PublishWith(ctx, b, nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		// A is unnamed now but inside the grace: it is still stored, and its key is still in use.
+		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revision_envelopes WHERE hash = '"+ea.Ref.Hash+"'")).To(BeZero())
+		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes")).To(Equal(2))
+		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes WHERE unnamed_at IS NOT NULL")).To(Equal(1))
+		Expect(count(ctx, "SELECT gateway_recipient_key_in_use('"+testKeyID+"')::int")).To(Equal(2))
+
+		// Past the grace the next retention deletes it; B stays.
+		_, err = pool.Exec(ctx, `UPDATE gateway_sealed_envelopes SET unnamed_at = now() - interval '11 minutes' WHERE unnamed_at IS NOT NULL`)
+		Expect(err).NotTo(HaveOccurred())
+		b.EgressCredentials[0].Name = "c-f4"
+		_, err = pub.PublishWith(ctx, b, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes")).To(Equal(1))
+		Expect(count(ctx, "SELECT gateway_recipient_key_in_use('"+testKeyID+"')::int")).To(Equal(1))
+	})
+})

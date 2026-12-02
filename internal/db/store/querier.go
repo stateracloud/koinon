@@ -188,6 +188,8 @@ type Querier interface {
 	ClearGatewayProviderFailures(ctx context.Context, orgID pgtype.UUID) error
 	// The server is under the limit of unreviewed tools again (an admin reviewed some).
 	ClearMCPServerToolsCapped(ctx context.Context, arg ClearMCPServerToolsCappedParams) error
+	// Retention step 2: an envelope that a stored revision names again is no longer unnamed.
+	ClearNamedGatewaySealedEnvelopes(ctx context.Context) (int64, error)
 	// Clears the org's default model when no model of that name is left (it was deleted); the old value
 	// comes back for the audit event. No row: the default stays (or there was none).
 	ClearOrgDefaultModelIfGone(ctx context.Context, orgID pgtype.UUID) (string, error)
@@ -600,6 +602,8 @@ type Querier interface {
 	// koinon-reconciler, after a restart: the key file a provider was last applied with, so a key rotated
 	// while it was down keeps being served with the previous file until the new one has arrived.
 	GetGatewayServedKeyFile(ctx context.Context, arg GetGatewayServedKeyFileParams) (string, error)
+	// The halves a copy serves, as its last Report said. No row: the copy never reported (or left).
+	GetGatewayStateCopyHalves(ctx context.Context, copyID string) (GetGatewayStateCopyHalvesRow, error)
 	// The setup of this state, started by this user and not expired. No row: unknown, used, expired or
 	// started by another user.
 	GetGitHubAppSetup(ctx context.Context, arg GetGitHubAppSetupParams) (GithubAppSetup, error)
@@ -820,6 +824,8 @@ type Querier interface {
 	// inserted when no parked decision is found.
 	InsertApprovedExecutionDecision(ctx context.Context, arg InsertApprovedExecutionDecisionParams) error
 	InsertDefaultPriceList(ctx context.Context, arg InsertDefaultPriceListParams) (int64, error)
+	// Stores one seal. A row never changes: the same (org, id, hash) is the same envelope, so a repeat is a no-op.
+	InsertGatewaySealedEnvelope(ctx context.Context, arg InsertGatewaySealedEnvelopeParams) error
 	InsertGatewayStateRevision(ctx context.Context, arg InsertGatewayStateRevisionParams) (int64, error)
 	// No row: another writer created it first; read it with GetHomeRepository.
 	InsertHomeRepository(ctx context.Context, arg InsertHomeRepositoryParams) (HomeRepository, error)
@@ -923,6 +929,10 @@ type Querier interface {
 	// its old row until it is active again, a retained home is a row too, and a reconciler of an older release reads
 	// the atespace name of the org from org_workspaces.
 	LegacyAtespaceNamed(ctx context.Context, arg LegacyAtespaceNamedParams) (bool, error)
+	// Records that revision names each of the given envelopes. @refs are "<org id> <id> <hash>" (single spaces;
+	// an id never holds a space). Returns how many of them exist, so the caller can refuse a revision that
+	// names an envelope that is not stored.
+	LinkGatewayStateRevisionEnvelopes(ctx context.Context, arg LinkGatewayStateRevisionEnvelopesParams) (int64, error)
 	ListAPITokens(ctx context.Context, orgID pgtype.UUID) ([]ApiToken, error)
 	// The entries that count now: active, not expired. A task-scoped entry counts only while its task is
 	// not finished. The reconciler reads this for every agent of an org; agentd reads it for one agent.
@@ -1145,6 +1155,8 @@ type Querier interface {
 	// Every model no admin set the format of, in every live org, with its provider's type (startup:
 	// catalog.RederiveFormats applies internal/modelformat to them).
 	ListModelsToRederiveFormat(ctx context.Context) ([]ListModelsToRederiveFormatRow, error)
+	// The envelopes among the given refs (as above) that a stored revision names. A copy may fetch only these.
+	ListNamedGatewaySealedEnvelopes(ctx context.Context, refs []string) ([]ListNamedGatewaySealedEnvelopesRow, error)
 	ListNotifications(ctx context.Context, arg ListNotificationsParams) ([]Notification, error)
 	ListOpenAutoPriceProposals(ctx context.Context) ([]PriceProposal, error)
 	// The inbox: open questions the user is an active recipient of, longest waiting on the user last
@@ -1511,6 +1523,8 @@ type Querier interface {
 	MarkSandboxUnhealthy(ctx context.Context, arg MarkSandboxUnhealthyParams) (AgentSandbox, error)
 	// The files are dropped once they are on GitHub.
 	MarkSavedWorkPushed(ctx context.Context, arg MarkSavedWorkPushedParams) (int64, error)
+	// Retention step 1: an envelope that no stored revision names gets the time it was first seen so.
+	MarkUnnamedGatewaySealedEnvelopes(ctx context.Context) (int64, error)
 	MaxAgentEpoch(ctx context.Context, arg MaxAgentEpochParams) (int64, error)
 	// The earliest next_poll_at over every org's pollers, NULL when there are none: how long the
 	// leader may sleep. A time only, no org.
@@ -1552,6 +1566,8 @@ type Querier interface {
 	// Whether any org has an enabled provider of this type (the refresh's auto mode). A yes or no only:
 	// no org, provider or secret.
 	ProviderTypeInUse(ctx context.Context, providerType string) (bool, error)
+	// Retention step 3: an envelope that was unnamed for @grace_seconds goes.
+	PruneGatewaySealedEnvelopes(ctx context.Context, graceSeconds int32) (int64, error)
 	// The same for an org whose model objects the gateway rejected: nothing new is recorded, rows of
 	// models the state no longer serves are removed.
 	PruneGatewayServedModels(ctx context.Context, arg PruneGatewayServedModelsParams) error

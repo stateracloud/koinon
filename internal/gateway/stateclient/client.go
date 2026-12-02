@@ -36,6 +36,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1/gatewayv1alpha1connect"
@@ -111,6 +112,10 @@ type Config struct {
 	// egress listener. It is not a half: it has no ack, because nothing waits for it. A failed apply
 	// is logged and counted, and the egress gateway then serves the platform routes alone.
 	Egress EgressApplier
+	// Credentials fetches the sealed credentials that each revision names (slice 1d of #1610) before the copy
+	// applies the revision, and lists the ones it cannot use as the faults of the MCP half (the forge
+	// credentials ride on that half). Nil: the copy serves no sealed credential.
+	Credentials CredentialSyncer
 
 	// MinBackoff and MaxBackoff bound the wait between connection attempts (defaults above).
 	MinBackoff, MaxBackoff time.Duration
@@ -127,6 +132,14 @@ type Config struct {
 	Now            func() time.Time
 	Metrics        *Metrics
 	Log            *slog.Logger
+}
+
+// CredentialSyncer keeps the sealed credentials that the State names (credfetch.Store).
+type CredentialSyncer interface {
+	// Sync fetches, checks and opens the envelope of each ref that is not held. It never fails: a credential
+	// that cannot be had becomes a fault, and the rest is served.
+	Sync(ctx context.Context, refs []gateway.SealedRef)
+	gateway.FaultSource
 }
 
 // EgressApplier installs the org egress routes of a revision and the credentials they name
@@ -333,7 +346,25 @@ func (c *Client) faultSource(h gwv1.Half) gateway.FaultSource {
 		}
 	}
 	fs, _ := g.(gateway.FaultSource)
+	if h == gwv1.Half_HALF_MCP && c.cfg.Credentials != nil && c.cfg.MCP != nil {
+		// The forge credentials ride on the MCP half: a copy acks them with it.
+		if fs == nil {
+			return c.cfg.Credentials
+		}
+		return joinFaults{fs, c.cfg.Credentials}
+	}
 	return fs
+}
+
+// joinFaults is the fault list of two sources.
+type joinFaults []gateway.FaultSource
+
+func (j joinFaults) Faults() []gateway.CredentialFault {
+	var out []gateway.CredentialFault
+	for _, f := range j {
+		out = append(out, f.Faults()...)
+	}
+	return out
 }
 
 // faultLists reads the fault list of each half that has a source and returns the lists to send. A list is
@@ -535,6 +566,12 @@ func (c *Client) delivered(rev int64) {
 // older revision.
 func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 	state := staterev.FromProto(u)
+	if c.cfg.Credentials != nil {
+		// The sealed credentials first: the routes of the revision then find the envelopes they name, and the
+		// copy acks the revision only after it fetched and opened them. A credential that cannot be had is a
+		// fault in the ack, not a failure of the revision.
+		c.syncCredentials(ctx, state.EgressCredentials)
+	}
 	if c.cfg.Egress != nil {
 		c.egress(ctx, u.GetRevision(), state.EgressState)
 	}
@@ -552,6 +589,19 @@ func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 		}))
 	}
 	return err
+}
+
+// syncCredentials fetches the credentials that a revision names, within the apply timeout.
+func (c *Client) syncCredentials(ctx context.Context, creds []route.Credential) {
+	refs := make([]gateway.SealedRef, 0, len(creds))
+	for _, cr := range creds {
+		if cr.ID != "" {
+			refs = append(refs, cr.Ref())
+		}
+	}
+	actx, cancel := context.WithTimeout(ctx, c.cfg.ApplyTimeout)
+	defer cancel()
+	c.cfg.Credentials.Sync(actx, refs)
 }
 
 // egress applies the org egress routes of every revision, also a replayed one: the apply is cheap

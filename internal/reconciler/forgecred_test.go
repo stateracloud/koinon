@@ -8,9 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -51,12 +48,26 @@ type staticRecipient struct {
 
 func (s staticRecipient) Current() (secretstore.RecipientPublicKey, error) { return s.pub, nil }
 
+// staticEnvelope gives the one envelope that a spec fetched, for any ref.
+type staticEnvelope []byte
+
+func (s staticEnvelope) Envelope(gateway.SealedRef) ([]byte, bool) { return s, true }
+
 // rotatingRecipient is a gateway key source whose key the spec can change between passes.
 type rotatingRecipient struct {
 	pub *secretstore.RecipientPublicKey
 }
 
 func (s rotatingRecipient) Current() (secretstore.RecipientPublicKey, error) { return *s.pub, nil }
+
+// registerKey stores the gateway key as a retiring row (the table allows one active key, and the specs make many keys): a
+// sealed envelope may name only an active or retiring key (migration 00129).
+func registerKey(pub secretstore.RecipientPublicKey) {
+	GinkgoHelper()
+	_, err := pool.Exec(context.Background(), `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at, retiring_at)
+		VALUES ($1, 'hpke-aaaa-bbbb-cccc', $2, 'retiring', now(), now()) ON CONFLICT (key_id) DO NOTHING`, pub.ID(), []byte("koinon_test_not-a-real-public-key-padding"))
+	Expect(err).NotTo(HaveOccurred())
+}
 
 var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 	const mcpSecret, mcpDir = "koinon-gateway-mcp", "/secrets/mcp"
@@ -72,6 +83,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		var err error
 		gk, err = secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
 		Expect(err).NotTo(HaveOccurred())
+		registerKey(gk.Public())
 	})
 
 	// newReconcilerWith builds a reconciler with the gateway key source (none when recipient is nil), the
@@ -148,14 +160,23 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		}
 		return out
 	}
-	secretData := func(ctx SpecContext) map[string][]byte {
+	// envelopeOf reads the stored envelope that the credential names (what koinon-api gives a gateway copy).
+	envelopeOf := func(ctx SpecContext, c route.Credential) []byte {
 		GinkgoHelper()
-		s, err := kube.CoreV1().Secrets(namespace).Get(ctx, mcpSecret, metav1.GetOptions{})
-		Expect(err).NotTo(HaveOccurred())
-		return s.Data
+		var b []byte
+		Expect(pool.QueryRow(ctx, `SELECT envelope FROM gateway_sealed_envelopes WHERE org_id = $1 AND id = $2 AND hash = $3`,
+			c.OrgID, c.ID, c.Hash).Scan(&b)).To(Succeed())
+		return b
 	}
+	envelopeCount := func(ctx SpecContext, org pgtype.UUID) int {
+		GinkgoHelper()
+		var n int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM gateway_sealed_envelopes WHERE org_id = $1`, org).Scan(&n)).To(Succeed())
+		return n
+	}
+	envelopes := func(b []byte) egress.EnvelopeSource { return staticEnvelope(b) }
 
-	It("seals the token to the gateway key, names the file in the state, and the gateway opens it", func(ctx SpecContext) {
+	It("seals the token to the gateway key, names the envelope in the state, and the gateway opens it", func(ctx SpecContext) {
 		pub := gk.Public()
 		r := newReconciler(staticRecipient{pub: pub})
 		org, agent := readAgent(ctx)
@@ -168,9 +189,9 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		Expect(c.Name).To(Equal(reconciler.CodeHostCredentialName(gateway.AgentRef{Org: c.Org, Name: ref})))
 		Expect(c.Scheme).To(Equal(route.SchemeBasic))
 		Expect(c.User).To(Equal(reconciler.ForgeUser))
-		Expect(path.Dir(c.File)).To(Equal(mcpDir), "the MCP key store, never the provider keys")
-		base := path.Base(c.File)
-		Expect(base).To(HavePrefix(forgecredfile.SealedPrefix + org.String() + "-" + agent.String() + "-"))
+		Expect(c.OrgID).To(Equal(org.String()))
+		Expect(c.ID).To(Equal(forgecredfile.ID(agent)))
+		Expect(c.Hash).To(HavePrefix("sha256:"))
 
 		// The agent's forge routes name the credential.
 		named := false
@@ -181,38 +202,30 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		}
 		Expect(named).To(BeTrue())
 
-		// The file is ciphertext: the token is not in it, in the provider keys or in the state.
-		data := secretData(ctx)
-		Expect(data).To(HaveKey(base))
-		Expect(string(data[base])).NotTo(ContainSubstring("koinon_test_not-a-real-token"))
-		providers, err := kube.CoreV1().Secrets(namespace).Get(ctx, "koinon-gateway-providers", metav1.GetOptions{})
-		if err == nil {
-			Expect(providers.Data).NotTo(HaveKey(base))
-		}
+		// The envelope is ciphertext in the table: the token is not in it or in the state, and no key file
+		// holds it (the mount of the MCP keys stays, but a forge credential is no file any more).
+		b := envelopeOf(ctx, c)
+		Expect(forgecredfile.Hash(b)).To(Equal(c.Hash))
+		Expect(string(b)).NotTo(ContainSubstring("koinon_test_not-a-real-token"))
 		Expect(fmt.Sprintf("%#v", mg.last())).NotTo(ContainSubstring("koinon_test_not-a-real-token"))
+		if s, err := kube.CoreV1().Secrets(namespace).Get(ctx, mcpSecret, metav1.GetOptions{}); err == nil {
+			for name := range s.Data {
+				Expect(name).NotTo(HavePrefix("forgev2-"))
+			}
+		}
 
-		// The gateway's opener reads the token from the same file.
-		dir := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(dir, base), data[base], 0o600)).To(Succeed())
-		local := c
-		local.File = filepath.Join(dir, base)
-		v, err := egress.SealedCredentials{Keys: secretstore.NewRecipientKeyring(gk)}.Open(local)
+		// The gateway's opener reads the token from the fetched envelope.
+		v, err := egress.SealedCredentials{Keys: secretstore.NewRecipientKeyring(gk), Envelopes: envelopes(b)}.Open(c)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(v).To(Equal("koinon_test_not-a-real-token"))
 
-		// An unchanged token keeps its file: no new file, no settle.
+		// An unchanged token keeps its envelope: no new seal, no new row.
 		Expect(r.ReconcileAll(ctx)).To(Succeed())
 		Expect(credOf(agent)).To(Equal(creds))
-		n := 0
-		for name := range secretData(ctx) {
-			if strings.HasPrefix(name, forgecredfile.SealedPrefix+org.String()+"-") {
-				n++
-			}
-		}
-		Expect(n).To(Equal(1))
+		Expect(envelopeCount(ctx, org)).To(Equal(1))
 	})
 
-	It("seals the token again when the gateway key changes: the new key opens the new file, the old key does not", func(ctx SpecContext) {
+	It("seals the token again when the gateway key changes: the new key opens the new envelope, the old key does not", func(ctx SpecContext) {
 		pub := gk.Public()
 		r := newReconciler(rotatingRecipient{pub: &pub})
 		_, agent := readAgent(ctx)
@@ -223,32 +236,118 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		gk2, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
 		Expect(err).NotTo(HaveOccurred())
 		pub = gk2.Public()
+		registerKey(pub)
 
-		// The new file settles before the state names it, so allow a few passes.
-		var after []route.Credential
-		for range 3 {
-			Expect(r.ReconcileAll(ctx)).To(Succeed())
-			after = credOf(agent)
-			if len(after) == 1 && after[0].File != before[0].File {
-				break
-			}
-		}
+		Expect(r.ReconcileAll(ctx)).To(Succeed())
+		after := credOf(agent)
 		Expect(after).To(HaveLen(1))
-		Expect(after[0].File).NotTo(Equal(before[0].File), "a new gateway key gives a new envelope and a new file")
+		Expect(after[0].Hash).NotTo(Equal(before[0].Hash), "a new gateway key gives a new envelope and a new hash")
+		Expect(after[0].ID).To(Equal(before[0].ID), "the credential ID stays")
 
-		base := path.Base(after[0].File)
-		data := secretData(ctx)
-		Expect(data).To(HaveKey(base))
-		dir := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(dir, base), data[base], 0o600)).To(Succeed())
-		local := after[0]
-		local.File = filepath.Join(dir, base)
-
-		v, err := egress.SealedCredentials{Keys: secretstore.NewRecipientKeyring(gk2)}.Open(local)
+		b := envelopeOf(ctx, after[0])
+		v, err := egress.SealedCredentials{Keys: secretstore.NewRecipientKeyring(gk2), Envelopes: envelopes(b)}.Open(after[0])
 		Expect(err).NotTo(HaveOccurred())
 		Expect(v).To(Equal("koinon_test_not-a-real-token"))
-		_, err = egress.SealedCredentials{Keys: secretstore.NewRecipientKeyring(gk)}.Open(local)
+		_, err = egress.SealedCredentials{Keys: secretstore.NewRecipientKeyring(gk), Envelopes: envelopes(b)}.Open(after[0])
 		Expect(err).To(HaveOccurred(), "the old gateway key cannot open the resealed token")
+	})
+
+	Describe("the credential faults of the gateway copies (ADR 0132 decision 6, rule 1)", func() {
+		var copyID string
+		BeforeEach(func() {
+			copyID = "forge-fault-copy-" + uuid.NewString()
+			// Report writes the row with its own stream id, so the cleanup of keepCopyLive does not always remove it:
+			// a live copy that never acks again would make every later spec wait for it.
+			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, copyID, "") })
+		})
+		// fault makes the copy report one fault of the credential c, as the gateway's Report does.
+		fault := func(ctx SpecContext, gen int64, rev int64, c route.Credential, reason gateway.FaultReason) {
+			GinkgoHelper()
+			hf := staterev.HalfFaults{Generation: gen, Revision: rev}
+			if reason != "" {
+				hf.Faults = []gateway.CredentialFault{{ID: c.ID, Hash: c.Hash, Reason: reason}}
+			}
+			_, _, err := staterev.Report(ctx, pool, staterev.ReportInput{
+				CopyID: copyID, ServesMCP: true, ServesModel: true, Faults: map[gwv1.Half]staterev.HalfFaults{gwv1.Half_HALF_MCP: hf},
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		forgeRowOf := func(ctx SpecContext, org, agent pgtype.UUID) store.GetGatewayAgentForgeRow {
+			GinkgoHelper()
+			row, err := q.GetGatewayAgentForge(ctx, store.GetGatewayAgentForgeParams{OrgID: org, AgentID: agent})
+			Expect(err).NotTo(HaveOccurred())
+			return row
+		}
+		// ackRow acks the revision of the row with the copy, as the gateway does after it fetched the credential.
+		ackRow := func(ctx SpecContext, row store.GetGatewayAgentForgeRow) {
+			GinkgoHelper()
+			Expect(row.StateRevision.Valid).To(BeTrue())
+			for _, h := range []gwv1.Half{gwv1.Half_HALF_MODEL, gwv1.Half_HALF_MCP} {
+				Expect(staterev.Ack(ctx, pool, copyID, row.StateRevision.Int64, h)).To(Succeed())
+			}
+		}
+
+		It("keeps the credential not served while a copy reports a transient fault, and serves it when the fault clears", func(ctx SpecContext) {
+			keepCopyLive(copyID, "s1", true)
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			// A first agent stores a revision, and the copy acks it: the copy is then a serving copy, which the
+			// reconciler waits for, and the fake gateway copy of the suite does not serve the row alone.
+			readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			syncCopy(ctx, copyID)
+			org, agent := readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			c := credOf(agent)[0]
+			row := forgeRowOf(ctx, org, agent)
+			ackRow(ctx, row)
+
+			fault(ctx, 1, row.StateRevision.Int64, c, gateway.FaultFetchUnavailable)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			after := forgeRowOf(ctx, org, agent)
+			Expect(after.ServedAt.Valid).To(BeFalse(), "a transient fault keeps the credential not served")
+			Expect(after.Failure).To(BeEmpty(), "the run waits; it does not fail")
+			Expect(credOf(agent)).To(Equal([]route.Credential{c}), "no new seal for a transient fault")
+
+			fault(ctx, 2, row.StateRevision.Int64, c, "")
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(forgeRowOf(ctx, org, agent).ServedAt.Valid).To(BeTrue())
+		})
+
+		It("seals again once for a permanent fault, and fails the run when the fault comes back", func(ctx SpecContext) {
+			keepCopyLive(copyID, "s1", true)
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			// A first agent stores a revision, and the copy acks it: the copy is then a serving copy, which the
+			// reconciler waits for, and the fake gateway copy of the suite does not serve the row alone.
+			readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			syncCopy(ctx, copyID)
+			org, agent := readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			first := credOf(agent)[0]
+			row := forgeRowOf(ctx, org, agent)
+			Expect(row.ServedAt.Valid).To(BeFalse(), "no copy acked the revision yet")
+			ackRow(ctx, row)
+
+			fault(ctx, 1, row.StateRevision.Int64, first, gateway.FaultHashMismatch)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(forgeRowOf(ctx, org, agent).ServedAt.Valid).To(BeFalse())
+			Eventually(func() string {
+				Expect(r.ReconcileAll(ctx)).To(Succeed())
+				return credOf(agent)[0].Hash
+			}, 10*time.Second, 50*time.Millisecond).ShouldNot(Equal(first.Hash), "the token is sealed again, once")
+			second := credOf(agent)[0]
+			Expect(second.ID).To(Equal(first.ID))
+			Expect(forgeRowOf(ctx, org, agent).Failure).To(BeEmpty(), "one permanent fault is not a failure yet")
+
+			fault(ctx, 2, row.StateRevision.Int64, second, gateway.FaultOpenFailed)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(credOf(agent)[0].Hash).To(Equal(second.Hash), "no third seal")
+			final := forgeRowOf(ctx, org, agent)
+			Expect(final.Failure).To(ContainSubstring("open_failed"))
+			Expect(final.Failure).NotTo(ContainSubstring("koinon_test_not-a-real-token"))
+			Expect(final.ServedAt.Valid).To(BeFalse())
+		})
 	})
 
 	It("delivers no credential without a gateway key source, so the forge routes fail closed", func(ctx SpecContext) {
@@ -256,12 +355,7 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		org, agent := readAgent(ctx)
 		Expect(r.ReconcileAll(ctx)).To(Succeed())
 		Expect(credOf(agent)).To(BeEmpty())
-		s, err := kube.CoreV1().Secrets(namespace).Get(ctx, mcpSecret, metav1.GetOptions{})
-		if err == nil {
-			for name := range s.Data {
-				Expect(name).NotTo(HavePrefix(forgecredfile.SealedPrefix + org.String()))
-			}
-		}
+		Expect(envelopeCount(ctx, org)).To(BeZero())
 		row, err := q.GetGatewayAgentForge(ctx, store.GetGatewayAgentForgeParams{OrgID: org, AgentID: agent})
 		Expect(err).NotTo(HaveOccurred(), "the agent expects a credential, so its runs fail with the cause")
 		Expect(row.Failure).To(ContainSubstring("no key source for gateway credentials"))
