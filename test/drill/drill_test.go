@@ -235,7 +235,7 @@ func installKoinon(ctx context.Context, s *side, hold bool, cp *drill.Checkpoint
 	must(err, "helm install "+in.Release)
 	if hold {
 		// The held gateway is ready (the wait above) and refuses a model request.
-		addr, stop, err := s.kube.PortForward(context.WithoutCancel(ctx), in.Namespace, "svc/"+s.name("gateway"), 8080)
+		addr, stop, err := s.kube.PortForward(context.WithoutCancel(ctx), in.Namespace, "svc/"+s.name("model-gateway"), 8080)
 		must(err, "port-forward the held gateway of "+in.Release)
 		defer stop()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/v1/chat/completions",
@@ -245,8 +245,10 @@ func installKoinon(ctx context.Context, s *side, hold bool, cp *drill.Checkpoint
 		req.Header.Set("Authorization", "Bearer koinon_test_not-a-real-token")
 		resp, err := http.DefaultClient.Do(req)
 		must(err, "ask the held gateway for a model call")
+		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		Expect(resp.StatusCode).To(BeElementOf(http.StatusUnauthorized, http.StatusForbidden), "the held gateway refuses a model request")
+		Expect(resp.StatusCode).To(Equal(http.StatusServiceUnavailable), "the held gateway refuses a model request")
+		Expect(string(body)).To(ContainSubstring(restorehold.Message), "the held gateway names the hold")
 	}
 	onSuiteEnd(func(ctx context.Context) {
 		if os.Getenv("KOINON_DRILL_KEEP") != "1" {
@@ -972,11 +974,12 @@ stringData:
 		for _, c := range []string{"api", "reconciler", "agentd"} {
 			Expect(metric(ctx, &dst, c, "koinon_restore_hold")).To(BeEquivalentTo(0), "%s is still held after the release", c)
 		}
-		cm, err := dst.kube.Kubectl(ctx, "-n", dst.in.Namespace, "get", "deployment", dst.name("gateway"),
-			"-o", "jsonpath={.spec.template.spec.volumes[*].configMap.name}")
-		must(err, "read the gateway volumes")
-		Expect(cm).To(ContainSubstring(dst.in.Release+"-gateway-config"), "the released gateway mounts the reconciler's config")
-		Expect(cm).NotTo(ContainSubstring("-gateway-config-held"), "the released gateway still mounts the deny-all config")
+		for _, gw := range []string{"model-gateway", "mcp-gateway"} {
+			args, err := dst.kube.Kubectl(ctx, "-n", dst.in.Namespace, "get", "deployment", dst.name(gw),
+				"-o", "jsonpath={.spec.template.spec.containers[*].args}")
+			must(err, "read the args of "+gw)
+			Expect(args).NotTo(ContainSubstring("--restore-hold"), "the released %s still runs held (deny-all)", gw)
+		}
 	})
 
 	Describe("released", func() {
