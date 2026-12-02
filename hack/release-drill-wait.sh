@@ -29,12 +29,20 @@ for v in "$appear" "$max" "$poll"; do
 	[[ $v =~ ^[0-9]+$ ]] || { echo "release drill wait: '$v' is not a number of seconds" >&2; exit 1; }
 done
 
-# The newest e2e-kind run that this tag push started, as "<id> <status>"; empty when there is none.
+# The newest e2e-kind run of this tag and commit, as the gate accepts it (the tag push, or a dispatch on the tag ref), as "<id> <status>"; empty when there is none.
 # The list is not filtered on the server: with head_sha=, event= or branch= the API leaves the tag-push run out
 # (it returns only the main push run of the same commit; #1639). The filter is in jq.
 run_of_tag() {
 	gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e-kind.yml/runs?per_page=50" \
-		--jq "[.workflow_runs[] | select(.head_branch == \"$TAG\" and .event == \"push\" and .head_sha == \"$SHA\")] | sort_by(.created_at) | last | select(. != null) | \"\\(.id) \\(.status)\""
+		--jq "[.workflow_runs[] | select(.head_branch == \"$TAG\" and (.event == \"push\" or .event == \"workflow_dispatch\") and .head_sha == \"$SHA\")] | sort_by(.created_at) | last | select(. != null) | \"\\(.id) \\(.status)\""
+}
+
+# 0 when a drill-logs artifact of this tag and commit exists (same selection as hack/release-gate.sh): the gate can judge it.
+artifact_of_tag() {
+	local n
+	n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=drill-logs&per_page=30" \
+		--jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_sha == \"$SHA\" and .workflow_run.head_branch == \"$TAG\")] | length") || return 1
+	[[ $n =~ ^[0-9]+$ ]] && ((n > 0))
 }
 
 start=$SECONDS
@@ -58,7 +66,17 @@ while :; do
 			exit 0
 		fi
 	elif ((SECONDS - start >= appear)); then
-		echo "release drill wait: no e2e-kind push run for $TAG at $SHA after $appear s; the drill did not start (or the API did not list it)" >&2
+		# A re-run of the job, or a drill that already left its artifact (a dispatch on the tag after a red or missing
+		# drill, docs/dev/releasing.md), is for the gate to judge: it fails closed on its own.
+		if ((${GITHUB_RUN_ATTEMPT:-1} > 1)); then
+			echo "release drill wait: no e2e-kind run for $TAG at $SHA in the list, but this is re-run $GITHUB_RUN_ATTEMPT; the gate decides on what exists" >&2
+			exit 0
+		fi
+		if artifact_of_tag; then
+			echo "release drill wait: no e2e-kind run for $TAG at $SHA in the list, but a drill-logs artifact exists; the gate decides on what exists" >&2
+			exit 0
+		fi
+		echo "release drill wait: no e2e-kind run for $TAG at $SHA after $appear s; the drill did not start (or the API did not list it), and there is no drill-logs artifact" >&2
 		exit 1
 	fi
 	sleep "$poll"

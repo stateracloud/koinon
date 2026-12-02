@@ -40,6 +40,10 @@ for a in "$TMP"/runs-after-*.json; do
 	((n >= k)) && f=$a
 done
 [[ -e $TMP/api-error ]] && exit 1
+if [[ $path == *"/actions/artifacts"* ]]; then
+	if [[ -e $TMP/artifacts.json ]]; then jq -r "$expr" "$TMP/artifacts.json"; else echo '{"artifacts":[]}' | jq -r "$expr"; fi
+	exit 0
+fi
 # A server-side filter (head_sha=, event=, branch=) hides the tag-push run, as the real API does (#1639).
 if [[ $path == *head_sha=* || $path == *event=* || $path == *branch=* ]]; then f=$TMP/filtered.json; fi
 jq -r "$expr" "$f"
@@ -59,7 +63,7 @@ wait_rc() { # env as given: exit code; output in $tmp/out
 		DRILL_WAIT_POLL=1 bash "$wait_script" >"$tmp/out" 2>&1 || rc=$?
 	echo "$rc"
 }
-reset() { rm -f "$tmp"/calls "$tmp"/paths "$tmp"/runs*.json "$tmp"/filtered.json "$tmp/api-error"; }
+reset() { rm -f "$tmp"/calls "$tmp"/paths "$tmp"/runs*.json "$tmp"/filtered.json "$tmp/api-error" "$tmp/artifacts.json"; }
 
 reset
 run_json completed >"$tmp/runs.json"
@@ -81,12 +85,12 @@ check "...and says it gave up" "$(grep -c 'still going after 2 s' "$tmp/out")" 1
 reset
 echo '{"workflow_runs":[]}' >"$tmp/runs.json"
 check "no run for the tag fails the wait" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
-check "...and says so" "$(grep -c 'no e2e-kind push run for v1.2.3-rc.1' "$tmp/out")" 1
+check "...and says so" "$(grep -c 'no e2e-kind run for v1.2.3-rc.1' "$tmp/out")" 1
 
 reset
 run_json completed v1.2.3-rc.2 >"$tmp/runs.json"
 check "a run of another tag does not count" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
-check "...it was waited out" "$(grep -c 'no e2e-kind push run' "$tmp/out")" 1
+check "...it was waited out" "$(grep -c 'no e2e-kind run' "$tmp/out")" 1
 
 reset
 : >"$tmp/api-error"
@@ -115,8 +119,28 @@ check "...the call carries no head_sha, event or branch filter" "$(grep -cE 'hea
 check "...and says it found the run" "$(grep -c 'drill run of v1.2.3-rc.1 is' "$tmp/out")" 1
 
 reset
-echo '{"workflow_runs":[{"id":8,"status":"completed","head_branch":"v1.2.3-rc.1","event":"workflow_dispatch","head_sha":"aaaa111","created_at":"2026-11-13T10:00:00Z"},{"id":9,"status":"completed","head_branch":"v1.2.3-rc.1","event":"push","head_sha":"bbbb222","created_at":"2026-11-13T10:00:00Z"}]}' >"$tmp/runs.json"
-check "a dispatch run or a run of another commit does not count" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
+echo '{"workflow_runs":[{"id":9,"status":"completed","head_branch":"v1.2.3-rc.1","event":"push","head_sha":"bbbb222","created_at":"2026-11-13T10:00:00Z"}]}' >"$tmp/runs.json"
+check "a run of another commit does not count" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
+
+# A drill dispatched on the tag (releasing.md recovery) counts like the tag push run.
+reset
+echo '{"workflow_runs":[{"id":8,"status":"completed","head_branch":"v1.2.3-rc.1","event":"workflow_dispatch","head_sha":"aaaa111","created_at":"2026-11-13T10:00:00Z"}]}' >"$tmp/runs.json"
+check "a dispatched run on the tag counts" "$(wait_rc)" 0
+check "...and is the one found" "$(grep -c 'drill run of v1.2.3-rc.1 is' "$tmp/out")" 1
+
+# A re-run with no run in the list leaves the verdict to the gate.
+reset
+echo '{"workflow_runs":[]}' >"$tmp/runs.json"
+check "a re-run (attempt 2) with no run in the list does not fail the step" "$(GITHUB_RUN_ATTEMPT=2 DRILL_WAIT_APPEAR=2 wait_rc)" 0
+check "...first attempt still fails" "$(GITHUB_RUN_ATTEMPT=1 DRILL_WAIT_APPEAR=2 wait_rc)" 1
+
+# A drill-logs artifact of the tag and commit leaves the verdict to the gate.
+reset
+echo '{"workflow_runs":[]}' >"$tmp/runs.json"
+echo '{"artifacts":[{"expired":false,"workflow_run":{"head_sha":"aaaa111","head_branch":"v1.2.3-rc.1"}}]}' >"$tmp/artifacts.json"
+check "no run in the list but a drill-logs artifact of the tag: exit 0" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 0
+echo '{"artifacts":[{"expired":false,"workflow_run":{"head_sha":"aaaa111","head_branch":"v1.2.3-rc.2"}}]}' >"$tmp/artifacts.json"
+check "an artifact of another tag does not excuse it" "$(DRILL_WAIT_APPEAR=2 wait_rc)" 1
 
 reset
 check "a limit that is not a number is refused" "$(DRILL_WAIT_MAX=soon wait_rc)" 1
