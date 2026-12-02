@@ -457,6 +457,9 @@ func (r *Reconciler) publishState(ctx context.Context, s gateway.State) (int64, 
 		p, err = r.states.Publish(pctx, served)
 		cancel()
 		if err == nil {
+			if p.RetentionErr != nil {
+				r.log.Warn("pruning old gateway state revisions failed; the next publish tries again", "err", p.RetentionErr)
+			}
 			if p.Changed {
 				r.phaseBeginLatest(phaseModelServed, strconv.FormatInt(p.Revision, 10)) // a newer revision supersedes the older ones
 				r.m.StateRevisions.Inc()

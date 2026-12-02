@@ -216,13 +216,50 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		Expect(store.New(holder).LockGatewayStatePublish(ctx)).To(Succeed())
 		done := make(chan error, 1)
 		go func() { _, err := pub.Publish(ctx, richState()); done <- err }()
-		time.Sleep(1200 * time.Millisecond) // the publisher's transaction began before this, and waits on the lock
+		// The publisher's transaction began before after is sampled: it waits on the publish lock.
+		Eventually(func(ctx context.Context) (int, error) {
+			var n int
+			err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted").Scan(&n)
+			return n, err
+		}).WithContext(ctx).WithTimeout(racescale.D(10 * time.Second)).WithPolling(10 * time.Millisecond).Should(Equal(1))
 		Expect(holder.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&after)).To(Succeed())
 		Expect(holder.Commit(ctx)).To(Succeed())
 		Eventually(done).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(BeNil()))
 		var created time.Time
 		Expect(pool.QueryRow(ctx, "SELECT created_at FROM gateway_state_revisions").Scan(&created)).To(Succeed())
 		Expect(created).To(BeTemporally(">=", after), "stamped after the lock wait, not at the start of the transaction (before %s)", before)
+	})
+
+	It("commits a revision without waiting on the retention delete, which a Report's ack can block (#1610)", func(ctx SpecContext) {
+		pub.Keep = 1
+		first, err := pub.Publish(ctx, richState())
+		Expect(err).NotTo(HaveOccurred())
+		// A Report that acks the first revision holds a key-share lock on its row until it commits.
+		holder, err := pool.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) { _ = holder.Rollback(ctx) })
+		_, err = holder.Exec(ctx, "SELECT 1 FROM gateway_state_revisions WHERE revision = $1 FOR KEY SHARE", first.Revision)
+		Expect(err).NotTo(HaveOccurred())
+
+		s := richState()
+		s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("2")})
+		start := time.Now()
+		second, err := pub.Publish(ctx, s)
+		Expect(err).NotTo(HaveOccurred(), "a blocked retention does not fail the publish")
+		Expect(time.Since(start)).To(BeNumerically("<", racescale.D(5*time.Second)), "the retention waits at most its lock timeout")
+		Expect(second.Changed).To(BeTrue())
+		Expect(second.RetentionErr).To(HaveOccurred(), "the retention gave up on the lock")
+		u, err := staterev.Latest(ctx, holder)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(u.GetRevision()).To(Equal(second.Revision), "committed while the lock is still held")
+		Expect(rows(ctx)).To(Equal(2), "the old revision stays until the next retention")
+
+		Expect(holder.Commit(ctx)).To(Succeed())
+		again, err := pub.Publish(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.Changed).To(BeFalse())
+		Expect(again.RetentionErr).NotTo(HaveOccurred())
+		Expect(rows(ctx)).To(Equal(1), "the next publish prunes it")
 	})
 
 	Describe("live copies", func() {

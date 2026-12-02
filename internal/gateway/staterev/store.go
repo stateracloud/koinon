@@ -57,12 +57,31 @@ type Published struct {
 	Revision int64
 	// Changed is true when this call stored a new revision.
 	Changed bool
+	// RetentionErr is why the retention delete after the commit failed (nil when it ran). It does not fail
+	// the publish; the caller logs it.
+	RetentionErr error
 }
 
+// pruneLockTimeout bounds the wait of the retention delete on a row lock (a Report that acks a revision it
+// deletes holds one). Retention is best effort: a skipped run is repeated by the next Publish.
+const pruneLockTimeout = "1s"
+
 // Publish stores s as the next revision and notifies, only when its snapshot differs from the latest
-// stored one. It is one transaction: the insert, the notify (delivered on commit) and the retention
-// delete happen together or not at all.
+// stored one. The insert and the notify (delivered on commit) are one transaction. Retention runs after the
+// commit in its own transaction: between the stamp of created_at and the commit there is only the insert, the
+// notify and the commit (ClockMargin), never a wait on the lock of a row that the retention deletes.
 func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, error) {
+	pub, err := p.publish(ctx, s)
+	if err != nil {
+		return Published{}, err
+	}
+	// A retention failure does not fail the publish: the revision is committed, and a retry would see it as
+	// unchanged. Every later Publish runs retention again.
+	pub.RetentionErr = p.prune(ctx)
+	return pub, nil
+}
+
+func (p Publisher) publish(ctx context.Context, s gateway.State) (Published, error) {
 	snap := Snapshot(s)
 	body, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(snap)
 	if err != nil {
@@ -92,11 +111,8 @@ func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, err
 		return Published{}, fmt.Errorf("staterev: read the latest revision: %w", err)
 	default:
 		if latest.Digest == digest {
-			// Unchanged: no new revision, but retention still runs, so a quiet install does not keep
-			// revisions past the ADR 0097 age bound. The newest is never pruned.
-			if err := p.prune(ctx, q); err != nil {
-				return Published{}, err
-			}
+			// Unchanged: no new revision, but retention still runs (in Publish), so a quiet install does not
+			// keep revisions past the ADR 0097 age bound. The newest is never pruned.
 			if err := tx.Commit(ctx); err != nil {
 				return Published{}, fmt.Errorf("staterev: commit: %w", err)
 			}
@@ -110,22 +126,32 @@ func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, err
 	if err := q.NotifyGatewayStateRevision(ctx, strconv.FormatInt(rev, 10)); err != nil {
 		return Published{}, fmt.Errorf("staterev: notify: %w", err)
 	}
-	if err := p.prune(ctx, q); err != nil {
-		return Published{}, err
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return Published{}, fmt.Errorf("staterev: commit: %w", err)
 	}
 	return Published{Revision: rev, Changed: true}, nil
 }
 
-func (p Publisher) prune(ctx context.Context, q *store.Queries) error {
+// prune deletes the revisions past Keep and MaxAge in its own transaction, and waits at most pruneLockTimeout
+// on a row lock.
+func (p Publisher) prune(ctx context.Context) error {
 	keep := p.Keep
 	if keep <= 0 {
 		keep = DefaultKeep
 	}
-	if _, err := q.PruneGatewayStateRevisions(ctx, store.PruneGatewayStateRevisionsParams{Keep: int32(keep), MaxAgeSeconds: int32(MaxAge / time.Second)}); err != nil {
+	tx, err := p.DB.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("staterev: retention: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+pruneLockTimeout+"'"); err != nil {
 		return fmt.Errorf("staterev: retention: %w", err)
+	}
+	if _, err := store.New(tx).PruneGatewayStateRevisions(ctx, store.PruneGatewayStateRevisionsParams{Keep: int32(keep), MaxAgeSeconds: int32(MaxAge / time.Second)}); err != nil {
+		return fmt.Errorf("staterev: retention: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("staterev: retention: commit: %w", err)
 	}
 	return nil
 }
@@ -242,9 +268,10 @@ const (
 	// for the clients of the Service to see that. Kubernetes gives no bound for that propagation; it is
 	// usually well under a second, so this is a margin, not a guarantee.
 	EndpointMargin = 2 * time.Second
-	// ClockMargin covers the time from the stamp of created_at to the commit of the revision (the stamp is
-	// taken after the publish lock, so it is only the insert and the commit) and the drift between the
-	// clocks of the copy and the database over S (about 1e-4 of 10 s).
+	// ClockMargin covers the time from the stamp of created_at to the commit of the revision and the drift
+	// between the clocks of the copy and the database over S (about 1e-4 of 10 s). The stamp is taken after
+	// the publish lock, and retention runs after the commit in its own transaction, so the gap holds only
+	// the insert, the notify and the commit: no wait on a lock.
 	ClockMargin = 1 * time.Second
 	// LagBound is how long a live copy may stay behind before the reconciler drops it from the served set
 	// (ServedCopies). The bound runs from the oldest revision the copy has not acked (the database clock),
