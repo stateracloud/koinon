@@ -23,7 +23,14 @@ bootConfig:
 # <= 14.0.5): @opencode/util 2.2.6 pins cross-spawn 7.0.6 and glob 13.0.5 exactly, so no parent
 # bump inside the pinned OpenCode release fixes them. 7.1.0 and 14.0.6 are the first patched
 # releases. Remove when the tree no longer resolves a vulnerable range.
+# GHSA-25mm-r35j-6hgm and GHSA-7c32-79xj-j3jp: node-gyp and pacote under @opencode/plugin resolve
+# tar 7.5.22. Every tar 7 release is affected, and GHSA-7c32-79xj-j3jp also affects tar < 8.0.2, so
+# 8.0.2 is the first release without an advisory. pacote 21 uses the tar 7 stream API
+# (tar.x(...).on, tar.c(...).pipe), which tar 8 removed. This is accepted: this project never runs
+# pacote or node-gyp (CI runs only typecheck and vitest, and the image copies two source files).
+# Remove when node-gyp and pacote declare tar >= 8.0.2.
 overrides:
   'minimatch@>=7.0.0 <11.0.7': 11.0.9
   'cross-spawn@>=7.0.0 <7.1.0': 7.1.0
   'glob@>=13.0.5 <14.0.6': 14.0.6
+  'tar@>=7.0.0 <8.0.0': 8.0.2
