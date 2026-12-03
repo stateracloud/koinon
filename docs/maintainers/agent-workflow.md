@@ -16,7 +16,7 @@ here moved out of AGENTS.md in issue 842; they are unchanged.
 - Maintainer agent hooks (`hack/hooks/`) are opt-in with `KOINON_MAINTAINER_HOOKS=1`:
   [hooks.md](hooks.md).
 - Ship a branch with `hack/ship.sh` (sign-off, blob and gitleaks checks, merge of `origin/main`,
-  push, PR, board, optional auto-merge). Wait on a PR with `hack/pr-wait.sh`
+  push, PR, optional auto-merge). Wait on a PR with `hack/pr-wait.sh`
   (in the background) and merge it with `hack/pr-merge.sh <PR>` (refuses a draft, reads every
   required context on the head); read why CI failed with `hack/ci-fail.sh <PR>`. Worktrees:
   `hack/wt.sh`. Clean-up: `make tidy` (below).
@@ -38,16 +38,21 @@ no heartbeat; it is held until a pull request that closes the issue merges, or y
 its claims; the default lane is `main`.
 
 1. `hack/claim.sh next` (or `next --label start-here`): Ready, `agent-ok`, current-milestone,
-   unblocked issues that nobody holds, by Priority then age. Only humans move issues to Ready; never
-   start an issue that is not listed unless your human names it. Then the overlap check (below).
+   unblocked issues that nobody holds, by Priority then age. A human sets Ready on an Epic or a
+   Feature; an agent may set Ready on a leaf under an approved parent ([ADR
+   0133](../adr/0133-work-items-and-board-rules.md)). Never start an issue that is not listed unless
+   your human names it. Then the overlap check (below).
 2. `hack/claim.sh take <N>` (exit 2: pick another issue). One claim per lane; the per-human cap is
    off while one human works on the repository (ADR 0104 amendment); a PR that closes several issues
    takes them together, `take N M` (all or nothing). It assigns your human.
 3. Push `<type>/<N>-<slug>` and open a draft PR with `Closes #N` (the board's built-in workflow moves
    the issue to In Progress). New work you discover becomes a Backlog issue; do not start it.
-4. Finish: mark the PR ready and merge it (see [Merging](#merging)). The merge releases the claim
-   (`claims.yml`); a PR closed without a merge needs `hack/claim.sh release-pr <PR>`. Never delete a
-   claim branch.
+4. Finish: mark the PR ready, set the issue to In Review (ADR 0133), and merge it (see
+   [Merging](#merging)). Set In Review before any `hack/ship.sh --auto-merge` or `hack/pr-merge.sh`
+   call, so that the merge queue cannot start first. The merge releases the claim
+   (`claims.yml`); a PR closed without a merge needs `hack/claim.sh release-pr <PR>`. When a PR
+   closes without a merge, set its issue back to Ready (a leaf under an approved parent), so that the
+   issue can be picked again. Never delete a claim branch.
 5. Stop early: `hack/claim.sh release <N> --note "<state, branch, next step>"` (keep the branch and
    draft PR), or `hack/claim.sh block <N> <M>` when another issue blocks it. Exit 3 means the claim
    is not yours (another lane: `--lane L`, or `--force` for your own other lane; another human: ask

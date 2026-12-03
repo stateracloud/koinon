@@ -427,6 +427,18 @@ _Avoid_: Middleware, interceptor chain, gateway
 An exclusive hold on one issue by one lane of one human (the ref `claim/<N>`, ADR 0104), so two agents never work the same issue; it lasts until its pull request merges, or it is released.
 _Avoid_: Lock, assignment, reservation
 
+**Lane**:
+A work session (`--lane L`). It is never a part of the code: that is a Track.
+_Avoid_: Track, component
+
 **Ready queue**:
-The issues people have marked Ready, ordered by priority and then age, from which agents take work.
+The leaf issues set to Ready (by a human, or by an agent under an approved Epic or Feature, ADR 0133), ordered by priority and then age, from which agents take work.
 _Avoid_: Backlog, to-do list
+
+**Track**:
+The board field that says which part of the code an issue changes (`api`, `web`, `ci` and others; ADR 0133). It is not a lock.
+_Avoid_: Lane, component
+
+**Work item**:
+An issue at one of three levels, given by its GitHub issue type: Epic, Feature, or a leaf (Task, Bug, Chore, Spike) that one pull request closes (ADR 0133).
+_Avoid_: Ticket type label, story level

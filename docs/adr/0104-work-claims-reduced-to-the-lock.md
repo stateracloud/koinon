@@ -9,6 +9,7 @@ relates: ["0046", "0082", "0094"]
 # 0104. Work claims reduced to the lock: no lease, no heartbeat, holder is login and lane
 
 - Status: Accepted (procoduck, 2026-11-09: "reduce claims to the lock"); amended 2026-11-11 (below: the per-human cap is off by default) and 2026-11-26 (below: `claim` is not required, #682)
+- Amended by: [0133](0133-work-items-and-board-rules.md) (decision 5 and "Board Status": an agent sets Ready on a leaf and In Review on its issue)
 - Date: 2026-11-09
 - Area: engineering-process
 - Tags: claims, ci
@@ -66,6 +67,7 @@ used twice. The compare-and-set on the ref does that alone.
 5. **The assignee is the only mirror.** `take` assigns the human; `release`, and `release-pr` for a
    pull request closed without a merge, unassign. No board Status writes, no issue comments, no `claim:stale` label. Board Status
    comes from the project's built-in workflows (below).
+   _(Changed by [0133](0133-work-items-and-board-rules.md): an agent sets Ready on a leaf under an approved parent, and In Review on the issue when it marks the pull request ready for review.)_
 6. **Commands:** `next`, `take`, `release`, `block`, `show`, `mine`, `adr`, `sensitive-paths` (output
    unchanged), `check-pr`, `release-pr`, `release-merged`, `help`. Removed: `beat`, `adopt`, `review`, `sweep`,
    `comment`, `wait-release`, `limits`, `--human`, `--takeover` and the outsider classes.
@@ -91,6 +93,7 @@ pull request with `Closes #N` is opened (changelog 2025-11-06). **Done** comes f
 or on a review request, so nothing sets it after this change. `next` already treats In Progress and
 In Review with no holder as Ready, so the queue does not depend on it. If In Review is needed on the
 board, it is a separate, small workflow (not part of the lock); procoduck may veto its removal.
+_(Changed by [0133](0133-work-items-and-board-rules.md): the agent sets In Review when it marks the pull request ready for review; a small workflow can do it later.)_
 
 ### Transition
 

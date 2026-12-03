@@ -52,7 +52,6 @@ case "$1 $2" in
 	;;
 "pr comment") exit "${FAKE_COMMENT_RC:-0}" ;;
 "pr create") echo "${FAKE_PR_CREATE_URL:-https://example.invalid/o/r/pull/123}" ;;
-"project item-add") exit "${FAKE_BOARD_RC:-0}" ;;
 esac
 exit 0
 SH
@@ -131,7 +130,7 @@ printf '#!/bin/sh\nexit 1\n' >"$tmp/failbin/mktemp"
 chmod +x "$tmp/failbin/mktemp"
 mktemp_fail_rc=0
 (cd "$guard" && PATH="$tmp/failbin:$PATH" && w=$(newwork)) >/dev/null 2>&1 || mktemp_fail_rc=$?
-reset_state() { : >"$FAKE_LOG"; unset FAKE_HEAD FAKE_HEAD_FAIL FAKE_GH_FAIL FAKE_PRMERGE_RC FAKE_PR_URL FAKE_PR_JSON FAKE_CR_JSON FAKE_COMMENT_RC FAKE_PR_CREATE_URL FAKE_PR_DRAFT FAKE_GITLEAKS_RC FAKE_BOARD_RC KOINON_ALLOWED_IDENTITIES KOINON_COMMIT_FOOTER || true; echo 1 >"$FAKE_NEEDS_RC"; echo 0 >"$FAKE_CLAIM_RC"; }
+reset_state() { : >"$FAKE_LOG"; unset FAKE_HEAD FAKE_HEAD_FAIL FAKE_GH_FAIL FAKE_PRMERGE_RC FAKE_PR_URL FAKE_PR_JSON FAKE_CR_JSON FAKE_COMMENT_RC FAKE_PR_CREATE_URL FAKE_PR_DRAFT FAKE_GITLEAKS_RC KOINON_ALLOWED_IDENTITIES KOINON_COMMIT_FOOTER || true; echo 1 >"$FAKE_NEEDS_RC"; echo 0 >"$FAKE_CLAIM_RC"; }
 
 fail=0
 pass=0
@@ -365,31 +364,14 @@ rc=$(run "$tmp/o10" -m "feat: p" --pr-title "feat: p" --pr-body "$tmp/body.md" -
 check "PR create: exit 0" eq "$rc" 0
 check "gh pr create called with --draft" has 'gh pr create .*--draft' "$FAKE_LOG"
 check "PR line printed" has '^PR #123 https://example.invalid/o/r/pull/123$' "$tmp/o10"
-check "board add called" has 'gh project item-add 1 --owner stateracloud --url https://example.invalid/o/r/pull/123' "$FAKE_LOG"
-check "board ok line" has '^board ok$' "$tmp/o10"
-# (#846) The board comes from hack/repo-lib.sh: a fork has none, and the owner and number are overridable.
+# ADR 0133: pull requests are not board items, so ship never adds one (upstream or fork).
+check "no board add" hasnt 'gh project item-add' "$FAKE_LOG"
+check "no board line" hasnt '^board ' "$tmp/o10"
 reset_state
 echo pf >pf.txt
-rc=$(KOINON_REPO=someone/koinon run "$tmp/o10f" -m "feat: pf" --pr-title "feat: pf" --pr-body "$tmp/body.md")
+rc=$(KOINON_REPO=someone/koinon KOINON_BOARD=7 run "$tmp/o10f" -m "feat: pf" --pr-title "feat: pf" --pr-body "$tmp/body.md")
 check "fork: exit 0" eq "$rc" 0
-check "fork: no board call" hasnt 'gh project item-add' "$FAKE_LOG"
-check "fork: board none line" has '^board none$' "$tmp/o10f"
-reset_state
-echo pb >pb.txt
-rc=$(KOINON_REPO=someone/koinon KOINON_BOARD=7 run "$tmp/o10g" -m "feat: pb" --pr-title "feat: pb" --pr-body "$tmp/body.md")
-check "fork board: exit 0" eq "$rc" 0
-check "fork board: the fork's own board" has 'gh project item-add 7 --owner someone --url ' "$FAKE_LOG"
-# A bad KOINON_BOARD fails before ship commits or pushes anything.
-reset_state
-echo pz >pz.txt
-head_before=$(git rev-parse HEAD) origin_before=$(git --git-dir="$tmp/origin.git" rev-parse -q --verify refs/heads/feat/1-x || true)
-rc=$(KOINON_BOARD=x run "$tmp/o10h" -m "feat: pz" --pr-title "feat: pz" --pr-body "$tmp/body.md")
-check "bad board: exit 1" eq "$rc" 1
-check "bad board: named" has 'cannot work out the project board' "$tmp/o10h"
-check "bad board: no commit" eq "$(git rev-parse HEAD)" "$head_before"
-check "bad board: no push" eq "$(git --git-dir="$tmp/origin.git" rev-parse -q --verify refs/heads/feat/1-x || true)" "$origin_before"
-check "bad board: no PR" hasnt 'gh pr create' "$FAKE_LOG"
-rm -f pz.txt
+check "fork: no board add" hasnt 'gh project item-add' "$FAKE_LOG"
 reset_state
 export FAKE_PR_URL=https://example.invalid/o/r/pull/77
 echo q >q.txt
@@ -398,13 +380,6 @@ check "PR update: exit 0" eq "$rc" 0
 check "existing PR: gh pr edit with the body file" has "gh pr edit https://example.invalid/o/r/pull/77 .*--body-file $tmp/body.md" "$FAKE_LOG"
 check "existing PR: no create" hasnt 'gh pr create' "$FAKE_LOG"
 check "existing PR number reported" has '^PR #77 ' "$tmp/o10b"
-# board failure is a warning only
-reset_state
-export FAKE_PR_URL=https://example.invalid/o/r/pull/77 FAKE_BOARD_RC=1
-echo r >r.txt
-rc=$(run "$tmp/o10c" -m "feat: r" --pr-title "t" --pr-body "$tmp/body.md")
-check "board failure is best effort: exit 0" eq "$rc" 0
-check "board failure warns" has '^board warn$' "$tmp/o10c"
 git --git-dir="$tmp/origin.git" update-ref -d refs/heads/feat/1-x
 
 # 11. ready, auto-merge (ADR 0105: no e2e refusal; the merge queue runs the e2e when the change needs it)
