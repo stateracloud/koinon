@@ -127,7 +127,7 @@ job shell ^hack/versions(-env\.sh|\.env)$
 # The job runs about 65 script tests and static checks. They read the tracked shell scripts,
 # workflows, Dockerfiles, Go sources (mktemp, audit and bash5 lints, the `go list` graphs of
 # needs-e2e), web/package.json and the lockfile (e2e-remote-test), the harnesses, test/e2e and
-# CONTRIBUTING.md (versions-check), docs/dev/ci.md (ci-cache-test) and docs/adr (adr-lint tests), measured
+# CONTRIBUTING.md (versions-check), docs/dev/ci.md (ci-cache-test) and the ADR template and metadata lists (ship-test), measured
 # 2026-11-11 by deleting each directory and running the job's steps. So the job fails closed like
 # `job go`: it runs for every path except the ones below. The one check that reads every file of the
 # tree, hack/old-issue-refs-lint.sh, is a step of `quick checks`, which always runs; so is
@@ -141,7 +141,15 @@ except scripts ^web/src/
 keep scripts ^CONTRIBUTING\.md$
 keep scripts (^|/)(AGENTS|CLAUDE)\.md$
 keep scripts ^docs/agents/agents-md\.md$
-keep scripts ^docs/(adr/|metadata/|dev/ci\.md$)
+# The few doc files a script test reads: hack/ship-test.sh seeds its scratch repository from the ADR template and the
+# area and tag lists (the other docs/adr files are read by adr-lint, adr-lint-test and doc-meta-lint, which are steps of
+# `quick checks`, always on); docs/dev/ci.md is an input of three script checks (the script-check lines below); and
+# hack/repo-contract-test.sh reads hack/README.md. So an ADR-only or other docs-only change does not run this job (a
+# docs-only pull request waited 20 minutes for it).
+keep scripts ^docs/adr/0000-template\.md$
+keep scripts ^docs/metadata/(areas|tags)\.txt$
+keep scripts ^docs/dev/ci\.md$
+keep scripts ^hack/README\.md$
 keep scripts \.go$
 
 # --- web ------------------------------------------------------------------------------------------

@@ -152,7 +152,7 @@ done
 for f in internal/mcpguard/result.go internal/tracing/tracing.go internal/leakguardx/a.go hack/go-fuzz-test.sh; do
 	if paths_job_triggers fuzz "$f"; then bad "the fuzz rule must not match $f"; else ok; fi
 done
-example "the CI documentation, read by ci-cache-test" "scripts" 1 docs/dev/ci.md
+example "the CI documentation, an input of script checks" "scripts" 1 docs/dev/ci.md
 
 if [[ $fails -ne 0 ]]; then
 	echo "paths-test: $fails of $total checks failed"
