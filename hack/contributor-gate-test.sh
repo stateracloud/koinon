@@ -124,6 +124,7 @@ if grep -vE '^[[:space:]]*#' "$workflow" | grep -qE 'pull_request_target|secrets
 triggers=$(awk '/^on:/{f=1;next} /^[^ #]/{f=0} f && /^  [a-z_]+:/{print $1}' "$workflow" | tr -d ':' | tr '\n' ' ')
 case $switch in
 "$off") if [[ $triggers == "workflow_dispatch " ]]; then echo "ok: gate off, the only trigger is workflow_dispatch"; else echo "FAIL: gate off but triggers are '$triggers'"; fails=1; fi ;;
+"$on") if [[ $triggers == *"pull_request "* && $triggers == *"merge_group "* && $triggers == *"workflow_dispatch "* ]]; then echo "ok: gate on, triggers are pull_request, merge_group and workflow_dispatch"; else echo "FAIL: gate on but triggers are '$triggers' (it needs pull_request, merge_group and workflow_dispatch)"; fails=1; fi ;;
 esac
 
 # The turn-on path of docs/maintainers/contributor-gate.md, proven now: the switch on and the check required (the
