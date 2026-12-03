@@ -195,7 +195,7 @@ the e2e rule (`e2e` of `hack/cmd/changes`) to every entry and is the only e2e pr
 e2e-relevant, one running and the newest pending) and nightly, always, to catch drift no commit
 explains. To start a run by hand, use `hack/e2e-dispatch.sh --ref <branch or tag> [--suite go|web|drill] [--backup-restore]`:
 it dispatches, finds the new run on that ref and prints `run=<id> url=<url>` (issue 1488). Do not chain `gh workflow run`, a
-sleep and `gh run list`: the sleep hook refuses that chain, and the list can return another person's run.
+sleep and `gh run list`: a foreground sleep is not allowed (docs/agents/subagent-brief.md), and the list can return another person's run.
 The nightly run (and a dispatch with `backup_restore: true`) also runs `test/e2e/backup-restore.sh`
 after the driver: it runs the commands of `test/e2e/commands/backup-restore.e1` (key export,
 `pg_dump`, stop, restore, start, `checkpoints resync`) and checks the install is the one that was backed up
