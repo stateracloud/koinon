@@ -133,7 +133,7 @@ Exit codes of `hack/e2e-remote.sh --argo` separate the cases a caller acts on di
 
 Note (2026-11-06, issue #200): exit 79 and `--allow-flavors` are gone. The external run builds the flavor image
 through the build input `FLAVOR_BASE`, which must carry the digest the Dockerfile pins
-(`hack/flavor-base.sh`); the external runner sets it from its own configuration. A change under `flavors/` is tested externally like any other (point 2's flavors case no longer
+(`hack/harness-base.sh`); the external runner sets it from its own configuration. A change under `flavors/` is tested externally like any other (point 2's flavors case no longer
 applies).
 
 ## Amendment (2026-11-03, old issue 610): CI's go-test on the lab gate first
