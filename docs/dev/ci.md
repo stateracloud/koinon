@@ -391,7 +391,7 @@ observes (the rule is the `e2e-*` lines of `hack/paths.rules`, applied by that s
 queue's `quickstart` on the queue commit (main plus the PR) is the only e2e proof that counts
 (ADR 0105); a pull request runs the quickstart only with the `e2e` label (#572), as advisory feedback, and a
 green one is not merge evidence. The `e2e` label is also for a change the rule thinks irrelevant but you want
-tested: the queue reads it when it builds the entry. `hack/e2e-remote.sh` (lab or `--local`) is a dev and debug tool only: it is not
+tested: the queue reads it when it builds the entry. `hack/e2e-docker.sh` (the kind e2e on your local Docker) is a dev and debug tool only: it is not
 merge evidence. `SUITE_LABEL=smoke` runs steps 1-6 only.
 
 ### Run the drill on your own cluster
@@ -1266,4 +1266,4 @@ The Playwright image of `web-e2e` and of the restore drill is one pin: `PLAYWRIG
 (tag and digest). The one reader is `hack/playwright-image.sh`; it fails closed and nothing sources the file. The `changes` job of `ci.yml` and a step of the drill job in `e2e-kind.yml` call it. A bump is one pull
 request with no `.github` path. It changes only these three places: `web/package.json` (with `web/pnpm-lock.yaml`),
 `hack/e2e-toolchain/web.Dockerfile` (`ARG PLAYWRIGHT_VERSION`) and `hack/playwright-image.env`.
-`hack/ci-playwright-image-test.sh` and `hack/e2e-remote-test.sh` fail when they disagree. A drill of a commit from before the pin file existed has no file to read.
+`hack/ci-playwright-image-test.sh` and `hack/e2e-docker-test.sh` fail when they disagree. A drill of a commit from before the pin file existed has no file to read.

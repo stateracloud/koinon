@@ -11,8 +11,7 @@
 # (and for pull-request-only steps such as the dependency age ones inside `quick checks`: rulesets only check pull request heads).
 # Only a workflow-level `paths:` filter leaves a check absent and blocks the merge.
 # Every required name must report on `merge_group`: hack/ci-merge-group-test.sh checks the
-# trigger, the job's `if:` and its `needs:` chain. `e2e-lab` is information only and never required
-# (hack/ci-required-test.sh, also with --ruleset).
+# trigger, the job's `if:` and its `needs:` chain.
 #
 # Required checks that other workflows produce:
 #   gitleaks         .github/workflows/secrets.yml

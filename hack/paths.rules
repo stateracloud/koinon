@@ -126,7 +126,7 @@ job shell ^hack/versions(-env\.sh|\.env)$
 # --- scripts: the `scripts` CI job and the preflight gate of that name (#572) -------------------------
 # The job runs about 65 script tests and static checks. They read the tracked shell scripts,
 # workflows, Dockerfiles, Go sources (mktemp, audit and bash5 lints, the `go list` graphs of
-# needs-e2e), web/package.json and the lockfile (e2e-remote-test), the harnesses, test/e2e and
+# needs-e2e), web/package.json and the lockfile (e2e-docker-test), the harnesses, test/e2e and
 # CONTRIBUTING.md (versions-check), docs/dev/ci.md (ci-cache-test) and the ADR template and metadata lists (ship-test), measured
 # 2026-11-11 by deleting each directory and running the job's steps. So the job fails closed like
 # `job go`: it runs for every path except the ones below. The one check that reads every file of the
@@ -259,7 +259,7 @@ script-check - inputs=hack/fetch-pinned-test.sh,hack/fetch-pinned.sh hack/fetch-
 script-check - inputs=hack/e2e-parts-test.sh,test/e2e/kind/parts.sh hack/e2e-parts-test.sh
 script-check - inputs=hack/apt-retries-test.sh hack/apt-retries-test.sh --self-test
 script-check - inputs=guard hack/apt-retries-test.sh
-script-check - inputs=hack/e2e-remote-test.sh,hack/e2e-remote.sh,hack/e2e-status.sh,hack/versions.env,hack/playwright-image.env,hack/playwright-image.sh,web/package.json,.github/workflows/ci.yml,hack/versions-check.sh hack/e2e-remote-test.sh
+script-check - inputs=hack/e2e-docker-test.sh,hack/e2e-docker.sh,hack/versions.env,hack/playwright-image.env,hack/playwright-image.sh,web/package.json,.github/workflows/ci.yml,hack/versions-check.sh hack/e2e-docker-test.sh
 script-check - inputs=hack/ci-fail-test.sh,hack/ci-fail.sh,hack/testdata/ci-fail/ hack/ci-fail-test.sh
 script-check - inputs=hack/ci-timing-test.sh,hack/ci-timing.sh,hack/testdata/ci-timing/gh/,hack/testdata/ci-timing/records.json hack/ci-timing-test.sh
 script-check - inputs=.github/,hack/ci-go-gate-test.sh,hack/ci-required.txt,hack/govulncheck.sh hack/ci-go-gate-test.sh

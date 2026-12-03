@@ -23,7 +23,7 @@ here moved out of AGENTS.md in issue 842; they are unchanged.
 - Mark the PR ready (`hack/ship.sh --ready`, `gh pr ready`) before you wait on it with
   `hack/pr-wait.sh`: a draft runs nothing in CI (its `go` and `web` report "draft: not run") and its
   green is not merge evidence.
-- `hack/e2e-remote.sh` (lab or `--local`) is dev feedback, not merge evidence:
+- `hack/e2e-docker.sh` (the kind e2e on your local Docker) is dev feedback, not merge evidence:
   [testing layers](../dev/ci.md#testing-layers).
 - When main's kind e2e goes red, fix forward within 2 hours or revert the merge (`hack/e2e-bisect.sh`
   opens an `e2e-regression` issue). RC and release tags are cut only from a commit whose `quickstart`
@@ -85,7 +85,7 @@ agent the issue, the worktree and `docs/agents/subagent-brief.md`. One issue per
 from the brief's "Which model" section. The parent ships (`hack/ship.sh`) and releases; agents never
 call `claim.sh`. `hack/claim.sh mine` lists your claims with their lanes. Two sessions in one lane
 are one holder; the lock does not separate them. Each session that runs at the same time as another
-one uses its own `--lane`. Each lane tests its own worktree: `hack/e2e-remote.sh` tests the
+one uses its own `--lane`. Each lane tests its own worktree: `hack/e2e-docker.sh` tests the
 checkout it is run from, so run it from the lane's worktree.
 
 **Clean-up.** `make tidy` is a dry run: it prints one line for each linked worktree, local branch,

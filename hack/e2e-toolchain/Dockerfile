@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# The toolchain the kind e2e (test/e2e/run.sh) runs in, for hack/e2e-remote.sh: the same Go (from
+# The toolchain the kind e2e (test/e2e/run.sh) runs in, for hack/e2e-docker.sh: the same Go (from
 # go.mod), kind, ko and helm as .github/workflows/e2e-kind.yml, plus kubectl matching the kind node
 # (Kubernetes 1.37, test/e2e/kind/up.sh), jq, git, make and a Docker CLI with buildx. It has no
 # daemon: the script mounts the host's Docker socket, so kind nodes and ko/buildx builds run on the
-# host's Docker. Keep the versions here in step with the workflow (hack/e2e-remote-test.sh checks).
+# host's Docker. Keep the versions here in step with the workflow (hack/e2e-docker-test.sh checks).
 #
-# GO_VERSION must equal go.mod's `go` line (hack/e2e-remote.sh refuses to build otherwise) and
+# GO_VERSION must equal go.mod's `go` line (hack/e2e-docker.sh refuses to build otherwise) and
 # GO_DIGEST is that tag's multi-arch index digest: bump both together.
 ARG GO_VERSION=1.27.4
 ARG GO_DIGEST=sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea

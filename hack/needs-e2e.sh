@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Does this change need the kind e2e (test/e2e/run.sh)? One source of truth for the e2e-kind
-# workflow's `decide` job, for AGENTS.md's pre-push rule and for hack/e2e-remote.sh.
+# workflow's `decide` job, for AGENTS.md's pre-push rule and for hack/e2e-docker.sh.
 #
 #   hack/needs-e2e.sh [base]     base defaults to origin/main; the changed files are
 #                                `git diff --name-only $(git merge-base base HEAD) HEAD`

@@ -4,7 +4,7 @@
 # Prints the image repository one kind cluster uses on the shared local registry (#45):
 # <registry>/<cluster>, e.g. localhost:5001/koinon-e1. All kind clusters on one Docker host share the
 # registry (registry.sh), so each cluster gets its own path; two runs (two lanes, or a human's
-# koinon-e1 next to e2e-remote's runner cluster) then never overwrite each other's :e2e tags.
+# koinon-e1 next to e2e-docker's runner cluster) then never overwrite each other's :e2e tags.
 # images.sh pushes there; run.sh and the drill rewrite the static `localhost:5001` in the values files,
 # fakes.yaml and the topology to it.
 #
