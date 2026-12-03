@@ -112,6 +112,7 @@ flowchart LR
   n0132["0132: Remove agentgateway in v0.1"]
   n0133["0133: Work items and board rules"]
   n0134["0134: Retire work claims"]
+  n0135["0135: GitHub workflow pull requests merge through the queue"]
   n0013 --> n0040
   n0014 --> n0040
   n0016 --> n0040
@@ -282,4 +283,5 @@ flowchart LR
   n0082 --> n0134
   n0094 --> n0134
   n0104 ==>|supersedes| n0134
+  n0105 --> n0135
 ```

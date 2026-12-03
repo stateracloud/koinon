@@ -2967,7 +2967,8 @@
       "0046"
     ],
     "related_by": [
-      "0103"
+      "0103",
+      "0135"
     ]
   },
   {
@@ -3049,7 +3050,9 @@
       "0090",
       "0094"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0135"
+    ],
     "supersedes": [
       "0102"
     ],
@@ -3240,7 +3243,8 @@
       "0109"
     ],
     "related_by": [
-      "0119"
+      "0119",
+      "0135"
     ]
   },
   {
@@ -3909,6 +3913,30 @@
     "relates": [
       "0105",
       "0133"
+    ],
+    "related_by": []
+  },
+  {
+    "number": "0135",
+    "file": "0135-github-workflow-pull-requests-merge-through-the-queue.md",
+    "title": "GitHub workflow pull requests merge through the queue",
+    "status": "proposed",
+    "date": "2026-12-03",
+    "area": "engineering-process",
+    "tags": [
+      "ci",
+      "e2e",
+      "github"
+    ],
+    "amends": [
+      "0105"
+    ],
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [],
+    "relates": [
+      "0102",
+      "0111"
     ],
     "related_by": []
   }
