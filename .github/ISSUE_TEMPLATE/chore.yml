@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Chore
+description: Maintenance or refactor work that does not change what a user sees; one pull request (ADR 0133).
+type: Chore
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What to do
+      description: The change and the reason for it.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: The checks that show the work is done. The Chore must fit in one pull request.
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Related issues, ADRs and files.
