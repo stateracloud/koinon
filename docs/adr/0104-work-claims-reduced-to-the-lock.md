@@ -9,6 +9,7 @@ relates: ["0046", "0082", "0094"]
 # 0104. Work claims reduced to the lock: no lease, no heartbeat, holder is login and lane
 
 - Status: Accepted (procoduck, 2026-11-09: "reduce claims to the lock"); amended 2026-11-11 (below: the per-human cap is off by default) and 2026-11-26 (below: `claim` is not required, #682)
+- Superseded by: [0134](0134-retire-work-claims.md)
 - Amended by: [0133](0133-work-items-and-board-rules.md) (decision 5 and "Board Status": an agent sets Ready on a leaf and In Review on its issue)
 - Date: 2026-11-09
 - Area: engineering-process

@@ -156,3 +156,4 @@ are in [0046](0046-adr-conventions.md).
 | [0131](0131-sealed-columns-declared-by-owner.md) | Sealed columns are declared by their owner | Proposed (issue #700, 3D-1; the maintainer accepts it) |
 | [0132](0132-remove-agentgateway.md) | Remove agentgateway in v0.1 | Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove agentgateway in v0.1) |
 | [0133](0133-work-items-and-board-rules.md) | Work items and board rules | Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged) |
+| [0134](0134-retire-work-claims.md) | Retire work claims | Proposed |
