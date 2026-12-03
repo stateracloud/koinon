@@ -606,7 +606,7 @@ graphs of the harnesses and chartsmoke suites; `hack/needs-e2e.sh` adds the bina
 that file and nowhere else.
 
 - **Fail closed.** `job go .` matches every path; `except go` names what cannot affect the Go jobs
-  (Markdown, `docs/`, `web/`, `.github/`, top-level `hack/*.sh`, `hack/hooks/`,
+  (Markdown, `docs/`, `web/`, `.github/`, top-level `hack/*.sh`,
   `hack/chart-check.d/`), and `keep go` brings back the scripts the Go jobs run (`go-test.sh`,
   `golangci-lint.sh`, `record-compat-fixtures.sh`, `harness-tag.sh`) and every
   `.go` file. A path no rule mentions runs the Go jobs. The script tests (`hack/*-test.sh`) run in

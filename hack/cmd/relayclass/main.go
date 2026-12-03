@@ -2,7 +2,7 @@
 
 // Command relayclass says in one line whether a GitHub event of a pull request is news for the main
 // session (issue 1488). The GitHub-to-Slack relay hook calls it before it starts a model turn, so an
-// event that says nothing new costs no turn (docs/maintainers/hooks.md, "The relay classifier").
+// event that says nothing new costs no turn (docs/maintainers/lane.md, "The relay classifier").
 //
 //	relayclass [--repo OWNER/REPO] [--since RFC3339] [--required FILE] <PR number | comment URL>
 //

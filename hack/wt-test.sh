@@ -154,9 +154,6 @@ check "new --from REF" eq "$(git -C "$out" rev-parse HEAD)" "$(git rev-parse HEA
 check "path prints the path" eq "$(wt path bar)" "$tmp/kw/bar"
 check "path of a missing worktree fails" refuses wt path nope
 
-# Both spellings are needed on macOS, where /tmp is a symlink to /private/tmp.
-check "sandbox allows the shared root and its macOS canonical path" jq -e '.sandbox.filesystem.allowWrite | index("/tmp/kw") != null and index("/private/tmp/kw") != null' "$repo/.claude/settings.json"
-
 # Creation must use the same writable root from parent and sandbox shells, whose TMPDIR differs.
 mkdir -p "$tmp/parent-temp" "$tmp/lane-temp"
 default_name=wt-test-${tmp##*/}

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Where the local gates write their tool state (#1296). A lane runs hack/lane-gates.sh inside the
-# Claude Code sandbox, which allows writes only to the worktree, $TMPDIR and the entries of
-# .claude/settings.json. The tools under the gates write state outside those paths by default
+# Claude Code sandbox, which allows writes only to the worktree, $TMPDIR and the paths the sandbox
+# settings allow. The tools under the gates write state outside those paths by default
 # (buildx its activity file under ~/.docker/buildx, pnpm its store under ~/.local/share or
 # ~/Library, buf its module cache under ~/.cache/buf), so a sandboxed run got EPERM instead of a
 # verdict. gate_state_env points each one at a path the sandbox allows. Sourced by hack/lane-gates.sh after hack/gate-reuse-lib.sh (it uses

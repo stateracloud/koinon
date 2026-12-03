@@ -85,7 +85,6 @@ expect "" docs/adr/0001-x.md
 # the scripts' own tests run in the always-on `scripts` job.
 expect "" hack/ship.sh
 expect "" hack/ci-changes-test.sh
-expect "" hack/hooks/bash-read-check.sh
 expect "" .github/workflows/e2e-kind.yml
 expect "" .github/actions/fetch-pinned/action.yml
 # ...but the scripts the Go jobs run, a non-script file of hack/ and an unknown path do.
