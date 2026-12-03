@@ -242,11 +242,21 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.1
+      # The Substrate overlay render test (internal/substrateinstall) renders the pinned Substrate tree. Without a clone
+      # it skipped in CI, so a pin bump broke it unseen (#1638). The commit comes from the one pin in the code.
+      - name: Check out the pinned Substrate source
+        run: |
+          commit=$(sed -n 's/.*SubstratePinnedCommit *= *"\([0-9a-f]\{40\}\)".*/\1/p' internal/preflight/substratepin.go)
+          if [ -z "$commit" ]; then echo "::error::no SubstratePinnedCommit in internal/preflight/substratepin.go"; exit 1; fi
+          git init -q "$RUNNER_TEMP/substrate"
+          git -C "$RUNNER_TEMP/substrate" fetch -q --depth 1 https://github.com/agent-substrate/substrate "$commit"
+          git -C "$RUNNER_TEMP/substrate" checkout -q --detach FETCH_HEAD
+          echo "KOINON_SUBSTRATE_SOURCE=$RUNNER_TEMP/substrate" >> "$GITHUB_ENV"
       # Postgres tests use testcontainers; Docker is available on ubuntu runners.
       # test/harnesses needs the harness images, which the harnesses job builds and tests.
       - run: hack/go-test.sh
         env:
-          KOINON_REQUIRE: docker,git,helm # a missing prerequisite must fail, not skip (old issue 507): Postgres suites need Docker, agentd and codehost git, the chart contract test helm (installed by this job)
+          KOINON_REQUIRE: docker,git,helm,substrate-source,kubectl # a missing prerequisite must fail, not skip (old issue 507): Postgres suites need Docker, agentd and codehost git, the chart contract test helm (installed by this job), the Substrate render test the pinned clone (step above) and kubectl (on the runner)
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
