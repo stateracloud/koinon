@@ -7,6 +7,11 @@
 // other credential and reports the fault list in its acknowledgement (gateway.FaultSource). A transient fault
 // is fetched again until it clears. Nothing here logs or returns an envelope or a value.
 //
+// Two sets of credentials count: the ones that the newest State names (Sync) and the ones of the revision that
+// the copy applied (Activate). The store keeps the envelopes of both, so the routes of the applied revision
+// keep their envelopes while the next revision is fetched (a rotation never makes them 503). The fault list
+// describes the applied revision alone, because the State client sends it with that revision's ack.
+//
 // This is the model of Envoy SDS and Istio: the proxy asks for a secret by name and version, and a secret that
 // cannot be loaded is reported for that secret alone.
 package credfetch
@@ -45,8 +50,9 @@ type Verifier func(ref gateway.SealedRef, envelope []byte) gateway.FaultReason
 type Config struct {
 	Fetcher Fetcher
 	Verify  Verifier
-	// OnChange is called, without a lock held, when the fault list changed. The State client uses it to send
-	// a new acknowledgement at once. It may be nil.
+	// OnChange is called, without a lock of the Store held, when the fault list changed. The State client uses
+	// it to send a new acknowledgement at once. Activate calls it under the lock of the State client, so it
+	// must not block (stateclient.Client.FaultsChanged does not). It may be nil.
 	OnChange func()
 	// Retry is the time between two fetches of a credential with a transient fault (DefaultRetry).
 	Retry time.Duration
@@ -56,7 +62,8 @@ type Config struct {
 	Log          *slog.Logger
 }
 
-// Store holds the fetched envelopes and the faults of the credentials that the newest State names.
+// Store holds the fetched envelopes and the faults of the credentials that the newest State names and of the
+// credentials of the applied revision.
 type Store struct {
 	cfg Config
 	log *slog.Logger
@@ -66,8 +73,11 @@ type Store struct {
 	// stops after the fetch in flight, so koinon-api being away never holds a revision apply behind a retry.
 	waiting atomic.Int32
 
-	mu     sync.RWMutex
+	mu sync.RWMutex
+	// want is what the newest Sync named, sorted; active is what the applied revision names (Activate).
 	want   []gateway.SealedRef
+	wanted map[gateway.SealedRef]bool
+	active map[gateway.SealedRef]bool
 	envs   map[gateway.SealedRef][]byte
 	faults map[gateway.SealedRef]gateway.FaultReason
 }
@@ -84,11 +94,14 @@ func New(cfg Config) *Store {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Store{cfg: cfg, log: log, envs: map[gateway.SealedRef][]byte{}, faults: map[gateway.SealedRef]gateway.FaultReason{}}
+	return &Store{
+		cfg: cfg, log: log, wanted: map[gateway.SealedRef]bool{}, active: map[gateway.SealedRef]bool{},
+		envs: map[gateway.SealedRef][]byte{}, faults: map[gateway.SealedRef]gateway.FaultReason{},
+	}
 }
 
 // Envelope returns the fetched and checked envelope of ref (egress.EnvelopeSource). A credential with a
-// fault, or one that the State no longer names, has none.
+// fault, or one that neither the newest State nor the applied revision names, has none.
 func (s *Store) Envelope(ref gateway.SealedRef) ([]byte, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -96,13 +109,15 @@ func (s *Store) Envelope(ref gateway.SealedRef) ([]byte, bool) {
 	return b, ok
 }
 
-// Faults lists the credentials that the State names and the copy cannot use (gateway.FaultSource). The list is
-// complete and sorted; a credential that is not in it works, or is not named.
+// Faults lists the credentials of the applied revision (Activate) that the copy cannot use
+// (gateway.FaultSource). The list is complete and sorted; a credential that is not in it works, or the applied
+// revision does not name it. A credential that only a newer revision names is left out until that revision is
+// applied, so the list always describes the revision that the State client acks with it.
 func (s *Store) Faults() []gateway.CredentialFault {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]gateway.CredentialFault, 0, len(s.faults))
-	for ref, reason := range s.faults {
+	for ref, reason := range s.visibleFaults() {
 		out = append(out, gateway.CredentialFault{ID: ref.ID, Hash: ref.Hash, Reason: reason})
 	}
 	slices.SortFunc(out, func(a, b gateway.CredentialFault) int {
@@ -111,49 +126,103 @@ func (s *Store) Faults() []gateway.CredentialFault {
 	return out
 }
 
-// Sync makes the store match refs, the credentials that the newest State names: an envelope that is not named
-// any more goes, and each named one that is not held is fetched, checked and opened. It blocks until the
-// fetch is done and never fails: a credential that cannot be had becomes a fault, and the rest is served. It
-// returns when ctx ends, with the credentials not fetched yet as transient faults.
+// visibleFaults is the faults of the active refs. The caller holds mu.
+func (s *Store) visibleFaults() map[gateway.SealedRef]gateway.FaultReason {
+	out := make(map[gateway.SealedRef]gateway.FaultReason, len(s.faults))
+	for r, f := range s.faults {
+		if s.active[r] {
+			out[r] = f
+		}
+	}
+	return out
+}
+
+// kept reports whether the newest State or the applied revision names r. The caller holds mu.
+func (s *Store) kept(r gateway.SealedRef) bool { return s.wanted[r] || s.active[r] }
+
+// dropUnkept removes the envelopes and the faults that neither set names. The caller holds mu.
+func (s *Store) dropUnkept() {
+	for r := range s.envs {
+		if !s.kept(r) {
+			delete(s.envs, r)
+		}
+	}
+	for r := range s.faults {
+		if !s.kept(r) {
+			delete(s.faults, r)
+		}
+	}
+}
+
+// Sync fetches refs, the credentials that the newest State names: each one that is not held is fetched,
+// checked and opened. The envelopes of the applied revision stay until Activate names a newer one, so the
+// routes that are still active keep working. It blocks until the fetch is done and never fails: a credential
+// that cannot be had becomes a fault, and the rest is served. It returns when ctx ends, with the credentials
+// not fetched yet as transient faults.
 func (s *Store) Sync(ctx context.Context, refs []gateway.SealedRef) {
 	s.waiting.Add(1)
 	s.syncMu.Lock()
 	s.waiting.Add(-1)
-	changed := s.sync(ctx, refs, nil)
+	refs = sortRefs(refs)
+	s.mu.Lock()
+	before := s.visibleFaults()
+	s.want = refs
+	s.wanted = make(map[gateway.SealedRef]bool, len(refs))
+	for _, r := range refs {
+		s.wanted[r] = true
+	}
+	s.dropUnkept()
+	s.mu.Unlock()
+	s.fetchMissing(ctx, refs, nil)
+	changed := s.visibleChanged(before)
 	s.syncMu.Unlock()
 	if changed && s.cfg.OnChange != nil {
 		s.cfg.OnChange()
 	}
 }
 
-// sync does the work of Sync. When yield says so between two fetches, it stops: each ref that it did not
-// fetch keeps its state, and one with neither an envelope nor a fault becomes fetch_unavailable.
-func (s *Store) sync(ctx context.Context, refs []gateway.SealedRef, yield func() bool) (changed bool) {
+// Activate records refs as the credentials of the revision that the copy has just applied: the fault list now
+// describes them, and an envelope that neither they nor the newest State name goes. The State client calls it
+// under its own lock, at the moment it records the revision as applied, so a Report never pairs a revision
+// with the fault list of another. It never fetches and never waits for a fetch. When the fault list changed it
+// calls OnChange, still under the lock of the State client.
+func (s *Store) Activate(refs []gateway.SealedRef) {
+	s.mu.Lock()
+	before := s.visibleFaults()
+	s.active = make(map[gateway.SealedRef]bool, len(refs))
+	for _, r := range refs {
+		s.active[r] = true
+	}
+	s.dropUnkept()
+	changed := !stdmaps.Equal(before, s.visibleFaults())
+	s.mu.Unlock()
+	if changed && s.cfg.OnChange != nil {
+		s.cfg.OnChange()
+	}
+}
+
+// sortRefs returns a sorted copy of refs without repeats.
+func sortRefs(refs []gateway.SealedRef) []gateway.SealedRef {
 	refs = slices.Clone(refs)
 	slices.SortFunc(refs, func(a, b gateway.SealedRef) int {
 		return strings.Compare(a.OrgID+" "+a.ID+" "+a.Hash, b.OrgID+" "+b.ID+" "+b.Hash)
 	})
-	refs = slices.Compact(refs)
-	named := make(map[gateway.SealedRef]bool, len(refs))
-	for _, r := range refs {
-		named[r] = true
-	}
+	return slices.Compact(refs)
+}
 
-	s.mu.Lock()
-	s.want = refs
-	before := stdmaps.Clone(s.faults)
-	for r := range s.envs {
-		if !named[r] {
-			delete(s.envs, r)
-		}
-	}
-	for r := range s.faults {
-		if !named[r] {
-			delete(s.faults, r)
-		}
-	}
-	// What to fetch: a named credential with no envelope, except one with a permanent fault: the same
-	// bytes would fail again. A new seal has a new hash, so it is a new ref.
+// visibleChanged reports whether the fault list differs from before.
+func (s *Store) visibleChanged(before map[gateway.SealedRef]gateway.FaultReason) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !stdmaps.Equal(before, s.visibleFaults())
+}
+
+// fetchMissing fetches each of refs that is not held, except one with a permanent fault: the same bytes would
+// fail again (a new seal has a new hash, so it is a new ref). When yield says so between two fetches, it
+// stops: each ref that it did not fetch keeps its state, and one with neither an envelope nor a fault becomes
+// fetch_unavailable.
+func (s *Store) fetchMissing(ctx context.Context, refs []gateway.SealedRef, yield func() bool) {
+	s.mu.RLock()
 	var need []gateway.SealedRef
 	for _, r := range refs {
 		if _, ok := s.envs[r]; ok {
@@ -164,7 +233,7 @@ func (s *Store) sync(ctx context.Context, refs []gateway.SealedRef, yield func()
 		}
 		need = append(need, r)
 	}
-	s.mu.Unlock()
+	s.mu.RUnlock()
 
 	for i := 0; i < len(need); i += gateway.MaxFetchRefs {
 		if yield != nil && yield() {
@@ -173,10 +242,6 @@ func (s *Store) sync(ctx context.Context, refs []gateway.SealedRef, yield func()
 		}
 		s.fetch(ctx, need[i:min(i+gateway.MaxFetchRefs, len(need))])
 	}
-
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return !stdmaps.Equal(before, s.faults)
 }
 
 // notFetched records refs that a retry gave up on: one with neither an envelope nor a fault becomes a transient
@@ -187,7 +252,7 @@ func (s *Store) notFetched(refs []gateway.SealedRef) {
 	for _, r := range refs {
 		_, held := s.envs[r]
 		_, bad := s.faults[r]
-		if !held && !bad {
+		if !held && !bad && s.kept(r) {
 			s.faults[r] = gateway.FaultFetchUnavailable
 		}
 	}
@@ -229,6 +294,9 @@ func (s *Store) record(batch []gateway.SealedRef, outcome func(gateway.SealedRef
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, r := range batch {
+		if !s.kept(r) {
+			continue // Activate dropped it while the fetch ran: no revision names it any more
+		}
 		if outs[i].reason != "" {
 			delete(s.envs, r)
 			s.faults[r] = outs[i].reason
@@ -256,9 +324,10 @@ func (s *Store) Run(ctx context.Context) {
 	}
 }
 
-// retry fetches again when a transient fault is held. It reads the wanted refs under syncMu, so a Sync for a
-// newer revision that ran first is never undone by a stale list. It gives way to a waiting Sync (it does not
-// start, and it stops between two fetches), and RetryTimeout bounds the whole pass.
+// retry fetches again when a transient fault is held, for the newest State and the applied revision. It reads
+// the refs under syncMu, so a Sync for a newer revision that ran first is never undone by a stale list. It
+// gives way to a waiting Sync (it does not start, and it stops between two fetches), and RetryTimeout bounds
+// the whole pass.
 func (s *Store) retry(ctx context.Context) {
 	if s.waiting.Load() > 0 || !s.syncMu.TryLock() {
 		return // a Sync runs or waits; it fetches the same refs, and the next tick tries again
@@ -268,13 +337,20 @@ func (s *Store) retry(ctx context.Context) {
 	for _, f := range s.faults {
 		again = again || !f.Permanent()
 	}
-	want := s.want
+	refs := slices.Clone(s.want)
+	for r := range s.active {
+		if !s.wanted[r] {
+			refs = append(refs, r)
+		}
+	}
+	before := s.visibleFaults()
 	s.mu.RUnlock()
 	changed := false
 	if again {
 		rctx, cancel := context.WithTimeout(ctx, s.cfg.RetryTimeout)
-		changed = s.sync(rctx, want, func() bool { return s.waiting.Load() > 0 })
+		s.fetchMissing(rctx, sortRefs(refs), func() bool { return s.waiting.Load() > 0 })
 		cancel()
+		changed = s.visibleChanged(before)
 	}
 	s.syncMu.Unlock()
 	if changed && s.cfg.OnChange != nil {

@@ -36,8 +36,10 @@ var _ = Describe("stateCredentials", func() {
 		Expect(buf.String()).To(ContainSubstring("level=WARN"))
 		Expect(buf.String()).To(ContainSubstring("--recipient-key-dir"))
 
-		// The copy never acks a forge credential it cannot open: each named one is a fault.
-		c.Sync(context.Background(), []gateway.SealedRef{{OrgID: "o", ID: "forge-a", Hash: "sha256:a"}})
+		// The copy never acks a forge credential it cannot open: each one of the applied revision is a fault.
+		refs := []gateway.SealedRef{{OrgID: "o", ID: "forge-a", Hash: "sha256:a"}}
+		c.Sync(context.Background(), refs)
+		c.Activate(refs)
 		Expect(c.Faults()).To(Equal([]gateway.CredentialFault{
 			{ID: "forge-a", Hash: "sha256:a", Reason: gateway.FaultUnknownKey},
 		}))

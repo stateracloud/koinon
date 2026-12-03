@@ -20,6 +20,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/credentialroute"
+	"github.com/stateracloud/koinon/internal/gateway/credfetch"
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
@@ -235,10 +237,41 @@ func (c *credSyncer) Sync(_ context.Context, refs []gateway.SealedRef) {
 	c.synced = append(c.synced, refs)
 }
 
+func (*credSyncer) Activate([]gateway.SealedRef) {}
+
 func (c *credSyncer) Faults() []gateway.CredentialFault {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]gateway.CredentialFault(nil), c.faults...)
+}
+
+// holdFetcher is a credfetch.Fetcher that answers from envs (a ref that is not in it is not found) and holds
+// the call that names hold: it tells entered and waits for release.
+type holdFetcher struct {
+	envs    map[gateway.SealedRef][]byte
+	hold    gateway.SealedRef
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (f *holdFetcher) Fetch(ctx context.Context, refs []gateway.SealedRef) (map[gateway.SealedRef]credentialroute.FetchResult, error) {
+	if slices.Contains(refs, f.hold) {
+		f.entered <- struct{}{}
+		select {
+		case <-f.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	out := map[gateway.SealedRef]credentialroute.FetchResult{}
+	for _, r := range refs {
+		if b, ok := f.envs[r]; ok {
+			out[r] = credentialroute.FetchResult{Envelope: b}
+		} else {
+			out[r] = credentialroute.FetchResult{Err: credentialroute.ErrNotFound}
+		}
+	}
+	return out, nil
 }
 
 func (m *memStore) publishEgress(rev int64, name string, routes []route.Route, creds ...route.Credential) {
@@ -399,6 +432,64 @@ var _ = Describe("the gateway State client", func() {
 			Eventually(func() []gateway.CredentialFault { return st.faultsOf(gwv1.Half_HALF_MCP) }, 10*time.Second, 10*time.Millisecond).
 				Should(Equal(cs.faults))
 			Expect(st.faultsOf(gwv1.Half_HALF_MODEL)).To(BeEmpty(), "the model half has no forge credential")
+		})
+
+		It("keeps the envelope and the faults of the applied revision while a rotated credential is fetched (slice 1d of #1610)", func() {
+			start(20 * time.Millisecond)
+			egress = &egressApplier{}
+			hash := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+			credA := route.Credential{
+				Name: "org/acme/agent/a1/codehost", Org: "acme", Agent: "a1", OrgID: "org-1", ID: "forge-a1",
+				Hash: hash("a"), Scheme: route.SchemeBasic, User: "x-access-token",
+			}
+			credM := credA
+			credM.Name, credM.Agent, credM.ID, credM.Hash = "org/acme/agent/m1/codehost", "m1", "forge-m1", hash("b")
+			credA2 := credA
+			credA2.Hash = hash("c")
+			// Revision 3 names a1 and m1 (not stored: a fault); revision 4 rotates a1 and drops m1.
+			fe := &holdFetcher{envs: map[gateway.SealedRef][]byte{credA.Ref(): []byte("ea"), credA2.Ref(): []byte("ea2")},
+				hold: credA2.Ref(), entered: make(chan struct{}), release: make(chan struct{})}
+			var c atomic.Pointer[stateclient.Client]
+			store := credfetch.New(credfetch.Config{
+				Fetcher: fe, Verify: func(gateway.SealedRef, []byte) gateway.FaultReason { return "" },
+				OnChange: func() {
+					if cl := c.Load(); cl != nil {
+						cl.FaultsChanged()
+					}
+				},
+			})
+			st.publishEgress(3, "wiki", []route.Route{forgeRoute}, credA, credM)
+			c.Store(runClient(func(cfg *stateclient.Config) { cfg.Credentials = store }))
+			faultM := []gateway.CredentialFault{{ID: credM.ID, Hash: credM.Hash, Reason: gateway.FaultNotFound}}
+			reported := func() staterev.HalfFaults {
+				st.mu.Lock()
+				defer st.mu.Unlock()
+				return st.faults[gwv1.Half_HALF_MCP]
+			}
+			Eventually(acked(3, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+			Eventually(reported, 10*time.Second, 10*time.Millisecond).Should(And(
+				HaveField("Revision", int64(3)), HaveField("Faults", Equal(faultM))))
+
+			st.publishEgress(4, "docs", []route.Route{forgeRoute}, credA2)
+			Eventually(fe.entered, 10*time.Second).Should(Receive()) // the fetch of revision 4 is in flight
+			_, ok := store.Envelope(credA.Ref())
+			Expect(ok).To(BeTrue(), "the routes of revision 3 still name the old seal")
+			st.mu.Lock()
+			seen := st.reports
+			st.mu.Unlock()
+			Eventually(func() int { st.mu.Lock(); defer st.mu.Unlock(); return st.reports }, 10*time.Second, 10*time.Millisecond).
+				Should(BeNumerically(">=", seen+2))
+			Expect(reported()).To(And(HaveField("Revision", int64(3)), HaveField("Faults", Equal(faultM))),
+				"a Report pairs revision 3 with the faults of revision 3 while revision 4 is fetched")
+
+			close(fe.release)
+			Eventually(acked(4, gwv1.Half_HALF_MCP), 10*time.Second, 10*time.Millisecond).Should(BeTrue())
+			Eventually(reported, 10*time.Second, 10*time.Millisecond).Should(And(
+				HaveField("Revision", int64(4)), HaveField("Faults", BeEmpty())))
+			_, ok = store.Envelope(credA.Ref())
+			Expect(ok).To(BeFalse(), "revision 4 is applied: the old seal goes")
+			_, ok = store.Envelope(credA2.Ref())
+			Expect(ok).To(BeTrue())
 		})
 
 		It("carries the Substrate actors of a revision to the egress applier (issue #1386)", func() {

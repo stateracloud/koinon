@@ -139,6 +139,11 @@ type CredentialSyncer interface {
 	// Sync fetches, checks and opens the envelope of each ref that is not held. It never fails: a credential
 	// that cannot be had becomes a fault, and the rest is served.
 	Sync(ctx context.Context, refs []gateway.SealedRef)
+	// Activate records refs as the credentials of the revision that the copy has applied: the fault list
+	// (gateway.FaultSource) describes them from now on, and an envelope that no longer counts goes. The client
+	// calls it under its lock, together with the record of the applied revision, so a Report never pairs a
+	// revision with the fault list of another. It must not block.
+	Activate(refs []gateway.SealedRef)
 	gateway.FaultSource
 }
 
@@ -566,24 +571,38 @@ func (c *Client) delivered(rev int64) {
 // older revision.
 func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 	state := staterev.FromProto(u)
+	refs := credentialRefs(state.EgressCredentials)
+	// activate makes the credentials of this revision the ones whose faults the acks carry. It runs under mu.
+	var activate func()
 	if c.cfg.Credentials != nil {
 		// The sealed credentials first: the routes of the revision then find the envelopes they name, and the
 		// copy acks the revision only after it fetched and opened them. A credential that cannot be had is a
-		// fault in the ack, not a failure of the revision.
-		c.syncCredentials(ctx, state.EgressCredentials)
+		// fault in the ack, not a failure of the revision. The envelopes of the applied revision stay until
+		// activate, so its routes keep working while this revision is fetched.
+		c.syncCredentials(ctx, refs)
+		activate = func() { c.cfg.Credentials.Activate(refs) }
 	}
 	if c.cfg.Egress != nil {
 		c.egress(ctx, u.GetRevision(), state.EgressState)
 	}
+	if activate != nil && c.cfg.MCP == nil {
+		// No MCP half carries the faults: the routes of this revision are active now, so the envelopes that
+		// only older revisions named can go.
+		c.mu.Lock()
+		activate()
+		c.mu.Unlock()
+		activate = nil
+	}
 	var err error
 	if c.cfg.Model != nil {
-		err = errors.Join(err, c.half(ctx, u.GetRevision(), gwv1.Half_HALF_MODEL, func(ctx context.Context) error {
+		err = errors.Join(err, c.half(ctx, u.GetRevision(), gwv1.Half_HALF_MODEL, nil, func(ctx context.Context) error {
 			_, err := c.cfg.Model.ApplyModel(ctx, state.ModelConfig())
 			return err
 		}))
 	}
 	if c.cfg.MCP != nil {
-		err = errors.Join(err, c.half(ctx, u.GetRevision(), gwv1.Half_HALF_MCP, func(ctx context.Context) error {
+		// The forge credentials ride on the MCP half: its ack and its fault list change together.
+		err = errors.Join(err, c.half(ctx, u.GetRevision(), gwv1.Half_HALF_MCP, activate, func(ctx context.Context) error {
 			_, err := c.cfg.MCP.ApplyMCP(ctx, state.MCPConfig())
 			return err
 		}))
@@ -591,14 +610,19 @@ func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 	return err
 }
 
-// syncCredentials fetches the credentials that a revision names, within the apply timeout.
-func (c *Client) syncCredentials(ctx context.Context, creds []route.Credential) {
+// credentialRefs names the sealed envelopes of creds.
+func credentialRefs(creds []route.Credential) []gateway.SealedRef {
 	refs := make([]gateway.SealedRef, 0, len(creds))
 	for _, cr := range creds {
 		if cr.ID != "" {
 			refs = append(refs, cr.Ref())
 		}
 	}
+	return refs
+}
+
+// syncCredentials fetches the credentials that a revision names, within the apply timeout.
+func (c *Client) syncCredentials(ctx context.Context, refs []gateway.SealedRef) {
 	actx, cancel := context.WithTimeout(ctx, c.cfg.ApplyTimeout)
 	defer cancel()
 	c.cfg.Credentials.Sync(actx, refs)
@@ -620,17 +644,22 @@ func (c *Client) egress(ctx context.Context, rev int64, e gateway.EgressState) {
 }
 
 // half applies one half of revision rev. A failed apply leaves the half unreported: it still serves an
-// older revision, so no Report can confirm the copy until an apply succeeds.
-func (c *Client) half(ctx context.Context, rev int64, h gwv1.Half, apply func(context.Context) error) error {
+// older revision, so no Report can confirm the copy until an apply succeeds. onApplied, when set, runs under
+// mu in the same step that records rev as applied, so a Report sees both or neither.
+func (c *Client) half(ctx context.Context, rev int64, h gwv1.Half, onApplied func(), apply func(context.Context) error) error {
 	name := halfLabel(h)
 	// Skipped only for the very revision already applied. A lower number (a restored database) is
 	// applied again, because the copy must follow the stream, not remember the highest.
 	c.mu.Lock()
 	got, ok := c.applied[h]
-	c.mu.Unlock()
 	if ok && got == rev {
+		if onApplied != nil {
+			onApplied()
+		}
+		c.mu.Unlock()
 		return nil
 	}
+	c.mu.Unlock()
 	actx, cancel := context.WithTimeout(ctx, c.cfg.ApplyTimeout)
 	err := apply(actx)
 	cancel()
@@ -652,6 +681,9 @@ func (c *Client) half(ctx context.Context, rev int64, h gwv1.Half, apply func(co
 	c.cfg.Metrics.Applied.WithLabelValues(name, resultOK).Inc()
 	c.mu.Lock()
 	c.applied[h] = rev
+	if onApplied != nil {
+		onApplied()
+	}
 	c.mu.Unlock()
 	return nil
 }

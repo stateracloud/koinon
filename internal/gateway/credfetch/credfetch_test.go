@@ -102,9 +102,16 @@ var _ = Describe("Store", func() {
 		Expect(ok).To(BeFalse())
 	})
 
+	// apply is what the State client does for one revision: fetch what it names, then (after the routes and
+	// the MCP half applied) make it the revision whose faults the acks carry.
+	apply := func(ctx context.Context, refs ...gateway.SealedRef) {
+		s.Sync(ctx, refs)
+		s.Activate(refs)
+	}
+
 	It("reports a missing envelope as a transient fault, serves the rest, and recovers when it appears", func(ctx SpecContext) {
 		f.set(func() { delete(f.envs, b) })
-		s.Sync(ctx, []gateway.SealedRef{a, b})
+		apply(ctx, a, b)
 		_, okA := s.Envelope(a)
 		_, okB := s.Envelope(b)
 		Expect(okA).To(BeTrue())
@@ -120,7 +127,41 @@ var _ = Describe("Store", func() {
 		Eventually(s.Faults, racescale.D(5*time.Second), 10*time.Millisecond).Should(BeEmpty())
 		_, ok := s.Envelope(b)
 		Expect(ok).To(BeTrue())
-		Expect(changes.Load()).To(Equal(int32(2)))
+		// The retry clears the fault before it calls OnChange: wait for the call on its own.
+		Eventually(changes.Load, racescale.D(5*time.Second), 10*time.Millisecond).Should(Equal(int32(2)))
+	})
+
+	It("keeps the envelope of the applied revision while a rotated credential is fetched, and reports the faults of the applied revision", func(ctx SpecContext) {
+		// Revision R names a and the missing m; revision R+1 rotates a to a2 and drops m.
+		m := gateway.SealedRef{OrgID: "o", ID: "forge-m", Hash: "sha256:m"}
+		a2 := gateway.SealedRef{OrgID: "o", ID: a.ID, Hash: "sha256:a2"}
+		apply(ctx, a, m)
+		Expect(s.Faults()).To(Equal([]gateway.CredentialFault{{ID: m.ID, Hash: m.Hash, Reason: gateway.FaultNotFound}}))
+
+		f.set(func() {
+			f.envs[a2] = []byte("ea2")
+			f.hold, f.entered, f.release = a2.ID, make(chan struct{}), make(chan struct{})
+		})
+		done := make(chan struct{})
+		go func() { defer close(done); s.Sync(ctx, []gateway.SealedRef{a2}) }()
+		Eventually(f.entered).Should(Receive()) // the fetch of R+1 is in flight
+		_, ok := s.Envelope(a)
+		Expect(ok).To(BeTrue(), "the routes of R still name a: its envelope stays while R+1 is fetched")
+		Expect(s.Faults()).To(Equal([]gateway.CredentialFault{{ID: m.ID, Hash: m.Hash, Reason: gateway.FaultNotFound}}),
+			"the list describes R, the revision that the acks still name")
+		f.set(func() { f.hold = "" })
+		close(f.release)
+		Eventually(done).Should(BeClosed())
+		_, ok = s.Envelope(a)
+		Expect(ok).To(BeTrue(), "R is still the applied revision")
+
+		s.Activate([]gateway.SealedRef{a2})
+		_, ok = s.Envelope(a)
+		Expect(ok).To(BeFalse(), "R+1 is applied: the old seal goes")
+		got, ok := s.Envelope(a2)
+		Expect(ok).To(BeTrue())
+		Expect(got).To(Equal([]byte("ea2")))
+		Expect(s.Faults()).To(BeEmpty(), "R+1 does not name m")
 	})
 
 	It("does not undo a newer Sync when a retry runs while that Sync fetches", func(ctx SpecContext) {
@@ -130,12 +171,12 @@ var _ = Describe("Store", func() {
 			f.envs[c] = []byte("ec")
 			f.hold, f.entered, f.release = "forge-c", make(chan struct{}), make(chan struct{})
 		})
-		s.Sync(ctx, []gateway.SealedRef{a, missing}) // a transient fault: Run retries
+		apply(ctx, a, missing) // a transient fault: Run retries
 		runCtx, stop := context.WithCancel(ctx)
 		defer stop()
 		go s.Run(runCtx)
 		done := make(chan struct{})
-		go func() { defer close(done); s.Sync(ctx, []gateway.SealedRef{a, missing, c}) }()
+		go func() { defer close(done); apply(ctx, a, missing, c) }()
 		Eventually(f.entered).Should(Receive()) // the newer Sync holds the fetch
 		time.Sleep(100 * time.Millisecond)      // several retry ticks wait behind it
 		close(f.release)
@@ -146,7 +187,7 @@ var _ = Describe("Store", func() {
 
 	It("reports a fetch that failed as fetch_unavailable for every credential of the batch", func(ctx SpecContext) {
 		f.set(func() { f.down = true })
-		s.Sync(ctx, []gateway.SealedRef{a, b})
+		apply(ctx, a, b)
 		Expect(s.Faults()).To(HaveLen(2))
 		for _, fl := range s.Faults() {
 			Expect(fl.Reason).To(Equal(gateway.FaultFetchUnavailable))
@@ -155,18 +196,18 @@ var _ = Describe("Store", func() {
 
 	It("reports a permanent fault once and never fetches that ref again", func(ctx SpecContext) {
 		verdict["ea"] = gateway.FaultHashMismatch
-		s.Sync(ctx, []gateway.SealedRef{a})
+		apply(ctx, a)
 		Expect(s.Faults()).To(Equal([]gateway.CredentialFault{{ID: a.ID, Hash: a.Hash, Reason: gateway.FaultHashMismatch}}))
 		_, ok := s.Envelope(a)
 		Expect(ok).To(BeFalse(), "a faulty envelope is never served")
 		before := f.n()
-		s.Sync(ctx, []gateway.SealedRef{a})
+		apply(ctx, a)
 		Expect(f.n()).To(Equal(before))
 
 		// A new seal has a new hash: a new ref, fetched on its own; the old fault goes with the old ref.
 		a2 := gateway.SealedRef{OrgID: "o", ID: a.ID, Hash: "sha256:a2"}
 		f.set(func() { f.envs[a2] = []byte("ea2") })
-		s.Sync(ctx, []gateway.SealedRef{a2})
+		apply(ctx, a2)
 		Expect(s.Faults()).To(BeEmpty())
 		_, ok = s.Envelope(a2)
 		Expect(ok).To(BeTrue())
@@ -193,21 +234,22 @@ var _ = Describe("Store", func() {
 			refs = append(refs, gateway.SealedRef{OrgID: "o", ID: fmt.Sprintf("forge-%03d", i), Hash: "sha256:x"})
 		}
 		f.set(func() { f.down = true })
-		s.Sync(ctx, refs)
+		apply(ctx, refs...)
 		Expect(s.Faults()).To(HaveLen(130))
 
-		// The next retry holds its first fetch; the Run loop then ends, so no later tick adds a fetch.
+		// One retry pass, driven here (no Run loop, so no tick adds a pass), holds its first fetch.
 		f.set(func() { f.hold, f.entered, f.release = "forge-000", make(chan struct{}), make(chan struct{}) })
-		runCtx, stop := context.WithCancel(ctx)
-		go s.Run(runCtx)
+		retried := make(chan struct{})
+		go func() { defer close(retried); s.RetryForTest(ctx) }()
 		Eventually(f.entered).Should(Receive())
-		stop()
 		before := f.n()
 		done := make(chan struct{})
 		go func() { defer close(done); s.Sync(ctx, refs) }() // a revision apply waits for the retry
-		time.Sleep(50 * time.Millisecond)
+		// Release the held fetch only once the Sync waits for the lock, so the retry sees it and gives way.
+		Eventually(s.WaitingForTest).Should(Equal(int32(1)))
 		f.set(func() { f.hold = "" })
 		close(f.release)
+		Eventually(retried).Should(BeClosed())
 		Eventually(done).Should(BeClosed())
 		// The held fetch of the retry, then the three of the Sync: the retry did not do its other two.
 		Expect(f.n() - before).To(Equal(1 + 3))
