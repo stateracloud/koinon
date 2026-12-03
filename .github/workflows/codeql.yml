@@ -7,9 +7,9 @@
 #     this check is advisory and never required, hack/ci-required.txt), and not as a draft;
 #   - `main` is scanned once a week, and on a dispatch;
 #   - no `push` and no `merge_group` trigger, and nothing here saves a database or TRAP files to the cache.
-# Same languages and query suite as the default setup had (`gh api repos/{owner}/{repo}/code-scanning/default-setup`
-# on 2026-11-11: actions, go, javascript-typescript, python; suite `default`; the `javascript` and `typescript`
-# entries it lists are aliases of javascript-typescript).
+# The default setup had actions, go, javascript-typescript and python (suite `default`; the `javascript` and
+# `typescript` entries it listed are aliases of javascript-typescript). `python` is dropped: the repository has 6
+# fixture .py files, and the python analysis took 17 minutes. The query suite is unchanged.
 #
 # SWITCH-OVER (the maintainer, in this order; the two setups cannot both upload for one language):
 #   1. Merge the pull request that adds this file.
@@ -67,8 +67,6 @@ jobs:
           - language: go
             build-mode: autobuild
           - language: javascript-typescript
-            build-mode: none
-          - language: python
             build-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

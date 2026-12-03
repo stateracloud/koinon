@@ -5,10 +5,11 @@
 # members, collaborators and past contributors always pass. hack/contributor-gate.sh decides; how to turn the
 # gate on, and what else that takes: docs/maintainers/contributor-gate.md.
 #
-# OFF by default. The switch is the job-level `if:` below (rule W6 of docs/dev/ci-rules.md: the decision to skip
+# OFF by default: no pull request or queue event starts it (`workflow_dispatch` only), and the job-level `if:`
+# below is off too. The switch is that `if:` (rule W6 of docs/dev/ci-rules.md: the decision to skip
 # lives in this code-owner protected file, not in a script). While it reads `false && ...` the job is skipped on
-# every event: no runner starts and nothing is checked. GitHub still lists a skipped `contributor gate` check on
-# each pull request; it blocks nothing. hack/contributor-gate-test.sh accepts only the two documented forms of
+# every event: no runner starts and nothing is checked. With no trigger GitHub lists no `contributor gate` check
+# at all. hack/contributor-gate-test.sh accepts only the two documented forms of
 # that line.
 #
 # No pull_request_target (rule W3, #463): the job runs with a read-only token and no secret or Environment, and
@@ -25,12 +26,11 @@
 # pull request in the group first.
 name: contributor-gate
 
+# No pull_request or merge_group trigger while the gate is off: every such run was an empty run (30 empty runs in 31
+# pull requests, 2026-12) because the job below is skipped. Turning the gate on needs the triggers back; the
+# block is in docs/maintainers/contributor-gate.md and in hack/contributor-gate-test.sh (which proves it).
 on:
-  pull_request:
-    # synchronize: a required check must report on every head. labeled/unlabeled: the `vouched` label.
-    types: [opened, reopened, synchronize, labeled, unlabeled]
-  merge_group:
-    types: [checks_requested]
+  workflow_dispatch:
 
 permissions:
   contents: read

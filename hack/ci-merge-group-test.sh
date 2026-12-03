@@ -243,6 +243,17 @@ done
 harnesses_if=$(awk '/^  harnesses:/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j && /^    if:/ { sub(/^    if: */, ""); print; exit }' "$wfdir/ci.yml")
 check "ci.yml: harnesses is skipped on pull_request and gated on its path output otherwise" test "$harnesses_if" = "github.event_name != 'pull_request' && needs.changes.outputs.harnesses == 'true'"
 check "hack/ci-required.txt: harnesses is required, not advisory" bash -c 'grep -qx "harnesses" "$1" && ! grep -q "^advisory harnesses" "$1"' _ "$repo/hack/ci-required.txt"
+# `chart smoke` is required; its shards run in the queue and on main, and on a pull request only when the pull request
+# changes `.github/**` (the `github_pr` output: such a pull request may merge with --admin and skip the queue, ADR 0105
+# decision 6). A job-level skip reports success on a pull request; the queue (merge_group) runs the shards when the chart inputs changed.
+shard_if=$(awk '/^  chart-smoke-shard:/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j && /^    if:/ { sub(/^    if: */, ""); print; exit }' "$wfdir/ci.yml")
+check "ci.yml: chart smoke shards are skipped on pull_request unless github_pr, and gated on chartsmoke" test "$shard_if" = "needs.changes.outputs.chartsmoke == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.github_pr == 'true')"
+check "ci.yml: the changes job fails closed when github_pr cannot be decided" bash -c 'awk "/^      - id: route/ { j = 1; next } j && /^      - / { j = 0 } j && /else/ { e = 1 } j && /github_pr=true/ { t++ } END { exit !(e && t >= 2) }" "$1"' _ "$wfdir/ci.yml"
+check "ci.yml: the chart smoke aggregate accepts skipped shards on a pull request without github_pr" bash -c 'grep -q "EVENT_NAME == pull_request && \$GITHUB_PR != true" "$1"' _ "$wfdir/ci.yml"
+check "hack/ci-required.txt: chart smoke is required, not advisory" bash -c 'grep -qx "chart smoke" "$1" && ! grep -q "^advisory chart smoke" "$1"' _ "$repo/hack/ci-required.txt"
+# #848 off state: contributor-gate.yml has no pull_request or merge_group trigger, so it adds no empty runs.
+# (When the gate is on, the switch line reads `true` and the triggers return; the contributor gate test proves that state.)
+check "contributor-gate.yml: no pull_request or merge_group trigger while off" bash -c '! grep -q "^    if: false" "$1" || ! grep -Eq "^  (pull_request|merge_group):" "$1"' _ "$wfdir/contributor-gate.yml"
 # `e2e result` reads `decide`; a skipped decide on a queue build would hand the gate an empty output.
 decide_if=$(awk '/^  decide:/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j && /^    if:/ { sub(/^    if: */, ""); print; exit }' "$wfdir/e2e-kind.yml")
 check "e2e-kind.yml: decide's if: is true on merge_group" test "$decide_if" = "(github.event_name != 'pull_request' || (!github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'e2e'))) && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && inputs.suite != 'drill'"

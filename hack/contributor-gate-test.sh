@@ -114,10 +114,17 @@ case $switch in
 "$on") echo "ok: workflow switch parses (gate is ON)" ;;
 *) echo "FAIL: the job-level if: of $workflow is not one of the two forms docs/maintainers/contributor-gate.md names: '$switch'"; fails=1 ;;
 esac
-for want in "ref: \${{ github.event.pull_request.base.ref }}" "ref: \${{ github.event.merge_group.base_sha }}" "persist-credentials: false" "run: hack/contributor-gate.sh check" "hack/contributor-gate.sh check-pr \"\$n\"" "gh-readonly-queue/*/pr-" "types: [checks_requested]"; do
+for want in "ref: \${{ github.event.pull_request.base.ref }}" "ref: \${{ github.event.merge_group.base_sha }}" "persist-credentials: false" "run: hack/contributor-gate.sh check" "hack/contributor-gate.sh check-pr \"\$n\"" "gh-readonly-queue/*/pr-"; do
 	if grep -qF -- "$want" "$workflow"; then echo "ok: workflow has '$want'"; else echo "FAIL: $workflow lacks '$want'"; fails=1; fi
 done
 if grep -vE '^[[:space:]]*#' "$workflow" | grep -qE 'pull_request_target|secrets\.|pull_request\.base\.sha'; then echo "FAIL: $workflow uses pull_request_target, a secret or the recorded base.sha"; fails=1; else echo "ok: workflow uses no pull_request_target, no secret and no recorded base.sha"; fi
+
+# While the gate is off, nothing but a manual run starts the workflow (an empty run on every pull request event
+# was the cost of the old triggers). The on state needs both triggers back.
+triggers=$(awk '/^on:/{f=1;next} /^[^ #]/{f=0} f && /^  [a-z_]+:/{print $1}' "$workflow" | tr -d ':' | tr '\n' ' ')
+case $switch in
+"$off") if [[ $triggers == "workflow_dispatch " ]]; then echo "ok: gate off, the only trigger is workflow_dispatch"; else echo "FAIL: gate off but triggers are '$triggers'"; fails=1; fi ;;
+esac
 
 # The turn-on path of docs/maintainers/contributor-gate.md, proven now: the switch on and the check required (the
 # header line and `external contributor gate` in hack/ci-required.txt); hack/ci-merge-group-test.sh and
@@ -126,7 +133,9 @@ sim=$tmp/on
 mkdir -p "$sim/hack" "$sim/.github"
 cp -R "$root/.github/workflows" "$sim/.github/workflows"
 cp "$root/hack/ci-merge-group-test.sh" "$sim/hack/"
-sed "s/^    if: false \&\& (/    if: true \&\& (/" "$workflow" >"$sim/.github/workflows/contributor-gate.yml"
+# the on state: both triggers back (the block docs/maintainers/contributor-gate.md "Turn it on" step 3 names)
+sed -e "s/^    if: false \&\& (/    if: true \&\& (/" \
+	-e "s/^  workflow_dispatch:\$/  pull_request:\n    types: [opened, reopened, synchronize, labeled, unlabeled]\n  merge_group:\n    types: [checks_requested]\n  workflow_dispatch:/" "$workflow" >"$sim/.github/workflows/contributor-gate.yml"
 awk '{ print } /^#   e2e result / { print "#   contributor gate   .github/workflows/contributor-gate.yml" } /^external e2e result$/ { print "external contributor gate" }' "$root/hack/ci-required.txt" >"$sim/hack/ci-required.txt"
 out=""
 if grep -qxF -- "$on" "$sim/.github/workflows/contributor-gate.yml" && grep -qxF "external contributor gate" "$sim/hack/ci-required.txt" &&
