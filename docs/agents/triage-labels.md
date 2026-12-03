@@ -46,7 +46,7 @@ has an issue type and no `type:` label (closed issues keep theirs; `type:refacto
 - **Track** (was Lane, before that Component) says which part of the code the work changes:
   `gateway-model`, `gateway-mcp`, `scale`, `api`, `agentd`, `reconciler`, `keys`, `web`, `ci`,
   `product`. Two open issues in one Track can touch the same files, so run them one after the other.
-  `hack/claim.sh next` shows the Track. A Track is not a lane: a lane is a work session
+  A Track is not a lane: a lane is a work session
   (`--lane L`).
 - **Priority**: `P0` to `P3`; it sets the order in `hack/claim.sh next`.
 

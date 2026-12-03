@@ -67,7 +67,7 @@ used twice. The compare-and-set on the ref does that alone.
 5. **The assignee is the only mirror.** `take` assigns the human; `release`, and `release-pr` for a
    pull request closed without a merge, unassign. No board Status writes, no issue comments, no `claim:stale` label. Board Status
    comes from the project's built-in workflows (below).
-   _(Changed by [0133](0133-work-items-and-board-rules.md): an agent sets Ready on a leaf under an approved parent, and In Review on the issue when it marks the pull request ready for review. The assignee is still the only mirror of a claim, and `hack/claim.sh` still writes no board Status.)_
+   _(Changed by [0133](0133-work-items-and-board-rules.md): an agent sets Ready on a leaf under an approved parent, and In Review on the issue when it marks the pull request ready for review.)_
 6. **Commands:** `next`, `take`, `release`, `block`, `show`, `mine`, `adr`, `sensitive-paths` (output
    unchanged), `check-pr`, `release-pr`, `release-merged`, `help`. Removed: `beat`, `adopt`, `review`, `sweep`,
    `comment`, `wait-release`, `limits`, `--human`, `--takeover` and the outsider classes.

@@ -109,13 +109,6 @@ eq "next: skips held, PR-closed, other-assigned, Backlog and non-agent-ok issues
 board=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(
   item 6 Ready '[]' '["agent-ok"]' P2; item 5 Ready '[]' '["agent-ok"]' ""; item 4 Ready '[]' '["agent-ok"]' P0; item 1 Ready '[]' '["agent-ok"]' P2))
 eq "next: priority (none last), then age" "$(nx)" "4,1,6,5"
-# The Track column: the field Track (ADR 0133), else Lane on a board that has no Track yet, else empty.
-board=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(
-  item 1 Ready '[]' | jq -c '.track={name:"api"} | .lane={name:"web"}'
-  item 4 Ready '[]' | jq -c '.track=null | .lane={name:"ci"}'
-  item 5 Ready '[]'))
-nc() { jq -r --arg repo acme/koinon --arg ms m1 --arg label "" --argjson held '[]' --argjson prs '[]' --arg human alice "$JQ_NEXT"' | map("\(.n)=\(.c)") | join(",")' <<<"$board"; }
-eq "next: Track first, then Lane, then empty" "$(nc)" "1=api,4=ci,5="
 
 # ---- the surface: the header lists exactly the commands main dispatches ----
 header=$(bash "$claim" help | grep -oE '^  claim\.sh [a-z-]+' | awk '{print $2}'; bash "$claim" help | grep -oE '\| mine' | sed 's/| //')

@@ -20,7 +20,7 @@ any more, so step 7 is now a retirement list.
 - The **Stage** field (was Phase) orders the work; milestones are the release gate and `claim.sh next`
   reads the milestone only.
 - The **Track** field (was Lane, before that Component) is shown in `next` but is not a lock. Rename
-  the field Lane to Track (ADR 0133); `next` reads Lane while the board has no Track. See
+  the field Lane to Track (ADR 0133). See
   [triage labels](../agents/triage-labels.md).
 - Organization issue types: create **Epic**, **Chore** and **Spike** (Task, Bug and Feature exist).
 - Built-in workflows: item closed -> Done; pull request merged -> Done; pull request linked to issue

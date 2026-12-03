@@ -80,12 +80,9 @@ What the repository did with the board on that date:
    move an item to another milestone, re-parent an Epic or a Feature, archive items. A leaf without a parent is
    approved by a human, as before. This replaces the rule "only humans move items to Ready" of
    [0082](0082-work-claims-and-ready-queue.md) decision 4.
-5. **An agent writes two Status values.** It sets Ready on a leaf (decision 4). It sets In Review on the issue when it
-   marks the pull request of the issue ready for review. The built-in workflows still set In Progress (pull request
-   linked) and Done (item closed, pull request merged). This changes the rule "no board Status writes" of
-   [0104](0104-work-claims-reduced-to-the-lock.md) decision 5 for these two writes only. What stays from 0104: the
-   assignee is the only mirror of a claim, and `hack/claim.sh` (`take`, `release`, `block`, `release-pr`,
-   `release-merged`) writes no board Status. `next` still counts In Progress and In Review with no holder as Ready.
+5. **An agent writes two Status values.** It sets Ready on a leaf, under decision 4. It sets In Review on the issue
+   when it marks the pull request of the issue ready for review. This amends
+   [0104](0104-work-claims-reduced-to-the-lock.md) decision 5 ("no board Status writes").
 6. **Definition of Ready and Definition of Done.**
    - A leaf is ready when all of these are true:
      - It has no open sub-issues.
@@ -105,8 +102,7 @@ What the repository did with the board on that date:
    to the board. A pull request links to its issue with `Closes #N`, and the board field Linked pull requests shows
    the state of the pull request on the row of the issue. For a review queue, use a search of open pull requests.
 8. **The board field Lane is renamed Track.** Its options do not change. The word "lane" has one meaning: a work
-   session (`--lane L`, the holder `<login>#<lane>`). `hack/claim.sh next` reads the field Track, and reads Lane
-   when the board has no field Track.
+   session (`--lane L`, the holder `<login>#<lane>`).
 9. **One issue form per type.** `.github/ISSUE_TEMPLATE/` has one issue form for each of Epic, Feature, Task, Bug,
    Chore and Spike. Each form sets the issue type and asks for the parts that the Definition of Ready needs. People
    and tools use the same forms.
@@ -178,9 +174,9 @@ Full research pass, 2026-12-03, from vendor documentation:
 - Negative: In Review depends on the agent. A pull request that a person marks ready by hand does not move the issue.
   _(inferred)_
 - Negative: during the migration, some open issues still have a `type:` label and no issue type. _(inferred)_
-- Follow-ups: the one-time setup and the migration of decision 11. `hack/claim.sh next` does not read the issue type
-  yet, so it can offer an Epic or a Feature that has `agent-ok` and Status Ready (decision 1 forbids that label on
-  them); a follow-up can make `next` skip those types. A small workflow can set In Review when a pull request is marked ready for review.
+- Out of scope: the claim tooling (`hack/claim.sh`, `hack/board.sh`) does not change here. `hack/claim.sh next`
+  still reads the field Lane, so after the rename it shows no Track. A later ADR retires work claims.
+- Follow-ups: the one-time setup and the migration of decision 11. A small workflow can set In Review when a pull request is marked ready for review.
 
 ## Open questions
 
