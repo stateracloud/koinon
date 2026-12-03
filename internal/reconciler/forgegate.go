@@ -48,14 +48,19 @@ func (r *Reconciler) noteForge(creds []route.Credential, rev int64) {
 	defer r.keyRevMu.Unlock()
 	next := make(map[string]int64, len(creds))
 	for _, c := range creds {
-		if old, ok := r.forgeRevs[c.Name]; ok && old <= rev {
-			next[c.Name] = old
+		k := forgeRevKey(c.Name, c.Hash)
+		if old, ok := r.forgeRevs[k]; ok && old <= rev {
+			next[k] = old
 		} else {
-			next[c.Name] = rev
+			next[k] = rev
 		}
 	}
 	r.forgeRevs = next
 }
+
+// forgeRevKey keys forgeRevs by name and hash: a new seal of the same name is a new envelope, so it waits
+// for the first revision that names it, not for the revision of the older seal.
+func forgeRevKey(name, hash string) string { return name + "\x00" + hash }
 
 // forgeFailure is the stored cause: at most forgeFailureMax bytes, cut on a rune boundary, so the text
 // stays valid UTF-8 for Postgres.
@@ -87,8 +92,8 @@ func forgeFaultCause(reason gateway.FaultReason) string {
 //   - a permanent fault that comes back for the new seal is final: forgeWant gives the row its failure.
 //
 // It returns the agents whose credential has a fault of any kind, so recordForge does not mark them served.
-// When the copies or their faults cannot be read, no agent is marked faulty here: the ack wait still holds
-// the first start, and the next pass reads again.
+// When the faults cannot be read, every agent in refs is marked faulty (not served) and the next pass reads
+// again.
 func (r *Reconciler) forgeFaults(ctx context.Context, gate *keyGate, refs map[agentKey]*gatewayplan.ForgeCredential) map[agentKey]bool {
 	faulty := map[agentKey]bool{}
 	if len(refs) == 0 || gate == nil || gate.liveErr != nil || len(gate.live) == 0 {
@@ -97,6 +102,11 @@ func (r *Reconciler) forgeFaults(ctx context.Context, gate *keyGate, refs map[ag
 	lists, err := staterev.CopyFaults(ctx, r.pool, gwv1.Half_HALF_MCP, gate.live)
 	if err != nil {
 		r.log.Warn("reading the gateway credential faults failed; the forge credentials that wait for koinon-gateway keep waiting", "err", err)
+		// A copy acks a revision also when it holds a fault, so the ack alone does not show that it holds the
+		// envelope: with no fault list, every credential stays not served.
+		for k := range refs {
+			faulty[k] = true
+		}
 		return faulty
 	}
 	reseal := false
@@ -117,7 +127,7 @@ func (r *Reconciler) forgeFaults(ctx context.Context, gate *keyGate, refs map[ag
 				// Sealed again on the next pass. The new envelope has a new hash, so the run waits for the
 				// first revision that names it, not for the one that named the faulty envelope.
 				r.keyRevMu.Lock()
-				delete(r.forgeRevs, c.Name)
+				delete(r.forgeRevs, forgeRevKey(c.Name, ref.Hash))
 				r.keyRevMu.Unlock()
 				reseal = true
 			}
@@ -130,10 +140,10 @@ func (r *Reconciler) forgeFaults(ctx context.Context, gate *keyGate, refs map[ag
 }
 
 // forgeRev is the first stored revision that holds the forge credential name, if one does.
-func (r *Reconciler) forgeRev(name string) (int64, bool) {
+func (r *Reconciler) forgeRev(name, hash string) (int64, bool) {
 	r.keyRevMu.Lock()
 	defer r.keyRevMu.Unlock()
-	rev, ok := r.forgeRevs[name]
+	rev, ok := r.forgeRevs[forgeRevKey(name, hash)]
 	return rev, ok
 }
 
@@ -177,7 +187,7 @@ func (r *Reconciler) forgeWant(w *work) (forgeRow, bool) {
 			failure = forgeFailure(cause)
 		} else {
 			var ok bool
-			if rev, ok = r.forgeRev(w.forge.Name); !ok {
+			if rev, ok = r.forgeRev(w.forge.Name, w.forge.Hash); !ok {
 				return forgeRow{}, true
 			}
 			// A permanent fault that came back after the one seal again is final (ADR 0132 decision 6, rule 1):

@@ -258,7 +258,10 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			copyID = "forge-fault-copy-" + uuid.NewString()
 			// Report writes the row with its own stream id, so the cleanup of keepCopyLive does not always remove it:
 			// a live copy that never acks again would make every later spec wait for it.
-			DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, copyID, "") })
+			DeferCleanup(func() {
+				_ = staterev.ForgetCopy(context.Background(), pool, copyID, "")
+				_, _ = pool.Exec(context.Background(), "DELETE FROM gateway_state_faults WHERE copy_id = $1", copyID)
+			})
 		})
 		// fault makes the copy report one fault of the credential c, as the gateway's Report does.
 		fault := func(ctx SpecContext, gen int64, rev int64, c route.Credential, reason gateway.FaultReason) {
@@ -311,6 +314,54 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			fault(ctx, 2, row.StateRevision.Int64, c, "")
 			Expect(r.ReconcileAll(ctx)).To(Succeed())
 			Expect(forgeRowOf(ctx, org, agent).ServedAt.Valid).To(BeTrue())
+		})
+
+		It("keeps the credential not served when the fault lists cannot be read", func(ctx SpecContext) {
+			keepCopyLive(copyID, "s1", true)
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			syncCopy(ctx, copyID)
+			org, agent := readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			c := credOf(agent)[0]
+			row := forgeRowOf(ctx, org, agent)
+			fault(ctx, 1, row.StateRevision.Int64, c, gateway.FaultFetchUnavailable)
+			_, err := pool.Exec(ctx, "UPDATE gateway_state_faults SET faults = '\"not a list\"'::jsonb WHERE copy_id = $1", copyID)
+			Expect(err).NotTo(HaveOccurred())
+			ackRow(ctx, row)
+
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(forgeRowOf(ctx, org, agent).ServedAt.Valid).To(BeFalse(), "a copy that acked may still hold a fault: unreadable faults mean not served")
+		})
+
+		It("keeps a rotated seal not served until a copy acks the revision that names it", func(ctx SpecContext) {
+			keepCopyLive(copyID, "s1", true)
+			pub := gk.Public()
+			r := newReconciler(rotatingRecipient{pub: &pub})
+			readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			syncCopy(ctx, copyID)
+			org, agent := readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			first := credOf(agent)[0]
+			row := forgeRowOf(ctx, org, agent)
+			ackRow(ctx, row)
+			fault(ctx, 1, row.StateRevision.Int64, first, gateway.FaultFetchUnavailable)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(forgeRowOf(ctx, org, agent).ServedAt.Valid).To(BeFalse())
+
+			By("the gateway key rotates: a new seal with a new hash, in a later revision")
+			gk2, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+			Expect(err).NotTo(HaveOccurred())
+			pub = gk2.Public()
+			registerKey(pub)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(credOf(agent)[0].Hash).NotTo(Equal(first.Hash))
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			after := forgeRowOf(ctx, org, agent)
+			Expect(after.StateRevision.Int64).To(BeNumerically(">", row.StateRevision.Int64), "the row waits for the revision that names the new seal")
+			Expect(after.ServedAt.Valid).To(BeFalse(), "the copy acked only the older revision and has not fetched the new envelope")
 		})
 
 		It("seals again once for a permanent fault, and fails the run when the fault comes back", func(ctx SpecContext) {
