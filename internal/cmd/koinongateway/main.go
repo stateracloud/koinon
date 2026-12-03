@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,6 +42,8 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
+	"github.com/stateracloud/koinon/internal/gateway/credentialroute"
+	"github.com/stateracloud/koinon/internal/gateway/credfetch"
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
@@ -302,6 +305,21 @@ func run(ctx context.Context, cfg config) error {
 			return err
 		}
 	}
+	copyID, err := stateclient.NewCopyID(cfg.podUID)
+	if err != nil {
+		return err
+	}
+	// The sealed credentials of the State (slice 1d of #1610) come from koinon-api, under this copy's id.
+	credClient, err := credentialroute.NewClient(credentialroute.ClientConfig{
+		URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) }, CopyID: copyID,
+	})
+	if err != nil {
+		return err
+	}
+	var (
+		fetched *credfetch.Store
+		scRef   atomic.Pointer[stateclient.Client]
+	)
 	// The guard serves the MCP path only: a pod that runs the model path alone opens no database login.
 	var keys *gatewaykeys.Loader
 	// guardLoad is the guard's database check; nil when the pod runs no guard. /readyz asks it.
@@ -344,10 +362,24 @@ func run(ctx context.Context, cfg config) error {
 			}
 			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted.
 			gopts.Credentials = mcpgateway.StaticCredentials{Keys: keys.Keyring, OnOpenFailure: keys.CountFailure}
-			// The forge credentials of the egress routes (forgev2- files, #1086 part C) open with the same
-			// keys. A pod without them refuses every credentialed route (credential_unavailable).
+			// The forge credentials of the egress routes (#1086 part C) open with the same keys. The State names
+			// each by org ID, ID and hash; the copy fetches the envelope from koinon-api, checks the hash,
+			// opens it, and acks the revision only then (slice 1d of #1610). A pod without keys refuses every
+			// credentialed route (credential_unavailable).
 			if eg != nil {
-				eg.SetCredentials(egress.SealedCredentials{Keys: keys.Keyring, OnOpenFailure: keys.CountFailure})
+				fetched = credfetch.New(credfetch.Config{
+					Fetcher: credClient,
+					Verify:  verifyCredential(keys.Keyring),
+					// A retry never holds a revision apply longer than an apply may take.
+					RetryTimeout: stateclient.DefaultApplyTimeout,
+					OnChange: func() {
+						if c := scRef.Load(); c != nil {
+							c.FaultsChanged()
+						}
+					},
+					Log: log,
+				})
+				eg.SetCredentials(egress.SealedCredentials{Keys: keys.Keyring, Envelopes: fetched, OnOpenFailure: keys.CountFailure})
 			}
 		}
 	}
@@ -388,10 +420,6 @@ func run(ctx context.Context, cfg config) error {
 	if cfg.mcpPath {
 		mcpHalf = gw
 	}
-	copyID, err := stateclient.NewCopyID(cfg.podUID)
-	if err != nil {
-		return err
-	}
 	scfg := stateclient.Config{
 		URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) },
 		CopyID: copyID, MCP: mcpHalf, Model: modelHalf, Metrics: stateclient.NewMetrics(reg), Log: log,
@@ -403,10 +431,12 @@ func run(ctx context.Context, cfg config) error {
 		// No egress listener: each revision still fills the actor table of the model and MCP listeners.
 		scfg.Egress = egress.ActorState{Actors: sub.actors}
 	}
+	scfg.Credentials = stateCredentials(fetched, eg != nil, mcpHalf != nil, log)
 	sc, err := stateclient.New(scfg)
 	if err != nil {
 		return err
 	}
+	scRef.Store(sc)
 	if err := metrics.Serve(ctx, cfg.metricsAddr, reg, log); err != nil {
 		return err
 	}
@@ -470,6 +500,10 @@ func run(ctx context.Context, cfg config) error {
 		safego.Go(expCtx, log, "usage-export", func(ctx context.Context) { exp.Run(ctx, min(cfg.drain, usageFlushLimit)) })
 	}
 	safego.Go(ctx, log, "state-stream", func(ctx context.Context) { _ = sc.Run(ctx) })
+	if fetched != nil {
+		// A credential with a transient fault is fetched again until it clears.
+		safego.Go(ctx, log, "credential-fetch-retry", fetched.Run)
+	}
 	log.Info("starting koinon-gateway", "version", project.Version, "listen", ln.Addr().String(), "copy", copyID)
 
 	select {

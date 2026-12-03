@@ -13,6 +13,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/reconciler/gatewayplan"
 )
 
@@ -94,8 +95,8 @@ func TestPlanAgentOfABlockedRowKeepsTheKeyOnly(t *testing.T) {
 			agent:        store.Agent{Status: store.AgentStatusActive},
 			key:          key,
 			forgeExpects: true,
-			forge:        &gatewayplan.ForgeCredential{Name: "org/acme/agent/a1/codehost", File: "f"},
-			forgeFile:    []byte("sealed"),
+			forge:        &gatewayplan.ForgeCredential{Name: "org/acme/agent/a1/codehost", ID: "forge-x"},
+			forgeEnv:     &staterev.Envelope{},
 			sb: store.AgentSandbox{
 				Workspace: own, State: store.SandboxStateReady,
 				ActorName: pgtype.Text{String: "ka-a1-0a1b2c3d", Valid: true}, ActorUid: pgtype.Text{String: "uid-1", Valid: true},
@@ -124,7 +125,7 @@ func TestPlanAgentOfABlockedRowKeepsTheKeyOnly(t *testing.T) {
 		if a.Actor != nil || w.actor != nil {
 			t.Errorf("%s: no actor in the plan, got %+v", name, a.Actor)
 		}
-		if a.Forge != nil || w.forge != nil || w.forgeFile != nil {
+		if a.Forge != nil || w.forge != nil || w.forgeEnv != nil {
 			t.Errorf("%s: no forge binding in the plan, got %+v", name, a.Forge)
 		}
 		if row, ok := r.forgeWant(w); !ok || row.rev != 0 || row.failure != "" {

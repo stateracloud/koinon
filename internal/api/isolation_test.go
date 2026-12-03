@@ -1155,6 +1155,10 @@ var isolationExempt = map[string]string{
 		"of the gateway's bearer token reaches it (environmentroute_test.go refuses a wrong token before any row is " +
 		"read). The request names an org and an agent, but koinon-api reads both inside that org itself and refuses an " +
 		"agent that is not active",
+	gatewayv1alpha1connect.GatewayCredentialServiceFetchCredentialsProcedure: "the gateway's credential fetch (#1610); " +
+		"served by internal/gateway/credentialroute on the internal listener, not on this API: only a gateway copy with " +
+		"a pod-bound token reaches it. Every ref carries an org_id and the server checks that a stored revision names " +
+		"that ref before it returns a credential",
 }
 
 var _ = Describe("org isolation", func() {

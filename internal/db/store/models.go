@@ -2136,6 +2136,17 @@ type GatewayRecipientKeyLoad struct {
 	LoadedAt pgtype.Timestamptz
 }
 
+type GatewaySealedEnvelope struct {
+	OrgID          pgtype.UUID
+	ID             string
+	Hash           string
+	Kind           string
+	RecipientKeyID string
+	Envelope       []byte
+	CreatedAt      pgtype.Timestamptz
+	UnnamedAt      pgtype.Timestamptz
+}
+
 type GatewayServedModel struct {
 	OrgID       pgtype.UUID
 	ModelID     pgtype.UUID
@@ -2174,6 +2185,13 @@ type GatewayStateRevision struct {
 	Snapshot  []byte
 	Digest    string
 	CreatedAt pgtype.Timestamptz
+}
+
+type GatewayStateRevisionEnvelope struct {
+	Revision int64
+	OrgID    pgtype.UUID
+	ID       string
+	Hash     string
 }
 
 type GithubAppSetup struct {

@@ -10,11 +10,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/stateracloud/koinon/internal/forgecredfile"
+	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
@@ -42,18 +41,30 @@ func (e *OpenError) Error() string {
 
 func (e *OpenError) Unwrap() error { return e.Err }
 
-// maxEnvelope bounds the read of a credential file. A v2 envelope of a forge token is far smaller.
+// maxEnvelope bounds one sealed envelope. A v2 envelope of a forge token is far smaller.
 const maxEnvelope = 64 << 10
 
-// SealedCredentials opens forge credential files (package forgecredfile): v2 envelopes that only the
-// gateway key opens (ADR 0097 decision 12). Any other file is refused: the egress routes never read a
-// plaintext credential.
+// EnvelopeSource gives the sealed envelope that the gateway fetched for a credential (internal/gateway/credfetch).
+// It never reads a file: a credential whose envelope was not fetched, or failed its checks, is not here.
+type EnvelopeSource interface {
+	Envelope(ref route.SealedRef) ([]byte, bool)
+}
+
+// SealedCredentials opens the forge credentials that the State names (package forgecredfile): v2 envelopes
+// that only the gateway key opens (ADR 0097 decision 12), fetched from koinon-api by their hash (slice 1d of
+// #1610). Any other envelope is refused: the egress routes never read a plaintext credential.
 type SealedCredentials struct {
 	// Keys are the gateway's recipient keys. Nil refuses every credential.
 	Keys *secretstore.RecipientKeyring
+	// Envelopes gives the fetched envelopes. Nil refuses every credential.
+	Envelopes EnvelopeSource
 	// OnOpenFailure counts a refused credential by its fixed reason. It may be nil.
 	OnOpenFailure func(reason string)
 }
+
+// ErrNotFetched says that the gateway holds no envelope for the credential yet: the route is refused
+// (credential_unavailable) until the fetch succeeds.
+var ErrNotFetched = errors.New("egress: the sealed credential has not been fetched")
 
 // Open implements CredentialOpener.
 func (s SealedCredentials) Open(c route.Credential) (string, error) {
@@ -69,34 +80,41 @@ func (s SealedCredentials) Open(c route.Credential) (string, error) {
 }
 
 func (s SealedCredentials) open(c route.Credential) (string, error) {
-	base := filepath.Base(c.File)
-	org, agent, ok := forgecredfile.ParseSealed(base)
-	// The path is absolute and clean, so it names exactly the file of the key mount the State gives.
-	if !ok || agent != c.Agent || !filepath.IsAbs(c.File) || filepath.Clean(c.File) != c.File {
-		// The file name binds the envelope to one agent; a file of another agent is never sent.
+	agent, ok := forgecredfile.ParseID(c.ID)
+	if !ok || agent != c.Agent {
+		// The ID binds the envelope to one agent; an envelope of another agent is never sent.
 		return "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: secretstore.ErrUnsupportedFormat}
 	}
-	f, err := os.Open(c.File)
-	if err != nil {
-		// The error names the file, never its content.
-		return "", err
+	if s.Envelopes == nil {
+		return "", ErrNotFetched
 	}
-	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(io.LimitReader(f, maxEnvelope+1))
-	if err != nil {
-		return "", err
+	b, ok := s.Envelopes.Envelope(c.Ref())
+	if !ok {
+		return "", ErrNotFetched
 	}
-	if len(b) > maxEnvelope {
+	return OpenEnvelope(s.Keys, c.Ref(), b)
+}
+
+// OpenEnvelope checks that b is the envelope that ref names and opens it with keys: the hash, the size, the
+// format, the binding to the org ID and the agent ID, and a value that can go in a header. The error is an
+// *OpenError with a fixed reason and no byte of the envelope or the value. The gateway runs it when it fetches
+// an envelope (a fault is reported at once) and again for each request that uses the credential.
+func OpenEnvelope(keys *secretstore.RecipientKeyring, ref route.SealedRef, b []byte) (string, error) {
+	if forgecredfile.Hash(b) != ref.Hash {
+		return "", &OpenError{Reason: ReasonHashMismatch, Err: secretstore.ErrUnsupportedFormat}
+	}
+	agent, ok := forgecredfile.ParseID(ref.ID)
+	if !ok || len(b) > maxEnvelope {
 		return "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: secretstore.ErrUnsupportedFormat}
 	}
 	var env secretstore.EnvelopeV2
 	if err := json.Unmarshal(b, &env); err != nil || env.Format != secretstore.FormatV2 {
 		return "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: secretstore.ErrUnsupportedFormat}
 	}
-	if s.Keys == nil {
+	if keys == nil {
 		return "", &OpenError{Reason: gatewaykeys.ReasonUnknownKey, Err: secretstore.ErrUnknownRecipientKey}
 	}
-	plain, err := s.Keys.Open(forgecredfile.Binding(org, agent), env)
+	plain, err := keys.Open(forgecredfile.Binding(ref.OrgID, agent), env)
 	if err != nil {
 		reason := gatewaykeys.ReasonOpen
 		switch {
@@ -114,6 +132,29 @@ func (s SealedCredentials) open(c route.Credential) (string, error) {
 	}
 	return v, nil
 }
+
+// FaultReasonOf maps the error of OpenEnvelope to the fixed reason of a credential fault (gateway.FaultReason).
+// A key that the gateway does not hold yet is "unknown_key": it is transient, because the key loader may
+// load it a moment later. An error that is not an OpenError is "format": the envelope is unusable.
+func FaultReasonOf(err error) gateway.FaultReason {
+	var oe *OpenError
+	if !errors.As(err, &oe) {
+		return gateway.FaultFormat
+	}
+	switch oe.Reason {
+	case ReasonHashMismatch:
+		return gateway.FaultHashMismatch
+	case gatewaykeys.ReasonUnknownKey:
+		return gateway.FaultUnknownKey
+	case gatewaykeys.ReasonOpen:
+		return gateway.FaultOpenFailed
+	}
+	return gateway.FaultFormat
+}
+
+// ReasonHashMismatch is the reason of an envelope whose bytes do not match the hash that the State names.
+// It is not a reason of gatewaykeys.Metrics (the key loader never sees it).
+const ReasonHashMismatch = "hash_mismatch"
 
 // headerSafe says v can go in a header: not empty, printable ASCII, no space. A token never has more.
 func headerSafe(v string) bool {

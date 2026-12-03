@@ -10938,6 +10938,7 @@
       "name": "koinon.gateway.v1alpha1",
       "files": [
         "koinon/gateway/v1alpha1/approval.proto",
+        "koinon/gateway/v1alpha1/credential.proto",
         "koinon/gateway/v1alpha1/environment.proto",
         "koinon/gateway/v1alpha1/state.proto"
       ],
@@ -10954,6 +10955,24 @@
               "description": "RequestApproval records the approval request for exactly this call, or returns the one already\nrecorded for the same call in the same run. The gateway refuses the call with the returned text\n(the agent reads \"approval requested: id=...\"); Koinon's executor sends it once a person approves.\nAny error fails the call closed.",
               "requestType": "koinon.gateway.v1alpha1.RequestApprovalRequest",
               "responseType": "koinon.gateway.v1alpha1.RequestApprovalResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            }
+          ]
+        },
+        {
+          "name": "GatewayCredentialService",
+          "fullName": "koinon.gateway.v1alpha1.GatewayCredentialService",
+          "file": "koinon/gateway/v1alpha1/credential.proto",
+          "description": "GatewayCredentialService delivers sealed credentials to a gateway copy (ADR 0132 decision 6, slice 1d of\n#1610). The State names each credential by SealedRef (org ID, credential ID and the hash of the sealed\nenvelope) and never carries it. The copy fetches the envelope here, checks its hash, opens it with the\ngateway key, and only then acknowledges the revision that names it. This is the model of Envoy SDS and\nIstio: the proxy asks for the secret by name, and the control plane never writes it to a volume.\n\nIt is internal: only a gateway copy calls it, on the listener of the State stream, with the same pod token.\nAn envelope is ciphertext that only the gateway key opens, so the call needs no secret channel of its own,\nbut koinon-api still gives an envelope only to a copy that may have it (see FetchCredentials).",
+          "deprecated": false,
+          "methods": [
+            {
+              "name": "FetchCredentials",
+              "description": "FetchCredentials returns the sealed envelope of each named credential, at most 64 in one call. A\ncredential is given only when a stored State revision names it (org ID, ID and hash) and the calling\ncopy serves the half that the credential kind belongs to. koinon-api gives one answer for \"no such\ncredential\", \"no stored revision names it\" and \"your half does not serve it\", so the call never tells a\ncopy what other orgs hold. Idempotent.",
+              "requestType": "koinon.gateway.v1alpha1.FetchCredentialsRequest",
+              "responseType": "koinon.gateway.v1alpha1.FetchCredentialsResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -11271,7 +11290,7 @@
           "name": "EgressCredential",
           "fullName": "koinon.gateway.v1alpha1.EgressCredential",
           "file": "koinon/gateway/v1alpha1/state.proto",
-          "description": "EgressCredential is one credential of the egress routes. file is where a sealed envelope (v2, ADR\n0097 decision 12) is mounted in the gateway: ciphertext that only the gateway key opens, never the\nvalue. The envelope is bound to the org ID and the agent ID in the file name.",
+          "description": "EgressCredential is one credential of the egress routes. The sealed envelope (v2, ADR 0097 decision\n12) is ciphertext that only the gateway key opens, never the value: the copy fetches it by org_id,\ncredential_id and hash (slice 1d of #1610). file is not set any more (the forge files are gone); the field\nstays, because fields are only added.",
           "deprecated": false,
           "fields": [
             {
@@ -11335,7 +11354,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "credential_id and hash name the sealed credential in a fault of the acknowledgement (slice 1c of\n#1610): the ID of the sealed envelope and \"sha256:<hex>\" of its bytes. Empty until koinon-api names\nsealed credentials (slice 1d); a copy then reports no fault for the credential."
+              "description": "credential_id and hash name the sealed credential (slices 1c and 1d of #1610): the ID of the sealed\nenvelope and \"sha256:<hex>\" of its bytes. With org_id they are the SealedRef that the copy fetches\n(GatewayCredentialService.FetchCredentials) and the name of a fault in the acknowledgement. A credential\nwithout them is refused (credential_unavailable): no gateway reads a credential from a file any more."
             },
             {
               "name": "hash",
@@ -11345,6 +11364,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "org_id",
+              "number": 9,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id is the org's UUID (the envelope is bound to it); org above is the slug."
             }
           ]
         },
@@ -11588,6 +11616,87 @@
               "oneof": "",
               "deprecated": false,
               "description": "approval_id is set for a pending item."
+            }
+          ]
+        },
+        {
+          "name": "FetchCredentialsRequest",
+          "fullName": "koinon.gateway.v1alpha1.FetchCredentialsRequest",
+          "file": "koinon/gateway/v1alpha1/credential.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "copy_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "copy_id is the id of StreamStateRequest. It must belong to the pod of the token (pod identity, #1623)."
+            },
+            {
+              "name": "refs",
+              "number": 2,
+              "type": "koinon.gateway.v1alpha1.SealedRef",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "refs lists 1 to 64 credentials."
+            }
+          ]
+        },
+        {
+          "name": "FetchCredentialsResponse",
+          "fullName": "koinon.gateway.v1alpha1.FetchCredentialsResponse",
+          "file": "koinon/gateway/v1alpha1/credential.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "credentials",
+              "number": 1,
+              "type": "koinon.gateway.v1alpha1.FetchedCredential",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "credentials has one entry for each requested ref, in the order of the request."
+            }
+          ]
+        },
+        {
+          "name": "FetchedCredential",
+          "fullName": "koinon.gateway.v1alpha1.FetchedCredential",
+          "file": "koinon/gateway/v1alpha1/credential.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "ref",
+              "number": 1,
+              "type": "koinon.gateway.v1alpha1.SealedRef",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "status",
+              "number": 2,
+              "type": "koinon.gateway.v1alpha1.FetchStatus",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "envelope",
+              "number": 3,
+              "type": "bytes",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "envelope is the sealed envelope (v2 JSON), set only when status is OK. The copy checks its hash."
             }
           ]
         },
@@ -12546,6 +12655,42 @@
           ]
         },
         {
+          "name": "SealedRef",
+          "fullName": "koinon.gateway.v1alpha1.SealedRef",
+          "file": "koinon/gateway/v1alpha1/credential.proto",
+          "description": "SealedRef names one sealed envelope. A new seal of the same credential has the same id and a new hash.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id is the org's UUID. The envelope is bound to it."
+            },
+            {
+              "name": "id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "id is the credential ID, for example \"forge-<agent UUID>\" (1 to 128 characters)."
+            },
+            {
+              "name": "hash",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "hash is \"sha256:<hex>\" of the envelope bytes."
+            }
+          ]
+        },
+        {
           "name": "StateUpdate",
           "fullName": "koinon.gateway.v1alpha1.StateUpdate",
           "file": "koinon/gateway/v1alpha1/state.proto",
@@ -12775,6 +12920,33 @@
               "number": 6,
               "deprecated": false,
               "description": ""
+            }
+          ]
+        },
+        {
+          "name": "FetchStatus",
+          "fullName": "koinon.gateway.v1alpha1.FetchStatus",
+          "file": "koinon/gateway/v1alpha1/credential.proto",
+          "description": "FetchStatus is the outcome for one credential.",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "FETCH_STATUS_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "FETCH_STATUS_OK",
+              "number": 1,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "FETCH_STATUS_NOT_FOUND",
+              "number": 2,
+              "deprecated": false,
+              "description": "FETCH_STATUS_NOT_FOUND is the one answer for every reason that koinon-api does not give the envelope."
             }
           ]
         },

@@ -74,6 +74,7 @@ var installWideNotPlatform = map[string]string{
 	gatewayv1alpha1connect.GatewayStateServiceReportProcedure:                   "only the gateway's bearer token reaches it, not a user",
 	gatewayv1alpha1connect.GatewayApprovalServiceRequestApprovalProcedure:       "only the gateway's bearer token reaches it, not a user",
 	gatewayv1alpha1connect.GatewayEnvironmentServiceRequestEnvironmentProcedure: "only the gateway's bearer token reaches it, not a user",
+	gatewayv1alpha1connect.GatewayCredentialServiceFetchCredentialsProcedure:    "only a gateway copy with a pod-bound token reaches it, not a user",
 }
 
 // cc is a generic Connect client for c's session.

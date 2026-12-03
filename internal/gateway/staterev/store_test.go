@@ -37,8 +37,14 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 	BeforeEach(func(ctx SpecContext) {
 		_, err := pool.Exec(ctx, "DELETE FROM gateway_state_revisions; DELETE FROM gateway_state_copies")
 		Expect(err).NotTo(HaveOccurred())
+		seedEnvelopeParents(ctx, pool)
 		pub = staterev.Publisher{DB: pool}
 	})
+
+	// publish stores the state with the envelopes that richState names (the org and the key exist).
+	publish := func(ctx context.Context, s gateway.State) (staterev.Published, error) {
+		return pub.PublishWith(ctx, s, testEnvelopesOf(s))
+	}
 
 	rows := func(ctx context.Context) int {
 		var n int
@@ -47,11 +53,11 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 	}
 
 	It("stores the first state, and nothing for the same state again", func(ctx SpecContext) {
-		r1, err := pub.Publish(ctx, richState())
+		r1, err := publish(ctx, richState())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r1.Changed).To(BeTrue())
 
-		r2, err := pub.Publish(ctx, richState())
+		r2, err := publish(ctx, richState())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r2.Changed).To(BeFalse())
 		Expect(r2.Revision).To(Equal(r1.Revision))
@@ -59,11 +65,11 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 	})
 
 	It("stores a new revision when the state changes, and reads the latest back", func(ctx SpecContext) {
-		r1, err := pub.Publish(ctx, richState())
+		r1, err := publish(ctx, richState())
 		Expect(err).NotTo(HaveOccurred())
 		s := richState()
 		s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("9"), Window: time.Hour})
-		r2, err := pub.Publish(ctx, s)
+		r2, err := publish(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r2.Changed).To(BeTrue())
 		Expect(r2.Revision).To(BeNumerically(">", r1.Revision))
@@ -74,7 +80,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		Expect(staterev.FromProto(u).Limits[agentA].Amount).To(Equal(money.MustParse("9")))
 
 		// A State that goes back to the first is a change again.
-		r3, err := pub.Publish(ctx, richState())
+		r3, err := publish(ctx, richState())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r3.Changed).To(BeTrue())
 	})
@@ -87,7 +93,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 			go func() {
 				defer wg.Done()
 				defer GinkgoRecover()
-				r, err := pub.Publish(ctx, richState())
+				r, err := publish(ctx, richState())
 				Expect(err).NotTo(HaveOccurred())
 				changed <- r.Changed
 			}()
@@ -105,14 +111,14 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 	})
 
 	It("drops revisions older than the maximum age but never the newest", func(ctx SpecContext) {
-		r1, _ := pub.Publish(ctx, richState())
+		r1, _ := publish(ctx, richState())
 		s := richState()
 		s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("3")})
-		r2, _ := pub.Publish(ctx, s)
+		r2, _ := publish(ctx, s)
 		_, err := pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '40 days'")
 		Expect(err).NotTo(HaveOccurred())
 		s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("4")})
-		r3, err := pub.Publish(ctx, s)
+		r3, err := publish(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rows(ctx)).To(Equal(1), "r1 and r2 are old; r3 is the newest")
 		Expect(r3.Revision).To(BeNumerically(">", r2.Revision))
@@ -121,22 +127,22 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		_, err = pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '40 days'")
 		Expect(err).NotTo(HaveOccurred())
 		s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("5")})
-		_, err = pub.Publish(ctx, s)
+		_, err = publish(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rows(ctx)).To(Equal(1))
 	})
 
 	It("prunes an expired revision on an unchanged publish and never the newest", func(ctx SpecContext) {
-		_, err := pub.Publish(ctx, richState())
+		_, err := publish(ctx, richState())
 		Expect(err).NotTo(HaveOccurred())
 		s := richState()
 		s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("3")})
-		r2, err := pub.Publish(ctx, s)
+		r2, err := publish(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rows(ctx)).To(Equal(2))
 		_, err = pool.Exec(ctx, "UPDATE gateway_state_revisions SET created_at = now() - interval '40 days'")
 		Expect(err).NotTo(HaveOccurred())
-		again, err := pub.Publish(ctx, s)
+		again, err := publish(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(again.Changed).To(BeFalse())
 		Expect(again.Revision).To(Equal(r2.Revision))
@@ -151,9 +157,9 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		none.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("1")})
 		frac := richState()
 		frac.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("1"), Window: 500 * time.Millisecond})
-		r1, err := pub.Publish(ctx, none)
+		r1, err := publish(ctx, none)
 		Expect(err).NotTo(HaveOccurred())
-		r2, err := pub.Publish(ctx, frac)
+		r2, err := publish(ctx, frac)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r2.Changed).To(BeTrue(), "no window and a 500ms window must not share a digest")
 		Expect(r2.Revision).To(BeNumerically(">", r1.Revision))
@@ -175,7 +181,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		_, err = conn.Exec(ctx, "LISTEN "+staterev.NotifyChannel)
 		Expect(err).NotTo(HaveOccurred())
 
-		r, err := pub.Publish(ctx, richState())
+		r, err := publish(ctx, richState())
 		Expect(err).NotTo(HaveOccurred())
 		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
@@ -190,7 +196,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		for i := 0; i < 7; i++ {
 			s := richState()
 			s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.USD(int64(i+1) * money.PerUSD)})
-			r, err := pub.Publish(ctx, s)
+			r, err := publish(ctx, s)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(r.Changed).To(BeTrue())
 			revs = append(revs, r.Revision)
@@ -215,7 +221,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		Expect(holder.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&before)).To(Succeed())
 		Expect(store.New(holder).LockGatewayStatePublish(ctx)).To(Succeed())
 		done := make(chan error, 1)
-		go func() { _, err := pub.Publish(ctx, richState()); done <- err }()
+		go func() { _, err := publish(ctx, richState()); done <- err }()
 		// The publisher's transaction began before after is sampled: it waits on the publish lock.
 		Eventually(func(ctx context.Context) (int, error) {
 			var n int
@@ -232,7 +238,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 
 	It("commits a revision without waiting on the retention delete, which a Report's ack can block (#1610)", func(ctx SpecContext) {
 		pub.Keep = 1
-		first, err := pub.Publish(ctx, richState())
+		first, err := publish(ctx, richState())
 		Expect(err).NotTo(HaveOccurred())
 		// A Report that acks the first revision holds a key-share lock on its row until it commits.
 		holder, err := pool.Begin(ctx)
@@ -244,7 +250,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		s := richState()
 		s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("2")})
 		start := time.Now()
-		second, err := pub.Publish(ctx, s)
+		second, err := publish(ctx, s)
 		Expect(err).NotTo(HaveOccurred(), "a blocked retention does not fail the publish")
 		Expect(time.Since(start)).To(BeNumerically("<", racescale.D(5*time.Second)), "the retention waits at most its lock timeout")
 		Expect(second.Changed).To(BeTrue())
@@ -255,7 +261,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		Expect(rows(ctx)).To(Equal(2), "the old revision stays until the next retention")
 
 		Expect(holder.Commit(ctx)).To(Succeed())
-		again, err := pub.Publish(ctx, s)
+		again, err := publish(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(again.Changed).To(BeFalse())
 		Expect(again.RetentionErr).NotTo(HaveOccurred())
@@ -510,7 +516,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 
 	Describe("AllAcked", func() {
 		It("is true only when every live copy confirmed the half", func(ctx SpecContext) {
-			r, err := pub.Publish(ctx, richState())
+			r, err := publish(ctx, richState())
 			Expect(err).NotTo(HaveOccurred())
 			live := []string{"copy-1", "copy-2"}
 
@@ -534,10 +540,10 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		})
 
 		It("counts a later ack for an earlier revision, and ignores copies that are gone", func(ctx SpecContext) {
-			r1, _ := pub.Publish(ctx, richState())
+			r1, _ := publish(ctx, richState())
 			s := richState()
 			s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("2")})
-			r2, err := pub.Publish(ctx, s)
+			r2, err := publish(ctx, s)
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(staterev.Ack(ctx, pool, "copy-1", r2.Revision, gwv1.Half_HALF_MCP)).To(Succeed())
@@ -548,7 +554,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		})
 
 		It("is false for no live copy, never 'everyone has it'", func(ctx SpecContext) {
-			r, _ := pub.Publish(ctx, richState())
+			r, _ := publish(ctx, richState())
 			ok, err := staterev.AllAcked(ctx, pool, r.Revision, gwv1.Half_HALF_MODEL, nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
@@ -556,7 +562,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 
 		It("refuses an ack for an unknown revision, an unset half and a nameless copy", func(ctx SpecContext) {
 			Expect(staterev.Ack(ctx, pool, "copy-1", 999999, gwv1.Half_HALF_MODEL)).NotTo(Succeed())
-			r, _ := pub.Publish(ctx, richState())
+			r, _ := publish(ctx, richState())
 			Expect(staterev.Ack(ctx, pool, "copy-1", r.Revision, gwv1.Half_HALF_UNSPECIFIED)).NotTo(Succeed())
 			Expect(staterev.Ack(ctx, pool, "", r.Revision, gwv1.Half_HALF_MODEL)).NotTo(Succeed())
 		})
@@ -567,7 +573,7 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		var s gateway.State
 		s.AddKey(issued.Key)
-		_, err = pub.Publish(ctx, s)
+		_, err = publish(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		var text string
 		Expect(pool.QueryRow(ctx, "SELECT snapshot::text FROM gateway_state_revisions").Scan(&text)).To(Succeed())

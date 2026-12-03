@@ -69,9 +69,19 @@ const pruneLockTimeout = "1s"
 // Publish stores s as the next revision and notifies, only when its snapshot differs from the latest
 // stored one. The insert and the notify (delivered on commit) are one transaction. Retention runs after the
 // commit in its own transaction: between the stamp of created_at and the commit there is only the insert, the
-// notify and the commit (ClockMargin), never a wait on the lock of a row that the retention deletes.
+// link of the envelopes (an index join, rows of the revision only), the notify and the commit (ClockMargin),
+// never a wait on the lock of a row that the retention deletes or on a key lock of an envelope insert (the
+// envelopes are stored before the revision row).
 func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, error) {
-	pub, err := p.publish(ctx, s)
+	return p.PublishWith(ctx, s, nil)
+}
+
+// PublishWith is Publish for a State that names sealed credentials (slice 1d of #1610): envelopes are the
+// sealed envelopes of the credentials that s names, stored in the transaction of the revision, before it.
+// A credential that s names and envelopes lacks must be stored already (ErrEnvelopeMissing otherwise, and no
+// revision is stored). An envelope that s does not name is not stored.
+func (p Publisher) PublishWith(ctx context.Context, s gateway.State, envelopes []Envelope) (Published, error) {
+	pub, err := p.publish(ctx, s, envelopes)
 	if err != nil {
 		return Published{}, err
 	}
@@ -81,7 +91,7 @@ func (p Publisher) Publish(ctx context.Context, s gateway.State) (Published, err
 	return pub, nil
 }
 
-func (p Publisher) publish(ctx context.Context, s gateway.State) (Published, error) {
+func (p Publisher) publish(ctx context.Context, s gateway.State, envelopes []Envelope) (Published, error) {
 	snap := Snapshot(s)
 	body, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(snap)
 	if err != nil {
@@ -119,9 +129,19 @@ func (p Publisher) publish(ctx context.Context, s gateway.State) (Published, err
 			return Published{Revision: latest.Revision}, nil
 		}
 	}
+	// The envelopes first, in the same transaction: they take locks that may wait, so they come before the
+	// revision row gets its time. No stored revision names a credential that does not exist, and a rollback
+	// leaves nothing behind.
+	refs, err := storeEnvelopes(ctx, q, s.EgressCredentials, envelopes)
+	if err != nil {
+		return Published{}, err
+	}
 	rev, err := q.InsertGatewayStateRevision(ctx, store.InsertGatewayStateRevisionParams{Snapshot: body, Digest: digest})
 	if err != nil {
 		return Published{}, fmt.Errorf("staterev: insert: %w", err)
+	}
+	if err := linkEnvelopes(ctx, q, rev, refs); err != nil {
+		return Published{}, err
 	}
 	if err := q.NotifyGatewayStateRevision(ctx, strconv.FormatInt(rev, 10)); err != nil {
 		return Published{}, fmt.Errorf("staterev: notify: %w", err)
@@ -147,8 +167,20 @@ func (p Publisher) prune(ctx context.Context) error {
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+pruneLockTimeout+"'"); err != nil {
 		return fmt.Errorf("staterev: retention: %w", err)
 	}
-	if _, err := store.New(tx).PruneGatewayStateRevisions(ctx, store.PruneGatewayStateRevisionsParams{Keep: int32(keep), MaxAgeSeconds: int32(MaxAge / time.Second)}); err != nil {
+	q := store.New(tx)
+	if _, err := q.PruneGatewayStateRevisions(ctx, store.PruneGatewayStateRevisionsParams{Keep: int32(keep), MaxAgeSeconds: int32(MaxAge / time.Second)}); err != nil {
 		return fmt.Errorf("staterev: retention: %w", err)
+	}
+	// The publish lock serialises the envelope retention with a publish: a publish that links an expired,
+	// unnamed envelope again commits before the delete takes its snapshot, or waits until the retention
+	// committed (and then stores the envelope again or fails with ErrEnvelopeMissing). Without the lock, the
+	// delete could miss a link committed after its snapshot, and the cascade would remove it. Taken after the
+	// revision retention, so a publish never waits on the row locks of that delete; lock_timeout bounds the wait.
+	if err := q.LockGatewayStatePublish(ctx); err != nil {
+		return fmt.Errorf("staterev: retention: lock: %w", err)
+	}
+	if err := pruneEnvelopes(ctx, q); err != nil {
+		return fmt.Errorf("staterev: retention of sealed envelopes: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("staterev: retention: commit: %w", err)

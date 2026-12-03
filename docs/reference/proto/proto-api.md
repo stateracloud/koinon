@@ -2609,7 +2609,7 @@ Tier is a scope's risk tier (ADR 0008).
 
 ## koinon.gateway.v1alpha1
 
-Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/state.proto`
+Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/credential.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/state.proto`
 
 ### Service GatewayApprovalService
 
@@ -2625,6 +2625,22 @@ agent's allowance and the published tool itself, and refuses a call that does no
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | RequestApproval | `koinon.gateway.v1alpha1.RequestApprovalRequest` | `koinon.gateway.v1alpha1.RequestApprovalResponse` | - | RequestApproval records the approval request for exactly this call, or returns the one already recorded for the same call in the same run. The gateway refuses the call with the returned text (the agent reads "approval requested: id=..."); Koinon's executor sends it once a person approves. Any error fails the call closed. |
+
+### Service GatewayCredentialService
+
+GatewayCredentialService delivers sealed credentials to a gateway copy (ADR 0132 decision 6, slice 1d of
+#1610). The State names each credential by SealedRef (org ID, credential ID and the hash of the sealed
+envelope) and never carries it. The copy fetches the envelope here, checks its hash, opens it with the
+gateway key, and only then acknowledges the revision that names it. This is the model of Envoy SDS and
+Istio: the proxy asks for the secret by name, and the control plane never writes it to a volume.
+
+It is internal: only a gateway copy calls it, on the listener of the State stream, with the same pod token.
+An envelope is ciphertext that only the gateway key opens, so the call needs no secret channel of its own,
+but koinon-api still gives an envelope only to a copy that may have it (see FetchCredentials).
+
+| Method | Request | Response | Streaming | Description |
+| --- | --- | --- | --- | --- |
+| FetchCredentials | `koinon.gateway.v1alpha1.FetchCredentialsRequest` | `koinon.gateway.v1alpha1.FetchCredentialsResponse` | - | FetchCredentials returns the sealed envelope of each named credential, at most 64 in one call. A credential is given only when a stored State revision names it (org ID, ID and hash) and the calling copy serves the half that the credential kind belongs to. koinon-api gives one answer for "no such credential", "no stored revision names it" and "your half does not serve it", so the call never tells a copy what other orgs hold. Idempotent. |
 
 ### Service GatewayEnvironmentService
 
@@ -2725,9 +2741,10 @@ token, only names.
 
 ### Message EgressCredential
 
-EgressCredential is one credential of the egress routes. file is where a sealed envelope (v2, ADR
-0097 decision 12) is mounted in the gateway: ciphertext that only the gateway key opens, never the
-value. The envelope is bound to the org ID and the agent ID in the file name.
+EgressCredential is one credential of the egress routes. The sealed envelope (v2, ADR 0097 decision
+12) is ciphertext that only the gateway key opens, never the value: the copy fetches it by org_id,
+credential_id and hash (slice 1d of #1610). file is not set any more (the forge files are gone); the field
+stays, because fields are only added.
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -2737,8 +2754,9 @@ value. The envelope is bound to the org ID and the agent ID in the file name.
 | file | 4 | `string` | singular |  |  |
 | scheme | 5 | `string` | singular |  | scheme is how the value goes upstream in the Authorization header: "basic" (base64 of user ":" value) or "bearer". |
 | user | 6 | `string` | singular |  | user is the user name of the basic scheme, for example "x-access-token" for a forge token. |
-| credential_id | 7 | `string` | singular |  | credential_id and hash name the sealed credential in a fault of the acknowledgement (slice 1c of #1610): the ID of the sealed envelope and "sha256:&lt;hex&gt;" of its bytes. Empty until koinon-api names sealed credentials (slice 1d); a copy then reports no fault for the credential. |
+| credential_id | 7 | `string` | singular |  | credential_id and hash name the sealed credential (slices 1c and 1d of #1610): the ID of the sealed envelope and "sha256:&lt;hex&gt;" of its bytes. With org_id they are the SealedRef that the copy fetches (GatewayCredentialService.FetchCredentials) and the name of a fault in the acknowledgement. A credential without them is refused (credential_unavailable): no gateway reads a credential from a file any more. |
 | hash | 8 | `string` | singular |  |  |
+| org_id | 9 | `string` | singular |  | org_id is the org's UUID (the envelope is bound to it); org above is the slug. |
 
 ### Message EgressRoute
 
@@ -2785,6 +2803,27 @@ EnvironmentItem is the decision on one part of a request (one host pattern, one 
 | reason | 3 | `string` | singular |  | reason is a fixed reason code (agentenv.Reason), empty for an applied request. |
 | detail | 4 | `string` | singular |  | detail names the offending pattern or name; never a value that looked like a secret. |
 | approval_id | 5 | `string` | singular |  | approval_id is set for a pending item. |
+
+### Message FetchCredentialsRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| copy_id | 1 | `string` | singular |  | copy_id is the id of StreamStateRequest. It must belong to the pod of the token (pod identity, #1623). |
+| refs | 2 | `koinon.gateway.v1alpha1.SealedRef` | repeated |  | refs lists 1 to 64 credentials. |
+
+### Message FetchCredentialsResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| credentials | 1 | `koinon.gateway.v1alpha1.FetchedCredential` | repeated |  | credentials has one entry for each requested ref, in the order of the request. |
+
+### Message FetchedCredential
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| ref | 1 | `koinon.gateway.v1alpha1.SealedRef` | singular |  |  |
+| status | 2 | `koinon.gateway.v1alpha1.FetchStatus` | singular |  |  |
+| envelope | 3 | `bytes` | singular |  | envelope is the sealed envelope (v2 JSON), set only when status is OK. The copy checks its hash. |
 
 ### Message HalfApplied
 
@@ -2984,6 +3023,16 @@ RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decis
 | --- | --- | --- | --- | --- | --- |
 | items | 1 | `koinon.gateway.v1alpha1.EnvironmentItem` | repeated |  |  |
 
+### Message SealedRef
+
+SealedRef names one sealed envelope. A new seal of the same credential has the same id and a new hash.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  | org_id is the org's UUID. The envelope is bound to it. |
+| id | 2 | `string` | singular |  | id is the credential ID, for example "forge-&lt;agent UUID&gt;" (1 to 128 characters). |
+| hash | 3 | `string` | singular |  | hash is "sha256:&lt;hex&gt;" of the envelope bytes. |
+
 ### Message StateUpdate
 
 StateUpdate is one revision of the gateway's desired state: the keys both halves need, then the
@@ -3040,6 +3089,16 @@ Envoy xDS). No free text: a reason never carries a byte of an envelope or a cred
 | FAULT_REASON_HASH_MISMATCH | 4 | Permanent: the reconciler seals the credential again one time, then fails the run. |
 | FAULT_REASON_OPEN_FAILED | 5 |  |
 | FAULT_REASON_FORMAT | 6 |  |
+
+### Enum FetchStatus
+
+FetchStatus is the outcome for one credential.
+
+| Value | Number | Description |
+| --- | --- | --- |
+| FETCH_STATUS_UNSPECIFIED | 0 |  |
+| FETCH_STATUS_OK | 1 |  |
+| FETCH_STATUS_NOT_FOUND | 2 | FETCH_STATUS_NOT_FOUND is the one answer for every reason that koinon-api does not give the envelope. |
 
 ### Enum Half
 

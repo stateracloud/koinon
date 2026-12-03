@@ -536,6 +536,8 @@ too when it resolves into the CIDR. Known limit: the route model refuses an enco
 also the npm CLI's spelling of a scoped package (`/@scope%2fname`); that needs a change of its own before
 npm traffic goes through the gateway.
 
+Record (2026-12-03): the file delivery of this record is replaced. The State names the envelope by org ID, credential ID and hash, and the gateway fetches it from koinon-api (ADR 0132, slice 1d of #1610); the seal, the binding and the scope rules below still hold, but no `forgev2-` file exists and no key settle time applies.
+
 Record (2026-11-24, #1086 part C1): the gateway attaches the forge credential. The reconciler mints the
 agent's code-host token (read-only, as for the OpenShell provider record) and seals it at once to the
 gateway's recipient key (envelope v2, decision 12). The binding is the org ID, the table `agents`, the agent

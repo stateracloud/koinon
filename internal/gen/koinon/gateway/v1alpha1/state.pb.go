@@ -2112,9 +2112,10 @@ func (x *EgressActor) GetRun() string {
 	return ""
 }
 
-// EgressCredential is one credential of the egress routes. file is where a sealed envelope (v2, ADR
-// 0097 decision 12) is mounted in the gateway: ciphertext that only the gateway key opens, never the
-// value. The envelope is bound to the org ID and the agent ID in the file name.
+// EgressCredential is one credential of the egress routes. The sealed envelope (v2, ADR 0097 decision
+// 12) is ciphertext that only the gateway key opens, never the value: the copy fetches it by org_id,
+// credential_id and hash (slice 1d of #1610). file is not set any more (the forge files are gone); the field
+// stays, because fields are only added.
 type EgressCredential struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// name is the name that the routes give in their credential field.
@@ -2129,11 +2130,14 @@ type EgressCredential struct {
 	Scheme string `protobuf:"bytes,5,opt,name=scheme,proto3" json:"scheme,omitempty"`
 	// user is the user name of the basic scheme, for example "x-access-token" for a forge token.
 	User string `protobuf:"bytes,6,opt,name=user,proto3" json:"user,omitempty"`
-	// credential_id and hash name the sealed credential in a fault of the acknowledgement (slice 1c of
-	// #1610): the ID of the sealed envelope and "sha256:<hex>" of its bytes. Empty until koinon-api names
-	// sealed credentials (slice 1d); a copy then reports no fault for the credential.
-	CredentialId  string `protobuf:"bytes,7,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
-	Hash          string `protobuf:"bytes,8,opt,name=hash,proto3" json:"hash,omitempty"`
+	// credential_id and hash name the sealed credential (slices 1c and 1d of #1610): the ID of the sealed
+	// envelope and "sha256:<hex>" of its bytes. With org_id they are the SealedRef that the copy fetches
+	// (GatewayCredentialService.FetchCredentials) and the name of a fault in the acknowledgement. A credential
+	// without them is refused (credential_unavailable): no gateway reads a credential from a file any more.
+	CredentialId string `protobuf:"bytes,7,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	Hash         string `protobuf:"bytes,8,opt,name=hash,proto3" json:"hash,omitempty"`
+	// org_id is the org's UUID (the envelope is bound to it); org above is the slug.
+	OrgId         string `protobuf:"bytes,9,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2220,6 +2224,13 @@ func (x *EgressCredential) GetCredentialId() string {
 func (x *EgressCredential) GetHash() string {
 	if x != nil {
 		return x.Hash
+	}
+	return ""
+}
+
+func (x *EgressCredential) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
 	}
 	return ""
 }
@@ -2570,7 +2581,7 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x03uid\x18\x03 \x01(\tR\x03uid\x12\x10\n" +
 	"\x03org\x18\x04 \x01(\tR\x03org\x12\x14\n" +
 	"\x05agent\x18\x05 \x01(\tR\x05agent\x12\x10\n" +
-	"\x03run\x18\x06 \x01(\tR\x03run\"\xc7\x01\n" +
+	"\x03run\x18\x06 \x01(\tR\x03run\"\xde\x01\n" +
 	"\x10EgressCredential\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03org\x18\x02 \x01(\tR\x03org\x12\x14\n" +
@@ -2579,7 +2590,8 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x06scheme\x18\x05 \x01(\tR\x06scheme\x12\x12\n" +
 	"\x04user\x18\x06 \x01(\tR\x04user\x12#\n" +
 	"\rcredential_id\x18\a \x01(\tR\fcredentialId\x12\x12\n" +
-	"\x04hash\x18\b \x01(\tR\x04hash\"\x9f\x04\n" +
+	"\x04hash\x18\b \x01(\tR\x04hash\x12\x15\n" +
+	"\x06org_id\x18\t \x01(\tR\x05orgId\"\x9f\x04\n" +
 	"\vEgressRoute\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05class\x18\x02 \x01(\tR\x05class\x12\x10\n" +

@@ -74,6 +74,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
+	"github.com/stateracloud/koinon/internal/gateway/credentialroute"
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
@@ -991,9 +992,18 @@ func serve(ctx context.Context, cfg config) error {
 		if err != nil {
 			return err
 		}
+		// The sealed credentials of the State (ADR 0132 decision 6, slice 1d of #1610): a gateway copy fetches the
+		// envelope that a revision names, and acknowledges the revision only after it opened it. Same listener
+		// and token; each call binds its copy id to the pod of the token.
+		credSrv, err := credentialroute.NewServer(credentialroute.ServerConfig{
+			DB: pool, Auth: gwAuth, Metrics: credentialroute.NewMetrics(reg), Log: slog.Default(),
+		})
+		if err != nil {
+			return err
+		}
 		safego.GoOrStop(ctx, slog.Default(), "ledger-otlp", stop, func(context.Context) {
 			slog.Info("starting the internal OTLP receiver", "addr", cfg.otlpAddr)
-			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: prices.NewResolver(pricing.Embedded())}, slog.Default(), gwAuth, stateSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()); err != nil {
+			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: prices.NewResolver(pricing.Embedded())}, slog.Default(), gwAuth, stateSrv.Mount(), credSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()); err != nil {
 				slog.Error("spend ledger OTLP receiver failed", "err", err)
 				stop()
 			}

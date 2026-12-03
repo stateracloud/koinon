@@ -329,9 +329,10 @@ message EgressActor {
   string run = 6;
 }
 
-// EgressCredential is one credential of the egress routes. file is where a sealed envelope (v2, ADR
-// 0097 decision 12) is mounted in the gateway: ciphertext that only the gateway key opens, never the
-// value. The envelope is bound to the org ID and the agent ID in the file name.
+// EgressCredential is one credential of the egress routes. The sealed envelope (v2, ADR 0097 decision
+// 12) is ciphertext that only the gateway key opens, never the value: the copy fetches it by org_id,
+// credential_id and hash (slice 1d of #1610). file is not set any more (the forge files are gone); the field
+// stays, because fields are only added.
 message EgressCredential {
   // name is the name that the routes give in their credential field.
   string name = 1;
@@ -345,11 +346,14 @@ message EgressCredential {
   string scheme = 5;
   // user is the user name of the basic scheme, for example "x-access-token" for a forge token.
   string user = 6;
-  // credential_id and hash name the sealed credential in a fault of the acknowledgement (slice 1c of
-  // #1610): the ID of the sealed envelope and "sha256:<hex>" of its bytes. Empty until koinon-api names
-  // sealed credentials (slice 1d); a copy then reports no fault for the credential.
+  // credential_id and hash name the sealed credential (slices 1c and 1d of #1610): the ID of the sealed
+  // envelope and "sha256:<hex>" of its bytes. With org_id they are the SealedRef that the copy fetches
+  // (GatewayCredentialService.FetchCredentials) and the name of a fault in the acknowledgement. A credential
+  // without them is refused (credential_unavailable): no gateway reads a credential from a file any more.
   string credential_id = 7;
   string hash = 8;
+  // org_id is the org's UUID (the envelope is bound to it); org above is the slug.
+  string org_id = 9;
 }
 
 // EgressRoute is one org route (gateway route.Route). It names a credential, never its value.

@@ -7,6 +7,8 @@ package store
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const ackGatewayStateRevision = `-- name: AckGatewayStateRevision :exec
@@ -58,6 +60,22 @@ func (q *Queries) AckGatewayStateRevisionIfStored(ctx context.Context, arg AckGa
 	return i, err
 }
 
+const clearNamedGatewaySealedEnvelopes = `-- name: ClearNamedGatewaySealedEnvelopes :execrows
+UPDATE gateway_sealed_envelopes e SET unnamed_at = NULL
+WHERE e.unnamed_at IS NOT NULL
+  AND EXISTS (SELECT 1 FROM gateway_state_revision_envelopes l
+              WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash)
+`
+
+// Retention step 2: an envelope that a stored revision names again is no longer unnamed.
+func (q *Queries) ClearNamedGatewaySealedEnvelopes(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, clearNamedGatewaySealedEnvelopes)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countGatewayCopiesAcked = `-- name: CountGatewayCopiesAcked :one
 SELECT count(DISTINCT copy_id) FROM gateway_state_acks
 WHERE half = $1 AND revision >= $2 AND copy_id = ANY($3::text[])
@@ -102,6 +120,23 @@ func (q *Queries) DeleteGatewayStateFaultsOfCopy(ctx context.Context, copyID str
 	return err
 }
 
+const getGatewayStateCopyHalves = `-- name: GetGatewayStateCopyHalves :one
+SELECT serves_mcp, serves_model FROM gateway_state_copies WHERE copy_id = $1
+`
+
+type GetGatewayStateCopyHalvesRow struct {
+	ServesMcp   bool
+	ServesModel bool
+}
+
+// The halves a copy serves, as its last Report said. No row: the copy never reported (or left).
+func (q *Queries) GetGatewayStateCopyHalves(ctx context.Context, copyID string) (GetGatewayStateCopyHalvesRow, error) {
+	row := q.db.QueryRow(ctx, getGatewayStateCopyHalves, copyID)
+	var i GetGatewayStateCopyHalvesRow
+	err := row.Scan(&i.ServesMcp, &i.ServesModel)
+	return i, err
+}
+
 const getLatestGatewayStateRevision = `-- name: GetLatestGatewayStateRevision :one
 SELECT revision, snapshot, digest, created_at FROM gateway_state_revisions
 ORDER BY revision DESC
@@ -131,6 +166,34 @@ func (q *Queries) GetLatestGatewayStateRevisionNumber(ctx context.Context) (int6
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const insertGatewaySealedEnvelope = `-- name: InsertGatewaySealedEnvelope :exec
+INSERT INTO gateway_sealed_envelopes (org_id, id, hash, kind, recipient_key_id, envelope)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (org_id, id, hash) DO NOTHING
+`
+
+type InsertGatewaySealedEnvelopeParams struct {
+	OrgID          pgtype.UUID
+	ID             string
+	Hash           string
+	Kind           string
+	RecipientKeyID string
+	Envelope       []byte
+}
+
+// Stores one seal. A row never changes: the same (org, id, hash) is the same envelope, so a repeat is a no-op.
+func (q *Queries) InsertGatewaySealedEnvelope(ctx context.Context, arg InsertGatewaySealedEnvelopeParams) error {
+	_, err := q.db.Exec(ctx, insertGatewaySealedEnvelope,
+		arg.OrgID,
+		arg.ID,
+		arg.Hash,
+		arg.Kind,
+		arg.RecipientKeyID,
+		arg.Envelope,
+	)
+	return err
 }
 
 const insertGatewayStateRevision = `-- name: InsertGatewayStateRevision :one
@@ -181,6 +244,32 @@ func (q *Queries) InsertMCPCallLog(ctx context.Context, arg InsertMCPCallLogPara
 		arg.DurationMs,
 	)
 	return err
+}
+
+const linkGatewayStateRevisionEnvelopes = `-- name: LinkGatewayStateRevisionEnvelopes :execrows
+INSERT INTO gateway_state_revision_envelopes (revision, org_id, id, hash)
+SELECT $1::bigint, e.org_id, e.id, e.hash
+FROM unnest($2::text[]) AS r(k)
+JOIN gateway_sealed_envelopes e
+  ON e.org_id = split_part(r.k, ' ', 1)::uuid AND e.id = split_part(r.k, ' ', 2) AND e.hash = split_part(r.k, ' ', 3)
+ON CONFLICT DO NOTHING
+`
+
+type LinkGatewayStateRevisionEnvelopesParams struct {
+	Revision int64
+	Refs     []string
+}
+
+// Records that revision names each of the given envelopes. @refs are "<org id> <id> <hash>" (single spaces;
+// an id never holds a space). Returns how many of them exist, so the caller can refuse a revision that
+// names an envelope that is not stored.
+// An index join on the primary key of the envelopes: the cost follows the refs, not the table.
+func (q *Queries) LinkGatewayStateRevisionEnvelopes(ctx context.Context, arg LinkGatewayStateRevisionEnvelopesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, linkGatewayStateRevisionEnvelopes, arg.Revision, arg.Refs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listGatewayStateFaults = `-- name: ListGatewayStateFaults :many
@@ -325,6 +414,60 @@ func (q *Queries) ListLiveGatewayStateCopies(ctx context.Context, arg ListLiveGa
 	return items, nil
 }
 
+const listNamedGatewaySealedEnvelopes = `-- name: ListNamedGatewaySealedEnvelopes :many
+SELECT e.org_id, e.id, e.hash, e.kind, e.envelope
+FROM unnest($1::text[]) AS r(k)
+JOIN gateway_sealed_envelopes e
+  ON e.org_id = split_part(r.k, ' ', 1)::uuid AND e.id = split_part(r.k, ' ', 2) AND e.hash = split_part(r.k, ' ', 3)
+WHERE EXISTS (
+    SELECT 1 FROM gateway_state_revision_envelopes l
+    WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash)
+   OR e.unnamed_at > now() - make_interval(secs => $2::int)
+`
+
+type ListNamedGatewaySealedEnvelopesParams struct {
+	Refs         []string
+	GraceSeconds int32
+}
+
+type ListNamedGatewaySealedEnvelopesRow struct {
+	OrgID    pgtype.UUID
+	ID       string
+	Hash     string
+	Kind     string
+	Envelope []byte
+}
+
+// The envelopes among the given refs (as above) that a stored revision names, or that one named until less
+// than @grace_seconds ago. A copy may fetch only these. Every row was named when it was stored (the publisher
+// stores an envelope and its link in one transaction), so a set unnamed_at always means "a revision named it
+// before": the grace lets a copy that read a revision just before its retention still fetch what it names.
+func (q *Queries) ListNamedGatewaySealedEnvelopes(ctx context.Context, arg ListNamedGatewaySealedEnvelopesParams) ([]ListNamedGatewaySealedEnvelopesRow, error) {
+	rows, err := q.db.Query(ctx, listNamedGatewaySealedEnvelopes, arg.Refs, arg.GraceSeconds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNamedGatewaySealedEnvelopesRow
+	for rows.Next() {
+		var i ListNamedGatewaySealedEnvelopesRow
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.ID,
+			&i.Hash,
+			&i.Kind,
+			&i.Envelope,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockGatewayStatePublish = `-- name: LockGatewayStatePublish :exec
 
 SELECT pg_advisory_xact_lock(hashtextextended('koinon.gateway_state_revisions', 0))
@@ -340,6 +483,22 @@ func (q *Queries) LockGatewayStatePublish(ctx context.Context) error {
 	return err
 }
 
+const markUnnamedGatewaySealedEnvelopes = `-- name: MarkUnnamedGatewaySealedEnvelopes :execrows
+UPDATE gateway_sealed_envelopes e SET unnamed_at = now()
+WHERE e.unnamed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gateway_state_revision_envelopes l
+                  WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash)
+`
+
+// Retention step 1: an envelope that no stored revision names gets the time it was first seen so.
+func (q *Queries) MarkUnnamedGatewaySealedEnvelopes(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, markUnnamedGatewaySealedEnvelopes)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const notifyGatewayStateRevision = `-- name: NotifyGatewayStateRevision :exec
 SELECT pg_notify('koinon_gateway_state', $1::text)
 `
@@ -347,6 +506,22 @@ SELECT pg_notify('koinon_gateway_state', $1::text)
 func (q *Queries) NotifyGatewayStateRevision(ctx context.Context, payload string) error {
 	_, err := q.db.Exec(ctx, notifyGatewayStateRevision, payload)
 	return err
+}
+
+const pruneGatewaySealedEnvelopes = `-- name: PruneGatewaySealedEnvelopes :execrows
+DELETE FROM gateway_sealed_envelopes e
+WHERE e.unnamed_at < now() - make_interval(secs => $1::int)
+  AND NOT EXISTS (SELECT 1 FROM gateway_state_revision_envelopes l
+                  WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash)
+`
+
+// Retention step 3: an envelope that was unnamed for @grace_seconds goes.
+func (q *Queries) PruneGatewaySealedEnvelopes(ctx context.Context, graceSeconds int32) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneGatewaySealedEnvelopes, graceSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const pruneGatewayStateCopies = `-- name: PruneGatewayStateCopies :execrows

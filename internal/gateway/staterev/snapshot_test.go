@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
@@ -40,6 +41,11 @@ var (
 )
 
 // richState has something in every field of State.
+// testOrgID is the org of the sealed credentials of richState, and testEnvelope the bytes that both name.
+const testOrgID = "0b9f1a2c-1111-4c2d-8e3f-0000000000a1"
+
+var testEnvelope = fakeEnvelope(testKeyID, "test")
+
 func richState() gateway.State {
 	var s gateway.State
 	// Fixed keys, so two calls build equal States.
@@ -87,8 +93,8 @@ func richState() gateway.State {
 		},
 	}
 	s.EgressCredentials = []route.Credential{
-		{Name: "org/zeta/agent/gamma/codehost", Org: "zeta", Agent: "gamma", File: "/keys/forgev2-z", Scheme: route.SchemeBearer},
-		{Name: "org/acme/agent/alpha/codehost", Org: "acme", Agent: "alpha", File: "/keys/forgev2-a", Scheme: route.SchemeBasic, User: "x-access-token"},
+		{Name: "org/zeta/agent/gamma/codehost", Org: "zeta", Agent: "gamma", OrgID: testOrgID, ID: "forge-gamma", Hash: forgecredfile.Hash(testEnvelope), Scheme: route.SchemeBearer},
+		{Name: "org/acme/agent/alpha/codehost", Org: "acme", Agent: "alpha", OrgID: testOrgID, ID: "forge-alpha", Hash: forgecredfile.Hash(testEnvelope), Scheme: route.SchemeBasic, User: "x-access-token"},
 	}
 	s.EgressActors = []gateway.EgressActor{
 		{Atespace: "ws-zeta", Name: "ka-zeta-0a1b2c3d", UID: "uid-z", Org: "zeta", Agent: "gamma"},
@@ -153,7 +159,7 @@ var _ = Describe("Snapshot", func() {
 	It("differs when an egress credential changes", func() {
 		a := richState()
 		b := richState()
-		b.EgressCredentials[1].File = "/keys/forgev2-b"
+		b.EgressCredentials[1].Hash = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		Expect(proto.Equal(staterev.Snapshot(a), staterev.Snapshot(b))).To(BeFalse())
 	})
 
@@ -249,13 +255,15 @@ var _ = Describe("secret material", func() {
 		"EgressRoutes[].Deny", "EgressRoutes[].Host", "EgressRoutes[].HostPattern", "EgressRoutes[].Methods[]", "EgressRoutes[].Name",
 		"EgressRoutes[].Org", "EgressRoutes[].PathPrefixes[]", "EgressRoutes[].Paths[]", "EgressRoutes[].Port",
 		"EgressRoutes[].QueryKeys[]", "EgressRoutes[].QueryValues{}", "EgressRoutes[].QueryValues{}~key",
-		// The egress credentials (#1086 part C), reviewed 2026-11-24. File is the path of a sealed
-		// envelope that only the gateway key opens; the other fields name and scope it.
-		"EgressCredentials[].Agent", "EgressCredentials[].File", "EgressCredentials[].Name",
+		// The egress credentials (#1086 part C), reviewed 2026-11-24. The credential is a sealed
+		// envelope that only the gateway key opens, named by ID and hash; the other fields scope it.
+		"EgressCredentials[].Agent", "EgressCredentials[].Name",
 		"EgressCredentials[].Org", "EgressCredentials[].Scheme", "EgressCredentials[].User",
 		// The ID and the hash of the sealed credential (#1610 slice 1c), reviewed 2026-12-02: the name that a
 		// fault of the acknowledgement uses, and "sha256:<hex>" of the envelope bytes. Never a value.
 		"EgressCredentials[].ID", "EgressCredentials[].Hash",
+		// The org ID of the sealed credential (slice 1d of #1610), reviewed 2026-12-03: a UUID, never a value.
+		"EgressCredentials[].OrgID",
 		// The Substrate actors (issue #1386), reviewed 2026-11-26: the actor identity and the org, agent and
 		// run it works for. Names and UIDs only, no token.
 		"EgressActors[].Agent", "EgressActors[].Atespace", "EgressActors[].Name", "EgressActors[].Org",

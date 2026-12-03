@@ -4,18 +4,21 @@ package egress_test
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/forgecredfile"
+	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
+
+// held is the envelope store of a spec.
+type held map[route.SealedRef][]byte
+
+func (h held) Envelope(r route.SealedRef) ([]byte, bool) { b, ok := h[r]; return b, ok }
 
 var _ = Describe("SealedCredentials", func() {
 	const (
@@ -26,92 +29,110 @@ var _ = Describe("SealedCredentials", func() {
 	)
 	var (
 		gk       *secretstore.RecipientKey
-		dir      string
+		store    held
 		failures []string
 	)
-	uuid := func(s string) pgtype.UUID {
-		var u pgtype.UUID
-		Expect(u.Scan(s)).To(Succeed())
-		return u
-	}
-	// write seals plain for (bindOrg, bindAgent) and stores it under the name of (nameOrg, nameAgent).
-	write := func(to *secretstore.RecipientKey, bindOrg, bindAgent, nameOrg, nameAgent, plain string) string {
+	// seal seals plain for (bindOrg, bindAgent) and returns the envelope and the ref that names it for
+	// (nameOrg, nameAgent).
+	seal := func(to *secretstore.RecipientKey, bindOrg, bindAgent, nameOrg, nameAgent, plain string) (route.SealedRef, []byte) {
 		env, err := secretstore.SealV2(to.Public(), forgecredfile.Binding(bindOrg, bindAgent), []byte(plain))
 		Expect(err).NotTo(HaveOccurred())
 		b, err := json.Marshal(env)
 		Expect(err).NotTo(HaveOccurred())
-		p := filepath.Join(dir, forgecredfile.SealedName(uuid(nameOrg), uuid(nameAgent), "scope", b))
-		Expect(os.WriteFile(p, b, 0o600)).To(Succeed())
-		return p
+		ref := route.SealedRef{OrgID: nameOrg, ID: forgecredfile.IDPrefix + nameAgent, Hash: forgecredfile.Hash(b)}
+		return ref, b
 	}
-	open := func(file, credAgent string) (string, error) {
-		s := egress.SealedCredentials{Keys: secretstore.NewRecipientKeyring(gk), OnOpenFailure: func(r string) { failures = append(failures, r) }}
-		return s.Open(route.Credential{Name: "c", Org: "acme", Agent: credAgent, File: file, Scheme: route.SchemeBasic, User: "x-access-token"})
+	open := func(ref route.SealedRef, b []byte, credAgent string) (string, error) {
+		if b != nil {
+			store[ref] = b
+		}
+		s := egress.SealedCredentials{Keys: secretstore.NewRecipientKeyring(gk), Envelopes: store, OnOpenFailure: func(r string) { failures = append(failures, r) }}
+		return s.Open(route.Credential{Name: "c", Org: "acme", Agent: credAgent, OrgID: ref.OrgID, ID: ref.ID, Hash: ref.Hash, Scheme: route.SchemeBasic, User: "x-access-token"})
 	}
 
 	BeforeEach(func() {
 		var err error
 		gk, err = secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
 		Expect(err).NotTo(HaveOccurred())
-		dir = GinkgoT().TempDir()
+		store = held{}
 		failures = nil
 	})
 
 	It("opens the envelope of the route's agent", func() {
-		v, err := open(write(gk, org, agent, org, agent, value+"\n"), agent)
+		ref, b := seal(gk, org, agent, org, agent, value+"\n")
+		v, err := open(ref, b, agent)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(v).To(Equal(value))
 		Expect(failures).To(BeEmpty())
 	})
 
-	It("refuses the file of another agent before it reads it", func() {
-		_, err := open(write(gk, org, agent, org, agent, value), other)
+	It("refuses the envelope of another agent before it reads it", func() {
+		ref, b := seal(gk, org, agent, org, agent, value)
+		_, err := open(ref, b, other)
 		var oe *egress.OpenError
 		Expect(err).To(BeAssignableToTypeOf(oe))
 		Expect(failures).To(Equal([]string{"format"}))
 	})
 
-	It("refuses an envelope renamed to another agent", func() {
-		_, err := open(write(gk, org, agent, org, other, value), other)
+	It("refuses an envelope named for another agent", func() {
+		ref, b := seal(gk, org, agent, org, other, value)
+		_, err := open(ref, b, other)
 		Expect(err).To(HaveOccurred())
 		Expect(failures).To(Equal([]string{"open"}))
+	})
+
+	It("refuses an envelope named for another org", func() {
+		ref, b := seal(gk, org, agent, other, agent, value)
+		_, err := open(ref, b, agent)
+		Expect(err).To(HaveOccurred())
+		Expect(failures).To(Equal([]string{"open"}))
+	})
+
+	It("refuses an envelope whose hash is not the one that was named", func() {
+		ref, _ := seal(gk, org, agent, org, agent, value)
+		_, b2 := seal(gk, org, agent, org, agent, value)
+		_, err := open(ref, b2, agent)
+		Expect(err).To(HaveOccurred())
+		Expect(failures).To(Equal([]string{egress.ReasonHashMismatch}))
 	})
 
 	It("refuses an envelope of another key", func() {
 		k2, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
 		Expect(err).NotTo(HaveOccurred())
-		_, err = open(write(k2, org, agent, org, agent, value), agent)
+		ref, b := seal(k2, org, agent, org, agent, value)
+		_, err = open(ref, b, agent)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).NotTo(ContainSubstring(value))
 		Expect(failures).To(Equal([]string{"unknown_key"}))
+		Expect(egress.FaultReasonOf(err)).To(Equal(gateway.FaultUnknownKey))
 	})
 
-	It("refuses a plaintext file", func() {
-		p := filepath.Join(dir, "forgev2-"+org+"-"+agent+"-0a1b2c3d-0a1b2c3d")
-		Expect(os.WriteFile(p, []byte(value), 0o600)).To(Succeed())
-		_, err := open(p, agent)
+	It("refuses a plaintext envelope", func() {
+		b := []byte(value)
+		ref := route.SealedRef{OrgID: org, ID: forgecredfile.IDPrefix + agent, Hash: forgecredfile.Hash(b)}
+		_, err := open(ref, b, agent)
 		Expect(err).To(HaveOccurred())
 		Expect(failures).To(Equal([]string{"format"}))
-	})
-
-	It("refuses a path that is relative or not clean", func() {
-		p := write(gk, org, agent, org, agent, value)
-		for _, bad := range []string{filepath.Base(p), filepath.Dir(p) + "/x/../" + filepath.Base(p)} {
-			_, err := open(bad, agent)
-			Expect(err).To(HaveOccurred(), bad)
-		}
-		Expect(failures).To(Equal([]string{"format", "format"}))
+		Expect(egress.FaultReasonOf(err)).To(Equal(gateway.FaultFormat))
 	})
 
 	It("refuses a value that cannot go in a header", func() {
-		_, err := open(write(gk, org, agent, org, agent, "koinon test\r\nX-Evil: 1"), agent)
+		ref, b := seal(gk, org, agent, org, agent, "koinon test\r\nX-Evil: 1")
+		_, err := open(ref, b, agent)
 		Expect(err).To(HaveOccurred())
 		Expect(failures).To(Equal([]string{"format"}))
 	})
 
+	It("refuses a credential that has not been fetched", func() {
+		ref := route.SealedRef{OrgID: org, ID: forgecredfile.IDPrefix + agent, Hash: forgecredfile.Hash([]byte("x"))}
+		_, err := open(ref, nil, agent)
+		Expect(err).To(MatchError(egress.ErrNotFetched))
+	})
+
 	It("refuses every credential with no keys", func() {
-		p := write(gk, org, agent, org, agent, value)
-		_, err := egress.SealedCredentials{}.Open(route.Credential{Agent: agent, File: p})
+		ref, b := seal(gk, org, agent, org, agent, value)
+		store[ref] = b
+		_, err := egress.SealedCredentials{Envelopes: store}.Open(route.Credential{Agent: agent, OrgID: org, ID: ref.ID, Hash: ref.Hash})
 		Expect(err).To(HaveOccurred())
 	})
 })

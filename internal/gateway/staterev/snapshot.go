@@ -90,8 +90,8 @@ func FromProto(u *gwv1.StateUpdate) gateway.State {
 	}
 	for _, c := range u.GetEgress().GetCredentials() {
 		s.EgressCredentials = append(s.EgressCredentials, route.Credential{
-			Name: c.GetName(), Org: c.GetOrg(), Agent: c.GetAgent(), File: c.GetFile(), Scheme: c.GetScheme(), User: c.GetUser(),
-			ID: c.GetCredentialId(), Hash: c.GetHash(),
+			Name: c.GetName(), Org: c.GetOrg(), Agent: c.GetAgent(), Scheme: c.GetScheme(), User: c.GetUser(),
+			OrgID: c.GetOrgId(), ID: c.GetCredentialId(), Hash: c.GetHash(),
 		})
 	}
 	for _, a := range u.GetEgress().GetActors() {
@@ -121,8 +121,8 @@ func egressToProto(e gateway.EgressState) *gwv1.EgressState {
 	slices.SortFunc(out.Routes, func(a, b *gwv1.EgressRoute) int { return cmp.Compare(a.GetName(), b.GetName()) })
 	for _, c := range e.EgressCredentials {
 		out.Credentials = append(out.Credentials, &gwv1.EgressCredential{
-			Name: c.Name, Org: c.Org, Agent: c.Agent, File: c.File, Scheme: c.Scheme, User: c.User,
-			CredentialId: c.ID, Hash: c.Hash,
+			Name: c.Name, Org: c.Org, Agent: c.Agent, Scheme: c.Scheme, User: c.User,
+			OrgId: c.OrgID, CredentialId: c.ID, Hash: c.Hash,
 		})
 	}
 	slices.SortFunc(out.Credentials, func(a, b *gwv1.EgressCredential) int { return cmp.Compare(a.GetName(), b.GetName()) })

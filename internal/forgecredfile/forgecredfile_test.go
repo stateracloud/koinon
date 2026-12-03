@@ -24,51 +24,37 @@ func uuid(s string) pgtype.UUID {
 	return u
 }
 
-var _ = Describe("forge credential file names", func() {
+var _ = Describe("forge credential IDs", func() {
 	org := "0b9f1a2c-1111-4c2d-8e3f-000000000001"
 	agent := "0b9f1a2c-2222-4c2d-8e3f-000000000002"
 
-	It("round-trips the org ID and the agent ID", func() {
-		name := forgecredfile.SealedName(uuid(org), uuid(agent), "conn\x00repo", []byte(`{"format":"v2"}`))
-		Expect(forgecredfile.IsSealed(name)).To(BeTrue())
-		o, a, ok := forgecredfile.ParseSealed(name)
+	It("round-trips the agent ID", func() {
+		id := forgecredfile.ID(uuid(agent))
+		Expect(id).To(Equal("forge-" + agent))
+		got, ok := forgecredfile.ParseID(id)
 		Expect(ok).To(BeTrue())
-		Expect(o).To(Equal(org))
-		Expect(a).To(Equal(agent))
+		Expect(got).To(Equal(agent))
 	})
 
-	It("changes the name when the envelope changes, and keeps the family of the scope", func() {
-		a := forgecredfile.SealedName(uuid(org), uuid(agent), "s", []byte("a"))
-		b := forgecredfile.SealedName(uuid(org), uuid(agent), "s", []byte("b"))
-		Expect(a).NotTo(Equal(b))
-		fa, ok := forgecredfile.FamilyOf(a)
-		Expect(ok).To(BeTrue())
-		Expect(fa).To(Equal(forgecredfile.Family(uuid(org), uuid(agent), "s")))
-		Expect(b).To(HavePrefix(fa))
-	})
-
-	It("puts a token of another scope in another family", func() {
-		a := forgecredfile.SealedName(uuid(org), uuid(agent), "github.com:443", []byte("a"))
-		fa, _ := forgecredfile.FamilyOf(a)
-		Expect(forgecredfile.SealedName(uuid(org), uuid(agent), "gitea.example.test:443", []byte("a"))).NotTo(HavePrefix(fa))
-		_, ok := forgecredfile.FamilyOf("mcpv2-x")
-		Expect(ok).To(BeFalse())
-	})
-
-	DescribeTable("refuses other names",
-		func(name string) {
-			_, _, ok := forgecredfile.ParseSealed(name)
+	DescribeTable("refuses other IDs",
+		func(id string) {
+			_, ok := forgecredfile.ParseID(id)
 			Expect(ok).To(BeFalse())
 		},
-		Entry("an MCP file", "mcpv2-"+org+"-"+agent+"-0a1b2c3d-0a1b2c3d"),
-		Entry("no digest", "forgev2-"+org+"-"+agent),
-		Entry("no scope tag", "forgev2-"+org+"-"+agent+"-0a1b2c3d"),
-		Entry("a digest that is not hex", "forgev2-"+org+"-"+agent+"-0a1b2c3d-0a1b2c3G"),
-		Entry("a scope tag that is not hex", "forgev2-"+org+"-"+agent+"-0a1b2c3G-0a1b2c3d"),
-		Entry("no dash between the tags", "forgev2-"+org+"-"+agent+"-0a1b2c3d00a1b2c3d"),
-		Entry("an ID that is not a UUID", "forgev2-"+org+"-"+"zzzzzzzz-2222-4c2d-8e3f-000000000002"+"-0a1b2c3d-0a1b2c3d"),
-		Entry("a path", "../forgev2-"+org+"-"+agent+"-0a1b2c3d-0a1b2c3d"),
+		Entry("an MCP ID", "mcp-"+agent),
+		Entry("no agent", "forge-"),
+		Entry("not a UUID", "forge-zzzzzzzz-2222-4c2d-8e3f-000000000002"),
+		Entry("a UUID in capitals", "forge-0B9F1A2C-2222-4C2D-8E3F-000000000002"),
+		Entry("a path", "../forge-"+agent),
+		Entry("a suffix", "forge-"+agent+"-1"),
 	)
+
+	It("names an envelope by the hash of its bytes", func() {
+		a := forgecredfile.Hash([]byte("a"))
+		Expect(a).To(MatchRegexp(`^sha256:[0-9a-f]{64}$`))
+		Expect(forgecredfile.Hash([]byte("b"))).NotTo(Equal(a))
+		Expect(forgecredfile.Hash([]byte("a"))).To(Equal(a))
+	})
 
 	It("binds the token to its org and agent", func() {
 		Expect(forgecredfile.Binding(org, agent)).To(Equal(secretstore.Binding{
