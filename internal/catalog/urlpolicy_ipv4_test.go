@@ -18,11 +18,7 @@ import (
 // 100.64/10, multicast, and the cloud metadata addresses. The host is read as the WHATWG URL
 // standard reads it (#1054): a numeric last label is an IPv4 address in any short form, and a number
 // too large for its form is no address at all. Every expected value below is a literal.
-// The IPv4 ranges the URL policy refuses are those in the URLPolicy doc comment: loopback 127/8,
-// 0/8, link-local 169.254/16, RFC 1918 (10/8, 172.16/12, 192.168/16), shared address space
-// 100.64/10, multicast, and the cloud metadata addresses. The host is read as the WHATWG URL
-// standard reads it (#1054): a numeric last label is an IPv4 address in any short form, and a number
-// too large for its form is no address at all. Every expected value below is a literal.
+
 func ipv4Policy() catalog.URLPolicy {
 	return catalog.URLPolicy{
 		Namespace: "koinon",
@@ -142,8 +138,8 @@ func TestURLPolicyShortFormOverLimit(t *testing.T) {
 	checkHosts(t, cases, "not a valid IP address")
 }
 
-// TestURLPolicyShortFormLargestDenied reads the largest number of each form as the address it names.
-func TestURLPolicyShortFormLargestDenied(t *testing.T) {
+// TestURLPolicyShortFormDenied reads the largest number of each form as the address it names.
+func TestURLPolicyShortFormDenied(t *testing.T) {
 	cases := []hostCase{
 		{"two numbers, 127.16777215 is 127.255.255.255", "127.16777215"},
 		{"three numbers, 10.255.65535 is 10.255.255.255", "10.255.65535"},
