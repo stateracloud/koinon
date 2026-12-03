@@ -25,7 +25,7 @@ rules today:
 | --- | --- |
 | Pull request | Required. Merge method: merge commit only (squash and rebase are off). |
 | Review threads | Every review thread must be resolved. |
-| Approvals | 0 in general. One approval from the `maintainers` team for a change to `.github/**`. GitHub does not count the author, so the other maintainer approves. |
+| Approvals | 0 in general. One approval from the `maintainers` team for a change to `.github/**`. GitHub does not count the author. The other maintainer does not review, so the practice is the `.github/**` admin route below ([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 6). A new push dismisses an approval (the ruleset dismisses stale reviews on push). |
 | Required checks | The list in [`hack/ci-required.txt`](hack/ci-required.txt). Strict "up to date" is off: the merge queue tests on main's tip. |
 | Merge queue | On. Merge method `MERGE`, all entries green (`ALLGREEN`), up to 5 entries built and 1 merged at a time, 60 minutes check timeout. |
 | Force-push, deletion | Blocked. |
@@ -33,10 +33,10 @@ rules today:
 
 `hack/ci-required.txt` is the source of truth for the required checks; the ruleset mirrors it. A
 change to the list and the matching ruleset change go together. `hack/ci-required-test.sh --ruleset`
-shows the difference between the file and the live ruleset. Change the ruleset only from a
-maintainer's own session with `gh api` or the settings page, after you save a copy of the old ruleset.
-Never change it from a pull request. The first setup is in
-[docs/dev/work-claims-setup.md](docs/dev/work-claims-setup.md#5-ruleset-main).
+shows the difference between the file and the live ruleset. Change the ruleset only by hand, as
+a repository admin, with `gh api` or the settings page, after you save a copy of the old ruleset.
+Never change it from a pull request. The owner step is in
+[ADR 0105](docs/adr/0105-merge-queue-route.md#owner-step-the-ruleset).
 
 ## Required checks and a red check
 
@@ -46,8 +46,8 @@ Never change it from a pull request. The first setup is in
 - `harnesses` runs only in the merge queue and on `main`. On a pull request it reports a skip.
 - A draft pull request runs no CI. Its green is not evidence. Mark it ready to run CI
   ([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 7).
-- A red required check stops the merge. Do not re-run a red check until it goes green by chance. Find
-  the cause first. An advisory check (listed `advisory` in `hack/ci-required.txt`) informs only.
+- A red required check stops the merge. Do not re-run a red check to get a green result by
+  chance. Find the cause first. An advisory check (listed `advisory` in `hack/ci-required.txt`) informs only.
 - A red `main`: fix forward within 2 hours, or revert the merge. A maintainer other than the author may
   revert. Do not cut a release from a red commit
   ([docs/dev/releasing.md](docs/dev/releasing.md#stand-ins-for-owner-only-steps)).
@@ -56,7 +56,9 @@ Never change it from a pull request. The first setup is in
 
 The merge queue is the one route to `main` ([ADR 0105](docs/adr/0105-merge-queue-route.md)). The
 queue builds main's tip plus the pull request, runs every required check on that commit and merges
-only that commit. The queue's kind e2e (`quickstart`) is the only e2e proof.
+only that commit. The queue runs the kind e2e (`quickstart`) only when the entry is e2e-relevant or
+has the `e2e` label. It is the only e2e proof ([ADR 0105](docs/adr/0105-merge-queue-route.md)
+decisions 1 to 3).
 
 ### The normal route
 
@@ -80,27 +82,42 @@ only that commit. The queue's kind e2e (`quickstart`) is the only e2e proof.
 ### The `.github/**` route
 
 A workflow file runs from the pull request, so a change to `.github/**` keeps the approval of the
-`maintainers` team. When the other maintainer approves, use the normal route. When no other
-maintainer can approve, an organization admin merges with admin rights
-(`gh pr merge <PR> --admin --merge`). This skips the queue, so these conditions apply (fail closed):
+`maintainers` team. An organization admin merges with `gh pr merge <PR> --admin --merge`
+(`hack/pr-merge.sh --admin` does these steps). This skips the queue, so these conditions apply (fail
+closed):
 
 - The pull request changes at least one path under `.github/`. Use the queue for all other changes.
 - The required checks are green on the head, and every review thread is resolved.
 - If the change needs the e2e (the base branch's `hack/needs-e2e.sh` says yes, or cannot say), the
   head needs a green `quickstart` of its own. Add the `e2e` label to run it.
 - If the change has real harness inputs (not only CI plumbing), the head needs a real `harnesses`
-  success. A pull request cannot get one, so split it: the harness change goes through the queue.
+  success. To test this by hand, run `CI_CHANGES_IGNORE_PLUMBING=1 hack/ci-changes.sh` from the base
+  branch on the changed files (the `hack/pr-merge.sh` header gives the usage). A pull request cannot
+  get a real `harnesses` success, so split it: the harness change goes through the queue.
 
-`hack/pr-merge.sh --admin` checks these conditions. This route is temporary. Its exit condition is a
+If you are not an organization admin, get an approval from the `maintainers` team and use the normal
+route. `hack/pr-merge.sh --admin` checks these conditions. This route is temporary. Its exit condition is a
 pinned required workflow ([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 6).
 
 ### Break glass
 
 Break glass is only for a queue that cannot merge anything (GitHub's queue or the hosted runners are
 down, or every entry fails for a cause outside the pull request). It is never for "slow" or "flaky".
-The project lead approves it. Merge with admin rights, then open an issue with the `break-glass`
-label that records the SHA, the reason, the approver and the checks that did not run.
-`hack/pr-merge.sh --break-glass "<reason>" --approved-at <time>` does both steps.
+The project lead approves it. Merge with admin rights (`gh pr merge <PR> --admin --merge`), then open
+an issue with the `break-glass` label that records the SHA, the reason, the approver and the checks
+that did not run. `hack/pr-merge.sh --break-glass "<reason>" --approved-at <time>` does both steps.
+When the runners are down, a required check cannot pass. That failure is a recorded warning in the
+pull request comment and the issue, not a stop. A closed or draft pull request still stops the merge
+([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 5).
+
+### Who can use the admin routes
+
+Today only the project lead is an organization admin (issue #853 tracks a second one). When no
+organization admin is available:
+
+- `.github/**` change: get an approval from the `maintainers` team and use the queue.
+- Break glass: wait for the project lead.
+- Final release tag: release an `-rc` tag only.
 
 ### Checks after the merge
 
@@ -123,7 +140,9 @@ A release is a Git tag. The full procedure is
    `vX.Y.Z` for a final release.
 3. The `release` workflow runs. Its `gate` job (`hack/release-gate.sh`) refuses the release unless:
    the tag is a SemVer release tag; the commit is on `main`; every required check of the tagged
-   commit's `hack/ci-required.txt` is green on the commit or on its merge queue build; the kind
+   commit's `hack/ci-required.txt` is green on the commit or on its merge queue build, or, for a check
+   that runs only on pull requests, on the merged pull request's head (for an admin merge, the gate
+   reads the commit's own push run; [docs/dev/releasing.md](docs/dev/releasing.md) step 3); the kind
    `quickstart` succeeded on the commit; and the tag's own restore drill passed. A final tag allows no
    known gap in the drill. The gate fails closed when it cannot read a result.
 4. Check that every job succeeded. Read the draft release notes and add the "Upgrading from vX.Y"
@@ -132,9 +151,9 @@ A release is a Git tag. The full procedure is
 
 Who may tag (tag rulesets on `refs/tags/v*`):
 
-- A repository admin creates an `-rc` tag.
-- Only an organization admin creates a final `vX.Y.Z` tag.
-- Nobody updates or deletes a release tag.
+- A repository admin creates an `-rc` tag (`release tags: admins create`).
+- Only an organization admin creates a final `vX.Y.Z` tag (`release tags: final only by org admin`).
+- Nobody updates or deletes a release tag (`release tags: immutable`).
 
 The steps that only one person can do today, and their stand-ins, are in
 [docs/dev/releasing.md](docs/dev/releasing.md#stand-ins-for-owner-only-steps).

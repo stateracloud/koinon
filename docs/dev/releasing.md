@@ -301,16 +301,19 @@ steps wait for the project lead. Adding one is the fix and is tracked in #853. T
 ## What protects release tags
 
 The workflow's gate checks that the tagged commit is on `main`, but anyone who can push a tag can
-start a release from a commit on a branch that was merged later, or move a tag afterwards. Two tag
+start a release from a commit on a branch that was merged later, or move a tag afterwards. Three tag
 rulesets on `refs/tags/v*` close that (repository settings, added 2026-10-26; not created by the
 repository's code):
 
 | Ruleset | Blocks | Bypass |
 | --- | --- | --- |
 | `release tags: admins create` | creating a matching tag | repository admins |
+| `release tags: final only by org admin` | creating a matching tag that is not an `-rc` tag (`v*-rc.*` excluded) | organization admins |
 | `release tags: immutable` | updating or deleting a matching tag | none |
 
-They are separate because a ruleset's bypass covers all of its rules: one ruleset with an admin
+A repository admin can create an `-rc` tag. Only an organization admin can create a final tag,
+because that tag must pass both creation rulesets. They are separate because a ruleset's bypass
+covers all of its rules: one ruleset with an admin
 bypass would let admins move or delete a published tag. To fix a bad tag, cut the next `rc.N`; only
 disabling the `immutable` ruleset in the repository settings lets anyone move or delete one.
 
