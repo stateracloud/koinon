@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Epic
+description: One release goal or one Track outcome, over several weeks (maintainers; ADR 0133).
+type: Epic
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A human creates and approves an Epic. An agent may propose one: it stays in Backlog until a human sets it to
+        Ready. An Epic is never claimable and does not carry `agent-ok`. Its Features and leaves are sub-issues.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: The outcome when the Epic is done, and the milestone or Track it serves.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in and what is out.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: The Epic is done when all its children are closed and the human accepts the result.
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Bug report
 description: Something in Koinon does not work as documented.
-labels: ["type:bug"]
+type: Bug
 body:
   - type: markdown
     attributes:
@@ -30,6 +30,15 @@ body:
         1. Install with ...
         2. Run ...
         3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: The checks that show the bug is fixed. A maintainer can write them if you are not sure.
+      placeholder: |
+        - [ ] ...
     validations:
       required: true
   - type: input
