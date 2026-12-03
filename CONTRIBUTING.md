@@ -120,6 +120,7 @@ snapshot apt with retries, a licences stage and a non-root user.
   bypass. Merge with a merge commit (keeps stacked pull requests intact); squash and rebase merges
   are off. CODEOWNERS requests the other maintainer's review; approval is required on
   `.github/**` only (CODEOWNERS).
+- How maintainers merge, release and keep `main` protected: [MAINTAINING.md](MAINTAINING.md).
 - A pull request names the issue it closes with `Closes #N`. A maintainer's agent claims the issue
   first with `hack/claim.sh take N`, so no other lane starts on it; the claim ends when the pull
   request merges, or with `hack/claim.sh release N` (or `release-pr <PR>` after a close without a merge)

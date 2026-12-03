@@ -2,7 +2,7 @@
 
 Instructions for coding agents working on Koinon. Humans: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Maintainers only:** claims, lanes, shipping, the merge queue, the lab and releases:
+**Maintainers only:** merge and release rules: [MAINTAINING.md](MAINTAINING.md); claims, lanes, shipping and the lab:
 [docs/maintainers/agent-workflow.md](docs/maintainers/agent-workflow.md). A contribution needs none of it.
 
 ## Hard rules
