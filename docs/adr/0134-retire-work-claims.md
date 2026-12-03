@@ -43,7 +43,7 @@ and a holder `<login>#<lane>`. The maintainer audited the claims on 2026-12-03. 
   conflict. The lock stops two lanes of one human from taking one issue. But one session of the
   maintainer already starts all lanes, so that session can keep the list itself.
 
-Other projects solve "who works on this" without a distributed lock (Prior art, below). Most of the
+Most projects decide who works on an issue without a lock that a server enforces (Prior art, below). Most of the
 systems below have one coordinator that assigns the work. Projects with outside contributors use the
 assignee, a comment or a pull request, and a time limit that a human applies.
 

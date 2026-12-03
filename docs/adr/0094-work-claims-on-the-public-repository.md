@@ -93,6 +93,8 @@ Do not copy the machinery, and stop building our own copy of the merge queue.
 
 ## Decision
 
+_(Changed by [0134](0134-retire-work-claims.md): claims retire, and the claim ref is no longer a lock; see 0134 decision 2 for what runs until the code pull requests.)_
+
 The claim ref of ADR 0082 decision 1 stays the one lock: `claim/<issue>`, created by compare-and-set,
 fast-forwarded, never deleted. The agent lease, the heartbeat, `beat --mine`, takeover, lanes and the
 session cap are unchanged. What changes is who can create a claim, what the check enforces, which

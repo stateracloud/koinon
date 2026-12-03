@@ -133,7 +133,7 @@ claim ref could be deleted by hand.
     older than the ADR 0079 cooldown), held as secrets of an Environment limited to main; each job
     asks for the narrowest token permissions. Jobs skip with a notice while the secrets are absent.
     _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): claims write no Project fields, so the App is not needed for claims; the updater is retired, see decision 8.)_
-    _(Changed by [0134](0134-retire-work-claims.md): claims retire, so no claim job writes to GitHub and the App is not needed; the updater is retired, see decision 8.)_
+    _(Changed by [0134](0134-retire-work-claims.md): claims retire, so the App is not needed; the updater is retired (see decision 8).)_
 11. **People.** `@ovirandunu` stays admin with full trust in the repository. He gets no access to
     procoduck's secret store, model budget or private test infrastructure; he uses his own setup for those. Both humans'
     agents may push `-rc` tags on a green main; final `vX.Y.Z` tags stay procoduck's.
@@ -230,12 +230,16 @@ each in its own worktree, could therefore work only one issue at a time. The cap
 
 ## Amendment: human cap raised to eight (2026-11-02, procoduck)
 
+_(Changed by [0134](0134-retire-work-claims.md): claims retire, so there is no human cap; see 0134 decision 2 for what runs until the code pull requests.)_
+
 The human cap of decision 5 is now **8** (it was 4). One human runs several local lanes plus a cloud
 lane at once, and four claims was the bottleneck. The default of `KOINON_CLAIM_HUMAN_CAP` in
 `hack/claim.sh` changes from 4 to 8; the variable still overrides it. The session cap (one claim per
 session and lane) is unchanged, as is everything else in decision 5 and the lanes amendment.
 
 ## Amendment: amended by ADR 0094 (2026-11-05, procoduck)
+
+_(Changed by [0134](0134-retire-work-claims.md): claims retire; see 0134 decision 2 for what runs until the code pull requests.)_
 
 The repository is public since 2026-11-05. [ADR 0094](0094-work-claims-on-the-public-repository.md)
 keeps decision 1 (the claim ref is the lock), the agent lease, takeover, lanes and the caps, and
@@ -258,6 +262,8 @@ changes the rest as follows. Where the two differ, 0094 wins.
   hold.
 
 ## Amendment: no pull_request_target (2026-11-09, procoduck, #463)
+
+_(Changed by [0134](0134-retire-work-claims.md): `claims.yml` and the `claim` check retire. Until the code pull request removes them, `claims.yml` still runs: its `release` job only updates old refs, and the `claim` job is not required and its result is information only. Nobody writes a new claim ref.)_
 
 GitHub blocks `pull_request_target` by default for public repositories: a scheduled brownout began
 2026-11-09 (further windows on 2026-11-16), and the block is permanent from 2026-12-02. During a
