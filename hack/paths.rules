@@ -331,7 +331,6 @@ script-skip - hack/claim_test.sh
 script-skip - hack/migrate-lint.sh
 # Needs a UTF-8 locale with its own collation: CI generates en_US.UTF-8 in a separate step first.
 script-skip - hack/harness-tag-test.sh
-script-skip - hack/flavor-tag-test.sh # the earlier name, an alias link, kept until #610 step 4
 # Fail on a Mac with the sandbox's /private/tmp paths or its git setup; they run on Linux in CI.
 script-skip - hack/wt-test.sh
 script-skip - hack/wt-install-test.sh
@@ -408,8 +407,6 @@ e2e-forced - ^hack/ko-(base-lib|config)\.sh$
 # The base images of those ko builds (the one source, #1579). Forced, not needed: hack/ is ignored, so a change of
 # this file alone (a Dependabot digest bump) must still select the e2e.
 e2e-forced - ^hack/base-images/Dockerfile$
-# The earlier names, alias links the workflows still call until they use the new names (#610).
-e2e-forced - ^hack/flavor-(tag|base)\.sh$
 # The kind, ko and helm versions e2e-kind.yml installs (old issue 565), the filter that loads them
 # into the workflow's environment, and the downloader it uses (#431).
 e2e-forced - ^hack/versions\.env$
