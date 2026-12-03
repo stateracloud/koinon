@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Feature request
 description: Suggest a change or a new capability.
-type: Feature
+labels: ["type:feature"]
 body:
   - type: textarea
     id: problem
@@ -15,15 +15,6 @@ body:
     id: proposal
     attributes:
       label: Proposed change
-    validations:
-      required: true
-  - type: textarea
-    id: acceptance
-    attributes:
-      label: Acceptance criteria
-      description: How we can see that the capability works. A maintainer approves the scope before work starts.
-      placeholder: |
-        - [ ] ...
     validations:
       required: true
   - type: textarea
