@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+)
+
+// hasE2E is `jq -e 'index("e2e")'` on a JSON text: an array with the element "e2e", or a string that
+// contains it. Anything else, or text that does not parse, is false.
+func hasE2E(text string) bool {
+	dec := json.NewDecoder(strings.NewReader(text))
+	var last any
+	n := 0
+	for {
+		var v any
+		err := dec.Decode(&v)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return false
+		}
+		last, n = v, n+1
+	}
+	if n == 0 {
+		return false
+	}
+	switch v := last.(type) {
+	case []any:
+		for _, e := range v {
+			if s, ok := e.(string); ok && s == "e2e" {
+				return true
+			}
+		}
+	case string:
+		return strings.Contains(v, "e2e")
+	}
+	return false
+}
+
+var queueRef = regexp.MustCompile(`/pr-([0-9]+)-[0-9a-f]+$`)
+
+// e2eDecide is hack/e2e-decide.sh: should the kind e2e run for this event? Prints needed=true|false
+// (also to $GITHUB_OUTPUT) and a hint for the step summary.
+func (a *app) e2eDecide() int {
+	event := a.env("EVENT")
+	if event == "" {
+		a.eprintln("e2e-decide: EVENT: EVENT")
+		return 1
+	}
+	gh := a.env("GH")
+	if gh == "" {
+		gh = "gh"
+	}
+	labels := a.env("LABELS")
+	if labels == "" {
+		labels = "[]"
+	}
+	repo, pr := a.env("GH_REPO"), a.env("PR")
+	ghOut := func(args ...string) (string, error) {
+		b, err := a.r.run(cmd{name: gh, args: args})
+		return chomp(b), err
+	}
+	// As under `set -e`, a write to $GITHUB_STEP_SUMMARY or $GITHUB_OUTPUT that fails ends the run
+	// with exit 1, and nothing after it is printed.
+	var werr error
+	emit := func(needed bool) int {
+		if werr != nil {
+			return 1
+		}
+		a.printf("needed=%t\n", needed)
+		if f := a.env("GITHUB_OUTPUT"); f != "" {
+			if err := appendFile(f, fmt.Sprintf("needed=%t\n", needed)); err != nil {
+				a.eprintln("e2e-decide:", err)
+				return 1
+			}
+		}
+		return 0
+	}
+	summary := func(s string) {
+		if werr != nil {
+			return
+		}
+		if f := a.env("GITHUB_STEP_SUMMARY"); f != "" {
+			if werr = appendFile(f, "## Kind e2e\n\n"+s+"\n"); werr != nil {
+				a.eprintln("e2e-decide:", werr)
+				return
+			}
+		}
+		a.println(s)
+	}
+	warn := func(s string) { a.println("::warning::" + s) }
+	// rule runs the e2e rule: NEEDS_E2E (a script path) when set, else in this process.
+	rule := func(args ...string) (int, string) {
+		if s := a.env("NEEDS_E2E"); s != "" {
+			b, err := a.r.run(cmd{name: s, args: args, combined: true})
+			return exitCode(err), chomp(b)
+		}
+		res := a.e2eRule(args)
+		return res.code, res.text
+	}
+
+	switch event {
+	case "pull_request":
+		// A pull request runs the kind e2e only with the `e2e` label (ADR 0105, #572); the merge queue is
+		// the only merge evidence. The labels are the event's plus the PR's current ones (old issue 468).
+		labelled := hasE2E(labels)
+		if !labelled {
+			live := "[]"
+			if pr != "" && repo != "" {
+				if out, err := ghOut("api", "repos/"+repo+"/issues/"+pr+"/labels", "--jq", "[.[].name]"); err == nil {
+					live = out
+				}
+			}
+			labelled = hasE2E(live)
+		}
+		if labelled {
+			summary("Runs (advisory): the pull request has the `e2e` label.")
+			return emit(true)
+		}
+		summary("Does not run: a pull request runs the kind e2e only with the `e2e` label. The merge queue runs it on every e2e-relevant entry and is the merge evidence.")
+		return emit(false)
+	case "merge_group":
+		m := queueRef.FindStringSubmatch(a.env("QUEUE_REF"))
+		if m == nil {
+			warn(fmt.Sprintf("cannot read a pull request number from the queue ref '%s'; running the e2e to be safe", a.env("QUEUE_REF")))
+			return emit(true)
+		}
+		queued := `["e2e"]` // a read that fails runs the e2e (fail closed)
+		if repo != "" {
+			if out, err := ghOut("api", "repos/"+repo+"/issues/"+m[1]+"/labels", "--jq", "[.[].name]"); err == nil {
+				queued = out
+			}
+		}
+		if hasE2E(queued) {
+			summary(fmt.Sprintf("Runs: pull request #%s has the `e2e` label (or its labels could not be read).", m[1]))
+			return emit(true)
+		}
+		mg := a.env("MG_BASE")
+		if mg == "" {
+			warn("no merge group base sha; running the e2e to be safe")
+			return emit(true)
+		}
+		forced, text := rule("--forced-only", mg)
+		switch {
+		case forced == 0:
+			summary("Runs: this merge queue entry changes the e2e's own files.\n\n" + text)
+			return emit(true)
+		case forced >= 2:
+			warn(fmt.Sprintf("needs-e2e.sh exited %d; running the e2e to be safe", forced))
+			return emit(true)
+		}
+		rc, text := rule(mg)
+		switch rc {
+		case 1:
+			summary("Does not run: nothing in this merge queue entry needs the kind e2e.")
+			return emit(false)
+		case 0:
+			summary("Runs: this merge queue entry is e2e-relevant per hack/needs-e2e.sh:\n\n" + text)
+			return emit(true)
+		}
+		warn(fmt.Sprintf("needs-e2e.sh exited %d; running the e2e to be safe", rc))
+		return emit(true)
+	case "workflow_dispatch":
+		return emit(true)
+	case "schedule":
+		summary("Runs: the nightly run always runs, to catch drift nothing in the tree explains.")
+		return emit(true)
+	case "push":
+		// A queue merge puts on main the tree the queue's quickstart already tested (#444, ADR 0102).
+		if push := a.env("PUSH_SHA"); push != "" && repo != "" {
+			tree, _ := ghOut("api", "repos/"+repo+"/git/commits/"+push, "--jq", ".tree.sha")
+			if tree != "" {
+				list, _ := ghOut("run", "list", "--workflow", "e2e-kind.yml", "--event", "merge_group", "--status", "success", "--limit", "20",
+					"--json", "databaseId,headSha", "--jq", `.[] | "\(.databaseId) \(.headSha)"`)
+				for _, l := range lines(list) {
+					f := strings.Fields(l)
+					if len(f) == 0 {
+						continue
+					}
+					id, sha := f[0], strings.Join(f[1:], " ")
+					if t, _ := ghOut("api", "repos/"+repo+"/git/commits/"+sha, "--jq", ".tree.sha"); t != tree {
+						continue
+					}
+					jobs, _ := ghOut("api", "repos/"+repo+"/actions/runs/"+id+"/jobs?per_page=100",
+						"--jq", `.jobs[] | select(.name == "quickstart" and .conclusion == "success") | .id`)
+					if jobs != "" {
+						summary(fmt.Sprintf("Does not run: the merge queue's e2e run %s passed on a commit with this commit's tree (%s).", id, prefix(tree, 12)))
+						return emit(false)
+					}
+				}
+			}
+		}
+		covered, _ := ghOut("run", "list", "--workflow", "e2e-kind.yml", "--branch", "main", "--status", "success", "--limit", "30",
+			"--json", "headSha,event", "--jq", `[.[] | select(.event == "push" or .event == "schedule")][0].headSha // empty`)
+		if covered == "" {
+			summary("Runs: no green e2e run on main to compare with.")
+			return emit(true)
+		}
+		rc, text := rule(covered)
+		switch rc {
+		case 0:
+			summary(fmt.Sprintf("Runs: changes since the last green e2e on main (%s):\n\n%s", prefix(covered, 12), text))
+			return emit(true)
+		case 1:
+			summary(fmt.Sprintf("Does not run: nothing e2e-relevant changed since the last green e2e on main (%s).", prefix(covered, 12)))
+			return emit(false)
+		}
+		warn(fmt.Sprintf("needs-e2e.sh exited %d; running the e2e to be safe", rc))
+		return emit(true)
+	}
+	a.eprintf("e2e-decide: unexpected event %s; running the e2e\n", event)
+	return emit(true)
+}
+
+func prefix(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// appendFile appends s to the file, as `>>` does.
+func appendFile(name, s string) error {
+	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644) //nolint:gosec // $GITHUB_OUTPUT and the step summary are runner files, as `>>` makes them
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(s); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
