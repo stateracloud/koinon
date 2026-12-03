@@ -16,7 +16,9 @@ assigns your human; the assignee is only a mirror of the claim ref.
   `gh project item-add 1 --owner stateracloud --url <issue url>`. A new issue goes to Backlog.
 - **Who sets Ready** ([ADR 0133](../adr/0133-work-items-and-board-rules.md)): a human creates and
   approves an Epic or a Feature, and a human setting it to Ready is the approval. An agent may propose
-  one as a Backlog issue. Under an approved parent (Status Ready or later), an agent may create, edit,
+  one as a Backlog issue. A parent is approved when its issue timeline shows a project status change
+  event to Ready by a human actor, not a bot or a workflow; the Status alone is not the test. Under an
+  approved parent, an agent may create, edit,
   label, link, set the fields of and set Ready on a leaf (Task, Bug, Chore, Spike) that meets the
   Definition of Ready (ADR 0133 decision 6). Other writes that change the board (close an item you did
   not create, change a milestone, archive) need your human's approval. Create a milestone only when a

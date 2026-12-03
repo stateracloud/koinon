@@ -48,9 +48,11 @@ its claims; the default lane is `main`.
 3. Push `<type>/<N>-<slug>` and open a draft PR with `Closes #N` (the board's built-in workflow moves
    the issue to In Progress). New work you discover becomes a Backlog issue; do not start it.
 4. Finish: mark the PR ready, set the issue to In Review (ADR 0133), and merge it (see
-   [Merging](#merging)). The merge releases the claim
-   (`claims.yml`); a PR closed without a merge needs `hack/claim.sh release-pr <PR>`. Never delete a
-   claim branch.
+   [Merging](#merging)). Set In Review before any `hack/ship.sh --auto-merge` or `hack/pr-merge.sh`
+   call, so that the merge queue cannot start first. The merge releases the claim
+   (`claims.yml`); a PR closed without a merge needs `hack/claim.sh release-pr <PR>`. When a PR
+   closes without a merge, set its issue back to Ready (a leaf under an approved parent), so that the
+   issue can be picked again. Never delete a claim branch.
 5. Stop early: `hack/claim.sh release <N> --note "<state, branch, next step>"` (keep the branch and
    draft PR), or `hack/claim.sh block <N> <M>` when another issue blocks it. Exit 3 means the claim
    is not yours (another lane: `--lane L`, or `--force` for your own other lane; another human: ask

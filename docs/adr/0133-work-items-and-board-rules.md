@@ -71,11 +71,16 @@ What the repository did with the board on that date:
    labels retire on open issues: an open issue has an issue type and no `type:` label. Closed issues keep their
    labels.
 3. **A human approves an Epic or a Feature.** A human creates an Epic or a Feature. An agent may propose one: it
-   files the issue with Status Backlog. A human who sets an Epic or a Feature to Ready approves it. This is the only
-   approval mark: there is no other field or label for it. An agent never sets Ready on an Epic or a Feature.
-4. **An agent works on leaves under an approved parent.** An approved parent is an Epic or a Feature with Status
-   Ready or a later Status. Under an approved parent, an agent may do these writes without a question: create a
-   leaf, edit it, label it, set its board fields, link it (parent, "blocked by") and set it to Ready. All other
+   files the issue with Status Backlog. A human who sets an Epic or a Feature to Ready approves it. The approval
+   mark is the event in which a human sets Ready on the Epic or the Feature. The issue timeline records this
+   project status change event with its actor. There is no other field or label for approval. An agent never sets
+   Ready on an Epic or a Feature. A pull request never closes an Epic or a Feature with a closing keyword: they
+   close when their children close. Thus the built-in workflow for linked pull requests does not move them.
+4. **An agent works on leaves under an approved parent.** An approved parent is an Epic or a Feature that has the
+   approval mark of decision 3. Before an agent treats a parent as approved, it checks that the event exists and
+   that its actor is a human, not a bot or a workflow. The Status alone is not the test. An approved parent stays
+   approved when it moves to In Progress or a later Status. Under an approved parent, an agent may do these writes
+   without a question: create a leaf, edit it, label it, set its board fields, link it (parent, "blocked by") and set it to Ready. All other
    writes that change the board need the approval of a human. Examples: close an item that the agent did not create,
    move an item to another milestone, re-parent an Epic or a Feature, archive items. A leaf without a parent is
    approved by a human, as before. This replaces the rule "only humans move items to Ready" of
