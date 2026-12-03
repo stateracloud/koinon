@@ -7,7 +7,7 @@
 # main session, so the GitHub-to-Slack relay hook starts a model turn only on news. The logic is Go:
 # hack/cmd/relayclass (ADR 0118), a main-module tool that `go tool` runs, so its exit code passes
 # through (0 a verdict on stdout, 2 usage or read error). How the hook calls it:
-# docs/maintainers/hooks.md, "The relay classifier".
+# docs/maintainers/lane.md, "The relay classifier".
 #
 # Usage: hack/relay-classify.sh [--repo OWNER/REPO] [--since RFC3339] [--required FILE] <PR number | comment URL>
 # Prints one of: STOP, question, red required check, READY at <sha>, draft, nothing new.
