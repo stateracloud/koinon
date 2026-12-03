@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests hack/e2e-docker.sh without a real Docker or e2e: `docker` is a shim on PATH that records its
-# calls and fakes the e2e run. The lock, the stale-cluster removal, the commit that is tested and the
+# calls and fakes the e2e run. The lock, the stale-cluster removal, the docker run flags and the
 # exit status are exercised. It also checks that the toolchain image pins what the workflows pin.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -85,6 +85,8 @@ rc=0
 KOINON_E2E_FORCE_MKDIR_LOCK=1 hack/e2e-docker.sh --out "$tmp/out5" >"$tmp/log5" 2>&1 || rc=$?
 check "the directory lock made the run wait" has 'waiting for the e2e lock' "$tmp/log5"
 check "the run ran after the owner went away" test "$rc" -eq 0
+check "timings copied on success" test -f "$tmp/out5/quickstart-timings.md"
+check "docker run uses host networking" has 'run .*--network host' "$FAKE_LOG"
 check "the directory lock is released" test ! -d "$tmp/lock.d"
 
 # 7. No mode flags exist: any other option is refused, exit 2. A plain run is the local e2e.
