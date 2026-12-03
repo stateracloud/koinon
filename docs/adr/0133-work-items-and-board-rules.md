@@ -24,7 +24,7 @@ these properties (read-only `gh` and GraphQL calls):
 
 - 1845 items: 1274 issues and 571 pull requests. 99 items were open. 1737 items were Done, and no item was
   archived. No auto-archive rule was on.
-- 1194 items came from `stateracloud/koinon`, 649 from `stateracloud/koinon-private` (that repository is archived)
+- 1194 items came from `stateracloud/koinon`, 649 from the old private repository (it is archived)
   and 2 from `stateracloud/koinon-docs`.
 - Fields: Status (Backlog, Ready, In Progress, In Review, Done), Stage, Lane and Priority (P0 to P3). Stage, Lane and
   Priority were not set on about 77% of the open items.
@@ -118,7 +118,7 @@ What the repository did with the board on that date:
     After this ADR merges, as writes that a human approves:
     1. Set the issue type of each open issue from its `type:` label (`type:refactor` becomes Chore), then remove the
        label.
-    2. Archive the board items from `stateracloud/koinon-private` (the repository is archived).
+    2. Archive the board items from the old private repository (it is archived).
 
 ## Alternatives considered
 
