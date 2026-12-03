@@ -14,15 +14,24 @@ any more, so step 7 is now a retirement list.
 
 - Status options, in order: **Backlog, Ready, In Progress, In Review, Done**. Today: Todo, In
   Progress, Done. Migrate: rename **Todo to Backlog** (existing items keep their value), then add
-  **Ready** and **In Review**. Only humans move items to Ready.
+  **Ready** and **In Review**. Who sets Ready: [ADR 0133](../adr/0133-work-items-and-board-rules.md)
+  (a human on an Epic or a Feature; an agent on a leaf under an approved parent).
 - New single-select field **Priority** with options **P0, P1, P2, P3**.
 - The **Stage** field (was Phase) orders the work; milestones are the release gate and `claim.sh next`
   reads the milestone only.
-- The **Lane** field (was Component) is shown in `next` but is not a lock. See
+- The **Track** field (was Lane, before that Component) is shown in `next` but is not a lock. Rename
+  the field Lane to Track (ADR 0133); `next` reads Lane while the board has no Track. See
   [triage labels](../agents/triage-labels.md).
+- Organization issue types: create **Epic**, **Chore** and **Spike** (Task, Bug and Feature exist).
 - Built-in workflows: item closed -> Done; pull request merged -> Done; pull request linked to issue
-  -> In Progress. Nothing sets In Review (no built-in trigger; ADR 0104 "Board Status").
-- `claim.sh next` reads the project: `gh auth refresh -s project` once (read access is enough).
+  -> In Progress. Auto-archive: `is:pr is:merged` and `is:issue is:closed updated:<@today-1m`. No
+  built-in trigger sets In Review: the agent sets it when it marks the pull request ready for review
+  (ADR 0133 decision 5).
+- Views: group Lanes by Track and Stages by Stage, filter Blocked with `is:blocked`, and add a
+  Hierarchy view.
+- `claim.sh next` reads the project: `gh auth refresh -s project` once. An agent that sets Ready or In
+  Review needs a token with write access to the project (`project` scope); `GITHUB_TOKEN` cannot write
+  an organization project.
 
 ## 2. Labels
 

@@ -2347,7 +2347,8 @@
       "0094",
       "0103",
       "0104",
-      "0105"
+      "0105",
+      "0133"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2722,7 +2723,8 @@
     "related_by": [
       "0103",
       "0104",
-      "0111"
+      "0111",
+      "0133"
     ]
   },
   {
@@ -3007,7 +3009,9 @@
       "0082",
       "0094"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0133"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -3054,7 +3058,8 @@
     "related_by": [
       "0108",
       "0109",
-      "0111"
+      "0111",
+      "0133"
     ]
   },
   {
@@ -3844,6 +3849,32 @@
     "relates": [
       "0119",
       "0120"
+    ],
+    "related_by": []
+  },
+  {
+    "number": "0133",
+    "file": "0133-work-items-and-board-rules.md",
+    "title": "Work items and board rules",
+    "status": "proposed",
+    "date": "2026-12-03",
+    "area": "engineering-process",
+    "tags": [
+      "claims",
+      "github",
+      "roadmap",
+      "tooling"
+    ],
+    "amends": [
+      "0082",
+      "0104"
+    ],
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [],
+    "relates": [
+      "0094",
+      "0105"
     ],
     "related_by": []
   }

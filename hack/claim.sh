@@ -157,7 +157,8 @@ JQ_PR_CLOSERS='[.[].data.repository.pullRequests.nodes[]
 # JQ_NEXT: the pickable items of the board pages (slurped), by priority (P0..P3, anything else last),
 # then age. Args: $repo, $ms, $label, $held (issue numbers with a held claim), $prs (issue numbers an
 # open pull request closes), $human. In Progress and In Review count as Ready when nothing holds the
-# issue: no script moves the board back on a release.
+# issue: no script moves the board back on a release. The column c is the field Track, or Lane on a
+# board that has no Track yet (ADR 0133 renames Lane to Track).
 # shellcheck disable=SC2016
 JQ_NEXT='def rank: ({"P0":0,"P1":1,"P2":2,"P3":3}[.] // 9);
   [.[].data.organization.projectV2.items.nodes[]
@@ -168,7 +169,7 @@ JQ_NEXT='def rank: ({"P0":0,"P1":1,"P2":2,"P3":3}[.] // 9);
   | select($label == "" or ([.content.labels.nodes[].name] | index($label)))
   | select(.content.number as $n | ($held | index($n) | not) and ($prs | index($n) | not))
   | select([(.content.assignees.nodes // [])[].login | ascii_downcase] | all(. == ($human | ascii_downcase)))
-  | {n: .content.number, p: (.priority.name // ""), c: (.lane.name // ""), t: .content.title, at: .content.createdAt}]
+  | {n: .content.number, p: (.priority.name // ""), c: (.track.name // .lane.name // ""), t: .content.title, at: .content.createdAt}]
   | sort_by([(.p | rank), .at])'
 
 # held_of CLAIMS_JSON LOGIN [LANE] [EXCEPT_JSON] -> "#N" for each held claim of LOGIN (in LANE when
@@ -365,6 +366,7 @@ cmd_next() {
       items(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{
         status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         priority:fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}}
+        track:fieldValueByName(name:"Track"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         lane:fieldValueByName(name:"Lane"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         content{... on Issue{number title state createdAt repository{nameWithOwner} milestone{title}
           labels(first:50){nodes{name}} assignees(first:10){nodes{login}}}}}}}}}' |

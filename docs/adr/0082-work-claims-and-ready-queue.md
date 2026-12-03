@@ -7,7 +7,7 @@ relates: ["0038", "0046", "0079"]
 ---
 # 0082. Work claims and the ready queue: a claim branch is the lock, the board is the queue
 
-- Status: Accepted; amended by [0094](0094-work-claims-on-the-public-repository.md) (2026-11-05) and [0104](0104-work-claims-reduced-to-the-lock.md) (2026-11-09: no lease, heartbeat, sweeper, takeover or board mirror; holder `<login>#<lane>`); decision 8 (the updater) retired by [0094](0094-work-claims-on-the-public-repository.md) (amendment of 2026-11-10) and the merge route set by [0105](0105-merge-queue-route.md); decision 9 (approval on sensitive paths) amended by [0103](0103-recorded-review-verdict-check.md), which is itself deprecated (2026-11-11, #546: the check is removed), so only the CODEOWNERS approval on `.github/**` remains ([0105](0105-merge-queue-route.md))
+- Status: Accepted; amended by [0094](0094-work-claims-on-the-public-repository.md) (2026-11-05) and [0104](0104-work-claims-reduced-to-the-lock.md) (2026-11-09: no lease, heartbeat, sweeper, takeover or board mirror; holder `<login>#<lane>`); decision 4 (who sets Ready) amended by [0133](0133-work-items-and-board-rules.md); decision 8 (the updater) retired by [0094](0094-work-claims-on-the-public-repository.md) (amendment of 2026-11-10) and the merge route set by [0105](0105-merge-queue-route.md); decision 9 (approval on sensitive paths) amended by [0103](0103-recorded-review-verdict-check.md), which is itself deprecated (2026-11-11, #546: the check is removed), so only the CODEOWNERS approval on `.github/**` remains ([0105](0105-merge-queue-route.md))
 - Date: 2026-10-30
 - Area: engineering-process
 - Tags: claims, ci, github
@@ -61,6 +61,7 @@ claim ref could be deleted by hand.
    P3. Label `agent-ok`. `claim.sh next` lists only issues that are Ready, `agent-ok`, in the
    current milestone, have no open native "blocked by" (`issues/{n}/dependencies/blocked_by`) and
    no claim, sorted by Priority then age. Only humans move items to Ready.
+   _(Changed by [0133](0133-work-items-and-board-rules.md): a human sets Ready on an Epic or a Feature, and that approves it; an agent may set Ready on a leaf (Task, Bug, Chore, Spike) under an approved parent. The Status order, Priority and `agent-ok` stay.)_
 5. **WIP caps.** One claim per session; eight per human (held, unexpired claim refs whose `human`
    matches; it was four until the 2026-11-02 amendment). Several issues can be taken as one unit (`take N M`) for one pull request that closes
    them all; it is all or nothing. There are **no exclusive lanes**: a Component is not a lock. procoduck puts the

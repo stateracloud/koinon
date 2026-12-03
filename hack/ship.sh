@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Ships the current feature branch: commit (signed off, checked identity), blob check, merge
-# origin/main, gitleaks, push, pull request, board, ready, auto-merge. One line per step.
+# origin/main, gitleaks, push, pull request, ready, auto-merge. One line per step. It does not add the pull
+# request to the project board: the issue is the board item (ADR 0133).
 #
-# Maintainer script (hack/README.md): the board and the CodeRabbit request need the upstream project's
-# rights. From a fork the commit, checks, push and pull request work; when the scripts act on the fork
-# (a clone without an `upstream` remote, or KOINON_REPO=<fork>) the board step is skipped (no board).
+# Maintainer script (hack/README.md): the CodeRabbit request needs the upstream project's rights. From a
+# fork the commit, checks, push and pull request work; when the scripts act on the fork (a clone without
+# an `upstream` remote, or KOINON_REPO=<fork>) the CodeRabbit request is skipped.
 #
 #   hack/ship.sh [--message-file F | -m SUBJECT] [--pr-title T --pr-body FILE] [--draft] [--ready]
 #                [--e2e] [--auto-merge] [--hold] [--admin] [--no-issue] [--dry-run]
@@ -29,7 +30,7 @@
 # hack/git-identities.allowed (hack/git-identity-check.sh commit, before anything is committed). Environment:
 #   KOINON_COMMIT_FOOTER        text appended to the commit message (attribution lines)
 #   KOINON_SHIP_MAX_BLOB_MIB    blob size limit in MiB (default 5)
-#   KOINON_REPO, KOINON_BOARD, KOINON_BOARD_OWNER  the repository and project board (hack/repo-lib.sh)
+#   KOINON_REPO                 the repository (hack/repo-lib.sh)
 #
 # origin/main is merged into the branch only when it conflicts (git merge-tree, needs git 2.38; AGENTS.md: merge on a
 # conflict, never otherwise). A branch that is behind and merges clean is pushed as it is; the merge queue tests it on
@@ -40,7 +41,7 @@
 # --auto-merge hands the pull request to hack/pr-merge.sh (it waits for the checks, then enqueues).
 #
 # Steps: commit ok <sha> | blobs ok | up to date with origin/main | behind origin/main, no conflict: not merged |
-#        merged origin/main | gitleaks ok (N commits) | pushed <branch> | PR #N <url> | board ok|none | ready |
+#        merged origin/main | gitleaks ok (N commits) | pushed <branch> | PR #N <url> | ready |
 #        auto-merge handed to pr-merge.sh
 # Exit: 0 ok, 1 a gate failed (named on stderr), 2 usage, 4 merge conflict (or unmerged paths before a commit).
 # The gitleaks gate is never skipped and nothing is ever force-pushed.
@@ -105,8 +106,7 @@ gh_ask() {
 cd "$(git rev-parse --show-toplevel)"
 branch=$(git symbolic-ref --short -q HEAD) || fail "detached HEAD; check out a feature branch"
 [[ $branch != main && $branch != master ]] || fail "refusing to ship from $branch; use a feature branch"
-# The board and the upstream come from the checkout (hack/repo-lib.sh); a bad value fails here, before the push.
-board=$(koinon_board) || fail "cannot work out the project board (hack/repo-lib.sh)"
+# The upstream comes from the checkout (hack/repo-lib.sh); a bad value fails here, before the push.
 up=$(koinon_upstream) || fail "cannot read the upstream repository (hack/repo-lib.sh)"
 # A branch is <type>/<N>-<slug> (the claim and the PR hang off N), or <type>/<slug> with --no-issue for
 # work without an issue. A stray name, such as the one a broken test helper once checked out in
@@ -300,7 +300,7 @@ fi
 pr_url=""
 if [[ -n $pr_title || $ready == 1 || $auto == 1 ]]; then
 	if [[ $dry == 1 ]]; then
-		say "dry-run: would create or update the PR${pr_title:+ \"$pr_title\"}$([[ $draft == 1 ]] && echo ' (draft)'), add it to the board"
+		say "dry-run: would create or update the PR${pr_title:+ \"$pr_title\"}$([[ $draft == 1 ]] && echo ' (draft)')"
 		[[ $ready == 1 ]] && say "dry-run: would mark ready, then post @coderabbitai review once per head ($up only)"
 		[[ $auto == 1 ]] && say "dry-run: would hand the pull request to hack/pr-merge.sh"
 	else
@@ -317,14 +317,6 @@ if [[ -n $pr_title || $ready == 1 || $auto == 1 ]]; then
 		fi
 		[[ -n $pr_url ]] || fail "no open pull request for $branch (pass --pr-title and --pr-body)"
 		say "PR #${pr_url##*/} $pr_url"
-		if [[ -z $board ]]; then
-			say "board none"
-		elif gh project item-add "${board#* }" --owner "${board%% *}" --url "$pr_url" >/dev/null 2>&1; then
-			say "board ok"
-		else
-			echo "ship: warning: could not add $pr_url to the board" >&2
-			say "board warn"
-		fi
 		if [[ $ready == 1 && $ready_done != 1 ]]; then
 			gh pr ready "$pr_url" >/dev/null || fail "gh pr ready failed"
 			say "ready"

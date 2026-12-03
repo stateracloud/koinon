@@ -52,8 +52,8 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
 
 ## Picking up work
 
-- Work on an issue your human names, or a Ready issue labelled `agent-ok`; never start any other. Only humans move
-  issues to Ready.
+- Work on an issue your human names, or a Ready issue labelled `agent-ok`; never start any other. Who may set Ready,
+  and the other board rules: [ADR 0133](docs/adr/0133-work-items-and-board-rules.md).
 - Outside contributors do not claim: say on the issue that you are working on it. Maintainers' agents claim first:
   [claims and lanes](docs/maintainers/agent-workflow.md#picking-up-work); a lane agent follows [the lane
   procedure](docs/maintainers/lane.md).

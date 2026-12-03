@@ -10,8 +10,18 @@ assigns your human; the assignee is only a mirror of the claim ref.
 
 - **Before you file**: search open and closed issues first. Fold similar findings into one issue; do not file micro issues.
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line
-  bodies. Then add it to the board: `gh project item-add 1 --owner stateracloud --url <issue url>`.
-  A new issue goes to Backlog; only a human moves it to Ready.
+  bodies. Give it the body that its issue form in `.github/ISSUE_TEMPLATE/` asks for, then set its
+  issue type: `gh api -X PATCH repos/stateracloud/koinon/issues/<n> -f type=<Epic|Feature|Task|Bug|Chore|Spike>`.
+  The board adds a new issue itself (auto-add); add one that is missing with
+  `gh project item-add 1 --owner stateracloud --url <issue url>`. A new issue goes to Backlog.
+- **Who sets Ready** ([ADR 0133](../adr/0133-work-items-and-board-rules.md)): a human creates and
+  approves an Epic or a Feature, and a human setting it to Ready is the approval. An agent may propose
+  one as a Backlog issue. Under an approved parent (Status Ready or later), an agent may create, edit,
+  label, link, set the fields of and set Ready on a leaf (Task, Bug, Chore, Spike) that meets the
+  Definition of Ready (ADR 0133 decision 6). Other writes that change the board (close an item you did
+  not create, change a milestone, archive) need your human's approval. Create a milestone only when a
+  human asks.
+- **In Review**: when you mark a pull request ready for review, set its issue to In Review.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
   To find work to pick up, use `hack/claim.sh next` instead: it applies the Ready queue, the
@@ -22,7 +32,7 @@ assigns your human; the assignee is only a mirror of the claim ref.
   Without sub-issues, put `Part of #<parent>` at the top of the child body.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **Type and board fields**: the `type:` labels are the only issue type (the built-in Type is not used); the board fields are Stage and Lane (`docs/agents/triage-labels.md`).
+- **Type and board fields**: the GitHub issue type is the level of an issue; open issues carry no `type:` label. Sub-issues hold the hierarchy and "blocked by" holds blocking. The board fields are Stage, Track and Priority (`docs/agents/triage-labels.md`). Pull requests are not board items: the Linked pull requests field shows them on the issue.
 - **Close**: `gh issue close <number> --comment "..."`. Usually a PR with `Closes #<number>` closes it.
 
 ## Pull requests as a triage surface
