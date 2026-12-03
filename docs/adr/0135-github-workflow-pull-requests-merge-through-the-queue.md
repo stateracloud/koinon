@@ -16,7 +16,7 @@ relates: ["0111"]
   the split rule of its amendment of 2026-11-11 (#572); [0102](0102-merge-queue-runs-the-kind-e2e.md) decision 3
   and its amendment of 2026-11-10
 - Relates to: [0111](0111-ci-requirements.md) (the merge queue build is the only e2e proof)
-- Verification: the probes of 2026-12-03 (section "Verification"); acceptance waits for D2 and D3 to be live
+- Verification: the probes of 2026-12-03 (section "Verification"). Acceptance waits for the facts listed there.
 
 ## Context
 
@@ -26,8 +26,8 @@ approval. The review exists because a pull request's own workflow files run on `
 `merge_group`. Without it, a pull request could edit a workflow to drop or fake a check.
 
 Koinon has one maintainer, and agents push with the maintainer's identity. GitHub does not let an author
-approve their own pull request. Therefore nobody can approve a `.github/**` pull request. ADR 0105 decision 6
-merges such a pull request with `hack/pr-merge.sh --admin` "(interim)".
+approve their own pull request. Therefore nobody can approve the maintainer's or an agent's `.github/**` pull
+request. ADR 0105 decision 6 merges such a pull request with `hack/pr-merge.sh --admin` "(interim)".
 
 An `--admin` merge skips the queue. The queue build is the only e2e proof (ADR 0105 decision 2, ADR 0111
 "Stages"). So the admin route needs proofs of its own, and each proof added a rule:
@@ -58,31 +58,49 @@ probes of 2026-12-03 changed the design (section "Verification"):
 hold.**
 
 1. **Every pull request merges through the merge queue, `.github/**` pull requests included.** The only
-   exception is decision 5. The merge queue build stays the only e2e proof (ADR 0111; ADR 0105 decision 2 is
-   unchanged). A `.github/**` pull request gets the same required checks, kind e2e rule, `harnesses` run and
+   exception is decision 5. The merge queue build stays the only e2e proof (ADR 0111). ADR 0105 decision 2 is
+   unchanged. A `.github/**` pull request gets the same required checks, kind e2e rule, `harnesses` run and
    `flavors` run on the queue commit as every other pull request. No pull request must be split because it
    changes `.github/**` together with harness or flavor inputs.
 
-2. **Agents author pull requests as `procoduck-agents[bot]`, and the maintainer approves them.** The App
-   `procoduck-agents` is installed on every repository of the organization. It has write access to contents,
-   pull requests and issues, and read access to actions, checks and metadata. It is on no bypass list. The
-   `required_reviewers` entry on `.github/**` (team `maintainers`, 1 approval) stays, because the maintainer can
-   now satisfy it. A contributor's `.github/**` pull request needs the same approval.
+2. **Agents author pull requests as `procoduck-agents[bot]`, and the maintainer approves them.**
+   - The App `procoduck-agents` is installed on every repository of the organization. It has write access to
+     contents, pull requests and issues. It has read access to actions, checks and metadata. It is on no
+     bypass list.
+   - The required review applies only to the paths that can change what CI checks or who may approve:
+     `.github/workflows/**`, `.github/actions/**` and `CODEOWNERS`. It is a `required_reviewers` entry with team
+     `maintainers` and 1 approval. Other `.github` files (issue forms, the pull request template and so on)
+     need no approval. A contributor's pull request on these paths needs the same approval.
+   - The same path list is the target of a future organization ruleset.
+   - Agent sessions hold only the App token (`sc auth`), never a maintainer token. Only the maintainer, by
+     hand, approves a pull request or uses `--break-glass`.
+   - The missing workflows permission stops the App from pushing a workflow file, not from merging one. A
+     probe of 2026-12-03 showed this: the App merged a pull request by another author that changed a workflow.
+     The required review on the paths above, with the App on no bypass list, is the guard against an agent
+     merging a contributor's workflow change.
 
 3. **An organization ruleset requires the e2e gate's workflow, pinned to main.** The workflow is
-   `.github/workflows/e2e-kind.yml` of `stateracloud/koinon`, which produces `e2e result`. The rule runs main's
-   copy of the file, not the pull request's copy. So no pull request can drop or fake that check. This is the
-   pinned required workflow that ADR 0105 decision 6 planned as its exit.
+   `.github/workflows/e2e-kind.yml` of `stateracloud/koinon`, which produces `e2e result`. The ruleset targets
+   the repository `stateracloud/koinon`, branch `main`. The rule runs main's copy of the file, not the pull
+   request's copy. So a pull request cannot drop the check or replace its workflow. The e2e still runs the
+   pull request's code. This is the pinned required workflow that ADR 0105 decision 6 planned as its exit.
+   `stateracloud/koinon` shares its Actions access with the organization. Then the repositories of the
+   `stateracloud` organization can use its workflows, and repositories outside it cannot.
 
 4. **The App gets the workflows write permission only when decisions 2 and 3 are live.** Until then, an agent
-   cannot push a change to `.github/workflows/`. The maintainer pushes such a change.
+   cannot push a change to `.github/workflows/`. The maintainer pushes such a change. When decision 4 is live,
+   the maintainer's own workflow changes also go as App-authored pull requests. The maintainer approves them,
+   and the queue merges them.
 
 5. **`--admin` is only for the maintainer's own pull requests and for emergencies.** `hack/pr-merge.sh --admin`
-   goes; `gh pr merge --admin` runs only behind `hack/pr-merge.sh --break-glass`. The break-glass rule of ADR
+   goes. `gh pr merge --admin` runs only behind `hack/pr-merge.sh --break-glass`. The break-glass rule of ADR
    0105 decision 5 applies: the owner approves, and the script opens a `break-glass` issue. The rule-suites
    report lists every `--admin` merge as a bypass. The route guard opens an issue for a push to main that has
-   no queue run. With `pr-merge.sh --admin`, its PR-head e2e guard, its `flavors` guard and the split rule go.
-   Urgent merges keep `--jump` (ADR 0105 decision 5).
+   no queue run. Urgent merges keep `--jump` (ADR 0105 decision 5).
+   - Until decision 4 is live, the maintainer's own workflow pull request keeps the PR-head guards. It needs
+     a green e2e and a `flavors` proof on its head. Each `--break-glass` use for it opens the `break-glass`
+     issue, as expected.
+   - When decision 4 is live, the PR-head guards and the split rule go.
 
 ### Out of scope
 
@@ -100,17 +118,26 @@ Probes on 2026-12-03, in scratch repositories of the `stateracloud` organization
 
 - **Bypass and the queue.** A ruleset bypass actor tried to enqueue a pull request that had no approval. GitHub
   refused it: "At least 1 approving review is required". With auto-merge on, the pull request stayed `BLOCKED`.
-  Only `gh pr merge --admin` merged it. That merge went directly to the branch and skipped both the review and
+  Only `gh pr merge --admin` merged it. That merge went directly to the branch. It skipped both the review and
   the queue. Only the rule-suites API recorded it as a bypass.
 - **Required workflows.** A repository ruleset with the `workflows` rule failed with HTTP 422 on the Team
   plan. An organization ruleset with the same rule succeeded (HTTP 201). The source repository must first share
   its Actions access with the organization.
-- **Agent identity.** The App `procoduck-agents` exists with the permissions of decision 2 and no workflows
-  or administration permission. Pull requests that it authors can get the maintainer's approval.
+- **Agent identity.** The App `procoduck-agents` exists with the permissions of decision 2. It has no
+  workflows or administration permission. Pull requests that it authors can get the maintainer's approval.
+- **Merge without the workflows permission.** The App merged a pull request by another author that changed a
+  workflow.
 
-Acceptance needs two more facts: the organization ruleset of decision 3 is live, and one App pull request
-that changes `.github/**` gets the maintainer's approval and merges through the queue with every required
-check green.
+Acceptance needs these facts:
+
+- The organization ruleset of decision 3 is live.
+- The maintainer's token is out of the agents' reach on the Mac. `gh` and `git` run as the App through
+  `sc auth`.
+- One App pull request that changes `.github/**` gets the maintainer's approval. It merges through the queue
+  with every required check green.
+- A negative probe, as ADR 0105 decision 6 required. An App pull request edits `e2e-kind.yml`, or adds a job
+  named `e2e result` to `ci.yml`. The pinned rule still runs main's copy.
+- The pinned rule reports on `merge_group`, and the queue waits for it.
 
 ## Prior art
 
@@ -146,10 +173,10 @@ quotes.
   mixed pull request must be split. Not chosen.
 - **The ruleset bypass list satisfies the review.** The first draft of this ADR chose it. The probe showed that
   a bypass actor cannot enqueue an unapproved pull request. Not chosen.
-- **Drop the `.github/**` required review.** It is simpler. But then only the maintainer's attention stops a
-  pull request that edits a workflow to drop a check. Not chosen.
+- **Drop the required review on workflow paths.** It is simpler. But then nothing stops an agent from merging a
+  contributor's workflow change. Not chosen.
 - **A pinned required workflow on a repository ruleset.** The Team plan refuses the rule there (HTTP 422). Not
-  chosen; decision 3 uses an organization ruleset.
+  chosen. Decision 3 uses an organization ruleset.
 
 ## Consequences
 
@@ -157,12 +184,17 @@ quotes.
   changes as it proves every other change.
 - Positive: no PR-head e2e for a `.github/**` pull request, and no forced split. The `e2e` label stays an
   optional early signal.
-- Positive: a pull request cannot drop or fake `e2e result`, because main's copy of `e2e-kind.yml` produces it.
-- Negative: the maintainer approves each agent `.github/**` pull request by hand. _(inferred)_
-- Negative: the maintainer's own `.github/**` pull requests still skip the queue through `--break-glass`. The
-  push to main then runs every job (ADR 0105 decision 8). _(inferred)_
-- Follow-ups: the organization ruleset (decision 3), the App permission (decision 4), then the tooling and docs
-  pull request (Out of scope).
+- Positive: a pull request cannot drop the `e2e result` check or replace its workflow. The e2e still runs the
+  pull request's code.
+- Positive: issue forms and the pull request template need no approval. _(inferred)_
+- Negative: the missing workflows permission stops the App from pushing a workflow file, not from merging one.
+  The required review on the workflow paths, with the App on no bypass list, is the guard.
+- Negative: the maintainer approves each agent workflow pull request by hand. _(inferred)_
+- Negative: until decision 4 is live, the maintainer's own workflow pull requests skip the queue through
+  `--break-glass`. They keep the PR-head guards. The push to main then runs every job (ADR 0105 decision 8).
+  _(inferred)_
+- Follow-ups: the organization ruleset (decision 3), `sc auth` for agent sessions, the App permission (decision
+  4), then the tooling and docs pull request (Out of scope).
 
 ## Open questions
 
@@ -170,7 +202,7 @@ None. The probes of 2026-12-03 answered the open question of the first draft.
 
 ## Upstream verification
 
-See "Verification". The GitHub docs read in the research did not answer the bypass question; the probes did.
+See "Verification". The GitHub docs read in the research did not answer the bypass question. The probes did.
 
 ## Links
 
