@@ -317,6 +317,9 @@ type Reconciler struct {
 	// pass goroutine only).
 	forgeRevs map[string]int64
 	forgeRows map[agentKey]forgeRow
+	// forgeReadHook, when set (tests only), runs in recordForge between the read of the acks and the read of
+	// the fault lists.
+	forgeReadHook func()
 	// actorRevs maps each Substrate actor in the stored State to the first revision that held it
 	// (noteActors, issue #1386), under keyRevMu.
 	actorRevs map[gatewayplan.Actor]int64

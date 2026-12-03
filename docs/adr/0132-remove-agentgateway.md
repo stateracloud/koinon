@@ -175,7 +175,8 @@ installs that do not use Substrate. Two facts end that.
      not stored (`ErrEnvelopeMissing`), so no stored revision names a missing envelope.
    - **Retention.** An envelope stays while one of the kept revisions (100) names it and for 10 minutes after the
      last one is gone: retention sets `unnamed_at` when no revision names the row, clears it when one does again,
-     and deletes the row when it was unnamed for 600 s. In that time koinon-api still gives the envelope to a
+     and deletes the row when it was unnamed for 600 s. The envelope retention takes the publish lock, so it
+     never deletes an envelope that a publish links again at the same time. In that time koinon-api still gives the envelope to a
      copy, so a copy that read a revision just before its retention can fetch what it names. Every row was named
      when it was stored, so the grace never opens an envelope that no revision named. `gateway_recipient_key_in_use()` counts the table, so the
      key-admin Job never retires a key that a stored envelope still names.
@@ -186,14 +187,21 @@ installs that do not use Substrate. Two facts end that.
      the egress apply is not a half). The copy serves every other credential. A transient fault is fetched again
      every 2 s until it clears; a permanent fault is not fetched again, because the same bytes fail again. A
      credential with a fault is never served: its routes answer 503 `credential_unavailable`. The reasons are fixed
-     and no text of an envelope or a value is ever logged.
+     and no text of an envelope or a value is ever logged. The copy keeps the envelopes of the revision that it
+     applied while it fetches the next one, so a rotation does not break the routes that are still active. The
+     fault list of a `Report` describes the revision that the same `Report` acks: the copy switches the list when it
+     records the MCP half of the next revision as applied, and only then drops the envelopes that no revision names.
    - **The reconciler** (rule 1). `forgeFaults` reads the fault lists of the serving copies for the current seal of
      each agent. A transient fault keeps the credential "not served". A permanent fault seals the token again once
      (a new hash, so a new envelope and a new revision), and the run waits for the first revision that names it. If
      the fault returns for that seal, the reconciler records it and the run fails at once with the reason
      (`gateway_agent_forge.failure`), and it seals no third time. A new token or a new key starts over. A credential
-     that was already served when a later fault arrives stays served: the run has started, and the fault shows in
-     the metrics and the log of the copy.
+     that was already served stays served when a later transient fault arrives: the run has started, and the fault
+     shows in the metrics and the log of the copy. A later permanent fault seals the token again, as above. The new
+     seal is a new credential, so the row waits for the first revision that names it and is not served until the
+     copies ack that revision; new runs wait for it. A run that already started is not stopped.
+     The reconciler reads the acks before the fault lists: a copy stores its fault list and its ack in one `Report`
+     transaction, so a fault read after an ack always includes the list of the `Report` that stored that ack.
    - **Not done in 1d.** MCP credentials and provider keys still use files in `gateway-mcp-keys` and
      `gateway-providers`; they move in their own slices with the same RPC (a new `kind`).
 

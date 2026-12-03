@@ -67,6 +67,10 @@ func (r *Reconciler) WrapQueriesForTest(wrap func(store.DBTX) store.DBTX) {
 	r.q = store.New(wrap(r.db))
 }
 
+// SetForgeReadHookForTest makes recordForge call hook between its read of the acks and its read of the gateway
+// fault lists; nil removes it.
+func (r *Reconciler) SetForgeReadHookForTest(hook func()) { r.forgeReadHook = hook }
+
 // SetNowForTest replaces the clock of the reconciler.
 func (r *Reconciler) SetNowForTest(now func() time.Time) { r.cfg.Now = now }
 

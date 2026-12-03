@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -310,6 +311,45 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 			Expect(after.ServedAt.Valid).To(BeFalse(), "a transient fault keeps the credential not served")
 			Expect(after.Failure).To(BeEmpty(), "the run waits; it does not fail")
 			Expect(credOf(agent)).To(Equal([]route.Credential{c}), "no new seal for a transient fault")
+
+			fault(ctx, 2, row.StateRevision.Int64, c, "")
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(forgeRowOf(ctx, org, agent).ServedAt.Valid).To(BeTrue())
+		})
+
+		It("never marks a credential served when a copy reports its fault and acks it between the two reads", func(ctx SpecContext) {
+			keepCopyLive(copyID, "s1", true)
+			r := newReconciler(staticRecipient{pub: gk.Public()})
+			readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			syncCopy(ctx, copyID)
+			org, agent := readAgent(ctx)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			c := credOf(agent)[0]
+			row := forgeRowOf(ctx, org, agent)
+			Expect(row.ServedAt.Valid).To(BeFalse())
+
+			// One Report, as a copy sends it: the fault list of the revision and the ack of that revision, in one
+			// transaction. It commits while the pass reads the gateway state.
+			var once sync.Once
+			r.SetForgeReadHookForTest(func() {
+				once.Do(func() {
+					rev := row.StateRevision.Int64
+					_, _, err := staterev.Report(ctx, pool, staterev.ReportInput{
+						CopyID: copyID, ServesMCP: true, ServesModel: true,
+						Applied: map[gwv1.Half]int64{gwv1.Half_HALF_MCP: rev, gwv1.Half_HALF_MODEL: rev},
+						Faults: map[gwv1.Half]staterev.HalfFaults{gwv1.Half_HALF_MCP: {Generation: 1, Revision: rev, Faults: []gateway.CredentialFault{
+							{ID: c.ID, Hash: c.Hash, Reason: gateway.FaultFetchUnavailable},
+						}}},
+					})
+					Expect(err).NotTo(HaveOccurred())
+				})
+			})
+			DeferCleanup(func() { r.SetForgeReadHookForTest(nil) })
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(forgeRowOf(ctx, org, agent).ServedAt.Valid).To(BeFalse(), "the copy that acked reports a fault for the credential")
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(forgeRowOf(ctx, org, agent).ServedAt.Valid).To(BeFalse(), "the fault stays until the copy clears it")
 
 			fault(ctx, 2, row.StateRevision.Int64, c, "")
 			Expect(r.ReconcileAll(ctx)).To(Succeed())

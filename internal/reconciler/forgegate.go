@@ -257,14 +257,28 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 	if maxRev > 0 || len(refs) > 0 {
 		gate = r.newKeyGate(ctx, nil)
 	}
+	// The acks first, then the faults. A copy stores its fault list and its ack in one Report transaction, the
+	// list first, and its list describes the revision it acks (stateclient). So a fault read after an ack sees
+	// at least the list of the Report that stored the ack: a credential that the acking copy reported as faulty
+	// is never marked served. Read the other way round, a Report that commits between the two reads would add
+	// the ack and hide its fault.
+	acked := map[agentKey]bool{}
+	for k, row := range want {
+		if row.rev > 0 && !row.served {
+			r.phaseBegin(phaseForgeServed, k.agent.String())
+			acked[k] = gate.actorAckedRev(ctx, row.rev)
+		}
+	}
+	if r.forgeReadHook != nil {
+		r.forgeReadHook()
+	}
 	faulty := r.forgeFaults(ctx, gate, refs)
 	var errs []error
 	for k, row := range want {
 		if row.rev > 0 && !row.served {
 			id := k.agent.String()
-			r.phaseBegin(phaseForgeServed, id)
 			// Served: every serving copy acked the revision and none reports a fault for the credential.
-			row.served = gate.actorAckedRev(ctx, row.rev) && !faulty[k]
+			row.served = acked[k] && !faulty[k]
 			if row.served {
 				r.phaseEnd(phaseForgeServed, id, created[k], "agent", id, "revision", row.rev)
 			}
