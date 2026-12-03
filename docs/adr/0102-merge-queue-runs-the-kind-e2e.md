@@ -9,6 +9,7 @@ relates: ["0046"]
 # 0102. The merge queue runs the kind e2e on the queue commit
 
 - Status: Accepted (procoduck, 2026-11-09); decisions 2, 3 and 6 superseded in part by [0105](0105-merge-queue-route.md)
+- Amended by: [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md)
 - Date: 2026-11-09
 - Area: engineering-process
 - Tags: ci, e2e
@@ -38,6 +39,7 @@ could not merge because main moved during the run; each needed a full re-run on 
 3. **Flow.** An e2e-relevant PR is enqueued, not merged with `--admin`: an admin merge bypasses the
    queue and so the queue-commit run. `hack/pr-merge.sh --admin` warns in that case.
    _(Changed by [0105](0105-merge-queue-route.md): the queue is the only route; `--admin` is only for a pull request that changes a `.github/**` path, and an e2e-relevant one also needs a green `quickstart` on its head.)_
+   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): Proposed in 0135. Until it is accepted, the text above holds. When it is accepted: an e2e-relevant pull request is enqueued, `.github/**` pull requests included. `hack/pr-merge.sh --admin` goes. `gh pr merge --admin` runs only behind `hack/pr-merge.sh --break-glass`, for the maintainer's own pull requests and for emergencies.)_
 4. **Cost.** Each e2e-relevant entry adds about 12 to 15 minutes of queue latency (more for a cold flavor build). Entries build concurrently
    (up to 5), so this is latency per entry, not per queue. The queue check timeout (60 min) is below the
    job timeout (75 min), so the queue gives up first. Measured on 2026-11-09: the slowest `quickstart` job
@@ -85,3 +87,4 @@ Decisions 2, 3 and 6 are superseded in part: the PR-head gate and `e2e-lab` no l
 request can be enqueued (the queue's `quickstart` is the only proof), the admin flow gives way to `--jump`,
 `--break-glass` and `--admin` for `.github/**` only, and the bootstrap shim is removed (#452). Decisions 1, 4 and
 5 stay.
+_(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): Proposed in 0135. Until it is accepted, the text above holds. When it is accepted: the admin flow gives way to `--jump` and `--break-glass` only. `hack/pr-merge.sh --admin` goes.)_
