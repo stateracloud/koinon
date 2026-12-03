@@ -18,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 const testKeyID = "gk-0123456789abcdef"
@@ -238,9 +239,9 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 		go func() { pruned <- pub.PruneForTest(ctx) }()
 		Eventually(func() int {
 			return count(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
-		}, 5*time.Second, 5*time.Millisecond).Should(BeNumerically(">=", 1))
+		}, racescale.D(5*time.Second), 5*time.Millisecond).Should(BeNumerically(">=", 1))
 		Expect(tx.Commit(ctx)).To(Succeed())
-		Eventually(pruned, 5*time.Second).Should(Receive(Not(HaveOccurred())))
+		Eventually(pruned, racescale.D(5*time.Second)).Should(Receive(Not(HaveOccurred())))
 
 		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes WHERE hash = '"+ea.Ref.Hash+"'")).To(Equal(1),
 			"the revision that the publish committed names A, so A stays")

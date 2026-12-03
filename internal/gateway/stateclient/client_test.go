@@ -447,8 +447,10 @@ var _ = Describe("the gateway State client", func() {
 			credA2 := credA
 			credA2.Hash = hash("c")
 			// Revision 3 names a1 and m1 (not stored: a fault); revision 4 rotates a1 and drops m1.
-			fe := &holdFetcher{envs: map[gateway.SealedRef][]byte{credA.Ref(): []byte("ea"), credA2.Ref(): []byte("ea2")},
-				hold: credA2.Ref(), entered: make(chan struct{}), release: make(chan struct{})}
+			fe := &holdFetcher{
+				envs: map[gateway.SealedRef][]byte{credA.Ref(): []byte("ea"), credA2.Ref(): []byte("ea2")},
+				hold: credA2.Ref(), entered: make(chan struct{}), release: make(chan struct{}),
+			}
 			var c atomic.Pointer[stateclient.Client]
 			store := credfetch.New(credfetch.Config{
 				Fetcher: fe, Verify: func(gateway.SealedRef, []byte) gateway.FaultReason { return "" },
