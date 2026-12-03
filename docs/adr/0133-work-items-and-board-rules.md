@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-03
 area: engineering-process
 tags: [github, roadmap, tooling]
@@ -8,7 +8,7 @@ relates: ["0094", "0105"]
 ---
 # 0133. Work items and board rules
 
-- Status: Proposed (procoduck settled the decisions on 2026-12-03)
+- Status: Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged)
 - Date: 2026-12-03
 - Area: engineering-process
 - Tags: github, roadmap, tooling
