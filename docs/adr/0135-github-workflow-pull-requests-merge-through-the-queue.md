@@ -68,10 +68,12 @@ hold.**
      contents, pull requests and issues. It has read access to actions, checks and metadata. It is on no
      bypass list.
    - The required review applies only to the paths that can change what CI checks or who may approve:
-     `.github/workflows/**`, `.github/actions/**` and `CODEOWNERS`. It is a `required_reviewers` entry with team
+     `.github/workflows/**`, `.github/actions/**` and the CODEOWNERS file (`CODEOWNERS`, `.github/CODEOWNERS` and
+     `docs/CODEOWNERS`, the three places GitHub reads it). It is a `required_reviewers` entry with team
      `maintainers` and 1 approval. Other `.github` files (issue forms, the pull request template and so on)
      need no approval. A contributor's pull request on these paths needs the same approval.
-   - The same path list is the target of a future organization ruleset.
+   - An organization ruleset applies the same path list to the default branch of the organization's other
+     repositories (maintainer decision, statercloud-home Q155 and Q158).
    - Agent sessions hold only the App token (`sc auth`), never a maintainer token. Only the maintainer, by
      hand, approves a pull request or uses `--break-glass`.
    - The missing workflows permission stops the App from pushing a workflow file, not from merging one. A
@@ -92,7 +94,8 @@ hold.**
    the maintainer's own workflow changes also go as App-authored pull requests. The maintainer approves them,
    and the queue merges them.
 
-5. **`--admin` is only for the maintainer's own pull requests and for emergencies.** `hack/pr-merge.sh --admin`
+5. **`--admin`: until decision 4 is live, for the maintainer's own workflow pull requests; after that, for
+   emergencies only.** `hack/pr-merge.sh --admin`
    goes. `gh pr merge --admin` runs only behind `hack/pr-merge.sh --break-glass`. The break-glass rule of ADR
    0105 decision 5 applies: the owner approves, and the script opens a `break-glass` issue. The rule-suites
    report lists every `--admin` merge as a bypass. The route guard opens an issue for a push to main that has
@@ -190,6 +193,8 @@ quotes.
 - Negative: the missing workflows permission stops the App from pushing a workflow file, not from merging one.
   The required review on the workflow paths, with the App on no bypass list, is the guard.
 - Negative: the maintainer approves each agent workflow pull request by hand. _(inferred)_
+- Negative: workflows still run `hack/` scripts from the pull request's checkout, and those scripts need no
+  approval. This was true before this ADR (ADR 0105). The e2e rule files come from the base branch.
 - Negative: until decision 4 is live, the maintainer's own workflow pull requests skip the queue through
   `--break-glass`. They keep the PR-head guards. The push to main then runs every job (ADR 0105 decision 8).
   _(inferred)_
