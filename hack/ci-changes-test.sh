@@ -201,15 +201,22 @@ expect "go chart chartsmoke escape generate web" charts/koinon/Chart.yaml sqlc.y
 
 # --- 1b. The path gates of #572: go-tidy and go-lint (tidy), lint-shell (shell) and scripts. -------------------
 # tidy: Go files, go.mod/go.sum and the lint config. shell: shell scripts, .github/, the tool pins.
-# scripts: fail closed; only Markdown, docs/ (except docs/adr and docs/dev/ci.md, which checks read) and web/src
+# scripts: fail closed; only Markdown, docs/ (except the few files that checks read: docs/dev/ci.md, the ADR template and the docs/metadata lists) and web/src
 # cannot affect it (hack/paths.rules says why).
 expect_gates "" README.md
 expect_gates "" docs/design.md
 expect_gates "" docs/dev/other.md
 expect_gates "" web/src/app.ts
 expect_gates "" web/src/gen/koinon/x_pb.ts
-expect_gates "scripts" docs/adr/0001-x.md
+expect_gates "" docs/adr/0001-x.md # an ADR: adr-lint runs in `quick checks`, not in `scripts`
+expect_gates "" docs/adr/README.md
+expect_gates "" docs/adr/adrs.json
+expect_gates "" docs/research/x.md
+expect_gates "scripts" docs/adr/0000-template.md # ship-test seeds from it
+expect_gates "scripts" docs/metadata/areas.txt
+expect_gates "scripts" docs/metadata/tags.txt
 expect_gates "scripts" docs/dev/ci.md
+expect_gates "scripts" hack/README.md # repo-contract-test reads it
 expect_gates "scripts" AGENTS.md
 expect_gates "scripts" CONTRIBUTING.md
 expect_gates "scripts" web/package.json

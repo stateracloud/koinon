@@ -613,6 +613,11 @@ that file and nowhere else.
   the `scripts` job, so a shell-only change runs them and not go-test. go-tidy and go-lint have their
   own rule (`job tidy`: `.go` files, `go.mod`, `go.sum`, the lint config), and `lint-shell` has `job shell`
   (`.sh` files, `.github/`, the tool pins); a docs-only or web-only pull request runs neither (#572).
+- **A docs-only change is fast.** The doc lints (adr-lint, doc-meta-lint, agentsmd-lint, old-issue-refs-lint)
+  are steps of `quick checks`, which always runs and takes a few minutes. The `scripts` job (about 20 minutes) skips
+  `docs/` and Markdown. Only the files that a script test reads bring it back: `docs/dev/ci.md`, the ADR template
+  `docs/adr/0000-template.md`, `docs/metadata/areas.txt` and `docs/metadata/tags.txt`, the `AGENTS.md` and `CLAUDE.md`
+  files, `CONTRIBUTING.md`, `docs/agents/agents-md.md` and `hack/README.md`. A normal ADR or research change runs no `scripts` job.
 - **govulncheck (`go-vuln`, #579 part 2).** A pull request that changes `go.mod` or `go.sum` (rule `job vuln`),
   the check itself (`hack/govulncheck.sh`, `govulncheck.yml`, `hack/versions.env`) or an `everything` path
   (`ci.yml`, the Makefile, the setup-go-cache action, `hack/paths.rules`, `hack/paths-lib.sh`) runs
