@@ -3,9 +3,12 @@
 package koinongateway
 
 import (
+	"log/slog"
+
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/credfetch"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
+	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -19,4 +22,19 @@ func verifyCredential(keys *secretstore.RecipientKeyring) credfetch.Verifier {
 		}
 		return ""
 	}
+}
+
+// stateCredentials picks the credential store that the State client syncs. A copy with the gateway keys
+// uses fetched. A copy that serves the egress routes on the MCP half without a recipient key cannot open a
+// forge credential, so it must never ack one as served: it reports every named credential as unknown_key
+// (credfetch.Keyless), and the reconciler keeps those routes not served. Any other copy names none (nil).
+func stateCredentials(fetched *credfetch.Store, egressOn, mcpHalf bool, log *slog.Logger) stateclient.CredentialSyncer {
+	switch {
+	case fetched != nil:
+		return fetched
+	case egressOn && mcpHalf:
+		log.Warn("koinon-gateway serves egress routes on the MCP half without --recipient-key-dir; it cannot open forge credentials, so it reports each one as unknown_key and every credentialed egress route stays not served")
+		return credfetch.NewKeyless()
+	}
+	return nil
 }

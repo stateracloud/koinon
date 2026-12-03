@@ -4,6 +4,7 @@ package staterev
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,11 +16,13 @@ import (
 	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
 // EnvelopeGrace is how long a sealed envelope stays after the last stored revision that names it is gone
-// (ADR 0132 decision 6, slice 1d of #1610). A copy that read a revision just before its retention can still
-// fetch what it names.
+// (ADR 0132 decision 6, slice 1d of #1610). For that time koinon-api still gives the envelope to a copy
+// (ListNamedGatewaySealedEnvelopes reads unnamed_at), so a copy that read a revision just before its retention
+// can still fetch what it names.
 const EnvelopeGrace = 10 * 60 // seconds
 
 // MaxEnvelopeBytes bounds one sealed envelope (the column has the same check).
@@ -41,7 +44,9 @@ type Envelope struct {
 	Bytes []byte
 }
 
-// Validate checks that the bytes match the hash and the sizes fit.
+// Validate checks that the bytes match the hash, the sizes fit, and the bytes are a v2 envelope sealed to
+// RecipientKeyID. The stored recipient_key_id is what gateway_recipient_key_in_use counts, so it must be the
+// key inside the envelope, or the key-admin Job could retire a key that a stored envelope needs.
 func (e Envelope) Validate() error {
 	switch {
 	case e.Kind != gateway.KindForge:
@@ -52,6 +57,13 @@ func (e Envelope) Validate() error {
 		return errors.New("staterev: the hash of a sealed envelope does not match its bytes")
 	case e.RecipientKeyID == "":
 		return errors.New("staterev: a sealed envelope names no key")
+	}
+	var env secretstore.EnvelopeV2
+	if err := json.Unmarshal(e.Bytes, &env); err != nil || env.Format != secretstore.FormatV2 {
+		return errors.New("staterev: a sealed envelope is not a v2 envelope")
+	}
+	if env.RecipientKeyID != e.RecipientKeyID {
+		return errors.New("staterev: a sealed envelope is sealed to another key than the one it names")
 	}
 	_, err := parseUUID(e.Ref.OrgID)
 	return err

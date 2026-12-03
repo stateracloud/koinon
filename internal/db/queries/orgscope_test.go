@@ -51,7 +51,7 @@ var (
 // chosen. The test fails if an entry is stale (missing, or no longer flagged).
 var crossOrgQueries = map[string]string{
 	"gateway_state.sql:LinkGatewayStateRevisionEnvelopes":   "the State publisher: links one revision of the platform-wide gateway State to the sealed envelopes it names, by (org, id, hash) refs of any org (ADR 0132 decision 6)",
-	"gateway_state.sql:ListNamedGatewaySealedEnvelopes":     "koinon-api's credential route: reads the envelopes that a stored revision names, by (org, id, hash) refs from a gateway copy; the ref holds the org (ADR 0132 decision 6)",
+	"gateway_state.sql:ListNamedGatewaySealedEnvelopes":     "koinon-api's credential route: reads the envelopes that a stored revision names (or named within the retention grace), by (org, id, hash) refs from a gateway copy; the ref holds the org (ADR 0132 decision 6)",
 	"gateway_state.sql:MarkUnnamedGatewaySealedEnvelopes":   "State retention: finds the sealed envelopes of every org that no stored revision names (ADR 0132 decision 6)",
 	"gateway_state.sql:ClearNamedGatewaySealedEnvelopes":    "State retention: clears the unnamed mark of the envelopes of every org that a revision names again (ADR 0132 decision 6)",
 	"gateway_state.sql:PruneGatewaySealedEnvelopes":         "State retention: deletes the sealed envelopes of every org that were unnamed past the grace (ADR 0132 decision 6)",

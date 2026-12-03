@@ -422,7 +422,13 @@ JOIN gateway_sealed_envelopes e
 WHERE EXISTS (
     SELECT 1 FROM gateway_state_revision_envelopes l
     WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash)
+   OR e.unnamed_at > now() - make_interval(secs => $2::int)
 `
+
+type ListNamedGatewaySealedEnvelopesParams struct {
+	Refs         []string
+	GraceSeconds int32
+}
 
 type ListNamedGatewaySealedEnvelopesRow struct {
 	OrgID    pgtype.UUID
@@ -432,9 +438,12 @@ type ListNamedGatewaySealedEnvelopesRow struct {
 	Envelope []byte
 }
 
-// The envelopes among the given refs (as above) that a stored revision names. A copy may fetch only these.
-func (q *Queries) ListNamedGatewaySealedEnvelopes(ctx context.Context, refs []string) ([]ListNamedGatewaySealedEnvelopesRow, error) {
-	rows, err := q.db.Query(ctx, listNamedGatewaySealedEnvelopes, refs)
+// The envelopes among the given refs (as above) that a stored revision names, or that one named until less
+// than @grace_seconds ago. A copy may fetch only these. Every row was named when it was stored (the publisher
+// stores an envelope and its link in one transaction), so a set unnamed_at always means "a revision named it
+// before": the grace lets a copy that read a revision just before its retention still fetch what it names.
+func (q *Queries) ListNamedGatewaySealedEnvelopes(ctx context.Context, arg ListNamedGatewaySealedEnvelopesParams) ([]ListNamedGatewaySealedEnvelopesRow, error) {
+	rows, err := q.db.Query(ctx, listNamedGatewaySealedEnvelopes, arg.Refs, arg.GraceSeconds)
 	if err != nil {
 		return nil, err
 	}

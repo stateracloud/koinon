@@ -1156,8 +1156,11 @@ type Querier interface {
 	// Every model no admin set the format of, in every live org, with its provider's type (startup:
 	// catalog.RederiveFormats applies internal/modelformat to them).
 	ListModelsToRederiveFormat(ctx context.Context) ([]ListModelsToRederiveFormatRow, error)
-	// The envelopes among the given refs (as above) that a stored revision names. A copy may fetch only these.
-	ListNamedGatewaySealedEnvelopes(ctx context.Context, refs []string) ([]ListNamedGatewaySealedEnvelopesRow, error)
+	// The envelopes among the given refs (as above) that a stored revision names, or that one named until less
+	// than @grace_seconds ago. A copy may fetch only these. Every row was named when it was stored (the publisher
+	// stores an envelope and its link in one transaction), so a set unnamed_at always means "a revision named it
+	// before": the grace lets a copy that read a revision just before its retention still fetch what it names.
+	ListNamedGatewaySealedEnvelopes(ctx context.Context, arg ListNamedGatewaySealedEnvelopesParams) ([]ListNamedGatewaySealedEnvelopesRow, error)
 	ListNotifications(ctx context.Context, arg ListNotificationsParams) ([]Notification, error)
 	ListOpenAutoPriceProposals(ctx context.Context) ([]PriceProposal, error)
 	// The inbox: open questions the user is an active recipient of, longest waiting on the user last

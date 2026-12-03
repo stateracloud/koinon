@@ -159,8 +159,10 @@ installs that do not use Substrate. Two facts end that.
      differences are the Postgres tables, the HPKE v2 envelope (only the gateway key opens it) and the hash in the
      name, so a new seal is a new name and an envelope never changes.
    - **Server checks.** A copy gets an envelope only when a stored revision names it (the table
-     `gateway_state_revision_envelopes`) and the half that the copy serves (its last `Report`, `serves_mcp`) serves
-     the kind of the envelope (`forge` belongs to the MCP half). The refs must be well formed (a UUID, an ID of at
+     `gateway_state_revision_envelopes`), or named it until less than 600 s ago (see Retention), and the half that
+     the copy serves (its last `Report`, `serves_mcp`) serves the kind of the envelope (`forge` belongs to the MCP
+     half). The half check is defence in depth, not authorisation: the copy reports `serves_mcp` itself, and all
+     gateway pods share one ServiceAccount and one key. The envelope is ciphertext that only the gateway key opens. The refs must be well formed (a UUID, an ID of at
      most 128 characters of `a-z0-9-`, `sha256:` and 64 hex digits). Every refusal has one answer, `NOT_FOUND`, so a
      copy learns nothing about the envelopes of other orgs. A copy that has not reported yet gets
      `FailedPrecondition` and asks again. The metrics have fixed label sets.
@@ -173,7 +175,9 @@ installs that do not use Substrate. Two facts end that.
      not stored (`ErrEnvelopeMissing`), so no stored revision names a missing envelope.
    - **Retention.** An envelope stays while one of the kept revisions (100) names it and for 10 minutes after the
      last one is gone: retention sets `unnamed_at` when no revision names the row, clears it when one does again,
-     and deletes the row when it was unnamed for 600 s. `gateway_recipient_key_in_use()` counts the table, so the
+     and deletes the row when it was unnamed for 600 s. In that time koinon-api still gives the envelope to a
+     copy, so a copy that read a revision just before its retention can fetch what it names. Every row was named
+     when it was stored, so the grace never opens an envelope that no revision named. `gateway_recipient_key_in_use()` counts the table, so the
      key-admin Job never retires a key that a stored envelope still names.
    - **The gateway copy** (`internal/gateway/credfetch`). Before it applies a revision, the copy fetches each named
      envelope that it does not hold, checks the hash, and opens it with its key (`egress.OpenEnvelope`: format,
@@ -263,10 +267,12 @@ agentgateway ConfigMap reload.
 | First model request | 117.1 s | 101.1 s |
 
 Later runs of an agent with a running sandbox reach the first model request in 7 to 10 s. The ack wait of this ADR
-is no longer a phase. The largest phase now is the settle of a new key file (`--provider-key-settle`, default
-90 s, `gatewayplan.settleForge` and `settleProviders`): koinon-gateway still reads the provider keys and the forge
-credentials from files that kubelet copies from a Secret. The 15 s target needs that settle to go. That is
-follow-up work.
+is no longer a phase. In this run the largest phases were the settles of a new key file (`--provider-key-settle`,
+default 90 s, `gatewayplan.settleForge` and `settleProviders`). Slice 1d of #1610 removes the forge files and
+`settleForge`: the reconciler seals the forge credential into the State, and each gateway copy fetches the sealed
+envelope from koinon-api, opens it and acks the revision. The provider keys are still files that kubelet copies
+from a Secret, so `settleProviders` stays. The table above is from before slice 1d; the forge phase is not
+measured again yet. The 15 s target needs the provider settle to go too. That is follow-up work.
 
 ## Amendment (2026-12-02, issue #1623): each gateway copy is bound to its pod
 

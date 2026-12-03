@@ -370,6 +370,8 @@ func run(ctx context.Context, cfg config) error {
 				fetched = credfetch.New(credfetch.Config{
 					Fetcher: credClient,
 					Verify:  verifyCredential(keys.Keyring),
+					// A retry never holds a revision apply longer than an apply may take.
+					RetryTimeout: stateclient.DefaultApplyTimeout,
 					OnChange: func() {
 						if c := scRef.Load(); c != nil {
 							c.FaultsChanged()
@@ -429,9 +431,7 @@ func run(ctx context.Context, cfg config) error {
 		// No egress listener: each revision still fills the actor table of the model and MCP listeners.
 		scfg.Egress = egress.ActorState{Actors: sub.actors}
 	}
-	if fetched != nil {
-		scfg.Credentials = fetched
-	}
+	scfg.Credentials = stateCredentials(fetched, eg != nil, mcpHalf != nil, log)
 	sc, err := stateclient.New(scfg)
 	if err != nil {
 		return err

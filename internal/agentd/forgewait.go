@@ -15,8 +15,9 @@ import (
 )
 
 // DefaultForgeServeTimeout bounds the wait for koinon-gateway to serve an agent's forge credential. A
-// new credential's file takes up to the reconciler's key settle (90 s by default) to reach the gateway
-// pod, then a pass stores the State and every live copy applies it; five minutes is several times that.
+// reconciler pass seals the credential and stores it with the State; every live gateway copy then
+// fetches the sealed envelope from koinon-api, opens it and acks the revision (slice 1d of #1610).
+// Five minutes is many times that path.
 const DefaultForgeServeTimeout = 5 * time.Minute
 
 // forgeWaitKind is the run event recorded when a run starts waiting for its forge credential.

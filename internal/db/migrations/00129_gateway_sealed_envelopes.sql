@@ -14,10 +14,12 @@
 -- gateway_state_revision_envelopes: which stored revision names which envelope. A row goes with its revision
 -- (ON DELETE CASCADE), and the publisher writes the rows in the transaction that stores the revision, so
 -- no stored revision names an envelope that does not exist. A copy may fetch only an envelope that a row of
--- this table names (koinon-api checks it).
+-- this table names, or named within the retention grace below (koinon-api checks it).
 --
 -- Retention: an envelope stays while one of the kept revisions (100, see staterev.DefaultKeep) names it, and
--- 10 minutes after the last one is gone (the publisher's retention step sets unnamed_at, then deletes).
+-- 10 minutes after the last one is gone (the publisher's retention step sets unnamed_at, then deletes). In
+-- those 10 minutes koinon-api still gives the envelope to a copy that names it: every row was named when it
+-- was stored, so a set unnamed_at means a revision named it before.
 --
 -- gateway_recipient_key_in_use counts these rows too, so the key-admin Job never retires a key that a stored
 -- envelope still names (ADR 0097 12.4). The trigger of the last statement keeps a stale koinon-reconciler
@@ -54,7 +56,7 @@ CREATE TABLE gateway_state_revision_envelopes (
     id       text   NOT NULL,
     hash     text   NOT NULL,
     PRIMARY KEY (revision, org_id, id, hash),
-    FOREIGN KEY (org_id, id, hash) REFERENCES gateway_sealed_envelopes (org_id, id, hash)
+    FOREIGN KEY (org_id, id, hash) REFERENCES gateway_sealed_envelopes (org_id, id, hash) ON DELETE CASCADE
 );
 
 CREATE INDEX gateway_state_revision_envelopes_ref ON gateway_state_revision_envelopes (org_id, id, hash);

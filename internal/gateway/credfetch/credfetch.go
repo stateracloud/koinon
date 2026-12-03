@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/stateracloud/koinon/internal/gateway"
@@ -26,6 +27,9 @@ import (
 
 // DefaultRetry is the time between two fetches of the credentials that have a transient fault.
 const DefaultRetry = 2 * time.Second
+
+// DefaultRetryTimeout bounds one retry pass (the apply timeout of the State client, DefaultApplyTimeout).
+const DefaultRetryTimeout = 2 * time.Minute
 
 // Fetcher asks koinon-api for envelopes (credentialroute.Client).
 type Fetcher interface {
@@ -46,7 +50,10 @@ type Config struct {
 	OnChange func()
 	// Retry is the time between two fetches of a credential with a transient fault (DefaultRetry).
 	Retry time.Duration
-	Log   *slog.Logger
+	// RetryTimeout bounds one retry pass, all its fetches together (DefaultRetryTimeout). Pass the apply
+	// timeout of the State client, so a retry never holds a revision apply longer than an apply may take.
+	RetryTimeout time.Duration
+	Log          *slog.Logger
 }
 
 // Store holds the fetched envelopes and the faults of the credentials that the newest State names.
@@ -55,6 +62,9 @@ type Store struct {
 	log *slog.Logger
 
 	syncMu sync.Mutex // one Sync at a time: the apply of a revision and the retry never overlap
+	// waiting counts the Syncs that wait for syncMu. A retry gives way to them: it does not start, and it
+	// stops after the fetch in flight, so koinon-api being away never holds a revision apply behind a retry.
+	waiting atomic.Int32
 
 	mu     sync.RWMutex
 	want   []gateway.SealedRef
@@ -66,6 +76,9 @@ type Store struct {
 func New(cfg Config) *Store {
 	if cfg.Retry <= 0 {
 		cfg.Retry = DefaultRetry
+	}
+	if cfg.RetryTimeout <= 0 {
+		cfg.RetryTimeout = DefaultRetryTimeout
 	}
 	log := cfg.Log
 	if log == nil {
@@ -103,15 +116,19 @@ func (s *Store) Faults() []gateway.CredentialFault {
 // fetch is done and never fails: a credential that cannot be had becomes a fault, and the rest is served. It
 // returns when ctx ends, with the credentials not fetched yet as transient faults.
 func (s *Store) Sync(ctx context.Context, refs []gateway.SealedRef) {
+	s.waiting.Add(1)
 	s.syncMu.Lock()
-	changed := s.sync(ctx, refs)
+	s.waiting.Add(-1)
+	changed := s.sync(ctx, refs, nil)
 	s.syncMu.Unlock()
 	if changed && s.cfg.OnChange != nil {
 		s.cfg.OnChange()
 	}
 }
 
-func (s *Store) sync(ctx context.Context, refs []gateway.SealedRef) (changed bool) {
+// sync does the work of Sync. When yield says so between two fetches, it stops: each ref that it did not
+// fetch keeps its state, and one with neither an envelope nor a fault becomes fetch_unavailable.
+func (s *Store) sync(ctx context.Context, refs []gateway.SealedRef, yield func() bool) (changed bool) {
 	refs = slices.Clone(refs)
 	slices.SortFunc(refs, func(a, b gateway.SealedRef) int {
 		return strings.Compare(a.OrgID+" "+a.ID+" "+a.Hash, b.OrgID+" "+b.ID+" "+b.Hash)
@@ -149,13 +166,31 @@ func (s *Store) sync(ctx context.Context, refs []gateway.SealedRef) (changed boo
 	}
 	s.mu.Unlock()
 
-	for chunk := range slices.Chunk(need, gateway.MaxFetchRefs) {
-		s.fetch(ctx, chunk)
+	for i := 0; i < len(need); i += gateway.MaxFetchRefs {
+		if yield != nil && yield() {
+			s.notFetched(need[i:])
+			break
+		}
+		s.fetch(ctx, need[i:min(i+gateway.MaxFetchRefs, len(need))])
 	}
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return !stdmaps.Equal(before, s.faults)
+}
+
+// notFetched records refs that a retry gave up on: one with neither an envelope nor a fault becomes a transient
+// fault, so the list never shows a named credential as working before it was fetched.
+func (s *Store) notFetched(refs []gateway.SealedRef) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range refs {
+		_, held := s.envs[r]
+		_, bad := s.faults[r]
+		if !held && !bad {
+			s.faults[r] = gateway.FaultFetchUnavailable
+		}
+	}
 }
 
 // fetch asks for one batch and records the outcome of each credential.
@@ -222,9 +257,12 @@ func (s *Store) Run(ctx context.Context) {
 }
 
 // retry fetches again when a transient fault is held. It reads the wanted refs under syncMu, so a Sync for a
-// newer revision that ran first is never undone by a stale list.
+// newer revision that ran first is never undone by a stale list. It gives way to a waiting Sync (it does not
+// start, and it stops between two fetches), and RetryTimeout bounds the whole pass.
 func (s *Store) retry(ctx context.Context) {
-	s.syncMu.Lock()
+	if s.waiting.Load() > 0 || !s.syncMu.TryLock() {
+		return // a Sync runs or waits; it fetches the same refs, and the next tick tries again
+	}
 	s.mu.RLock()
 	again := false
 	for _, f := range s.faults {
@@ -234,7 +272,9 @@ func (s *Store) retry(ctx context.Context) {
 	s.mu.RUnlock()
 	changed := false
 	if again {
-		changed = s.sync(ctx, want)
+		rctx, cancel := context.WithTimeout(ctx, s.cfg.RetryTimeout)
+		changed = s.sync(rctx, want, func() bool { return s.waiting.Load() > 0 })
+		cancel()
 	}
 	s.syncMu.Unlock()
 	if changed && s.cfg.OnChange != nil {

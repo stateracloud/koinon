@@ -37,7 +37,7 @@ var _ = Describe("GatewayCredentialService", Ordered, func() {
 		pool   *pgxpool.Pool
 		srv    *httptest.Server
 		copyID = podUID + "-" + nonce
-		envA   = []byte(`{"format":"v2","n":"a"}`)
+		envA   = []byte(`{"fmt":2,"recipient_key_id":"` + keyID + `","note":"koinon_test_not-a-real-envelope-a"}`)
 		refA   gateway.SealedRef
 		refB   gateway.SealedRef // stored but named by no revision
 	)
@@ -68,7 +68,7 @@ var _ = Describe("GatewayCredentialService", Ordered, func() {
 		s.EgressCredentials = []route.Credential{{Name: "c", Org: "acme", Agent: "a", Scheme: route.SchemeBearer, OrgID: refA.OrgID, ID: refA.ID, Hash: refA.Hash}}
 		_, err = staterev.Publisher{DB: pool}.PublishWith(ctx, s, []staterev.Envelope{{Ref: refA, Kind: gateway.KindForge, RecipientKeyID: keyID, Bytes: envA}})
 		Expect(err).NotTo(HaveOccurred())
-		envB := []byte(`{"format":"v2","n":"b"}`)
+		envB := []byte(`{"fmt":2,"recipient_key_id":"` + keyID + `","note":"koinon_test_not-a-real-envelope-b"}`)
 		refB = gateway.SealedRef{OrgID: otherOrg, ID: "forge-b", Hash: forgecredfile.Hash(envB)}
 		_, err = pool.Exec(ctx, `INSERT INTO gateway_sealed_envelopes (org_id, id, hash, kind, recipient_key_id, envelope) VALUES ($1, $2, $3, 'forge', $4, $5)`,
 			refB.OrgID, refB.ID, refB.Hash, keyID, envB)
@@ -177,5 +177,32 @@ var _ = Describe("GatewayCredentialService", Ordered, func() {
 		}
 		_, err = client(copyID).Fetch(ctx, many)
 		Expect(err).To(HaveOccurred())
+	})
+
+	// Last in this Ordered container: the retention below removes the revision that names envelope A.
+	It("still gives an envelope for the grace after the last revision that named it is gone, and not after", func(ctx SpecContext) {
+		report(ctx, copyID, true)
+		// A newer revision names nothing; with Keep 1 retention deletes the revision of A and its link rows.
+		pub, err := staterev.Publisher{DB: pool, Keep: 1}.Publish(ctx, gateway.State{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pub.Changed).To(BeTrue())
+		Expect(pub.RetentionErr).NotTo(HaveOccurred())
+		var links int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM gateway_state_revision_envelopes WHERE id = $1`, refA.ID).Scan(&links)).To(Succeed())
+		Expect(links).To(BeZero())
+
+		// A copy that read the old revision just before its retention still gets the envelope.
+		res, err := client(copyID).Fetch(ctx, []gateway.SealedRef{refA})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res[refA].Err).NotTo(HaveOccurred())
+		Expect(res[refA].Envelope).To(Equal(envA))
+
+		// Past the grace the envelope is refused, though the row is still there until the next retention.
+		_, err = pool.Exec(ctx, `UPDATE gateway_sealed_envelopes SET unnamed_at = now() - make_interval(secs => $1::int + 60) WHERE id = $2`,
+			staterev.EnvelopeGrace, refA.ID)
+		Expect(err).NotTo(HaveOccurred())
+		res, err = client(copyID).Fetch(ctx, []gateway.SealedRef{refA})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res[refA].Err).To(MatchError(credentialroute.ErrNotFound))
 	})
 })

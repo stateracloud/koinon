@@ -44,7 +44,7 @@ var (
 // testOrgID is the org of the sealed credentials of richState, and testEnvelope the bytes that both name.
 const testOrgID = "0b9f1a2c-1111-4c2d-8e3f-0000000000a1"
 
-var testEnvelope = []byte(`{"format":"v2","test":"not a real envelope"}`)
+var testEnvelope = fakeEnvelope(testKeyID, "test")
 
 func richState() gateway.State {
 	var s gateway.State

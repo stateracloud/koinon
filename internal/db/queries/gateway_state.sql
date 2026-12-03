@@ -153,14 +153,18 @@ JOIN gateway_sealed_envelopes e
 ON CONFLICT DO NOTHING;
 
 -- name: ListNamedGatewaySealedEnvelopes :many
--- The envelopes among the given refs (as above) that a stored revision names. A copy may fetch only these.
+-- The envelopes among the given refs (as above) that a stored revision names, or that one named until less
+-- than @grace_seconds ago. A copy may fetch only these. Every row was named when it was stored (the publisher
+-- stores an envelope and its link in one transaction), so a set unnamed_at always means "a revision named it
+-- before": the grace lets a copy that read a revision just before its retention still fetch what it names.
 SELECT e.org_id, e.id, e.hash, e.kind, e.envelope
 FROM unnest(@refs::text[]) AS r(k)
 JOIN gateway_sealed_envelopes e
   ON e.org_id = split_part(r.k, ' ', 1)::uuid AND e.id = split_part(r.k, ' ', 2) AND e.hash = split_part(r.k, ' ', 3)
 WHERE EXISTS (
     SELECT 1 FROM gateway_state_revision_envelopes l
-    WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash);
+    WHERE l.org_id = e.org_id AND l.id = e.id AND l.hash = e.hash)
+   OR e.unnamed_at > now() - make_interval(secs => @grace_seconds::int);
 
 -- name: GetGatewayStateCopyHalves :one
 -- The halves a copy serves, as its last Report said. No row: the copy never reported (or left).

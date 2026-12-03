@@ -20,6 +20,35 @@ import (
 
 const testKeyID = "gk-0123456789abcdef"
 
+// fakeEnvelope is the JSON shape of a v2 envelope sealed to keyID, with no real ciphertext; note tells them apart.
+func fakeEnvelope(keyID, note string) []byte {
+	return []byte(`{"fmt":2,"recipient_key_id":"` + keyID + `","note":"koinon_test_not-a-real-envelope-` + note + `"}`)
+}
+
+var _ = Describe("Envelope.Validate", func() {
+	envelope := func(b []byte, keyID string) staterev.Envelope {
+		return staterev.Envelope{
+			Ref:  gateway.SealedRef{OrgID: testOrgID, ID: "forge-v", Hash: forgecredfile.Hash(b)},
+			Kind: gateway.KindForge, RecipientKeyID: keyID, Bytes: b,
+		}
+	}
+
+	It("accepts a v2 envelope sealed to the key it names", func() {
+		Expect(envelope(fakeEnvelope(testKeyID, "v"), testKeyID).Validate()).To(Succeed())
+	})
+
+	It("refuses an envelope sealed to another key than the one it names, so the key-in-use count never misses a key", func() {
+		err := envelope(fakeEnvelope("gk-ffffffffffffffff", "v"), testKeyID).Validate()
+		Expect(err).To(MatchError(ContainSubstring("another key")))
+	})
+
+	It("refuses bytes that are not a v2 envelope", func() {
+		Expect(envelope([]byte("not json"), testKeyID).Validate()).To(MatchError(ContainSubstring("not a v2 envelope")))
+		Expect(envelope([]byte(`{"fmt":1,"recipient_key_id":"`+testKeyID+`"}`), testKeyID).Validate()).
+			To(MatchError(ContainSubstring("not a v2 envelope")))
+	})
+})
+
 // seedEnvelopeParents makes the org of testOrgID and an active gateway key, which the envelope tables need.
 func seedEnvelopeParents(ctx context.Context, pool *pgxpool.Pool) {
 	GinkgoHelper()
@@ -87,7 +116,7 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 	}
 
 	It("stores the envelope and the link in the transaction of the revision", func(ctx SpecContext) {
-		s, e := stateWith([]byte("envelope-1"), "a")
+		s, e := stateWith(fakeEnvelope(testKeyID, "1"), "a")
 		r, err := pub.PublishWith(ctx, s, []staterev.Envelope{e})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r.Changed).To(BeTrue())
@@ -96,14 +125,14 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 	})
 
 	It("refuses a state that names an envelope that is not stored, and stores no revision", func(ctx SpecContext) {
-		s, _ := stateWith([]byte("envelope-2"), "b")
+		s, _ := stateWith(fakeEnvelope(testKeyID, "2"), "b")
 		_, err := pub.PublishWith(ctx, s, nil)
 		Expect(err).To(MatchError(staterev.ErrEnvelopeMissing))
 		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revisions")).To(BeZero())
 	})
 
 	It("accepts an envelope that an earlier revision stored, with none given", func(ctx SpecContext) {
-		s, e := stateWith([]byte("envelope-3"), "c")
+		s, e := stateWith(fakeEnvelope(testKeyID, "3"), "c")
 		_, err := pub.PublishWith(ctx, s, []staterev.Envelope{e})
 		Expect(err).NotTo(HaveOccurred())
 		s.EgressCredentials[0].Name = "c-renamed"
@@ -114,21 +143,21 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 	})
 
 	It("refuses an envelope whose bytes do not match the hash, and one for a key that is not active", func(ctx SpecContext) {
-		s, e := stateWith([]byte("envelope-4"), "d")
+		s, e := stateWith(fakeEnvelope(testKeyID, "4"), "d")
 		bad := e
 		bad.Bytes = []byte("other bytes")
 		_, err := pub.PublishWith(ctx, s, []staterev.Envelope{bad})
 		Expect(err).To(HaveOccurred())
 
-		stale := e
+		ss, stale := stateWith(fakeEnvelope("gk-ffffffffffffffff", "4"), "d")
 		stale.RecipientKeyID = "gk-ffffffffffffffff"
-		_, err = pub.PublishWith(ctx, s, []staterev.Envelope{stale})
+		_, err = pub.PublishWith(ctx, ss, []staterev.Envelope{stale})
 		Expect(err).To(MatchError(ContainSubstring("active or retiring")))
 		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revisions")).To(BeZero())
 	})
 
 	It("never changes a stored envelope: only unnamed_at moves", func(ctx SpecContext) {
-		s, e := stateWith([]byte("envelope-5"), "e")
+		s, e := stateWith(fakeEnvelope(testKeyID, "5"), "e")
 		_, err := pub.PublishWith(ctx, s, []staterev.Envelope{e})
 		Expect(err).NotTo(HaveOccurred())
 		_, err = pool.Exec(ctx, `UPDATE gateway_sealed_envelopes SET envelope = '\x00'`)
@@ -139,8 +168,8 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 
 	It("keeps an envelope while a kept revision names it, then 10 minutes more, and counts it for its key", func(ctx SpecContext) {
 		// Keep is 2: revisions 1 and 2 name envelope A; 3 and 4 name B, so 1 and 2 are pruned.
-		a, ea := stateWith([]byte("envelope-A"), "f")
-		b, eb := stateWith([]byte("envelope-B"), "f")
+		a, ea := stateWith(fakeEnvelope(testKeyID, "A"), "f")
+		b, eb := stateWith(fakeEnvelope(testKeyID, "B"), "f")
 		_, err := pub.PublishWith(ctx, a, []staterev.Envelope{ea})
 		Expect(err).NotTo(HaveOccurred())
 		a.EgressCredentials[0].Name = "c-f2"

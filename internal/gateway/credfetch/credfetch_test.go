@@ -5,6 +5,7 @@ package credfetch_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -183,5 +184,33 @@ var _ = Describe("Store", func() {
 			Expect(len(c)).To(BeNumerically("<=", gateway.MaxFetchRefs))
 		}
 		Expect(f.calls).To(HaveLen(3))
+	})
+
+	It("stops a retry between two fetches when a Sync waits, so koinon-api being away never stalls an apply", func(ctx SpecContext) {
+		// 130 credentials (three fetches), all transient faults: koinon-api is away.
+		var refs []gateway.SealedRef
+		for i := range 130 {
+			refs = append(refs, gateway.SealedRef{OrgID: "o", ID: fmt.Sprintf("forge-%03d", i), Hash: "sha256:x"})
+		}
+		f.set(func() { f.down = true })
+		s.Sync(ctx, refs)
+		Expect(s.Faults()).To(HaveLen(130))
+
+		// The next retry holds its first fetch; the Run loop then ends, so no later tick adds a fetch.
+		f.set(func() { f.hold, f.entered, f.release = "forge-000", make(chan struct{}), make(chan struct{}) })
+		runCtx, stop := context.WithCancel(ctx)
+		go s.Run(runCtx)
+		Eventually(f.entered).Should(Receive())
+		stop()
+		before := f.n()
+		done := make(chan struct{})
+		go func() { defer close(done); s.Sync(ctx, refs) }() // a revision apply waits for the retry
+		time.Sleep(50 * time.Millisecond)
+		f.set(func() { f.hold = "" })
+		close(f.release)
+		Eventually(done).Should(BeClosed())
+		// The held fetch of the retry, then the three of the Sync: the retry did not do its other two.
+		Expect(f.n() - before).To(Equal(1 + 3))
+		Expect(s.Faults()).To(HaveLen(130))
 	})
 })

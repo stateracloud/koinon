@@ -11,9 +11,15 @@
 //
 // An envelope is ciphertext that only the gateway key opens, but koinon-api still gives it only to a copy that
 // may have it. The server checks three things for each credential: a stored State revision names it (the table
-// gateway_state_revision_envelopes), the calling copy serves the half that the kind belongs to (the row that
-// its last Report wrote), and the org ID, the ID and the hash are well formed. It gives one answer for every
-// refusal (NOT_FOUND), so the call tells a copy nothing about what other orgs hold.
+// gateway_state_revision_envelopes), or named it until less than staterev.EnvelopeGrace ago; the calling copy
+// serves the half that the kind belongs to (the row that its last Report wrote); and the org ID, the ID and the
+// hash are well formed. It gives one answer for every refusal (NOT_FOUND), so the call tells a copy nothing
+// about what other orgs hold.
+//
+// The half check is defence in depth, not authorisation: serves_mcp is what the copy itself reported, and all
+// gateway pods share one ServiceAccount and one gateway key. What keeps the value safe is that the envelope is
+// ciphertext that only the gateway key opens; the half check only keeps a copy from holding envelopes it has
+// no use for.
 package credentialroute
 
 import (
@@ -179,7 +185,9 @@ func (h rpcHandler) FetchCredentials(ctx context.Context, req *gwv1.FetchCredent
 	case err != nil:
 		return nil, s.internal(err)
 	}
-	rows, err := s.q.ListNamedGatewaySealedEnvelopes(ctx, keys)
+	rows, err := s.q.ListNamedGatewaySealedEnvelopes(ctx, store.ListNamedGatewaySealedEnvelopesParams{
+		Refs: keys, GraceSeconds: staterev.EnvelopeGrace,
+	})
 	if err != nil {
 		return nil, s.internal(err)
 	}
