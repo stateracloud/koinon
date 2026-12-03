@@ -11,7 +11,7 @@ amends: ["0007", "0021", "0041", "0049", "0050"]
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: models, pricing, budgets, encryption, credentials, api
-- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 5 in step 3: the gateway's own cost and catalog fall away)
+- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 5 in step 3: the gateway's own cost and catalog fall away), [0136](0136-url-policy-refuses-non-global-addresses.md)
 - Amends: [0049](0049-v01-scope-decisions.md) (the single Helm-configured upstream, now dropped, and
   template-only budgets), [0007](0007-connector-model.md) and [0021](0021-connector-setup-guides.md)
   (connection secrets move into the encrypted store), [0041](0041-koinon-spend-ledger-and-budget-stops.md) (price versions, raw
@@ -133,7 +133,7 @@ answers the open questions on KEK rotation and on role tokens.
    failing closed, when it is rendered; a platform admin lists exceptions (names, IPs, CIDRs) in
    `providers.allowedInternalHosts` (renamed `egress.allowedInternalHosts` by [0057](0057-mcp-servers.md), which also applies it to remote MCP servers). A standard egress NetworkPolicy for the gateway (DNS, koinon-api,
    public internet minus the private ranges, plus `networkPolicy.gatewayEgressTo`) is the hard limit,
-   since DNS rebinding between the checks stays open (the gateway resolves the name itself).
+   since DNS rebinding between the checks stays open (the gateway resolves the name itself). _(Changed by [0136](0136-url-policy-refuses-non-global-addresses.md): upstream URLs also may not name an IANA special-purpose address that is not globally reachable.)_
 9. **Other.** Model rates stayed on the model in PV1; the W4 amendment below folds them into prices.
    The routing guard exists for OpenRouter providers and forces
    `{"provider": {"zdr": true, "data_collection": "deny"}}`.

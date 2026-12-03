@@ -130,9 +130,10 @@ var _ = Describe("restore hold", func() {
 
 	It("refuses adding an MCP server and changing its address, whose preflight dials it", func() {
 		// UpdateServer reads the server before its preflight, so its refusal needs a database; the
-		// service spec in internal/mcpservers shares the guarded preflight.
+		// service spec in internal/mcpservers shares the guarded preflight. 192.31.196.1 (AS112-v4) is
+		// globally reachable, so the URL policy accepts it and the hold decides (#1672).
 		_, err := held.CreateServer(ctx, &mcpserverv1alpha1.CreateServerRequest{
-			OrgId: org, Name: "docs", Url: "https://203.0.113.10/mcp", Transport: "streamable-http",
+			OrgId: org, Name: "docs", Url: "https://192.31.196.1/mcp", Transport: "streamable-http",
 		})
 		refused(err)
 	})
