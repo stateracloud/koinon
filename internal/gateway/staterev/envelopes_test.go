@@ -4,6 +4,7 @@ package staterev_test
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
@@ -198,5 +200,50 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 		Expect(err).NotTo(HaveOccurred())
 		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes")).To(Equal(1))
 		Expect(count(ctx, "SELECT gateway_recipient_key_in_use('"+testKeyID+"')::int")).To(Equal(1))
+	})
+
+	It("never deletes an expired envelope that a concurrent publish links again", func(ctx SpecContext) {
+		// A is named by revisions 1 and 2, which Keep 2 prunes when 3 and 4 name B; then its grace runs out.
+		a, ea := stateWith(fakeEnvelope(testKeyID, "R"), "g")
+		b, eb := stateWith(fakeEnvelope(testKeyID, "S"), "g")
+		_, err := pub.PublishWith(ctx, a, []staterev.Envelope{ea})
+		Expect(err).NotTo(HaveOccurred())
+		a.EgressCredentials[0].Name = "c-g2"
+		_, err = pub.PublishWith(ctx, a, nil)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pub.PublishWith(ctx, b, []staterev.Envelope{eb})
+		Expect(err).NotTo(HaveOccurred())
+		b.EgressCredentials[0].Name = "c-g3"
+		_, err = pub.PublishWith(ctx, b, nil)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `UPDATE gateway_sealed_envelopes SET unnamed_at = now() - interval '11 minutes' WHERE unnamed_at IS NOT NULL`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revision_envelopes WHERE hash = '"+ea.Ref.Hash+"'")).To(BeZero())
+
+		// A publish holds its lock and links A again (what PublishWith does in its transaction), not committed yet.
+		tx, err := pool.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		q := store.New(tx)
+		Expect(q.LockGatewayStatePublish(ctx)).To(Succeed())
+		rev, err := q.InsertGatewayStateRevision(ctx, store.InsertGatewayStateRevisionParams{Snapshot: []byte(`{}`), Digest: strings.Repeat("ab", 32)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.LinkGatewayStateRevisionEnvelopes(ctx, store.LinkGatewayStateRevisionEnvelopesParams{
+			Revision: rev, Refs: []string{staterev.RefKey(ea.Ref)},
+		})).To(BeNumerically("==", 1))
+
+		// The retention runs while the publish is open, and waits for a lock (the publish lock, or the row lock
+		// that the link holds on A). Only then does the publish commit.
+		pruned := make(chan error, 1)
+		go func() { pruned <- pub.PruneForTest(ctx) }()
+		Eventually(func() int {
+			return count(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+		}, 5*time.Second, 5*time.Millisecond).Should(BeNumerically(">=", 1))
+		Expect(tx.Commit(ctx)).To(Succeed())
+		Eventually(pruned, 5*time.Second).Should(Receive(Not(HaveOccurred())))
+
+		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes WHERE hash = '"+ea.Ref.Hash+"'")).To(Equal(1),
+			"the revision that the publish committed names A, so A stays")
+		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revision_envelopes WHERE hash = '"+ea.Ref.Hash+"'")).To(Equal(1))
 	})
 })

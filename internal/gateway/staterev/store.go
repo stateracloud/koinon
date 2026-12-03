@@ -171,6 +171,14 @@ func (p Publisher) prune(ctx context.Context) error {
 	if _, err := q.PruneGatewayStateRevisions(ctx, store.PruneGatewayStateRevisionsParams{Keep: int32(keep), MaxAgeSeconds: int32(MaxAge / time.Second)}); err != nil {
 		return fmt.Errorf("staterev: retention: %w", err)
 	}
+	// The publish lock serialises the envelope retention with a publish: a publish that links an expired,
+	// unnamed envelope again commits before the delete takes its snapshot, or waits until the retention
+	// committed (and then stores the envelope again or fails with ErrEnvelopeMissing). Without the lock, the
+	// delete could miss a link committed after its snapshot, and the cascade would remove it. Taken after the
+	// revision retention, so a publish never waits on the row locks of that delete; lock_timeout bounds the wait.
+	if err := q.LockGatewayStatePublish(ctx); err != nil {
+		return fmt.Errorf("staterev: retention: lock: %w", err)
+	}
 	if err := pruneEnvelopes(ctx, q); err != nil {
 		return fmt.Errorf("staterev: retention of sealed envelopes: %w", err)
 	}
