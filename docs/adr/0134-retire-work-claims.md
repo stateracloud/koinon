@@ -14,8 +14,9 @@ supersedes: ["0104"]
 - Area: engineering-process
 - Tags: claims, tooling, github, governance
 - Supersedes: [0104](0104-work-claims-reduced-to-the-lock.md) (whole)
-- Amends: [0082](0082-work-claims-and-ready-queue.md) decisions 1, 4, 5, 6 and 7;
-  [0094](0094-work-claims-on-the-public-repository.md) decisions 5 and 6
+- Amends: [0082](0082-work-claims-and-ready-queue.md) decisions 1 to 10, the exit codes and the session lanes
+  amendment; [0094](0094-work-claims-on-the-public-repository.md) decisions 1 to 7, with the `claims.yml` row of
+  decision 4
 - Relates to: [0105](0105-merge-queue-route.md), [0133](0133-work-items-and-board-rules.md)
 
 ## Context
@@ -42,15 +43,21 @@ and a holder `<login>#<lane>`. The maintainer audited the claims on 2026-12-03. 
   conflict. The lock stops two lanes of one human from taking one issue. But one session of the
   maintainer already starts all lanes, so that session can keep the list itself.
 
-Other projects solve "who works on this" without a distributed lock (Prior art, below). Each system
-with one owner and several agents has one coordinator that assigns the work. Projects with outside
-contributors use the assignee, a comment or a pull request, and a time limit that a human applies.
+Other projects solve "who works on this" without a distributed lock (Prior art, below). Most of the
+systems below have one coordinator that assigns the work. Projects with outside contributors use the
+assignee, a comment or a pull request, and a time limit that a human applies.
+
+[0133](0133-work-items-and-board-rules.md) decisions 5 (the Status values that an agent sets) and 7 (pull
+requests are not board items) do not depend on claims, so this ADR does not change them. 0133 is a
+"relates" link only.
 
 ## Decision
 
 1. **The maintainer dispatches maintainer work.** The maintainer's coordinating session is the only
-   party that starts maintainer work. It picks an issue, assigns the human, and gives the issue number
-   to the lane in the lane brief. This applies to local lanes and to cloud lanes. A lane never claims.
+   party that starts maintainer work. It picks an issue, assigns the issue to the human, and gives the
+   issue number to the lane in the lane brief. It picks only an issue that is Ready, has `agent-ok`, is
+   in the current milestone, has no open "blocked by" link, has no open pull request with `Closes #N`
+   and has no other assignee, in order of Priority, then age. This applies to local lanes and to cloud lanes. A lane never claims.
    A lane opens a draft pull request with `Closes #N` early, as its proof of work. The state comes from
    GitHub: the board Status In Progress, the assignee, and the open pull requests with `Closes #N`.
    When the coordinating session starts again, it reads that state from GitHub. There is no other
@@ -59,7 +66,13 @@ contributors use the assignee, a comment or a pull request, and a time limit tha
    check retire. The claim checks in `hack/wt.sh`, `hack/pr-merge.sh` and `hack/cmd/worktidy` retire
    with them. The existing refs stay as history. Nothing writes a new ref. The code goes in later pull
    requests, after the replacement dispatch exists (Follow-ups). Until then the code stays, and no new
-   work may depend on it.
+   work may depend on it. From the acceptance of this ADR:
+   - Nobody runs `hack/claim.sh take` or `hack/claim.sh adr`.
+   - `claims.yml` still runs, but its `release` job only updates old refs. A red `claim` result is
+     information only.
+   - At acceptance the maintainer releases each claim that is still held with `hack/claim.sh release`.
+     Then `hack/wt.sh rm` and worktidy do not refuse a worktree because of a claim.
+   - A doc that still tells you to claim is out of date. This ADR wins over it.
 3. **ADR numbers.** The next number is one above the highest number of the ADR files on main and the
    ADR files that open pull requests add. There are no reservations. `hack/adr-lint.sh` rejects a
    duplicate number at the merge. A clash is a mechanical conflict: renumber the later ADR (AGENTS.md,
@@ -67,8 +80,9 @@ contributors use the assignee, a comment or a pull request, and a time limit tha
 4. **Outside contributors.** An outside contributor says on the issue that they work on it, or opens a
    pull request. If the contributor does not answer a ping for one week, a maintainer can give the
    issue to another person. There is no bot and no check that fails. This is the rule of LLVM.
-5. **Stale work.** The maintainer's tooling reports an issue that is In Progress for several days with
-   no draft pull request. A human then decides what to do. There is no lease, no heartbeat and no
+5. **Stale work.** The maintainer's tooling reports an issue that is In Progress for 5 days or more
+   with no draft pull request. 5 days is the default threshold of the tooling. A human then decides
+   what to do. There is no lease, no heartbeat and no
    sweeper.
 6. **Sensitive paths.** `hack/claim.sh sensitive-paths` prints the CODEOWNERS patterns that the
    required reviewers of the `main` ruleset use. The ruleset depends on it, so it moves to its own
@@ -130,8 +144,14 @@ contributors use the assignee, a comment or a pull request, and a time limit tha
      report (decision 5).
   2. The `sensitive-paths` script (decision 6), with its CI step, its `hack/paths.rules` line and the
      ruleset setup in MAINTAINING.md.
-  3. Contributor text: CONTRIBUTING (decision 4), AGENTS.md, the PR template and
-     `docs/adr/README.md` step 1 (decision 3).
+  3. Contributor and maintainer text: CONTRIBUTING (decision 4), AGENTS.md, the PR template,
+     `docs/adr/README.md` step 1 and `docs/adr/AGENTS.md` (decision 3: no reserved numbers),
+     `docs/maintainers/agent-workflow.md`, `docs/maintainers/lane.md`, `docs/agents/subagent-brief.md`,
+     `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md`, `docs/agents/domain.md`,
+     `docs/agents/guards.md`, `.github/CODEOWNERS` (lines 7, 10 and 28), the comment in
+     `hack/adr-index.sh` (line 6), the `pr_only` list in `hack/release-gate.sh` (lines 42 to 54) and the
+     comments in `hack/ship.sh` (lines 26 and 28). A separate lane removes the guard hooks and their
+     references in `docs/agents/guards.md` and `docs/maintainers/lane.md`.
   4. The claim checks in `hack/wt.sh`, `hack/pr-merge.sh` and `hack/cmd/worktidy`.
   5. `hack/claim.sh`, its test, `.github/workflows/claims.yml`, `hack/ci-merge-group-test.sh` (it
      checks the shape of `claims.yml`), their CI steps and `hack/paths.rules` lines, and

@@ -8,7 +8,7 @@ relates: ["0038", "0046", "0079"]
 # 0082. Work claims and the ready queue: a claim branch is the lock, the board is the queue
 
 - Status: Accepted; amended by [0094](0094-work-claims-on-the-public-repository.md) (2026-11-05) and [0104](0104-work-claims-reduced-to-the-lock.md) (2026-11-09: no lease, heartbeat, sweeper, takeover or board mirror; holder `<login>#<lane>`); decision 4 (who sets Ready) amended by [0133](0133-work-items-and-board-rules.md); decision 8 (the updater) retired by [0094](0094-work-claims-on-the-public-repository.md) (amendment of 2026-11-10) and the merge route set by [0105](0105-merge-queue-route.md); decision 9 (approval on sensitive paths) amended by [0103](0103-recorded-review-verdict-check.md), which is itself deprecated (2026-11-11, #546: the check is removed), so only the CODEOWNERS approval on `.github/**` remains ([0105](0105-merge-queue-route.md))
-- Amended by: [0134](0134-retire-work-claims.md) (decisions 1, 4, 5, 6 and 7: claims retire; the maintainer's coordinating session dispatches work)
+- Amended by: [0134](0134-retire-work-claims.md) (decisions 1 to 10, the exit codes and the session lanes amendment: claims retire; the maintainer's coordinating session dispatches work)
 - Date: 2026-10-30
 - Area: engineering-process
 - Tags: claims, ci, github
@@ -55,16 +55,18 @@ claim ref could be deleted by hand.
    over opens a new pull request, because the `claim` check requires the claim's human to be the PR
    author.
    _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): no lease, no heartbeat, no grace period and no takeover; a held claim stays held until the closing pull request merges or its human releases it.)_
+   _(Changed by [0134](0134-retire-work-claims.md): there are no claims and no leases. The maintainer's tooling reports an issue that is In Progress for 5 days or more with no draft pull request, and a human decides.)_
 3. **Mirrors for humans, best effort; the ref is the truth.** Taking assigns the human, sets Project
    Status to In Progress and writes one issue comment carrying `<!-- koinon-claim -->`, edited (never
    appended) on every later change. Release unassigns and sets Status to Ready.
    _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): the assignee is the only mirror; no board Status writes and no issue comment.)_
+   _(Changed by [0134](0134-retire-work-claims.md): there are no claims to mirror. The maintainer's coordinating session assigns the issue to the human; the board Status follows [0133](0133-work-items-and-board-rules.md).)_
 4. **Ordering.** Board Status: Backlog, Ready, In Progress, In Review, Done. A Priority field P0 to
    P3. Label `agent-ok`. `claim.sh next` lists only issues that are Ready, `agent-ok`, in the
    current milestone, have no open native "blocked by" (`issues/{n}/dependencies/blocked_by`) and
    no claim, sorted by Priority then age. Only humans move items to Ready.
    _(Changed by [0133](0133-work-items-and-board-rules.md): a human sets Ready on an Epic or a Feature, and that approves it; an agent may set Ready on a leaf (Task, Bug, Chore, Spike) under an approved parent. The Status order, Priority and `agent-ok` stay.)_
-   _(Changed by [0134](0134-retire-work-claims.md): next retires; the maintainer's coordinating session picks the issue; the Status order, Priority and agent-ok stay.)_
+   _(Changed by [0134](0134-retire-work-claims.md): `next` retires; the maintainer's coordinating session picks the issue. It picks only an issue that is Ready, has `agent-ok`, is in the current milestone, has no open "blocked by" link, has no open pull request with `Closes #N` and has no other assignee, in order of Priority, then age. It assigns the issue to the human and gives the issue number to the lane. The Status order, Priority and `agent-ok` stay.)_
 5. **WIP caps.** One claim per session; eight per human (held, unexpired claim refs whose `human`
    matches; it was four until the 2026-11-02 amendment). Several issues can be taken as one unit (`take N M`) for one pull request that closes
    them all; it is all or nothing. There are **no exclusive lanes**: a Component is not a lock. procoduck puts the
@@ -81,7 +83,7 @@ claim ref could be deleted by hand.
    keeps the draft pull request. When a pull request closes its claims are released. A pull request
    that is ready for review (not draft) is never swept: it is waiting on a person, not abandoned.
    _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): there is no sweeper, no liveness rule and no `claim:stale` label; `release-merged` frees a claim on the merge, and its human frees any other.)_
-   _(Changed by [0134](0134-retire-work-claims.md): no sweeper; the maintainer's tooling reports an issue In Progress for several days with no draft pull request.)_
+   _(Changed by [0134](0134-retire-work-claims.md): no sweeper. The maintainer's tooling reports an issue that is In Progress for 5 days or more with no draft pull request, and a human decides.)_
 7. **PR check `claim`** (required from day one). Every pull request references `Closes #N` and each
    linked issue has a held claim whose `human` is the PR author. Exemptions: Dependabot (by actor
    login, never by title); a title starting `chore`, `ci` or `build(deps)`, but only when the pull
@@ -94,7 +96,7 @@ claim ref could be deleted by hand.
    base branch's workflow and script and never checking out the pull request. After `take`, the
    script re-runs the failed check.
    _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): the check fails only when another human holds a claim on a closed issue or an ADR number; a pull request without `Closes #N` passes, and no exemption list is needed.)_
-   _(Changed by [0134](0134-retire-work-claims.md): the claim check retires; nothing replaces it.)_
+   _(Changed by [0134](0134-retire-work-claims.md): the `claim` check retires. Until the code pull request removes it, it still runs, is not required, and its result is information only.)_
 8. **Merge ordering.** Strict required status checks plus a serialising updater (`updater.yml`): on
    a push to main, a finished `ci` or `e2e-kind` run of a pull request, auto-merge being enabled or the
    30-minute schedule (:07 and :37), the oldest auto-merge pull request that is behind main, not a
@@ -112,6 +114,7 @@ claim ref could be deleted by hand.
    board does).
    Use the native merge queue once the repository is public.
    _(Changed: the updater and the `needs-update` label are retired, see [0094](0094-work-claims-on-the-public-repository.md), amendment of 2026-11-10; the merge queue is the only route, see [0105](0105-merge-queue-route.md).)_
+   _(Changed by [0134](0134-retire-work-claims.md): ADR numbers are not reserved. The next number is one above the highest of the ADR files on main and the ADR files that open pull requests add; `hack/adr-lint.sh` rejects a duplicate at the merge, and the later ADR renumbers.)_
 9. **Review.** The agent's human is the PR author; GitHub forbids self-approval, so the other human
    reviews. Approval is required on **sensitive paths only**, enforced by the `main` ruleset's
    native `required_reviewers` path rule: one approval from either human other than the author. The
@@ -124,19 +127,24 @@ claim ref could be deleted by hand.
    required-approval count stays 0, and "Require review from Code Owners" stays off (the `*` line would
    make it apply everywhere).
    _(Changed: [0103](0103-recorded-review-verdict-check.md) amended this, then was deprecated; no sensitive-path review is required any more. Only the CODEOWNERS approval on `.github/**` remains, see [0105](0105-merge-queue-route.md).)_
+   _(Changed by [0134](0134-retire-work-claims.md): `hack/claim.sh sensitive-paths` moves to its own small public script with the same output, see 0134 decision 6.)_
 10. **Project writes and the updater use a GitHub App** (`KOINON_BOT_APP_ID`,
     `KOINON_BOT_PRIVATE_KEY`, read through `actions/create-github-app-token`, pinned by SHA and
     older than the ADR 0079 cooldown), held as secrets of an Environment limited to main; each job
     asks for the narrowest token permissions. Jobs skip with a notice while the secrets are absent.
     _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): claims write no Project fields, so the App is not needed for claims; the updater is retired, see decision 8.)_
+    _(Changed by [0134](0134-retire-work-claims.md): claims retire, so no claim job writes to GitHub and the App is not needed; the updater is retired, see decision 8.)_
 11. **People.** `@ovirandunu` stays admin with full trust in the repository. He gets no access to
     procoduck's secret store, model budget or private test infrastructure; he uses his own setup for those. Both humans'
     agents may push `-rc` tags on a green main; final `vX.Y.Z` tags stay procoduck's.
 
 Exit codes of `hack/claim.sh`: 0 success; 1 error; 2 refused (held by someone else, not takeable yet,
 a cap, lost the race): pick another issue; 3 lost claim: stop and tell your human.
+_(Changed by [0134](0134-retire-work-claims.md): `hack/claim.sh` retires. Nobody runs `take` or `adr` after 0134 is accepted, and no new work depends on these exit codes.)_
 
 ## Amendment: session lanes (old issue 379)
+
+_(Changed by [0134](0134-retire-work-claims.md): there are no claim lanes. The maintainer's coordinating session gives each lane one issue number in its brief.)_
 
 Decision 5 caps a session at one claim. A session that runs several agents in parallel, one issue
 each in its own worktree, could therefore work only one issue at a time. The cap is now counted per

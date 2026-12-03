@@ -30,7 +30,7 @@ relates: ["0046", "0079", "0082"]
   [0105](0105-merge-queue-route.md) (decision 4: the way in, admin merges and the e2e evidence; the queue is the only route);
   #682 (2026-11-26, recorded in [0104](0104-work-claims-reduced-to-the-lock.md) and [0026](0026-home-lab-and-license.md)):
   `claim` is not required, so the decision 4 fence is information only; `dco.yml` is removed and the sign-off is checked in `quick checks`;
-  [0134](0134-retire-work-claims.md) (decisions 5 and 6: the maintainer's coordinating session dispatches work; ADR numbers need no reservation)
+  [0134](0134-retire-work-claims.md) (decisions 1 to 7, with the `claims.yml` row of decision 4: claims retire; the maintainer's coordinating session dispatches work; ADR numbers need no reservation)
 - Amends: ADR 0082 (work claims and the ready queue): decisions 2, 3, 4, 6, 7, 8 and 10, and its Context
 - Relates to: [0082](0082-work-claims-and-ready-queue.md), [0046](0046-adr-conventions.md), [0079](0079-dependency-cooldown.md)
 - Issue: #159 (draft PR #160)
@@ -101,6 +101,7 @@ token the bots use, and how pull requests merge.
 ### 1. Claims by comment: `/claim` and `/release`
 
 _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): no claim by comment; `claim-comment.yml` and the `comment` command are removed. A claim is taken with `hack/claim.sh take`, and the holder is `<login>#<lane>`.)_
+_(Changed by [0134](0134-retire-work-claims.md): there are no claims. An outside contributor says on the issue that they work on it, or opens a pull request; after one week with no answer to a ping, a maintainer can give the issue to another person. The maintainer's coordinating session dispatches maintainer work.)_
 
 A new workflow `.github/workflows/claim-comment.yml` runs on `issue_comment` (`created`) for issues,
 not pull requests (`github.event.issue.pull_request` is empty). It ignores comments by bots. It runs
@@ -171,6 +172,7 @@ bot does three things:
 ### 2. The `claim` check is a conflict check
 
 _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): the check fails only when another human holds a claim on a closed issue or an ADR number; a live-claim or lease test does not exist, and the outsider classes are removed.)_
+_(Changed by [0134](0134-retire-work-claims.md): the `claim` check retires. Until the code pull request removes it, it still runs, is not required, and its result is information only.)_
 
 The required check `claim` (`claims.yml`, `pull_request_target`, read-only token, the base branch's
 script) **fails only when someone else holds a live claim** on what the pull request takes:
@@ -207,6 +209,7 @@ is claimed by @procoduck (the author)`, `claim check: no Closes #N; nothing to c
 ### 3. The sweeper and release-on-close use `GITHUB_TOKEN`; the App is retired
 
 _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): there is no sweeper; only the `release` job (`release-merged`) remains, and a close without a merge is released by its human with `release-pr`.)_
+_(Changed by [0134](0134-retire-work-claims.md): there is no sweeper and no new claim. Until the code pull request removes `claims.yml`, its `release` job only updates old refs.)_
 
 The `sweeper` and `release` jobs of `claims.yml` drop `actions/create-github-app-token` and the
 `claims-bot` Environment. They run with `GITHUB_TOKEN`, job permissions `contents: write` (fast-forward
@@ -267,6 +270,8 @@ So the App, the `claims-bot` Environment and their two secrets are retired, with
   | `claims.yml` | `claim` | A `merge_group` job reads `<N>` from the queue ref (`gh-readonly-queue/main/pr-<N>-<base sha>`, verified by probe 1) and runs the base's `check-pr <N>`. This is the fencing point: a claim someone else took while the PR waited fails here |
   | `e2e-kind.yml` | `e2e result` | See below |
 
+  _(Changed by [0134](0134-retire-work-claims.md): the `claims.yml` row: the `claim` check retires with `claims.yml`. Until then it runs on `merge_group`, is not required, and its result is information only; there is no fencing point.)_
+
   `hack/ci-required-test.sh` learns to fail a required check whose workflow has no `merge_group`
   trigger, the same way it fails an unlisted job. This keeps the AGENTS.md rule that a required job
   must report everywhere.
@@ -288,7 +293,7 @@ So the App, the `claims-bot` Environment and their two secrets are retired, with
 ### 5. `next` and `take` respect people, outsiders and open pull requests
 
 _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): outsider and person claim classes are removed; `next` skips held claims and issues an open pull request closes, and `take` assigns only the human.)_
-_(Changed by [0134](0134-retire-work-claims.md): `next` and `take` retire; the maintainer's coordinating session picks the issue, assigns the human and gives the issue number to the lane.)_
+_(Changed by [0134](0134-retire-work-claims.md): `next` and `take` retire; the maintainer's coordinating session picks the issue. It picks only an issue that is Ready, has `agent-ok`, is in the current milestone, has no open "blocked by" link, has no open pull request with `Closes #N` and has no other assignee, in order of Priority, then age. It assigns the issue to the human and gives the issue number to the lane.)_
 
 - **`next` skips** issues with any held claim (as today, which now includes person and outsider
   claims), issues that an open pull request closes (`closingIssuesReferences`, any author), and issues
@@ -323,6 +328,7 @@ as in ADR 0082 decision 8.
 ### 7. `beat --mine` drops a claim its own session released
 
 _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): `beat` is removed with the lease, so this rule no longer applies.)_
+_(Changed by [0134](0134-retire-work-claims.md): there is no `beat` and no claim; nothing tracks the claims of a lane.)_
 
 A claim that its own holder released is not lost. Today `beat --mine` stops with exit 3 ("lost #140
 #143 #145: stop work") when the same session released those claims itself with `claim.sh release`
