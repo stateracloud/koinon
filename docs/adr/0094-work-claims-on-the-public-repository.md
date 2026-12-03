@@ -29,7 +29,8 @@ relates: ["0046", "0079", "0082"]
   amendment of 2026-11-10 below (the updater is retired; decision 4's exit condition is replaced);
   [0105](0105-merge-queue-route.md) (decision 4: the way in, admin merges and the e2e evidence; the queue is the only route);
   #682 (2026-11-26, recorded in [0104](0104-work-claims-reduced-to-the-lock.md) and [0026](0026-home-lab-and-license.md)):
-  `claim` is not required, so the decision 4 fence is information only; `dco.yml` is removed and the sign-off is checked in `quick checks`
+  `claim` is not required, so the decision 4 fence is information only; `dco.yml` is removed and the sign-off is checked in `quick checks`;
+  [0134](0134-retire-work-claims.md) (decisions 5 and 6: the maintainer's coordinating session dispatches work; ADR numbers need no reservation)
 - Amends: ADR 0082 (work claims and the ready queue): decisions 2, 3, 4, 6, 7, 8 and 10, and its Context
 - Relates to: [0082](0082-work-claims-and-ready-queue.md), [0046](0046-adr-conventions.md), [0079](0079-dependency-cooldown.md)
 - Issue: #159 (draft PR #160)
@@ -287,6 +288,7 @@ So the App, the `claims-bot` Environment and their two secrets are retired, with
 ### 5. `next` and `take` respect people, outsiders and open pull requests
 
 _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): outsider and person claim classes are removed; `next` skips held claims and issues an open pull request closes, and `take` assigns only the human.)_
+_(Changed by [0134](0134-retire-work-claims.md): `next` and `take` retire; the maintainer's coordinating session picks the issue, assigns the human and gives the issue number to the lane.)_
 
 - **`next` skips** issues with any held claim (as today, which now includes person and outsider
   claims), issues that an open pull request closes (`closingIssuesReferences`, any author), and issues
@@ -303,6 +305,7 @@ _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): outsider and perso
 ### 6. ADR numbers: the open pull requests count
 
 _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): an ADR reservation is permanent (`state: reserved`, no lease); the highest-of-three-sets rule stays.)_
+_(Changed by [0134](0134-retire-work-claims.md): there are no reservations; the next number is one above the highest of the ADR files on main and the ADR files that open pull requests add.)_
 
 `hack/claim.sh adr` takes the highest of three sets, plus one:
 

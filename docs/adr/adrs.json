@@ -2348,7 +2348,8 @@
       "0103",
       "0104",
       "0105",
-      "0133"
+      "0133",
+      "0134"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2711,7 +2712,8 @@
     "amended_by": [
       "0102",
       "0104",
-      "0105"
+      "0105",
+      "0134"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -3013,7 +3015,9 @@
       "0133"
     ],
     "supersedes": [],
-    "superseded_by": [],
+    "superseded_by": [
+      "0134"
+    ],
     "relates": [
       "0046",
       "0082",
@@ -3059,7 +3063,8 @@
       "0108",
       "0109",
       "0111",
-      "0133"
+      "0133",
+      "0134"
     ]
   },
   {
@@ -3874,6 +3879,36 @@
     "relates": [
       "0094",
       "0105"
+    ],
+    "related_by": [
+      "0134"
+    ]
+  },
+  {
+    "number": "0134",
+    "file": "0134-retire-work-claims.md",
+    "title": "Retire work claims",
+    "status": "proposed",
+    "date": "2026-12-03",
+    "area": "engineering-process",
+    "tags": [
+      "claims",
+      "tooling",
+      "github",
+      "governance"
+    ],
+    "amends": [
+      "0082",
+      "0094"
+    ],
+    "amended_by": [],
+    "supersedes": [
+      "0104"
+    ],
+    "superseded_by": [],
+    "relates": [
+      "0105",
+      "0133"
     ],
     "related_by": []
   }

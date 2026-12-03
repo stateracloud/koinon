@@ -8,6 +8,7 @@ relates: ["0038", "0046", "0079"]
 # 0082. Work claims and the ready queue: a claim branch is the lock, the board is the queue
 
 - Status: Accepted; amended by [0094](0094-work-claims-on-the-public-repository.md) (2026-11-05) and [0104](0104-work-claims-reduced-to-the-lock.md) (2026-11-09: no lease, heartbeat, sweeper, takeover or board mirror; holder `<login>#<lane>`); decision 4 (who sets Ready) amended by [0133](0133-work-items-and-board-rules.md); decision 8 (the updater) retired by [0094](0094-work-claims-on-the-public-repository.md) (amendment of 2026-11-10) and the merge route set by [0105](0105-merge-queue-route.md); decision 9 (approval on sensitive paths) amended by [0103](0103-recorded-review-verdict-check.md), which is itself deprecated (2026-11-11, #546: the check is removed), so only the CODEOWNERS approval on `.github/**` remains ([0105](0105-merge-queue-route.md))
+- Amended by: [0134](0134-retire-work-claims.md) (decisions 1, 4, 5, 6 and 7: claims retire; the maintainer's coordinating session dispatches work)
 - Date: 2026-10-30
 - Area: engineering-process
 - Tags: claims, ci, github
@@ -42,6 +43,7 @@ claim ref could be deleted by hand.
    (`PATCH`, `force=false`). **Claim refs are never deleted**: release writes `state: released`, and
    taking a released or expired claim is also a fast-forward, so exactly one taker wins.
    _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): the holder is `<login>#<lane>`, there is no `lease_until`, and no heartbeat or takeover commit; the ref stays the only truth.)_
+   _(Changed by [0134](0134-retire-work-claims.md): claim refs retire; the maintainer's coordinating session dispatches each issue; old refs stay as history.)_
 2. **Leases.** An agent claim lasts 2 h with a heartbeat every 30 min; at lease + 15 min (grace)
    the sweeper warns, and at lease + 2 h the claim is freed. A human claim (`take <N> --human`)
    lasts 3 days with a daily heartbeat (`beat <N> --human`) and does not count against the session
@@ -62,6 +64,7 @@ claim ref could be deleted by hand.
    current milestone, have no open native "blocked by" (`issues/{n}/dependencies/blocked_by`) and
    no claim, sorted by Priority then age. Only humans move items to Ready.
    _(Changed by [0133](0133-work-items-and-board-rules.md): a human sets Ready on an Epic or a Feature, and that approves it; an agent may set Ready on a leaf (Task, Bug, Chore, Spike) under an approved parent. The Status order, Priority and `agent-ok` stay.)_
+   _(Changed by [0134](0134-retire-work-claims.md): next retires; the maintainer's coordinating session picks the issue; the Status order, Priority and agent-ok stay.)_
 5. **WIP caps.** One claim per session; eight per human (held, unexpired claim refs whose `human`
    matches; it was four until the 2026-11-02 amendment). Several issues can be taken as one unit (`take N M`) for one pull request that closes
    them all; it is all or nothing. There are **no exclusive lanes**: a Component is not a lock. procoduck puts the
@@ -70,6 +73,7 @@ claim ref could be deleted by hand.
    shares the issue's `area:` label. The Phase field is retired: milestones are the release gate, and
    `next` uses the milestone only.
    _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): one claim per lane, not per session. Since 0104's amendment of 2026-11-11 the per-human cap is off by default; `KOINON_CLAIM_HUMAN_CAP=N` turns it on when a second human joins.)_
+   _(Changed by [0134](0134-retire-work-claims.md): no claims, so no claim caps; the coordinating session decides how many lanes run.)_
 6. **Liveness and the sweeper** (`claims.yml`, every 30 minutes). Liveness is the later of the
    lease and the last push or comment on the linked pull request plus one lease. Past liveness +
    grace the sweeper comments, mentioning the human, and labels `claim:stale`. Two hours after the
@@ -77,6 +81,7 @@ claim ref could be deleted by hand.
    keeps the draft pull request. When a pull request closes its claims are released. A pull request
    that is ready for review (not draft) is never swept: it is waiting on a person, not abandoned.
    _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): there is no sweeper, no liveness rule and no `claim:stale` label; `release-merged` frees a claim on the merge, and its human frees any other.)_
+   _(Changed by [0134](0134-retire-work-claims.md): no sweeper; the maintainer's tooling reports an issue In Progress for several days with no draft pull request.)_
 7. **PR check `claim`** (required from day one). Every pull request references `Closes #N` and each
    linked issue has a held claim whose `human` is the PR author. Exemptions: Dependabot (by actor
    login, never by title); a title starting `chore`, `ci` or `build(deps)`, but only when the pull
@@ -89,6 +94,7 @@ claim ref could be deleted by hand.
    base branch's workflow and script and never checking out the pull request. After `take`, the
    script re-runs the failed check.
    _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): the check fails only when another human holds a claim on a closed issue or an ADR number; a pull request without `Closes #N` passes, and no exemption list is needed.)_
+   _(Changed by [0134](0134-retire-work-claims.md): the claim check retires; nothing replaces it.)_
 8. **Merge ordering.** Strict required status checks plus a serialising updater (`updater.yml`): on
    a push to main, a finished `ci` or `e2e-kind` run of a pull request, auto-merge being enabled or the
    30-minute schedule (:07 and :37), the oldest auto-merge pull request that is behind main, not a

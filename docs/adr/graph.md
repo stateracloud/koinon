@@ -111,6 +111,7 @@ flowchart LR
   n0131["0131: Sealed columns are declared by their owner"]
   n0132["0132: Remove agentgateway in v0.1"]
   n0133["0133: Work items and board rules"]
+  n0134["0134: Retire work claims"]
   n0013 --> n0040
   n0014 --> n0040
   n0016 --> n0040
@@ -278,4 +279,7 @@ flowchart LR
   n0097 --> n0132
   n0082 --> n0133
   n0104 --> n0133
+  n0082 --> n0134
+  n0094 --> n0134
+  n0104 ==>|supersedes| n0134
 ```
