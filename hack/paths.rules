@@ -143,11 +143,13 @@ keep scripts (^|/)(AGENTS|CLAUDE)\.md$
 keep scripts ^docs/agents/agents-md\.md$
 # The few doc files a script test reads: hack/ship-test.sh seeds its scratch repository from the ADR template and the
 # area and tag lists (the other docs/adr files are read by adr-lint, adr-lint-test and doc-meta-lint, which are steps of
-# `quick checks`, always on), and hack/ci-cache-test.sh reads docs/dev/ci.md. So an ADR-only or other docs-only change
-# does not run this job (a docs-only pull request waited 20 minutes for it, Q163).
+# `quick checks`, always on); docs/dev/ci.md is an input of three script checks (the script-check lines below); and
+# hack/repo-contract-test.sh reads hack/README.md. So an ADR-only or other docs-only change does not run this job (a
+# docs-only pull request waited 20 minutes for it).
 keep scripts ^docs/adr/0000-template\.md$
 keep scripts ^docs/metadata/(areas|tags)\.txt$
 keep scripts ^docs/dev/ci\.md$
+keep scripts ^hack/README\.md$
 keep scripts \.go$
 
 # --- web ------------------------------------------------------------------------------------------

@@ -208,7 +208,7 @@ expect_gates "" docs/design.md
 expect_gates "" docs/dev/other.md
 expect_gates "" web/src/app.ts
 expect_gates "" web/src/gen/koinon/x_pb.ts
-expect_gates "" docs/adr/0001-x.md # an ADR: adr-lint runs in `quick checks`, not in `scripts` (Q163)
+expect_gates "" docs/adr/0001-x.md # an ADR: adr-lint runs in `quick checks`, not in `scripts`
 expect_gates "" docs/adr/README.md
 expect_gates "" docs/adr/adrs.json
 expect_gates "" docs/research/x.md
@@ -216,6 +216,7 @@ expect_gates "scripts" docs/adr/0000-template.md # ship-test seeds from it
 expect_gates "scripts" docs/metadata/areas.txt
 expect_gates "scripts" docs/metadata/tags.txt
 expect_gates "scripts" docs/dev/ci.md
+expect_gates "scripts" hack/README.md # repo-contract-test reads it
 expect_gates "scripts" AGENTS.md
 expect_gates "scripts" CONTRIBUTING.md
 expect_gates "scripts" web/package.json
