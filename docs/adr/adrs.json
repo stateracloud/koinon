@@ -2958,7 +2958,9 @@
     "amends": [
       "0094"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0135"
+    ],
     "supersedes": [],
     "superseded_by": [
       "0105"
@@ -2967,8 +2969,7 @@
       "0046"
     ],
     "related_by": [
-      "0103",
-      "0135"
+      "0103"
     ]
   },
   {
@@ -3929,13 +3930,13 @@
       "github"
     ],
     "amends": [
+      "0102",
       "0105"
     ],
     "amended_by": [],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
-      "0102",
       "0111"
     ],
     "related_by": []

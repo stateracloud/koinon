@@ -68,7 +68,7 @@ only queue latency and runner slots.
    decision 6. The queue builds main's tip plus the pull request, runs every required check on that commit
    (ADR 0094) and the kind e2e when the entry is e2e-relevant (ADR 0102 decision 1), and merges only that
    tested commit.
-   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): every pull request merges through the merge queue, `.github/**` pull requests included; `flavors` is a required queue-only check, and the queue build is the only e2e proof.)_
+   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): Proposed in 0135; until it is accepted, the text above holds. When accepted: every pull request merges through the merge queue (`hack/pr-merge.sh <PR>`), `.github/**` pull requests included; the only exception is `hack/pr-merge.sh --break-glass` (0135 decision 5). The queue builds main's tip plus the pull request, runs every required check and the kind e2e when the entry is e2e-relevant, and merges only that tested commit.)_
 
 2. **One e2e proof: the queue's `quickstart`.** On `merge_group`, `e2e result` is green when `quickstart`
    passed, or when `decide` answered `needed=false` and `quickstart` was skipped; else red. Removed, with
@@ -133,7 +133,7 @@ only queue latency and runner slots.
    - **The ruleset keeps one bypass actor** (OrganizationAdmin, `bypass_mode: pull_request`, no direct push):
      the `.github/**` route needs it, and without it a broken queue could not merge its own fix. Target: break
      glass at most once a month; more is a retro item and an issue about the cause.
-   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): urgent merges use `--jump`; `--admin` is break glass only (owner-approved, with a `break-glass` issue); there is no `.github/**` admin route and no PR-head e2e or harness proof for one; the route guard reports every bypass; the one bypass actor stays.)_
+   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): Proposed in 0135; until it is accepted, the text above holds. When accepted: urgent merges use `--jump`. `hack/pr-merge.sh --admin` goes; `gh pr merge --admin` runs only behind `hack/pr-merge.sh --break-glass`, for the maintainer's own pull requests and for emergencies. The owner approves each use, and the script opens a `break-glass` issue. The rule-suites report lists every `--admin` merge as a bypass. The route guard opens an issue for a push to main without a queue run. The one bypass actor (OrganizationAdmin, `bypass_mode: pull_request`) stays.)_
 
 6. **`.github/**` pull requests merge with `--admin` (interim).** ADR 0103 keeps the CODEOWNERS approval for
    `.github/**`, because a pull request's own workflow files run on `pull_request` and `merge_group` and could
@@ -151,7 +151,7 @@ only queue latency and runner slots.
    request that edits `review.yml` or adds a second job named `review` cannot pass; the queue waits for it.
    When the probe passes, the owner adds the rule, drops the `.github/**` `required_reviewers` entry, and
    `--admin` is removed from `pr-merge.sh` (it then exits 64 and names `--break-glass`).
-   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): a `.github/**` pull request merges through the queue; a contributor's one needs the code-owner approval, the maintainer's own satisfies the review rule through the ruleset bypass (organization admin role, review rule only), not through `--admin`.)_
+   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): Proposed in 0135; until it is accepted, the text above holds. When accepted: the ruleset's `required_reviewers` entry on `.github/**` (team `maintainers`, 1 approval) stays. Agents author pull requests as `procoduck-agents[bot]`, and the maintainer approves them. An approved `.github/**` pull request merges through the queue. An organization ruleset requires `.github/workflows/e2e-kind.yml`, pinned to main, so no pull request can drop or fake `e2e result`. The App gets the workflows permission only when both rules are live.)_
 
 ### PR A: no change of route (landed as #479; recorded here so the route has one ADR)
 
@@ -360,7 +360,7 @@ GraphQL schema text only; if (a) fails, `--jump` is removed in a follow-up.
 - The ADR 0102 bootstrap shim (`hack/e2e-queue-head.sh`, #452): its condition is met (main's `decide` is the
   post-#444 one; no entry on a pre-#444 base remains). Close #452 with PR B.
 - `--admin` for `.github/**`: ends with the pinned required workflow (decision 6).
-  _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): there is no `--admin` route for `.github/**`; `--admin` is break glass only.)_
+  _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): Proposed in 0135; until it is accepted, the text above holds. When accepted: the pinned required workflow is 0135 decision 3, on an organization ruleset; `hack/pr-merge.sh --admin` goes, and `gh pr merge --admin` runs only behind `--break-glass`.)_
 - The advisory PR `quickstart`: label-only when the runner-slot condition of decision 2 holds.
 
 ## Prior art
@@ -444,7 +444,7 @@ the flavor change goes through the merge queue, the `.github` change through `--
 the base, as the e2e guard does, so a pull request cannot loosen its own check.
 Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`;
 the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.
-_(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): a `.github/**` pull request merges through the queue, so the queue runs `flavors` and the harnesses on it; `pr-merge.sh` has no `.github/**` admin route, and no pull request must be split.)_
+_(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): Proposed in 0135; until it is accepted, the text above holds. When accepted: a `.github/**` pull request merges through the queue, and the queue runs `flavors` and the harnesses on it. No pull request must be split. `hack/pr-merge.sh --admin` and its guards go.)_
 
 ## Amendment (#854, 2026-11-12): the packages are public
 
