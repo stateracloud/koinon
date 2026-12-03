@@ -85,6 +85,7 @@ var _ = Describe("Ingester", func() {
 		conn, err := db.Acquire(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		defer conn.Release()
+		defer func() { _, _ = conn.Exec(context.Background(), `UNLISTEN *`) }()
 		_, err = conn.Exec(ctx, `LISTEN koinon_reconcile`)
 		Expect(err).NotTo(HaveOccurred())
 		drain := func() []string {
@@ -121,6 +122,7 @@ var _ = Describe("Ingester", func() {
 		conn, err := db.Acquire(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		defer conn.Release()
+		defer func() { _, _ = conn.Exec(context.Background(), `UNLISTEN *`) }()
 		_, err = conn.Exec(ctx, `LISTEN koinon_reconcile`)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.95", 1, 1)})
