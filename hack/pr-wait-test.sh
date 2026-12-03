@@ -452,7 +452,7 @@ expect "#521: a newer workflow_dispatch run does not hide the pull_request run's
 rm -f "$FAKE_DIR/rules" "$FAKE_DIR/wfruns"
 
 # (PR #545) an explicit --require name is judged on its newest run of any event: a newer FAILED workflow_dispatch run
-# (hack/e2e-remote.sh) is read, not hidden behind the older green pull_request run; a dispatch-only run is found.
+# (hack/e2e-dispatch.sh) is read, not hidden behind the older green pull_request run; a dispatch-only run is found.
 qs_pr=$(cr quickstart COMPLETED SUCCESS 500)
 qs_dx=$(cr quickstart COMPLETED FAILURE 501)
 seq_set "$(rdh "$qs_pr")"

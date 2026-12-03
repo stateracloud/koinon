@@ -544,7 +544,7 @@ run_gate() { # <gate>
 		hack/needs-e2e.sh "$base" >"$log" 2>&1
 		rc=$?
 		case $rc in
-		0) echo "e2e info needed (hack/e2e-remote.sh --local on your Docker; or the e2e label)" ;;
+		0) echo "e2e info needed (hack/e2e-docker.sh on your Docker; or the e2e label)" ;;
 		1) echo "e2e info not needed" ;;
 		*) echo "e2e info unknown, treat as needed (see $log)" ;;
 		esac

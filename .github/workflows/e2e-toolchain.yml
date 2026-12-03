@@ -2,7 +2,7 @@
 #
 # Publishes the e2e toolchain images, pulled by digest:
 #   ghcr.io/<owner>/<repo>/e2e-toolchain      hack/e2e-toolchain/Dockerfile, tag
-#       go<GO_VERSION>-<first 12 hex of the Dockerfile's sha256> (hack/e2e-remote.sh builds the
+#       go<GO_VERSION>-<first 12 hex of the Dockerfile's sha256> (hack/e2e-docker.sh builds the
 #       same Dockerfile locally under the same tag, so a tag names exactly one Dockerfile)
 #   ghcr.io/<owner>/<repo>/e2e-toolchain-web  hack/e2e-toolchain/web.Dockerfile on top of that
 #       image (old issue 358), tag <toolchain tag>-web-<first 12 hex of web.Dockerfile's sha256>

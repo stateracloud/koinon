@@ -15,7 +15,7 @@
 #      for a row that never started, which the GraphQL rollup reports with a null startedAt), then job id.
 #      The newest finished row decides even when it is cancelled or skipped (a re-run that was then
 #      cancelled must not read as green to `pr-merge --admin`, #399).
-#   3. Commit statuses and check runs without a workflow run (e2e-lab, external apps) have no run to
+#   3. Commit statuses and check runs without a workflow run (external apps) have no run to
 #      choose: the newest row of that name decides. Statuses are never dropped by the run filter, even
 #      when their target_url happens to contain `/runs/<id>` (#399).
 #   4. (Removed by ADR 0105: the e2e-kind workflow and `quickstart` were an exception that counted any green row
@@ -78,7 +78,7 @@ def prv_ignored: (.display_title // "") == "e2e-kind (label ignored)";
 def prv_live($runs; $draft): [$runs[] | select(prv_pr_event) | select(prv_ignored | not) | select($draft or (.display_title != "ci (draft)"))];
 def prv_cur($live): $live | group_by(.path) | map(max_by([.created_at, .run_attempt, .id]) | .id | tostring);
 # $req: names the caller asked for explicitly (pr-wait --require). Such a name is judged on its newest run of any event
-# (created_at, then run_attempt, per workflow path), so a failed workflow_dispatch run of it (hack/e2e-remote.sh) is read,
+# (created_at, then run_attempt, per workflow path), so a failed workflow_dispatch run of it (hack/e2e-dispatch.sh) is read,
 # not hidden behind an older pull_request run. Every other name keeps the rule above: events outside the PR never decide.
 def prv_drop($runs; $draft; $req):
   if $runs == null then . else
@@ -151,7 +151,7 @@ prv_check_rows() {
     jq -sc . 2>/dev/null
 }
 
-# prv_status_rows <sha>: the commit statuses (dco-style apps, e2e-lab) as rollup-shaped rows. Fails when gh does.
+# prv_status_rows <sha>: the commit statuses (dco-style apps) as rollup-shaped rows. Fails when gh does.
 prv_status_rows() {
   gh api "repos/{owner}/{repo}/commits/$1/status" --jq '.statuses[] | {
     name: .context, state: ((.state // "") | ascii_upcase), startedAt: (.created_at // ""), targetUrl: (.target_url // "")}' 2>/dev/null |

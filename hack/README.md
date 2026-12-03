@@ -24,8 +24,6 @@ names what needs the upstream project's rights and what still works from a fork.
 | `ci-timing.sh` | nothing: it only reads |
 | `wt.sh` | nothing: local worktrees, and it only reads pull requests |
 | `go tool worktidy` (`make tidy`) | nothing: it reads pull requests and claims; `APPLY=1` removes local worktrees, branches and (opt-in) Docker objects |
-| `e2e-status.sh` | posting a commit status |
-| `e2e-remote.sh` | the lab target (`--local` needs none) |
 | `e2e-bisect.sh` | the upstream CI's token |
 | `e2e-dispatch.sh` | write access to dispatch `e2e-kind.yml` |
 | `relay-classify.sh` | nothing: it only reads |
