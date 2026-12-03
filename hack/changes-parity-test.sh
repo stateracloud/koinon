@@ -16,6 +16,10 @@
 #   hack/changes-parity-test.sh            fails when a call differs or a bash test fails
 #   hack/changes-parity-test.sh --record   also writes the hermetic cases of the Go table test
 #                                          (hack/cmd/changes/testdata/) from the bash results
+# Known differences (a differing call that matches one is logged as `known`, not `differ`):
+#   - e2e-decide on a push: a gh call that fails is "unknown" in Go (it runs the e2e), while the script reads
+#     the stdout of a failed `gh api` (an HTTP error body) as the answer. Go marks such a call on stderr with
+#     "e2e-decide: gh failed". Safe: it can only add runs.
 # Needs bash 5, git, go, jq, tar. Takes some minutes (the bash tests run `go list` many times).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -75,8 +79,11 @@ EOF
 w=$(mktemp -d "$tmp/call.XXXXXX")
 here=$(cd "$(dirname "$0")" && pwd)
 # The script reads its rules beside itself and (ci) its checkout above itself: say so to both runs.
-export HACK_PATHS_RULES=${HACK_PATHS_RULES:-$here/paths.rules}
-[[ $sub != ci || -n ${CI_CHANGES_ROOT:-} ]] || export CI_CHANGES_ROOT=${here%/*}
+# CHANGES_PARITY_DEFAULTS=1 leaves both unset, so each side finds them by its own default.
+if [[ ${CHANGES_PARITY_DEFAULTS:-} != 1 ]]; then
+	export HACK_PATHS_RULES=${HACK_PATHS_RULES:-$here/paths.rules}
+	[[ $sub != ci || -n ${CI_CHANGES_ROOT:-} ]] || export CI_CHANGES_ROOT=${here%/*}
+fi
 reads=0
 case $sub in
 ci | e2e) for a in "$@"; do [[ $a != --stdin ]] || reads=1; done ;;
@@ -96,9 +103,10 @@ one sh bash "$orig" "$@"
 one go "$bin" --root "$root" "$sub" "$@"
 verdict=agree
 for f in out rc ghout ghsum; do cmp -s "$w/sh.$f" "$w/go.$f" || verdict=differ; done
+[[ $verdict != differ || $sub != e2e-decide ]] || ! grep -q '^e2e-decide: gh failed' "$w/go.err" || verdict=known
 printf '%s %s %s :: %s\n' "$verdict" "$sub" "$*" "$w" >>"$log"
 if [[ $record == 1 && $verdict == agree && ($sub == ci || $sub == e2e) && " $* " == *" --stdin "* ]] &&
-	[[ $HACK_PATHS_RULES == "$root/hack/paths.rules" && ${CI_CHANGES_ROOT:-$root} == "$root" ]]; then
+	[[ ${HACK_PATHS_RULES:-} == "$root/hack/paths.rules" && ${CI_CHANGES_ROOT:-$root} == "$root" ]]; then
 	tok() { # <env name> <dirs file>: the value as a token when it is the canonical graph
 		if [[ ! -v $1 ]]; then echo null
 		elif [[ ${!1}$'\n' == "$(cat "$tmp/$2")"$'\n' ]]; then echo "\"@$2@\""
@@ -135,10 +143,24 @@ for t in ci-changes-test paths-test needs-e2e-test ci-skip-heavy-test e2e-decide
 	fi
 done
 
+# The default lookup of the rules file and the checkout (no HACK_PATHS_RULES, no CI_CHANGES_ROOT): the
+# tests above always pass both through the wrappers.
+defaults=0
+for c in "ci-changes.sh --stdin" "ci-changes.sh" "needs-e2e.sh --stdin"; do
+	read -ra argv <<<"$c"
+	before=$(grep -c . "$log" || true)
+	(cd "$tree" && printf 'docs/x.md\ninternal/db/x.go\ncharts/koinon/values.yaml\n' |
+		env -u HACK_PATHS_RULES -u CI_CHANGES_ROOT CI_CHANGES_HARNESSES_DIRS="$(cat "$tmp/harnesses.dirs")" \
+			CHANGES_PARITY_DEFAULTS=1 "hack/${argv[0]}" "${argv[@]:1}" >/dev/null 2>&1) || true
+	if [[ $(grep -c . "$log" || true) -gt $before ]]; then defaults=$((defaults + 1)); fi
+done
+if [[ $defaults -eq 3 ]]; then echo "ok: 3 calls with the default rules and checkout lookup"; else echo "FAIL: only $defaults of 3 default-lookup calls reached a wrapper"; fails=$((fails + 1)); fi
+
 agree=$(grep -c '^agree ' "$log" || true)
+known=$(grep -c '^known ' "$log" || true)
 differ=$(grep -c '^differ ' "$log" || true)
 for s in ci e2e skip-heavy e2e-decide; do
-	printf '  %-10s agree %s, differ %s\n' "$s" "$(grep -c "^agree $s " "$log" || true)" "$(grep -c "^differ $s " "$log" || true)"
+	printf '  %-10s agree %s, known %s, differ %s\n' "$s" "$(grep -c "^agree $s " "$log" || true)" "$(grep -c "^known $s " "$log" || true)" "$(grep -c "^differ $s " "$log" || true)"
 done
 if [[ $differ -gt 0 ]]; then
 	echo "FAIL: $differ calls differ between bash and Go; the first ones:"
@@ -166,4 +188,4 @@ if [[ $fails -ne 0 ]]; then
 	echo "changes-parity-test: FAIL ($agree calls agree, $differ differ)"
 	exit 1
 fi
-echo "changes-parity-test: ok ($agree calls agree, 0 differ)"
+echo "changes-parity-test: ok ($agree calls agree, $known known differences, 0 differ)"

@@ -26,6 +26,7 @@ func TestChanges(t *testing.T) {
 type fakeRunner struct {
 	graphs map[string]string // harnesses, chartsmoke, e2e: newline-separated repo-relative dirs
 	gh     map[string]string // a substring of the joined gh arguments -> its stdout
+	fail   map[string]string // the same, but the command also fails (gh api writes an HTTP error body to stdout)
 	calls  []string
 }
 
@@ -56,6 +57,11 @@ func (f *fakeRunner) run(c cmd) ([]byte, error) {
 		return []byte(absDirs(f.graphs["e2e"])), nil
 	case c.name == "go": // the chartsmoke binaries: already in the recorded graph
 		return nil, nil
+	}
+	for k, v := range f.fail {
+		if strings.Contains(all, k) {
+			return []byte(v), errors.New("fake: exit 1")
+		}
 	}
 	for k, v := range f.gh {
 		if strings.Contains(all, k) {
@@ -403,5 +409,33 @@ var _ = Describe("e2e-decide on a push", func() {
 			"git/commits/pushsha": "t1\n", mgList: "41 mgsha\n", "git/commits/mgsha": "t1\n", "actions/runs/41/jobs": "", covered: "",
 		})
 		Expect(out).To(Equal("Runs: no green e2e run on main to compare with.\nneeded=true\n"))
+	})
+})
+
+var _ = Describe("gh errors on the e2e-decide push path", func() {
+	It("a failed tree read is unknown, never equal to another failed read (fail closed)", func() {
+		limit := `{"message":"API rate limit exceeded"}` + "\n"
+		f := &fakeRunner{
+			fail: map[string]string{"git/commits/pushsha": limit, "git/commits/mgsha": limit, "--branch main": limit},
+			gh: map[string]string{
+				`--event merge_group --status success --limit 20`: "41 mgsha\n",
+				"actions/runs/41/jobs":                            "9\n",
+			},
+		}
+		a, out := newApp(map[string]string{"EVENT": "push", "PUSH_SHA": "pushsha", "GH_REPO": "o/r", "NEEDS_E2E": "needs"}, "", f)
+		Expect(run([]string{"e2e-decide"}, a)).To(Equal(0))
+		Expect(out.String()).To(Equal("Runs: no green e2e run on main to compare with.\nneeded=true\n"))
+	})
+})
+
+var _ = Describe("exitCode", func() {
+	It("reads a command killed by a signal as 2 (cannot say)", func() {
+		_, err := execRunner{}.run(cmd{name: "sh", args: []string{"-c", "kill -9 $$"}})
+		Expect(err).To(HaveOccurred())
+		Expect(exitCode(err)).To(Equal(2))
+	})
+	It("keeps a normal exit status", func() {
+		_, err := execRunner{}.run(cmd{name: "sh", args: []string{"-c", "exit 3"}})
+		Expect(exitCode(err)).To(Equal(3))
 	})
 })

@@ -72,14 +72,17 @@ func (execRunner) run(c cmd) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// exitCode is the exit status of a failed command, 2 when it did not start.
+// exitCode is the exit status of a failed command; 2 when it did not start or a signal killed it
+// (ExitCode is -1 then), so callers that read 2 and up as "cannot say" see it.
 func exitCode(err error) int {
 	if err == nil {
 		return 0
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
-		return ee.ExitCode()
+		if c := ee.ExitCode(); c >= 0 {
+			return c
+		}
 	}
 	return 2
 }

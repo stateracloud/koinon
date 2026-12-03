@@ -209,3 +209,30 @@ var _ = Describe("ScriptRefs", func() {
 		Expect(refs).To(Equal([]string{"hack/lib/", "hack/lib/x.env", "hack/lib/x.env", "hack/near.env"}))
 	})
 })
+
+var _ = Describe("patterns that POSIX ERE and RE2 read differently", func() {
+	DescribeTable("are rejected",
+		func(re string) {
+			_, err := Parse(strings.NewReader(good+"job web "+re+"\n"), "x.rules")
+			Expect(err).To(MatchError(ContainSubstring("x.rules:3: pattern uses syntax that POSIX ERE and Go read differently")))
+		},
+		Entry("a Perl class", `^web/\d`),
+		Entry("an escaped plus", `a\+`),
+		Entry("a trailing backslash", `a\`),
+		Entry("a flag group", `(?i)^web/`),
+		Entry("a non-capturing group", `(?:a|b)`),
+		Entry("a backslash in brackets", `^[\.]x`),
+		Entry("an unclosed character class", `[[:alpha`),
+	)
+	DescribeTable("are kept",
+		func(re, path string) {
+			r := mustParse(good + "job web " + re + "\n")
+			Expect(r.Match("job", "web", path)).To(BeTrue())
+		},
+		Entry("an escaped dot", `^web/a\.ts$`, "web/a.ts"),
+		Entry("a named class", `^[[:alpha:]]+/x$`, "web/x"),
+		Entry("a leading ] in brackets", `^[]a]$`, "]"),
+		Entry("a negated class", `^[^/]+$`, "README"),
+		Entry("a ( that is a group", `^(web|api)/`, "api/x"),
+	)
+})
