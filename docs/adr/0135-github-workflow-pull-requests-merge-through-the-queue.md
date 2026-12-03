@@ -73,7 +73,7 @@ hold.**
      `maintainers` and 1 approval. Other `.github` files (issue forms, the pull request template and so on)
      need no approval. A contributor's pull request on these paths needs the same approval.
    - An organization ruleset applies the same path list to the default branch of the organization's other
-     repositories (maintainer decision, statercloud-home Q155 and Q158).
+     repositories (maintainer decision, 2026-12-03).
    - Agent sessions hold only the App token (`sc auth`), never a maintainer token. Only the maintainer, by
      hand, approves a pull request or uses `--break-glass`.
    - The missing workflows permission stops the App from pushing a workflow file, not from merging one. A
