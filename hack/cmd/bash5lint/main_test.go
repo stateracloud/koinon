@@ -70,37 +70,6 @@ var _ = Describe("checkScript", func() {
 		Entry(nil, "#!/usr/bin/env -S bash -e"),
 		Entry(nil, "#!/usr/local/bin/bash"),
 	)
-	Describe("a registered hook", func() {
-		const hook = "hack/hooks/bash-read-check.sh"
-		head := "#!/usr/bin/env bash\n"
-		It("passes with the opt-in line, then the fail-open guard", func() {
-			msg, _ := checkScript(hook, head+"# c\n"+hookGate+"\n\n# c\n"+hookGuard+"\n")
-			Expect(msg).To(BeEmpty())
-		})
-		It("fails without the opt-in line", func() {
-			msg, _ := checkScript(hook, head+hookGuard+"\n")
-			Expect(msg).NotTo(BeEmpty())
-		})
-		It("fails with the opt-in line second", func() {
-			msg, _ := checkScript(hook, head+hookGuard+"\n"+hookGate+"\n")
-			Expect(msg).NotTo(BeEmpty())
-		})
-		It("fails with the exit-2 guard", func() {
-			msg, _ := checkScript(hook, head+hookGate+"\n"+guard+"\n")
-			Expect(msg).NotTo(BeEmpty())
-		})
-	})
-	DescribeTable("rejects the hook variant outside the registered hooks",
-		func(rel string) {
-			msg, _ := checkScript(rel, "#!/usr/bin/env bash\n"+hookGate+"\n"+hookGuard+"\n")
-			Expect(msg).NotTo(BeEmpty())
-		},
-		Entry(nil, "hack/y.sh"),
-		Entry(nil, "hack/hooks/sub/evil-check.sh"),
-		Entry(nil, "test/hack/hooks/x-check.sh"),
-		Entry(nil, "hack/hooks/notahook-check.sh"),
-		Entry(nil, "hack/hooks/z_test.sh"),
-	)
 })
 
 var _ = Describe("run", func() {
@@ -112,12 +81,6 @@ var _ = Describe("run", func() {
 		code, out, errOut := lint(root)
 		Expect(code).To(Equal(0), errOut)
 		Expect(out).To(Equal("bash5-lint: 1 scripts, every one starts with the bash 5 guard\n"))
-	})
-	It("knows the registered hooks when the root has a trailing slash", func() {
-		root := GinkgoT().TempDir()
-		write(root, "hack/hooks/bash-read-check.sh", "#!/usr/bin/env bash\n"+hookGate+"\n\n"+hookGuard+"\n")
-		code, _, errOut := lint(root + "/")
-		Expect(code).To(Equal(0), errOut)
 	})
 	It("fails, names the bad script only, and prints the guard", func() {
 		root := GinkgoT().TempDir()

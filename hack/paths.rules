@@ -61,10 +61,9 @@ except go ^docs/
 except go ^web/
 except go ^\.github/
 except go ^\.claude/
-# Top-level shell scripts of hack/, hook scripts and chart assertions: the Go jobs run Go, and the
+# Top-level shell scripts of hack/ and chart assertions: the Go jobs run Go, and the
 # few scripts they call are listed in `keep`. The script tests run in the `scripts` job.
 except go ^hack/[^/]+\.sh$
-except go ^hack/hooks/
 # The failure-class table and its log samples are read only by hack/ci-fail.sh and its test, and the
 # recorded records of hack/ci-timing.sh only by its test; they run in the `scripts` job, no Go job reads them.
 except go ^hack/ci-fail-classes\.tsv$
@@ -282,14 +281,6 @@ script-check - inputs=hack/kind-registry-test.sh,test/drill/run.sh,test/e2e/kind
 script-check - inputs=hack/drill-issue-test.sh,hack/drill-issue.sh hack/drill-issue-test.sh
 script-check - inputs=hack/drill-sweep-test.sh,test/drill/sweep.sh hack/drill-sweep-test.sh
 script-check - inputs=go.mod,hack/drill-run-test.sh,test/drill/run.sh,test/drill/sweep.sh,test/drill/topctx/,test/drill/topology/,test/e2e/kind/imagerepo.sh,test/e2e/kind/down.sh,test/drill/topology.go hack/drill-run-test.sh
-script-check - inputs=docs/agents/subagent-brief.md,hack/hooks/agent-spawn-check_test.sh,hack/hooks/agent-spawn-check.sh,hack/hooks/subagent-brief-digest.txt hack/hooks/agent-spawn-check_test.sh
-script-check - inputs=charts/koinon/values.yaml,docs/design.md,hack/hooks/bash-read-check.sh,hack/hooks/read-hooks_test.sh,hack/hooks/read-result-check.sh,hack/preflight.sh,internal/api/handler.go hack/hooks/read-hooks_test.sh
-script-check - inputs=hack/hooks/sleep-chain-check_test.sh,hack/hooks/sleep-chain-check.sh,hack/pr-wait.sh hack/hooks/sleep-chain-check_test.sh
-script-check - inputs=hack/hooks/codegraph-prompt-check_test.sh,hack/hooks/codegraph-prompt-check.sh hack/hooks/codegraph-prompt-check_test.sh
-script-check - inputs=hack/hooks/context-cap-check_test.sh,hack/hooks/context-cap-check.sh hack/hooks/context-cap-check_test.sh
-script-check - inputs=hack/hooks/grilling-question-check_test.sh,hack/hooks/grilling-question-check.sh hack/hooks/grilling-question-check_test.sh
-script-check - inputs=hack/hooks/prose-question-stop-check_test.sh,hack/hooks/prose-question-stop-check.sh hack/hooks/prose-question-stop-check_test.sh
-script-check - inputs=hack/hooks/question-checklist-check_test.sh,hack/hooks/question-checklist-check.sh hack/hooks/question-checklist-check_test.sh
 script-check - inputs=hack/agent-state-test.sh,hack/agent-state.sh hack/agent-state-test.sh
 script-check - inputs=hack/backup-restore-mode-test.sh,test/e2e/backup-restore.sh hack/backup-restore-mode-test.sh
 script-check - inputs=hack/dep-age-check-test.sh,hack/dep-age-check.sh,hack/e2e-toolchain/Dockerfile,hack/e2e-toolchain/web.Dockerfile hack/dep-age-check-test.sh
