@@ -78,6 +78,7 @@ jobs:
       shell: ${{ steps.paths.outputs.shell }}
       scripts: ${{ steps.paths.outputs.scripts }}
       playwright_image: ${{ steps.pin.outputs.playwright_image }}
+      github_pr: ${{ steps.route.outputs.github_pr }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,6 +120,23 @@ jobs:
           # No pipe: a failing step must fail the job, not leave outputs empty (empty reads as "nothing to gate").
           hack/ci-skip-heavy.sh apply <"$RUNNER_TEMP/changes.txt" >"$RUNNER_TEMP/outputs.txt"
           tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/outputs.txt"
+      # Does this pull request change `.github/**`? Such a pull request may merge with --admin (ADR 0105 decision 6,
+      # until ADR 0135 is accepted) and never reaches the queue, so its heavy proofs run on its head. Fails closed:
+      # when the diff fails, the output is true. Always false outside a pull request.
+      - id: route
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          github_pr=false
+          if [[ $EVENT_NAME == pull_request ]]; then
+            if files=$(git diff --name-only "origin/$BASE_REF...HEAD" -- .github/); then
+              [[ -z $files ]] || github_pr=true
+            else
+              github_pr=true
+            fi
+          fi
+          echo "github_pr=$github_pr" >>"$GITHUB_OUTPUT"
       # The Playwright image of web-e2e lives in hack/playwright-image.env, so a bump touches no .github path.
       - id: pin
         run: |
@@ -708,11 +726,15 @@ jobs:
   # Rendered startup smoke test (old issue 284): the chart's Jobs and Deployments run as containers, with
   # the rendered args, env and mounts, against Postgres and envtest. See test/chartsmoke. Required:
   # a run skipped because no chart file changed reports success.
+  # It runs in the merge queue and on main, not on a pull request (the queue build is the proof; 31 pull requests
+  # measured 608 pull-request minutes and 327 queue minutes with no failure). One case keeps the pull request run:
+  # a pull request that changes `.github/**` (the `github_pr` output), which can merge with --admin and skip the
+  # queue (ADR 0105 decision 6, ADR 0135). A job-level skip reports success, as for `harnesses`.
   # The install modes run as three parallel shards (#1303): each has its own 15 minute budget. The required check
   # `chart smoke` is the `chart-smoke` job below, which reads the shards' results.
   chart-smoke-shard:
     needs: changes
-    if: needs.changes.outputs.chartsmoke == 'true'
+    if: needs.changes.outputs.chartsmoke == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.github_pr == 'true')
     name: chart smoke shard (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -740,7 +762,7 @@ jobs:
       - run: make test-chart-smoke CHART_SMOKE_SHARD=${{ matrix.shard }}
 
   # The required check, with the name it had before the shards: green when every shard is green, or when the
-  # shards were skipped because no chart file changed.
+  # shards were skipped because no chart file changed or because this is a pull request that the queue will test.
   chart-smoke:
     name: chart smoke
     needs: [changes, chart-smoke-shard]
@@ -752,12 +774,19 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           SHARDS: ${{ needs.chart-smoke-shard.result }}
           WANT: ${{ needs.changes.outputs.chartsmoke }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_PR: ${{ needs.changes.outputs.github_pr }}
         run: |
           set -euo pipefail
           if [[ $CHANGES != success ]]; then echo "changes: $CHANGES"; exit 1; fi
           if [[ $WANT != true ]]; then
             [[ $SHARDS == skipped ]] || { echo "shards: $SHARDS (expected skipped)"; exit 1; }
             echo "chart smoke not needed for this change"
+            exit 0
+          fi
+          if [[ $EVENT_NAME == pull_request && $GITHUB_PR != true ]]; then
+            [[ $SHARDS == skipped ]] || { echo "shards: $SHARDS (expected skipped)"; exit 1; }
+            echo "chart smoke runs in the merge queue, not on this pull request"
             exit 0
           fi
           [[ $SHARDS == success ]] || { echo "shards: $SHARDS"; exit 1; }
@@ -845,7 +874,7 @@ jobs:
         run: zizmor --offline --no-progress .github
 
   # Tests of the e2e tooling scripts: the decision rule (needs the Go toolchain for `go list`) and
-  # the remote runner (needs flock, so Linux).
+  # the local Docker path (hack/e2e-docker-test.sh).
   # Path-gated and skipped like lint-shell.
   scripts:
     name: scripts

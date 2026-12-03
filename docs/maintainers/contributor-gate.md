@@ -36,9 +36,9 @@ So the script and the vouch list are main's. The workflow file itself is the pul
 code-owner review of `.github/` (`.github/CODEOWNERS`), the same trade-off as the `claim` check. The gate posts
 no comment and closes nothing; the red check is the whole effect.
 
-While off, the job's `if:` starts with `false`, so no runner starts and nothing is checked. GitHub still lists
-a skipped `contributor gate` check on each pull request (and runs the workflow, without a job, on each label
-event); a skipped check blocks nothing and the repository's scripts count it as done.
+While off, the workflow has no `pull_request` or `merge_group` trigger (`workflow_dispatch` only) and the job's
+`if:` starts with `false`. No run starts and GitHub lists no `contributor gate` check. The earlier form, with the
+triggers and a skipped job, added an empty run to every pull request event (30 empty runs in 31 pull requests).
 
 ## Vouch for someone
 
@@ -57,7 +57,9 @@ Do these in one sitting; each needs a maintainer.
 2. Check the bot and agent authors that open pull requests here (Dependabot, the Copilot coding agent, any
    App): one without a `CONTRIBUTOR` association fails the gate. `.github/vouched.txt` lists `dependabot[bot]`;
    add the others with a reason.
-3. In `.github/workflows/contributor-gate.yml`, change the first word of the job's switch line,
+3. In `.github/workflows/contributor-gate.yml`, put the triggers back under `on:` (keep `workflow_dispatch:`):
+   `pull_request:` with `types: [opened, reopened, synchronize, labeled, unlabeled]`, and `merge_group:` with
+   `types: [checks_requested]`. Then change the first word of the job's switch line,
    `if: false && (github.event_name == 'merge_group' || github.event_name == 'pull_request')`, to `true`.
    Nothing else on the line changes. `hack/contributor-gate-test.sh` accepts only these two forms and prints
    which one is set. This is a `.github/**` change, so it merges with `hack/pr-merge.sh <PR> --admin` (ADR 0105).
@@ -74,12 +76,13 @@ Do these in one sitting; each needs a maintainer.
      with `hack/ci-required-test.sh --ruleset`. Bind it to the GitHub Actions app (rule Q5 of
      `docs/dev/ci-rules.md`). A ruleset change needs the owner's yes (`docs/dev/ci-rules.md`,
      "Stop and ask"). From then on a release tag needs a commit queued after the switch: an older commit's
-     queue build has a skipped `contributor gate`, which `hack/release-gate.sh` refuses.
+     queue build has no `contributor gate` check at all (the workflow had no trigger then), which `hack/release-gate.sh` refuses.
 5. Add a line to the "Pull requests" section of `CONTRIBUTING.md`: a first pull request needs a maintainer's
    vouch, and how to ask for one.
 
-Pull requests opened before the switch carry a skipped `contributor gate` check, which the ruleset counts as
-passing; they are judged at their next push or label event, and in any case by the merge queue build.
+Pull requests opened before the switch carry no `contributor gate` check, because the workflow had no trigger
+then. A required check with no run does not pass: it stays pending and blocks the merge. Such a pull request is
+judged at its next push or label event, and the merge queue build runs the check too.
 
 GitHub's own setting "Require approval for workflows from outside collaborators" (Settings, Actions) still
 applies: a first-time contributor's workflows wait until a maintainer approves the run. Approving the run is
@@ -89,8 +92,8 @@ not a vouch; the gate then runs and fails until the label or the line is there.
 
 1. Remove `contributor gate` from the required status checks of the `main` ruleset first (the owner's yes).
    Until step 2 merges, `hack/ci-required-test.sh --ruleset` reports the list entry missing from the ruleset,
-   as expected. Doing it in this order keeps release tags working: a commit queued with the switch off has a
-   skipped `contributor gate`, which `hack/release-gate.sh` refuses while the check is required.
-2. In one pull request: set the switch back to `false`, and remove the two `contributor gate` lines from
+   as expected. Doing it in this order keeps release tags working: a commit queued with the switch off has
+   no `contributor gate` check, which `hack/release-gate.sh` refuses while the check is required.
+2. In one pull request: set the switch back to `false`, remove the `pull_request` and `merge_group` triggers, and remove the two `contributor gate` lines from
    `hack/ci-required.txt` (`hack/ci-merge-group-test.sh` fails on a required job that a queue build skips).
    It merges with `hack/pr-merge.sh <PR> --admin` (a `.github/**` change, ADR 0105).

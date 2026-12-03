@@ -45,7 +45,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 #   e2e result           succeeds on main pushes too, but it is a composite that passes when the
 #                        batched e2e was skipped; the real subject is the `quickstart` rule below,
 #                        which demands success on the very commit.
-#   contributor gate     runs on pull_request and merge_group only (contributor-gate.yml, #848); listed
+#   contributor gate     runs on pull_request and merge_group only once it is on (contributor-gate.yml, #848); listed
 #                        before it is required, so turning it on needs no edit here.
 # This is a list, not "any context with no run on the commit", so a new push-triggered required
 # check that is missing or red on the commit fails the gate instead of being excused by a PR run.

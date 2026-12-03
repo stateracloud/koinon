@@ -72,6 +72,9 @@ mg_eval() { # mg_eval <workflow dir> <name> -> prints "ok <workflow>/<job>", "FA
 	python3 -I - "$1" "$2" <<'PY'
 import os, re, sys
 wfdir, want = sys.argv[1], sys.argv[2]
+# The event the `if:` is evaluated for (default: a queue build) and the value of the `changes` output github_pr.
+EV = os.environ.get("MG_EVENT", "merge_group")
+GHPR = os.environ.get("MG_GITHUB_PR", "")
 
 def parse(path):
     """-> (listens_merge_group, {job_id: {"name","if","needs"}}) from the workflow text, line based."""
@@ -119,8 +122,8 @@ def parse(path):
     return mg, jobs
 
 ATOMS = [
-    (r"github\.event_name\s*==\s*'([a-z_]+)'", lambda g: g == "merge_group"),
-    (r"github\.event_name\s*!=\s*'([a-z_]+)'", lambda g: g != "merge_group"),
+    (r"github\.event_name\s*==\s*'([a-z_]+)'", lambda g: g == EV),
+    (r"github\.event_name\s*!=\s*'([a-z_]+)'", lambda g: g != EV),
     (r"github\.event\.pull_request\.draft", lambda: False),
     # a queue ref is gh-readonly-queue/..., never a tag; a queue build has no dispatch inputs
     (r"startsWith\(github\.ref,\s*'refs/tags/'\)", lambda: False),
@@ -131,6 +134,7 @@ ATOMS = [
     (r"false\b", lambda: False),
     (r"always\(\)", lambda: True),
     (r"!cancelled\(\)", lambda: True),
+    (r"needs\.changes\.outputs\.github_pr\s*==\s*'true'", lambda: GHPR == "true"),
     # conditional on an upstream output or result: a skip still reports, so it counts as running
     (r"needs\.[A-Za-z0-9_-]+\.(?:outputs\.[A-Za-z0-9_-]+|result)\s*(?:==|!=)\s*'[^']*'", lambda: True),
 ]
@@ -182,6 +186,11 @@ def keeps_reporting(jobs, jid, seen=()):
             return "job %s needs %s, which does not run on merge_group: %s" % (jid, n, r)
     return None
 
+if os.environ.get("MG_IF_JOB"):
+    # Evaluate one job's `if:` of ci.yml for MG_EVENT and MG_GITHUB_PR; other `needs.*` outputs count as true.
+    _, jobs = parse(os.path.join(wfdir, "ci.yml"))
+    print(runs_on_mg(jobs[os.environ["MG_IF_JOB"]]["if"]))
+    sys.exit(0)
 found = []
 for f in sorted(os.listdir(wfdir)):
     if not f.endswith(".yml"):
@@ -243,6 +252,72 @@ done
 harnesses_if=$(awk '/^  harnesses:/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j && /^    if:/ { sub(/^    if: */, ""); print; exit }' "$wfdir/ci.yml")
 check "ci.yml: harnesses is skipped on pull_request and gated on its path output otherwise" test "$harnesses_if" = "github.event_name != 'pull_request' && needs.changes.outputs.harnesses == 'true'"
 check "hack/ci-required.txt: harnesses is required, not advisory" bash -c 'grep -qx "harnesses" "$1" && ! grep -q "^advisory harnesses" "$1"' _ "$repo/hack/ci-required.txt"
+# `chart smoke` is required; its shards run in the queue and on main, and on a pull request only when the pull request
+# changes `.github/**` (the `github_pr` output: such a pull request may merge with --admin and skip the queue, ADR 0105
+# decision 6). A job-level skip reports success on a pull request; the queue (merge_group) runs the shards when the chart inputs changed.
+shard_runs() { # shard_runs <event> <github_pr> -> True|False: does the shard job's if: run (chart inputs changed)?
+	MG_IF_JOB=chart-smoke-shard MG_EVENT=$1 MG_GITHUB_PR=$2 mg_eval "$wfdir" x 2>&1
+}
+shard_is() { # shard_is <event> <github_pr> <want>
+	local got
+	got=$(shard_runs "$1" "$2")
+	if [[ $got == "$3" ]]; then echo "ok: chart smoke shards on $1 (github_pr='$2') run: $3"; pass=$((pass + 1)); else echo "FAIL: chart smoke shards on $1 (github_pr='$2'): want $3, got: $got" >&2; fail=$((fail + 1)); fi
+}
+shard_is pull_request false False
+shard_is pull_request true True
+shard_is merge_group "" True
+shard_is push "" True
+# The route step and the aggregate, run for real: extract each `run:` block of ci.yml and execute it.
+run_block() { # run_block <regex of a line before the step's run:> -> the script text of the first run: | after it
+	awk -v pat="$1" '$0 ~ pat { s = 1 } s && /^        run: \|/ { r = 1; next } r { if ($0 ~ /^          / || $0 == "") print; else exit }' "$wfdir/ci.yml" | sed 's/^          //'
+}
+route_script=$(run_block '^      - id: route$')
+agg_script=$(run_block '^  chart-smoke:$')
+check "ci.yml: the route and aggregate blocks were extracted" test -n "$route_script" -a -n "$agg_script"
+rt=$(mktemp -d "${TMPDIR:-/tmp}/ci-route.XXXXXX") || exit 1
+g() { git -C "$rt/r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+mkdir "$rt/r" && g init -q -b main && : >"$rt/r/a" && g add a && g commit -qm base
+g branch -q nohost # a clone with no origin/main: `git diff` fails
+g update-ref refs/remotes/origin/main HEAD
+g checkout -q -b plain && : >"$rt/r/b" && g add b && g commit -qm plain
+g checkout -q -b gh main && mkdir "$rt/r/.github" && : >"$rt/r/.github/x" && g add .github && g commit -qm gh
+route() { # route <event> <branch> -> the github_pr output
+	g checkout -q "$2"
+	: >"$rt/out"
+	(cd "$rt/r" && EVENT_NAME=$1 BASE_REF=main GITHUB_OUTPUT="$rt/out" bash -e -c "$route_script") >/dev/null 2>&1
+	sed -n 's/^github_pr=//p' "$rt/out"
+}
+route_is() { # route_is <description> <event> <branch> <want>
+	local got
+	got=$(route "$2" "$3")
+	if [[ $got == "$4" ]]; then echo "ok: route: $1 -> github_pr=$4"; pass=$((pass + 1)); else echo "FAIL: route: $1: want github_pr=$4, got '$got'" >&2; fail=$((fail + 1)); fi
+}
+route_is "a pull request that changes .github/" pull_request gh true
+route_is "a pull request that changes nothing under .github/" pull_request plain false
+route_is "a merge_group build" merge_group gh false
+g update-ref -d refs/remotes/origin/main
+route_is "no origin/main (the diff fails): fail closed" pull_request plain true
+rm -rf "$rt"
+agg_is() { # agg_is <CHANGES> <SHARDS> <WANT> <EVENT_NAME> <GITHUB_PR> <want exit code>
+	local rc=0
+	CHANGES=$1 SHARDS=$2 WANT=$3 EVENT_NAME=$4 GITHUB_PR=$5 bash -c "$agg_script" >/dev/null 2>&1 || rc=$?
+	if [[ $rc == "$6" ]]; then echo "ok: aggregate changes=$1 shards=$2 want=$3 $4 github_pr='$5': exit $6"; pass=$((pass + 1)); else echo "FAIL: aggregate changes=$1 shards=$2 want=$3 $4 github_pr='$5': want exit $6, got $rc" >&2; fail=$((fail + 1)); fi
+}
+agg_is failure skipped true merge_group "" 1
+agg_is success skipped false pull_request false 0
+agg_is success success false pull_request false 1
+agg_is success skipped true pull_request false 0
+agg_is success success true pull_request false 1 # shards must not run on a pull request without github_pr
+agg_is success failure true pull_request false 1
+agg_is success success true pull_request true 0
+agg_is success skipped true pull_request true 1 # a .github/ pull request owes the run
+agg_is success failure true pull_request true 1
+agg_is success success true merge_group "" 0
+agg_is success skipped true merge_group "" 1
+agg_is success failure true merge_group "" 1
+agg_is success success true push "" 0
+agg_is success skipped true push "" 1
+check "hack/ci-required.txt: chart smoke is required, not advisory" bash -c 'grep -qx "chart smoke" "$1" && ! grep -q "^advisory chart smoke" "$1"' _ "$repo/hack/ci-required.txt"
 # `e2e result` reads `decide`; a skipped decide on a queue build would hand the gate an empty output.
 decide_if=$(awk '/^  decide:/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j && /^    if:/ { sub(/^    if: */, ""); print; exit }' "$wfdir/e2e-kind.yml")
 check "e2e-kind.yml: decide's if: is true on merge_group" test "$decide_if" = "(github.event_name != 'pull_request' || (!github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'e2e'))) && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && inputs.suite != 'drill'"
