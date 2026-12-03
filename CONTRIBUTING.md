@@ -116,10 +116,11 @@ snapshot apt with retries, a licences stage and a non-root user.
   your change reports success. `harnesses` is required but runs only in the merge queue and on main (on a pull request its job is skipped, which reports success); `harness-publish` is advisory and push-only. `hack/ci-required-test.sh` keeps
   the list and `ci.yml` in step.
 - `main` is protected by a ruleset: changes land only through pull requests, with the checks
-  above passing and every review thread resolved; force-pushes and deletion are blocked, with no
-  bypass. Merge with a merge commit (keeps stacked pull requests intact); squash and rebase merges
-  are off. CODEOWNERS requests the other maintainer's review; approval is required on
-  `.github/**` only (CODEOWNERS).
+  above passing and every review thread resolved; force-pushes and deletion are blocked.
+  Organization admins can bypass the ruleset through a pull request only (no direct push). Merge with a merge commit (keeps stacked pull requests intact); squash and rebase merges
+  are off. Approval is required on `.github/**` only (the ruleset's
+  required reviewers: one approval from the `maintainers` team).
+- How maintainers merge, release and keep `main` protected: [MAINTAINING.md](MAINTAINING.md).
 - A pull request names the issue it closes with `Closes #N`. A maintainer's agent claims the issue
   first with `hack/claim.sh take N`, so no other lane starts on it; the claim ends when the pull
   request merges, or with `hack/claim.sh release N` (or `release-pr <PR>` after a close without a merge)
