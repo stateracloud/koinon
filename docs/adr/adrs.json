@@ -1487,7 +1487,8 @@
     ],
     "amended_by": [
       "0097",
-      "0098"
+      "0098",
+      "0136"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1532,7 +1533,8 @@
     "amended_by": [
       "0084",
       "0096",
-      "0097"
+      "0097",
+      "0136"
     ],
     "supersedes": [],
     "superseded_by": [
@@ -3939,6 +3941,29 @@
     "relates": [
       "0111"
     ],
+    "related_by": []
+  },
+  {
+    "number": "0136",
+    "file": "0136-url-policy-refuses-non-global-addresses.md",
+    "title": "The URL policy refuses addresses that IANA marks not globally reachable",
+    "status": "proposed",
+    "date": "2026-12-04",
+    "area": "security-audit",
+    "tags": [
+      "egress",
+      "security",
+      "mcp",
+      "connectors"
+    ],
+    "amends": [
+      "0056",
+      "0057"
+    ],
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [],
+    "relates": [],
     "related_by": []
   }
 ]

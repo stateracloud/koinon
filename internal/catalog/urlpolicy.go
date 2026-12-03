@@ -24,10 +24,14 @@ import (
 // against the node and the cluster. The policy denies, unless the host is in AllowedHosts:
 //
 //   - loopback, unspecified, link-local, private and shared-address ranges (127/8, ::1, 0/8,
-//     169.254/16, fe80::/10, RFC 1918, fc00::/7, 100.64/10), multicast (224.0.0.0/4, ff00::/8)
-//     and the cloud metadata addresses (169.254.169.254, fd00:ec2::254, 100.100.100.200),
-//     whether written as the host or reached by resolving its name. Private addresses include
-//     Kubernetes Services' ClusterIPs;
+//     169.254/16, fe80::/10, RFC 1918, fc00::/7, 100.64/10), multicast (224.0.0.0/4, ff00::/8),
+//     the cloud metadata addresses (169.254.169.254, fd00:ec2::254, 100.100.100.200), the IPv6
+//     forms that carry an IPv4 address (::/96, 64:ff9b::/96, 64:ff9b:1::/48, 2002::/16), and every
+//     entry of the IANA IPv4 and IPv6 special-purpose address registries that is not globally
+//     reachable (specialPurposes: for example 240.0.0.0/4, 198.18.0.0/15, the documentation
+//     ranges, 2001::/23 with Teredo, 5f00::/16; also fec0::/10), whether written as the host or
+//     reached by resolving its name. An IPv4-mapped IPv6 address is judged as its IPv4 address.
+//     Private addresses include Kubernetes Services' ClusterIPs;
 //   - single-label names (they resolve to Services in the gateway's own namespace through the search
 //     path) and `localhost`;
 //   - names in Koinon's own namespace: <name>.<namespace>.svc[.<cluster domain>] and <name>.<namespace>.
@@ -144,11 +148,122 @@ var (
 	}
 )
 
-func deniedAddr(a netip.Addr) bool {
+// specialPurpose is one entry of the IANA special-purpose address registries (RFC 6890).
+type specialPurpose struct {
+	prefix netip.Prefix
+	name   string
+	rfc    string
+	// global is the registry's "Globally Reachable" column.
+	global bool
+}
+
+func sp(prefix, name, rfc string, global bool) specialPurpose {
+	return specialPurpose{netip.MustParsePrefix(prefix), name, rfc, global}
+}
+
+// specialPurposes is the IANA IPv4 Special-Purpose Address Registry and the IANA IPv6 Special-Purpose
+// Address Registry, both as updated 2025-10-09 (https://www.iana.org/assignments/iana-ipv4-special-registry/,
+// https://www.iana.org/assignments/iana-ipv6-special-registry/), one row per address block, in registry
+// order, with the RFC of each entry. The policy refuses an address when the most specific entry that
+// holds it is not globally reachable. The registry marks 192.0.0.0/24 and 2001::/23 False unless a more
+// specific entry allows an address, so the entries marked True inside them are allowed: 192.0.0.9/32 and
+// 192.0.0.10/32, and 2001:1::1/128 to 2001:1::3/128, 2001:3::/32, 2001:4:112::/48, 2001:20::/28 and
+// 2001:30::/28. Where the registry has no True or False, the policy refuses:
+//   - 2001::/32 (Teredo) and 2002::/16 (6to4) say "N/A": the address carries an IPv4 address, and an
+//     entry with N/A does not allow what its block (2001::/23) refuses;
+//   - 192.88.99.0/24 and 2001:10::/28 are terminated (deprecated) and have no value.
+//
+// The row ::ffff:0:0/96 (IPv4-mapped, False) is not in the table: deniedReason unmaps such an address
+// and judges the IPv4 address it carries, which is the address a connection reaches (Go's
+// net.Resolver.LookupNetIP can return an IPv4 address in this form). fec0::/10 is not in the
+// registry; the last row adds it: site-local, deprecated by RFC 3879, and still routed inside some
+// networks.
+var specialPurposes = []specialPurpose{
+	// IPv4
+	sp("0.0.0.0/8", `"This network"`, "RFC 791, Section 3.2", false),
+	sp("0.0.0.0/32", `"This host on this network"`, "RFC 1122, Section 3.2.1.3", false),
+	sp("10.0.0.0/8", "Private-Use", "RFC 1918", false),
+	sp("100.64.0.0/10", "Shared Address Space", "RFC 6598", false),
+	sp("127.0.0.0/8", "Loopback", "RFC 1122, Section 3.2.1.3", false),
+	sp("169.254.0.0/16", "Link Local", "RFC 3927", false),
+	sp("172.16.0.0/12", "Private-Use", "RFC 1918", false),
+	sp("192.0.0.0/24", "IETF Protocol Assignments", "RFC 6890, Section 2.1", false),
+	sp("192.0.0.0/29", "IPv4 Service Continuity Prefix", "RFC 7335", false),
+	sp("192.0.0.8/32", "IPv4 dummy address", "RFC 7600", false),
+	sp("192.0.0.9/32", "Port Control Protocol Anycast", "RFC 7723", true),
+	sp("192.0.0.10/32", "Traversal Using Relays around NAT Anycast", "RFC 8155", true),
+	sp("192.0.0.170/32", "NAT64/DNS64 Discovery", "RFC 8880; RFC 7050, Section 2.2", false),
+	sp("192.0.0.171/32", "NAT64/DNS64 Discovery", "RFC 8880; RFC 7050, Section 2.2", false),
+	sp("192.0.2.0/24", "Documentation (TEST-NET-1)", "RFC 5737", false),
+	sp("192.31.196.0/24", "AS112-v4", "RFC 7535", true),
+	sp("192.52.193.0/24", "AMT", "RFC 7450", true),
+	sp("192.88.99.0/24", "Deprecated (6to4 Relay Anycast)", "RFC 7526", false), // terminated 2015-03, no value
+	sp("192.88.99.2/32", "6a44-relay anycast address", "RFC 6751", false),
+	sp("192.168.0.0/16", "Private-Use", "RFC 1918", false),
+	sp("192.175.48.0/24", "Direct Delegation AS112 Service", "RFC 7534", true),
+	sp("198.18.0.0/15", "Benchmarking", "RFC 2544", false),
+	sp("198.51.100.0/24", "Documentation (TEST-NET-2)", "RFC 5737", false),
+	sp("203.0.113.0/24", "Documentation (TEST-NET-3)", "RFC 5737", false),
+	sp("240.0.0.0/4", "Reserved", "RFC 1112, Section 4", false),
+	sp("255.255.255.255/32", "Limited Broadcast", "RFC 8190; RFC 919, Section 7", false),
+	// IPv6
+	sp("::1/128", "Loopback Address", "RFC 4291", false),
+	sp("::/128", "Unspecified Address", "RFC 4291", false),
+	sp("64:ff9b::/96", "IPv4-IPv6 Translat.", "RFC 6052", true), // refused by deniedPrefixes all the same
+	sp("64:ff9b:1::/48", "IPv4-IPv6 Translat.", "RFC 8215", false),
+	sp("100::/64", "Discard-Only Address Block", "RFC 6666", false),
+	sp("100:0:0:1::/64", "Dummy IPv6 Prefix", "RFC 9780", false),
+	sp("2001::/23", "IETF Protocol Assignments", "RFC 2928", false),
+	sp("2001::/32", "TEREDO", "RFC 4380; RFC 8190", false), // N/A in the registry
+	sp("2001:1::1/128", "Port Control Protocol Anycast", "RFC 7723", true),
+	sp("2001:1::2/128", "Traversal Using Relays around NAT Anycast", "RFC 8155", true),
+	sp("2001:1::3/128", "DNS-SD Service Registration Protocol Anycast", "RFC 9665", true),
+	sp("2001:2::/48", "Benchmarking", "RFC 5180; RFC Errata 1752", false),
+	sp("2001:3::/32", "AMT", "RFC 7450", true),
+	sp("2001:4:112::/48", "AS112-v6", "RFC 7535", true),
+	sp("2001:10::/28", "Deprecated (previously ORCHID)", "RFC 4843", false), // terminated 2014-03, no value
+	sp("2001:20::/28", "ORCHIDv2", "RFC 7343", true),
+	sp("2001:30::/28", "Drone Remote ID Protocol Entity Tags (DETs) Prefix", "RFC 9374", true),
+	sp("2001:db8::/32", "Documentation", "RFC 3849", false),
+	sp("2002::/16", "6to4", "RFC 3056", false), // N/A in the registry
+	sp("2620:4f:8000::/48", "Direct Delegation AS112 Service", "RFC 7534", true),
+	sp("3fff::/20", "Documentation", "RFC 9637", false),
+	sp("5f00::/16", "Segment Routing (SRv6) SIDs", "RFC 9602", false),
+	sp("fc00::/7", "Unique-Local", "RFC 4193; RFC 8190", false),
+	sp("fe80::/10", "Link-Local Unicast", "RFC 4291", false),
+	// Not a registry entry.
+	sp("fec0::/10", "Site-Local (deprecated)", "RFC 3879", false),
+}
+
+// specialPurposeOf returns the most specific entry of specialPurposes that holds a.
+func specialPurposeOf(a netip.Addr) (specialPurpose, bool) {
+	var best specialPurpose
+	found := false
+	for _, e := range specialPurposes {
+		if e.prefix.Contains(a) && (!found || e.prefix.Bits() > best.prefix.Bits()) {
+			best, found = e, true
+		}
+	}
+	return best, found
+}
+
+const localAddress = "a loopback, link-local, private, shared or metadata address"
+
+func deniedAddr(a netip.Addr) bool { return deniedReason(a) != "" }
+
+// deniedReason returns what a denied address is, and "" for an address the policy allows. The older
+// rules come first, so they keep their message; the registry table then refuses the rest.
+func deniedReason(a netip.Addr) string {
 	a = a.Unmap()
-	return a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
+	if a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
 		a.IsMulticast() || a.IsPrivate() || slices.Contains(metadataAddrs, a) ||
-		slices.ContainsFunc(deniedPrefixes, func(p netip.Prefix) bool { return p.Contains(a) })
+		slices.ContainsFunc(deniedPrefixes, func(p netip.Prefix) bool { return p.Contains(a) }) {
+		return localAddress
+	}
+	if e, ok := specialPurposeOf(a); ok && !e.global {
+		return "a special-purpose address that is not globally reachable (" + e.name + ", " + e.rfc + ")"
+	}
+	return ""
 }
 
 // ValidateAllowedHosts refuses an AllowedHosts entry that is a pattern. Entries are matched
@@ -531,8 +646,8 @@ func (p URLPolicy) checkSandbox(ctx context.Context, rawURL string, strict bool)
 		return nil
 	}
 	for _, a := range addrs {
-		if deniedAddr(a) && !p.allowedAddr(a) {
-			return invalid("the url's host %q is not allowed: it resolves to a loopback, link-local, private, shared or metadata address (a platform admin can allow it with egress.allowedInternalHosts)", host)
+		if why := deniedReason(a); why != "" && !p.allowedAddr(a) {
+			return invalid("the url's host %q is not allowed: it resolves to %s (a platform admin can allow it with egress.allowedInternalHosts)", host, why)
 		}
 	}
 	return nil
@@ -745,8 +860,8 @@ func (p URLPolicy) check(ctx context.Context, rawURL string, mode lookupMode) er
 		return invalid("the url's host %q is not allowed: %s (a platform admin can allow it with egress.allowedInternalHosts)", host, why)
 	}
 	check := func(a netip.Addr, how string) error {
-		if deniedAddr(a) && !p.allowedAddr(a) {
-			return deny(how + " a loopback, link-local, private, shared or metadata address")
+		if why := deniedReason(a); why != "" && !p.allowedAddr(a) {
+			return deny(how + " " + why)
 		}
 		return nil
 	}
