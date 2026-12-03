@@ -13,14 +13,14 @@ body:
   - type: input
     id: timebox
     attributes:
-      label: Time box
+      label: Time-box
       placeholder: one session, or two days
     validations:
       required: true
   - type: textarea
     id: output
     attributes:
-      label: Output
+      label: Expected output
       description: Where the finding goes (a research note, an ADR, a comment) and which new issues it can create.
     validations:
       required: true

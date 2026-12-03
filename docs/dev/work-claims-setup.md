@@ -19,8 +19,9 @@ any more, so step 7 is now a retirement list.
 - New single-select field **Priority** with options **P0, P1, P2, P3**.
 - The **Stage** field (was Phase) orders the work; milestones are the release gate and `claim.sh next`
   reads the milestone only.
-- The **Track** field (was Lane, before that Component) is shown in `next` but is not a lock. Rename
-  the field Lane to Track (ADR 0133). See
+- The **Track** field (was Lane, before that Component) is not a lock. Rename the field Lane to Track
+  (ADR 0133). `claim.sh next` shows the old field Lane until a later ADR retires work claims, so after
+  the rename it shows no Track. See
   [triage labels](../agents/triage-labels.md).
 - Organization issue types: create **Epic**, **Chore** and **Spike** (Task, Bug and Feature exist).
 - Built-in workflows: item closed -> Done; pull request merged -> Done; pull request linked to issue

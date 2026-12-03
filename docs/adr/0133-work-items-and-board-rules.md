@@ -2,7 +2,7 @@
 status: proposed
 date: 2026-12-03
 area: engineering-process
-tags: [claims, github, roadmap, tooling]
+tags: [github, roadmap, tooling]
 amends: ["0082", "0104"]
 relates: ["0094", "0105"]
 ---
@@ -11,7 +11,7 @@ relates: ["0094", "0105"]
 - Status: Proposed (procoduck settled the decisions on 2026-12-03)
 - Date: 2026-12-03
 - Area: engineering-process
-- Tags: claims, github, roadmap, tooling
+- Tags: github, roadmap, tooling
 - Amends: [0082](0082-work-claims-and-ready-queue.md) (decision 4: who sets Ready);
   [0104](0104-work-claims-reduced-to-the-lock.md) (decision 5 and "Board Status": agents set Ready on a leaf and In
   Review)
@@ -104,11 +104,15 @@ What the repository did with the board on that date:
 8. **The board field Lane is renamed Track.** Its options do not change. The word "lane" has one meaning: a work
    session (`--lane L`, the holder `<login>#<lane>`).
 9. **One issue form per type.** `.github/ISSUE_TEMPLATE/` has one issue form for each of Epic, Feature, Task, Bug,
-   Chore and Spike. Each form sets the issue type and asks for the parts that the Definition of Ready needs. People
-   and tools use the same forms.
+   Chore and Spike. Each form sets the issue type and asks for the parts that the Definition of Ready needs. The
+   Task, Bug, Chore and Feature forms have a required field for acceptance criteria. A Spike ships a finding, not
+   code: its form asks for the question, the time-box and the expected output instead. People and tools use the same
+   forms.
 10. **Milestones.** Use the existing milestones. Create a new milestone, with its completion goal in the
     description, only when a human asks for it.
-11. **One-time setup and migration.** An organization owner does these steps in the GitHub UI:
+11. **One-time setup and migration.** An organization owner does these steps in the GitHub UI. Step 1 is done
+    before people use the new issue forms: a form that names an issue type that does not exist creates an issue with
+    no type.
     1. Create the issue types Epic, Chore and Spike (Task, Bug and Feature exist).
     2. Turn on two auto-archive rules: `is:pr is:merged` and `is:issue is:closed updated:<@today-1m`.
     3. Rename the field Lane to Track.

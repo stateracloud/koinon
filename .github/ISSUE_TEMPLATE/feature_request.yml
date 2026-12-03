@@ -24,6 +24,8 @@ body:
       description: How we can see that the capability works. A maintainer approves the scope before work starts.
       placeholder: |
         - [ ] ...
+    validations:
+      required: true
   - type: textarea
     id: alternatives
     attributes:

@@ -16,7 +16,7 @@ here moved out of AGENTS.md in issue 842; they are unchanged.
 - Maintainer agent hooks (`hack/hooks/`) are opt-in with `KOINON_MAINTAINER_HOOKS=1`:
   [hooks.md](hooks.md).
 - Ship a branch with `hack/ship.sh` (sign-off, blob and gitleaks checks, merge of `origin/main`,
-  push, PR, board, optional auto-merge). Wait on a PR with `hack/pr-wait.sh`
+  push, PR, optional auto-merge). Wait on a PR with `hack/pr-wait.sh`
   (in the background) and merge it with `hack/pr-merge.sh <PR>` (refuses a draft, reads every
   required context on the head); read why CI failed with `hack/ci-fail.sh <PR>`. Worktrees:
   `hack/wt.sh`. Clean-up: `make tidy` (below).

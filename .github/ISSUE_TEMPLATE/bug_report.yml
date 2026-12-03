@@ -32,6 +32,15 @@ body:
         3. See ...
     validations:
       required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: The checks that show the bug is fixed. A maintainer can write them if you are not sure.
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true
   - type: input
     id: version
     attributes:

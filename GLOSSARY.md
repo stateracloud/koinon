@@ -428,7 +428,7 @@ An exclusive hold on one issue by one lane of one human (the ref `claim/<N>`, AD
 _Avoid_: Lock, assignment, reservation
 
 **Lane**:
-One work session of one human (`--lane L`; a claim's holder is `<login>#<lane>`, ADR 0104). It is never a part of the code: that is a Track.
+A work session (`--lane L`). It is never a part of the code: that is a Track.
 _Avoid_: Track, component
 
 **Ready queue**:
