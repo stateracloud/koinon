@@ -33,9 +33,10 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
 
 ## Work in your worktree
 - `hack/wt.sh new` uses `/tmp/kw` regardless of the parent's or lane's `TMPDIR` and prints the
-  canonical absolute path (`/private/tmp/kw/...` on macOS). Parents pass the printed path verbatim to the lane. The Claude sandbox must allow writes to this
-  root (`sandbox.filesystem.allowWrite` in your local Claude settings). An explicit
-  `KOINON_WT_ROOT` overrides the root; allow that location the same way before starting lanes there. Keep the sandbox enabled.
+  canonical absolute path (`/private/tmp/kw/...` on macOS). Parents pass the printed path verbatim to the
+  lane. The Claude sandbox must allow writes to this root (`sandbox.filesystem.allowWrite` in your
+  local Claude settings). An explicit `KOINON_WT_ROOT` overrides the root; allow that location the
+  same way before starting lanes there. Keep the sandbox enabled.
 - The parent gives you a worktree. Run every command against it: `git -C <worktree> …`, or absolute
   paths. The shell's directory resets between calls.
 - Never call `hack/claim.sh`: the parent owns claims (one lane per subagent, ADR 0104).

@@ -52,7 +52,7 @@ is for Go:
 | `KOINON_REPO` | `GH_REPO`, else the remote gh would pick (`gh repo set-default`, then `upstream`, `github`, `origin`, then any other GitHub remote), else the upstream |
 | `KOINON_BOARD` | `1` on the upstream repository, `none` on a fork (`claim.sh next`) |
 | `KOINON_BOARD_OWNER` | the owner of `KOINON_REPO` |
-| `KOINON_WT_ROOT` | `/tmp/kw` (`hack/wt.sh`; the repository's Claude sandbox settings allow it) |
+| `KOINON_WT_ROOT` | `/tmp/kw` (`hack/wt.sh`; allow it in your local Claude sandbox settings, `sandbox.filesystem.allowWrite`) |
 
 A fork cloned alone acts on the fork with no settings: claims and pull requests go to the fork, and
 `claim.sh next` has no board. With an `upstream` remote the scripts act on the upstream, as `gh` does; set `KOINON_REPO=<you>/koinon`
