@@ -24,7 +24,8 @@ import (
 // against the node and the cluster. The policy denies, unless the host is in AllowedHosts:
 //
 //   - loopback, unspecified, link-local, private and shared-address ranges (127/8, ::1, 0/8,
-//     169.254/16, fe80::/10, RFC 1918, fc00::/7, 100.64/10) and the cloud metadata addresses,
+//     169.254/16, fe80::/10, RFC 1918, fc00::/7, 100.64/10), multicast (224.0.0.0/4, ff00::/8)
+//     and the cloud metadata addresses (169.254.169.254, fd00:ec2::254, 100.100.100.200),
 //     whether written as the host or reached by resolving its name. Private addresses include
 //     Kubernetes Services' ClusterIPs;
 //   - single-label names (they resolve to Services in the gateway's own namespace through the search

@@ -1,1 +1,0 @@
-harness-tag-test.sh
