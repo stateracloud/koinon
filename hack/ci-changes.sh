@@ -83,7 +83,7 @@ fi
 if [[ $base == --stdin ]]; then
 	files=$(cat) # the changed paths, one per line (hack/ci-changes-test.sh)
 else
-	files=$(git diff --name-only --no-renames "$(git merge-base "$base" HEAD)" HEAD)
+	files=$(git -c core.quotePath=false diff --name-only --no-renames "$(git merge-base "$base" HEAD)" HEAD)
 fi
 
 # A change to CI itself, the Makefile, the Go module or the rules runs everything. With

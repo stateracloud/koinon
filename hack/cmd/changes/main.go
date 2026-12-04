@@ -3,8 +3,9 @@
 // Command changes decides which CI jobs and whether the kind e2e a change needs. It is the Go form of
 // hack/ci-changes.sh, hack/needs-e2e.sh, hack/ci-skip-heavy.sh and hack/e2e-decide.sh (one
 // subcommand each, the same input, output and exit codes), over the rules reader
-// hack/internal/pathrules. CI still calls the bash scripts; hack/changes-parity-test.sh runs both on
-// the same cases.
+// hack/internal/pathrules. CI runs this tool (ci.yml `changes`, e2e-kind.yml `decide`, and
+// hack/pr-merge.sh and hack/e2e-bisect.sh); local gates still call the bash scripts, and
+// hack/changes-parity-test.sh runs both on the same cases until the scripts are deleted.
 //
 //	changes [--root DIR] ci [base | --stdin | --harnesses-dirs | --chartsmoke-dirs]
 //	changes [--root DIR] e2e [--forced-only] [--stdin] [base]

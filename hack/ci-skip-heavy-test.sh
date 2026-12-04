@@ -199,9 +199,9 @@ expect "a one-parent commit with a queue run on its tree: skip" true "merge_grou
 
 # --- apply -----------------------------------------------------------------------------------------
 cd "$tmp"
-input=$'go=true\nweb=true\ngenerate=true\nchart=false\nchartsmoke=true\nescape=true\nharnesses=true\ntidy=true\nvuln=true\nfuzz=true\nshell=true\nscripts=true'
-want_skip=$'go=false\nweb=false\ngenerate=false\nchart=false\nchartsmoke=false\nescape=false\nharnesses=false\ntidy=false\nvuln=false\nfuzz=false\nshell=false\nscripts=false\nharnesses_publish=true'
-want_keep=$'go=true\nweb=true\ngenerate=true\nchart=false\nchartsmoke=true\nescape=true\nharnesses=true\ntidy=true\nvuln=true\nfuzz=true\nshell=true\nscripts=true\nharnesses_publish=true'
+input=$'go=true\nweb=true\ngenerate=true\nchart=false\nchartsmoke=true\nescape=true\nharnesses=true\ntidy=true\nvuln=true\nfuzz=true\nshell=true\nscripts=true\nparity=true'
+want_skip=$'go=false\nweb=false\ngenerate=false\nchart=false\nchartsmoke=false\nescape=false\nharnesses=false\ntidy=false\nvuln=false\nfuzz=false\nshell=false\nscripts=false\nparity=false\nharnesses_publish=true'
+want_keep=$'go=true\nweb=true\ngenerate=true\nchart=false\nchartsmoke=true\nescape=true\nharnesses=true\ntidy=true\nvuln=true\nfuzz=true\nshell=true\nscripts=true\nparity=true\nharnesses_publish=true'
 check_apply() { # check_apply NAME WANT SKIP INPUT
 	local got
 	got=$(SKIP=$3 "$script" apply <<<"$4")
@@ -222,7 +222,7 @@ check_apply "unknown outputs pass through" $'extra=true\nharnesses_publish=true'
 # check (buf lint) runs even when an earlier one failed.
 ci_yml=$(cd "$(dirname "$script")/.." && pwd)/.github/workflows/ci.yml
 job_block() { awk -v j="$1" '$0 == "  " j ":" { on = 1; next } on && /^  [a-z0-9-]+:/ { exit } on' "$ci_yml"; }
-for pair in scripts:scripts lint-shell:shell; do
+for pair in scripts:scripts lint-shell:shell go-changes-parity:parity; do
 	j=${pair%%:*} out=${pair##*:}
 	b=$(job_block "$j")
 	cond=$(grep -E '^    if:' <<<"$b" || true)

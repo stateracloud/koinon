@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Parity of the Go port (hack/cmd/changes) with the bash scripts it replaces: hack/ci-changes.sh,
-# hack/needs-e2e.sh, hack/ci-skip-heavy.sh and hack/e2e-decide.sh. CI does not run it; it is the proof
-# for the switch-over (the bash scripts stay the CI path until then).
+# hack/needs-e2e.sh, hack/ci-skip-heavy.sh and hack/e2e-decide.sh. CI runs the Go tool; the local gates
+# still run the scripts. The `scripts` job of ci.yml runs this test until the scripts are deleted.
 #
 # How: a scratch copy of the working tree (a git repository of its own) gets a wrapper in place of each
 # script. A wrapper runs the original script and the Go subcommand on the same arguments, stdin and
@@ -16,10 +16,7 @@
 #   hack/changes-parity-test.sh            fails when a call differs or a bash test fails
 #   hack/changes-parity-test.sh --record   also writes the hermetic cases of the Go table test
 #                                          (hack/cmd/changes/testdata/) from the bash results
-# Known differences (a differing call that matches one is logged as `known`, not `differ`):
-#   - e2e-decide on a push: a gh call that fails is "unknown" in Go (it runs the e2e), while the script reads
-#     the stdout of a failed `gh api` (an HTTP error body) as the answer. Go marks such a call on stderr with
-#     "e2e-decide: gh failed". Safe: it can only add runs.
+# There are no known differences: every call must agree.
 # Needs bash 5, git, go, jq, tar. Takes some minutes (the bash tests run `go list` many times).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -119,11 +116,6 @@ else
 fi
 verdict=agree
 for f in out rc ghout ghsum; do cmp -s "$w/sh.$f" "$w/go.$f" || verdict=differ; done
-# The one known difference, in its one direction: a gh call failed, and Go runs the e2e where bash does not.
-if [[ $verdict == differ && $sub == e2e-decide ]] && grep -q '^e2e-decide: gh failed' "$w/go.err" &&
-	grep -qx 'needed=true' "$w/go.out" && grep -qx 'needed=false' "$w/sh.out" && cmp -s "$w/sh.rc" "$w/go.rc"; then
-	verdict=known
-fi
 printf '%s %s %s :: %s\n' "$verdict" "$sub" "$*" "$w" >>"$log"
 if [[ $record == 1 && $verdict == agree && ($sub == ci || $sub == e2e) && " $* " == *" --stdin "* ]] &&
 	[[ ${HACK_PATHS_RULES:-} == "$root/hack/paths.rules" && ${CI_CHANGES_ROOT:-$root} == "$root" ]]; then
@@ -177,10 +169,9 @@ done
 if [[ $defaults -eq 3 ]]; then echo "ok: 3 calls with the default rules and checkout lookup"; else echo "FAIL: only $defaults of 3 default-lookup calls reached a wrapper"; fails=$((fails + 1)); fi
 
 agree=$(grep -c '^agree ' "$log" || true)
-known=$(grep -c '^known ' "$log" || true)
 differ=$(grep -c '^differ ' "$log" || true)
 for s in ci e2e skip-heavy e2e-decide; do
-	printf '  %-10s agree %s, known %s, differ %s\n' "$s" "$(grep -c "^agree $s " "$log" || true)" "$(grep -c "^known $s " "$log" || true)" "$(grep -c "^differ $s " "$log" || true)"
+	printf '  %-10s agree %s, differ %s\n' "$s" "$(grep -c "^agree $s " "$log" || true)" "$(grep -c "^differ $s " "$log" || true)"
 done
 if [[ $differ -gt 0 ]]; then
 	echo "FAIL: $differ calls differ between bash and Go; the first ones:"
@@ -194,7 +185,7 @@ if [[ $differ -gt 0 ]]; then
 	fails=$((fails + 1))
 fi
 for s in ci e2e skip-heavy e2e-decide; do
-	n=$(grep -cE "^(agree|known) $s " "$log" || true)
+	n=$(grep -c "^agree $s " "$log" || true)
 	[[ $n -gt 0 ]] || { echo "FAIL: no $s call agreed (the tests did not run its script?)"; fails=$((fails + 1)); }
 done
 
@@ -211,4 +202,4 @@ if [[ $fails -ne 0 ]]; then
 	echo "changes-parity-test: FAIL ($agree calls agree, $differ differ)"
 	exit 1
 fi
-echo "changes-parity-test: ok ($agree calls agree, $known known differences, 0 differ)"
+echo "changes-parity-test: ok ($agree calls agree, 0 differ)"

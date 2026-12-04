@@ -84,7 +84,7 @@ expect "" docs/adr/0001-x.md
 # Shell tooling and other workflows cannot affect the Go jobs (fail-closed list: hack/paths.rules);
 # the scripts' own tests run in the always-on `scripts` job.
 expect "" hack/ship.sh
-expect "" hack/ci-changes-test.sh
+expect "parity" hack/ci-changes-test.sh # a change detection test: the Go and bash parity job
 expect "" hack/hooks/bash-read-check.sh
 expect "" .github/workflows/e2e-kind.yml
 expect "" .github/actions/fetch-pinned/action.yml
@@ -166,7 +166,7 @@ expect "go" test/e2e/run.sh
 expect "go" test/e2e/commands/quickstart.e1
 
 # CI itself, the Makefile and the Go module run everything.
-all="chart chartsmoke escape harnesses generate go opencodeplugin web"
+all="chart chartsmoke escape harnesses generate go opencodeplugin parity web"
 expect "$all" Makefile
 expect "$all" go.mod
 expect "$all" go.sum
@@ -455,6 +455,18 @@ total=$((total + 1))
 ) >"$tmp/rename.out" 2>&1 || true
 if ! grep -qx 'chart=true' "$tmp/rename.out"; then
 	echo "FAIL: renaming charts/a.yaml to docs/ must turn chart on: $(tr '\n' ' ' <"$tmp/rename.out")"
+	fails=$((fails + 1))
+fi
+
+# A path with a non-ASCII name is matched as it is (git quotes it by default, which no rule matches).
+total=$((total + 1))
+(
+	cd "$tmp"
+	echo c >charts/é.yaml && git add -A && git commit -q -m non-ascii
+	CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs bash hack/ci-changes.sh HEAD~1
+) >"$tmp/nonascii.out" 2>&1 || true
+if ! grep -qx 'chart=true' "$tmp/nonascii.out"; then
+	echo "FAIL: adding charts/é.yaml must turn chart on: $(tr '\n' ' ' <"$tmp/nonascii.out")"
 	fails=$((fails + 1))
 fi
 

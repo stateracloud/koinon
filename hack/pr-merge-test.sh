@@ -67,18 +67,56 @@ ls-remote)
   [ -f "$FAKE_DIR/remote" ] || exit 2
   printf '%s\t%s\n' "$(cat "$FAKE_DIR/remote")" "$3" ;;
 fetch) echo "git $*" >>"$FAKE_DIR/calls"; exit "${FETCH_RC:-0}" ;;
+archive)
+  # The base's go.mod, go.sum and hack/ as a tar: the fixture tree $FAKE_BASE.
+  echo "git $*" >>"$FAKE_DIR/calls"
+  [ -z "${ARCHIVE_FAIL:-}" ] || exit 128
+  tar -C "$FAKE_BASE" -cf - . ;;
 show)
   echo "git $*" >>"$FAKE_DIR/calls"
-  [ -z "${SHOW_FAIL:-}" ] || case $2 in *:"$SHOW_FAIL") exit 128 ;; esac
   case $2 in
-  *:hack/needs-e2e.sh) printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 1\n' ;;
-  *:hack/ci-changes.sh) [ -n "${CICH_BODY:-}" ] && cat "$CICH_BODY" || exit 128 ;;
-  *:hack/paths-lib.sh | *:hack/paths.rules) printf '# stub\n' ;;
   *:.github/CODEOWNERS) printf '# Sensitive paths\n/AGENTS.md @procoduck\n/**/AGENTS.md @procoduck\n' ;;
   *) exit 128 ;;
   esac ;;
 *) exit 2 ;;
 esac
+SH
+# The base tree the fake `git archive` serves: its rules file carries a marker, so a test can see that the tool
+# reads the base's rules (--root), not this checkout's.
+export FAKE_BASE="$tmp/base"
+mkdir -p "$FAKE_BASE/hack/cmd/changes"
+printf 'module example.invalid/base\n' >"$FAKE_BASE/go.mod"
+printf 'package main\n' >"$FAKE_BASE/hack/cmd/changes/main.go"
+printf '# base rules marker\n' >"$FAKE_BASE/hack/paths.rules"
+# go build -C <dir> -o <out> ./hack/cmd/changes: fails without the package in <dir> (or with GO_BUILD_FAIL), else
+# writes a stand-in for the base's tool. The stand-in logs its arguments and whether --root holds the base's rules;
+# `e2e` answers NEEDS_RC (default 1, not needed), `ci` runs CICH_BODY (exit 3 without one: no answer).
+cat >"$tmp/bin/go" <<'SH'
+#!/usr/bin/env bash
+echo "go $*" >>"$FAKE_DIR/calls"
+[ -z "${GOFLAGS:-}" ] || echo "go: GOFLAGS leaked" >>"$FAKE_DIR/calls"
+[ "$1" = build ] || exit 2
+dir=. out=""
+while [ $# -gt 0 ]; do
+  case $1 in
+  -C) dir=$2; shift ;;
+  -o) out=$2; shift ;;
+  esac
+  shift
+done
+[ -z "${GO_BUILD_FAIL:-}" ] && [ -f "$dir/hack/cmd/changes/main.go" ] && [ -n "$out" ] || exit 1
+cat >"$out" <<'TOOL'
+#!/usr/bin/env bash
+echo "changes $*" >>"$FAKE_DIR/calls"
+if [ "$1" = --root ] && grep -q 'base rules marker' "$2/hack/paths.rules"; then echo "changes: root holds the base rules" >>"$FAKE_DIR/calls"; fi
+[ -z "${HACK_PATHS_RULES:-}" ] || echo "changes: HACK_PATHS_RULES leaked" >>"$FAKE_DIR/calls"
+case " $* " in
+*" e2e "*) cat >/dev/null; exit "${NEEDS_RC:-1}" ;;
+*" ci "*) [ -n "${CICH_BODY:-}" ] || { cat >/dev/null; exit 3; }; exec bash "$CICH_BODY" ;;
+esac
+exit 64
+TOOL
+chmod +x "$out"
 SH
 cat >"$tmp/bin/claimshow" <<'SH'
 #!/usr/bin/env bash
@@ -602,29 +640,46 @@ run 7 --admin
 check "--admin of a sensitive PR with no review verdict proceeds" 0 merge
 grep -q '^review ' "$FAKE_DIR/calls" && { echo "FAIL: a review gate ran under --admin" >&2; fail=1; }
 grep -q 'review-gate\|review-verdict' <<<"$out" && { echo "FAIL: the output mentions the review gate: $out" >&2; fail=1; }
-# --admin still decides the e2e from the base's rule: fetch the base, read the rule from it (fail closed).
+# --admin still decides the e2e from the base's rule: fetch the base, build its hack/cmd/changes, run that (fail closed).
 setup false "$green"
 FETCH_RC=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
 check "a failed base fetch is a tool failure" 2 nomerge
 setup false "$green"
-SHOW_FAIL=hack/paths.rules PR_MERGE_NEEDS_E2E="" run 7 --admin
-check "a base rule file git show cannot read is a tool failure" 2 nomerge
+ARCHIVE_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
+check "a base tree git archive cannot read is a tool failure" 2 nomerge
+grep -q 'cannot read go.mod, go.sum and hack/ from origin/main' <<<"$out" || { echo "FAIL: a failed archive does not say so: $out" >&2; fail=1; }
+grep -q '^go build' "$FAKE_DIR/calls" && { echo "FAIL: the tool was built after the archive failed" >&2; fail=1; }
 setup false "$green"
-PR_MERGE_NEEDS_E2E="" run 7 --admin
-check "the base rule path: fetch ok, rule read from the base, e2e not needed: merges" 0 merge
+GO_BUILD_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
+check "a base tool that does not build is a tool failure" 2 nomerge
+setup false "$green"
+GOFLAGS=-mod=mod HACK_PATHS_RULES=/nonexistent PR_MERGE_NEEDS_E2E="" run 7 --admin
+check "the base rule path: fetch ok, tool built from the base, e2e not needed: merges" 0 merge
 grep -q '^git fetch .*origin main' "$FAKE_DIR/calls" || { echo "FAIL: the base was not fetched" >&2; fail=1; }
-grep -q '^git show refs/remotes/origin/main:hack/needs-e2e.sh' "$FAKE_DIR/calls" || { echo "FAIL: needs-e2e.sh not shown from the base" >&2; fail=1; }
-
-# The harnesses guard reads ci-changes.sh from the base too (PR_MERGE_CI_CHANGES="" selects the real copy path).
+grep -qx 'git archive refs/remotes/origin/main go.mod go.sum hack' "$FAKE_DIR/calls" || { echo "FAIL: the base tree was not read from origin/main" >&2; fail=1; }
+# The base tool is built from the base's go.mod and go.sum alone: -mod=readonly on the command line, and the
+# caller's GOFLAGS (which could say -mod=mod) does not reach the build.
+grep -q '^go build .*-mod=readonly' "$FAKE_DIR/calls" || { echo "FAIL: the base tool is not built with -mod=readonly" >&2; fail=1; }
+grep -qx 'go: GOFLAGS leaked' "$FAKE_DIR/calls" && { echo "FAIL: the caller's GOFLAGS reached the base tool build" >&2; fail=1; }
+grep -q '^changes --root .* e2e --stdin$' "$FAKE_DIR/calls" || { echo "FAIL: the base tool was not asked for the e2e" >&2; fail=1; }
+grep -qx 'changes: root holds the base rules' "$FAKE_DIR/calls" || { echo "FAIL: the base tool did not read the base's rules" >&2; fail=1; }
+grep -qx 'changes: HACK_PATHS_RULES leaked' "$FAKE_DIR/calls" && { echo "FAIL: a caller override reached the base tool" >&2; fail=1; }
+[ "$(grep -c '^go build' "$FAKE_DIR/calls")" = 1 ] || { echo "FAIL: the base tool was not built exactly once" >&2; fail=1; }
 setup false "$green"
-PR_MERGE_CI_CHANGES="" SHOW_FAIL=hack/ci-changes.sh PR_MERGE_NEEDS_E2E="" run 7 --admin
-check "a base ci-changes.sh git show cannot read is a tool failure" 2 nomerge
+NEEDS_RC=0 PR_MERGE_NEEDS_E2E="" run 7 --admin
+check "the base tool says the e2e is needed and the head has no quickstart: refused" 10 nomerge
+
+# The harnesses guard asks the same base tool (PR_MERGE_CI_CHANGES="" selects it).
+setup false "$green"
+PR_MERGE_CI_CHANGES="" GO_BUILD_FAIL=1 run 7 --admin
+check "the harnesses guard: a base tool that does not build is a tool failure" 2 nomerge
 # A base copy that echoes its environment: the plumbing flag and the root reach it, caller overrides do not.
 # shellcheck disable=SC2016 # the $FAKE_DIR must expand in the fake script, not here
 printf '#!/usr/bin/env bash\ncat >/dev/null\nenv >"$FAKE_DIR/cich-env"\necho harnesses=false\n' >"$tmp/cich-env.sh"
 setup false "$green"
 HACK_PATHS_RULES=/nonexistent CI_CHANGES_HARNESSES_DIRS=nonexistent CICH_BODY="$tmp/cich-env.sh" PR_MERGE_CI_CHANGES="" PR_MERGE_NEEDS_E2E="" run 7 --admin
-check "the base copy of ci-changes.sh answers harnesses=false: merges" 0 merge
+check "the base tool answers harnesses=false: merges" 0 merge
+grep -q '^changes --root .* ci --stdin$' "$FAKE_DIR/calls" || { echo "FAIL: the base tool was not asked for the harnesses" >&2; fail=1; }
 grep -qx 'CI_CHANGES_IGNORE_PLUMBING=1' "$FAKE_DIR/cich-env" || { echo "FAIL: the base copy did not get CI_CHANGES_IGNORE_PLUMBING=1" >&2; fail=1; }
 grep -qx "CI_CHANGES_ROOT=$repo" "$FAKE_DIR/cich-env" || { echo "FAIL: the base copy did not get CI_CHANGES_ROOT=$repo" >&2; fail=1; }
 grep -q '^HACK_PATHS_RULES=\|^CI_CHANGES_HARNESSES_DIRS=' "$FAKE_DIR/cich-env" && { echo "FAIL: a caller override reached the base copy" >&2; fail=1; }

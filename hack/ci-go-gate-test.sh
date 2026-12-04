@@ -38,7 +38,7 @@ gate() { # gate NAME WANT_RC RESULTS...: runs the extracted script
   local name=$1 want=$2 rc=0
   shift 2
   env CHANGES=success GO=true SKIP=false REASON=x EVENT=pull_request RESULTS="$*" \
-    TIDY=true TIDY_RESULT=success LINT_RESULT=success VULN=true VULN_RESULT=success "${GATE_ENV[@]}" bash "$tmp/gate.sh" >"$tmp/out" 2>&1 || rc=$?
+    TIDY=true TIDY_RESULT=success LINT_RESULT=success VULN=true VULN_RESULT=success PARITY=true PARITY_RESULT=success "${GATE_ENV[@]}" bash "$tmp/gate.sh" >"$tmp/out" 2>&1 || rc=$?
   [[ $rc == "$want" ]] || { echo "FAIL: $name (rc $rc, want $want)"; cat "$tmp/out"; exit 1; }
 }
 gate "all green" 0 success success success success success success
@@ -76,7 +76,21 @@ gate "go=false with go-vuln passed is a pass" 0 success skipped skipped skipped 
 # accepted for this case. (A push whose heavy outputs ci-skip-heavy turned off skips the whole gate by its `if:`.)
 GATE_ENV=(GO=false TIDY=false TIDY_RESULT=skipped LINT_RESULT=skipped VULN=false VULN_RESULT=skipped)
 gate "neither go nor vuln is a pass" 0 success skipped skipped skipped skipped skipped skipped
+# go-changes-parity (the Go change detection against the bash scripts) runs on the `parity` output, also with no
+# Go change (a bash script of the change detection): its failure fails the gate before the no-Go exit.
+GATE_ENV=(GO=false PARITY=true PARITY_RESULT=failure)
+gate "go=false does not hide a failed go-changes-parity" 1 success skipped skipped skipped skipped skipped skipped failure
+GATE_ENV=(GO=false PARITY=true PARITY_RESULT=success)
+gate "go=false with go-changes-parity passed is a pass" 0 success skipped skipped skipped skipped skipped skipped success
+GATE_ENV=(PARITY=true PARITY_RESULT=skipped)
+gate "go-changes-parity skipped although parity=true is a failure" 1 success success success success success success skipped
+GATE_ENV=(PARITY=false PARITY_RESULT=skipped)
+gate "go-changes-parity skipped because parity=false is a pass" 0 success success success success success success skipped
+gate "parity=false does not excuse a skipped go-test" 1 success success success skipped success success skipped
+GATE_ENV=(PARITY=false PARITY_RESULT=failure)
+gate "a failed go-changes-parity fails the gate even with parity=false" 1 success success success success success success failure
 GATE_ENV=()
+grep -qF "if: \${{ !cancelled() && needs.changes.outputs.parity != 'false' }}" <(sed -n '/^  go-changes-parity:$/,/^  [a-z-]*:$/p' "$wf") || { echo "FAIL: go-changes-parity must run on the parity output, fail closed"; exit 1; }
 grep -qF "if: needs.changes.outputs.vuln == 'true'" <(sed -n '/^  go-vuln:$/,/^  [a-z-]*:$/p' "$wf") || { echo "FAIL: go-vuln must run on the vuln output only"; exit 1; }
 grep -qF 'run: hack/govulncheck.sh' <(sed -n '/^  go-vuln:$/,/^  [a-z-]*:$/p' "$wf") || { echo "FAIL: go-vuln must run hack/govulncheck.sh (the pinned version, no retry)"; exit 1; }
 grep -qF 'run: hack/govulncheck.sh' "$(dirname "$wf")/govulncheck.yml" || { echo "FAIL: the nightly govulncheck.yml must run the same script"; exit 1; }

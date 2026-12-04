@@ -22,7 +22,8 @@
 #   push               (main) needed when the full rule matches anything since the last green e2e
 #                      run on main (push or schedule), or when there is no such run. Not needed when a
 #                      green merge_group quickstart ran on a commit with the pushed commit's tree
-#                      (PUSH_SHA): the queue already tested exactly this tree (#444, ADR 0102).
+#                      (PUSH_SHA): the queue already tested exactly this tree (#444, ADR 0102). A gh call
+#                      of that check that fails reads as needed (#1673).
 #   schedule           (nightly) always: drift no commit explains (upstream images, the runner
 #                      image, downloads) is what it is for.
 #   workflow_dispatch  always needed.
@@ -136,24 +137,35 @@ schedule)
 push)
   # #444 (ADR 0102): a queue merge puts on main the tree the queue's quickstart already tested. When a
   # green merge_group quickstart ran on a commit with the pushed commit's tree, this push needs no second run.
+  # A gh call that fails cannot decide, so the e2e runs (fail closed, #1673): `gh api` writes the error body
+  # to stdout, so two failed tree reads (a rate limit) would look equal, and a failed read must not fall
+  # through to the comparison with the last green run on main either.
+  undecided() {
+    echo "::warning::cannot read $1 (gh failed); running the e2e to be safe"
+    emit true
+    exit 0
+  }
   if [[ -n ${PUSH_SHA:-} && -n ${GH_REPO:-} ]]; then
-    pushed_tree=$("$GH" api "repos/$GH_REPO/git/commits/$PUSH_SHA" --jq .tree.sha 2>/dev/null || true)
+    pushed_tree=$("$GH" api "repos/$GH_REPO/git/commits/$PUSH_SHA" --jq .tree.sha 2>/dev/null) || undecided "the tree of the pushed commit"
     if [[ -n $pushed_tree ]]; then
+      mg_runs=$("$GH" run list --workflow e2e-kind.yml --event merge_group --status success --limit 20 \
+        --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' 2>/dev/null) || undecided "the merge queue's e2e runs"
       while read -r id sha; do
         [[ -n ${id:-} ]] || continue
-        [[ $("$GH" api "repos/$GH_REPO/git/commits/$sha" --jq .tree.sha 2>/dev/null || true) == "$pushed_tree" ]] || continue
-        if [[ -n $("$GH" api "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
-          --jq '.jobs[] | select(.name == "quickstart" and .conclusion == "success") | .id' 2>/dev/null || true) ]]; then
+        mg_tree=$("$GH" api "repos/$GH_REPO/git/commits/$sha" --jq .tree.sha 2>/dev/null) || undecided "the tree of $sha"
+        [[ $mg_tree == "$pushed_tree" ]] || continue
+        qs_jobs=$("$GH" api "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
+          --jq '.jobs[] | select(.name == "quickstart" and .conclusion == "success") | .id' 2>/dev/null) || undecided "the jobs of run $id"
+        if [[ -n $qs_jobs ]]; then
           summary "Does not run: the merge queue's e2e run $id passed on a commit with this commit's tree (${pushed_tree:0:12})."
           emit false
           exit 0
         fi
-      done < <("$GH" run list --workflow e2e-kind.yml --event merge_group --status success --limit 20 \
-        --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' 2>/dev/null || true)
+      done <<<"$mg_runs"
     fi
   fi
   covered=$("$GH" run list --workflow e2e-kind.yml --branch main --status success --limit 30 \
-    --json headSha,event --jq '[.[] | select(.event == "push" or .event == "schedule")][0].headSha // empty' 2>/dev/null || true)
+    --json headSha,event --jq '[.[] | select(.event == "push" or .event == "schedule")][0].headSha // empty' 2>/dev/null) || covered=""
   if [[ -z $covered ]]; then
     summary "Runs: no green e2e run on main to compare with."
     emit true

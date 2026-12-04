@@ -152,6 +152,11 @@ needs HEAD~2 || { echo "FAIL: chart diff does not need e2e" >&2; fail=1; }
 g mv charts/k/templates/job.yaml docs/job.yaml && g commit -q -m rename
 needs HEAD~1 || { echo "FAIL: moving a chart template to docs/ does not need e2e" >&2; fail=1; }
 
+# A path with a non-ASCII name is matched as it is (git quotes it by default, which no rule or package dir matches).
+printf 'package main\n' >"$tmp/cmd/koinon-api/é.go"
+g add -A && g commit -q -m non-ascii
+needs HEAD~1 || { echo "FAIL: a new cmd/koinon-api/é.go does not need e2e" >&2; fail=1; }
+
 # Fail closed: a broken build graph (a renamed binary directory) exits 2, not 1.
 g mv cmd/koinon-api cmd/koinon-apiserver && g commit -q -m rename-binary
 rc=0
@@ -175,28 +180,54 @@ got=0
 printf '%s\n' cmd/koinon-api/main.go | "$cp_dir/needs-e2e.sh" --stdin >/dev/null 2>&1 || got=$?
 [[ $got -ge 2 ]] || { echo "FAIL: copied script without paths-lib.sh exited $got, want >= 2 (e2e-decide.sh runs the e2e)" >&2; fail=1; }
 
-# The decide step's copy loop, taken from the workflow text and run as the workflow runs it (bash -e),
-# against a base ref with and without paths-lib.sh and paths.rules.
-loop=$(awk '/for f in needs-e2e.sh e2e-decide.sh paths-lib.sh paths.rules; do/ {on=1} on {print} on && /^ +done$/ {exit}' .github/workflows/e2e-kind.yml)
-[[ -n $loop ]] || { echo "FAIL: copy loop not found in e2e-kind.yml" >&2; fail=1; }
-for withlib in yes no; do
-  r="$tmp/decide-$withlib"
-  mkdir -p "$r/hack" "$r/tmpdir"
-  printf '#!/bin/sh\n' >"$r/hack/needs-e2e.sh"; cp "$r/hack/needs-e2e.sh" "$r/hack/e2e-decide.sh"
-  if [[ $withlib == yes ]]; then echo '# lib' >"$r/hack/paths-lib.sh"; echo '# rules' >"$r/hack/paths.rules"; fi
-  git -C "$r" init -q -b main
-  git -C "$r" -c user.name=t -c user.email=t@example.invalid add -A
-  git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q -m base
-  git -C "$r" update-ref refs/remotes/origin/main HEAD
-  # the PR checkout carries both new files; the base may not
-  echo '# lib' >"$r/hack/paths-lib.sh"; echo '# rules' >"$r/hack/paths.rules"
-  got=0
-  (cd "$r" && ref=origin/main RUNNER_TEMP="$r/tmpdir" bash -e -c "$loop" >/dev/null 2>&1) || got=$?
-  copied=$(cd "$r/tmpdir" && printf '%s ' * | sed 's/ $//')
-  want="e2e-decide.sh needs-e2e.sh"; [[ $withlib == yes ]] && want="e2e-decide.sh needs-e2e.sh paths-lib.sh paths.rules"
-  [[ $got -eq 0 ]] || { echo "FAIL: decide copy loop (base with lib: $withlib) exited $got" >&2; fail=1; }
-  [[ $copied == "$want" ]] || { echo "FAIL: decide copy loop (base with lib: $withlib) copied [$copied], want [$want]" >&2; fail=1; }
+# The decide step of e2e-kind.yml, taken from the workflow text and run as the workflow runs it (bash -eo
+# pipefail): a pull request and a merge group build and run the BASE's hack/cmd/changes with --root on the
+# base's files, never the PR's; a push runs the checkout's. A base without the tool fails the step (the job turns
+# red; it never decides "not needed"). The fixture tool prints which copy it is and the rules it was pointed at.
+step=$(awk '/name: Does this run need the e2e\?/ {f = 1} f && /run: \|/ {r = 1; next} r && /^$/ {exit} r {sub(/^          /, ""); print}' .github/workflows/e2e-kind.yml)
+[[ $step == *'e2e-decide'* ]] || { echo "FAIL: the decide step's script was not found in e2e-kind.yml" >&2; fail=1; }
+tool() { # <dir> <name>: a stand-in hack/cmd/changes and rules file that say which copy they are
+  mkdir -p "$1/hack/cmd/changes"
+  printf 'module example.invalid/m\n\ngo 1.21\n' >"$1/go.mod"
+  : >"$1/go.sum"
+  printf '%s\n' "$2 rules" >"$1/hack/paths.rules"
+  printf '%s\n' 'package main' 'import ("fmt"; "os"; "path/filepath"; "strings")' \
+    'func main() { b, _ := os.ReadFile(filepath.Join(os.Args[2], "hack", "paths.rules")); fmt.Printf("tool=%s rules=%s args=%s\n", '"\"$2\""', strings.TrimSpace(string(b)), strings.Join(os.Args[3:], " ")) }' \
+    >"$1/hack/cmd/changes/main.go"
+}
+d="$tmp/decide"
+mkdir -p "$d"
+git -C "$d" init -q -b main
+tool "$d" base
+git -C "$d" add -A
+git -C "$d" -c user.name=t -c user.email=t@example.invalid commit -q -m base
+base_sha=$(git -C "$d" rev-parse HEAD)
+git -C "$d" update-ref refs/remotes/origin/main HEAD
+tool "$d" pr
+git -C "$d" -c user.name=t -c user.email=t@example.invalid commit -q -am pr
+decide_step() { # <event> [VAR=value...]: prints the step's output; the exit code is the step's
+  local ev=$1 rt rc=0
+  shift
+  rt=$(mktemp -d "$tmp/rt.XXXXXX")
+  (cd "$d" && env RUNNER_TEMP="$rt" EVENT="$ev" "$@" bash -eo pipefail -c "$step" 2>&1) || rc=$?
+  rm -rf "$rt"
+  return "$rc"
+}
+for c in "pull_request BASE=main" "merge_group MG_BASE=$base_sha"; do
+  read -ra cv <<<"$c"
+  out=$(decide_step "${cv[@]}") || { echo "FAIL: decide step (${cv[0]}) failed: $out" >&2; fail=1; }
+  if grep -qx 'tool=base rules=base rules args=e2e-decide' <<<"$out"; then echo "ok: decide (${cv[0]}) runs the base's tool on the base's rules"; else echo "FAIL: decide (${cv[0]}) did not run the base's tool on the base's rules: $out" >&2; fail=1; fi
 done
+out=$(decide_step push) || { echo "FAIL: decide step (push) failed: $out" >&2; fail=1; }
+if grep -qx 'tool=pr rules=pr rules args=e2e-decide' <<<"$out"; then echo "ok: decide (push) runs the checkout's tool"; else echo "FAIL: decide (push) did not run the checkout's tool: $out" >&2; fail=1; fi
+git -C "$d" -c user.name=t -c user.email=t@example.invalid rm -rq hack/cmd
+git -C "$d" -c user.name=t -c user.email=t@example.invalid commit -q -m "no tool"
+git -C "$d" update-ref refs/remotes/origin/main HEAD
+tool "$d" pr
+got=0
+out=$(decide_step pull_request BASE=main) || got=$?
+if [[ $got -ne 0 ]]; then echo "ok: a base without the tool fails the decide step"; else echo "FAIL: a base without the tool: the decide step exited 0: $out" >&2; fail=1; fi
+if [[ $out != *needed=* ]]; then echo "ok: a base without the tool decides nothing"; else echo "FAIL: a base without the tool printed a decision: $out" >&2; fail=1; fi
 
 [[ $fail -eq 0 ]] && echo "needs-e2e tests passed"
 exit "$fail"

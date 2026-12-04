@@ -88,11 +88,11 @@ closed):
 
 - The pull request changes at least one path under `.github/`. Use the queue for all other changes.
 - The required checks are green on the head, and every review thread is resolved.
-- If the change needs the e2e (the base branch's `hack/needs-e2e.sh` says yes, or cannot say), the
+- If the change needs the e2e (the base branch's e2e rule, `hack/cmd/changes e2e`, says yes, or cannot say), the
   head needs a green `quickstart` of its own. Add the `e2e` label to run it.
 - If the change has real harness inputs (not only CI plumbing), the head needs a real `harnesses`
-  success. To test this by hand, run `CI_CHANGES_IGNORE_PLUMBING=1 hack/ci-changes.sh` from the base
-  branch on the changed files (the `hack/pr-merge.sh` header gives the usage). A pull request cannot
+  success. To test this by hand, run `CI_CHANGES_IGNORE_PLUMBING=1 go run ./hack/cmd/changes ci --stdin` in a
+  checkout of the base branch, with the changed files on stdin (the `hack/pr-merge.sh` header gives the usage). A pull request cannot
   get a real `harnesses` success, so split it: the harness change goes through the queue.
 
 If you are not an organization admin, get an approval from the `maintainers` team and use the normal

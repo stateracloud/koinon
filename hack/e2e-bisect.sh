@@ -14,7 +14,8 @@
 #
 # 1. The merges (first-parent commits) since the last green run on main (--green; by default asked
 #    of GitHub), up to --head. Without a green baseline it reports that and tests HEAD alone.
-# 2. Candidates: those whose changed files hack/needs-e2e.sh --stdin says need the e2e. At most
+# 2. Candidates: those whose changed files the e2e rule says need the e2e (`changes e2e --stdin` of
+#    hack/cmd/changes, the Go form of hack/needs-e2e.sh, built once from this checkout). At most
 #    MAX_CANDIDATES (5), the newest; older ones are listed as untested.
 # 3. Opens the issue first, listing the candidates, so a timeout still leaves a record.
 # 4. Dispatches the e2e-kind workflow on every candidate with hack/e2e-dispatch.sh (inputs `commit`, `bisect_id`, `backup_restore`, and
@@ -27,7 +28,8 @@
 # --dry-run calls no GitHub API: it prints what it would do and takes outcomes from --results
 # (default pass). Environment: GH (the gh command), GH_REPO, GITHUB_RUN_ID, GITHUB_RUN_URL, E2E_DISPATCH (the
 # dispatch command, default hack/e2e-dispatch.sh beside this script), DISPATCH_TIMEOUT (default 5m: the
-# dispatches run one after the other, so a candidate whose run does not show up costs up to that long).
+# dispatches run one after the other, so a candidate whose run does not show up costs up to that long),
+# CHANGES (a built hack/cmd/changes, default: built from this checkout; needs the Go toolchain).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -124,13 +126,27 @@ if [[ -z $green ]]; then
   candidates=("$head")
 else
   merges=$(git log --first-parent --reverse --format=%H "$green..$head")
+  changes=${CHANGES:-}
+  if [[ -z $changes ]]; then
+    changes_dir=$(mktemp -d "${TMPDIR:-/tmp}/e2e-bisect-changes.XXXXXX")
+    trap 'rm -rf "$changes_dir"' EXIT
+    if go build -o "$changes_dir/changes" ./hack/cmd/changes; then
+      changes=$changes_dir/changes
+    else
+      echo "e2e-bisect: cannot build hack/cmd/changes; every merge counts as e2e-relevant" >&2
+    fi
+  fi
+  # e2e_rule: reads changed paths on stdin; exit 0 needed, 1 not needed, 2 the rule could not be applied.
+  e2e_rule() {
+    if [[ -n $changes ]]; then "$changes" e2e --stdin; else cat >/dev/null; return 2; fi
+  }
   relevant=()
   while IFS= read -r c; do
     [[ -n $c ]] || continue
     # Exit 1 is "not needed"; 0 is needed and anything else (2: the rule could not be evaluated) is
     # treated as needed too, as e2e-decide.sh does: a broken rule must not drop a candidate.
     rc=0
-    git diff --name-only --no-renames "$c^1" "$c" 2>/dev/null | hack/needs-e2e.sh --stdin >/dev/null || rc=$?
+    git -c core.quotePath=false diff --name-only --no-renames "$c^1" "$c" 2>/dev/null | e2e_rule >/dev/null || rc=$?
     if [[ $rc -ne 1 ]]; then
       relevant+=("$c")
     fi
