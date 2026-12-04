@@ -229,10 +229,8 @@
 //     not recovered, while the same text in one stretch is;
 //   - base32 of text that is not ASCII behind 1 to 7 symbols that put it off the grid of 8: only
 //     the first alignment of a base32 run is decoded, and resynchronisation reads ASCII only;
-//   - pieces encoded one by one and joined with no separator, of a text whose encoding also reads
-//     as text at other alignments: digits (account numbers, recovery codes, random digits), hex
-//     (keys, hashes, UUIDs), one character or one word again and again. A stretch that reads a
-//     piece at another alignment can win over the piece, at some piece sizes or at all of them.
+//   - encodings of text with little variety (long runs of digits, hex, one word repeated) may not
+//     be found when the text is cut into short encoded pieces.
 //
 // # Notes for the wiring
 //
