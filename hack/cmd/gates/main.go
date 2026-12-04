@@ -14,7 +14,8 @@
 //
 // go-test-host: one host guard on its own, for hack/go-test-host-test.sh, which runs the same checks
 // against the bash functions and this form (keep-awake PID, docker-preflight, iso-epoch TIME,
-// slept-between FROM TO, acquire-slot, release-slot DIR).
+// slept-between FROM TO, acquire-slot: takes a slot, then frees it). There is no release-slot: a CLI
+// call is a new process and owns no slot; the Go spec "does not free a slot it does not own" checks it.
 //
 // The tool runs from the repository root, as the script does (`cd "$(dirname "$0")/.."`): a package
 // or REPORT_DIR argument is relative to the root, not to the caller's directory.

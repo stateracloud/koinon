@@ -273,9 +273,12 @@ func (g *goTest) cleanup(rc int) {
 			g.host.stopKeepAwake()
 			g.host.releaseSlot()
 		}
-		if g.pg != nil && g.pg.Process != nil {
-			_ = g.pg.Process.Signal(syscall.SIGTERM)
-			<-g.pgDone
+		g.mu.Lock()
+		pg, pgDone := g.pg, g.pgDone
+		g.mu.Unlock()
+		if pg != nil && pg.Process != nil {
+			_ = pg.Process.Signal(syscall.SIGTERM)
+			<-pgDone
 		}
 		if g.pgDir != "" {
 			_ = os.RemoveAll(g.pgDir)
@@ -494,15 +497,19 @@ func (g *goTest) startPostgres() int {
 		g.say("%v", err)
 		return 1
 	}
+	done := make(chan struct{})
+	go func() { _ = c.Wait(); close(done) }()
+	// pgDone before pg, both under mu: cleanup on a signal reads them under mu.
+	g.mu.Lock()
+	g.pgDone = done
 	g.pg = c
-	g.pgDone = make(chan struct{})
-	go func() { _ = c.Wait(); close(g.pgDone) }()
+	g.mu.Unlock()
 	for {
 		if st, err := os.Stat(dsnFile); err == nil && st.Size() > 0 {
 			break
 		}
 		select {
-		case <-g.pgDone:
+		case <-done:
 		case <-time.After(200 * time.Millisecond):
 			continue
 		}
@@ -512,8 +519,10 @@ func (g *goTest) startPostgres() int {
 		g.env["KOINON_PGTEST_DSN"] = strings.TrimRight(string(b), "\n")
 		return 0
 	}
-	<-g.pgDone
+	<-done
+	g.mu.Lock()
 	g.pg = nil
+	g.mu.Unlock()
 	g.say("no shared Postgres for this run (above); each test process starts its own or skips")
 	return 0
 }

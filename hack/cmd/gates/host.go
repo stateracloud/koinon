@@ -372,10 +372,6 @@ func hostGuard(args []string, stdout, stderr io.Writer) int {
 		}
 		h.releaseSlot()
 		return 0
-	case args[0] == "release-slot" && len(args) == 2:
-		h.slot = args[1]
-		h.releaseSlot()
-		return 0
 	}
 	return usage(stderr)
 }

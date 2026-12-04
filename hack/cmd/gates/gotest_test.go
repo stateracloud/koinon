@@ -238,4 +238,27 @@ var _ = Describe("goTest.run", func() {
 		Expect(run("./internal/asuite")).To(Equal(1))
 		Expect(fake.last()).To(ContainSubstring("-expect docker ./internal/asuite"))
 	})
+
+	It("stops a run with a Ginkgo suite with 3 before any test when the Docker clock is off", func() {
+		_, stub := stubDir()
+		env["KOINON_DOCKER"] = stub("docker", `date -u -v-30S +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "30 seconds ago" +%Y-%m-%dT%H:%M:%SZ`)
+		env["KOINON_PGTEST_DSN"] = "postgres://given"
+		fake.dirs = root + "/internal/agentd\n"
+		Expect(run()).To(Equal(3))
+		Expect(errb.String()).To(ContainSubstring("orb restart"))
+		Expect(fake.find("go tool")).To(BeNil())
+		Expect(rcFile()).To(Equal("3\n"))
+	})
+
+	It("turns a run during which a Mac slept into 3 with the notrun verdict line", func() {
+		_, stub := stubDir()
+		env["KOINON_UNAME"] = stub("uname", "echo Darwin")
+		env["KOINON_CAFFEINATE"] = stub("caffeinate", "exit 0")
+		env["KOINON_PMSET"] = stub("pmset", `case "$1 $2" in "-g log") for o in 0 1; do echo "$(date -v-"$o"S "+%Y-%m-%d %H:%M:%S" 2>/dev/null || date -d "-$o seconds" "+%Y-%m-%d %H:%M:%S") +0000 Sleep Entering Sleep"; done;; esac`)
+		fake.dirs = root + "/internal/money\n"
+		fake.plainRC = 1
+		Expect(run()).To(Equal(3))
+		Expect(out.String()).To(ContainSubstring(`go-test verdict: notrun reason="host slept"`))
+		Expect(errb.String()).NotTo(ContainSubstring("failing part(s)"))
+	})
 })

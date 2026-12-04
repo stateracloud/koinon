@@ -18,9 +18,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/go-test-host-test.XXXXXX")
+top=$(mktemp -d "${TMPDIR:-/tmp}/go-test-host-test.XXXXXX")
+tmp=$top # each form works in $top/<form> (set in its subshell)
 bg=()
-fixtures=("$tmp")
+fixtures=("$top")
 cleanup() {
 	for p in ${bg[@]+"${bg[@]}"}; do kill "$p" 2>/dev/null || true; done
 	for p in "${fixtures[@]}"; do rm -rf -- "$p"; done
@@ -30,12 +31,11 @@ fail() { echo "FAIL ($form): $*"; exit 1; }
 form=-
 
 read -ra forms <<<"${GO_TEST_FORMS:-bash go}"
-go build -o "$tmp/gates" ./hack/cmd/gates
+gates=$top/gates
+go build -o "$gates" ./hack/cmd/gates
 
 # shellcheck source=hack/go-test-host.sh
 source hack/go-test-host.sh
-bin=$tmp/bin
-mkdir -p "$bin"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$bin/$1"; chmod +x "$bin/$1"; }
 
 # guard FN ARG...: one host guard in the form under test. Prints its stdout, returns its exit code and
@@ -51,19 +51,18 @@ guard() {
 			iso-epoch) host_iso_epoch "$1" ;;
 			slept-between) host_slept_between "$1" "$2" ;;
 			acquire-slot) host_slot_dir= && host_acquire_slot && host_release_slot ;;
-			release-slot) host_slot_dir=$1 && host_release_slot ;;
 			esac
 		) || rc=$?
 	else
-		out=$("$tmp/gates" go-test-host "$fn" "$@") || rc=$?
+		out=$("$gates" go-test-host "$fn" "$@") || rc=$?
 	fi
-	# The paths of each form end in -<form>: log them without it.
+	# The paths of each form are under $top/<form>: log them without it.
 	local args="$*"
-	args=${args//-$form/-FORM}
+	args=${args//"$tmp"/TMP}
 	if [[ $fn == keep-awake ]]; then
-		echo "$fn $args rc=$rc pid=${out:+set}" >>"$tmp/parity.$form"
+		echo "$fn $args rc=$rc pid=${out:+set}" >>"$top/parity.$form"
 	else
-		echo "$fn $args rc=$rc out=$out" >>"$tmp/parity.$form"
+		echo "$fn $args rc=$rc out=$out" >>"$top/parity.$form"
 	fi
 	[[ -z $out ]] || echo "$out"
 	return "$rc"
@@ -74,9 +73,9 @@ gt() {
 	local rc=0
 	case $form in
 	bash) hack/go-test.sh "$@" || rc=$? ;;
-	go) "$tmp/gates" go-test "$@" || rc=$? ;;
+	go) "$gates" go-test "$@" || rc=$? ;;
 	esac
-	echo "go-test $* rc=$rc" >>"$tmp/parity.$form"
+	echo "go-test $* rc=$rc" >>"$top/parity.$form"
 	return "$rc"
 }
 
@@ -86,36 +85,41 @@ fixtures+=("$fx")
 printf '// SPDX-License-Identifier: Apache-2.0\npackage zzhost\n\nimport (\n\t"testing"\n\n\t"github.com/onsi/ginkgo/v2"\n)\n\nfunc TestHost(t *testing.T) { ginkgo.RunSpecs(t, "host") }\n\nvar _ = ginkgo.It("runs", func() {})\n' >"$fx/host_suite_test.go"
 fxpkg=./${fx#"$root"/}
 
-stub uname-mac 'echo Darwin'
-stub uname-linux 'echo Linux'
-stub caffeinate 'echo "$*" >"'"$tmp"'/caff.args"; exec sleep 30'
-stub caffeinate-quick 'echo "$*" >"'"$tmp"'/caff-run.args"'
-stub pmset-ac 'case "$1 $2" in "-g batt") echo "Now drawing from AC Power";; esac'
-stub pmset-batt 'case "$1 $2" in "-g batt") echo "Now drawing from Battery Power";; esac'
-# The skewed clock is 10 s behind at the time of the call, not at the start of this test: the test runs
-# for a minute or more, and a fixed stamp would drift past any limit.
-skew_now='t=$(date -u -d "10 seconds ago" +%Y-%m-%dT%H:%M:%S.123456789Z 2>/dev/null || date -u -v-10S +%Y-%m-%dT%H:%M:%S.123456789Z)'
-stub docker-ok 'date -u +%Y-%m-%dT%H:%M:%S.123456789Z'
-stub docker-skew "$skew_now; echo \"\$t\""
-stub docker-off 'echo "Cannot connect to the Docker daemon" >&2; exit 1'
-stub docker-hang 'exec sleep 30'
-stub docker-slow 'case $1 in version) sleep 2;; info) date -u +%Y-%m-%dT%H:%M:%S.123456789Z;; esac'
-stub docker-slow-info 'case $1 in version) ;; info) exec sleep 30;; esac'
-stub docker-skew-split "case \$1 in version) ;; info) $skew_now; echo \"\$t\";; esac"
-stub docker-slow-stamp 'case $1 in version) ;; info) t=$(date -u +%Y-%m-%dT%H:%M:%S.123456789Z); sleep 3; echo "$t";; esac'
-stub pmset-log 'cat <<LOG
+# make_stubs: the stubs of one form, in $bin; the files they write are under that form's $tmp.
+make_stubs() {
+	bin=$tmp/bin
+	mkdir -p "$bin"
+	stub uname-mac 'echo Darwin'
+	stub uname-linux 'echo Linux'
+	stub caffeinate 'echo "$*" >"'"$tmp"'/caff.args"; exec sleep 30'
+	stub caffeinate-quick 'echo "$*" >"'"$tmp"'/caff-run.args"'
+	stub pmset-ac 'case "$1 $2" in "-g batt") echo "Now drawing from AC Power";; esac'
+	stub pmset-batt 'case "$1 $2" in "-g batt") echo "Now drawing from Battery Power";; esac'
+	# The skewed clock is 10 s behind at the time of the call, not at the start of this test: the test runs
+	# for a minute or more, and a fixed stamp would drift past any limit.
+	skew_now='t=$(date -u -d "10 seconds ago" +%Y-%m-%dT%H:%M:%S.123456789Z 2>/dev/null || date -u -v-10S +%Y-%m-%dT%H:%M:%S.123456789Z)'
+	stub docker-ok 'date -u +%Y-%m-%dT%H:%M:%S.123456789Z'
+	stub docker-skew "$skew_now; echo \"\$t\""
+	stub docker-off 'echo "Cannot connect to the Docker daemon" >&2; exit 1'
+	stub docker-hang 'exec sleep 30'
+	stub docker-slow 'case $1 in version) sleep 2;; info) date -u +%Y-%m-%dT%H:%M:%S.123456789Z;; esac'
+	stub docker-slow-info 'case $1 in version) ;; info) exec sleep 30;; esac'
+	stub docker-skew-split "case \$1 in version) ;; info) $skew_now; echo \"\$t\";; esac"
+	stub docker-slow-stamp 'case $1 in version) ;; info) t=$(date -u +%Y-%m-%dT%H:%M:%S.123456789Z); sleep 3; echo "$t";; esac'
+	stub pmset-log 'cat <<LOG
 2026-11-11 09:40:00 +0100 Sleep               	Entering Sleep state due to Idle Sleep
 2026-11-11 09:46:48 +0100 Wake                	DarkWake to FullWake
 2026-11-11 09:47:18 +0100 Sleep               	Entering DarkWake state due to Notification
 2026-11-11 12:36:30 +0100 Wake                	DarkWake to FullWake
 2026-11-11 12:40:00 +0100 Assertions          	PID 1(caffeinate) Created
 LOG'
-# A Sleep now and one second ago: one of them is inside the window of a run that ends now, even when the
-# second changes between the end of the window and the pmset call.
-stub pmset-slept 'case "$1 $2" in "-g batt") ;; *) for o in 0 1; do echo "$(date -d "-$o seconds" "+%Y-%m-%d %H:%M:%S" 2>/dev/null || date -v-"$o"S "+%Y-%m-%d %H:%M:%S") +0000 Sleep Entering Sleep"; done;; esac'
-stub pmset-old 'case "$1 $2" in "-g batt") ;; *) echo "2000-01-01 00:00:00 +0000 Sleep Entering Sleep";; esac'
-# A Sleep at the time written to sleep-at, if any.
-stub pmset-at 'case "$1 $2" in "-g batt") ;; *) [[ ! -s "'"$tmp"'/sleep-at" ]] || echo "$(<"'"$tmp"'/sleep-at") +0000 Sleep Entering Sleep";; esac'
+	# A Sleep now and one second ago: one of them is inside the window of a run that ends now, even when the
+	# second changes between the end of the window and the pmset call.
+	stub pmset-slept 'case "$1 $2" in "-g batt") ;; *) for o in 0 1; do echo "$(date -d "-$o seconds" "+%Y-%m-%d %H:%M:%S" 2>/dev/null || date -v-"$o"S "+%Y-%m-%d %H:%M:%S") +0000 Sleep Entering Sleep"; done;; esac'
+	stub pmset-old 'case "$1 $2" in "-g batt") ;; *) echo "2000-01-01 00:00:00 +0000 Sleep Entering Sleep";; esac'
+	# A Sleep at the time written to sleep-at, if any.
+	stub pmset-at 'case "$1 $2" in "-g batt") ;; *) [[ ! -s "'"$tmp"'/sleep-at" ]] || echo "$(<"'"$tmp"'/sleep-at") +0000 Sleep Entering Sleep";; esac'
+}
 
 # live: a process that lives until it is killed; its pid in $live.
 start_live() {
@@ -126,7 +130,6 @@ start_live() {
 }
 
 checks() {
-	rm -f "$tmp/caff.args" "$tmp/got"*
 
 	# caffeinate: held with -i -s -w <pid> on Darwin, never started on Linux.
 	local pid
@@ -162,8 +165,8 @@ checks() {
 	rc=0
 	out=$(KOINON_UNAME=$bin/uname-mac KOINON_DOCKER_CLOCK_SECONDS=1 KOINON_DOCKER=$bin/docker-slow-info guard docker-preflight 2>&1) || rc=$?
 	{ [[ $rc == 3 ]] && grep -q 'Docker answers but gave no clock' <<<"$out"; } || fail "slow info on a Mac: rc=$rc out=$out"
-	# A slow info that stamps its time at the start (3 s before it returns) is no drift, on Linux or a Mac.
-	KOINON_UNAME=$bin/uname-linux KOINON_DOCKER=$bin/docker-slow-stamp guard docker-preflight || fail "slow info is not drift (Linux)"
+	# A slow info that stamps its time at the start (3 s before it returns) is no drift. The skew rule has no
+	# OS branch, so the Mac case alone (where the clock check matters) covers it.
 	KOINON_UNAME=$bin/uname-mac KOINON_DOCKER=$bin/docker-slow-stamp guard docker-preflight || fail "slow info is not drift (Mac)"
 	rc=0
 	out=$(KOINON_UNAME=$bin/uname-mac KOINON_DOCKER=$bin/docker-skew-split guard docker-preflight 2>&1) || rc=$?
@@ -183,7 +186,7 @@ checks() {
 	echo "ok ($form): host slept is read from pmset Sleep events inside the run window"
 
 	# Slots: two at once, a third waits and gets a slot when an owner ends; release frees it.
-	local slots=$tmp/slots-$form owner owner2 waiter
+	local slots=$tmp/slots owner owner2 waiter
 	mkdir -p "$slots/slot.1" "$slots/slot.2"
 	# Two owners, one process each: slot.2 must survive the end of slot.1's owner.
 	start_live
@@ -206,8 +209,9 @@ checks() {
 	echo "ok ($form): at most N runs hold a slot, a dead owner's slot is reused, release frees it"
 
 	# An owner that is alive but cannot be signalled (EPERM, as in a sandbox; pid 1 is such a process for
-	# a normal user) keeps its slot; a slot is also not freed by a run that does not own it.
-	slots=$tmp/slots-eperm-$form
+	# a normal user) keeps its slot. (That release frees only its own slot is checked for bash below and by
+	# the Go spec "does not free a slot it does not own": a CLI call is a new process and owns no slot.)
+	slots=$tmp/slots-eperm
 	mkdir -p "$slots/slot.1"
 	echo 1 >"$slots/slot.1/pid"
 	(KOINON_GO_SLOTS=1 KOINON_GO_SLOTS_DIR=$slots KOINON_GO_SLOT_POLL=0.2 guard acquire-slot 2>/dev/null && echo got >"$tmp/got-eperm") &
@@ -216,38 +220,38 @@ checks() {
 	sleep 1
 	[[ ! -e $tmp/got-eperm ]] || fail "a live owner that kill -0 cannot signal lost its slot"
 	[[ $(<"$slots/slot.1/pid") == 1 ]] || fail "the EPERM owner's slot was changed"
-	guard release-slot "$slots/slot.1"
-	[[ -d $slots/slot.1 ]] || fail "release removed a slot owned by another pid"
 	rm -rf "$slots/slot.1" # let the waiter end
 	wait "$waiter" || fail "the waiter did not take the freed slot"
-	echo "ok ($form): a live owner we cannot signal keeps its slot, release only frees our own"
+	echo "ok ($form): a live owner we cannot signal keeps its slot"
 
 	# Wiring in a run. End to end with stubs: a Darwin host whose log shows a Sleep makes a run exit 3 with
 	# the verdict line, and the run holds caffeinate on its own pid.
 	rc=0
 	rm -f "$tmp/caff-run.args"
-	out=$(KOINON_UNAME=$bin/uname-mac KOINON_PMSET=$bin/pmset-slept KOINON_CAFFEINATE=$bin/caffeinate-quick KOINON_DOCKER=$bin/docker-off \
-		KOINON_GO_SLOTS_DIR=$tmp/slots2-$form REPORT_DIR=$tmp/reports-$form gt ./internal/project 2>&1) || rc=$?
+	out=$(KOINON_RC_FILE=$tmp/rc KOINON_UNAME=$bin/uname-mac KOINON_PMSET=$bin/pmset-slept KOINON_CAFFEINATE=$bin/caffeinate-quick KOINON_DOCKER=$bin/docker-off \
+		KOINON_GO_SLOTS_DIR=$tmp/slots2 REPORT_DIR=$tmp/reports gt ./internal/project 2>&1) || rc=$?
 	[[ $rc == 3 ]] || { echo "$out" | tail -10; fail "a run that slept must exit 3, got $rc"; }
 	grep -q 'go-test verdict: notrun reason="host slept"' <<<"$out" || { echo "$out" | tail -10; fail "no host slept verdict"; }
+	[[ $(<"$tmp/rc") == 3 ]] || fail "KOINON_RC_FILE must hold 3 for a run that slept, has $(<"$tmp/rc")"
+	echo "rc-file host slept: $(<"$tmp/rc")" >>"$top/parity.$form"
 	[[ $(<"$tmp/caff-run.args") =~ ^-i\ -s\ -w\ [0-9]+$ ]] || fail "the run did not hold caffeinate -i -s -w <pid>: $(<"$tmp/caff-run.args")"
 	echo "ok ($form): a run holds caffeinate; a run during which the host slept exits 3 with notrun reason=\"host slept\""
 
 	# A Sleep before the run's window must not mark the run.
 	rc=0
 	out=$(KOINON_UNAME=$bin/uname-mac KOINON_PMSET=$bin/pmset-old KOINON_CAFFEINATE=$bin/caffeinate-quick KOINON_DOCKER=$bin/docker-off \
-		KOINON_GO_SLOTS_DIR=$tmp/slots3-$form REPORT_DIR=$tmp/reports3-$form gt ./internal/project 2>&1) || rc=$?
+		KOINON_GO_SLOTS_DIR=$tmp/slots3 REPORT_DIR=$tmp/reports3 gt ./internal/project 2>&1) || rc=$?
 	! grep -q 'reason="host slept"' <<<"$out" || { echo "$out" | tail -10; fail "a Sleep before the run window marked the run"; }
 
 	# A run with a Ginkgo suite checks Docker first: a skewed clock stops it with 3 before any test.
 	rc=0
-	out=$(KOINON_UNAME=$bin/uname-linux KOINON_DOCKER=$bin/docker-skew REPORT_DIR=$tmp/reports4-$form gt "$fxpkg" 2>&1) || rc=$?
+	out=$(KOINON_UNAME=$bin/uname-linux KOINON_DOCKER=$bin/docker-skew REPORT_DIR=$tmp/reports4 gt "$fxpkg" 2>&1) || rc=$?
 	{ [[ $rc == 3 ]] && grep -q 'orb restart' <<<"$out"; } || { echo "$out" | tail -10; fail "a skewed Docker clock must stop a Suite run with 3, got $rc"; }
 	! grep -q 'Ran 1 of 1 Specs' <<<"$out" || fail "the suite ran although Docker failed its preflight"
 	echo "ok ($form): a run with a Ginkgo suite stops on the Docker preflight"
 
 	# The window starts after the slot: a Sleep while the run waits for a slot does not mark the run.
-	slots=$tmp/slots-wait-$form
+	slots=$tmp/slots-wait
 	mkdir -p "$slots/slot.1"
 	start_live
 	owner=$live
@@ -255,7 +259,7 @@ checks() {
 	rm -f "$tmp/sleep-at"
 	(KOINON_UNAME=$bin/uname-mac KOINON_PMSET=$bin/pmset-at KOINON_CAFFEINATE=$bin/caffeinate-quick KOINON_DOCKER=$bin/docker-off \
 		KOINON_GO_SLOTS=1 KOINON_GO_SLOTS_DIR=$slots KOINON_GO_SLOT_POLL=0.2 KOINON_PGTEST_DSN=postgres://koinon-unused \
-		REPORT_DIR=$tmp/reports5-$form gt "$fxpkg" >"$tmp/wait-run.out" 2>&1) &
+		REPORT_DIR=$tmp/reports5 gt "$fxpkg" >"$tmp/wait-run.out" 2>&1) &
 	waiter=$!
 	bg+=("$waiter")
 	for _ in $(seq 1 100); do grep -q 'waiting for a slot' "$tmp/wait-run.out" && break; sleep 0.2; done
@@ -268,14 +272,37 @@ checks() {
 	out=$(<"$tmp/wait-run.out")
 	[[ $rc == 0 ]] || { echo "$out" | tail -10; fail "the run after the slot wait must pass, got $rc"; }
 	! grep -q 'reason="host slept"' <<<"$out" || { echo "$out" | tail -10; fail "a Sleep during the slot wait marked the run"; }
+	[[ -z $(/bin/ls -A "$slots") ]] || fail "the run left its slot behind: $(/bin/ls -A "$slots")"
+	echo "slot-wait slots left: $(/bin/ls -A "$slots" | wc -l | tr -d ' ')" >>"$top/parity.$form"
 	echo "ok ($form): a Suite run waits for a slot, and its sleep window starts after the slot"
 }
 
+# The forms run at the same time, each in its own directory and with its own stubs.
+pids=()
 for form in "${forms[@]}"; do
-	: >"$tmp/parity.$form"
-	checks
+	: >"$top/parity.$form"
+	(
+		# shellcheck disable=SC2030 # each form keeps its own list of background processes
+		bg=()
+		trap 'for p in ${bg[@]+"${bg[@]}"}; do kill "$p" 2>/dev/null || true; done' EXIT
+		tmp=$top/$form
+		mkdir -p "$tmp"
+		make_stubs
+		checks
+	) >"$top/out.$form" 2>&1 &
+	pids+=("$!")
+	# shellcheck disable=SC2031 # the parent's list: the form subshell itself
+	bg+=("$!")
+done
+failed=0
+for i in "${!pids[@]}"; do
+	wait "${pids[$i]}" || failed=1
+	cat "$top/out.${forms[$i]}"
 done
 form=-
+((failed == 0)) || { echo "FAIL: a form failed (above)"; exit 1; }
+tmp=$top/race
+mkdir -p "$tmp"
 
 # Takeover race (bash form only, see the header): waiter A saw the dead owner's pid, then waiter B took the
 # slot over (new live pid) before A's mv. A must put B's slot back, not delete it. The kill override plays
@@ -310,7 +337,11 @@ sleep 1
 [[ $(<"$KOINON_GO_SLOTS_DIR/slot.1/pid") == "$live" ]] || fail "the taken-over slot was deleted or changed: $(/bin/ls "$KOINON_GO_SLOTS_DIR")"
 [[ -z $(/bin/ls -d "$KOINON_GO_SLOTS_DIR"/*.stale.* 2>/dev/null || true) ]] || fail "a stale dir was left behind"
 kill "$waiter" "$live" 2>/dev/null || true
+# A slot is not freed by a run that does not own it.
+host_slot_dir=$KOINON_GO_SLOTS_DIR/slot.1 host_release_slot
+[[ $(<"$KOINON_GO_SLOTS_DIR/slot.1/pid") == "$live" ]] || fail "release removed a slot owned by another pid"
 unset KOINON_GO_SLOTS KOINON_GO_SLOTS_DIR KOINON_GO_SLOT_POLL
+echo "ok (bash): release frees only its own slot"
 echo "ok (bash): a slot taken over by another waiter during a stale takeover is restored, not deleted"
 
 # lane-gates classifies the Docker and host-slept messages that both forms print.
@@ -320,6 +351,7 @@ grep -q 'host slept' hack/lane-gates.sh || fail "lane-gates does not classify ho
 echo "ok: lane-gates classifies the host guard messages"
 
 # Parity: both forms gave the same exit code (and output) on every call.
+tmp=$top
 if [[ -e $tmp/parity.bash && -e $tmp/parity.go ]]; then
 	sort "$tmp/parity.bash" >"$tmp/parity.bash.sorted"
 	sort "$tmp/parity.go" >"$tmp/parity.go.sorted"
