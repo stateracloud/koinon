@@ -7,7 +7,7 @@ relates: ["0079", "0090"]
 ---
 # 0118. Logic in hack/ moves to Go programs that run with go tool
 
-- Status: Accepted; amended 2026-11-17 (wrapper deletion) and 2026-12-04 (built tools, group ports) (below)
+- Status: Accepted; amended 2026-11-17 (wrapper deletion) and 2026-12-04 (built tools, group ports), below
 - Date: 2026-11-16
 - Area: engineering-process
 - Tags: tooling, ci
@@ -149,7 +149,7 @@ Facts at the time (commit 41a9dd92b):
   deleted three of the bash scripts and the parity job, after the Go path ran in every CI caller and a
   release candidate was cut from it.
 - #1685 kept `hack/ci-changes.sh` and `hack/paths-lib.sh`, because `hack/lane-gates.sh` and
-  `hack/gate-reuse-lib.sh` (not ported yet) still call them. `hack/ci-changes-test.sh` and
+  `hack/gate-reuse-lib.sh` (not ported yet) still call or hash them. `hack/ci-changes-test.sh` and
   `hack/paths-test.sh` compare them with the Go tool on every call.
 
 Decisions:
@@ -175,7 +175,7 @@ Decisions:
    from another (for example 2 from 1) uses `go tool` or a built binary (rule 1). A person may use
    `go run` to read the printed answer of a tool; the docs then say to read the text, not the exit code.
 4. **A group port.** A group is a set of scripts that move into one Go tool or package (for example
-   scripts that share one reader, one data file or one parser). A group has one parent issue. Its
+   scripts that share one reader, one data file or one parser). A group that spans several issues has one parent issue. Its
    steps are:
    - **Add.** One or more pull requests (each with its own issue) add the Go code to the tool. Each
      pull request has a parity test that runs the old shell tests of the scripts it ports against the
