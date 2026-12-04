@@ -646,6 +646,8 @@ check "a failed base fetch is a tool failure" 2 nomerge
 setup false "$green"
 ARCHIVE_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
 check "a base tree git archive cannot read is a tool failure" 2 nomerge
+grep -q 'cannot read go.mod, go.sum and hack/ from origin/main' <<<"$out" || { echo "FAIL: a failed archive does not say so: $out" >&2; fail=1; }
+grep -q '^go build' "$FAKE_DIR/calls" && { echo "FAIL: the tool was built after the archive failed" >&2; fail=1; }
 setup false "$green"
 GO_BUILD_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
 check "a base tool that does not build is a tool failure" 2 nomerge
