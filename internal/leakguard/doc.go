@@ -58,9 +58,9 @@
 //     base64 and base32 symbols), which resynchronisation turns into nothing, at a cost the
 //     work and time budgets bound. Measured on one core (GOMAXPROCS=1) on a laptop, a benign
 //     call of up to 1 MiB takes 0.004 to 0.55 s: 0.55 s of base64 of random bytes (its base32
-//     runs of 26 to 31 symbols decode, and a few read as text with noise), 0.41 s for 128 arguments
-//     of 8 KiB of base64 of UTF-8 Russian, 0.40 s for two halves of base64 of base64, 0.32 s for 128 arguments of 8 KiB of UTF-16 prose, 0.30 s of 3 KiB
-//     of UTF-16 Russian, 0.28 s of UTF-16 Chinese, 0.25 s of 100 arguments of random bytes, and
+//     runs of 26 to 31 symbols decode, and a few read as text with noise), 0.41 s for 128
+//     arguments of 8 KiB of base64 of UTF-8 Russian, 0.40 s for two halves of base64 of base64,
+//     0.32 s for 128 arguments of 8 KiB of UTF-16 prose, 0.30 s of 3 KiB of UTF-16 Russian, 0.28 s of UTF-16 Chinese, 0.25 s of 100 arguments of random bytes, and
 //     a few ms for 100 short arguments. The one measurement on a loaded node, a lab Linux node
 //     of 3 CPUs shared with other test packages, is 2.1 times a laptop's (128 arguments of base64
 //     of UTF-8 Russian took 1.03 s there before the changes of the eighth round, 0.5 s here;

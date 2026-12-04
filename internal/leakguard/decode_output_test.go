@@ -147,8 +147,9 @@ var _ = Describe("Decoder output", func() {
 			Expect(decodeBase32("k=" + strings.ToLower(std32(text)))).To(Equal([]string{"k=" + text}))
 		})
 		It("decodes the bytes of a padded last block (resynchronised)", func() {
-			// 31 bytes: the whole blocks hold 30, the short last block the "y"
-			Expect(decodeBase32(std32(plain))).To(ContainElement(plain + "======"))
+			// 31 bytes: the whole blocks hold 30, the short last block the "y". The "Q" before
+			// them puts the run off the grid of 8 symbols, so only resynchronisation reads it.
+			Expect(decodeBase32("Q" + std32(plain))).To(ContainElement(plain + "======"))
 		})
 		It("leaves 15 bytes", func() {
 			Expect(decodeBase32(std32(plain[:15]))).To(BeNil())
@@ -317,7 +318,9 @@ func FuzzDecodeRoundTrip(f *testing.F) {
 			return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte(s))
 		},
 		"base32 lower": func(s string) string { return strings.ToLower(std32(s)) },
-		"hex":          func(s string) string { return hex.EncodeToString([]byte(s)) },
+		// a symbol before the run puts it off the grid of 8 symbols: resynchronisation reads it
+		"base32 behind Q": func(s string) string { return "Q" + std32(s) },
+		"hex":             func(s string) string { return hex.EncodeToString([]byte(s)) },
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		if len(s) > 256 || !utf8.ValidString(s) || strings.Contains(s, "&") || !textual([]byte(s)) || len(s) < minSegmentBytes {
@@ -329,6 +332,12 @@ func FuzzDecodeRoundTrip(f *testing.F) {
 			}
 		}
 		for name, enc := range encodings {
+			if name == "base32 behind Q" && strings.ContainsFunc(s, func(r rune) bool { return !isAlnumByte(byte(r)) && r != ' ' }) {
+				// only resynchronisation reads a misaligned run, and it keeps a stretch only when
+				// it is 60% letters, digits or spaces (doc.go): "0000000!!!!!!!!!" is text but no
+				// such stretch, so this shape takes letters, digits and spaces only
+				continue
+			}
 			in := enc(s)
 			vs, err := Decode(context.Background(), in, Limits{})
 			if err != nil {

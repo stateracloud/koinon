@@ -34,6 +34,27 @@ var _ = Describe("base32 with a short last block", func() {
 		},
 		Entry("16 digits", "0000000000000000"),
 		Entry("24 digits", "000101000010010001011100"),
+		// resynchronisation reads ASCII blocks only: this text is read by the decoding of the run
+		Entry("19 bytes of UTF-8 text", "мир, peace world"),
+	)
+
+	// 1 to 7 symbols before the run put it off the grid of 8 symbols: only resynchronisation reads
+	// it, at its own alignment, the short last block included.
+	DescribeTable("decodes the whole value behind a prefix of 1 to 7 symbols",
+		func(text string) {
+			raw := base32.StdEncoding.WithPadding(base32.NoPadding)
+			for k := 1; k <= 7; k++ {
+				prefix := strings.Repeat("Q", k)
+				Expect(decodeBase32(prefix+base32.StdEncoding.EncodeToString([]byte(text)))).
+					To(ContainElement(ContainSubstring(text)), "padded, prefix %d", k)
+				Expect(decodeBase32(prefix+raw.EncodeToString([]byte(text)))).
+					To(ContainElement(ContainSubstring(text)), "unpadded, prefix %d", k)
+			}
+		},
+		Entry("16 bytes", plain[:16]), Entry("17 bytes", plain[:17]),
+		Entry("18 bytes", plain[:18]), Entry("19 bytes", plain[:19]),
+		Entry("16 digits", "0000000000000000"),
+		Entry("24 digits", "000101000010010001011100"),
 	)
 
 	It("finds a secret sent in base32 pieces of 17 bytes between plain words, as in base64", func() {
