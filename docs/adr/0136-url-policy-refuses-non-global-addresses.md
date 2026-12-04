@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-04
 area: security-audit
 tags: [egress, security, mcp, connectors]
-amends: ["0056", "0057"]
+amends: ["0056"]
 ---
 # 0136. The URL policy refuses addresses that IANA marks not globally reachable
 
@@ -11,9 +11,9 @@ amends: ["0056", "0057"]
 - Date: 2026-12-04
 - Area: security-audit
 - Tags: egress, security, mcp, connectors
-- Amends: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (decision 8: upstream URLs),
-  [0057](0057-mcp-servers.md) (amendment 2026-10-24, item 3: one URL policy for everything the gateway
-  is pointed at)
+- Amends: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (decision 8: upstream URLs)
+- Related: [0057](0057-mcp-servers.md) (amendment 2026-10-24, item 3: one URL policy for everything the
+  gateway is pointed at, so this rule applies there too)
 
 ## Context
 

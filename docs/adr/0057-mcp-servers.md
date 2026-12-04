@@ -11,7 +11,7 @@ amends: ["0014"]
 - Date: 2026-10-23
 - Area: connectors-tools
 - Tags: mcp, connectors, approvals, egress, credentials
-- Amended by: [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-10-24, items 2 and 5: the OAuth refusal and the injection path), [0097](0097-koinon-owned-gateway.md) (items 4, 5 and 7 in step 2), [0136](0136-url-policy-refuses-non-global-addresses.md)
+- Amended by: [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-10-24, items 2 and 5: the OAuth refusal and the injection path), [0097](0097-koinon-owned-gateway.md) (items 4, 5 and 7 in step 2)
 - Amends: [0014](0014-mcp-and-tools.md) (how MCP servers are provided and allowed per agent)
 - Delivery: remote MCP servers and per-agent allowlists land in v0.1. Container servers, the
   catalog, discovery and platform-offered servers land in v0.2.
@@ -96,7 +96,7 @@ procoduck decided these points on 2026-10-24. They answer the open questions abo
    gateway's egress NetworkPolicy already allows the public internet and `networkPolicy.gatewayEgressTo`,
    so it covers MCP targets too. Every call to a server goes through the gateway, so its egress policy
    applies to all of them. The one direct request is the anonymous OAuth check when a server is added (item
-   2), which dials only addresses the policy allows and carries no credential. _(Changed by [0136](0136-url-policy-refuses-non-global-addresses.md): the policy also refuses every IANA special-purpose address that is not globally reachable.)_
+   2), which dials only addresses the policy allows and carries no credential.
 4. **Gateway targets and tool names.** The target is named `<org slug>-<server>` (at most 63 characters,
    which the 24 and 40 character limits guarantee). The gateway runs with `prefixMode: always`, so a tool is
    always `<target>_<tool>` and never changes when an org adds a server: `github_create_pull_request`,
