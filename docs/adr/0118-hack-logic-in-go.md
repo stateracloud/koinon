@@ -7,7 +7,7 @@ relates: ["0079", "0090"]
 ---
 # 0118. Logic in hack/ moves to Go programs that run with go tool
 
-- Status: Accepted; amended 2026-11-17 and 2026-12-04 (below: built tools and group ports)
+- Status: Accepted; amended 2026-11-17 (wrapper deletion) and 2026-12-04 (built tools, group ports) (below)
 - Date: 2026-11-16
 - Area: engineering-process
 - Tags: tooling, ci
@@ -46,9 +46,9 @@ Facts that decide this (checked 2026-11-16):
 2. **Programs are main-module tools.** Declare each one with `go get -tool ./hack/cmd/<name>`. Run it
    with `go tool <name>`, not with `go run`, so the exit code reaches the caller.
    _(Changed: `go tool` stays the default. A caller that runs a copy from another tree, runs the tool many
-   times, or must tell a failed build from an exit code builds the tool with `go build -o` and runs the
-   binary; such a tool need not be in the `tool` block. No caller reads an exit code through `go run`.
-   See the amendment of 2026-12-04 below.)_
+   times or in several steps, or must tell a failed build from an exit code builds the tool with
+   `go build -o` and runs the binary; such a tool need not be in the `tool` block. No caller reads a
+   specific non-zero exit code through `go run`. See the amendment of 2026-12-04 below.)_
 3. **Bash 5 stays for glue.** Calling programs, wiring files and starting processes stay in bash
    ([ADR 0090](0090-scripts-require-bash-5.md)). Make stays the front door. We add no task runner.
 4. **A ported script keeps its path as a thin wrapper.** The wrapper has the shebang, the bash 5
@@ -67,9 +67,9 @@ Facts that decide this (checked 2026-11-16):
    _(Changed: in a group port the old tests run in the parity test while the bash form exists; then
    they run against the Go tool or become Go test data. See the amendment of 2026-12-04 below.)_
 6. **One script per pull request.** There is no big rewrite. Each port is its own issue.
-   _(Changed: scripts that share one reader may be ported as one group, in one pull request with a
-   parity test. The bash is deleted in its own later pull request, after the Go path ran for real. See
-   the amendment of 2026-12-04 below.)_
+   _(Changed: scripts that move into one Go tool may be ported as one group, in one or more pull
+   requests, each with a parity test. The bash is deleted in its own later pull request, after the Go
+   path ran for real. See the amendment of 2026-12-04 below.)_
 7. **Candidates** are scripts of these kinds:
    - parse-heavy scripts: they read JSON, YAML, TOML, Dockerfiles or other structured text with
      awk, sed, grep or jq chains;
@@ -122,7 +122,8 @@ a caller the pull request cannot change, keeps its wrapper. First use: `hack/dri
 ## Amendment (2026-12-04): built tools and group ports
 
 Issue #1686. The port of the change detection (#1674, #1682, #1685) did not follow decisions 2, 4, 5
-and 6, for reasons that also apply to the next ports. This amendment records the form it used.
+and 6 of this ADR, for reasons that also apply to the next ports. This amendment records the form it
+used. "Rule N" below means rule N of this amendment; "decision N" means decision N of this ADR.
 
 Facts at the time (commit 41a9dd92b):
 
@@ -134,15 +135,22 @@ Facts at the time (commit 41a9dd92b):
   go.sum hack`, built in a directory of its own), so a pull request cannot change the rule that decides
   whether it is tested. `go tool` finds a tool only through the module of the working directory, so it
   cannot run that copy against the checkout.
-- `hack/e2e-bisect.sh` runs the tool once for each merge in a range. It builds the tool once.
+- `hack/e2e-bisect.sh` runs the tool once for each merge in a range. It builds the tool once. The
+  `changes` job of `ci.yml` builds it once and runs it in three steps (`skip-heavy decide`, `ci`,
+  `skip-heavy apply`).
 - The rule `changes e2e` uses exit 1 for "not needed" and exit 2 for "cannot say". A failed build
   through `go tool` or `go run` also exits 1, so a caller cannot tell it from "not needed". The callers
   that build first count a failed build as "cannot say" (fail-closed).
 - #1674 ported five scripts that read one rules file (`hack/paths.rules`) in one pull request. In place of
   wrappers it added a parity test that ran the old shell tests against bash and Go on every call (736
-  calls agreed; the one deliberate difference was listed in the pull request). #1682 changed the callers to the Go tool, with a
-  parity job in CI. #1685 deleted the bash scripts and the parity job after the Go path ran in every CI
-  caller and a release candidate was cut from it.
+  calls agreed; the one deliberate difference was listed in the pull request). The switch took two pull
+  requests: #1682 changed the CI callers, `hack/pr-merge.sh` and `hack/e2e-bisect.sh` to the Go tool,
+  with a parity job in CI; #1685 changed `hack/preflight.sh` and `hack/release-gate.sh`. #1685 also
+  deleted three of the bash scripts and the parity job, after the Go path ran in every CI caller and a
+  release candidate was cut from it.
+- #1685 kept `hack/ci-changes.sh` and `hack/paths-lib.sh`, because `hack/lane-gates.sh` and
+  `hack/gate-reuse-lib.sh` (not ported yet) still call them. `hack/ci-changes-test.sh` and
+  `hack/paths-test.sh` compare them with the Go tool on every call.
 
 Decisions:
 
@@ -152,39 +160,47 @@ Decisions:
    - it runs a copy of the tool from another tree than its working directory, for example the base
      branch's copy;
    - it runs the tool many times in one run, for example once for each commit of a range;
+   - it runs the tool in several steps of one job;
    - it must tell a failed build from an exit code of the tool, because the tool uses exit 1 for an
      answer (not only for a failure).
 
    The build uses the `go.mod` and `go.sum` of the tree it builds, so the dependencies stay pinned
-   (decision 8 applies). The binary goes in a temporary directory that the caller owns, not in the
-   tree. A failed build is a failure or "cannot say" for the caller, never a pass or "not needed".
+   (decision 8). The binary goes in a temporary directory that the caller owns, not in the tree. A
+   failed build is a failure or "cannot say" for the caller, never a pass or "not needed".
 2. **Such a tool need not be in the `tool` block.** A tool that no caller runs with `go tool` need not
    be declared with `go get -tool`. A tool that any caller runs with `go tool` stays in the `tool` block.
-3. **No caller reads an exit code through `go run`.** This rule of decision 2 stays. `go run` reports
-   every non-zero exit as 1. A person may use `go run` to read the printed answer of a tool; the docs
-   then say to read the text, not the exit code.
-4. **A group port.** Scripts that share one reader (one data file or one parser) may be ported as one
-   group under one issue. The steps are:
-   - **Add.** One pull request adds the Go code for the whole group. A parity test runs the old shell
-     tests against the bash form and the Go form on every call and fails on a difference. The pull
-     request lists each deliberate difference, with the reason. The parity test replaces the wrapper of
-     decision 4 and the check against the wrapper of decision 5 for this group.
-   - **Switch.** The callers change to the Go tool directly, with no wrapper, in the same pull request or
-     in the next one. The parity check stays (in CI when the change detection selects it) while the bash
-     form exists.
+3. **No caller reads a specific exit code through `go run`.** `go run` reports every non-zero exit as 1.
+   A caller may use `go run` when it only tells zero from non-zero and every non-zero exit is a failure:
+   a failed build then also fails, so the caller fails closed. A caller that tells one non-zero code
+   from another (for example 2 from 1) uses `go tool` or a built binary (rule 1). A person may use
+   `go run` to read the printed answer of a tool; the docs then say to read the text, not the exit code.
+4. **A group port.** A group is a set of scripts that move into one Go tool or package (for example
+   scripts that share one reader, one data file or one parser). A group has one parent issue. Its
+   steps are:
+   - **Add.** One or more pull requests (each with its own issue) add the Go code to the tool. Each
+     pull request has a parity test that runs the old shell tests of the scripts it ports against the
+     bash form and the Go form on every call, and fails on a difference. The pull request lists each
+     deliberate difference, with the reason. The parity test replaces the wrapper of decision 4 and the
+     check against the wrapper of decision 5 for these scripts.
+   - **Switch.** The callers change to the Go tool directly, with no wrapper, in the same pull request
+     as Add or in a later one, before Delete. The parity check stays (in CI when the change detection
+     selects it) while the bash form exists.
    - **Delete.** A later pull request of its own deletes the bash form and the parity check. It merges
      only after the Go path ran for real: every caller ran it on `main`, and for a tool that a release
-     depends on, a release or release candidate was cut from it. The old tests that check the live
-     rules or the workflow wiring then run against the Go tool. Cases recorded from the bash output stay
-     as Go test data.
-5. **One script per pull request stays the default** for a script that shares no reader with others.
-   The amendment of 2026-11-17 still applies to such a port.
+     depends on, a release or release candidate was cut from it. One Delete pull request may delete the
+     bash form of more than one group. The old tests that check the live rules or the workflow wiring
+     then run against the Go tool. Cases recorded from the bash output stay as Go test data.
+   - **A bash file that a script not yet ported still calls stays**, with its parity check, until the
+     group that ports that caller deletes it.
+5. **One script per pull request stays the default** for a script that is not part of a group. The
+   amendment of 2026-11-17 still applies to such a port.
 
 Why: the base branch's copy decides whether a pull request is tested, so it must not come from the
 pull request; a rule that uses exit 1 for an answer must not read a failed build as that answer. A
-group that shares a reader cannot be ported one script at a time without two readers in the tree. The
-parity test proves more than a wrapper: it compares both forms on every case of the old tests. The
-separate delete step keeps the bash form as a fallback until the Go form ran in CI and in a release.
+group that shares a reader or a tool cannot be ported one script at a time with a wrapper each without
+two readers in the tree. The parity test proves more than a wrapper: it compares both forms on every
+case of the old tests. The separate delete step keeps the bash form as a fallback until the Go form ran
+in CI and in a release, and it does not break a caller that is still in bash.
 
 Prior art: the Go documentation adds tool dependencies with `go get -tool` and runs them with `go tool`.
 Kubernetes builds its lint tools from `hack/tools` with `go -C <dir> build -o "$GOBIN/<name>"` and runs the
