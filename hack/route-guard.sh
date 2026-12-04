@@ -13,7 +13,7 @@
 # `.github/` and whose required checks were green on its head: that is the expected `--admin` route
 # (ADR 0105) and gets no issue. A push with no pull request at all is a real hit. When it cannot tell (an API read
 # failed), it opens the issue anyway and says "could not verify". The comparison is by TREE, as
-# hack/ci-skip-heavy.sh and hack/release-gate.sh do; whether the landed sha equals merge_group.head_sha is ADR
+# `changes skip-heavy` (hack/cmd/changes) and hack/release-gate.sh do; whether the landed sha equals merge_group.head_sha is ADR
 # 0105's open probe P3.
 #
 # It never fails: exit 0 always, because a red job on main is noise for every later reader and cannot undo the

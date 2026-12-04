@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests hack/e2e-decide.sh with a stub rule script and a stub gh.
+# Tests `e2e-decide` of the Go tool hack/cmd/changes (whether a kind e2e run is needed: the decide job of
+# e2e-kind.yml) with a stub rule script (NEEDS_E2E) and a stub gh (GH). Needs the Go toolchain and jq.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/e2e-decide-test.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/changes-e2e-decide-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+bin=$tmp/changes
+go build -o "$bin" ./hack/cmd/changes
 
 # Stub rule: STUB_FORCED / STUB_FULL are the exit codes for --forced-only and the full rule.
 cat >"$tmp/needs" <<'SH'
@@ -66,7 +69,7 @@ want() {
   shift 2
   export GITHUB_STEP_SUMMARY="$tmp/summary"
   : >"$GITHUB_STEP_SUMMARY"
-  got=$(env "$@" hack/e2e-decide.sh | sed -n 's/^needed=//p' | tail -1)
+  got=$(env "$@" "$bin" e2e-decide | sed -n 's/^needed=//p' | tail -1)
   if [[ $got == "$expect" ]]; then echo "ok: $desc"; else echo "FAIL: $desc (got '$got', want $expect)" >&2; fail=1; fi
 }
 summary_has() { grep -q -- "$1" "$tmp/summary" || { echo "FAIL: summary lacks '$1'" >&2; fail=1; }; }
@@ -109,7 +112,7 @@ want true "push: both tree reads fail with the same body runs (#1673)" "${PQ[@]}
 want true "push: the queue run's tree read fails runs" "${PQ[@]}" STUB_FULL=1 STUB_FAIL=git/commits/mgsha
 want true "push: the queue runs cannot be listed runs" "${PQ[@]}" STUB_FULL=1 STUB_FAIL="--event merge_group"
 want true "push: the queue run's jobs cannot be read runs" "${PQ[@]}" STUB_FULL=1 STUB_FAIL=actions/runs/
-out=$(env "${PQ[@]}" STUB_FULL=1 STUB_FAIL=git/commits/ hack/e2e-decide.sh 2>/dev/null)
+out=$(env "${PQ[@]}" STUB_FULL=1 STUB_FAIL=git/commits/ "$bin" e2e-decide 2>/dev/null)
 if grep -qx '::warning::cannot read the tree of the pushed commit (gh failed); running the e2e to be safe' <<<"$out"; then
   echo "ok: a failed tree read says why the e2e runs"
 else
@@ -133,7 +136,7 @@ want true "queue entry: a label read error fails closed (needed)" "${MG[@]}" STU
 want true "queue entry: an unparsable ref fails closed (needed)" "${MG[@]}" QUEUE_REF=refs/heads/gh-readonly-queue/main/pr-x-0a1b2c
 want true "queue entry: a missing ref fails closed (needed)" "${MG[@]}" QUEUE_REF=
 # The output has no `required` line any more (ADR 0105).
-out=$(env "${MG[@]}" hack/e2e-decide.sh)
+out=$(env "${MG[@]}" "$bin" e2e-decide)
 if grep -q '^required=' <<<"$out"; then echo "FAIL: decide still prints required=" >&2; fail=1; else echo "ok: no required= output"; fi
 want true "nightly always runs (drift detection)" EVENT=schedule STUB_COVERED=abc123 STUB_FULL=1
 
@@ -145,5 +148,5 @@ want true "fork PR with the e2e label runs" "${FORK[@]}" 'LABELS=["e2e"]'
 want false "same-repo PR (head repo = base repo) does not run unlabelled although relevant" EVENT=pull_request HEAD_REPO=o/r BASE_REPO=o/r STUB_FULL=0
 want true "queue entry in the middle of the fork logic is unaffected" "${MG[@]}" STUB_FULL=0
 
-[[ $fail -eq 0 ]] && echo "e2e-decide tests passed"
+[[ $fail -eq 0 ]] && echo "changes e2e-decide tests passed"
 exit "$fail"

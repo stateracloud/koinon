@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests hack/ci-changes.sh (old issue 563): which CI jobs a change to a path turns on. Two parts:
+# Tests hack/ci-changes.sh (old issue 563): which CI jobs a change to a path turns on. Every table and
+# derived call also runs `ci` of the Go tool hack/cmd/changes (what ci.yml runs) and fails when the two
+# answers differ, while the local gates still run the bash form. Two parts:
 #   1. A table of path(s) -> the jobs that must run, a positive and a negative case for every
 #      group, and one row for each input the filters once missed (audit F3-F6).
 #   2. Derived cases: every input the gate scripts really read must turn its job on. The inputs are
@@ -22,6 +24,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 fails=0 total=0
 script=hack/ci-changes.sh
+go build -o "$tmp/changes" ./hack/cmd/changes
 
 # The harnesses and chartsmoke suite package directories, computed once (the script's own `go list`);
 # the table rows reuse them; rows at the end run the real `go list` path.
@@ -30,9 +33,21 @@ harnesses_dirs=$(bash $script --harnesses-dirs)
 chartsmoke_dirs=$(bash $script --chartsmoke-dirs)
 [[ -n $chartsmoke_dirs ]] || { echo "FAIL: $script --chartsmoke-dirs printed nothing"; exit 1; }
 
+# ci_both [VAR=value...] -- <paths...>: the bash answer (name=value lines); a different answer of the Go
+# tool is written to $tmp/differ, which fails the test at the end.
+ci_both() {
+	local env=() sh go
+	while [[ $1 != -- ]]; do env+=("$1"); shift; done
+	shift
+	sh=$(printf '%s\n' "$@" | env "${env[@]}" CI_CHANGES_HARNESSES_DIRS="$harnesses_dirs" CI_CHANGES_CHARTSMOKE_DIRS="$chartsmoke_dirs" bash $script --stdin)
+	go=$(printf '%s\n' "$@" | env "${env[@]}" CI_CHANGES_HARNESSES_DIRS="$harnesses_dirs" CI_CHANGES_CHARTSMOKE_DIRS="$chartsmoke_dirs" "$tmp/changes" ci --stdin)
+	[[ $sh == "$go" ]] || echo "${env[*]} [$*]: bash [${sh//$'\n'/ }] go [${go//$'\n'/ }]" >>"$tmp/differ"
+	printf '%s\n' "$sh"
+}
+
 # jobs_for <paths...>: the sorted jobs that turn on, space separated.
 jobs_for() {
-	printf '%s\n' "$@" | CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs bash $script --stdin | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' '
+	ci_both -- "$@" | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' '
 }
 
 # The path-gate jobs of #572 (tidy: go-tidy and go-lint, shell: lint-shell, scripts) and #579 (vuln: go-vuln) and #684 (fuzz) have their own table in
@@ -84,7 +99,7 @@ expect "" docs/adr/0001-x.md
 # Shell tooling and other workflows cannot affect the Go jobs (fail-closed list: hack/paths.rules);
 # the scripts' own tests run in the always-on `scripts` job.
 expect "" hack/ship.sh
-expect "parity" hack/ci-changes-test.sh # a change detection test: the Go and bash parity job
+expect "" hack/ci-changes-test.sh # a change detection test: the `scripts` job runs it
 expect "" hack/hooks/bash-read-check.sh
 expect "" .github/workflows/e2e-kind.yml
 expect "" .github/actions/fetch-pinned/action.yml
@@ -166,27 +181,28 @@ expect "go" test/e2e/run.sh
 expect "go" test/e2e/commands/quickstart.e1
 
 # CI itself, the Makefile and the Go module run everything.
-all="chart chartsmoke escape harnesses generate go opencodeplugin parity web"
+all="chart chartsmoke escape harnesses generate go opencodeplugin web"
 expect "$all" Makefile
 expect "$all" go.mod
 expect "$all" go.sum
 expect "$all" .github/workflows/ci.yml
 expect "$all" hack/ci-changes.sh
-expect "$all" hack/ci-skip-heavy.sh
+expect "$all" hack/cmd/changes/main.go
+expect "$all" hack/internal/pathrules/pathrules.go
 expect "$all" hack/paths.rules
 expect "$all" hack/paths-lib.sh
 # CI_CHANGES_IGNORE_PLUMBING=1 (hack/pr-merge.sh --admin) drops the CI-plumbing rule but keeps the build inputs.
 expect_ignoring() { # <want harnesses value> <paths...>
 	local want=$1 got
 	shift
-	got=$(printf '%s\n' "$@" | CI_CHANGES_IGNORE_PLUMBING=1 CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs bash $script --stdin | sed -n 's/^harnesses=//p')
+	got=$(ci_both CI_CHANGES_IGNORE_PLUMBING=1 -- "$@" | sed -n 's/^harnesses=//p')
 	total=$((total + 1))
 	if [[ $got != "$want" ]]; then
 		echo "FAIL: ignoring plumbing, harnesses for [$*]: want $want, got $got"
 		fails=$((fails + 1))
 	fi
 }
-for f in .github/workflows/ci.yml hack/ci-changes.sh hack/ci-skip-heavy.sh hack/paths.rules hack/paths-lib.sh; do
+for f in .github/workflows/ci.yml hack/ci-changes.sh hack/cmd/changes/main.go hack/paths.rules hack/paths-lib.sh; do
 	expect_ignoring false "$f"
 done
 expect_ignoring false .github/workflows/ci.yml .github/CODEOWNERS
@@ -467,6 +483,14 @@ total=$((total + 1))
 ) >"$tmp/nonascii.out" 2>&1 || true
 if ! grep -qx 'chart=true' "$tmp/nonascii.out"; then
 	echo "FAIL: adding charts/é.yaml must turn chart on: $(tr '\n' ' ' <"$tmp/nonascii.out")"
+	fails=$((fails + 1))
+fi
+
+# The Go tool gave the same answer on every call above.
+total=$((total + 1))
+if [[ -s $tmp/differ ]]; then
+	echo "FAIL: changes ci and hack/ci-changes.sh differ:"
+	sed 's/^/    /' "$tmp/differ"
 	fails=$((fails + 1))
 fi
 

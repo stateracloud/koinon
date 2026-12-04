@@ -21,7 +21,8 @@
 # merge queue group puts one merge commit per PR on main, #1373). A `go`/`web`/other ci job is never read from a PR head: a
 # draft's green is vacuous. The queue build's result is read from the queue head's merge_group runs by
 # run id (conclusion_in_run), not as the newest check run on the sha. Needs gh, git and awk, and a clone
-# with origin/main.
+# with origin/main; and the Go toolchain when main skipped go-test and CHANGES (a built hack/cmd/changes)
+# is not set: touches_go builds the tool then.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -273,7 +274,7 @@ for name in "${required[@]}"; do
 		got=$(conclusion_of "$SHA" "$name")
 		where="on $SHA"
 		# A push to main skips the heavy jobs when a merge_group ci run already tested the tree
-		# (hack/ci-skip-heavy.sh); they report `skipped` here. Then that queue build is the evidence, and
+		# (`changes skip-heavy` of hack/cmd/changes); they report `skipped` here. Then that queue build is the evidence, and
 		# it must have passed (or skipped) them. A pull request head is never read for them.
 		if [[ $got == skipped ]]; then
 			got=
@@ -298,14 +299,27 @@ done
 # go-test: skipped on the tagged commit means the merge queue ran it (a merge_group run skips it only for a
 # change with no Go in it). It is checked once more: on the queue build it must have succeeded, or the change
 # must touch nothing the go-* jobs run for. A go-test with no run at all is the business of `go` above.
-# touches_go <base> <head>: exit 0 when base..head is a change the go-* jobs run for (hack/ci-changes.sh
-# go=true), 1 when it is not (documentation, web), 2 when that cannot be told.
+# touches_go <base> <head>: exit 0 when base..head is a change the go-* jobs run for (`changes ci` of the Go
+# tool hack/cmd/changes says go=true), 1 when it is not (documentation, web), 2 when that cannot be told. The
+# tool is CHANGES (a built hack/cmd/changes; the tests) or built here from this checkout (needs the Go
+# toolchain). A failed build or a failed run of the tool is "cannot be told", and its stderr says why.
 touches_go() {
-	local changed line
+	local changed out rc=0 line dir='' bin=${CHANGES:-}
 	changed=$(git diff --name-only --no-renames "$1" "$2" 2>/dev/null) || return 2
 	[[ -n $changed ]] || return 2
+	if [[ -z $bin ]]; then
+		dir=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-changes.XXXXXX") || return 2
+		go build -C "$here/.." -o "$dir/changes" ./hack/cmd/changes >&2 || { echo "release-gate: cannot build hack/cmd/changes" >&2; rm -rf "$dir"; return 2; }
+		bin=$dir/changes
+	fi
 	# Only go= is read: the directories of the harnesses suite (a `go list`) are not needed.
-	line=$(CI_CHANGES_HARNESSES_DIRS=${CI_CHANGES_HARNESSES_DIRS:-none} "$here/ci-changes.sh" --stdin <<<"$changed" 2>/dev/null | grep -x 'go=.*') || return 2
+	out=$(CI_CHANGES_HARNESSES_DIRS=${CI_CHANGES_HARNESSES_DIRS:-none} "$bin" --root "$here/.." ci --stdin <<<"$changed") || rc=$?
+	[[ -z $dir ]] || rm -rf "$dir"
+	if [[ $rc -ne 0 ]]; then
+		echo "release-gate: changes ci exited $rc; cannot tell whether the change touches Go" >&2
+		return 2
+	fi
+	line=$(grep -x 'go=.*' <<<"$out") || return 2
 	case $line in
 	go=true) return 0 ;;
 	go=false) return 1 ;;
@@ -340,7 +354,7 @@ fi
 # commit. Two things widen that, both fail-closed (#444, ADR 0102):
 #   - A `skipped` quickstart check run is no evidence either way: a queue merge fast-forwards main to the
 #     queue commit, whose merge_group run passed, and the push run then adds a skipped quickstart
-#     (hack/e2e-decide.sh, the push skip). The newest run that is not skipped decides; a failure or a
+#     (`changes e2e-decide` of hack/cmd/changes, the push skip). The newest run that is not skipped decides; a failure or a
 #     cancellation there fails the gate.
 #   - A dispatch with `inputs.commit` (hack/e2e-bisect.sh) tests another commit than the one its check run
 #     attaches to; e2e-kind.yml names that job `quickstart (commit)`, so it never matches `quickstart` here (#453).

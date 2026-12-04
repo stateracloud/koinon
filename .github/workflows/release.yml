@@ -52,6 +52,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false # hack/release-gate.sh fetches main anonymously (public repository)
+      # hack/release-gate.sh builds and runs the change detection (hack/cmd/changes) when main skipped go-test.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       # A tag push, rc or final, starts the drill in e2e-kind.yml at the same moment as this job. Wait for it.
       - name: wait for the restore drill of this tag push
         env:

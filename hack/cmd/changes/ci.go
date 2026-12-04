@@ -120,7 +120,9 @@ func (a *app) changedFiles(dir, base string, stdin bool) (string, error) {
 	return chomp(out), nil
 }
 
-// ci is hack/ci-changes.sh: name=true|false per CI job.
+// ci prints name=true|false per CI job of ci.yml (the jobs and the `job` rules of hack/paths.rules).
+// With no base ref (a push to main) every job runs. A failure (no rules, no merge base) is exit 2.
+// The bash form hack/ci-changes.sh gives the same answers (hack/ci-changes-test.sh).
 func (a *app) ci(args []string) int {
 	workdir := a.ciWorkdir()
 	arg := ""

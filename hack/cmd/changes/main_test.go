@@ -90,8 +90,8 @@ func newApp(env map[string]string, stdin string, r runner) (*app, *bytes.Buffer)
 	}, &out
 }
 
-// recorded is one call of the bash tests, with the bash script's answer (hack/changes-parity-test.sh
-// --record writes them).
+// recorded is one call of the bash tests, with the bash script's answer. The parity harness that
+// recorded them was removed with the bash scripts; the cases and testdata/paths.rules are a frozen record.
 type recorded struct {
 	Sub            string   `json:"sub"`
 	Args           []string `json:"args"`
@@ -129,8 +129,9 @@ func loadCases() []recorded {
 }
 
 var _ = Describe("the cases of the bash tests", func() {
-	// Expected values are the bash scripts' own answers, recorded by hack/changes-parity-test.sh
-	// --record against testdata/paths.rules and the build graphs of the same run.
+	// Expected values are the bash scripts' own answers, recorded (by the parity harness that was removed
+	// with the scripts) against testdata/paths.rules and the build graphs of the same run. A frozen record:
+	// a new case goes into a spec of its own.
 	cases := loadCases()
 	It("has the recorded cases", func() {
 		Expect(len(cases)).To(BeNumerically(">", 400))
@@ -257,6 +258,11 @@ var _ = Describe("e2e", func() {
 		a, _ := newApp(map[string]string{"HACK_PATHS_RULES": "testdata/paths.rules"}, "", gitOnly{})
 		Expect(run([]string{"e2e", "--nope"}, a)).To(Equal(2))
 	})
+	// The case of the removed bash test "copied script without its rules": no rules is never "not needed".
+	It("exits 2 on a rules file it cannot read, so callers run the e2e", func() {
+		a, _ := newApp(map[string]string{"HACK_PATHS_RULES": "testdata/missing.rules"}, "docs/x.md\n", gitOnly{})
+		Expect(run([]string{"e2e", "--stdin", "--forced-only"}, a)).To(Equal(2))
+	})
 })
 
 type gitOnly struct{}
@@ -341,7 +347,7 @@ var _ = Describe("e2e-decide", func() {
 	It("a rule script that fails runs the e2e", func() {
 		f := &fakeRunner{gh: map[string]string{"issues/12/labels": `[]`}}
 		env := map[string]string{"EVENT": "merge_group", "QUEUE_REF": "q/pr-12-abc", "GH_REPO": "o/r", "MG_BASE": "b", "NEEDS_E2E": "/nonexistent/needs"}
-		Expect(run1(env, f)).To(Equal("::warning::needs-e2e.sh exited 2; running the e2e to be safe\nneeded=true\n"))
+		Expect(run1(env, f)).To(Equal("::warning::the e2e rule exited 2; running the e2e to be safe\nneeded=true\n"))
 	})
 	It("a push with no green run on main runs", func() {
 		Expect(run1(map[string]string{"EVENT": "push"}, &fakeRunner{})).To(Equal("Runs: no green e2e run on main to compare with.\nneeded=true\n"))

@@ -29,6 +29,10 @@ stub() { # <name> <body>: a stub that logs its call (with KUBECONFIG) and then r
 	chmod +x "$tmp/bin/$1"
 }
 stub go 'case "$1 $2" in
+# The e2e gate builds hack/cmd/changes, then runs the binary: the built stub answers FAKE_NEEDS_RC (1: not needed);
+# FAKE_CHANGES_BUILD_FAIL makes the build fail.
+"build -o") [[ -z ${FAKE_CHANGES_BUILD_FAIL:-} ]] || { echo "build failed"; exit 1; }
+  printf '\''#!/usr/bin/env bash\necho "changes $*" >>"$FAKE_LOG"\nrc=${FAKE_NEEDS_RC:-1}\n[[ $rc -ne 0 ]] || echo "kind e2e needed"\nexit "$rc"\n'\'' >"$3"; chmod +x "$3" ;;
 "mod tidy") [[ -z ${FAKE_TIDY_CHANGE:-} ]] || echo "// changed" >>go.mod ;;
 "list ./...") echo example.com/m/a; echo example.com/m/test/harnesses ;;
 "list -f") echo "$PWD"; echo "$PWD/internal/foo"; echo "$PWD/test/harnesses" ;; # go list -f {{.Dir}} ./...: absolute directories
@@ -64,7 +68,6 @@ for s in migrate-lint adr-lint adr-lint-test doc-meta-lint doc-meta-lint-test ch
 done
 # The Go gate runs hack/go-test.sh (and its verdict, old issue 507), not bare go test.
 printf '#!/usr/bin/env bash\necho "go-test.sh $* [KUBECONFIG=${KUBECONFIG:-}]" >>"$FAKE_LOG"\ncase ${FAKE_GO_TEST_RC:-0} in 0) ;; 3) echo "go-test verdict: INCOMPLETE (missing docker): 1 passed, 0 partly skipped, 0 failed, 0 not run, 1 skipped (of 2 suites)" ;; *) echo "--- FAIL: TestX" ;; esac\nexit "${FAKE_GO_TEST_RC:-0}"\n' >"$seed/hack/go-test.sh"
-printf '#!/usr/bin/env bash\necho "needs-e2e.sh $*" >>"$FAKE_LOG"\nrc=${FAKE_NEEDS_RC:-1}\n[[ $rc -ne 0 ]] || echo "kind e2e needed"\nexit "$rc"\n' >"$seed/hack/needs-e2e.sh"
 cp "$repo/hack/golangci-lint.sh" "$seed/hack/golangci-lint.sh" # the real wrapper; it execs the golangci-lint stub
 cp "$repo/hack/buf-breaking-against.sh" "$seed/hack/buf-breaking-against.sh" # real helper (#542); needs only git
 # The gate `proto` runs hack/buf.sh (#1198); in the fixture it forwards to the logging `buf` stub, as the real one forwards to the pinned tool.
@@ -100,7 +103,7 @@ chmod +x "$tmp/failbin/mktemp"
 mktemp_fail_rc=0
 # shellcheck disable=SC2030 # local to the subshell, on purpose
 (cd "$guard" && PATH="$tmp/failbin:$PATH" && w=$(fresh)) >/dev/null 2>&1 || mktemp_fail_rc=$?
-reset_state() { : >"$FAKE_LOG"; unset FAKE_TIDY_CHANGE FAKE_GO_TEST_RC FAKE_LINT_RC FAKE_GITLEAKS_RC FAKE_GEN_CHANGE FAKE_NEEDS_RC FAKE_GOFUMPT_OUT FAKE_MIGRATE_LINT_RC FAKE_CHART_CHECK_RC FAKE_DEP_AGE_CHECK_RC FAKE_BUF_RC FAKE_MKTEMP_LINT_RC FAKE_BASH5_LINT_RC FAKE_SCRIPT_CHECK_FAKE_RC FAKE_GOVULNCHECK_RC || true; rm -rf "$tmp/tmpdir"/*; }
+reset_state() { : >"$FAKE_LOG"; unset FAKE_TIDY_CHANGE FAKE_GO_TEST_RC FAKE_LINT_RC FAKE_GITLEAKS_RC FAKE_GEN_CHANGE FAKE_NEEDS_RC FAKE_CHANGES_BUILD_FAIL FAKE_GOFUMPT_OUT FAKE_MIGRATE_LINT_RC FAKE_CHART_CHECK_RC FAKE_DEP_AGE_CHECK_RC FAKE_BUF_RC FAKE_MKTEMP_LINT_RC FAKE_BASH5_LINT_RC FAKE_SCRIPT_CHECK_FAKE_RC FAKE_GOVULNCHECK_RC || true; rm -rf "$tmp/tmpdir"/*; }
 
 fail=0 pass=0
 check() { # <description> <command...>
@@ -246,6 +249,14 @@ check "logs are kept" compgen -G "$TMPDIR/koinon-preflight/*/go.log"
 : >"$FAKE_LOG"
 FAKE_NEEDS_RC=0 pf "$tmp/r1b" --only e2e >/dev/null
 check "e2e needed is printed" has '^e2e info needed' "$tmp/r1b"
+check "the e2e gate builds the Go tool" has '^go build -o .*/changes ./hack/cmd/changes ' "$FAKE_LOG"
+check "the e2e gate asks the built tool's e2e rule against the base" has '^changes e2e origin/main$' "$FAKE_LOG"
+# The tool's exit 2 (a rules, git or go list error) and a failed build both read as needed, never as "not needed".
+FAKE_NEEDS_RC=2 pf "$tmp/r1d" --only e2e >/dev/null
+check "e2e rule error (exit 2) is unknown, treated as needed" has '^e2e info unknown, treat as needed' "$tmp/r1d"
+FAKE_CHANGES_BUILD_FAIL=1 pf "$tmp/r1e" --only e2e >/dev/null
+check "a failed build of the tool is unknown, treated as needed" has '^e2e info unknown, treat as needed' "$tmp/r1e"
+check "a failed build does not fail preflight" eq "$(FAKE_CHANGES_BUILD_FAIL=1 pf "$tmp/r1f" --only e2e)" 0
 check "e2e needed does not fail" eq "$(FAKE_NEEDS_RC=0 pf "$tmp/r1c" --only e2e)" 0
 
 # 3. fallback when golangci-lint is not installed: gofumpt + vet

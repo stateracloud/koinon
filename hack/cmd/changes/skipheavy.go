@@ -11,10 +11,43 @@ import (
 )
 
 // heavy are the outputs of the `changes` job that skip-heavy switches off.
-var heavy = []string{"go", "web", "generate", "chart", "chartsmoke", "escape", "harnesses", "opencodeplugin", "tidy", "vuln", "fuzz", "shell", "scripts", "parity"}
+var heavy = []string{"go", "web", "generate", "chart", "chartsmoke", "escape", "harnesses", "opencodeplugin", "tidy", "vuln", "fuzz", "shell", "scripts"}
 
-// skipHeavy is hack/ci-skip-heavy.sh: `decide` prints skip= and reason=; `apply` applies SKIP to the
-// output of ci on stdin.
+// skipHeavy decides whether the `changes` job of ci.yml switches the heavy jobs off, and applies the
+// decision to the output of `ci`. The heavy jobs are the ones `changes` gates (the outputs in heavy). A
+// job switched off by its `if:` reports success, so every required check still reports. `quick-checks`
+// and `changes` always run.
+//
+//	changes skip-heavy decide   prints skip=true|false and reason=<text> (lines for $GITHUB_OUTPUT)
+//	changes skip-heavy apply    reads the name=value lines of `ci` on stdin and prints them back: the
+//	                            heavy names become false when SKIP=true. Always adds
+//	                            harnesses_publish=<the harnesses value before the switch>, because
+//	                            harness-publish (a push to main, it publishes an image) must run whatever
+//	                            is skipped.
+//
+// decide, by event (EVENT_NAME, REPO, GH_TOKEN, and per event):
+//
+//	pull_request  PR_DRAFT (github.event.pull_request.draft, true|false). skip=true while the event
+//	              says draft: a draft runs nothing heavy and its `go` and `web` report success with
+//	              "draft: not run" (ci.yml). The payload flag, not the live state. A re-run replays the
+//	              original event, so a re-run of a draft run is a draft run again (re-run the
+//	              ready_for_review run instead). Marking it ready fires ready_for_review, which runs
+//	              everything on the same head, and so does every push to a ready pull request. A draft
+//	              cannot be queued or merged, and no gate reads a draft's green. No flag: skip=false.
+//	merge_group   (the merge queue, #225) skip=false always: the queue commit is main plus the queued
+//	              pull requests, a tree no check has seen. ci.yml passes merge_group.base_sha to `ci`,
+//	              which path-filters against it like a ready pull request.
+//	push          REF, SHA. skip=true only when all of this holds, else everything runs:
+//	                - REF is refs/heads/main and SHA has a parent;
+//	                - a `ci` run of event merge_group finished with conclusion success for a commit
+//	                  (the queue build) whose tree equals SHA's tree: the merge queue already ran the
+//	                  whole suite on exactly these files. A pull request head's green never counts (a
+//	                  draft run is green by skipping), and an admin merge has no queue run, so its push
+//	                  runs everything (ADR 0094, amendment);
+//	                - harnesses (required in the queue) succeeded on that queue commit, or nothing the
+//	                  harnesses suite builds from changed between the first parent and SHA (`ci`).
+//	              Only read rights are used (contents, checks, actions). Any doubt (an API error, no
+//	              queue run, a shallow clone, an unknown event) is skip=false.
 func (a *app) skipHeavy(args []string) int {
 	sub := ""
 	if len(args) > 0 {
@@ -28,7 +61,7 @@ func (a *app) skipHeavy(args []string) int {
 	case "apply":
 		return a.applySkip()
 	}
-	a.eprintln("usage: hack/ci-skip-heavy.sh decide|apply")
+	a.eprintln("usage: changes skip-heavy decide|apply")
 	return 2
 }
 
@@ -46,7 +79,7 @@ func (a *app) decideSkip() (bool, string) {
 	case "push":
 		return a.decidePush()
 	case "merge_group":
-		return false, "merge group build: the merge queue tests main plus the queued pull requests, so the heavy jobs are never skipped here (ci-changes.sh still path-filters against merge_group.base_sha)"
+		return false, "merge group build: the merge queue tests main plus the queued pull requests, so the heavy jobs are never skipped here (changes ci still path-filters against merge_group.base_sha)"
 	}
 	return false, fmt.Sprintf("event '%s': running everything", a.env("EVENT_NAME"))
 }

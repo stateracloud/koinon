@@ -7,14 +7,17 @@
 # With no base ref (a push to main) every job runs. Usage: hack/ci-changes.sh [base-ref]
 # `--stdin` in place of the base ref reads the changed paths from stdin (hack/ci-changes-test.sh);
 # `--harnesses-dirs` / `--chartsmoke-dirs` print the directories each suite builds from.
+#
+# The bash form of `changes ci` (the Go tool hack/cmd/changes, which CI runs). Only hack/lane-gates.sh runs it
+# (and hack/gate-reuse-lib.sh hashes it), until those local gates move to the Go tool; hack/ci-changes-test.sh
+# and hack/paths-test.sh fail when the two give different answers.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
 
 set -euo pipefail
 
-# CI_CHANGES_ROOT (non-empty) is the checkout to read: hack/pr-merge.sh runs the base's copy of this script from a
-# temporary directory against the working tree.
+# CI_CHANGES_ROOT (non-empty) is the checkout to read, as for `changes ci`.
 cd "${CI_CHANGES_ROOT:-$(dirname "$0")/..}"
 
 # strip_mod_dirs: repository-relative directories from `go list` .Dir lines (logical and physical).
@@ -88,11 +91,11 @@ fi
 
 # A change to CI itself, the Makefile, the Go module or the rules runs everything. With
 # CI_CHANGES_IGNORE_PLUMBING=1 the CI-plumbing rule (`everything ci`) is dropped and only the build
-# inputs (`everything -`) count: hack/pr-merge.sh --admin asks "is a real harnesses run owed", and a
+# inputs (`everything -`) count: `--admin` of hack/pr-merge.sh asks "is a real harnesses run owed", and a
 # change of ci.yml alone cannot get one. An empty list still runs everything.
 everything=false
 # An empty change list is not "nothing changed": a diff that failed or an empty file list runs
-# everything (fail closed); the callers that can have no change (ci-skip-heavy.sh) check before.
+# everything (fail closed); the callers that can have no change (`changes skip-heavy`, hack/lane-gates.sh) check before.
 [[ -n ${files//[$' \t\n']/} ]] || everything=true
 while IFS= read -r f; do
 	if [[ -n $f ]] && paths_match everything - "$f"; then everything=true; fi

@@ -7,8 +7,9 @@
 #   2. the jobs of the rules are the path outputs of the `changes` job in ci.yml, and each has a lane;
 #   3. every `run: hack/...` step of the quick checks and scripts jobs of ci.yml is a script-check
 #      (run by the preflight gate `scripts`) or a script-skip (with a reason in the rules file);
-#   4. example change sets give the same answer in hack/ci-changes.sh and hack/needs-e2e.sh as the
-#      rules say (needs the Go toolchain for needs-e2e.sh's `go list`).
+#   4. example change sets give the same answer in the Go tool hack/cmd/changes (`ci` and `e2e`) and in
+#      hack/ci-changes.sh (the bash form of `ci`, which the local gates run) as the rules say (needs the
+#      Go toolchain: the tool is built, and `e2e` runs `go list`).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -112,9 +113,17 @@ if [[ $mk_t == "-timeout 30m" ]]; then ok; else bad "Makefile harness-suite has 
 if [[ $ci_make -ge 1 ]]; then ok; else bad "ci.yml harnesses job does not run make harness-suite (or make test-harnesses); it must, so the Makefile's -timeout 30m applies in CI (#990)"; fi
 
 # --- 4. Example change sets through the consumers. ---------------------------------------------------------
-dirs=$(bash hack/ci-changes.sh --harnesses-dirs)
-jobs_for() { printf '%s\n' "$@" | CI_CHANGES_HARNESSES_DIRS=$dirs bash hack/ci-changes.sh --stdin | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' '; }
-e2e_for() { local rc=0; printf '%s\n' "$@" | bash hack/needs-e2e.sh --stdin >/dev/null || rc=$?; echo "$rc"; }
+go build -o "$tmp/changes" ./hack/cmd/changes
+dirs=$("$tmp/changes" ci --harnesses-dirs)
+jobs_of() { sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' '; }
+jobs_for() { # the Go tool's answer; a different answer of the bash form is a failure of its own
+	local go sh
+	go=$(printf '%s\n' "$@" | CI_CHANGES_HARNESSES_DIRS=$dirs "$tmp/changes" ci --stdin | jobs_of)
+	sh=$(printf '%s\n' "$@" | CI_CHANGES_HARNESSES_DIRS=$dirs bash hack/ci-changes.sh --stdin | jobs_of)
+	[[ $go == "$sh" ]] || echo "changes ci and hack/ci-changes.sh differ for $*: [${go% }] and [${sh% }]" >>"$tmp/differ"
+	echo "$go"
+}
+e2e_for() { local rc=0; printf '%s\n' "$@" | "$tmp/changes" e2e --stdin >/dev/null || rc=$?; echo "$rc"; }
 example() { # <name> <want jobs> <want e2e exit> <paths...>
 	local name=$1 wj got ge
 	wj=$(tr ' ' '\n' <<<"$2" | sed '/^$/d' | sort | tr '\n' ' ')
@@ -132,16 +141,16 @@ example "a chart template" "chart chartsmoke escape go scripts" 0 charts/koinon/
 example "the Playwright image pin alone runs web-e2e (#1399)" "go scripts web" 1 hack/playwright-image.env
 example "a web source file" "web" 1 web/src/app.ts
 example "a Go test file of the reconciler" "go scripts tidy" 1 internal/reconciler/reconcile_test.go
-example "the rules themselves" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin parity scripts shell tidy vuln web" 1 hack/paths.rules
-example "go.mod runs govulncheck" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin parity scripts shell tidy vuln web" 0 go.mod
+example "the rules themselves" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 1 hack/paths.rules
+example "go.mod runs govulncheck" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 0 go.mod
 example "a Go file alone does not run govulncheck" "chartsmoke go scripts tidy" 0 internal/reconciler/reconcile.go
 example "documentation" "" 1 docs/design.md
-# The parity job (Go change detection against the bash scripts): its scripts, tests and Go code, not other hack scripts.
-example "a change detection script runs parity" "parity scripts shell" 1 hack/e2e-decide.sh
-example "a change detection test runs parity" "parity scripts shell" 1 hack/needs-e2e-test.sh
-example "the Go change detection runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin parity scripts shell tidy vuln web" 1 hack/cmd/changes/e2edecide.go
-example "the rules reader runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin parity scripts shell tidy vuln web" 1 hack/internal/pathrules/pathrules.go
-example "another hack Go tool does not run parity" "go scripts tidy" 1 hack/cmd/worktidy/decide.go
+# The change detection: the Go tool and its rules reader are CI plumbing; its tests and other hack Go tools are not.
+example "a change detection test" "scripts shell" 1 hack/changes-e2e-test.sh
+example "the Go change detection runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 1 hack/cmd/changes/e2edecide.go
+example "the rules reader runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 1 hack/internal/pathrules/pathrules.go
+example "another hack Go tool" "go scripts tidy" 1 hack/cmd/worktidy/decide.go
+if [[ -s $tmp/differ ]]; then while IFS= read -r l; do bad "$l"; done <"$tmp/differ"; else ok; fi
 
 # The `vuln` rule itself (`everything` turns every job on for go.mod and go.sum, so the changes-level tests
 # cannot see a narrowed rule): go.mod and go.sum each trigger it, other files do not.

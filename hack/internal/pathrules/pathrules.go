@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package pathrules reads hack/paths.rules, the one source of the path rules of Koinon's CI and local
-// gates, and decides which jobs a change turns on. It is the Go form of hack/paths-lib.sh and of the
-// decisions of hack/ci-changes.sh and hack/needs-e2e.sh; the header of hack/paths.rules says what each
-// kind of rule means.
+// gates, and decides which jobs a change turns on. It is the Go form of hack/paths-lib.sh; the tool
+// hack/cmd/changes runs its decisions. The header of hack/paths.rules says what each kind of rule means.
 //
 // The interface is small on purpose: rules in (Load or Parse), changed paths in, decisions out
 // (CIJobs, E2E). The matchers (Match, Triggers, InputsHit, InGraph) and the raw lines (Raw,

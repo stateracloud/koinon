@@ -48,8 +48,36 @@ func hasE2E(text string) bool {
 
 var queueRef = regexp.MustCompile(`/pr-([0-9]+)-[0-9a-f]+$`)
 
-// e2eDecide is hack/e2e-decide.sh: should the kind e2e run for this event? Prints needed=true|false
-// (also to $GITHUB_OUTPUT) and a hint for the step summary.
+// e2eDecide is the decide job of e2e-kind.yml: should the kind e2e run for this event? Prints
+// needed=true|false (also to $GITHUB_OUTPUT) and, when it matters, a hint for the step summary
+// ($GITHUB_STEP_SUMMARY). The workflow builds and runs the BASE branch's copy of this tool on the base's
+// rules, so a pull request cannot change the rule that decides whether it is tested.
+//
+//	pull_request       advisory (ADR 0105, amended by #572): needed only when the PR carries the `e2e` label, a
+//	                   fork PR included. No path rule runs on a pull request; the merge queue applies the full
+//	                   e2e rule and is the only e2e proof. The labels are the event's plus the PR's current
+//	                   ones: `gh pr create --label` opens the PR and then labels it (two events, old issue 468),
+//	                   and the run of `opened` should already see the label. The workflow also runs on the
+//	                   `labeled` event of the `e2e` label (#971), so a label added to an open PR starts the run.
+//	merge_group        (the merge queue, #225, #444, ADR 0102, ADR 0105) needed when the pull request named by
+//	                   the queue ref (QUEUE_REF, gh-readonly-queue/main/pr-<N>-<sha>) carries the `e2e` label,
+//	                   or the entry's own diff against MG_BASE (merge_group.base_sha) matches the full rule or
+//	                   touches the e2e's own files: the quickstart runs on the queue commit (main plus the PR),
+//	                   and that run is the one merge evidence. A label read that fails, a ref that cannot be
+//	                   parsed, or a rule failure other than "not needed" reads as needed.
+//	push               (main) needed when the full rule matches anything since the last green e2e run on
+//	                   main (push or schedule), or when there is no such run. Not needed when a green
+//	                   merge_group quickstart ran on a commit with the pushed commit's tree (PUSH_SHA): the
+//	                   queue already tested exactly this tree (#444, ADR 0102). A gh call of that check that
+//	                   fails reads as needed (#1673).
+//	schedule           (nightly) always: drift no commit explains (upstream images, the runner image,
+//	                   downloads) is what it is for.
+//	workflow_dispatch  always needed.
+//
+// Environment: EVENT, BASE (pull request base branch), MG_BASE (merge group base sha), QUEUE_REF (the merge
+// group ref), LABELS (JSON array of the PR's label names), PR (its number), PUSH_SHA (the pushed commit, push
+// events), NEEDS_E2E (a command that replaces the e2e rule, for tests; default the rule in this process),
+// GH (the gh command), GH_REPO.
 func (a *app) e2eDecide() int {
 	event := a.env("EVENT")
 	if event == "" {
@@ -98,7 +126,7 @@ func (a *app) e2eDecide() int {
 		a.println(s)
 	}
 	warn := func(s string) { a.println("::warning::" + s) }
-	// rule runs the e2e rule: NEEDS_E2E (a script path) when set, else in this process.
+	// rule runs the e2e rule: NEEDS_E2E (a replacement command; the tests set a stub) when set, else in this process.
 	rule := func(args ...string) (int, string) {
 		if s := a.env("NEEDS_E2E"); s != "" {
 			b, err := a.r.run(cmd{name: s, args: args, combined: true})
@@ -155,7 +183,7 @@ func (a *app) e2eDecide() int {
 			summary("Runs: this merge queue entry changes the e2e's own files.\n\n" + text)
 			return emit(true)
 		case forced >= 2:
-			warn(fmt.Sprintf("needs-e2e.sh exited %d; running the e2e to be safe", forced))
+			warn(fmt.Sprintf("the e2e rule exited %d; running the e2e to be safe", forced))
 			return emit(true)
 		}
 		rc, text := rule(mg)
@@ -164,10 +192,10 @@ func (a *app) e2eDecide() int {
 			summary("Does not run: nothing in this merge queue entry needs the kind e2e.")
 			return emit(false)
 		case 0:
-			summary("Runs: this merge queue entry is e2e-relevant per hack/needs-e2e.sh:\n\n" + text)
+			summary("Runs: this merge queue entry is e2e-relevant per the e2e rule (changes e2e):\n\n" + text)
 			return emit(true)
 		}
-		warn(fmt.Sprintf("needs-e2e.sh exited %d; running the e2e to be safe", rc))
+		warn(fmt.Sprintf("the e2e rule exited %d; running the e2e to be safe", rc))
 		return emit(true)
 	case "workflow_dispatch":
 		return emit(true)
@@ -242,7 +270,7 @@ func (a *app) e2eDecide() int {
 			summary(fmt.Sprintf("Does not run: nothing e2e-relevant changed since the last green e2e on main (%s).", prefix(covered, 12)))
 			return emit(false)
 		}
-		warn(fmt.Sprintf("needs-e2e.sh exited %d; running the e2e to be safe", rc))
+		warn(fmt.Sprintf("the e2e rule exited %d; running the e2e to be safe", rc))
 		return emit(true)
 	}
 	a.eprintf("e2e-decide: unexpected event %s; running the e2e\n", event)

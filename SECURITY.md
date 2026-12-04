@@ -7,11 +7,11 @@ seriously. A sandbox escape suite covers the isolation promises (ADR 0025). What
   the chart's ValidatingAdmissionPolicy that rejects unsafe sandbox specs, against envtest. It is a
   required check that reports on every pull request, but the job runs only when the change touches
   `charts/`, `test/escape/` or `internal/testing/testenv/`, and always on a push to main
-  (`hack/ci-changes.sh`).
+  (`changes ci` of `hack/cmd/changes`).
 - The live Substrate isolation specs (label `substrate`) run on a maintainer's cluster with `make test-escape-substrate`
   (`docs/dev/escape-substrate.md`), not in CI.
 - The leak guard escape case runs in the kind e2e (`e2e-kind`) as a raw MCP client in the agent's own actor
-  (`test/e2e/substrate_test.go`, #1428): on every pull request that needs the kind e2e (`hack/needs-e2e.sh`) and on every
+  (`test/e2e/substrate_test.go`, #1428): on every pull request that needs the kind e2e (`go run ./hack/cmd/changes e2e`) and on every
   push to main. `e2e-kind.yml` sets `ESCAPE_MCP=1` for the go suite.
 - The Kata isolation tier is tested only on a maintainer's Kata cluster, because kind cannot run Kata.
 

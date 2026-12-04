@@ -270,7 +270,7 @@ NEEDS_RC=0 run 7 --admin
 check "--admin, e2e needed, green quickstart: merges" 0 merge
 setup false "$green"
 NEEDS_RC=2 run 7 --admin
-check "--admin, needs-e2e cannot say (2): treated as needed, refused (10)" 10 nomerge
+check "--admin, the e2e rule cannot say (2): treated as needed, refused (10)" 10 nomerge
 setup false "$green"
 NEEDS_RC=1 run 7 --admin
 check "--admin, .github only, e2e not needed: merges without a quickstart" 0 merge

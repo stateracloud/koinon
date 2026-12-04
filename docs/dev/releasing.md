@@ -41,7 +41,7 @@ the images, the chart's `version` and `appVersion` all come from the tag, withou
    when that tree has no usable list, and it fails closed when it can read neither. See
    [Renaming a required check](ci.md#renaming-a-required-check).
    Each context is read in this order: the tagged commit itself; where it reports `skipped` (the push to
-   main skips its heavy jobs when the merge queue already tested the tree, `hack/ci-skip-heavy.sh`), the
+   main skips its heavy jobs when the merge queue already tested the tree, `changes skip-heavy` of `hack/cmd/changes`), the
    successful `merge_group` `ci` run on a commit with the same tree (the queue build, found through the
    run's own `head_commit.tree_id` among the newest `QUEUE_RUN_LIMIT`; the result is read from that run's
    check runs (Actions app, by run id; `claim` and `e2e result` from the other `merge_group` workflow runs on that head), not as the newest check run on the commit, because a queue merge

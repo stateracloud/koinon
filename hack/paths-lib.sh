@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Reader of hack/paths.rules (the one source of the path rules; its header says what each kind of
-# rule means). Sourced by hack/ci-changes.sh, hack/needs-e2e.sh, hack/preflight.sh and
-# hack/lane-gates.sh. HACK_PATHS_RULES replaces the rules file (hack/paths-lib-test.sh).
+# rule means). Sourced by hack/ci-changes.sh, hack/preflight.sh and hack/lane-gates.sh; the Go tool
+# hack/cmd/changes reads the rules with hack/internal/pathrules. HACK_PATHS_RULES replaces the rules file (hack/paths-lib-test.sh).
 #
 #   paths_load                  parse the rules; on a bad line print why to stderr and return 2
 #   paths_match <kind> <name> <path>   the path matches some rule of that kind and name
