@@ -5,9 +5,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +29,7 @@ type fakeRunner struct {
 	graphs map[string]string // harnesses, chartsmoke, e2e: newline-separated repo-relative dirs
 	gh     map[string]string // a substring of the joined gh arguments -> its stdout
 	fail   map[string]string // the same, but the command also fails (gh api writes an HTTP error body to stdout)
+	exit1  map[string]string // the same, but the command exits 1 (a rule script's "not needed")
 	calls  []string
 }
 
@@ -61,6 +64,12 @@ func (f *fakeRunner) run(c cmd) ([]byte, error) {
 	for k, v := range f.fail {
 		if strings.Contains(all, k) {
 			return []byte(v), errors.New("fake: exit 1")
+		}
+	}
+	for k, v := range f.exit1 {
+		if strings.Contains(all, k) {
+			// A real exit status 1, so exitCode reads it as the script's "not needed".
+			return []byte(v), exec.CommandContext(context.Background(), "sh", "-c", "exit 1").Run()
 		}
 	}
 	for k, v := range f.gh {
@@ -424,7 +433,41 @@ var _ = Describe("gh errors on the e2e-decide push path", func() {
 		}
 		a, out := newApp(map[string]string{"EVENT": "push", "PUSH_SHA": "pushsha", "GH_REPO": "o/r", "NEEDS_E2E": "needs"}, "", f)
 		Expect(run([]string{"e2e-decide"}, a)).To(Equal(0))
-		Expect(out.String()).To(Equal("Runs: no green e2e run on main to compare with.\nneeded=true\n"))
+		Expect(out.String()).To(HaveSuffix("needed=true\n"))
+	})
+	// #1673: a lookup of the queue check that fails cannot decide, so the e2e runs, even when the
+	// last green run on main can be read and the rule says nothing e2e-relevant changed since it.
+	limit := `{"message":"API rate limit exceeded"}` + "\n"
+	mgList := `--event merge_group --status success --limit 20`
+	notNeeded := map[string]string{"needs cov0123456789abcdef": "kind e2e not needed\n"}
+	DescribeTable("a failed lookup of the queue check runs the e2e (fail closed, #1673)",
+		func(fail, gh map[string]string, what string) {
+			gh["--branch main"] = "cov0123456789abcdef\n"
+			f := &fakeRunner{fail: fail, gh: gh, exit1: notNeeded}
+			a, out := newApp(map[string]string{"EVENT": "push", "PUSH_SHA": "pushsha", "GH_REPO": "o/r", "NEEDS_E2E": "needs"}, "", f)
+			Expect(run([]string{"e2e-decide"}, a)).To(Equal(0))
+			Expect(out.String()).To(Equal("::warning::cannot read " + what + " (gh failed); running the e2e to be safe\nneeded=true\n"))
+		},
+		Entry("both tree reads fail with the same body",
+			map[string]string{"git/commits/pushsha": limit, "git/commits/mgsha": limit},
+			map[string]string{mgList: "41 mgsha\n", "actions/runs/41/jobs": "9\n"}, "the tree of the pushed commit"),
+		Entry("the queue run's tree read fails",
+			map[string]string{"git/commits/mgsha": limit},
+			map[string]string{"git/commits/pushsha": "t1\n", mgList: "41 mgsha\n"}, "the tree of mgsha"),
+		Entry("the queue runs cannot be listed",
+			map[string]string{mgList: limit},
+			map[string]string{"git/commits/pushsha": "t1\n"}, "the merge queue's e2e runs"),
+		Entry("the queue run's jobs cannot be read",
+			map[string]string{"actions/runs/41/jobs": limit},
+			map[string]string{"git/commits/pushsha": "t1\n", mgList: "41 mgsha\n", "git/commits/mgsha": "t1\n"}, "the jobs of run 41"),
+	)
+	It("without a failed lookup the same fixture does not run (the cases above differ only by the failure)", func() {
+		f := &fakeRunner{exit1: notNeeded, gh: map[string]string{
+			"git/commits/pushsha": "t1\n", mgList: "41 mgsha\n", "git/commits/mgsha": "t2\n", "--branch main": "cov0123456789abcdef\n",
+		}}
+		a, out := newApp(map[string]string{"EVENT": "push", "PUSH_SHA": "pushsha", "GH_REPO": "o/r", "NEEDS_E2E": "needs"}, "", f)
+		Expect(run([]string{"e2e-decide"}, a)).To(Equal(0))
+		Expect(out.String()).To(Equal("Does not run: nothing e2e-relevant changed since the last green e2e on main (cov012345678).\nneeded=false\n"))
 	})
 })
 

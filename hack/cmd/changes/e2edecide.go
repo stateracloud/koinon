@@ -176,22 +176,26 @@ func (a *app) e2eDecide() int {
 		return emit(true)
 	case "push":
 		// A queue merge puts on main the tree the queue's quickstart already tested (#444, ADR 0102).
-		// A gh call that fails counts as unknown, never as an answer: `gh api` writes the error body to
-		// stdout, so two failed tree reads (a rate limit) would look equal. This is stricter than
-		// e2e-decide.sh, which reads stdout whatever the exit code; it can only add runs.
-		ghFailed := func(err error, what string) bool {
+		// A gh call that fails cannot decide, so the e2e runs (fail closed, #1673): `gh api` writes the
+		// error body to stdout, so two failed tree reads (a rate limit) would look equal, and a failed
+		// read must not fall through to the comparison with the last green run on main either.
+		undecided := func(err error, what string) bool {
 			if err != nil {
-				a.eprintf("e2e-decide: gh failed (%s): %v; not used\n", what, err)
+				a.eprintf("e2e-decide: gh failed (%s): %v\n", what, err)
+				warn("cannot read " + what + " (gh failed); running the e2e to be safe")
 			}
 			return err != nil
 		}
 		if push := a.env("PUSH_SHA"); push != "" && repo != "" {
 			tree, err := ghOut("api", "repos/"+repo+"/git/commits/"+push, "--jq", ".tree.sha")
-			if !ghFailed(err, "tree of the pushed commit") && tree != "" {
+			if undecided(err, "the tree of the pushed commit") {
+				return emit(true)
+			}
+			if tree != "" {
 				list, err := ghOut("run", "list", "--workflow", "e2e-kind.yml", "--event", "merge_group", "--status", "success", "--limit", "20",
 					"--json", "databaseId,headSha", "--jq", `.[] | "\(.databaseId) \(.headSha)"`)
-				if ghFailed(err, "merge_group runs") {
-					list = ""
+				if undecided(err, "the merge queue's e2e runs") {
+					return emit(true)
 				}
 				for _, l := range lines(list) {
 					f := strings.Fields(l)
@@ -199,12 +203,19 @@ func (a *app) e2eDecide() int {
 						continue
 					}
 					id, sha := f[0], strings.Join(f[1:], " ")
-					if t, err := ghOut("api", "repos/"+repo+"/git/commits/"+sha, "--jq", ".tree.sha"); ghFailed(err, "tree of "+sha) || t != tree {
+					t, err := ghOut("api", "repos/"+repo+"/git/commits/"+sha, "--jq", ".tree.sha")
+					if undecided(err, "the tree of "+sha) {
+						return emit(true)
+					}
+					if t != tree {
 						continue
 					}
 					jobs, err := ghOut("api", "repos/"+repo+"/actions/runs/"+id+"/jobs?per_page=100",
 						"--jq", `.jobs[] | select(.name == "quickstart" and .conclusion == "success") | .id`)
-					if !ghFailed(err, "jobs of run "+id) && jobs != "" {
+					if undecided(err, "the jobs of run "+id) {
+						return emit(true)
+					}
+					if jobs != "" {
 						summary(fmt.Sprintf("Does not run: the merge queue's e2e run %s passed on a commit with this commit's tree (%s).", id, prefix(tree, 12)))
 						return emit(false)
 					}
@@ -213,7 +224,9 @@ func (a *app) e2eDecide() int {
 		}
 		covered, err := ghOut("run", "list", "--workflow", "e2e-kind.yml", "--branch", "main", "--status", "success", "--limit", "30",
 			"--json", "headSha,event", "--jq", `[.[] | select(.event == "push" or .event == "schedule")][0].headSha // empty`)
-		if ghFailed(err, "green runs on main") {
+		if err != nil {
+			// No run to compare with: the e2e runs below.
+			a.eprintf("e2e-decide: gh failed (green runs on main): %v\n", err)
 			covered = ""
 		}
 		if covered == "" {

@@ -22,9 +22,12 @@ SH
 # env: STUB_LABELS (the PR's label names; served as the API's label objects), STUB_COVERED (head sha of the last green push run on main),
 # STUB_MG_RUNS ("<run id> <sha>": a green merge_group run), STUB_MG_FAILED_RUN (a merge_group run that
 # failed overall although its quickstart job passed), STUB_MG_JOB (conclusion of run <id>'s quickstart job;
-# empty: that job does not exist), STUB_TREE_PUSH / STUB_TREE_MG (tree sha of the pushed / any other commit).
+# empty: that job does not exist), STUB_TREE_PUSH / STUB_TREE_MG (tree sha of the pushed / any other commit),
+# STUB_FAIL (a call that contains this text fails as `gh api --jq` does on an HTTP error: the error body on
+# stdout, exit 1).
 cat >"$tmp/gh" <<'SH'
 #!/usr/bin/env bash
+if [[ -n ${STUB_FAIL:-} && "$*" == *"$STUB_FAIL"* ]]; then echo '{"message":"API rate limit exceeded"}'; exit 1; fi
 args=("$@")
 expr=. event= status=
 for ((i = 0; i < ${#args[@]}; i++)); do
@@ -98,6 +101,20 @@ want true "push: only a failed queue run (its quickstart passed) runs" "${PQ[@]}
 want false "push: a failed queue run next to a green one still skips on the green one" "${PQ[@]}" STUB_MG_FAILED_RUN=70
 want true "push: no queue run runs" "${PQ[@]}" STUB_MG_RUNS=
 want true "push: unreadable pushed tree runs" "${PQ[@]}" STUB_TREE_PUSH=
+# #1673: a gh call of the queue check that fails cannot decide, so the e2e runs, even when the rule finds
+# nothing e2e-relevant since the last green run on main (STUB_FULL=1). Two failed tree reads print the
+# same error body; they must not count as equal trees.
+want false "push: control: another tree and nothing relevant since the last green run does not run" "${PQ[@]}" STUB_FULL=1 STUB_TREE_MG=tree2
+want true "push: both tree reads fail with the same body runs (#1673)" "${PQ[@]}" STUB_FULL=1 STUB_FAIL=git/commits/
+want true "push: the queue run's tree read fails runs" "${PQ[@]}" STUB_FULL=1 STUB_FAIL=git/commits/mgsha
+want true "push: the queue runs cannot be listed runs" "${PQ[@]}" STUB_FULL=1 STUB_FAIL="--event merge_group"
+want true "push: the queue run's jobs cannot be read runs" "${PQ[@]}" STUB_FULL=1 STUB_FAIL=actions/runs/
+out=$(env "${PQ[@]}" STUB_FULL=1 STUB_FAIL=git/commits/ hack/e2e-decide.sh 2>/dev/null)
+if grep -qx '::warning::cannot read the tree of the pushed commit (gh failed); running the e2e to be safe' <<<"$out"; then
+  echo "ok: a failed tree read says why the e2e runs"
+else
+  echo "FAIL: a failed tree read does not say why the e2e runs: $out" >&2; fail=1
+fi
 want true "push: without PUSH_SHA the queue is not consulted" EVENT=push GH_REPO=o/r STUB_COVERED=abc123 STUB_FULL=0 'STUB_MG_RUNS=77 mgsha' STUB_TREE_PUSH=tree1 STUB_TREE_MG=tree1 STUB_MG_JOB=success
 # #444, ADR 0105: the queue commit (main plus the PR) runs the quickstart when the entry is e2e-relevant or the
 # pull request carries the `e2e` label (read from the queue ref's PR number).
