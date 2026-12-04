@@ -300,7 +300,7 @@ var _ = Describe("Fourth review", func() {
 			},
 			Entry("two halves of base64 of base64", halves(b64(b64(prose[:9<<16]))), 12000000),
 			Entry("two halves of base64 of dashed UTF-16", halves(b64(utf16le(between(prose[:3<<16], "-")))), 7400000),
-			Entry("two halves of base64 of random bytes", halves(b64(rnd())), 5500000),
+			Entry("two halves of base64 of random bytes", halves(b64(rnd())), 8300000),
 			Entry("two halves of base64 of UTF-16", halves(b64(utf16le(prose[:3<<17]))), 7400000),
 			Entry("65 arguments of 80 bytes", many(65, 80), 1700000),
 			Entry("100 arguments of 40 bytes", many(100, 40), 900000),

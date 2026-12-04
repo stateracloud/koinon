@@ -515,6 +515,11 @@ func resync(stream []byte, c *blockCodec) []byte {
 		}
 		if s.start < end {
 			drop := (end - s.start + c.chars - 1) / c.chars
+			if drop*c.bytes >= len(s.data) {
+				// nothing of it is left past the stretch before: an empty part at its alignment
+				// would make the short block after it read at the wrong alignment
+				continue
+			}
 			s.data = s.data[drop*c.bytes:]
 			s.start += drop * c.chars
 		}
@@ -569,11 +574,13 @@ func resync(stream []byte, c *blockCodec) []byte {
 			chain = append(chain, parts[k].data...)
 			long = long || parts[k].long
 		}
+		if j == len(parts) {
+			// the short last block of the stream, at the alignment of the last part; it counts
+			// towards the length of the chain (base32 of 16 bytes is 15 in whole blocks and 1 in it)
+			chain = append(chain, partial(stream[parts[j-1].end:])...)
+		}
 		if long || len(chain) >= minSegmentBytes && wordy(chain) {
 			out = append(out, chain...)
-			if j == len(parts) {
-				out = append(out, partial(stream[parts[j-1].end:])...)
-			}
 		}
 		i = j
 	}
@@ -645,10 +652,17 @@ func decodeBase32(s string) []string {
 // b32Candidates are the text readings of up, a stream of the upper-case base32 alphabet.
 func b32Candidates(up []byte) readings { return b32Readings(up, true) }
 
-// b32Readings is b32Candidates, with the resynchronised reading only when sync.
+// b32Readings is b32Candidates, with the resynchronised reading only when sync. The stream is read
+// whole, its short last block included: RFC 4648 leaves 2, 4, 5 or 7 symbols in it, and a symbol
+// past those (1, 3 or 6 left) is dropped, as it carries no whole byte.
 func b32Readings(up []byte, sync bool) readings {
 	var cands, noisy readings
-	if r := up[:len(up)/8*8]; len(r) >= minRun {
+	r := up
+	switch len(r) % 8 {
+	case 1, 3, 6:
+		r = r[:len(r)-1]
+	}
+	if len(r) >= minRun {
 		dec := make([]byte, b32Raw.DecodedLen(len(r)))
 		if n, err := b32Raw.Decode(dec, r); err == nil {
 			cands.add(asTextOrNoisy(dec[:n], sync, &noisy))

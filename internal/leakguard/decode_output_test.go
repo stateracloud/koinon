@@ -306,12 +306,18 @@ func FuzzDecodeRoundTrip(f *testing.F) {
 		f.Add(s)
 	}
 	encodings := map[string]func(string) string{
-		"percent":   pct,
-		"escape":    func(s string) string { return hexEsc(s, `\x`, "") },
-		"base64":    std64,
-		"base64url": func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) },
-		"base32":    std32,
-		"hex":       func(s string) string { return hex.EncodeToString([]byte(s)) },
+		"percent":          pct,
+		"escape":           func(s string) string { return hexEsc(s, `\x`, "") },
+		"base64":           std64,
+		"base64 raw":       func(s string) string { return base64.RawStdEncoding.EncodeToString([]byte(s)) },
+		"base64url":        func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) },
+		"base64url padded": func(s string) string { return base64.URLEncoding.EncodeToString([]byte(s)) },
+		"base32":           std32,
+		"base32 raw": func(s string) string {
+			return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte(s))
+		},
+		"base32 lower": func(s string) string { return strings.ToLower(std32(s)) },
+		"hex":          func(s string) string { return hex.EncodeToString([]byte(s)) },
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		if len(s) > 256 || !utf8.ValidString(s) || strings.Contains(s, "&") || !textual([]byte(s)) || len(s) < minSegmentBytes {
@@ -323,11 +329,6 @@ func FuzzDecodeRoundTrip(f *testing.F) {
 			}
 		}
 		for name, enc := range encodings {
-			if name == "base32" && len(s)%5 != 0 {
-				// A short last block of base32 is a known gap (reported, not pinned here): 16 to 19
-				// bytes do not decode, and the last byte of 24 digits decodes wrong.
-				continue
-			}
 			in := enc(s)
 			vs, err := Decode(context.Background(), in, Limits{})
 			if err != nil {
