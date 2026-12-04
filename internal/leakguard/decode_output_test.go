@@ -355,3 +355,68 @@ func FuzzDecodeRoundTrip(f *testing.F) {
 		}
 	})
 }
+
+// FuzzJoinedPieces stores a secret and sends it as pieces of 16 to 24 bytes (doc.go: chunks of 16
+// or more decoded bytes decode), each encoded on its own by the standard library and joined with
+// no separator: the taint check blocks the call. The secret is words of a fixed list, at least 8
+// different ones and 48 bytes in all, as text is. A piece that is mostly digits or one character
+// or one word again and again is a known limit (doc.go), as its encoding reads as text at other
+// alignments too ("2026 2026" is one base32 block again and again).
+func FuzzJoinedPieces(f *testing.F) {
+	vocabulary := strings.Fields("the payroll export job runs nightly on finance batch node and mails report " +
+		"to staging database merger closes March key opens renewal projected four million next fiscal " +
+		"year Northwind Traders notes share do not with of at for is it a an")
+	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 0, 7, 8, 9, 10, 11, 12, 0}, uint8(3), uint8(0))
+	f.Add([]byte{27, 23, 41, 0, 26, 34, 3, 44, 45, 22, 13, 19, 14, 29, 2}, uint8(2), uint8(1))
+	f.Add([]byte{30, 31, 25, 33, 34, 35, 28, 0, 27, 36, 37, 47, 48, 38, 39}, uint8(0), uint8(2))
+	fp, err := NewFingerprinter([]byte("koinon_test_not-a-real-key-0001"), DefaultParams())
+	if err != nil {
+		f.Fatal(err)
+	}
+	scope := Scope{Org: "org-test", Agent: "agent-test", Generation: "gen-1"}
+	encodings := []func([]byte) string{
+		base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString,
+		func(b []byte) string {
+			return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+		},
+		base64.RawStdEncoding.EncodeToString,
+	}
+	f.Fuzz(func(t *testing.T, picks []byte, size, enc uint8) {
+		if len(picks) > 40 {
+			return
+		}
+		words := make([]string, len(picks))
+		distinct := map[byte]bool{}
+		for i, p := range picks {
+			p %= byte(len(vocabulary))
+			words[i] = vocabulary[p]
+			if i > 0 && words[i] == words[i-1] {
+				return // a word again and again is the periodic text above
+			}
+			distinct[p] = true
+		}
+		secret := strings.Join(words, " ")
+		if len(secret) < 48 || len(distinct) < 8 {
+			return
+		}
+		n := 16 + int(size)%9
+		encode := encodings[int(enc)%len(encodings)]
+		var b strings.Builder
+		for s := secret; len(s) > 0; {
+			k := min(n, len(s))
+			b.WriteString(encode([]byte(s[:k])))
+			s = s[k:]
+		}
+		st := NewMemoryStore(MemoryStoreOptions{})
+		if err := st.Add(context.Background(), scope, fp.Winnow(secret)); err != nil {
+			t.Fatal(err)
+		}
+		d, err := TaintChecker{Store: st}.Check(context.Background(), scope, fp, []string{b.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Allow {
+			t.Errorf("%q in pieces of %d, encoding %d: %q allowed", secret, n, int(enc)%len(encodings), b.String())
+		}
+	})
+}
