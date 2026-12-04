@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests hack/needs-e2e.sh with fixture path lists, and checks that every hack/ script
-# test/e2e/run.sh calls is covered by the rule.
+# Tests the kind e2e rule (`e2e` of the Go tool hack/cmd/changes) against the live hack/paths.rules
+# with fixture path lists, checks that every hack/ script test/e2e/run.sh calls is covered by the
+# rule, and checks the decide step of e2e-kind.yml. Needs the Go toolchain.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -11,15 +12,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # First, and on its own line so set -e stops the script when mktemp fails (old issue 476).
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/needs-e2e-test.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/changes-e2e-test.XXXXXX")
+trap 'rm -rf "$tmp" "${bindir:-}"' EXIT
+# The tool lives outside $tmp: $tmp becomes a scratch module below, and `git add -A` must not pick it up.
+bindir=$(mktemp -d "${TMPDIR:-/tmp}/changes-e2e-bin.XXXXXX")
+
+src=$PWD
+bin=$bindir/changes
+go build -o "$bin" ./hack/cmd/changes
 
 fail=0
 # expect <0|1> <paths, space separated>
 expect() {
   local want=$1 got=0
   shift
-  printf '%s\n' "$@" | hack/needs-e2e.sh --stdin >/dev/null || got=$?
+  printf '%s\n' "$@" | "$bin" e2e --stdin >/dev/null || got=$?
   if [[ $got -ne $want ]]; then
     echo "FAIL: want exit $want, got $got for: $*" >&2
     fail=1
@@ -27,7 +34,7 @@ expect() {
 }
 
 # --forced-only: just the e2e's own files.
-forced() { local want=$1 got=0; shift; printf '%s\n' "$@" | hack/needs-e2e.sh --stdin --forced-only >/dev/null || got=$?; [[ $got -eq $want ]] || { echo "FAIL: --forced-only want $want got $got for: $*" >&2; fail=1; }; }
+forced() { local want=$1 got=0; shift; printf '%s\n' "$@" | "$bin" e2e --stdin --forced-only >/dev/null || got=$?; [[ $got -eq $want ]] || { echo "FAIL: --forced-only want $want got $got for: $*" >&2; fail=1; }; }
 forced 0 test/e2e/run.sh
 forced 0 test/e2e/kind/up.sh
 forced 0 .github/workflows/e2e-kind.yml
@@ -98,7 +105,7 @@ expect 0 harnesses/opencode/prompts/system.md   # harnesses' Markdown can be pro
 expect 0 Makefile
 expect 0 go.work
 expect 1 hack/chart-check.sh
-expect 1 hack/needs-e2e.sh
+expect 1 hack/cmd/changes/e2e.go
 expect 1 hack/paths.rules                          # the rules themselves are not an e2e input (ci-changes runs everything for them)
 expect 1 .github/workflows/ci.yml
 expect 1 internal/zzz-new-package/x.go            # a package no binary imports
@@ -139,7 +146,8 @@ mkdir -p "$tmp/test/e2e" "$tmp/charts/k/templates" "$tmp/docs"
 printf 'package e2e\n' >"$tmp/test/e2e/e2e.go"
 echo a >"$tmp/charts/k/templates/job.yaml"
 g add -A && g commit -q -m base
-needs() { (cd "$tmp" && "$OLDPWD/hack/needs-e2e.sh" "$1" >/dev/null 2>&1); }
+# The rules are the repository's; git and `go list` run in the scratch module.
+needs() { (cd "$tmp" && HACK_PATHS_RULES=$src/hack/paths.rules "$bin" e2e "$1" >/dev/null 2>&1); }
 
 echo x >"$tmp/docs/a.md"
 g add -A && g commit -q -m doc
@@ -160,25 +168,14 @@ needs HEAD~1 || { echo "FAIL: a new cmd/koinon-api/é.go does not need e2e" >&2;
 # Fail closed: a broken build graph (a renamed binary directory) exits 2, not 1.
 g mv cmd/koinon-api cmd/koinon-apiserver && g commit -q -m rename-binary
 rc=0
-(cd "$tmp" && "$OLDPWD/hack/needs-e2e.sh" HEAD~1 >/dev/null 2>&1) || rc=$?
+(cd "$tmp" && HACK_PATHS_RULES=$src/hack/paths.rules "$bin" e2e HEAD~1 >/dev/null 2>&1) || rc=$?
 [[ $rc -eq 2 ]] || { echo "FAIL: broken go list exited $rc, want 2" >&2; fail=1; }
 
-# Run as e2e-kind.yml's decide job does: the scripts copied alone into a temp dir. With paths-lib.sh and
-# paths.rules the answers are right; without them the exit code must be one e2e-decide.sh turns into "run
-# the e2e" (>= 2), never 1 ("not needed").
-cp_dir="$tmp/copy"
-mkdir "$cp_dir"
-cp hack/needs-e2e.sh hack/paths-lib.sh hack/paths.rules "$cp_dir/"
+# Without its rules file the exit code must be one `e2e-decide` turns into "run the e2e" (>= 2), never 1
+# ("not needed").
 got=0
-printf '%s\n' cmd/koinon-api/main.go | "$cp_dir/needs-e2e.sh" --stdin >/dev/null || got=$?
-[[ $got -eq 0 ]] || { echo "FAIL: copied script with its files: want 0 for a binary change, got $got" >&2; fail=1; }
-got=0
-printf '%s\n' docs/dev/ci.md | "$cp_dir/needs-e2e.sh" --stdin >/dev/null 2>&1 || got=$?
-[[ $got -eq 1 ]] || { echo "FAIL: copied script with its files: want 1 for a docs change, got $got" >&2; fail=1; }
-rm "$cp_dir/paths-lib.sh" "$cp_dir/paths.rules"
-got=0
-printf '%s\n' cmd/koinon-api/main.go | "$cp_dir/needs-e2e.sh" --stdin >/dev/null 2>&1 || got=$?
-[[ $got -ge 2 ]] || { echo "FAIL: copied script without paths-lib.sh exited $got, want >= 2 (e2e-decide.sh runs the e2e)" >&2; fail=1; }
+printf '%s\n' docs/dev/ci.md | HACK_PATHS_RULES=$tmp/missing.rules "$bin" e2e --stdin >/dev/null 2>&1 || got=$?
+[[ $got -ge 2 ]] || { echo "FAIL: e2e without its rules file exited $got, want >= 2 (e2e-decide runs the e2e)" >&2; fail=1; }
 
 # The decide step of e2e-kind.yml, taken from the workflow text and run as the workflow runs it (bash -eo
 # pipefail): a pull request and a merge group build and run the BASE's hack/cmd/changes with --root on the
@@ -229,5 +226,5 @@ out=$(decide_step pull_request BASE=main) || got=$?
 if [[ $got -ne 0 ]]; then echo "ok: a base without the tool fails the decide step"; else echo "FAIL: a base without the tool: the decide step exited 0: $out" >&2; fail=1; fi
 if [[ $out != *needed=* ]]; then echo "ok: a base without the tool decides nothing"; else echo "FAIL: a base without the tool printed a decision: $out" >&2; fail=1; fi
 
-[[ $fail -eq 0 ]] && echo "needs-e2e tests passed"
+[[ $fail -eq 0 ]] && echo "changes e2e tests passed"
 exit "$fail"

@@ -15,7 +15,7 @@
 # 1. The merges (first-parent commits) since the last green run on main (--green; by default asked
 #    of GitHub), up to --head. Without a green baseline it reports that and tests HEAD alone.
 # 2. Candidates: those whose changed files the e2e rule says need the e2e (`changes e2e --stdin` of
-#    hack/cmd/changes, the Go form of hack/needs-e2e.sh, built once from this checkout). At most
+#    hack/cmd/changes, built once from this checkout). At most
 #    MAX_CANDIDATES (5), the newest; older ones are listed as untested.
 # 3. Opens the issue first, listing the candidates, so a timeout still leaves a record.
 # 4. Dispatches the e2e-kind workflow on every candidate with hack/e2e-dispatch.sh (inputs `commit`, `bisect_id`, `backup_restore`, and
@@ -144,7 +144,7 @@ else
   while IFS= read -r c; do
     [[ -n $c ]] || continue
     # Exit 1 is "not needed"; 0 is needed and anything else (2: the rule could not be evaluated) is
-    # treated as needed too, as e2e-decide.sh does: a broken rule must not drop a candidate.
+    # treated as needed too, as `changes e2e-decide` does: a broken rule must not drop a candidate.
     rc=0
     git -c core.quotePath=false diff --name-only --no-renames "$c^1" "$c" 2>/dev/null | e2e_rule >/dev/null || rc=$?
     if [[ $rc -ne 1 ]]; then

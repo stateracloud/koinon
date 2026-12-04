@@ -8,7 +8,7 @@
 #
 # This is for the dev loop, not merge evidence (ADR 0105): the merge queue's hosted `quickstart` is the
 # one e2e proof. A run on a lab host over SSH is in the repository koinon-lab-playbook (private, maintainers only), not here.
-# hack/needs-e2e.sh says whether a change needs an e2e run at all.
+# `go run ./hack/cmd/changes e2e` says whether a change needs an e2e run at all.
 #
 # The script runs the pinned toolchain image of hack/e2e-toolchain (the Go from go.mod and the kind, ko,
 # helm and kubectl versions CI uses) against your Docker socket, so the result does not depend on what

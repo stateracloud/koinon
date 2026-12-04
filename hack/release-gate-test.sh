@@ -19,6 +19,10 @@ gate=$here/release-gate.sh
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
+# touches_go of the gate runs `changes ci` (hack/cmd/changes): built once here, before the stub git below is on
+# the PATH.
+go build -C "$here/.." -o "$tmp/changes" ./hack/cmd/changes
+export CHANGES=$tmp/changes
 
 # git: fetch and merge-base succeed unless GIT_NOT_ANCESTOR is set.
 cat >"$tmp/bin/git" <<'EOF'

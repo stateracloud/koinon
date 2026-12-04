@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command changes decides which CI jobs and whether the kind e2e a change needs. It is the Go form of
-// hack/ci-changes.sh, hack/needs-e2e.sh, hack/ci-skip-heavy.sh and hack/e2e-decide.sh (one
-// subcommand each, the same input, output and exit codes), over the rules reader
-// hack/internal/pathrules. CI runs this tool (ci.yml `changes`, e2e-kind.yml `decide`, and
-// hack/pr-merge.sh and hack/e2e-bisect.sh); local gates still call the bash scripts, and
-// hack/changes-parity-test.sh runs both on the same cases until the scripts are deleted.
+// Command changes decides which CI jobs and whether the kind e2e a change needs, over the rules
+// reader hack/internal/pathrules and the rules in hack/paths.rules. One subcommand each:
 //
 //	changes [--root DIR] ci [base | --stdin | --harnesses-dirs | --chartsmoke-dirs]
 //	changes [--root DIR] e2e [--forced-only] [--stdin] [base]
 //	changes [--root DIR] skip-heavy decide|apply
 //	changes [--root DIR] e2e-decide
 //
-// --root is the checkout whose hack/paths.rules is read (the directory above the bash script's own
-// hack/), default the working directory. HACK_PATHS_RULES replaces the rules file, as for the scripts.
-// Every environment variable of a script means the same here.
+// ci: which CI jobs a change turns on (ci.yml `changes`, hack/pr-merge.sh --admin, hack/release-gate.sh).
+// e2e: does the change need the kind e2e (hack/preflight.sh, hack/pr-merge.sh, hack/e2e-bisect.sh).
+// skip-heavy: does a ci run switch its heavy jobs off (ci.yml `changes`). e2e-decide: does an e2e-kind.yml
+// run need the e2e (its `decide` job). Each function's comment holds its rule.
+//
+// hack/ci-changes.sh is the bash form of `ci`; hack/lane-gates.sh still runs it (and the gate reuse of
+// hack/gate-reuse-lib.sh hashes it) until those local gates move to this tool, and hack/ci-changes-test.sh
+// checks that both give the same answers.
+//
+// --root is the checkout whose hack/paths.rules is read, default the working directory.
+// HACK_PATHS_RULES replaces the rules file.
 package main
 
 import (

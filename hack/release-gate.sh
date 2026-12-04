@@ -273,7 +273,7 @@ for name in "${required[@]}"; do
 		got=$(conclusion_of "$SHA" "$name")
 		where="on $SHA"
 		# A push to main skips the heavy jobs when a merge_group ci run already tested the tree
-		# (hack/ci-skip-heavy.sh); they report `skipped` here. Then that queue build is the evidence, and
+		# (`changes skip-heavy` of hack/cmd/changes); they report `skipped` here. Then that queue build is the evidence, and
 		# it must have passed (or skipped) them. A pull request head is never read for them.
 		if [[ $got == skipped ]]; then
 			got=
@@ -298,14 +298,18 @@ done
 # go-test: skipped on the tagged commit means the merge queue ran it (a merge_group run skips it only for a
 # change with no Go in it). It is checked once more: on the queue build it must have succeeded, or the change
 # must touch nothing the go-* jobs run for. A go-test with no run at all is the business of `go` above.
-# touches_go <base> <head>: exit 0 when base..head is a change the go-* jobs run for (hack/ci-changes.sh
-# go=true), 1 when it is not (documentation, web), 2 when that cannot be told.
+# touches_go <base> <head>: exit 0 when base..head is a change the go-* jobs run for (`changes ci` of the Go
+# tool hack/cmd/changes says go=true), 1 when it is not (documentation, web), 2 when that cannot be told. The
+# tool is CHANGES (a built hack/cmd/changes; the tests) or `go run` of this checkout's (needs the Go toolchain;
+# a build that fails is "cannot be told").
 touches_go() {
 	local changed line
+	local -a changes
 	changed=$(git diff --name-only --no-renames "$1" "$2" 2>/dev/null) || return 2
 	[[ -n $changed ]] || return 2
+	if [[ -n ${CHANGES:-} ]]; then changes=("$CHANGES"); else changes=(go run -C "$here/.." ./hack/cmd/changes); fi
 	# Only go= is read: the directories of the harnesses suite (a `go list`) are not needed.
-	line=$(CI_CHANGES_HARNESSES_DIRS=${CI_CHANGES_HARNESSES_DIRS:-none} "$here/ci-changes.sh" --stdin <<<"$changed" 2>/dev/null | grep -x 'go=.*') || return 2
+	line=$(CI_CHANGES_HARNESSES_DIRS=${CI_CHANGES_HARNESSES_DIRS:-none} "${changes[@]}" --root "$here/.." ci --stdin <<<"$changed" 2>/dev/null | grep -x 'go=.*') || return 2
 	case $line in
 	go=true) return 0 ;;
 	go=false) return 1 ;;
@@ -340,7 +344,7 @@ fi
 # commit. Two things widen that, both fail-closed (#444, ADR 0102):
 #   - A `skipped` quickstart check run is no evidence either way: a queue merge fast-forwards main to the
 #     queue commit, whose merge_group run passed, and the push run then adds a skipped quickstart
-#     (hack/e2e-decide.sh, the push skip). The newest run that is not skipped decides; a failure or a
+#     (`changes e2e-decide` of hack/cmd/changes, the push skip). The newest run that is not skipped decides; a failure or a
 #     cancellation there fails the gate.
 #   - A dispatch with `inputs.commit` (hack/e2e-bisect.sh) tests another commit than the one its check run
 #     attaches to; e2e-kind.yml names that job `quickstart (commit)`, so it never matches `quickstart` here (#453).

@@ -56,7 +56,7 @@ Run `hack/ci-rules-check.sh` to check the rules that a text scan can decide. It 
 **S1. MUST** run a check at the cheapest stage that can prove its promise, and one time per change (L3).
 Why: the same proof twice costs minutes and queue time. GitHub has no "already tested, skip" feature, so the
 rule is carried out by trigger design.
-Check: review of the stage table below; `hack/paths-test.sh` and `hack/ci-skip-heavy-test.sh` test the triggers.
+Check: review of the stage table below; `hack/paths-test.sh` and `hack/changes-skip-heavy-test.sh` test the triggers.
 Source: [Google, Software Engineering at Google, ch. 23](https://abseil.io/resources/swe-book/html/ch23.html) (presubmit
 runs fast, reliable tests; slow ones run after submit); [Rust compiler guide, CI](https://rustc-dev-guide.rust-lang.org/tests/ci.html)
 (the full suite runs on the merge candidate before main moves). Scope: general pattern. In force: now.
@@ -64,7 +64,7 @@ runs fast, reliable tests; slow ones run after submit); [Rust compiler guide, CI
 **S2. MUST** treat the merge queue build as the gate for the cluster e2e. A pull request runs the kind e2e
 only when it has the `e2e` label (ADR 0105 amendment, #572).
 Why: the queue tests main plus the pull request. The pull request's own run is not merge evidence (ADR 0105).
-Check: `hack/e2e-decide-test.sh`, `hack/ci-skip-heavy-test.sh`.
+Check: `hack/changes-e2e-decide-test.sh`, `hack/changes-skip-heavy-test.sh`.
 Source: Koinon decision, ADR 0105 and its 2026-11-11 amendment. Scope: Koinon only. In force: now.
 
 **S3. SHOULD** make a check merge-blocking only after it ran stable at a later stage (nightly or advisory)

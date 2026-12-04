@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Offline tests of hack/ship.sh: temp git repositories with a bare "origin", and `gh`, `gitleaks` and
-# the hack/ helpers (needs-e2e.sh, claim.sh) as stubs. Nothing talks to GitHub.
+# the hack/ helper claim.sh as stubs. Nothing talks to GitHub.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -16,9 +16,8 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/koinon-test.XXXXXX") || exit 1 # explicit templ
 trap '[[ -n ${KEEP_TMP:-} ]] || rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 export PATH="$tmp/bin:$PATH" FAKE_LOG="$tmp/calls.log" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-export GIT_TERMINAL_PROMPT=0 FAKE_NEEDS_RC="$tmp/needs.rc" FAKE_CLAIM_RC="$tmp/claim.rc"
+export GIT_TERMINAL_PROMPT=0 FAKE_CLAIM_RC="$tmp/claim.rc"
 : >"$FAKE_LOG"
-echo 1 >"$FAKE_NEEDS_RC"
 echo 0 >"$FAKE_CLAIM_RC"
 
 cat >"$tmp/bin/gh" <<'SH'
@@ -86,13 +85,6 @@ cp "$repo/docs/adr/0000-template.md" "$seed/docs/adr/"
 adr_text() { # <number> <title>: a valid minimal ADR
 	printf -- '---\nstatus: accepted\ndate: 2026-11-17\narea: engineering-process\ntags: [docs]\n---\n# %s. %s\n\n- Status: Accepted\n- Date: 2026-11-17\n- Area: engineering-process\n- Tags: docs\n\n## Context\n\nx\n' "$1" "$2"
 }
-cat >"$seed/hack/needs-e2e.sh" <<'SH'
-#!/usr/bin/env bash
-echo "needs-e2e $*" >>"$FAKE_LOG"
-rc=$(cat "$FAKE_NEEDS_RC")
-[[ $rc -ne 0 ]] || echo "kind e2e needed; these changed paths matter:"
-exit "$rc"
-SH
 cat >"$seed/hack/claim.sh" <<'SH'
 #!/usr/bin/env bash
 echo "claim $*" >>"$FAKE_LOG"
@@ -130,7 +122,7 @@ printf '#!/bin/sh\nexit 1\n' >"$tmp/failbin/mktemp"
 chmod +x "$tmp/failbin/mktemp"
 mktemp_fail_rc=0
 (cd "$guard" && PATH="$tmp/failbin:$PATH" && w=$(newwork)) >/dev/null 2>&1 || mktemp_fail_rc=$?
-reset_state() { : >"$FAKE_LOG"; unset FAKE_HEAD FAKE_HEAD_FAIL FAKE_GH_FAIL FAKE_PRMERGE_RC FAKE_PR_URL FAKE_PR_JSON FAKE_CR_JSON FAKE_COMMENT_RC FAKE_PR_CREATE_URL FAKE_PR_DRAFT FAKE_GITLEAKS_RC KOINON_ALLOWED_IDENTITIES KOINON_COMMIT_FOOTER || true; echo 1 >"$FAKE_NEEDS_RC"; echo 0 >"$FAKE_CLAIM_RC"; }
+reset_state() { : >"$FAKE_LOG"; unset FAKE_HEAD FAKE_HEAD_FAIL FAKE_GH_FAIL FAKE_PRMERGE_RC FAKE_PR_URL FAKE_PR_JSON FAKE_CR_JSON FAKE_COMMENT_RC FAKE_PR_CREATE_URL FAKE_PR_DRAFT FAKE_GITLEAKS_RC KOINON_ALLOWED_IDENTITIES KOINON_COMMIT_FOOTER || true; echo 0 >"$FAKE_CLAIM_RC"; }
 
 fail=0
 pass=0
@@ -386,17 +378,15 @@ git --git-dir="$tmp/origin.git" update-ref -d refs/heads/feat/1-x
 reset_state
 w=$(newwork); cd "$w"
 echo e >e.txt
-echo 0 >"$FAKE_NEEDS_RC"
 export FAKE_PR_URL=https://example.invalid/o/r/pull/123
 rc=$(run "$tmp/o11" -m "feat: e" --pr-title "t" --pr-body "$tmp/body.md" --ready --auto-merge)
 check "needs e2e: auto-merge is allowed, exit 0" eq "$rc" 0
 check "no e2e refusal text" hasnt 'needs the kind e2e' "$tmp/o11"
-check "needs-e2e.sh is not consulted" hasnt 'needs-e2e' "$FAKE_LOG"
+check "ship.sh does not ask the e2e rule" hasnt 'cmd/changes' "$ship"
 check "pr-merge.sh for an e2e-relevant change" has '^pr-merge 123$' "$FAKE_LOG"
 check "no direct gh pr merge" hasnt 'gh pr merge' "$FAKE_LOG"
 git --git-dir="$tmp/origin.git" update-ref -d refs/heads/feat/1-x
 reset_state
-echo 1 >"$FAKE_NEEDS_RC"
 echo e2 >e2.txt
 rc=$(run "$tmp/o11b" -m "feat: e2" --pr-title "t" --pr-body "$tmp/body.md" --auto-merge)
 check "e2e not needed: exit 0" eq "$rc" 0

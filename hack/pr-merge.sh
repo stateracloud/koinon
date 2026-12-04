@@ -305,7 +305,7 @@ if [ $((admin + glass)) != 0 ]; then
     echo "pr-merge: BREAK GLASS: merging PR $pr without the queue (approved at $approved): $reason" >&2
   else
     # --admin skips the queue's quickstart, so it stays fail-closed for the e2e: when the BASE's e2e rule (`changes
-    # e2e` of hack/cmd/changes, the Go form of hack/needs-e2e.sh) says this change needs it (or cannot say), the head
+    # e2e` of hack/cmd/changes) says this change needs it (or cannot say), the head
     # needs a `quickstart` success of its own (exit 10).
     # The base's tool and rules, not this checkout's (it can be stale or the PR's own worktree): base_changes extracts
     # go.mod, go.sum and hack/ of origin/<base> to a directory of its own and builds hack/cmd/changes there, once;
@@ -345,7 +345,7 @@ if [ $((admin + glass)) != 0 ]; then
     # (the job runs on the queue commit and on pushes to main, and ci.yml has no workflow_dispatch trigger to run it
     # for a branch). A `.github/**` pull request cannot use the queue (code-owner approval, ADR 0105 decision 6), so
     # the guard must not hold a change of the CI plumbing itself (ci.yml and the code that decides what it runs):
-    # that would deadlock every ci.yml change. It asks the BASE's `changes ci` (the Go form of hack/ci-changes.sh) with
+    # that would deadlock every ci.yml change. It asks the BASE's `changes ci` (hack/cmd/changes) with
     # CI_CHANGES_IGNORE_PLUMBING=1, which drops the `everything ci` rule and decides on the real harness inputs only
     # (the `job harnesses` rule, the suite's build graph, Makefile, go.mod, go.sum). When those changed, the head needs a
     # real (not skipped) success, and there is none to get: the change must be split (exit 10).

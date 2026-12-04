@@ -29,6 +29,7 @@ stub() { # <name> <body>: a stub that logs its call (with KUBECONFIG) and then r
 	chmod +x "$tmp/bin/$1"
 }
 stub go 'case "$1 $2" in
+"run ./hack/cmd/changes") rc=${FAKE_NEEDS_RC:-1}; [[ $rc -ne 0 ]] || echo "kind e2e needed"; exit "$rc" ;; # the e2e rule
 "mod tidy") [[ -z ${FAKE_TIDY_CHANGE:-} ]] || echo "// changed" >>go.mod ;;
 "list ./...") echo example.com/m/a; echo example.com/m/test/harnesses ;;
 "list -f") echo "$PWD"; echo "$PWD/internal/foo"; echo "$PWD/test/harnesses" ;; # go list -f {{.Dir}} ./...: absolute directories
@@ -64,7 +65,6 @@ for s in migrate-lint adr-lint adr-lint-test doc-meta-lint doc-meta-lint-test ch
 done
 # The Go gate runs hack/go-test.sh (and its verdict, old issue 507), not bare go test.
 printf '#!/usr/bin/env bash\necho "go-test.sh $* [KUBECONFIG=${KUBECONFIG:-}]" >>"$FAKE_LOG"\ncase ${FAKE_GO_TEST_RC:-0} in 0) ;; 3) echo "go-test verdict: INCOMPLETE (missing docker): 1 passed, 0 partly skipped, 0 failed, 0 not run, 1 skipped (of 2 suites)" ;; *) echo "--- FAIL: TestX" ;; esac\nexit "${FAKE_GO_TEST_RC:-0}"\n' >"$seed/hack/go-test.sh"
-printf '#!/usr/bin/env bash\necho "needs-e2e.sh $*" >>"$FAKE_LOG"\nrc=${FAKE_NEEDS_RC:-1}\n[[ $rc -ne 0 ]] || echo "kind e2e needed"\nexit "$rc"\n' >"$seed/hack/needs-e2e.sh"
 cp "$repo/hack/golangci-lint.sh" "$seed/hack/golangci-lint.sh" # the real wrapper; it execs the golangci-lint stub
 cp "$repo/hack/buf-breaking-against.sh" "$seed/hack/buf-breaking-against.sh" # real helper (#542); needs only git
 # The gate `proto` runs hack/buf.sh (#1198); in the fixture it forwards to the logging `buf` stub, as the real one forwards to the pinned tool.
@@ -246,6 +246,7 @@ check "logs are kept" compgen -G "$TMPDIR/koinon-preflight/*/go.log"
 : >"$FAKE_LOG"
 FAKE_NEEDS_RC=0 pf "$tmp/r1b" --only e2e >/dev/null
 check "e2e needed is printed" has '^e2e info needed' "$tmp/r1b"
+check "the e2e gate asks the Go tool's e2e rule against the base" has '^go run ./hack/cmd/changes e2e origin/main ' "$FAKE_LOG"
 check "e2e needed does not fail" eq "$(FAKE_NEEDS_RC=0 pf "$tmp/r1c" --only e2e)" 0
 
 # 3. fallback when golangci-lint is not installed: gofumpt + vet

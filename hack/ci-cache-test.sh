@@ -25,7 +25,7 @@ hasnt() { ! grep -Eq -- "$2" <<<"$1"; }
 warm=$(job_body "$wf" warm-caches)
 check "warm-caches exists" test -n "$warm"
 check "warm-caches runs on pushes to main only" has "$warm" "if: github.event_name == 'push' && github.ref == 'refs/heads/main'"
-check "warm-caches does not wait for changes (never skipped by ci-skip-heavy)" hasnt "$warm" 'needs:'
+check "warm-caches does not wait for changes (never skipped by changes skip-heavy)" hasnt "$warm" 'needs:'
 check "warm-caches looks up with lookup-only" has "$warm" 'lookup-only: true'
 warmweb=$(job_body "$wf" warm-caches-web)
 action=$repo/.github/actions/setup-go-cache/action.yml

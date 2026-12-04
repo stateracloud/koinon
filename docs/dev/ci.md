@@ -191,7 +191,7 @@ rule or the text match on a URL regresses.
 Every PR: unit and package tests, the smoke test and the scenarios (`make test` and CI). The kind
 e2e (`test/e2e`, ~12-15 min) runs on a PR only when the PR carries the `e2e` label (advisory; ADR 0105
 amendment, issue #572), fork PRs included once a maintainer adds the label. The merge queue applies
-the e2e rule (`hack/cmd/changes e2e`, the Go form of `hack/needs-e2e.sh`) to every entry and is the only e2e proof. A PR without the label does not run it. It also runs batched on main (each push that changed something
+the e2e rule (`e2e` of `hack/cmd/changes`) to every entry and is the only e2e proof. A PR without the label does not run it. It also runs batched on main (each push that changed something
 e2e-relevant, one running and the newest pending) and nightly, always, to catch drift no commit
 explains. To start a run by hand, use `hack/e2e-dispatch.sh --ref <branch or tag> [--suite go|web|drill] [--backup-restore]`:
 it dispatches, finds the new run on that ref and prints `run=<id> url=<url>` (issue 1488). Do not chain `gh workflow run`, a
@@ -386,8 +386,8 @@ from the live source into the released target, after the checks above, and compa
 `hack/e2e-commands-check.sh` requires every block of `backup-restore.e1` to be run by `backup-restore.sh` or by the drill.
 The CloudNativePG backup restore is not covered yet: the chart configures no CNPG backup (ADR 0076 decision 9).
 
-For a risky PR, `hack/needs-e2e.sh` says whether your change touches what only a full install
-observes (the rule is the `e2e-*` lines of `hack/paths.rules`, applied by that script). The merge
+For a risky PR, `go run ./hack/cmd/changes e2e` says whether your change touches what only a full install
+observes (the rule is the `e2e-*` lines of `hack/paths.rules`, applied by that tool). The merge
 queue's `quickstart` on the queue commit (main plus the PR) is the only e2e proof that counts
 (ADR 0105); a pull request runs the quickstart only with the `e2e` label (#572), as advisory feedback, and a
 green one is not merge evidence. The `e2e` label is also for a change the rule thinks irrelevant but you want
@@ -429,7 +429,7 @@ migrate Job lacked) passed every package test and failed only in a full install.
 
 `hack/lane-gates.sh [<base>]` (base defaults to `origin/main`) runs the gates your change touches and
 blocks until it has a verdict: the gates of `hack/preflight.sh` that the diff selects, plus the heavy
-CI jobs `hack/ci-changes.sh` turns on for it (`chartsmoke`, `harnesses`, `escape`, each from its
+CI jobs `hack/ci-changes.sh` (the bash form of `changes ci`) turns on for it (`chartsmoke`, `harnesses`, `escape`, each from its
 `lane` line in `hack/paths.rules`; the e2e is not part of it, see [testing layers](#testing-layers)). It needs Docker for the container gates and nothing
 else: no lab, no external-run status. It prints one line per gate,
 
@@ -583,10 +583,10 @@ Binaries that tests build themselves (the chart smoke images) do not get the tag
 ## What `ci` runs when
 
 Actions minutes are a limited, shared resource; the `changes` job decides with the Go tool
-`hack/cmd/changes` (`skip-heavy` and `ci`, see "Go port" below). The header of `hack/ci-skip-heavy.sh` and
-`hack/ci-skip-heavy-test.sh` are the rule. The heavy jobs are the ones the `changes` job gates:
+`hack/cmd/changes` (`skip-heavy` and `ci`, see "Go port" below). The comment of `skipHeavy` in
+`hack/cmd/changes/skipheavy.go` and `hack/changes-skip-heavy-test.sh` are the rule. The heavy jobs are the ones the `changes` job gates:
 `go` (go-tidy, go-vuln, go-lint, go-test, go-race-serial, go-race-parallel; `go vet` is part of golangci-lint's `standard` set), `web` (web-lint, web-test, web-e2e),
-`generated code`, `chart`, `chart smoke` (its shards run in the merge queue and on main, not on a pull request; a pull request that changes `.github/**` keeps the run on its head, because it can merge with `--admin` and skip the queue, ADR 0105 decision 6; the `github_pr` output of `changes` detects it and fails closed), `escape (admission)`, `opencode plugin` (path rule `opencodeplugin`), `go-changes-parity` (path rule `parity`, part of `go`) and `harnesses` (not on a pull request, #572), plus
+`generated code`, `chart`, `chart smoke` (its shards run in the merge queue and on main, not on a pull request; a pull request that changes `.github/**` keeps the run on its head, because it can merge with `--admin` and skip the queue, ADR 0105 decision 6; the `github_pr` output of `changes` detects it and fails closed), `escape (admission)`, `opencode plugin` (path rule `opencodeplugin`) and `harnesses` (not on a pull request, #572), plus
 `lint-shell` and `scripts` (path rules `shell` and `scripts`) and go-tidy and go-lint (path rule `tidy`: Go files,
 `go.mod`, `go.sum`, the lint config) and `go-vuln` (path rule `vuln`: `go.mod`, `go.sum`; see below). `changes` and
 `quick checks` (proto, migrations, adr-lint, claim-tests, the Conventional Commits subject check, the commit identity and sign-off check (`hack/git-identity-check.sh`: author and committer in `hack/git-identities.allowed`, read from the pull request's base commit so a pull request cannot widen its own list; the pull request that first adds the file is checked against its own copy; `KOINON_ALLOWED_IDENTITIES` is ignored in CI; koinon#320; and `Signed-off-by: <author>` on every non-merge commit, ADR 0026, #682) and the dependency age steps in one job,
@@ -600,11 +600,11 @@ success, so every required check still reports.
 
 One source, `hack/paths.rules`. Which paths turn on which job or gate is data, in one file, `hack/paths.rules`, read through
 `hack/internal/pathrules` by `hack/cmd/changes` (CI: the `changes` outputs, the kind e2e decision and the
-`--admin` guards of `hack/pr-merge.sh`), and through `hack/paths-lib.sh` by `hack/ci-changes.sh` and
-`hack/needs-e2e.sh` (the same answers, see "Go port" below), `hack/preflight.sh` (which gates run, and the `scripts` gate) and `hack/lane-gates.sh` (the
+`--admin` guards of `hack/pr-merge.sh`, the go-test check of `hack/release-gate.sh`), and through
+`hack/paths-lib.sh` by `hack/ci-changes.sh` (the same answers as `changes ci`, see "Go port" below), `hack/preflight.sh` (which gates run, and the `scripts` gate) and `hack/lane-gates.sh` (the
 `lane` lines: which local gate stands for a CI job). The file's header defines the kinds of line;
-the comment above each rule says why it exists. `hack/ci-changes.sh` adds the `go list` build
-graphs of the harnesses and chartsmoke suites; `hack/needs-e2e.sh` adds the binaries' build graph. Change a rule in
+the comment above each rule says why it exists. `changes ci` adds the `go list` build
+graphs of the harnesses and chartsmoke suites; `changes e2e` adds the binaries' build graph. Change a rule in
 that file and nowhere else.
 
 - **Fail closed.** `job go .` matches every path; `except go` names what cannot affect the Go jobs
@@ -623,7 +623,7 @@ that file and nowhere else.
 - **govulncheck (`go-vuln`, #579 part 2).** A pull request that changes `go.mod` or `go.sum` (rule `job vuln`),
   the check itself (`hack/govulncheck.sh`, `govulncheck.yml`, `hack/versions.env`) or an `everything` path
   (`ci.yml`, the Makefile, the setup-go-cache action, `hack/paths.rules`, `hack/paths-lib.sh`) runs
-  `hack/govulncheck.sh`, and so does a push to main, except one whose heavy jobs are switched off because a queue run already tested the same tree (`hack/ci-skip-heavy.sh`; then `go-vuln` is skipped with the rest); any other pull request skips the job. The nested modules
+  `hack/govulncheck.sh`, and so does a push to main, except one whose heavy jobs are switched off because a queue run already tested the same tree (`changes skip-heavy`; then `go-vuln` is skipped with the rest); any other pull request skips the job. The nested modules
   under `hack/spike/` are not scanned. The rule does not see new reachability from a code change (a `.go` change
   that starts to call a vulnerable symbol of a module already required, or of the standard library) nor a new advisory:
   the nightly run catches those, up to one day later. It is a part of the
@@ -645,10 +645,10 @@ that file and nowhere else.
   (`FUZZTIME`). The targets are found by name, so a new `FuzzX` in one of them joins without a CI change. A
   failing input is uploaded as `fuzz-inputs`; commit it under the package's `testdata/fuzz/` with the fix,
   so it runs as a seed in every `go-test` run. The preflight gate `fuzz` runs the same script.
-- **Everything.** `ci.yml`, `ci-changes.sh`, `ci-skip-heavy.sh`, `hack/cmd/changes/`, the rules and
+- **Everything.** `ci.yml`, `hack/cmd/changes/`, `ci-changes.sh`, the rules and
   their readers (`hack/paths-lib.sh`, `hack/internal/pathrules/`), the Makefile, `go.mod` and `go.sum` turn every job on.
 - **Chart smoke.** The suite renders the chart and builds each `cmd/koinon-*` with `go build` and no
-  tags. `hack/ci-changes.sh` derives the Go packages those commands and the suite import (`go list`,
+  tags. `changes ci` derives the Go packages those commands and the suite import (`go list`,
   like harnesses). The seed in `hack/paths.rules` covers what the graph cannot name: `charts/`,
   `hack/versions.env`, `test/chartsmoke/` and `go.mod`/`go.sum`. `web/` without Go files and
   `api/proto/` (output under `internal/gen`; `generate` fails on a stale one) never reach a binary.
@@ -665,24 +665,24 @@ that file and nowhere else.
   step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line;
   `hack/paths-test.sh` fails when a `run: hack/...` step of `ci.yml` is in neither list.
 - **Tests.** `hack/paths-test.sh` (reader, jobs against `ci.yml`, example change sets through
-  `ci-changes.sh` and `needs-e2e.sh`), `hack/ci-changes-test.sh` (table and the inputs derived from
-  the Makefile and generator configs), `hack/needs-e2e-test.sh` (fixtures, the `ko build` line of
-  `run.sh`). There is no test that compares two copies of a pattern because there is one.
-- **Go port.** `hack/internal/pathrules` (the reader and the decisions) and `hack/cmd/changes` (one
-  subcommand for each of `ci-changes.sh` (`ci`), `needs-e2e.sh` (`e2e`), `ci-skip-heavy.sh` (`skip-heavy`)
-  and `e2e-decide.sh` (`e2e-decide`)) give the same answers as the scripts, and CI runs them: the `changes`
+  `changes ci`, `ci-changes.sh` and `changes e2e`), `hack/ci-changes-test.sh` (table and the inputs derived from
+  the Makefile and generator configs, each call with `ci-changes.sh` and `changes ci`, which must agree),
+  `hack/changes-e2e-test.sh` (fixtures, the `ko build` line of `run.sh`, the decide step of `e2e-kind.yml`),
+  `hack/changes-skip-heavy-test.sh` and `hack/changes-e2e-decide-test.sh`, and the Go tests of
+  `hack/cmd/changes` and `hack/internal/pathrules`. There is no test that compares two copies of a pattern
+  because there is one.
+- **Go port.** `hack/internal/pathrules` (the reader and the decisions) and `hack/cmd/changes` (the
+  subcommands `ci`, `e2e`, `skip-heavy` and `e2e-decide`) decide what runs: the `changes`
   job of `ci.yml` builds the tool and runs `skip-heavy decide`, `ci` and `skip-heavy apply`; the `decide`
   job of `e2e-kind.yml` runs `e2e-decide`; `hack/pr-merge.sh --admin` runs `e2e` and `ci`;
-  `hack/e2e-bisect.sh` runs `e2e`. The `decide` job and `pr-merge.sh` build the tool from the BASE
+  `hack/e2e-bisect.sh` and the `e2e` gate of `hack/preflight.sh` run `e2e`; `hack/release-gate.sh` runs `ci`. The `decide` job and `pr-merge.sh` build the tool from the BASE
   branch's tree (`git archive <base> go.mod go.sum hack`, built in a directory of its own, `--root` on
   that directory), so a pull request cannot change the rule that decides whether it is tested; the
-  changed files and the `go list` build graph come from the checkout. The bash scripts stay until the
-  Go path has run in CI for a while; `hack/preflight.sh`, `hack/lane-gates.sh`, `hack/release-gate.sh`
-  and `hack/gate-reuse-lib.sh` still use them. `hack/changes-parity-test.sh` runs the bash tests above
-  with both and compares every call; the `go-changes-parity` job (a part of the `go` gate, path rule `job parity`:
-  the Go tool, its reader, the rules, the five scripts and their tests) runs it until the scripts are deleted; with
-  `--record` it writes the cases of the Go table test (`hack/cmd/changes/testdata/`) from the bash
-  answers.
+  changed files and the `go list` build graph come from the checkout. Of the bash scripts only
+  `hack/ci-changes.sh` (with `hack/paths-lib.sh`) is left: `hack/lane-gates.sh` runs it and
+  `hack/gate-reuse-lib.sh` hashes it, until those local gates move to the Go tool; `hack/ci-changes-test.sh`
+  and `hack/paths-test.sh` fail when it and `changes ci` disagree. The cases of the Go table test
+  (`hack/cmd/changes/testdata/`) are the bash scripts' answers, recorded before the scripts were deleted.
 
 Prior art: `dorny/paths-filter` keeps all filters in one YAML file that a job reads; Bazel and Nx
 derive "affected" from the build graph instead of lists; we take both: one data file for the rules,
@@ -704,7 +704,7 @@ merged (`pr-merge.sh` and `pr-wait.sh --checks` exit 5), and marking it ready fi
 runs everything on the same head. But between `gh pr ready` and that run's first check the draft run is the
 only `ci` run on the head, and it would be the newest. So the run is named `ci (draft)` (ci.yml `run-name`)
 when `github.event.pull_request.draft` is true (event payload, old issue 676), else `ci`, and
-`hack/ci-skip-heavy.sh` decides from that same flag (`PR_DRAFT`). A gate that must ignore draft runs drops the
+`changes skip-heavy` decides from that same flag (`PR_DRAFT`). A gate that must ignore draft runs drops the
 runs whose `display_title` (`displayTitle` in `gh run list --json`) is `ci (draft)`; the run `name` stays `ci`
 for every run, so never filter on it. `pr-wait.sh` (and `pr-merge.sh`, which calls it) does exactly that
 (#218, via `hack/lib/pr-verdict.sh`, "One verdict per workflow run"): no time window, and until the ready run
@@ -739,7 +739,7 @@ Tests: `hack/ci-concurrency-test.sh`, `hack/ci-supersede-test.sh`, `hack/ship-te
 ### Push to main (old issue 595)
 
 Everything runs, except when a successful `merge_group` `ci` run (the merge queue's build) tested a commit with
-the pushed commit's tree (`hack/ci-skip-heavy.sh decide_push` lists the last 30 queue runs and compares trees).
+the pushed commit's tree (`changes skip-heavy decide` lists the last 30 queue runs and compares trees).
 Then the heavy jobs are skipped: the queue already ran the whole suite on exactly these files. `harnesses`
 (required, and `harness-publish` ships what it tested) must also have passed on that queue commit unless nothing
 it builds from changed. On such a push `go`, `web`, `scripts` and `lint-shell` report skipped (old issue 594, #572).
@@ -753,7 +753,7 @@ build (the `merge_group` `ci` run on the tagged commit's tree), never from the P
 
 A pull request can read its own caches and the default branch's, never another pull request's, so a
 cache only helps a pull request if main saved it. Main owns them all: the `warm-caches` jobs (`warm-caches`, `warm-caches-web`, `warm-caches-opencode-plugins`) run on
-every push to main and is never skipped (`hack/ci-skip-heavy.sh` switches the heavy jobs off on a
+every push to main and is never skipped (`changes skip-heavy` switches the heavy jobs off on a
 push whose tree the merge queue already tested, which used to leave main without fresh
 entries). For each cache it does a `lookup-only` restore (no download) and, on a miss, the cheapest
 work that fills it, then saves:
@@ -1127,7 +1127,7 @@ The only merge method is a merge commit, and the merge queue is the single route
 is the only e2e proof. `--jump` enqueues at the front (GraphQL `enqueuePullRequest`, pinned to the
 head oid). `--break-glass "<reason>" --approved-at <time>` is for an emergency the owner approved: it
 merges with `--admin`, and opens a `break-glass` issue with the reason.
-`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `hack/ship.sh --e2e` or `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `ci-changes.sh`, `ci-skip-heavy.sh`, `paths.rules`, `paths-lib.sh`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue. `hack/ship.sh
+`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `hack/ship.sh --e2e` or `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `ci-changes.sh`, `paths.rules`, `paths-lib.sh`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue. `hack/ship.sh
 --auto-merge` no longer refuses an e2e-relevant change: the queue runs the e2e. There is no claim step:
 the push to main releases the claim (`claims.yml` runs `release-merged`, ADR 0104). The route guard
 (`.github/workflows/route-guard.yml`) opens an issue for a main commit with no queue build
@@ -1186,10 +1186,10 @@ maintainer's session through `gh api` (backup, diff), never from a pull request.
 
 What a `merge_group` build runs (event `checks_requested`, no pull request in the payload):
 
-- `ci`: `hack/ci-skip-heavy.sh decide` never skips on `merge_group` (`skip=false`), because the queue commit
-  is a tree no check has seen; `ci-changes.sh` path-filters against `merge_group.base_sha` like a ready pull
+- `ci`: `changes skip-heavy decide` never skips on `merge_group` (`skip=false`), because the queue commit
+  is a tree no check has seen; `changes ci` path-filters against `merge_group.base_sha` like a ready pull
   request, so a job whose files the entry does not touch still reports green without running. `changes`
-  (`ci-changes.sh`), the proto `buf breaking` step and `migrate-lint`
+  (`changes ci`), the proto `buf breaking` step and `migrate-lint`
   compare against `github.event.merge_group.base_sha` (ADR 0094 decision 4), so a baseline or a
   `hack/migrate-patch-line` change that landed on main while the entry waited is checked against the main
   the entry lands on. The concurrency group is the queue commit (`ci-mq-<sha>`), so queue builds never

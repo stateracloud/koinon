@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# The path rules of Koinon's CI and local gates: ONE source. Read by hack/paths-lib.sh and, through
-# it, by hack/ci-changes.sh (which CI jobs a change turns on), hack/needs-e2e.sh (the kind e2e),
+# The path rules of Koinon's CI and local gates: ONE source. Read by the Go tool hack/cmd/changes
+# (through hack/internal/pathrules: which CI jobs a change turns on, and the kind e2e) and by
+# hack/paths-lib.sh and, through it, by hack/ci-changes.sh (the bash form of `changes ci`),
 # hack/preflight.sh (which local gates run) and hack/lane-gates.sh (which local gate stands for a CI
 # job). No script keeps a private copy of a pattern. Why each rule exists: docs/dev/ci.md#path-rules.
 #
@@ -30,7 +31,7 @@
 #                        another gate, or not runnable on a Mac); hack/paths-test.sh fails when a
 #                        step of ci.yml is in neither list
 #   e2e-binary -  <pkg>  a command test/e2e/run.sh builds and loads into kind
-#   e2e-needed -  <re>   needs the kind e2e (hack/needs-e2e.sh)
+#   e2e-needed -  <re>   needs the kind e2e (`changes e2e`)
 #   e2e-forced -  <re>   needs the kind e2e, even if e2e-ignored matches (the e2e's own files)
 #   e2e-ignored - <re>   does not need it, unless forced or in a binary's build graph
 #
@@ -40,11 +41,12 @@
 
 # --- Changes that run everything: CI itself, the Makefile, the Go module, and these rules ---------
 # `everything ci` is CI plumbing: the workflow and the code that decides what it runs (the Go tool hack/cmd/changes
-# with its rules reader hack/internal/pathrules, which ci.yml runs, and the bash scripts it replaces). `everything -` is the
-# build inputs. Both turn everything on; hack/pr-merge.sh --admin asks hack/ci-changes.sh to ignore the plumbing
+# with its rules reader hack/internal/pathrules, which ci.yml runs, and the bash form of its `ci` command that the
+# local gates still run, hack/ci-changes.sh with hack/paths-lib.sh). `everything -` is the
+# build inputs. Both turn everything on; hack/pr-merge.sh --admin asks `changes ci` to ignore the plumbing
 # rule (CI_CHANGES_IGNORE_PLUMBING=1) when it decides whether `harnesses` is owed, because a plumbing change by itself
 # cannot get a branch `harnesses` run and `--admin` is the only route of a `.github/**` pull request.
-everything ci ^(\.github/workflows/ci\.yml|\.github/actions/setup-go-cache/action\.yml|hack/ci-changes\.sh|hack/ci-skip-heavy\.sh|hack/paths\.rules|hack/paths-lib\.sh|hack/cmd/changes/.*|hack/internal/pathrules/.*)$
+everything ci ^(\.github/workflows/ci\.yml|\.github/actions/setup-go-cache/action\.yml|hack/ci-changes\.sh|hack/paths\.rules|hack/paths-lib\.sh|hack/cmd/changes/.*|hack/internal/pathrules/.*)$
 everything - ^(Makefile|go\.mod|go\.sum)$
 
 # --- go: go-tidy, go-lint, go-test (Postgres), go-race --------------------------------------------
@@ -127,7 +129,7 @@ job shell ^hack/versions(-env\.sh|\.env)$
 # --- scripts: the `scripts` CI job and the preflight gate of that name (#572) -------------------------
 # The job runs about 65 script tests and static checks. They read the tracked shell scripts,
 # workflows, Dockerfiles, Go sources (mktemp, audit and bash5 lints, the `go list` graphs of
-# needs-e2e), web/package.json and the lockfile (e2e-docker-test), the harnesses, test/e2e and
+# the e2e rule), web/package.json and the lockfile (e2e-docker-test), the harnesses, test/e2e and
 # CONTRIBUTING.md (versions-check), docs/dev/ci.md (ci-cache-test) and the ADR template and metadata lists (ship-test), measured
 # 2026-11-11 by deleting each directory and running the job's steps. So the job fails closed like
 # `job go`: it runs for every path except the ones below. The one check that reads every file of the
@@ -171,7 +173,7 @@ job chart ^(charts/|hack/chart-check\.sh|hack/chart-check\.d/|hack/chartlint/|ha
 # --- chartsmoke: the chart's Jobs and Deployments run as containers (up to 35 minutes) ------------
 # The suite renders the chart and builds each cmd/koinon-* binary with `go build ./cmd/<name>` and
 # no build tags (test/chartsmoke/images_test.go). Go packages those commands and the suite import
-# (and files they embed) are derived by hack/ci-changes.sh (`go list`, like harnesses). This seed
+# (and files they embed) are derived by `changes ci` (`go list`, like harnesses). This seed
 # covers what the graph cannot name: the chart itself, hack/versions.env (tool pins the job and
 # the suite's helpers read), the suite's own tree, and go.mod/go.sum.
 job chartsmoke ^(charts/|test/chartsmoke/|hack/versions\.env$|go\.(mod|sum))
@@ -188,7 +190,7 @@ except chartsmoke ^(cmd|internal|connectors|api|pricing|web)/.*_test\.go$
 # The reconciler-side cases need kind or the lab (#66), so their packages are not triggers.
 job escape ^(charts/|test/escape/|internal/testing/testenv/)
 
-# --- harnesses: the suite's Go imports are added by hack/ci-changes.sh (go list graph) ----------------
+# --- harnesses: the suite's Go imports are added by `changes ci` (go list graph) ----------------------
 job harnesses ^(harnesses/|internal/(agentd|harness|acp)/|test/harnesses/|hack/harness-tag\.sh|hack/harness-apt-base[^/]*\.sh|hack/release-harness\.sh|templates/)
 
 # --- opencodeplugin: tsc and node --test of Koinon's OpenCode plugins' CI-only dev project ----------
@@ -197,12 +199,6 @@ job harnesses ^(harnesses/|internal/(agentd|harness|acp)/|test/harnesses/|hack/h
 # one is the fast, Docker-free type-check and unit-test pass. The Dockerfile is a trigger too: the job
 # checks that the types pin equals the image's OpenCode pin, so a re-pin type-checks against new types.
 job opencodeplugin ^harnesses/opencode/(plugins/|Dockerfile$)
-
-# --- parity: go-changes-parity, the Go change detection against the bash scripts it replaces ----------
-# hack/changes-parity-test.sh runs the change detection tests with both and compares every call. It reads
-# the Go tool, its rules reader, the rules, the five bash scripts and the tests it runs; the `everything` rules
-# (ci.yml, go.mod, ...) turn it on too. Remove with the bash scripts.
-job parity ^(hack/cmd/changes/|hack/internal/pathrules/|hack/paths\.rules$|hack/(ci-changes|needs-e2e|ci-skip-heavy|e2e-decide|paths-lib|paths|changes-parity)(-test)?\.sh$)
 
 # --- local gates of the CI jobs (hack/lane-gates.sh) -------------------------------------------------
 # A job without a lane line has no local gate and is reported as not run.
@@ -220,7 +216,6 @@ lane vuln - preflight
 lane fuzz - preflight
 lane shell - preflight
 lane scripts - preflight
-lane parity go test-changes-parity
 
 # --- preflight gates that have no CI job of their own ------------------------------------------------
 # (go, generate, chart, web, tidy and scripts use the `job` rules above, so preflight and CI agree.)
@@ -282,7 +277,7 @@ script-check - inputs=guard hack/old-issue-refs-lint.sh
 script-check - inputs=guard hack/agentsmd-lint.sh
 script-check - inputs=guard hack/golangci-lint-test.sh
 script-check - inputs=hack/adr-lint.sh,hack/gate-reuse-lib.sh,hack/paths-lib.sh,hack/paths.rules,hack/preflight-stop-test.sh,hack/preflight.sh,hack/versions.env hack/preflight-stop-test.sh
-script-check - inputs=hack/e2e-decide-test.sh,hack/e2e-decide.sh hack/e2e-decide-test.sh
+script-check - inputs=hack/changes-e2e-decide-test.sh,hack/cmd/changes/ hack/changes-e2e-decide-test.sh
 script-check - inputs=hack/kind-registry-test.sh,test/drill/run.sh,test/e2e/kind/images.sh,test/e2e/kind/registry.sh,test/e2e/run.sh hack/kind-registry-test.sh
 script-check - inputs=hack/drill-issue-test.sh,hack/drill-issue.sh hack/drill-issue-test.sh
 script-check - inputs=hack/drill-sweep-test.sh,test/drill/sweep.sh hack/drill-sweep-test.sh
@@ -315,14 +310,14 @@ script-check - inputs=.github/,docs/,hack/ci-required.txt,hack/ci-rules-check-te
 script-check - inputs=guard hack/ci-rules-check.sh
 script-check - inputs=guard hack/e2e-commands-check.sh
 script-check - inputs=hack/chart-check-test.sh,hack/chart-check.d/,hack/chart-check.sh,hack/chart-check.d/ hack/chart-check-test.sh
-script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/govulncheck.yml,docs/design.md,docs/dev/ci.md,docs/maintainers/agent-workflow.md,hack/,hack/ci-changes.sh,hack/go-fuzz.sh,hack/go-test.sh,hack/govulncheck-test.sh,hack/govulncheck.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/needs-e2e.sh,hack/paths-lib.sh,hack/paths-test.sh,hack/paths.rules,hack/ship.sh,hack/versions.env,internal/leakguard/taint.go,internal/mcpguard/result.go,internal/mcpsanitize/mcpsanitize_test.go,internal/tracing/scrub/jsonscrub.go,Makefile,test/e2e/run.sh,web/ hack/paths-test.sh
+script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/govulncheck.yml,docs/design.md,docs/dev/ci.md,docs/maintainers/agent-workflow.md,hack/,hack/ci-changes.sh,hack/go-fuzz.sh,hack/go-test.sh,hack/govulncheck-test.sh,hack/govulncheck.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/cmd/changes/,hack/internal/pathrules/,hack/paths-lib.sh,hack/paths-test.sh,hack/paths.rules,hack/ship.sh,hack/versions.env,internal/leakguard/taint.go,internal/mcpguard/result.go,internal/mcpsanitize/mcpsanitize_test.go,internal/tracing/scrub/jsonscrub.go,Makefile,test/e2e/run.sh,web/ hack/paths-test.sh
 script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/release.yml,hack/ci-required.txt,hack/README.md,hack/runner-lint-test.sh,hack/runner-lint.sh hack/runner-lint-test.sh
 script-check - inputs=.github/,.github/workflows/,docs/dev/ci.md,hack/ci-required.txt,hack/runner-lint.sh hack/runner-lint.sh
 script-check - inputs=hack/go-test-host-test.sh,hack/go-test-host.sh,hack/go-test.sh,hack/lane-gates.sh,internal/project/ hack/go-test-host-test.sh
 script-check - inputs=hack/apt-retries-test.sh,hack/ci-playwright-image-test.sh,hack/playwright-image.env,hack/playwright-image.sh,hack/e2e-toolchain/web.Dockerfile,web/package.json,.github/workflows/ci.yml,.github/workflows/e2e-kind.yml hack/ci-playwright-image-test.sh
 # Slow (23 to 85 s; CI runs them): the decision rule's own tests need
 # `go list`, the others start many git repositories.
-script-skip - hack/needs-e2e-test.sh
+script-skip - hack/changes-e2e-test.sh
 script-skip - hack/ci-changes-test.sh
 script-skip - hack/versions-check-test.sh
 script-skip - hack/pr-wait-test.sh
@@ -334,7 +329,7 @@ script-skip - hack/release-gate-test.sh
 script-skip - hack/release-drill-wait-test.sh
 script-skip - hack/release-test-images-test.sh
 script-skip - hack/release-base-mirror-test.sh
-script-skip - hack/ci-skip-heavy-test.sh
+script-skip - hack/changes-skip-heavy-test.sh
 script-skip - hack/claim_test.sh
 script-skip - hack/migrate-lint.sh
 # Needs a UTF-8 locale with its own collation: CI generates en_US.UTF-8 in a separate step first.
@@ -360,14 +355,14 @@ script-skip - hack/adr-lint.sh
 script-skip - hack/doc-meta-lint-test.sh
 script-skip - hack/doc-meta-lint.sh
 
-# --- the kind e2e (hack/needs-e2e.sh) ------------------------------------------------------------------
+# --- the kind e2e (`changes e2e`) ----------------------------------------------------------------------
 # Needed for changes whose behaviour only a full install observes: startup, flags and environment,
 # chart objects including Jobs, the schema, cross-service flows, the harness, and the e2e itself
 # (old issue 281 changed branch naming in githubtools; old issue 284 a startup flag the chart's
 # migrate Job lacked). Unit and package tests cannot see those.
 #
 # Go code is not listed by directory: the binaries are the commands test/e2e/kind/images.sh (run.sh and the drill) builds with ko
-# (the services and the fakes it deploys; hack/needs-e2e-test.sh checks them against
+# (the services and the fakes it deploys; hack/changes-e2e-test.sh checks them against
 # its `ko build` line). A non-test file in the directory of a package in their dependency graph
 # (`go list -deps`, this module only), or below it (embedded files), is relevant.
 e2e-binary - ./cmd/koinon-api

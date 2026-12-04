@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Offline tests of hack/ci-skip-heavy.sh: a scratch git repository with real merge commits and a fake
+# Offline tests of `skip-heavy` of the Go tool hack/cmd/changes (whether a ci run switches its heavy jobs off): a scratch git repository with real merge commits and a fake
 # `gh` that answers from fixture files (jq applies the script's --jq expression, as gh does).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -9,10 +9,17 @@
 
 set -euo pipefail
 
-script=$(cd "$(dirname "$0")" && pwd)/ci-skip-heavy.sh
+src=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null || { echo "SKIPPED: jq is missing"; exit 0; }
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/ci-skip-heavy-test.XXXXXX") || exit 1
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/changes-skip-heavy-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
+
+# The tool, and a wrapper so `env VAR=... "$script" decide` runs it. The rules are the repository's.
+(cd "$src" && go build -o "$tmp/changes" ./hack/cmd/changes)
+printf '#!/usr/bin/env bash\nexec %q skip-heavy "$@"\n' "$tmp/changes" >"$tmp/skip-heavy"
+chmod +x "$tmp/skip-heavy"
+script=$tmp/skip-heavy
+export HACK_PATHS_RULES=$src/hack/paths.rules
 
 # --- fake gh ---------------------------------------------------------------------------------------
 mkdir "$tmp/bin"
@@ -78,13 +85,13 @@ expect "recorded ready_for_review payload" false "ready" EVENT_NAME=pull_request
 # A re-run of a draft run after the PR became ready replays the draft payload: still a draft run.
 expect "re-run of a draft run after ready is a draft run again" true "draft" EVENT_NAME=pull_request PR_DRAFT=true
 # ci.yml labels the run from the same flag as it feeds the script: pr-verdict.sh filters on that title.
-if grep -q "^run-name: .*github.event.pull_request.draft.*'ci (draft)'" "$(dirname "$script")/../.github/workflows/ci.yml"; then
+if grep -q "^run-name: .*github.event.pull_request.draft.*'ci (draft)'" "$src/.github/workflows/ci.yml"; then
 	echo "ok: ci.yml run-name labels draft runs"
 else
 	echo "FAIL: ci.yml run-name does not label draft runs"; fails=1
 fi
 # shellcheck disable=SC2016 # a literal workflow expression, not a shell one
-if grep -q 'PR_DRAFT: ${{ github.event.pull_request.draft }}' "$(dirname "$script")/../.github/workflows/ci.yml"; then
+if grep -q 'PR_DRAFT: ${{ github.event.pull_request.draft }}' "$src/.github/workflows/ci.yml"; then
 	echo "ok: ci.yml feeds PR_DRAFT from the event"
 else
 	echo "FAIL: ci.yml does not feed PR_DRAFT from the event"; fails=1
@@ -199,9 +206,9 @@ expect "a one-parent commit with a queue run on its tree: skip" true "merge_grou
 
 # --- apply -----------------------------------------------------------------------------------------
 cd "$tmp"
-input=$'go=true\nweb=true\ngenerate=true\nchart=false\nchartsmoke=true\nescape=true\nharnesses=true\ntidy=true\nvuln=true\nfuzz=true\nshell=true\nscripts=true\nparity=true'
-want_skip=$'go=false\nweb=false\ngenerate=false\nchart=false\nchartsmoke=false\nescape=false\nharnesses=false\ntidy=false\nvuln=false\nfuzz=false\nshell=false\nscripts=false\nparity=false\nharnesses_publish=true'
-want_keep=$'go=true\nweb=true\ngenerate=true\nchart=false\nchartsmoke=true\nescape=true\nharnesses=true\ntidy=true\nvuln=true\nfuzz=true\nshell=true\nscripts=true\nparity=true\nharnesses_publish=true'
+input=$'go=true\nweb=true\ngenerate=true\nchart=false\nchartsmoke=true\nescape=true\nharnesses=true\ntidy=true\nvuln=true\nfuzz=true\nshell=true\nscripts=true'
+want_skip=$'go=false\nweb=false\ngenerate=false\nchart=false\nchartsmoke=false\nescape=false\nharnesses=false\ntidy=false\nvuln=false\nfuzz=false\nshell=false\nscripts=false\nharnesses_publish=true'
+want_keep=$'go=true\nweb=true\ngenerate=true\nchart=false\nchartsmoke=true\nescape=true\nharnesses=true\ntidy=true\nvuln=true\nfuzz=true\nshell=true\nscripts=true\nharnesses_publish=true'
 check_apply() { # check_apply NAME WANT SKIP INPUT
 	local got
 	got=$(SKIP=$3 "$script" apply <<<"$4")
@@ -220,9 +227,9 @@ check_apply "unknown outputs pass through" $'extra=true\nharnesses_publish=true'
 # unless the output is exactly 'false', so a failed `changes` (empty outputs) cannot turn a required check
 # into a skip. `quick-checks` never waits for `changes`, never skips, and every step after its first
 # check (buf lint) runs even when an earlier one failed.
-ci_yml=$(cd "$(dirname "$script")/.." && pwd)/.github/workflows/ci.yml
+ci_yml=$src/.github/workflows/ci.yml
 job_block() { awk -v j="$1" '$0 == "  " j ":" { on = 1; next } on && /^  [a-z0-9-]+:/ { exit } on' "$ci_yml"; }
-for pair in scripts:scripts lint-shell:shell go-changes-parity:parity; do
+for pair in scripts:scripts lint-shell:shell; do
 	j=${pair%%:*} out=${pair##*:}
 	b=$(job_block "$j")
 	cond=$(grep -E '^    if:' <<<"$b" || true)
@@ -259,9 +266,9 @@ rc=0
 if [[ $rc == 2 ]]; then
 	echo "ok: the lab mode is gone (usage error)"
 else
-	echo "FAIL: hack/ci-skip-heavy.sh lab must exit 2 (usage), got $rc"
+	echo "FAIL: skip-heavy lab must exit 2 (usage), got $rc"
 	fails=1
 fi
 
 ((fails == 0)) || exit 1
-echo "all ci-skip-heavy tests passed"
+echo "all changes skip-heavy tests passed"

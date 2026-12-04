@@ -3,7 +3,7 @@
 # E1 quickstart e2e on kind (plan item E1): test/e2e/run.sh on a GitHub-hosted runner (ubuntu-24.04). It calls no external service besides image and manifest
 # downloads: the model is the fake model server and GitHub is the fake GitHub, both in the cluster.
 #
-# When it runs (the `decide` job, `changes e2e-decide` of hack/cmd/changes, the Go form of hack/e2e-decide.sh):
+# When it runs (the `decide` job, `changes e2e-decide` of hack/cmd/changes):
 #   - merge queue (#444, ADR 0102, ADR 0105): the quickstart runs on the queue commit (main plus the pull request) when
 #     the entry's own diff against merge_group.base_sha is e2e-relevant, or the pull request carries the `e2e` label
 #     (read when the queue builds the entry; a failed read counts as needed). A red run drops the entry from the
