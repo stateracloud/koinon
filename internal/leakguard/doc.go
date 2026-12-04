@@ -84,9 +84,17 @@
 //     and base32) are kept only in a chain that touches its neighbours and is together that long
 //     and wordy, as the pieces of a text encoded piece by piece and joined are.
 //
-// Each base64, base32 and hex run is decoded at each of its own alignments and also
-// resynchronised (every alignment decoded, the stretches that are text joined in order), so two
-// encoded parts at different alignments in one run ("<b1>Q<b2>") decode as one text. A run is
+// Each base64 and hex run is decoded at each of its own alignments, a base32 run from its first
+// symbol only (its 8 alignments cost up to 41% more work on base64 of random bytes, past the caps
+// above), and each run is also resynchronised (every alignment decoded, the stretches that are
+// text joined in order), so two encoded parts at different alignments in one run ("<b1>Q<b2>"),
+// or parts encoded one by one and joined with no separator, decode as one text. Where one part
+// ends and the next starts, the blocks that mix their symbols can still decode to ASCII by chance
+// and make the stretch of one part overlap the other's (by up to three blocks), or make a stretch
+// of their own across the joint; they are cut off where that leaves the part's short last block
+// as an encoder writes it (bits left over zero) between the two parts (see joints). A block across
+// a joint can still look like a part, so the reading with the blocks cut off and the reading
+// without are both checked when they differ. A run is
 // replaced by its decoding only when the decoding holds text: at least 16 bytes, a stretch of
 // 12 printable characters, 90% of it printable and half of it, punctuation and symbols aside,
 // letters, digits or spaces (an attacker can put a "-" or an emoji between the letters), which
@@ -220,7 +228,11 @@
 //     the second reading of one run and the third of another is not read;
 //   - the same chain of short pieces when the text they carry is not ASCII: resync keeps text
 //     blocks of ASCII only (textBlock), so short chains of Cyrillic, Chinese or other scripts are
-//     not recovered, while the same text in one stretch is.
+//     not recovered, while the same text in one stretch is;
+//   - base32 of text that is not ASCII is not always found when it does not start at the run's
+//     first symbol.
+//   - encodings of text with little variety (long runs of digits, hex, one word repeated) may not
+//     be found when the text is cut into short encoded pieces.
 //
 // # Notes for the wiring
 //
