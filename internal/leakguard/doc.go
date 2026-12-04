@@ -229,8 +229,8 @@
 //   - the same chain of short pieces when the text they carry is not ASCII: resync keeps text
 //     blocks of ASCII only (textBlock), so short chains of Cyrillic, Chinese or other scripts are
 //     not recovered, while the same text in one stretch is;
-//   - base32 of text that is not ASCII behind 1 to 7 symbols that put it off the grid of 8: only
-//     the first alignment of a base32 run is decoded, and resynchronisation reads ASCII only;
+//   - base32 of text that is not ASCII is not always found when it does not start at the run's
+//     first symbol.
 //   - encodings of text with little variety (long runs of digits, hex, one word repeated) may not
 //     be found when the text is cut into short encoded pieces.
 //
