@@ -21,7 +21,8 @@
 # merge queue group puts one merge commit per PR on main, #1373). A `go`/`web`/other ci job is never read from a PR head: a
 # draft's green is vacuous. The queue build's result is read from the queue head's merge_group runs by
 # run id (conclusion_in_run), not as the newest check run on the sha. Needs gh, git and awk, and a clone
-# with origin/main.
+# with origin/main; and the Go toolchain when main skipped go-test and CHANGES (a built hack/cmd/changes)
+# is not set: touches_go builds the tool then.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
