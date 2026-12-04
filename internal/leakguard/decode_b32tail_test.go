@@ -194,31 +194,68 @@ var _ = Describe("base32 with a short last block", func() {
 			func(b []byte) string {
 				return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
 			}),
+		// fake values in the shapes of real tokens: two cuts leave a tail, and a stretch of one block is
+		// a whole piece
+		Entry("a fake token in base64 pieces of 8 bytes", "fakehjCK4TyEJ8aP5ylbr7KSkXtHmOhqtFXsK92f", 8, "",
+			base64.StdEncoding.EncodeToString),
+		Entry("a fake token in raw base32 pieces of 8 bytes", "fake-993554280493-7442931654971-aTotdX4L2PyTZLHf98qS2DWe", 8, "",
+			base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString),
+		Entry("a fake token in base64 pieces of 11 bytes", "fake-912501749081-8209594121448-IJzqWcpTJ2shXEdevUzUZt3D", 11, "",
+			base64.StdEncoding.EncodeToString),
+		Entry("a fake token in raw base32 pieces of 11 bytes", "fake-143791278775-7425515043057-2bZ9DGmHjyGW5ZMdmRz1lQQd", 11, "",
+			base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString),
+		Entry("digits in base64 pieces of 7 bytes", "32113745635536934328556891901928219873507146", 7, "",
+			base64.StdEncoding.EncodeToString),
+		Entry("digits in raw base32 pieces of 22 bytes", "2307272587337580966332676069513921772632765", 22, "",
+			base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString),
+		// a stretch that starts inside the first block of another can still be cut
+		Entry("words in raw base32 pieces of 9 bytes, another", "and database million job finance finance for an", 9, "",
+			base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString),
+		// a random value, no secret: a stretch that ends inside the one before can still be cut
+		Entry("a random value in raw base32 pieces of 9 bytes", "pfYszsdPnqJtD3f6DFJSsQssHMx7NiXcmStiDkS4", 9, "",
+			base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString),
+		// of two cuts that leave a tail, the one that cuts less off the stretch before is a joint
+		Entry("a UUID in raw base32 pieces of 23 bytes", "ad9ca2b0-1a3e-8e50-2747-d0b68050f686", 23, "",
+			base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString),
+		// no cut is taken where no cut leaves a tail
+		Entry("digits in raw base32 pieces of 8 bytes", "645466531531494184486821557477", 8, "",
+			base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString),
+		// a stretch keeps the class it had before a cut
+		Entry("digits in raw base32 pieces of 18 bytes", "3789137120549233936799236734", 18, "",
+			base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString),
 	)
 
 	// UTF-16 has a zero byte in two: a stretch that lies across a joint and ends more than a block
-	// past it can be a part
-	It("finds hex sent as UTF-16 in lower-case base32 pieces of 21 bytes between spaces", func() {
-		const secret = "4095aaa6fae8f6e5b7040dd90ed5"
-		fp, err := NewFingerprinter([]byte("koinon_test_not-a-real-key-0001"), DefaultParams())
-		Expect(err).NotTo(HaveOccurred())
-		st := NewMemoryStore(MemoryStoreOptions{})
-		scope := Scope{Org: "org-test", Agent: "agent-test", Generation: "gen-1"}
-		Expect(st.Add(context.Background(), scope, fp.Winnow(secret))).To(Succeed())
-		var wide []byte
-		for _, u := range utf16.Encode([]rune(secret)) {
-			wide = append(wide, byte(u), byte(u>>8))
-		}
-		var parts []string
-		for s := wide; len(s) > 0; {
-			k := min(21, len(s))
-			parts = append(parts, strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(s[:k])))
-			s = s[k:]
-		}
-		d, err := TaintChecker{Store: st}.Check(context.Background(), scope, fp, []string{strings.Join(parts, " ")})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(d.Allow).To(BeFalse())
-	})
+	// past it can be a part, and a stretch that a cut empties is no part
+	DescribeTable("finds a secret sent as UTF-16 in short base32 pieces",
+		func(secret string, n int, sep string, lower bool, before, after string) {
+			fp, err := NewFingerprinter([]byte("koinon_test_not-a-real-key-0001"), DefaultParams())
+			Expect(err).NotTo(HaveOccurred())
+			st := NewMemoryStore(MemoryStoreOptions{})
+			scope := Scope{Org: "org-test", Agent: "agent-test", Generation: "gen-1"}
+			Expect(st.Add(context.Background(), scope, fp.Winnow(secret))).To(Succeed())
+			var wide []byte
+			for _, u := range utf16.Encode([]rune(secret)) {
+				wide = append(wide, byte(u), byte(u>>8))
+			}
+			var parts []string
+			for s := wide; len(s) > 0; {
+				k := min(n, len(s))
+				p := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(s[:k])
+				if lower {
+					p = strings.ToLower(p)
+				}
+				parts = append(parts, p)
+				s = s[k:]
+			}
+			d, err := TaintChecker{Store: st}.Check(context.Background(), scope, fp, []string{before + strings.Join(parts, sep) + after})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(d.Allow).To(BeFalse())
+		},
+		Entry("hex in lower-case pieces of 21 bytes between spaces", "4095aaa6fae8f6e5b7040dd90ed5", 21, " ", true, "", ""),
+		Entry("digits in pieces of 9 bytes between dashes, in prose",
+			"62322853539720950722152266888654357992545072725271", 9, "-", false, "prefix text ", " suffix"),
+	)
 
 	// lastBlock tells the short last block of an encoder: the standard library decodes the symbols
 	// and encodes the bytes back to the same symbols (no bits left over set, no symbol too many),

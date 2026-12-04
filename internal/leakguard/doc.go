@@ -92,7 +92,9 @@
 // ends and the next starts, the blocks that mix their symbols can still decode to ASCII by chance
 // and make the stretch of one part overlap the other's (by up to three blocks), or make a stretch
 // of their own across the joint; they are cut off where that leaves the part's short last block
-// as an encoder writes it (bits left over zero) between the two parts (see joints). A run is
+// as an encoder writes it (bits left over zero) between the two parts (see joints). A block across
+// a joint can still look like a part, so the reading with the blocks cut off and the reading
+// without are both checked when they differ. A run is
 // replaced by its decoding only when the decoding holds text: at least 16 bytes, a stretch of
 // 12 printable characters, 90% of it printable and half of it, punctuation and symbols aside,
 // letters, digits or spaces (an attacker can put a "-" or an emoji between the letters), which
