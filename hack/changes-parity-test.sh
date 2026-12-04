@@ -44,7 +44,13 @@ go build -o "$tmp/changes" ./hack/cmd/changes
 # The scratch copy: tracked and untracked files that git does not ignore, committed in a new repository.
 tree=$tmp/tree
 mkdir "$tree"
-git ls-files -z -co --exclude-standard | tar --null -T - -cf - | tar -C "$tree" -xf -
+# A tracked file deleted in the working tree is still listed by `git ls-files -c`: leave it out, as the
+# working tree has it.
+while IFS= read -r -d '' f; do
+	[[ -e $f || -L $f ]] && printf '%s\0' "$f"
+done < <(git ls-files -z -co --exclude-standard) >"$tmp/files"
+[[ -s $tmp/files ]] || { echo "FAIL: no files to copy"; exit 1; }
+tar --null -T "$tmp/files" -cf - | tar -C "$tree" -xf -
 git -C "$tree" init -q -b main
 git -C "$tree" add -A
 git -C "$tree" -c user.name=parity -c user.email=parity@example.invalid -c commit.gpgsign=false commit -q -m copy
@@ -53,14 +59,15 @@ log=$tmp/calls.log
 cases=$tmp/cases.jsonl
 : >"$log"
 : >"$cases"
-bash=$(command -v bash)
+bash=$BASH # the interpreter that runs this script, bash 5 by the guard above
 
 # The build graphs the tests feed back by environment, computed once by the bash script, so the recorded
 # cases can name them by a token instead of repeating hundreds of lines.
-bash "$tree/hack/ci-changes.sh" --harnesses-dirs >"$tmp/harnesses.dirs"
-bash "$tree/hack/ci-changes.sh" --chartsmoke-dirs >"$tmp/chartsmoke.dirs"
+"$bash" "$tree/hack/ci-changes.sh" --harnesses-dirs >"$tmp/harnesses.dirs"
+"$bash" "$tree/hack/ci-changes.sh" --chartsmoke-dirs >"$tmp/chartsmoke.dirs"
 # The e2e build graph, as hack/needs-e2e.sh builds it (binaries and driver; this module only).
 mapfile -t bins < <(sed -n 's/^e2e-binary - //p' "$tree/hack/paths.rules")
+[[ ${#bins[@]} -gt 0 ]] || { echo "FAIL: hack/paths.rules has no e2e-binary line"; exit 1; }
 (cd "$tree" && GOOS=linux CGO_ENABLED=0 go list -deps -f '{{if not .Standard}}{{.Dir}}{{end}}' "${bins[@]}"
 	GOOS=linux CGO_ENABLED=0 go list -deps -test -f '{{if not .Standard}}{{.Dir}}{{end}}' ./test/e2e) |
 	awk -v r="$(cd "$tree" && pwd -P)/" -v l="$(cd "$tree" && pwd)/" 'index($0, r) == 1 { print substr($0, length(r) + 1) } index($0, l) == 1 { print substr($0, length(l) + 1) }' | sort -u >"$tmp/e2e.dirs"
@@ -69,12 +76,17 @@ mapfile -t bins < <(sed -n 's/^e2e-binary - //p' "$tree/hack/paths.rules")
 wrap() { # <script> <subcommand>
 	local s=$1 sub=$2
 	mv "$tree/hack/$s.sh" "$tree/hack/$s.orig.sh"
-	cat >"$tree/hack/$s.sh" <<EOF
-#!$bash
-# Parity wrapper written by hack/changes-parity-test.sh: bash and Go on the same call.
-set -u
-orig=$tree/hack/$s.orig.sh sub=$sub bin=$tmp/changes root=$tree log=$log cases=$cases tmp=$tmp record=$record
-EOF
+	# A shebang cannot quote a path: the wrapper starts under any bash and moves to this one.
+	{
+		echo '#!/usr/bin/env bash'
+		echo '# Parity wrapper written by hack/changes-parity-test.sh: bash and Go on the same call.'
+		printf 'bash=%q\n' "$bash"
+		# shellcheck disable=SC2016 # code for the wrapper, expanded there
+		echo '[ "${BASH_VERSINFO:-0}" -ge 5 ] || exec "$bash" "$0" "$@"'
+		echo 'set -u'
+		printf 'orig=%q sub=%q bin=%q root=%q log=%q cases=%q tmp=%q record=%q\n' \
+			"$tree/hack/$s.orig.sh" "$sub" "$tmp/changes" "$tree" "$log" "$cases" "$tmp" "$record"
+	} >"$tree/hack/$s.sh"
 	cat >>"$tree/hack/$s.sh" <<'EOF'
 w=$(mktemp -d "$tmp/call.XXXXXX")
 here=$(cd "$(dirname "$0")" && pwd)
@@ -99,11 +111,19 @@ one() { # <tag> <command...>
 	GITHUB_OUTPUT=${real_out:+$w/$t.ghout} GITHUB_STEP_SUMMARY=${real_sum:+$w/$t.ghsum} "$@" <"$w/in" >"$w/$t.out" 2>"$w/$t.err" || rc=$?
 	echo "$rc" >"$w/$t.rc"
 }
-one sh bash "$orig" "$@"
-one go "$bin" --root "$root" "$sub" "$@"
+one sh "$bash" "$orig" "$@"
+if [[ ${CHANGES_PARITY_DEFAULTS:-} == 1 ]]; then
+	one go "$bin" "$sub" "$@" # Go's own default root: the working directory
+else
+	one go "$bin" --root "$root" "$sub" "$@"
+fi
 verdict=agree
 for f in out rc ghout ghsum; do cmp -s "$w/sh.$f" "$w/go.$f" || verdict=differ; done
-[[ $verdict != differ || $sub != e2e-decide ]] || ! grep -q '^e2e-decide: gh failed' "$w/go.err" || verdict=known
+# The one known difference, in its one direction: a gh call failed, and Go runs the e2e where bash does not.
+if [[ $verdict == differ && $sub == e2e-decide ]] && grep -q '^e2e-decide: gh failed' "$w/go.err" &&
+	grep -qx 'needed=true' "$w/go.out" && grep -qx 'needed=false' "$w/sh.out" && cmp -s "$w/sh.rc" "$w/go.rc"; then
+	verdict=known
+fi
 printf '%s %s %s :: %s\n' "$verdict" "$sub" "$*" "$w" >>"$log"
 if [[ $record == 1 && $verdict == agree && ($sub == ci || $sub == e2e) && " $* " == *" --stdin "* ]] &&
 	[[ ${HACK_PATHS_RULES:-} == "$root/hack/paths.rules" && ${CI_CHANGES_ROOT:-$root} == "$root" ]]; then
@@ -134,11 +154,11 @@ wrap e2e-decide e2e-decide
 
 fails=0
 for t in ci-changes-test paths-test needs-e2e-test ci-skip-heavy-test e2e-decide-test; do
-	if (cd "$tree" && bash "hack/$t.sh" </dev/null >"$tmp/$t.log" 2>&1); then
+	if (cd "$tree" && "$bash" "hack/$t.sh" </dev/null >"$tmp/$t.log" 2>&1); then
 		echo "ok: hack/$t.sh passes with the wrappers"
 	else
 		echo "FAIL: hack/$t.sh fails with the wrappers:"
-		grep -E 'FAIL' "$tmp/$t.log" | head -20 | sed 's/^/    /'
+		grep -m 20 -E 'FAIL' "$tmp/$t.log" | sed 's/^/    /' || true
 		fails=$((fails + 1))
 	fi
 done
@@ -164,7 +184,7 @@ for s in ci e2e skip-heavy e2e-decide; do
 done
 if [[ $differ -gt 0 ]]; then
 	echo "FAIL: $differ calls differ between bash and Go; the first ones:"
-	grep '^differ ' "$log" | head -10 | while IFS= read -r l; do
+	grep -m 10 '^differ ' "$log" | while IFS= read -r l; do
 		echo "    ${l% :: *}"
 		d=${l##* :: }
 		for f in rc out ghout ghsum; do
@@ -173,7 +193,10 @@ if [[ $differ -gt 0 ]]; then
 	done
 	fails=$((fails + 1))
 fi
-[[ $agree -gt 0 ]] || { echo "FAIL: no call reached a wrapper (the tests did not run the scripts?)"; fails=$((fails + 1)); }
+for s in ci e2e skip-heavy e2e-decide; do
+	n=$(grep -cE "^(agree|known) $s " "$log" || true)
+	[[ $n -gt 0 ]] || { echo "FAIL: no $s call agreed (the tests did not run its script?)"; fails=$((fails + 1)); }
+done
 
 if [[ $record == 1 && $fails -eq 0 ]]; then
 	td=$src/hack/cmd/changes/testdata

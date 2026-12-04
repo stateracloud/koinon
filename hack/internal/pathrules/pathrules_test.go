@@ -223,6 +223,10 @@ var _ = Describe("patterns that POSIX ERE and RE2 read differently", func() {
 		Entry("a non-capturing group", `(?:a|b)`),
 		Entry("a backslash in brackets", `^[\.]x`),
 		Entry("an unclosed character class", `[[:alpha`),
+		Entry("a non-greedy star", `^web/.*?x`),
+		Entry("a non-greedy plus", `^web/a+?`),
+		Entry("a non-greedy question mark", `^web/a??`),
+		Entry("a non-greedy bound", `^web/a{1,3}?`),
 	)
 	DescribeTable("are kept",
 		func(re, path string) {
@@ -234,5 +238,8 @@ var _ = Describe("patterns that POSIX ERE and RE2 read differently", func() {
 		Entry("a leading ] in brackets", `^[]a]$`, "]"),
 		Entry("a negated class", `^[^/]+$`, "README"),
 		Entry("a ( that is a group", `^(web|api)/`, "api/x"),
+		Entry("an optional escaped dot", `^web/a\.?ts$`, "web/ats"),
+		Entry("an optional group", `^(web/)?x$`, "x"),
+		Entry("a bound", `^a{1,3}$`, "aa"),
 	)
 })

@@ -93,7 +93,7 @@ func Parse(r io.Reader, name string) (*Rules, error) {
 		switch {
 		case patternKinds[kind]:
 			if !portable(rest) {
-				return nil, fmt.Errorf("paths: %s:%d: pattern uses syntax that POSIX ERE and Go read differently (only `\\.` may be escaped, no `(?`, no `\\` in brackets): %s", name, n, rest)
+				return nil, fmt.Errorf("paths: %s:%d: pattern uses syntax that POSIX ERE and Go read differently (only `\\.` may be escaped, no `(?`, no non-greedy `*?`, no `\\` in brackets): %s", name, n, rest)
 			}
 			if _, err := regexp.Compile(rest); err != nil {
 				return nil, fmt.Errorf("paths: %s:%d: bad regular expression: %s", name, n, rest)
@@ -129,7 +129,8 @@ func Parse(r io.Reader, name string) (*Rules, error) {
 
 // portable reports whether a pattern means the same in POSIX ERE (bash `[[ =~ ]]`, the reader of
 // hack/paths-lib.sh) and in Go's RE2: outside a bracket expression the only escape is `\.` and there is
-// no `(?` (Perl syntax); inside one there is no backslash (literal in POSIX, an escape in RE2).
+// no `(?` (Perl syntax) and no non-greedy quantifier; inside one there is no backslash (literal in
+// POSIX, an escape in RE2).
 func portable(re string) bool {
 	for i := 0; i < len(re); i++ {
 		switch re[i] {
@@ -139,6 +140,11 @@ func portable(re string) bool {
 			}
 			i++
 		case '(':
+			if i+1 < len(re) && re[i+1] == '?' {
+				return false
+			}
+		case '*', '+', '?', '}':
+			// A non-greedy quantifier (`*?`, `+?`, `??`, `{n,m}?`): RE2 accepts it, POSIX ERE does not.
 			if i+1 < len(re) && re[i+1] == '?' {
 				return false
 			}
