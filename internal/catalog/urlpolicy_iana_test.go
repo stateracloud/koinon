@@ -5,8 +5,11 @@ package catalog_test
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/onsi/gomega"
 
@@ -14,9 +17,9 @@ import (
 )
 
 // The URL policy refuses every entry of the IANA IPv4 and IPv6 special-purpose address registries that
-// the registry marks "Globally Reachable = False" (#1672). The cases below are the ranges that the policy
-// let through before: the first and the last address of each range, the address just outside it, and the
-// IPv4-mapped IPv6 form of the IPv4 ranges. Every expected value is a literal from the registry.
+// the registry marks "Globally Reachable = False". The cases below take the first and the last address
+// of a range, the address just outside it, and the IPv4-mapped IPv6 form of the IPv4 ranges. Every
+// expected value is a literal from the registry.
 
 const notGlobal = "a special-purpose address that is not globally reachable"
 
@@ -53,7 +56,7 @@ func checkIANAHosts(t *testing.T, p catalog.URLPolicy, cases []ianaCase, want st
 }
 
 // TestURLPolicyRefusesNonGlobalIPv4 refuses the first and last address of each IPv4 registry entry that is
-// not globally reachable and that the older rules did not cover.
+// not globally reachable outside the older rules.
 func TestURLPolicyRefusesNonGlobalIPv4(t *testing.T) {
 	cases := []ianaCase{
 		{"IETF protocol assignments 192.0.0.0/24 first", "192.0.0.0"},
@@ -95,7 +98,7 @@ func TestURLPolicyRefusesNonGlobalIPv4(t *testing.T) {
 }
 
 // TestURLPolicyRefusesNonGlobalIPv6 refuses the first and last address of each IPv6 registry entry that is
-// not globally reachable and that the older rules did not cover, and the deprecated site-local range.
+// not globally reachable outside the older rules, and the deprecated site-local range.
 func TestURLPolicyRefusesNonGlobalIPv6(t *testing.T) {
 	cases := []ianaCase{
 		{"discard-only 100::/64 first", "[100::]"},
@@ -184,4 +187,67 @@ func TestURLPolicyNonGlobalByName(t *testing.T) {
 		{"allowed CIDR, documentation", "[2001:db8::1]"},
 		{"allowed IP, reserved", "240.0.0.1"},
 	}, "")
+}
+
+// TestURLPolicyRefusesIPv4Translated refuses the IPv4-translated form (::ffff:0:0:0/96, RFC 2765)
+// outright: a dial reaches a translator, not the IPv4 host it names.
+func TestURLPolicyRefusesIPv4Translated(t *testing.T) {
+	checkIANAHosts(t, ianaPolicy(), []ianaCase{
+		{"IPv4-translated first", "[::ffff:0:0:0]"},
+		{"IPv4-translated of 8.8.8.8", "[::ffff:0:808:808]"},
+		{"IPv4-translated last", "[::ffff:0:ffff:ffff]"},
+	}, "a loopback, link-local, private, shared or metadata address")
+	checkIANAHosts(t, ianaPolicy(), []ianaCase{
+		{"before IPv4-translated", "[::fffe:ffff:ffff:ffff]"},
+		{"after IPv4-translated", "[::ffff:1:0:0]"},
+	}, "")
+}
+
+// zonedHosts are IPv6 literals with a zone: forms of the older rules and of the registry rows. A
+// prefix never contains a zoned address, so the zone rule is what refuses them.
+var zonedHosts = []ianaCase{
+	{"NAT64 with a zone", "[64:ff9b::a00:1%25x]"},
+	{"loopback with a zone", "[::1%25x]"},
+	{"link-local with a zone", "[fe80::1%25eth0]"},
+	{"unique-local with a zone", "[fd00::1%25x]"},
+	{"documentation with a zone", "[2001:db8::1%25x]"},
+	{"SRv6 SIDs with a zone", "[5f00::1%25x]"},
+	{"site-local with a zone", "[fec0::1%25x]"},
+	{"Teredo with a zone", "[2001::1%25x]"},
+	{"global with a zone", "[2606:4700:4700::1111%25x]"},
+}
+
+// TestURLPolicyRefusesZones refuses an IPv6 literal with a zone in Check, also when the allow list
+// holds the address, and in DialContext before it dials.
+func TestURLPolicyRefusesZones(t *testing.T) {
+	const want = "an IPv6 zone is not allowed"
+	checkIANAHosts(t, ianaPolicy(), zonedHosts, want)
+	checkIANAHosts(t, ianaPolicy("64:ff9b::/96", "fe80::/10"), zonedHosts[:3], want)
+	dial := ianaPolicy().DialContext(&net.Dialer{Timeout: 100 * time.Millisecond})
+	for _, c := range zonedHosts {
+		addr := strings.TrimSuffix(strings.TrimPrefix(strings.ReplaceAll(c.host, "%25", "%"), "["), "]")
+		t.Run("dial "+c.name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			conn, err := dial(context.Background(), "tcp", net.JoinHostPort(addr, "443"))
+			if conn != nil {
+				_ = conn.Close()
+			}
+			g.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(want)))
+		})
+	}
+}
+
+// TestURLPolicyResolvedZoneIsJudged judges a resolved address without its zone, so a zone does not take
+// it out of a refused prefix.
+func TestURLPolicyResolvedZoneIsJudged(t *testing.T) {
+	for _, a := range []string{"64:ff9b::a00:1%x", "2001:db8::1%x", "fec0::1%x"} {
+		t.Run(a, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			p := ianaPolicy()
+			p.Resolver = func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr(a)}, nil
+			}
+			g.Expect(p.Check(context.Background(), "https://zoned.example.com/v1")).To(gomega.HaveOccurred())
+		})
+	}
 }
