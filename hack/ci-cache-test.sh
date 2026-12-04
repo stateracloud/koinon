@@ -113,5 +113,35 @@ check "warm-caches needs no actions: write (no cache prune)" hasnt "$warm" 'acti
 check "warm-caches deletes no cache" hasnt "$warm" 'gh cache delete'
 check "the removed scripts stay removed" test ! -e "$repo/hack/go-test-cacheable.sh" -a ! -e "$repo/hack/ci-stamp-mtime.sh"
 
+# A job that builds the base branch's hack/cmd/changes (`git archive` of the base, then `go build`) decides what a
+# pull request is tested with. A restored Go cache could change the compiled base tool, and a saved one is a cache
+# write from pull request code: every setup-go step of such a job has `cache: false` and no cache action runs there.
+# uncached_base_tool FILE: prints each such job with a setup-go step that may use a cache, or a cache action.
+uncached_base_tool() {
+	awk '
+		function flush() {
+			if (job != "" && archive && build && (setup > nocache || cacheact)) print job
+			job = ""; archive = 0; build = 0; setup = 0; nocache = 0; cacheact = 0; insetup = 0
+		}
+		/^jobs:/ { injobs = 1; next }
+		!injobs { next }
+		/^  [a-zA-Z0-9_-]+:[ ]*$/ { flush(); job = $1; next }
+		/^ *#/ { next }
+		/git archive/ { archive = 1 }
+		/go build .*hack\/cmd\/changes/ { build = 1 }
+		/uses: actions\/cache|uses: \.\/\.github\/actions\/setup-go-cache/ { cacheact = 1 }
+		/^ *- / { insetup = 0 }
+		/uses: actions\/setup-go@/ { setup++; insetup = 1 }
+		insetup && /^ +cache: false[ ]*$/ { nocache++; insetup = 0 }
+		END { flush() }
+	' "$1"
+}
+for f in "$repo"/.github/workflows/*.yml; do
+	check "$(basename "$f"): a job that builds the base's hack/cmd/changes uses no Go cache" test -z "$(uncached_base_tool "$f")"
+done
+# shellcheck disable=SC2016 # the literal text of the workflow step
+check "e2e-kind.yml decide builds the base's tool (the check above has a job to look at)" \
+	grep -qF 'go build -C "$src" -o "$RUNNER_TEMP/changes" ./hack/cmd/changes' "$e2e"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

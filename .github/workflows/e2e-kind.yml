@@ -115,10 +115,12 @@ jobs:
 
       # The decision is the Go tool hack/cmd/changes, built below; its rule asks `go list` which packages the
       # binaries build. A pull request reads only its labels (#572), but it needs the toolchain to build the tool.
+      # No Go cache: a restored entry could change the compiled base tool, and this job runs pull request
+      # events (hack/ci-cache-test.sh checks it).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-      # zizmor: ignore[cache-poisoning] tag trigger; job publishes nothing
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Does this run need the e2e?
         id: decide
@@ -147,7 +149,7 @@ jobs:
           # Any failure here stays an error on purpose (set -e, pipefail): a broken step must turn the job
           # red, not skip the e2e.
           ref=""
-          if [[ $EVENT == pull_request ]]; then ref="origin/$BASE"; elif [[ $EVENT == merge_group ]]; then ref="$MG_BASE"; fi
+          if [[ $EVENT == pull_request ]]; then ref="refs/remotes/origin/$BASE"; elif [[ $EVENT == merge_group ]]; then ref="$MG_BASE"; fi
           src=$PWD
           if [[ -n $ref ]]; then
             src="$RUNNER_TEMP/decide-base"
