@@ -666,6 +666,11 @@ that file and nowhere else.
   `ci-changes.sh` and `needs-e2e.sh`), `hack/ci-changes-test.sh` (table and the inputs derived from
   the Makefile and generator configs), `hack/needs-e2e-test.sh` (fixtures, the `ko build` line of
   `run.sh`). There is no test that compares two copies of a pattern because there is one.
+- **Go port.** `hack/internal/pathrules` (the reader and the decisions) and `hack/cmd/changes` (one
+  subcommand for each of `ci-changes.sh`, `needs-e2e.sh`, `ci-skip-heavy.sh` and `e2e-decide.sh`)
+  give the same answers as the scripts. CI still calls the scripts. `hack/changes-parity-test.sh`
+  runs the bash tests above with both and compares every call; with `--record` it writes the cases of
+  the Go table test (`hack/cmd/changes/testdata/`) from the bash answers. CI does not run it.
 
 Prior art: `dorny/paths-filter` keeps all filters in one YAML file that a job reads; Bazel and Nx
 derive "affected" from the build graph instead of lists; we take both: one data file for the rules,
