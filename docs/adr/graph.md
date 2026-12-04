@@ -113,6 +113,7 @@ flowchart LR
   n0133["0133: Work items and board rules"]
   n0134["0134: Retire work claims"]
   n0135["0135: GitHub workflow pull requests merge through the queue"]
+  n0136["0136: The URL policy refuses addresses that IANA marks not globally reachable"]
   n0013 --> n0040
   n0014 --> n0040
   n0016 --> n0040
@@ -285,4 +286,5 @@ flowchart LR
   n0104 ==>|supersedes| n0134
   n0102 --> n0135
   n0105 --> n0135
+  n0056 --> n0136
 ```

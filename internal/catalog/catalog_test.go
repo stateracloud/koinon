@@ -42,7 +42,7 @@ var _ = Describe("URLPolicy", func() {
 		Resolver: resolver(map[string][]string{
 			"api.openai.com":          {"104.18.6.192"},
 			"ollama.lab.example.com":  {"127.0.0.1"},
-			"rebind.example.com":      {"203.0.113.9", "127.0.0.1"},
+			"rebind.example.com":      {"93.184.216.34", "127.0.0.1"},
 			"meta.example.com":        {"169.254.169.254"},
 			"fakemodel.fakes.svc":     {"10.96.4.4"},
 			"other.fakes.svc":         {"10.96.4.5"},
