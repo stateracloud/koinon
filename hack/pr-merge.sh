@@ -320,7 +320,8 @@ if [ $((admin + glass)) != 0 ]; then
       trap 'rm -rf "$chg_dir"' EXIT
       git archive "refs/remotes/origin/$base" go.mod go.sum hack 2>/dev/null | tar -x -C "$chg_dir" ||
         { echo "pr-merge: cannot read go.mod, go.sum and hack/ from origin/$base to decide the e2e or harnesses; not merging" >&2; exit 2; }
-      go build -C "$chg_dir" -o "$chg_dir/changes" ./hack/cmd/changes ||
+      # Only the base's go.mod and go.sum decide the build: -mod=readonly, and no GOFLAGS of the caller.
+      env -u GOFLAGS go build -C "$chg_dir" -mod=readonly -trimpath -o "$chg_dir/changes" ./hack/cmd/changes ||
         { echo "pr-merge: cannot build hack/cmd/changes of origin/$base to decide the e2e or harnesses; not merging" >&2; exit 2; }
       chg_bin=$chg_dir/changes
     }

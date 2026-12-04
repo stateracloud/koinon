@@ -94,6 +94,7 @@ printf '# base rules marker\n' >"$FAKE_BASE/hack/paths.rules"
 cat >"$tmp/bin/go" <<'SH'
 #!/usr/bin/env bash
 echo "go $*" >>"$FAKE_DIR/calls"
+[ -z "${GOFLAGS:-}" ] || echo "go: GOFLAGS leaked" >>"$FAKE_DIR/calls"
 [ "$1" = build ] || exit 2
 dir=. out=""
 while [ $# -gt 0 ]; do
@@ -652,10 +653,14 @@ setup false "$green"
 GO_BUILD_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
 check "a base tool that does not build is a tool failure" 2 nomerge
 setup false "$green"
-HACK_PATHS_RULES=/nonexistent PR_MERGE_NEEDS_E2E="" run 7 --admin
+GOFLAGS=-mod=mod HACK_PATHS_RULES=/nonexistent PR_MERGE_NEEDS_E2E="" run 7 --admin
 check "the base rule path: fetch ok, tool built from the base, e2e not needed: merges" 0 merge
 grep -q '^git fetch .*origin main' "$FAKE_DIR/calls" || { echo "FAIL: the base was not fetched" >&2; fail=1; }
 grep -qx 'git archive refs/remotes/origin/main go.mod go.sum hack' "$FAKE_DIR/calls" || { echo "FAIL: the base tree was not read from origin/main" >&2; fail=1; }
+# The base tool is built from the base's go.mod and go.sum alone: -mod=readonly on the command line, and the
+# caller's GOFLAGS (which could say -mod=mod) does not reach the build.
+grep -q '^go build .*-mod=readonly' "$FAKE_DIR/calls" || { echo "FAIL: the base tool is not built with -mod=readonly" >&2; fail=1; }
+grep -qx 'go: GOFLAGS leaked' "$FAKE_DIR/calls" && { echo "FAIL: the caller's GOFLAGS reached the base tool build" >&2; fail=1; }
 grep -q '^changes --root .* e2e --stdin$' "$FAKE_DIR/calls" || { echo "FAIL: the base tool was not asked for the e2e" >&2; fail=1; }
 grep -qx 'changes: root holds the base rules' "$FAKE_DIR/calls" || { echo "FAIL: the base tool did not read the base's rules" >&2; fail=1; }
 grep -qx 'changes: HACK_PATHS_RULES leaked' "$FAKE_DIR/calls" && { echo "FAIL: a caller override reached the base tool" >&2; fail=1; }
