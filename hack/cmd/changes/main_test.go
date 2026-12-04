@@ -167,6 +167,33 @@ var _ = Describe("the cases of the bash tests", func() {
 	}
 })
 
+var _ = Describe("the changed files from git", func() {
+	It("lists a path with a non-ASCII name as it is, not quoted", func() {
+		if _, err := exec.LookPath("git"); err != nil {
+			Skip("git not installed")
+		}
+		dir := GinkgoT().TempDir()
+		g := func(args ...string) {
+			c := exec.CommandContext(context.Background(), "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+			c.Dir = dir
+			out, err := c.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+		}
+		g("init", "-q", "-b", "main")
+		Expect(os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o600)).To(Succeed())
+		g("add", "-A")
+		g("commit", "-q", "-m", "base")
+		Expect(os.MkdirAll(filepath.Join(dir, "cmd", "koinon-api"), 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "cmd", "koinon-api", "é.go"), []byte("package main\n"), 0o600)).To(Succeed())
+		g("add", "-A")
+		g("commit", "-q", "-m", "change")
+		a, _ := newApp(map[string]string{}, "", execRunner{})
+		files, err := a.changedFiles(dir, "HEAD~1", false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(files).To(Equal("cmd/koinon-api/é.go"))
+	})
+})
+
 var _ = Describe("ci", func() {
 	It("runs every job with no base ref (a push to main)", func() {
 		a, out := newApp(map[string]string{"HACK_PATHS_RULES": "testdata/paths.rules"}, "", &fakeRunner{})
@@ -189,7 +216,7 @@ var _ = Describe("ci", func() {
 		Expect(out.String()).To(ContainSubstring("chartsmoke=false\n"))
 	})
 	It("diffs from the merge base without rename detection", func() {
-		f := &fakeRunner{gh: map[string]string{"git merge-base main HEAD": "mb\n", "git diff --name-only --no-renames mb HEAD": "docs/x.md\n"}}
+		f := &fakeRunner{gh: map[string]string{"git merge-base main HEAD": "mb\n", "git -c core.quotePath=false diff --name-only --no-renames mb HEAD": "docs/x.md\n"}}
 		a, out := newApp(map[string]string{"HACK_PATHS_RULES": "testdata/paths.rules", "CI_CHANGES_HARNESSES_DIRS": "test/harnesses", "CI_CHANGES_CHARTSMOKE_DIRS": "test/chartsmoke"}, "", f)
 		Expect(run([]string{"ci", "main"}, a)).To(Equal(0))
 		Expect(out.String()).To(ContainSubstring("go=false\n"))
@@ -360,11 +387,11 @@ var _ = Describe("skip-heavy decide on a push to main", func() {
 			To(Equal("skip=true\nreason=a successful merge_group ci run (commit q1) tested the tree of m\n"))
 	})
 	It("skips when harnesses did not run but nothing it builds from changed", func() {
-		Expect(decide(answers(map[string]string{queueRuns: "q1\n", "commits/q1/check-runs": "", "git diff --name-only p1 m": "docs/x.md\n"}))).
+		Expect(decide(answers(map[string]string{queueRuns: "q1\n", "commits/q1/check-runs": "", "git -c core.quotePath=false diff --name-only p1 m": "docs/x.md\n"}))).
 			To(Equal("skip=true\nreason=a successful merge_group ci run (commit q1) tested the tree of m\n"))
 	})
 	It("runs everything when harnesses failed and its inputs changed", func() {
-		Expect(decide(answers(map[string]string{queueRuns: "q1\n", "commits/q1/check-runs": "harnesses\t5\tcompleted\tfailure\n", "git diff --name-only p1 m": "internal/db/x.go\n"}))).
+		Expect(decide(answers(map[string]string{queueRuns: "q1\n", "commits/q1/check-runs": "harnesses\t5\tcompleted\tfailure\n", "git -c core.quotePath=false diff --name-only p1 m": "internal/db/x.go\n"}))).
 			To(Equal("skip=false\nreason=harnesses did not pass on the queue commit q1 (failure) and files it builds from may have changed: running everything\n"))
 	})
 	It("runs everything when the diff cannot be read", func() {

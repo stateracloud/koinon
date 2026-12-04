@@ -118,7 +118,7 @@ decide_push() {
 	fi
 	conclusion=$(sort -t$'\t' -k1,1 -k2,2n <<<"$runs" | awk -F'\t' '$1 == "harnesses" { last = $0 } END { print last }' | awk -F'\t' '$3 == "completed" { print $4 }')
 	if [[ $conclusion != success ]]; then
-		changed=$(git diff --name-only "${p[1]}" "$SHA" 2>/dev/null) || changed=
+		changed=$(git -c core.quotePath=false diff --name-only "${p[1]}" "$SHA" 2>/dev/null) || changed=
 		if [[ -z $changed ]] || ! harnesses_line=$("$root/hack/ci-changes.sh" --stdin <<<"$changed" 2>/dev/null | grep -x 'harnesses=.*') || [[ $harnesses_line != harnesses=false ]]; then
 			emit false "harnesses did not pass on the queue commit $qhead (${conclusion:-no completed run}) and files it builds from may have changed: running everything"
 			return

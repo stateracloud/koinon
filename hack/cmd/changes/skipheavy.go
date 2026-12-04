@@ -96,7 +96,7 @@ func (a *app) decidePush() (bool, string) {
 	}
 	conclusion := lastHarnessesConclusion(string(checks))
 	if conclusion != "success" {
-		changed, err := a.git("diff", "--name-only", p[1], sha)
+		changed, err := a.git("-c", "core.quotePath=false", "diff", "--name-only", p[1], sha)
 		if err != nil {
 			changed = nil
 		}

@@ -146,7 +146,7 @@ else
     # Exit 1 is "not needed"; 0 is needed and anything else (2: the rule could not be evaluated) is
     # treated as needed too, as e2e-decide.sh does: a broken rule must not drop a candidate.
     rc=0
-    git diff --name-only --no-renames "$c^1" "$c" 2>/dev/null | e2e_rule >/dev/null || rc=$?
+    git -c core.quotePath=false diff --name-only --no-renames "$c^1" "$c" 2>/dev/null | e2e_rule >/dev/null || rc=$?
     if [[ $rc -ne 1 ]]; then
       relevant+=("$c")
     fi

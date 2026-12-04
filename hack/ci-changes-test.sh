@@ -458,6 +458,18 @@ if ! grep -qx 'chart=true' "$tmp/rename.out"; then
 	fails=$((fails + 1))
 fi
 
+# A path with a non-ASCII name is matched as it is (git quotes it by default, which no rule matches).
+total=$((total + 1))
+(
+	cd "$tmp"
+	echo c >charts/é.yaml && git add -A && git commit -q -m non-ascii
+	CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs bash hack/ci-changes.sh HEAD~1
+) >"$tmp/nonascii.out" 2>&1 || true
+if ! grep -qx 'chart=true' "$tmp/nonascii.out"; then
+	echo "FAIL: adding charts/é.yaml must turn chart on: $(tr '\n' ' ' <"$tmp/nonascii.out")"
+	fails=$((fails + 1))
+fi
+
 if [[ $fails -ne 0 ]]; then
 	echo "ci-changes-test: $fails of $total checks failed"
 	exit 1

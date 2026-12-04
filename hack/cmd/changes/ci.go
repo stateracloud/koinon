@@ -100,7 +100,7 @@ func (a *app) ciWorkdir() string {
 	return a.root
 }
 
-// changedFiles is the change list: stdin, or `git diff --name-only --no-renames` from the merge base
+// changedFiles is the change list: stdin, or `git -c core.quotePath=false diff --name-only --no-renames` from the merge base
 // of base and HEAD in dir (a rename lists the old path too).
 func (a *app) changedFiles(dir, base string, stdin bool) (string, error) {
 	if stdin {
@@ -111,7 +111,9 @@ func (a *app) changedFiles(dir, base string, stdin bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("no merge base with %s (fetch it?)", base)
 	}
-	out, err := a.r.run(cmd{dir: dir, name: "git", args: []string{"diff", "--name-only", "--no-renames", chomp(mb), "HEAD"}})
+	// core.quotePath=false: a non-ASCII path is listed as it is, not quoted with octal escapes, so the
+	// rules match it.
+	out, err := a.r.run(cmd{dir: dir, name: "git", args: []string{"-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", chomp(mb), "HEAD"}})
 	if err != nil {
 		return "", fmt.Errorf("git diff failed: %w", err)
 	}

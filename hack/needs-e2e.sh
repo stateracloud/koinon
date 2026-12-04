@@ -83,7 +83,7 @@ if [[ $stdin == 1 ]]; then
   files=$(cat)
 else
   mb=$(git merge-base "$base" HEAD 2>/dev/null) || { echo "needs-e2e: no merge base with $base (fetch it?)" >&2; exit 2; }
-  files=$(git diff --name-only --no-renames "$mb" HEAD)
+  files=$(git -c core.quotePath=false diff --name-only --no-renames "$mb" HEAD)
 fi
 
 matched=$(classify <<<"$files")

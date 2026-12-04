@@ -152,6 +152,11 @@ needs HEAD~2 || { echo "FAIL: chart diff does not need e2e" >&2; fail=1; }
 g mv charts/k/templates/job.yaml docs/job.yaml && g commit -q -m rename
 needs HEAD~1 || { echo "FAIL: moving a chart template to docs/ does not need e2e" >&2; fail=1; }
 
+# A path with a non-ASCII name is matched as it is (git quotes it by default, which no rule or package dir matches).
+printf 'package main\n' >"$tmp/cmd/koinon-api/é.go"
+g add -A && g commit -q -m non-ascii
+needs HEAD~1 || { echo "FAIL: a new cmd/koinon-api/é.go does not need e2e" >&2; fail=1; }
+
 # Fail closed: a broken build graph (a renamed binary directory) exits 2, not 1.
 g mv cmd/koinon-api cmd/koinon-apiserver && g commit -q -m rename-binary
 rc=0
