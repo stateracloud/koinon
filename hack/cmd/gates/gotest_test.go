@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -54,6 +55,31 @@ var _ = Describe("splitDirs", func() {
 		Expect(pl).To(Equal([]string{"./test/harnesses"}))
 	})
 })
+
+// syncBuffer is a bytes.Buffer that several child processes may write at once (exec copies their output
+// in goroutines when the writer is not a file).
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func (s *syncBuffer) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.b.Reset()
+}
 
 // fakeCmds answers the commands of a run with small shell scripts and keeps every command it made.
 type fakeCmds struct {
@@ -129,7 +155,7 @@ var _ = Describe("goTest.run", func() {
 		root       string
 		fake       *fakeCmds
 		env        map[string]string
-		out, errb  bytes.Buffer
+		out, errb  syncBuffer
 		uname, rcf string
 	)
 	BeforeEach(func() {
