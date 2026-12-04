@@ -84,9 +84,15 @@
 //     and base32) are kept only in a chain that touches its neighbours and is together that long
 //     and wordy, as the pieces of a text encoded piece by piece and joined are.
 //
-// Each base64, base32 and hex run is decoded at each of its own alignments and also
-// resynchronised (every alignment decoded, the stretches that are text joined in order), so two
-// encoded parts at different alignments in one run ("<b1>Q<b2>") decode as one text. A run is
+// Each base64 and hex run is decoded at each of its own alignments, a base32 run from its first
+// symbol only (its 8 alignments cost up to 41% more work on base64 of random bytes, past the caps
+// above), and each run is also resynchronised (every alignment decoded, the stretches that are
+// text joined in order), so two encoded parts at different alignments in one run ("<b1>Q<b2>"),
+// or parts encoded one by one and joined with no separator, decode as one text. Where one part
+// ends and the next starts, the blocks that mix their symbols can still decode to ASCII by chance
+// and make the stretch of one part overlap the other's (by up to three blocks), or make a stretch
+// of their own across the joint; they are cut off where that leaves the part's short last block
+// as an encoder writes it (bits left over zero) between the two parts (see joints). A run is
 // replaced by its decoding only when the decoding holds text: at least 16 bytes, a stretch of
 // 12 printable characters, 90% of it printable and half of it, punctuation and symbols aside,
 // letters, digits or spaces (an attacker can put a "-" or an emoji between the letters), which
@@ -220,7 +226,13 @@
 //     the second reading of one run and the third of another is not read;
 //   - the same chain of short pieces when the text they carry is not ASCII: resync keeps text
 //     blocks of ASCII only (textBlock), so short chains of Cyrillic, Chinese or other scripts are
-//     not recovered, while the same text in one stretch is.
+//     not recovered, while the same text in one stretch is;
+//   - base32 of text that is not ASCII behind 1 to 7 symbols that put it off the grid of 8: only
+//     the first alignment of a base32 run is decoded, and resynchronisation reads ASCII only;
+//   - pieces encoded one by one and joined with no separator, of a text whose encoding also reads
+//     as text at other alignments: digits (account numbers, recovery codes, random digits), hex
+//     (keys, hashes, UUIDs), one character or one word again and again. A stretch that reads a
+//     piece at another alignment can win over the piece, at some piece sizes or at all of them.
 //
 // # Notes for the wiring
 //

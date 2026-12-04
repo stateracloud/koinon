@@ -444,6 +444,38 @@ func (c *blockCodec) textBlock(src []byte) bool {
 	return true
 }
 
+// lastBlock reports whether src, shorter than a block, is a short last block as an encoder writes
+// it (RFC 4648): its last symbol is needed for the whole bytes it carries (fewer bits than a symbol
+// are left over, so there is at least one byte), the bits left over are zero, and the bytes are
+// ASCII text.
+func (c *blockCodec) lastBlock(src []byte) bool {
+	nbits := uint(len(src)) * c.bits
+	n := nbits / 8
+	pad := nbits - n*8
+	if pad >= c.bits {
+		return false
+	}
+	var v uint64
+	for _, s := range src {
+		t := c.table[s]
+		if t < 0 {
+			return false
+		}
+		v = v<<c.bits | uint64(t)
+	}
+	if v&(1<<pad-1) != 0 {
+		return false
+	}
+	v >>= pad
+	for range n {
+		if !asciiOK[byte(v)] {
+			return false
+		}
+		v >>= 8
+	}
+	return true
+}
+
 // asciiOK holds the bytes asciiText accepts.
 var asciiOK = func() (t [256]bool) {
 	for c := 0x20; c < 0x7f; c++ {
@@ -452,6 +484,113 @@ var asciiOK = func() (t [256]bool) {
 	t['\n'], t['\r'], t['\t'], t[0] = true, true, true, true
 	return t
 }()
+
+// A seg is a stretch of a stream whose blocks decode to ASCII text at one alignment: the symbols
+// from start to end, their decoding, and whether the stretch was minSegmentBytes or more long
+// before joints cut it.
+type seg struct {
+	start, end int
+	data       []byte
+	long       bool
+}
+
+// joints takes the stretches of every alignment of a stream and cuts off the blocks that belong
+// to no part, where parts encoded one by one were joined with no separator, and returns the
+// stretches left in stream order. A stretch keeps its class (long or short) through a cut.
+//
+// A part ends in its short last block (the tail, fewer symbols than a block), and the next part
+// starts on a grid of its own. A block across the joint, made of the end of one part and the
+// start of the other, can still decode to ASCII by chance. It can lengthen the part's stretch (a
+// 7-symbol base32 tail and the next part's "N" decode to "ort \r"; the next part read at this
+// part's alignment can go on decoding to ASCII for a block or two, as digits do), lead the next
+// part's stretch (base64 "Iy" of the part's last block and its tail "MA" decode to "##\x00"), or
+// make a stretch of its own across the joint.
+//
+// When a stretch t starts inside the last blocks of a stretch s and ends past it, cutting k
+// blocks off the end of s and the rest of the overlap off the start of t always leaves the same
+// number of symbols between them, fewer than a block. A cut is taken when it is the only one that
+// leaves an encoder's tail there (see lastBlock), t goes on a block past s or itself ends in a
+// tail, and s starts a block before t; blocks are cut off s only when s does not already end in
+// a tail. The overlap looked at is at most three blocks: a block across the joint can lengthen
+// each of the two stretches by one, and the next part read at the wrong alignment can go on
+// decoding to ASCII for one block more (digits do; more than that is the known limit of doc.go).
+// The bound also keeps the work per stretch fixed. Where a part ends in a tail before the next
+// part (after a cut or with no overlap at all), a stretch that starts within a block before that
+// joint and ends before the next part does is dropped. Where nothing is cut, resync decides as
+// for any overlap (it cuts the first blocks off a later long stretch, and drops a short one).
+func joints(stream []byte, c *blockCodec, found []seg) []seg {
+	slices.SortFunc(found, func(a, b seg) int { return cmp.Compare(a.start, b.start) })
+	from := func(p int) int { // the first stretch that starts at p or later
+		j, _ := slices.BinarySearchFunc(found, p, func(t seg, start int) int { return cmp.Compare(t.start, start) })
+		return j
+	}
+	cut := make([]int, len(found)) // the first blocks of found[i] that belong to no part
+	// partAfter returns where the next part starts when a part can end at p: an encoder's tail
+	// runs from p to a stretch, or to the end of the stream. It returns -1 when none does.
+	partAfter := func(p int) int {
+		if len(stream)-p < c.chars {
+			if p == len(stream) || c.lastBlock(stream[p:]) {
+				return len(stream)
+			}
+			return -1
+		}
+		for j := from(p + 1); j < len(found) && found[j].start < p+c.chars; j++ {
+			if c.lastBlock(stream[p:found[j].start]) {
+				return found[j].start
+			}
+		}
+		return -1
+	}
+	// across drops the stretches that start within a block before the joint at b and end before
+	// the part that starts there does (or within a block of b): they mix the two parts
+	across := func(b int) {
+		vEnd := b + c.chars
+		if v := from(b); v < len(found) { // the next part: partAfter found it at b
+			vEnd = max(vEnd, found[v].end)
+		}
+		for u := from(b - c.chars + 1); u < len(found) && found[u].start < b; u++ {
+			if found[u].end <= vEnd {
+				cut[u] = (found[u].end - found[u].start) / c.chars
+			}
+		}
+	}
+	kept := make([]seg, 0, len(found))
+	for i, s := range found {
+		s.start += cut[i] * c.chars
+		if s.start >= s.end {
+			continue // it lay across a joint
+		}
+		for j := from(s.end - 3*c.chars + 1); j < len(found) && found[j].start < s.end; j++ {
+			t := found[j]
+			if t.end <= s.end || t.end < s.end+c.chars && partAfter(t.end) < 0 || s.start > t.start-c.chars {
+				continue
+			}
+			d := (t.start - s.start) % c.chars // the symbols between the two after a cut
+			best, valid := 0, 0
+			for k := range (s.end-t.start+d)/c.chars + 1 {
+				e := s.end - k*c.chars // s cut to end here, t to start at e+d
+				if e+d < t.end && c.lastBlock(stream[e:e+d]) {
+					best, valid = k, valid+1
+				}
+			}
+			if valid != 1 || best > 0 && partAfter(s.end) >= 0 {
+				continue
+			}
+			e := s.end - best*c.chars
+			cut[j] = max(cut[j], (e+d-t.start)/c.chars)
+			if best > 0 {
+				// s now ends at the joint, and the loop goes on only over the stretches that start
+				// before its new end
+				s.end = e
+			}
+		}
+		if b := partAfter(s.end); b > s.end {
+			across(b)
+		}
+		kept = append(kept, s)
+	}
+	return kept
+}
 
 // resync decodes stream at every alignment, keeps the stretches that decode to wordy ASCII text
 // (or UTF-16 of it), and joins them in stream order, so two encoded parts at different
@@ -465,28 +604,12 @@ func resync(stream []byte, c *blockCodec) []byte {
 	if c.chars > 2 {
 		shortBlocks = (minShortBytes + c.bytes - 1) / c.bytes
 	}
-	type seg struct {
-		start, end int
-		data       []byte
-		long       bool
-	}
-	var segs, shorts []seg
-	buf := make([]byte, c.bytes)
+	var found []seg // the stretches of text blocks at every alignment
 	for off := range c.chars {
 		start, n := -1, 0
 		flush := func(end int) {
 			if n >= shortBlocks {
-				data := make([]byte, 0, n*c.bytes)
-				for p := start; p < end; p += c.chars {
-					c.block(buf, stream[p:p+c.chars])
-					data = append(data, buf...)
-				}
-				switch {
-				case n < minBlocks:
-					shorts = append(shorts, seg{start, end, data, false})
-				case wordy(data):
-					segs = append(segs, seg{start, end, data, true})
-				}
+				found = append(found, seg{start: start, end: end, long: n >= minBlocks})
 			}
 			start, n = -1, 0
 		}
@@ -502,6 +625,23 @@ func resync(stream []byte, c *blockCodec) []byte {
 			flush(p)
 		}
 		flush(p)
+	}
+	kept := joints(stream, c, found)
+	var segs, shorts []seg
+	buf := make([]byte, c.bytes)
+	for _, s := range kept {
+		n := (s.end - s.start) / c.chars
+		data := make([]byte, 0, n*c.bytes)
+		for p := s.start; p < s.end; p += c.chars {
+			c.block(buf, stream[p:p+c.chars])
+			data = append(data, buf...)
+		}
+		switch {
+		case !s.long:
+			shorts = append(shorts, seg{s.start, s.end, data, false})
+		case wordy(data):
+			segs = append(segs, seg{s.start, s.end, data, true})
+		}
 	}
 	byStart := func(a, b seg) int {
 		return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(b.end, a.end))
