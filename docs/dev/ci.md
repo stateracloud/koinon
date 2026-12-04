@@ -684,6 +684,19 @@ that file and nowhere else.
   and `hack/paths-test.sh` fail when it and `changes ci` disagree. The cases of the Go table test
   (`hack/cmd/changes/testdata/`) are the bash scripts' answers, recorded before the scripts were deleted.
 
+Old script names. ADRs 0025, 0105 and 0111 and older notes name the bash scripts. Each one is now a command
+of `hack/cmd/changes` (same input, output and exit codes):
+
+| Old script | Command now | What it decides |
+| --- | --- | --- |
+| `hack/ci-changes.sh` | `changes ci` | Which CI jobs a change turns on. The bash form stays for `hack/lane-gates.sh`. |
+| `hack/needs-e2e.sh` | `changes e2e` | Does the change need the kind e2e (exit 0 needed, 1 not needed, 2 cannot say). |
+| `hack/e2e-decide.sh` | `changes e2e-decide` | Does an `e2e-kind.yml` run need the e2e (its `decide` job). |
+| `hack/ci-skip-heavy.sh` | `changes skip-heavy` | Does a `ci` run switch its heavy jobs off (`decide`, `apply`). |
+
+A script that reads the exit code builds the tool (`go build -o <dir>/changes ./hack/cmd/changes`) and runs the
+binary. `go run` reports every non-zero exit as 1, so "cannot say" (2) would read as "not needed".
+
 Prior art: `dorny/paths-filter` keeps all filters in one YAML file that a job reads; Bazel and Nx
 derive "affected" from the build graph instead of lists; we take both: one data file for the rules,
 `go list` for the two Go suites whose imports change.

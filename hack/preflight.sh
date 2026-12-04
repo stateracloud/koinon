@@ -29,7 +29,7 @@
 # expected requirement was missing, so some suites or specs skipped; old issue 507). Full logs are under
 # ${TMPDIR:-/tmp}/koinon-preflight/<hash of the repo root>/, one directory per worktree, so
 # parallel lanes never mix logs. The e2e gate only reports the verdict
-# of the e2e rule (`go run ./hack/cmd/changes e2e`) and never fails. Gates never touch a cluster (KUBECONFIG=/dev/null).
+# of the e2e rule (`changes e2e` of hack/cmd/changes, built first) and never fails. Gates never touch a cluster (KUBECONFIG=/dev/null).
 # Exit 0 when every gate that ran passed, 1 when one failed, 3 when a gate was incomplete and none
 # failed, 2 on a usage error.
 
@@ -541,8 +541,14 @@ run_gate() { # <gate>
 		return
 	fi
 	if [[ $g == e2e ]]; then
-		go run ./hack/cmd/changes e2e "$base" >"$log" 2>&1
-		rc=$?
+		# Build, then run the binary: `go run` turns every non-zero exit into 1 ("not needed"), and the
+		# rule's exit 2 (cannot say) must stay 2. A failed build is "cannot say" too.
+		if go build -o "$logdir/changes" ./hack/cmd/changes >"$log" 2>&1; then
+			"$logdir/changes" e2e "$base" >>"$log" 2>&1
+			rc=$?
+		else
+			rc=2
+		fi
 		case $rc in
 		0) echo "e2e info needed (hack/e2e-docker.sh on your Docker; or the e2e label)" ;;
 		1) echo "e2e info not needed" ;;

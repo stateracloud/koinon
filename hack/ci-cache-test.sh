@@ -68,6 +68,13 @@ check "only the warm-caches jobs and the harness jobs save a cache (got: $saves)
 total=$(grep -c 'uses: actions/setup-go@' "$wf")
 off=$(awk '/uses: actions\/setup-go@/ { f = 1; next } f && /cache: false/ { n++; f = 0 } f && /^      - / { f = 0 } END { print n + 0 }' "$wf")
 check "every setup-go in ci.yml has cache: false ($off of $total)" test "$total" = "$off"
+# The release gate builds the change detection on a tag push: no setup-go cache there either (a release must not
+# read a cache that pull request code could have written).
+rel=$(dirname "$wf")/release.yml
+rtotal=$(grep -c 'uses: actions/setup-go@' "$rel" || true)
+roff=$(awk '/uses: actions\/setup-go@/ { f = 1; next } f && /cache: false/ { n++; f = 0 } f && /^      - / { f = 0 } END { print n + 0 }' "$rel")
+check "release.yml has a setup-go step" test "$rtotal" -gt 0
+check "every setup-go in release.yml has cache: false ($roff of $rtotal)" test "$rtotal" = "$roff"
 # The chart smoke job is the one whose run step is `make test-chart-smoke` (a shard matrix job or a plain job).
 chart_smoke_job=$(awk '/^  [a-zA-Z0-9_-]+:/ { job = $1; sub(/:$/, "", job) } /run: make test-chart-smoke/ { print job; exit }' "$wf")
 check "a ci.yml job runs make test-chart-smoke" test -n "$chart_smoke_job"

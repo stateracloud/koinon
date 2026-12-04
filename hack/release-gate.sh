@@ -300,16 +300,24 @@ done
 # must touch nothing the go-* jobs run for. A go-test with no run at all is the business of `go` above.
 # touches_go <base> <head>: exit 0 when base..head is a change the go-* jobs run for (`changes ci` of the Go
 # tool hack/cmd/changes says go=true), 1 when it is not (documentation, web), 2 when that cannot be told. The
-# tool is CHANGES (a built hack/cmd/changes; the tests) or `go run` of this checkout's (needs the Go toolchain;
-# a build that fails is "cannot be told").
+# tool is CHANGES (a built hack/cmd/changes; the tests) or built here from this checkout (needs the Go
+# toolchain). A failed build or a failed run of the tool is "cannot be told", and its stderr says why.
 touches_go() {
-	local changed line
-	local -a changes
+	local changed out rc=0 line dir
 	changed=$(git diff --name-only --no-renames "$1" "$2" 2>/dev/null) || return 2
 	[[ -n $changed ]] || return 2
-	if [[ -n ${CHANGES:-} ]]; then changes=("$CHANGES"); else changes=(go run -C "$here/.." ./hack/cmd/changes); fi
+	if [[ -z ${CHANGES:-} ]]; then
+		dir=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-changes.XXXXXX") || return 2
+		go build -C "$here/.." -o "$dir/changes" ./hack/cmd/changes >&2 || { echo "release-gate: cannot build hack/cmd/changes" >&2; return 2; }
+		CHANGES=$dir/changes
+	fi
 	# Only go= is read: the directories of the harnesses suite (a `go list`) are not needed.
-	line=$(CI_CHANGES_HARNESSES_DIRS=${CI_CHANGES_HARNESSES_DIRS:-none} "${changes[@]}" --root "$here/.." ci --stdin <<<"$changed" 2>/dev/null | grep -x 'go=.*') || return 2
+	out=$(CI_CHANGES_HARNESSES_DIRS=${CI_CHANGES_HARNESSES_DIRS:-none} "$CHANGES" --root "$here/.." ci --stdin <<<"$changed") || rc=$?
+	if [[ $rc -ne 0 ]]; then
+		echo "release-gate: changes ci exited $rc; cannot tell whether the change touches Go" >&2
+		return 2
+	fi
+	line=$(grep -x 'go=.*' <<<"$out") || return 2
 	case $line in
 	go=true) return 0 ;;
 	go=false) return 1 ;;

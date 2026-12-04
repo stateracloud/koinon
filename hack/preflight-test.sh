@@ -29,7 +29,10 @@ stub() { # <name> <body>: a stub that logs its call (with KUBECONFIG) and then r
 	chmod +x "$tmp/bin/$1"
 }
 stub go 'case "$1 $2" in
-"run ./hack/cmd/changes") rc=${FAKE_NEEDS_RC:-1}; [[ $rc -ne 0 ]] || echo "kind e2e needed"; exit "$rc" ;; # the e2e rule
+# The e2e gate builds hack/cmd/changes, then runs the binary: the built stub answers FAKE_NEEDS_RC (1: not needed);
+# FAKE_CHANGES_BUILD_FAIL makes the build fail.
+"build -o") [[ -z ${FAKE_CHANGES_BUILD_FAIL:-} ]] || { echo "build failed"; exit 1; }
+  printf '\''#!/usr/bin/env bash\necho "changes $*" >>"$FAKE_LOG"\nrc=${FAKE_NEEDS_RC:-1}\n[[ $rc -ne 0 ]] || echo "kind e2e needed"\nexit "$rc"\n'\'' >"$3"; chmod +x "$3" ;;
 "mod tidy") [[ -z ${FAKE_TIDY_CHANGE:-} ]] || echo "// changed" >>go.mod ;;
 "list ./...") echo example.com/m/a; echo example.com/m/test/harnesses ;;
 "list -f") echo "$PWD"; echo "$PWD/internal/foo"; echo "$PWD/test/harnesses" ;; # go list -f {{.Dir}} ./...: absolute directories
@@ -100,7 +103,7 @@ chmod +x "$tmp/failbin/mktemp"
 mktemp_fail_rc=0
 # shellcheck disable=SC2030 # local to the subshell, on purpose
 (cd "$guard" && PATH="$tmp/failbin:$PATH" && w=$(fresh)) >/dev/null 2>&1 || mktemp_fail_rc=$?
-reset_state() { : >"$FAKE_LOG"; unset FAKE_TIDY_CHANGE FAKE_GO_TEST_RC FAKE_LINT_RC FAKE_GITLEAKS_RC FAKE_GEN_CHANGE FAKE_NEEDS_RC FAKE_GOFUMPT_OUT FAKE_MIGRATE_LINT_RC FAKE_CHART_CHECK_RC FAKE_DEP_AGE_CHECK_RC FAKE_BUF_RC FAKE_MKTEMP_LINT_RC FAKE_BASH5_LINT_RC FAKE_SCRIPT_CHECK_FAKE_RC FAKE_GOVULNCHECK_RC || true; rm -rf "$tmp/tmpdir"/*; }
+reset_state() { : >"$FAKE_LOG"; unset FAKE_TIDY_CHANGE FAKE_GO_TEST_RC FAKE_LINT_RC FAKE_GITLEAKS_RC FAKE_GEN_CHANGE FAKE_NEEDS_RC FAKE_CHANGES_BUILD_FAIL FAKE_GOFUMPT_OUT FAKE_MIGRATE_LINT_RC FAKE_CHART_CHECK_RC FAKE_DEP_AGE_CHECK_RC FAKE_BUF_RC FAKE_MKTEMP_LINT_RC FAKE_BASH5_LINT_RC FAKE_SCRIPT_CHECK_FAKE_RC FAKE_GOVULNCHECK_RC || true; rm -rf "$tmp/tmpdir"/*; }
 
 fail=0 pass=0
 check() { # <description> <command...>
@@ -246,7 +249,14 @@ check "logs are kept" compgen -G "$TMPDIR/koinon-preflight/*/go.log"
 : >"$FAKE_LOG"
 FAKE_NEEDS_RC=0 pf "$tmp/r1b" --only e2e >/dev/null
 check "e2e needed is printed" has '^e2e info needed' "$tmp/r1b"
-check "the e2e gate asks the Go tool's e2e rule against the base" has '^go run ./hack/cmd/changes e2e origin/main ' "$FAKE_LOG"
+check "the e2e gate builds the Go tool" has '^go build -o .*/changes ./hack/cmd/changes ' "$FAKE_LOG"
+check "the e2e gate asks the built tool's e2e rule against the base" has '^changes e2e origin/main$' "$FAKE_LOG"
+# The tool's exit 2 (a rules, git or go list error) and a failed build both read as needed, never as "not needed".
+FAKE_NEEDS_RC=2 pf "$tmp/r1d" --only e2e >/dev/null
+check "e2e rule error (exit 2) is unknown, treated as needed" has '^e2e info unknown, treat as needed' "$tmp/r1d"
+FAKE_CHANGES_BUILD_FAIL=1 pf "$tmp/r1e" --only e2e >/dev/null
+check "a failed build of the tool is unknown, treated as needed" has '^e2e info unknown, treat as needed' "$tmp/r1e"
+check "a failed build does not fail preflight" eq "$(FAKE_CHANGES_BUILD_FAIL=1 pf "$tmp/r1f" --only e2e)" 0
 check "e2e needed does not fail" eq "$(FAKE_NEEDS_RC=0 pf "$tmp/r1c" --only e2e)" 0
 
 # 3. fallback when golangci-lint is not installed: gofumpt + vet

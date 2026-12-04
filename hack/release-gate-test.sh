@@ -533,6 +533,14 @@ check "a go-test-lab status on the PR head no longer excuses a skipped go-test" 
 go_test_case skipped
 GIT_DIFF=docs/guide.md
 check "go-test skipped with no Go in the change passes" "$(gate_rc)" 0
+# A tool that fails cannot tell, even when it printed go=false: the gate fails and says why.
+for r in 1 2; do
+	printf '#!/usr/bin/env bash\necho go=false\nexit %s\n' "$r" >"$tmp/changes-fail-$r"
+	chmod +x "$tmp/changes-fail-$r"
+	go_test_case skipped
+	check "go-test skipped, a docs change, the change tool exits $r: fails" "$(CHANGES=$tmp/changes-fail-$r gate_rc)" 1
+	check "...and says the tool failed" "$(grep -c "changes ci exited $r" "$tmp/err")" 1
+done
 GIT_DIFF=
 check "go-test skipped and the change cannot be read fails" "$(gate_rc)" 1
 export GIT_DIFF=internal/x/x.go

@@ -42,7 +42,7 @@ func (a *app) e2eRule(args []string) e2eResult {
 		case s == "--stdin":
 			stdin = true
 		case strings.HasPrefix(s, "-"):
-			return e2eResult{"needs-e2e: unknown option " + s, 2}
+			return e2eResult{"changes e2e: unknown option " + s, 2}
 		default:
 			base = s
 		}
@@ -53,7 +53,7 @@ func (a *app) e2eRule(args []string) e2eResult {
 	}
 	top, err := a.r.run(cmd{name: "git", args: []string{"rev-parse", "--show-toplevel"}})
 	if err != nil {
-		return e2eResult{"needs-e2e: not in a git checkout", 2}
+		return e2eResult{"changes e2e: not in a git checkout", 2}
 	}
 	dir := chomp(top)
 	var deps []string
@@ -66,14 +66,14 @@ func (a *app) e2eRule(args []string) e2eResult {
 				args: append([]string{"list", "-deps", "-f", goListDirs}, list...),
 			})
 			if err != nil {
-				return e2eResult{"needs-e2e: go list failed; cannot derive the build graph", 2}
+				return e2eResult{"changes e2e: go list failed; cannot derive the build graph", 2}
 			}
 			deps = append(deps, stripModDirs(string(out), dir)...)
 		}
 	}
 	files, err := a.changedFiles(dir, base, stdin)
 	if err != nil {
-		return e2eResult{"needs-e2e: " + err.Error(), 2}
+		return e2eResult{"changes e2e: " + err.Error(), 2}
 	}
 	matched := rules.E2E(lines(files), deps, forcedOnly)
 	if len(matched) == 0 {
