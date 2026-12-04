@@ -192,7 +192,7 @@ tool() { # <dir> <name>: a stand-in hack/cmd/changes and rules file that say whi
   : >"$1/go.sum"
   printf '%s\n' "$2 rules" >"$1/hack/paths.rules"
   printf '%s\n' 'package main' 'import ("fmt"; "os"; "path/filepath"; "strings")' \
-    'func main() { b, _ := os.ReadFile(filepath.Join(os.Args[2], "hack", "paths.rules")); fmt.Printf("tool='"$2"' rules=%s args=%s\n", strings.TrimSpace(string(b)), strings.Join(os.Args[3:], " ")) }' \
+    'func main() { b, _ := os.ReadFile(filepath.Join(os.Args[2], "hack", "paths.rules")); fmt.Printf("tool=%s rules=%s args=%s\n", '"\"$2\""', strings.TrimSpace(string(b)), strings.Join(os.Args[3:], " ")) }' \
     >"$1/hack/cmd/changes/main.go"
 }
 d="$tmp/decide"
@@ -206,10 +206,12 @@ git -C "$d" update-ref refs/remotes/origin/main HEAD
 tool "$d" pr
 git -C "$d" -c user.name=t -c user.email=t@example.invalid commit -q -am pr
 decide_step() { # <event> [VAR=value...]: prints the step's output; the exit code is the step's
-  local ev=$1 rt
+  local ev=$1 rt rc=0
   shift
   rt=$(mktemp -d "$tmp/rt.XXXXXX")
-  (cd "$d" && env RUNNER_TEMP="$rt" EVENT="$ev" "$@" bash -eo pipefail -c "$step" 2>&1)
+  (cd "$d" && env RUNNER_TEMP="$rt" EVENT="$ev" "$@" bash -eo pipefail -c "$step" 2>&1) || rc=$?
+  rm -rf "$rt"
+  return "$rc"
 }
 for c in "pull_request BASE=main" "merge_group MG_BASE=$base_sha"; do
   read -ra cv <<<"$c"
@@ -224,7 +226,8 @@ git -C "$d" update-ref refs/remotes/origin/main HEAD
 tool "$d" pr
 got=0
 out=$(decide_step pull_request BASE=main) || got=$?
-if [[ $got -ne 0 && $out != *needed=* ]]; then echo "ok: a base without the tool fails the decide step"; else echo "FAIL: a base without the tool: exit $got, output $out" >&2; fail=1; fi
+if [[ $got -ne 0 ]]; then echo "ok: a base without the tool fails the decide step"; else echo "FAIL: a base without the tool: the decide step exited 0: $out" >&2; fail=1; fi
+if [[ $out != *needed=* ]]; then echo "ok: a base without the tool decides nothing"; else echo "FAIL: a base without the tool printed a decision: $out" >&2; fail=1; fi
 
 [[ $fail -eq 0 ]] && echo "needs-e2e tests passed"
 exit "$fail"
