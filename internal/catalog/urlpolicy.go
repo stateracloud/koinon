@@ -26,12 +26,14 @@ import (
 //   - loopback, unspecified, link-local, private and shared-address ranges (127/8, ::1, 0/8,
 //     169.254/16, fe80::/10, RFC 1918, fc00::/7, 100.64/10), multicast (224.0.0.0/4, ff00::/8),
 //     the cloud metadata addresses (169.254.169.254, fd00:ec2::254, 100.100.100.200), the IPv6
-//     forms that carry an IPv4 address (::/96, 64:ff9b::/96, 64:ff9b:1::/48, 2002::/16), and every
-//     entry of the IANA IPv4 and IPv6 special-purpose address registries that is not globally
-//     reachable (specialPurposes: for example 240.0.0.0/4, 198.18.0.0/15, the documentation
-//     ranges, 2001::/23 with Teredo, 5f00::/16; also fec0::/10), whether written as the host or
-//     reached by resolving its name. An IPv4-mapped IPv6 address is judged as its IPv4 address.
-//     Private addresses include Kubernetes Services' ClusterIPs;
+//     forms that carry an IPv4 address (::/96, ::ffff:0:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48,
+//     2002::/16), and every entry of the IANA IPv4 and IPv6 special-purpose address registries that
+//     is not globally reachable (specialPurposes: for example 240.0.0.0/4, 198.18.0.0/15, the
+//     documentation ranges, 2001::/23 with Teredo, 5f00::/16; also fec0::/10), whether written as
+//     the host or reached by resolving its name. An IPv4-mapped IPv6 address is judged as its IPv4
+//     address, and a resolved address without its zone. Private addresses include Kubernetes
+//     Services' ClusterIPs;
+//   - an IPv6 literal with a zone (fe80::1%eth0), also when AllowedHosts holds the address;
 //   - single-label names (they resolve to Services in the gateway's own namespace through the search
 //     path) and `localhost`;
 //   - names in Koinon's own namespace: <name>.<namespace>.svc[.<cluster domain>] and <name>.<namespace>.
@@ -141,10 +143,11 @@ var (
 	deniedPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fc00::/7"),
 		// IPv6 ranges that carry an IPv4 address inside: refused outright rather than unpacked.
-		netip.MustParsePrefix("::/96"),          // IPv4-compatible (::127.0.0.1, ::7f00:1)
-		netip.MustParsePrefix("64:ff9b::/96"),   // NAT64
-		netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
-		netip.MustParsePrefix("2002::/16"),      // 6to4
+		netip.MustParsePrefix("::/96"),           // IPv4-compatible (::127.0.0.1, ::7f00:1)
+		netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated (SIIT, RFC 2765): a translator, not the IPv4 host, gets it
+		netip.MustParsePrefix("64:ff9b::/96"),    // NAT64
+		netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
+		netip.MustParsePrefix("2002::/16"),       // 6to4
 	}
 )
 
@@ -254,7 +257,8 @@ func deniedAddr(a netip.Addr) bool { return deniedReason(a) != "" }
 // deniedReason returns what a denied address is, and "" for an address the policy allows. The older
 // rules come first, so they keep their message; the registry table then refuses the rest.
 func deniedReason(a netip.Addr) string {
-	a = a.Unmap()
+	// A prefix never contains an address with a zone (netip.Prefix.Contains), so the zone goes first.
+	a = a.Unmap().WithZone("")
 	if a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
 		a.IsMulticast() || a.IsPrivate() || slices.Contains(metadataAddrs, a) ||
 		slices.ContainsFunc(deniedPrefixes, func(p netip.Prefix) bool { return p.Contains(a) }) {
@@ -294,6 +298,16 @@ func withoutIPv6Literal(e string) string {
 		return e
 	}
 	return e[end+1:]
+}
+
+// zoned returns a message for an IPv6 literal with a zone (fe80::1%eth0), and "" for any other host. A
+// zone names an interface of this node, so a URL with one names a link-local peer, never a remote
+// server. Check and the dialers refuse it before the allow list, as the sandbox host rule does.
+func zoned(host string) string {
+	if a, err := netip.ParseAddr(host); err == nil && a.Zone() != "" {
+		return "an IPv6 zone is not allowed; write the address without %zone"
+	}
+	return ""
 }
 
 // allowedAddr reports whether an AllowedHosts entry (an IP or a CIDR) covers a.
@@ -472,6 +486,9 @@ func (p URLPolicy) dialer(d *net.Dialer, absolute bool) func(ctx context.Context
 			}
 		}
 		host = strings.TrimSuffix(given, ".")
+		if why := zoned(host); why != "" {
+			return nil, invalid("the host %q is refused: %s", host, why)
+		}
 		allowed := p.allowedName(host, net.JoinHostPort(host, port))
 		if allowed && !absolute {
 			return d.DialContext(ctx, network, addr)
@@ -852,6 +869,9 @@ func (p URLPolicy) check(ctx context.Context, rawURL string, mode lookupMode) er
 		// Never an exact host, and never allow-listable: a pattern is how the DNS exfiltration
 		// channel of a wildcard egress rule opens (ADR 0075, decision 13).
 		return invalid("the url's host %q is a pattern; name the host exactly, because wildcard hosts reopen a DNS exfiltration channel", host)
+	}
+	if why := zoned(host); why != "" {
+		return invalid("the url's host %q is not allowed: %s", host, why)
 	}
 	if name, hostport := endpoint(u); p.allowedName(name, hostport) {
 		return nil

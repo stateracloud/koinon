@@ -26,7 +26,7 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 	}
 	search := []string{"koinon.svc.cluster.local", "svc.cluster.local", "cluster.local"}
 	resolver := func(_ context.Context, h string) ([]netip.Addr, error) {
-		ok := netip.MustParseAddr("203.0.113.9")
+		ok := netip.MustParseAddr("93.184.216.34")
 		if abs, found := strings.CutSuffix(h, "."); found {
 			if zone[abs] {
 				return []netip.Addr{ok}, nil
@@ -104,9 +104,9 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 		Entry("uppercase", "https://GIT.Example.COM"),
 		Entry("userinfo on a dotted name", "https://intranet@git.example.com"),
 		Entry("port", "https://git.example.com:8443"),
-		Entry("public IPv4 literal", "https://203.0.113.9:3000"),
-		Entry("public IPv6 literal", "https://[2001:db8::1]:3000"),
-		Entry("IPv4 with the default port written", "https://203.0.113.9:443"),
+		Entry("public IPv4 literal", "https://93.184.216.34:3000"),
+		Entry("public IPv6 literal", "https://[2606:4700:4700::1111]:3000"),
+		Entry("IPv4 with the default port written", "https://93.184.216.34:443"),
 		Entry("a name that starts with a number", "https://1.2.3.4.example.com"),
 		Entry("a port with a leading zero", "https://git.example.com:08443"),
 	)
@@ -152,7 +152,7 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 				for _, host := range []string{"intranet", "gitea.ns", "gitea.ns.svc", "x.y.z.w.v", "0x7f.1", "10.0.0.1."} {
 					Expect(check(ctx, "https://"+host+port)).To(HaveOccurred(), name+" "+host+port)
 				}
-				for _, host := range []string{"git.example.com", "gitea.ns.svc.cluster.local", "203.0.113.9", "[2001:db8::1]"} {
+				for _, host := range []string{"git.example.com", "gitea.ns.svc.cluster.local", "93.184.216.34", "[2606:4700:4700::1111]"} {
 					Expect(check(ctx, "https://"+host+port)).To(Succeed(), name+" "+host+port)
 				}
 			}
@@ -274,7 +274,7 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 		flaky := catalog.URLPolicy{Resolver: func(_ context.Context, h string) ([]netip.Addr, error) {
 			calls++
 			if calls == 1 {
-				return []netip.Addr{netip.MustParseAddr("203.0.113.9")}, nil
+				return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 			}
 			return nil, errors.New("SERVFAIL")
 		}}
@@ -288,7 +288,7 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 				if strings.HasSuffix(h, ".") {
 					return nil, abs
 				}
-				return []netip.Addr{netip.MustParseAddr("203.0.113.9")}, nil
+				return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 			}}
 		}
 		It("refuses a short name only on a definite not-found", func(ctx SpecContext) {
@@ -329,7 +329,7 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 		})
 		It("passes a name whose absolute lookup succeeds", func(ctx SpecContext) {
 			ok := catalog.URLPolicy{Resolver: func(context.Context, string) ([]netip.Addr, error) {
-				return []netip.Addr{netip.MustParseAddr("203.0.113.9")}, nil
+				return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 			}}
 			Expect(ok.CheckSandboxStrict(ctx, "https://git.example.com")).To(Succeed())
 		})
@@ -340,7 +340,7 @@ var _ = Describe("URLPolicy for sandbox egress (#1054)", func() {
 			if strings.HasSuffix(h, ".") { // what the sandbox resolves
 				return []netip.Addr{netip.MustParseAddr("10.1.2.3")}, nil
 			}
-			return []netip.Addr{netip.MustParseAddr("203.0.113.9")}, nil
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 		}}
 		Expect(split.Check(ctx, "https://git.example.com")).To(Succeed())
 		Expect(split.CheckSandbox(ctx, "https://git.example.com")).To(MatchError(ContainSubstring("private")))
