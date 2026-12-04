@@ -126,7 +126,7 @@ func (a *app) e2eDecide() int {
 		a.println(s)
 	}
 	warn := func(s string) { a.println("::warning::" + s) }
-	// rule runs the e2e rule: NEEDS_E2E (a script path) when set, else in this process.
+	// rule runs the e2e rule: NEEDS_E2E (a replacement command; the tests set a stub) when set, else in this process.
 	rule := func(args ...string) (int, string) {
 		if s := a.env("NEEDS_E2E"); s != "" {
 			b, err := a.r.run(cmd{name: s, args: args, combined: true})

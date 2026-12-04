@@ -52,7 +52,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false # hack/release-gate.sh fetches main anonymously (public repository)
-      # hack/release-gate.sh runs the change detection (hack/cmd/changes, `go run`) when main skipped go-test.
+      # hack/release-gate.sh builds and runs the change detection (hack/cmd/changes) when main skipped go-test.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
