@@ -303,16 +303,17 @@ done
 # tool is CHANGES (a built hack/cmd/changes; the tests) or built here from this checkout (needs the Go
 # toolchain). A failed build or a failed run of the tool is "cannot be told", and its stderr says why.
 touches_go() {
-	local changed out rc=0 line dir
+	local changed out rc=0 line dir='' bin=${CHANGES:-}
 	changed=$(git diff --name-only --no-renames "$1" "$2" 2>/dev/null) || return 2
 	[[ -n $changed ]] || return 2
-	if [[ -z ${CHANGES:-} ]]; then
+	if [[ -z $bin ]]; then
 		dir=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-changes.XXXXXX") || return 2
-		go build -C "$here/.." -o "$dir/changes" ./hack/cmd/changes >&2 || { echo "release-gate: cannot build hack/cmd/changes" >&2; return 2; }
-		CHANGES=$dir/changes
+		go build -C "$here/.." -o "$dir/changes" ./hack/cmd/changes >&2 || { echo "release-gate: cannot build hack/cmd/changes" >&2; rm -rf "$dir"; return 2; }
+		bin=$dir/changes
 	fi
 	# Only go= is read: the directories of the harnesses suite (a `go list`) are not needed.
-	out=$(CI_CHANGES_HARNESSES_DIRS=${CI_CHANGES_HARNESSES_DIRS:-none} "$CHANGES" --root "$here/.." ci --stdin <<<"$changed") || rc=$?
+	out=$(CI_CHANGES_HARNESSES_DIRS=${CI_CHANGES_HARNESSES_DIRS:-none} "$bin" --root "$here/.." ci --stdin <<<"$changed") || rc=$?
+	[[ -z $dir ]] || rm -rf "$dir"
 	if [[ $rc -ne 0 ]]; then
 		echo "release-gate: changes ci exited $rc; cannot tell whether the change touches Go" >&2
 		return 2

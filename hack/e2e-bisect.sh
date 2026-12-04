@@ -144,7 +144,7 @@ else
   while IFS= read -r c; do
     [[ -n $c ]] || continue
     # Exit 1 is "not needed"; 0 is needed and anything else (2: the rule could not be evaluated) is
-    # treated as needed too, as `changes e2e-decide` does: a broken rule must not drop a candidate.
+    # treated as needed too, as the callers of `changes e2e` must: a broken rule must not drop a candidate.
     rc=0
     git -c core.quotePath=false diff --name-only --no-renames "$c^1" "$c" 2>/dev/null | e2e_rule >/dev/null || rc=$?
     if [[ $rc -ne 1 ]]; then
