@@ -16,6 +16,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/testing/gitenv"
 )
 
 func TestChanges(t *testing.T) {
@@ -167,15 +169,23 @@ var _ = Describe("the cases of the bash tests", func() {
 	}
 })
 
+// isolatedGit runs the tool's commands as execRunner does, with the environment of gitenv.Env added
+// (the added entries win over the process environment).
+type isolatedGit struct{ home string }
+
+func (r isolatedGit) run(c cmd) ([]byte, error) {
+	c.env = append(c.env, gitenv.Env(r.home)...)
+	return execRunner{}.run(c)
+}
+
 var _ = Describe("the changed files from git", func() {
 	It("lists a path with a non-ASCII name as it is, not quoted", func() {
 		if _, err := exec.LookPath("git"); err != nil {
 			Skip("git not installed")
 		}
-		dir := GinkgoT().TempDir()
+		dir, home := GinkgoT().TempDir(), GinkgoT().TempDir()
 		g := func(args ...string) {
-			c := exec.CommandContext(context.Background(), "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
-			c.Dir = dir
+			c := gitenv.Command(context.Background(), home, dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
 			out, err := c.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), string(out))
 		}
@@ -187,7 +197,9 @@ var _ = Describe("the changed files from git", func() {
 		Expect(os.WriteFile(filepath.Join(dir, "cmd", "koinon-api", "é.go"), []byte("package main\n"), 0o600)).To(Succeed())
 		g("add", "-A")
 		g("commit", "-q", "-m", "change")
-		a, _ := newApp(map[string]string{}, "", execRunner{})
+		// The tool's own git calls get the isolated environment too, so no person's or runner's
+		// core.quotePath setting decides the result.
+		a, _ := newApp(map[string]string{}, "", isolatedGit{home: home})
 		files, err := a.changedFiles(dir, "HEAD~1", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(files).To(Equal("cmd/koinon-api/é.go"))
