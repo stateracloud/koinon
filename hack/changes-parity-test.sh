@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Parity of the Go port (hack/cmd/changes) with the bash scripts it replaces: hack/ci-changes.sh,
-# hack/needs-e2e.sh, hack/ci-skip-heavy.sh and hack/e2e-decide.sh. CI does not run it; it is the proof
-# for the switch-over (the bash scripts stay the CI path until then).
+# hack/needs-e2e.sh, hack/ci-skip-heavy.sh and hack/e2e-decide.sh. CI runs the Go tool; the local gates
+# still run the scripts. The `scripts` job of ci.yml runs this test until the scripts are deleted.
 #
 # How: a scratch copy of the working tree (a git repository of its own) gets a wrapper in place of each
 # script. A wrapper runs the original script and the Go subcommand on the same arguments, stdin and

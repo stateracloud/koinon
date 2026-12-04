@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 name: ci
 
-# A draft pull request runs nothing heavy (hack/ci-skip-heavy.sh, from PR_DRAFT below): its `go` and
+# A draft pull request runs nothing heavy (`changes skip-heavy`, hack/cmd/changes, from PR_DRAFT below): its `go` and
 # `web` report success with "draft: not run". That green is vacuous, so the run says it is a draft, from
 # the event payload (old issue 676): hack/lib/pr-verdict.sh drops runs whose `display_title` (`displayTitle`
 # in `gh run list --json`) is `ci (draft)` (the run `name` stays `ci`), so between `gh pr ready` and the
@@ -18,7 +18,7 @@ on:
     branches: [main]
   # The merge queue (#225): GitHub builds main plus the queued pull requests on a
   # gh-readonly-queue/* branch and waits for every required check on that commit. A required job must
-  # report there too, so this workflow listens; hack/ci-skip-heavy.sh runs everything for it.
+  # report there too, so this workflow listens; `changes skip-heavy` runs everything for it.
   merge_group:
     types: [checks_requested]
 
@@ -44,11 +44,11 @@ jobs:
   # commit's tree passed in the merge queue. A job skipped by its `if:` reports success,
   # so required checks still pass when it does not apply.
   #
-  # hack/ci-skip-heavy.sh also switches every heavy output below to false (the go, tidy, web, generate,
+  # `changes skip-heavy` (hack/cmd/changes, the Go form of hack/ci-skip-heavy.sh) also switches every heavy output below to false (the go, tidy, web, generate,
   # chart, chartsmoke, escape, harnesses, shell and scripts outputs) in two cases, so those jobs are skipped: a draft pull request (`go` and `web` then report success with
   # "draft: not run"; marking it ready runs everything on the same head), and a push to main whose
   # tree a successful merge_group `ci` run already tested (the queue build). `changes`, `quick checks` (old issue 594) and harness-publish always run.
-  # `tidy` (go-tidy, go-lint), `shell` (lint-shell) and `scripts` are path-gated too (#572). Read the script's header before changing this.
+  # `tidy` (go-tidy, go-lint), `shell` (lint-shell) and `scripts` are path-gated too (#572). Read hack/ci-skip-heavy.sh's header (the rule) before changing this.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -84,12 +84,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # hack/ci-changes.sh asks `go list` for the packages the harnesses suite builds.
+      # The change detection is the Go tool hack/cmd/changes (the Go form of hack/ci-changes.sh and
+      # hack/ci-skip-heavy.sh); its `ci` command asks `go list` for the packages the harnesses suite builds.
       - id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
+      - name: Build the change detection tool
+        run: go build -o "$RUNNER_TEMP/changes" ./hack/cmd/changes
       - name: Cancel runs of older heads of this pull request
         if: github.event_name == 'pull_request'
         env:
@@ -109,16 +112,16 @@ jobs:
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
         run: |
-          hack/ci-skip-heavy.sh decide >"$RUNNER_TEMP/skip.txt"
+          "$RUNNER_TEMP/changes" skip-heavy decide >"$RUNNER_TEMP/skip.txt"
           tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/skip.txt"
       - id: paths
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
           SKIP: ${{ steps.skip.outputs.skip }}
         run: |
-          hack/ci-changes.sh "$BASE" >"$RUNNER_TEMP/changes.txt"
+          "$RUNNER_TEMP/changes" ci "$BASE" >"$RUNNER_TEMP/changes.txt"
           # No pipe: a failing step must fail the job, not leave outputs empty (empty reads as "nothing to gate").
-          hack/ci-skip-heavy.sh apply <"$RUNNER_TEMP/changes.txt" >"$RUNNER_TEMP/outputs.txt"
+          "$RUNNER_TEMP/changes" skip-heavy apply <"$RUNNER_TEMP/changes.txt" >"$RUNNER_TEMP/outputs.txt"
           tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/outputs.txt"
       # Does this pull request change `.github/**`? Such a pull request may merge with --admin (ADR 0105 decision 6,
       # until ADR 0135 is accepted) and never reaches the queue, so its heavy proofs run on its head. Fails closed:
@@ -964,6 +967,9 @@ jobs:
       - run: hack/paths-test.sh
       - run: hack/lane-gates-test.sh
       - run: hack/ci-skip-heavy-test.sh
+      # The Go change detection (hack/cmd/changes, what CI runs) against the bash scripts it replaces, on every
+      # call of the five tests above; runs until the bash scripts are deleted.
+      - run: hack/changes-parity-test.sh
       - run: hack/ci-supersede-test.sh
       - run: hack/ci-concurrency-test.sh
       - run: hack/ci-merge-group-test.sh
@@ -976,7 +982,7 @@ jobs:
 
   # Main owns every CI cache (docs/dev/ci.md#cache-ownership, old issue 147). A pull request can read
   # its own and main's caches only, and `go-test` and the other jobs now restore without saving, so
-  # this job fills them on every push to main. It is never skipped by `changes`: hack/ci-skip-heavy.sh
+  # this job fills them on every push to main. It is never skipped by `changes`: `changes skip-heavy`
   # skips the heavy jobs on a push whose tree the merge queue already tested, which used to
   # leave main without fresh entries. Per cache: `lookup-only` restore (no download), work and save
   # only on a miss. Advisory: it reports on pushes only, so it cannot gate a pull request.

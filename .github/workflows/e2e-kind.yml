@@ -3,7 +3,7 @@
 # E1 quickstart e2e on kind (plan item E1): test/e2e/run.sh on a GitHub-hosted runner (ubuntu-24.04). It calls no external service besides image and manifest
 # downloads: the model is the fake model server and GitHub is the fake GitHub, both in the cluster.
 #
-# When it runs (the `decide` job, hack/e2e-decide.sh):
+# When it runs (the `decide` job, `changes e2e-decide` of hack/cmd/changes, the Go form of hack/e2e-decide.sh):
 #   - merge queue (#444, ADR 0102, ADR 0105): the quickstart runs on the queue commit (main plus the pull request) when
 #     the entry's own diff against merge_group.base_sha is e2e-relevant, or the pull request carries the `e2e` label
 #     (read when the queue builds the entry; a failed read counts as needed). A red run drops the entry from the
@@ -113,9 +113,9 @@ jobs:
           fetch-depth: 0 # merge bases, and the last green commit on main
           persist-credentials: false
 
-      # The rule asks `go list` which packages the binaries build. A pull request reads only its labels (#572).
-      - if: github.event_name != 'pull_request'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # The decision is the Go tool hack/cmd/changes, built below; its rule asks `go list` which packages the
+      # binaries build. A pull request reads only its labels (#572), but it needs the toolchain to build the tool.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       # zizmor: ignore[cache-poisoning] tag trigger; job publishes nothing
         with:
           go-version-file: go.mod
@@ -138,28 +138,25 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           # Run the base branch's copy of the rule and the decision: a pull request must not be
-          # able to change what decides whether it is tested. This PR's own copy only when the
-          # base has none (the commit that introduces them). A merge queue build uses main as it was when
-          # the entry was built (merge_group.base_sha), for the same reason.
+          # able to change what decides whether it is tested. A merge queue build uses main as it was when
+          # the entry was built (merge_group.base_sha), for the same reason. The tool (hack/cmd/changes,
+          # `e2e-decide`) and its rules (hack/paths.rules) come from ONE ref, never a mix of base and PR
+          # files: the base's go.mod, go.sum and hack/ are extracted to a directory of their own, the tool
+          # is built there, and --root makes it read the rules there. The changed files and the build graph
+          # (`go list`) still come from this checkout. A push, the nightly and a dispatch use this checkout.
+          # Any failure here stays an error on purpose (set -e, pipefail): a broken step must turn the job
+          # red, not skip the e2e.
           ref=""
           if [[ $EVENT == pull_request ]]; then ref="origin/$BASE"; elif [[ $EVENT == merge_group ]]; then ref="$MG_BASE"; fi
-          # The whole set comes from ONE ref, never a mix of base and PR files. paths-lib.sh and
-          # paths.rules are sourced by needs-e2e.sh from its own directory. A base that predates
-          # them (the commit that introduces them) has neither, and then needs-e2e.sh is the
-          # standalone one: a missing file at the base is legal, so copy those two only if the ref has them.
-          for f in needs-e2e.sh e2e-decide.sh paths-lib.sh paths.rules; do
-            if [[ -n $ref ]] && git cat-file -e "$ref:hack/$f" 2>/dev/null; then
-              git show "$ref:hack/$f" > "$RUNNER_TEMP/$f"
-              echo "using hack/$f from $ref"
-              chmod +x "$RUNNER_TEMP/$f"
-            elif [[ -z $ref || $f == needs-e2e.sh || $f == e2e-decide.sh ]]; then
-              cp "hack/$f" "$RUNNER_TEMP/$f"
-              chmod +x "$RUNNER_TEMP/$f"
-            fi
-            # No chmod after the if: a file the base legally lacks was not copied. Any other failure
-            # here stays an error on purpose (set -e): a broken step must turn the job red, not skip the e2e.
-          done
-          NEEDS_E2E="$RUNNER_TEMP/needs-e2e.sh" "$RUNNER_TEMP/e2e-decide.sh"
+          src=$PWD
+          if [[ -n $ref ]]; then
+            src="$RUNNER_TEMP/decide-base"
+            mkdir "$src"
+            git archive "$ref" go.mod go.sum hack | tar -x -C "$src"
+            echo "using hack/cmd/changes and hack/paths.rules from $ref"
+          fi
+          go build -C "$src" -o "$RUNNER_TEMP/changes" ./hack/cmd/changes
+          "$RUNNER_TEMP/changes" --root "$src" e2e-decide
 
   quickstart:
     # A dispatch with inputs.commit (hack/e2e-bisect.sh) tests another commit than the one the check run attaches

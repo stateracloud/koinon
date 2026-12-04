@@ -191,7 +191,7 @@ rule or the text match on a URL regresses.
 Every PR: unit and package tests, the smoke test and the scenarios (`make test` and CI). The kind
 e2e (`test/e2e`, ~12-15 min) runs on a PR only when the PR carries the `e2e` label (advisory; ADR 0105
 amendment, issue #572), fork PRs included once a maintainer adds the label. The merge queue applies
-`hack/needs-e2e.sh` to every entry and is the only e2e proof. A PR without the label does not run it. It also runs batched on main (each push that changed something
+the e2e rule (`hack/cmd/changes e2e`, the Go form of `hack/needs-e2e.sh`) to every entry and is the only e2e proof. A PR without the label does not run it. It also runs batched on main (each push that changed something
 e2e-relevant, one running and the newest pending) and nightly, always, to catch drift no commit
 explains. To start a run by hand, use `hack/e2e-dispatch.sh --ref <branch or tag> [--suite go|web|drill] [--backup-restore]`:
 it dispatches, finds the new run on that ref and prints `run=<id> url=<url>` (issue 1488). Do not chain `gh workflow run`, a
@@ -582,7 +582,8 @@ Binaries that tests build themselves (the chart smoke images) do not get the tag
 
 ## What `ci` runs when
 
-Actions minutes are a limited, shared resource; `hack/ci-skip-heavy.sh` decides, its header and
+Actions minutes are a limited, shared resource; the `changes` job decides with the Go tool
+`hack/cmd/changes` (`skip-heavy` and `ci`, see "Go port" below). The header of `hack/ci-skip-heavy.sh` and
 `hack/ci-skip-heavy-test.sh` are the rule. The heavy jobs are the ones the `changes` job gates:
 `go` (go-tidy, go-vuln, go-lint, go-test, go-race-serial, go-race-parallel; `go vet` is part of golangci-lint's `standard` set), `web` (web-lint, web-test, web-e2e),
 `generated code`, `chart`, `chart smoke` (its shards run in the merge queue and on main, not on a pull request; a pull request that changes `.github/**` keeps the run on its head, because it can merge with `--admin` and skip the queue, ADR 0105 decision 6; the `github_pr` output of `changes` detects it and fails closed), `escape (admission)`, `opencode plugin` (path rule `opencodeplugin`) and `harnesses` (not on a pull request, #572), plus
@@ -598,8 +599,9 @@ success, so every required check still reports.
 ### Path rules
 
 One source, `hack/paths.rules`. Which paths turn on which job or gate is data, in one file, `hack/paths.rules`, read through
-`hack/paths-lib.sh` by `hack/ci-changes.sh` (the `changes` outputs), `hack/needs-e2e.sh` (the kind
-e2e), `hack/preflight.sh` (which gates run, and the `scripts` gate) and `hack/lane-gates.sh` (the
+`hack/internal/pathrules` by `hack/cmd/changes` (CI: the `changes` outputs, the kind e2e decision and the
+`--admin` guards of `hack/pr-merge.sh`), and through `hack/paths-lib.sh` by `hack/ci-changes.sh` and
+`hack/needs-e2e.sh` (the same answers, see "Go port" below), `hack/preflight.sh` (which gates run, and the `scripts` gate) and `hack/lane-gates.sh` (the
 `lane` lines: which local gate stands for a CI job). The file's header defines the kinds of line;
 the comment above each rule says why it exists. `hack/ci-changes.sh` adds the `go list` build
 graphs of the harnesses and chartsmoke suites; `hack/needs-e2e.sh` adds the binaries' build graph. Change a rule in
@@ -643,8 +645,8 @@ that file and nowhere else.
   (`FUZZTIME`). The targets are found by name, so a new `FuzzX` in one of them joins without a CI change. A
   failing input is uploaded as `fuzz-inputs`; commit it under the package's `testdata/fuzz/` with the fix,
   so it runs as a seed in every `go-test` run. The preflight gate `fuzz` runs the same script.
-- **Everything.** `ci.yml`, `ci-changes.sh`, `ci-skip-heavy.sh`, the rules and their reader, the
-  Makefile, `go.mod` and `go.sum` turn every job on.
+- **Everything.** `ci.yml`, `ci-changes.sh`, `ci-skip-heavy.sh`, `hack/cmd/changes/`, the rules and
+  their readers (`hack/paths-lib.sh`, `hack/internal/pathrules/`), the Makefile, `go.mod` and `go.sum` turn every job on.
 - **Chart smoke.** The suite renders the chart and builds each `cmd/koinon-*` with `go build` and no
   tags. `hack/ci-changes.sh` derives the Go packages those commands and the suite import (`go list`,
   like harnesses). The seed in `hack/paths.rules` covers what the graph cannot name: `charts/`,
@@ -667,10 +669,19 @@ that file and nowhere else.
   the Makefile and generator configs), `hack/needs-e2e-test.sh` (fixtures, the `ko build` line of
   `run.sh`). There is no test that compares two copies of a pattern because there is one.
 - **Go port.** `hack/internal/pathrules` (the reader and the decisions) and `hack/cmd/changes` (one
-  subcommand for each of `ci-changes.sh`, `needs-e2e.sh`, `ci-skip-heavy.sh` and `e2e-decide.sh`)
-  give the same answers as the scripts. CI still calls the scripts. `hack/changes-parity-test.sh`
-  runs the bash tests above with both and compares every call; with `--record` it writes the cases of
-  the Go table test (`hack/cmd/changes/testdata/`) from the bash answers. CI does not run it.
+  subcommand for each of `ci-changes.sh` (`ci`), `needs-e2e.sh` (`e2e`), `ci-skip-heavy.sh` (`skip-heavy`)
+  and `e2e-decide.sh` (`e2e-decide`)) give the same answers as the scripts, and CI runs them: the `changes`
+  job of `ci.yml` builds the tool and runs `skip-heavy decide`, `ci` and `skip-heavy apply`; the `decide`
+  job of `e2e-kind.yml` runs `e2e-decide`; `hack/pr-merge.sh --admin` runs `e2e` and `ci`;
+  `hack/e2e-bisect.sh` runs `e2e`. The `decide` job and `pr-merge.sh` build the tool from the BASE
+  branch's tree (`git archive <base> go.mod go.sum hack`, built in a directory of its own, `--root` on
+  that directory), so a pull request cannot change the rule that decides whether it is tested; the
+  changed files and the `go list` build graph come from the checkout. The bash scripts stay until the
+  Go path has run in CI for a while; `hack/preflight.sh`, `hack/lane-gates.sh`, `hack/release-gate.sh`
+  and `hack/gate-reuse-lib.sh` still use them. `hack/changes-parity-test.sh` runs the bash tests above
+  with both and compares every call (the `scripts` job runs it until the scripts are deleted); with
+  `--record` it writes the cases of the Go table test (`hack/cmd/changes/testdata/`) from the bash
+  answers.
 
 Prior art: `dorny/paths-filter` keeps all filters in one YAML file that a job reads; Bazel and Nx
 derive "affected" from the build graph instead of lists; we take both: one data file for the rules,
@@ -1115,7 +1126,7 @@ The only merge method is a merge commit, and the merge queue is the single route
 is the only e2e proof. `--jump` enqueues at the front (GraphQL `enqueuePullRequest`, pinned to the
 head oid). `--break-glass "<reason>" --approved-at <time>` is for an emergency the owner approved: it
 merges with `--admin`, and opens a `break-glass` issue with the reason.
-`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `hack/ship.sh --e2e` or `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/ci-changes.sh` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files `ci.yml`, `ci-changes.sh`, `ci-skip-heavy.sh`, `paths.rules` and `paths-lib.sh` and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue. `hack/ship.sh
+`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `hack/ship.sh --e2e` or `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `ci-changes.sh`, `ci-skip-heavy.sh`, `paths.rules`, `paths-lib.sh`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue. `hack/ship.sh
 --auto-merge` no longer refuses an e2e-relevant change: the queue runs the e2e. There is no claim step:
 the push to main releases the claim (`claims.yml` runs `release-merged`, ADR 0104). The route guard
 (`.github/workflows/route-guard.yml`) opens an issue for a main commit with no queue build

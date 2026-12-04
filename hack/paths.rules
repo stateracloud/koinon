@@ -39,11 +39,12 @@
 # in an `except` rule and say why in the comment above it.
 
 # --- Changes that run everything: CI itself, the Makefile, the Go module, and these rules ---------
-# `everything ci` is CI plumbing: the workflow and the scripts that decide what it runs. `everything -` is the
+# `everything ci` is CI plumbing: the workflow and the code that decides what it runs (the Go tool hack/cmd/changes
+# with its rules reader hack/internal/pathrules, which ci.yml runs, and the bash scripts it replaces). `everything -` is the
 # build inputs. Both turn everything on; hack/pr-merge.sh --admin asks hack/ci-changes.sh to ignore the plumbing
 # rule (CI_CHANGES_IGNORE_PLUMBING=1) when it decides whether `harnesses` is owed, because a plumbing change by itself
 # cannot get a branch `harnesses` run and `--admin` is the only route of a `.github/**` pull request.
-everything ci ^(\.github/workflows/ci\.yml|\.github/actions/setup-go-cache/action\.yml|hack/ci-changes\.sh|hack/ci-skip-heavy\.sh|hack/paths\.rules|hack/paths-lib\.sh)$
+everything ci ^(\.github/workflows/ci\.yml|\.github/actions/setup-go-cache/action\.yml|hack/ci-changes\.sh|hack/ci-skip-heavy\.sh|hack/paths\.rules|hack/paths-lib\.sh|hack/cmd/changes/.*|hack/internal/pathrules/.*)$
 everything - ^(Makefile|go\.mod|go\.sum)$
 
 # --- go: go-tidy, go-lint, go-test (Postgres), go-race --------------------------------------------
@@ -335,6 +336,7 @@ script-skip - hack/harness-tag-test.sh
 script-skip - hack/wt-test.sh
 script-skip - hack/wt-install-test.sh
 script-skip - hack/e2e-bisect-test.sh
+script-skip - hack/changes-parity-test.sh # slow: the change detection tests again, bash and Go on each call; the go gate tests the Go side
 # Covered by another preflight gate (versions, dockerfile, mktemp, pinned, bash5, audit, adr).
 script-skip - hack/versions-check.sh
 script-skip - hack/buf.sh # runs the pinned buf (the proto lint step of ci.yml); the preflight gate `proto` runs it
