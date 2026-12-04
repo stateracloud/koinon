@@ -9,7 +9,7 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/e2e-bisect-test.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" "$tmp-changes"' EXIT
 cd "$tmp"
 git init -q -b main .
 g() { git -c user.name=t -c user.email=t@example.invalid "$@"; }
@@ -20,7 +20,11 @@ for b in koinon-api koinon-reconciler koinon-agentd koinon-gateway koinon-fakemo
 done
 mkdir -p test/e2e charts docs web
 printf 'package e2e\n' >test/e2e/e2e.go
-mkdir -p hack && cp "$repo/hack/needs-e2e.sh" "$repo/hack/paths-lib.sh" "$repo/hack/paths.rules" hack/ && cp "$repo/hack/e2e-bisect.sh" hack/
+mkdir -p hack && cp "$repo/hack/paths.rules" "$repo/hack/e2e-bisect.sh" hack/
+# The e2e rule is hack/cmd/changes of the real checkout (the fixture module has no such package); it reads the
+# fixture's rules and build graph, as it runs in the fixture's top directory.
+go build -C "$repo" -o "$tmp-changes" ./hack/cmd/changes
+export CHANGES="$tmp-changes"
 g add -A && g commit -q -m "base"
 green=$(git rev-parse HEAD)
 commit() { mkdir -p "$(dirname "$1")"; echo "$2" >"$1"; g add -A; g commit -q -m "$3"; }
@@ -51,6 +55,11 @@ first_open=$(grep -n "issue opened" <<<"$out" | head -1 | cut -d: -f1)
 first_dispatch=$(grep -n "would dispatch" <<<"$out" | head -1 | cut -d: -f1)
 if [[ $first_open -lt $first_dispatch ]]; then echo "ok: the issue is opened before anything is dispatched"; else echo "FAIL: issue opened after dispatch" >&2; fail=1; fi
 check "$out" "issue updated" "and updated with the result"
+
+# The rule tool cannot be built (the fixture has no hack/cmd/changes): every merge counts, none is dropped.
+out=$(CHANGES="" b --green "$green" --head HEAD)
+check "$out" "cannot build hack/cmd/changes; every merge counts as e2e-relevant" "says the rule could not be built"
+check "$out" "e2e-relevant candidates: 5" "and keeps all five merges"
 
 # Transition only: main was already red.
 out=$(b --green "$green" --head HEAD --prev failure)
@@ -114,7 +123,7 @@ export GITHUB_RUN_ID=999 POLL_SECONDS=1 CANDIDATE_TIMEOUT=2 DISPATCH_TIMEOUT=1s
 head=$(git rev-parse HEAD)
 fx="$tmp-gh"
 mkdir -p "$fx"
-trap 'rm -rf "$tmp" "$fx"' EXIT
+trap 'rm -rf "$tmp" "$tmp-changes" "$fx"' EXIT
 cat >"$fx/runs.json" <<JSON
 [{"databaseId":50,"headSha":"$green","event":"push","conclusion":"success"}]
 JSON

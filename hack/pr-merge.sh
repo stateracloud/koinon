@@ -35,8 +35,9 @@
 #                  workflow file runs from the pull request, so those keep the
 #                  CODEOWNERS approval, which one human cannot give (ADR 0105). Any other pull request is
 #                  refused with exit 9 and told to use the queue or --break-glass. It skips the queue and so the queue
-#                  e2e, so it is fail-closed for it: when the base's needs-e2e.sh says the change needs the e2e (or cannot
-#                  say), the head needs a green `quickstart` of its own, else exit 10. Likewise for `harnesses` (exit 10): when the base's hack/ci-changes.sh (ignoring the CI-plumbing
+#                  e2e, so it is fail-closed for it: when the base's e2e rule (hack/cmd/changes built from origin/<base>,
+#                  `changes e2e`) says the change needs the e2e (or cannot
+#                  say), the head needs a green `quickstart` of its own, else exit 10. Likewise for `harnesses` (exit 10): when the base's `changes ci` (ignoring the CI-plumbing
 #                  files, CI_CHANGES_IGNORE_PLUMBING=1) says real harness inputs changed, the head needs a real, not skipped, harnesses success; split such a pull request. Exit 2 when the file list
 #                  cannot be read.
 #   Unresolved review threads (#187): pr-wait.sh --checks exits 7 when every check is green but the PR is
@@ -45,14 +46,14 @@
 #   --approved-at  when the human approved the merge; recorded in the comment (required by --break-glass)
 # Exit: 0 merged (or auto-merge enabled, or queued), 1 a required context is not green, 2 the wait timed out or
 #       a tool failed (also: a file list that cannot
-#       be read, --jump without a queue, the base fetch or a rule file for --admin), 3 closed, 4 conflict, 5 draft, 6 stale head, 7 unresolved review threads,
+#       be read, --jump without a queue, the base fetch, the base's files or the build of its hack/cmd/changes for --admin), 3 closed, 4 conflict, 5 draft, 6 stale head, 7 unresolved review threads,
 #       9 --admin on a PR without a `.github/` path (ADR 0105), 10 --admin on an
 #       e2e-relevant PR without a green quickstart on the head, 64 usage
 #       (pr-wait.sh's code passes through).
 #   The closing line says what GitHub did, not what was asked: `merged`, `added to the merge queue`, `auto-merge
 #   armed but NOT queued: ... required review`, or `auto-merge enabled` (prv_merge_outcome).
-# Test hooks: PR_MERGE_WAIT, PR_MERGE_THREADS, PR_MERGE_CLAIM replace the helper scripts; PR_MERGE_NEEDS_E2E replaces needs-e2e.sh
-# (with PR_MERGE_TEST=1); PR_MERGE_MIGRATE_LINT replaces the migrate-lint.sh run (same condition).
+# Test hooks: PR_MERGE_WAIT, PR_MERGE_THREADS, PR_MERGE_CLAIM replace the helper scripts; PR_MERGE_NEEDS_E2E and PR_MERGE_CI_CHANGES
+# replace the base's `changes e2e` and `changes ci` (with PR_MERGE_TEST=1; each is called with --stdin); PR_MERGE_MIGRATE_LINT replaces the migrate-lint.sh run (same condition).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -303,64 +304,68 @@ if [ $((admin + glass)) != 0 ]; then
   if [ "$glass" = 1 ]; then
     echo "pr-merge: BREAK GLASS: merging PR $pr without the queue (approved at $approved): $reason" >&2
   else
-    # --admin skips the queue's quickstart, so it stays fail-closed for the e2e: when the BASE's hack/needs-e2e.sh says
-    # this change needs it (or cannot say), the head needs a `quickstart` success of its own (exit 10).
-    needs_sh=""
-    [ "${PR_MERGE_TEST:-}" != 1 ] || needs_sh=${PR_MERGE_NEEDS_E2E:-}
-    if [ -z "$needs_sh" ]; then
-      # The base's rule, not this checkout's (it can be stale or the PR's own worktree).
-      git fetch -q --no-tags origin "$base" 2>/dev/null || { echo "pr-merge: git fetch origin $base failed; cannot decide the e2e; not merging" >&2; exit 2; }
-      ne_dir=$(mktemp -d "${TMPDIR:-/tmp}/pr-merge-ne.XXXXXX") || { echo "pr-merge: mktemp failed; not merging" >&2; exit 2; }
-      trap 'rm -rf "$ne_dir"' EXIT
-      mkdir -p "$ne_dir/hack"
-      for f in hack/needs-e2e.sh hack/paths-lib.sh hack/paths.rules; do
-        git show "refs/remotes/origin/$base:$f" >"$ne_dir/$f" 2>/dev/null || { echo "pr-merge: cannot read $f from origin/$base to decide the e2e; not merging" >&2; exit 2; }
-      done
-      chmod +x "$ne_dir/hack/needs-e2e.sh"
-      needs_sh=$ne_dir/hack/needs-e2e.sh
+    # --admin skips the queue's quickstart, so it stays fail-closed for the e2e: when the BASE's e2e rule (`changes
+    # e2e` of hack/cmd/changes, the Go form of hack/needs-e2e.sh) says this change needs it (or cannot say), the head
+    # needs a `quickstart` success of its own (exit 10).
+    # The base's tool and rules, not this checkout's (it can be stale or the PR's own worktree): base_changes extracts
+    # go.mod, go.sum and hack/ of origin/<base> to a directory of its own and builds hack/cmd/changes there, once;
+    # --root makes the tool read the rules there. The changed files are $files; the build graph (`go list`) comes from
+    # this checkout. A variable exported in the caller's shell must not change the answer, so the tool runs with the
+    # rule-file override unset.
+    chg_dir="" chg_bin=""
+    base_changes() {
+      [ -z "$chg_bin" ] || return 0
+      git fetch -q --no-tags origin "$base" 2>/dev/null || { echo "pr-merge: git fetch origin $base failed; cannot decide the e2e or harnesses; not merging" >&2; exit 2; }
+      chg_dir=$(mktemp -d "${TMPDIR:-/tmp}/pr-merge-changes.XXXXXX") || { echo "pr-merge: mktemp failed; not merging" >&2; exit 2; }
+      trap 'rm -rf "$chg_dir"' EXIT
+      git archive "refs/remotes/origin/$base" go.mod go.sum hack 2>/dev/null | tar -x -C "$chg_dir" ||
+        { echo "pr-merge: cannot read go.mod, go.sum and hack/ from origin/$base to decide the e2e or harnesses; not merging" >&2; exit 2; }
+      go build -C "$chg_dir" -o "$chg_dir/changes" ./hack/cmd/changes ||
+        { echo "pr-merge: cannot build hack/cmd/changes of origin/$base to decide the e2e or harnesses; not merging" >&2; exit 2; }
+      chg_bin=$chg_dir/changes
+    }
+    needs_cmd=()
+    [ "${PR_MERGE_TEST:-}" != 1 ] || [ -z "${PR_MERGE_NEEDS_E2E:-}" ] || needs_cmd=("$PR_MERGE_NEEDS_E2E")
+    if [ ${#needs_cmd[@]} = 0 ]; then
+      base_changes
+      needs_cmd=("$chg_bin" --root "$chg_dir" e2e)
     fi
     nrc=0
-    "$needs_sh" --stdin <<<"$files" >/dev/null 2>&1 || nrc=$?
+    env -u HACK_PATHS_RULES "${needs_cmd[@]}" --stdin <<<"$files" >/dev/null 2>&1 || nrc=$?
     if [ "$nrc" != 1 ]; then
       # 0 = needed; anything else = the rule could not be applied: needed.
       qv=$(prv_judge "$rows" "$wfruns" false quickstart | awk -F'\t' 'NR == 1 { print $2 }')
       if [ "$qv" != success ]; then
-        echo "pr-merge: --admin: this change needs the kind e2e (hack/needs-e2e.sh on origin/$base, exit $nrc) and the head ${sha:0:7} has no green quickstart (${qv:-missing}); add the e2e label (hack/ship.sh --e2e or gh pr edit $pr --add-label e2e; the label starts the run itself, e2e-kind.yml runs on the labeled event) to get a quickstart on the head, wait for it, or use the queue; not merging" >&2
+        echo "pr-merge: --admin: this change needs the kind e2e (the e2e rule of origin/$base, exit $nrc) and the head ${sha:0:7} has no green quickstart (${qv:-missing}); add the e2e label (hack/ship.sh --e2e or gh pr edit $pr --add-label e2e; the label starts the run itself, e2e-kind.yml runs on the labeled event) to get a quickstart on the head, wait for it, or use the queue; not merging" >&2
         exit 10
       fi
     fi
     # The same for `harnesses`, with one difference: it is required, but a pull request head only has its green skip
     # (the job runs on the queue commit and on pushes to main, and ci.yml has no workflow_dispatch trigger to run it
     # for a branch). A `.github/**` pull request cannot use the queue (code-owner approval, ADR 0105 decision 6), so
-    # the guard must not hold a change of the CI plumbing itself (ci.yml and the scripts that decide what it runs):
-    # that would deadlock every ci.yml change. It asks the BASE's hack/ci-changes.sh with
+    # the guard must not hold a change of the CI plumbing itself (ci.yml and the code that decides what it runs):
+    # that would deadlock every ci.yml change. It asks the BASE's `changes ci` (the Go form of hack/ci-changes.sh) with
     # CI_CHANGES_IGNORE_PLUMBING=1, which drops the `everything ci` rule and decides on the real harness inputs only
     # (the `job harnesses` rule, the suite's build graph, Makefile, go.mod, go.sum). When those changed, the head needs a
     # real (not skipped) success, and there is none to get: the change must be split (exit 10).
     # The build graph (`go list`) comes from the local checkout, not from the base or the head: run this script from a
-    # checkout that is in sync with the pull request head. A variable exported in the caller's shell must not change
-    # the answer, so the base copy runs with the rule-file and directory overrides unset.
-    ci_sh=${here}/ci-changes.sh
+    # checkout that is in sync with the pull request head. The base tool runs with the rule-file and directory
+    # overrides unset.
+    ci_cmd=()
     ci_root=""
     if [ "${PR_MERGE_TEST:-}" = 1 ] && [ -n "${PR_MERGE_CI_CHANGES:-}" ]; then
-      ci_sh=$PR_MERGE_CI_CHANGES
+      ci_cmd=("$PR_MERGE_CI_CHANGES")
     else
-      ci_dir=$(mktemp -d "${TMPDIR:-/tmp}/pr-merge-ci.XXXXXX") || { echo "pr-merge: mktemp failed; not merging" >&2; exit 2; }
-      trap 'rm -rf "${ne_dir:-}" "$ci_dir"' EXIT
-      mkdir -p "$ci_dir/hack"
-      for f in hack/ci-changes.sh hack/paths-lib.sh hack/paths.rules; do
-        git show "refs/remotes/origin/$base:$f" >"$ci_dir/$f" 2>/dev/null || { echo "pr-merge: cannot read $f from origin/$base to decide the harnesses; not merging" >&2; exit 2; }
-      done
-      chmod +x "$ci_dir/hack/ci-changes.sh"
-      ci_sh=$ci_dir/hack/ci-changes.sh
+      base_changes
+      ci_cmd=("$chg_bin" --root "$chg_dir" ci)
       ci_root=$(cd "$here/.." && pwd)
     fi
-    fl=$(env -u HACK_PATHS_RULES -u CI_CHANGES_HARNESSES_DIRS CI_CHANGES_IGNORE_PLUMBING=1 CI_CHANGES_ROOT="$ci_root" "$ci_sh" --stdin <<<"$files" 2>/dev/null | sed -n 's/^harnesses=//p') || fl=""
+    fl=$(env -u HACK_PATHS_RULES -u CI_CHANGES_HARNESSES_DIRS CI_CHANGES_IGNORE_PLUMBING=1 CI_CHANGES_ROOT="$ci_root" "${ci_cmd[@]}" --stdin <<<"$files" 2>/dev/null | sed -n 's/^harnesses=//p') || fl=""
     if [ "$fl" != false ]; then
       # true, or the rule could not be applied: needed.
       fv=$(prv_judge "$rows" "$wfruns" false harnesses | awk -F'\t' 'NR == 1 { print $2 }')
       if [ "$fv" != success ]; then
-        echo "pr-merge: --admin: this pull request changes harness inputs and .github paths together (hack/ci-changes.sh on origin/$base says harnesses=${fl:-unknown}) and the head ${sha:0:7} has no successful harnesses run (${fv:-missing}); harnesses runs only on the queue commit and on main, so split it: the harness change goes through the merge queue, the .github change through --admin; not merging" >&2
+        echo "pr-merge: --admin: this pull request changes harness inputs and .github paths together (the harnesses rule of origin/$base says harnesses=${fl:-unknown}) and the head ${sha:0:7} has no successful harnesses run (${fv:-missing}); harnesses runs only on the queue commit and on main, so split it: the harness change goes through the merge queue, the .github change through --admin; not merging" >&2
         exit 10
       fi
     fi
