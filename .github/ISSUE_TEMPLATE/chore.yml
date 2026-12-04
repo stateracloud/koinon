@@ -4,23 +4,40 @@ description: Maintenance or refactor work that does not change what a user sees;
 type: Chore
 body:
   - type: textarea
-    id: what
+    id: problem
     attributes:
-      label: What to do
-      description: The change and the reason for it.
+      label: Problem
+      description: What is wrong or missing, and the reason for the change.
     validations:
       required: true
   - type: textarea
-    id: acceptance
+    id: done-when
     attributes:
-      label: Acceptance criteria
-      description: The checks that show the work is done. The Chore must fit in one pull request.
+      label: Done when
+      description: Observable behaviour, each line a check a reviewer can apply. The Chore must fit in one pull request.
       placeholder: |
-        - [ ] ...
+        - ...
     validations:
       required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: Verify
+      description: The command or test that fails now and passes when the work is done.
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: Files and symbols to start from, at a commit SHA.
+  - type: textarea
+    id: not-in-scope
+    attributes:
+      label: Not in scope
+      description: What the change leaves alone.
   - type: textarea
     id: context
     attributes:
       label: Context
-      description: Related issues, ADRs and files.
+      description: Related issues and ADRs. Put the parent as a sub-issue link and blockers as "blocked by" links.
