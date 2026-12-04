@@ -84,7 +84,7 @@ expect "" docs/adr/0001-x.md
 # Shell tooling and other workflows cannot affect the Go jobs (fail-closed list: hack/paths.rules);
 # the scripts' own tests run in the always-on `scripts` job.
 expect "" hack/ship.sh
-expect "" hack/ci-changes-test.sh
+expect "parity" hack/ci-changes-test.sh # a change detection test: the Go and bash parity job
 expect "" hack/hooks/bash-read-check.sh
 expect "" .github/workflows/e2e-kind.yml
 expect "" .github/actions/fetch-pinned/action.yml
@@ -166,7 +166,7 @@ expect "go" test/e2e/run.sh
 expect "go" test/e2e/commands/quickstart.e1
 
 # CI itself, the Makefile and the Go module run everything.
-all="chart chartsmoke escape harnesses generate go opencodeplugin web"
+all="chart chartsmoke escape harnesses generate go opencodeplugin parity web"
 expect "$all" Makefile
 expect "$all" go.mod
 expect "$all" go.sum
