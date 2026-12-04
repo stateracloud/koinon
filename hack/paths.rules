@@ -198,6 +198,12 @@ job harnesses ^(harnesses/|internal/(agentd|harness|acp)/|test/harnesses/|hack/h
 # checks that the types pin equals the image's OpenCode pin, so a re-pin type-checks against new types.
 job opencodeplugin ^harnesses/opencode/(plugins/|Dockerfile$)
 
+# --- parity: go-changes-parity, the Go change detection against the bash scripts it replaces ----------
+# hack/changes-parity-test.sh runs the change detection tests with both and compares every call. It reads
+# the Go tool, its rules reader, the rules, the five bash scripts and the tests it runs; the `everything` rules
+# (ci.yml, go.mod, ...) turn it on too. Remove with the bash scripts.
+job parity ^(hack/cmd/changes/|hack/internal/pathrules/|hack/paths\.rules$|hack/(ci-changes|needs-e2e|ci-skip-heavy|e2e-decide|paths-lib|paths|changes-parity)(-test)?\.sh$)
+
 # --- local gates of the CI jobs (hack/lane-gates.sh) -------------------------------------------------
 # A job without a lane line has no local gate and is reported as not run.
 lane go - preflight
@@ -214,6 +220,7 @@ lane vuln - preflight
 lane fuzz - preflight
 lane shell - preflight
 lane scripts - preflight
+lane parity go test-changes-parity
 
 # --- preflight gates that have no CI job of their own ------------------------------------------------
 # (go, generate, chart, web, tidy and scripts use the `job` rules above, so preflight and CI agree.)
@@ -303,7 +310,7 @@ script-check - inputs=.github/,.github/workflows/,docs/maintainers/contributor-g
 script-check - inputs=.github/,hack/ci-required.txt,hack/secrets-skip-test.sh,hack/secrets-skip.sh hack/secrets-skip-test.sh
 script-check - inputs=.github/,.github/workflows/ci.yml,hack/ci-required.txt,hack/route-guard-test.sh,hack/route-guard.sh hack/route-guard-test.sh
 script-check - inputs=.github/,.github/workflows/contributor-gate.yml,docs/maintainers/contributor-gate.md,hack/ci-merge-group-test.sh,hack/ci-required-test.sh,hack/ci-required.txt,hack/contributor-gate-test.sh,hack/contributor-gate.sh hack/contributor-gate-test.sh
-script-check - inputs=.github/,.github/actions/setup-go-cache/,docs/dev/ci.md,hack/ci-cache-test.sh,hack/ci-required.txt,hack/go-test.sh,harnesses/opencode/plugins/pnpm-lock.yaml,web/pnpm-lock.yaml hack/ci-cache-test.sh
+script-check - inputs=.github/,.github/actions/setup-go-cache/,docs/dev/ci.md,hack/ci-cache-test.sh,hack/ci-required.txt,hack/cmd/changes/,hack/go-test.sh,harnesses/opencode/plugins/pnpm-lock.yaml,web/pnpm-lock.yaml hack/ci-cache-test.sh
 script-check - inputs=.github/,docs/,hack/ci-required.txt,hack/ci-rules-check-test.sh,hack/ci-rules-check.sh,hack/runner-lint.sh,web/src/ hack/ci-rules-check-test.sh
 script-check - inputs=guard hack/ci-rules-check.sh
 script-check - inputs=guard hack/e2e-commands-check.sh
@@ -336,7 +343,6 @@ script-skip - hack/harness-tag-test.sh
 script-skip - hack/wt-test.sh
 script-skip - hack/wt-install-test.sh
 script-skip - hack/e2e-bisect-test.sh
-script-skip - hack/changes-parity-test.sh # slow: the change detection tests again, bash and Go on each call; the go gate tests the Go side
 # Covered by another preflight gate (versions, dockerfile, mktemp, pinned, bash5, audit, adr).
 script-skip - hack/versions-check.sh
 script-skip - hack/buf.sh # runs the pinned buf (the proto lint step of ci.yml); the preflight gate `proto` runs it

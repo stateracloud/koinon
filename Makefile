@@ -258,6 +258,10 @@ test-admission: ## Run the escape suite's admission policy cases against envtest
 	assets="$(envtest_assets)" && test -n "$$assets" && \
 		KOINON_REQUIRE=$${KOINON_REQUIRE:-envtest,substrate-policy} KUBEBUILDER_ASSETS="$$assets" $(GO) test -count=1 -v ./test/escape/ -ginkgo.label-filter=admission
 
+.PHONY: test-changes-parity
+test-changes-parity: ## Compare the Go change detection (hack/cmd/changes) with the bash scripts it replaces
+	hack/changes-parity-test.sh
+
 # The install modes run in shards (issue #1303): CI runs one process per shard, each with the 15 minute
 # budget below. CHART_SMOKE_SHARD picks one (core, external or kms; the groups are in
 # test/chartsmoke/shard_test.go); empty runs every mode serially, which needs about three budgets.

@@ -11,7 +11,7 @@ import (
 )
 
 // heavy are the outputs of the `changes` job that skip-heavy switches off.
-var heavy = []string{"go", "web", "generate", "chart", "chartsmoke", "escape", "harnesses", "opencodeplugin", "tidy", "vuln", "fuzz", "shell", "scripts"}
+var heavy = []string{"go", "web", "generate", "chart", "chartsmoke", "escape", "harnesses", "opencodeplugin", "tidy", "vuln", "fuzz", "shell", "scripts", "parity"}
 
 // skipHeavy is hack/ci-skip-heavy.sh: `decide` prints skip= and reason=; `apply` applies SKIP to the
 // output of ci on stdin.

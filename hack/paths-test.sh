@@ -132,10 +132,16 @@ example "a chart template" "chart chartsmoke escape go scripts" 0 charts/koinon/
 example "the Playwright image pin alone runs web-e2e (#1399)" "go scripts web" 1 hack/playwright-image.env
 example "a web source file" "web" 1 web/src/app.ts
 example "a Go test file of the reconciler" "go scripts tidy" 1 internal/reconciler/reconcile_test.go
-example "the rules themselves" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 1 hack/paths.rules
-example "go.mod runs govulncheck" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 0 go.mod
+example "the rules themselves" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin parity scripts shell tidy vuln web" 1 hack/paths.rules
+example "go.mod runs govulncheck" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin parity scripts shell tidy vuln web" 0 go.mod
 example "a Go file alone does not run govulncheck" "chartsmoke go scripts tidy" 0 internal/reconciler/reconcile.go
 example "documentation" "" 1 docs/design.md
+# The parity job (Go change detection against the bash scripts): its scripts, tests and Go code, not other hack scripts.
+example "a change detection script runs parity" "parity scripts shell" 1 hack/e2e-decide.sh
+example "a change detection test runs parity" "parity scripts shell" 1 hack/needs-e2e-test.sh
+example "the Go change detection runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin parity scripts shell tidy vuln web" 1 hack/cmd/changes/e2edecide.go
+example "the rules reader runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin parity scripts shell tidy vuln web" 1 hack/internal/pathrules/pathrules.go
+example "another hack Go tool does not run parity" "go scripts tidy" 1 hack/cmd/worktidy/decide.go
 
 # The `vuln` rule itself (`everything` turns every job on for go.mod and go.sum, so the changes-level tests
 # cannot see a narrowed rule): go.mod and go.sum each trigger it, other files do not.

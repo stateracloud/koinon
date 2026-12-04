@@ -586,7 +586,7 @@ Actions minutes are a limited, shared resource; the `changes` job decides with t
 `hack/cmd/changes` (`skip-heavy` and `ci`, see "Go port" below). The header of `hack/ci-skip-heavy.sh` and
 `hack/ci-skip-heavy-test.sh` are the rule. The heavy jobs are the ones the `changes` job gates:
 `go` (go-tidy, go-vuln, go-lint, go-test, go-race-serial, go-race-parallel; `go vet` is part of golangci-lint's `standard` set), `web` (web-lint, web-test, web-e2e),
-`generated code`, `chart`, `chart smoke` (its shards run in the merge queue and on main, not on a pull request; a pull request that changes `.github/**` keeps the run on its head, because it can merge with `--admin` and skip the queue, ADR 0105 decision 6; the `github_pr` output of `changes` detects it and fails closed), `escape (admission)`, `opencode plugin` (path rule `opencodeplugin`) and `harnesses` (not on a pull request, #572), plus
+`generated code`, `chart`, `chart smoke` (its shards run in the merge queue and on main, not on a pull request; a pull request that changes `.github/**` keeps the run on its head, because it can merge with `--admin` and skip the queue, ADR 0105 decision 6; the `github_pr` output of `changes` detects it and fails closed), `escape (admission)`, `opencode plugin` (path rule `opencodeplugin`), `go-changes-parity` (path rule `parity`, part of `go`) and `harnesses` (not on a pull request, #572), plus
 `lint-shell` and `scripts` (path rules `shell` and `scripts`) and go-tidy and go-lint (path rule `tidy`: Go files,
 `go.mod`, `go.sum`, the lint config) and `go-vuln` (path rule `vuln`: `go.mod`, `go.sum`; see below). `changes` and
 `quick checks` (proto, migrations, adr-lint, claim-tests, the Conventional Commits subject check, the commit identity and sign-off check (`hack/git-identity-check.sh`: author and committer in `hack/git-identities.allowed`, read from the pull request's base commit so a pull request cannot widen its own list; the pull request that first adds the file is checked against its own copy; `KOINON_ALLOWED_IDENTITIES` is ignored in CI; koinon#320; and `Signed-off-by: <author>` on every non-merge commit, ADR 0026, #682) and the dependency age steps in one job,
@@ -679,7 +679,8 @@ that file and nowhere else.
   changed files and the `go list` build graph come from the checkout. The bash scripts stay until the
   Go path has run in CI for a while; `hack/preflight.sh`, `hack/lane-gates.sh`, `hack/release-gate.sh`
   and `hack/gate-reuse-lib.sh` still use them. `hack/changes-parity-test.sh` runs the bash tests above
-  with both and compares every call (the `scripts` job runs it until the scripts are deleted); with
+  with both and compares every call; the `go-changes-parity` job (a part of the `go` gate, path rule `job parity`:
+  the Go tool, its reader, the rules, the five scripts and their tests) runs it until the scripts are deleted; with
   `--record` it writes the cases of the Go table test (`hack/cmd/changes/testdata/`) from the bash
   answers.
 

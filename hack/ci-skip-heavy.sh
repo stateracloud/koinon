@@ -48,7 +48,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 
-heavy=(go web generate chart chartsmoke escape harnesses opencodeplugin tidy vuln fuzz shell scripts)
+heavy=(go web generate chart chartsmoke escape harnesses opencodeplugin tidy vuln fuzz shell scripts parity)
 
 emit() { echo "skip=$1"; echo "reason=$2"; }
 
