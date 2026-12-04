@@ -14,6 +14,7 @@ tool (
 	github.com/stateracloud/koinon/hack/cmd/dashboardmetrics
 	github.com/stateracloud/koinon/hack/cmd/drillwebrun
 	github.com/stateracloud/koinon/hack/cmd/e2edispatch
+	github.com/stateracloud/koinon/hack/cmd/gates
 	github.com/stateracloud/koinon/hack/cmd/relayclass
 	github.com/stateracloud/koinon/hack/cmd/worktidy
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc

@@ -275,7 +275,9 @@ jobs:
           echo "KOINON_SUBSTRATE_SOURCE=$RUNNER_TEMP/substrate" >> "$GITHUB_ENV"
       # Postgres tests use testcontainers; Docker is available on ubuntu runners.
       # test/harnesses needs the harness images, which the harnesses job builds and tests.
-      - run: hack/go-test.sh
+      # The Go form of hack/go-test.sh (ADR 0118, #1687). `go tool`, not `go run`: the exit code 3 (incomplete)
+      # must reach the step; a failed build exits 1, a failure too.
+      - run: go tool gates go-test
         env:
           KOINON_REQUIRE: docker,git,helm,substrate-source,kubectl # a missing prerequisite must fail, not skip (old issue 507): Postgres suites need Docker, agentd and codehost git, the chart contract test helm (installed by this job), the Substrate render test the pinned clone (step above) and kubectl (on the runner)
       - name: Upload test reports
@@ -290,7 +292,7 @@ jobs:
 
   # The race detector (docs/dev/ci.md#the-race-detector) runs the concurrent packages as two parallel jobs
   # (issue 572): the reconciler and the ledger share fixed state and run one process (go-race-serial);
-  # agentd and durable are parallel suites (see hack/go-test.sh) and run with -p, as in go-test
+  # agentd and durable are parallel suites (`go tool gates go-test --list`) and run with -p, as in go-test
   # (go-race-parallel). Run one after the other in a single job they took 179 s and 550 s. Each is a Ginkgo
   # suite, so ginkgo writes one testcase per spec to the report. The reconciler runs per-sandbox jobs
   # concurrently (LT1); agentd, ledger and durable hold shared state behind locks and channels.

@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Offline contract test: the entry points that CI, hack/preflight.sh and contributors on kind call by name
-# stay in place. Fails when a make target goes away, or when hack/go-test.sh stops honouring the
-# environment variables its callers set. Nothing here needs a cluster, Docker or the network.
+# stay in place. Fails when a make target goes away, or when hack/go-test.sh (or its Go form, `go tool
+# gates go-test`) stops honouring the environment variables its callers set. Nothing here needs a
+# cluster, Docker or the network.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -35,6 +36,10 @@ trap 'rm -rf "$tmp"' EXIT
 export KOINON_GO_SLOTS_DIR=$tmp/slots KOINON_DOCKER=koinon-no-such-docker
 REPORT_DIR=$tmp/reports KOINON_RC_FILE=$tmp/rc bash hack/go-test.sh ./internal/contract-missing-package >/dev/null 2>&1 || true
 if [[ -s $tmp/rc && $(<"$tmp/rc") =~ ^[0-9]+$ ]]; then ok "hack/go-test.sh writes the status file on exit"; else bad "hack/go-test.sh does not write KOINON_RC_FILE on exit"; fi
+# The Go form that make and CI run (go tool gates go-test, #1687) writes it too.
+rm -f "$tmp/rc"
+REPORT_DIR=$tmp/reports KOINON_RC_FILE=$tmp/rc go tool gates go-test ./internal/contract-missing-package >/dev/null 2>&1 || true
+if [[ -s $tmp/rc && $(<"$tmp/rc") =~ ^[0-9]+$ ]]; then ok "go tool gates go-test writes the status file on exit"; else bad "go tool gates go-test does not write KOINON_RC_FILE on exit"; fi
 
 # (#846) The maintainer scripts are labelled and name no org: hack/README.md lists them, each carries the
 # label in its header, and the repository and board come from hack/repo-lib.sh alone.

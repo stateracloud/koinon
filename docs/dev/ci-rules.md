@@ -194,7 +194,7 @@ Source: Koinon decision (the expiry date has no primary source). Kubernetes quar
 Scope: Koinon only. In force: now.
 
 **T3. MUST** keep tests hermetic: no fixed port, path or database shared between processes; random ports; one
-container per suite. A new suite joins the parallel list of `hack/go-test.sh` only when it shares none of these.
+container per suite. A new suite joins the parallel list of `go tool gates go-test --list` (and of `hack/go-test.sh` while it exists) only when it shares none of these.
 Why: many agents run tests at the same time (L4).
 Check: `hack/go-test-test.sh` (the parallel list); review for the rest.
 Source: [Bazel, hermeticity](https://bazel.build/basics/hermeticity); Testcontainers maps random ports

@@ -115,7 +115,7 @@ gotest=$(job_body "$wf" go-test)
 check "no job sets KOINON_GO_TEST_CACHE" hasnt "$(grep -v '^ *#' "$wf")" 'KOINON_GO_TEST_CACHE'
 check "no go-testres cache key" hasnt "$(grep -v '^ *#' "$wf")" 'go-testres'
 check "no job stamps file mtimes for the test cache" hasnt "$(grep -v '^ *#' "$wf")" 'ci-stamp-mtime'
-check "go-test runs hack/go-test.sh" has "$gotest" 'run: hack/go-test\.sh$'
+check "go-test runs the Go test runner (go tool gates go-test, #1687)" has "$gotest" 'run: go tool gates go-test$'
 check "warm-caches needs no actions: write (no cache prune)" hasnt "$warm" 'actions: write'
 check "warm-caches deletes no cache" hasnt "$warm" 'gh cache delete'
 check "the removed scripts stay removed" test ! -e "$repo/hack/go-test-cacheable.sh" -a ! -e "$repo/hack/ci-stamp-mtime.sh"
