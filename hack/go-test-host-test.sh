@@ -37,7 +37,6 @@ source hack/go-test-host.sh
 bin=$tmp/bin
 mkdir -p "$bin"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$bin/$1"; chmod +x "$bin/$1"; }
-iso() { date -u -d "$1" '+%Y-%m-%dT%H:%M:%S.123456789Z' 2>/dev/null || date -u -v"$2" '+%Y-%m-%dT%H:%M:%S.123456789Z'; }
 
 # guard FN ARG...: one host guard in the form under test. Prints its stdout, returns its exit code and
 # logs both for the parity check.
@@ -93,14 +92,16 @@ stub caffeinate 'echo "$*" >"'"$tmp"'/caff.args"; exec sleep 30'
 stub caffeinate-quick 'echo "$*" >"'"$tmp"'/caff-run.args"'
 stub pmset-ac 'case "$1 $2" in "-g batt") echo "Now drawing from AC Power";; esac'
 stub pmset-batt 'case "$1 $2" in "-g batt") echo "Now drawing from Battery Power";; esac'
-skew_iso=$(iso "10 seconds ago" -10S)
+# The skewed clock is 10 s behind at the time of the call, not at the start of this test: the test runs
+# for a minute or more, and a fixed stamp would drift past any limit.
+skew_now='t=$(date -u -d "10 seconds ago" +%Y-%m-%dT%H:%M:%S.123456789Z 2>/dev/null || date -u -v-10S +%Y-%m-%dT%H:%M:%S.123456789Z)'
 stub docker-ok 'date -u +%Y-%m-%dT%H:%M:%S.123456789Z'
-stub docker-skew "echo $skew_iso"
+stub docker-skew "$skew_now; echo \"\$t\""
 stub docker-off 'echo "Cannot connect to the Docker daemon" >&2; exit 1'
 stub docker-hang 'exec sleep 30'
 stub docker-slow 'case $1 in version) sleep 2;; info) date -u +%Y-%m-%dT%H:%M:%S.123456789Z;; esac'
 stub docker-slow-info 'case $1 in version) ;; info) exec sleep 30;; esac'
-stub docker-skew-split "case \$1 in version) ;; info) echo $skew_iso;; esac"
+stub docker-skew-split "case \$1 in version) ;; info) $skew_now; echo \"\$t\";; esac"
 stub docker-slow-stamp 'case $1 in version) ;; info) t=$(date -u +%Y-%m-%dT%H:%M:%S.123456789Z); sleep 3; echo "$t";; esac'
 stub pmset-log 'cat <<LOG
 2026-11-11 09:40:00 +0100 Sleep               	Entering Sleep state due to Idle Sleep
