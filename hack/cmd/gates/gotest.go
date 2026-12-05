@@ -269,19 +269,21 @@ func (g *goTest) writeRC(rc int) {
 // cleanup ends the run once: keep-awake, the slot, the Postgres server, then the status file.
 func (g *goTest) cleanup(rc int) {
 	g.cleaned.Do(func() {
-		if g.host != nil {
-			g.host.stopKeepAwake()
-			g.host.releaseSlot()
-		}
+		// Under mu: a signal can arrive while the run sets these; the run sets each under mu, and starts
+		// pgserver under it, so cleanup never misses a server that was started.
 		g.mu.Lock()
-		pg, pgDone := g.pg, g.pgDone
+		h, pg, pgDone, pgDir := g.host, g.pg, g.pgDone, g.pgDir
 		g.mu.Unlock()
+		if h != nil {
+			h.stopKeepAwake()
+			h.releaseSlot()
+		}
 		if pg != nil && pg.Process != nil {
 			_ = pg.Process.Signal(syscall.SIGTERM)
 			<-pgDone
 		}
-		if g.pgDir != "" {
-			_ = os.RemoveAll(g.pgDir)
+		if pgDir != "" {
+			_ = os.RemoveAll(pgDir)
 		}
 		g.writeRC(rc)
 	})
@@ -306,14 +308,17 @@ func (g *goTest) run() int {
 }
 
 func (g *goTest) runTests() int {
-	g.host = &host{getenv: g.getenv, stderr: g.stderr, pid: os.Getpid()}
-	g.host.keepAwake(os.Getpid())
+	h := &host{getenv: g.getenv, stderr: g.stderr, pid: os.Getpid()}
+	g.mu.Lock()
+	g.host = h
+	g.mu.Unlock()
+	h.keepAwake(os.Getpid())
 
 	// Four processes per run on a Mac (two runs at once), Ginkgo's default (one per core) elsewhere.
 	procs := "-p"
 	if p := g.getenv("PROCS"); p != "" {
 		procs = "--procs=" + p
-	} else if g.host.isMac() {
+	} else if h.isMac() {
 		procs = "--procs=4"
 	}
 	goTimeout := g.getenvOr("GO_TEST_TIMEOUT", "20m")
@@ -350,11 +355,11 @@ func (g *goTest) runTests() int {
 	// A heavy run (Ginkgo suites, the shared Postgres) takes one of the machine's slots and checks
 	// Docker first; a bad package argument or a plain-only run does neither (issue 551).
 	if heavy {
-		if err := g.host.acquireSlot(context.Background()); err != nil {
+		if err := h.acquireSlot(context.Background()); err != nil {
 			g.say("%v", err)
 			return 1
 		}
-		if g.host.dockerPreflight() != 0 {
+		if h.dockerPreflight() != 0 {
 			return 3
 		}
 	}
@@ -450,7 +455,7 @@ func (g *goTest) runTests() int {
 	}
 
 	// A host that slept makes the run invalid, whatever the suites reported.
-	if g.host.sleptBetween(runStart, time.Now().Format(time.DateTime)) {
+	if h.sleptBetween(runStart, time.Now().Format(time.DateTime)) {
 		g.say("the host slept during this run (pmset -g log); the results mean nothing")
 		_, _ = fmt.Fprintln(g.stdout, `go-test verdict: notrun reason="host slept"`)
 		rc = 3
@@ -486,21 +491,25 @@ func (g *goTest) startPostgres() int {
 		g.say("%v", err)
 		return 1
 	}
+	g.mu.Lock()
 	g.pgDir = dir
+	g.mu.Unlock()
 	bin := filepath.Join(dir, "pgserver")
 	if g.runCmd("go", "build", "-o", bin, "./hack/pgserver") != 0 {
 		return 1
 	}
 	dsnFile := filepath.Join(dir, "dsn")
 	c := g.command(bin, "-dsn-file", dsnFile)
+	done := make(chan struct{})
+	// Start and record the server under mu: a signal's cleanup waits for both, so it never misses a
+	// server that started.
+	g.mu.Lock()
 	if err := c.Start(); err != nil {
+		g.mu.Unlock()
 		g.say("%v", err)
 		return 1
 	}
-	done := make(chan struct{})
 	go func() { _ = c.Wait(); close(done) }()
-	// pgDone before pg, both under mu: cleanup on a signal reads them under mu.
-	g.mu.Lock()
 	g.pgDone = done
 	g.pg = c
 	g.mu.Unlock()

@@ -75,15 +75,20 @@ gt() {
 	bash) hack/go-test.sh "$@" || rc=$? ;;
 	go) "$gates" go-test "$@" || rc=$? ;;
 	esac
-	echo "go-test $* rc=$rc" >>"$top/parity.$form"
+	local args="$*"
+	args=${args//"${fxpkg:-no-fixture}"/FIXTURE}
+	echo "go-test $args rc=$rc" >>"$top/parity.$form"
 	return "$rc"
 }
 
-# A Ginkgo suite with one spec, for the runs that must take a slot.
-fx=$(mktemp -d "$root/internal/zzhostfixture.XXXXXX")
-fixtures+=("$fx")
-printf '// SPDX-License-Identifier: Apache-2.0\npackage zzhost\n\nimport (\n\t"testing"\n\n\t"github.com/onsi/ginkgo/v2"\n)\n\nfunc TestHost(t *testing.T) { ginkgo.RunSpecs(t, "host") }\n\nvar _ = ginkgo.It("runs", func() {})\n' >"$fx/host_suite_test.go"
-fxpkg=./${fx#"$root"/}
+# make_fixture: a Ginkgo suite with one spec, for the runs that must take a slot; its ./path in $fxpkg and
+# its directory in $fx. One per form: a serial suite run writes its reports into the package directory,
+# so two forms running at once must not share it.
+make_fixture() {
+	fx=$(mktemp -d "$root/internal/zzhost${form}fixture.XXXXXX")
+	printf '// SPDX-License-Identifier: Apache-2.0\npackage zzhost\n\nimport (\n\t"testing"\n\n\t"github.com/onsi/ginkgo/v2"\n)\n\nfunc TestHost(t *testing.T) { ginkgo.RunSpecs(t, "host") }\n\nvar _ = ginkgo.It("runs", func() {})\n' >"$fx/host_suite_test.go"
+	fxpkg=./${fx#"$root"/}
+}
 
 # make_stubs: the stubs of one form, in $bin; the files they write are under that form's $tmp.
 make_stubs() {
@@ -284,9 +289,11 @@ for form in "${forms[@]}"; do
 	(
 		# shellcheck disable=SC2030 # each form keeps its own list of background processes
 		bg=()
-		trap 'for p in ${bg[@]+"${bg[@]}"}; do kill "$p" 2>/dev/null || true; done' EXIT
+		fx=
+		trap 'for p in ${bg[@]+"${bg[@]}"}; do kill "$p" 2>/dev/null || true; done; [[ -z $fx ]] || rm -rf -- "$fx"' EXIT
 		tmp=$top/$form
 		mkdir -p "$tmp"
+		make_fixture
 		make_stubs
 		checks
 	) >"$top/out.$form" 2>&1 &
