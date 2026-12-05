@@ -232,7 +232,7 @@ NS=${NS:-koinon}
 REL=${REL:-koinon}
 # A hold that the chart set (restoreHold=true, as in values-restore.yaml) is released by the chart: it also mounts the
 # deny-all gateway config and passes --restore-hold to koinon-gateway, and `set env` clears none of that (ADR 0107).
-# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/charts/koinon with --version in HELM_ARGS).
+# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/koinon/charts/koinon with --version in HELM_ARGS).
 # A hold that the hold block set with `set env` is cleared by unsetting the variable.
 # The values are read first: a failing `helm get values` stops the block (set -e) instead of taking the else branch.
 vals=$(helm -n "$NS" get values "$REL" --all)
