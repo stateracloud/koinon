@@ -524,13 +524,34 @@ jobs:
       - name: commit identities
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: hack/git-identity-check.sh range "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
-      # No commit of the pull request adds a blob over 5 MiB, also one that a later commit removes (#1714).
+      # No new commit adds a blob over 5 MiB, also one that a later commit removes (#1714): the commits of the
+      # pull request, of the merge queue entry, or of the push to main. A push that creates the branch (an
+      # all-zero `before`) has no range and skips.
       - name: blob sizes (tests)
         if: ${{ !cancelled() }}
         run: hack/blob-size-check-test.sh
       - name: blob sizes
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: hack/blob-size-check.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+        if: ${{ !cancelled() }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MG_BASE: ${{ github.event.merge_group.base_sha }}
+          MG_HEAD: ${{ github.event.merge_group.head_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          case $EVENT_NAME in
+          pull_request) base=$PR_BASE head=$PR_HEAD ;;
+          merge_group) base=$MG_BASE head=$MG_HEAD ;;
+          push) base=$PUSH_BEFORE head=$PUSH_SHA ;;
+          *) echo "blob sizes: no commit range for $EVENT_NAME; skipped"; exit 0 ;;
+          esac
+          if [[ -z $base || $base =~ ^0+$ ]]; then
+            echo "blob sizes: no base commit for this $EVENT_NAME event; skipped"
+            exit 0
+          fi
+          hack/blob-size-check.sh "$base" "$head"
       - id: waiver
         name: dependency age (waiver)
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}

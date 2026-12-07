@@ -40,7 +40,7 @@ if ! sizes=$(printf '%s\n' "$objs" | git cat-file --batch-check='%(objecttype) %
 	exit 2
 fi
 
-big=$(awk -v l="$limit" '$1 == "blob" && $2 > l { s = $2; sub(/^[^ ]+ [^ ]+ /, ""); printf "%s (%.1f MiB)\n", $0, s / 1048576 }' <<<"$sizes" | sort -u)
+big=$(LC_ALL=C awk -v l="$limit" '$1 == "blob" && $2 > l { s = $2; sub(/^[^ ]+ [^ ]+ /, ""); printf "%s (%.0f bytes, %.1f MiB)\n", $0, s, s / 1048576 }' <<<"$sizes" | sort -u)
 if [[ -n $big ]]; then
 	while read -r b; do
 		echo "::error::blob over the $limit_mib MiB limit in $base..$head: $b"

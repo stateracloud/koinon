@@ -46,11 +46,15 @@ base=$(git rev-parse HEAD)
 put over.bin $((5 * mib + 1))
 expect "a blob one byte over 5 MiB fails" 1 "$base"
 [[ $last == *over.bin* ]] || { echo "FAIL the refusal names the path: $last"; fail=1; }
+[[ $last == *"$((5 * mib + 1)) bytes"* ]] || { echo "FAIL the refusal gives the size in bytes: $last"; fail=1; }
+
+# over.bin stays in the tree: a range that starts after it and changes another file passes.
+onbase=$(git rev-parse HEAD)
+put unrelated.txt 10
+expect "a big blob already on the base passes" 0 "$onbase"
 
 git rm -q over.bin && git commit -q -m "chore: remove over.bin"
 expect "a big blob that a later commit removes still fails" 1 "$base"
-
-expect "a big blob already on the base passes" 0 HEAD~1
 
 base=$(git rev-parse HEAD)
 put small.bin $((2 * mib))
