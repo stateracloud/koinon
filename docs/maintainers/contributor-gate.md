@@ -4,8 +4,8 @@
 
 For maintainers. A pull request whose author has no merged contribution in Koinon yet fails the
 `contributor gate` check until a maintainer vouches for them, the way projects such as Ghostty gate first
-pull requests. It is **off**. It stays off until a second author with no merged contribution opens a pull request
-(ADR 0137 decision 8). Issue: #848.
+pull requests. It is **off**. It stays off until a second author with no merged contribution opens a pull request;
+then a maintainer turns it on (ADR 0137 decision 8). Issue: #848.
 
 ## What it does when on
 

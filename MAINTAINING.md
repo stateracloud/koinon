@@ -25,7 +25,7 @@ rules today:
 | --- | --- |
 | Pull request | Required. Merge method: merge commit only (squash and rebase are off). |
 | Review threads | Every review thread must be resolved. |
-| Approvals | 0 in general. One approval from the `maintainers` team for a change to `.github/**`. GitHub does not count the author. The other maintainer does not review, so the practice is the `.github/**` admin route below ([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 6). A new push dismisses an approval (the ruleset dismisses stale reviews on push). |
+| Approvals | 0 in general. One approval from the `maintainers` team for a change to `.github/**`. GitHub does not count the author. The other maintainer does not review, so the practice is the `.github/**` admin route below ([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 6). A new push dismisses an approval (the ruleset dismisses stale reviews on push). A PR by an outside author (every author except `procoduck`, `procoduck-agents[bot]` and `dependabot[bot]`) is enqueued only after a maintainer approves it, on every path ([ADR 0137](docs/adr/0137-outside-contributions.md) decision 1). |
 | Required checks | The list in [`hack/ci-required.txt`](hack/ci-required.txt). Strict "up to date" is off: the merge queue tests on main's tip. |
 | Merge queue | On. Merge method `MERGE`, all entries green (`ALLGREEN`), up to 5 entries built and 1 merged at a time, 60 minutes check timeout. |
 | Force-push, deletion | Blocked. |

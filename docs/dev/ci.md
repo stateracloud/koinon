@@ -1008,9 +1008,9 @@ Checks behind the table:
   through `env: BASE` now, as the `buf breaking` step already did. No user-chosen text is spliced into a
   `run:` script any more.
 
-Not fixed here: GitHub's repository setting "Require approval for all external contributors" for fork
-pull request workflows (ADR 0137 decision 4) is a setting, not a file; it is tracked as
-[#459](https://github.com/stateracloud/koinon/issues/459). Exit condition: the setting is confirmed on.
+Not a file: GitHub's repository setting for fork pull request workflows is "Require approval for all
+external contributors". The maintainer set it on 2026-12-07
+([#459](https://github.com/stateracloud/koinon/issues/459), ADR 0137 decision 4).
 
 ## Required status checks
 
