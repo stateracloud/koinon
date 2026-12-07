@@ -10,7 +10,7 @@ result back to a parent session. This file is the procedure. It is plain text, s
 ## Roles
 
 - **Parent:** takes the claim (`hack/claim.sh take N --lane L`), makes the worktree
-  (`hack/wt.sh new`), starts the lane, and after the hand-back ships (`hack/ship.sh`) and merges.
+  (`git worktree add`), starts the lane, and after the hand-back ships and merges.
 - **Lane agent:** works only in its worktree. It never calls `claim.sh`, never pushes, never opens
   or edits a PR and never comments on the issue.
 - **Reviewer:** a separate agent that did not write the change.

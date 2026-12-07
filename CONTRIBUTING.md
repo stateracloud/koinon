@@ -22,14 +22,7 @@ Commit under your GitHub noreply address: `git config user.name "<your name>"` a
 appear in `hack/git-identities.allowed` (`Name <email>` globs); the noreply addresses are already in it, so
 you add nothing. Agents use the project identity (`procoduck`), or the noreply address of the human they
 work for. Only a maintainer adds lines to the list. CI checks the pull request's commits against the list
-on the pull request's base (`main`), so a pull request cannot widen its own list. Agent worktrees made by
-`hack/wt.sh new` also refuse a commit under another identity (`hack/git-identity-check.sh install` does it
-for any worktree).
-The hooks set `core.hooksPath`, which replaces `.git/hooks` in that worktree (a global `core.hooksPath`
-is overridden too, so a hook kept there should go in `.git/hooks` to keep running); they chain to a hook of the
-same name in `.git/hooks` (`pre-commit`, `pre-merge-commit`), so a personal one such as a local gitleaks
-hook still runs. The hooks do not run on `--no-verify`, rebase or cherry-pick; CI checks every commit.
-`hack/ship.sh` ignores `KOINON_ALLOWED_IDENTITIES` and `KOINON_SKIP_IDENTITY_CHECK`.
+on the pull request's base (`main`), so a pull request cannot widen its own list.
 
 ## AI-assisted contributions
 
@@ -39,7 +32,7 @@ You may use AI tools. The rules are the same as for any contribution:
   understand it, have run it, and be able to answer review questions about it.
 - Disclose the tool in the pull request: fill in the "AI use" field of the template (which tool,
   and what it did). That field is the disclosure; no trailer is required. A pull request body you
-  write yourself (for example `hack/ship.sh --pr-body`) skips the template, so copy the section in.
+  write yourself (for example `gh pr create --body-file`) skips the template, so copy the section in.
 - You may also add an `Assisted-by:` trailer to a commit, naming the tool (for example
   `Assisted-by: <tool> <version>`). It is optional, and it is the preferred form: `Co-Authored-By:`
   is for people. Never add an AI as `Signed-off-by`: only a
@@ -83,6 +76,43 @@ which runs in `hack/preflight.sh` and in CI. To bump a tool: edit the file (vers
 release at least 3 days old, ADR 0079), run `hack/versions-check.sh`, and update the copies it names.
 `hack/dep-age-check.sh` dates the new release.
 
+## Make a change
+
+These are the steps for a contribution. You need only git, `gh` and the tools in
+[Requirements](#requirements); no other script.
+
+1. Clone the repository (or your fork) once, and turn on its git hooks once per clone:
+
+   ```sh
+   git clone https://github.com/stateracloud/koinon && cd koinon
+   make hooks      # core.hooksPath=hack/githooks: git push runs gitleaks on what it sends
+   make web-deps   # web/node_modules: make generate and make lint need it
+   ```
+
+2. Make a branch for the change. A second change at the same time can go in its own worktree:
+
+   ```sh
+   git switch -c fix/123-short-name origin/main
+   git worktree add ../koinon-feat-124 -b feat/124-other-name origin/main   # optional
+   ```
+
+   A new worktree has no `web/node_modules`: run `make web-deps` in it before `make generate`.
+3. Commit with a sign-off (see [Developer Certificate of Origin](#developer-certificate-of-origin)):
+   `git commit -s -m "fix(api): short summary"`.
+4. Run the checks of your change: `hack/preflight.sh` (or `make lint` and `make test`).
+5. Push and open the pull request. The pre-push hook scans the new commits with gitleaks:
+
+   ```sh
+   git push -u origin HEAD
+   gh pr create --fill    # then fill in the template, with "Closes #123"
+   ```
+
+   A draft pull request runs no CI: mark it ready (`gh pr ready`) when you want the checks.
+
+`make hooks` sets `core.hooksPath`, which replaces `.git/hooks` (a global `core.hooksPath` too). The
+pre-push hook calls a hook of the same name in `.git/hooks`, so a personal pre-push hook still runs. A
+machine without gitleaks gets a warning and the push continues; CI scans every commit of a pull request.
+
 ## Common tasks
 
 ```sh
@@ -110,7 +140,9 @@ snapshot apt with retries, a licences stage and a non-root user.
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and PR titles.
 - These checks must pass: Go lint and tests, web lint, typecheck and tests, `buf lint` and
-  `buf breaking`, generated code up to date, migration lint, DCO, and the gitleaks secret scan.
+  `buf breaking`, generated code up to date, migration lint, DCO, and the gitleaks secret scan. No
+  commit may add a file over 5 MiB, also one that a later commit removes (`hack/blob-size-check.sh`,
+  in `quick checks`).
   The full list of required checks is `hack/ci-required.txt` (it also covers the docs build, the
   chart smoke test, the dependency age check and the script tests); a check that does not apply to
   your change reports success. `harnesses` is required but runs only in the merge queue and on main (on a pull request its job is skipped, which reports success); `chart smoke` is required and runs the same way, except that a pull request that changes `.github/**` keeps its own run (it may merge with `--admin` and skip the queue); `harness-publish` is advisory and push-only. `hack/ci-required-test.sh` keeps
