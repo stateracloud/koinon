@@ -108,6 +108,7 @@ done
 	if out=$(make -s -C "$hk/r" hooks 2>&1); then ok "make hooks exits 0 when core.hooksPath is set"; else bad "make hooks fails when core.hooksPath is set: $out"; fi
 	if [[ $(git -C "$hk/r" config --get core.hooksPath) == /some/personal/hooks ]]; then ok "make hooks keeps another core.hooksPath"; else bad "make hooks overwrote another core.hooksPath"; fi
 	if [[ $out == *"/some/personal/hooks"* ]]; then ok "make hooks names the value it keeps"; else bad "make hooks does not name the value it keeps: $out"; fi
+	if [[ $out == *"does not run the repository's gitleaks hook"* && $out == *"calls only .git/hooks/pre-push"* ]]; then ok "make hooks says what keeping the value costs"; else bad "make hooks does not say that gitleaks does not run, or that the repository's hook calls only .git/hooks/pre-push: $out"; fi
 	exit "$fail"
 ) || fail=1
 

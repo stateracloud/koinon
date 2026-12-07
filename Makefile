@@ -62,7 +62,8 @@ lint: lint-go lint-web lint-proto migrate-lint adr-lint audit-batch-lint ## Run 
 hooks: ## Use the repository's git hooks (hack/githooks: gitleaks scans each push); run once per clone; keeps another core.hooksPath
 	@cur=$$(git config --get core.hooksPath || true); \
 	if [ -n "$$cur" ] && [ "$$cur" != hack/githooks ]; then \
-		echo "hooks: core.hooksPath is already '$$cur'; not changed. To use the repository's hooks: git config core.hooksPath hack/githooks"; \
+		echo "hooks: core.hooksPath is already '$$cur'; not changed. So git push does not run the repository's gitleaks hook."; \
+		echo "hooks: to use it: git config core.hooksPath hack/githooks. Its pre-push hook then calls only .git/hooks/pre-push, so hooks in '$$cur' stop running for this repository."; \
 		exit 0; \
 	fi; \
 	git config core.hooksPath hack/githooks && \

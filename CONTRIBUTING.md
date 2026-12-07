@@ -111,14 +111,15 @@ These are the steps for a contribution. You need only git, `gh` and the tools in
 
    ```sh
    git push -u origin HEAD
-   gh pr create --repo stateracloud/koinon --template .github/pull_request_template.md   # or: gh pr create --web
+   gh pr create --repo stateracloud/koinon --template pull_request_template.md   # or: gh pr create --web
    ```
 
    A draft pull request runs no CI: mark it ready (`gh pr ready`) when you want the checks.
 
 `make hooks` sets `core.hooksPath`, which replaces `.git/hooks`. When `core.hooksPath` already has another
-value (for example a global one), `make hooks` keeps it, prints it and changes nothing; then run
-`git config core.hooksPath hack/githooks` yourself if you want the repository's hooks. The pre-push hook
+value (for example a global one), `make hooks` keeps it, prints it and changes nothing; then `git push`
+does not run gitleaks. Run `git config core.hooksPath hack/githooks` yourself if you want the repository's
+hooks; the hooks of the other path then stop running in this repository. The pre-push hook
 calls a hook of the same name in `.git/hooks`, so a personal pre-push hook still runs. A
 machine without gitleaks gets a warning and the push continues; CI scans every commit of a pull request.
 
