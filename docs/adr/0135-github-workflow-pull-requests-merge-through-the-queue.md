@@ -1,6 +1,6 @@
 ---
-status: proposed
-date: 2026-12-03
+status: accepted
+date: 2026-12-07
 area: engineering-process
 tags: [ci, e2e, github]
 amends: ["0102", "0105"]
@@ -8,8 +8,8 @@ relates: ["0111"]
 ---
 # 0135. GitHub workflow pull requests merge through the queue
 
-- Status: Proposed
-- Date: 2026-12-03
+- Status: Accepted
+- Date: 2026-12-07
 - Area: engineering-process
 - Tags: ci, e2e, github
 - Amends: [0105](0105-merge-queue-route.md) decisions 1, 5 and 6, its "Exit conditions" line for `--admin`, and
@@ -215,3 +215,10 @@ See "Verification". The GitHub docs read in the research did not answer the bypa
 - [0102](0102-merge-queue-runs-the-kind-e2e.md) the kind e2e on the queue commit
 - [0111](0111-ci-requirements.md) CI requirements
 - [0117](0117-simplified-technical-english.md) Simplified Technical English
+
+## Note (2026-12-07): agent identity and approval today
+
+The Context says "agents push with the maintainer's identity". That was true when this ADR was proposed. Today
+agents push and author pull requests as the GitHub App `procoduck-agents[bot]`, through `sc auth`. The
+maintainer approves a workflow pull request with the maintainer's own account, and it merges through the merge
+queue. The organization rulesets of decisions 2 and 3 are live.
