@@ -118,8 +118,10 @@ snapshot apt with retries, a licences stage and a non-root user.
 - `main` is protected by a ruleset: changes land only through pull requests, with the checks
   above passing and every review thread resolved; force-pushes and deletion are blocked.
   Organization admins can bypass the ruleset through a pull request only (no direct push). Merge with a merge commit (keeps stacked pull requests intact); squash and rebase merges
-  are off. Approval is required on `.github/**` only (the ruleset's
-  required reviewers: one approval from the `maintainers` team).
+  are off. The ruleset requires approval on `.github/**` only (its
+  required reviewers: one approval from the `maintainers` team). A pull request from an outside
+  contributor also merges only after a maintainer approves it, on every path
+  ([ADR 0137](docs/adr/0137-outside-contributions.md)).
 - How maintainers merge, release and keep `main` protected: [MAINTAINING.md](MAINTAINING.md).
 - A pull request names the issue it closes with `Closes #N`. A maintainer's agent claims the issue
   first with `hack/claim.sh take N`, so no other lane starts on it; the claim ends when the pull

@@ -4,8 +4,8 @@
 
 For maintainers. A pull request whose author has no merged contribution in Koinon yet fails the
 `contributor gate` check until a maintainer vouches for them, the way projects such as Ghostty gate first
-pull requests. It is **off**: Koinon has no outside contributors yet. The plan is to turn it on with the first
-public packages (review package 5D, #707). Issue: #848.
+pull requests. It is **off**. It stays off until a second author with no merged contribution opens a pull request
+(ADR 0137 decision 8). Issue: #848.
 
 ## What it does when on
 
@@ -84,8 +84,8 @@ Pull requests opened before the switch carry no `contributor gate` check, becaus
 then. A required check with no run does not pass: it stays pending and blocks the merge. Such a pull request is
 judged at its next push or label event, and the merge queue build runs the check too.
 
-GitHub's own setting "Require approval for workflows from outside collaborators" (Settings, Actions) still
-applies: a first-time contributor's workflows wait until a maintainer approves the run. Approving the run is
+GitHub's own setting "Require approval for all external contributors" (Settings, Actions, ADR 0137 decision 4)
+still applies: an outside contributor's workflows wait until a maintainer approves the run. Approving the run is
 not a vouch; the gate then runs and fails until the label or the line is there.
 
 ## Turn it off
