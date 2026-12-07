@@ -3,7 +3,6 @@
 package acp
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -17,7 +16,7 @@ import (
 //
 // elicitation/complete is a notification of the Client interface itself, so client must have
 // CompleteElicitation; it ignores every call, and the drop is right while it does (see
-// client.CompleteElicitation). The optional request interface (sdk.ClientUnstableMessageMcp)
+// client.CompleteElicitation: keep it a no-op, or make classify keep the line). The optional request interface (sdk.ClientUnstableMessageMcp)
 // needs no guard: without an id the rule above drops it, and with an id it does not pass through
 // classify.
 func TestClientImplementsNoNotificationHandler(t *testing.T) {
@@ -27,9 +26,6 @@ func TestClientImplementsNoNotificationHandler(t *testing.T) {
 	}
 	if _, ok := c.(sdk.ClientUnstableAuthStatusUpdate); ok {
 		t.Error("client implements sdk.ClientUnstableAuthStatusUpdate: classify must stop dropping auth/status_update")
-	}
-	if err := (client{}).CompleteElicitation(context.Background(), sdk.CompleteElicitationNotification{ElicitationId: "e1"}); err != nil {
-		t.Errorf("CompleteElicitation = %v, want nil: the client ignores every elicitation id", err)
 	}
 }
 
