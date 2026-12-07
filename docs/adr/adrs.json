@@ -3928,7 +3928,7 @@
     "number": "0135",
     "file": "0135-github-workflow-pull-requests-merge-through-the-queue.md",
     "title": "GitHub workflow pull requests merge through the queue",
-    "status": "proposed",
+    "status": "accepted",
     "date": "2026-12-03",
     "area": "engineering-process",
     "tags": [
