@@ -387,8 +387,14 @@ type client struct {
 
 var _ sdk.Client = client{}
 
+// SessionUpdate hands n to the handler with the kind evidence the reader took for it (see
+// [SentKind]). The SDK dispatches updates in the order the reader counted them, so the oldest
+// pending entry is n's; the digest confirms it.
 func (c client) SessionUpdate(ctx context.Context, n sdk.SessionNotification) error {
 	defer c.t.handled()
+	if s := c.t.head(); s != nil {
+		ctx = context.WithValue(ctx, sentKindKey{}, s.confirm(n))
+	}
 	return c.h.SessionUpdate(ctx, n)
 }
 
@@ -411,10 +417,10 @@ const maxNotificationLag = 512
 type tracker struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
-	seq     int64   // notifications read so far
-	pend    []int64 // seq of each session/update read and not yet handled, oldest first
-	read    int64   // session/updates the SDK will dispatch
-	done    int64   // session/updates handled
+	seq     int64     // notifications read so far
+	pend    []pending // each session/update read and not yet handled, oldest first
+	read    int64     // session/updates the SDK will dispatch
+	done    int64     // session/updates handled
 	eof     bool
 	readErr error // set when the reader ended the stream itself, not the agent
 	aborted bool
@@ -517,15 +523,31 @@ func (t *tracker) update(f func()) {
 	}
 }
 
-// notified records a notification read; update is true for one the SDK hands to SessionUpdate.
-func (t *tracker) notified(update bool) {
+// pending is a session/update read and not yet handled: its seq, and for a tool update the kind
+// evidence (nil for another update).
+type pending struct {
+	seq  int64
+	sent *sentKind
+}
+
+// notified records a session/update read, which the SDK hands to SessionUpdate, with its kind
+// evidence.
+func (t *tracker) notified(sent *sentKind) {
 	t.update(func() {
 		t.seq++
-		if update {
-			t.read++
-			t.pend = append(t.pend, t.seq)
-		}
+		t.read++
+		t.pend = append(t.pend, pending{seq: t.seq, sent: sent})
 	})
+}
+
+// head returns the kind evidence of the oldest unhandled update: the one the SDK dispatches now.
+func (t *tracker) head() *sentKind {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.pend) == 0 {
+		return nil
+	}
+	return t.pend[0].sent
 }
 
 func (t *tracker) handled() {
@@ -545,7 +567,7 @@ func (t *tracker) abort() { t.update(func() { t.aborted = true }) }
 func (t *tracker) waitLag() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for len(t.pend) > 0 && t.seq-t.pend[0]+1 >= maxNotificationLag && !t.aborted {
+	for len(t.pend) > 0 && t.seq-t.pend[0].seq+1 >= maxNotificationLag && !t.aborted {
 		t.cond.Wait()
 	}
 }
@@ -570,7 +592,7 @@ type countingReader struct {
 // The observer runs before the wait, so the number of updates it has seen ahead of the handler
 // does not grow with the lag: the leak guard counts them against what the gateway has reported
 // (taint.go).
-func (cr *countingReader) counted(line []byte, kind notificationKind) bool {
+func (cr *countingReader) counted(line []byte, kind notificationKind, sent *sentKind) bool {
 	switch kind {
 	case notifNone:
 		return true
@@ -588,7 +610,7 @@ func (cr *countingReader) counted(line []byte, kind notificationKind) bool {
 		cr.obs.UpdateRead(line)
 	}
 	cr.t.waitLag()
-	cr.t.notified(true)
+	cr.t.notified(sent)
 	return true
 }
 
@@ -645,11 +667,13 @@ func (cr *countingReader) readLine() {
 		}
 		if err != nil {
 			cr.fail = err
-			if len(line) > 0 && !cr.counted(line, classify(line)) {
-				line = nil
+			if len(line) > 0 {
+				if kind, sent := classify(line); !cr.counted(line, kind, sent) {
+					line = nil
+				}
 			}
 			cr.t.update(func() { cr.t.eof = true })
-		} else if !cr.counted(line[:len(line)-1], classify(line)) {
+		} else if kind, sent := classify(line); !cr.counted(line[:len(line)-1], kind, sent) {
 			line = nil
 		}
 		break
@@ -680,7 +704,10 @@ const (
 // CompleteElicitation ignores every call; TestClientImplementsNoNotificationHandler
 // (acp_internal_test.go) fails when that changes. Add the method to the session/update case here
 // when you do.
-func classify(line []byte) notificationKind {
+//
+// For a tool_call or tool_call_update, classify also returns the kind as the harness sent it,
+// taken from the same params (see [SentKind]); it is nil for every other line.
+func classify(line []byte) (notificationKind, *sentKind) {
 	var m struct {
 		JSONRPC string            `json:"jsonrpc"`
 		ID      *json.RawMessage  `json:"id,omitempty"`
@@ -690,16 +717,16 @@ func classify(line []byte) notificationKind {
 		Error   *sdk.RequestError `json:"error,omitempty"`
 	}
 	if json.Unmarshal(line, &m) != nil || m.ID != nil || m.Method == "" || m.Method == "$/cancel_request" {
-		return notifNone
+		return notifNone, nil
 	}
 	if m.Method != sdk.ClientMethodSessionUpdate {
-		return notifOther
+		return notifOther, nil
 	}
 	var n sdk.SessionNotification
 	if json.Unmarshal(m.Params, &n) != nil || n.Validate() != nil {
-		return notifOther
+		return notifOther, nil
 	}
-	return notifUpdate
+	return notifUpdate, decodeSentKind(m.Params, n)
 }
 
 func (c client) RequestPermission(ctx context.Context, req sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
