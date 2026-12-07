@@ -139,6 +139,35 @@ var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
 			_, _, ok = finished(update(other))
 			Expect(ok).To(BeFalse())
 		})
+
+		// The SDK accepts a kind that is not a string (it reads the default), so the handler gets the
+		// update: the reader must still queue one raw kind for it, or every later update of the call
+		// takes the kind of the update after it.
+		It("keeps the raw kinds in step when a kind is not a string or absent, and fails closed", func() {
+			read, finished := agentd.NewTaintCallsRead("koinon_")
+			line := func(u string) []byte {
+				return []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":` + u + `}}`)
+			}
+			for i, first := range []string{`"kind":5,`, `"kind":{"x":1},`, ``} {
+				id := fmt.Sprintf("v%d", i)
+				opening := `{"sessionUpdate":"tool_call","toolCallId":"` + id + `","title":"koinon_x",` + first + `"status":"pending"}`
+				closing := `{"sessionUpdate":"tool_call_update","toolCallId":"` + id + `","kind":"teleport","status":"completed"}`
+				// The reader runs ahead of the handler.
+				read(line(opening))
+				read(line(closing))
+				_, _, ok := finished(update(opening))
+				Expect(ok).To(BeFalse(), "case %d", i)
+				legs, _, ok := finished(update(closing))
+				Expect(ok).To(BeTrue(), "case %d", i)
+				Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}), "case %d", i)
+			}
+			// A kind that is not a string on a call that finishes at once sets both legs.
+			bad := `{"sessionUpdate":"tool_call","toolCallId":"v9","title":"koinon_x","kind":5,"status":"completed"}`
+			read(line(bad))
+			legs, _, ok := finished(update(bad))
+			Expect(ok).To(BeTrue())
+			Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
+		})
 	})
 
 	It("counts a tool call without a kind, or of a kind it does not know, as both legs", func() {

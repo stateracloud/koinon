@@ -239,46 +239,58 @@ type taintCall struct {
 	title string
 	named bool
 	texts []string
-	// rawKinds holds the kind of each update of the call as the harness wrote it ("" when the
-	// update has none), queued by noteRaw and taken by finished in the same order.
+	// rawKinds holds the kind of each update of the call as the harness wrote it, queued by
+	// noteRaw and taken by finished in the same order: "" when the update has none, kindNotString
+	// when it is not a string.
 	rawKinds []string
 }
+
+// kindNotString stands for a kind that is present but not a JSON string. The SDK reads such a
+// value as the default and passes the update on; the feed treats the call as of an unknown kind
+// (both legs, no MCP exemption). It is not a valid ToolKind, so taintLegs has no entry for it.
+const kindNotString = "\x00not a string"
 
 // noteRaw queues the kind of a tool_call or tool_call_update line as the harness wrote it, before
 // the SDK decodes it. The SDK reads a kind it does not know as other (acp-go-sdk v0.14.0), and an
 // MCP call of kind other sets no legs here: with the raw kind, a call of an unknown kind still
 // sets both legs (unknownLegs), whatever its title. The reader sees each update line before the
 // handler gets it, and in the same order, so finished takes the kinds in order.
+//
+// The pairing holds only if noteRaw queues one entry for every line on which finished takes one.
+// So the update is read member by member: a malformed member other than sessionUpdate and
+// toolCallId cannot stop the entry. A line whose sessionUpdate or toolCallId is not a string
+// either fails the SDK's decode (it never reaches the handler) or reaches finished without a
+// tool call id, and finished then takes no entry either.
 func (t *taintCalls) noteRaw(line []byte) {
 	var m struct {
 		Params struct {
-			Update struct {
-				Update string  `json:"sessionUpdate"`
-				ID     string  `json:"toolCallId"`
-				Kind   *string `json:"kind"`
-			} `json:"update"`
+			Update map[string]json.RawMessage `json:"update"`
 		} `json:"params"`
 	}
 	if json.Unmarshal(line, &m) != nil {
 		return
 	}
-	u := m.Params.Update
-	if (u.Update != "tool_call" && u.Update != "tool_call_update") || u.ID == "" {
+	var update, id string
+	if json.Unmarshal(m.Params.Update["sessionUpdate"], &update) != nil ||
+		json.Unmarshal(m.Params.Update["toolCallId"], &id) != nil ||
+		(update != "tool_call" && update != "tool_call_update") || id == "" {
 		return
 	}
 	raw := ""
-	if u.Kind != nil {
-		raw = *u.Kind
+	if k, ok := m.Params.Update["kind"]; ok && string(k) != "null" {
+		if json.Unmarshal(k, &raw) != nil {
+			raw = kindNotString
+		}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.calls == nil {
 		t.calls = map[string]*taintCall{}
 	}
-	c := t.calls[u.ID]
+	c := t.calls[id]
 	if c == nil {
 		c = &taintCall{}
-		t.calls[u.ID] = c
+		t.calls[id] = c
 	}
 	c.rawKinds = append(c.rawKinds, raw)
 }
@@ -321,7 +333,11 @@ func (t *taintCalls) finished(update []byte) (mcpguard.Legs, []string, bool) {
 	if len(c.rawKinds) > 0 {
 		raw, c.rawKinds = c.rawKinds[0], c.rawKinds[1:]
 	}
-	if u.Kind != nil {
+	switch {
+	case raw == kindNotString:
+		// The harness sent a kind that is not a string; whatever the SDK made of it, fail closed.
+		c.kind = kindNotString
+	case u.Kind != nil:
 		c.kind = acp.ToolKind(*u.Kind)
 		if raw != "" {
 			// The kind as the harness wrote it: the SDK reads an unknown kind as other.
