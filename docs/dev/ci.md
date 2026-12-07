@@ -1071,7 +1071,7 @@ input; make it required only by a decision recorded in an issue.
 
 CodeRabbit (GitHub App) is advisory too and reads `.coderabbit.yaml` (#184). The file stays with
 automatic reviews off (`auto_review.enabled: false`), because CodeRabbit's default turns them on. It
-reviews only on request: post `@coderabbitai review` in a pull request comment. Its inline comments are
+reviews only on request: post `@coderabbitai review` in a pull request comment. Its reviews do not search the web (`knowledge_base.web_search.enabled: false`). Its inline comments are
 review threads, and the ruleset needs every thread resolved (see "Review threads").
 
 Socket (GitHub App, #185) scans dependencies and reads `socket.yml` at the root: it runs on changes
