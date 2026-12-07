@@ -103,5 +103,5 @@ on a commit. _(Changed by [0105](0105-merge-queue-route.md): `e2e-lab` is inform
 The guard hooks (`hack/hooks/`) and the Claude Code settings that ran them are removed from the repository:
 they were maintainer-only configuration that contributors do not use, and they caused more friction than they
 prevented. Point 6 ("Hooks fail open") no longer applies, and `hack/bash5-lint.sh` no longer accepts a
-variant of the guard. Every `*.sh` file with a bash shebang carries the exit-2 guard of point 2. Point 4 no
-longer lists `hack/hooks/*.sh` among the files that carry the guard.
+variant of the guard. Every `*.sh` file with a bash shebang carries the exit-2 guard of point 2. The `hack/hooks/*.sh` entry
+of point 4 no longer applies.
