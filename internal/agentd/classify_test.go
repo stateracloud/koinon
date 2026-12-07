@@ -15,7 +15,7 @@ import (
 
 var _ = Describe("Error classification", func() {
 	rpc := func(msg string, data map[string]any) error {
-		return &sdk.RequestError{Code: -32603, Message: msg, Data: data}
+		return sdk.NewRequestError(-32603, msg, data)
 	}
 
 	DescribeTable("prompt errors",

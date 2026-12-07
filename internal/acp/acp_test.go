@@ -76,10 +76,9 @@ func (a *fakeAgent) Prompt(ctx context.Context, r sdk.PromptRequest) (sdk.Prompt
 	if err := a.conn.SessionUpdate(ctx, sdk.SessionNotification{SessionId: r.SessionId, Update: sdk.UpdateAgentMessageText("hello ")}); err != nil {
 		return sdk.PromptResponse{}, err
 	}
-	title := "write notes.txt"
 	p, err := a.conn.RequestPermission(ctx, sdk.RequestPermissionRequest{
 		SessionId: r.SessionId,
-		ToolCall:  sdk.ToolCallUpdate{ToolCallId: "t1", Title: &title},
+		ToolCall:  sdk.ToolCallUpdate{ToolCallId: "t1", Title: sdk.PatchSet("write notes.txt")},
 		Options: []sdk.PermissionOption{
 			{OptionId: "no", Name: "Reject", Kind: sdk.PermissionOptionKindRejectOnce},
 			{OptionId: "yes", Name: "Allow", Kind: sdk.PermissionOptionKindAllowOnce},
@@ -119,6 +118,10 @@ func (a *fakeAgent) Logout(context.Context, sdk.LogoutRequest) (sdk.LogoutRespon
 
 func (a *fakeAgent) CloseSession(context.Context, sdk.CloseSessionRequest) (sdk.CloseSessionResponse, error) {
 	return sdk.CloseSessionResponse{}, nil
+}
+
+func (a *fakeAgent) DeleteSession(context.Context, sdk.DeleteSessionRequest) (sdk.DeleteSessionResponse, error) {
+	return sdk.DeleteSessionResponse{}, nil
 }
 
 func (a *fakeAgent) ListSessions(context.Context, sdk.ListSessionsRequest) (sdk.ListSessionsResponse, error) {
@@ -616,6 +619,56 @@ var _ = Describe("notifications that no handler acts on", func() {
 		Eventually(conn.Done()).WithTimeout(20 * time.Second).Should(BeClosed())
 		Expect(conn.WaitUpdates(ctx)).To(BeTrue())
 		Consistently(buf.String).WithTimeout(200 * time.Millisecond).ShouldNot(ContainSubstring("dropped"))
+	}, SpecTimeout(60*time.Second))
+})
+
+// Koinon advertises no elicitation mode in initialize, so every elicitation an agent asks for
+// uses a mode the client has not advertised. The ACP spec gives the answer for that
+// (https://agentclientprotocol.com/protocol/v1/elicitation): JSON-RPC -32602, Invalid params. An
+// elicitation/complete can then only name an unknown id, which the spec says the client ignores.
+var _ = Describe("elicitation from the agent", func() {
+	It("answers elicitation/create with -32602 and ignores elicitation/complete; later traffic still works", func(ctx SpecContext) {
+		fromAgentR, fromAgentW := io.Pipe()
+		toAgentR, toAgentW := io.Pipe()
+		DeferCleanup(func() { _ = fromAgentW.Close(); _ = toAgentW.Close() })
+		h := &permCounter{}
+		conn := acp.NewConn(context.Background(), h, toAgentW, fromAgentR)
+		answers := bufio.NewReader(toAgentR)
+		answer := func() map[string]json.RawMessage {
+			GinkgoHelper()
+			line, err := answers.ReadString('\n')
+			Expect(err).NotTo(HaveOccurred())
+			var m map[string]json.RawMessage
+			Expect(json.Unmarshal([]byte(line), &m)).To(Succeed(), line)
+			return m
+		}
+
+		for id, params := range map[int]string{
+			7: `{"sessionId":"s1","mode":"form","message":"Database host?","requestedSchema":{"type":"object","properties":{"host":{"type":"string"}}}}`,
+			8: `{"sessionId":"s1","mode":"url","message":"Sign in","elicitationId":"e1","url":"https://example.com/auth"}`,
+		} {
+			go func() {
+				_, _ = io.WriteString(fromAgentW, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"elicitation/create","params":%s}`+"\n", id, params))
+			}()
+			m := answer()
+			Expect(string(m["id"])).To(Equal(fmt.Sprint(id)))
+			Expect(m).NotTo(HaveKey("result"), "Koinon has no elicitation to accept, decline or cancel")
+			var e struct {
+				Code int `json:"code"`
+			}
+			Expect(json.Unmarshal(m["error"], &e)).To(Succeed())
+			Expect(e.Code).To(Equal(-32602))
+		}
+
+		go func() {
+			_, _ = io.WriteString(fromAgentW, `{"jsonrpc":"2.0","method":"elicitation/complete","params":{"elicitationId":"e1"}}`+"\n")
+			_, _ = io.WriteString(fromAgentW, updateLine("after"))
+		}()
+		Eventually(h.updates.Load).Should(BeEquivalentTo(1))
+		Expect(conn.Dropped()).To(BeEquivalentTo(1), "elicitation/complete is dropped by the reader")
+		Expect(conn.Done()).NotTo(BeClosed())
+		_ = fromAgentW.Close()
+		Eventually(conn.Done()).WithTimeout(20 * time.Second).Should(BeClosed())
 	}, SpecTimeout(60*time.Second))
 })
 

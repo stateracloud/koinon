@@ -50,10 +50,10 @@ func modelCaller(url string) func(context.Context, string) error {
 				Error struct{ Type, Message string } `json:"error"`
 			}
 			_ = json.NewDecoder(resp.Body).Decode(&e)
-			return &sdk.RequestError{Code: -32603, Message: e.Error.Message, Data: map[string]any{
+			return sdk.NewRequestError(-32603, e.Error.Message, map[string]any{
 				"statusCode": resp.StatusCode, "errorType": e.Error.Type,
 				"headers": map[string]any{"retry-after": resp.Header.Get("Retry-After")},
-			}}
+			})
 		}
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(nil, 1<<20)
@@ -63,9 +63,9 @@ func modelCaller(url string) func(context.Context, string) error {
 			case strings.HasPrefix(line, "event:"):
 				event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 			case strings.HasPrefix(line, "data:") && event == "error":
-				return &sdk.RequestError{Code: -32603, Message: "stream error", Data: map[string]any{
+				return sdk.NewRequestError(-32603, "stream error", map[string]any{
 					"event": json.RawMessage(strings.TrimSpace(strings.TrimPrefix(line, "data:"))),
-				}}
+				})
 			}
 		}
 		return sc.Err()
@@ -244,7 +244,7 @@ var _ = Describe("Failure classes", func() {
 			Expect(calls).To(Equal(map[bool]int{true: 2, false: 1}[retryable]), fmt.Sprint(want))
 		},
 		Entry("an unknown error is fatal", &sdk.RequestError{Code: -32603, Message: "boom"}, store.RunFailureClassFatal),
-		Entry("a policy denial", &sdk.RequestError{Code: -32603, Message: "denied", Data: map[string]any{"statusCode": 403}}, store.RunFailureClassPolicy),
+		Entry("a policy denial", sdk.NewRequestError(-32603, "denied", map[string]any{"statusCode": 403}), store.RunFailureClassPolicy),
 		Entry("a spend limit", &sdk.RequestError{Code: -32603, Message: "spend limit reached for the org"}, store.RunFailureClassBudget),
 		Entry("a 502 in the text", &sdk.RequestError{Code: -32603, Message: "upstream said 502 Bad Gateway"}, store.RunFailureClassTransient),
 		Entry("a 429 with Retry-After in the text", &sdk.RequestError{Code: -32603, Message: "429 Too Many Requests, Retry-After: 0"}, store.RunFailureClassThrottled),

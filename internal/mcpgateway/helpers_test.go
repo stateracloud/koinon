@@ -3,7 +3,10 @@
 package mcpgateway_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +32,14 @@ type upstreamLog struct {
 	headers []http.Header
 	roots   []string
 	metas   []map[string]any // the _meta of each read_item call
+	// capabilities holds the capabilities of each initialize, compact JSON as the client sent them.
+	capabilities []string
+}
+
+func (l *upstreamLog) initCapabilities() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.capabilities)
 }
 
 func (l *upstreamLog) meta() []map[string]any {
@@ -117,8 +128,27 @@ func fakeUpstream(name string, l *upstreamLog) *httptest.Server {
 	}
 	h := mcp.NewStreamableHTTPHandler(newServer, nil)
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The capabilities of each initialize, as the client wrote them on the wire.
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var msg struct {
+			Method string `json:"method"`
+			Params struct {
+				Capabilities json.RawMessage `json:"capabilities"`
+			} `json:"params"`
+		}
 		l.mu.Lock()
 		l.headers = append(l.headers, r.Header.Clone())
+		if json.Unmarshal(body, &msg) == nil && msg.Method == "initialize" {
+			var c bytes.Buffer
+			if json.Compact(&c, msg.Params.Capabilities) == nil {
+				l.capabilities = append(l.capabilities, c.String())
+			}
+		}
 		l.mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))

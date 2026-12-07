@@ -214,7 +214,7 @@ func (p *process) summary(ctx context.Context, id sdk.SessionId, text string) (s
 		}
 		res, err := p.agent().RequestPermission(ctx, sdk.RequestPermissionRequest{
 			SessionId: id,
-			ToolCall:  sdk.ToolCallUpdate{ToolCallId: tid, Title: &name, Kind: &k},
+			ToolCall:  sdk.ToolCallUpdate{ToolCallId: tid, Title: sdk.PatchSet(name), Kind: sdk.PatchSet(k)},
 			Options: []sdk.PermissionOption{
 				{OptionId: "allow", Name: "Allow", Kind: sdk.PermissionOptionKindAllowOnce},
 				{OptionId: "reject", Name: "Reject", Kind: sdk.PermissionOptionKindRejectOnce},
@@ -321,7 +321,16 @@ func (p *process) Prompt(ctx context.Context, r sdk.PromptRequest) (sdk.PromptRe
 	}
 	p.h.mu.Lock()
 	p.h.prompts = append(p.h.prompts, text)
-	p.h.metas = append(p.h.metas, r.Meta)
+	var meta map[string]any
+	for k := range r.Meta {
+		var v any
+		_ = r.Meta.Get(k, &v)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta[k] = v
+	}
+	p.h.metas = append(p.h.metas, meta)
 	p.h.sessions[string(r.SessionId)] = append(p.h.sessions[string(r.SessionId)], sdk.UpdateUserMessageText(text))
 	if strings.Contains(text, markLongLine) {
 		p.h.mu.Unlock()
@@ -377,8 +386,8 @@ func (p *process) Prompt(ctx context.Context, r sdk.PromptRequest) (sdk.PromptRe
 		res, err := p.agent().RequestPermission(ctx, sdk.RequestPermissionRequest{
 			SessionId: id,
 			ToolCall: sdk.ToolCallUpdate{
-				ToolCallId: tid, Title: &name, Kind: &k,
-				Locations: []sdk.ToolCallLocation{{Path: "/sandbox/.koinon/notes/external/report.md"}},
+				ToolCallId: tid, Title: sdk.PatchSet(name), Kind: sdk.PatchSet(k),
+				Locations: sdk.PatchSet([]sdk.ToolCallLocation{{Path: "/sandbox/.koinon/notes/external/report.md"}}),
 			},
 			Options: []sdk.PermissionOption{
 				{OptionId: "allow", Name: "Allow", Kind: sdk.PermissionOptionKindAllowOnce},
@@ -472,8 +481,8 @@ func (p *process) Prompt(ctx context.Context, r sdk.PromptRequest) (sdk.PromptRe
 			res, err := p.agent().RequestPermission(ctx, sdk.RequestPermissionRequest{
 				SessionId: id,
 				ToolCall: sdk.ToolCallUpdate{
-					ToolCallId: tid, Title: &c.name, Kind: &k,
-					Locations: []sdk.ToolCallLocation{{Path: c.path}},
+					ToolCallId: tid, Title: sdk.PatchSet(c.name), Kind: sdk.PatchSet(k),
+					Locations: sdk.PatchSet([]sdk.ToolCallLocation{{Path: c.path}}),
 				},
 				Options: []sdk.PermissionOption{
 					{OptionId: "allow", Name: "Allow", Kind: sdk.PermissionOptionKindAllowOnce},
@@ -507,7 +516,7 @@ func (p *process) Prompt(ctx context.Context, r sdk.PromptRequest) (sdk.PromptRe
 			}
 			res, err := p.agent().RequestPermission(ctx, sdk.RequestPermissionRequest{
 				SessionId: id,
-				ToolCall:  sdk.ToolCallUpdate{ToolCallId: sdk.ToolCallId("t-" + string(kind)), Title: &title, Kind: &k},
+				ToolCall:  sdk.ToolCallUpdate{ToolCallId: sdk.ToolCallId("t-" + string(kind)), Title: sdk.PatchSet(title), Kind: sdk.PatchSet(k)},
 				Options: []sdk.PermissionOption{
 					{OptionId: "allow", Name: "Allow", Kind: sdk.PermissionOptionKindAllowOnce},
 					{OptionId: "reject", Name: "Reject", Kind: sdk.PermissionOptionKindRejectOnce},
@@ -577,6 +586,10 @@ func (p *process) Logout(context.Context, sdk.LogoutRequest) (sdk.LogoutResponse
 
 func (p *process) CloseSession(context.Context, sdk.CloseSessionRequest) (sdk.CloseSessionResponse, error) {
 	return sdk.CloseSessionResponse{}, nil
+}
+
+func (p *process) DeleteSession(context.Context, sdk.DeleteSessionRequest) (sdk.DeleteSessionResponse, error) {
+	return sdk.DeleteSessionResponse{}, nil
 }
 
 func (p *process) ListSessions(context.Context, sdk.ListSessionsRequest) (sdk.ListSessionsResponse, error) {

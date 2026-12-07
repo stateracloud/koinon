@@ -238,6 +238,12 @@ type taintCall struct {
 	texts []string
 }
 
+// kindUnknown is the kind of a call whose kind the feed cannot trust: the SDK read it as other,
+// or as unset, but the kind the harness sent (acp.SentKind) is not other, not a string, or not
+// confirmed. It is not a valid ToolKind, so taintLegs has no entry for it and it is never other:
+// the call sets both legs (unknownLegs) and gets no MCP exemption, whatever its title.
+const kindUnknown acp.ToolKind = "\x00unknown"
+
 // taintUpdate is the part of a tool_call or tool_call_update that the feed reads.
 type taintUpdate struct {
 	Update  string  `json:"sessionUpdate"`
@@ -255,9 +261,16 @@ type taintUpdate struct {
 	RawOutput json.RawMessage `json:"rawOutput"`
 }
 
-// finished takes one session update and returns the legs and texts to report when it finishes a
-// tool call the feed covers.
-func (t *taintCalls) finished(update []byte) (mcpguard.Legs, []string, bool) {
+// finished takes one session update, as agentd marshals it after the SDK decoded it, with the kind
+// the harness sent for it (acp.SentKind: sentKind, sentOK), and returns the legs and texts to
+// report when it finishes a tool call the feed covers.
+//
+// The SDK reads a kind it does not know as other (acp-go-sdk v0.14.0), and an MCP call of kind
+// other sets no legs here. So the SDK's kind decides only when it is a known kind other than
+// other. A kind other counts as other only when the harness sent exactly "other"; a kind the SDK
+// read as unset keeps the call's earlier kind only when the harness sent none (absent or null).
+// Every other case is kindUnknown: fail closed.
+func (t *taintCalls) finished(update []byte, sentKind string, sentOK bool) (mcpguard.Legs, []string, bool) {
 	var u taintUpdate
 	if json.Unmarshal(update, &u) != nil || (u.Update != "tool_call" && u.Update != "tool_call_update") || u.ID == "" {
 		return mcpguard.Legs{}, nil, false
@@ -272,8 +285,18 @@ func (t *taintCalls) finished(update []byte) (mcpguard.Legs, []string, bool) {
 		c = &taintCall{}
 		t.calls[u.ID] = c
 	}
-	if u.Kind != nil {
+	switch {
+	case u.Kind != nil && acp.ToolKind(*u.Kind) != acp.ToolKindOther:
 		c.kind = acp.ToolKind(*u.Kind)
+	case u.Kind != nil:
+		c.kind = kindUnknown
+		if sentOK && sentKind == string(acp.ToolKindOther) {
+			c.kind = acp.ToolKindOther
+		}
+	case !sentOK:
+		// The SDK read no kind, but the harness sent one that is not a string, or the evidence
+		// does not agree with the update.
+		c.kind = kindUnknown
 	}
 	// Only the opening tool_call names the tool (OpenCode); a later update's title is free text the
 	// model can write, so it never replaces the first one.
@@ -321,6 +344,13 @@ func (t *taintCalls) finished(update []byte) (mcpguard.Legs, []string, bool) {
 	return legs, c.texts, true
 }
 
+// fromHandler is finished for an update that the handler's SessionUpdate got with ctx: the kind the
+// harness sent comes from the connection (acp.SentKind).
+func (t *taintCalls) fromHandler(ctx context.Context, update []byte) (mcpguard.Legs, []string, bool) {
+	kind, ok := acp.SentKind(ctx)
+	return t.finished(update, kind, ok)
+}
+
 // appendStrings appends every string in a decoded JSON value.
 func appendStrings(out []string, v any) []string {
 	switch x := v.(type) {
@@ -349,7 +379,7 @@ func (r *runner) feedTaint(ctx context.Context, update []byte) error {
 	if feed == nil {
 		return nil
 	}
-	legs, texts, ok := r.taint.finished(update)
+	legs, texts, ok := r.taint.fromHandler(ctx, update)
 	if !ok {
 		return nil
 	}

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -130,16 +132,84 @@ func RefusalNote(refs []Refusal, cwd string) string { return refusalNote(refs, c
 func OutcomeMetrics(m *Metrics) runoutcome.Metrics { return outcomeMetrics{m} }
 
 // NewTaintCalls returns the leak guard feed's view of one run's tool calls (taint.go): it takes
-// each session update as agentd marshals it and returns what a finished call reports.
-func NewTaintCalls() func(update []byte) (mcpguard.Legs, []string, bool) {
+// the params of each session/update as the harness wrote them, decodes them with the SDK, and
+// returns what a finished call reports. The kind the harness sent comes from
+// acp.DecodeSentKind, as the connection gives it to the handler. Params the SDK refuses report
+// nothing: the handler never gets them.
+func NewTaintCalls() func(params []byte) (mcpguard.Legs, []string, bool) {
 	return NewTaintCallsFor("")
 }
 
 // NewTaintCallsFor is NewTaintCalls for a harness whose MCP tool calls have the title prefix.
-func NewTaintCallsFor(mcpPrefix string) func(update []byte) (mcpguard.Legs, []string, bool) {
+func NewTaintCallsFor(mcpPrefix string) func(params []byte) (mcpguard.Legs, []string, bool) {
 	t := &taintCalls{}
 	t.setMCPPrefix(mcpPrefix)
-	return t.finished
+	return func(params []byte) (mcpguard.Legs, []string, bool) {
+		var n acp.SessionNotification
+		if json.Unmarshal(params, &n) != nil || n.Validate() != nil {
+			return mcpguard.Legs{}, nil, false
+		}
+		b, err := json.Marshal(n.Update)
+		if err != nil {
+			return mcpguard.Legs{}, nil, false
+		}
+		kind, ok := acp.DecodeSentKind(params, n)
+		return t.finished(b, kind, ok)
+	}
+}
+
+// TaintReport is what the leak guard's feed reports for one finished tool call.
+type TaintReport struct {
+	ID   string
+	Legs mcpguard.Legs
+}
+
+// taintHandler is an acp.Handler that runs each session update through the feed's view of the
+// tool calls, as agentd's handler does (feedTaint).
+type taintHandler struct {
+	t       *taintCalls
+	mu      sync.Mutex
+	reports []TaintReport
+}
+
+func (h *taintHandler) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
+	var id string
+	switch {
+	case n.Update.ToolCall != nil:
+		id = string(n.Update.ToolCall.ToolCallId)
+	case n.Update.ToolCallUpdate != nil:
+		id = string(n.Update.ToolCallUpdate.ToolCallId)
+	default:
+		return nil
+	}
+	b, err := json.Marshal(n.Update)
+	if err != nil {
+		return err
+	}
+	legs, _, ok := h.t.fromHandler(ctx, b)
+	if !ok {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reports = append(h.reports, TaintReport{ID: id, Legs: legs})
+	return nil
+}
+
+func (*taintHandler) RequestPermission(context.Context, acp.PermissionRequest) (acp.Decision, error) {
+	return acp.Decision{}, errors.New("koinon-test: no permission requests")
+}
+
+// NewTaintHandler returns an acp.Handler that feeds every update it gets to the leak guard feed's
+// view of the tool calls, as agentd's handler does, and a func that returns the reports so far.
+func NewTaintHandler(mcpPrefix string) (acp.Handler, func() []TaintReport) {
+	h := &taintHandler{t: &taintCalls{}}
+	h.t.setMCPPrefix(mcpPrefix)
+	return h, func() []TaintReport {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return slices.Clone(h.reports)
+	}
 }
 
 // FeedCounts reports whether the leak guard's feed counts an update as a finished tool call, once

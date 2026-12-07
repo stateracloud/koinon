@@ -93,8 +93,8 @@ type pathResolver func(workspace string, paths []string) ([]string, error)
 // request whose paths cannot be resolved is rejected.
 func (p *PermissionPolicy) decide(req acp.PermissionRequest, workspace string, resolve pathResolver) decision {
 	var d decision
-	if req.ToolCall.Kind != nil {
-		d.Kind = *req.ToolCall.Kind
+	if k, ok := req.ToolCall.Kind.Value(); ok {
+		d.Kind = k
 	}
 	d.Tier = p.Tiers[d.Kind]
 	d.Verdict = p.Verdicts[d.Tier]
@@ -102,7 +102,8 @@ func (p *PermissionPolicy) decide(req acp.PermissionRequest, workspace string, r
 		d.Verdict = Reject
 	}
 	var paths []string
-	for _, l := range req.ToolCall.Locations {
+	locations, _ := req.ToolCall.Locations.Value()
+	for _, l := range locations {
 		if !within(workspace, l.Path) || strings.ContainsAny(l.Path, "\n\x00") {
 			d.Outside, d.Verdict = l.Path, Reject
 			break

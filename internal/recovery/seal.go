@@ -12,7 +12,7 @@ import (
 
 // ParseRecipient parses an age X25519 recipient ("age1...") the requester made for one request.
 func ParseRecipient(s string) (*age.X25519Recipient, error) {
-	r, err := age.ParseX25519Recipient(s)
+	r, err := age.ParseX25519Recipient(s) //nolint:staticcheck // age v1.4.0 deprecates X25519; move to hybrid recipients in #1724
 	if err != nil {
 		return nil, fmt.Errorf("recipientPublicKey: not an age X25519 recipient: %w", err)
 	}

@@ -99,7 +99,7 @@ var (
 	// recoveryKey is the age identity of the break-glass request, made when the suite starts (#927): the private
 	// half never leaves this process.
 	recoveryKey = func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+		id, err := age.GenerateX25519Identity() //nolint:staticcheck // age v1.4.0 deprecates X25519; move to hybrid recipients in #1724
 		if err != nil {
 			panic(err)
 		}

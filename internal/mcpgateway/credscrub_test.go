@@ -356,8 +356,50 @@ var _ = Describe("CredentialScrub", func() {
 		Expect(err).NotTo(HaveOccurred())
 		expectNoLeak("the result", string(raw))
 		Expect(res.Content).To(HaveLen(5))
-		Expect(res.StructuredContent).To(HaveKeyWithValue("n", BeNumerically("==", 1)))
+		// The number survives the scrub as the JSON number 1. Its Go type is the SDK's choice (float64
+		// up to go-sdk v1.8.0, json.Number from v1.9.0), so the check reads the JSON form.
+		structured, err := json.Marshal(res.StructuredContent)
+		Expect(err).NotTo(HaveOccurred())
+		var n struct {
+			N json.RawMessage `json:"n"`
+		}
+		Expect(json.Unmarshal(structured, &n)).To(Succeed())
+		Expect(string(n.N)).To(Equal("1"))
 		Expect(res.Content[2].(*mcp.EmbeddedResource).Resource.Blob).To(Equal([]byte("hdr=[redacted:secret]")))
+	})
+
+	// A tool_result block can carry its own content, with blobs: their bytes are base64 in the JSON
+	// form, so the scrub of the JSON does not see them.
+	It("scrubs the blobs of the content nested in a tool_result block", func() {
+		sc.Add("Bearer " + fakeToken)
+		res := sc.Result("", &mcp.CallToolResult{Content: []mcp.Content{
+			&mcp.ToolResultContent{ToolUseID: "u1", Content: []mcp.Content{ //nolint:staticcheck // a target can still send it
+				&mcp.ImageContent{MIMEType: "image/png", Data: []byte("png Bearer " + fakeToken)},
+				&mcp.AudioContent{MIMEType: "audio/wav", Data: []byte("wav Bearer " + fakeToken)},
+				&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: "x:y", Blob: []byte("hdr=Bearer " + fakeToken)}},
+			}},
+		}})
+		Expect(res.Content).To(HaveLen(1))
+		nested := res.Content[0].(*mcp.ToolResultContent).Content //nolint:staticcheck // see above
+		Expect(nested).To(HaveLen(3))
+		Expect(nested[0].(*mcp.ImageContent).Data).To(Equal([]byte("png [redacted:secret]")))
+		Expect(nested[1].(*mcp.AudioContent).Data).To(Equal([]byte("wav [redacted:secret]")))
+		Expect(nested[2].(*mcp.EmbeddedResource).Resource.Blob).To(Equal([]byte("hdr=[redacted:secret]")))
+	})
+
+	It("fails closed for a content type it does not know, at the top and in a tool_result block", func() {
+		sc.Add("Bearer " + fakeToken)
+		for i, content := range [][]mcp.Content{
+			{&unknownContent{&mcp.ImageContent{MIMEType: "image/png", Data: []byte("png Bearer " + fakeToken)}}},
+			{&mcp.ToolResultContent{ToolUseID: "u1", Content: []mcp.Content{ //nolint:staticcheck // a target can still send it
+				&unknownContent{&mcp.ImageContent{MIMEType: "image/png", Data: []byte("png Bearer " + fakeToken)}},
+			}}},
+		} {
+			res := sc.Result("", &mcp.CallToolResult{Content: content})
+			Expect(res.IsError).To(BeTrue(), "case %d", i)
+			Expect(res.Content).To(HaveLen(1), "case %d", i)
+			Expect(res.Content[0].(*mcp.TextContent).Text).To(ContainSubstring("could not rebuild it"), "case %d", i)
+		}
 	})
 
 	It("scrubs a tool list: each tool's text, schema and metadata, and leaves a clean tool as it is", func() {
@@ -849,3 +891,7 @@ var _ = Describe("the gateway scrubs what a built-in target opened (#1174, #1221
 		Expect(guard.sawText(fakeToken)).To(BeTrue(), "the value reached the guard unscrubbed")
 	})
 })
+
+// unknownContent is a content type the scrub does not know: mcp.Content is sealed, but a type that
+// embeds one of the SDK's content types satisfies it.
+type unknownContent struct{ *mcp.ImageContent }
