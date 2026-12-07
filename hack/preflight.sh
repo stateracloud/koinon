@@ -507,7 +507,7 @@ reuse_fp() { # <gate>: prints the inputs fingerprint when the gate may reuse a v
 }
 
 # web_deps: web/node_modules, which `make generate` (buf runs web/node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es) and
-# the web gate both need. A worktree made before hack/wt.sh installed them, or one whose install failed,
+# the web gate both need. A worktree without them (`make web-deps` installs them), or one whose install failed,
 # gets one offline attempt from the pnpm store (no network). Still missing: the caller reports a skip,
 # which lane-gates turns into notrun, never fail (#541).
 web_deps() {

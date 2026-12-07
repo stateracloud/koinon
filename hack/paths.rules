@@ -128,7 +128,7 @@ job shell ^hack/versions(-env\.sh|\.env)$
 # The job runs about 65 script tests and static checks. They read the tracked shell scripts,
 # workflows, Dockerfiles, Go sources (mktemp, audit and bash5 lints, the `go list` graphs of
 # the e2e rule), web/package.json and the lockfile (e2e-docker-test), the harnesses, test/e2e and
-# CONTRIBUTING.md (versions-check), docs/dev/ci.md (ci-cache-test) and the ADR template and metadata lists (ship-test), measured
+# CONTRIBUTING.md (versions-check) and docs/dev/ci.md (ci-cache-test), measured
 # 2026-11-11 by deleting each directory and running the job's steps. So the job fails closed like
 # `job go`: it runs for every path except the ones below. The one check that reads every file of the
 # tree, hack/old-issue-refs-lint.sh, is a step of `quick checks`, which always runs; so is
@@ -142,13 +142,10 @@ except scripts ^web/src/
 keep scripts ^CONTRIBUTING\.md$
 keep scripts (^|/)(AGENTS|CLAUDE)\.md$
 keep scripts ^docs/agents/agents-md\.md$
-# The few doc files a script test reads: hack/ship-test.sh seeds its scratch repository from the ADR template and the
-# area and tag lists (the other docs/adr files are read by adr-lint, adr-lint-test and doc-meta-lint, which are steps of
-# `quick checks`, always on); docs/dev/ci.md is an input of three script checks (the script-check lines below); and
-# hack/repo-contract-test.sh reads hack/README.md. So an ADR-only or other docs-only change does not run this job (a
-# docs-only pull request waited 20 minutes for it).
-keep scripts ^docs/adr/0000-template\.md$
-keep scripts ^docs/metadata/(areas|tags)\.txt$
+# The few doc files a script test reads: docs/dev/ci.md is an input of three script checks (the script-check lines
+# below), and hack/repo-contract-test.sh reads hack/README.md. The docs/adr files and the area and tag lists are read
+# by adr-lint, adr-lint-test and doc-meta-lint, which are steps of `quick checks`, always on. So an ADR-only or other
+# docs-only change does not run this job (a docs-only pull request waited 20 minutes for it).
 keep scripts ^docs/dev/ci\.md$
 keep scripts ^hack/README\.md$
 keep scripts \.go$
@@ -300,7 +297,7 @@ script-check - inputs=.github/,docs/,hack/ci-required.txt,hack/ci-rules-check-te
 script-check - inputs=guard hack/ci-rules-check.sh
 script-check - inputs=guard hack/e2e-commands-check.sh
 script-check - inputs=hack/chart-check-test.sh,hack/chart-check.d/,hack/chart-check.sh,hack/chart-check.d/ hack/chart-check-test.sh
-script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/govulncheck.yml,docs/design.md,docs/dev/ci.md,docs/maintainers/agent-workflow.md,hack/,hack/ci-changes.sh,hack/go-fuzz.sh,hack/go-test.sh,hack/govulncheck-test.sh,hack/govulncheck.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/cmd/changes/,hack/internal/pathrules/,hack/paths-lib.sh,hack/paths-test.sh,hack/paths.rules,hack/ship.sh,hack/versions.env,internal/leakguard/taint.go,internal/mcpguard/result.go,internal/mcpsanitize/mcpsanitize_test.go,internal/tracing/scrub/jsonscrub.go,Makefile,test/e2e/run.sh,web/ hack/paths-test.sh
+script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/govulncheck.yml,docs/design.md,docs/dev/ci.md,docs/maintainers/agent-workflow.md,hack/,hack/ci-changes.sh,hack/go-fuzz.sh,hack/go-test.sh,hack/govulncheck-test.sh,hack/govulncheck.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/cmd/changes/,hack/internal/pathrules/,hack/paths-lib.sh,hack/paths-test.sh,hack/paths.rules,hack/versions.env,internal/leakguard/taint.go,internal/mcpguard/result.go,internal/mcpsanitize/mcpsanitize_test.go,internal/tracing/scrub/jsonscrub.go,Makefile,test/e2e/run.sh,web/ hack/paths-test.sh
 script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/release.yml,hack/ci-required.txt,hack/README.md,hack/runner-lint-test.sh,hack/runner-lint.sh hack/runner-lint-test.sh
 script-check - inputs=.github/,.github/workflows/,docs/dev/ci.md,hack/ci-required.txt,hack/runner-lint.sh hack/runner-lint.sh
 script-check - inputs=hack/go-test-host-test.sh,hack/go-test-host.sh,hack/go-test.sh,hack/lane-gates.sh,internal/project/ hack/go-test-host-test.sh
@@ -313,7 +310,6 @@ script-skip - hack/versions-check-test.sh
 script-skip - hack/pr-wait-test.sh
 script-skip - hack/pr-merge-test.sh
 script-skip - hack/go-test-test.sh
-script-skip - hack/ship-test.sh
 script-skip - hack/preflight-test.sh
 script-skip - hack/release-gate-test.sh
 script-skip - hack/release-drill-wait-test.sh
@@ -324,9 +320,7 @@ script-skip - hack/claim_test.sh
 script-skip - hack/migrate-lint.sh
 # Needs a UTF-8 locale with its own collation: CI generates en_US.UTF-8 in a separate step first.
 script-skip - hack/harness-tag-test.sh
-# Fail on a Mac with the sandbox's /private/tmp paths or its git setup; they run on Linux in CI.
-script-skip - hack/wt-test.sh
-script-skip - hack/wt-install-test.sh
+# Fails on a Mac with the sandbox's /private/tmp paths or its git setup; it runs on Linux in CI.
 script-skip - hack/e2e-bisect-test.sh
 # Covered by another preflight gate (versions, dockerfile, mktemp, pinned, bash5, audit, adr).
 script-skip - hack/versions-check.sh

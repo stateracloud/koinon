@@ -58,9 +58,10 @@ test-web: ## Run web tests
 .PHONY: lint
 lint: lint-go lint-web lint-proto migrate-lint adr-lint audit-batch-lint ## Run all linters
 
-.PHONY: tidy
-tidy: ## Report finished worktrees, merged branches and old claims (APPLY=1 cleans, DOCKER=1 adds Docker; hack/cmd/worktidy)
-	$(GO) tool worktidy $(if $(APPLY),--apply) $(if $(DOCKER),--docker)
+.PHONY: hooks
+hooks: ## Use the repository's git hooks (hack/githooks: gitleaks scans each push); run once per clone
+	git config core.hooksPath hack/githooks
+	@echo "hooks: core.hooksPath=hack/githooks (git push now runs gitleaks on what it sends)"
 
 .PHONY: lint-go
 lint-go: ## Lint Go code (per-worktree lock and cache, #236)

@@ -98,7 +98,7 @@ expect "" README.md
 expect "" docs/adr/0001-x.md
 # Shell tooling and other workflows cannot affect the Go jobs (fail-closed list: hack/paths.rules);
 # the scripts' own tests run in the always-on `scripts` job.
-expect "" hack/ship.sh
+expect "" hack/board.sh
 expect "" hack/ci-changes-test.sh # a change detection test: the `scripts` job runs it
 expect "" .github/workflows/e2e-kind.yml
 expect "" .github/actions/fetch-pinned/action.yml
@@ -227,9 +227,9 @@ expect_gates "" docs/adr/0001-x.md # an ADR: adr-lint runs in `quick checks`, no
 expect_gates "" docs/adr/README.md
 expect_gates "" docs/adr/adrs.json
 expect_gates "" docs/research/x.md
-expect_gates "scripts" docs/adr/0000-template.md # ship-test seeds from it
-expect_gates "scripts" docs/metadata/areas.txt
-expect_gates "scripts" docs/metadata/tags.txt
+expect_gates "" docs/adr/0000-template.md # adr-lint reads it, in `quick checks`
+expect_gates "" docs/metadata/areas.txt # doc-meta-lint, in `quick checks`
+expect_gates "" docs/metadata/tags.txt
 expect_gates "scripts" docs/dev/ci.md
 expect_gates "scripts" hack/README.md # repo-contract-test reads it
 expect_gates "scripts" AGENTS.md
@@ -243,7 +243,7 @@ expect_gates "scripts" some-new-top-level-file
 expect_gates "tidy scripts" internal/zzz-new/x.go
 expect_gates "tidy scripts" web/webui.go
 expect_gates "tidy scripts" .golangci.yml
-expect_gates "shell scripts" hack/ship.sh
+expect_gates "shell scripts" hack/board.sh
 expect_gates "shell scripts" hack/ci-changes-test.sh
 expect_gates "shell scripts" .github/workflows/e2e-kind.yml
 expect_gates "shell scripts" .github/actions/fetch-pinned/action.yml
@@ -261,7 +261,7 @@ expect_gates "vuln shell scripts" hack/govulncheck.sh # the check itself
 expect_gates "vuln shell scripts" .github/workflows/govulncheck.yml
 expect_gates "vuln shell scripts" hack/versions.env # accepted cost: every tool bump runs govulncheck
 expect_gates "shell scripts" hack/govulncheck-test.sh
-expect_gates "shell scripts" docs/design.md hack/ship.sh # the union: one trigger is enough
+expect_gates "shell scripts" docs/design.md hack/board.sh # the union: one trigger is enough
 # fuzz (#684): the fuzzed packages and the script, not every Go file.
 expect_gates "tidy fuzz scripts" internal/tracing/scrub/jsonscrub.go
 expect_gates "tidy fuzz scripts" internal/leakguard/zzz_test.go

@@ -242,7 +242,7 @@ while :; do
     ready_dropped=0
     if [ "$mode" = checks ]; then
       if [ "$(jq -r '.isDraft // false' <<<"$json")" = true ]; then
-        echo "DRAFT: not tested, mark ready for review (hack/ship.sh --ready, gh pr ready)"
+        echo "DRAFT: not tested, mark ready for review (gh pr ready)"
         exit 5
       fi
       # A stale PR head: the push is on origin but GitHub's headRefOid still names the old commit (old issue 661).

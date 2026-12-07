@@ -124,7 +124,7 @@ node=$(jq -r '.id // ""' <<<"$json")
 base=$(jq -r '.baseRefName' <<<"$json")
 [ "$state" = OPEN ] || { echo "pr-merge: PR $pr is $state, not open" >&2; exit 3; }
 if [ "$(jq -r '.isDraft' <<<"$json")" = true ]; then
-  echo "DRAFT: PR $pr is a draft; mark it ready for review first (hack/ship.sh --ready, gh pr ready)" >&2
+  echo "DRAFT: PR $pr is a draft; mark it ready for review first (gh pr ready)" >&2
   exit 5
 fi
 
@@ -337,7 +337,7 @@ if [ $((admin + glass)) != 0 ]; then
       # 0 = needed; anything else = the rule could not be applied: needed.
       qv=$(prv_judge "$rows" "$wfruns" false quickstart | awk -F'\t' 'NR == 1 { print $2 }')
       if [ "$qv" != success ]; then
-        echo "pr-merge: --admin: this change needs the kind e2e (the e2e rule of origin/$base, exit $nrc) and the head ${sha:0:7} has no green quickstart (${qv:-missing}); add the e2e label (hack/ship.sh --e2e or gh pr edit $pr --add-label e2e; the label starts the run itself, e2e-kind.yml runs on the labeled event) to get a quickstart on the head, wait for it, or use the queue; not merging" >&2
+        echo "pr-merge: --admin: this change needs the kind e2e (the e2e rule of origin/$base, exit $nrc) and the head ${sha:0:7} has no green quickstart (${qv:-missing}); add the e2e label (gh pr edit $pr --add-label e2e; the label starts the run itself, e2e-kind.yml runs on the labeled event) to get a quickstart on the head, wait for it, or use the queue; not merging" >&2
         exit 10
       fi
     fi
