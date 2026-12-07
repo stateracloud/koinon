@@ -2,7 +2,7 @@
 
 ## What and why
 
-Closes #N (the issue you hold the claim on; see AGENTS.md, Picking up work)
+Closes #N (the issue this pull request closes; comment on it before you start)
 
 ## How it was tested
 

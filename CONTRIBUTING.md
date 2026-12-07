@@ -1,7 +1,10 @@
 # Contributing to Koinon
 
 Thanks for your interest. Koinon is pre-alpha, so expect things to move. Open an issue before large
-changes, and read the relevant ADRs in [`docs/adr/`](docs/adr/) first.
+changes, and read the relevant ADRs in [`docs/adr/`](docs/adr/) first. When you open an issue, the
+project can open a new issue with a rewritten body that links to yours. Your issue stays unchanged,
+and it closes as a duplicate when the new issue is done
+([ADR 0137](docs/adr/0137-outside-contributions.md) decision 3).
 
 ## Developer Certificate of Origin
 
@@ -160,8 +163,10 @@ snapshot apt with retries, a licences stage and a non-root user.
 - `main` is protected by a ruleset: changes land only through pull requests, with the checks
   above passing and every review thread resolved; force-pushes and deletion are blocked.
   Organization admins can bypass the ruleset through a pull request only (no direct push). Merge with a merge commit (keeps stacked pull requests intact); squash and rebase merges
-  are off. Approval is required on `.github/**` only (the ruleset's
-  required reviewers: one approval from the `maintainers` team).
+  are off. The rulesets require approval only on `.github/**` and on the CODEOWNERS files at the
+  root and in `docs/` (their required reviewers: one approval from the `maintainers` team). A pull request from an outside
+  contributor also merges only after a maintainer approves it, on every path
+  ([ADR 0137](docs/adr/0137-outside-contributions.md)).
 - How maintainers merge, release and keep `main` protected: [MAINTAINING.md](MAINTAINING.md).
 - Before you start, comment on the issue that you work on it. A pull request names the issue it
   closes with `Closes #N`. The advisory `claim` check names the holder when a maintainer's agent

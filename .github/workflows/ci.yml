@@ -524,6 +524,34 @@ jobs:
       - name: commit identities
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: hack/git-identity-check.sh range "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+      # No new commit adds a blob over 5 MiB, also one that a later commit removes (#1714): the commits of the
+      # pull request, of the merge queue entry, or of the push to main. A push that creates the branch (an
+      # all-zero `before`) has no range and skips.
+      - name: blob sizes (tests)
+        if: ${{ !cancelled() }}
+        run: hack/blob-size-check-test.sh
+      - name: blob sizes
+        if: ${{ !cancelled() }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MG_BASE: ${{ github.event.merge_group.base_sha }}
+          MG_HEAD: ${{ github.event.merge_group.head_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          case $EVENT_NAME in
+          pull_request) base=$PR_BASE head=$PR_HEAD ;;
+          merge_group) base=$MG_BASE head=$MG_HEAD ;;
+          push) base=$PUSH_BEFORE head=$PUSH_SHA ;;
+          *) echo "blob sizes: no commit range for $EVENT_NAME; skipped"; exit 0 ;;
+          esac
+          if [[ -z $base || $base =~ ^0+$ ]]; then
+            echo "blob sizes: no base commit for this $EVENT_NAME event; skipped"
+            exit 0
+          fi
+          hack/blob-size-check.sh "$base" "$head"
       - id: waiver
         name: dependency age (waiver)
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -575,7 +603,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -600,7 +628,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -636,7 +664,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -696,7 +724,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -918,9 +946,7 @@ jobs:
       - run: hack/go-test-test.sh
       - run: hack/go-test-host-test.sh
       - run: hack/repo-contract-test.sh
-      - run: hack/wt-test.sh
       - run: hack/tmp-safety-test.sh
-      - run: hack/wt-install-test.sh
       - run: hack/notes-expiry-test.sh
       - run: hack/mktemp-lint-test.sh
       - run: hack/mktemp-lint.sh
@@ -931,7 +957,6 @@ jobs:
       - run: hack/audit-batch-lint.sh
       - run: hack/bash5-lint-test.sh
       - run: hack/bash5-lint.sh
-      - run: hack/ship-test.sh
       - run: hack/preflight-test.sh
       - run: hack/golangci-lint-test.sh
       - run: hack/preflight-stop-test.sh
@@ -1049,7 +1074,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -1069,7 +1094,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: harnesses/opencode/plugins/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -1099,7 +1124,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: harnesses/opencode/plugins/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
