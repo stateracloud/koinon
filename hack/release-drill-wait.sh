@@ -16,6 +16,7 @@
 #   DRILL_WAIT_MAX (4500)    how long to wait for that run to finish (75 minutes; the job's own limit is 60)
 #   DRILL_WAIT_POLL (60)     seconds between two looks
 #   DRILL_ARTIFACT_LIMIT (30) how many newest drill-logs artifacts to look at (1 to 100; as in hack/release-gate.sh)
+# Set by GitHub Actions: GITHUB_RUN_ATTEMPT (1); above 1, a run that never appears is left to the gate.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -54,6 +55,7 @@ artifact_of_tag() {
 
 start=$SECONDS
 seen=
+warned=
 while :; do
 	row=$(run_of_tag) || { [[ -n ${warned:-} ]] || echo "release drill wait: the API call failed (will keep trying until the limits)" >&2; warned=1; row=; }
 	if [[ -n $row ]]; then
