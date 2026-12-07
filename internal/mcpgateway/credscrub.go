@@ -680,18 +680,7 @@ func (s *CredentialScrub) Result(org string, res *mcp.CallToolResult) *mcp.CallT
 		return res
 	}
 	changed := false
-	for _, c := range res.Content {
-		switch c := c.(type) {
-		case *mcp.EmbeddedResource:
-			if c.Resource != nil {
-				c.Resource.Blob = redactBytes(set, c.Resource.Blob, &changed)
-			}
-		case *mcp.ImageContent:
-			c.Data = redactBytes(set, c.Data, &changed)
-		case *mcp.AudioContent:
-			c.Data = redactBytes(set, c.Data, &changed)
-		}
-	}
+	redactBlobs(set, res.Content, &changed)
 	clean, ok := scrubJSON(set, res, &changed)
 	if changed {
 		s.metrics.Load().redacted(redactAgent)
@@ -766,6 +755,26 @@ func scrubJSON[T any](set redactor, v *T, changed *bool) (_ *T, ok bool) {
 		return nil, false
 	}
 	return clean, true
+}
+
+// redactBlobs scrubs, in place, the bytes of every blob in content: an embedded resource, an image, an
+// audio clip, and the same inside the content of a tool_result block. The JSON form holds these bytes as
+// base64, where the scrub of the JSON cannot see them.
+func redactBlobs(set redactor, content []mcp.Content, changed *bool) {
+	for _, c := range content {
+		switch c := c.(type) {
+		case *mcp.EmbeddedResource:
+			if c.Resource != nil {
+				c.Resource.Blob = redactBytes(set, c.Resource.Blob, changed)
+			}
+		case *mcp.ImageContent:
+			c.Data = redactBytes(set, c.Data, changed)
+		case *mcp.AudioContent:
+			c.Data = redactBytes(set, c.Data, changed)
+		case *mcp.ToolResultContent: //nolint:staticcheck // a target can still send it, so the scrub covers it
+			redactBlobs(set, c.Content, changed)
+		}
+	}
 }
 
 // redactBytes returns b with every value of set in its text replaced, or b itself when it holds none.

@@ -368,6 +368,25 @@ var _ = Describe("CredentialScrub", func() {
 		Expect(res.Content[2].(*mcp.EmbeddedResource).Resource.Blob).To(Equal([]byte("hdr=[redacted:secret]")))
 	})
 
+	// A tool_result block can carry its own content, with blobs: their bytes are base64 in the JSON
+	// form, so the scrub of the JSON does not see them.
+	It("scrubs the blobs of the content nested in a tool_result block", func() {
+		sc.Add("Bearer " + fakeToken)
+		res := sc.Result("", &mcp.CallToolResult{Content: []mcp.Content{
+			&mcp.ToolResultContent{ToolUseID: "u1", Content: []mcp.Content{ //nolint:staticcheck // a target can still send it
+				&mcp.ImageContent{MIMEType: "image/png", Data: []byte("png Bearer " + fakeToken)},
+				&mcp.AudioContent{MIMEType: "audio/wav", Data: []byte("wav Bearer " + fakeToken)},
+				&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: "x:y", Blob: []byte("hdr=Bearer " + fakeToken)}},
+			}},
+		}})
+		Expect(res.Content).To(HaveLen(1))
+		nested := res.Content[0].(*mcp.ToolResultContent).Content //nolint:staticcheck // see above
+		Expect(nested).To(HaveLen(3))
+		Expect(nested[0].(*mcp.ImageContent).Data).To(Equal([]byte("png [redacted:secret]")))
+		Expect(nested[1].(*mcp.AudioContent).Data).To(Equal([]byte("wav [redacted:secret]")))
+		Expect(nested[2].(*mcp.EmbeddedResource).Resource.Blob).To(Equal([]byte("hdr=[redacted:secret]")))
+	})
+
 	It("scrubs a tool list: each tool's text, schema and metadata, and leaves a clean tool as it is", func() {
 		sc.Add(fakeToken)
 		clean := &mcp.Tool{Name: "clean", Description: "fine"}
