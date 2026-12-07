@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Offline tests of hack/git-identity-check.sh and its hooks on a scratch repository: a worktree with the
-# hooks installed refuses a commit and a merge commit under another identity, accepts the project
-# identity, and `range` (CI) fails a commit whose author or committer is outside the allowed list, or a
-# non-merge commit without the sign-off of its author.
+# Offline tests of hack/git-identity-check.sh on a scratch repository: `range` (what CI runs) fails a
+# commit, a merge commit included, whose author or committer is outside the allowed list, and a non-merge
+# commit without the sign-off of its author. `range` is the only mode: the old `commit` and `install`
+# modes are misuse.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -16,77 +16,22 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/git-identity-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL KOINON_ALLOWED_IDENTITIES KOINON_SKIP_IDENTITY_CHECK CI
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL KOINON_ALLOWED_IDENTITIES CI
 
 fail=0
 check() { # check <name> <want-rc> <got-rc> [output]
 	if [[ $2 -eq $3 ]]; then echo "ok   $1"; else echo "FAIL $1: exit $3, want $2"; [[ -n ${4:-} ]] && echo "$4"; fail=1; fi
 }
 
-# A scratch repository with this repo's hack/ copied in (the hooks resolve the script relative to themselves).
+# A scratch repository with the script and the list copied in (range reads the list from the base commit).
 git init -q -b main "$tmp/r" || exit 1
 cd "$tmp/r" || exit 1
-mkdir hack && cp -R "$repo/hack/githooks" "$repo/hack/git-identity-check.sh" "$repo/hack/git-identities.allowed" hack/
+mkdir hack && cp "$repo/hack/git-identity-check.sh" "$repo/hack/git-identities.allowed" hack/
 setid() { git config user.name "$1"; git config user.email "$2"; }
 setid procoduck coder@procodus.dev
 git add hack && git commit -q -m "chore: base" --no-verify
-base=$(git rev-parse HEAD)
 
-# install
-out=$(hack/git-identity-check.sh install 2>&1); check "install sets the hooks" 0 $? "$out"
-[[ $(git config --get core.hooksPath) == hack/githooks ]] || { echo "FAIL core.hooksPath not set"; fail=1; }
-
-# the hooks
-setid procoduck coder@procodus.dev
-out=$(git commit -q --allow-empty -m "feat: ok" 2>&1); check "project identity commits" 0 $? "$out"
-
-setid "Some Person" some.person@example.invalid
-out=$(git commit -q --allow-empty -m "feat: bad" 2>&1); rc=$?
-check "another identity is refused" 1 $rc "$out"
-[[ $out == *"not in the allowed list"* ]] || { echo "FAIL refusal message missing"; echo "$out"; fail=1; }
-[[ $out == *"GitHub noreply address"* && $out == *"users.noreply.github.com"* ]] || { echo "FAIL refusal does not tell a person to use the GitHub noreply address"; echo "$out"; fail=1; }
-[[ $out != *"git config user.name procoduck"* && $out != *"coder@procodus.dev"*"git config"* ]] || { echo "FAIL refusal suggests the project identity as the fix"; echo "$out"; fail=1; }
-
-setid procoduck coder@procodus.dev
-out=$(GIT_COMMITTER_NAME="Some Person" GIT_COMMITTER_EMAIL=some.person@example.invalid git commit -q --allow-empty -m "feat: bad committer" 2>&1)
-check "a foreign committer is refused" 1 $? "$out"
-
-out=$(GIT_AUTHOR_NAME="Some Person" GIT_AUTHOR_EMAIL=some.person@example.invalid git commit -q --allow-empty -m "feat: bad author" 2>&1)
-check "a foreign author is refused" 1 $? "$out"
-
-setid "Some Person" some.person@example.invalid
-out=$(KOINON_SKIP_IDENTITY_CHECK=1 git commit -q --allow-empty -m "feat: skipped" 2>&1)
-check "KOINON_SKIP_IDENTITY_CHECK=1 skips the hook" 0 $? "$out"
-out=$(KOINON_SKIP_IDENTITY_CHECK=1 CI=true git commit -q --allow-empty -m "feat: skipped in ci" 2>&1)
-check "the skip is ignored in CI" 1 $? "$out"
-
-out=$(KOINON_ALLOWED_IDENTITIES='Some Person <some.person@example.invalid>' git commit -q --allow-empty -m "feat: own identity" 2>&1)
-check "KOINON_ALLOWED_IDENTITIES allows another contributor" 0 $? "$out"
-
-out=$(KOINON_ALLOWED_IDENTITIES='# only a comment' git commit -q --allow-empty -m "feat: empty list" 2>&1)
-check "an empty list fails closed" 1 $? "$out"
-
-setid "Some Person" 12345+someone@users.noreply.github.com
-out=$(git commit -q --allow-empty -m "feat: noreply" 2>&1)
-check "a GitHub noreply address is allowed" 0 $? "$out"
-
-# merge commits: the case that started this (a personal name on a merge of origin/main)
-setid procoduck coder@procodus.dev
-git checkout -q -b side "$base"
-git commit -q --allow-empty -m "fix: on side"
-git checkout -q main
-git commit -q --allow-empty -m "fix: on main"
-setid "Some Person" some.person@example.invalid
-out=$(git merge --no-ff -m "Merge branch 'side'" side 2>&1)
-check "a merge commit under another identity is refused" 1 $? "$out"
-git merge --abort 2>/dev/null
-setid procoduck coder@procodus.dev
-out=$(git merge --no-ff -q -m "Merge branch 'side'" side 2>&1)
-check "a merge commit under the project identity succeeds" 0 $? "$out"
-
-# range (CI), no hooks involved
-git config --unset core.hooksPath
-setid procoduck coder@procodus.dev
+# range (CI)
 base=$(git rev-parse HEAD)
 git commit -q -s --allow-empty -m "feat: fine"
 out=$(hack/git-identity-check.sh range "$base" HEAD 2>&1); check "range: project identity passes" 0 $? "$out"
@@ -182,27 +127,10 @@ git checkout -q -f main
 out=$(hack/git-identity-check.sh range "$base" nope 2>&1); check "range: an unknown revision fails closed" 2 $? "$out"
 out=$(hack/git-identity-check.sh range 2>&1); check "range: misuse exits 2" 2 $? "$out"
 out=$(hack/git-identity-check.sh bogus 2>&1); check "unknown mode exits 2" 2 $? "$out"
-
-# personal hooks: core.hooksPath replaces .git/hooks, so the guard hooks chain to the common dir's hook
-hack/git-identity-check.sh install >/dev/null 2>&1 # the range section above unset core.hooksPath on purpose; turn the hooks back on
-mkdir -p .git/hooks
-printf '#!/bin/sh\necho ran >> "%s/personal-pre-commit"\n' "$tmp" >.git/hooks/pre-commit
-printf '#!/bin/sh\necho ran >> "%s/personal-pre-merge-commit"\nexit 1\n' "$tmp" >.git/hooks/pre-merge-commit
-chmod +x .git/hooks/pre-commit .git/hooks/pre-merge-commit
-setid procoduck coder@procodus.dev
-out=$(git commit -q --allow-empty -m "feat: chained" 2>&1); check "chain: a commit still succeeds with a personal pre-commit" 0 $? "$out"
-[[ -f $tmp/personal-pre-commit ]] || { echo "FAIL chain: the personal pre-commit hook did not run"; fail=1; }
-rm -f "$tmp/personal-pre-commit"
-setid "Other Person" other.person@example.invalid
-out=$(git commit -q --allow-empty -m "feat: bad chained" 2>&1); check "chain: a refused identity still fails" 1 $? "$out"
-[[ ! -f $tmp/personal-pre-commit ]] || { echo "FAIL chain: the personal hook ran after a refusal"; fail=1; }
-setid procoduck coder@procodus.dev
-git checkout -q -b chainside && git commit -q --allow-empty --no-verify -m "feat: side" && git checkout -q main
-git commit -q --allow-empty --no-verify -m "feat: main side"
-out=$(git merge --no-ff -m "merge: chained" chainside 2>&1); check "chain: a failing personal pre-merge-commit hook blocks the merge" 1 $? "$out"
-[[ -f $tmp/personal-pre-merge-commit ]] || { echo "FAIL chain: the personal pre-merge-commit hook did not run"; fail=1; }
-git merge --abort 2>/dev/null; git reset -q --hard HEAD
-rm -f .git/hooks/pre-commit .git/hooks/pre-merge-commit
+# the commit and install modes are gone with the pre-commit hooks (#1714): they are misuse now
+out=$(hack/git-identity-check.sh commit 2>&1); check "the removed commit mode exits 2" 2 $? "$out"
+out=$(hack/git-identity-check.sh install 2>&1); check "the removed install mode exits 2" 2 $? "$out"
+[[ -z $(git config --get core.hooksPath) ]] || { echo "FAIL install still sets core.hooksPath"; fail=1; }
 
 # the shipped list keeps the project identity and the GitHub lines, and no scratch identity; extra lines
 # (a contributor's own, added in their first pull request) are allowed

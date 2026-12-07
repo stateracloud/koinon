@@ -445,7 +445,7 @@ marker (`--- FAIL`, `[FAIL]`, a compile error, helm `Error:`, chart-check `asser
 gitleaks `leaks found:`) is in it: Docker (daemon down, socket denied), the
 network (proxy refusal, no such host, buf remote unavailable), or the sandbox (`deny(`, `operation not permitted`). A real
 test failure next to such a line stays `fail`. The `generate` and `web` gates need `web/node_modules`
-(`buf` runs `web/node_modules/.bin/protoc-gen-es`): `hack/wt.sh new` installs it, preflight tries one
+(`buf` runs `web/node_modules/.bin/protoc-gen-es`): `make web-deps` installs it, preflight tries one
 `pnpm --dir web install --offline --frozen-lockfile` when it is missing, and if that fails the gate is
 `notrun` (`web dependencies missing`), never `fail` (#541). It never says `ok` unless every selected gate passed and at least one ran: a
 crash of `preflight --list` or `ci-changes.sh`, or an empty gate list, exits 1, and a CI job with no
@@ -525,8 +525,8 @@ value that is already set (CI, your shell) wins:
   `sandbox denial: the envtest port locks ... are not writable`. If it does not exist, controller-runtime
   uses `$TMPDIR/kubebuilder-envtest`.
 
-**Local hooks (#654).** `hack/wt.sh new` and `hack/git-identity-check.sh install` set `core.hooksPath`
-to `hack/githooks`, which now also holds `pre-push`: per pushed ref it runs
+**Local hooks (#654).** `make hooks` sets `core.hooksPath` to `hack/githooks` (once per clone,
+CONTRIBUTING.md). It holds one hook, `pre-push`: per pushed ref it runs
 `gitleaks git --redact --no-banner --log-opts=<remote sha>..<local sha> .` (a new branch scans what the
 remote does not have), skips deletes, refuses the push on a leak, and warns when gitleaks is not
 installed. `KOINON_SKIP_GITLEAKS=1` skips it for one push; CI still scans every commit.
@@ -589,7 +589,7 @@ Actions minutes are a limited, shared resource; the `changes` job decides with t
 `generated code`, `chart`, `chart smoke` (its shards run in the merge queue and on main, not on a pull request; a pull request that changes `.github/**` keeps the run on its head, because it can merge with `--admin` and skip the queue, ADR 0105 decision 6; the `github_pr` output of `changes` detects it and fails closed), `escape (admission)`, `opencode plugin` (path rule `opencodeplugin`) and `harnesses` (not on a pull request, #572), plus
 `lint-shell` and `scripts` (path rules `shell` and `scripts`) and go-tidy and go-lint (path rule `tidy`: Go files,
 `go.mod`, `go.sum`, the lint config) and `go-vuln` (path rule `vuln`: `go.mod`, `go.sum`; see below). `changes` and
-`quick checks` (proto, migrations, adr-lint, claim-tests, the Conventional Commits subject check, the commit identity and sign-off check (`hack/git-identity-check.sh`: author and committer in `hack/git-identities.allowed`, read from the pull request's base commit so a pull request cannot widen its own list; the pull request that first adds the file is checked against its own copy; `KOINON_ALLOWED_IDENTITIES` is ignored in CI; koinon#320; and `Signed-off-by: <author>` on every non-merge commit, ADR 0026, #682) and the dependency age steps in one job,
+`quick checks` (proto, migrations, adr-lint, claim-tests, the Conventional Commits subject check, the commit identity and sign-off check (`hack/git-identity-check.sh`: author and committer in `hack/git-identities.allowed`, read from the pull request's base commit so a pull request cannot widen its own list; the pull request that first adds the file is checked against its own copy; `KOINON_ALLOWED_IDENTITIES` is ignored in CI; koinon#320; and `Signed-off-by: <author>` on every non-merge commit, ADR 0026, #682), the blob size check (`hack/blob-size-check.sh`: no commit adds a blob over 5 MiB, #1714) and the dependency age steps in one job,
 old issue 594: every job pays a fixed start-up cost) and the other workflows (`gitleaks`, `claim`,
 `e2e result`) always run; `lint-shell` and `scripts` run when the path rules say a change can affect them, and
 are skipped on a draft and on a push to main whose heavy jobs are skipped (#572); the heavy jobs follow the
@@ -724,7 +724,7 @@ for every run, so never filter on it. `pr-wait.sh` (and `pr-merge.sh`, which cal
 has checks it prints `waiting for the ready run`. A re-run replays the original event: re-running a
 `ci (draft)` run after the PR is ready is a draft run again, and `pr-wait.sh` ignores it; to re-run, use the
 `ci` run of `ready_for_review` (or push). Get WIP feedback from `hack/preflight.sh`, not CI. Mark the PR
-ready (`hack/ship.sh --ready`, `gh pr ready`) before you wait on it with `hack/pr-wait.sh`. The merge queue
+ready (`gh pr ready`) before you wait on it with `hack/pr-wait.sh`. The merge queue
 re-runs every required check on its own commit.
 
 ### One run per head (old issue 675)
@@ -745,9 +745,9 @@ Runs of an older head of the same pull request are cancelled on purpose: the fir
 another head SHA, and cancels its own run when the PR head has already moved on (a late start).
 It needs `actions: write` on `changes` and is best effort (a fork's read-only token cannot cancel).
 
-`hack/ship.sh --ready` on an existing draft PR marks it ready BEFORE the push, so the push is the only
-event that starts a run on the new head.
-Tests: `hack/ci-concurrency-test.sh`, `hack/ci-supersede-test.sh`, `hack/ship-test.sh`.
+To mark an existing draft PR ready and push in one step, run `gh pr ready` BEFORE the push: then the
+push is the only event that starts a run on the new head.
+Tests: `hack/ci-concurrency-test.sh`, `hack/ci-supersede-test.sh`.
 
 ### Push to main (old issue 595)
 
@@ -1056,7 +1056,7 @@ A one-PR rename (change the job name, the list line and the ruleset together) is
 other open PR waits for the new check from the moment the ruleset changes until its next run (its workflows run from the merge with main, so they have the new job; only a PR whose merge ref lacks it reports `UNDEFINED`), and the rename PR
 itself cannot enter the queue before the ruleset names the new check. Use it only when no other PR is open. A
 `.github/` PR that is merged with `pr-merge.sh --admin` needs a green `quickstart` on its head when it is
-e2e-relevant: add the `e2e` label (`hack/ship.sh --e2e`); the label starts the run itself (`e2e-kind.yml` runs on
+e2e-relevant: add the `e2e` label (`gh pr edit <PR> --add-label e2e`); the label starts the run itself (`e2e-kind.yml` runs on
 `labeled`, for that label only), so no push or rerun is needed.
 
 Third-party analysers are advisory: their checks never enter the list or the ruleset, and
@@ -1069,12 +1069,10 @@ analysers, generated code and fixtures excluded, no code formatters (a bot commi
 CI run on a new head) and Autofix only when a person clicks it. Read its PR comments as review
 input; make it required only by a decision recorded in an issue.
 
-CodeRabbit (GitHub App) is advisory too and reads `.coderabbit.yaml` (#184). Every built-in linter is
-off (CI runs them), there are no status checks or comments per push, and the summary stays in its own
-walkthrough comment. Reviews are manual by design (`auto_review.enabled: false`): `hack/ship.sh --ready`
-posts `@coderabbitai review` once per pushed head, and you can post it again after a push. Its only
-finishing touch is docstrings, delivered as a follow-up pull request when asked; nothing commits to
-the reviewed branch.
+CodeRabbit (GitHub App) is advisory too and reads `.coderabbit.yaml` (#184). The file stays with
+automatic reviews off (`auto_review.enabled: false`), because CodeRabbit's default turns them on. It
+reviews only on request: post `@coderabbitai review` in a pull request comment. Its reviews do not search the web (`knowledge_base.web_search.enabled: false`). Its inline comments are
+review threads, and the ruleset needs every thread resolved (see "Review threads").
 
 Socket (GitHub App, #185) scans dependencies and reads `socket.yml` at the root: it runs on changes
 to `go.mod`, `go.sum`, `package.json`, `pnpm-lock.yaml` and workflows, skips spike code and
@@ -1140,8 +1138,8 @@ The only merge method is a merge commit, and the merge queue is the single route
 is the only e2e proof. `--jump` enqueues at the front (GraphQL `enqueuePullRequest`, pinned to the
 head oid). `--break-glass "<reason>" --approved-at <time>` is for an emergency the owner approved: it
 merges with `--admin`, and opens a `break-glass` issue with the reason.
-`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `hack/ship.sh --e2e` or `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `ci-changes.sh`, `paths.rules`, `paths-lib.sh`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue. `hack/ship.sh
---auto-merge` no longer refuses an e2e-relevant change: the queue runs the e2e. There is no claim step:
+`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `ci-changes.sh`, `paths.rules`, `paths-lib.sh`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue.
+An auto-merge does not need to refuse an e2e-relevant change: the queue runs the e2e. There is no claim step:
 the push to main releases the claim (`claims.yml` runs `release-merged`, ADR 0104). The route guard
 (`.github/workflows/route-guard.yml`) opens an issue for a main commit with no queue build
 (`break-glass`; an `--admin` merge of a `.github/**` PR with green checks is expected and opens none), and the overnight report reads the rule-suites record of every bypass.

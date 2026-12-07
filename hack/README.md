@@ -2,28 +2,25 @@
 
 # hack/
 
-Scripts for building, checking and shipping Koinon. Most of them are for everyone: the gates `make`,
+Scripts for building and checking Koinon. Most of them are for everyone: the gates `make`,
 `hack/preflight.sh` and CI run (lint, tests, chart checks, migrations, ADRs). They need nothing beyond
 a checkout and the tools in CONTRIBUTING.md.
 
 ## Maintainer scripts
 
-The scripts below drive the maintainers' workflow: claims, shipping and merging pull requests, the
-lab, and releases. Each one says so in its header (`# Maintainer script (hack/README.md): ...`) and
+The scripts below drive the maintainers' workflow: claims, merging pull requests, the lab, and
+releases. Each one says so in its header (`# Maintainer script (hack/README.md): ...`) and
 names what needs the upstream project's rights and what still works from a fork.
 `hack/repo-contract-test.sh` checks that this list and those headers agree.
 
 | Script | Needs maintainer rights for |
 | --- | --- |
 | `claim.sh` | claim refs and assignees on the repository it acts on; `next` needs a board |
-| `ship.sh` | the CodeRabbit request (skipped when the scripts act on a fork); it adds nothing to the board (ADR 0133) |
 | `pr-merge.sh` | the merge queue, `--admin`, `--break-glass` |
 | `pr-wait.sh` | nothing: it only reads |
 | `pr-threads.sh` | nothing: it only reads |
 | `ci-fail.sh` | nothing: it only reads |
 | `ci-timing.sh` | nothing: it only reads |
-| `wt.sh` | nothing: local worktrees, and it only reads pull requests |
-| `go tool worktidy` (`make tidy`) | nothing: it reads pull requests and claims; `APPLY=1` removes local worktrees, branches and (opt-in) Docker objects |
 | `e2e-bisect.sh` | the upstream CI's token |
 | `e2e-dispatch.sh` | write access to dispatch `e2e-kind.yml` |
 | `relay-classify.sh` | nothing: it only reads |
@@ -50,7 +47,6 @@ is for Go:
 | `KOINON_REPO` | `GH_REPO`, else the remote gh would pick (`gh repo set-default`, then `upstream`, `github`, `origin`, then any other GitHub remote), else the upstream |
 | `KOINON_BOARD` | `1` on the upstream repository, `none` on a fork (`claim.sh next`) |
 | `KOINON_BOARD_OWNER` | the owner of `KOINON_REPO` |
-| `KOINON_WT_ROOT` | `/tmp/kw` (`hack/wt.sh`; allow it in your local Claude sandbox settings, `sandbox.filesystem.allowWrite`) |
 
 A fork cloned alone acts on the fork with no settings: claims and pull requests go to the fork, and
 `claim.sh next` has no board. With an `upstream` remote the scripts act on the upstream, as `gh` does; set `KOINON_REPO=<you>/koinon`

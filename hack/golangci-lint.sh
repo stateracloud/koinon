@@ -7,7 +7,7 @@
 #   hack/golangci-lint.sh <golangci-lint arguments>     e.g. hack/golangci-lint.sh run ./internal/x
 #   hack/golangci-lint.sh --print-dirs                  print TMPDIR= and GOLANGCI_LINT_CACHE= and exit
 #   hack/golangci-lint.sh --clean                       delete this worktree's lock and cache directory
-#                                                       (hack/wt.sh rm and gc call it before removing a worktree)
+#                                                       (run it before you remove a worktree)
 #
 # golangci-lint takes a file lock at $TMPDIR/golangci-lint.lock on start and exits 3 when another
 # run holds it. That keeps two runs in one checkout apart, which is right, but a shared TMPDIR (one

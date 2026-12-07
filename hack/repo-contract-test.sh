@@ -94,5 +94,24 @@ done
 	exit "$fail"
 ) || fail=1
 
+# 5. `make hooks` (CONTRIBUTING.md) sets core.hooksPath=hack/githooks when it is not set, and keeps a value
+# that is already there (a personal or a maintainer's hooks path), with exit 0 and a message that names it.
+(
+	hk=$(mktemp -d "${TMPDIR:-/tmp}/repo-contract-hooks.XXXXXX") || exit 1
+	trap 'rm -rf "$hk"' EXIT
+	# no_user_git <cmd...>: runs a command without the caller's global and system git config.
+	no_user_git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$@"; }
+	no_user_git git init -q "$hk/r" || exit 1
+	cp Makefile "$hk/r/"
+	out=$(no_user_git make -s -C "$hk/r" hooks 2>&1) || { bad "make hooks fails in a fresh clone: $out"; exit 1; }
+	if [[ $(no_user_git git -C "$hk/r" config --get core.hooksPath) == hack/githooks ]]; then ok "make hooks sets core.hooksPath"; else bad "make hooks does not set core.hooksPath=hack/githooks"; fi
+	no_user_git git -C "$hk/r" config core.hooksPath /some/personal/hooks
+	if out=$(no_user_git make -s -C "$hk/r" hooks 2>&1); then ok "make hooks exits 0 when core.hooksPath is set"; else bad "make hooks fails when core.hooksPath is set: $out"; fi
+	if [[ $(no_user_git git -C "$hk/r" config --get core.hooksPath) == /some/personal/hooks ]]; then ok "make hooks keeps another core.hooksPath"; else bad "make hooks overwrote another core.hooksPath"; fi
+	if [[ $out == *"/some/personal/hooks"* ]]; then ok "make hooks names the value it keeps"; else bad "make hooks does not name the value it keeps: $out"; fi
+	if [[ $out == *"does not run the repository's gitleaks hook"* && $out == *"calls only .git/hooks/pre-push"* ]]; then ok "make hooks says what keeping the value costs"; else bad "make hooks does not say that gitleaks does not run, or that the repository's hook calls only .git/hooks/pre-push: $out"; fi
+	exit "$fail"
+) || fail=1
+
 if [[ $fail -ne 0 ]]; then exit 1; fi
 echo "repo contract ok"

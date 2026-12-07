@@ -3,8 +3,8 @@
 #
 # CodeRabbit, an advisory reviewer (#184). Modelled on crossplane/crossplane's .coderabbit.yaml.
 # Its check is never in hack/ci-required.txt or the main ruleset. Reviews are manual on a
-# repository below 10 stars, and by design after that: `hack/ship.sh --ready` posts
-# `@coderabbitai review` once per head (auto_review.enabled is false).
+# repository below 10 stars, and by design after that: CodeRabbit reviews only on request, when a person
+# posts `@coderabbitai review` in a pull request comment (auto_review.enabled is false).
 # Every key is checked against the live schema (docs/dev/ci.md, "Third-party analysers").
 language: "en-US"
 early_access: false
@@ -34,7 +34,7 @@ reviews:
   suggested_reviewers: false
   auto_approvals:
     enabled: false
-  # Reviews are requested by hack/ship.sh --ready (`@coderabbitai review`), never automatic.
+  # Reviews run only on request (`@coderabbitai review` in a pull request comment), never automatic.
   auto_review:
     enabled: false
     drafts: false
@@ -229,6 +229,9 @@ issue_enrichment:
     enabled: false
 
 knowledge_base:
+  # Reviews do not search the web (the default is on).
+  web_search:
+    enabled: false
   code_guidelines:
     enabled: true
     filePatterns:

@@ -32,11 +32,10 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
   hand-back of at most 60 lines that cites its sources.
 
 ## Work in your worktree
-- `hack/wt.sh new` uses `/tmp/kw` regardless of the parent's or lane's `TMPDIR` and prints the
-  canonical absolute path (`/private/tmp/kw/...` on macOS). Parents pass the printed path verbatim to the
-  lane. The Claude sandbox must allow writes to this root (`sandbox.filesystem.allowWrite` in your
-  local Claude settings). An explicit `KOINON_WT_ROOT` overrides the root; allow that location the
-  same way before starting lanes there. Keep the sandbox enabled.
+- The parent makes the worktree (with the maintainer's tooling or `git worktree add`) and passes its
+  canonical absolute path (`/private/tmp/...` on macOS, not `/tmp/...`) verbatim to the lane. The Claude
+  sandbox must allow writes to that directory (`sandbox.filesystem.allowWrite` in your local Claude
+  settings). Keep the sandbox enabled.
 - The parent gives you a worktree. Run every command against it: `git -C <worktree> …`, or absolute
   paths. The shell's directory resets between calls.
 - Never call `hack/claim.sh`: the parent owns claims (one lane per subagent, ADR 0104).
@@ -46,7 +45,7 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
 - The Claude sandbox blocks kind, docker and `make test-e2e-*` (the docker socket and the fetch of the
   add-on manifests). Run those commands with the sandbox off for that one call, and keep it on for all other
   commands. A gate or e2e run that never started is NOT RUN (`notrun`): never report it as a pass or a fail.
-- `git fetch` in a worktree under `/private/tmp/kw` fails: the sandbox refuses the write of `FETCH_HEAD`. Use
+- `git fetch` in a linked worktree under `/private/tmp` can fail: the sandbox refuses the write of `FETCH_HEAD`. Use
   `git fetch --no-write-fetch-head origin <branch>`.
 - Scripts need bash 5 (ADR 0090; the PATH has Homebrew's on a Mac): run them and their tests with `bash` or directly, not `/bin/bash` (3.2, only to prove a guard fires). Use `/bin/ls`, not `ls`.
 - Web: `pnpm --dir <worktree>/web <cmd>`, one command per call, not `cd web && pnpm` and no pipe.
@@ -63,7 +62,7 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
   same gate is refused, and `--stop` stops all gates of the worktree. A gate whose inputs did not change since
   its last green run prints `(reused ...)` (lane-gates: `reason="reused ..."`); `--no-reuse` or
   `KOINON_GATE_REUSE=0` runs it anyway (CI always does).
-- Remove worktrees only through `hack/wt.sh rm <name>` (or `hack/wt.sh gc`), never `git worktree remove` or `rm -rf`: it refuses a worktree that has a live claim, a process in it, uncommitted changes or unpushed commits, because another session may be using it. `--force` is for your own worktree only.
+- Never remove a worktree, yours or another one (`git worktree remove`, `rm -rf`): another session may be using it. The parent removes it after the merge.
 - Never `git stash`: it is shared across worktrees. Commit, or leave the change in place.
 
 ## Check and ship
@@ -74,7 +73,7 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
 - If the issue names a gate (escape, e2e, chart smoke), run it and hand back its real result. If it
   cannot run here, hand back a static stand-in (`helm template`) and say it is only that.
 - Commit with `git commit -s` using the repository's git identity, in Conventional Commits. Do not
-  push or open pull requests unless the prompt says so; the parent ships with `hack/ship.sh`. When the
+  push or open pull requests unless the prompt says so; the parent ships. When the
   prompt says to open one, open it ready, not draft: a draft runs no CI (AGENTS.md).
 - Fake secrets in tests are obviously fake from the first commit (`koinon_test_not-a-real-token`).
 

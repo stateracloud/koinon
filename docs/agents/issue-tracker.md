@@ -24,7 +24,7 @@ assigns your human; the assignee is only a mirror of the claim ref.
   not create, change a milestone, archive) need your human's approval. Create a milestone only when a
   human asks.
 - **In Review**: when you mark a pull request ready for review, set its issue to In Review.
-  `hack/ship.sh --ready` does not do this step. Use
+  `gh pr ready` does not do this step. Use
   `gh project item-edit --project-id <project-id> --id <item-id> --field-id <status-field-id> --single-select-option-id <in-review-option-id>`.
   Get the project ID, the Status field ID and the In Review option ID with
   `gh project field-list 1 --owner stateracloud --format json` (the project ID with

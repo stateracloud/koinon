@@ -181,7 +181,7 @@ var _ = Describe("E2E", func() {
 			Expect(rules().E2E(changed, []string{"internal/db"}, forcedOnly)).To(Equal(want))
 		},
 		Entry("forced wins over ignored", []string{"hack/versions.env"}, false, []string{"hack/versions.env"}),
-		Entry("ignored wins over needed", []string{"hack/ship.sh"}, false, nil),
+		Entry("ignored wins over needed", []string{"hack/board.sh"}, false, nil),
 		Entry("needed", []string{"charts/a.yaml"}, false, []string{"charts/a.yaml"}),
 		Entry("the build graph", []string{"internal/db/a.go"}, false, []string{"internal/db/a.go"}),
 		Entry("ignored wins over the build graph", []string{"internal/db/README.md"}, false, nil),
