@@ -226,7 +226,7 @@ maintainer's own account, and it merges through the merge queue. The organizatio
 The repository ruleset `main` (26610739) had a `required_reviewers` entry on all `.github/**`. The maintainer
 narrowed it on 2026-12-07 (the entry list is now empty). Only the organization ruleset requires the review, on
 the paths of decision 2. So decision 2 is live. Decisions 1 and 2 hold for App-authored pull requests: they
-merged through the queue after the maintainer's approval. Decision 4 is not live: the maintainer's own account
+merged through the queue after the maintainer's approval. Decision 4 is not shown to be live: the maintainer's own account
 pushed the workflow branches of #1709 and #1727, and the App's workflows permission is not shown.
 
 Pending verification: decision 4 (the App pushes a workflow change), the negative probe (an App pull request that
