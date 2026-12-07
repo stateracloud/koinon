@@ -223,12 +223,11 @@ agents push and author pull requests as the GitHub App `procoduck-agents[bot]`, 
 maintainer pushes the branch of a workflow change. The maintainer approves a workflow pull request with the
 maintainer's own account, and it merges through the merge queue. The organization rulesets of decisions 2 and 3 are live.
 
-The repository ruleset `main` (26610739) still has a `required_reviewers` entry on all `.github/**` (read on
-2026-12-07), next to the narrower organization ruleset. Until the maintainer narrows it, every `.github/**` pull
-request needs the approval, and decision 2 is live only in part. Decisions 1 and 2 hold for App-authored pull
-requests: they merged through the queue after the maintainer's approval. Decision 4 is not live: the
-maintainer's own account pushed the workflow branches of #1709 and #1727, and the App's workflows permission is
-not shown.
+The repository ruleset `main` (26610739) had a `required_reviewers` entry on all `.github/**`. The maintainer
+narrowed it on 2026-12-07 (the entry list is now empty). Only the organization ruleset requires the review, on
+the paths of decision 2. So decision 2 is live. Decisions 1 and 2 hold for App-authored pull requests: they
+merged through the queue after the maintainer's approval. Decision 4 is not live: the maintainer's own account
+pushed the workflow branches of #1709 and #1727, and the App's workflows permission is not shown.
 
 Pending verification: decision 4 (the App pushes a workflow change), the negative probe (an App pull request that
 edits `e2e-kind.yml` or adds a job named `e2e result` stays blocked), and the pinned rule reporting on
