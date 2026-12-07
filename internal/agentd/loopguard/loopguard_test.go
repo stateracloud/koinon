@@ -3,6 +3,7 @@
 package loopguard_test
 
 import (
+	"encoding/json"
 	"fmt"
 
 	sdk "github.com/coder/acp-go-sdk"
@@ -208,6 +209,52 @@ var _ = Describe("the loop guard", func() {
 		Expect(detected()).To(Equal(loopguard.SameAction))
 		call("ls", sdk.ToolCallStatusCompleted, "a b")
 		Expect(detected()).To(BeEmpty(), "the stretch was reported and forgotten")
+	})
+
+	// The SDK keeps rawInput and rawOutput as the agent wrote them (acp-go-sdk v0.20.0), so these
+	// specs feed wire lines, not the SDK's helpers, which encode a Go map with sorted keys.
+	wire := func(update string) {
+		GinkgoHelper()
+		var n sdk.SessionNotification
+		Expect(json.Unmarshal([]byte(`{"sessionId":"s","update":`+update+`}`), &n)).To(Succeed())
+		d.Observe(n)
+	}
+	startWire := func(tid, input string) {
+		wire(`{"sessionUpdate":"tool_call","toolCallId":"` + tid + `","title":"bash","kind":"execute","status":"pending","rawInput":` + input + `}`)
+	}
+	doneWire := func(tid, extra string) {
+		wire(`{"sessionUpdate":"tool_call_update","toolCallId":"` + tid + `","status":"completed","rawOutput":"a b"` + extra + `}`)
+	}
+
+	It("keeps a call's input when a later update has rawInput null or leaves it out", func() {
+		// Calls 1 and 2 repeat their input in the last update; calls 3 and 4 send null, then nothing.
+		// The four are the same action only if neither null nor absent clears the input.
+		for i := 1; i <= 2; i++ {
+			tid := fmt.Sprintf("w%d", i)
+			startWire(tid, `{"cmd":"ls"}`)
+			doneWire(tid, `,"rawInput":{"cmd":"ls"}`)
+		}
+		Expect(detected()).To(BeEmpty())
+		for i := 3; i <= 4; i++ {
+			tid := fmt.Sprintf("w%d", i)
+			startWire(tid, `{"cmd":"ls"}`)
+			wire(`{"sessionUpdate":"tool_call_update","toolCallId":"` + tid + `","status":"in_progress","rawInput":null}`)
+			doneWire(tid, ``)
+		}
+		Expect(detected()).To(Equal(loopguard.SameAction))
+	})
+
+	It("finds the same action when the agent writes the input's keys in another order", func() {
+		for i := 1; i <= 4; i++ {
+			tid := fmt.Sprintf("k%d", i)
+			input := `{"cmd":"ls","cwd":"/sandbox/work"}`
+			if i%2 == 0 {
+				input = `{"cwd":"/sandbox/work","cmd":"ls"}`
+			}
+			startWire(tid, input)
+			doneWire(tid, `,"rawInput":`+input)
+		}
+		Expect(detected()).To(Equal(loopguard.SameAction))
 	})
 
 	It("turns a pattern off with a threshold of zero", func() {
