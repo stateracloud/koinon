@@ -10,7 +10,7 @@ people at different times. This table lists them together.
 Rule: each guard has a legal route. When a guard refuses, the agent can reach the same goal with a
 command or step that the other guards allow. A guard with no legal route is a defect (section 2).
 
-Status: written 2026-11-09 from the files named in it; the Claude Code hook rows were removed on 2026-12-03
+Status: written 2026-11-09 from the files named in it; the Claude Code hook rows were removed
 when the hooks left the repository. The live ruleset for `main` was read on 2026-11-09
 with `gh api`; the ruleset rows match it. The classifier was not re-read from Claude Code.
 

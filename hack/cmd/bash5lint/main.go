@@ -100,32 +100,22 @@ func checkScript(rel, content string) (msg string, counted bool) {
 	if shebang != shebangBash {
 		return "", false
 	}
-	first, _ := commands(lines[1:])
+	first := firstCommand(lines[1:])
 	if first != guard {
 		return "the first command is not the bash 5 guard", true
 	}
 	return "", true
 }
 
-// commands returns the first two lines that are neither blank nor a comment.
-func commands(lines []string) (first, second string) {
-	var found []string
+// firstCommand returns the first line that is neither blank nor a comment.
+func firstCommand(lines []string) string {
 	for _, l := range lines {
 		if len(strings.Fields(l)) == 0 || strings.HasPrefix(strings.TrimLeft(l, " \t"), "#") {
 			continue
 		}
-		found = append(found, l)
-		if len(found) == 2 {
-			break
-		}
+		return l
 	}
-	if len(found) > 0 {
-		first = found[0]
-	}
-	if len(found) > 1 {
-		second = found[1]
-	}
-	return first, second
+	return ""
 }
 
 // listScripts returns the absolute paths of the *.sh files under root, sorted. In a git checkout

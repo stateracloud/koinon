@@ -97,3 +97,11 @@ is kind (`make dev-kind-up`, `make test-e2e-kind`, the PR's own `quickstart` run
 says about the lab's scripts, `--argo`, `--gate` or `hack/lab/` describes the history. The repository
 still reads two commit statuses, `e2e-lab` and `go-test-lab`, as evidence that an external run passed
 on a commit. _(Changed by [0105](0105-merge-queue-route.md): `e2e-lab` is information only and no longer counts toward a merge. Changed by #682: `go-test-lab` is no longer read.)_
+
+## Note (2026-12-07): the guard hooks are removed
+
+The guard hooks (`hack/hooks/`) and the Claude Code settings that ran them are removed from the repository:
+they were maintainer-only configuration that contributors do not use, and they caused more friction than they
+prevented. Point 6 ("Hooks fail open") no longer applies, and `hack/bash5-lint.sh` no longer accepts a
+variant of the guard. Every `*.sh` file with a bash shebang carries the exit-2 guard of point 2. Point 4 no
+longer lists `hack/hooks/*.sh` among the files that carry the guard.

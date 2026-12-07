@@ -60,7 +60,6 @@ except go \.md$
 except go ^docs/
 except go ^web/
 except go ^\.github/
-except go ^\.claude/
 # Top-level shell scripts of hack/ and chart assertions: the Go jobs run Go, and the
 # few scripts they call are listed in `keep`. The script tests run in the `scripts` job.
 except go ^hack/[^/]+\.sh$
