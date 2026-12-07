@@ -77,7 +77,9 @@ func (h *host) keepAwake(pid int) {
 		h.say("no caffeinate; the Mac may sleep during the run")
 		return
 	}
+	// A group of its own, so a signal to the terminal's group does not end it before the run's cleanup.
 	c := exec.CommandContext(context.Background(), name, "-i", "-s", "-w", strconv.Itoa(pid)) //nolint:gosec // caffeinate or the test hook
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if c.Start() == nil {
 		h.caff = c
 		go func() { _ = c.Wait() }()
@@ -92,7 +94,7 @@ func (h *host) keepAwake(pid int) {
 
 func (h *host) stopKeepAwake() {
 	if h.caff != nil && h.caff.Process != nil {
-		_ = h.caff.Process.Signal(syscall.SIGTERM)
+		_ = killGroup(h.caff.Process.Pid, syscall.SIGTERM)
 	}
 }
 
@@ -124,13 +126,14 @@ const (
 	dockerError   = 1 // no docker CLI, or it answered with an error (no daemon: the suites skip)
 )
 
-// dockerRun runs `docker <args>` under a deadline of limit seconds and returns its stdout.
-func (h *host) dockerRun(limit int, args ...string) (string, int) {
+// dockerRun runs `docker <args>` under a deadline of limit seconds and returns its stdout. When run
+// ends first (a signal stopped the run), the answer is dockerError: the caller checks run itself.
+func (h *host) dockerRun(run context.Context, limit int, args ...string) (string, int) {
 	name, err := exec.LookPath(h.cmd("KOINON_DOCKER", "docker"))
 	if err != nil {
 		return "", dockerError
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(limit)*time.Second)
+	ctx, cancel := context.WithTimeout(run, time.Duration(limit)*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...) //nolint:gosec // docker or the test hook
 	var out bytes.Buffer
@@ -138,6 +141,8 @@ func (h *host) dockerRun(limit int, args ...string) (string, int) {
 	c.WaitDelay = time.Second
 	err = c.Run()
 	switch {
+	case run.Err() != nil:
+		return "", dockerError
 	case ctx.Err() != nil:
 		return "", dockerNoAnswr
 	case err != nil:
@@ -154,11 +159,11 @@ func (h *host) dockerRun(limit int, args ...string) (string, int) {
 // read (`docker info`) within KOINON_DOCKER_CLOCK_SECONDS (default 10). A daemon that answered the ping
 // but not the clock read is slow, not dead: on a Mac that is the stalled VM this check is for (3);
 // elsewhere the clock check is skipped with a note.
-func (h *host) dockerPreflight() int {
+func (h *host) dockerPreflight(ctx context.Context) int {
 	maxSkew := h.envInt("KOINON_CLOCK_SKEW", 2)
 	ping := h.envInt("KOINON_DOCKER_PING_SECONDS", 30)
 	clock := h.envInt("KOINON_DOCKER_CLOCK_SECONDS", 10)
-	switch _, rc := h.dockerRun(ping, "version", "--format", "{{.Server.Version}}"); rc {
+	switch _, rc := h.dockerRun(ctx, ping, "version", "--format", "{{.Server.Version}}"); rc {
 	case dockerOK:
 	case dockerNoAnswr:
 		h.say("Docker did not answer within %d s; restart it (OrbStack: orb restart) and run again", ping)
@@ -167,7 +172,7 @@ func (h *host) dockerPreflight() int {
 		return 0
 	}
 	before := time.Now().Unix()
-	ts, rc := h.dockerRun(clock, "info", "--format", "{{.SystemTime}}")
+	ts, rc := h.dockerRun(ctx, clock, "info", "--format", "{{.SystemTime}}")
 	now := time.Now().Unix()
 	switch rc {
 	case dockerOK:
@@ -354,7 +359,7 @@ func hostGuard(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case args[0] == "docker-preflight" && len(args) == 1:
-		return h.dockerPreflight()
+		return h.dockerPreflight(context.Background())
 	case args[0] == "iso-epoch" && len(args) == 2:
 		if t, ok := isoEpoch(args[1]); ok {
 			_, _ = fmt.Fprintln(stdout, t)

@@ -62,7 +62,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	_ = os.Setenv("PWD", root)
 	switch args[0] {
 	case "go-test":
-		g := &goTest{root: root, args: args[1:], env: environ(), stdout: stdout, stderr: stderr, newCmd: exec.Command}
+		g := &goTest{root: root, args: args[1:], env: environ(), stdout: stdout, stderr: stderr, newCmd: exec.CommandContext}
 		return g.main()
 	case "go-test-host":
 		return hostGuard(args[1:], stdout, stderr)

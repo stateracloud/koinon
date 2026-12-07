@@ -122,7 +122,7 @@ var _ = Describe("host guards", func() {
 		})
 		run := func() (int, string) {
 			h, errb := newTestHost(env)
-			return h.dockerPreflight(), errb.String()
+			return h.dockerPreflight(context.Background()), errb.String()
 		}
 		It("passes a daemon whose clock matches", func() {
 			env["KOINON_DOCKER"] = stub("docker", "date -u +%Y-%m-%dT%H:%M:%S.123456789Z")

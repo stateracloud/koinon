@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -57,6 +56,22 @@ import (
 //
 // KOINON_RC_FILE: when set, the final exit status is also written to that file, because `make` turns
 // every failing recipe into exit 2.
+//
+// Signals (SIGINT, SIGTERM, SIGHUP): the run stops. Each child runs in a process group of its own; the
+// signal goes to the group of the running part, the run waits for the part (a part that has not ended
+// after partWaitDelay gets SIGKILL) and then sends SIGKILL to what is left of its group. No part starts
+// after the signal, and no verdict, failing-part or host-slept line is printed. Then the cleanup of the
+// script's EXIT trap runs in its order (keep-awake, the slot, the Postgres server, its directory), the
+// status file gets 128+n, and the process ends by the same signal, so a calling shell sees it. One
+// goroutine owns the run and every resource it makes; the signal goroutine only cancels the run's
+// context. Prior art: cmd/go stops its test binaries through exec.CommandContext with Cancel and
+// WaitDelay and starts no action after an interrupt; gotestsum and the ginkgo CLI start no next suite
+// after a signal; a program that cleans up after SIGINT kills itself with it again
+// (https://www.cons.org/cracauer/sigint.html).
+//
+// The bash form differs (deliberate, #1687): it writes the status of its last finished command to the
+// status file; on SIGTERM or SIGHUP it ends at once and leaves the running part running; after SIGINT
+// it waits for the part, and it starts the next part when the part handled the SIGINT itself.
 //
 // Host guards (issue 551, host.go): on macOS the run holds `caffeinate -i -s -w <pid>`; Docker must
 // answer and its clock agree with the host's (exit 3 otherwise); a run during which `pmset -g log`
@@ -167,20 +182,54 @@ func isGinkgoDir(dir string) bool {
 	return false
 }
 
+// partWaitDelay is how long a stopped child may take to end before it gets SIGKILL.
+const partWaitDelay = 2 * time.Minute
+
 type goTest struct {
 	root           string
 	args           []string
 	env            map[string]string
 	stdout, stderr io.Writer
-	newCmd         func(name string, args ...string) *exec.Cmd
+	newCmd         func(ctx context.Context, name string, args ...string) *exec.Cmd
 
-	host    *host
-	mu      sync.Mutex
-	current *exec.Cmd // the part running now, for a signal to stop
-	pg      *exec.Cmd
-	pgDone  chan struct{}
-	pgDir   string
-	cleaned sync.Once
+	// What the run made, for release. Only the run goroutine reads or writes these fields, and it records
+	// each resource right after it makes it.
+	host   *host
+	pg     *exec.Cmd
+	pgStop context.CancelFunc // stops pg: SIGTERM to its group, SIGKILL after partWaitDelay
+	pgDone chan struct{}
+	pgDir  string
+}
+
+// sigCause is the cause of the run's context when a signal stopped the run.
+type sigCause struct{ sig syscall.Signal }
+
+func (c sigCause) Error() string { return "stopped by " + c.sig.String() }
+
+// stopSignal is the signal that stopped the run, if one did.
+func stopSignal(ctx context.Context) (syscall.Signal, bool) {
+	var c sigCause
+	if errors.As(context.Cause(ctx), &c) {
+		return c.sig, true
+	}
+	return 0, false
+}
+
+// killGroup sends sig to the process group pgid; a group that is gone is os.ErrProcessDone.
+func killGroup(pgid int, sig syscall.Signal) error {
+	err := syscall.Kill(-pgid, sig)
+	if errors.Is(err, syscall.ESRCH) {
+		return os.ErrProcessDone
+	}
+	return err
+}
+
+// ownGroup makes c start in a process group of its own, and its Cancel send the signal of sig to that
+// group: a signal stops the part and every process it started.
+func ownGroup(c *exec.Cmd, sig func() syscall.Signal) {
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error { return killGroup(c.Process.Pid, sig()) }
+	c.WaitDelay = partWaitDelay
 }
 
 func (g *goTest) getenv(k string) string { return g.env[k] }
@@ -199,28 +248,36 @@ func (g *goTest) environ() []string {
 	return out
 }
 
-func (g *goTest) command(name string, args ...string) *exec.Cmd {
-	c := g.newCmd(name, args...)
+// command is a child of the run in a process group of its own, stopped when ctx ends: its group gets
+// the signal that stopped the run (SIGTERM when ctx ended for another reason).
+func (g *goTest) command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	c := g.newCmd(ctx, name, args...)
 	c.Env = g.environ()
 	c.Stdout = g.stdout
 	c.Stderr = g.stderr
+	ownGroup(c, func() syscall.Signal {
+		if sig, ok := stopSignal(ctx); ok {
+			return sig
+		}
+		return syscall.SIGTERM
+	})
 	return c
 }
 
 // runCmd runs one command in the foreground and returns its exit code (1 when it did not start).
-func (g *goTest) runCmd(name string, args ...string) int {
-	c := g.command(name, args...)
+func (g *goTest) runCmd(ctx context.Context, name string, args ...string) int {
+	c := g.command(ctx, name, args...)
 	if err := c.Start(); err != nil {
-		_, _ = fmt.Fprintln(g.stderr, msgPrefix+err.Error())
+		if ctx.Err() == nil {
+			_, _ = fmt.Fprintln(g.stderr, msgPrefix+err.Error())
+		}
 		return 1
 	}
-	g.mu.Lock()
-	g.current = c
-	g.mu.Unlock()
 	err := c.Wait()
-	g.mu.Lock()
-	g.current = nil
-	g.mu.Unlock()
+	if ctx.Err() != nil {
+		// Stopped: no process of the part outlives the run, also one that ignored the signal.
+		_ = killGroup(c.Process.Pid, syscall.SIGKILL)
+	}
 	return exitCode(err)
 }
 
@@ -240,24 +297,30 @@ func exitCode(err error) int {
 	return 1
 }
 
-// main is the run with the signal handling of the script's EXIT trap: on SIGINT, SIGTERM or SIGHUP the
-// running part gets the signal, the guards and the Postgres server are cleaned up and the status is
-// written to KOINON_RC_FILE.
+// reraiseWait bounds the wait for the default action of a signal the run sends to itself; a signal that
+// was ignored when the process started stays ignored, and the process then exits with 128+n.
+const reraiseWait = time.Second
+
+// main is the run with the signal handling (see the file comment): the first SIGINT, SIGTERM or SIGHUP
+// cancels the run's context; the run stops, cleans up and writes the status file; then the process ends
+// by that signal.
 func (g *goTest) main() int {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
-		s := <-sigs
-		n := 128 + int(s.(syscall.Signal))
-		g.mu.Lock()
-		if g.current != nil && g.current.Process != nil {
-			_ = g.current.Process.Signal(s)
+		for s := range sigs {
+			cancel(sigCause{s.(syscall.Signal)}) // the first cause stays; a later signal changes nothing
 		}
-		g.mu.Unlock()
-		g.cleanup(n)
-		os.Exit(n)
 	}()
-	return g.run()
+	rc := g.run(ctx)
+	if sig, ok := stopSignal(ctx); ok {
+		signal.Reset(sig)
+		_ = syscall.Kill(os.Getpid(), sig)
+		time.Sleep(reraiseWait)
+	}
+	return rc
 }
 
 func (g *goTest) writeRC(rc int) {
@@ -266,30 +329,26 @@ func (g *goTest) writeRC(rc int) {
 	}
 }
 
-// cleanup ends the run once: keep-awake, the slot, the Postgres server, then the status file.
-func (g *goTest) cleanup(rc int) {
-	g.cleaned.Do(func() {
-		// Under mu: a signal can arrive while the run sets these; the run sets each under mu, and starts
-		// pgserver under it, so cleanup never misses a server that was started.
-		g.mu.Lock()
-		h, pg, pgDone, pgDir := g.host, g.pg, g.pgDone, g.pgDir
-		g.mu.Unlock()
-		if h != nil {
-			h.stopKeepAwake()
-			h.releaseSlot()
-		}
-		if pg != nil && pg.Process != nil {
-			_ = pg.Process.Signal(syscall.SIGTERM)
-			<-pgDone
-		}
-		if pgDir != "" {
-			_ = os.RemoveAll(pgDir)
-		}
-		g.writeRC(rc)
-	})
+// release frees what the run made, in the order of the script's EXIT trap: keep-awake, the slot, the
+// Postgres server (SIGTERM to its group; it gets SIGKILL when it has not ended after partWaitDelay),
+// its directory.
+func (g *goTest) release() {
+	if g.host != nil {
+		g.host.stopKeepAwake()
+		g.host.releaseSlot()
+	}
+	if g.pgStop != nil {
+		g.pgStop()
+		<-g.pgDone
+		g.pgStop, g.pg = nil, nil
+	}
+	if g.pgDir != "" {
+		_ = os.RemoveAll(g.pgDir)
+		g.pgDir = ""
+	}
 }
 
-func (g *goTest) run() int {
+func (g *goTest) run(ctx context.Context) int {
 	g.env["GOFLAGS"] = mergeGoflags(g.getenv("GOFLAGS"))
 	if len(g.args) > 0 && g.args[0] == "--goflags" {
 		_, _ = fmt.Fprintln(g.stdout, g.env["GOFLAGS"])
@@ -302,17 +361,25 @@ func (g *goTest) run() int {
 		return 0
 	}
 	// From here on every exit is a run: the status goes to KOINON_RC_FILE (a listing is not a run).
-	rc := g.runTests()
-	g.cleanup(rc)
+	rc := g.runTests(ctx)
+	if sig, ok := stopSignal(ctx); ok {
+		rc = 128 + int(sig)
+	}
+	g.release()
+	g.writeRC(rc)
 	return rc
 }
 
-func (g *goTest) runTests() int {
+// runTests is the run without its cleanup. It checks ctx before each step and returns when a signal
+// stopped the run.
+func (g *goTest) runTests(ctx context.Context) int {
+	stopped := func() bool { return ctx.Err() != nil }
 	h := &host{getenv: g.getenv, stderr: g.stderr, pid: os.Getpid()}
-	g.mu.Lock()
 	g.host = h
-	g.mu.Unlock()
 	h.keepAwake(os.Getpid())
+	if stopped() {
+		return 0
+	}
 
 	// Four processes per run on a Mac (two runs at once), Ginkgo's default (one per core) elsewhere.
 	procs := "-p"
@@ -343,9 +410,13 @@ func (g *goTest) runTests() int {
 	}
 	// Listed first and on its own: a failing `go list` (a bad package argument) fails the run.
 	var listOut bytes.Buffer
-	list := g.command("go", append([]string{"list", "-f", "{{.Dir}}"}, pkgs...)...)
+	list := g.command(ctx, "go", append([]string{"list", "-f", "{{.Dir}}"}, pkgs...)...)
 	list.Stdout = &listOut
-	if err := list.Run(); err != nil {
+	err := list.Run()
+	if stopped() {
+		return 0
+	}
+	if err != nil {
 		g.say("go list %s failed", strings.Join(pkgs, " "))
 		return 1
 	}
@@ -355,11 +426,18 @@ func (g *goTest) runTests() int {
 	// A heavy run (Ginkgo suites, the shared Postgres) takes one of the machine's slots and checks
 	// Docker first; a bad package argument or a plain-only run does neither (issue 551).
 	if heavy {
-		if err := h.acquireSlot(context.Background()); err != nil {
+		if err := h.acquireSlot(ctx); err != nil {
+			if stopped() {
+				return 0
+			}
 			g.say("%v", err)
 			return 1
 		}
-		if h.dockerPreflight() != 0 {
+		prc := h.dockerPreflight(ctx)
+		if stopped() {
+			return 0
+		}
+		if prc != 0 {
 			return 3
 		}
 	}
@@ -375,18 +453,27 @@ func (g *goTest) runTests() int {
 	}
 
 	if g.getenv("KOINON_PGTEST_DSN") == "" && heavy {
-		if rc := g.startPostgres(); rc != 0 {
-			return rc
+		prc := g.startPostgres(ctx)
+		if stopped() {
+			return 0
+		}
+		if prc != 0 {
+			return prc
 		}
 	}
 
 	rc := 0
 	var failed []string
-	part := func(label string, prc int) {
-		if prc != 0 {
+	// part runs one part; false when a signal stopped the run, which then starts no other step.
+	part := func(label string, name string, args ...string) bool {
+		if stopped() {
+			return false
+		}
+		if prc := g.runCmd(ctx, name, args...); prc != 0 {
 			rc = prc
 			failed = append(failed, fmt.Sprintf("%s (exit %d)", label, prc))
 		}
+		return !stopped()
 	}
 	// Run all parts so one CI run reports every failing package.
 	if len(parallel) > 0 {
@@ -395,7 +482,9 @@ func (g *goTest) runTests() int {
 			"--keep-separate-reports", "--output-dir=" + reportDir, "--keep-going", "--randomize-all", "--fail-on-empty",
 		}
 		args = append(args, strings.Fields(g.getenv("GINKGO_FLAGS"))...)
-		part("ginkgo -p", g.runCmd("go", append(args, parallel...)...))
+		if !part("ginkgo -p", "go", append(args, parallel...)...) {
+			return rc
+		}
 	}
 	if len(rest) > 0 {
 		for _, d := range rest {
@@ -410,11 +499,14 @@ func (g *goTest) runTests() int {
 		}
 		args = append(args, rest...)
 		args = append(args, "-args", "-ginkgo.junit-report=junit.xml", "-ginkgo.json-report=report.json", "-ginkgo.fail-on-empty")
-		part("serial Ginkgo suites", g.runCmd("go", args...))
+		ok := part("serial Ginkgo suites", "go", args...)
 		for _, d := range rest {
 			n := strings.ReplaceAll(strings.TrimPrefix(d, "./"), "/", "_")
 			moveIfThere(filepath.Join(d, "junit.xml"), filepath.Join(reportDir, n+"_junit.xml"))
 			moveIfThere(filepath.Join(d, "report.json"), filepath.Join(reportDir, n+"_report.json"))
+		}
+		if !ok {
+			return rc
 		}
 	}
 	if len(plain) > 0 {
@@ -422,7 +514,9 @@ func (g *goTest) runTests() int {
 			"tool", "gotestsum", "--junitfile", reportDir + "/go-test.xml", "--jsonfile", reportDir + "/go-test.gotest.jsonl",
 			"--format", "pkgname", "--", "-count=1", "-timeout", goTimeout,
 		}
-		part("plain packages", g.runCmd("go", append(args, plain...)...))
+		if !part("plain packages", "go", append(args, plain...)...) {
+			return rc
+		}
 	}
 
 	// The verdict over every Ginkgo suite of this run; it fails the run for a suite that did not run.
@@ -439,7 +533,12 @@ func (g *goTest) runTests() int {
 	if len(suites)+len(events) > 0 {
 		// Built, not `go run`: go run reports any non-zero exit of the program as 1, hiding the 3.
 		bin := reportDir + "/testverdict.bin"
-		if g.runCmd("go", "build", "-o", bin, "./hack/testverdict") != 0 {
+		brc := g.runCmd(ctx, "go", "build", "-o", bin, "./hack/testverdict")
+		if stopped() {
+			_ = os.Remove(bin)
+			return rc
+		}
+		if brc != 0 {
 			return 1
 		}
 		expect := g.getenvOr("KOINON_EXPECT", "docker,git,helm")
@@ -449,11 +548,17 @@ func (g *goTest) runTests() int {
 		if !strings.Contains(name, "/") {
 			name = "./" + name
 		}
-		vrc := g.runCmd(name, args...)
+		vrc := g.runCmd(ctx, name, args...)
 		_ = os.Remove(bin)
+		if stopped() {
+			return rc
+		}
 		rc = finalRC(rc, vrc)
 	}
 
+	if stopped() {
+		return rc
+	}
 	// A host that slept makes the run invalid, whatever the suites reported.
 	if h.sleptBetween(runStart, time.Now().Format(time.DateTime)) {
 		g.say("the host slept during this run (pmset -g log); the results mean nothing")
@@ -484,40 +589,42 @@ func moveIfThere(from, to string) {
 
 // startPostgres starts the run's shared Postgres (hack/pgserver). The DSN goes through a private
 // temporary directory, not the report directory, which CI uploads. A server that does not start is
-// not an error: each test process then starts its own or skips.
-func (g *goTest) startPostgres() int {
+// not an error: each test process then starts its own or skips. The directory and the server are
+// recorded as soon as they exist, so release frees them whenever the run stops. The server runs in a
+// group and a context of its own: only release stops it, after the parts.
+func (g *goTest) startPostgres(ctx context.Context) int {
 	dir, err := os.MkdirTemp(g.getenvOr("TMPDIR", "/tmp"), "go-test-pg.")
 	if err != nil {
 		g.say("%v", err)
 		return 1
 	}
-	g.mu.Lock()
 	g.pgDir = dir
-	g.mu.Unlock()
 	bin := filepath.Join(dir, "pgserver")
-	if g.runCmd("go", "build", "-o", bin, "./hack/pgserver") != 0 {
+	brc := g.runCmd(ctx, "go", "build", "-o", bin, "./hack/pgserver")
+	if ctx.Err() != nil {
+		return 0
+	}
+	if brc != 0 {
 		return 1
 	}
 	dsnFile := filepath.Join(dir, "dsn")
-	c := g.command(bin, "-dsn-file", dsnFile)
-	done := make(chan struct{})
-	// Start and record the server under mu: a signal's cleanup waits for both, so it never misses a
-	// server that started.
-	g.mu.Lock()
+	pgCtx, stop := context.WithCancel(context.Background())
+	c := g.command(pgCtx, bin, "-dsn-file", dsnFile)
 	if err := c.Start(); err != nil {
-		g.mu.Unlock()
+		stop()
 		g.say("%v", err)
 		return 1
 	}
+	done := make(chan struct{})
 	go func() { _ = c.Wait(); close(done) }()
-	g.pgDone = done
-	g.pg = c
-	g.mu.Unlock()
+	g.pg, g.pgStop, g.pgDone = c, stop, done
 	for {
 		if st, err := os.Stat(dsnFile); err == nil && st.Size() > 0 {
 			break
 		}
 		select {
+		case <-ctx.Done():
+			return 0
 		case <-done:
 		case <-time.After(200 * time.Millisecond):
 			continue
@@ -529,9 +636,8 @@ func (g *goTest) startPostgres() int {
 		return 0
 	}
 	<-done
-	g.mu.Lock()
-	g.pg = nil
-	g.mu.Unlock()
+	stop()
+	g.pg, g.pgStop = nil, nil
 	g.say("no shared Postgres for this run (above); each test process starts its own or skips")
 	return 0
 }

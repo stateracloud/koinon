@@ -27,6 +27,15 @@ test, so the suite reads "partly run" when only that test ran. A plain test that
 in a package under `-p` fails the verdict (the ginkgo CLI emits no `go test` events): make it a spec. One package: `go test ./internal/x` (serial) or
 `GOFLAGS=-tags=testing go tool ginkgo -p ./internal/x` (the `testing` tag gives kopia an instant test key derivation; without it kopia specs are several times slower under `-race`; `go tool gates go-test` sets it). `test/harnesses` needs the harness images: `make test-harnesses`.
 
+A signal (SIGINT, SIGTERM or SIGHUP) stops `gates go-test`: every child runs in a process group of its own,
+the running part's group gets the signal, the run waits for the part and sends SIGKILL to what is left of
+the group, starts no other part, cleans up (keep-awake, slot, Postgres, its directory), writes 128+n to
+`KOINON_RC_FILE` and ends by the same signal. Through `go tool` the caller sees exit 1 for a process that a
+signal ended (`cmd/go/internal/tool`, go.dev/issue/79540); `KOINON_RC_FILE` holds 128+n. The bash form
+differs in three ways (#1687): its status file holds the status of its last finished command, it does not
+stop or wait for the running part on SIGTERM or SIGHUP, and after a SIGINT that the part handled itself it
+starts the next part. The rules are in the comment of `hack/cmd/gates/gotest.go`.
+
 ### No test result reuse (#682)
 
 Every Go test runs every time, locally and in CI. Serial Ginkgo suites and plain packages run with
