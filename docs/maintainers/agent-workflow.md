@@ -128,7 +128,9 @@ start, after `take`:
 ## Merging
 
 The only merge method is a merge commit through the merge queue, and `hack/pr-merge.sh <PR>` does
-it: it refuses a draft, runs `hack/pr-wait.sh --checks`, reads every required context on the head,
+it. A PR by an outside author (every author except `procoduck`, `procoduck-agents[bot]` and
+`dependabot[bot]`) is enqueued only after a maintainer approves it, on every path ([ADR
+0137](../adr/0137-outside-contributions.md) decision 1). The script refuses a draft, runs `hack/pr-wait.sh --checks`, reads every required context on the head,
 then enqueues and comments on the PR. It takes and releases no claim (the push to main releases it: `claims.yml`,
 `release-merged`); it warns when an issue the PR closes is claimed by another lane or login (#961). Do not hand-write the wait or the merge. `--jump` enqueues at
 the front. `--admin` is for a PR that changes at least one `.github/**` path (owner decision, ADR
