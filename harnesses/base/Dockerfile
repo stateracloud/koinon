@@ -26,7 +26,7 @@ ARG UBUNTU_BASE=docker.io/library/ubuntu:noble-20260917@sha256:534baea6a22c03a63
 # (`ARG UBUNTU_SNAPSHOT`). hack/ubuntu-snapshot-bump.sh moves this line, the apt pins and the
 # ca-bootstrap checksum together. Bump it on purpose to take security updates. A bump needs a new
 # base image: hack/harness-apt-base.sh publish builds it and pin points the harness Dockerfile at it.
-ARG UBUNTU_SNAPSHOT=20261027T000000Z
+ARG UBUNTU_SNAPSHOT=20261204T000000Z
 
 # Plain Ubuntu has no CA bundle, which the snapshot's HTTPS needs (#1577). No apt call reaches the
 # live archive: BuildKit's ADD fetches the pinned ca-certificates .deb (arch:all, one file for both
@@ -37,8 +37,8 @@ ARG UBUNTU_SNAPSHOT=20261027T000000Z
 # the snapshot; the pinned ca-certificates then regenerates it.
 FROM ${UBUNTU_BASE} AS ca-bootstrap
 ARG UBUNTU_SNAPSHOT
-ADD --checksum=sha256:8a0a754aaafed72cc8efb8c1731808133284a84fbfc76a4fcc73fce9e01b4187 \
-    https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_20260816ubuntu0.24.04.1_all.deb /tmp/ca-certificates.deb
+ADD --checksum=sha256:6feae1120bdccd6ed2c8895b965f83868e6d9bbe02ea95a37c1546ac86608364 \
+    https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.24.04.1_all.deb /tmp/ca-certificates.deb
 RUN dpkg-deb -x /tmp/ca-certificates.deb /tmp/ca \
  && mkdir -p /out \
  && cat /tmp/ca/usr/share/ca-certificates/mozilla/*.crt > /out/ca-certificates.crt \
@@ -64,10 +64,10 @@ RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
       || { echo "package index update from snapshot.ubuntu.com (snapshot ${UBUNTU_SNAPSHOT}) failed after retries: most likely the snapshot mirror is unreachable; otherwise check UBUNTU_SNAPSHOT and the archive keyring" >&2; exit 1; }; } \
  && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 upgrade -y \
  && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-      ca-certificates=20260816ubuntu0.24.04.1 \
-      git=1:2.43.0-1ubuntu7.4 \
-      jq=1.7.1-3ubuntu0.24.04.2 \
-      sqlite3=3.45.1-1ubuntu2.8 \
+      ca-certificates=20261130ubuntu0.24.04.1 \
+      git=1:2.43.0-1ubuntu7.5 \
+      jq=1.7.1-3ubuntu0.24.04.3 \
+      sqlite3=3.45.1-1ubuntu2.12 \
       poppler-utils=24.02.0-1ubuntu9.11 \
       file=1:5.45-3build1 \
       tree=2.1.1-2ubuntu3.24.04.2 \
