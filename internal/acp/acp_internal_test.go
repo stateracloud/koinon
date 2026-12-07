@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	sdk "github.com/coder/acp-go-sdk"
 )
@@ -209,6 +210,21 @@ func TestSessionUpdateWithoutAQueueEntry(t *testing.T) {
 	}
 }
 
+// The evidence keeps at most 64 bytes of a kind: a line holds up to 10 MiB, and up to 512
+// updates wait in the queue. A cut kind is never "other" or empty, so taint still fails closed.
+func TestSentKindKeepsAShortKind(t *testing.T) {
+	long := "other" + strings.Repeat("\u00e9", 1<<19)
+	u := `{"sessionUpdate":"tool_call","toolCallId":"a1","title":"koinon_x","kind":"` + long + `","status":"completed"}`
+	var n sdk.SessionNotification
+	if err := json.Unmarshal([]byte(`{"sessionId":"s","update":`+u+`}`), &n); err != nil {
+		t.Fatal(err)
+	}
+	kind, ok := DecodeSentKind([]byte(`{"sessionId":"s","update":`+u+`}`), n)
+	if !ok || len(kind) > 64 || !strings.HasPrefix(long, kind) || !utf8.ValidString(kind) {
+		t.Fatalf("SentKind = (%d bytes %.20q, %t), want ok and a prefix of at most 64 bytes", len(kind), kind, ok)
+	}
+}
+
 // FuzzSentKindMatchesSDK checks the kind evidence against the SDK's own decode: for every tool
 // update line that classify passes on to the SDK, the evidence agrees with the SDK (the self-check
 // holds), the captured kind read back by sdk.ToolKind is the SDK's kind, and the digest pairs it
@@ -230,6 +246,7 @@ func FuzzSentKindMatchesSDK(f *testing.F) {
 		`{"sessionUpdate":"tool_call_update","toolCallId":"u1","kind":null}`,
 		`{"sessionUpdate":"tool_call_update","toolCallId":"u1","kind":[1]}`,
 		`{"sessionUpdate":"tool_call_update","toolCallId":"u1","kind":"other"}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"u1","kind":"other` + strings.Repeat("\u00e9", 40) + `"}`,
 	} {
 		f.Add(toolLine(u))
 	}

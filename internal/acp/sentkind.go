@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"strings"
 
 	sdk "github.com/coder/acp-go-sdk"
 )
@@ -35,9 +36,14 @@ const (
 	kindNotString                  // a member that is not a string or null: the SDK reads it as unset
 )
 
+// maxSentKindBytes caps the kind literal that the evidence keeps. A line can be 10 MiB and up to
+// maxNotificationLag updates wait in the queue; every ToolKind is much shorter, so a cut literal
+// is never a known kind, "other" or empty.
+const maxSentKindBytes = 64
+
 // sentKind is the kind of one tool_call or tool_call_update as the harness sent it.
 type sentKind struct {
-	literal string
+	literal string // cut to maxSentKindBytes, in a copy of its own
 	state   kindState
 	digest  [32]byte // of the SDK's decoded update, marshalled again
 	invalid bool
@@ -74,6 +80,10 @@ func decodeSentKind(params []byte, n sdk.SessionNotification) *sentKind {
 		s.state = kindAbsent
 	case json.Unmarshal(u.Kind, &s.literal) == nil:
 		s.state = kindString
+		if len(s.literal) > maxSentKindBytes {
+			// A copy: a slice of the decoded string would keep all of it in memory.
+			s.literal = strings.Clone(truncateMethod(s.literal, maxSentKindBytes))
+		}
 	default:
 		s.state = kindNotString
 	}
@@ -131,9 +141,10 @@ type sentKindKey struct{}
 // SentKind returns the kind of the tool update that the handler's SessionUpdate got with ctx, as
 // the harness sent it (the SDK reads a kind it does not know as other). ok is true only for
 // evidence that is confirmed for this update and whose kind is a JSON string, or absent or null
-// (then kind is ""). It is false for a kind that is not a string, for evidence that does not
-// agree with the SDK's decode, and for an update that has none (not a tool update, or a ctx that
-// did not come from this package): treat the kind then as unknown.
+// (then kind is ""). A kind longer than 64 bytes is cut to at most 64 bytes, at a rune boundary.
+// It is false for a kind that is not a string, for evidence that does not agree with the SDK's
+// decode, and for an update that has none (not a tool update, or a ctx that did not come from
+// this package): treat the kind then as unknown.
 func SentKind(ctx context.Context) (kind string, ok bool) {
 	s, _ := ctx.Value(sentKindKey{}).(*sentKind)
 	return s.result()
