@@ -27,16 +27,16 @@ test, so the suite reads "partly run" when only that test ran. A plain test that
 in a package under `-p` fails the verdict (the ginkgo CLI emits no `go test` events): make it a spec. One package: `go test ./internal/x` (serial) or
 `GOFLAGS=-tags=testing go tool ginkgo -p ./internal/x` (the `testing` tag gives kopia an instant test key derivation; without it kopia specs are several times slower under `-race`; `go tool gates go-test` sets it). `test/harnesses` needs the harness images: `make test-harnesses`.
 
-A signal (SIGINT, SIGTERM, SIGHUP or SIGQUIT) stops `gates go-test`: every child runs in a process group of
+A signal (SIGINT, SIGTERM or SIGHUP) stops `gates go-test`: every child runs in a process group of
 its own, the running part's group gets the signal, the run waits for the part and sends SIGKILL to what is
 left of the group, starts no other part, cleans up (keep-awake, slot, Postgres, its directory), writes 128+n
-to `KOINON_RC_FILE` and ends by the same signal (after SIGQUIT, which the Go runtime answers with a stack
-dump, it exits with 131). A SIGHUP or SIGINT that was ignored when the run started (nohup, a background job)
+to `KOINON_RC_FILE` and ends by the same signal. SIGQUIT (Ctrl-\\) is ignored and the run goes on, as in the
+bash form: Ctrl-C is the stop key. A SIGHUP or SIGINT that was ignored when the run started (nohup, a background job)
 stays ignored. Ctrl-Z (SIGTSTP) stops only `gates`: the parts go on in their own groups. Through `go tool` the caller sees exit 1 for a process that a
 signal ended (`cmd/go/internal/tool`, go.dev/issue/79540); `KOINON_RC_FILE` holds 128+n. The bash form
-differs in four ways (#1687): its status file holds the status of its last finished command, it does not
-stop or wait for the running part on SIGTERM or SIGHUP, after a SIGINT that the part handled itself it
-starts the next part, and it ignores SIGQUIT (Ctrl-\ reaches only the running part) and goes on. The rules are in the comment of `hack/cmd/gates/gotest.go`.
+differs in three ways (#1687): its status file holds the status of its last finished command, it does not
+stop or wait for the running part on SIGTERM or SIGHUP, and after a SIGINT that the part handled itself it
+starts the next part. The rules are in the comment of `hack/cmd/gates/gotest.go`.
 
 ### No test result reuse (#682)
 

@@ -561,6 +561,8 @@ var _ = Describe("gates go-test as a process", func() {
 	}
 	// runGates starts gates go-test (behind the command prefix, if any), waits until its part runs, sends
 	// sigs one after the other and returns how the process and its run ended.
+	// With release set, the part ends with status 0 after the signals, so a run that goes on completes.
+	release := false
 	runGates := func(prefix []string, sigs ...syscall.Signal) ended {
 		dir, tmp, slots := GinkgoT().TempDir(), GinkgoT().TempDir(), GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+project.ModulePath+"\n"), 0o644)).To(Succeed())
@@ -569,10 +571,13 @@ var _ = Describe("gates go-test as a process", func() {
 		rcf, mark := filepath.Join(dir, "rc"), filepath.Join(dir, "mark")
 		stub("go", `case "$1 $2" in
 "list -f") echo "$FAKE_ROOT/internal/agentd" ;;
-"build -o") [ "$4" = ./hack/pgserver ] && printf '#!/bin/sh\necho $$ >"$FAKE_PG"\nprintf postgres://koinon-fake >"$2"\nexec cat "$FAKE_BLOCK" >/dev/null 2>&1\n' >"$3" && chmod +x "$3" ;;
+"build -o") [ "$4" = ./hack/pgserver ] && printf '#!/bin/sh\necho $$ >"$FAKE_PG"\nprintf postgres://koinon-fake >"$2"\nexec cat "$FAKE_BLOCK" >/dev/null 2>&1\n' >"$3" && chmod +x "$3"
+[ "$4" = ./hack/testverdict ] && printf '#!/bin/sh\nexit 0\n' >"$3" && chmod +x "$3"
+true ;;
 "tool ginkgo")
 trap 'echo TERM >"$FAKE_MARK"; exit 7' TERM
 trap 'echo QUIT >"$FAKE_MARK"; exit 7' QUIT
+trap 'exit 0' USR1
 `+blockingPart("")+` ;;
 esac`)
 		uname := stub("uname", "echo Linux")
@@ -616,6 +621,9 @@ esac`)
 		for _, sig := range sigs {
 			Expect(c.Process.Signal(sig)).To(Succeed())
 		}
+		if release {
+			Expect(syscall.Kill(e.part, syscall.SIGUSR1)).To(Succeed()) // the part exits 0
+		}
 		Eventually(waited).WithTimeout(racescale.D(30 * time.Second)).Should(Receive())
 		ws, ok := c.ProcessState.Sys().(syscall.WaitStatus)
 		Expect(ok).To(BeTrue())
@@ -645,14 +653,19 @@ esac`)
 		stoppedAll(e, "TERM", "143\n")
 	})
 
-	It("sends SIGQUIT to the part, cleans up and exits with 131", func() {
+	It("ignores SIGQUIT: the run goes on, completes, exits 0 and writes 0 to the status file", func() {
+		release = true
+		DeferCleanup(func() { release = false })
 		e := runGates(nil, syscall.SIGQUIT)
 		Expect(e.ws.Exited()).To(BeTrue(), "signal %v, output:\n%s", e.ws.Signal(), e.output)
-		Expect(e.ws.ExitStatus()).To(Equal(131), "output:\n%s", e.output)
-		stoppedAll(e, "QUIT", "131\n")
+		Expect(e.ws.ExitStatus()).To(Equal(0), "output: %q", e.output)
+		Expect(e.rc).To(Equal("0\n"), "output:\n%s", e.output)
+		Expect(e.mark).To(BeEmpty(), "the part got no signal")
+		Expect(e.pgDirs).To(BeEmpty())
+		Expect(e.slot).To(BeEmpty())
 	})
 
-	It("completes a run when all four stop signals were ignored when it started", func() {
+	It("completes a run when the stop signals and SIGQUIT were ignored when it started", func() {
 		dir := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+project.ModulePath+"\n"), 0o644)).To(Succeed())
 		bin, stub := stubDir()

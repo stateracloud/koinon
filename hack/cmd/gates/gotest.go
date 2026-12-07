@@ -57,13 +57,13 @@ import (
 // KOINON_RC_FILE: when set, the final exit status is also written to that file, because `make` turns
 // every failing recipe into exit 2.
 //
-// Signals (SIGINT, SIGTERM, SIGHUP, SIGQUIT; not one that was ignored at start): the run stops. Each child runs in a process group of its own; the
+// Signals (SIGINT, SIGTERM, SIGHUP; not one that was ignored at start): the run stops. Each child runs in a process group of its own; the
 // signal goes to the group of the running part, the run waits for the part (a part that has not ended
 // after partWaitDelay gets SIGKILL) and then sends SIGKILL to what is left of its group. No part starts
 // after the signal, and no verdict, failing-part or host-slept line is printed. Then the cleanup of the
 // script's EXIT trap runs in its order (keep-awake, the slot, the Postgres server, its directory), the
-// status file gets 128+n, and the process ends by the same signal, so a calling shell sees it (after
-// SIGQUIT, which Go test binaries answer with a stack dump as under cmd/go, it exits with 131). One
+// status file gets 128+n, and the process ends by the same signal, so a calling shell sees it. SIGQUIT
+// (Ctrl-\) is ignored and the run goes on: Ctrl-C is the stop key, as in the bash form. One
 // goroutine owns the run and every resource it makes; the signal goroutine only cancels the run's
 // context. Prior art: cmd/go stops its test binaries through exec.CommandContext with Cancel and
 // WaitDelay and starts no action after an interrupt; gotestsum and the ginkgo CLI start no next suite
@@ -72,8 +72,8 @@ import (
 //
 // The bash form differs (deliberate, #1687): it writes the status of its last finished command to the
 // status file; on SIGTERM or SIGHUP it ends at once and leaves the running part running; after SIGINT
-// it waits for the part, and it starts the next part when the part handled the SIGINT itself; bash
-// ignores SIGQUIT (only the parts in the terminal's group get Ctrl-\) and starts the next part.
+// it waits for the part, and it starts the next part when the part handled the SIGINT itself. Both
+// forms ignore SIGQUIT (only the parts in the terminal's group get Ctrl-\) and go on.
 //
 // SIGTSTP (Ctrl-Z) stops gates only: the parts run in groups of their own and go on.
 //
@@ -307,13 +307,14 @@ const reraiseWait = time.Second
 // stopSignals stop a run. A SIGHUP or SIGINT that was ignored when the process started (nohup, a
 // background job of a shell) stays ignored: Notify would install a handler for it (os/signal), so the
 // run does not ask for it, as POSIX sh keeps a signal that was ignored on entry ignored.
-var stopSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
+var stopSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP}
 
 // main is the run with the signal handling (see the file comment): the first stop signal cancels the
 // run's context; the run stops, cleans up and writes the status file; then the process ends by that
-// signal. SIGQUIT is the exception: the Go runtime answers it with a stack dump and exit 2, so after
-// SIGQUIT the process exits with 131.
+// signal. SIGQUIT is ignored (see the file comment).
 func (g *goTest) main() int {
+	// Ctrl-C is the stop key, as in bash; an unhandled SIGQUIT makes the Go runtime dump stacks and exit without cleanup.
+	signal.Ignore(syscall.SIGQUIT)
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	var want []os.Signal
@@ -332,7 +333,7 @@ func (g *goTest) main() int {
 		}
 	}()
 	rc := g.run(ctx)
-	if sig, ok := stopSignal(ctx); ok && sig != syscall.SIGQUIT {
+	if sig, ok := stopSignal(ctx); ok {
 		signal.Reset(sig)
 		_ = syscall.Kill(os.Getpid(), sig)
 		time.Sleep(reraiseWait)
