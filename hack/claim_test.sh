@@ -110,6 +110,26 @@ board=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(
   item 6 Ready '[]' '[]' P2; item 5 Ready '[]' '[]' ""; item 4 Ready '[]' '[]' P0; item 1 Ready '[]' '[]' P2))
 eq "next: priority (none last), then age" "$(nx)" "4,1,6,5"
 
+# cmd_next end to end: the GraphQL query must ask for the Agent field. The fake gh returns the Agent
+# value only when the query text names it, so dropping `agent:` from the query empties the result.
+next_out=$(
+  PROJECT=1 PROJECT_OWNER=acme REPO=acme/koinon KOINON_CLAIM_MILESTONE=m1
+  human_login() { echo alice; }
+  list_claims() { echo '[]'; }
+  open_pr_closers() { echo '[]'; }
+  gh() {
+    case $* in
+      *graphql*) local q=$* page
+        page=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(item 21 Ready '[]' '[]' P1 ok; item 22 Ready '[]' '[]' P1 human; item 23 Ready '[]' '[]' P1 ''))
+        if [[ $q != *'agent:fieldValueByName(name:"Agent")'* ]]; then page=$(jq -c 'map(.data.organization.projectV2.items.nodes |= map(del(.agent)))' <<<"$page"); fi
+        jq -c '.[]' <<<"$page" ;;
+      *blocked_by*) echo 0 ;;
+    esac
+  }
+  cmd_next 2>&1 | cut -f1 | tr '\n' ' '
+)
+eq "next: the query reads the Agent field (only Agent=ok is listed)" "$next_out" "#21 "
+
 # ---- the surface: the header lists exactly the commands main dispatches ----
 header=$(bash "$claim" help | grep -oE '^  claim\.sh [a-z-]+' | awk '{print $2}'; bash "$claim" help | grep -oE '\| mine' | sed 's/| //')
 dispatch=$(sed -n '/^main() {/,/^}/p' "$claim" | grep -oE '^    [a-z-]+\)' | tr -d ' )')
