@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-12-07
+date: 2026-12-03
 area: engineering-process
 tags: [ci, e2e, github]
 amends: ["0102", "0105"]
@@ -8,15 +8,15 @@ relates: ["0111"]
 ---
 # 0135. GitHub workflow pull requests merge through the queue
 
-- Status: Accepted
-- Date: 2026-12-07
+- Status: Accepted (procoduck, 2026-12-07)
+- Date: 2026-12-03
 - Area: engineering-process
 - Tags: ci, e2e, github
 - Amends: [0105](0105-merge-queue-route.md) decisions 1, 5 and 6, its "Exit conditions" line for `--admin`, and
   the split rule of its amendment of 2026-11-11 (#572); [0102](0102-merge-queue-runs-the-kind-e2e.md) decision 3
   and its amendment of 2026-11-10
 - Relates to: [0111](0111-ci-requirements.md) (the merge queue build is the only e2e proof)
-- Verification: the probes of 2026-12-03 (section "Verification"). Acceptance waits for the facts listed there.
+- Verification: the probes of 2026-12-03 (section "Verification"). Of the facts listed there, the organization rulesets (decisions 2 and 3) and the App pull requests merged through the queue (decision 4) hold; the negative probe and the pinned rule on `merge_group` are pending (see the note of 2026-12-07).
 
 ## Context
 
@@ -222,3 +222,11 @@ The Context says "agents push with the maintainer's identity". That was true whe
 agents push and author pull requests as the GitHub App `procoduck-agents[bot]`, through `sc auth`. The
 maintainer approves a workflow pull request with the maintainer's own account, and it merges through the merge
 queue. The organization rulesets of decisions 2 and 3 are live.
+
+The repository ruleset `main` (26610739) still has a `required_reviewers` entry on all `.github/**`, next to the
+narrower organization ruleset. Until the maintainer narrows it, every `.github/**` pull request needs the
+approval. Decision 2 is therefore live only in part. Decision 4 is live: the App-authored pull requests #1709
+and #1727 changed `ci.yml`, got the maintainer's approval and merged through the queue.
+
+Pending verification: the negative probe (an App pull request that edits `e2e-kind.yml` or adds a job named
+`e2e result` stays blocked), and the pinned rule reporting on `merge_group` with the queue waiting for it.

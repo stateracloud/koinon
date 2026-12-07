@@ -3929,7 +3929,7 @@
     "file": "0135-github-workflow-pull-requests-merge-through-the-queue.md",
     "title": "GitHub workflow pull requests merge through the queue",
     "status": "accepted",
-    "date": "2026-12-07",
+    "date": "2026-12-03",
     "area": "engineering-process",
     "tags": [
       "ci",
