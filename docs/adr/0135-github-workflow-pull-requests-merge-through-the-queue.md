@@ -16,7 +16,7 @@ relates: ["0111"]
   the split rule of its amendment of 2026-11-11 (#572); [0102](0102-merge-queue-runs-the-kind-e2e.md) decision 3
   and its amendment of 2026-11-10
 - Relates to: [0111](0111-ci-requirements.md) (the merge queue build is the only e2e proof)
-- Verification: the probes of 2026-12-03 (section "Verification"). Of the facts listed there, the organization rulesets (decisions 2 and 3) and the App pull requests merged through the queue (decision 4) hold; the negative probe and the pinned rule on `merge_group` are pending (see the note of 2026-12-07).
+- Verification: the probes of 2026-12-03 (section "Verification"). Of the facts listed there, the organization rulesets (decisions 2 and 3) are live, and App-authored pull requests merged through the queue after the maintainer's approval (decisions 1 and 2). Decision 4, the negative probe and the pinned rule on `merge_group` are pending (see the note of 2026-12-07).
 
 ## Context
 
@@ -219,14 +219,17 @@ See "Verification". The GitHub docs read in the research did not answer the bypa
 ## Note (2026-12-07): agent identity and approval today
 
 The Context says "agents push with the maintainer's identity". That was true when this ADR was proposed. Today
-agents push and author pull requests as the GitHub App `procoduck-agents[bot]`, through `sc auth`. The
-maintainer approves a workflow pull request with the maintainer's own account, and it merges through the merge
-queue. The organization rulesets of decisions 2 and 3 are live.
+agents push and author pull requests as the GitHub App `procoduck-agents[bot]`, through `sc auth`; the
+maintainer pushes the branch of a workflow change. The maintainer approves a workflow pull request with the
+maintainer's own account, and it merges through the merge queue. The organization rulesets of decisions 2 and 3 are live.
 
-The repository ruleset `main` (26610739) still has a `required_reviewers` entry on all `.github/**`, next to the
-narrower organization ruleset. Until the maintainer narrows it, every `.github/**` pull request needs the
-approval. Decision 2 is therefore live only in part. Decision 4 is live: the App-authored pull requests #1709
-and #1727 changed `ci.yml`, got the maintainer's approval and merged through the queue.
+The repository ruleset `main` (26610739) still has a `required_reviewers` entry on all `.github/**` (read on
+2026-12-07), next to the narrower organization ruleset. Until the maintainer narrows it, every `.github/**` pull
+request needs the approval, and decision 2 is live only in part. Decisions 1 and 2 hold for App-authored pull
+requests: they merged through the queue after the maintainer's approval. Decision 4 is not live: the
+maintainer's own account pushed the workflow branches of #1709 and #1727, and the App's workflows permission is
+not shown.
 
-Pending verification: the negative probe (an App pull request that edits `e2e-kind.yml` or adds a job named
-`e2e result` stays blocked), and the pinned rule reporting on `merge_group` with the queue waiting for it.
+Pending verification: decision 4 (the App pushes a workflow change), the negative probe (an App pull request that
+edits `e2e-kind.yml` or adds a job named `e2e result` stays blocked), and the pinned rule reporting on
+`merge_group` with the queue waiting for it.

@@ -133,7 +133,7 @@ only queue latency and runner slots.
    - **The ruleset keeps one bypass actor** (OrganizationAdmin, `bypass_mode: pull_request`, no direct push):
      the `.github/**` route needs it, and without it a broken queue could not merge its own fix. Target: break
      glass at most once a month; more is a retro item and an issue about the cause.
-   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): urgent merges use `--jump`. `hack/pr-merge.sh --admin` goes. `gh pr merge --admin` runs only behind `hack/pr-merge.sh --break-glass`, for the maintainer's own pull requests and for emergencies. Only the maintainer, by hand, uses it. The owner approves each use, and the script opens a `break-glass` issue. The rule-suites report lists every `--admin` merge as a bypass. The route guard opens an issue for a push to main without a queue run. The one bypass actor (OrganizationAdmin, `bypass_mode: pull_request`) stays.)_
+   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): urgent merges use `--jump`. `hack/pr-merge.sh --admin` goes when the tooling change of 0135 lands. `gh pr merge --admin` runs only behind `hack/pr-merge.sh --break-glass`, for the maintainer's own pull requests and for emergencies. Only the maintainer, by hand, uses it. The owner approves each use, and the script opens a `break-glass` issue. The rule-suites report lists every `--admin` merge as a bypass. The route guard opens an issue for a push to main without a queue run. Until 0135 decision 4 is live, the maintainer's own workflow pull request keeps the PR-head guards (a green e2e and a `flavors` proof on its head). The one bypass actor (OrganizationAdmin, `bypass_mode: pull_request`) stays.)_
 
 6. **`.github/**` pull requests merge with `--admin` (interim).** ADR 0103 keeps the CODEOWNERS approval for
    `.github/**`, because a pull request's own workflow files run on `pull_request` and `merge_group` and could
@@ -151,7 +151,7 @@ only queue latency and runner slots.
    request that edits `review.yml` or adds a second job named `review` cannot pass; the queue waits for it.
    When the probe passes, the owner adds the rule, drops the `.github/**` `required_reviewers` entry, and
    `--admin` is removed from `pr-merge.sh` (it then exits 64 and names `--break-glass`).
-   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): the required review applies only to `.github/workflows/**`, `.github/actions/**` and the CODEOWNERS file (root, `.github/` or `docs/`). It is a `required_reviewers` entry with team `maintainers` and 1 approval. Other `.github` files need no approval. Agents author pull requests as `procoduck-agents[bot]` and hold only the App token. The maintainer approves them, and the queue merges them. An organization ruleset on `stateracloud/koinon` branch `main` requires `.github/workflows/e2e-kind.yml`, pinned to main. So a pull request cannot drop the `e2e result` check or replace its workflow. The App has the workflows permission (0135 decision 4, live).)_
+   _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): the required review applies only to `.github/workflows/**`, `.github/actions/**` and the CODEOWNERS file (root, `.github/` or `docs/`). It is a `required_reviewers` entry with team `maintainers` and 1 approval. Other `.github` files need no approval when the repository ruleset is narrowed (0135 note of 2026-12-07). Agents author pull requests as `procoduck-agents[bot]` and hold only the App token. The maintainer approves them, and the queue merges them. An organization ruleset on `stateracloud/koinon` branch `main` requires `.github/workflows/e2e-kind.yml`, pinned to main. So a pull request cannot drop the `e2e result` check or replace its workflow; the negative probe is pending (0135 note). The App gets the workflows permission only when both rules are live (0135 decision 4, pending verification).)_
 
 ### PR A: no change of route (landed as #479; recorded here so the route has one ADR)
 
@@ -360,7 +360,7 @@ GraphQL schema text only; if (a) fails, `--jump` is removed in a follow-up.
 - The ADR 0102 bootstrap shim (`hack/e2e-queue-head.sh`, #452): its condition is met (main's `decide` is the
   post-#444 one; no entry on a pre-#444 base remains). Close #452 with PR B.
 - `--admin` for `.github/**`: ends with the pinned required workflow (decision 6).
-  _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): the pinned required workflow is 0135 decision 3, on an organization ruleset. `hack/pr-merge.sh --admin` goes. `gh pr merge --admin` runs only behind `--break-glass`.)_
+  _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): the pinned required workflow is 0135 decision 3, on an organization ruleset. `hack/pr-merge.sh --admin` goes when the tooling change of 0135 lands. `gh pr merge --admin` runs only behind `--break-glass`.)_
 - The advisory PR `quickstart`: label-only when the runner-slot condition of decision 2 holds.
 
 ## Prior art
@@ -444,7 +444,7 @@ the flavor change goes through the merge queue, the `.github` change through `--
 the base, as the e2e guard does, so a pull request cannot loosen its own check.
 Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`;
 the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.
-_(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): a `.github/**` pull request merges through the queue, and the queue runs `flavors` and the harnesses on it. No pull request must be split. `hack/pr-merge.sh --admin` goes.)_
+_(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md): a `.github/**` pull request merges through the queue, and the queue runs `flavors` and the harnesses on it. No pull request must be split. `hack/pr-merge.sh --admin` goes when the tooling change of 0135 lands. Until 0135 decision 4 is live, the maintainer's own workflow pull request keeps the PR-head guards on the `--break-glass` route.)_
 
 ## Amendment (#854, 2026-11-12): the packages are public
 
