@@ -216,8 +216,10 @@ func (g *Gateway) connect(ctx context.Context, key poolKey, t gateway.MCPTarget)
 		inner = &mcp.SSEClientTransport{Endpoint: t.URL, HTTPClient: hc, MaxEventSize: maxEvent}
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "koinon-gateway", Version: "0"}, &mcp.ClientOptions{
-		// An empty set of capabilities: no sampling, no elicitation. AddRoots below adds roots.
-		Capabilities: &mcp.ClientCapabilities{},
+		// Roots only (no list changes): no sampling, no elicitation. The wire has always carried
+		// "roots":{} (the SDK's deprecated Roots field is a struct, so omitempty keeps it); since
+		// go-sdk v1.9.0 the client answers roots/list only when RootsV2 is set, so set it.
+		Capabilities: &mcp.ClientCapabilities{RootsV2: &mcp.RootCapabilities{}}, //nolint:staticcheck // roots: see AddRoots below
 		// A target that says its tools changed gets the same check as a tools/list (#1132): a tool whose
 		// text moved is left out before the agent can call it.
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
