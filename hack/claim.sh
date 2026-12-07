@@ -275,6 +275,18 @@ issue_json() {
     labels: [.labels[].name], assignees: [.assignees[]?.login]}'
 }
 
+# issue_agent N -> the board field Agent of issue N on the project board (empty when unset, or when
+# there is no board or the read fails). `take` only warns on it, as it warned on the label before.
+issue_agent() {
+  [[ ${PROJECT:-none} != none ]] || return 0
+  # shellcheck disable=SC2016
+  gh api graphql -f o="$OWNER" -f r="$NAME" -F n="$1" -f query='
+    query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){projectItems(first:20){nodes{
+      project{number}
+      agent:fieldValueByName(name:"Agent"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}' 2>/dev/null |
+    jq -r --argjson p "$PROJECT" '[.data.repository.issue.projectItems.nodes[]? | select(.project.number == $p) | .agent.name // empty][0] // empty' 2>/dev/null || true
+}
+
 # open_pr_closers -> the open pull requests as JSON [{number, author, issues}]. An API error fails:
 # `next` and `take` must not hand out an issue from a partial view.
 open_pr_closers() {
@@ -416,6 +428,7 @@ take_one() {
   fi
   TAKE_NEW=1
   echo "claimed #$n as $holder"
+  [[ $(issue_agent "$n") == ok ]] || warn "#$n: board field Agent is not ok"
   assign "$n" "$human"
 }
 
