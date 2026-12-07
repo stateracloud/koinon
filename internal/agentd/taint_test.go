@@ -210,7 +210,8 @@ var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
 		})
 
 		// Through a real connection: the evidence goes with each update through the connection's
-		// queue, past an update that is not a tool call and a session/update line the SDK rejects.
+		// queue, past a session/update sent as a request, an update that is not a tool call and a
+		// session/update line the SDK rejects.
 		It("pairs each update with its own kind through the connection", func(ctx SpecContext) {
 			h, reports := agentd.NewTaintHandler("koinon_")
 			pr, pw := io.Pipe()
@@ -221,6 +222,10 @@ var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
 			go func() {
 				defer GinkgoRecover()
 				for _, l := range []string{
+					// A session/update sent as a request: the SDK runs it outside the queue, so the
+					// reader drops it.
+					`{"jsonrpc":"2.0","id":1,"method":"session/update","params":{"sessionId":"s","update":` +
+						`{"sessionUpdate":"tool_call","toolCallId":"r1","title":"koinon_x","kind":"teleport","status":"completed"}}}` + "\n",
 					line(`{"sessionUpdate":"tool_call","toolCallId":"u1","title":"koinon_x","kind":"teleport","status":"pending"}`),
 					line(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working"}}`),
 					line(`{"sessionUpdate":"tool_call","toolCallId":5}`),
@@ -233,7 +238,7 @@ var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
 				Expect(pw.Close()).To(Succeed())
 			}()
 			Expect(conn.WaitUpdates(ctx)).To(BeTrue())
-			Expect(conn.Dropped()).To(Equal(int64(1)), "the SDK rejects the update whose id is a number")
+			Expect(conn.Dropped()).To(Equal(int64(2)), "the update sent as a request, and the update whose id is a number (the SDK rejects it)")
 			Expect(reports()).To(Equal([]agentd.TaintReport{{ID: "u1", Legs: mcpguard.Legs{UntrustedInput: true, PrivateData: true}}}),
 				"u1 sets both legs, and u2, a real MCP call, none")
 		})

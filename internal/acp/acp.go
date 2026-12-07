@@ -182,12 +182,14 @@ func (c *Conn) ReadErr() error {
 func (c *Conn) Close() { c.t.abort() }
 
 // Dropped returns how many lines the reader did not pass on to the SDK. The rule: every message
-// without an id, except a valid session/update, is dropped. That covers extension and unknown
-// methods, session/update lines the SDK would reject, and request methods sent without an id
-// (such as session/request_permission): a message without an id can get no answer. Before the
-// drop, such a permission line reached the handler; now it is only counted here and reported in
-// the log when the connection ends. The SDK queues each such line like an update, so passing
-// them on would let a flood of them overflow its queue with no handler call to pace the reader by.
+// without an id, except a valid session/update, is dropped, and so is every session/update with
+// an id. That covers extension and unknown methods, session/update lines the SDK would reject, a
+// session/update sent as a request (the SDK would run it outside the ordered queue), and request
+// methods sent without an id (such as session/request_permission): a message without an id can
+// get no answer. Before the drop, such a permission line reached the handler; now it is only
+// counted here and reported in the log when the connection ends. The SDK queues each such line
+// like an update, so passing them on would let a flood of them overflow its queue with no
+// handler call to pace the reader by.
 func (c *Conn) Dropped() int64 { return c.t.dropped.Load() }
 
 // Done is closed when the connection has ended.
@@ -388,11 +390,21 @@ type client struct {
 var _ sdk.Client = client{}
 
 // SessionUpdate hands n to the handler with the kind evidence the reader took for it (see
-// [SentKind]). The SDK dispatches updates in the order the reader counted them, so the oldest
-// pending entry is n's; the digest confirms it.
+// [SentKind]). The SDK dispatches notifications one at a time, in the order the reader counted
+// them, so the oldest pending entry is n's; the digest confirms it. Only queued notifications
+// come here: classify drops a session/update sent as a request, which the SDK would run beside
+// the queue.
+//
+// A call with no pending entry is not one the reader counted (classify no longer matches the
+// SDK's dispatch). It gets no evidence, so the leak guard fails closed, and it does not count as
+// handled, so the drain does not fire before the counted updates are done.
 func (c client) SessionUpdate(ctx context.Context, n sdk.SessionNotification) error {
+	s, counted := c.t.head()
+	if !counted {
+		return c.h.SessionUpdate(ctx, n)
+	}
 	defer c.t.handled()
-	if s := c.t.head(); s != nil {
+	if s != nil {
 		ctx = context.WithValue(ctx, sentKindKey{}, s.confirm(n))
 	}
 	return c.h.SessionUpdate(ctx, n)
@@ -488,11 +500,14 @@ type dropInfo struct{ method, class string }
 
 func (t *tracker) noteFirstDrop(line []byte) {
 	var m struct {
-		Method string `json:"method"`
+		ID     *json.RawMessage `json:"id"`
+		Method string           `json:"method"`
 	}
 	_ = json.Unmarshal(line, &m)
 	d := dropInfo{method: truncateMethod(m.Method, maxDropMethodBytes), class: "unhandled method"}
 	switch {
+	case m.Method == sdk.ClientMethodSessionUpdate && m.ID != nil:
+		d.class = "session/update with id"
 	case m.Method == sdk.ClientMethodSessionUpdate:
 		d.class = "rejected session/update"
 	case clientRequestMethods[m.Method]:
@@ -541,13 +556,14 @@ func (t *tracker) notified(sent *sentKind) {
 }
 
 // head returns the kind evidence of the oldest unhandled update: the one the SDK dispatches now.
-func (t *tracker) head() *sentKind {
+// ok is false when no update is pending.
+func (t *tracker) head() (sent *sentKind, ok bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.pend) == 0 {
-		return nil
+		return nil, false
 	}
-	return t.pend[0].sent
+	return t.pend[0].sent, true
 }
 
 func (t *tracker) handled() {
@@ -685,7 +701,7 @@ type notificationKind int
 
 const (
 	notifNone   notificationKind = iota // not queued by the SDK: a response, a request, a cancel or garbage
-	notifOther                          // no id and not a valid session/update: dropped (a request method without an id can get no answer)
+	notifOther                          // dropped: no id and not a valid session/update (a request method without an id can get no answer), or a session/update with an id
 	notifUpdate                         // queued, and handed to SessionUpdate
 )
 
@@ -695,6 +711,11 @@ const (
 // handled at once. A session/update whose params fail to decode or validate is answered with
 // InvalidParams and never reaches the handler, so it counts as other: waiting for a handler
 // call that never comes would hold the reader forever.
+//
+// A session/update with an id (not null) is dropped too. ACP makes it a notification; the SDK
+// takes a message with an id and a method as a request and runs it at once, beside the queue.
+// It would reach SessionUpdate out of order and without a pending entry of its own (see
+// [client.SessionUpdate]). The peer gets no answer for that id: a notification has none.
 //
 // Every other message without an id is dropped. The SDK would hand such a line to a client method
 // (it does not check for an id): a request method sent without an id, such as
@@ -716,7 +737,16 @@ func classify(line []byte) (notificationKind, *sentKind) {
 		Result  json.RawMessage   `json:"result,omitempty"`
 		Error   *sdk.RequestError `json:"error,omitempty"`
 	}
-	if json.Unmarshal(line, &m) != nil || m.ID != nil || m.Method == "" || m.Method == "$/cancel_request" {
+	if json.Unmarshal(line, &m) != nil || m.Method == "" || m.Method == "$/cancel_request" {
+		return notifNone, nil
+	}
+	if m.ID != nil {
+		// A session/update sent with an id is a request. The SDK runs it on a goroutine of its
+		// own, outside the ordered queue, and it would call SessionUpdate with no queue entry
+		// of its own: it would take the entry of a queued update and count as handled.
+		if m.Method == sdk.ClientMethodSessionUpdate {
+			return notifOther, nil
+		}
 		return notifNone, nil
 	}
 	if m.Method != sdk.ClientMethodSessionUpdate {

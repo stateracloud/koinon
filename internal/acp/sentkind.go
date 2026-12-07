@@ -20,10 +20,11 @@ import (
 // SessionUpdate.UnmarshalJSON keeps only the last of duplicate update members; a struct would merge
 // them.
 //
-// The evidence goes with the update through the tracker's queue (the SDK dispatches updates in the
-// order the reader reads them), and a digest of the decoded update confirms each pair. Whatever
-// does not agree (the digest, or the SDK's own decode of the captured kind) makes the evidence
-// invalid, and [SentKind] reports no kind: the feed then fails closed.
+// The evidence goes with the update through the tracker's queue (the SDK dispatches notifications
+// one at a time, in the order the reader reads them; classify drops a session/update sent as a
+// request, which the SDK runs beside the queue), and a digest of the decoded update confirms each
+// pair. Whatever does not agree (the digest, or the SDK's own decode of the captured kind) makes
+// the evidence invalid, and [SentKind] reports no kind: the feed then fails closed.
 
 // kindState says what the harness sent as the kind of a tool update.
 type kindState int

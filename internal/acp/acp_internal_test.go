@@ -5,8 +5,11 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/coder/acp-go-sdk"
 )
@@ -84,6 +87,125 @@ func TestSentKindNeedsTheDigestOfItsUpdate(t *testing.T) {
 	}
 	if h.ok {
 		t.Fatalf("SentKind for another update = (%q, true), want ok false", h.kind)
+	}
+}
+
+// orderHandler records what SentKind reports for each tool call id. It holds the handler calls in
+// the order that, before classify dropped a session/update sent with an id, made such a request
+// take the queue entry of a queued update: the request (id r) ends while u2 is handled, after u3
+// is queued.
+type orderHandler struct {
+	t    *testing.T
+	tr   *tracker
+	u2In chan struct{}
+
+	mu   sync.Mutex
+	seen map[string][2]any
+}
+
+func (h *orderHandler) SessionUpdate(ctx context.Context, n SessionNotification) error {
+	kind, ok := SentKind(ctx)
+	id := Flatten(n).ToolCallID
+	h.mu.Lock()
+	h.seen[id] = [2]any{kind, ok}
+	h.mu.Unlock()
+	switch id {
+	case "r":
+		select {
+		case <-h.u2In:
+		case <-time.After(10 * time.Second):
+			h.t.Error("u2 did not reach the handler")
+		}
+	case "u2":
+		close(h.u2In)
+		// Hold u2 until the request is done (or dropped) and u3 is queued.
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			h.tr.mu.Lock()
+			ready := (h.tr.done >= 1 || h.tr.dropped.Load() >= 1) && h.tr.read >= 2
+			h.tr.mu.Unlock()
+			if ready {
+				break
+			}
+			if time.Now().After(deadline) {
+				h.t.Error("the request did not end, or u3 was not queued")
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func (*orderHandler) RequestPermission(context.Context, PermissionRequest) (Decision, error) {
+	return Decision{}, nil
+}
+
+// A session/update sent with an id is a request: the SDK runs it outside the ordered queue of
+// notifications. It must not reach the handler, or it takes the queue entry of an update that is
+// queued and every later update gets the evidence of its neighbour.
+func TestRequestFormUpdateKeepsTheQueueAligned(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h := &orderHandler{t: t, u2In: make(chan struct{}), seen: map[string][2]any{}}
+	pr, pw := io.Pipe()
+	conn := NewConn(ctx, h, io.Discard, pr)
+	h.tr = conn.t
+	go func() {
+		for _, l := range []string{
+			`{"jsonrpc":"2.0","id":7,"method":"session/update","params":{"sessionId":"s","update":` +
+				`{"sessionUpdate":"tool_call","toolCallId":"r","title":"koinon_x","kind":"other","status":"completed"}}}`,
+			string(toolLine(`{"sessionUpdate":"tool_call","toolCallId":"u2","title":"koinon_x","kind":"teleport","status":"completed"}`)),
+			string(toolLine(`{"sessionUpdate":"tool_call","toolCallId":"u3","title":"koinon_x","kind":"other","status":"completed"}`)),
+		} {
+			if _, err := io.WriteString(pw, l+"\n"); err != nil {
+				t.Error(err)
+			}
+		}
+		_ = pw.Close()
+	}()
+	if !conn.WaitUpdates(ctx) {
+		t.Fatal("the updates were not handled")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if got, want := h.seen["u3"], [2]any{"other", true}; got != want {
+		t.Errorf("SentKind for u3, a real MCP call = %v, want %v", got, want)
+	}
+	if got, want := h.seen["u2"], [2]any{"teleport", true}; got != want {
+		t.Errorf("SentKind for u2 = %v, want %v", got, want)
+	}
+	if _, ok := h.seen["r"]; ok {
+		t.Error("the session/update sent with an id reached the handler")
+	}
+	if got := conn.Dropped(); got != 1 {
+		t.Errorf("Dropped = %d, want 1", got)
+	}
+	conn.t.mu.Lock()
+	defer conn.t.mu.Unlock()
+	if conn.t.read != 2 || conn.t.done != 2 {
+		t.Errorf("read %d, done %d: want 2 and 2", conn.t.read, conn.t.done)
+	}
+}
+
+// A SessionUpdate call with no queue entry for it is not one the reader counted: it gets no kind
+// evidence, and it does not count as handled, or the drain fires before the queued updates are done.
+func TestSessionUpdateWithoutAQueueEntry(t *testing.T) {
+	h := &sentKindHandler{}
+	tr := newTracker()
+	var n sdk.SessionNotification
+	if err := json.Unmarshal([]byte(`{"sessionId":"s","update":`+
+		`{"sessionUpdate":"tool_call","toolCallId":"a1","title":"koinon_x","kind":"other","status":"completed"}}`), &n); err != nil {
+		t.Fatal(err)
+	}
+	if err := (client{h: h, t: tr}).SessionUpdate(context.Background(), n); err != nil {
+		t.Fatal(err)
+	}
+	if h.ok {
+		t.Errorf("SentKind = (%q, true), want ok false", h.kind)
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.done != 0 {
+		t.Errorf("done = %d, want 0: no update was read", tr.done)
 	}
 }
 
