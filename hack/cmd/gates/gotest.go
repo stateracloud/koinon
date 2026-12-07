@@ -323,7 +323,9 @@ func (g *goTest) main() int {
 		}
 	}
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, want...)
+	if len(want) > 0 { // Notify with no signals relays every signal
+		signal.Notify(sigs, want...)
+	}
 	go func() {
 		for s := range sigs {
 			cancel(sigCause{s.(syscall.Signal)}) // the first cause stays; a later signal changes nothing

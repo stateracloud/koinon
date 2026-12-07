@@ -652,6 +652,21 @@ esac`)
 		stoppedAll(e, "QUIT", "131\n")
 	})
 
+	It("completes a run when all four stop signals were ignored when it started", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+project.ModulePath+"\n"), 0o644)).To(Succeed())
+		bin, stub := stubDir()
+		stub("go", `case "$1 $2" in "list -f") echo "$FAKE_ROOT/internal/money" ;; esac`)
+		rcf := filepath.Join(dir, "rc")
+		c := exec.CommandContext(context.Background(), "sh", "-c", `trap '' HUP INT TERM QUIT; exec "$@"`, "sh", os.Args[0], "go-test")
+		c.Dir = dir
+		c.Env = append(os.Environ(), "KOINON_GATES_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), "PWD="+dir, "FAKE_ROOT="+dir,
+			"KOINON_UNAME="+stub("uname", "echo Linux"), "KOINON_RC_FILE="+rcf, "TMPDIR="+GinkgoT().TempDir())
+		out, err := c.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), "output:\n%s", out)
+		Expect(os.ReadFile(rcf)).To(Equal([]byte("0\n")))
+	})
+
 	It("keeps a SIGHUP and a SIGINT ignored that were ignored when it started", func() {
 		e := runGates([]string{"sh", "-c", `trap '' HUP INT; exec "$@"`, "sh"}, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 		Expect(e.ws.Signaled()).To(BeTrue(), "exit status %d, output:\n%s", e.ws.ExitStatus(), e.output)
