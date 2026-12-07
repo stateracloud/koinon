@@ -21,7 +21,7 @@
 # KOINON_CLAIM_HUMAN_CAP=N to turn it on.
 #
 # Usage:
-#   claim.sh next [--label L]       Ready/In Progress/In Review, agent-ok, current-milestone, unblocked
+#   claim.sh next [--label L]       Ready/In Progress/In Review, board field Agent=ok, current-milestone, unblocked
 #                                   issues with no held claim, open closing PR or other assignee
 #   claim.sh take <N>... [--lane L] claim the issue(s), all or nothing (several only for one PR that
 #                                   closes them all). Already yours in this lane: exit 0, no write
@@ -163,7 +163,7 @@ JQ_NEXT='def rank: ({"P0":0,"P1":1,"P2":2,"P3":3}[.] // 9);
   [.[].data.organization.projectV2.items.nodes[]
   | select(.content.number != null and .content.state == "OPEN" and (.content.repository.nameWithOwner | ascii_downcase) == ($repo | ascii_downcase))
   | select(.status.name // "" | IN("Ready", "In Progress", "In Review"))
-  | select([.content.labels.nodes[].name] | index("agent-ok"))
+  | select((.agent.name // "") == "ok")
   | select($ms == "" or .content.milestone.title == $ms)
   | select($label == "" or ([.content.labels.nodes[].name] | index($label)))
   | select(.content.number as $n | ($held | index($n) | not) and ($prs | index($n) | not))
@@ -275,6 +275,18 @@ issue_json() {
     labels: [.labels[].name], assignees: [.assignees[]?.login]}'
 }
 
+# issue_agent N -> the board field Agent of issue N on the project board (empty when unset, or when
+# there is no board or the read fails). `take` only warns on it, as it warned on the label before.
+issue_agent() {
+  [[ ${PROJECT:-none} != none ]] || return 0
+  # shellcheck disable=SC2016
+  gh api graphql -f o="$OWNER" -f r="$NAME" -F n="$1" -f query='
+    query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){projectItems(first:20){nodes{
+      project{number}
+      agent:fieldValueByName(name:"Agent"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}' 2>/dev/null |
+    jq -r --argjson p "$PROJECT" '[.data.repository.issue.projectItems.nodes[]? | select(.project.number == $p) | .agent.name // empty][0] // empty' 2>/dev/null || true
+}
+
 # open_pr_closers -> the open pull requests as JSON [{number, author, issues}]. An API error fails:
 # `next` and `take` must not hand out an issue from a partial view.
 open_pr_closers() {
@@ -366,6 +378,7 @@ cmd_next() {
         status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         priority:fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         lane:fieldValueByName(name:"Lane"){... on ProjectV2ItemFieldSingleSelectValue{name}}
+        agent:fieldValueByName(name:"Agent"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         content{... on Issue{number title state createdAt repository{nameWithOwner} milestone{title}
           labels(first:50){nodes{name}} assignees(first:10){nodes{login}}}}}}}}}' |
     jq -s --arg repo "$REPO" --arg ms "$ms" --arg label "$label" --argjson held "$held" --argjson prs "$prs" \
@@ -415,7 +428,7 @@ take_one() {
   fi
   TAKE_NEW=1
   echo "claimed #$n as $holder"
-  jq -e '.labels | index("agent-ok")' <<<"$issue" >/dev/null || warn "#$n has no agent-ok label"
+  [[ $(issue_agent "$n") == ok ]] || warn "#$n: board field Agent is not ok"
   assign "$n" "$human"
 }
 

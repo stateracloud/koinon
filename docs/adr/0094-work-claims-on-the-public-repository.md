@@ -296,6 +296,7 @@ So the App, the `claims-bot` Environment and their two secrets are retired, with
 
 _(Changed by [0104](0104-work-claims-reduced-to-the-lock.md): outsider and person claim classes are removed; `next` skips held claims and issues an open pull request closes, and `take` assigns only the human.)_
 _(Changed by [0134](0134-retire-work-claims.md): `next` and `take` retire; the maintainer's coordinating session picks the issue. It picks only an issue that is Ready, has `agent-ok`, is in the current milestone, has no open "blocked by" link, has no open pull request with `Closes #N` and has no other assignee, in order of Priority, then age. It assigns the issue to the human and gives the issue number to the lane.)_
+_(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: the gate is the board field Agent=ok, not the label `agent-ok`.)_
 
 - **`next` skips** issues with any held claim (as today, which now includes person and outsider
   claims), issues that an open pull request closes (`closingIssuesReferences`, any author), and issues
