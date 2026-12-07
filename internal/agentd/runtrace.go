@@ -510,20 +510,17 @@ func (t *runTrace) update(n acp.SessionNotification, at time.Time) {
 		switch {
 		case u.ToolCall != nil:
 			c := u.ToolCall
-			fin = t.toolUpdate(tt, string(c.ToolCallId), c.Title, string(c.Kind), string(c.Status), c.RawInput, c.RawOutput, at)
+			fin = t.toolUpdate(tt, string(c.ToolCallId), c.Title, string(c.Kind), string(c.Status),
+				acp.JSONValue(c.RawInput), acp.JSONValue(c.RawOutput), at)
 		case u.ToolCallUpdate != nil:
 			c := u.ToolCallUpdate
-			var title, kind, status string
-			if c.Title != nil {
-				title = *c.Title
-			}
-			if c.Kind != nil {
-				kind = string(*c.Kind)
-			}
-			if c.Status != nil {
-				status = string(*c.Status)
-			}
-			fin = t.toolUpdate(tt, string(c.ToolCallId), title, kind, status, c.RawInput, c.RawOutput, at)
+			// Value reads a null member as absent: in a tool_call_update, null leaves the value as it is (ACP v1).
+			title, _ := c.Title.Value()
+			kind, _ := c.Kind.Value()
+			status, _ := c.Status.Value()
+			in, _ := c.RawInput.Value()
+			out, _ := c.RawOutput.Value()
+			fin = t.toolUpdate(tt, string(c.ToolCallId), title, string(kind), string(status), acp.JSONValue(in), acp.JSONValue(out), at)
 		case u.AgentMessageChunk != nil && tt.content:
 			t.addPart(tt, "text", acp.Flatten(n).Text)
 		case u.AgentThoughtChunk != nil && tt.content:

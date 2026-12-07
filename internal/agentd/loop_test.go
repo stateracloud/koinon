@@ -50,7 +50,7 @@ var _ = Describe("a looping agent", func() {
 			for i := range 3 {
 				Expect(say(sdk.UpdateAgentThoughtText("hm"))).To(Succeed())
 				u := sdk.UpdateAgentMessageText(fmt.Sprintf("I will look, attempt %d. ", i))
-				mid := fmt.Sprintf("m%d", i)
+				mid := sdk.MessageId(fmt.Sprintf("m%d", i))
 				u.AgentMessageChunk.MessageId = &mid
 				Expect(say(u)).To(Succeed())
 			}

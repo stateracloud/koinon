@@ -39,7 +39,8 @@ var _ = Describe("the loop guard", func() {
 	// msg is a message chunk with a message id.
 	msg := func(mid, text string) sdk.SessionUpdate {
 		u := sdk.UpdateAgentMessageText(text)
-		u.AgentMessageChunk.MessageId = &mid
+		id := sdk.MessageId(mid)
+		u.AgentMessageChunk.MessageId = &id
 		return u
 	}
 	detected := func() loopguard.Pattern {

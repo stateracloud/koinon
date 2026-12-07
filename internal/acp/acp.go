@@ -271,7 +271,14 @@ func (c *Conn) Prompt(ctx context.Context, id SessionID, text string) (StopReaso
 
 // PromptMeta is Prompt with meta in the request's _meta (for example a traceparent, ADR 0074).
 func (c *Conn) PromptMeta(ctx context.Context, id SessionID, text string, meta map[string]any) (StopReason, error) {
-	r, err := c.c.Prompt(ctx, sdk.PromptRequest{Meta: meta, SessionId: id, Prompt: []sdk.ContentBlock{sdk.TextBlock(text)}})
+	var m sdk.Meta
+	if meta != nil {
+		var err error
+		if m, err = sdk.NewMeta(meta); err != nil {
+			return "", fmt.Errorf("acp: encode prompt _meta: %w", err)
+		}
+	}
+	r, err := c.c.Prompt(ctx, sdk.PromptRequest{Meta: m, SessionId: id, Prompt: []sdk.ContentBlock{sdk.TextBlock(text)}})
 	if err != nil {
 		return "", err
 	}
@@ -315,11 +322,13 @@ func Flatten(n SessionNotification) Update {
 		}
 	case u.ToolCallUpdate != nil:
 		up := Update{Kind: "tool_call_update", ToolCallID: string(u.ToolCallUpdate.ToolCallId)}
-		if u.ToolCallUpdate.Title != nil {
-			up.ToolTitle = *u.ToolCallUpdate.Title
+		// A null member leaves the stored value unchanged in a tool_call_update (ACP v1), so
+		// Value reads it as absent, the same as a missing member.
+		if t, ok := u.ToolCallUpdate.Title.Value(); ok {
+			up.ToolTitle = t
 		}
-		if u.ToolCallUpdate.Status != nil {
-			up.ToolStatus = *u.ToolCallUpdate.Status
+		if s, ok := u.ToolCallUpdate.Status.Value(); ok {
+			up.ToolStatus = s
 		}
 		return up
 	case u.AvailableCommandsUpdate != nil:
@@ -338,6 +347,22 @@ func text(b sdk.ContentBlock) string {
 		return b.Text.Text
 	}
 	return ""
+}
+
+// JSONValue decodes a free-form member, such as the rawInput or rawOutput of a tool call, into
+// the value encoding/json gives for an any (map[string]any, []any, string, float64, bool). It
+// returns nil when the member is absent, null or not valid JSON. The SDK keeps such members as
+// the agent wrote them (json.RawMessage); code that type-switches on the value or marshals it
+// with sorted keys decodes it here first.
+func JSONValue(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil
+	}
+	return v
 }
 
 // Text concatenates the text of the updates of the given kind.
@@ -438,8 +463,7 @@ var clientRequestMethods = map[string]bool{
 	sdk.ClientMethodTerminalRelease:          true,
 	sdk.ClientMethodTerminalWaitForExit:      true,
 	sdk.ClientMethodElicitationCreate:        true,
-	sdk.ClientMethodMcpConnect:               true,
-	sdk.ClientMethodMcpDisconnect:            true,
+	sdk.ClientMethodMcpMessage:               true,
 }
 
 // truncateMethod cuts s to at most n bytes at a rune boundary.
@@ -652,9 +676,10 @@ const (
 // (it does not check for an id): a request method sent without an id, such as
 // session/request_permission, would run the handler, but no answer can go back, and the dispatcher
 // waits for the handler. For notifications the drop is right only while [client] implements
-// neither sdk.ExtensionMethodHandler nor UnstableCompleteElicitation;
-// TestClientImplementsNoNotificationHandler (acp_internal_test.go) fails when someone adds one.
-// Add the method to the session/update case here when you do.
+// neither sdk.ExtensionMethodHandler nor sdk.ClientUnstableAuthStatusUpdate, and while its
+// CompleteElicitation ignores every call; TestClientImplementsNoNotificationHandler
+// (acp_internal_test.go) fails when that changes. Add the method to the session/update case here
+// when you do.
 func classify(line []byte) notificationKind {
 	var m struct {
 		JSONRPC string            `json:"jsonrpc"`
@@ -712,6 +737,24 @@ func (client) TerminalOutput(context.Context, sdk.TerminalOutputRequest) (sdk.Te
 
 func (client) ReleaseTerminal(context.Context, sdk.ReleaseTerminalRequest) (sdk.ReleaseTerminalResponse, error) {
 	return sdk.ReleaseTerminalResponse{}, ErrUnsupported
+}
+
+// CreateElicitation refuses every elicitation/create. Initialize advertises no elicitation mode
+// (clientCapabilities.elicitation is unset): a run has no user who can fill in a form or open a
+// URL. The ACP spec gives the answer for a request in a mode the client has not advertised:
+// JSON-RPC -32602, Invalid params (https://agentclientprotocol.com/protocol/v1/elicitation).
+func (client) CreateElicitation(context.Context, sdk.CreateElicitationRequest) (sdk.CreateElicitationResponse, error) {
+	return sdk.CreateElicitationResponse{}, sdk.NewInvalidParams(map[string]string{
+		"error": "koinon-agentd advertises no elicitation mode",
+	})
+}
+
+// CompleteElicitation ignores the notification. The client accepts no elicitation, so every id
+// is unknown, and the spec says that the client ignores an unknown id. The reader drops
+// elicitation/complete before the SDK sees it (see classify); this method is the answer if a
+// line reaches the SDK all the same.
+func (client) CompleteElicitation(context.Context, sdk.CompleteElicitationNotification) error {
+	return nil
 }
 
 func (client) WaitForTerminalExit(context.Context, sdk.WaitForTerminalExitRequest) (sdk.WaitForTerminalExitResponse, error) {
