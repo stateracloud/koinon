@@ -673,14 +673,17 @@ func (s *CredentialScrub) short(org, target string) {
 // Result scrubs everything an agent of org gets from a tool call, with the values recorded for org. It scrubs the
 // bytes of each blob (an embedded resource, an image, an audio clip) as text, then the JSON form of the whole
 // result, so every field is covered, including fields a later SDK adds. A result with no match is returned
-// unchanged. If the scrubbed JSON does not decode, the agent gets an error result rather than the value.
+// unchanged. If the scrubbed JSON does not decode, or a content block is of a type the scrub does not know, the
+// agent gets an error result rather than the value.
 func (s *CredentialScrub) Result(org string, res *mcp.CallToolResult) *mcp.CallToolResult {
 	set := s.sets.Load().orgRedactor(org)
 	if res == nil || set.empty() {
 		return res
 	}
 	changed := false
-	redactBlobs(set, res.Content, &changed)
+	if !redactBlobs(set, res.Content, &changed) {
+		return scrubbedResult()
+	}
 	clean, ok := scrubJSON(set, res, &changed)
 	if changed {
 		s.metrics.Load().redacted(redactAgent)
@@ -759,8 +762,9 @@ func scrubJSON[T any](set redactor, v *T, changed *bool) (_ *T, ok bool) {
 
 // redactBlobs scrubs, in place, the bytes of every blob in content: an embedded resource, an image, an
 // audio clip, and the same inside the content of a tool_result block. The JSON form holds these bytes as
-// base64, where the scrub of the JSON cannot see them.
-func redactBlobs(set redactor, content []mcp.Content, changed *bool) {
+// base64, where the scrub of the JSON cannot see them. It returns false for a content type it does not
+// know, which can hold bytes of its own: the caller then fails closed.
+func redactBlobs(set redactor, content []mcp.Content, changed *bool) bool {
 	for _, c := range content {
 		switch c := c.(type) {
 		case *mcp.EmbeddedResource:
@@ -772,9 +776,16 @@ func redactBlobs(set redactor, content []mcp.Content, changed *bool) {
 		case *mcp.AudioContent:
 			c.Data = redactBytes(set, c.Data, changed)
 		case *mcp.ToolResultContent: //nolint:staticcheck // a target can still send it, so the scrub covers it
-			redactBlobs(set, c.Content, changed)
+			if !redactBlobs(set, c.Content, changed) {
+				return false
+			}
+		case *mcp.TextContent, *mcp.ResourceLink, *mcp.ToolUseContent: //nolint:staticcheck // ToolUseContent: as above
+			// No bytes: the scrub of the JSON form covers every field.
+		default:
+			return false
 		}
 	}
+	return true
 }
 
 // redactBytes returns b with every value of set in its text replaced, or b itself when it holds none.

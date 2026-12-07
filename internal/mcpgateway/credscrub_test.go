@@ -387,6 +387,21 @@ var _ = Describe("CredentialScrub", func() {
 		Expect(nested[2].(*mcp.EmbeddedResource).Resource.Blob).To(Equal([]byte("hdr=[redacted:secret]")))
 	})
 
+	It("fails closed for a content type it does not know, at the top and in a tool_result block", func() {
+		sc.Add("Bearer " + fakeToken)
+		for i, content := range [][]mcp.Content{
+			{&unknownContent{&mcp.ImageContent{MIMEType: "image/png", Data: []byte("png Bearer " + fakeToken)}}},
+			{&mcp.ToolResultContent{ToolUseID: "u1", Content: []mcp.Content{ //nolint:staticcheck // a target can still send it
+				&unknownContent{&mcp.ImageContent{MIMEType: "image/png", Data: []byte("png Bearer " + fakeToken)}},
+			}}},
+		} {
+			res := sc.Result("", &mcp.CallToolResult{Content: content})
+			Expect(res.IsError).To(BeTrue(), "case %d", i)
+			Expect(res.Content).To(HaveLen(1), "case %d", i)
+			Expect(res.Content[0].(*mcp.TextContent).Text).To(ContainSubstring("could not rebuild it"), "case %d", i)
+		}
+	})
+
 	It("scrubs a tool list: each tool's text, schema and metadata, and leaves a clean tool as it is", func() {
 		sc.Add(fakeToken)
 		clean := &mcp.Tool{Name: "clean", Description: "fine"}
@@ -876,3 +891,7 @@ var _ = Describe("the gateway scrubs what a built-in target opened (#1174, #1221
 		Expect(guard.sawText(fakeToken)).To(BeTrue(), "the value reached the guard unscrubbed")
 	})
 })
+
+// unknownContent is a content type the scrub does not know: mcp.Content is sealed, but a type that
+// embeds one of the SDK's content types satisfies it.
+type unknownContent struct{ *mcp.ImageContent }
