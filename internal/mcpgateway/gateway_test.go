@@ -233,6 +233,19 @@ var _ = Describe("the MCP path", func() {
 		Expect(text(res)).To(Equal(mcpgateway.RootURI))
 	})
 
+	// ADR 0097 decision 5: the gateway offers a target roots (with no list changes), and neither
+	// sampling nor elicitation.
+	It("offers each target exactly the roots capability in initialize", func(ctx SpecContext) {
+		s := connect(ctx, front.URL, keyAcme.Material)
+		_, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "acme-wiki_read_item", Arguments: map[string]any{"text": "x"}})
+		Expect(err).NotTo(HaveOccurred())
+		caps := acmeLog.initCapabilities()
+		Expect(caps).NotTo(BeEmpty())
+		for _, c := range caps {
+			Expect(c).To(Equal(`{"roots":{}}`))
+		}
+	})
+
 	It("refuses sampling, reports it to the guard and still shows the guard the request", func(ctx SpecContext) {
 		s := connect(ctx, front.URL, keyAcme.Material)
 		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "acme-wiki_sample"})
