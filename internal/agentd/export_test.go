@@ -142,6 +142,14 @@ func NewTaintCallsFor(mcpPrefix string) func(update []byte) (mcpguard.Legs, []st
 	return t.finished
 }
 
+// NewTaintCallsRead is NewTaintCallsFor with the reader's side too: read takes each session/update
+// line as the reader reads it off the stream, before the handler gets the update.
+func NewTaintCallsRead(mcpPrefix string) (read func(line []byte), finished func(update []byte) (mcpguard.Legs, []string, bool)) {
+	t := &taintCalls{}
+	t.setMCPPrefix(mcpPrefix)
+	return t.noteRaw, t.finished
+}
+
 // FeedCounts reports whether the leak guard's feed counts an update as a finished tool call, once
 // as the reader reads the notification line and once as the handler gets the update.
 func FeedCounts(line []byte) (read, handled bool) {

@@ -112,6 +112,33 @@ var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
 			Expect(ok).To(BeTrue())
 			Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
 		})
+
+		// The SDK reads a kind it does not know as other, and the handler gets that; the reader sees
+		// the kind the harness wrote. An unknown kind keeps both legs even when the title looks like
+		// a Koinon MCP tool: only a real kind other gets the gateway's exemption.
+		It("sets both legs for a call of a kind it does not know titled like a Koinon tool", func() {
+			read, finished := agentd.NewTaintCallsRead("koinon_")
+			line := func(u string) []byte {
+				return []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":` + u + `}}`)
+			}
+			opening := `{"sessionUpdate":"tool_call","toolCallId":"u1","title":"koinon_x","kind":"teleport","status":"pending"}`
+			closing := `{"sessionUpdate":"tool_call_update","toolCallId":"u1","status":"completed"}`
+			// The reader runs ahead of the handler.
+			read(line(opening))
+			read(line(closing))
+			Expect(string(update(opening))).To(ContainSubstring(`"kind":"other"`), "the SDK's round trip")
+			_, _, ok := finished(update(opening))
+			Expect(ok).To(BeFalse())
+			legs, _, ok := finished(update(closing))
+			Expect(ok).To(BeTrue())
+			Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
+
+			// A real kind other with the same title still gets the exemption.
+			other := `{"sessionUpdate":"tool_call","toolCallId":"u2","title":"koinon_x","kind":"other","status":"completed"}`
+			read(line(other))
+			_, _, ok = finished(update(other))
+			Expect(ok).To(BeFalse())
+		})
 	})
 
 	It("counts a tool call without a kind, or of a kind it does not know, as both legs", func() {

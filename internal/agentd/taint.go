@@ -162,6 +162,9 @@ func (c *feedCounts) write(ctx context.Context) {
 // finished tool call is counted before the SDK queues it, so the count is ahead of anything the
 // harness could send through the gateway after it.
 func (h handler) UpdateRead(line []byte) {
+	if h.r.p.cfg.Taint != nil {
+		h.r.taint.noteRaw(line)
+	}
 	c := h.r.feedCounts.Load()
 	if c == nil || !lineFinishesTool(line) {
 		return
@@ -236,6 +239,48 @@ type taintCall struct {
 	title string
 	named bool
 	texts []string
+	// rawKinds holds the kind of each update of the call as the harness wrote it ("" when the
+	// update has none), queued by noteRaw and taken by finished in the same order.
+	rawKinds []string
+}
+
+// noteRaw queues the kind of a tool_call or tool_call_update line as the harness wrote it, before
+// the SDK decodes it. The SDK reads a kind it does not know as other (acp-go-sdk v0.14.0), and an
+// MCP call of kind other sets no legs here: with the raw kind, a call of an unknown kind still
+// sets both legs (unknownLegs), whatever its title. The reader sees each update line before the
+// handler gets it, and in the same order, so finished takes the kinds in order.
+func (t *taintCalls) noteRaw(line []byte) {
+	var m struct {
+		Params struct {
+			Update struct {
+				Update string  `json:"sessionUpdate"`
+				ID     string  `json:"toolCallId"`
+				Kind   *string `json:"kind"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(line, &m) != nil {
+		return
+	}
+	u := m.Params.Update
+	if (u.Update != "tool_call" && u.Update != "tool_call_update") || u.ID == "" {
+		return
+	}
+	raw := ""
+	if u.Kind != nil {
+		raw = *u.Kind
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.calls == nil {
+		t.calls = map[string]*taintCall{}
+	}
+	c := t.calls[u.ID]
+	if c == nil {
+		c = &taintCall{}
+		t.calls[u.ID] = c
+	}
+	c.rawKinds = append(c.rawKinds, raw)
 }
 
 // taintUpdate is the part of a tool_call or tool_call_update that the feed reads.
@@ -272,8 +317,16 @@ func (t *taintCalls) finished(update []byte) (mcpguard.Legs, []string, bool) {
 		c = &taintCall{}
 		t.calls[u.ID] = c
 	}
+	raw := ""
+	if len(c.rawKinds) > 0 {
+		raw, c.rawKinds = c.rawKinds[0], c.rawKinds[1:]
+	}
 	if u.Kind != nil {
 		c.kind = acp.ToolKind(*u.Kind)
+		if raw != "" {
+			// The kind as the harness wrote it: the SDK reads an unknown kind as other.
+			c.kind = acp.ToolKind(raw)
+		}
 	}
 	// Only the opening tool_call names the tool (OpenCode); a later update's title is free text the
 	// model can write, so it never replaces the first one.
