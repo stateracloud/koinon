@@ -21,7 +21,7 @@ const (
 	VerdictNothing  = "nothing new"
 )
 
-// StatusMarker starts every lane status comment (docs/maintainers/hooks.md, "The relay classifier").
+// StatusMarker starts every lane status comment (docs/maintainers/lane.md, "The relay classifier").
 // Comments without it (bots, humans, CI) never make news.
 const StatusMarker = "<!-- koinon-lane-status -->"
 

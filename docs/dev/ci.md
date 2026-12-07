@@ -195,7 +195,7 @@ the e2e rule (`e2e` of `hack/cmd/changes`) to every entry and is the only e2e pr
 e2e-relevant, one running and the newest pending) and nightly, always, to catch drift no commit
 explains. To start a run by hand, use `hack/e2e-dispatch.sh --ref <branch or tag> [--suite go|web|drill] [--backup-restore]`:
 it dispatches, finds the new run on that ref and prints `run=<id> url=<url>` (issue 1488). Do not chain `gh workflow run`, a
-sleep and `gh run list`: the sleep hook refuses that chain, and the list can return another person's run.
+sleep and `gh run list`: a foreground sleep is not allowed (docs/agents/subagent-brief.md), and the list can return another person's run.
 The nightly run (and a dispatch with `backup_restore: true`) also runs `test/e2e/backup-restore.sh`
 after the driver: it runs the commands of `test/e2e/commands/backup-restore.e1` (key export,
 `pg_dump`, stop, restore, start, `checkpoints resync`) and checks the install is the one that was backed up
@@ -608,7 +608,7 @@ graphs of the harnesses and chartsmoke suites; `changes e2e` adds the binaries' 
 that file and nowhere else.
 
 - **Fail closed.** `job go .` matches every path; `except go` names what cannot affect the Go jobs
-  (Markdown, `docs/`, `web/`, `.github/`, top-level `hack/*.sh`, `hack/hooks/`,
+  (Markdown, `docs/`, `web/`, `.github/`, top-level `hack/*.sh`,
   `hack/chart-check.d/`), and `keep go` brings back the scripts the Go jobs run (`go-test.sh`,
   `golangci-lint.sh`, `record-compat-fixtures.sh`, `harness-tag.sh`) and every
   `.go` file. A path no rule mentions runs the Go jobs. The script tests (`hack/*-test.sh`) run in

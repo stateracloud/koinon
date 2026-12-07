@@ -5,7 +5,7 @@ docs/agents/subagent-brief.md") instead of retyping the same rules in every prom
 carries only the task, the worktree and the scope. The shell tool is `Bash`.
 
 ## Which model
-Parents pick the model by the work; it applies to cloud lanes and `SendMessage` briefs too (paste or link this section there, the spawn hook does not see them).
+Parents pick the model by the work; it applies to cloud lanes and `SendMessage` briefs too (paste or link this section there).
 - haiku: mechanical, checkable work: test and log runs, no product code. It never fixes code: on a failure it stops and reports the evidence.
 - sonnet: implementation of settled designs, tests from a spec, conflict merges, doc and CI fixes.
 - opus: design, research against source, security, hard bugs, review.
@@ -33,10 +33,10 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
 
 ## Work in your worktree
 - `hack/wt.sh new` uses `/tmp/kw` regardless of the parent's or lane's `TMPDIR` and prints the
-  canonical absolute path (`/private/tmp/kw/...` on macOS). The repository's Claude sandbox settings
-  allow writes to this root. Parents pass the printed path verbatim to the lane. An explicit
-  `KOINON_WT_ROOT` overrides the root; add that location to `sandbox.filesystem.allowWrite` in your
-  local Claude settings before starting lanes there. Keep the sandbox enabled.
+  canonical absolute path (`/private/tmp/kw/...` on macOS). Parents pass the printed path verbatim to the
+  lane. The Claude sandbox must allow writes to this root (`sandbox.filesystem.allowWrite` in your
+  local Claude settings). An explicit `KOINON_WT_ROOT` overrides the root; allow that location the
+  same way before starting lanes there. Keep the sandbox enabled.
 - The parent gives you a worktree. Run every command against it: `git -C <worktree> …`, or absolute
   paths. The shell's directory resets between calls.
 - Never call `hack/claim.sh`: the parent owns claims (one lane per subagent, ADR 0104).
@@ -56,7 +56,7 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
 - Wait with `hack/pr-wait.sh` (for a pull request) or with a command that you start with
   `run_in_background`; end the turn and the task notifies you. A pause under another name is a sleep
   (`/bin/sleep`, `read -t`, perl `select`, python `time.sleep`, a read from a FIFO): never run one in
-  the foreground. The hook `hack/hooks/sleep-chain-check.sh` enforces this. Never `pgrep`/`pkill`
+  the foreground. Never `pgrep`/`pkill`
   another lane's processes. Never `pkill`/`pgrep` by script name (`pkill -f hack/preflight.sh` kills
   every lane's run): stop your own preflight with `hack/preflight.sh --stop`. A worktree has one pid file
   per gate (`preflight.<gate>.pid`) in its log directory; gates of one run go in parallel, a second run of the
@@ -107,7 +107,7 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
 
 ## For parents
 - Every spawn prompt names this brief, a model, the worktree and the scope.
-- With `KOINON_MAINTAINER_HOOKS=1` (`docs/maintainers/hooks.md`), spawns are checked by `hack/hooks/agent-spawn-check.sh` (a PreToolUse hook in `.claude/settings.json`): a model and this brief are required (old issue 397). The rule holds without the hook.
-- Reads are checked too, with the same variable (old issue 534): `hack/hooks/read-result-check.sh` refuses a Read of `tool-results/` without `limit`; `hack/hooks/bash-read-check.sh` refuses a Bash call that cats several files or a whole source file, loops over files, or asks `sed -n` for more than 210 lines in total (or for several reads when one has no line range).
+- Every spawn sets a model and names this brief (Explore, claude-code-guide, web-fetch, statusline-setup, claude-security agents and forks need no path). Check it before you spawn.
+- A subagent reads in small parts: `limit` on a Read of a saved tool result, and no Bash call that prints several files, a whole source file, or more than 210 `sed -n` lines in total.
 - No third fix round when round 2 still turns up a new class of finding: stop and ask the human through the question tool, with research as the recommended option.
 - One fix round = one fresh agent, given the worktree, the findings and the head SHA. Never resume an agent past one compaction or about 120k context.
