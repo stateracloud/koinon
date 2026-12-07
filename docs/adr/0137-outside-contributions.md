@@ -7,7 +7,7 @@ relates: ["0026", "0105", "0133", "0134", "0135"]
 ---
 # 0137. Outside contributions
 
-- Status: Accepted (procoduck, 2026-12-07)
+- Status: Accepted (procoduck, 2026-12-07); amended by [0134](0134-retire-work-claims.md) (amendment of 2026-12-07)
 - Date: 2026-12-07
 - Area: engineering-process
 - Tags: governance, security, github, ci
@@ -66,7 +66,7 @@ say that the filter is not a boundary.
    a duplicate of the new issue when the new issue is done. The maintainer reads the new issue and then adds the
    label `agent-ok` to it. The label `agent-ok` stays the gate (ADR 0134 decision 1 picks only issues that have
    it). The original issue never gets `agent-ok`. An agent never rewrites an issue and works on it in the same run.
-   _(Changed 2026-12-07 by [0134](0134-retire-work-claims.md) (amendment of 2026-12-07): the maintainer sets the board
+   _(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: the maintainer sets the board
    field Agent to `ok` on the new issue, not the label. The original issue keeps Agent empty or `human`, and the
    label `agent-ok` is retired.)_
 

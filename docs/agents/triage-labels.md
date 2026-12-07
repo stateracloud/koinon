@@ -7,7 +7,7 @@ strings Koinon uses, so the triage skill and `hack/claim.sh` share one vocabular
 | -------------------------- | -------------------- | -------------------------------------------------------------- |
 | `needs-triage`             | `needs-triage`       | A maintainer needs to evaluate this issue (board Status: Backlog) |
 | `needs-info`               | `needs-info`         | Waiting on the reporter for more information                   |
-| `ready-for-agent`          | board field Agent=`ok` | Fully specified; an agent may pick it up once it is Ready (not a label) |
+| `ready-for-agent`          | board field Agent=`ok` | Fully specified; an agent may pick it up once it is Ready. An agent sets nothing: a human sets the field (not a label) |
 | `ready-for-human`          | `human-only`         | Needs a human to drive it (a design decision, pairing, access) |
 | `wontfix`                  | `wontfix`            | Will not be actioned                                           |
 

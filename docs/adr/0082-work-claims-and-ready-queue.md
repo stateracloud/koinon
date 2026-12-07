@@ -67,7 +67,7 @@ claim ref could be deleted by hand.
    no claim, sorted by Priority then age. Only humans move items to Ready.
    _(Changed by [0133](0133-work-items-and-board-rules.md): a human sets Ready on an Epic or a Feature, and that approves it; an agent may set Ready on a leaf (Task, Bug, Chore, Spike) under an approved parent. The Status order, Priority and `agent-ok` stay.)_
    _(Changed by [0134](0134-retire-work-claims.md): `next` retires; the maintainer's coordinating session picks the issue. It picks only an issue that is Ready, has `agent-ok`, is in the current milestone, has no open "blocked by" link, has no open pull request with `Closes #N` and has no other assignee, in order of Priority, then age. It assigns the issue to the human and gives the issue number to the lane. The Status order, Priority and `agent-ok` stay.)_
-   _(Changed 2026-12-07 by [0134](0134-retire-work-claims.md) (amendment of 2026-12-07): the gate is the board field Agent=ok, not the label `agent-ok`.)_
+   _(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: the gate is the board field Agent=ok, not the label `agent-ok`.)_
 5. **WIP caps.** One claim per session; eight per human (held, unexpired claim refs whose `human`
    matches; it was four until the 2026-11-02 amendment). Several issues can be taken as one unit (`take N M`) for one pull request that closes
    them all; it is all or nothing. There are **no exclusive lanes**: a Component is not a lock. procoduck puts the
