@@ -27,7 +27,8 @@ git commit -q --allow-empty -m "chore: base"
 mib=$((1024 * 1024))
 fail=0
 # put <path> <bytes>: commit a file of that size (zeros compress well, so the repository stays small)
-put() { head -c "$2" /dev/zero >"$1" && git add "$1" && git commit -q -m "chore: add $1"; }
+# A failed fixture stops the whole test: otherwise an "expect 0" case would pass without a commit to check.
+put() { { head -c "$2" /dev/zero >"$1" && git add "$1" && git commit -q -m "chore: add $1"; } || { echo "FAIL fixture: put $1 $2"; exit 1; }; }
 # expect <name> <exit> <base> [env...]: run the check over <base>..HEAD and compare the exit code
 expect() {
 	local name=$1 want=$2 base=$3 out rc
