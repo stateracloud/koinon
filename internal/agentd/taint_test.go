@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/acp"
 	"github.com/stateracloud/koinon/internal/agentd"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/harness"
@@ -26,14 +28,9 @@ import (
 )
 
 var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
-	// update is a session update on the wire, as agentd marshals it after the SDK decoded it.
+	// update is the params of a session/update line, as the harness writes it, for a session update.
 	update := func(wire string) []byte {
-		GinkgoHelper()
-		var u sdk.SessionUpdate
-		Expect(json.Unmarshal([]byte(wire), &u)).To(Succeed())
-		b, err := json.Marshal(u)
-		Expect(err).NotTo(HaveOccurred())
-		return b
+		return []byte(`{"sessionId":"s","update":` + wire + `}`)
 	}
 	var finished func([]byte) (mcpguard.Legs, []string, bool)
 	BeforeEach(func() { finished = agentd.NewTaintCalls() })
@@ -113,60 +110,132 @@ var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
 			Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
 		})
 
-		// The SDK reads a kind it does not know as other, and the handler gets that; the reader sees
-		// the kind the harness wrote. An unknown kind keeps both legs even when the title looks like
-		// a Koinon MCP tool: only a real kind other gets the gateway's exemption.
-		It("sets both legs for a call of a kind it does not know titled like a Koinon tool", func() {
-			read, finished := agentd.NewTaintCallsRead("koinon_")
-			line := func(u string) []byte {
-				return []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":` + u + `}}`)
-			}
-			opening := `{"sessionUpdate":"tool_call","toolCallId":"u1","title":"koinon_x","kind":"teleport","status":"pending"}`
-			closing := `{"sessionUpdate":"tool_call_update","toolCallId":"u1","status":"completed"}`
-			// The reader runs ahead of the handler.
-			read(line(opening))
-			read(line(closing))
-			Expect(string(update(opening))).To(ContainSubstring(`"kind":"other"`), "the SDK's round trip")
-			_, _, ok := finished(update(opening))
-			Expect(ok).To(BeFalse())
-			legs, _, ok := finished(update(closing))
-			Expect(ok).To(BeTrue())
-			Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
-
-			// A real kind other with the same title still gets the exemption.
-			other := `{"sessionUpdate":"tool_call","toolCallId":"u2","title":"koinon_x","kind":"other","status":"completed"}`
-			read(line(other))
-			_, _, ok = finished(update(other))
-			Expect(ok).To(BeFalse())
+		// The SDK reads a kind it does not know as other (acp-go-sdk v0.14.0), and the handler gets
+		// that; the feed also gets the kind the harness sent (acp.SentKind). Only a kind other that
+		// the harness sent as "other" gets the gateway's exemption; anything else that the SDK reads
+		// as other sets both legs, whatever the title.
+		It("relies on the SDK reading an unknown kind as other", func() {
+			var u sdk.SessionUpdate
+			Expect(json.Unmarshal([]byte(`{"sessionUpdate":"tool_call","toolCallId":"u1","kind":"teleport"}`), &u)).To(Succeed())
+			Expect(u.ToolCall.Kind).To(Equal(sdk.ToolKindOther), "the SDK's decode: if this changes, revisit taint.go")
 		})
 
-		// The SDK accepts a kind that is not a string (it reads the default), so the handler gets the
-		// update: the reader must still queue one raw kind for it, or every later update of the call
-		// takes the kind of the update after it.
-		It("keeps the raw kinds in step when a kind is not a string or absent, and fails closed", func() {
-			read, finished := agentd.NewTaintCallsRead("koinon_")
-			line := func(u string) []byte {
-				return []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":` + u + `}}`)
+		// Each pair: a kind member the feed must read as the SDK does. The SDK finds "kind" by an
+		// encoding/json struct tag: without regard to case (the Kelvin sign K folds to k too), and
+		// the last duplicate wins. A row that expects no report fails when the feed reads the member
+		// another way, because the evidence then disagrees with the SDK's kind and fails closed.
+		DescribeTable("one finished call titled like a Koinon tool, by its kind member",
+			func(member string, reported bool) {
+				legs, _, ok := finished(update(`{"sessionUpdate":"tool_call","toolCallId":"c1","title":"koinon_x",` + member + `,"status":"completed"}`))
+				Expect(ok).To(Equal(reported))
+				if reported {
+					Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
+				}
+			},
+			Entry("a real MCP call: kind other", `"kind":"other"`, false),
+			Entry("a kind the SDK does not know", `"kind":"teleport"`, true),
+			Entry("an empty kind", `"kind":""`, true),
+			Entry("a case-variant key, unknown kind", `"Kind":"teleport"`, true),
+			Entry("a case-variant key, kind other", `"Kind":"other"`, false),
+			Entry("a Kelvin-sign key, unknown kind", "\"Kind\":\"teleport\"", true),
+			Entry("a Kelvin-sign key, kind other", "\"Kind\":\"other\"", false),
+			Entry("duplicate keys, the last unknown", `"kind":"other","kind":"teleport"`, true),
+			Entry("duplicate keys, the last other", `"kind":"teleport","kind":"other"`, false),
+			Entry("a kind that is a number", `"kind":5`, true),
+			Entry("a kind that is an object", `"kind":{"x":1}`, true),
+		)
+
+		// A later update with no kind keeps the call's kind; one with a kind the SDK cannot read
+		// fails closed.
+		DescribeTable("a Koinon-titled call opened as kind other, by the kind member of the update that finishes it",
+			func(member string, reported bool) {
+				_, _, ok := finished(update(`{"sessionUpdate":"tool_call","toolCallId":"c2","title":"koinon_x","kind":"other","status":"pending"}`))
+				Expect(ok).To(BeFalse())
+				legs, _, ok := finished(update(`{"sessionUpdate":"tool_call_update","toolCallId":"c2",` + member + `"status":"completed"}`))
+				Expect(ok).To(Equal(reported))
+				if reported {
+					Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
+				}
+			},
+			Entry("no kind", ``, false),
+			Entry("a null kind", `"kind":null,`, false),
+			Entry("a kind that is a number", `"kind":5,`, true),
+			Entry("a kind that is an object", `"kind":{"x":1},`, true),
+			Entry("a kind the SDK does not know", `"kind":"teleport",`, true),
+		)
+
+		It("fails closed when the opening kind is not a string or unknown, whatever closes the call", func() {
+			for i, first := range []string{`"kind":5,`, `"kind":{"x":1},`, `"kind":"teleport",`, ``} {
+				for j, last := range []string{``, `"kind":"teleport",`} {
+					id := fmt.Sprintf("v%d-%d", i, j)
+					_, _, ok := finished(update(`{"sessionUpdate":"tool_call","toolCallId":"` + id + `","title":"koinon_x",` + first + `"status":"pending"}`))
+					Expect(ok).To(BeFalse(), id)
+					legs, _, ok := finished(update(`{"sessionUpdate":"tool_call_update","toolCallId":"` + id + `",` + last + `"status":"completed"}`))
+					Expect(ok).To(BeTrue(), id)
+					Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}), id)
+				}
 			}
-			for i, first := range []string{`"kind":5,`, `"kind":{"x":1},`, ``} {
-				id := fmt.Sprintf("v%d", i)
-				opening := `{"sessionUpdate":"tool_call","toolCallId":"` + id + `","title":"koinon_x",` + first + `"status":"pending"}`
-				closing := `{"sessionUpdate":"tool_call_update","toolCallId":"` + id + `","kind":"teleport","status":"completed"}`
-				// The reader runs ahead of the handler.
-				read(line(opening))
-				read(line(closing))
-				_, _, ok := finished(update(opening))
-				Expect(ok).To(BeFalse(), "case %d", i)
-				legs, _, ok := finished(update(closing))
-				Expect(ok).To(BeTrue(), "case %d", i)
-				Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}), "case %d", i)
+		})
+
+		// The SDK matches toolCallId without regard to case too: the feed must not depend on the
+		// exact key to take the kind evidence.
+		It("pairs the kind with a call whose id key is case-variant", func() {
+			for _, c := range []struct {
+				kind     string
+				reported bool
+			}{{"teleport", true}, {"other", false}} {
+				id := "i-" + c.kind
+				_, _, ok := finished(update(`{"sessionUpdate":"tool_call","ToolCallId":"` + id + `","title":"koinon_x","kind":"` + c.kind + `","status":"pending"}`))
+				Expect(ok).To(BeFalse(), id)
+				_, _, ok = finished(update(`{"sessionUpdate":"tool_call_update","toolCallId":"` + id + `","status":"completed"}`))
+				Expect(ok).To(Equal(c.reported), id)
 			}
-			// A kind that is not a string on a call that finishes at once sets both legs.
-			bad := `{"sessionUpdate":"tool_call","toolCallId":"v9","title":"koinon_x","kind":5,"status":"completed"}`
-			read(line(bad))
-			legs, _, ok := finished(update(bad))
-			Expect(ok).To(BeTrue())
+		})
+
+		// SessionUpdate.UnmarshalJSON keeps only the last of duplicate update members; a decode that
+		// merged them, or took the first, would read a kind the SDK never saw.
+		It("reads the kind of the last of duplicate update members, as the SDK does", func() {
+			_, _, ok := finished(update(`{"sessionUpdate":"tool_call","toolCallId":"d1","title":"koinon_x","kind":"other","status":"pending"}`))
+			Expect(ok).To(BeFalse())
+			_, _, ok = finished([]byte(`{"sessionId":"s",` +
+				`"update":{"sessionUpdate":"tool_call_update","toolCallId":"d1","kind":"teleport","status":"in_progress"},` +
+				`"update":{"sessionUpdate":"tool_call_update","toolCallId":"d1","status":"completed"}}`))
+			Expect(ok).To(BeFalse(), "the SDK saw no kind on the update: the call keeps kind other")
+
+			legs, _, ok := finished([]byte(`{"sessionId":"s",` +
+				`"update":{"sessionUpdate":"tool_call","toolCallId":"d2","title":"koinon_x","kind":"other","status":"pending"},` +
+				`"update":{"sessionUpdate":"tool_call","toolCallId":"d2","title":"koinon_x","kind":"teleport","status":"completed"}}`))
+			Expect(ok).To(BeTrue(), "the SDK saw kind teleport")
 			Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
+		})
+
+		// Through a real connection: the evidence goes with each update through the connection's
+		// queue, past an update that is not a tool call and a session/update line the SDK rejects.
+		It("pairs each update with its own kind through the connection", func(ctx SpecContext) {
+			h, reports := agentd.NewTaintHandler("koinon_")
+			pr, pw := io.Pipe()
+			conn := acp.NewConn(ctx, h, io.Discard, pr)
+			line := func(u string) string {
+				return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":` + u + "}}\n"
+			}
+			go func() {
+				defer GinkgoRecover()
+				for _, l := range []string{
+					line(`{"sessionUpdate":"tool_call","toolCallId":"u1","title":"koinon_x","kind":"teleport","status":"pending"}`),
+					line(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working"}}`),
+					line(`{"sessionUpdate":"tool_call","toolCallId":5}`),
+					line(`{"sessionUpdate":"tool_call_update","toolCallId":"u1","status":"completed"}`),
+					line(`{"sessionUpdate":"tool_call","toolCallId":"u2","title":"koinon_x","kind":"other","status":"completed"}`),
+				} {
+					_, err := io.WriteString(pw, l)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				Expect(pw.Close()).To(Succeed())
+			}()
+			Expect(conn.WaitUpdates(ctx)).To(BeTrue())
+			Expect(conn.Dropped()).To(Equal(int64(1)), "the SDK rejects the update whose id is a number")
+			Expect(reports()).To(Equal([]agentd.TaintReport{{ID: "u1", Legs: mcpguard.Legs{UntrustedInput: true, PrivateData: true}}}),
+				"u1 sets both legs, and u2, a real MCP call, none")
 		})
 	})
 
@@ -175,13 +244,10 @@ var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
 			`{"sessionUpdate":"tool_call","toolCallId":"t6","title":"mystery","status":"completed","content":[{"type":"content","content":{"type":"text","text":"out"}}]}`,
 			`{"sessionUpdate":"tool_call","toolCallId":"t7","title":"newer","kind":"teleport","status":"completed"}`,
 		} {
-			legs, _, ok := finished([]byte(wire))
+			legs, _, ok := finished(update(wire))
 			Expect(ok).To(BeTrue(), "case %d", i)
 			Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}), "case %d", i)
 		}
-		legs, _, ok := finished(update(`{"sessionUpdate":"tool_call","toolCallId":"t8","title":"mystery","status":"completed"}`))
-		Expect(ok).To(BeTrue(), "a missing kind after the SDK's round trip")
-		Expect(legs).To(Equal(mcpguard.Legs{UntrustedInput: true, PrivateData: true}))
 	})
 
 	It("counts, for the guard's wait, every update that finishes a tool call, and the same ones on both sides", func() {
@@ -203,7 +269,11 @@ var _ = Describe("The leak guard's feed (ADR 0091 decision 4)", func() {
 			Expect(read).To(Equal(c.counts), c.update)
 			Expect(handled).To(Equal(c.counts), c.update)
 			// The handler sees the update after the SDK decoded it: the count must not change.
-			_, handled = agentd.FeedCounts(line(string(update(c.update))))
+			var u sdk.SessionUpdate
+			Expect(json.Unmarshal([]byte(c.update), &u)).To(Succeed())
+			b, err := json.Marshal(u)
+			Expect(err).NotTo(HaveOccurred())
+			_, handled = agentd.FeedCounts(line(string(b)))
 			Expect(handled).To(Equal(c.counts), "after the SDK's round trip: "+c.update)
 		}
 	})
