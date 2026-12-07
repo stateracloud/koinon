@@ -84,11 +84,8 @@ Pull requests opened before the switch carry no `contributor gate` check, becaus
 then. A required check with no run does not pass: it stays pending and blocks the merge. Such a pull request is
 judged at its next push or label event, and the merge queue build runs the check too.
 
-GitHub's own setting still applies: Settings > Actions > General, "Approval for running fork pull request
-workflows from contributors". Its options are "Require approval for first-time contributors who are new to
-GitHub", "Require approval for first-time contributors" and "Require approval for all external
-contributors". This repository uses "Require approval for all external contributors": the workflows of a
-fork pull request from an external contributor wait until a maintainer approves the run. Approving the run is
+GitHub's own setting "Require approval for workflows from outside collaborators" (Settings, Actions) still
+applies: a first-time contributor's workflows wait until a maintainer approves the run. Approving the run is
 not a vouch; the gate then runs and fails until the label or the line is there.
 
 ## Turn it off
