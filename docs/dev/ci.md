@@ -559,8 +559,9 @@ missing from the board has status `none` and shows in `backlog`), and caches the
 
 The `go-race-serial` and `go-race-parallel` jobs (parts of the required `go` check, so they are already in
 `hack/ci-required.txt` through its aggregator; two jobs so they run side by side, not one after the other,
-issue 572) run `ginkgo -race` on the packages with real concurrency: `internal/reconciler` and
-`internal/ledger` with one process, `internal/agentd` and `internal/durable` with `-p` (the same parallel
+issue 572) run `ginkgo -race` on the packages with real concurrency: `internal/reconciler`,
+`internal/ledger` and `hack/cmd/gates` (the run, the signal and the child waits of `gates go-test`,
+#1687) with one process, `internal/agentd` and `internal/durable` with `-p` (the same parallel
 suites as `hack/go-test.sh`). Before issue 44 only the reconciler ran with `-race`; `go-test` still
 runs without it, because the race build is several times slower. Add a package here when it starts
 goroutines or shares state behind a lock; `hack/go-test-test.sh` checks the list. A reported race is

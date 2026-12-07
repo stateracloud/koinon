@@ -291,7 +291,8 @@ jobs:
           retention-days: 30
 
   # The race detector (docs/dev/ci.md#the-race-detector) runs the concurrent packages as two parallel jobs
-  # (issue 572): the reconciler and the ledger share fixed state and run one process (go-race-serial);
+  # (issue 572): the reconciler and the ledger share fixed state and run one process (go-race-serial), with
+  # the gates tool (hack/cmd/gates: the run goroutine, the signal goroutine and the child waits, #1687);
   # agentd and durable are parallel suites (`go tool gates go-test --list`) and run with -p, as in go-test
   # (go-race-parallel). Run one after the other in a single job they took 179 s and 550 s. Each is a Ginkgo
   # suite, so ginkgo writes one testcase per spec to the report. The reconciler runs per-sandbox jobs
@@ -312,7 +313,7 @@ jobs:
       # The Go toolchain and the one Go cache (go-ci, weekly key), saved by warm-caches on main; restore only here.
       - id: go
         uses: ./.github/actions/setup-go-cache
-      - run: mkdir -p reports/go && go tool ginkgo -race --keep-going --procs=1 --junit-report=go-race-serial.xml --output-dir=reports/go ./internal/reconciler/ ./internal/ledger/
+      - run: mkdir -p reports/go && go tool ginkgo -race --keep-going --procs=1 --junit-report=go-race-serial.xml --output-dir=reports/go ./internal/reconciler/ ./internal/ledger/ ./hack/cmd/gates/
         env:
           KOINON_REQUIRE: docker
       - name: Upload test reports
@@ -1011,7 +1012,7 @@ jobs:
           go build ./...
           GOFLAGS=-tags=testing go test -count=1 -run '^$' ./...
           go tool ginkgo version
-          GOFLAGS=-tags=testing go test -race -count=1 -run '^$' ./internal/reconciler/ ./internal/ledger/ ./internal/agentd/ ./internal/durable/
+          GOFLAGS=-tags=testing go test -race -count=1 -run '^$' ./internal/reconciler/ ./internal/ledger/ ./internal/agentd/ ./internal/durable/ ./hack/cmd/gates/
       - if: steps.go.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

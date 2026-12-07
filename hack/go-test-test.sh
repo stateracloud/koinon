@@ -112,15 +112,15 @@ grep -q 'ginkgo -race.*--junit-report' "$wf" || fail "go-race does not use ginkg
 # Issue 44: the race detector covers the concurrent packages, and the parallel ones run with -p only when
 # the run lists them as parallel suites.
 race=$(sed -n '/^  go-race-serial:$/,/^  go:$/p' "$wf")
-for pkg in reconciler ledger agentd durable; do
-	grep -q "ginkgo -race.* ./internal/$pkg/" <<<"$race" || fail "go-race does not run ./internal/$pkg under -race"
+for pkg in internal/reconciler internal/ledger internal/agentd internal/durable hack/cmd/gates; do
+	grep -q "ginkgo -race.* ./$pkg/" <<<"$race" || fail "go-race does not run ./$pkg under -race"
 done
 for pkg in agentd durable; do
 	grep -q "ginkgo -race -p .*./internal/$pkg/" <<<"$race" || fail "go-race runs $pkg without -p"
 	grep -qx "./internal/$pkg" <<<"$suites" || fail "go-race runs $pkg with -p but go-test --list does not list it"
 done
 grep -c -- 'ginkgo -race.* --keep-going ' <<<"$race" | grep -qx 2 || fail "a go-race ginkgo step lacks --keep-going (a failing first suite skips the second)"
-echo "ok: reports uploaded; go-race covers reconciler, ledger, agentd and durable"
+echo "ok: reports uploaded; go-race covers reconciler, ledger, agentd, durable and the gates tool"
 
 # testverdict on its own: a missing report is NOT RUN; a plain RequireT test in a -parallel suite fails the
 # verdict and says how to fix it (#106).
