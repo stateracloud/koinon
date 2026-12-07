@@ -715,7 +715,8 @@ const (
 // A session/update with an id (not null) is dropped too. ACP makes it a notification; the SDK
 // takes a message with an id and a method as a request and runs it at once, beside the queue.
 // It would reach SessionUpdate out of order and without a pending entry of its own (see
-// [client.SessionUpdate]). The peer gets no answer for that id: a notification has none.
+// [client.SessionUpdate]). The peer gets no answer for that id (v0.13.5 answered result null);
+// a follow-up can answer -32601 by passing the SDK a line with the same id and an unknown method.
 //
 // Every other message without an id is dropped. The SDK would hand such a line to a client method
 // (it does not check for an id): a request method sent without an id, such as

@@ -236,6 +236,12 @@ func FuzzSentKindMatchesSDK(f *testing.F) {
 		`{"sessionUpdate":"tool_call","toolCallId":"u1","title":"koinon_x","Kind":"teleport"}`,
 		"{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"u1\",\"Kind\":\"other\"}",
 		`{"sessionUpdate":"tool_call","toolCallId":"u1","kind":"other","kind":"teleport"}`,
+		// Duplicates with a known kind: a parser that takes the other one gets a different kind,
+		// which the self-check sees (two kinds that both read as other look the same to it).
+		`{"sessionUpdate":"tool_call","toolCallId":"u1","kind":"read","kind":"other"}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"u1","kind":"other","kind":"read"}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"u1","kind":"read","kind":"other"}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"u1","kind":"other","kind":"read"}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"u1","kind":"teleport","KIND":"other"}`,
 		`{"sessionUpdate":"tool_call","ToolCallId":"u1","kind":"teleport"}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"u1","kind":5}`,
