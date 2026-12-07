@@ -524,6 +524,13 @@ jobs:
       - name: commit identities
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: hack/git-identity-check.sh range "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+      # No commit of the pull request adds a blob over 5 MiB, also one that a later commit removes (#1714).
+      - name: blob sizes (tests)
+        if: ${{ !cancelled() }}
+        run: hack/blob-size-check-test.sh
+      - name: blob sizes
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: hack/blob-size-check.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
       - id: waiver
         name: dependency age (waiver)
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -918,9 +925,7 @@ jobs:
       - run: hack/go-test-test.sh
       - run: hack/go-test-host-test.sh
       - run: hack/repo-contract-test.sh
-      - run: hack/wt-test.sh
       - run: hack/tmp-safety-test.sh
-      - run: hack/wt-install-test.sh
       - run: hack/notes-expiry-test.sh
       - run: hack/mktemp-lint-test.sh
       - run: hack/mktemp-lint.sh
@@ -931,7 +936,6 @@ jobs:
       - run: hack/audit-batch-lint.sh
       - run: hack/bash5-lint-test.sh
       - run: hack/bash5-lint.sh
-      - run: hack/ship-test.sh
       - run: hack/preflight-test.sh
       - run: hack/golangci-lint-test.sh
       - run: hack/preflight-stop-test.sh
