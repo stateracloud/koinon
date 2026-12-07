@@ -66,7 +66,7 @@ var _ = Describe("the PlatformAdminRecovery request (issue #512, ADR 0110 decisi
 		Expect(os.WriteFile(pw, []byte(fakeOldPassword+"\n"), 0o600)).To(Succeed())
 		_, err := auth.Bootstrap(ctx, pool, auth.BootstrapConfig{Username: "admin", PasswordFile: pw, LoginEnabled: true}, time.Now())
 		Expect(err).NotTo(HaveOccurred())
-		id, err = age.GenerateX25519Identity()
+		id, err = age.GenerateX25519Identity() //nolint:staticcheck // age v1.4.0 deprecates X25519; move to hybrid recipients in #1724
 		Expect(err).NotTo(HaveOccurred())
 		now = time.Now()
 		h = &recovery.Handler{Pool: pool, Tokens: tokens.New(pool, nil), Now: func() time.Time { return now }}
