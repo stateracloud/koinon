@@ -153,14 +153,8 @@ snapshot apt with retries, a licences stage and a non-root user.
   are off. Approval is required on `.github/**` only (the ruleset's
   required reviewers: one approval from the `maintainers` team).
 - How maintainers merge, release and keep `main` protected: [MAINTAINING.md](MAINTAINING.md).
-- A pull request names the issue it closes with `Closes #N`. A maintainer's agent claims the issue
-  first with `hack/claim.sh take N`, so no other lane starts on it; the claim ends when the pull
-  request merges, or with `hack/claim.sh release N` (or `release-pr <PR>` after a close without a merge)
-  ([ADR 0082](docs/adr/0082-work-claims-and-ready-queue.md),
-  [ADR 0104](docs/adr/0104-work-claims-reduced-to-the-lock.md)). Outside contributors do not claim:
-  say on the issue that you are working on it. The `claim` check fails only when another person
-  holds a claim on an issue the pull request closes, or reserved the number of an ADR it adds; it
-  names the holder and what to do. There is no updater bot: merge `main` into
+- Before you start, comment on the issue that you work on it. A pull request names the issue it
+  closes with `Closes #N`. There is no updater bot: merge `main` into
   your branch only when GitHub reports a conflict (the merge queue tests the pull request on main's tip). For an `--admin` merge, merge
   `origin/main` and wait for green first.
 - ADR numbers are unique and contiguous (`hack/adr-lint.sh`): if yours collides, renumber it. An ADR that

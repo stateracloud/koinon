@@ -1008,9 +1008,11 @@ Checks behind the table:
   through `env: BASE` now, as the `buf breaking` step already did. No user-chosen text is spliced into a
   `run:` script any more.
 
-Not fixed here: GitHub's repository setting "Require approval for all outside collaborators" for fork
-pull request workflows is a setting, not a file; it is tracked as
-[#459](https://github.com/stateracloud/koinon/issues/459). Exit condition: the setting is confirmed on.
+Outside the files: the approval of fork pull request workflows is a repository setting
+(Settings > Actions > General, "Approval for running fork pull request workflows from contributors"). Its
+options are "Require approval for first-time contributors who are new to GitHub", "Require approval for
+first-time contributors" and "Require approval for all external contributors"; this repository uses "Require
+approval for all external contributors" ([#459](https://github.com/stateracloud/koinon/issues/459)).
 
 ## Required status checks
 
