@@ -1,7 +1,10 @@
 # Contributing to Koinon
 
 Thanks for your interest. Koinon is pre-alpha, so expect things to move. Open an issue before large
-changes, and read the relevant ADRs in [`docs/adr/`](docs/adr/) first.
+changes, and read the relevant ADRs in [`docs/adr/`](docs/adr/) first. When you open an issue, the
+project can open a new issue with a rewritten body that links to yours. Your issue stays unchanged,
+and it closes as a duplicate when the new issue is done
+([ADR 0137](docs/adr/0137-outside-contributions.md) decision 3).
 
 ## Developer Certificate of Origin
 

@@ -48,8 +48,8 @@ say that the filter is not a boundary.
 
 1. **A pull request by an outside author merges only after a maintainer approval.** An **outside author** is a
    GitHub account that is not the maintainer (`procoduck`), not the project's App (`procoduck-agents[bot]`) and not
-   `dependabot[bot]`. Dependabot is not an outside author: its changes come from upstream releases, CI and the
-   dependency-age gate check them, and its pull request text is templated. Every other bot or AI-agent account,
+   `dependabot[bot]`. Dependabot is not an outside author. Its changes come from upstream releases. CI and the
+   dependency-age gate check them. A template writes its pull request text. Every other bot or AI-agent account,
    Copilot included, is an outside author. No agent enqueues an outside author's pull request, or asks the merge
    queue to merge it, before a maintainer approves it. This applies to every path. It adds to ADR 0135
    decision 2: for an outside author, the approval is not limited to the workflow, action and CODEOWNERS paths.
