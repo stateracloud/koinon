@@ -372,12 +372,22 @@ var _ = Describe("goTest.run", func() {
 			Eventually(alive(gc)).WithTimeout(racescale.D(10 * time.Second)).Should(MatchError(syscall.ESRCH))
 		})
 
-		It("leaves no process of the part's group behind", func() {
-			fake.scripts = map[string]string{"go tool ginkgo": blockingPart("")}
+		It("sends the signal to every process of the part's group and leaves none behind", func() {
+			mark := filepath.Join(GinkgoT().TempDir(), "mark")
+			env["FAKE_MARK"] = mark
+			// The part's child marks the SIGTERM it gets; the part waits for that child, so the SIGKILL
+			// after the part cannot end the child before it marks.
+			fake.scripts = map[string]string{"go tool ginkgo": `trap ':' TERM
+(trap 'echo term >"$FAKE_MARK"; exit 0' TERM; cat "$FAKE_BLOCK" >/dev/null 2>&1 & wait $!) &
+echo $! >"$FAKE_GC"
+echo $$ >"$FAKE_STARTED"
+wait $!
+wait $!`}
 			stop, wait := start()
 			pid, gc := running()
 			stop(syscall.SIGTERM)
 			Expect(wait()).To(Equal(143))
+			Expect(os.ReadFile(mark)).To(Equal([]byte("term\n")))
 			Expect(alive(pid)()).To(MatchError(syscall.ESRCH))
 			Eventually(alive(gc)).WithTimeout(racescale.D(10 * time.Second)).Should(MatchError(syscall.ESRCH))
 		})
@@ -536,56 +546,116 @@ func alive(pid int) func() error {
 	return func() error { return syscall.Kill(pid, 0) }
 }
 
-// The process itself: TestMain runs this test binary as `gates` when KOINON_GATES_MAIN=1.
+// The process itself: TestMain runs this test binary as `gates` when KOINON_GATES_MAIN=1. The run is a
+// heavy one (a slot, the shared Postgres server, ginkgo -p) with a fake go on PATH; the spec sends real
+// signals to the process.
 var _ = Describe("gates go-test as a process", func() {
-	It("ends by the signal it got, after it stopped the running part", func() {
-		dir := GinkgoT().TempDir()
+	type ended struct {
+		ws          syscall.WaitStatus
+		output      string
+		rc, mark    string
+		pgDirs      []string
+		slot        string
+		part, child int
+		pg          int
+	}
+	// runGates starts gates go-test (behind the command prefix, if any), waits until its part runs, sends
+	// sigs one after the other and returns how the process and its run ended.
+	runGates := func(prefix []string, sigs ...syscall.Signal) ended {
+		dir, tmp, slots := GinkgoT().TempDir(), GinkgoT().TempDir(), GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+project.ModulePath+"\n"), 0o644)).To(Succeed())
 		bin, stub := stubDir()
-		started, gcFile, rcf := mkfifo("started"), filepath.Join(dir, "gc"), filepath.Join(dir, "rc")
+		started, gcFile, pgFile := mkfifo("started"), filepath.Join(dir, "gc"), filepath.Join(dir, "pg")
+		rcf, mark := filepath.Join(dir, "rc"), filepath.Join(dir, "mark")
 		stub("go", `case "$1 $2" in
-"list -f") echo "$FAKE_ROOT/internal/money" ;;
-"tool gotestsum") `+blockingPart("")+` ;;
+"list -f") echo "$FAKE_ROOT/internal/agentd" ;;
+"build -o") [ "$4" = ./hack/pgserver ] && printf '#!/bin/sh\necho $$ >"$FAKE_PG"\nprintf postgres://koinon-fake >"$2"\nexec cat "$FAKE_BLOCK" >/dev/null 2>&1\n' >"$3" && chmod +x "$3" ;;
+"tool ginkgo")
+trap 'echo TERM >"$FAKE_MARK"; exit 7' TERM
+trap 'echo QUIT >"$FAKE_MARK"; exit 7' QUIT
+`+blockingPart("")+` ;;
 esac`)
 		uname := stub("uname", "echo Linux")
 		logf, err := os.Create(filepath.Join(dir, "out"))
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(logf.Close)
 
-		c := exec.CommandContext(context.Background(), os.Args[0], "go-test")
+		args := append(append([]string{}, prefix...), os.Args[0], "go-test")
+		c := exec.CommandContext(context.Background(), args[0], args[1:]...)
 		c.Dir = dir
 		c.Env = append(os.Environ(), "KOINON_GATES_MAIN=1", "PATH="+bin+":"+os.Getenv("PATH"), "PWD="+dir,
 			"FAKE_ROOT="+dir, "FAKE_STARTED="+started, "FAKE_BLOCK="+mkfifo("block"), "FAKE_GC="+gcFile,
-			"KOINON_UNAME="+uname, "KOINON_RC_FILE="+rcf, "TMPDIR="+GinkgoT().TempDir())
+			"FAKE_PG="+pgFile, "FAKE_MARK="+mark, "KOINON_UNAME="+uname, "KOINON_RC_FILE="+rcf, "TMPDIR="+tmp,
+			"KOINON_DOCKER=koinon-no-such-docker", "KOINON_PGTEST_DSN=", "KOINON_GO_SLOTS=1", "KOINON_GO_SLOTS_DIR="+slots)
 		c.Stdout, c.Stderr = logf, logf
 		Expect(c.Start()).To(Succeed())
 		waited := make(chan error, 1)
 		go func() { waited <- c.Wait() }()
 		DeferCleanup(func() { _ = c.Process.Kill() })
 
+		var e ended
 		var line string
 		Eventually(fromFIFO(started)).WithTimeout(racescale.D(30 * time.Second)).Should(Receive(&line))
-		pid, err := strconv.Atoi(line)
-		Expect(err).NotTo(HaveOccurred())
-		b, err := os.ReadFile(gcFile)
-		Expect(err).NotTo(HaveOccurred())
-		gc, err := strconv.Atoi(strings.TrimSpace(string(b)))
-		Expect(err).NotTo(HaveOccurred())
+		atoi := func(s string) int {
+			n, err := strconv.Atoi(strings.TrimSpace(s))
+			Expect(err).NotTo(HaveOccurred())
+			return n
+		}
+		readInt := func(p string) int {
+			b, err := os.ReadFile(p)
+			Expect(err).NotTo(HaveOccurred())
+			return atoi(string(b))
+		}
+		e.part, e.child, e.pg = atoi(line), readInt(gcFile), readInt(pgFile)
 		DeferCleanup(func() {
-			for _, p := range []int{-pid, pid, gc} {
+			for _, p := range []int{-e.part, e.part, e.child, -e.pg, e.pg} {
 				_ = syscall.Kill(p, syscall.SIGKILL)
 			}
 		})
 
-		Expect(c.Process.Signal(syscall.SIGTERM)).To(Succeed())
+		for _, sig := range sigs {
+			Expect(c.Process.Signal(sig)).To(Succeed())
+		}
 		Eventually(waited).WithTimeout(racescale.D(30 * time.Second)).Should(Receive())
 		ws, ok := c.ProcessState.Sys().(syscall.WaitStatus)
 		Expect(ok).To(BeTrue())
-		output, _ := os.ReadFile(filepath.Join(dir, "out"))
-		Expect(ws.Signaled()).To(BeTrue(), "exit status %d, output:\n%s", ws.ExitStatus(), output)
-		Expect(ws.Signal()).To(Equal(syscall.SIGTERM))
-		Expect(alive(pid)()).To(MatchError(syscall.ESRCH))
-		Eventually(alive(gc)).WithTimeout(racescale.D(10 * time.Second)).Should(MatchError(syscall.ESRCH))
-		Expect(os.ReadFile(rcf)).To(Equal([]byte("143\n")))
+		e.ws = ws
+		read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
+		e.output, e.rc, e.mark = read(filepath.Join(dir, "out")), read(rcf), read(mark)
+		e.pgDirs, _ = filepath.Glob(filepath.Join(tmp, "go-test-pg.*"))
+		e.slot = read(filepath.Join(slots, "slot.1", "pid"))
+		return e
+	}
+	// stoppedAll: the part got sig, and nothing of the run is left: the part, its child, the Postgres
+	// server, its directory and the slot.
+	stoppedAll := func(e ended, sig, rc string) {
+		Expect(e.rc).To(Equal(rc), "output:\n%s", e.output)
+		Expect(e.mark).To(Equal(sig + "\n"))
+		Expect(alive(e.part)()).To(MatchError(syscall.ESRCH))
+		Expect(alive(e.pg)()).To(MatchError(syscall.ESRCH))
+		Eventually(alive(e.child)).WithTimeout(racescale.D(10 * time.Second)).Should(MatchError(syscall.ESRCH))
+		Expect(e.pgDirs).To(BeEmpty())
+		Expect(e.slot).To(BeEmpty())
+	}
+
+	It("ends by the SIGTERM it got, after it stopped the running part and cleaned up", func() {
+		e := runGates(nil, syscall.SIGTERM)
+		Expect(e.ws.Signaled()).To(BeTrue(), "exit status %d, output:\n%s", e.ws.ExitStatus(), e.output)
+		Expect(e.ws.Signal()).To(Equal(syscall.SIGTERM))
+		stoppedAll(e, "TERM", "143\n")
+	})
+
+	It("sends SIGQUIT to the part, cleans up and exits with 131", func() {
+		e := runGates(nil, syscall.SIGQUIT)
+		Expect(e.ws.Exited()).To(BeTrue(), "signal %v, output:\n%s", e.ws.Signal(), e.output)
+		Expect(e.ws.ExitStatus()).To(Equal(131), "output:\n%s", e.output)
+		stoppedAll(e, "QUIT", "131\n")
+	})
+
+	It("keeps a SIGHUP and a SIGINT ignored that were ignored when it started", func() {
+		e := runGates([]string{"sh", "-c", `trap '' HUP INT; exec "$@"`, "sh"}, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+		Expect(e.ws.Signaled()).To(BeTrue(), "exit status %d, output:\n%s", e.ws.ExitStatus(), e.output)
+		Expect(e.ws.Signal()).To(Equal(syscall.SIGTERM))
+		stoppedAll(e, "TERM", "143\n")
 	})
 })
