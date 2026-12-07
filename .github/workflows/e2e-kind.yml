@@ -40,7 +40,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    # `labeled` is for the `e2e` label only (#971): `pr-merge --admin` and ship.sh --e2e add it to a PR that is
+    # `labeled` is for the `e2e` label only (#971): `pr-merge --admin` or a maintainer adds it to a PR that is
     # already open, and without this trigger the label started nothing until a push or a rerun. Any other label
     # skips `decide` (see its `if:`) and does not share the PR's concurrency group (a label must never cancel a run).
     # Its run is titled `e2e-kind (label ignored)` and hack/lib/pr-verdict.sh drops it (like `ci (draft)`), so it never hides
