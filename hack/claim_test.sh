@@ -97,17 +97,17 @@ eq "assignees: none" "$(other_assignees '{}' alice)" ""
 
 # JQ_NEXT: skip held claims, open closing pull requests and other assignees; In Progress / In Review
 # with nothing holding the issue count as Ready.
-item() { # N STATUS ASSIGNEES_JSON [LABELS_JSON] [PRIORITY]
-  jq -nc --argjson n "$1" --arg s "$2" --argjson a "$3" --argjson l "${4:-[\"agent-ok\"]}" --arg p "${5-P1}" \
-    '{status:{name:$s},priority:{name:$p},lane:null,content:{number:$n,title:"t\($n)",state:"OPEN",createdAt:"2026-01-0\($n % 9 + 1)T00:00:00Z",repository:{nameWithOwner:"acme/koinon"},milestone:{title:"m1"},labels:{nodes:($l|map({name:.}))},assignees:{nodes:($a|map({login:.}))}}}'
+item() { # N STATUS ASSIGNEES_JSON [LABELS_JSON] [PRIORITY] [AGENT: ok, human or empty]
+  jq -nc --argjson n "$1" --arg s "$2" --argjson a "$3" --argjson l "${4:-[]}" --arg p "${5-P1}" --arg g "${6-ok}" \
+    '{status:{name:$s},priority:{name:$p},lane:null,agent:(if $g == "" then null else {name:$g} end),content:{number:$n,title:"t\($n)",state:"OPEN",createdAt:"2026-01-0\($n % 9 + 1)T00:00:00Z",repository:{nameWithOwner:"acme/koinon"},milestone:{title:"m1"},labels:{nodes:($l|map({name:.}))},assignees:{nodes:($a|map({login:.}))}}}'
 }
 board=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(
   item 1 Ready '[]'; item 2 Ready '[]'; item 3 Ready '[]'; item 4 Ready '["bob"]'; item 5 Ready '["Alice"]'
-  item 6 "In Progress" '[]'; item 7 "In Review" '[]'; item 8 Backlog '[]'; item 9 Ready '[]' '[]'))
+  item 6 "In Progress" '[]'; item 7 "In Review" '[]'; item 8 Backlog '[]'; item 9 Ready '[]' '[]' P1 ''; item 10 Ready '[]' '[]' P1 human))
 nx() { jq -r --arg repo acme/koinon --arg ms m1 --arg label "" --argjson held '[2]' --argjson prs '[3]' --arg human alice "$JQ_NEXT"' | map(.n) | join(",")' <<<"$board"; }
-eq "next: skips held, PR-closed, other-assigned, Backlog and non-agent-ok issues" "$(nx)" "1,5,6,7"
+eq "next: skips held, PR-closed, other-assigned, Backlog, Agent empty and Agent human issues" "$(nx)" "1,5,6,7"
 board=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(
-  item 6 Ready '[]' '["agent-ok"]' P2; item 5 Ready '[]' '["agent-ok"]' ""; item 4 Ready '[]' '["agent-ok"]' P0; item 1 Ready '[]' '["agent-ok"]' P2))
+  item 6 Ready '[]' '[]' P2; item 5 Ready '[]' '[]' ""; item 4 Ready '[]' '[]' P0; item 1 Ready '[]' '[]' P2))
 eq "next: priority (none last), then age" "$(nx)" "4,1,6,5"
 
 # ---- the surface: the header lists exactly the commands main dispatches ----
@@ -131,7 +131,7 @@ stub_github() {
     [[ ${API_ERR:-} != "$1" ]] || die "cannot read the claim on #$1 (API error); retry"
     C=$(jq -c --arg n "$1" '.[] | select((.issue | tostring) == $n)' <<<"$FIX"); [[ -n $C ]] || return 1
   }
-  issue_json() { echo "${ISSUE_FIX:-{\"state\":\"open\",\"pull\":false,\"labels\":[\"agent-ok\"],\"assignees\":[]\}}"; }
+  issue_json() { echo "${ISSUE_FIX:-{\"state\":\"open\",\"pull\":false,\"labels\":[],\"assignees\":[]\}}"; }
   open_pr_closers() { echo "${CLOSERS_FIX:-[]}"; }
   if [[ -z ${REAL_WRITE:-} ]]; then
     write_claim() { # logs the write and, unless LOSE names the ref, stores it in FIX
@@ -214,7 +214,7 @@ r=$(CLOSERS_FIX='[{"number":50,"author":"bob","issues":[10]}]' run take 10)
 eq "take: another author's open pull request refuses" "$(rc_of "$r")" 2
 r=$(CLOSERS_FIX='[{"number":51,"author":"Alice","issues":[10]}]' run take 10)
 eq "take: your own open pull request is linked" "$(head -1 "$WRITES")" "write 10 held holder=alice#main pr=51 by="
-r=$(ISSUE_FIX='{"state":"open","pull":false,"labels":["agent-ok"],"assignees":["bob"]}' run take 10)
+r=$(ISSUE_FIX='{"state":"open","pull":false,"labels":[],"assignees":["bob"]}' run take 10)
 eq "take: someone else assigned refuses" "$(rc_of "$r")" 2
 r=$(ISSUE_FIX='{"state":"closed","pull":false,"labels":[],"assignees":[]}' run take 10)
 eq "take: a closed issue refuses" "$(rc_of "$r")" 2

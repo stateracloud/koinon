@@ -21,7 +21,7 @@
 # KOINON_CLAIM_HUMAN_CAP=N to turn it on.
 #
 # Usage:
-#   claim.sh next [--label L]       Ready/In Progress/In Review, agent-ok, current-milestone, unblocked
+#   claim.sh next [--label L]       Ready/In Progress/In Review, board field Agent=ok, current-milestone, unblocked
 #                                   issues with no held claim, open closing PR or other assignee
 #   claim.sh take <N>... [--lane L] claim the issue(s), all or nothing (several only for one PR that
 #                                   closes them all). Already yours in this lane: exit 0, no write
@@ -163,7 +163,7 @@ JQ_NEXT='def rank: ({"P0":0,"P1":1,"P2":2,"P3":3}[.] // 9);
   [.[].data.organization.projectV2.items.nodes[]
   | select(.content.number != null and .content.state == "OPEN" and (.content.repository.nameWithOwner | ascii_downcase) == ($repo | ascii_downcase))
   | select(.status.name // "" | IN("Ready", "In Progress", "In Review"))
-  | select([.content.labels.nodes[].name] | index("agent-ok"))
+  | select((.agent.name // "") == "ok")
   | select($ms == "" or .content.milestone.title == $ms)
   | select($label == "" or ([.content.labels.nodes[].name] | index($label)))
   | select(.content.number as $n | ($held | index($n) | not) and ($prs | index($n) | not))
@@ -366,6 +366,7 @@ cmd_next() {
         status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         priority:fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         lane:fieldValueByName(name:"Lane"){... on ProjectV2ItemFieldSingleSelectValue{name}}
+        agent:fieldValueByName(name:"Agent"){... on ProjectV2ItemFieldSingleSelectValue{name}}
         content{... on Issue{number title state createdAt repository{nameWithOwner} milestone{title}
           labels(first:50){nodes{name}} assignees(first:10){nodes{login}}}}}}}}}' |
     jq -s --arg repo "$REPO" --arg ms "$ms" --arg label "$label" --argjson held "$held" --argjson prs "$prs" \
@@ -415,7 +416,6 @@ take_one() {
   fi
   TAKE_NEW=1
   echo "claimed #$n as $holder"
-  jq -e '.labels | index("agent-ok")' <<<"$issue" >/dev/null || warn "#$n has no agent-ok label"
   assign "$n" "$human"
 }
 
