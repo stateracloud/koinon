@@ -59,9 +59,14 @@ test-web: ## Run web tests
 lint: lint-go lint-web lint-proto migrate-lint adr-lint audit-batch-lint ## Run all linters
 
 .PHONY: hooks
-hooks: ## Use the repository's git hooks (hack/githooks: gitleaks scans each push); run once per clone
-	git config core.hooksPath hack/githooks
-	@echo "hooks: core.hooksPath=hack/githooks (git push now runs gitleaks on what it sends)"
+hooks: ## Use the repository's git hooks (hack/githooks: gitleaks scans each push); run once per clone; keeps another core.hooksPath
+	@cur=$$(git config --get core.hooksPath || true); \
+	if [ -n "$$cur" ] && [ "$$cur" != hack/githooks ]; then \
+		echo "hooks: core.hooksPath is already '$$cur'; not changed. To use the repository's hooks: git config core.hooksPath hack/githooks"; \
+		exit 0; \
+	fi; \
+	git config core.hooksPath hack/githooks && \
+	echo "hooks: core.hooksPath=hack/githooks (git push now runs gitleaks on what it sends)"
 
 .PHONY: lint-go
 lint-go: ## Lint Go code (per-worktree lock and cache, #236)

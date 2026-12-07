@@ -81,36 +81,45 @@ release at least 3 days old, ADR 0079), run `hack/versions-check.sh`, and update
 These are the steps for a contribution. You need only git, `gh` and the tools in
 [Requirements](#requirements); no other script.
 
-1. Clone the repository (or your fork) once, and turn on its git hooks once per clone:
+1. Fork the repository and clone your fork once. `gh` sets the remote `origin` to your fork and
+   `upstream` to `stateracloud/koinon`. Then turn on the git hooks once per clone:
 
    ```sh
-   git clone https://github.com/stateracloud/koinon && cd koinon
+   gh repo fork stateracloud/koinon --clone && cd koinon
    make hooks      # core.hooksPath=hack/githooks: git push runs gitleaks on what it sends
    make web-deps   # web/node_modules: make generate and make lint need it
    ```
 
+   A maintainer with write access can clone `stateracloud/koinon` itself; then use `origin` where the
+   steps below say `upstream`.
+
 2. Make a branch for the change. A second change at the same time can go in its own worktree:
 
    ```sh
-   git switch -c fix/123-short-name origin/main
-   git worktree add ../koinon-feat-124 -b feat/124-other-name origin/main   # optional
+   git fetch upstream
+   git switch -c fix/123-short-name upstream/main
+   git worktree add ../koinon-feat-124 -b feat/124-other-name upstream/main   # optional
    ```
 
    A new worktree has no `web/node_modules`: run `make web-deps` in it before `make generate`.
 3. Commit with a sign-off (see [Developer Certificate of Origin](#developer-certificate-of-origin)):
    `git commit -s -m "fix(api): short summary"`.
 4. Run the checks of your change: `hack/preflight.sh` (or `make lint` and `make test`).
-5. Push and open the pull request. The pre-push hook scans the new commits with gitleaks:
+5. Push to your fork and open the pull request. The pre-push hook scans the new commits with gitleaks.
+   Fill in the template, with "Closes #123" and the "AI use" field: `--fill` and `--body` skip the
+   template, so do not use them.
 
    ```sh
    git push -u origin HEAD
-   gh pr create --fill    # then fill in the template, with "Closes #123"
+   gh pr create --repo stateracloud/koinon --template .github/pull_request_template.md   # or: gh pr create --web
    ```
 
    A draft pull request runs no CI: mark it ready (`gh pr ready`) when you want the checks.
 
-`make hooks` sets `core.hooksPath`, which replaces `.git/hooks` (a global `core.hooksPath` too). The
-pre-push hook calls a hook of the same name in `.git/hooks`, so a personal pre-push hook still runs. A
+`make hooks` sets `core.hooksPath`, which replaces `.git/hooks`. When `core.hooksPath` already has another
+value (for example a global one), `make hooks` keeps it, prints it and changes nothing; then run
+`git config core.hooksPath hack/githooks` yourself if you want the repository's hooks. The pre-push hook
+calls a hook of the same name in `.git/hooks`, so a personal pre-push hook still runs. A
 machine without gitleaks gets a warning and the push continues; CI scans every commit of a pull request.
 
 ## Common tasks
@@ -154,7 +163,8 @@ snapshot apt with retries, a licences stage and a non-root user.
   required reviewers: one approval from the `maintainers` team).
 - How maintainers merge, release and keep `main` protected: [MAINTAINING.md](MAINTAINING.md).
 - Before you start, comment on the issue that you work on it. A pull request names the issue it
-  closes with `Closes #N`. There is no updater bot: merge `main` into
+  closes with `Closes #N`. The advisory `claim` check names the holder when a maintainer's agent
+  already holds the issue. There is no updater bot: merge `main` into
   your branch only when GitHub reports a conflict (the merge queue tests the pull request on main's tip). For an `--admin` merge, merge
   `origin/main` and wait for green first.
 - ADR numbers are unique and contiguous (`hack/adr-lint.sh`): if yours collides, renumber it. An ADR that
