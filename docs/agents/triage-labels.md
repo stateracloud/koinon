@@ -40,7 +40,7 @@ has an issue type and no `type:` label (closed issues keep theirs; `type:refacto
 
 ## Board fields
 
-- **Status**: Backlog (new or not triaged), Ready (approved; a leaf is claimable), In Progress (a pull
+- **Status**: Backlog (new or not triaged), Ready (approved; a leaf or a Feature is pickable when its Agent field is `ok`), In Progress (a pull
   request with `Closes #N` is open; built-in workflow), In Review (the agent sets it when it marks the
   pull request ready for review), Done (closed or merged; built-in workflow).
 - **Stage** says when the work happens: `0 Runway`, `1 Foundations`, `2 Model path`, `3 MCP path`,

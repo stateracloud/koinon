@@ -60,16 +60,16 @@ What the repository did with the board on that date:
    | Epic | Epic | One release goal or one Track outcome | several weeks | no |
    | Feature | Feature | A capability that a user can see or use | one to five pull requests | no |
    | Leaf | Task, Bug, Chore, Spike | One pull request, one agent session | one pull request | yes |
-   _(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: an Epic stays "no". A Feature is picked
-   when its Agent field is `ok`, and one lane builds it end to end.)_
+   _(Changed 2026-12-07: an Epic stays "no". A Feature is picked when its Agent field is `ok`, and one lane builds it
+   end to end; see the amendment below.)_
 
    - A story is a Task that is written as a user story, with acceptance criteria in the body.
    - Refactor work is a Chore.
    - A Spike has a time box. Its output is a written finding or new issues, not shipped code.
    - A leaf can be the child of a Feature or an Epic, or it can have no parent.
    - An Epic or a Feature is never claimable. It does not carry `agent-ok`.
-     _(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: an Epic is never picked. A Feature or a
-     smaller item is picked when its board field Agent is `ok`. The label `agent-ok` is retired.)_
+     _(Changed 2026-12-07: an Epic is never picked. A Feature or a smaller item is picked when its board field Agent is
+     `ok`. The label `agent-ok` is retired; see the amendment below.)_
 2. **Hierarchy and blocking are native.** Sub-issues hold the hierarchy (Epic, then Feature, then leaf). Issue
    dependencies ("blocked by") hold blocking. Text such as "blocked by #N" in a body is not a link. The `type:`
    labels retire on open issues: an open issue has an issue type and no `type:` label. Closed issues keep their
@@ -80,8 +80,8 @@ What the repository did with the board on that date:
    project status change event with its actor. There is no other field or label for approval. An agent never sets
    Ready on an Epic or a Feature. A pull request never closes an Epic or a Feature with a closing keyword: they
    close when their children close. Thus the built-in workflow for linked pull requests does not move them.
-   _(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: this holds for an Epic only. The pull
-   request of the lane that builds a Feature closes the Feature with a closing keyword.)_
+   _(Changed 2026-12-07: this holds for an Epic only. The pull request of the lane that builds a Feature closes the
+   Feature with a closing keyword; see the amendment below.)_
 4. **An agent works on leaves under an approved parent.** An approved parent is an Epic or a Feature that has the
    approval mark of decision 3. Before an agent treats a parent as approved, it checks that the event exists and
    that its actor is a human, not a bot or a workflow. The Status alone is not the test. An approved parent stays
@@ -91,8 +91,8 @@ What the repository did with the board on that date:
    move an item to another milestone, re-parent an Epic or a Feature, archive items. A leaf without a parent is
    approved by a human, as before. This replaces the rule "only humans move items to Ready" of
    [0082](0082-work-claims-and-ready-queue.md) decision 4.
-   _(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: an agent may set the board fields of a
-   leaf, except Agent=`ok`. A human sets Agent=`ok`.)_
+   _(Changed 2026-12-07: an agent may set the board fields of a leaf, except Agent=`ok`. A human sets Agent=`ok`; see
+   the amendment below.)_
 5. **An agent writes two Status values.** It sets Ready on a leaf, under decision 4. It sets In Review on the issue
    when it marks the pull request of the issue ready for review. This amends
    [0104](0104-work-claims-reduced-to-the-lock.md) decision 5 ("no board Status writes").
@@ -110,8 +110,8 @@ What the repository did with the board on that date:
      - The docs and ADRs that it touches are updated.
      - The issue is closed with a closing keyword (`Closes #N`).
    - A Feature is done when all its children are closed and its acceptance criteria are shown to work.
-     _(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: a Feature that one lane builds is done
-     when that pull request merges, because its absorbed issues are already closed.)_
+     _(Changed 2026-12-07: a Feature that one lane builds is done when that pull request merges, because the issues that
+     the Feature took over in the consolidation are already closed; see the amendment below.)_
    - An Epic is done when all its children are closed and the human accepts the result.
 7. **Pull requests are not board items.** The issue is the unit of work. `hack/ship.sh` does not add a pull request
    to the board. A pull request links to its issue with `Closes #N`, and the board field Linked pull requests shows
@@ -205,18 +205,20 @@ None.
 
 The maintainer decided on 2026-12-07 that agent approval moves from the issue label `agent-ok` to the board field
 Agent. [0134](0134-retire-work-claims.md) (amendment of 2026-12-07) holds the pick rule and the reason. This
-amendment changes one line of decision 1 and states what the rest of this ADR means by approval.
+amendment changes decisions 1, 3, 4 and 6 and states what the rest of this ADR means by approval.
 
 1. **Who is picked.** An Epic is never picked. A Feature or a smaller item (Task, Bug, Chore, Spike) is picked when
-   its Agent field is `ok` and the rest of the pick rule of 0134 holds. Since 2026-11-30, every Feature item carries
-   a section "Feature scope (consolidated)". It says "One lane builds the whole feature end to end" (see for example
-   #24, #210 and #237). So one lane takes a Feature, and its pull request closes the Feature with a closing keyword.
-   A Feature is done when that pull request merges. The line "An Epic or a Feature is never claimable. It does not
-   carry `agent-ok`." no longer holds for a Feature. The maintainer decided this on 2026-12-07.
+   its Agent field is `ok` and the rest of the pick rule of 0134 holds. The Features that were consolidated on
+   2026-11-30 carry a section "Feature scope (consolidated 2026-11-30)". It says "One lane builds the whole feature
+   end to end" (see for example #24, #237 and #581). So one lane can take such a Feature, and its pull request
+   closes the Feature with a closing keyword. A Feature is done when that pull request merges. The line "An Epic or a
+   Feature is never claimable. It does not carry `agent-ok`." no longer holds for a Feature. The maintainer decided
+   this on 2026-12-07.
 2. **Two approvals stay apart.** Ready (decisions 3 and 4) approves the work: it says that the item is well
    specified. Agent=ok says that an agent lane may take the item. A human sets the Agent field. An agent never sets
    `ok` on an item. An empty Agent field and `human` mean that no agent lane takes the item.
-3. **The label is retired.** An open issue has no `agent-ok` label. This ADR has no other reference to the label.
+3. **The label is retired.** An open issue has no `agent-ok` label. A reference to the label in this ADR is
+   history; the markers above say what holds now.
    The sentence "There is no other field or label for approval" in decision 3 is about the approval of an Epic or a
    Feature to Ready; it is not about the pick.
 

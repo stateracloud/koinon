@@ -62,8 +62,8 @@ requests are not board items) do not depend on claims, so this ADR does not chan
    GitHub: the board Status In Progress, the assignee, and the open pull requests with `Closes #N`.
    When the coordinating session starts again, it reads that state from GitHub. There is no other
    store.
-   _(Changed by 0134, amendment of 2026-12-07 (below): the pick rule reads the board field Agent=ok, not the
-   label `agent-ok`.)_
+   _(Changed 2026-12-07: the pick rule reads the board field Agent=ok, not the label `agent-ok`; see the amendment
+   below.)_
 2. **Claims retire.** The claim refs, `hack/claim.sh`, `.github/workflows/claims.yml` and the `claim`
    check retire. The claim checks in `hack/wt.sh`, `hack/pr-merge.sh` and `hack/cmd/worktidy` retire
    with them. The existing refs stay as history. Nothing writes a new ref. The code goes in later pull
@@ -176,8 +176,8 @@ board (project 1 of `stateracloud`). This changes the pick rule of decision 1 on
    other assignee, in order of Priority, then age. An item with an empty Agent field or with Agent=`human` is never
    picked. All other parts of decision 1 stand.
 3. **The label is retired.** Every open issue that had the label `agent-ok` has Agent=`ok`. The label is deleted
-   after this change. Nothing reads it. A reference to `agent-ok` in an accepted ADR (0082, 0094, 0133 and 0137)
-   is history, and each has a marker that points here.
+   after this change. Nothing reads it. A reference to `agent-ok` in an accepted ADR is history.
+   0082, 0094 and 0137 each have a marker that points here; 0133 has its own amendment of the same date.
 4. **Outside contributions.** [0137](0137-outside-contributions.md) decision 3 says that the maintainer adds the
    label to the rewritten issue. It now says that the maintainer sets Agent=`ok` on that issue. The original issue
    of the outside author never gets Agent=`ok`.
