@@ -155,8 +155,8 @@ are in [0046](0046-adr-conventions.md).
 | [0130](0130-external-actor-kind.md) | The external actor kind: people without a Koinon account on the task timeline | Accepted (issue #1408; the maintainer accepted it on 2026-11-26) |
 | [0131](0131-sealed-columns-declared-by-owner.md) | Sealed columns are declared by their owner | Proposed (issue #700, 3D-1; the maintainer accepts it) |
 | [0132](0132-remove-agentgateway.md) | Remove agentgateway in v0.1 | Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove agentgateway in v0.1) |
-| [0133](0133-work-items-and-board-rules.md) | Work items and board rules | Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged) |
-| [0134](0134-retire-work-claims.md) | Retire work claims | Proposed |
+| [0133](0133-work-items-and-board-rules.md) | Work items and board rules | Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged); amended 2026-12-07 (below) |
+| [0134](0134-retire-work-claims.md) | Retire work claims | Proposed; amended 2026-12-07 (below) |
 | [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md) | GitHub workflow pull requests merge through the queue | Accepted (procoduck, 2026-12-07) |
 | [0136](0136-url-policy-refuses-non-global-addresses.md) | The URL policy refuses addresses that IANA marks not globally reachable | Proposed |
 | [0137](0137-outside-contributions.md) | Outside contributions | Accepted (procoduck, 2026-12-07) |

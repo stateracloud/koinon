@@ -36,10 +36,11 @@ any more, so step 7 is now a retirement list.
 
 ## 2. Labels
 
-`agent-ok` (a human judged the issue safe for an agent), `start-here` (Ready issues for the
+`start-here` (Ready issues for the
 contributor; `claim.sh next --label start-here`), `good first issue` and
 `help wanted` (GitHub's defaults). `unclaimed-ok` (decision 2), `claim:stale` (ADR 0104) and `needs-update` (the retired
-updater) are retired: delete the labels.
+updater) are retired: delete the labels. `agent-ok` is also retired: the board field Agent=`ok` replaces it
+([ADR 0134](../adr/0134-retire-work-claims.md), amendment of 2026-12-07).
 
 ## 3. Milestone
 

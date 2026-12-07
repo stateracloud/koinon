@@ -36,7 +36,7 @@ no heartbeat; it is held until a pull request that closes the issue merges, or y
 `hack/claim.sh` (gh and jq only). The holder is `<login>#<lane>`, so a restarted session keeps
 its claims; the default lane is `main`.
 
-1. `hack/claim.sh next` (or `next --label start-here`): Ready, `agent-ok`, current-milestone,
+1. `hack/claim.sh next` (or `next --label start-here`): Ready, board field Agent=`ok`, current-milestone,
    unblocked issues that nobody holds, by Priority then age. A human sets Ready on an Epic or a
    Feature; an agent may set Ready on a leaf under an approved parent ([ADR
    0133](../adr/0133-work-items-and-board-rules.md)). Never start an issue that is not listed unless

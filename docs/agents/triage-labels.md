@@ -7,15 +7,17 @@ strings Koinon uses, so the triage skill and `hack/claim.sh` share one vocabular
 | -------------------------- | -------------------- | -------------------------------------------------------------- |
 | `needs-triage`             | `needs-triage`       | A maintainer needs to evaluate this issue (board Status: Backlog) |
 | `needs-info`               | `needs-info`         | Waiting on the reporter for more information                   |
-| `ready-for-agent`          | `agent-ok`           | Fully specified; an agent may pick it up once it is Ready      |
+| `ready-for-agent`          | board field Agent=`ok` | Fully specified; an agent may pick it up once it is Ready (not a label) |
 | `ready-for-human`          | `human-only`         | Needs a human to drive it (a design decision, pairing, access) |
 | `wontfix`                  | `wontfix`            | Will not be actioned                                           |
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label
 string from this table.
 
-`agent-ok` alone does not make an issue pickable: `hack/claim.sh next` also needs the board Status
-**Ready**, a milestone, and no open blocker. A human sets Ready on an Epic or a Feature; an agent may
+The board field **Agent** (`ok` or `human`) replaces the label `agent-ok`, which is retired
+([ADR 0134](../adr/0134-retire-work-claims.md), amendment of 2026-12-07). Agent=`ok` alone does not make an
+issue pickable: dispatch also needs the board Status **Ready**, a milestone, and no open blocker. An empty
+Agent field and `human` are never picked. A human sets Ready on an Epic or a Feature; an agent may
 set Ready on a leaf under an approved parent
 ([ADR 0133](../adr/0133-work-items-and-board-rules.md)). `start-here` (a starter issue
 for a new contributor) is not a triage label. `good first
@@ -29,8 +31,8 @@ The GitHub issue type is the level of an issue
 has an issue type and no `type:` label (closed issues keep theirs; `type:refactor` became Chore).
 
 - **Epic**: one release goal or one Track outcome. **Feature**: a capability a user can see or use.
-  A human approves each one by setting it to Ready. Neither is claimable or carries `agent-ok`; their
-  child issues carry the work.
+  A human approves each one by setting it to Ready. An Epic is never picked. A Feature or a smaller item is picked when its
+  Agent field is `ok`.
 - **Leaf**: Task (a story is a Task written as a user story), Bug, Chore (also refactor work) or Spike
   (time-boxed; its output is a finding or new issues). One leaf is one pull request.
 - `area:docs` (was `documentation`), `area:harness` (was `area:flavors`).
@@ -49,6 +51,8 @@ has an issue type and no `type:` label (closed issues keep theirs; `type:refacto
   A Track is not a lane: a lane is a work session
   (`--lane L`).
 - **Priority**: `P0` to `P3`; it sets the order in `hack/claim.sh next`.
+- **Agent**: `ok` (an agent lane may take the item) or `human` (only the maintainer, or a session that the
+  maintainer supervises). Empty means `human`. Only a human sets it. It replaces the label `agent-ok`.
 
 `break-glass` is not a triage label: `hack/pr-merge.sh --break-glass` and
 `.github/workflows/route-guard.yml` put it on the issue for a main commit that the merge queue did not

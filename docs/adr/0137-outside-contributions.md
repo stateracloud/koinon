@@ -66,6 +66,9 @@ say that the filter is not a boundary.
    a duplicate of the new issue when the new issue is done. The maintainer reads the new issue and then adds the
    label `agent-ok` to it. The label `agent-ok` stays the gate (ADR 0134 decision 1 picks only issues that have
    it). The original issue never gets `agent-ok`. An agent never rewrites an issue and works on it in the same run.
+   _(Changed 2026-12-07 by [0134](0134-retire-work-claims.md) (amendment of 2026-12-07): the maintainer sets the board
+   field Agent to `ok` on the new issue, not the label. The original issue keeps Agent empty or `human`, and the
+   label `agent-ok` is retired.)_
 
 4. **Fork workflow runs need approval for all external contributors.** The repository setting (Settings, Actions,
    General, "Approval for running fork pull request workflows from contributors") is "Require approval for all

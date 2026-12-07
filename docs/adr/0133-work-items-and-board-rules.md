@@ -8,7 +8,7 @@ relates: ["0094", "0105"]
 ---
 # 0133. Work items and board rules
 
-- Status: Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged)
+- Status: Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged); amended 2026-12-07 (below)
 - Date: 2026-12-03
 - Area: engineering-process
 - Tags: github, roadmap, tooling
@@ -66,6 +66,8 @@ What the repository did with the board on that date:
    - A Spike has a time box. Its output is a written finding or new issues, not shipped code.
    - A leaf can be the child of a Feature or an Epic, or it can have no parent.
    - An Epic or a Feature is never claimable. It does not carry `agent-ok`.
+     _(Changed 2026-12-07: see the amendment below. An Epic is never picked. A Feature or a smaller item is picked
+     when its board field Agent is `ok`. The label `agent-ok` is retired.)_
 2. **Hierarchy and blocking are native.** Sub-issues hold the hierarchy (Epic, then Feature, then leaf). Issue
    dependencies ("blocked by") hold blocking. Text such as "blocked by #N" in a body is not a link. The `type:`
    labels retire on open issues: an open issue has an issue type and no `type:` label. Closed issues keep their
@@ -190,6 +192,23 @@ Full research pass, 2026-12-03, from vendor documentation:
 ## Open questions
 
 None.
+
+## Amendment 2026-12-07: the Agent field replaces the label `agent-ok`
+
+The maintainer decided on 2026-12-07 that agent approval moves from the issue label `agent-ok` to the board field
+Agent. [0134](0134-retire-work-claims.md) (amendment of 2026-12-07) holds the pick rule and the reason. This
+amendment changes one line of decision 1 and states what the rest of this ADR means by approval.
+
+1. **Who is picked.** An Epic is never picked. A Feature or a smaller item (Task, Bug, Chore, Spike) is picked when
+   its Agent field is `ok` and the rest of the pick rule of 0134 holds. Since 2026-11-30 a Feature is one item that
+   one lane builds end to end, so a Feature does not need to be a container of leaves to be picked. The line "An Epic
+   or a Feature is never claimable. It does not carry `agent-ok`." no longer holds for a Feature.
+2. **Two approvals stay apart.** Ready (decisions 3 and 4) approves the work: it says that the item is well
+   specified. Agent=ok says that an agent lane may take the item. A human sets the Agent field. An agent never sets
+   `ok` on an item. An empty Agent field and `human` mean that no agent lane takes the item.
+3. **The label is retired.** An open issue has no `agent-ok` label. This ADR has no other reference to the label.
+   The sentence "There is no other field or label for approval" in decision 3 is about the approval of an Epic or a
+   Feature to Ready; it is not about the pick.
 
 ## Upstream verification
 
