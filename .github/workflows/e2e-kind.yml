@@ -258,7 +258,7 @@ jobs:
       # No setup-node cache: its post step would save the store on any ref. The store is restored here and saved
       # only from main (save step at the end of the job), like the Go cache above.
       - name: Node and pnpm
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -602,7 +602,7 @@ jobs:
           package_json_file: web/package.json
 
       - name: Node and pnpm (browser sign-in)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         # No pnpm cache here: this job can check out inputs.commit, and a cache saved from it would reach the scope of main.
         with:
           node-version: 24

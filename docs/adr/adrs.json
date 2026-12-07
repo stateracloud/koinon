@@ -669,7 +669,9 @@
     "supersedes": [],
     "superseded_by": [],
     "relates": [],
-    "related_by": []
+    "related_by": [
+      "0137"
+    ]
   },
   {
     "number": "0027",
@@ -3069,7 +3071,8 @@
       "0109",
       "0111",
       "0133",
-      "0134"
+      "0134",
+      "0137"
     ]
   },
   {
@@ -3887,7 +3890,8 @@
       "0105"
     ],
     "related_by": [
-      "0134"
+      "0134",
+      "0137"
     ]
   },
   {
@@ -3916,7 +3920,9 @@
       "0105",
       "0133"
     ],
-    "related_by": []
+    "related_by": [
+      "0137"
+    ]
   },
   {
     "number": "0135",
@@ -3940,7 +3946,9 @@
     "relates": [
       "0111"
     ],
-    "related_by": []
+    "related_by": [
+      "0137"
+    ]
   },
   {
     "number": "0136",
@@ -3962,6 +3970,32 @@
     "supersedes": [],
     "superseded_by": [],
     "relates": [],
+    "related_by": []
+  },
+  {
+    "number": "0137",
+    "file": "0137-outside-contributions.md",
+    "title": "Outside contributions",
+    "status": "accepted",
+    "date": "2026-12-07",
+    "area": "engineering-process",
+    "tags": [
+      "governance",
+      "security",
+      "github",
+      "ci"
+    ],
+    "amends": [],
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [],
+    "relates": [
+      "0026",
+      "0105",
+      "0133",
+      "0134",
+      "0135"
+    ],
     "related_by": []
   }
 ]
