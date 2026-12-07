@@ -282,6 +282,7 @@ func FuzzSentKindMatchesSDK(f *testing.F) {
 		if s.invalid {
 			t.Fatalf("the self-check failed for a line the SDK accepts: %q", line)
 		}
+		// The oracle is the SDK's own type: the captured string, read back by sdk.ToolKind.
 		var got sdk.ToolKind
 		var set bool
 		if s.state == kindString {
@@ -289,7 +290,10 @@ func FuzzSentKindMatchesSDK(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, set = sdkKind(b)
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatalf("sdk.ToolKind does not read the captured string %q: %v", s.literal, err)
+			}
+			set = true
 		}
 		if got != want || set != wantSet {
 			t.Fatalf("captured kind %q (state %d) reads as (%q, %t); the SDK has (%q, %t): %q", s.literal, s.state, got, set, want, wantSet, line)
