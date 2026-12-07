@@ -356,7 +356,15 @@ var _ = Describe("CredentialScrub", func() {
 		Expect(err).NotTo(HaveOccurred())
 		expectNoLeak("the result", string(raw))
 		Expect(res.Content).To(HaveLen(5))
-		Expect(res.StructuredContent).To(HaveKeyWithValue("n", BeNumerically("==", 1)))
+		// The number survives the scrub as the JSON number 1. Its Go type is the SDK's choice (float64
+		// up to go-sdk v1.8.0, json.Number from v1.9.0), so the check reads the JSON form.
+		structured, err := json.Marshal(res.StructuredContent)
+		Expect(err).NotTo(HaveOccurred())
+		var n struct {
+			N json.RawMessage `json:"n"`
+		}
+		Expect(json.Unmarshal(structured, &n)).To(Succeed())
+		Expect(string(n.N)).To(Equal("1"))
 		Expect(res.Content[2].(*mcp.EmbeddedResource).Resource.Blob).To(Equal([]byte("hdr=[redacted:secret]")))
 	})
 
