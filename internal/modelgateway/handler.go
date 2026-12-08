@@ -128,13 +128,15 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if g.o.Actors != nil && !gateway.IsGatewayKey(token) {
 		// A Substrate guest: atenet-egress put the actor JWT here (issue #1489). No fallback to a key. The
 		// JWT never goes upstream: upstreamHeaders forwards no Authorization of the client.
-		agent, refusal := gateway.IdentifyActor(g.o.Actors, token)
+		agent, run, refusal := gateway.IdentifyActorRun(g.o.Actors, token)
 		if refusal != nil {
 			g.o.Logger.Info("refused a model request: actor token", "reason", refusal.Reason, "status", refusal.Status)
 			g.refuseActor(w, refusal)
 			return
 		}
-		if key, ok = snap.byAgent[agent]; !ok {
+		// The key, and so the run of the usage record, is fixed here: a request that is still in flight
+		// when its run ends is charged to that run (ADR 0073 decision 7).
+		if key, ok = snap.actorKey(agent, run); !ok {
 			g.refuse(w, http.StatusForbidden, "refused: the agent has no gateway key")
 			return
 		}
@@ -206,7 +208,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	c := &call{
 		g: g, start: g.o.Now(), agent: key.Agent, price: rt.price,
 		rec: gateway.UsageRecord{
-			RequestID: uuid.NewString(), KeyID: key.ID, Agent: key.Agent, Time: g.o.Now(),
+			RequestID: uuid.NewString(), KeyID: key.ID, Agent: key.Agent, Run: key.Run, Time: g.o.Now(),
 			Model: rt.m.Name, Format: format, Stream: stream, UpstreamKnown: true, Upstream: true,
 			MaxTokens: maxTokens, RequestBytes: int64(len(body)), ResponseBytes: -1,
 		},
