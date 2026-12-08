@@ -84,10 +84,12 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 		return v1, v2
 	}
 
-	It("refuses while no gateway key is active, and writes nothing", func(ctx SpecContext) {
+	It("refuses while no gateway recipient key is active, names the Job that activates one, and writes nothing", func(ctx SpecContext) {
 		org, user, _ := pgtest.NewOrg(ctx, pool)
 		seed(ctx, org, user)
-		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{})).To(MatchError(keyset.ErrNoActiveGatewayKey))
+		err := tool.SealMCP(ctx, keyset.SealMCPOptions{})
+		Expect(err).To(MatchError(keyset.ErrNoActiveGatewayKey))
+		Expect(err.Error()).To(ContainSubstring("run the gateway recipient key Job"))
 		v1, v2 := formats(ctx)
 		Expect([]int{v1, v2}).To(Equal([]int{1, 0}))
 	})

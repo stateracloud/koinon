@@ -22,8 +22,8 @@ import (
 // never a value.
 const ActionSealedV2 = "mcp_credential.sealed_v2"
 
-// ErrNoActiveGatewayKey means seal-mcp has no gateway key to seal to.
-var ErrNoActiveGatewayKey = errors.New("no gateway recipient key is active: run the gateway key Job (init, then activate) first")
+// ErrNoActiveGatewayKey means seal-mcp has no active gateway recipient key to seal to.
+var ErrNoActiveGatewayKey = errors.New("no gateway recipient key is active: run the gateway recipient key Job (init, then activate) first")
 
 // SealMCPOptions chooses what seal-mcp does.
 type SealMCPOptions struct {
