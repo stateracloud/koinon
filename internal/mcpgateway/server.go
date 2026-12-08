@@ -40,11 +40,19 @@ func (g *Gateway) snapOf(ctx context.Context) *snapshot {
 
 // Handler serves agents: the MCP endpoint, Streamable HTTP in the SDK's stateless mode. An agent
 // authenticates with its gateway key as a bearer token. Mount it at /mcp.
+//
+// The SDK's DNS rebinding check is off (DisableLocalhostProtection). That check refuses a request
+// that arrives on a loopback address with a Host header that names another host. It protects a
+// local server that has no authentication. This handler refuses every request without a gateway
+// key or an actor token before the SDK sees it, and a web page in a browser has neither. The check would
+// refuse only real agents that reach the gateway through a forwarder that connects on loopback:
+// Docker Desktop's host.docker.internal (the harness suite on macOS, #1720), or a proxy in the pod if
+// an operator adds one.
 func (g *Gateway) Handler() http.Handler {
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		agent, _ := r.Context().Value(agentKey{}).(gateway.AgentRef)
 		return g.serverFor(agent)
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		draining := g.drain
