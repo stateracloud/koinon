@@ -176,6 +176,38 @@ var _ = Describe("Failure modes", func() {
 		})
 	})
 
+	Describe("eventInterval", func() {
+		It("spaces the events of a stream and keeps their content", func(ctx SpecContext) {
+			_, plain := start(faulty(fakemodel.Faults{}))
+			resp := openAI(ctx, plain.URL, true)
+			DeferCleanup(resp.Body.Close)
+			want, err := readSSE(resp.Body)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(len(want)).To(BeNumerically(">=", 3))
+
+			const interval = 40 * time.Millisecond
+			_, ts := start(faulty(fakemodel.Faults{EventInterval: interval}))
+			t0 := time.Now()
+			resp = openAI(ctx, ts.URL, true)
+			DeferCleanup(resp.Body.Close)
+			got, err := readSSE(resp.Body)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(HaveLen(len(want)))
+			for i := range got {
+				Expect(got[i].name).To(Equal(want[i].name))
+			}
+			Expect(time.Since(t0)).To(BeNumerically(">=", time.Duration(len(want)-1)*interval), "each event after the first waits")
+		})
+
+		It("is parsed from YAML and must not be negative", func() {
+			s, err := fakemodel.ParseScript([]byte("model: m\nfaults: {eventInterval: 250ms}\nturns: [{text: hi}]\n"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.Faults.EventInterval).To(Equal(250 * time.Millisecond))
+			_, err = fakemodel.ParseScript([]byte("model: m\nfaults: {eventInterval: -1s}\nturns: [{text: hi}]\n"))
+			Expect(err).To(HaveOccurred())
+		})
+	})
+
 	Describe("stallMidStream", func() {
 		It("sends about half of the events and holds the stream open until the client leaves", func(ctx SpecContext) {
 			_, ts := start(faulty(fakemodel.Faults{StallMidStream: true}))
