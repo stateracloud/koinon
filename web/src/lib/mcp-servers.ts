@@ -214,6 +214,8 @@ export type ServerFormState = {
   caBundle: string
   /** Do not verify the server's certificate (like curl -k). https only; never with a CA certificate. */
   insecureSkipVerify: boolean
+  /** Show the server's tools that no admin reviewed to agents before the review (ADR 0125). Off by default. */
+  showUnreviewedTools: boolean
 }
 
 /** initialMode is the credential mode a stored credential's header and prefix correspond to. */
@@ -240,6 +242,7 @@ export function initialForm(s?: Server): ServerFormState {
     legs: s ? [...s.dataClass] : [...defaultLegs],
     caBundle: s?.caBundle ?? '',
     insecureSkipVerify: s?.insecureSkipVerify ?? false,
+    showUnreviewedTools: s?.showUnreviewedTools ?? false,
   }
 }
 
@@ -294,6 +297,7 @@ export type CreateServerInput = {
   credentialValue: string
   caBundle: string
   insecureSkipVerify: boolean
+  showUnreviewedTools: boolean
   class: { kind: string; dataClass: string[] }
 }
 
@@ -314,6 +318,7 @@ export function buildCreateRequest(f: ServerFormState): CreateServerInput {
     credentialValue: withSecret ? f.value : '',
     caBundle: f.caBundle.trim(),
     insecureSkipVerify: f.insecureSkipVerify,
+    showUnreviewedTools: f.showUnreviewedTools,
     class: { kind: f.kind, dataClass: [...f.legs] },
   }
 }
@@ -329,6 +334,8 @@ export type UpdateServerInput = {
   caBundle?: string
   /** Turn the certificate check off (true) or back on (false). */
   insecureSkipVerify?: boolean
+  /** Show tools that no admin reviewed before the review (true) or hide them until the review (false). */
+  showUnreviewedTools?: boolean
 }
 
 /** buildUpdateRequest sends only what changed; a stored secret stays unless a new one is typed or removal is asked for. */
@@ -338,6 +345,7 @@ export function buildUpdateRequest(s: Server, f: ServerFormState): UpdateServerI
   if (f.transport !== s.transport) out.transport = f.transport
   if (f.caBundle.trim() !== s.caBundle.trim()) out.caBundle = f.caBundle.trim()
   if (f.insecureSkipVerify !== s.insecureSkipVerify) out.insecureSkipVerify = f.insecureSkipVerify
+  if (f.showUnreviewedTools !== s.showUnreviewedTools) out.showUnreviewedTools = f.showUnreviewedTools
   if (f.removeCredential || f.mode === 'none') {
     if (hadCredential(s)) out.removeCredential = true
     return out

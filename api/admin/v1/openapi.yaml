@@ -1632,6 +1632,9 @@ components:
         insecureSkipVerify:
           type: boolean
           description: Present and true when the server's certificate is NOT verified (as curl -k). TLS is used, but the server's identity is not checked and its credential can be sent to an impostor. https only; never with caBundle.
+        showUnreviewedTools:
+          type: boolean
+          description: Present and true when agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. Absent while new tools are hidden until an admin reviews them.
         source: {$ref: "#/components/schemas/Source"}
         managedBySecret: {type: string}
         disabledReason: {type: string}
@@ -1898,6 +1901,9 @@ components:
         insecureSkipVerify:
           type: boolean
           description: Turns the certificate check off for this server (as curl -k). https only. Refused together with caBundle. Default false.
+        showUnreviewedTools:
+          type: boolean
+          description: Shows the server's tools that no admin reviewed to agents before the review (ADR 0125 decision 4). Default false, so a new tool is hidden until an admin reviews it.
         kind: {$ref: "#/components/schemas/McpServerKind"}
         dataClass: {$ref: "#/components/schemas/McpDataClass"}
     McpServerUpdate:
@@ -1917,6 +1923,9 @@ components:
         insecureSkipVerify:
           type: boolean
           description: Turns the certificate check off (true) or on (false). Leave out to keep it. https only; refused together with a caBundle.
+        showUnreviewedTools:
+          type: boolean
+          description: Shows tools that no admin reviewed before the review (true) or hides them until the review (false). Leave out to keep it.
     McpTool:
       type: object
       required: [serverId, name, description, readOnlyHint, tier, contentHash, descriptionOriginalLength, descriptionCapped, descriptionCleaned, present, firstSeenAt, lastSeenAt, sink]

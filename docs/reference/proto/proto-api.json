@@ -13670,6 +13670,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "insecure_skip_verify turns the certificate check off for this server (as curl -k). https only;\nrefused together with ca_bundle."
+            },
+            {
+              "name": "show_unreviewed_tools",
+              "number": 11,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "show_unreviewed_tools shows the server's tools that no admin reviewed to agents before the review\n(ADR 0125 decision 4). Default false: a new tool is hidden until an admin reviews it."
             }
           ]
         },
@@ -14164,6 +14173,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "unreviewed_tools_capped_at is set while the server is at the limit of tools that no admin reviewed\n(256, ADR 0125): the sync stores no new tool of it. Reviewing its tools (ReviewAllTools) makes room.\nUnset otherwise."
+            },
+            {
+              "name": "show_unreviewed_tools",
+              "number": 28,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised\ntext, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default."
             }
           ]
         },
@@ -14893,6 +14911,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "insecure_skip_verify turns the certificate check off (true) or on (false). Unset keeps it."
+            },
+            {
+              "name": "show_unreviewed_tools",
+              "number": 11,
+              "type": "bool",
+              "label": "optional",
+              "oneof": "",
+              "deprecated": false,
+              "description": "show_unreviewed_tools shows tools that no admin reviewed before the review (true) or hides them\nuntil the review (false). Unset keeps it."
             }
           ]
         },

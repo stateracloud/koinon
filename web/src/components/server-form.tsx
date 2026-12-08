@@ -174,6 +174,21 @@ export function ServerForm({ server, actions, onDone, onSaved }: ServerFormProps
         )}
       </div>
       <div className="grid gap-1.5">
+        <div className="flex items-center gap-2">
+          <input
+            id="server-show-unreviewed"
+            type="checkbox"
+            checked={f.showUnreviewedTools}
+            onChange={(e) => set({ showUnreviewedTools: e.target.checked })}
+            aria-describedby="server-show-unreviewed-help"
+          />
+          <Label htmlFor="server-show-unreviewed">Show new tools before review</Label>
+        </div>
+        <p id="server-show-unreviewed-help" className="text-muted-foreground text-xs">
+          Off: agents do not see a new tool of this server until an admin reviews it. On: agents see it at once, as cleaned text. Turn it on only for a server you trust. A tool whose text changed stays hidden until an admin reviews it.
+        </p>
+      </div>
+      <div className="grid gap-1.5">
         <Label htmlFor="server-transport">Transport</Label>
         <NativeSelect id="server-transport" value={f.transport} onChange={(e) => set({ transport: e.target.value })}>
           {transports.map((t) => (

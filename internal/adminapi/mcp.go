@@ -50,6 +50,10 @@ func toMcpServer(m mcpservers.Server) McpServer {
 		t := true
 		out.InsecureSkipVerify = &t
 	}
+	if m.ShowUnreviewedTools {
+		t := true
+		out.ShowUnreviewedTools = &t
+	}
 	out.DisabledReason, out.ManagedBySecret, out.HealthReason = str(m.DisabledReason), str(m.ManagedBySecret), str(m.HealthReason)
 	if m.Removed {
 		t := true
@@ -130,6 +134,7 @@ func (s *Server) CreateMcpServer(ctx context.Context, req CreateMcpServerRequest
 		Name: req.Body.Name, URL: req.Body.Url, CredentialHeader: deref(req.Body.CredentialHeader),
 		CredentialPrefix: deref(req.Body.CredentialPrefix), CredentialValue: deref(req.Body.CredentialValue),
 		CABundle: deref(req.Body.CaBundle), InsecureSkipVerify: req.Body.InsecureSkipVerify != nil && *req.Body.InsecureSkipVerify,
+		ShowUnreviewedTools: req.Body.ShowUnreviewedTools != nil && *req.Body.ShowUnreviewedTools,
 	}
 	if req.Body.Transport != nil {
 		in.Transport = string(*req.Body.Transport)
@@ -175,7 +180,7 @@ func (s *Server) UpdateMcpServer(ctx context.Context, req UpdateMcpServerRequest
 	}
 	p, actor := s.actor(ctx)
 	b := req.Body
-	patch := mcpservers.Patch{URL: b.Url, CABundle: b.CaBundle, InsecureSkipVerify: b.InsecureSkipVerify, RemoveCredential: b.RemoveCredential != nil && *b.RemoveCredential}
+	patch := mcpservers.Patch{URL: b.Url, CABundle: b.CaBundle, InsecureSkipVerify: b.InsecureSkipVerify, ShowUnreviewedTools: b.ShowUnreviewedTools, RemoveCredential: b.RemoveCredential != nil && *b.RemoveCredential}
 	if b.Transport != nil {
 		t := string(*b.Transport)
 		patch.Transport = &t
