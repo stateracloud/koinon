@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build load
+
+package koinongateway
+
+// The load suite of koinon-gateway, model path (issue 280, #1334). Same rules as load_test.go: the
+// build tag "load", the Ginkgo label "load", `make load-gateway`. The upstream is the fake model server
+// cmd/koinon-fakemodel with the load scripts of package loadtest, as a process of its own. The usage
+// records the gateway exports reach the State server of this process, which counts them per key.
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"sync"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/loadtest"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
+	"github.com/stateracloud/koinon/internal/gateway/usagewire"
+	"github.com/stateracloud/koinon/internal/modelformat"
+	"github.com/stateracloud/koinon/internal/money"
+)
+
+// The price of the load model and the cost of one call: 1000 input tokens at $3 and 100 output tokens
+// at $15 per million tokens = $0.003 + $0.0015.
+const (
+	loadInputPrice  = "3"
+	loadOutputPrice = "15"
+	loadCallCostUSD = 0.0045
+)
+
+// The budget limit: 3.5 calls. Within the bound, a key stops after ceil(3.5) = 4 calls plus the calls
+// in flight when the 4th one is charged.
+const (
+	budgetLimitUSD   = "0.01575"
+	budgetLimitCalls = 3.5
+)
+
+// usageCounter counts the usage records koinon-api receives, by key.
+type usageCounter struct {
+	mu   sync.Mutex
+	recs map[string]int64 // records with the load scripts' usage
+	odd  map[string]int64 // records with other usage
+}
+
+func (u *usageCounter) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != usagewire.LogsPath || r.Header.Get("Authorization") != "Bearer "+fakeStreamToken {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read", http.StatusBadRequest)
+			return
+		}
+		var req collogspb.ExportLogsServiceRequest
+		if err := proto.Unmarshal(b, &req); err != nil {
+			http.Error(w, "decode", http.StatusBadRequest)
+			return
+		}
+		recs, _, _ := usagewire.Decode(&req)
+		u.mu.Lock()
+		for _, rec := range recs {
+			if rec.InputTokens == loadtest.CallInputTokens && rec.OutputTokens == loadtest.CallOutputTokens {
+				u.recs[rec.KeyID]++
+			} else {
+				u.odd[rec.KeyID]++
+			}
+		}
+		u.mu.Unlock()
+	})
+}
+
+func (u *usageCounter) count(keyID string) (ok, odd int64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.recs[keyID], u.odd[keyID]
+}
+
+// budgetCase is one run of the budget scenario: callers calls at once, spread over the keys of agents
+// of one org, each key with the same limit (the ledger pushes an org's remainder to every key of the org).
+type budgetCase struct {
+	name    string
+	agents  int
+	callers int
+}
+
+func (b budgetCase) agent(i int) gateway.AgentRef {
+	return gateway.AgentRef{Org: "acme", Name: fmt.Sprintf("%s-%d", b.name, i)}
+}
+
+func (b budgetCase) keyID(i int) string { return fmt.Sprintf("%s-%d", b.name, i) }
+
+// The key is obviously fake, as the suite's other keys are.
+func (b budgetCase) key(i int) string { return fakeKey + "-" + b.keyID(i) }
+
+var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered, func() {
+	const driver = "koinon-gateway"
+	var (
+		fake    *loadtest.FakeModel
+		usage   *usageCounter
+		apiURL  string
+		tokenFn string
+		results []loadtest.Result
+		cases   []budgetCase
+	)
+	agent := gateway.AgentRef{Org: "acme", Name: "repo-helper"}
+
+	replica := func(shutdownDelay time.Duration) (base string, term func(), done <-chan error) {
+		cfg := loadConfig(apiURL, tokenFn)
+		// A model-only pod: the MCP drain minimum does not apply, and the drain is long enough for a stream.
+		cfg.modelPath, cfg.mcpPath, cfg.drain, cfg.shutdownDelay = true, false, 20*time.Second, shutdownDelay
+		term, done = startReplica(cfg)
+		return "http://" + cfg.listenAddr + "/v1", term, done
+	}
+
+	BeforeAll(func(ctx SpecContext) {
+		var err error
+		fake, err = loadtest.StartFakeModel(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(fake.Stop)
+
+		for _, n := range loadtest.Levels() {
+			cases = append(cases, budgetCase{name: fmt.Sprintf("agent-%d", n), agents: 1, callers: n})
+		}
+		// An org budget: the ledger pushes the org's remainder to each of its keys (ledger.AgentLimit).
+		cases = append(cases, budgetCase{name: "org-64", agents: 4, callers: 64})
+
+		price := &gateway.Price{Input: loadInputPrice, Output: loadOutputPrice}
+		var models []gateway.Model
+		for _, m := range []string{loadtest.ModelChat, loadtest.ModelStream, loadtest.ModelDrain, loadtest.ModelSlow} {
+			models = append(models, gateway.Model{Name: m, Format: modelformat.OpenAI, Price: price})
+		}
+		st := gateway.State{
+			Keys: []gateway.Key{{ID: "k1", Agent: agent, Hash: gateway.HashKey(fakeKey)}},
+			ModelState: gateway.ModelState{Providers: []gateway.Provider{{
+				Org: "acme", Name: "fake", Type: "custom", BaseURL: fake.BaseURL(), Models: models,
+			}}},
+		}
+		// No window: a window edge inside the run would reset the counter. The window plays no part in
+		// a run of seconds.
+		limit := gateway.USDLimit(money.MustParse(budgetLimitUSD), 0, "load-1")
+		for _, c := range cases {
+			for i := range c.agents {
+				st.Keys = append(st.Keys, gateway.Key{ID: c.keyID(i), Agent: c.agent(i), Hash: gateway.HashKey(c.key(i))})
+				st.SetLimit(c.agent(i), &limit)
+			}
+		}
+		u := staterev.Snapshot(st)
+		u.Revision = 1
+		usage = &usageCounter{recs: map[string]int64{}, odd: map[string]int64{}}
+		apiURL = stateAPI(&memStore{cur: u}, usage.handler()).URL
+		tokenFn = writeToken()
+	}, NodeTimeout(3*time.Minute))
+
+	AfterAll(func() { Expect(loadtest.Save(results)).To(Succeed()) })
+
+	It("serves sustained concurrent model calls", func(ctx SpecContext) {
+		base, _, _ := replica(time.Second)
+		ep := loadtest.ModelEndpoint{Driver: driver, BaseURL: base, Key: fakeKey}
+		for _, conc := range loadtest.Levels() {
+			res, err := ep.ChatCalls(ctx, conc, 2*time.Second, loadtest.Duration())
+			Expect(err).NotTo(HaveOccurred())
+			results = append(results, res)
+		}
+	}, SpecTimeout(30*time.Minute))
+
+	It("holds long streams open and forwards every event", func(ctx SpecContext) {
+		base, _, _ := replica(time.Second)
+		ep := loadtest.ModelEndpoint{Driver: driver, BaseURL: base, Key: fakeKey}
+		res, err := ep.Streams(ctx, 64, loadtest.Duration()+10*time.Second)
+		Expect(err).NotTo(HaveOccurred())
+		results = append(results, res)
+		Expect(res.Errors).To(BeZero(), "no stream fails")
+		Expect(res.Notes["eventsReceived"]).To(Equal(res.Notes["eventsExpected"]), "the gateway forwards every event of every stream")
+	}, SpecTimeout(10*time.Minute))
+
+	It("drains: serves for the shutdown delay after SIGTERM, lets streams in flight finish and exports their usage", func(ctx SpecContext) {
+		const shutdownDelay = 2 * time.Second
+		const termAt = 4 * time.Second
+		// The drain key has its own counter of records: the other specs use k1 too.
+		before, _ := usage.count("k1")
+		base, term, done := replica(shutdownDelay)
+		ep := loadtest.ModelEndpoint{Driver: driver, BaseURL: base, Key: fakeKey}
+		// Streams of about 2.75 s each, so many are in flight when the drain starts.
+		res, err := ep.Custom(ctx, loadtest.Spec{
+			Name: "drain after SIGTERM (stream 12x250ms)", Concurrency: 32, Duration: 10 * time.Second,
+			NewWorker: func(context.Context, int) (loadtest.Worker, error) {
+				return ep.NewModelWorker(loadtest.ModelCall{Model: loadtest.ModelDrain, Stream: true}), nil
+			},
+			DuringAfter: termAt,
+			During:      func(context.Context) error { term(); return nil },
+		})
+		Expect(err).NotTo(HaveOccurred())
+		results = append(results, res)
+		Eventually(done, 60*time.Second).Should(Receive(BeNil()), "run returns without an error")
+		Expect(res.Errors).To(BeNumerically(">", 0), "the replica refuses calls at the end of the run")
+		// The drain starts at termAt+shutdownDelay. A call that started before it and failed was cut,
+		// or refused while the gateway still had to serve. 100 ms covers the start of a call on loopback.
+		Expect(res.FirstError).To(BeNumerically(">=", termAt+shutdownDelay-100*time.Millisecond),
+			"no call that started before the drain fails")
+		// Every stream that finished, during the drain too, has its usage record at koinon-api: the
+		// exporter flushes after the listener closes. A lost record is a lost charge.
+		got, _ := usage.count("k1")
+		Expect(got-before).To(Equal(res.Calls), "one usage record per served call")
+	}, SpecTimeout(10*time.Minute))
+
+	It("stops a key near its budget: the overshoot stays within one response per call in flight", func(ctx SpecContext) {
+		base, _, _ := replica(time.Second)
+		for _, c := range cases {
+			served := make([]int64, c.agents) // successful calls per key of the case
+			var mu sync.Mutex
+			eps := make([]loadtest.ModelEndpoint, c.agents)
+			for i := range eps {
+				eps[i] = loadtest.ModelEndpoint{Driver: driver, BaseURL: base, Key: c.key(i)}
+			}
+			var other error
+			res, err := eps[0].Custom(ctx, loadtest.Spec{
+				Name: "budget " + c.name, Concurrency: c.callers, Duration: 3 * time.Second,
+				NewWorker: func(_ context.Context, w int) (loadtest.Worker, error) {
+					i := w % c.agents
+					return loadtest.Worker{Op: func(ctx context.Context) error {
+						_, err := eps[i].Do(ctx, loadtest.ModelCall{Model: loadtest.ModelSlow})
+						mu.Lock()
+						defer mu.Unlock()
+						switch {
+						case err == nil:
+							served[i]++
+						case !loadtest.IsBudgetRefusal(err) && other == nil:
+							other = err
+						}
+						return err
+					}}, nil
+				},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(other).NotTo(HaveOccurred(), "every failed call is a budget refusal")
+
+			// The bound (gateway.Limit, ADR 0097 decision 5): a key is refused once its counter reached
+			// the limit, and a call is charged when it ends. So a key serves the ceil(limit) calls that
+			// reach the limit, plus at most the calls of its other callers in flight at that moment.
+			var total, bound int64
+			for i := range c.agents {
+				callers := int64(c.callers / c.agents)
+				if i < c.callers%c.agents {
+					callers++
+				}
+				keyBound := int64(math.Ceil(budgetLimitCalls)) + callers - 1
+				Expect(served[i]).To(BeNumerically(">=", int64(math.Ceil(budgetLimitCalls))), "key %d spends its limit", i)
+				Expect(served[i]).To(BeNumerically("<=", keyBound), "key %d stays within the bound", i)
+				total += served[i]
+				bound += keyBound
+				// The spend the ledger sees: one usage record per served call, each at the call's cost.
+				Eventually(func() int64 { n, _ := usage.count(c.keyID(i)); return n }, 15*time.Second, 100*time.Millisecond).
+					Should(Equal(served[i]), "key %d: one usage record per served call", i)
+				_, odd := usage.count(c.keyID(i))
+				Expect(odd).To(BeZero(), "key %d: every record has the script's usage", i)
+			}
+			// The limit is one remainder: an agent's, or an org's that every key of the org got. The calls
+			// past the limit are those after the ceil(limit) calls that reach it.
+			res.Notes = map[string]float64{
+				"limitCalls": budgetLimitCalls, "limitUSD": budgetLimitCalls * loadCallCostUSD,
+				"servedCalls": float64(total), "boundCalls": float64(bound),
+				"overshootCalls": float64(total) - math.Ceil(budgetLimitCalls),
+				"spendUSD":       float64(total) * loadCallCostUSD,
+			}
+			results = append(results, res)
+		}
+	}, SpecTimeout(10*time.Minute))
+})

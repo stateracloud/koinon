@@ -67,6 +67,10 @@ type Faults struct {
 	// SplitWrites writes every SSE event of a stream in small flushed pieces (7 bytes), so that a
 	// reader sees each event cut at many points. It changes the bytes' timing, never their content.
 	SplitWrites bool `yaml:"splitWrites,omitempty"`
+	// EventInterval waits this long before each SSE event of a stream after the first, so a stream of
+	// n events lasts about (n-1) times it: a long streaming response for the gateway load suite
+	// (issue 280). It changes the timing, never the content. A non-streaming request is answered as usual.
+	EventInterval time.Duration `yaml:"eventInterval,omitempty"`
 	// Lockstep holds every request to this model after it is received until the test releases
 	// a response with [Server.Release]; [Server.Waiting] counts the held requests. It works only
 	// in-process: cmd/koinon-fakemodel has no release endpoint, so a script loaded by the binary
@@ -142,7 +146,7 @@ func (s Script) Validate() error {
 	if len(s.Turns) == 0 {
 		errs = append(errs, errors.New("at least one turn is required"))
 	}
-	if s.Faults.Unavailable < 0 || s.Faults.Delay < 0 || s.Faults.RateLimit < 0 || s.Faults.RetryAfter < 0 {
+	if s.Faults.Unavailable < 0 || s.Faults.Delay < 0 || s.Faults.RateLimit < 0 || s.Faults.RetryAfter < 0 || s.Faults.EventInterval < 0 {
 		errs = append(errs, errors.New("faults must not be negative"))
 	}
 	for i, t := range s.Turns {
