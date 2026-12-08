@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,9 +32,13 @@ type fakeGitHub struct {
 	versions map[string][]map[string]any // full package name -> versions
 	refuse   map[int64]bool              // DELETE answers the 5000-downloads refusal
 	broken   map[int64]bool              // DELETE answers HTTP 500
+	// relist replaces the versions of a package from its second list read on: a release that
+	// lands between the plan and the deletes.
+	relist map[string][]map[string]any
 
 	mu      sync.Mutex
 	deleted []string
+	reads   map[string]int // full package name -> reads of page 1
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +59,16 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/versions"):
 		name := strings.TrimSuffix(strings.TrimPrefix(path, "/orgs/acme/packages/container/"), "/versions")
 		name = strings.ReplaceAll(name, "%2F", "/")
-		paged(f.versions[name])
+		f.mu.Lock()
+		if page == 1 {
+			f.reads[name]++
+		}
+		if vs, ok := f.relist[name]; ok && f.reads[name] > 1 {
+			f.versions[name] = vs
+		}
+		all := f.versions[name]
+		f.mu.Unlock()
+		paged(all)
 	case r.Method == http.MethodDelete:
 		id, _ := strconv.ParseInt(path[strings.LastIndex(path, "/")+1:], 10, 64)
 		switch {
@@ -180,7 +194,10 @@ type world struct {
 }
 
 func newWorld() *world {
-	gh := &fakeGitHub{versions: map[string][]map[string]any{}, refuse: map[int64]bool{}, broken: map[int64]bool{}}
+	gh := &fakeGitHub{
+		versions: map[string][]map[string]any{}, refuse: map[int64]bool{}, broken: map[int64]bool{},
+		relist: map[string][]map[string]any{}, reads: map[string]int{},
+	}
 	for i := range perPage {
 		gh.packages = append(gh.packages, map[string]any{"name": fmt.Sprintf("other-%d", i), "repository": map[string]any{"full_name": "acme/other"}})
 	}
@@ -328,6 +345,55 @@ var _ = Describe("run against fake GitHub and registry servers", func() {
 		_, err := run(context.Background(), c, w.d)
 		Expect(err).To(MatchError(ContainSubstring("--package cannot go with --delete")))
 		Expect(w.gh.deleted).To(BeEmpty())
+	})
+
+	It("says in a dry run with --package that it did not read the chart pins", func() {
+		w := newWorld()
+		c := cfg
+		c.packages = []string{"sandbox"}
+		_, err := run(context.Background(), c, w.d)
+		Expect(err).NotTo(HaveOccurred())
+		out := w.out.String()
+		// Without the chart, the pinned digest 8 shows as delete.
+		Expect(line(out, "delete sandbox 8 ")).NotTo(BeEmpty())
+		Expect(out).To(HaveSuffix("dry run: 3 to delete, 10 kept; chart pins not read (--package); nothing deleted (use --delete)\n"))
+	})
+
+	It("with --delete, deletes nothing when a new version appears after the plan", func() {
+		w := newWorld()
+		// A release pushes a new index; its child could be an old untagged digest of the plan.
+		w.gh.relist["koinon/sandbox"] = append(slices.Clone(w.gh.versions["koinon/sandbox"]), ghVersion(60, 0, "0.1.1"))
+		c := cfg
+		c.delete = true
+		_, err := run(context.Background(), c, w.d)
+		Expect(err).To(MatchError(ContainSubstring("the package versions changed after the plan, nothing deleted")))
+		Expect(err).To(MatchError(ContainSubstring("new sandbox 60 " + dg(60) + " tags=0.1.1")))
+		Expect(w.gh.deleted).To(BeEmpty())
+	})
+
+	It("with --delete, deletes nothing when a planned delete gains a tag after the plan", func() {
+		w := newWorld()
+		vs := slices.Clone(w.gh.versions["koinon/sandbox"])
+		vs[1] = ghVersion(9, 200, "0.1.1") // version 9 is a planned delete
+		w.gh.relist["koinon/sandbox"] = vs
+		c := cfg
+		c.delete = true
+		_, err := run(context.Background(), c, w.d)
+		Expect(err).To(MatchError(ContainSubstring("changed sandbox 9 " + dg(9) + " tags= -> " + dg(9) + " tags=0.1.1")))
+		Expect(w.gh.deleted).To(BeEmpty())
+	})
+
+	It("with --delete, reads the lists again and deletes when nothing changed", func() {
+		w := newWorld()
+		c := cfg
+		c.delete = true
+		sum, err := run(context.Background(), c, w.d)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.gh.reads).To(HaveKeyWithValue("koinon/sandbox", 2))
+		Expect(w.gh.deleted).To(ConsistOf(
+			"/orgs/acme/packages/container/koinon%2Fsandbox/versions/9",
+			"/orgs/acme/packages/container/koinon%2Fsandbox/versions/11"))
+		Expect(sum).To(Equal(Summary{Delete: 2, Deleted: 2, Kept: 28}))
 	})
 
 	It("reads a version list that spans two pages", func() {

@@ -6,9 +6,11 @@
 // their subject field, and the cosign sha256-<hex>.sig/.att/.sbom tags), applies the rule, and
 // prints one line per version: delete or keep, with the reason.
 //
-// A dry run is the default. Only --delete deletes, and it reads every package (no --package). A public version with more than 5000
-// downloads cannot be deleted (GHCR refuses); the tool logs it and goes on. The last line counts
-// the deleted, refused, failed and kept versions.
+// A dry run is the default. Only --delete deletes, and it reads every package (no --package).
+// Before the first delete it reads the version lists again; a new version, a gone version or a
+// changed tag stops the run with nothing deleted (a release landed after the plan). A public
+// version with more than 5000 downloads cannot be deleted (GHCR refuses); the tool logs it and
+// goes on. The last line counts the deleted, refused, failed and kept versions.
 //
 // "A tag that main references" is read from the checkout: one `git grep -w -F` over the tree
 // of --main-ref (default origin/main) for the dev, probe and go tags. The tool never deletes when a read fails.
@@ -28,6 +30,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -132,16 +135,9 @@ func run(ctx context.Context, cfg config, d deps) (Summary, error) {
 			}
 		}
 	}
-	var versions []Version
-	for short, f := range full {
-		vs, err := d.gh.Versions(ctx, f)
-		if err != nil {
-			return Summary{}, err
-		}
-		for _, v := range vs {
-			v.Package = short
-			versions = append(versions, v)
-		}
+	versions, err := listVersions(ctx, d, full)
+	if err != nil {
+		return Summary{}, err
 	}
 	repoPath := func(short string) string { return strings.ToLower(owner + "/" + full[short]) }
 
@@ -190,8 +186,24 @@ func run(ctx context.Context, cfg config, d deps) (Summary, error) {
 			int(d.now.Sub(p.Created).Hours()/24), p.Reason)
 	}
 	if !cfg.delete {
-		say(d.out, "dry run: %d to delete, %d kept; nothing deleted (use --delete)\n", sum.Delete, sum.Kept)
+		note := ""
+		if _, ok := full[chartPackage]; !ok {
+			// Only --package can leave the chart out: a pinned digest can then show as delete.
+			note = "; chart pins not read (--package)"
+		}
+		say(d.out, "dry run: %d to delete, %d kept%s; nothing deleted (use --delete)\n", sum.Delete, sum.Kept, note)
 		return sum, nil
+	}
+	// A release that lands after the plan can tag a planned version, or push an index that names
+	// an old untagged child (a reproducible build gives the same digest). So read the lists again
+	// and stop on any change, a new version included, before the first delete.
+	again, err := listVersions(ctx, d, full)
+	if err != nil {
+		return sum, err
+	}
+	if diff := changedVersions(versions, again); len(diff) > 0 {
+		return sum, fmt.Errorf("the package versions changed after the plan, nothing deleted; run again: %s",
+			strings.Join(diff, "; "))
 	}
 	for _, p := range plan {
 		if !p.Delete {
@@ -211,6 +223,57 @@ func run(ctx context.Context, cfg config, d deps) (Summary, error) {
 	}
 	say(d.out, "deleted %d, refused %d, failed %d, kept %d\n", sum.Deleted, sum.Refused, sum.Failed, sum.Kept+sum.Refused+sum.Failed)
 	return sum, nil
+}
+
+// listVersions reads the versions of every package in full (short name -> full name).
+func listVersions(ctx context.Context, d deps, full map[string]string) ([]Version, error) {
+	var versions []Version
+	for short, f := range full {
+		vs, err := d.gh.Versions(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range vs {
+			v.Package = short
+			versions = append(versions, v)
+		}
+	}
+	return versions, nil
+}
+
+// changedVersions compares two reads of the version lists. It names each version that is new,
+// gone, or has another digest or other tags, in a fixed order.
+func changedVersions(before, after []Version) []string {
+	type key struct {
+		pkg string
+		id  int64
+	}
+	state := func(v Version) string {
+		tags := slices.Clone(v.Tags)
+		slices.Sort(tags)
+		return v.Digest + " tags=" + strings.Join(tags, ",")
+	}
+	was := map[key]string{}
+	for _, v := range before {
+		was[key{v.Package, v.ID}] = state(v)
+	}
+	var diff []string
+	for _, v := range after {
+		k := key{v.Package, v.ID}
+		old, ok := was[k]
+		switch {
+		case !ok:
+			diff = append(diff, fmt.Sprintf("new %s %d %s", v.Package, v.ID, state(v)))
+		case old != state(v):
+			diff = append(diff, fmt.Sprintf("changed %s %d %s -> %s", v.Package, v.ID, old, state(v)))
+		}
+		delete(was, k)
+	}
+	for k, old := range was {
+		diff = append(diff, fmt.Sprintf("gone %s %d %s", k.pkg, k.id, old))
+	}
+	slices.Sort(diff)
+	return diff
 }
 
 // readManifests reads the manifest of every version, a few at a time. Any failure, a 404
