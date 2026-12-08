@@ -32,6 +32,9 @@ type Declared struct {
 	CABundle string
 	// InsecureSkipVerify is the Secret's insecureSkipVerify key: the certificate is not verified.
 	InsecureSkipVerify bool
+	// ShowUnreviewedTools is the Secret's showUnreviewedTools key: agents see a tool that no admin
+	// reviewed before the review (ADR 0125 decision 4).
+	ShowUnreviewedTools bool
 	// Disabled is the Secret's disabled key. It is applied in the transaction of the upsert, so a new
 	// server declared disabled is never visible enabled (ADR 0110 decision 5).
 	Disabled bool
@@ -41,7 +44,7 @@ type Declared struct {
 // changed. A declared server wins a name collision: the UI server of the same name is disabled
 // until the declared one goes. A name declared by another Secret is an error.
 func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared) (changed bool, err error) {
-	in := Input{Name: d.Name, URL: d.URL, Transport: d.Transport, CredentialHeader: d.CredentialHeader, CredentialPrefix: d.CredentialPrefix, CredentialValue: d.CredentialValue, CABundle: d.CABundle, InsecureSkipVerify: d.InsecureSkipVerify}
+	in := Input{Name: d.Name, URL: d.URL, Transport: d.Transport, CredentialHeader: d.CredentialHeader, CredentialPrefix: d.CredentialPrefix, CredentialValue: d.CredentialValue, CABundle: d.CABundle, InsecureSkipVerify: d.InsecureSkipVerify, ShowUnreviewedTools: d.ShowUnreviewedTools}
 	normalize(&in)
 	if err := ValidateName(in.Name); err != nil {
 		return false, err
@@ -121,7 +124,7 @@ func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared
 			row, err = q.CreateMCPServer(ctx, store.CreateMCPServerParams{
 				OrgID: org, ID: id, Name: in.Name, Url: in.URL, Transport: store.McpTransport(in.Transport),
 				CredentialHeader: pgtype.Text{String: in.CredentialHeader, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
-				CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify,
+				CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify, ShowUnreviewedTools: in.ShowUnreviewedTools,
 				Source: store.ConfigSourceSecret, ManagedBySecret: pgtype.Text{String: d.SecretName, Valid: true},
 				DeclaredVersion: pgtype.Text{String: d.Version, Valid: true},
 			})
@@ -136,7 +139,8 @@ func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared
 			}
 			row, err = q.UpdateDeclaredMCPServer(ctx, store.UpdateDeclaredMCPServerParams{
 				OrgID: org, ID: id, Url: in.URL, Transport: store.McpTransport(in.Transport), CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify,
-				CredentialHeader: pgtype.Text{String: in.CredentialHeader, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
+				ShowUnreviewedTools: in.ShowUnreviewedTools,
+				CredentialHeader:    pgtype.Text{String: in.CredentialHeader, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
 				DeclaredVersion: pgtype.Text{String: d.Version, Valid: true},
 			})
 			if err != nil {

@@ -81,6 +81,11 @@ const (
 // only, and never with caBundle.
 const KeyInsecureSkipVerify = "insecureSkipVerify"
 
+// KeyShowUnreviewedTools is the optional key of an mcp-server Secret: "true" shows the server's tools
+// that no admin reviewed to agents, as sanitised text, before the review (ADR 0125 decision 4).
+// "false" or absent hides a new tool until an admin reviews it.
+const KeyShowUnreviewedTools = "showUnreviewedTools"
+
 // KeyDisabled is the optional key of all three Secret types: "true" switches the declared items off
 // (the outward switch, ADR 0110 decision 5), "false" or absent leaves the switch to the admin. The UI
 // cannot enable an item its Secret disables.
@@ -200,6 +205,13 @@ func ParseMCPServer(sec *corev1.Secret, version string) (mcpservers.Declared, er
 		d.InsecureSkipVerify = true
 	default:
 		errs = append(errs, fmt.Errorf("%s must be true or false", KeyInsecureSkipVerify))
+	}
+	switch get(KeyShowUnreviewedTools) {
+	case "", "false":
+	case "true":
+		d.ShowUnreviewedTools = true
+	default:
+		errs = append(errs, fmt.Errorf("%s must be true or false", KeyShowUnreviewedTools))
 	}
 	if scheme := get(KeyCredentialScheme); scheme != "" {
 		d.CredentialPrefix = scheme + " "

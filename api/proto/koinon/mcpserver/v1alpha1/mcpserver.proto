@@ -139,6 +139,9 @@ message Server {
   // (256, ADR 0125): the sync stores no new tool of it. Reviewing its tools (ReviewAllTools) makes room.
   // Unset otherwise.
   google.protobuf.Timestamp unreviewed_tools_capped_at = 27;
+  // show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised
+  // text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default.
+  bool show_unreviewed_tools = 28;
 }
 
 // ServerClass is what a server declares it exposes (ADR 0084 decision 8).
@@ -257,6 +260,9 @@ message CreateServerRequest {
   // insecure_skip_verify turns the certificate check off for this server (as curl -k). https only;
   // refused together with ca_bundle.
   bool insecure_skip_verify = 10;
+  // show_unreviewed_tools shows the server's tools that no admin reviewed to agents before the review
+  // (ADR 0125 decision 4). Default false: a new tool is hidden until an admin reviews it.
+  bool show_unreviewed_tools = 11;
 }
 
 message CreateServerResponse {
@@ -279,6 +285,9 @@ message UpdateServerRequest {
   optional string ca_bundle = 9;
   // insecure_skip_verify turns the certificate check off (true) or on (false). Unset keeps it.
   optional bool insecure_skip_verify = 10;
+  // show_unreviewed_tools shows tools that no admin reviewed before the review (true) or hides them
+  // until the review (false). Unset keeps it.
+  optional bool show_unreviewed_tools = 11;
 }
 
 message UpdateServerResponse {

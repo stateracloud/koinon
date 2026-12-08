@@ -321,6 +321,46 @@ var _ = Describe("Service", func() {
 			})
 		})
 
+		Describe(`"show new tools before review" (#1333, ADR 0125 decision 4)`, func() {
+			It("is off by default, set at create, turned on and off by an update, and each change is audited", func(ctx SpecContext) {
+				s, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "wiki", URL: "https://wiki.example.test/mcp"})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(s.ShowUnreviewedTools).To(BeFalse())
+				t, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "trusted", URL: "https://trusted.example.test/mcp", ShowUnreviewedTools: true})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(t.ShowUnreviewedTools).To(BeTrue())
+				Expect(events(ctx, "mcp_server.create")).To(ContainElement(WithTransform(func(e store.AuditEvent) string { return string(e.Summary) },
+					And(ContainSubstring(`"name": "trusted"`), ContainSubstring(`"showUnreviewedTools": true`)))))
+
+				calls := 0
+				svc.WithPreflight(func(context.Context, mcpservers.PreflightRequest) error { calls++; return nil })
+				on, off := true, false
+				s, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{ShowUnreviewedTools: &on})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(s.ShowUnreviewedTools).To(BeTrue())
+				Expect(calls).To(BeZero(), "the switch dials nothing")
+				got, err := svc.Get(ctx, org, s.ID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(got.ShowUnreviewedTools).To(BeTrue())
+				updates := events(ctx, "mcp_server.update")
+				Expect(updates).To(HaveLen(1))
+				var sum struct {
+					Before, After map[string]any
+				}
+				Expect(json.Unmarshal(updates[0].Summary, &sum)).To(Succeed())
+				Expect(sum.Before["showUnreviewedTools"]).To(BeFalse())
+				Expect(sum.After["showUnreviewedTools"]).To(BeTrue())
+
+				u := "https://wiki2.example.test/mcp"
+				s, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{URL: &u})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(s.ShowUnreviewedTools).To(BeTrue(), "a patch that leaves it out keeps it")
+				s, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{ShowUnreviewedTools: &off})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(s.ShowUnreviewedTools).To(BeFalse())
+			})
+		})
+
 		Describe("the CA bundle budgets (#278)", func() {
 			// A bundle of about 60 KiB: one certificate repeated, which is still PEM certificates only.
 			big := func() string {
@@ -647,6 +687,32 @@ var _ = Describe("Service", func() {
 			d.CredentialHeader, d.CredentialValue = "", ""
 			_, err = svc.ApplyDeclared(ctx, org, d)
 			Expect(err).To(MatchError(ContainSubstring("https")))
+		})
+		It("takes showUnreviewedTools from the Secret, audits each change, and goes back to off without the key (#1333)", func(ctx SpecContext) {
+			d := decl("s1", "uid/1", "wiki")
+			_, err := svc.ApplyDeclared(ctx, org, d)
+			Expect(err).NotTo(HaveOccurred())
+			list, _ := svc.List(ctx, org)
+			Expect(list[0].ShowUnreviewedTools).To(BeFalse(), "off by default")
+			d = decl("s1", "uid/2", "wiki")
+			d.ShowUnreviewedTools = true
+			_, err = svc.ApplyDeclared(ctx, org, d)
+			Expect(err).NotTo(HaveOccurred())
+			list, _ = svc.List(ctx, org)
+			Expect(list[0].ShowUnreviewedTools).To(BeTrue())
+			_, err = svc.ApplyDeclared(ctx, org, decl("s1", "uid/3", "wiki"))
+			Expect(err).NotTo(HaveOccurred())
+			list, _ = svc.List(ctx, org)
+			Expect(list[0].ShowUnreviewedTools).To(BeFalse(), "a Secret without the key hides new tools again")
+			var changes []string
+			for _, e := range events(ctx, "mcp_server.declare") {
+				var sum struct{ Before, After map[string]any }
+				Expect(json.Unmarshal(e.Summary, &sum)).To(Succeed())
+				if sum.Before != nil && sum.Before["showUnreviewedTools"] != sum.After["showUnreviewedTools"] {
+					changes = append(changes, fmt.Sprint(sum.Before["showUnreviewedTools"], "->", sum.After["showUnreviewedTools"]))
+				}
+			}
+			Expect(changes).To(ConsistOf("false->true", "true->false"))
 		})
 		It("keeps insecureSkipVerify of the Secret, refuses it with a caBundle or on http", func(ctx SpecContext) {
 			d := decl("s1", "uid/1", "wiki")

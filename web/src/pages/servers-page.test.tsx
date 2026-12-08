@@ -580,6 +580,23 @@ describe('Servers page', () => {
     expect((await serverPage('private')).getByText(/Only the CA given for this server is trusted/)).toBeInTheDocument()
   })
 
+  it('turns "show new tools before review" on in the edit form and shows it on the server page (#1333)', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit server docs' }))
+    const form = screen.getByRole('form', { name: 'Edit server docs' })
+    const box = within(form).getByLabelText('Show new tools before review')
+    expect(box).not.toBeChecked()
+    await userEvent.click(box)
+    await userEvent.click(within(form).getByRole('button', { name: 'Save server' }))
+    await waitFor(() => expect(calls.updates).toHaveLength(1))
+    expect(calls.updates[0].showUnreviewedTools).toBe(true)
+    expect(calls.updates[0].url).toBeUndefined()
+    cleanup()
+    const shown = create(ServerSchema, { id: 's-new', name: 'trusted', url: 'https://trusted.example/mcp', source: 'secret', showUnreviewedTools: true })
+    setup({ path: '/mcp-servers/s-new', extraServers: [shown] })
+    expect((await serverPage('trusted')).getByText('Shown to agents before review')).toBeInTheDocument()
+  })
+
   it('shows the OAuth refusal at the URL field and keeps the form', async () => {
     const msg = 'this server asks each user to sign in with OAuth, which Koinon does not support yet; use a server that takes a token'
     setup({ failCreate: msg, path: '/mcp-servers/new' })

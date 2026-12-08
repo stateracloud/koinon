@@ -9,14 +9,15 @@
 -- name: CreateMCPServer :one
 INSERT INTO mcp_servers (org_id, id, name, url, transport, credential_header, credential_prefix, credential,
                          source, managed_by_secret, declared_version, disabled_reason, created_by,
-                         kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, ca_bundle, insecure_skip_verify)
+                         kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, ca_bundle, insecure_skip_verify,
+                         show_unreviewed_tools)
 -- A NULL kind or leg is the column default (kind other, both legs: not yet classified).
 VALUES (@org_id, @id, @name, @url, @transport, sqlc.narg(credential_header), @credential_prefix, sqlc.narg(credential),
         @source, sqlc.narg(managed_by_secret), sqlc.narg(declared_version), sqlc.narg(disabled_reason), sqlc.narg(created_by),
         COALESCE(sqlc.narg(kind)::mcp_server_kind, 'other'),
         COALESCE(sqlc.narg(exposes_untrusted_input)::boolean, true),
         COALESCE(sqlc.narg(exposes_private_data)::boolean, true),
-        sqlc.narg(code_host_connection_id), @ca_bundle, @insecure_skip_verify)
+        sqlc.narg(code_host_connection_id), @ca_bundle, @insecure_skip_verify, @show_unreviewed_tools)
 RETURNING *;
 
 -- name: SetMCPServerDataClass :one
@@ -78,6 +79,7 @@ WHERE removed_at IS NULL AND id IS DISTINCT FROM sqlc.narg(except_id)::uuid;
 -- this a removed one.
 UPDATE mcp_servers
 SET url = @url, transport = @transport, ca_bundle = @ca_bundle, insecure_skip_verify = @insecure_skip_verify,
+    show_unreviewed_tools = @show_unreviewed_tools,
     credential_lost_at = CASE WHEN @set_credential::boolean THEN NULL ELSE credential_lost_at END,
     credential_header = CASE WHEN @set_credential_meta::boolean THEN sqlc.narg(credential_header) ELSE credential_header END,
     credential_prefix = CASE WHEN @set_credential_meta::boolean THEN @credential_prefix ELSE credential_prefix END,
@@ -97,7 +99,7 @@ RETURNING *;
 -- name: UpdateDeclaredMCPServer :one
 UPDATE mcp_servers
 SET url = @url, transport = @transport, ca_bundle = @ca_bundle, insecure_skip_verify = @insecure_skip_verify, credential_header = sqlc.narg(credential_header),
-    credential_prefix = @credential_prefix, credential = sqlc.narg(credential),
+    show_unreviewed_tools = @show_unreviewed_tools, credential_prefix = @credential_prefix, credential = sqlc.narg(credential),
     declared_version = @declared_version, removed_at = NULL, disabled_reason = NULL, credential_lost_at = NULL,
     -- A new URL is a different server: its data class goes back to the cautious default (kind other,
     -- both legs), so a class declared for the old endpoint cannot narrow the guard for the new one (ADR 0084).
