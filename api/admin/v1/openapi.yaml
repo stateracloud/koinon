@@ -2315,7 +2315,7 @@ components:
         gatewayRequests: {type: integer, format: int64, deprecated: true, description: "Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none."}
         gatewayUsd: {type: string, deprecated: true, description: "Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none."}
         gatewayComparedUsd: {type: string, deprecated: true, description: "Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none."}
-        flaggedRequests: {type: integer, format: int64, description: "Requests flagged for review (usage missing, an estimated output capped at the price's max_output, or an unusable price)."}
+        flaggedRequests: {type: integer, format: int64, description: "Requests flagged for review (usage missing or partial, an unusable price, or a provider bill that differs from Koinon's price by more than 1%)."}
         provisionalRequests: {type: integer, format: int64, description: "Requests whose provider bill is pending; their cost is Koinon's price of the usage the gateway logged until the provider reports."}
         reservedUsd: {type: string, description: "What the provisional requests hold back from the gateway keys' limits (their max_tokens bound minus the charge). Not a cost and not counted by budgets; released when they settle."}
     SpendReport:

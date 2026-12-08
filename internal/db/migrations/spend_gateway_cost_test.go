@@ -55,6 +55,12 @@ var _ = Describe("the gateway cost drop of the spend ledger", func() {
 				VALUES ($1, 'system', $2, 'k', 'm', 1, 1, 0.20, 0.30, true, false, $3::jsonb, true, now())`, org, id, estimate)
 			Expect(err).NotTo(HaveOccurred(), id)
 		}
+		// An entry that is not flagged stays unflagged, whatever reasons its estimate holds.
+		_, err = old.ExecContext(ctx, `INSERT INTO spend_entries (org_id, principal, request_id, key_id, model, input_tokens, output_tokens,
+			cost_usd, gateway_cost_usd, priced, estimated, estimate, cost_flagged, occurred_at)
+			VALUES ($1, 'system', 'unflagged', 'k', 'm', 1, 1, 0.20, 0.30, true, false, $2::jsonb, false, now())`,
+			org, `{"price_ref": "default@1#a", "usage_missing": true, `+diff+`}`)
+		Expect(err).NotTo(HaveOccurred())
 
 		_, err = provider.UpTo(ctx, version)
 		Expect(err).NotTo(HaveOccurred())
@@ -74,7 +80,7 @@ var _ = Describe("the gateway cost drop of the spend ledger", func() {
 		Expect(got).To(Equal(map[string]bool{
 			"only": false, "only-settled": false,
 			"usage-missing": true, "usage-partial": true, "price-error": true, "provider-diff": true, "settled-error": true,
-			"no-gateway-key": true,
+			"no-gateway-key": true, "unflagged": false,
 		}))
 	})
 })
