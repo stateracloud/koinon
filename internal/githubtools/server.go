@@ -21,8 +21,8 @@
 // anything the client sent. The server trusts that header and nothing else, so
 // it must only be reachable from the gateway: koinon-api serves it on its own
 // listener, which the chart's NetworkPolicy opens to the gateway pods only.
-// Which tools an agent sees is decided at the gateway (the CEL allowlist built
-// from its grants); the server checks the grant again for every call.
+// Which tools an agent sees is decided at the gateway (it lists and calls only
+// the tools of the agent's grants); the server checks the grant again for every call.
 //
 // # Readiness prompt
 //

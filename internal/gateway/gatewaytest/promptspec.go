@@ -17,7 +17,7 @@ import (
 // readyPromptSpec is the readiness prompt contract (gateway.ReadyPrompt, ADR 0052): every
 // authenticated key lists and gets the one prompt gateway.ReadyPromptExposed, with or without a
 // grant, and no other prompt. koinon-agentd waits for the command a harness makes from it, so a
-// driver that does not serve it fails every run (#1239). Both [Register] and [RegisterMCP] run it.
+// driver that does not serve it fails every run (#1239). [RegisterMCP] runs it.
 func readyPromptSpec(env Env) {
 	Describe(env.Name+": the readiness prompt (ADR 0052)", Ordered, func() {
 		var (

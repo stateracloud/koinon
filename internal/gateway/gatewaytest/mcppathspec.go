@@ -19,7 +19,7 @@ import (
 // RegisterMCP adds the MCP cases of the suite for env: the cases a gateway that serves only the MCP
 // path (koinon-gateway, ADR 0097 step 2) must pass, with no model path. Env.Start is given a Driver
 // that applies the MCP half of a State, and the leak guard in both forms ([Guard]): a gateway that runs
-// the guard in its process uses Guard.Local. These are the MCP cases of [Register] too.
+// the guard in its process uses Guard.Local. The model cases are in [RegisterModel].
 func RegisterMCP(env Env) {
 	mcpPathSpec(env)
 	mcpServersSpec(env)

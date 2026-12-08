@@ -199,8 +199,8 @@ type Config struct {
 	// credentials, a path, a query or a fragment.
 	EgressURL string
 	// MCPURL is the MCP URL harnesses get, as sandboxes reach it, for example
-	// http://koinon-mcp-gateway.koinon.svc:8080/mcp when koinon-gateway serves the agents' MCP path
-	// (gateway.mcp.driver=koinon, ADR 0097 decision 5). Empty: <GatewayURL>/mcp. It must not carry
+	// http://koinon-mcp-gateway.koinon.svc:8080/mcp, koinon-gateway's MCP listener (ADR 0097 decision 5).
+	// The chart always sets it. Empty: <GatewayURL>/mcp. It must not carry
 	// credentials. The model path stays <GatewayURL>/v1.
 	MCPURL string
 	// DefaultModel is the model of agents whose version names none, or "default", when set;

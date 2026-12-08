@@ -23,9 +23,8 @@
 #
 # It needs the kubectl wrapper that run.sh puts in $OUT/bin (pinned to the kind context), the Go driver that run.sh
 # builds ($OUT/bin/e2e.test), the KOINON_E2E_* variables that run.sh passes (the admin's password and the fake MCP
-# server's forward and CA), and nothing outside the kind cluster. The install must use gateway.mcp.driver=koinon (the
-# default). Run by run.sh when BACKUP_RESTORE=1 (the nightly run, and a dispatch that asks for it); by hand against a
-# cluster that run.sh left (KEEP=1): OUT=<run.sh's OUT> KOINON_E2E_...=<as run.sh sets them> test/e2e/backup-restore.sh
+# server's forward and CA), and nothing outside the kind cluster. Run by run.sh when BACKUP_RESTORE=1 (the nightly
+# run, and a dispatch that asks for it); by hand against a cluster that run.sh left (KEEP=1): OUT=<run.sh's OUT> KOINON_E2E_...=<as run.sh sets them> test/e2e/backup-restore.sh
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -110,14 +109,13 @@ blk backup-db
 blk verify-dump
 blk check-gateway-key
 [[ -s $work/koinon.dump && -s $work/koinon-kek-backup.yaml ]] || fail "a backup file is empty"
-# The gateway recipient key (gateway.mcp.driver=koinon only): its Secret is backed up next to the KEK, readable by
+# The gateway recipient key: its Secret is backed up next to the KEK, readable by
 # its owner only. Compared by a digest of the data, so no key reaches this log.
 GWKEY=koinon-gateway-recipient-key
 # shellcheck disable=SC2016 # a go-template: $k and $v are template variables, not shell ones
 gwdata='{{range $k, $v := .data}}{{$k}}={{$v}};{{end}}'
 gwdigest() { "${K[@]}" -n "$NS" get secret "$GWKEY" -o go-template="$gwdata" | sha256sum; }
-# The chart renders the key-admin ServiceAccount exactly when it expects the Secret (gateway.mcp.driver=koinon, the
-# default, with recipientKey.enabled). Then the Secret is required: a missing one fails here, it is not skipped.
+# The chart renders the key-admin ServiceAccount exactly when it expects the Secret (recipientKey.enabled). Then the Secret is required: a missing one fails here, it is not skipped.
 gwwant=0
 if "${K[@]}" -n "$NS" get serviceaccount koinon-gateway-key-admin >/dev/null 2>&1; then
   gwwant=1
@@ -251,7 +249,7 @@ while read -r d n; do
   ready=$("${K[@]}" -n "$NS" get "deploy/koinon-$d" -o jsonpath='{.status.readyReplicas}')
   [[ ${ready:-0} == "$n" ]] || fail "koinon-$d has ${ready:-0} ready replica(s) after the restore, stop noted $n"
 done <"$work/koinon-replicas.txt"
-grep -q '^mcp-gateway ' "$work/koinon-replicas.txt" || fail "stop noted no koinon-mcp-gateway: the drill needs gateway.mcp.driver=koinon"
+grep -q '^mcp-gateway ' "$work/koinon-replicas.txt" || fail "stop noted no koinon-mcp-gateway"
 # The migration role must still own its schema: this is what the next helm upgrade Job runs as.
 sql "SET ROLE koinon_migrate; CREATE TABLE public.e2e_migrate_probe (); DROP TABLE public.e2e_migrate_probe" >/dev/null
 # koinon-api is Ready only with the restored keys and a schema it can read (the start block waited).

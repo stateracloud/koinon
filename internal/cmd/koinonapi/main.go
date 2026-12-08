@@ -1143,7 +1143,7 @@ type migrateOptions struct {
 	// of warning. The chart passes it on an external database, where no hook will create the role
 	// later: the Job fails with the remedy rather than koinon-api logging a refused write forever.
 	requireWriter bool
-	// waitGateway makes --grants-only wait for the gateway group role too (gateway.mcp.driver=koinon).
+	// waitGateway makes --grants-only wait for the gateway group role too. The chart always sets it.
 	waitGateway bool
 	// requireMCPV2 refuses the migration while a stored MCP credential is still envelope v1.
 	requireMCPV2 bool
