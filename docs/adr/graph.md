@@ -8,6 +8,7 @@ The `relates` links are left out; `hack/adr graph --relates` draws them.
 ```mermaid
 flowchart LR
   n0002["0002: One namespace per org, mapped to one OpenShell workspace"]
+  n0003["0003: Postgres via a Go API is the source of truth"]
   n0004["0004: Human identity: generic OIDC with roles in Postgres"]
   n0005["0005: Agents act as themselves"]
   n0006["0006: Identity layers: per-agent ServiceAccount, no usable token in the sandbox"]
@@ -63,6 +64,7 @@ flowchart LR
   n0065["0065: Work model: A2A-shaped tasks, the inbox, and asking people and agents"]
   n0066["0066: Triggers and scheduling: DBOS on Koinon's Postgres, triggers on the agent version"]
   n0067["0067: The concierge: a setup and management assistant in koinon-api"]
+  n0069["0069: Models speak their family's native API format"]
   n0070["0070: Model metadata: a reviewed snapshot from models.dev and OpenRouter"]
   n0072["0072: The agent's model setting, #quot;run now#quot; for schedules, and the provider echo check"]
   n0073["0073: Agent passport: a verifiable identity for every agent call"]
@@ -279,8 +281,17 @@ flowchart LR
   n0127 --> n0130
   n0085 --> n0131
   n0096 --> n0131
+  n0003 --> n0132
+  n0014 --> n0132
+  n0036 --> n0132
   n0040 --> n0132
+  n0041 --> n0132
+  n0048 --> n0132
+  n0049 --> n0132
+  n0050 --> n0132
+  n0057 --> n0132
   n0058 --> n0132
+  n0069 --> n0132
   n0097 --> n0132
   n0082 --> n0133
   n0104 --> n0133

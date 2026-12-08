@@ -60,7 +60,9 @@
     ],
     "decides": "design.md#3",
     "amends": [],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [],
@@ -347,7 +349,8 @@
     "amends": [],
     "amended_by": [
       "0040",
-      "0057"
+      "0057",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -904,7 +907,8 @@
     "amended_by": [
       "0049",
       "0062",
-      "0065"
+      "0065",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1027,7 +1031,8 @@
       "0050",
       "0056",
       "0081",
-      "0097"
+      "0097",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1249,7 +1254,8 @@
       "0052",
       "0075",
       "0078",
-      "0119"
+      "0119",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [
@@ -1294,7 +1300,8 @@
       "0076",
       "0077",
       "0081",
-      "0097"
+      "0097",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1324,7 +1331,8 @@
     "amended_by": [
       "0056",
       "0081",
-      "0097"
+      "0097",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1538,7 +1546,8 @@
     "amended_by": [
       "0084",
       "0096",
-      "0097"
+      "0097",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [
@@ -1903,7 +1912,9 @@
       "prompt-caching"
     ],
     "amends": [],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -3856,8 +3867,17 @@
       "leak-guard"
     ],
     "amends": [
+      "0003",
+      "0014",
+      "0036",
       "0040",
+      "0041",
+      "0048",
+      "0049",
+      "0050",
+      "0057",
       "0058",
+      "0069",
       "0097"
     ],
     "amended_by": [],
