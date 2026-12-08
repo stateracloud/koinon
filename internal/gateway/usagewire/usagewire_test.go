@@ -29,6 +29,7 @@ func TestUsageWire(t *testing.T) {
 func record(id string) gateway.UsageRecord {
 	return gateway.UsageRecord{
 		RequestID: id, KeyID: "k1", Agent: gateway.AgentRef{Org: "acme", Name: "helper"},
+		Run:  "0197a5c4-1d2e-7f00-8a00-000000000001",
 		Time: time.Unix(1700000000, 0).UTC(), Model: "claude-test", Format: modelformat.Anthropic, Stream: true,
 		Status: 200, UpstreamKnown: true, Upstream: true,
 		InputTokens: 50, CacheReadTokens: 30, CacheWriteTokens: 20, InputKnown: true,

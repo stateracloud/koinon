@@ -48,6 +48,9 @@ func logRecord(r gateway.UsageRecord) *logspb.LogRecord {
 		str(LogFieldFormat, string(r.Format)),
 		boolean(LogFieldStream, r.Stream),
 	}
+	if r.Run != "" {
+		attrs = append(attrs, str(LogFieldRun, r.Run))
+	}
 	if r.Status > 0 {
 		attrs = append(attrs, integer(LogFieldStatus, r.Status))
 	}
