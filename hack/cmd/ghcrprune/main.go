@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Command ghcrprune applies the GHCR retention rule of ADR 0138 to the container packages of
+// this repository (issue 1627). It reads every package version from the GitHub REST packages API
+// and every manifest from the registry (the per-platform children of an index, the referrers by
+// their subject field, and the cosign sha256-<hex>.sig/.att/.sbom tags), applies the rule, and
+// prints one line per version: delete or keep, with the reason.
+//
+// A dry run is the default. Only --delete deletes. A public version with more than 5000
+// downloads cannot be deleted (GHCR refuses); the tool logs it and goes on. The last line counts
+// the deleted, refused, failed and kept versions.
+//
+// "A tag that main references" is read from the checkout: one `git grep -w -F` over the tree
+// of --main-ref for the dev, probe and go tags. The tool never deletes when a read fails.
+//
+//	ghcrprune [--repo OWNER/NAME] [--package NAME]... [--checkout DIR] [--main-ref REF] [--delete]
+//
+// The token comes from GITHUB_TOKEN or GH_TOKEN: read:packages for a dry run, delete:packages
+// to delete. Exit 0: done. 1: a read failed, or a delete failed for another reason than the
+// download count. 2: usage error.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/stateracloud/koinon/internal/project"
+)
+
+type config struct {
+	repo     string   // owner/name
+	packages []string // short package names; empty: every container package linked to repo
+	delete   bool
+	checkout string
+	mainRef  string
+	workers  int
+}
+
+// deps are the outside world of run: the two HTTP clients, the main-tags reader and the clock.
+type deps struct {
+	gh       *GitHub
+	reg      *Registry
+	mainTags func(ctx context.Context, tags []string) (map[string]bool, error)
+	now      time.Time
+	out, log io.Writer
+}
+
+// Summary counts the outcome of a run.
+type Summary struct{ Delete, Deleted, Refused, Failed, Kept int }
+
+type listFlag []string
+
+func (l *listFlag) String() string     { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
+
+func main() {
+	def := os.Getenv("GITHUB_REPOSITORY")
+	if def == "" {
+		def = strings.TrimPrefix(project.ModulePath, "github.com/")
+	}
+	var cfg config
+	var pkgs listFlag
+	flag.StringVar(&cfg.repo, "repo", def, "the repository OWNER/NAME whose packages to prune")
+	flag.Var(&pkgs, "package", "a package to prune, without the repository prefix (repeat; default: every package linked to the repository)")
+	flag.BoolVar(&cfg.delete, "delete", false, "delete the versions; without it the run is a dry run")
+	flag.StringVar(&cfg.checkout, "checkout", ".", "the checkout to read main's tag references from")
+	flag.StringVar(&cfg.mainRef, "main-ref", "HEAD", "the commit of main in the checkout")
+	flag.IntVar(&cfg.workers, "workers", 8, "parallel registry reads")
+	api := flag.String("api", "https://api.github.com", "the GitHub REST API base")
+	registry := flag.String("registry", "https://ghcr.io", "the registry base")
+	user := flag.Bool("user-owner", false, "the owner is a user account, not an org")
+	flag.Parse()
+	cfg.packages = pkgs
+	owner, _, ok := strings.Cut(cfg.repo, "/")
+	if !ok || owner == "" || flag.NArg() != 0 || cfg.workers < 1 {
+		say(os.Stderr, "%s\n", "usage: ghcrprune [--repo OWNER/NAME] [--package NAME]... [--checkout DIR] [--main-ref REF] [--delete]")
+		os.Exit(2)
+	}
+	token := os.Getenv("GITHUB_TOKEN")
+	if token == "" {
+		token = os.Getenv("GH_TOKEN")
+	}
+	client := &http.Client{Timeout: 60 * time.Second}
+	d := deps{
+		gh:  &GitHub{API: *api, Token: token, Owner: owner, User: *user, Client: client},
+		reg: &Registry{Base: *registry, User: "ghcrprune", Token: token, Client: client},
+		mainTags: func(ctx context.Context, tags []string) (map[string]bool, error) {
+			return MainTags(ctx, cfg.checkout, cfg.mainRef, tags)
+		},
+		now: time.Now(),
+		out: os.Stdout,
+		log: os.Stderr,
+	}
+	sum, err := run(context.Background(), cfg, d)
+	if err != nil {
+		say(os.Stderr, "ghcrprune: %v\n", err)
+		os.Exit(1)
+	}
+	if sum.Failed > 0 {
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, cfg config, d deps) (Summary, error) {
+	owner, name, _ := strings.Cut(cfg.repo, "/")
+	prefix := name + "/"
+	full := map[string]string{} // short package name -> full package name
+	if len(cfg.packages) > 0 {
+		for _, p := range cfg.packages {
+			full[p] = prefix + p
+		}
+	} else {
+		all, err := d.gh.Packages(ctx)
+		if err != nil {
+			return Summary{}, err
+		}
+		for _, p := range all {
+			if strings.EqualFold(p.Repo, cfg.repo) {
+				full[strings.TrimPrefix(p.Name, prefix)] = p.Name
+			}
+		}
+	}
+	var versions []Version
+	for short, f := range full {
+		vs, err := d.gh.Versions(ctx, f)
+		if err != nil {
+			return Summary{}, err
+		}
+		for _, v := range vs {
+			v.Package = short
+			versions = append(versions, v)
+		}
+	}
+	repoPath := func(short string) string { return strings.ToLower(owner + "/" + full[short]) }
+
+	manifests, err := readManifests(ctx, d, versions, repoPath, cfg.workers)
+	if err != nil {
+		return Summary{}, err
+	}
+	pinned := map[string]bool{}
+	var devTags []string
+	for _, v := range versions {
+		if v.Package == chartPackage && firstTag(v.Tags, ReleaseTag) != "" {
+			pins, err := d.reg.ChartPins(ctx, repoPath(v.Package), v.Digest)
+			if err != nil {
+				return Summary{}, err
+			}
+			for _, p := range pins {
+				pinned[p] = true
+			}
+		}
+		for _, t := range v.Tags {
+			if DevTag(t) {
+				devTags = append(devTags, t)
+			}
+		}
+	}
+	mainTags, err := d.mainTags(ctx, devTags)
+	if err != nil {
+		return Summary{}, err
+	}
+
+	plan := Plan(Input{Now: d.now, Versions: versions, Manifests: manifests, Pinned: pinned, MainTags: mainTags})
+	var sum Summary
+	for _, p := range plan {
+		verb := "keep"
+		if p.Delete {
+			verb = "delete"
+			sum.Delete++
+		} else {
+			sum.Kept++
+		}
+		tags := strings.Join(p.Tags, ",")
+		if tags == "" {
+			tags = "-"
+		}
+		say(d.out, "%-6s %s %d %s tags=%s age=%dd: %s\n", verb, p.Package, p.ID, p.Digest, tags,
+			int(d.now.Sub(p.Created).Hours()/24), p.Reason)
+	}
+	if !cfg.delete {
+		say(d.out, "dry run: %d to delete, %d kept; nothing deleted (use --delete)\n", sum.Delete, sum.Kept)
+		return sum, nil
+	}
+	for _, p := range plan {
+		if !p.Delete {
+			continue
+		}
+		err := d.gh.Delete(ctx, full[p.Package], p.ID)
+		switch {
+		case err == nil:
+			sum.Deleted++
+		case errors.Is(err, ErrRefused):
+			sum.Refused++
+			say(d.log, "refused: %s %d %s: %v\n", p.Package, p.ID, p.Digest, err)
+		default:
+			sum.Failed++
+			say(d.log, "failed: %s %d %s: %v\n", p.Package, p.ID, p.Digest, err)
+		}
+	}
+	say(d.out, "deleted %d, refused %d, failed %d, kept %d\n", sum.Deleted, sum.Refused, sum.Failed, sum.Kept+sum.Refused+sum.Failed)
+	return sum, nil
+}
+
+// readManifests reads the manifest of every version, a few at a time. A version whose manifest
+// is gone (404) has no edges; any other failure stops the run, because a missing edge could
+// delete a kept child.
+func readManifests(ctx context.Context, d deps, versions []Version, repoPath func(string) string, workers int) (map[Key]Manifest, error) {
+	out := map[Key]Manifest{}
+	var mu sync.Mutex
+	var first error
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for _, v := range versions {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(v Version) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			m, err := d.reg.Manifest(ctx, repoPath(v.Package), v.Digest)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case errors.Is(err, errNotFound):
+				say(d.log, "warning: %s %s: manifest not in the registry\n", v.Package, v.Digest)
+			case err != nil:
+				if first == nil {
+					first = err
+				}
+			default:
+				out[Key{v.Package, v.Digest}] = m
+			}
+		}(v)
+	}
+	wg.Wait()
+	return out, first
+}
+
+// say writes one formatted line; a failed write of the report has nowhere else to go.
+func say(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
