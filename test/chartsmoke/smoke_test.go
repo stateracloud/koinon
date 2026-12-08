@@ -746,15 +746,13 @@ func describeMode(name, valuesFile string) {
 			Expect(time.Duration(*ps.TerminationGracePeriodSeconds) * time.Second).To(BeNumerically(">=", drain+30*time.Second))
 		}, SpecTimeout(3*time.Minute))
 
-		// koinon-gateway (the MCP path, gateway.mcp.driver=koinon). The Docker network has no Service DNS,
+		// koinon-gateway (the MCP path). The Docker network has no Service DNS,
 		// so it cannot reach koinon-api's State stream and must stay unready unless held (issue #1358): that keeps a rollout
 		// from taking old pods away before a new pod can serve. It must still run, answer its liveness
 		// probe and serve /metrics, with the args, the mounts and the environment the chart gives it.
 		It("starts koinon-mcp-gateway, alive; ready only when held, without a config", func(ctx SpecContext) {
 			d := r.deployment("koinon-mcp-gateway")
-			if d == nil {
-				Skip("gateway.mcp.driver is not koinon in this values file")
-			}
+			Expect(d).NotTo(BeNil(), "the chart always renders koinon-mcp-gateway")
 			Expect(d.Spec.Replicas).NotTo(BeNil())
 			Expect(*d.Spec.Replicas).To(BeNumerically(">=", 2), "the MCP gateway runs two replicas at least")
 			ps := d.Spec.Template.Spec

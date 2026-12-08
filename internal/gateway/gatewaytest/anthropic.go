@@ -408,7 +408,7 @@ func anthropicSpec(env Env) {
 			// What the gateway and the HTTP stack add themselves.
 			for _, h := range []string{
 				"Host", "Authorization", "Anthropic-Version", "Anthropic-Workspace-Id", "Anthropic-Beta",
-				gateway.OrgHeader, "Traceparent", "Tracestate", "Content-Length", "Accept-Encoding", "Connection", "Transfer-Encoding",
+				"Traceparent", "Tracestate", "Content-Length", "Accept-Encoding", "Connection", "Transfer-Encoding",
 			} {
 				allowed[http.CanonicalHeaderKey(h)] = true
 			}

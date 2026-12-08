@@ -149,7 +149,7 @@ var (
 	dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
-// Validate reports whether a is safe to embed in gateway config and CEL.
+// Validate reports whether a is a valid agent ref: the org is an org slug and the name a DNS label.
 func (a AgentRef) Validate() error {
 	if !orgSlug.MatchString(a.Org) {
 		return fmt.Errorf("gateway: invalid agent ref %q: org must be an org slug (%s)", a.String(), OrgSlugPattern)
@@ -181,12 +181,6 @@ func AgentFromHeader(h http.Header) (AgentRef, error) {
 	}
 	return ParseAgentRef(v[0])
 }
-
-// OrgHeader is the request header the gateway sets on every LLM request from the
-// authenticated key's org. Drivers render model entries that match on it, so an org's
-// plain model name resolves to that org's model only. Clients cannot choose it: the
-// gateway overwrites whatever they send.
-const OrgHeader = "x-koinon-org"
 
 // AgentHeader is the request header the gateway sets on the MCP requests it forwards: the
 // authenticated key's agent (AgentRef.String). Koinon's MCP path (ADR 0097 decision 5) sets it on
@@ -341,8 +335,8 @@ func USDLimit(amount money.USD, window time.Duration, generation string) Limit {
 	return Limit{Unit: USD, Amount: amount.Floor(BudgetFractionDigits), Window: window, Generation: generation}
 }
 
-// Validate reports why the gateway cannot take the limit, or nil. A limit that fails it is
-// quarantined with its key by drivers that can (standalone: one bad limit must not freeze the file).
+// Validate reports why the gateway cannot take the limit, or nil. The reconciler publishes no key and
+// no limit for an agent whose limit fails it (State.WithoutInvalidLimits), so only that agent fails.
 // AppliedWindow is the window a gateway applies: the gateway takes whole seconds at the smallest, so a
 // positive window below that rounds up to the next second and 0 stays "no window". Rendering and the
 // State snapshot (internal/gateway/staterev) both use it, so what is stored is what is applied.
@@ -1083,8 +1077,9 @@ type UsageRecord struct {
 	// ResponseID is the provider's response ID (an OpenRouter generation ID), empty when none.
 	ResponseID string
 
-	// CostUSD is the gateway's own cost as a decimal string, empty when the driver has none or
-	// could not price the request. It is compared with Koinon's own computation, never charged.
+	// CostUSD is the gateway's own cost as a decimal string, empty when the gateway has none or
+	// could not price the request (koinon-gateway sets none). It is compared with Koinon's own
+	// computation, never charged.
 	CostUSD string
 
 	// Cut is set by the ledger, never by a driver: a response with output usage that was cut

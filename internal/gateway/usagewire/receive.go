@@ -33,7 +33,9 @@ const (
 	attrRequestModel = "gen_ai.request.model"
 	attrInputTokens  = "gen_ai.usage.input_tokens"  //nolint:gosec // attribute name, not a credential
 	attrOutputTokens = "gen_ai.usage.output_tokens" //nolint:gosec // attribute name, not a credential
-	attrCostTotal    = "agw.ai.usage.cost.total"
+	// attrCostTotal keeps its name for compatibility with gateways already deployed: the attribute
+	// name is kept on the wire.
+	attrCostTotal = "agw.ai.usage.cost.total"
 )
 
 // gatewayStatuses are the statuses a gateway sets itself, before it calls the provider (bad or
