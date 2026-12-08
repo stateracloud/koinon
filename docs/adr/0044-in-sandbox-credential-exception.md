@@ -8,6 +8,7 @@ amends: ["0006", "0013", "0015"]
 # 0044. In-sandbox credentials as a gated exception
 
 - Status: Accepted; amended 2026-11-11 (below) and by [0114](0114-model-credentials-by-type.md)
+- Amended by: [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-21
 - Area: security-audit
 - Tags: credentials, security, egress

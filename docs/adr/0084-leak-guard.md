@@ -12,7 +12,7 @@ relates: ["0020", "0023", "0040", "0051"]
 - Date: 2026-10-31
 - Area: security-audit
 - Tags: leak-guard, egress, mcp, security
-- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 1, in step 2: the guard is called from Koinon's MCP path, not through ExtMcp)
+- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 1, in step 2: the guard is called from Koinon's MCP path, not through ExtMcp), [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
 - Amends: [0042](0042-ask-tier-park-and-execute.md) (a leak becomes an approval), [0057](0057-mcp-servers.md) (servers declare a data class and kind; every org route carries the guard)
 - Relates to: [0051](0051-session-home-generations.md) (home generations), [0040](0040-agentgateway-model-and-mcp-gateway.md), [0023](0023-observability-and-audit.md), [0020](0020-agent-builder-and-templates.md)
 - Issue: old issue 347, part of #51; implemented by old issue 348, old issue 349, old issue 350, old issue 351 and #70

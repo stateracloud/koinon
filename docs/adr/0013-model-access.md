@@ -11,7 +11,7 @@ decides: design.md#13
 - Date: 2026-10-21
 - Area: models-spend
 - Tags: models, gateway, budgets, spend-ledger, credentials
-- Amended by: [0097](0097-koinon-owned-gateway.md) (the "Our own Go proxy" alternative)
+- Amended by: [0097](0097-koinon-owned-gateway.md) (the "Our own Go proxy" alternative), [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
 - Decision: [design.md#13](../design.md)
 
 ## Context

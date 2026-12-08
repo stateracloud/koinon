@@ -9,6 +9,7 @@ relates: ["0041", "0049", "0050", "0056", "0059", "0065", "0072", "0073"]
 # 0074. Run traces: a Koinon trace router to each org's OTLP backend
 
 - Status: Accepted; option C (decision 11 step 1) ships in v0.1.0-rc.9; amended 2026-10-30, 2026-10-31 and 2026-11-11 (below); platform destination and ceiling audit moved by [0100](0100-install-audit-chain.md) (note of 2026-11-07 below)
+- Amended by: [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-28
 - Area: work-model
 - Tags: tracing, runs, gateway, audit
