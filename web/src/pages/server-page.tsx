@@ -135,6 +135,9 @@ function ServerContent() {
       <QueryError error={failed ?? undefined} />
       {editing && (
         <ServerForm
+          // The form is seeded once. A switch that changes under it (another admin, a Secret) starts it over, or a save of
+          // another field would send the stale switch back (#1333).
+          key={`${s.id}/${String(s.showUnreviewedTools)}`}
           server={s}
           actions={actions}
           onDone={() => setEditing(false)}
