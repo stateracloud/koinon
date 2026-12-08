@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"regexp"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -192,9 +193,12 @@ var _ = Describe("Failure modes", func() {
 			DeferCleanup(resp.Body.Close)
 			got, err := readSSE(resp.Body)
 			Expect(err).NotTo(HaveOccurred())
+			// The events are those of the plain stream: the same data, but for the response id and time.
+			perResponse := regexp.MustCompile(`"(id|created)":("[^"]*"|[0-9]+)`)
 			Expect(got).To(HaveLen(len(want)))
 			for i := range got {
 				Expect(got[i].name).To(Equal(want[i].name))
+				Expect(perResponse.ReplaceAllString(got[i].data, "")).To(Equal(perResponse.ReplaceAllString(want[i].data, "")), "event %d", i)
 			}
 			Expect(time.Since(t0)).To(BeNumerically(">=", time.Duration(len(want)-1)*interval), "each event after the first waits")
 		})

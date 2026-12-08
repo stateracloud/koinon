@@ -120,6 +120,17 @@ var _ = Describe("ModelEndpoint.Do", func() {
 		Expect(err).To(HaveOccurred())
 	})
 
+	It("fails a stream that has its usage and ends cleanly without [DONE]", func(ctx SpecContext) {
+		noDone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n" +
+				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n"))
+		}))
+		DeferCleanup(noDone.Close)
+		_, err := loadtest.ModelEndpoint{BaseURL: noDone.URL}.Do(ctx, loadtest.ModelCall{Model: "m", Stream: true})
+		Expect(err).To(MatchError(ContainSubstring("[DONE]")))
+	})
+
 	It("tells a budget stop from another refusal", func(ctx SpecContext) {
 		budget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusTooManyRequests)
