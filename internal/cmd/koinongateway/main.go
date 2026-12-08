@@ -163,7 +163,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.maxCallsPerOrg, "max-calls-per-org", mcpgateway.DefaultMaxCallsPerOrg,
 		"the most MCP tool calls of one org that this copy runs at the same time; a call over it is refused at once, before it reaches the MCP server")
 	fs.IntVar(&c.maxCalls, "max-calls", mcpgateway.DefaultMaxCalls,
-		"the most MCP tool calls of all orgs that this copy runs at the same time; each may hold one reply of up to 4 MiB, so this bounds the reply memory")
+		"the most MCP tool calls of all orgs that this copy runs at the same time; a call holds its slot while it reads (at most 4 MiB), decodes and scrubs its reply")
 	fs.DurationVar(&c.drain, "drain-timeout", defaultDrain,
 		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice)")
 }

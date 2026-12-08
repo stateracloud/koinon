@@ -25,6 +25,7 @@ import (
 // real gateway and a real upstream whose tool blocks until the spec lets it go.
 var _ = Describe("the cap on tool calls in flight", func() {
 	acme := gateway.AgentRef{Org: "acme", Name: "reader"}
+	acmeWriter := gateway.AgentRef{Org: "acme", Name: "writer"} // a second agent of acme: the cap is per org, not per agent
 	globex := gateway.AgentRef{Org: "globex", Name: "reader"}
 	initech := gateway.AgentRef{Org: "initech", Name: "reader"}
 
@@ -33,11 +34,12 @@ var _ = Describe("the cap on tool calls in flight", func() {
 		keys    map[gateway.AgentRef]gateway.IssuedKey
 		audit   *auditLog
 		metrics *mcpgateway.Metrics
+		reg     *prometheus.Registry
 		entered *atomic.Int32 // hold calls that reached the upstream
 		let     func()        // ends every hold call
 	}
 
-	// setup serves one platform target "t" to the three agents. Its tool hold blocks until let; quick answers.
+	// setup serves one platform target "t" to the four agents. Its tool hold blocks until let; quick answers.
 	setup := func(ctx context.Context, perOrg, total int) env {
 		GinkgoHelper()
 		entered := &atomic.Int32{}
@@ -61,8 +63,9 @@ var _ = Describe("the cap on tool calls in flight", func() {
 		}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
 		DeferCleanup(srv.Close)
 
+		reg := prometheus.NewRegistry()
 		e := env{
-			audit: &auditLog{}, metrics: mcpgateway.NewMetrics(prometheus.NewRegistry()), entered: entered, let: let,
+			audit: &auditLog{}, metrics: mcpgateway.NewMetrics(reg), reg: reg, entered: entered, let: let,
 			keys: map[gateway.AgentRef]gateway.IssuedKey{},
 		}
 		gw := mcpgateway.New(mcpgateway.Options{Audit: e.audit, Metrics: e.metrics, MaxCallsPerOrg: perOrg, MaxCalls: total})
@@ -77,7 +80,7 @@ var _ = Describe("the cap on tool calls in flight", func() {
 			MCP:   []gateway.MCPTarget{{Name: "t", URL: srv.URL}},
 			Tools: map[gateway.AgentRef][]gateway.ToolGrant{},
 		}}
-		for _, a := range []gateway.AgentRef{acme, globex, initech} {
+		for _, a := range []gateway.AgentRef{acme, acmeWriter, globex, initech} {
 			k := mustKey(a)
 			e.keys[a] = k
 			cfg.Keys = append(cfg.Keys, k.Key)
@@ -115,10 +118,12 @@ var _ = Describe("the cap on tool calls in flight", func() {
 
 	It("refuses an org over its cap at once, and another org's calls still run", func(ctx SpecContext) {
 		e := setup(ctx, 2, -1)
-		first, second := hold(ctx, e, acme), hold(ctx, e, acme)
+		// Two agents of acme fill acme's cap together: the count is per org, so a third agent's call or
+		// either agent's next call is refused.
+		first, second := hold(ctx, e, acme), hold(ctx, e, acmeWriter)
 		Eventually(e.entered.Load).Should(BeEquivalentTo(2))
 
-		res := call(ctx, e, acme, "t_hold")
+		res := call(ctx, e, acmeWriter, "t_hold")
 		Expect(res.IsError).To(BeTrue())
 		Expect(text(res)).To(ContainSubstring("most tool calls it allows at the same time for this org"))
 		Expect(text(res)).To(ContainSubstring("the call did not run"))
@@ -138,6 +143,22 @@ var _ = Describe("the cap on tool calls in flight", func() {
 
 		Expect(testutil.ToFloat64(e.metrics.CallsRefusedBusy.WithLabelValues("org"))).To(BeEquivalentTo(1))
 		Expect(testutil.ToFloat64(e.metrics.CallsInFlight)).To(BeZero())
+		// ADR 0023: after a refusal, the counter's series carry only the fixed label scope, never an org.
+		mfs, err := e.reg.Gather()
+		Expect(err).NotTo(HaveOccurred())
+		series := 0
+		for _, mf := range mfs {
+			if mf.GetName() != "koinon_gateway_mcp_calls_refused_busy_total" {
+				continue
+			}
+			for _, metric := range mf.GetMetric() {
+				series++
+				Expect(metric.GetLabel()).To(HaveLen(1))
+				Expect(metric.GetLabel()[0].GetName()).To(Equal("scope"))
+				Expect(metric.GetLabel()[0].GetValue()).To(BeElementOf("org", "pod"))
+			}
+		}
+		Expect(series).To(Equal(2), "one series per scope")
 		var busy []mcpgateway.AuditRow
 		e.audit.mu.Lock()
 		for _, r := range e.audit.rows {
@@ -147,7 +168,7 @@ var _ = Describe("the cap on tool calls in flight", func() {
 		}
 		e.audit.mu.Unlock()
 		Expect(busy).To(HaveLen(1))
-		Expect(busy[0].Agent).To(Equal(acme))
+		Expect(busy[0].Agent).To(Equal(acmeWriter))
 		Expect(busy[0].Tool).To(Equal("hold"))
 	})
 
@@ -166,24 +187,5 @@ var _ = Describe("the cap on tool calls in flight", func() {
 		e.let()
 		Expect(text(<-a)).To(Equal("held"))
 		Expect(text(<-g)).To(Equal("held"))
-	})
-
-	It("labels its metrics with a fixed scope only, never an org (ADR 0023)", func() {
-		reg := prometheus.NewRegistry()
-		m := mcpgateway.NewMetrics(reg)
-		Expect(testutil.CollectAndCount(m.CallsRefusedBusy)).To(Equal(2), "scope org and pod, made at start")
-		mfs, err := reg.Gather()
-		Expect(err).NotTo(HaveOccurred())
-		for _, mf := range mfs {
-			if mf.GetName() != "koinon_gateway_mcp_calls_refused_busy_total" {
-				continue
-			}
-			for _, metric := range mf.GetMetric() {
-				for _, l := range metric.GetLabel() {
-					Expect(l.GetName()).To(Equal("scope"))
-					Expect(l.GetValue()).To(BeElementOf("org", "pod"))
-				}
-			}
-		}
 	})
 })

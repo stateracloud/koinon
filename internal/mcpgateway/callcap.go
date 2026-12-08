@@ -10,9 +10,11 @@ import "sync"
 const DefaultMaxCallsPerOrg = 8
 
 // DefaultMaxCalls is the most tool calls that one gateway copy runs at the same time, all orgs together, when
-// Options.MaxCalls is zero. Each call may hold one reply of up to [DefaultMaxResponseBytes] (4 MiB), so the
-// cap holds the reply bytes in flight at 128 MiB, half of the chart's 256 Mi memory limit: a reply is in
-// memory more than once (the raw bytes and the decoded result).
+// Options.MaxCalls is zero. A call holds its slot while the gateway reads the upstream reply (at most
+// [DefaultMaxResponseBytes], 4 MiB), decodes it and scrubs it. So the cap bounds the replies that are read
+// and processed at the same time: 32 raw replies are at most 128 MiB, and the decoded and scrubbed copies
+// add to that. It does not bound the write of the reply to the agent, which runs after the slot is free.
+// Nobody measured the peak heap at this cap.
 const DefaultMaxCalls = 32
 
 // The reasons of a call over a cap. The agent gets the text, so it knows that nothing ran and that it may

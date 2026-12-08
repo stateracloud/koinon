@@ -46,12 +46,22 @@ has "koinon-gateway accepts a drain timeout equal to twice its call timeout" '--
 has "koinon-gateway is told the per-org cap on calls in flight" '--max-calls-per-org=8$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway is told the pod cap on calls in flight" '--max-calls=32$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway takes a changed per-org cap" '--max-calls-per-org=4$' "${mcp[@]}" --set gateway.mcp.koinon.maxCallsPerOrg=4 "${mcp_only[@]}"
-if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.maxCallsPerOrg=40 >/dev/null 2>&1; then
-  fail "koinon-gateway accepts a per-org cap above the pod cap"
-fi
-if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.maxCalls=0 >/dev/null 2>&1; then
-  fail "koinon-gateway accepts a pod cap of 0"
-fi
+# refuses_cap <what> <reason regex> <helm args...>: the render fails, and for the intended reason.
+refuses_cap() {
+  local what=$1 reason=$2 err
+  shift 2
+  if err=$(render "${mcp[@]}" "$@" 2>&1 >/dev/null); then
+    fail "koinon-gateway accepts $what"
+  elif ! grep -Eq "$reason" <<<"$err"; then
+    fail "koinon-gateway refuses $what, but not for the reason /$reason/: $err"
+  fi
+}
+refuses_cap "a per-org cap above the pod cap" 'maxCallsPerOrg must not be more than gateway\.mcp\.koinon\.maxCalls' --set gateway.mcp.koinon.maxCallsPerOrg=40
+refuses_cap "a pod cap of 0" "maxCalls'?: minimum: got 0, want 1" --set gateway.mcp.koinon.maxCalls=0
+refuses_cap "a per-org cap of 0" "maxCallsPerOrg'?: minimum: got 0, want 1" --set gateway.mcp.koinon.maxCallsPerOrg=0
+# The reply memory under the pod cap needs the Go soft limit (internal/memlimit: 80% of the container limit).
+has "koinon-gateway gets its memory limit for the Go soft limit" 'name: KOINON_MEMORY_LIMIT_BYTES$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway memory limit comes from limits.memory" 'resource: limits.memory$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway readiness is /readyz" 'path: /readyz,' "${mcp[@]}" "${mcp_only[@]}"
 # The probe sees a copy without a fresh lease within 3 s (every 2 s, 1 s timeout, first failure), before the reconciler drops it (ADR 0132 decision 6).
 has "koinon-gateway readiness runs every 2 s" 'periodSeconds: 2$' "${mcp[@]}" "${mcp_only[@]}"

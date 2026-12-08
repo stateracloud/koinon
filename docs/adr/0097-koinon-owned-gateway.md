@@ -1229,11 +1229,16 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
   `Options.MaxCallsPerOrg` calls at the same time (default 8, `DefaultMaxCallsPerOrg`), and all orgs together
   at most `Options.MaxCalls` (default 32, `DefaultMaxCalls`). The flags are `--max-calls-per-org` and
   `--max-calls`, and the chart values are `gateway.mcp.koinon.maxCallsPerOrg` and `maxCalls`. Each value is at
-  least 1, and the org cap is not more than the pod cap; the process and the chart refuse other values. The
-  pod cap times the reply bound is the most reply bytes in flight: 32 × 4 MiB = 128 MiB, half the chart's
-  256 Mi memory limit, because a reply is in memory more than once (the raw bytes and the decoded result).
-  The org cap is a quarter of the pod cap, so at least four orgs at their cap fit, and one org at its cap does
-  not block another org.
+  least 1, and the org cap is not more than the pod cap; the process and the chart refuse other values. A call
+  holds its slot while the gateway reads the upstream reply, decodes it and scrubs it, up to the end of the
+  gateway's own scrub of the result. So the pod cap bounds the replies that are read and processed at the same
+  time: 32 raw replies are at most 32 × 4 MiB = 128 MiB, and their decoded and scrubbed copies add to that.
+  The cap does not bound the write of the reply to the agent: the SDK marshals and writes it after the slot
+  is free, and the HTTP server has no write timeout, so a client that reads slowly holds its reply longer
+  (follow-up issue). The Go soft memory limit is 80% of the container limit (`internal/memlimit`, from
+  `KOINON_MEMORY_LIMIT_BYTES`). Nobody measured the peak heap at the default cap; the gateway load tests
+  (#280) measure it. The org cap is a quarter of the pod cap, so at least four orgs at their cap fit, and one
+  org at its cap does not block another org.
   - _Why a cap on calls and not a budget of bytes._ The size of a reply is known only while the gateway reads
     it. A byte budget must then either reserve the full reply bound for each call, which is a call cap in
     other units, or fail a call in the middle of its reply. A call that fails after the server ran it can
@@ -1245,7 +1250,8 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
     use part of the call timeout. Envoy's circuit breakers also refuse an overflow at once (HTTP 503) and do
     not queue past their limit.
   - _Where the slot is taken._ After the grant checks and the guard's call check, and before the upstream call
-    or the built-in. A call that waits for a person's approval holds no slot, so approval waits cannot fill a
+    or the built-in. `callTool` hands the release to the `tools/call` handler, which runs it after its scrub of
+    the result. A call that waits for a person's approval holds no slot, so approval waits cannot fill a
     cap. Under overload, an approved call can still be refused; the agent sends it again.
   - _Record._ The audit row has the outcome `refused_busy` (migration 00130). The counter
     `koinon_gateway_mcp_calls_refused_busy_total{scope="org"|"pod"}` counts refusals, and the gauge

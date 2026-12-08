@@ -146,7 +146,15 @@ func (g *Gateway) serverFor(agent gateway.AgentRef) *mcp.Server {
 				if !ok {
 					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad tools/call"}
 				}
-				return g.o.Scrub.Result(agent.Org, g.callTool(ctx, agent, r.Params)), nil
+				// The slot of the cap on calls in flight (issue 1359) is held until the result is scrubbed
+				// here too: callTool takes it after the guard's call check and hands its release back.
+				var slot func()
+				defer func() {
+					if slot != nil {
+						slot()
+					}
+				}()
+				return g.o.Scrub.Result(agent.Org, g.callTool(ctx, agent, r.Params, &slot)), nil
 			case "prompts/list":
 				return g.listPrompts(ctx, agent), nil
 			case "prompts/get":
@@ -273,8 +281,9 @@ func refusedResult(text string) *mcp.CallToolResult {
 
 // callTool sends one tools/call to the target that owns the tool. Grants and org visibility are
 // checked first, so the target is not even contacted for a call the agent may not make. It writes one
-// span and one audit row.
-func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.CallToolParamsRaw) *mcp.CallToolResult {
+// span and one audit row. When the call takes a slot of the cap on calls in flight, callTool sets *slot to
+// its release, and the caller runs it after it has processed the result; slot must not be nil.
+func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.CallToolParamsRaw, slot *func()) *mcp.CallToolResult {
 	start := time.Now()
 	row := AuditRow{Agent: agent}
 	ctx = scrubCtx(ctx, agent)
@@ -366,7 +375,8 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	}
 	// The cap on calls in flight (issue 1359) is taken after the call check: a call that waits for a
 	// person holds no slot, so approval waits cannot fill the cap. Over the cap, the call is refused at
-	// once and nothing goes upstream. The slot is the caller's org: that org's calls use the memory.
+	// once and nothing goes upstream. The slot is the caller's org: that org's calls use the memory. The
+	// caller releases it after its own scrub of the result; the write of the reply to the agent is outside it.
 	release, busy := g.calls.acquire(agent.Org)
 	if release == nil {
 		reason := reasonOrgBusy
@@ -374,14 +384,15 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 			reason = reasonPodBusy
 		}
 		g.o.Metrics.refusedBusy(busy)
-		g.o.Logger.WarnContext(ctx, "mcp tool call refused: too many calls in flight", "target", target, "scope", busy)
+		// Debug: under the overload the cap is for, a line per call would flood the log. The counter and the
+		// audit row record each refusal.
+		g.o.Logger.DebugContext(ctx, "mcp tool call refused: too many calls in flight", "target", target, "scope", busy)
 		row.Verdict = reason
 		finish(OutcomeRefusedBusy)
 		return refusedResult(reason)
 	}
-	defer release()
 	g.o.Metrics.callStarted()
-	defer g.o.Metrics.callEnded()
+	*slot = func() { g.o.Metrics.callEnded(); release() }
 	if t.Builtin != "" {
 		return g.callBuiltin(ctx, agent, t, tool, p.Arguments, &row, finish)
 	}
