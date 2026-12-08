@@ -309,7 +309,6 @@ installs that do not use Substrate. Two facts end that.
    - **ADR 0069 decision 3, the rendering of a model.** koinon-gateway serves one route for each org and model,
      in the format of the model. One rendering table (`gateway.RenderingOf`, `internal/gateway/formats.go`)
      gives, for each format, the request headers that the gateway sets and the body fields that it rewrites.
-     Every model is a `custom` provider, whatever its format.
    - **ADR 0097 section 1, Koinon owns its gateway.** The gateway is Koinon code: koinon-gateway serves the
      model path and the MCP path. The seam stays (`internal/gateway`: `ModelGateway`, `ModelPathGateway`,
      `MCPGateway`), and koinon-gateway is its only driver. Step 2 (section 5) ships in v0.1, with no fallback
