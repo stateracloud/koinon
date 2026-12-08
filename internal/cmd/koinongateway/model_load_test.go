@@ -313,7 +313,16 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 		Eventually(func() int64 { n, _ := usage.count(restart.keyID(0)); return n }, racescale.D(15*time.Second), 100*time.Millisecond).
 			Should(Equal(int64(math.Ceil(budgetLimitCalls))), "koinon-api has the spend of replica A")
 
-		// The ledger's next pass: the limit net of the 4 recorded calls ($0.018 > $0.01575, so 0), new generation.
+		// Replica B starts on the same config (revision 1). Its counter starts at zero, so it serves the key
+		// again although A spent the limit: the restart window of budget.go.
+		baseB, _, _ := replica(time.Second)
+		_, err := loadtest.ModelEndpoint{BaseURL: baseB, Key: fakeKey}.Do(ctx, loadtest.ModelCall{Model: loadtest.ModelChat})
+		Expect(err).NotTo(HaveOccurred(), "replica B serves a key without a limit")
+		_, err = ep(baseB).Do(ctx, loadtest.ModelCall{Model: loadtest.ModelChat})
+		Expect(err).NotTo(HaveOccurred(), "replica B serves the key again: its counter started at zero")
+
+		// The ledger's next pass, while B runs: the limit net of the 4 recorded calls ($0.018 > $0.01575,
+		// so 0), under a new generation. The State stays at this revision: this is the last spec.
 		spent := money.MustParse(fmt.Sprintf("%.4f", math.Ceil(budgetLimitCalls)*loadCallCostUSD))
 		net := gateway.USDLimit(money.MustParse(budgetLimitUSD).SubFloor(spent), 0, "load-2")
 		state.SetLimit(restart.agent(0), &net)
@@ -322,10 +331,8 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 		store.mu.Lock()
 		store.cur = u
 		store.mu.Unlock()
-
-		baseB, _, _ := replica(time.Second)
-		_, err := loadtest.ModelEndpoint{BaseURL: baseB, Key: fakeKey}.Do(ctx, loadtest.ModelCall{Model: loadtest.ModelChat})
-		Expect(err).NotTo(HaveOccurred(), "replica B serves a key without a limit")
-		Expect(served(ep(baseB))).To(BeZero(), "replica B refuses the key: its spend carried over")
+		// Only B is up, so an ack of revision 2 is B's. Waiting on it spends no call.
+		Eventually(store.acked, racescale.D(15*time.Second), 50*time.Millisecond).Should(ContainElement(int64(2)), "replica B applies the push")
+		Expect(served(ep(baseB))).To(BeZero(), "replica B refuses the key after the push: its spend carried over")
 	}, SpecTimeout(5*time.Minute))
 })
