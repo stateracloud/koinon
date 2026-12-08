@@ -122,11 +122,15 @@ type route struct {
 type snapshot struct {
 	rev  gateway.Revision
 	keys map[string]gateway.Key // by "sha256:" hash
-	// byAgent is the one key of each agent, for a request that an actor JWT identifies. An agent with
-	// more than one key has none here: such a request is refused (fail closed).
+	// byAgent is the one key with no run of each agent, for a request that an actor JWT identifies
+	// with no run. An agent with more than one such key has none here: such a request is refused
+	// (fail closed).
 	byAgent map[gateway.AgentRef]gateway.Key
-	state   gateway.ModelState
-	routes  map[string]map[string]route // org -> model name -> route (priced models only)
+	// byRun is the per-run key of each run (ADR 0073 decision 7), for a request that an actor JWT
+	// identifies with the actor's current run. A run with more than one key has none here.
+	byRun  map[runRef]gateway.Key
+	state  gateway.ModelState
+	routes map[string]map[string]route // org -> model name -> route (priced models only)
 }
 
 // ErrInvalidConfig means ApplyModel refused the config; the gateway keeps the one it had.
@@ -151,7 +155,7 @@ func (g *Gateway) ApplyModel(ctx context.Context, c gateway.ModelConfig) (gatewa
 		}
 		s.keys[k.Hash] = k
 	}
-	s.byAgent = keysByAgent(c.Keys)
+	s.byAgent, s.byRun = keysByAgent(c.Keys)
 	for _, p := range c.Providers {
 		u, err := url.Parse(p.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -211,7 +215,7 @@ func tiersOf(ts []gateway.PriceTier) []pricing.WireTier {
 func revisionOf(c gateway.ModelConfig) gateway.Revision {
 	keys := make([]string, 0, len(c.Keys))
 	for _, k := range c.Keys {
-		keys = append(keys, k.ID+"|"+k.Agent.String()+"|"+k.Hash)
+		keys = append(keys, k.ID+"|"+k.Agent.String()+"|"+k.Hash+"|"+k.Run)
 	}
 	sort.Strings(keys)
 	// A map keyed by AgentRef does not encode as JSON, so the maps become lists sorted by agent.
@@ -253,20 +257,51 @@ func (g *Gateway) draining() bool {
 	return g.drain
 }
 
-// keysByAgent maps each agent with exactly one key to that key.
-func keysByAgent(keys []gateway.Key) map[gateway.AgentRef]gateway.Key {
-	out := make(map[gateway.AgentRef]gateway.Key, len(keys))
-	many := map[gateway.AgentRef]bool{}
+// runRef names one run of an agent.
+type runRef struct {
+	agent gateway.AgentRef
+	run   string
+}
+
+// keysByAgent maps each agent with exactly one key without a run to that key, and each run with
+// exactly one per-run key to that key.
+func keysByAgent(keys []gateway.Key) (map[gateway.AgentRef]gateway.Key, map[runRef]gateway.Key) {
+	return unique(keys, func(k gateway.Key) (gateway.AgentRef, bool) { return k.Agent, k.Run == "" }),
+		unique(keys, func(k gateway.Key) (runRef, bool) { return runRef{k.Agent, k.Run}, k.Run != "" })
+}
+
+// unique maps the name of each key that by names (ok) to the key, leaving out a name two keys share.
+func unique[N comparable](keys []gateway.Key, by func(gateway.Key) (N, bool)) map[N]gateway.Key {
+	out := make(map[N]gateway.Key, len(keys))
+	many := map[N]bool{}
 	for _, k := range keys {
-		if _, seen := out[k.Agent]; seen {
-			many[k.Agent] = true
+		n, ok := by(k)
+		if !ok {
+			continue
 		}
-		out[k.Agent] = k
+		if _, seen := out[n]; seen {
+			many[n] = true
+		}
+		out[n] = k
 	}
-	for a := range many {
-		delete(out, a)
+	for n := range many {
+		delete(out, n)
 	}
 	return out
+}
+
+// actorKey is the key of a request that an actor JWT identifies: the per-run key of the run the
+// actor's record names, else the agent's own key. An actor bound to a run whose key the State does
+// not hold (a State written before per-run keys) falls back to the agent's key: the record then
+// names no run, and the ledger matches it by time.
+func (s *snapshot) actorKey(agent gateway.AgentRef, run string) (gateway.Key, bool) {
+	if run != "" {
+		if k, ok := s.byRun[runRef{agent, run}]; ok {
+			return k, true
+		}
+	}
+	k, ok := s.byAgent[agent]
+	return k, ok
 }
 
 func (s *snapshot) authenticate(token string) (gateway.Key, bool) {

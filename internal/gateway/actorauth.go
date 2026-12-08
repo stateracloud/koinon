@@ -45,18 +45,25 @@ func IsGatewayKey(bearer string) bool { return strings.HasPrefix(bearer, KeyPref
 // IdentifyActor checks bearer as an actor JWT with id. It returns the agent of the actor, or the
 // refusal. bearer is the value after "Bearer ", trimmed; "" means an empty bearer.
 func IdentifyActor(id ActorIdentifier, bearer string) (AgentRef, *ActorRefusal) {
+	agent, _, refusal := IdentifyActorRun(id, bearer)
+	return agent, refusal
+}
+
+// IdentifyActorRun is IdentifyActor that also returns the run Koinon's record binds the actor to (the
+// actor's current run, ADR 0073 decision 7), "" when the record names none.
+func IdentifyActorRun(id ActorIdentifier, bearer string) (AgentRef, string, *ActorRefusal) {
 	if bearer == "" {
-		return AgentRef{}, &ActorRefusal{Status: http.StatusUnauthorized, Text: "refused: no actor token", Reason: "no_token", Final: true}
+		return AgentRef{}, "", &ActorRefusal{Status: http.StatusUnauthorized, Text: "refused: no actor token", Reason: "no_token", Final: true}
 	}
 	a, err := id.Identify(bearer)
 	switch {
 	case err == nil:
-		return AgentRef{Org: a.Org, Name: a.Agent}, nil
+		return AgentRef{Org: a.Org, Name: a.Agent}, a.Run, nil
 	case errors.Is(err, actortoken.ErrUnavailable):
-		return AgentRef{}, &ActorRefusal{Status: http.StatusServiceUnavailable, Text: "refused: the actor token issuer keys are not available", Reason: actortoken.Reason(err)}
+		return AgentRef{}, "", &ActorRefusal{Status: http.StatusServiceUnavailable, Text: "refused: the actor token issuer keys are not available", Reason: actortoken.Reason(err)}
 	case errors.Is(err, actortoken.ErrUnknownActor):
-		return AgentRef{}, &ActorRefusal{Status: http.StatusForbidden, Text: "refused: the actor is not known to the gateway", Reason: actortoken.Reason(err), Final: true}
+		return AgentRef{}, "", &ActorRefusal{Status: http.StatusForbidden, Text: "refused: the actor is not known to the gateway", Reason: actortoken.Reason(err), Final: true}
 	default:
-		return AgentRef{}, &ActorRefusal{Status: http.StatusUnauthorized, Text: "refused: the actor token is not valid", Reason: actortoken.Reason(err), Final: true}
+		return AgentRef{}, "", &ActorRefusal{Status: http.StatusUnauthorized, Text: "refused: the actor token is not valid", Reason: actortoken.Reason(err), Final: true}
 	}
 }

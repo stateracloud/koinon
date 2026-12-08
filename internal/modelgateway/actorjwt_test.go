@@ -156,3 +156,144 @@ var _ = Describe("the actor JWT on the model listener (issue #1489)", func() {
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 	})
 })
+
+// boundActors is the Substrate identifier of one actor whose run the test moves, as a new State
+// revision moves the actor's binding (ADR 0073 decision 7).
+type boundActors struct {
+	mu    sync.Mutex
+	actor actortoken.Actor
+}
+
+func (b *boundActors) Identify(token string) (actortoken.Actor, error) {
+	if token != actorJWT {
+		return actortoken.Actor{}, actortoken.ErrSignature
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.actor, nil
+}
+
+func (b *boundActors) bind(run string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.actor.Run = run
+}
+
+var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", func() {
+	const (
+		runA = "0197a5c4-1d2e-7f00-8a00-00000000000a"
+		runB = "0197a5c4-1d2e-7f00-8a00-00000000000b"
+	)
+	agent := gateway.AgentRef{Org: "acme", Name: "helper"}
+	var (
+		gw      *modelgateway.Gateway
+		srv     *httptest.Server
+		s       *sink
+		actors  *boundActors
+		cfg     gateway.ModelConfig
+		release chan struct{}
+		arrived chan struct{}
+	)
+
+	post := func() *http.Response {
+		GinkgoHelper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", bytes.NewBufferString(`{"model":"m","messages":[]}`))
+		Expect(err).NotTo(HaveOccurred())
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+actorJWT)
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		return resp
+	}
+	runKey := func(run string) gateway.Key {
+		GinkgoHelper()
+		k, err := gateway.NewKey(agent)
+		Expect(err).NotTo(HaveOccurred())
+		k.Run = run
+		return k.Key
+	}
+	runs := func() map[string]string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		out := map[string]string{}
+		for _, r := range s.recs {
+			out[r.KeyID] = r.Run
+		}
+		return out
+	}
+
+	BeforeEach(func() {
+		release, arrived = make(chan struct{}), make(chan struct{}, 4)
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			arrived <- struct{}{}
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"x","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`))
+		}))
+		DeferCleanup(up.Close)
+		s = &sink{}
+		actors = &boundActors{actor: actortoken.Actor{Org: "acme", Agent: "helper"}}
+		gw = modelgateway.New(modelgateway.Options{Sink: s.put, Actors: actors})
+		mux := http.NewServeMux()
+		for _, p := range gateway.RoutePaths() {
+			mux.Handle(p, gw.Handler())
+		}
+		srv = httptest.NewServer(mux)
+		DeferCleanup(srv.Close)
+		cfg = gateway.ModelConfig{}
+		cfg.Providers = []gateway.Provider{{Org: "acme", Name: "p", Type: "custom", BaseURL: up.URL + "/v1", Models: []gateway.Model{
+			{Name: "m", Format: modelformat.OpenAI, Price: &gateway.Price{Input: "1", Output: "1"}},
+		}}}
+	})
+
+	It("charges a request to the run key it started with, also when it finishes after the next run's key replaced it", func(ctx SpecContext) {
+		agentKey, a, b := runKey(""), runKey(runA), runKey(runB)
+		cfg.Keys = []gateway.Key{agentKey, a}
+		_, err := gw.ApplyModel(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		actors.bind(runA)
+
+		By("a request of run A is in flight")
+		first := make(chan *http.Response, 1)
+		go func() {
+			defer GinkgoRecover()
+			first <- post()
+		}()
+		Eventually(arrived).Should(Receive())
+
+		By("run A ends: its key is revoked and the actor is bound to run B")
+		cfg.Keys = []gateway.Key{agentKey, b}
+		_, err = gw.ApplyModel(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		actors.bind(runB)
+		second := make(chan *http.Response, 1)
+		go func() {
+			defer GinkgoRecover()
+			second <- post()
+		}()
+		Eventually(arrived).Should(Receive())
+
+		close(release)
+		for _, ch := range []chan *http.Response{first, second} {
+			var resp *http.Response
+			Eventually(ch).Should(Receive(&resp))
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+		Eventually(runs).Should(Equal(map[string]string{a.ID: runA, b.ID: runB}))
+	})
+
+	It("serves an actor bound to no run on the agent's own key, with no run in the record", func(ctx SpecContext) {
+		close(release)
+		agentKey := runKey("")
+		cfg.Keys = []gateway.Key{agentKey, runKey(runA)}
+		_, err := gw.ApplyModel(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		resp := post()
+		Expect(resp.StatusCode).To(Equal(http.StatusOK), "a run key does not make the agent's own key ambiguous")
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		Eventually(runs).Should(Equal(map[string]string{agentKey.ID: ""}))
+	})
+})
