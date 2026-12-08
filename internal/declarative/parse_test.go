@@ -225,3 +225,27 @@ func TestParseMCPServerInsecureSkipVerify(t *testing.T) {
 		}
 	}
 }
+
+// TestParseMCPServerShowUnreviewedTools covers the optional showUnreviewedTools key of an mcp-server
+// Secret (#1333, ADR 0125 decision 4): "true" turns it on; absent or "false" leaves new tools hidden.
+func TestParseMCPServerShowUnreviewedTools(t *testing.T) {
+	sec := func(v string, set bool) *corev1.Secret {
+		data := map[string][]byte{"name": []byte("wiki"), "url": []byte("https://mcp.example.com/mcp")}
+		if set {
+			data["showUnreviewedTools"] = []byte(v)
+		}
+		return &corev1.Secret{Data: data}
+	}
+	d, err := declarative.ParseMCPServer(sec("true", true), "v")
+	if err != nil || !d.ShowUnreviewedTools {
+		t.Fatalf("true: want on, got %v %v", err, d.ShowUnreviewedTools)
+	}
+	for _, s := range []*corev1.Secret{sec("", false), sec("false", true), sec(" false\n", true)} {
+		if d, err := declarative.ParseMCPServer(s, "v"); err != nil || d.ShowUnreviewedTools {
+			t.Fatalf("%q: want off, got %v %v", s.Data["showUnreviewedTools"], err, d.ShowUnreviewedTools)
+		}
+	}
+	if _, err := declarative.ParseMCPServer(sec("yes", true), "v"); err == nil || !strings.Contains(err.Error(), "showUnreviewedTools must be true or false") {
+		t.Errorf("yes: want an error naming showUnreviewedTools, got %v", err)
+	}
+}

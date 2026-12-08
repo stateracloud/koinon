@@ -1338,13 +1338,30 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			Expect(v.Left).To(ConsistOf("read_page"))
 		})
 
-		// showNew turns on "show new tools before review" for a server, as an admin does for a server the
-		// admin trusts (#1216).
-		showNew := func(ctx SpecContext, s mcpservers.Server) {
+		// setShowNew sets "show new tools before review" for a server through the service the admin API and
+		// the console call, as an admin does for a server the admin trusts (#1216, #1333).
+		setShowNew := func(ctx SpecContext, s mcpservers.Server, on bool) {
 			GinkgoHelper()
-			_, err := pool.Exec(ctx, `UPDATE mcp_servers SET show_unreviewed_tools = true WHERE org_id = $1 AND id = $2`, org, uuidOf(s.ID))
+			got, err := svc.Update(ctx, org, audit.System("koinon-test:spec"), s.ID, mcpservers.Patch{ShowUnreviewedTools: &on})
 			Expect(err).NotTo(HaveOccurred())
+			Expect(got.ShowUnreviewedTools).To(Equal(on))
 		}
+		showNew := func(ctx SpecContext, s mcpservers.Server) { GinkgoHelper(); setShowNew(ctx, s, true) }
+
+		It("lists a new tool before review on a server whose admin turned the switch on, and not on one with it off (#1333)", func(ctx SpecContext) {
+			newTool := mcptoolpin.Published{Name: "brand_new", Description: "new"}
+			setShowNew(ctx, web, true)
+			v := check(ctx, "web", mcptoolpin.Published{Name: "search_web", Description: "search_web"}, newTool)
+			Expect(names(v.Serve)).To(ConsistOf("search_web", "brand_new"))
+			v = check(ctx, "wiki", mcptoolpin.Published{Name: "read_page", Description: "read_page"}, newTool)
+			Expect(names(v.Serve)).To(ConsistOf("read_page"), "the switch is per server: wiki keeps it off")
+			Expect(v.Waiting).To(ConsistOf("brand_new"))
+
+			setShowNew(ctx, web, false)
+			v = check(ctx, "web", mcptoolpin.Published{Name: "search_web", Description: "search_web"}, newTool)
+			Expect(names(v.Serve)).To(ConsistOf("search_web"), "turned off, the new tool is hidden again")
+			Expect(v.Waiting).To(ConsistOf("brand_new"))
+		})
 
 		It("hides a tool nobody approved and sets no leg, by default (#1216)", func(ctx SpecContext) {
 			v := check(ctx, "web", mcptoolpin.Published{Name: "search_web", Description: "search_web"}, mcptoolpin.Published{Name: "brand_new", Description: "new"})

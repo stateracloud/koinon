@@ -183,6 +183,8 @@ function ServerFacts({ server: s }: { server: Server }) {
           'Verified against the public roots'
         )}
       </dd>
+      <dt className="text-muted-foreground">New tools</dt>
+      <dd>{s.showUnreviewedTools ? 'Shown to agents before review' : 'Hidden until an admin reviews them'}</dd>
       <dt className="text-muted-foreground">Gateway target</dt>
       <dd className="break-all">
         <code>{s.gatewayTarget}</code>

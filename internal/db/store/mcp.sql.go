@@ -103,13 +103,14 @@ const createMCPServer = `-- name: CreateMCPServer :one
 
 INSERT INTO mcp_servers (org_id, id, name, url, transport, credential_header, credential_prefix, credential,
                          source, managed_by_secret, declared_version, disabled_reason, created_by,
-                         kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, ca_bundle, insecure_skip_verify)
+                         kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, ca_bundle, insecure_skip_verify,
+                         show_unreviewed_tools)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
         $9, $10, $11, $12, $13,
         COALESCE($14::mcp_server_kind, 'other'),
         COALESCE($15::boolean, true),
         COALESCE($16::boolean, true),
-        $17, $18, $19)
+        $17, $18, $19, $20)
 RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at
 `
 
@@ -133,6 +134,7 @@ type CreateMCPServerParams struct {
 	CodeHostConnectionID  pgtype.UUID
 	CaBundle              string
 	InsecureSkipVerify    bool
+	ShowUnreviewedTools   bool
 }
 
 // SPDX-License-Identifier: Apache-2.0
@@ -164,6 +166,7 @@ func (q *Queries) CreateMCPServer(ctx context.Context, arg CreateMCPServerParams
 		arg.CodeHostConnectionID,
 		arg.CaBundle,
 		arg.InsecureSkipVerify,
+		arg.ShowUnreviewedTools,
 	)
 	var i McpServer
 	err := row.Scan(
@@ -1970,8 +1973,8 @@ func (q *Queries) TouchMCPTool(ctx context.Context, arg TouchMCPToolParams) erro
 const updateDeclaredMCPServer = `-- name: UpdateDeclaredMCPServer :one
 UPDATE mcp_servers
 SET url = $1, transport = $2, ca_bundle = $3, insecure_skip_verify = $4, credential_header = $5,
-    credential_prefix = $6, credential = $7,
-    declared_version = $8, removed_at = NULL, disabled_reason = NULL, credential_lost_at = NULL,
+    show_unreviewed_tools = $6, credential_prefix = $7, credential = $8,
+    declared_version = $9, removed_at = NULL, disabled_reason = NULL, credential_lost_at = NULL,
     -- A new URL is a different server: its data class goes back to the cautious default (kind other,
     -- both legs), so a class declared for the old endpoint cannot narrow the guard for the new one (ADR 0084).
     kind = CASE WHEN url IS DISTINCT FROM $1 THEN 'other'::mcp_server_kind ELSE kind END,
@@ -1981,21 +1984,22 @@ SET url = $1, transport = $2, ca_bundle = $3, insecure_skip_verify = $4, credent
     -- external-high until an admin links it again (ADR 0091 decision 3).
     code_host_connection_id = CASE WHEN url IS DISTINCT FROM $1 THEN NULL ELSE code_host_connection_id END,
     health = 'unknown', health_reason = NULL, consecutive_failures = 0, health_since = NULL
-WHERE org_id = $9 AND id = $10 AND source = 'secret'
+WHERE org_id = $10 AND id = $11 AND source = 'secret'
 RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at
 `
 
 type UpdateDeclaredMCPServerParams struct {
-	Url                string
-	Transport          McpTransport
-	CaBundle           string
-	InsecureSkipVerify bool
-	CredentialHeader   pgtype.Text
-	CredentialPrefix   string
-	Credential         []byte
-	DeclaredVersion    pgtype.Text
-	OrgID              pgtype.UUID
-	ID                 pgtype.UUID
+	Url                 string
+	Transport           McpTransport
+	CaBundle            string
+	InsecureSkipVerify  bool
+	CredentialHeader    pgtype.Text
+	ShowUnreviewedTools bool
+	CredentialPrefix    string
+	Credential          []byte
+	DeclaredVersion     pgtype.Text
+	OrgID               pgtype.UUID
+	ID                  pgtype.UUID
 }
 
 func (q *Queries) UpdateDeclaredMCPServer(ctx context.Context, arg UpdateDeclaredMCPServerParams) (McpServer, error) {
@@ -2005,6 +2009,7 @@ func (q *Queries) UpdateDeclaredMCPServer(ctx context.Context, arg UpdateDeclare
 		arg.CaBundle,
 		arg.InsecureSkipVerify,
 		arg.CredentialHeader,
+		arg.ShowUnreviewedTools,
 		arg.CredentialPrefix,
 		arg.Credential,
 		arg.DeclaredVersion,
@@ -2056,10 +2061,11 @@ func (q *Queries) UpdateDeclaredMCPServer(ctx context.Context, arg UpdateDeclare
 const updateMCPServer = `-- name: UpdateMCPServer :one
 UPDATE mcp_servers
 SET url = $1, transport = $2, ca_bundle = $3, insecure_skip_verify = $4,
-    credential_lost_at = CASE WHEN $5::boolean THEN NULL ELSE credential_lost_at END,
-    credential_header = CASE WHEN $6::boolean THEN $7 ELSE credential_header END,
-    credential_prefix = CASE WHEN $6::boolean THEN $8 ELSE credential_prefix END,
-    credential = CASE WHEN $5::boolean THEN $9 ELSE credential END,
+    show_unreviewed_tools = $5,
+    credential_lost_at = CASE WHEN $6::boolean THEN NULL ELSE credential_lost_at END,
+    credential_header = CASE WHEN $7::boolean THEN $8 ELSE credential_header END,
+    credential_prefix = CASE WHEN $7::boolean THEN $9 ELSE credential_prefix END,
+    credential = CASE WHEN $6::boolean THEN $10 ELSE credential END,
     -- A new URL is a different server: its data class goes back to the cautious default (kind other,
     -- both legs), so a class declared for the old endpoint cannot narrow the guard for the new one (ADR 0084).
     kind = CASE WHEN url IS DISTINCT FROM $1 THEN 'other'::mcp_server_kind ELSE kind END,
@@ -2069,22 +2075,23 @@ SET url = $1, transport = $2, ca_bundle = $3, insecure_skip_verify = $4,
     -- external-high until an admin links it again (ADR 0091 decision 3).
     code_host_connection_id = CASE WHEN url IS DISTINCT FROM $1 THEN NULL ELSE code_host_connection_id END,
     health = 'unknown', health_reason = NULL, consecutive_failures = 0, health_since = NULL
-WHERE org_id = $10 AND id = $11
+WHERE org_id = $11 AND id = $12
 RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at
 `
 
 type UpdateMCPServerParams struct {
-	Url                string
-	Transport          McpTransport
-	CaBundle           string
-	InsecureSkipVerify bool
-	SetCredential      bool
-	SetCredentialMeta  bool
-	CredentialHeader   pgtype.Text
-	CredentialPrefix   string
-	Credential         []byte
-	OrgID              pgtype.UUID
-	ID                 pgtype.UUID
+	Url                 string
+	Transport           McpTransport
+	CaBundle            string
+	InsecureSkipVerify  bool
+	ShowUnreviewedTools bool
+	SetCredential       bool
+	SetCredentialMeta   bool
+	CredentialHeader    pgtype.Text
+	CredentialPrefix    string
+	Credential          []byte
+	OrgID               pgtype.UUID
+	ID                  pgtype.UUID
 }
 
 // A change of the URL, transport, CA bundle, certificate check or credential starts health over: the new settings are unproven.
@@ -2102,6 +2109,7 @@ func (q *Queries) UpdateMCPServer(ctx context.Context, arg UpdateMCPServerParams
 		arg.Transport,
 		arg.CaBundle,
 		arg.InsecureSkipVerify,
+		arg.ShowUnreviewedTools,
 		arg.SetCredential,
 		arg.SetCredentialMeta,
 		arg.CredentialHeader,
