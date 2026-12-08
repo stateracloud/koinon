@@ -171,12 +171,6 @@ var _ = Describe("State", func() {
 			Expect(model(thinking.Capability{Thinks: thinking.Always, On: thinking.AdaptiveSummarized, Betas: []string{bad}}).Validate()).To(MatchError(ContainSubstring("invalid anthropic beta")), bad)
 		}
 	})
-
-	It("reserves the reload probe's key name", func() {
-		var s gateway.State
-		s.AddKey(gateway.Key{ID: gateway.ReloadProbeKeyName, Agent: agent, Hash: gateway.HashKey("x")})
-		Expect(s.Validate()).To(MatchError(ContainSubstring("reserved")))
-	})
 })
 
 var _ = Describe("AgentRef", func() {

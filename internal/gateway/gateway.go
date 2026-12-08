@@ -875,8 +875,6 @@ func validateKeys(keys []Key) []error {
 	for _, k := range keys {
 		if !keyID.MatchString(k.ID) {
 			errs = append(errs, fmt.Errorf("key %q: invalid id", k.ID))
-		} else if k.ID == ReloadProbeKeyName {
-			errs = append(errs, fmt.Errorf("key %q: reserved for the reload probe", k.ID))
 		}
 		if !keyHash.MatchString(k.Hash) {
 			errs = append(errs, fmt.Errorf("key %q: hash must be sha256:<64 hex>", k.ID))
@@ -1037,13 +1035,6 @@ func (s MCPState) validate() []error {
 	}
 	return errs
 }
-
-const (
-	// ReloadProbeKeyName is the ID of the key a driver puts in each
-	// config to detect its reload (standalone.ReloadProbeKey). Its requests
-	// never reach a model; the spend ledger drops them.
-	ReloadProbeKeyName = "koinon-reload-probe"
-)
 
 // UsageRecord is the Koinon usage record (ADR 0097 decision 3): one per gateway request, whichever
 // gateway served it. The spend ledger reads only this and never a gateway's own fields; each driver

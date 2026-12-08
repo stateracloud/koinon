@@ -19,7 +19,6 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/modelformat"
@@ -78,17 +77,6 @@ var _ = Describe("Decode", func() {
 		Expect(entries[0].Time).To(Equal(time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC)))
 		Expect(rejected).To(Equal(int64(3)))
 		Expect(reason).To(ContainSubstring("request ID"))
-	})
-
-	It("drops the reload probe's records, even ones that look charged", func() {
-		entries, rejected, reason := usagewire.Decode(export(
-			llmRecord(str(usagewire.LogFieldKey, gateway.ReloadProbeKeyName)),
-			llmRecord(str(usagewire.LogFieldKey, gateway.ReloadProbeKeyName), str(usagewire.LogFieldRequest, "")),
-			llmRecord(),
-		))
-		Expect(rejected).To(BeZero(), reason)
-		Expect(entries).To(HaveLen(1))
-		Expect(entries[0].KeyID).To(Equal("k-aaaaaaaaaaaa"))
 	})
 
 	It("charges usage whatever the status, skips only gateway refusals, and estimates the rest", func() {
