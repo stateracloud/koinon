@@ -1210,18 +1210,24 @@ func (x *GetDefaultPriceChangesResponse) GetChanges() []*PriceChange {
 }
 
 type FlaggedPrice struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	PriceRef       string                 `protobuf:"bytes,1,opt,name=price_ref,json=priceRef,proto3" json:"price_ref,omitempty"`
-	Model          string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
-	Requests       int64                  `protobuf:"varint,3,opt,name=requests,proto3" json:"requests,omitempty"`
-	LastSeen       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
-	CostUsd        string                 `protobuf:"bytes,5,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
-	GatewayCostUsd string                 `protobuf:"bytes,6,opt,name=gateway_cost_usd,json=gatewayCostUsd,proto3" json:"gateway_cost_usd,omitempty"`
-	// Requests per reason; one request can have several. gateway_diff: Koinon's cost differs
-	// from the gateway's by more than 1%. usage_missing: the provider reported no usage, so the
-	// request was estimated. max_output_capped: an estimated output was capped at the price's
-	// max_output. price_error: the stored price could not be used.
-	GatewayDiff     int64 `protobuf:"varint,7,opt,name=gateway_diff,json=gatewayDiff,proto3" json:"gateway_diff,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	PriceRef string                 `protobuf:"bytes,1,opt,name=price_ref,json=priceRef,proto3" json:"price_ref,omitempty"`
+	Model    string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
+	Requests int64                  `protobuf:"varint,3,opt,name=requests,proto3" json:"requests,omitempty"`
+	LastSeen *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
+	CostUsd  string                 `protobuf:"bytes,5,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	// Never set: the ledger keeps no gateway cost, as koinon-gateway sends none
+	// (#1668). Koinon's cost (cost_usd) is the only cost.
+	//
+	// Deprecated: Marked as deprecated in koinon/budget/v1alpha1/price.proto.
+	GatewayCostUsd string `protobuf:"bytes,6,opt,name=gateway_cost_usd,json=gatewayCostUsd,proto3" json:"gateway_cost_usd,omitempty"`
+	// Never set: with no gateway cost, there is no gateway difference (#1668).
+	//
+	// Deprecated: Marked as deprecated in koinon/budget/v1alpha1/price.proto.
+	GatewayDiff int64 `protobuf:"varint,7,opt,name=gateway_diff,json=gatewayDiff,proto3" json:"gateway_diff,omitempty"`
+	// Requests per reason; one request can have several. usage_missing: the provider reported no
+	// usage, so the request was estimated. max_output_capped: an estimated output was capped at the
+	// price's max_output. price_error: the stored price could not be used.
 	UsageMissing    int64 `protobuf:"varint,8,opt,name=usage_missing,json=usageMissing,proto3" json:"usage_missing,omitempty"`
 	MaxOutputCapped int64 `protobuf:"varint,9,opt,name=max_output_capped,json=maxOutputCapped,proto3" json:"max_output_capped,omitempty"`
 	PriceError      int64 `protobuf:"varint,10,opt,name=price_error,json=priceError,proto3" json:"price_error,omitempty"`
@@ -1294,6 +1300,7 @@ func (x *FlaggedPrice) GetCostUsd() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in koinon/budget/v1alpha1/price.proto.
 func (x *FlaggedPrice) GetGatewayCostUsd() string {
 	if x != nil {
 		return x.GatewayCostUsd
@@ -1301,6 +1308,7 @@ func (x *FlaggedPrice) GetGatewayCostUsd() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in koinon/budget/v1alpha1/price.proto.
 func (x *FlaggedPrice) GetGatewayDiff() int64 {
 	if x != nil {
 		return x.GatewayDiff
@@ -3757,15 +3765,15 @@ const file_koinon_budget_v1alpha1_price_proto_rawDesc = "" +
 	"\ffrom_version\x18\x01 \x01(\tR\vfromVersion\x12\x1d\n" +
 	"\n" +
 	"to_version\x18\x02 \x01(\tR\ttoVersion\x12=\n" +
-	"\achanges\x18\x03 \x03(\v2#.koinon.budget.v1alpha1.PriceChangeR\achanges\"\xf0\x02\n" +
+	"\achanges\x18\x03 \x03(\v2#.koinon.budget.v1alpha1.PriceChangeR\achanges\"\xf8\x02\n" +
 	"\fFlaggedPrice\x12\x1b\n" +
 	"\tprice_ref\x18\x01 \x01(\tR\bpriceRef\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1a\n" +
 	"\brequests\x18\x03 \x01(\x03R\brequests\x127\n" +
 	"\tlast_seen\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\x12\x19\n" +
-	"\bcost_usd\x18\x05 \x01(\tR\acostUsd\x12(\n" +
-	"\x10gateway_cost_usd\x18\x06 \x01(\tR\x0egatewayCostUsd\x12!\n" +
-	"\fgateway_diff\x18\a \x01(\x03R\vgatewayDiff\x12#\n" +
+	"\bcost_usd\x18\x05 \x01(\tR\acostUsd\x12,\n" +
+	"\x10gateway_cost_usd\x18\x06 \x01(\tB\x02\x18\x01R\x0egatewayCostUsd\x12%\n" +
+	"\fgateway_diff\x18\a \x01(\x03B\x02\x18\x01R\vgatewayDiff\x12#\n" +
 	"\rusage_missing\x18\b \x01(\x03R\fusageMissing\x12*\n" +
 	"\x11max_output_capped\x18\t \x01(\x03R\x0fmaxOutputCapped\x12\x1f\n" +
 	"\vprice_error\x18\n" +

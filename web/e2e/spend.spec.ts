@@ -62,7 +62,7 @@ function api(role: string, platformAdmin = false) {
       'koinon.budget.v1alpha1.PriceService/GetDefaultPriceChanges': () => ({ fromVersion: '2026-10-23.1', toVersion: '2026-10-24.1', changes: [{ kind: 'changed', id: 'openai-gpt', fields: ['rates.input'] }] }),
       'koinon.budget.v1alpha1.PriceService/ListFlaggedPrices': () => ({
         flagged: [
-          { priceRef: 'default@2026-10-24.1#openai-gpt', model: 'openai/gpt-6', requests: '4', gatewayDiff: '4', costUsd: '0.42', gatewayCostUsd: '0.50', lastSeen: iso(0) },
+          { priceRef: 'default@2026-10-24.1#openai-gpt', model: 'openai/gpt-6', requests: '4', maxOutputCapped: '4', costUsd: '0.42', lastSeen: iso(0) },
           { priceRef: '', model: 'local/qwen', requests: '2', usageMissing: '2', maxOutputCapped: '1', lastSeen: iso(0) },
         ],
       }),

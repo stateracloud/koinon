@@ -34,7 +34,6 @@ import {
   sinceTimestamp,
   type FlagReason,
 } from '@/lib/prices'
-import { formatUSD } from '@/lib/cost'
 import { overrideForm, rowFromModel, sourceLabels, unpricedText, type PriceRow, type PriceSource } from '@/lib/price-table'
 import { workspaceWidth } from '@/lib/layout'
 
@@ -557,7 +556,7 @@ function FlaggedPrices({ orgId }: { orgId: string }) {
                   {f.requests} {f.requests === 1n ? 'request' : 'requests'}, last {formatWhen(f.lastSeen)}
                 </span>
               </div>
-              <p className="text-muted-foreground break-all">Price: {f.priceRef || 'none (the gateway’s cost stood in)'}</p>
+              <p className="text-muted-foreground break-all">Price: {f.priceRef || 'none'}</p>
               <ul className="grid gap-1" aria-label={`Reasons for ${f.model}`}>
                 {reasonsOf(f).map((r) => {
                   const info = flagReasons.find((x) => x.value === r)!
@@ -568,11 +567,6 @@ function FlaggedPrices({ orgId }: { orgId: string }) {
                   )
                 })}
               </ul>
-              {reasonsOf(f).includes('gateway_diff') && f.gatewayCostUsd && (
-                <p>
-                  Koinon {formatUSD(f.costUsd)}, gateway {formatUSD(f.gatewayCostUsd)}.
-                </p>
-              )}
             </li>
           ))}
         </ul>

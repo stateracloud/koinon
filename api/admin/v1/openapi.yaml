@@ -908,7 +908,7 @@ paths:
     get:
       tags: [prices]
       operationId: listFlaggedPrices
-      summary: Price entries whose recomputed cost differs from the gateway's by more than 1%.
+      summary: Price entries with requests that Koinon flagged for review.
       parameters:
         - name: since
           in: query
@@ -2275,14 +2275,17 @@ components:
           items: {$ref: "#/components/schemas/PriceChange"}
     FlaggedPrice:
       type: object
-      required: [priceRef, model, requests, lastSeen, costUsd, gatewayCostUsd]
+      required: [priceRef, model, requests, lastSeen, costUsd]
       properties:
         priceRef: {type: string}
         model: {type: string}
         requests: {type: integer, format: int64}
         lastSeen: {type: string, format: date-time}
         costUsd: {type: string, description: "What Koinon computed (counts for limits and reports)."}
-        gatewayCostUsd: {type: string}
+        gatewayCostUsd:
+          type: string
+          deprecated: true
+          description: Deprecated and never returned. The ledger keeps no gateway cost, as koinon-gateway sends none; costUsd is the only cost.
     FlaggedPriceList:
       type: object
       required: [flagged]
@@ -2292,7 +2295,7 @@ components:
           items: {$ref: "#/components/schemas/FlaggedPrice"}
     SpendLine:
       type: object
-      required: [model, requests, inputTokens, outputTokens, reasoningTokens, reportedUsd, estimatedUsd, estimatedRequests, estimatedOutputTokens, gatewayRequests, gatewayUsd, gatewayComparedUsd, flaggedRequests, provisionalRequests, reservedUsd]
+      required: [model, requests, inputTokens, outputTokens, reasoningTokens, reportedUsd, estimatedUsd, estimatedRequests, estimatedOutputTokens, flaggedRequests, provisionalRequests, reservedUsd]
       properties:
         model: {type: string}
         requests: {type: integer, format: int64}
@@ -2309,10 +2312,10 @@ components:
           type: integer
           format: int64
           description: "Output tokens of the estimated requests: for a response cut short, the output usage the gateway logged before the cut (none for a chat-completion stream)."
-        gatewayRequests: {type: integer, format: int64, description: "Requests the gateway priced itself."}
-        gatewayUsd: {type: string, description: "The gateway's own cost of those requests."}
-        gatewayComparedUsd: {type: string, description: "Koinon's cost of the same requests, to compare with gatewayUsd."}
-        flaggedRequests: {type: integer, format: int64, description: "Requests flagged for review (cost differs from the gateway's by more than 1%, usage missing, or an unusable price)."}
+        gatewayRequests: {type: integer, format: int64, deprecated: true, description: "Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none."}
+        gatewayUsd: {type: string, deprecated: true, description: "Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none."}
+        gatewayComparedUsd: {type: string, deprecated: true, description: "Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none."}
+        flaggedRequests: {type: integer, format: int64, description: "Requests flagged for review (usage missing, an estimated output capped at the price's max_output, or an unusable price)."}
         provisionalRequests: {type: integer, format: int64, description: "Requests whose provider bill is pending; their cost is Koinon's price of the usage the gateway logged until the provider reports."}
         reservedUsd: {type: string, description: "What the provisional requests hold back from the gateway keys' limits (their max_tokens bound minus the charge). Not a cost and not counted by budgets; released when they settle."}
     SpendReport:

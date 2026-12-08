@@ -245,8 +245,8 @@ type PriceServiceClient interface {
 	// GetDefaultPriceChanges returns what changed between two versions of the default list. An
 	// empty from_version means the version before to_version; an empty to_version the current one.
 	GetDefaultPriceChanges(context.Context, *v1alpha1.GetDefaultPriceChangesRequest) (*v1alpha1.GetDefaultPriceChangesResponse, error)
-	// ListFlaggedPrices returns price entries whose recomputed cost differs from the gateway's
-	// by more than 1%.
+	// ListFlaggedPrices returns the price entries with requests that Koinon flagged, with how
+	// often and why.
 	ListFlaggedPrices(context.Context, *v1alpha1.ListFlaggedPricesRequest) (*v1alpha1.ListFlaggedPricesResponse, error)
 	// ListPriceProposals lists proposals, newest first. Empty state or class mean all.
 	ListPriceProposals(context.Context, *v1alpha1.ListPriceProposalsRequest) (*v1alpha1.ListPriceProposalsResponse, error)
@@ -303,8 +303,8 @@ type PriceServiceHandler interface {
 	// GetDefaultPriceChanges returns what changed between two versions of the default list. An
 	// empty from_version means the version before to_version; an empty to_version the current one.
 	GetDefaultPriceChanges(context.Context, *v1alpha1.GetDefaultPriceChangesRequest) (*v1alpha1.GetDefaultPriceChangesResponse, error)
-	// ListFlaggedPrices returns price entries whose recomputed cost differs from the gateway's
-	// by more than 1%.
+	// ListFlaggedPrices returns the price entries with requests that Koinon flagged, with how
+	// often and why.
 	ListFlaggedPrices(context.Context, *v1alpha1.ListFlaggedPricesRequest) (*v1alpha1.ListFlaggedPricesResponse, error)
 	// ListPriceProposals lists proposals, newest first. Empty state or class mean all.
 	ListPriceProposals(context.Context, *v1alpha1.ListPriceProposalsRequest) (*v1alpha1.ListPriceProposalsResponse, error)
