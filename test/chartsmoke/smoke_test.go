@@ -47,10 +47,10 @@ const (
 )
 
 // thirdPartyDeployments are rendered Deployments the smoke test does not run: they are not
-// Koinon's binaries, so no Koinon flag or mount can break them. koinon-gateway is agentgateway,
-// whose configuration the reconciler writes at run time. koinon-imagecache is Zot, the Substrate
-// image cache (issue #1170); the chart-check assertions and the substrate spec cover its render.
-var thirdPartyDeployments = []string{"koinon-gateway", "koinon-imagecache"}
+// Koinon's binaries, so no Koinon flag or mount can break them. koinon-imagecache is Zot, the
+// Substrate image cache (issue #1170); the chart-check assertions and the substrate spec cover its
+// render.
+var thirdPartyDeployments = []string{"koinon-imagecache"}
 
 // platformJobs are Jobs that inspect the cluster platform (Agent Substrate, the
 // gateway controller), which envtest does not have. They must run their checks and report: exit 1
@@ -739,14 +739,9 @@ func describeMode(name, valuesFile string) {
 				}
 			}
 			Expect(drain).To(BeNumerically(">", 0), "koinon-agentd gets KOINON_DRAIN_DEADLINE")
-			// The agents' MCP URL (#1239): koinon-gateway's /mcp with gateway.mcp.driver=koinon, and unset with
-			// agentgateway (agentd then uses <KOINON_GATEWAY_URL>/mcp). agentd started with it above.
-			if r.deployment("koinon-mcp-gateway") != nil {
-				Expect(agentMCP).To(HavePrefix("http://koinon-mcp-gateway."), "koinon-agentd gets koinon-gateway's MCP URL")
-				Expect(agentMCP).To(HaveSuffix("/mcp"))
-			} else {
-				Expect(agentMCP).To(BeEmpty(), "koinon-agentd gets no MCP URL with the agentgateway MCP driver")
-			}
+			// The agents' MCP URL (#1239): koinon-gateway's /mcp. agentd started with it above.
+			Expect(agentMCP).To(HavePrefix("http://koinon-mcp-gateway."), "koinon-agentd gets koinon-gateway's MCP URL")
+			Expect(agentMCP).To(HaveSuffix("/mcp"))
 			Expect(ps.TerminationGracePeriodSeconds).NotTo(BeNil())
 			Expect(time.Duration(*ps.TerminationGracePeriodSeconds) * time.Second).To(BeNumerically(">=", drain+30*time.Second))
 		}, SpecTimeout(3*time.Minute))

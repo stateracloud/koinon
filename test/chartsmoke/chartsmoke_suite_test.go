@@ -18,8 +18,8 @@
 // pods reference (database URIs, OIDC client secret, existing
 // KEK, bootstrap-admin and OTLP traces token Secrets, the checkpoints' S3 credentials) are created with
 // fake data, so the mounts and keys they reach start for real. Helm's order is modelled: pre-install
-// hooks by weight, then the other objects, then the Deployments. Not run: koinon-gateway
-// (agentgateway, third-party). koinon-preflight inspects the platform (Agent Substrate,
+// hooks by weight, then the other objects, then the Deployments. Not run: koinon-imagecache
+// (Zot, third-party). koinon-preflight inspects the platform (Agent Substrate,
 // the gateway controller) that envtest does not have, so it must run its checks and report
 // (it fails them), without a flag error or a Forbidden answer. The reconciler and agentd get a
 // Substrate address that nothing listens on: they need to start and serve their probes, not to talk
