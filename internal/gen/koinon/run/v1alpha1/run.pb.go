@@ -431,8 +431,8 @@ func (x *Run) GetMaxSpendUsd() string {
 	return ""
 }
 
-// Cost is model spend recorded by the spend ledger from agentgateway's access
-// log (plan item L1).
+// Cost is model spend recorded by the spend ledger from the gateway's usage
+// records (plan item L1).
 type Cost struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Charged model requests.

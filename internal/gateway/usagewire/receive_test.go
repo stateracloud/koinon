@@ -196,8 +196,7 @@ var _ = Describe("Decode", func() {
 		Expect(got["r-plain"]).To(And(HaveField("Format", modelformat.OpenAI), HaveField("Stream", false), HaveField("Error", "")))
 	})
 
-	// agentgateway v1.7.0's Messages path sets no reasoning count, so the record carries no
-	// koinon.reasoning (a failed log expression is left out); the output count then stays the
+	// A record without koinon.reasoning has no thinking split: the output count then stays the
 	// whole output, the thinking included (#78); with the split, the record's output is without it.
 	It("records the thinking split as known only when the gateway logged it, 0 included", func() {
 		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
@@ -216,7 +215,7 @@ var _ = Describe("Decode", func() {
 		Expect(got["r-split"]).To(And(HaveField("ReasoningKnown", true), HaveField("ReasoningTokens", int64(600)), HaveField("OutputTokens", int64(300))))
 	})
 
-	// ADR 0097 decision 3: agentgateway logs totals, the usage record carries disjoint buckets.
+	// ADR 0097 decision 3: the wire carries totals, the usage record carries disjoint buckets.
 	It("maps the totals to disjoint buckets", func() {
 		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
 		entries, rejected, reason := usagewire.Decode(export(

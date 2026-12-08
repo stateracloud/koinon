@@ -651,9 +651,8 @@ func (b bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // probeEndpoint is the gateway that serves the agents' MCP path, so the prober lists a server's tools
-// as an agent would see them: koinon-gateway when it serves /mcp (gateway.mcp.driver=koinon, #1239),
-// else agentgateway. agentgateway leaves out a target whose credential is sealed to the gateway key
-// (ADR 0097 decision 12), so a probe through it would find no tools for that server.
+// as an agent would see them: koinon-gateway's MCP listener (Config.MCPGateway, #1239), else
+// Config.Gateway.
 func (r *Reconciler) probeEndpoint() Endpoint {
 	if r.cfg.MCPGateway.Host != "" {
 		return r.cfg.MCPGateway

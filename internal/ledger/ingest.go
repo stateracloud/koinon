@@ -175,7 +175,7 @@ func (in *Ingester) ingest(ctx context.Context, e Entry) (bool, error) {
 			}
 		}
 		// A streamed Anthropic-format response logs message_start's usage, which looks complete, and
-		// agentgateway v1.7.0 has no stream-end signal (ADR 0056, amendment 2026-10-28). Only the
+		// the record has no stream-end signal (ADR 0056, amendment 2026-10-28). Only the
 		// attributed run counts: a later run's response is not cut by an earlier run's cancel.
 		// Either signal makes it cut: a proxy error logged with the output (an upstream that cut
 		// the stream), or the attributed run's cancel (a client hang-up logs no error).
@@ -403,7 +403,7 @@ func enforce(ctx context.Context, tx pgx.Tx, nf budget.Notifier, now time.Time, 
 // enforceBudgets checks the agent's daily limit, the org's monthly cap and the platform ceiling with
 // the entry just recorded, alerts at 80% and 100%, and cancels at the first limit reached ([Stop]):
 // every open run of the agent for its limit, every open run of the org for an org-wide one.
-// agentgateway blocks the key's next request anyway; the cancel tells the task which limit, and
+// The gateway blocks the key's next request anyway; the cancel tells the task which limit, and
 // it commits before the reconciler it wakes can take the key out.
 func enforceBudgets(ctx context.Context, tx pgx.Tx, nf budget.Notifier, now time.Time, x enforcement) error {
 	q := store.New(tx)
@@ -446,8 +446,7 @@ func enforceBudgets(ctx context.Context, tx pgx.Tx, nf budget.Notifier, now time
 		}
 	}
 	// The entry that reaches a limit wakes the reconciler, which recomputes every key's limit net of
-	// the spend and pushes it. Standalone agentgateway then blocks the key itself; in Kubernetes mode
-	// there is no gateway budget, and the reconciler's Apply is what revokes the key (plan item G2).
+	// the spend and pushes it. The gateway then blocks the key itself.
 	// Later entries of a spent window do not wake it again.
 	if crossed {
 		if err := q.NotifyReconciler(ctx, org); err != nil {

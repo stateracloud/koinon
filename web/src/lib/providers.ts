@@ -8,7 +8,7 @@ import type { Token } from '@/gen/koinon/token/v1alpha1/token_pb'
 /** The provider type that has a routing guard (ADR 0048, 0056). */
 export const guardProviderType = 'openrouter'
 
-/** Provider types the form offers; any other agentgateway provider name can be typed in. */
+/** Provider types the form offers; any other provider type name can be typed in. */
 export const providerTypes = [
   { value: 'openrouter', label: 'OpenRouter' },
   { value: 'anthropic', label: 'Anthropic' },

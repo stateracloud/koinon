@@ -6,8 +6,8 @@
 // the gateway does not write the approval itself: its database login has no right on the approval tables
 // (migrations.GrantGateway). Client is the guard's mcpguard.ApproveFunc in the gateway: it asks koinon-api
 // over Koinon RPC. Server is koinon-api's side: it checks the call against its own rows and records the
-// ADR 0042 approval with the same code as the agentgateway path (mcpask.Server.RequestApproval), so both
-// drivers give the agent the same answer and the person the same card.
+// ADR 0042 approval with the same code as the ask-tier tool proxy (mcpask.Server.RequestApproval), so both
+// paths give the agent the same answer and the person the same card.
 //
 // The route shares the internal listener of the State stream and its token. koinon-api does not trust the
 // names in a request: the org, the agent, the server, the agent's allowance of the server and the
@@ -263,7 +263,7 @@ var _ mcpguard.ApproveFunc = (*Client)(nil).Approve
 // and returns the text the agent reads. An error fails the call closed.
 func (c *Client) Approve(ctx context.Context, org store.Org, agent store.Agent, srv store.McpServer, tool store.McpTool, args json.RawMessage, risk map[string]any) (string, error) {
 	if len(args) > mcpask.MaxArgsBytes {
-		// The same answer as mcpask.Server.RequestApproval on the agentgateway path.
+		// The same answer as mcpask.Server.RequestApproval on the ask-tier proxy path.
 		return fmt.Sprintf("refused: the arguments are larger than %d bytes", mcpask.MaxArgsBytes), nil
 	}
 	var riskJSON []byte

@@ -98,7 +98,7 @@ var _ = Describe("Cost truth", func() {
 	})
 
 	// Thinking is on by default (ADR 0069 amendment 2026-10-29), and a provider bills thinking tokens as
-	// output. agentgateway's token semantics put them inside output (llm.outputTokens includes reasoning),
+	// output. The usage wire puts them inside output (the output total includes reasoning),
 	// with the reasoning part reported beside it when the provider splits it out.
 	It("bills reasoning tokens as output, records them, and shows them in the spend report", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "100.00")
@@ -152,8 +152,8 @@ var _ = Describe("Cost truth", func() {
 		Expect(ledger.FormatUSD(e.lastEntry(ctx).CostUsd)).To(Equal("3.80"))
 	})
 
-	// #78: agentgateway v1.7.0 logs no koinon.reasoning for Anthropic Messages, whose thinking is inside
-	// the output count. The entry records the split as unknown, so a 0 is never read as "no thinking",
+	// #78: a record without koinon.reasoning (an Anthropic Messages response without a split) has its
+	// thinking inside the output count. The entry records the split as unknown, so a 0 is never read as "no thinking",
 	// and a split the provider did report is a figure even at 0.
 	It("records whether the provider reported the thinking split, and the report says so per model", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "100.00")

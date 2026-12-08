@@ -1806,8 +1806,8 @@ var _ = Describe("Service", func() {
 	})
 })
 
-// agentgateway's config loader expands $NAME and ${NAME} over the whole standalone config file, so
-// the strings of a server that Koinon writes into it refuse '$' (#668).
+// A config loader can expand $NAME and ${NAME}, so the strings of a server that Koinon writes into
+// the gateway's config refuse '$' (#668).
 var _ = DescribeTable("ValidateRemote refuses '$'",
 	func(rawURL, header, prefix, want string) {
 		err := mcpservers.ValidateRemote(rawURL, mcpservers.TransportStreamableHTTP, header, prefix)

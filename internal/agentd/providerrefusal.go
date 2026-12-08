@@ -25,8 +25,7 @@ import (
 // guardrail) was therefore failed as a gateway-key fault and sent its people to debug keys that
 // were fine. The gateway knows better: its access log, which the spend ledger records, says whether
 // it called the provider and what status the provider answered. agentd asks the ledger. The log
-// carries no response body (agentgateway buffers every response once an expression reads one), so
-// the words of the failure are the harness's own, labelled so.
+// carries no response body, so the words of the failure are the harness's own, labelled so.
 //
 //   - a provider 403: policy, "the provider refused the request";
 //   - a provider 401: the provider rejected the key Koinon holds for it, a fault of the provider
@@ -36,7 +35,7 @@ import (
 //     error text gave before.
 
 const (
-	// defaultGatewayRecordWait is how long to wait for the access-log record: agentgateway exports
+	// defaultGatewayRecordWait is how long to wait for the access-log record: the gateway exports
 	// in batches, so a record reaches the ledger some seconds after the request.
 	defaultGatewayRecordWait = 20 * time.Second
 	gatewayRecordPoll        = 250 * time.Millisecond
@@ -115,8 +114,8 @@ func refusedByProvider(f *failure, ref providerRefusal) *failure {
 	if ref.providerType != "" {
 		from = "the model provider (" + ref.providerType + ")"
 	}
-	// The gateway's record has the status only: it reads no response body, because agentgateway
-	// would then buffer every response (ADR 0056 amendment 2026-10-29). What the provider said is
+	// The gateway's record has the status only: it carries no response body (ADR 0056 amendment
+	// 2026-10-29). What the provider said is
 	// shown only as the harness reported it, redacted and capped, and labelled as such.
 	harness := " [as reported by the harness: " + errbody.Excerpt(f.reason) + "]"
 	switch ref.status {

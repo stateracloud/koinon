@@ -52,7 +52,7 @@ const reasonNotListed = "the gateway does not list its tools to this agent: the 
 // missingMCPServers lists the servers the agent may use that are not serving tools: the control
 // plane's health record (healthRecordMisses) and, when the live check is configured, the gateway's
 // own list for the agent (liveMisses). The health record is refreshed every 60 s, so a server that
-// drops between two probes (agentgateway runs failOpen and leaves it out silently) is caught by the
+// drops between two probes (the gateway leaves it out of the list silently) is caught by the
 // live check only.
 func (r *runner) missingMCPServers(ctx context.Context) ([]missingMCPServer, error) {
 	out, err := r.healthRecordMisses(ctx)

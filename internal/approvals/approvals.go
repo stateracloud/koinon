@@ -138,7 +138,7 @@ type Options struct {
 	RestoreHold *restorehold.Guard
 	// Keys opens connections' stored secret fields. Without it execution fails.
 	Keys connections.Opener
-	// GatewayMCPURL is agentgateway's MCP endpoint and ExecKeys the org's executor keys: approved
+	// GatewayMCPURL is the gateway's MCP endpoint and ExecKeys the org's executor keys: approved
 	// calls to remote MCP servers go through the gateway, which holds their credentials. Without
 	// them such a call fails permanently.
 	GatewayMCPURL string

@@ -13,7 +13,7 @@
 //     Claude models, and the tokenizers that exist undercount them, so none is used for Claude.
 //  3. An aborted response without usage (a stream cut short) is charged its input plus the output
 //     streamed, estimated, and never its max_tokens (ADR 0056, amendment 2026-10-31, point 2):
-//     agentgateway 1.7 logs the usage it saw, which for an OpenAI chat-completion stream is none,
+//     the gateway logs the usage it saw, which for an OpenAI chat-completion stream can be none,
 //     so the input is estimated as in 2 and the output by [CutOutput]: from the response bytes when
 //     they were measured (none: nothing was streamed, no output), otherwise a bounded share of the
 //     reserve ([UnknownOutputDivisor], at most [UnknownOutputMax]). The request's

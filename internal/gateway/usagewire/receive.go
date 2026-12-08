@@ -26,10 +26,9 @@ import (
 	"github.com/stateracloud/koinon/internal/safego"
 )
 
-// Access-log attributes agentgateway v1.6.0 sets on LLM requests
-// (crates/agentgateway/src/telemetry/log.rs). The cost is the lossless decimal
-// total from the model catalog, as a string; it is absent when the model could
-// not be priced.
+// Attributes of an LLM request's record, in the OpenTelemetry GenAI names where there is one.
+// The cost is the gateway's lossless decimal total, as a string; it is absent when the model
+// could not be priced.
 const (
 	attrRequestModel = "gen_ai.request.model"
 	attrInputTokens  = "gen_ai.usage.input_tokens"  //nolint:gosec // attribute name, not a credential
@@ -37,10 +36,10 @@ const (
 	attrCostTotal    = "agw.ai.usage.cost.total"
 )
 
-// gatewayStatuses are the statuses agentgateway sets itself, before it calls the provider (bad or
+// gatewayStatuses are the statuses a gateway sets itself, before it calls the provider (bad or
 // missing key, model not allowed or unknown, request too large, its own budget or rate limit). A
-// record from a config that does not log koinon.upstream cannot say who answered, so such a record
-// with one of these statuses and no usage is taken as the gateway's and never charged.
+// record without koinon.upstream cannot say who answered, so such a record with one of these
+// statuses and no usage is taken as the gateway's and never charged.
 var gatewayStatuses = map[int64]bool{401: true, 403: true, 404: true, 405: true, 413: true, 415: true, 429: true}
 
 func isZeroDecimal(s string) bool { return strings.Trim(s, "0.") == "" }
@@ -48,8 +47,7 @@ func isZeroDecimal(s string) bool { return strings.Trim(s, "0.") == "" }
 // LogsPath is the OTLP/HTTP logs path.
 const LogsPath = "/v1/logs"
 
-// maxBody bounds an export request. agentgateway's batch processor sends at
-// most 512 records per export, a few KiB each.
+// maxBody bounds an export request: an export holds a batch of records of a few KiB each.
 const maxBody = 16 << 20
 
 // Decode maps the charged LLM requests of an OTLP logs export to usage records. Records
@@ -83,8 +81,8 @@ func decode(req *collogspb.ExportLogsServiceRequest, onReject func(kind string))
 					continue // the gateway driver's reload probe, never charged or run-attributed
 				}
 				model := stringValue(attrs[attrRequestModel])
-				// Usage in agentgateway's consistent semantics when the driver logged it
-				// (koinon.*), else the gen_ai attributes (older configs and fixtures).
+				// Usage in the koinon.* attributes (totals, see below), else the gen_ai
+				// attributes.
 				in, inOK := intValue(attrs[LogFieldInput])
 				if !inOK {
 					in, inOK = intValue(attrs[attrInputTokens])
@@ -95,12 +93,10 @@ func decode(req *collogspb.ExportLogsServiceRequest, onReject func(kind string))
 				}
 				cacheRead, _ := intValue(attrs[LogFieldCacheRead])
 				cacheWrite, _ := intValue(attrs[LogFieldCacheWrite])
-				// The split is absent, not 0, when the gateway had none to log (agentgateway v1.7.0
-				// on Anthropic Messages, #1464): the entry then records it as unknown. Interim until
-				// agentgateway sets llm.reasoningTokens from Messages usage; #1464 tracks it, and
-				// the exit condition is that field logged on a Messages call.
+				// The split is absent, not 0, when the gateway had none to log (#1464): the entry
+				// then records it as unknown.
 				reasoning, reasoningOK := intValue(attrs[LogFieldReasoning])
-				// agentgateway reports totals (input includes cache reads and writes, output includes
+				// The wire carries totals (input includes cache reads and writes, output includes
 				// reasoning); the usage record carries disjoint buckets (ADR 0097 decision 3), so the
 				// parts leave the totals here, in the driver. Counts that do not add up clamp at zero.
 				// A negative total is left alone so ledger.CheckRecord still rejects it.
@@ -112,8 +108,8 @@ func decode(req *collogspb.ExportLogsServiceRequest, onReject func(kind string))
 				}
 				status, statusOK := intValue(attrs[LogFieldStatus])
 				cost := decimalValue(attrs[attrCostTotal])
-				// Usage or a non-zero cost is charged whatever the status. agentgateway logs a zero
-				// cost for requests it did not price, so a zero cost is not usage.
+				// Usage or a non-zero cost is charged whatever the status. A zero cost is not
+				// usage: a gateway can log one for a request it did not price.
 				usage := inOK || outOK || (cost != "" && !isZeroDecimal(cost))
 				reqBytes, hasReqBytes := intValue(attrs[LogFieldRequestBytes])
 				if model == "" {
@@ -140,7 +136,7 @@ func decode(req *collogspb.ExportLogsServiceRequest, onReject func(kind string))
 				}
 				agent := stringValue(attrs[LogFieldAgent])
 				if agent == "" {
-					continue // unauthenticated: agentgateway rejected it before the model
+					continue // unauthenticated: the gateway rejected it before the model
 				}
 				e := gateway.UsageRecord{
 					RequestID:    stringValue(attrs[LogFieldRequest]),
@@ -254,8 +250,8 @@ func decimalValue(v *commonpb.AnyValue) string {
 }
 
 // Handler serves OTLP/HTTP log exports (protobuf, optionally gzip) at
-// LogsPath and records them through in. agentgateway exports in protobuf only
-// (opentelemetry-otlp with http-proto), so JSON is refused with 415.
+// LogsPath and records them through in. koinon-gateway exports in protobuf only
+// (Encode), so JSON is refused with 415.
 //
 // Responses follow the OTLP/HTTP spec: 200 with partial_success for records
 // that could not be attributed (retrying would not help), 400 for an

@@ -21,7 +21,7 @@ import (
 
 // OpenCode 2.2.0 words a provider's 403 as "Authentication required", with no status. The run is
 // classified from the gateway's record in the spend ledger (ADR 0030, amendment 2026-10-29): the
-// record's shape is what the real agentgateway logs, checked in the ledger's agentgateway spec.
+// record's shape is the usage record the ledger keeps (gateway.UsageRecord).
 var _ = Describe("Who refused the model request", func() {
 	opencode := &sdk.RequestError{Code: -32000, Message: "Authentication required: provider authentication required"}
 

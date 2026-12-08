@@ -27,9 +27,6 @@ import (
 // number of concurrent calls (no call is served twice, none is lost); what the gateway can promise
 // beyond that, and what gateway.Limit should say about it, is koinon #274.
 func budgetOvershootSpec(env Env) {
-	if !env.GatewayBudgets {
-		return // Kubernetes mode: the ledger revokes the key, which that driver's own suite tests.
-	}
 	const (
 		model      = "budget-model"
 		concurrent = 12

@@ -1566,7 +1566,7 @@ type Provider struct {
 	// Source `secret` entries are declared by a Kubernetes Secret and read-only here.
 	Source Source `json:"source"`
 
-	// Type The upstream's provider type (agentgateway providerOverride).
+	// Type The upstream's provider type, such as openai, openrouter or ollama.
 	Type      string    `json:"type"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Url       string    `json:"url"`
@@ -1707,10 +1707,10 @@ type SpendLine struct {
 	// GatewayComparedUsd Koinon's cost of the same requests, to compare with gatewayUsd.
 	GatewayComparedUsd string `json:"gatewayComparedUsd"`
 
-	// GatewayRequests Requests agentgateway priced itself.
+	// GatewayRequests Requests the gateway priced itself.
 	GatewayRequests int64 `json:"gatewayRequests"`
 
-	// GatewayUsd agentgateway's own cost of those requests.
+	// GatewayUsd The gateway's own cost of those requests.
 	GatewayUsd  string `json:"gatewayUsd"`
 	InputTokens int64  `json:"inputTokens"`
 	Model       string `json:"model"`

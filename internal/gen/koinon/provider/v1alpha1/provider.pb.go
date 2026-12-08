@@ -25,7 +25,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ServingState is whether agentgateway serves a provider's models. It is derived from the models the
+// ServingState is whether the gateway serves a provider's models. It is derived from the models the
 // reconciler recorded as served and from the last gateway apply's failure; the API never calls the gateway.
 type ServingState int32
 
@@ -143,7 +143,7 @@ type Provider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// type is the agentgateway provider name, such as openai, openrouter or ollama.
+	// type is the provider type name, such as openai, openrouter or ollama.
 	Type string `protobuf:"bytes,3,opt,name=type,proto3" json:"type,omitempty"`
 	Url  string `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
 	// has_key is whether an API key is stored.

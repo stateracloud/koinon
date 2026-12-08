@@ -3,7 +3,7 @@
 // Command koinon-fakecicost is a fake CI-cost service for the RT1 story test. It serves
 // synthetic, deterministic CI cost data two ways: a REST endpoint, GET /v1/costs, and an MCP tool,
 // ci_costs, over Streamable HTTP at /mcp. Both need a bearer token, so a test can show that
-// agentgateway injects the Authorization header. Requests are recorded at /_fake/requests. One
+// the gateway injects the Authorization header. Requests are recorded at /_fake/requests. One
 // repository's cost doubles yesterday because of a new matrix job (see anomalyRepo).
 package main
 

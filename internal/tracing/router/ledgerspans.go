@@ -31,7 +31,7 @@ type ModelCall struct {
 	ReasoningKnown bool
 	// Cost is Koinon's cost (the ledger's); nil when the entry is not priced.
 	Cost *float64
-	// GatewayCost is what agentgateway logged; nil when it logged none.
+	// GatewayCost is what the gateway logged; nil when it logged none.
 	GatewayCost *float64
 	// Provisional: the provider's own figure for the request is still pending, so Cost may change.
 	Provisional bool
@@ -99,8 +99,7 @@ func modelCallSpans(root *tracepb.Span, trace [16]byte, seq int32, calls []Model
 			kvInt(semconv.GenAIUsageCacheReadTokens, c.CacheRead),
 			kvInt(semconv.GenAIUsageCacheWriteTokens, c.CacheWrite),
 		)
-		// The ledger keeps 0 when the provider reported no thinking split (agentgateway logs none for
-		// Anthropic Messages, #78), so the attribute is left out rather than claim no thinking happened
+		// The ledger keeps 0 when the provider reported no thinking split (#78), so the attribute is left out rather than claim no thinking happened
 		// (old issue 316). A reported split is written, 0 included.
 		if c.ReasoningKnown || c.Reasoning > 0 {
 			a = append(a, kvInt(semconv.GenAIUsageReasoningTokens, c.Reasoning))

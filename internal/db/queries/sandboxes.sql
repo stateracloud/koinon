@@ -53,7 +53,7 @@ VALUES (@org_id, @agent_id, @workspace, @sandbox_name, @provider_name, @key_secr
 RETURNING *;
 
 -- name: SetAgentSandboxKey :one
--- Records a newly issued agentgateway key by ID and hash.
+-- Records a newly issued gateway key by ID and hash.
 UPDATE agent_sandboxes
 SET gateway_key_id = @gateway_key_id, gateway_key_hash = @gateway_key_hash
 WHERE org_id = @org_id AND agent_id = @agent_id

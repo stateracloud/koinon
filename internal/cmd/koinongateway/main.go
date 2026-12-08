@@ -64,8 +64,7 @@ import (
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 )
 
-// mcpPath is where the MCP endpoint is served. It is the path agentgateway served it at, so an
-// agent's URL does not change with the driver.
+// mcpPath is where the MCP endpoint is served.
 const mcpPath = "/mcp"
 
 // usageFlushLimit bounds the last export at shutdown. The pod's grace period is the shutdown delay,

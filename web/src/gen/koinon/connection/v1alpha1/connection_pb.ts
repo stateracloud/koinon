@@ -41,7 +41,7 @@ export type Scope = Message<"koinon.connection.v1alpha1.Scope"> & {
   description: string;
 
   /**
-   * MCP tools the scope exposes behind agentgateway.
+   * MCP tools the scope exposes behind the gateway.
    *
    * @generated from field: repeated string tools = 4;
    */

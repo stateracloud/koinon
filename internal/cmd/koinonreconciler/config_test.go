@@ -414,7 +414,7 @@ var _ = Describe("parseConfig with Agent Substrate (#1192)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		routes, egress, err := c.substrateGatewayRoutes()
 		Expect(err).NotTo(HaveOccurred())
-		// agentgateway (--gateway-url) is not a route: the guest calls only koinon-gateway, which checks the actor JWT.
+		// --gateway-url is not a route: the guest calls only the listeners that check the actor JWT.
 		Expect(routes).To(Equal([]substrate.GatewayRoute{
 			substrate.ModelRoute("koinon-model-gateway.koinon.svc", 8080),
 			substrate.MCPRoute("koinon-mcp-gateway.koinon.svc", 8080),

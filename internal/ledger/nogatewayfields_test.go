@@ -13,8 +13,8 @@ import (
 
 // TestLedgerKnowsNoGatewayFields holds ADR 0097 step 1, exit criterion 3: the ledger reads Koinon's
 // usage record only. Its source imports no gateway driver and names no gateway's access-log
-// attributes; mapping a gateway's log to usage records is the driver's job (package
-// internal/gateway/agentgateway). The specs in this directory that run a driver end to end are
+// attributes; mapping a gateway's records to usage records is the wire package's job (package
+// internal/gateway/usagewire). The specs in this directory that run a driver end to end are
 // external test files and are not part of what the criterion covers.
 func TestLedgerKnowsNoGatewayFields(t *testing.T) {
 	forbiddenPrefixes := []string{"koinon.", "gen_ai.", "agw."}

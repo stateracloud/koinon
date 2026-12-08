@@ -347,8 +347,8 @@ var _ = Describe("State halves (ADR 0097 decision 2.1)", func() {
 	})
 })
 
-// agentgateway's standalone config loader expands $NAME and ${NAME} over the whole file, so the
-// org-supplied strings a driver writes there refuse '$' at the one check every driver passes (#668).
+// A config loader can expand $NAME and ${NAME}, so the org-supplied strings of a State refuse '$'
+// at the one check every driver passes (#668).
 var _ = Describe("State.Validate and '$'", func() {
 	provider := func(url string) gateway.State {
 		return gateway.State{Providers: []gateway.Provider{{Org: "acme", Name: "openrouter", Type: "openrouter", BaseURL: url}}}

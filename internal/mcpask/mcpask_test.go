@@ -38,7 +38,7 @@ func (a agentHeader) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// fakeGateway stands in for agentgateway on the executor's path: it serves the tool the gateway would
+// fakeGateway stands in for the gateway on the executor's path: it serves the tool the gateway would
 // name "<target>_<tool>" and records the raw arguments, the bearer key and how often it was called.
 type fakeGateway struct {
 	*httptest.Server

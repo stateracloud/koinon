@@ -5,8 +5,8 @@
 //
 //   - Ingestion: a gateway driver yields Koinon usage records ([Entry], ADR 0097 decision 3):
 //     the gateway key and agent, a per-request id, the model, token counts in disjoint buckets
-//     and, optionally, the gateway's own cost. For agentgateway, package agentgateway receives
-//     the access log over OTLP/HTTP and maps it; the ledger knows no gateway's field names.
+//     and, optionally, the gateway's own cost. Package usagewire receives koinon-gateway's
+//     records over OTLP/HTTP and maps them; the ledger knows no gateway's field names.
 //     [Ingester] maps a record to the agent's run at the record's time and writes one
 //     spend_entries row, idempotent on the request id.
 //   - Run limits (ADR 0081): a recorded request adds its tokens to the run's reported total
@@ -15,12 +15,12 @@
 //     limit after the agent's, org's and platform's budgets were checked ([enforce]).
 //   - Cost truth (plan item PV2): the ledger recomputes each request's cost from the raw
 //     usage and the dated price ([prices.Resolver.Find]; the one place that prices a usage, #373) and records the price version it used.
-//     That cost counts for limits and reports; agentgateway's own cost is kept beside it and
+//     That cost counts for limits and reports; the gateway's own cost is kept beside it and
 //     a difference over 1% flags the price entry. Usage a provider did not report is estimated
 //     (package estimate), marked, and counted toward limits.
 //   - Budgets (plan item BG1, package budget): an agent's daily limit, the org's monthly cap
 //     and the platform ceiling. koinon-reconciler pushes the smallest remaining amount to
-//     agentgateway as the key's budget, net of the spend already recorded ([AgentLimit]), so a
+//     the gateway as the key's budget, net of the spend already recorded ([AgentLimit]), so a
 //     budget counter the gateway lost (pod replacement, key rotation) cannot hand out the
 //     full limit again. When recorded spend reaches a limit, the ingester cancels the run
 //     (every open run of the org for an org-wide limit) with a task event naming the limit.
@@ -37,7 +37,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 )
 
-// Window is the agent spend-limit window: the UTC day (agentgateway aligns 24h budget windows
+// Window is the agent spend-limit window: the UTC day (the gateway aligns 24h budget windows
 // to the Unix epoch, so it starts at midnight UTC and the ledger uses the same boundaries).
 const Window = budget.DayWindow
 
@@ -47,8 +47,7 @@ const Window = budget.DayWindow
 const RunGrace = time.Minute
 
 // IngestLag bounds how long the usage record of a request takes to reach the ledger: the gateway
-// exports in batches (koinon-gateway every second; agentgateway's OTLP exporter and the receiver's
-// own batching add seconds). The ingest-lag histogram (koinon_api_ledger_ingest_lag_seconds) shows
+// exports in batches (koinon-gateway every second, and the receiver's own batching adds seconds). The ingest-lag histogram (koinon_api_ledger_ingest_lag_seconds) shows
 // the real figure; the buckets up to one minute hold the normal case.
 const IngestLag = 30 * time.Second
 

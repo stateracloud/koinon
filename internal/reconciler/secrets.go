@@ -15,7 +15,7 @@ import (
 	"github.com/stateracloud/koinon/internal/project"
 )
 
-// KeySecret is an agent's agentgateway key as stored in a Kubernetes Secret. Material is the
+// KeySecret is an agent's gateway key as stored in a Kubernetes Secret. Material is the
 // only secret field; it must never be logged.
 type KeySecret struct {
 	Name     string

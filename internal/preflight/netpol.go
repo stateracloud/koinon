@@ -27,7 +27,7 @@ import (
 )
 
 // The NetworkPolicy probe. Koinon's chart restricts who may reach the OTLP receiver and
-// agentgateway with NetworkPolicies, which only work when the cluster's network plugin enforces
+// koinon-gateway with NetworkPolicies, which only work when the cluster's network plugin enforces
 // them, and Koinon must not depend on a particular plugin (AGENTS.md). So the check is
 // functional: a server pod listens on two ports, a NetworkPolicy selecting only that pod allows
 // ingress to one of them (the control port) and so denies the other (the denied port), and a

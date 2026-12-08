@@ -25,7 +25,7 @@ func TestFakeCICost(t *testing.T) {
 	RunSpecs(t, "koinon-fakecicost")
 }
 
-// bearerTransport adds the Authorization header, as agentgateway would.
+// bearerTransport adds the Authorization header, as the gateway would.
 type bearerTransport struct{ token string }
 
 func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
