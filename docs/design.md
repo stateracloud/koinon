@@ -138,7 +138,7 @@ Upstream research during the ADR work changed some of the decisions above. Detai
 
 | ADR | Change |
 | --- | --- |
-| [0049](adr/0049-v01-scope-decisions.md) | `agentd` runs in the control plane (amends 0016); Koinon reads only Kubernetes Secrets, external stores via ESO (amends 0007; connection secrets later moved into Postgres by 0056); the gateway's standalone or Kubernetes mode (removed with the gateway, ADR 0132); v0.1 template, scopes, UI and approval semantics (settles 0036's open questions) |
+| [0049](adr/0049-v01-scope-decisions.md) | `agentd` runs in the control plane (amends 0016); Koinon reads only Kubernetes Secrets, external stores via ESO (amends 0007; connection secrets later moved into Postgres by 0056); the gateway's standalone or Kubernetes mode (removed with the previous gateway driver, ADR 0132); v0.1 template, scopes, UI and approval semantics (settles 0036's open questions) |
 
 ## Revisions from the 23 October 2026 decisions
 

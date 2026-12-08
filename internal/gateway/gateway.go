@@ -434,7 +434,7 @@ type PriceTier struct {
 	Reasoning   string
 }
 
-// Unpriced returns "<org>/<model>" for each model without a price; drivers do not serve them.
+// Unpriced returns "<org>/<model>" for each model without a price; koinon-gateway does not serve them.
 func (s ModelState) Unpriced() []string {
 	var out []string
 	for _, p := range s.Providers {
@@ -477,9 +477,9 @@ type MCPTarget struct {
 	// server's identity is not verified. It needs an https URL and excludes CAFile.
 	InsecureSkipVerify bool
 	// Builtin makes the target one that the gateway runs in its own process (ADR 0123 decision 10):
-	// it has no upstream URL, and the credential, CA and URL fields above stay empty. The only value
-	// is [BuiltinA2A]. A driver that cannot serve such a target leaves it out (see
-	// [MCPState.WithoutBuiltin]).
+	// it has no upstream URL, and the credential, CA and URL fields above stay empty. The values are
+	// [BuiltinA2A] and [BuiltinEnvironment]. koinon-gateway, the only gateway, serves every built-in
+	// target.
 	Builtin string
 	// RemoteAgents are the external A2A agents of a [BuiltinA2A] target. No other target has any.
 	RemoteAgents []MCPRemoteAgent

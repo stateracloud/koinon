@@ -210,7 +210,7 @@ type Config struct {
 	// MCPAskURL is the base URL of the approval-gated MCP tool proxy; empty offers no ask-tier tools.
 	MCPAskURL string
 	// EnvironmentTool adds the built-in target of environment_request and grants it to every active agent
-	// (ADR 0129 decision 4). Only koinon-gateway serves it.
+	// (ADR 0129 decision 4). koinon-gateway serves it in its own process.
 	EnvironmentTool bool
 	Logger          *slog.Logger
 }
@@ -989,8 +989,7 @@ func (p *Planner) probeKey(ctx context.Context, lk Lookups, ref gateway.AgentRef
 // applyModelCheck gives each org that serves a priced model its model-check key (ADR 0056 amendment,
 // ADR 0072): the system principal for the provider echo check. The key requests only the models the
 // state serves to the org, and carries the net of its small daily budget and the org's remaining caps,
-// so a runaway caller is stopped by the gateway (standalone) or by the key being taken out
-// (Kubernetes mode) like an agent's key. An org that serves no priced model has no key. A budget that
+// so koinon-gateway stops a runaway caller at that limit, as it stops an agent's key. An org that serves no priced model has no key. A budget that
 // cannot be computed fails the key closed to zero for this pass. The errors of the orgs it could not
 // serve are Problems; none stops the pass.
 func (pl *Plan) applyModelCheck(ctx context.Context, lk Lookups) {

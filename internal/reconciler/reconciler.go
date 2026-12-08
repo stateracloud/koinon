@@ -110,7 +110,7 @@ type Config struct {
 	// it on each pass. Nil means the empty ceiling: no "*" and no block list.
 	EnvironmentCeiling func() agentenv.Ceiling
 	// EnvironmentTool offers the MCP tool environment_request to every active agent (ADR 0129 decision 4).
-	// Only the Koinon MCP gateway serves it: set it when koinon-gateway serves the MCP path.
+	// koinon-gateway serves it in its own process: set it when the gateway's MCP URL is configured.
 	EnvironmentTool bool
 	// InstallOwner is this install's [execution.OwnerID] (issue #1548). With it, the reconciler names every
 	// org atespace with [execution.InstallWorkspaceName], uses no recorded atespace name that does not carry it,
@@ -144,13 +144,14 @@ type Config struct {
 	// ProviderKeys receives the opened keys for the gateway. Required when any served
 	// provider has a key.
 	ProviderKeys ProviderKeyStore
-	// ProviderKeyDir is where the gateway mounts ProviderKeys, for the rendered config.
+	// ProviderKeyDir is where the gateway mounts ProviderKeys, for the key file paths that the State names.
 	ProviderKeyDir string
 	// MCPKeys receives the credential files and CA bundles of MCP servers (names mcp-..., mcpca-...), apart
-	// from the provider keys, so koinon-gateway mounts no provider key (ADR 0097 decision 5). Nil: they go to
-	// ProviderKeys, as in kubernetes mode.
+	// from the provider keys, so koinon-gateway's MCP half mounts no provider key (ADR 0097 decision 5). Nil:
+	// they go to ProviderKeys.
 	MCPKeys ProviderKeyStore
-	// MCPKeyDir is where the gateway pods mount MCPKeys, for the rendered config. Empty: ProviderKeyDir.
+	// MCPKeyDir is where the gateway pods mount MCPKeys, for the key file paths that the State names. Empty:
+	// ProviderKeyDir.
 	MCPKeyDir string
 	// ForgeRecipient is the gateway key the reconciler seals an agent's code-host token to, for the
 	// agent's forge routes at koinon-gateway (#1086 part C, ADR 0097 decision 12). Nil delivers no forge

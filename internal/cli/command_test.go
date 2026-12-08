@@ -122,7 +122,7 @@ var _ = Describe("the command stack", func() {
 
 var _ = Describe("the config file", func() {
 	type got struct {
-		mode, name string
+		tier, name string
 		jobs       int
 		on         bool
 	}
@@ -132,11 +132,11 @@ var _ = Describe("the config file", func() {
 		r := &cobra.Command{Use: "t"}
 		cli.ConfigFile(r, cli.NewViper())
 		run := &cobra.Command{Use: "run", RunE: func(*cobra.Command, []string) error { return nil }}
-		run.Flags().StringVar(&g.mode, "mode", "standalone", "")
+		run.Flags().StringVar(&g.tier, "tier", "hardened", "")
 		run.Flags().StringVar(&g.name, "name", "", "")
 		run.Flags().IntVar(&g.jobs, "jobs", 0, "")
 		run.Flags().BoolVar(&g.on, "on", false, "")
-		cli.ConfigKey(run, "mode", "gateway.mode")
+		cli.ConfigKey(run, "tier", "execution.substrate.defaultTier")
 		cli.ConfigKey(run, "jobs", "reconciler.jobs")
 		cli.ConfigKey(run, "on", "feature.enabled")
 		r.AddCommand(run)
@@ -147,25 +147,25 @@ var _ = Describe("the config file", func() {
 		Expect(os.WriteFile(p, []byte(content), 0o600)).To(Succeed())
 		return p
 	}
-	const yamlFile = "gateway:\n  mode: kubernetes\nreconciler:\n  jobs: 4\nfeature:\n  enabled: true\nname: from-file\n"
+	const yamlFile = "execution:\n  substrate:\n    defaultTier: vm\nreconciler:\n  jobs: 4\nfeature:\n  enabled: true\nname: from-file\n"
 
 	It("sets flags from the file, at their config key or their own name, ranked below the environment and the flag", func() {
 		p := file(yamlFile)
 		Expect(cli.Check(root(), []string{"run", "--config", p}, nil)).To(Succeed())
-		Expect(g).To(Equal(got{mode: "kubernetes", name: "from-file", jobs: 4, on: true}))
+		Expect(g).To(Equal(got{tier: "vm", name: "from-file", jobs: 4, on: true}))
 
 		Expect(cli.Check(root(), []string{"run"}, map[string]string{"KOINON_CONFIG": p, "KOINON_JOBS": "9", "KOINON_ON": "false"})).To(Succeed())
-		Expect(g).To(Equal(got{mode: "kubernetes", name: "from-file", jobs: 9, on: false}))
+		Expect(g).To(Equal(got{tier: "vm", name: "from-file", jobs: 9, on: false}))
 
-		Expect(cli.Check(root(), []string{"run", "--jobs=2", "--mode=standalone"}, map[string]string{"KOINON_CONFIG": p, "KOINON_JOBS": "9"})).To(Succeed())
-		Expect(g).To(Equal(got{mode: "standalone", name: "from-file", jobs: 2, on: true}))
+		Expect(cli.Check(root(), []string{"run", "--jobs=2", "--tier=hardened"}, map[string]string{"KOINON_CONFIG": p, "KOINON_JOBS": "9"})).To(Succeed())
+		Expect(g).To(Equal(got{tier: "hardened", name: "from-file", jobs: 2, on: true}))
 	})
 
 	It("keeps the default where the file has an empty value, and where it has no key", func() {
-		Expect(cli.Check(root(), []string{"run", "--config", file("gateway:\n  mode: \"\"\n")}, nil)).To(Succeed())
-		Expect(g.mode).To(Equal("standalone"))
+		Expect(cli.Check(root(), []string{"run", "--config", file("execution:\n  substrate:\n    defaultTier: \"\"\n")}, nil)).To(Succeed())
+		Expect(g.tier).To(Equal("hardened"))
 		Expect(cli.Check(root(), []string{"run"}, nil)).To(Succeed())
-		Expect(g.mode).To(Equal("standalone"))
+		Expect(g.tier).To(Equal("hardened"))
 	})
 
 	It("lets an empty variable override the file", func() {

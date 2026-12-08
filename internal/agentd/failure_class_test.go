@@ -207,8 +207,8 @@ var _ = Describe("Failure classes", func() {
 			Expect(getRun(ctx, r).OutcomeReason.String).To(ContainSubstring("asked to wait 2m0s, longer than the 1m0s Koinon waits"))
 		})
 
-		It("fails the standalone gateway's budget refusal, a 429 with a Retry-After of hours, as throttled", func(ctx SpecContext) {
-			// The gateway cannot mark it x-should-retry: false in standalone mode (old issue 342).
+		It("fails an unmarked 429 with a Retry-After of hours as throttled", func(ctx SpecContext) {
+			// A provider's 429 is not marked x-should-retry: false: the Retry-After cap makes it final.
 			e := newEnv(ctx, harness.OpenCode)
 			model(e, fakemodel.Faults{RateLimit: 5, RetryAfter: 11812})
 			r := e.enqueue(ctx, e.task(ctx, "hello"))
