@@ -572,6 +572,7 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
   schema names the removed key.
 - Sealing MCP credentials to the gateway key (envelope v2) is the only behaviour: `KOINON_GATEWAY_MCP_SEAL_V2` and
   `gateway.mcpSealed` are removed; only the format gate (`--compat-expect`) holds v1 during a rolling upgrade.
+  Since #1151 slice 5 koinon-api writes no v1 and that gate is gone ([ADR 0097](0097-koinon-owned-gateway.md) section 17).
 
 ### Phase log (#1610)
 
