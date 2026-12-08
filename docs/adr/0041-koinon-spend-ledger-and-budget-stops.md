@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-21
 area: models-spend
-tags: [spend-ledger, budgets, pricing, agentgateway]
+tags: [spend-ledger, budgets, pricing, gateway]
 amends: ["0013"]
 ---
 # 0041. Koinon spend ledger and budget stops
@@ -10,7 +10,7 @@ amends: ["0013"]
 - Status: Accepted; amended 2026-10-30 (below)
 - Date: 2026-10-21
 - Area: models-spend
-- Tags: spend-ledger, budgets, pricing, agentgateway
+- Tags: spend-ledger, budgets, pricing, gateway
 - Amends: ADR 0013 (model access)
 - Amended by: [0050](0050-spend-ledger-ingestion-and-net-limits.md), [0056](0056-model-providers-pricing-and-budgets-per-org.md), 2026-10-28 (below), [0081](0081-run-limits.md) (2026-10-29, the run level), [0097](0097-koinon-owned-gateway.md) (decisions 4 to 6 in step 3: the budget stop moves in front of the call), [0132](0132-remove-agentgateway.md) (the amendment of 2026-10-28, budgets without a window)
 

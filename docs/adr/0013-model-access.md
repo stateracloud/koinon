@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-21
 area: models-spend
-tags: [models, agentgateway, budgets, spend-ledger, credentials]
+tags: [models, gateway, budgets, spend-ledger, credentials]
 decides: design.md#13
 ---
 # 0013. Model access through one gateway with hierarchical budgets
@@ -10,7 +10,7 @@ decides: design.md#13
 - Status: Accepted; amended by [0040](0040-agentgateway-model-and-mcp-gateway.md), [0041](0041-koinon-spend-ledger-and-budget-stops.md), [0044](0044-in-sandbox-credential-exception.md), [0114](0114-model-credentials-by-type.md) and 2026-10-30 (below)
 - Date: 2026-10-21
 - Area: models-spend
-- Tags: models, agentgateway, budgets, spend-ledger, credentials
+- Tags: models, gateway, budgets, spend-ledger, credentials
 - Amended by: [0097](0097-koinon-owned-gateway.md) (the "Our own Go proxy" alternative)
 - Decision: [design.md#13](../design.md)
 

@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-21
 area: models-spend
-tags: [agentgateway, models, mcp]
+tags: [gateway, models, mcp]
 amends: ["0013", "0014", "0016"]
 ---
 # 0040. agentgateway as the model gateway and MCP gateway
@@ -10,7 +10,7 @@ amends: ["0013", "0014", "0016"]
 - Status: Accepted; amended by [0048](0048-openshell-spike-results.md) and 2026-10-26 and 2026-11-12 (below)
 - Date: 2026-10-21
 - Area: models-spend
-- Tags: agentgateway, models, mcp
+- Tags: gateway, models, mcp
 - Amended by: [0132](0132-remove-agentgateway.md) (agentgateway removed in v0.1); [0097](0097-koinon-owned-gateway.md) (supersedes in part decisions 1, 2 and 6; agentgateway becomes the first driver, not the destination); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer)
 - Amends: ADR 0013 (model access), ADR 0014 (MCP and tools), ADR 0016 (harness and deployment)
 - Verification: the OpenShell spike is done, see [0048](0048-openshell-spike-results.md); the agentgateway spike (deployment mode, ExtMCP routing) was Pending (old issue 3)
