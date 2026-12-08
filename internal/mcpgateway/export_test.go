@@ -33,3 +33,9 @@ func (s *CredentialScrub) Add(values ...string) { s.addFor("", values...) }
 func LimitTransport(base http.RoundTripper, max int64, onLimit func()) http.RoundTripper {
 	return &limitTransport{base: base, max: max, onLimit: onLimit}
 }
+
+// NewReplyHold returns the keep and end of one replyHold, for specs of the release order.
+func NewReplyHold() (keep func(release func()), end func()) {
+	h := &replyHold{}
+	return h.keep, h.end
+}

@@ -1250,18 +1250,20 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
     not queue past their limit.
   - _Where the slot is taken._ After the grant checks and the guard's call check, and before the upstream call
     or the built-in. `callTool` hands the release to the `tools/call` handler, which hands it on to the
-    request's HTTP handler; that handler runs it when the SDK has written the reply. A call that waits for a person's approval holds no slot, so approval waits cannot fill a
-    cap. Under overload, an approved call can still be refused; the agent sends it again.
+    request's HTTP handler; that handler runs it when the SDK has written the reply. A call that waits for a
+    person's approval holds no slot, so approval waits cannot fill a cap. Under overload, an approved call can still
+    be refused; the agent sends it again.
   - _Record._ The audit row has the outcome `refused_busy` (migration 00130). The counter
     `koinon_gateway_mcp_calls_refused_busy_total{scope="org"|"pod"}` counts refusals, and the gauge
     `koinon_gateway_mcp_calls_in_flight` shows the calls in flight. No metric has an org label (ADR 0023). The
     caps are per copy: with 2 replicas, an org can run twice its cap in the cluster.
 - **A bound on the write of each reply to the agent (amendment 2026-12-08, part of #1334).** After the gateway
-  scrubs a result, the SDK encodes it and writes it to the agent over HTTP. The gateway bounds that write: from
-  the first byte of a reply to its last, at most `Options.ReplyWriteTimeout` (default 30 s,
+  scrubs a result, the SDK encodes it and writes it to the agent over HTTP. The gateway bounds that write:
+  from the first byte of a reply to its last, at most `Options.ReplyWriteTimeout` (default 30 s,
   `DefaultReplyWriteTimeout`). The flag is `--reply-write-timeout`, and the chart value is
-  `gateway.mcp.koinon.replyWriteTimeoutSeconds`. The value is at least 1 s; the process and the chart refuse
-  other values. At the bound the gateway closes the connection, and the agent gets a cut reply, not a result.
+  `gateway.mcp.koinon.replyWriteTimeoutSeconds`. The chart value is at least 1 (seconds); the process refuses
+  a value that is not positive. At the bound the gateway closes the connection, and the agent gets a cut reply,
+  not a result.
   A `tools/call` keeps its slot of the call caps until its reply is written or the bound cuts it. The counter
   `koinon_gateway_mcp_reply_writes_cut_total` counts the replies that the bound cut. It has no label (ADR 0023).
   - _Why a deadline per reply, and not the listener's `WriteTimeout`._ net/http starts `WriteTimeout` when it

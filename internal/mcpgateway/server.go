@@ -58,7 +58,7 @@ func (g *Gateway) Handler() http.Handler {
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g.o.ReplyWriteTimeout > 0 {
-			w = newReplyWriter(w, g.o.ReplyWriteTimeout, g.o.Metrics)
+			w = newReplyWriter(w, g.o.ReplyWriteTimeout, g.o.Metrics, g.o.Logger)
 		}
 		g.mu.Lock()
 		draining := g.drain
