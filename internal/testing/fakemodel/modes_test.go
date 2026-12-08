@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"regexp"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -173,6 +174,41 @@ var _ = Describe("Failure modes", func() {
 			}
 			Expect(names(got)).To(Equal(names(want)))
 			Expect(reads).To(BeNumerically(">", 5*len(want)), "each event arrives in pieces")
+		})
+	})
+
+	Describe("eventInterval", func() {
+		It("spaces the events of a stream and keeps their content", func(ctx SpecContext) {
+			_, plain := start(faulty(fakemodel.Faults{}))
+			resp := openAI(ctx, plain.URL, true)
+			DeferCleanup(resp.Body.Close)
+			want, err := readSSE(resp.Body)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(len(want)).To(BeNumerically(">=", 3))
+
+			const interval = 40 * time.Millisecond
+			_, ts := start(faulty(fakemodel.Faults{EventInterval: interval}))
+			t0 := time.Now()
+			resp = openAI(ctx, ts.URL, true)
+			DeferCleanup(resp.Body.Close)
+			got, err := readSSE(resp.Body)
+			Expect(err).NotTo(HaveOccurred())
+			// The events are those of the plain stream: the same data, but for the response id and time.
+			perResponse := regexp.MustCompile(`"(id|created)":("[^"]*"|[0-9]+)`)
+			Expect(got).To(HaveLen(len(want)))
+			for i := range got {
+				Expect(got[i].name).To(Equal(want[i].name))
+				Expect(perResponse.ReplaceAllString(got[i].data, "")).To(Equal(perResponse.ReplaceAllString(want[i].data, "")), "event %d", i)
+			}
+			Expect(time.Since(t0)).To(BeNumerically(">=", time.Duration(len(want)-1)*interval), "each event after the first waits")
+		})
+
+		It("is parsed from YAML and must not be negative", func() {
+			s, err := fakemodel.ParseScript([]byte("model: m\nfaults: {eventInterval: 250ms}\nturns: [{text: hi}]\n"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.Faults.EventInterval).To(Equal(250 * time.Millisecond))
+			_, err = fakemodel.ParseScript([]byte("model: m\nfaults: {eventInterval: -1s}\nturns: [{text: hi}]\n"))
+			Expect(err).To(HaveOccurred())
 		})
 	})
 

@@ -39,3 +39,27 @@ var _ = Describe("the fake MCP server, called directly", Label("load"), func() {
 		Expect(loadtest.Save(results)).To(Succeed())
 	}, SpecTimeout(30*time.Minute))
 })
+
+// The reference of the model path: the same calls to the fake model server with no gateway between.
+var _ = Describe("the fake model server, called directly", Label("load"), func() {
+	It("serves the reference load", func(ctx SpecContext) {
+		fake, err := loadtest.StartFakeModel(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(fake.Stop)
+		ep := loadtest.ModelEndpoint{Driver: "direct (no gateway)", BaseURL: fake.BaseURL()}
+		var results []loadtest.Result
+		for _, conc := range loadtest.Levels() {
+			res, err := ep.ChatCalls(ctx, conc, 2*time.Second, loadtest.Duration())
+			Expect(err).NotTo(HaveOccurred())
+			results = append(results, res)
+			Expect(res.Calls).To(BeNumerically(">", 0), "calls are served at %d callers", conc)
+			Expect(res.Errors).To(BeZero(), "the fake model server drops no call at %d callers: %v", conc, res.ErrorKinds)
+		}
+		res, err := ep.Streams(ctx, 64, loadtest.Duration()+10*time.Second)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Errors).To(BeZero(), "the fake server completes every stream")
+		Expect(res.Notes["eventsReceived"]).To(Equal(res.Notes["eventsExpected"]), "every stream has all its events")
+		results = append(results, res)
+		Expect(loadtest.Save(results)).To(Succeed())
+	}, SpecTimeout(30*time.Minute))
+})

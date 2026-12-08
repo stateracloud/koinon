@@ -460,7 +460,8 @@ type sseEvent struct {
 // writeSSE writes events, flushing after each. With Truncate it writes about half of them and
 // aborts the connection, so the client sees the stream end without its terminator. With
 // StallMidStream it writes about half of them and then holds the stream open until the client
-// goes away. With SplitWrites it writes each event in small flushed pieces.
+// goes away. With SplitWrites it writes each event in small flushed pieces. With EventInterval it
+// waits that long before each event after the first.
 func writeSSE(r *http.Request, w http.ResponseWriter, events []sseEvent, f Faults) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -470,7 +471,10 @@ func writeSSE(r *http.Request, w http.ResponseWriter, events []sseEvent, f Fault
 		n = max(1, n/2)
 	}
 	var buf bytes.Buffer
-	for _, e := range events[:n] {
+	for i, e := range events[:n] {
+		if i > 0 && !wait(r, f.EventInterval) {
+			return
+		}
 		buf.Reset()
 		if e.name != "" {
 			fmt.Fprintf(&buf, "event: %s\n", e.name)
