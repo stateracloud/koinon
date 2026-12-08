@@ -255,9 +255,16 @@ func (r *Reconciler) loadProviders(ctx context.Context, orgs []store.ListOrgsToR
 	return out, errs, nil
 }
 
-// keyFilePart is the key files of one store in a pass.
+// The key stores of a pass, by slot: the provider keys store and the MCP credentials store.
+const (
+	slotProviders = iota
+	slotMCP
+)
+
+// keyFilePart is the key files of one store in a pass. slot names the store.
 type keyFilePart struct {
 	what  string
+	slot  int
 	store ProviderKeyStore
 	files map[string][]byte
 }
@@ -270,7 +277,7 @@ func (r *Reconciler) splitKeyFiles(files map[string][]byte) []keyFilePart {
 		return nil
 	}
 	if r.cfg.MCPKeys == nil {
-		return []keyFilePart{{what: "provider keys", store: r.cfg.ProviderKeys, files: files}}
+		return []keyFilePart{{what: "provider keys", slot: slotProviders, store: r.cfg.ProviderKeys, files: files}}
 	}
 	providers, mcp := map[string][]byte{}, map[string][]byte{}
 	for name, v := range files {
@@ -282,10 +289,10 @@ func (r *Reconciler) splitKeyFiles(files map[string][]byte) []keyFilePart {
 	}
 	var out []keyFilePart
 	if len(providers) > 0 {
-		out = append(out, keyFilePart{what: "provider keys", store: r.cfg.ProviderKeys, files: providers})
+		out = append(out, keyFilePart{what: "provider keys", slot: slotProviders, store: r.cfg.ProviderKeys, files: providers})
 	}
 	if len(mcp) > 0 {
-		out = append(out, keyFilePart{what: "MCP credentials", store: r.cfg.MCPKeys, files: mcp})
+		out = append(out, keyFilePart{what: "MCP credentials", slot: slotMCP, store: r.cfg.MCPKeys, files: mcp})
 	}
 	return out
 }

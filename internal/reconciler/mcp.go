@@ -162,19 +162,37 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 	return out, errs, nil
 }
 
+// legacySeen is what the Puts of one pass read of each key store (slotProviders, slotMCP): whether a Put read
+// the store, and whether it then held a plaintext MCP credential file of an earlier release.
+type legacySeen struct {
+	read, legacy [2]bool
+}
+
+// note records the names a Put of the store in slot found there.
+func (s *legacySeen) note(slot int, present map[string]bool) {
+	s.read[slot] = true
+	for name := range present {
+		if mcpcredfile.IsLegacyPlain(name) {
+			s.legacy[slot] = true
+			return
+		}
+	}
+}
+
 // dropLegacyPlain removes the plaintext MCP credential files ("mcp-...") that a release before ADR 0097
 // decision 12 slice 5 wrote (12.5 step 3). This release never writes or names one, and the caller runs it only
 // once every live gateway copy acked the pass's revision, so no copy uses one. So they go even in a pass with
 // errors, which holds the ordinary prune back: a refused server elsewhere must not keep a plaintext
 // credential in a Secret, and so in etcd. The provider keys Secret is cleaned too: releases before #278 S4b
-// put the MCP files there. After one sweep with no error it reads neither Secret again until a restart.
-func (r *Reconciler) dropLegacyPlain(ctx context.Context) error {
-	if r.legacySwept.Load() {
-		return nil
-	}
+// put the MCP files there.
+//
+// It runs in every acked pass, as a file can come back after a sweep (an old leader's Put still in flight).
+// It adds no read where the pass's Put already read the store: there it drops only when that Put found a
+// plaintext file. A store that no Put of the pass read is read here.
+func (r *Reconciler) dropLegacyPlain(ctx context.Context, seen legacySeen) error {
 	var errs []error
-	for _, st := range []ProviderKeyStore{r.cfg.ProviderKeys, r.cfg.MCPKeys} {
-		if st == nil {
+	for slot, st := range [2]ProviderKeyStore{slotProviders: r.cfg.ProviderKeys, slotMCP: r.cfg.MCPKeys} {
+		if st == nil || (seen.read[slot] && !seen.legacy[slot]) {
 			continue
 		}
 		n, err := st.Drop(ctx, mcpcredfile.IsLegacyPlain)
@@ -185,9 +203,6 @@ func (r *Reconciler) dropLegacyPlain(ctx context.Context) error {
 		if n > 0 {
 			r.log.Info("removed the plaintext MCP credential files of an earlier release", "files", n)
 		}
-	}
-	if len(errs) == 0 {
-		r.legacySwept.Store(true)
 	}
 	return errors.Join(errs...)
 }

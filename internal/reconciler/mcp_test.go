@@ -282,6 +282,55 @@ var _ = Describe("Org MCP servers", func() {
 		Expect(t.CredentialFile).To(HavePrefix("/secrets/mcp/mcpv2-"))
 	})
 
+	// A clean sweep is no promise that none comes back: the in-flight Put of an old leader can land after it. Each
+	// acked pass that finds one removes it, so the file is gone by the next acked pass. A refused server holds the
+	// ordinary prune back, so only that removal can take it.
+	It("removes a plaintext credential file that comes back after a clean sweep, on the next acked pass", func(ctx SpecContext) {
+		const mcpSecret = "koinon-gateway-mcp-keys"
+		const legacy = "koinon_test_not-a-real-token-legacy"
+		lost := server(ctx, org, "lost", "", map[string]string{"read": "auto"})
+		s := server(ctx, org, "wiki", "koinon_test_not-a-real-token-v2", map[string]string{"read": "auto"})
+		file := "mcp-" + s.ID + "-0a1b2c3d"
+		rr, err := reconciler.New(pool, fakebackend.New(), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+			KeepWarmPerOrg: 2,
+			Prices:         prices.NewResolver(pricing.Embedded()),
+			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080}, Keys: ring,
+			ProviderKeys:   reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: secretName},
+			ProviderKeyDir: "/secrets/providers",
+			MCPKeys:        reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: mcpSecret},
+			MCPKeyDir:      "/secrets/mcp", URLPolicy: testPolicy, Logger: slog.New(slog.DiscardHandler),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `UPDATE mcp_servers SET url = 'http://127.0.0.1:9/mcp' WHERE id = $1`, lost.ID)
+		Expect(err).NotTo(HaveOccurred())
+		// The first pass writes the MCP Secret and finds no plaintext file: a clean sweep.
+		Expect(rr.ReconcileAll(ctx)).To(MatchError(ContainSubstring(slug + "/lost not served")))
+
+		// An old leader's Put lands after it, in both Secrets.
+		for _, name := range []string{secretName, mcpSecret} {
+			sec, err := kube.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				sec, err = kube.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: map[string]string{"koinon.dev/managed-by": "koinon-reconciler"}},
+				}, metav1.CreateOptions{})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			if sec.Data == nil {
+				sec.Data = map[string][]byte{}
+			}
+			sec.Data[file] = []byte(legacy)
+			_, err = kube.CoreV1().Secrets(namespace).Update(ctx, sec, metav1.UpdateOptions{})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		Expect(rr.ReconcileAll(ctx)).To(MatchError(ContainSubstring(slug + "/lost not served")))
+		for _, name := range []string{secretName, mcpSecret} {
+			sec, err := kube.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sec.Data).NotTo(HaveKey(file), "%s still holds the plaintext file", name)
+		}
+	})
+
 	It("keeps the plaintext credential files of an earlier release while a gateway copy has not acked the revision", func(ctx SpecContext) {
 		const mcpSecret = "koinon-gateway-mcp-keys"
 		const legacy = "koinon_test_not-a-real-token-legacy"

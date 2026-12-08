@@ -307,12 +307,9 @@ type Reconciler struct {
 	keyRevMu sync.Mutex
 	// phases times the start phases that wait for koinon-gateway; lagLogged is the set of copies logged as
 	// lagging (a copy is logged when it starts to lag and when it is served again).
-	phases    startPhases
-	lagMu     sync.Mutex
-	lagLogged map[gwv1.Half]map[string]bool
-	// legacySwept is set once a pass removed the plaintext MCP credential files of an earlier release from both
-	// Secrets with no error (dropLegacyPlain): this release writes none, so later passes skip the two reads.
-	legacySwept atomic.Bool
+	phases      startPhases
+	lagMu       sync.Mutex
+	lagLogged   map[gwv1.Half]map[string]bool
 	keyRevs     map[string]int64
 	pendingKeys map[string]bool
 	// forgeRevs maps each forge credential name in the stored State to the first revision that held it
@@ -815,6 +812,8 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	// that provider keeps serving with its previous file, or is left out until the file has arrived.
 	var written []string
 	var present map[string]bool
+	// seen is what each Put read of its store, for the removal of the plaintext files (dropLegacyPlain).
+	var seen legacySeen
 	for _, part := range r.splitKeyFiles(draft.Files) {
 		w, pr, err := part.store.Put(ctx, part.files)
 		if err != nil {
@@ -826,6 +825,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 			present = map[string]bool{}
 		}
 		maps.Copy(present, pr)
+		seen.note(part.slot, pr)
 	}
 	plan, err := draft.Settle(ctx, written, present, planLookups{r})
 	if err != nil {
@@ -881,7 +881,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 			r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 			errs = append(errs, err)
 		}
-		if err := r.dropLegacyPlain(ctx); err != nil {
+		if err := r.dropLegacyPlain(ctx, seen); err != nil {
 			r.m.PassErrors.WithLabelValues(errKindProviderKeys).Inc()
 			errs = append(errs, err)
 		}
