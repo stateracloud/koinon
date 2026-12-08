@@ -176,6 +176,33 @@ func TestChartReadOnlyKey(t *testing.T) {
 	}
 }
 
+// TestChartEgressListener proves the two halves of gateway.mcp.koinon.egress.enabled agree in every values file
+// (issue #1743): koinon-api starts with --agent-environment-no-egress-listener exactly when koinon-mcp-gateway has
+// no --egress-addr. The substrate-no-egress mode must render the off path and the other modes the default on path,
+// so a chart that drops the flag fails here and not only when a sandbox runs with no egress listener.
+func TestChartEgressListener(t *testing.T) {
+	testenv.RequireT(t, testenv.BinaryNamed("helm", envOr("HELM", "helm")))
+	const noEgress = "--agent-environment-no-egress-listener"
+	for _, values := range valuesFiles() {
+		mode := strings.TrimSuffix(filepath.Base(values), "-values.yaml")
+		t.Run(mode, func(t *testing.T) {
+			r := helmRender(t.Context(), values)
+			api, gw := r.deployment("koinon-api"), r.deployment("koinon-mcp-gateway")
+			if api == nil || gw == nil {
+				t.Fatalf("no Deployment koinon-api (%t) or koinon-mcp-gateway (%t)", api != nil, gw != nil)
+			}
+			flag := slices.Contains(api.Spec.Template.Spec.Containers[0].Args, noEgress)
+			listener := slices.ContainsFunc(gw.Spec.Template.Spec.Containers[0].Args, func(a string) bool { return strings.HasPrefix(a, "--egress-addr=") })
+			if wantOff := mode == "substrate-no-egress"; listener == wantOff {
+				t.Errorf("koinon-mcp-gateway has --egress-addr: %t, want %t", listener, !wantOff)
+			}
+			if flag == listener {
+				t.Errorf("koinon-api has %s: %t, but koinon-mcp-gateway has --egress-addr: %t", noEgress, flag, listener)
+			}
+		})
+	}
+}
+
 // podContainer is a rendered container and where it runs.
 type podContainer struct {
 	corev1.Container
