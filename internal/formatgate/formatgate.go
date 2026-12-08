@@ -48,7 +48,9 @@ type Format struct {
 }
 
 // MCPCredentialV2 is the sealed MCP credential (secretstore envelope v2): koinon-api writes it, the
-// reconciler copies it and koinon-gateway opens it.
+// reconciler copies it and koinon-gateway opens it. Since ADR 0097 decision 12 slice 5 no writer asks the gate
+// for it: every release that can run next to this one reads it. The components still report it, so the
+// reports show what each pod reads.
 var MCPCredentialV2 = Format{Name: "mcp-credential-v2", Readers: []Component{API, Reconciler, Gateway}}
 
 // Formats is every format a component binary reports. Add a new Format here.

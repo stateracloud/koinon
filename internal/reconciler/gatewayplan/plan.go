@@ -815,12 +815,12 @@ func (p *Planner) mcpKeyDir() string {
 	return p.cfg.KeyDir
 }
 
-// IsMCPFile reports whether a key file name is an MCP server's credential or CA bundle (mcp-..., mcpv2-...,
-// mcpca-...), as the reconciler names them: koinon-gateway mounts these, never a provider key. (An agent's
+// IsMCPFile reports whether a key file name is an MCP server's credential or CA bundle (mcpv2-..., mcpca-...),
+// as the reconciler names them: koinon-gateway mounts these, never a provider key. (An agent's
 // sealed forge credential is no file any more: koinon-gateway fetches it, slice 1d of #1610.) A provider key file is named by a UUID and a hash, so the names never collide.
+// The plaintext file of an earlier release (mcpcredfile.IsLegacyPlain) is no file of a plan: the reconciler removes it.
 func IsMCPFile(name string) bool {
-	return strings.HasPrefix(name, mcpcredfile.PlainPrefix) || strings.HasPrefix(name, mcpcredfile.SealedPrefix) ||
-		strings.HasPrefix(name, "mcpca-")
+	return strings.HasPrefix(name, mcpcredfile.SealedPrefix) || strings.HasPrefix(name, "mcpca-")
 }
 
 func (s *MCPServer) target() string { return mcpservers.TargetName(s.Org.Slug, s.Name) }

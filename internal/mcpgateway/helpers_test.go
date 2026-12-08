@@ -5,6 +5,7 @@ package mcpgateway_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,12 +16,15 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/mcpcredfile"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
+	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
 // fakeToken is obviously fake, as the gitleaks rule needs.
@@ -282,6 +286,54 @@ func text(res *mcp.CallToolResult) string {
 	GinkgoHelper()
 	Expect(res.Content).NotTo(BeEmpty())
 	return res.Content[0].(*mcp.TextContent).Text
+}
+
+// testKey is the gateway key of the specs. A credential file is sealed to it as koinon-api seals one (envelope v2),
+// and testCredentials opens it: the gateway reads no plaintext credential (ADR 0097 12.5 step 3).
+var (
+	testKey = func() *secretstore.RecipientKey {
+		k, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+		if err != nil {
+			panic(err)
+		}
+		return k
+	}()
+	testCredentials = mcpgateway.StaticCredentials{Keys: secretstore.NewRecipientKeyring(testKey)}
+)
+
+// credOrg is the org ID the sealed credential files of the specs are bound to.
+const credOrg = "11111111-1111-4111-8111-111111111111"
+
+// sealedPath is the path, in dir, of the sealed credential file of a server named name: the name the reconciler
+// gives it (mcpcredfile.SealedName), with a server ID derived from name.
+func sealedPath(dir, name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return filepath.Join(dir, mcpcredfile.SealedPrefix+credOrg+"-"+uuid.UUID(sum[:16]).String()+"-00000000")
+}
+
+// writeSealed seals value to testKey with the binding its file name says, and writes it at p.
+func writeSealed(p, value string) error {
+	org, server, ok := mcpcredfile.ParseSealed(filepath.Base(p))
+	if !ok {
+		return os.ErrInvalid
+	}
+	env, err := secretstore.SealV2(testKey.Public(), mcpcredfile.Binding(org, server), []byte(value))
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, raw, 0o600)
+}
+
+// sealedFile writes value as the sealed credential file of a server named name and returns its path.
+func sealedFile(name, value string) string {
+	GinkgoHelper()
+	p := sealedPath(GinkgoT().TempDir(), name)
+	Expect(writeSealed(p, value)).To(Succeed())
+	return p
 }
 
 func writeFile(name, content string) string {

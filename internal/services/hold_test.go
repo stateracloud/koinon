@@ -53,7 +53,7 @@ var _ = Describe("restore hold", func() {
 			return &Server{
 				hold:    g,
 				catalog: &catalog.Service{}, approvals: approvals.New(nil, approvals.Options{RestoreHold: g}),
-				mcp:        mcpservers.New(nil, nil, nil).WithRestoreHold(g),
+				mcp:        mcpservers.New(nil, nil).WithRestoreHold(g),
 				modelCheck: modelcheck.New(nil, nil, prices.Resolver{}).WithRestoreHold(g),
 				traces:     tracedest.NewWithClient(nil, nil, catalog.URLPolicy{}, nil, nil).WithRestoreHold(g),
 			}

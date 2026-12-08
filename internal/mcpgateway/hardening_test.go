@@ -28,7 +28,7 @@ var _ = Describe("a hostile or odd target", func() {
 	setup := func(ctx context.Context, upstreamURL string, credFile string) (*httptest.Server, gateway.IssuedKey, *auditLog) {
 		GinkgoHelper()
 		audit := &auditLog{}
-		gw := mcpgateway.New(mcpgateway.Options{Audit: audit, Guard: &recordingGuard{}})
+		gw := mcpgateway.New(mcpgateway.Options{Audit: audit, Guard: &recordingGuard{}, Credentials: testCredentials})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
@@ -59,7 +59,7 @@ var _ = Describe("a hostile or odd target", func() {
 		}))
 		DeferCleanup(redirector.Close)
 
-		front, key, _ := setup(ctx, redirector.URL+"/mcp", writeFile("k", fakeToken))
+		front, key, _ := setup(ctx, redirector.URL+"/mcp", sealedFile("k", fakeToken))
 		c := mcp.NewClient(&mcp.Implementation{Name: "koinon-test", Version: "0"}, nil)
 		s, err := c.Connect(ctx, &mcp.StreamableClientTransport{
 			Endpoint: front.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{key: key.Material}}, DisableStandaloneSSE: true, MaxRetries: -1,

@@ -5,6 +5,7 @@ package mcpgateway_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpcredfile"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/secretstore"
+	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
 )
 
 // The gateway opens a v2 credential and fails closed (ADR 0097 decision 12, specs 3 and 4).
@@ -171,6 +173,47 @@ var _ = Describe("a sealed MCP credential", func() {
 		Expect(res.IsError).To(BeTrue())
 		Expect(up.header("X-Api-Key")).To(BeEmpty())
 		Expect(failed(gatewaykeys.ReasonFormat)).To(BeNumerically(">=", 1))
+	})
+
+	// ADR 0097 12.5 step 3 (slice 5): the gateway has no plaintext reader. A file an earlier release wrote in the
+	// clear, or a v1 envelope, is refused like any other unreadable credential, with a reason an operator can act on.
+	It("refuses the plaintext credential file of an earlier release: nothing goes upstream", func(ctx SpecContext) {
+		p := filepath.Join(GinkgoT().TempDir(), "mcp-"+server+"-0a1b2c3d")
+		Expect(os.WriteFile(p, []byte(fakeToken), 0o600)).To(Succeed())
+		s, up, audit := run(ctx, secretstore.NewRecipientKeyring(gk), p)
+		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "sealed_read_item"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.IsError).To(BeTrue(), "a plaintext file is not a credential")
+		Expect(up.header("X-Api-Key")).To(BeEmpty(), "the plaintext never reaches the target")
+		Expect(failed(gatewaykeys.ReasonFormat)).To(BeNumerically(">=", 1))
+		Expect(audit.rows[len(audit.rows)-1].CredKind).To(Equal(mcpgateway.CredentialError.String()))
+
+		_, err = mcpgateway.StaticCredentials{Keys: secretstore.NewRecipientKeyring(gk)}.Credential(ctx,
+			gateway.MCPTarget{Name: "sealed", CredentialHeader: "X-Api-Key", CredentialFile: p}, agent)
+		Expect(err).To(MatchError(mcpgateway.ErrNotSealed))
+		Expect(err.Error()).NotTo(ContainSubstring(fakeToken), "the error names no byte of the file")
+	})
+
+	It("refuses a v1 envelope under a sealed name, and the error names the move", func(ctx SpecContext) {
+		v1, err := secretstoretest.Keyring().Seal(mcpcredfile.Binding(org, server), []byte(fakeToken))
+		Expect(err).NotTo(HaveOccurred())
+		raw, err := json.Marshal(v1)
+		Expect(err).NotTo(HaveOccurred())
+		p := filepath.Join(GinkgoT().TempDir(), mcpcredfile.SealedName(parse(org), parse(server), raw))
+		Expect(os.WriteFile(p, raw, 0o600)).To(Succeed())
+		s, up, _ := run(ctx, secretstore.NewRecipientKeyring(gk), p)
+		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "sealed_read_item"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.IsError).To(BeTrue())
+		Expect(up.header("X-Api-Key")).To(BeEmpty())
+		Expect(failed(gatewaykeys.ReasonFormat)).To(BeNumerically(">=", 1))
+
+		_, err = mcpgateway.StaticCredentials{Keys: secretstore.NewRecipientKeyring(gk)}.Credential(ctx,
+			gateway.MCPTarget{Name: "sealed", CredentialHeader: "X-Api-Key", CredentialFile: p}, agent)
+		var oe *mcpgateway.OpenError
+		Expect(errors.As(err, &oe)).To(BeTrue())
+		Expect(oe.Reason).To(Equal(gatewaykeys.ReasonFormat))
+		Expect(err.Error()).To(And(ContainSubstring("envelope v1"), ContainSubstring("koinon-api keys seal-mcp")))
 	})
 })
 

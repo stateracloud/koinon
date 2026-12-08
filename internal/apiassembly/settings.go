@@ -37,9 +37,9 @@ type Settings struct {
 	GatewayMCPURL string
 	// GatewayURL is koinon-gateway's model listener, for the provider echo check.
 	GatewayURL string
-	// MCPRecipient, when set, is the gateway public key a stored MCP credential is sealed to (ADR 0097
-	// decision 12, ADR 0132). koinon-api always sets it, behind the format gate (internal/formatgate). Nil
-	// keeps every credential at v1 (tests only).
+	// MCPRecipient is the gateway public key a stored MCP credential is sealed to (ADR 0097 decision 12,
+	// ADR 0132). koinon-api always sets it. Nil refuses every MCP credential (mcpservers.ErrNoGatewayKey): no
+	// component reads one sealed any other way (slice 5).
 	MCPRecipient mcpservers.RecipientSource
 	// GitHubAPIURL is the base URL of the GitHub API.
 	GitHubAPIURL string

@@ -18,17 +18,12 @@ import (
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
-// The install audit actions of the MCP credential move (ADR 0097 12.7): counts and key IDs, never a value.
-const (
-	ActionSealedV2 = "mcp_credential.sealed_v2"
-	ActionSealedV1 = "mcp_credential.sealed_v1"
-)
+// ActionSealedV2 is the install audit action of the MCP credential move (ADR 0097 12.7): counts and key IDs,
+// never a value.
+const ActionSealedV2 = "mcp_credential.sealed_v2"
 
 // ErrNoActiveGatewayKey means seal-mcp has no gateway key to seal to.
 var ErrNoActiveGatewayKey = errors.New("no gateway recipient key is active: run the gateway key Job (init, then activate) first")
-
-// ErrToV1Unavailable means this install cannot open a v2 credential from this process.
-var ErrToV1Unavailable = errors.New("--to-v1 needs the private gateway key, and this command has no keyring for it (on a KMS or OpenBao install only koinon-gateway can unwrap the key): a v2 credential cannot be moved back from here; set the credential again in the UI or API instead")
 
 // SealMCPOptions chooses what seal-mcp does.
 type SealMCPOptions struct {
@@ -36,98 +31,64 @@ type SealMCPOptions struct {
 	Org string
 	// DryRun opens every credential that would move and reports the counts. It writes nothing.
 	DryRun bool
-	// ToV1 is the reverse move: v2 to v1 under the active KEK.
-	ToV1 bool
 }
 
 // SealMCPReport is what seal-mcp prints: counts only.
 type SealMCPReport struct {
 	Moved     int            // rows written
 	WouldMove int            // dry run only
-	Skipped   int            // rows another writer changed during the run, or already in the target format
+	Skipped   int            // rows another writer changed during the run, or already in v2
 	Failed    int            // rows that could not move
 	Failures  map[string]int // by kind
 	PerOrg    map[string]int // moved (or would move) rows per org
-	KeyID     string         // the gateway key the rows are sealed to (to v2)
+	KeyID     string         // the gateway key the rows are sealed to
 }
 
-// SealMCP moves the stored MCP server credentials between envelope v1 (the KEK) and v2 (the gateway
-// recipient key), ADR 0097 12.5 step 2. It is idempotent (a row already in the target format is not
-// listed), resumable (every row is its own write), and org-scoped on request. Each write is a
-// compare-and-swap on the envelope that was read, so a credential the API changes meanwhile is never
-// overwritten: that row is counted as skipped and a rerun picks it up. The report holds counts and row
-// IDs, never a value.
+// SealMCP moves the stored MCP server credentials from envelope v1 (the KEK) to v2 (the gateway recipient
+// key), ADR 0097 12.5 step 2. It is the one code that still opens a v1 MCP credential: since slice 5 no
+// component serves v1, and this move is how a v1 value left from an earlier release becomes servable. It is
+// idempotent (a v2 row is not listed), resumable (every row is its own write), and org-scoped on request. Each
+// write is a compare-and-swap on the envelope that was read, so a credential the API changes meanwhile is never
+// overwritten: that row is counted as skipped and a rerun picks it up. The report holds counts and row IDs,
+// never a value.
 //
-// To v2 it needs an active gateway key and, unless SealGate is nil, the write gate (every pod of every
-// reader reports it reads v2). It never seals v2 while a pod cannot read it.
+// It needs an active gateway key. It needs no write gate: every component of a release that can run next to
+// this one reads v2 (slice 5).
 func (t *Tool) SealMCP(ctx context.Context, o SealMCPOptions) error {
 	if o.Org != "" && !validUUID(o.Org) {
 		return fmt.Errorf("--org %q is not a UUID", o.Org)
 	}
 	rep := SealMCPReport{Failures: map[string]int{}, PerOrg: map[string]int{}}
-	var (
-		ring    *secretstore.Keyring
-		pub     secretstore.RecipientPublicKey
-		openV2  *secretstore.RecipientKeyring
-		activeK string
-	)
-	if o.ToV1 {
-		if t.GatewayKeyring == nil {
-			return ErrToV1Unavailable
+	rows, err := gatewaykeys.List(ctx, t.Pool)
+	if err != nil {
+		return err
+	}
+	var act *gatewaykeys.Row
+	for i := range rows {
+		if rows[i].State == gatewaykeys.Active {
+			act = &rows[i]
 		}
-		var err error
-		if openV2, err = t.GatewayKeyring(ctx); err != nil {
-			return fmt.Errorf("%w: %w", ErrToV1Unavailable, err)
+	}
+	if act == nil {
+		return ErrNoActiveGatewayKey
+	}
+	pub, err := act.PublicKey()
+	if err != nil {
+		return err
+	}
+	rep.KeyID = pub.ID()
+	ks, err := t.Store.Load(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, k := range ks.Keys {
+			clear(k)
 		}
-		ks, err := t.Store.Load(ctx)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			for _, k := range ks.Keys {
-				clear(k)
-			}
-		}()
-		if ring, err = t.ring(ks); err != nil {
-			return err
-		}
-		activeK = ks.Active
-	} else {
-		rows, err := gatewaykeys.List(ctx, t.Pool)
-		if err != nil {
-			return err
-		}
-		var act *gatewaykeys.Row
-		for i := range rows {
-			if rows[i].State == gatewaykeys.Active {
-				act = &rows[i]
-			}
-		}
-		if act == nil {
-			return ErrNoActiveGatewayKey
-		}
-		if pub, err = act.PublicKey(); err != nil {
-			return err
-		}
-		rep.KeyID = pub.ID()
-		if t.SealGate != nil && !o.DryRun {
-			if err := t.SealGate(ctx); err != nil {
-				return fmt.Errorf("nothing was changed: %w", err)
-			}
-		}
-		ks, err := t.Store.Load(ctx)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			for _, k := range ks.Keys {
-				clear(k)
-			}
-		}()
-		if ring, err = t.ring(ks); err != nil {
-			return err
-		}
-		activeK = ks.Active
+	}()
+	ring, err := t.ring(ks)
+	if err != nil {
+		return err
 	}
 
 	ids, err := t.mcpRows(ctx, o)
@@ -135,7 +96,7 @@ func (t *Tool) SealMCP(ctx context.Context, o SealMCPOptions) error {
 		return err
 	}
 	for _, r := range ids {
-		moved, err := t.moveOne(ctx, o, r, ring, openV2, pub)
+		moved, err := t.moveOne(ctx, o, r, ring, pub)
 		switch {
 		case err != nil:
 			rep.Failed++
@@ -157,20 +118,11 @@ func (t *Tool) SealMCP(ctx context.Context, o SealMCPOptions) error {
 		errs = append(errs, fmt.Errorf("%d credential(s) did not move; the rest did", rep.Failed))
 	}
 	if a := t.auditor(); a != nil && !o.DryRun && (rep.Moved > 0 || rep.Failed > 0) {
-		action, to := ActionSealedV2, "v2"
-		if o.ToV1 {
-			action, to = ActionSealedV1, "v1"
-		}
-		after := map[string]any{"done": rep.Moved, "failed": rep.Failed, "skipped": rep.Skipped, "failures": rep.Failures, "format": to}
-		if o.ToV1 {
-			after["kek_id"] = activeK
-		} else {
-			after["recipient_key_id"] = rep.KeyID
-		}
+		after := map[string]any{"done": rep.Moved, "failed": rep.Failed, "skipped": rep.Skipped, "failures": rep.Failures, "format": "v2", "recipient_key_id": rep.KeyID}
 		if o.Org != "" {
 			after["org"] = o.Org
 		}
-		if err := a.Record(ctx, Event{Command: "seal-mcp", Action: action, TargetKind: "mcp_credential", TargetID: "mcp_servers", After: after}); err != nil {
+		if err := a.Record(ctx, Event{Command: "seal-mcp", Action: ActionSealedV2, TargetKind: "mcp_credential", TargetID: "mcp_servers", After: after}); err != nil {
 			errs = append(errs, fmt.Errorf("%w: %w", ErrNotAudited, err))
 		}
 	}
@@ -179,9 +131,6 @@ func (t *Tool) SealMCP(ctx context.Context, o SealMCPOptions) error {
 
 func (t *Tool) printSealMCP(o SealMCPOptions, rep SealMCPReport) {
 	to := "v2 (gateway key " + rep.KeyID + ")"
-	if o.ToV1 {
-		to = "v1 (KEK)"
-	}
 	if o.DryRun {
 		_, _ = fmt.Fprintf(t.Out, "Dry run: %d MCP credential(s) would move to %s. Nothing was written.\n", rep.WouldMove, to)
 	} else {
@@ -205,13 +154,9 @@ const (
 	moveDry
 )
 
-// mcpRows lists the credentials that are not yet in the target format.
+// mcpRows lists the credentials that are not yet v2.
 func (t *Tool) mcpRows(ctx context.Context, o SealMCPOptions) ([]rowRef, error) {
-	cond := notV2("credential")
-	if o.ToV1 {
-		cond = "(credential->>'fmt') = '2'"
-	}
-	q := `SELECT org_id::text, id::text FROM mcp_servers WHERE credential IS NOT NULL AND ` + cond
+	q := `SELECT org_id::text, id::text FROM mcp_servers WHERE credential IS NOT NULL AND ` + notV2("credential")
 	args := []any{}
 	if o.Org != "" {
 		q += ` AND org_id = $1`
@@ -233,9 +178,9 @@ func (t *Tool) mcpRows(ctx context.Context, o SealMCPOptions) ([]rowRef, error) 
 	return out, rows.Err()
 }
 
-// moveOne moves one credential. It reads the envelope, opens it, seals the new one and writes it only
-// when the stored envelope is still the one it read.
-func (t *Tool) moveOne(ctx context.Context, o SealMCPOptions, r rowRef, ring *secretstore.Keyring, openV2 *secretstore.RecipientKeyring, pub secretstore.RecipientPublicKey) (moveResult, error) {
+// moveOne moves one credential. It reads the envelope, opens it with the KEK, seals it to the gateway key and
+// writes it only when the stored envelope is still the one it read.
+func (t *Tool) moveOne(ctx context.Context, o SealMCPOptions, r rowRef, ring *secretstore.Keyring, pub secretstore.RecipientPublicKey) (moveResult, error) {
 	var old []byte
 	err := t.Pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE org_id = $1 AND id = $2`, r.org, r.id).Scan(&old)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && old == nil) {
@@ -248,50 +193,29 @@ func (t *Tool) moveOne(ctx context.Context, o SealMCPOptions, r rowRef, ring *se
 	if ferr != nil {
 		return moveNone, errUnreadable
 	}
-	if (f == secretstore.FormatV2) != o.ToV1 {
-		return moveNone, nil // already in the target format
+	if f == secretstore.FormatV2 {
+		return moveNone, nil // already moved
 	}
 	b := mcpColumn().Binding(r.org, r.id)
-	var plain []byte
-	if o.ToV1 {
-		var env secretstore.EnvelopeV2
-		if err := json.Unmarshal(old, &env); err != nil {
-			return moveNone, errUnreadable
-		}
-		if plain, err = openV2.Open(b, env); err != nil {
-			return moveNone, err
-		}
-	} else {
-		var env secretstore.Envelope
-		if err := json.Unmarshal(old, &env); err != nil || secretstore.UnsupportedFormat(env) {
-			return moveNone, errUnreadable
-		}
-		if plain, err = ring.Open(b, env); err != nil {
-			return moveNone, err
-		}
+	var env secretstore.Envelope
+	if err := json.Unmarshal(old, &env); err != nil || secretstore.UnsupportedFormat(env) {
+		return moveNone, errUnreadable
+	}
+	plain, err := ring.Open(b, env)
+	if err != nil {
+		return moveNone, err
 	}
 	defer clear(plain)
 	if o.DryRun {
 		return moveDry, nil
 	}
-	var nb []byte
-	if o.ToV1 {
-		env, err := ring.Seal(b, plain)
-		if err != nil {
-			return moveNone, fmt.Errorf("%w: %w", errWrap, err)
-		}
-		nb, err = json.Marshal(env)
-		if err != nil {
-			return moveNone, err
-		}
-	} else {
-		env, err := secretstore.SealV2(pub, b, plain)
-		if err != nil {
-			return moveNone, fmt.Errorf("%w: %w", errWrap, err)
-		}
-		if nb, err = json.Marshal(env); err != nil {
-			return moveNone, err
-		}
+	sealed, err := secretstore.SealV2(pub, b, plain)
+	if err != nil {
+		return moveNone, fmt.Errorf("%w: %w", errWrap, err)
+	}
+	nb, err := json.Marshal(sealed)
+	if err != nil {
+		return moveNone, err
 	}
 	// The compare-and-swap: a write by the API between the read and here changes the stored envelope, and
 	// this update then matches no row.
