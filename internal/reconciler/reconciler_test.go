@@ -1014,13 +1014,16 @@ var _ = Describe("Reconciler", func() {
 		notifiedOrg() // what came before the first request does not count
 
 		ing := &ledger.Ingester{DB: pool, Log: cfg.Logger, Prices: prices.NewResolver(pricing.Embedded())}
-		entry := func(cost string) ledger.Entry {
+		// $0.03: 30,000 input tokens of the org's model "fake", priced at 1 USD per million (addProvider).
+		// Koinon's price is the only cost (#1668).
+		entry := func() ledger.Entry {
 			return ledger.Entry{
-				RequestID: uniq("req"), KeyID: row.GatewayKeyID.String, Model: "fake/model", CostUSD: cost,
-				Agent: gateway.AgentRef{Org: slug, Name: agent.ID.String()}, InputTokens: 1, OutputTokens: 1, Time: time.Now(),
+				RequestID: uniq("req"), KeyID: row.GatewayKeyID.String, Model: "fake",
+				Agent: gateway.AgentRef{Org: slug, Name: agent.ID.String()}, InputTokens: 30_000, InputKnown: true, OutputKnown: true,
+				RequestBytes: -1, ResponseBytes: -1, Time: time.Now(),
 			}
 		}
-		_, err = ing.Ingest(ctx, []ledger.Entry{entry("0.03")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{entry()})
 		Expect(err).NotTo(HaveOccurred())
 		// The ingest below the limit sends no NOTIFY (ledger/ingest.go: only a reserve change or an
 		// enforce crossing does). If a later change adds one, this check fails instead of the measured
@@ -1031,7 +1034,7 @@ var _ = Describe("Reconciler", func() {
 
 		By("the request that reaches the limit")
 		start := time.Now()
-		_, err = ing.Ingest(ctx, []ledger.Entry{entry("0.03")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{entry()})
 		committed := time.Now()
 		Expect(err).NotTo(HaveOccurred())
 		Eventually(revokedAt.Load).WithTimeout(racescale.D(10*time.Second)).WithPolling(10*time.Millisecond).ShouldNot(BeNil(), "the NOTIFY woke the reconciler, which pushed a limit of zero")

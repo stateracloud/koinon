@@ -64,7 +64,7 @@ var _ = Describe("The reconciler wake at the limit edges", func() {
 	for _, c := range edges {
 		It(fmt.Sprintf("agent daily limit $0.05: spent $%s then $%s wakes it: %v", c.prior, c.cost, c.wakes), func(ctx SpecContext) {
 			e := newEnv(ctx, uniq("org"), "", "0.05")
-			priorWoke, woke := woken(ctx, e, e.entry(time.Now(), c.prior, 1, 1), e.entry(time.Now(), c.cost, 1, 1))
+			priorWoke, woke := woken(ctx, e, e.entry(time.Now(), c.prior), e.entry(time.Now(), c.cost))
 			Expect(priorWoke).To(Equal(c.priorWakes), "the listener hears the prior entry")
 			Expect(woke).To(Equal(c.wakes))
 		})
@@ -74,7 +74,7 @@ var _ = Describe("The reconciler wake at the limit edges", func() {
 			_, err := db.Exec(ctx, `INSERT INTO org_budgets (org_id, monthly_cap, updated_by) VALUES ($1, 0.05, 'test')`, e.org)
 			Expect(err).NotTo(HaveOccurred())
 			sys := func(cost string) ledger.Entry {
-				x := e.entry(time.Now(), cost, 1, 1)
+				x := e.entry(time.Now(), cost)
 				x.Agent = gateway.AgentRef{Org: e.slug, Name: gateway.ModelCheckAgentName}
 				x.KeyID = "k-system"
 				return x

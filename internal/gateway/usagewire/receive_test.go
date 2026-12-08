@@ -71,8 +71,6 @@ var _ = Describe("Decode", func() {
 			&logspb.LogRecord{Attributes: []*commonpb.KeyValue{str("http.path", "/mcp")}},
 		))
 		Expect(entries).To(HaveLen(1))
-		// The wire carries no cost: the ledger prices the record itself.
-		Expect(entries[0].CostUSD).To(BeEmpty())
 		Expect(entries[0].InputTokens).To(Equal(int64(5)))
 		Expect(entries[0].Time).To(Equal(time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC)))
 		Expect(rejected).To(Equal(int64(2)))
