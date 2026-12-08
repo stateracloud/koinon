@@ -524,7 +524,7 @@ func call(req string, at time.Duration, cost float64) router.ModelCall {
 	return router.ModelCall{
 		ModelID:   "0192f5a0-0000-7000-8000-0000000000d1",
 		RequestID: req, Model: "claude-sonnet", Provider: "anthropic", Input: 1000, Output: 200, CacheRead: 600, CacheWrite: 100, Reasoning: 50,
-		Cost: &c, GatewayCost: &c, Time: t0.Add(at),
+		Cost: &c, Time: t0.Add(at),
 	}
 }
 

@@ -84,7 +84,6 @@ func (s *PGStore) ModelCalls(ctx context.Context, org, run pgtype.UUID, seq int3
 		if r.Priced {
 			c.Cost = numericFloat(r.CostUsd)
 		}
-		c.GatewayCost = numericFloat(r.GatewayCostUsd)
 		out = append(out, c)
 	}
 	return out, nil
