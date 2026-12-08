@@ -23,7 +23,6 @@ names what needs the upstream project's rights and what still works from a fork.
 | `ci-timing.sh` | nothing: it only reads |
 | `e2e-bisect.sh` | the upstream CI's token |
 | `e2e-dispatch.sh` | write access to dispatch `e2e-kind.yml` |
-| `relay-classify.sh` | nothing: it only reads |
 | `drill-issue.sh` | the upstream CI's token |
 | `release-gate.sh` | nothing: it only reads (the release workflow runs it) |
 | `ko-config.sh`, `ko-base-lib.sh` | nothing: they write ko's config from `hack/base-images/Dockerfile`, the one source of the Go base images (#1579); every script that runs `ko build` sources the lib |

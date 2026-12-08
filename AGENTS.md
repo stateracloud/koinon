@@ -2,7 +2,7 @@
 
 Instructions for coding agents working on Koinon. Humans: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Maintainers only:** merge and release rules: [MAINTAINING.md](MAINTAINING.md); claims, lanes, shipping and the lab:
+**Maintainers only:** merge and release rules: [MAINTAINING.md](MAINTAINING.md); claims, lanes and shipping:
 [docs/maintainers/agent-workflow.md](docs/maintainers/agent-workflow.md). A contribution needs none of it.
 
 ## Hard rules
@@ -40,7 +40,6 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
   generated code is stale.
 - Local cluster: kind is the dev loop (`make dev-kind-up`, `make dev`, `make test-e2e-kind`); see CONTRIBUTING.md,
   `docs/dev/loop.md` and `docs/dev/real-model-tests.md`.
-- Lab work (runs on the lab cluster, and the e2e on a remote Docker host over SSH) is in koinon-lab-playbook (private, maintainers only), not here.
 - Before you hand over or push: `hack/lane-gates.sh` (blocks; one `gate=… verdict=pass|fail|notrun` line per gate your
   change touches, `docs/dev/ci.md#the-local-gate-command`; a long run: `--start`, then `--wait <file> --max 540` again
   after each exit 75) or `hack/preflight.sh` (the diff-selected gates without the heavy jobs). Maintainers ship and merge with [their own scripts](docs/maintainers/agent-workflow.md#commands).

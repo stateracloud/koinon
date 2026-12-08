@@ -3,7 +3,7 @@
 # Maintainer workflow for agents
 
 **Maintainers only.** This is how the maintainers and their agents take, ship, merge and release
-work: claims, lanes, the merge queue, the lab and the release gate. Contributors do not need any of
+work: claims, lanes, the merge queue and the release gate. Contributors do not need any of
 it; [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](../../CONTRIBUTING.md) hold everything a
 contribution needs. Agents working for a maintainer read AGENTS.md first, then this file. The rules
 here moved out of AGENTS.md in issue 842; they are unchanged.

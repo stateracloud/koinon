@@ -1,7 +1,7 @@
 # RT1 fixtures
 
 Test fixtures for the v0.1 story test (RT1, `docs/plans/v0.1.md`), which anyone can run on their own cluster (`docs/dev/real-model-tests.md`). The stories need tools
-that agents reach only as remote MCP servers behind agentgateway. These fixtures stand in for three
+that agents reach only as remote MCP servers behind Koinon's MCP gateway. These fixtures stand in for three
 cost sources (the daily FinOps cost check) and for a company docs repository (the internal-research
 story) and for web research. Everything is synthetic or openly licensed and runs in namespace
 `koinon-fixtures`. The cost fixtures and the docs repo need no egress at run time; only the two
@@ -80,7 +80,7 @@ types. `GET /v1/costs?from=YYYY-MM-DD&to=YYYY-MM-DD[&group_by=repo|workflow|runn
 `ci_costs` take the same parameters and return daily rows (per group with `group_by`) and a total.
 Both need `Authorization: Bearer <token>` (flag `-token` or `KOINON_FAKECICOST_TOKEN`; the server
 refuses to start without one) and answer 401 otherwise. `GET /_fake/requests` lists what arrived,
-including unauthorised attempts and tool arguments, so the test can show that agentgateway injected the
+including unauthorised attempts and tool arguments, so the test can show that the gateway injected the
 header. `/healthz` needs no token. In the cluster the token comes from Secret `rt1-fakecicost-token` (see Secrets below; register the same
 value as the MCP server's credential in Koinon). The request log keeps the last 1000 entries. Data runs up
 to and including today, and today is a full synthetic day, not a partial one.
@@ -192,9 +192,9 @@ real policy.
 Deployments and Services (motherduck, fakecicost, prometheus with its MCP sidecar, searxng, searxng-mcp, ), and these NetworkPolicies: default deny ingress; ingress to the MCP ports only from Koinon's gateway pods in
 namespace `koinon`; egress DNS only, except the two web-research pods (public internet, private ranges
 excluded). The gateway selectors assume Koinon is installed in namespace `koinon` with the chart's default
-names: in standalone mode the gateway pods carry `app.kubernetes.io/name=koinon` (no `nameOverride`) and
-`app.kubernetes.io/component=gateway`; in kubernetes mode any pod in `koinon` with the label
-`gateway.networking.k8s.io/gateway-name` matches. Change `networkpolicies.yaml` if yours differ.
+names: the first selector matches gateway pods that carry `app.kubernetes.io/name=koinon` (no `nameOverride`) and
+`app.kubernetes.io/component=gateway`; the second matches any pod in `koinon` with the label
+`gateway.networking.k8s.io/gateway-name`. Change `networkpolicies.yaml` if yours differ.
 Every container has requests and limits, runs non-root with a read-only root file system, and no pod
 mounts a service account token. The overlays rewrite the image names: `overlays/kind` uses `localhost:5001/rt1-<name>:dev` (the script rewrites it to the cluster's path, `localhost:5001/<cluster>/rt1-<name>:dev`) and the upstream images
 by digest; `overlays/remote` uses `registry.example.test/koinon/rt1-<name>` with the tag `dev` (nodes cache it: pin digests or use a new tag after a rebuild), a placeholder you replace when
@@ -229,7 +229,7 @@ To let agents use them, the gateway must be allowed to reach the four hosts
 `rt1-searxng-mcp.koinon-fixtures.svc.cluster.local:8080`; the MCP path is `/mcp`): add them to the chart's
 `egress.allowedInternalHosts` and `networkPolicy.gatewayEgressTo` (ports 8000 and 8080 in
 `koinon-fixtures`), then register each as an MCP server (<https://koinon.stateracloud.com/docs/operate/mcp-servers/>).
-For fakecicost and rt1-searxng-mcp, give the server a bearer credential so agentgateway injects the header.
+For fakecicost and rt1-searxng-mcp, give the server a bearer credential so the gateway injects the header.
 A server with a credential must use an https URL (ADR 0120; http is allowed only for a loopback address),
 so put these two behind https; for a private CA, set the server's CA certificate (`caBundle`).
 

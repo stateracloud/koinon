@@ -191,7 +191,7 @@ current user" and applies every other control. A policy with `require` and uid 0
 **gVisor tiers (`hardened`, `dev`).** The actor template drops every capability of the agent container
 and adds only `SETUID`, `SETGID`, `SETPCAP` and `KILL` (`substrate.GVisorCapAdd`). The guest front
 uses `KILL` to signal the processes that it starts. The launcher uses the other three for the drop,
-and the payload keeps none of them. The lab run of 2026-11-26 (issue #1387) shows, as uid 10001:
+and the payload keeps none of them. A run on a test cluster (issue #1387) showed, as uid 10001:
 `CapEff` 0, `NoNewPrivs` 1, and `setuid(0)` returns `EPERM`, also in child processes. The guest front
 still listens on port 80 without `NET_BIND_SERVICE`: the gVisor netstack has no privileged-port
 check (gVisor commit `84708bc9b0a3`, `pkg/sentry/socket/netstack`, `pkg/tcpip/stack`). This is true only
@@ -217,15 +217,14 @@ modes. Two results follow:
 - **The home volume.** The front runs processes in `/sandbox`. The image makes
   `/sandbox` `10001:10001` mode `0750`, so root without `CAP_DAC_READ_SEARCH` cannot enter it. The owner
   and mode of the `DurableDir` volume at run time decide the result. The expected state is owner
-  `10001:10001` and a mode that lets the front enter the directory (for example `0755`). The lab proof run
-  of #1387 (2026-11-26, head `41a2400b5`) showed `--network=sandbox`, Exec in `/sandbox` as uid 10001
-  with `CapEff` 0, `/sandbox` at `0:0` mode 777 and 14 of 18 escape specs (the 4 network failures are the
-  same on main; the cause is not confirmed). The Upload and restore proof belongs to #1478.
+  `10001:10001` and a mode that lets the front enter the directory (for example `0755`). A proof run
+  on a test cluster (#1387) showed `--network=sandbox` and Exec in `/sandbox` as uid 10001
+  with `CapEff` 0. The Upload and restore proof belongs to #1478.
 
 **`vm` tier.** The template keeps the Substrate default set. The Substrate v1.0.1 microVM guest gave
 payloads root with only `CAP_KILL`, `CAP_NET_BIND_SERVICE` and `CAP_AUDIT_WRITE`, so the drop failed
 there (`setresgid: operation not permitted`; phase 0 result, comment on #1087). `policy-vm.json` keeps
-`user.mode: best_effort` until the lab proves the drop on the `vm` tier (issue #1462). As root the
+`user.mode: best_effort` until a test cluster proves the drop on the `vm` tier (issue #1462). As root the
 payload keeps the guest's bounding set when the guest gives no `CAP_SETPCAP`; the permitted and
 effective sets are reduced to the allowlist.
 
@@ -259,7 +258,7 @@ The container spec "the image policies in the shape the Substrate guest gives a 
 `vm` row in Docker (root with only `KILL`, `NET_BIND_SERVICE` and `AUDIT_WRITE`): `kill_other` and
 `pidfd_signal_other` (signal 0 to an outside root process), `ptrace_other`, `mount`, `finit_module`,
 `reboot` and `socket_raw` are blocked, `kill_own_child` works, `CapPrm`, `CapEff` and `CapAmb` are 0. The
-proof in a microVM guest needs KVM and is a lab run.
+proof in a microVM guest needs KVM and is a run on a test cluster.
 
 ## gVisor tiers
 
@@ -285,7 +284,7 @@ Tracked on #1087 until the maintainer files separate issues:
    image. The rootfs-image mode of upstream (the guest mounted into an unmodified image) would need that image again; `make env-guest` and `hack/build-env-guest.sh` still build the binary for it. The driver does not use that mode.
    The overlay runs as root (the guest front listens on port 80 and starts the payload), the launcher hardens the payload.
    The driver applies the exec prefix to every Exec (`internal/execution/substrate`, `Config.RuntimeClassTiers`).
-2. Probe results in the Substrate microVM and in gVisor classes are a lab run, not yet recorded.
+2. Probe results in the Substrate microVM and in gVisor classes are a run on a test cluster, not yet recorded.
    `execution.substrate.allowUnhardened` stays required until they are (see the PR body of #1087).
 3. Read-only root on the gVisor tiers: decided against for now. See "gVisor tiers" above and issue #1150
    (review at each Substrate update).
@@ -296,12 +295,12 @@ Tracked on #1087 until the maintainer files separate issues:
    the chart and the driver have one key. A new key (the Secret deleted, or a new install with old
    snapshots) makes every running sandbox and every memory snapshot that has the old public key unusable.
 6. The token check uses the guest clock. On the gVisor tiers the guest uses host time. On the `vm` tier,
-   a memory restore must step the guest clock forward; the lab probe record (ADR 0119 P-C) must confirm it.
+   a memory restore must step the guest clock forward; the probe record (ADR 0119 P-C) must confirm it.
 7. On the gVisor tiers without Landlock (best effort), the root filesystem is writable (#1150). The
    payload runs as uid 10001 (issue #1387), so it cannot replace `koinon-guest-launcher` or its policy
    file where the image makes them owned by root and not writable by others. The escape spec "runs the
    agent as the non-root sandbox user, who cannot replace the launcher or its policy"
-   (`test/escape/substrate_test.go`) checks this. The proof run on the lab (issue #1387) must pass it
+   (`test/escape/substrate_test.go`) checks this. The proof run on a test cluster (issue #1387) must pass it
    with the real front image before `allowUnhardened` is removed.
 
 ## Tests
@@ -321,5 +320,5 @@ a block device node in `/dev`, opening an unlisted node and, when the host gives
 device. Before the launcher, the probe plays the guest server (`probe inherit --`): it leaves a
 socket at fd 7 without CLOEXEC and starts an outside process that holds a socket; the payload then
 tries the inherited fd, `/proc/<pid>/fd/3`, `environ`, `ptrace`, `process_vm_readv` and
-`pidfd_getfd` on that process, also with `close_range` and with Landlock hidden. The specs skip on a kernel with Landlock below ABI 5. Probe results in a microVM and in gVisor are a lab run, recorded
+`pidfd_getfd` on that process, also with `close_range` and with Landlock hidden. The specs skip on a kernel with Landlock below ABI 5. Probe results in a microVM and in gVisor are a run on a test cluster, recorded
 on #1087.

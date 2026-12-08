@@ -16,7 +16,7 @@
 #
 # Modes (the release workflow builds each platform on a native runner, then joins them):
 #   hack/release-harness.sh <version> <registry> <commit>
-#       both platforms in one buildx call, tags pushed (local use, the lab, docs/dev/releasing.md)
+#       both platforms in one buildx call, tags pushed (local use, a test cluster, docs/dev/releasing.md)
 #   hack/release-harness.sh --platform linux/arm64 <version> <registry> <commit>
 #       one platform, pushed by digest without a tag, with a registry build cache; prints "digest=sha256:<hex>"
 #   hack/release-harness.sh --merge <version> <registry> <commit> <digest>...
