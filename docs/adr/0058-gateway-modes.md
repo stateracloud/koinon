@@ -11,7 +11,7 @@ amends: ["0049"]
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: agentgateway, models, budgets, kubernetes
-- Amended by: [0132](0132-remove-agentgateway.md) (`gateway.mode` removed); [0097](0097-koinon-owned-gateway.md) (shared mode is not built; Kubernetes mode is frozen and deleted in step 3)
+- Amended by: [0132](0132-remove-agentgateway.md) (`gateway.mode` removed; MCP isolation and the header allowlist restated); [0097](0097-koinon-owned-gateway.md) (shared mode is not built; Kubernetes mode is frozen and deleted in step 3)
 - Amends: [0049](0049-v01-scope-decisions.md) (the two gateway modes become three)
 - Note (2026-11-06, [0097](0097-koinon-owned-gateway.md) decision 4, #274): **kubernetes mode is
   frozen.** It keeps passing the gateway behaviour suite and gets no new features; it is deleted with
