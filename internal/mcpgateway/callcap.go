@@ -11,9 +11,10 @@ const DefaultMaxCallsPerOrg = 8
 
 // DefaultMaxCalls is the most tool calls that one gateway copy runs at the same time, all orgs together, when
 // Options.MaxCalls is zero. A call holds its slot while the gateway reads the upstream reply (at most
-// [DefaultMaxResponseBytes], 4 MiB), decodes it and scrubs it. So the cap bounds the replies that are read
-// and processed at the same time: 32 raw replies are at most 128 MiB, and the decoded and scrubbed copies
-// add to that. Nobody measured the peak heap at this cap.
+// [DefaultMaxResponseBytes], 4 MiB), decodes it, scrubs it and writes it to the agent, and the write is
+// bounded in time ([DefaultReplyWriteTimeout]). So the cap bounds the replies in process at the same time:
+// 32 raw replies are at most 128 MiB, and the decoded, scrubbed and encoded copies add to that. Nobody
+// measured the peak heap at this cap.
 const DefaultMaxCalls = 32
 
 // The reasons of a call over a cap. The agent gets the text, so it knows that nothing ran and that it may

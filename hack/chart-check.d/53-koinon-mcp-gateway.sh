@@ -59,6 +59,10 @@ refuses_cap() {
 refuses_cap "a per-org cap above the pod cap" 'maxCallsPerOrg must not be more than gateway\.mcp\.koinon\.maxCalls' --set gateway.mcp.koinon.maxCallsPerOrg=40
 refuses_cap "a pod cap of 0" "maxCalls'?: minimum: got 0, want 1" --set gateway.mcp.koinon.maxCalls=0
 refuses_cap "a per-org cap of 0" "maxCallsPerOrg'?: minimum: got 0, want 1" --set gateway.mcp.koinon.maxCallsPerOrg=0
+# The bound on the write of one reply to the agent (ADR 0097 decision 14): a default, a value the operator sets, no 0.
+has "koinon-gateway is told the bound on the write of a reply" '--reply-write-timeout=30s$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway takes a changed bound on the write of a reply" '--reply-write-timeout=90s$' "${mcp[@]}" --set gateway.mcp.koinon.replyWriteTimeoutSeconds=90 "${mcp_only[@]}"
+refuses_cap "a reply write bound of 0" "replyWriteTimeoutSeconds'?: minimum: got 0, want 1" --set gateway.mcp.koinon.replyWriteTimeoutSeconds=0
 # The reply memory under the pod cap needs the Go soft limit (internal/memlimit: 80% of the container limit).
 has "koinon-gateway gets its memory limit for the Go soft limit" 'name: KOINON_MEMORY_LIMIT_BYTES$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway memory limit comes from limits.memory" 'resource: limits.memory$' "${mcp[@]}" "${mcp_only[@]}"

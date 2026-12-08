@@ -1230,9 +1230,10 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
   at most `Options.MaxCalls` (default 32, `DefaultMaxCalls`). The flags are `--max-calls-per-org` and
   `--max-calls`, and the chart values are `gateway.mcp.koinon.maxCallsPerOrg` and `maxCalls`. Each value is at
   least 1, and the org cap is not more than the pod cap; the process and the chart refuse other values. A call
-  holds its slot while the gateway reads the upstream reply, decodes it and scrubs it, up to the end of the
-  gateway's own scrub of the result. So the pod cap bounds the replies that are read and processed at the same
-  time: 32 raw replies are at most 32 × 4 MiB = 128 MiB, and their decoded and scrubbed copies add to that.
+  holds its slot while the gateway reads the upstream reply, decodes it, scrubs it and writes it to the agent,
+  up to the last byte of the reply (the next rule bounds that write). So the pod cap bounds the replies in the
+  gateway at the same time: 32 raw replies are at most 32 × 4 MiB = 128 MiB, and their decoded, scrubbed and
+  encoded copies add to that.
   The Go soft memory limit is 80% of the container limit (`internal/memlimit`, from
   `KOINON_MEMORY_LIMIT_BYTES`). Nobody measured the peak heap at the default cap; the gateway load tests
   (#280) measure it. The org cap is a quarter of the pod cap, so at least four orgs at their cap fit, and one
@@ -1248,13 +1249,38 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
     use part of the call timeout. Envoy's circuit breakers also refuse an overflow at once (HTTP 503) and do
     not queue past their limit.
   - _Where the slot is taken._ After the grant checks and the guard's call check, and before the upstream call
-    or the built-in. `callTool` hands the release to the `tools/call` handler, which runs it after its scrub of
-    the result. A call that waits for a person's approval holds no slot, so approval waits cannot fill a
-    cap. Under overload, an approved call can still be refused; the agent sends it again.
+    or the built-in. `callTool` hands the release to the `tools/call` handler, which hands it on to the
+    request's HTTP handler; that handler runs it when the SDK has written the reply. A call that waits for a
+    person's approval holds no slot, so approval waits cannot fill a cap. Under overload, an approved call can still
+    be refused; the agent sends it again.
   - _Record._ The audit row has the outcome `refused_busy` (migration 00130). The counter
     `koinon_gateway_mcp_calls_refused_busy_total{scope="org"|"pod"}` counts refusals, and the gauge
     `koinon_gateway_mcp_calls_in_flight` shows the calls in flight. No metric has an org label (ADR 0023). The
     caps are per copy: with 2 replicas, an org can run twice its cap in the cluster.
+- **A bound on the write of each reply to the agent (amendment 2026-12-08, part of #1334).** After the gateway
+  scrubs a result, the SDK encodes it and writes it to the agent over HTTP. The gateway bounds that write:
+  from the first byte of a reply to its last, at most `Options.ReplyWriteTimeout` (default 30 s,
+  `DefaultReplyWriteTimeout`). The flag is `--reply-write-timeout`, and the chart value is
+  `gateway.mcp.koinon.replyWriteTimeoutSeconds`. The chart value is at least 1 (seconds); the process refuses
+  a value that is not positive. At the bound the gateway closes the connection, and the agent gets a cut reply,
+  not a result.
+  A `tools/call` keeps its slot of the call caps until its reply is written or the bound cuts it. The counter
+  `koinon_gateway_mcp_reply_writes_cut_total` counts the replies that the bound cut. It has no label (ADR 0023).
+  - _Why a deadline per reply, and not the listener's `WriteTimeout`._ net/http starts `WriteTimeout` when it
+    reads the request. A tool call can take up to `MinDrain` (4 minutes: an approval wait and an upstream
+    call) before its reply starts, so a listener bound that is short enough for the write cuts long calls.
+    The gateway sets the deadline with `http.ResponseController.SetWriteDeadline` at the first `WriteHeader`,
+    `Write` or `Flush` of the reply, in its own HTTP handler around the SDK's handler. With `JSONResponse` the
+    SDK writes nothing before the result is ready, so the call is not under the bound. net/http removes the
+    deadline when the request ends, so the next request on a kept-alive connection starts without one.
+  - _Why a deadline and also a slot held through the write._ The slot keeps the pod cap a bound on every
+    reply in the gateway, up to its last byte. The deadline makes sure that each slot frees within the bound.
+    The two together give one number for the reply memory (the pod cap) and one for the time that a reply
+    holds it (the call timeout, then the write bound).
+  - _Default._ A reply is at most about 4 MiB, so 30 s lets a client read at 140 KiB/s; the agents reach the
+    gateway inside the cluster. 30 s is also the margin of the default drain (270 s) over `MinDrain`, so a
+    call that ends at the last moment of the default drain can still write its reply. The drain rule does not
+    change: with a drain of exactly `MinDrain`, the drain can cut such a write.
 - **v0.1 sends no progress notifications, so a call has one time limit.** The gateway answers each request with
   one JSON reply (`JSONResponse`). It sends nothing while the upstream call runs, and a tool call that runs
   longer than the call timeout (2 minutes) fails. A client that resets its timeout on progress gets no help
