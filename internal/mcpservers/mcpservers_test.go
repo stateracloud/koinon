@@ -412,6 +412,39 @@ var _ = Describe("Service", func() {
 				Expect(err).NotTo(HaveOccurred())
 				expectFreshHealth(ctx, s)
 			})
+
+			// Each change of how Koinon reaches a server starts its health over (#1333 review): the
+			// switch keeps health, these do not.
+			DescribeTable("starts the health of an unhealthy server over on a change of the connection",
+				func(ctx SpecContext, change func(ctx SpecContext, s mcpservers.Server)) {
+					s, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "wiki", URL: "https://wiki.example.test/mcp", CredentialValue: "not-a-real-token"})
+					Expect(err).NotTo(HaveOccurred())
+					makeUnhealthy(ctx)
+					change(ctx, s)
+					expectFreshHealth(ctx, s)
+				},
+				Entry("the transport", func(ctx SpecContext, s mcpservers.Server) {
+					sse := mcpservers.TransportSSE
+					_, err := svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{Transport: &sse})
+					Expect(err).NotTo(HaveOccurred())
+				}),
+				Entry("the CA bundle", func(ctx SpecContext, s mcpservers.Server) {
+					set, err := faketls.Make("koinon test CA", []string{"wiki.example.test"})
+					Expect(err).NotTo(HaveOccurred())
+					ca := string(set.CA)
+					_, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{CABundle: &ca})
+					Expect(err).NotTo(HaveOccurred())
+				}),
+				Entry("the certificate check", func(ctx SpecContext, s mcpservers.Server) {
+					insecure := true
+					_, err := svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{InsecureSkipVerify: &insecure})
+					Expect(err).NotTo(HaveOccurred())
+				}),
+				Entry("the removal of the credential", func(ctx SpecContext, s mcpservers.Server) {
+					_, err := svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{RemoveCredential: true})
+					Expect(err).NotTo(HaveOccurred())
+				}),
+			)
 		})
 
 		Describe("the CA bundle budgets (#278)", func() {
@@ -786,6 +819,36 @@ var _ = Describe("Service", func() {
 			Expect(err).NotTo(HaveOccurred())
 			expectFreshHealth(ctx, s)
 		})
+		// Each change of how a declared server is reached, and a server that comes back, starts its
+		// health over (#1333 review). before runs before the server is made unhealthy.
+		DescribeTable("starts the health of an unhealthy declared server over",
+			func(ctx SpecContext, before func(ctx SpecContext), next func(d *mcpservers.Declared)) {
+				d := decl("s1", "uid/1", "wiki")
+				_, err := svc.ApplyDeclared(ctx, org, d)
+				Expect(err).NotTo(HaveOccurred())
+				if before != nil {
+					before(ctx)
+				}
+				s := makeUnhealthy(ctx)
+				d.Version = "uid/2"
+				if next != nil {
+					next(&d)
+				}
+				_, err = svc.ApplyDeclared(ctx, org, d)
+				Expect(err).NotTo(HaveOccurred())
+				expectFreshHealth(ctx, s)
+			},
+			Entry("on a new credential header", nil, func(d *mcpservers.Declared) { d.CredentialHeader = "X-Other-Key" }),
+			Entry("on a new credential prefix", nil, func(d *mcpservers.Declared) { d.CredentialPrefix = "Token " }),
+			Entry("when the Secret drops the credential", nil, func(d *mcpservers.Declared) { d.CredentialHeader, d.CredentialValue = "", "" }),
+			Entry("when a removed server comes back", func(ctx SpecContext) {
+				Expect(svc.RemoveDeclared(ctx, org, "s1")).To(Succeed())
+			}, nil),
+			Entry("when a lost credential is written again", func(ctx SpecContext) {
+				_, err := pool.Exec(ctx, `UPDATE mcp_servers SET credential = NULL, credential_lost_at = now() WHERE org_id = $1`, org)
+				Expect(err).NotTo(HaveOccurred())
+			}, nil),
+		)
 		It("keeps insecureSkipVerify of the Secret, refuses it with a caBundle or on http", func(ctx SpecContext) {
 			d := decl("s1", "uid/1", "wiki")
 			d.InsecureSkipVerify = true
