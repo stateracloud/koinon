@@ -66,9 +66,6 @@ func logRecord(r gateway.UsageRecord) *logspb.LogRecord {
 	if r.ResponseID != "" {
 		attrs = append(attrs, str(LogFieldResponseID, r.ResponseID))
 	}
-	if r.CostUSD != "" {
-		attrs = append(attrs, str(attrCostTotal, r.CostUSD))
-	}
 	// Totals: the input includes the cache reads and writes, the output
 	// includes the reasoning. The receiver takes the parts out again.
 	if r.InputKnown {

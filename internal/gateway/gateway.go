@@ -1077,9 +1077,9 @@ type UsageRecord struct {
 	// ResponseID is the provider's response ID (an OpenRouter generation ID), empty when none.
 	ResponseID string
 
-	// CostUSD is the gateway's own cost as a decimal string, empty when the gateway has none or
-	// could not price the request (koinon-gateway sets none). It is compared with Koinon's own
-	// computation, never charged.
+	// CostUSD is a gateway's own cost as a decimal string, empty when it has none. koinon-gateway
+	// prices nothing and the usage wire carries no cost (ADR 0132), so it is empty for every
+	// ingested record. When set, it is compared with Koinon's own computation, never charged.
 	CostUSD string
 
 	// Cut is set by the ledger, never by a driver: a response with output usage that was cut

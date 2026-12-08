@@ -31,15 +31,16 @@ import (
 // ledger itself imports none of it, see TestLedgerKnowsNoGatewayFields). The mapping is specified in
 // internal/gateway/usagewire.
 
-// fixture is one OTLP/HTTP export as koinon-gateway sends it (usagewire.Encode): a priced request, an
-// unpriced one, and a refusal the gateway answered itself, which is never charged.
+// fixture is one OTLP/HTTP export as koinon-gateway sends it (usagewire.Encode): a request for a model
+// with a Koinon price, one for a model without, and a refusal the gateway answered itself, which is
+// never charged. The record carries no gateway cost, so only Koinon's price charges.
 func fixture() []byte {
 	at := time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC)
-	rec := func(id, model, cost string, status int64, upstream bool) gateway.UsageRecord {
+	rec := func(id, model string, status int64, upstream bool) gateway.UsageRecord {
 		r := gateway.UsageRecord{
 			RequestID: id, KeyID: "k-aaaaaaaaaaaa", Agent: gateway.AgentRef{Org: "acme", Name: fixtureAgent},
 			Time: at, Model: model, Format: modelformat.OpenAI, Status: status, UpstreamKnown: true, Upstream: upstream,
-			CostUSD: cost, RequestBytes: -1, ResponseBytes: -1,
+			RequestBytes: -1, ResponseBytes: -1,
 		}
 		if upstream {
 			r.InputTokens, r.OutputTokens, r.InputKnown, r.OutputKnown = 10, 30, true, true
@@ -47,9 +48,9 @@ func fixture() []byte {
 		return r
 	}
 	b, err := proto.Marshal(usagewire.Encode([]gateway.UsageRecord{
-		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b61", "fake/test-model", "0.0020", http.StatusOK, true),
-		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b62", "unpriced/model", "", http.StatusOK, true),
-		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b63", "unknown/model", "", http.StatusNotFound, false),
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b61", flash, http.StatusOK, true),
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b62", "unpriced/model", http.StatusOK, true),
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b63", "unknown/model", http.StatusNotFound, false),
 	}))
 	Expect(err).NotTo(HaveOccurred())
 	return b
@@ -75,7 +76,6 @@ func llmRecord(attrs ...*commonpb.KeyValue) *logspb.LogRecord {
 	base := []*commonpb.KeyValue{
 		str("gen_ai.request.model", "fake/model"),
 		num("gen_ai.usage.input_tokens", 5), num("gen_ai.usage.output_tokens", 7),
-		str("agw.ai.usage.cost.total", "0.0012"),
 		str(usagewire.LogFieldAgent, "acme/"+fixtureAgent), str(usagewire.LogFieldKey, "k-aaaaaaaaaaaa"),
 		str(usagewire.LogFieldRequest, "6a0d1c58-7f7e-4b43-8d59-6f0a3c1f9a11"),
 	}
@@ -123,6 +123,7 @@ var _ = Describe("Handler", func() {
 	It("records an export once, however often it is replayed", func(ctx SpecContext) {
 		needDocker()
 		e := newEnv(ctx, "acme", fixtureAgent, "10.00")
+		e.model(ctx, "openrouter", flash)
 
 		resp, out := post(ctx, fixture(), nil)
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
@@ -141,7 +142,8 @@ var _ = Describe("Handler", func() {
 		var cost string
 		var priced []bool
 		Expect(db.QueryRow(ctx, `SELECT sum(cost_usd)::text FROM spend_entries WHERE org_id = $1`, e.org).Scan(&cost)).To(Succeed())
-		Expect(ledger.FormatUSD(cost)).To(Equal("0.002"))
+		// acme/flash: 10 input tokens at $0.20 and 30 output tokens at $2 per million.
+		Expect(ledger.FormatUSD(cost)).To(Equal("0.000062"))
 		rows, err := db.Query(ctx, `SELECT priced FROM spend_entries WHERE org_id = $1 ORDER BY model`, e.org)
 		Expect(err).NotTo(HaveOccurred())
 		for rows.Next() {
@@ -149,7 +151,7 @@ var _ = Describe("Handler", func() {
 			Expect(rows.Scan(&p)).To(Succeed())
 			priced = append(priced, p)
 		}
-		Expect(priced).To(Equal([]bool{true, false})) // fake/test-model, unpriced/model
+		Expect(priced).To(Equal([]bool{true, false})) // acme/flash, unpriced/model
 	})
 
 	It("charges a record of an agent to its running run", func(ctx SpecContext) {
