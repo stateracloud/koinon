@@ -192,9 +192,7 @@ fi
 # e1=start
 NS=${NS:-koinon}
 REL=${REL:-koinon}
-# Each Deployment goes back to the replica count that stop noted in koinon-replicas.txt. The MCP credential format
-# gate counts the copies: with fewer koinon-api, reconciler or koinon-mcp-gateway copies than the chart expects, new
-# MCP credentials stay in envelope v1.
+# Each Deployment goes back to the replica count that stop noted in koinon-replicas.txt.
 test -s koinon-replicas.txt || { echo "koinon-replicas.txt is missing: run stop in this directory first" >&2; false; }
 replicas() { awk -v d="$1" '$1 == d {print $2}' koinon-replicas.txt; }
 kubectl -n "$NS" scale deployment/"$REL"-api --replicas="$(replicas api)"

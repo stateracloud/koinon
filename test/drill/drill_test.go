@@ -616,8 +616,13 @@ var _ = Describe("the restore drill", Ordered, ContinueOnFailure, func() {
 		}
 
 		By("a pending approval: a fake MCP server, an agent that may call its write tool, one task that parks")
-		code, body = admin(ctx, &src, http.MethodPost, "/mcp-servers", fmt.Sprintf(`{"name":"tracker","url":%q,"credentialHeader":%q,"credentialValue":%q,"caBundle":%q}`,
-			drill.FakeMCPURL(top.FakesNamespace), drill.FakeMCPHeader, drill.FakeMCPKey, string(mcpTLS.CA)))
+		// koinon-api stores a credential only in v2 (ADR 0097 decision 12 slice 5): until the gateway key Job has
+		// activated a key it answers 503 and stores nothing.
+		Eventually(func(g Gomega) {
+			code, body = admin(ctx, &src, http.MethodPost, "/mcp-servers", fmt.Sprintf(`{"name":"tracker","url":%q,"credentialHeader":%q,"credentialValue":%q,"caBundle":%q}`,
+				drill.FakeMCPURL(top.FakesNamespace), drill.FakeMCPHeader, drill.FakeMCPKey, string(mcpTLS.CA)))
+			g.Expect(code).NotTo(Equal(http.StatusServiceUnavailable), "no gateway key is active yet: %s", body)
+		}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
 		Expect(code).To(Equal(http.StatusCreated), string(body))
 		var mcp struct{ ID string }
 		must(json.Unmarshal(body, &mcp), "the MCP server")
