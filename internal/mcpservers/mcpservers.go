@@ -69,10 +69,13 @@ var (
 	ErrConflict = catalog.ErrConflict
 )
 
-// ErrNoGatewayKey means no gateway key is active, so a credential cannot be sealed. A stored credential is always
-// sealed to the gateway's key (ADR 0097 decision 12, slice 5): no component reads another format. Callers map it to
-// Unavailable (HTTP 503). Message safe to show.
-var ErrNoGatewayKey = errors.New("no gateway key is active yet, so an MCP server credential cannot be stored; the gateway key Job activates one: try again in a minute")
+// ErrNoGatewayKey means no gateway recipient key is active, so a credential cannot be sealed. A stored credential is
+// always sealed to that key (ADR 0097 decision 12, slice 5): no component reads another format. koinon-api cannot
+// tell a key Job that has not run yet from a key switch that is off, so the message names both. Callers map it to
+// Unavailable (HTTP 503): the first case clears without an operator. Message safe to show.
+var ErrNoGatewayKey = errors.New("no gateway recipient key is active, so an MCP server credential cannot be stored. " +
+	"After an install or a key rotation, the gateway recipient key Job activates one within minutes: try again then. " +
+	"With gateway.mcp.koinon.recipientKey.enabled=false no key is ever active: turn it on to store MCP credentials")
 
 // ErrToolChanged is returned when a tool's declaration is set against a content hash that is no longer
 // the tool's: the server republished it since the admin read it. Callers map it to a conflict (Aborted,
@@ -714,8 +717,8 @@ func (s *Service) WithRecipient(r RecipientSource) *Service {
 	return s
 }
 
-// seal seals a credential to the active gateway key. With no active key it refuses (ErrNoGatewayKey): there is no
-// other format to fall back to, because no component reads v1 any more (ADR 0097 12.5 step 3).
+// seal seals a credential to the active gateway recipient key. With no active key it refuses (ErrNoGatewayKey): there
+// is no other format to fall back to, because no component reads v1 any more (ADR 0097 12.5 step 3).
 func (s *Service) seal(org, id pgtype.UUID, value string) ([]byte, error) {
 	if value == "" {
 		return nil, nil
@@ -732,11 +735,11 @@ func (s *Service) seal(org, id pgtype.UUID, value string) ([]byte, error) {
 	case errors.Is(err, gatewaykeys.ErrNoActiveKey):
 		return nil, ErrNoGatewayKey
 	case err != nil:
-		return nil, fmt.Errorf("mcpservers: gateway key: %w", err)
+		return nil, fmt.Errorf("mcpservers: gateway recipient key: %w", err)
 	}
 	env, err := secretstore.SealV2(pub, CredentialBinding(org, id), []byte(value))
 	if err != nil {
-		return nil, fmt.Errorf("mcpservers: seal credential to the gateway key: %w", err)
+		return nil, fmt.Errorf("mcpservers: seal credential to the gateway recipient key: %w", err)
 	}
 	return json.Marshal(env)
 }

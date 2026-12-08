@@ -102,7 +102,7 @@ func (e restoreEnv) createServer(ctx context.Context, name string) string {
 	if id := e.serverID(ctx, name); id != "" {
 		return id
 	}
-	// Since ADR 0097 decision 12 slice 5 koinon-api stores a credential only in v2: until the gateway key Job has
+	// Since ADR 0097 decision 12 slice 5 koinon-api stores a credential only in v2: until the gateway recipient key Job has
 	// activated a key it refuses the write as unavailable, and stores nothing. Retry until a key is active.
 	var created *mcpserverv1alpha1.CreateServerResponse
 	Eventually(func(g Gomega) {
@@ -111,7 +111,7 @@ func (e restoreEnv) createServer(ctx context.Context, name string) string {
 			OrgId: e.org, Name: name, Url: fakeMCPURL, CredentialHeader: "X-Api-Key", CredentialValue: fakeMCPKey, CaBundle: fakeMCPCA(),
 		})
 		if connect.CodeOf(err) == connect.CodeUnavailable {
-			g.Expect(err).NotTo(HaveOccurred(), "no gateway key is active yet")
+			g.Expect(err).NotTo(HaveOccurred(), "no gateway recipient key is active yet")
 		}
 		Expect(err).NotTo(HaveOccurred())
 	}).WithContext(ctx).WithTimeout(racescale.D(5 * time.Minute)).WithPolling(10 * time.Second).Should(Succeed())
