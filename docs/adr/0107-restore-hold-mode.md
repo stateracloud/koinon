@@ -12,7 +12,7 @@ relates: ["0023", "0085", "0100"]
 - Area: install-operations
 - Tags: backup-restore, helm-chart, upgrade
 - Amended by: [0110](0110-held-copy-isolation.md) (decided, not built yet; #516: what a held install writes and how a release works),
-  [0116](0116-rpc-facts-and-request-entry.md) (which layer holds a request; decided, not built yet), [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
+  [0116](0116-rpc-facts-and-request-entry.md) (which layer holds a request; decided, not built yet), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Relates to: [0085](0085-upgrade-compatibility-and-recovery-policy.md) (the patch-line rule; recovery policy),
   [0100](0100-install-audit-chain.md) (`restore-hold` is a recorded setting), [0023](0023-observability-and-audit.md) (fixed metric label sets)
 - Issues: closes #462; refs #275 (the restore drill)

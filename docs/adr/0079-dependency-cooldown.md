@@ -9,7 +9,7 @@ relates: ["0049", "0061", "0077"]
 # 0079. Dependency cooldown: three days everywhere, and a checked fast path for security fixes
 
 - Status: Accepted; amended by [0112](0112-harness-definitions.md) and [0113](0113-agent-package-access.md)
-- Amended by: [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-29
 - Area: engineering-process
 - Tags: dependencies, ci

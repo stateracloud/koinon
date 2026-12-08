@@ -8,7 +8,7 @@ decides: design.md#3
 # 0003. Postgres via a Go API is the source of truth
 
 - Status: Accepted; amended 2026-10-26 (below)
-- Amended by: [0132](0132-remove-agentgateway.md) (the GitOps scope with koinon-gateway, the one gateway)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (the GitOps scope with koinon-gateway, the one gateway)
 - Date: 2026-10-21
 - Area: install-operations
 - Tags: database, eventing, kubernetes
