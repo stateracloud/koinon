@@ -140,6 +140,7 @@ func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared
 			row, err = q.UpdateDeclaredMCPServer(ctx, store.UpdateDeclaredMCPServerParams{
 				OrgID: org, ID: id, Url: in.URL, Transport: store.McpTransport(in.Transport), CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify,
 				ShowUnreviewedTools: in.ShowUnreviewedTools,
+				ResetHealth:         declaredConnChanged(*cur, in, len(cred) > 0),
 				CredentialHeader:    pgtype.Text{String: in.CredentialHeader, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
 				DeclaredVersion: pgtype.Text{String: d.Version, Valid: true},
 			})
@@ -169,6 +170,18 @@ func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared
 		return false, mapErr(err)
 	}
 	return changed, nil
+}
+
+// declaredConnChanged reports whether a new version of a declaring Secret changes how Koinon reaches the
+// server, so its health starts over: the URL, transport, CA bundle, certificate check, the credential's
+// header, prefix or presence, or a server that comes back (removed, or its credential lost). A Secret
+// that changes only showUnreviewedTools keeps the health (ADR 0125 decision 4). A new value of a stored
+// credential is not seen here: the stored envelope can be sealed to the gateway key, which this service
+// cannot open. The prober still probes the server, and one probe with the new value makes it healthy.
+func declaredConnChanged(cur store.McpServer, in Input, hasCred bool) bool {
+	return cur.RemovedAt.Valid || cur.CredentialLostAt.Valid ||
+		cur.Url != in.URL || string(cur.Transport) != in.Transport || cur.CaBundle != in.CABundle || cur.InsecureSkipVerify != in.InsecureSkipVerify ||
+		(len(cur.Credential) > 0) != hasCred || cur.CredentialHeader.String != prefixIf(in.CredentialHeader, hasCred) || cur.CredentialPrefix != prefixIf(in.CredentialPrefix, hasCred)
 }
 
 // removeServer marks a declared server removed: it stays as a disabled row, so the audit trail and

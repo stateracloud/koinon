@@ -281,6 +281,18 @@ describe('Servers page', () => {
     await waitFor(() => expect(row.queryByText('Waits for review')).not.toBeInTheDocument())
   })
 
+  it('says that agents get a new tool now on a server that shows new tools before review (#1333)', async () => {
+    const shows = create(ServerSchema, { id: 's-shows', name: 'trusted', url: 'https://trusted.example/mcp', source: 'ui', health: Health.HEALTHY, showUnreviewedTools: true })
+    const newTool = create(ToolSchema, { serverId: 's-shows', name: 'write_item', description: 'Write an item', tier: Tier.ASK, present: true, toolHash: 'hash-write-item', toolJson: '{"name":"write_item"}' })
+    setup({ path: '/mcp-servers/s-shows', extraServers: [shows], extraTools: [newTool] })
+    const note = within(await screen.findByRole('note', { name: 'Tools waiting for review: trusted' }))
+    expect(note.getByText(/This server shows new tools before review: agents get the text of a tool that no admin reviewed/)).toBeInTheDocument()
+    expect(note.queryByText(/Agents do not get the text/)).not.toBeInTheDocument()
+    const tl = within(await screen.findByRole('list', { name: 'Tools of trusted' }))
+    const row = within(tl.getAllByText('write_item')[0].closest('li')!)
+    expect(row.getByText('New tool: this server shows new tools before review, so agents get its text now.')).toBeInTheDocument()
+  })
+
   it('shows one server with health as text, credential state and gateway target', async () => {
     setup()
     const d = await serverPage()
@@ -350,6 +362,7 @@ describe('Servers page', () => {
     const docsCard = await serverPage()
     const note = within(docsCard.getByRole('note', { name: 'Tools waiting for review: docs' }))
     expect(note.getByText(/1 tool waits for review/)).toBeInTheDocument()
+    expect(note.getByText(/Agents do not get the text of a tool that waits for review until an admin approves it/)).toBeInTheDocument()
     await userEvent.click(note.getByRole('button', { name: 'Review all tools of docs' }))
     expect(note.getByText(/approves the current text of 1 tool \(edit\) without changing a tier, and deletes 1 tool that the server no longer lists/)).toBeInTheDocument()
     await userEvent.click(note.getByRole('button', { name: 'Review all' }))
