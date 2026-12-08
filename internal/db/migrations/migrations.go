@@ -127,9 +127,10 @@ var gatewayGrants = []string{
 	`GRANT SELECT ON gateway_recipient_keys, install_identity, kek_bound_only TO ` + GatewayRole,
 	`GRANT SELECT, INSERT ON gateway_recipient_key_loads TO ` + GatewayRole,
 	`GRANT UPDATE (loaded_at) ON gateway_recipient_key_loads TO ` + GatewayRole,
-	// Its report of the formats it reads (internal/formatgate): one row per pod, refreshed on a timer.
-	`GRANT SELECT, INSERT ON component_reports TO ` + GatewayRole,
-	`GRANT UPDATE (reads, reported_at) ON component_reports TO ` + GatewayRole,
+	// An earlier release reported the formats each pod reads to component_reports (migration 00102). The format
+	// gate that read the reports is deleted (ADR 0097, amendment 2026-12-08), so the gateway loses that grant. The
+	// table stays: migrations are expand-only (ADR 0085).
+	`REVOKE ALL ON component_reports FROM ` + GatewayRole,
 }
 
 // GatewayKeyAdminRole is the NOLOGIN group role of the gateway key-admin Job's login (ADR 0097 12.3,
