@@ -110,8 +110,13 @@ func mcpServerE2E(ctx context.Context, admin func(context.Context, string, strin
 	Expect(string(body)).To(ContainSubstring("OAuth"))
 
 	By("a server with a credential is added")
-	code, body = admin(ctx, http.MethodPost, "/mcp-servers",
-		fmt.Sprintf(`{"name":"tracker","url":%q,"credentialHeader":"X-Api-Key","credentialValue":%q,"caBundle":%q}`, fakeMCPURL, fakeMCPKey, fakeMCPCA()))
+	// koinon-api stores a credential only in v2 (ADR 0097 decision 12 slice 5): until the gateway key Job has
+	// activated a key it answers 503 and stores nothing.
+	Eventually(func(g Gomega) {
+		code, body = admin(ctx, http.MethodPost, "/mcp-servers",
+			fmt.Sprintf(`{"name":"tracker","url":%q,"credentialHeader":"X-Api-Key","credentialValue":%q,"caBundle":%q}`, fakeMCPURL, fakeMCPKey, fakeMCPCA()))
+		g.Expect(code).NotTo(Equal(http.StatusServiceUnavailable), "no gateway key is active yet: %s", body)
+	}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
 	Expect(code).To(Equal(http.StatusCreated), string(body))
 	var srv struct {
 		ID            string `json:"id"`

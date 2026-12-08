@@ -240,7 +240,7 @@ if (( gwon )); then
   "${K[@]}" -n "$NS" rollout status deploy/koinon-mcp-gateway --timeout=2m || fail "koinon-mcp-gateway is not ready with the restored gateway keys"
 fi
 # start brought each Deployment back to the replica count that stop noted. koinon-mcp-gateway runs 2 copies at least
-# (the chart refuses fewer), and the MCP credential format gate counts them.
+# (the chart refuses fewer).
 [[ -s $work/koinon-replicas.txt ]] || fail "stop noted no replica counts"
 while read -r d n; do
   [[ $d == mcp-gateway ]] && { (( n >= 2 )) || fail "stop noted $n koinon-mcp-gateway replica(s): the chart runs 2 at least"; }
