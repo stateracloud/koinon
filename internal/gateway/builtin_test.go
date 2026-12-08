@@ -62,23 +62,6 @@ var _ = Describe("a built-in MCP target", func() {
 		Expect(t.CredentialFile).To(Equal("/etc/koinon/mcp/ra-1"))
 	})
 
-	It("is dropped, with its grants and one rejection, by a driver that cannot run it", func() {
-		plain := gateway.MCPTarget{Name: "acme-x", URL: "https://x.example.com/mcp", Org: "acme"}
-		s := gateway.MCPState{
-			MCP: []gateway.MCPTarget{ok(), plain},
-			Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {
-				{Target: "acme-agents", Tools: []string{"send_task"}}, {Target: "acme-x", Tools: []string{"t"}},
-			}},
-		}
-		out, rej := s.WithoutBuiltin()
-		Expect(out.MCP).To(HaveLen(1))
-		Expect(out.MCP[0].Name).To(Equal("acme-x"))
-		Expect(out.Tools[agent]).To(ConsistOf(gateway.ToolGrant{Target: "acme-x", Tools: []string{"t"}}))
-		Expect(rej).To(HaveLen(1))
-		Expect(rej[0].Org).To(Equal("acme"))
-		Expect(rej[0].Name).To(Equal("acme-agents"))
-	})
-
 	It("compares by value", func() {
 		Expect(ok().Same(ok())).To(BeTrue())
 		b := ok()

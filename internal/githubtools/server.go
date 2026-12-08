@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package githubtools is the MCP server for the GitHub connector's ask-tier
-// tools (plan item C3; ADR 0008, 0042, 0049), served behind agentgateway:
+// tools (plan item C3; ADR 0008, 0042, 0049), served behind the gateway:
 //
 //   - create_pull_request (scope pull_request.create): branch, title, body, files;
 //   - comment_on_issue (scope issue.comment): issue number and body;
@@ -16,10 +16,10 @@
 //
 // # Identity
 //
-// agentgateway authenticates the agent's key and sets the gateway.AgentHeader
+// The gateway authenticates the agent's key and sets the gateway.AgentHeader
 // request header to the key's agent ("<org slug>/<agent id>"), overwriting
 // anything the client sent. The server trusts that header and nothing else, so
-// it must only be reachable from agentgateway: koinon-api serves it on its own
+// it must only be reachable from the gateway: koinon-api serves it on its own
 // listener, which the chart's NetworkPolicy opens to the gateway pods only.
 // Which tools an agent sees is decided at the gateway (the CEL allowlist built
 // from its grants); the server checks the grant again for every call.
@@ -181,10 +181,10 @@ func New(pool *pgxpool.Pool, opts Options) (*Server, error) {
 }
 
 // Handler serves MCP over Streamable HTTP. Mount it on a listener only
-// agentgateway can reach (see the package documentation).
+// the gateway can reach (see the package documentation).
 func (s *Server) Handler() http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp },
-		// agentgateway connects by Service name, not localhost; the listener's
+		// The gateway connects by Service name, not localhost; the listener's
 		// NetworkPolicy is the access control.
 		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true})
 }

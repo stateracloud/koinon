@@ -1367,7 +1367,7 @@ func (h handler) SessionUpdate(ctx context.Context, n acp.SessionNotification) e
 		h.r.markTool(string(n.Update.ToolCall.ToolCallId))
 	}
 	// A run's tokens are reported by the spend ledger (package ledger, plan item L1), which adds
-	// them to the run for every request agentgateway logs (tokens are reported, not enforced:
+	// them to the run for every request the gateway logs (tokens are reported, not enforced:
 	// ADR 0081). ACP cannot report them: the
 	// only usage update (usage_update, stable in acp-go-sdk v0.20.0) reports the context
 	// window's occupancy (used/size) and a cost, which rise and fall with compaction and cannot

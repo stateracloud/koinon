@@ -174,7 +174,7 @@ var _ = Describe("Canonical", func() {
 	})
 })
 
-// agentHeader sets the agent header the way agentgateway does.
+// agentHeader sets the agent header the way the gateway does.
 type agentHeader struct {
 	agent string
 	base  http.RoundTripper
@@ -432,7 +432,7 @@ var _ = Describe("Server", func() {
 	It("refuses calls without the gateway's agent header", func(ctx SpecContext) {
 		res, text := call(ctx, session(ctx, ""), "comment_on_issue", map[string]any{"issue_number": 3, "body": "Done."})
 		Expect(res.IsError).To(BeTrue())
-		Expect(text).To(ContainSubstring("routed through Koinon's agentgateway"))
+		Expect(text).To(ContainSubstring("routed through Koinon's gateway"))
 		res, _ = call(ctx, session(ctx, "nope/00000000-0000-0000-0000-000000000000"), "comment_on_issue", map[string]any{"issue_number": 3, "body": "Done."})
 		Expect(res.IsError).To(BeTrue())
 	})

@@ -38,7 +38,7 @@ const (
 // error) would otherwise leave the provider saved for ever.
 const SavedGrace = 10 * time.Minute
 
-// Serving is whether agentgateway serves a provider, derived from the models the reconciler
+// Serving is whether the gateway serves a provider, derived from the models the reconciler
 // recorded as served (gateway_served_models) and the failure it recorded for the last gateway
 // apply (gateway_provider_failures). The API never calls the gateway.
 type Serving struct {

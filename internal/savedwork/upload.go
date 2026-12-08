@@ -5,7 +5,7 @@ package savedwork
 // How saved work gets from koinon-agentd to Postgres (ADR 0054 amendment).
 //
 // koinon-agentd reads the files out of the sandbox but holds no key-encryption key: it posts the
-// packed bundle to koinon-api (Receiver, on the tools listener only koinon-agentd and agentgateway
+// packed bundle to koinon-api (Receiver, on the tools listener only koinon-agentd and koinon-gateway
 // may reach), which validates it, seals it and writes the rows. The post carries an HMAC over
 // org, run, epoch, expiry, body hash and a nonce, made with a key both read from a Kubernetes
 // Secret koinon-api creates, so a request is good for one body, once, for a few minutes.

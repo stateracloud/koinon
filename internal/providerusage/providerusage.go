@@ -24,7 +24,7 @@ import (
 	"github.com/stateracloud/koinon/pricing"
 )
 
-// Usage is a provider's record of one response, in agentgateway's consistent semantics: input
+// Usage is a provider's record of one response, in totals: input
 // includes cache reads and writes, output includes reasoning.
 type Usage struct {
 	InputTokens, OutputTokens         int64

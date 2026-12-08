@@ -5,10 +5,8 @@
 //
 // The text comes from the harness: agentd already receives the error a harness reports for a failed
 // turn, and shows it to the person with a label that says so. The gateway does not supply an error
-// body. agentgateway v1.7.0 records the body of EVERY response on a listener, up to 32 MiB on an LLM
-// route and held for the whole stream, as soon as one access-log or tracer expression mentions
-// response.body or response.bodyPrefix (see the ADR 0056 amendment); Koinon's gateway therefore
-// reads no response body at all.
+// body: Koinon's gateway reads no response body for its records at all (see the ADR 0056
+// amendment).
 //
 // A harness's text can echo secrets (a rejected key, a bearer token) and fragments of the prompt.
 // Redaction removes what looks like a credential and the cap bounds the rest; it does not remove

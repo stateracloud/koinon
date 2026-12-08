@@ -524,7 +524,7 @@ func (pl *Plan) served() []ServedModels {
 	return out
 }
 
-// toolTargets renders the configured tool servers as agentgateway MCP targets, sorted by name.
+// toolTargets renders the configured tool servers as MCP targets, sorted by name.
 func (p *Planner) toolTargets() []gateway.MCPTarget {
 	var out []gateway.MCPTarget
 	for name, url := range p.cfg.ToolServers {

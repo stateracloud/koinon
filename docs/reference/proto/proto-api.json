@@ -10548,7 +10548,7 @@
               "label": "repeated",
               "oneof": "",
               "deprecated": false,
-              "description": "MCP tools the scope exposes behind agentgateway."
+              "description": "MCP tools the scope exposes behind the gateway."
             }
           ]
         },
@@ -11001,7 +11001,7 @@
           "name": "GatewayStateService",
           "fullName": "koinon.gateway.v1alpha1.GatewayStateService",
           "file": "koinon/gateway/v1alpha1/state.proto",
-          "description": "GatewayStateService is the State stream of ADR 0097 decision 2.1: koinon-api sends a gateway copy\nthe full desired state of the gateway, one revision at a time, and the copy confirms each half of a\nrevision once it serves it. It is the config delivery of Koinon's own gateway; the agentgateway\ndrivers keep rendering files and CRDs. It is internal: only a gateway copy calls it.\n\nNothing here carries secret material: a StateUpdate holds key ids and key hashes, never a key, and\nnames the file a credential is mounted at, never its content (ADR 0097 decision 5, the secret store).",
+          "description": "GatewayStateService is the State stream of ADR 0097 decision 2.1: koinon-api sends a gateway copy\nthe full desired state of the gateway, one revision at a time, and the copy confirms each half of a\nrevision once it serves it. It is the config delivery of Koinon's own gateway. It is internal: only\na gateway copy calls it.\n\nNothing here carries secret material: a StateUpdate holds key ids and key hashes, never a key, and\nnames the file a credential is mounted at, never its content (ADR 0097 decision 5, the secret store).",
           "deprecated": false,
           "methods": [
             {
@@ -17598,7 +17598,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "type is the agentgateway provider name, such as openai, openrouter or ollama."
+              "description": "type is the provider type name, such as openai, openrouter or ollama."
             },
             {
               "name": "url",
@@ -18136,7 +18136,7 @@
           "name": "ServingState",
           "fullName": "koinon.provider.v1alpha1.ServingState",
           "file": "koinon/provider/v1alpha1/provider.proto",
-          "description": "ServingState is whether agentgateway serves a provider's models. It is derived from the models the\nreconciler recorded as served and from the last gateway apply's failure; the API never calls the gateway.",
+          "description": "ServingState is whether the gateway serves a provider's models. It is derived from the models the\nreconciler recorded as served and from the last gateway apply's failure; the API never calls the gateway.",
           "deprecated": false,
           "values": [
             {
@@ -19822,7 +19822,7 @@
           "name": "Cost",
           "fullName": "koinon.run.v1alpha1.Cost",
           "file": "koinon/run/v1alpha1/run.proto",
-          "description": "Cost is model spend recorded by the spend ledger from agentgateway's access\nlog (plan item L1).",
+          "description": "Cost is model spend recorded by the spend ledger from the gateway's usage\nrecords (plan item L1).",
           "deprecated": false,
           "fields": [
             {

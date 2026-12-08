@@ -17,16 +17,7 @@ import (
 //     DoNotRetryHeader with the value DoNotRetryValue.
 //  2. The status of a marked response is in 400..499. A marked response is final: no layer (the
 //     harness, agentd, a Koinon client) retries it, and none honours its Retry-After.
-//  3. agentgateway v1.7.0 answers some refusals in its key stage, before any response policy runs,
-//     so they cannot carry the marker (verified on standalone and kind, gatewaytest Env.Unmarked):
-//     a 401 for a missing, unknown or revoked key (both modes; Kubernetes mode refuses a key over
-//     its budget this way, the ledger revokes it), and in standalone mode also the 429
-//     budget_exceeded, the LLM route's authorization 403 and the MCP route's 401. A consumer treats
-//     every 401 as final by its status, and a 429 that has a Retry-After beyond its cap as final
-//     (the standalone budget 429 sends the seconds until the window ends).
-//     Interim: tracked in #112; exit condition there (an agentgateway release that runs response
-//     policies on key-stage refusals, which makes gatewaytest Env.Unmarked fail loudly).
-//  4. A response without the marker is not a refusal. A provider's own 429, 5xx and network
+//  3. A response without the marker is not a refusal. A provider's own 429, 5xx and network
 //     failure stay retryable; a gateway failure that is not a refusal (5xx) carries no marker.
 //
 // The header is the harness-neutral one OpenCode and the Anthropic and OpenAI SDKs already honour

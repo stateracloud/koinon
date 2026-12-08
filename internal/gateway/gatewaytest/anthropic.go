@@ -192,8 +192,8 @@ func anthropicSpec(env Env) {
 			var want, got map[string]json.RawMessage
 			Expect(json.Unmarshal(sent, &want)).To(Succeed())
 			Expect(json.Unmarshal(lastUpstream("claude-test").Body, &got)).To(Succeed())
-			// agentgateway re-serialises the body, so key order differs (its typed fields come first and
-			// cache_control comes last): the values are what must arrive unchanged.
+			// A gateway may re-serialise the body, so key order can differ: the values are what must
+			// arrive unchanged.
 			for _, field := range []string{"system", "tools", "messages"} {
 				Expect(got[field]).To(MatchJSON(want[field]), field+" reaches the upstream as sent")
 			}
@@ -360,22 +360,11 @@ func anthropicSpec(env Env) {
 			Expect(lastUpstream(model).Header).NotTo(HaveKey("Anthropic-Beta"), "the client's beta never passes")
 		})
 
-		It("keeps the tools of a chat-completions request sent to an anthropic model", func(ctx SpecContext) {
-			if env.NoTranslation {
-				code, out := post(ctx, "/v1/chat/completions", keyC.Material, map[string]any{
-					"model": "claude-test", "messages": []any{map[string]any{"role": "user", "content": "hi"}},
-				})
-				Expect(code).To(Equal(http.StatusNotFound), "no format translation: "+out)
-				return
-			}
-			// The tools filter is a per-model body field; it must not touch the type "function" tools of
-			// another route.
+		It("refuses a chat-completions request for an anthropic model with 404 (no format translation, ADR 0069)", func(ctx SpecContext) {
 			code, out := post(ctx, "/v1/chat/completions", keyC.Material, map[string]any{
 				"model": "claude-test", "messages": []any{map[string]any{"role": "user", "content": "hi"}},
-				"tools": []any{map[string]any{"type": "function", "function": map[string]any{"name": "lookup", "parameters": map[string]any{"type": "object"}}}},
 			})
-			Expect(code).To(Equal(http.StatusOK), out)
-			Expect(string(lastUpstream("claude-test").Body)).To(ContainSubstring(`"lookup"`), "the function tool is kept")
+			Expect(code).To(Equal(http.StatusNotFound), "no format translation: "+out)
 		})
 
 		It("adds no stream_options to a streamed Messages request", func(ctx SpecContext) {
@@ -399,10 +388,10 @@ func anthropicSpec(env Env) {
 
 		It("refuses a request with the agent's key in any header but Authorization, and sends the upstream only the headers a format needs (old issue 262)", func(ctx SpecContext) {
 			// An agent is untrusted and holds its gateway key, so it can put the key in any header or in
-			// the query. The upstream is a third party that logs what it receives. Both modes refuse a key
+			// the query. The upstream is a third party that logs what it receives. The gateway refuses a key
 			// in a header but Authorization, including one the allowlist keeps (a client chooses its
-			// User-Agent); standalone mode also passes only gateway.ForwardedHeaders, whatever else the
-			// client sent.
+			// User-Agent); with Env.HeaderAllowlist it also passes only gateway.ForwardedHeaders, whatever
+			// else the client sent.
 			keyed := [][2]string{
 				{"X-Canary", keyC.Material},
 				{"X-Embedded", "prefix-" + keyC.Material + "-suffix"},
@@ -435,8 +424,8 @@ func anthropicSpec(env Env) {
 				}
 				Expect(upstrm.Requests()).To(HaveLen(before), tc.model+": no request with a key in a header reached the upstream")
 
-				// Headers of the agent's own choosing without a key pass in Kubernetes mode and are
-				// dropped in standalone mode.
+				// Headers of the agent's own choosing without a key are dropped with Env.HeaderAllowlist
+				// and pass without it.
 				code, out := post(ctx, tc.path, keyC.Material, body,
 					"User-Agent", "koinon-test", "Accept", "application/json", "X-Forwarded-For", "203.0.113.9", "X-Custom", "hello")
 				Expect(code).To(Equal(http.StatusOK), tc.model+": "+out)
@@ -466,25 +455,22 @@ func anthropicSpec(env Env) {
 		It("keeps another org's key off the model", func(ctx SpecContext) {
 			before := len(upstrm.Requests())
 			code, body := messages(ctx, keyG.Material, "claude-test", false)
-			// Both modes refuse with 403 today (allowedModels in standalone, the org authorization rule
-			// in Kubernetes mode); like the chat-completions specs, accept a 404 too.
+			// The gateway refuses with 403 or 404: the model is not the key's org's.
 			Expect(code).To(BeElementOf(http.StatusForbidden, http.StatusNotFound), body)
 			Expect(upstrm.Requests()).To(HaveLen(before))
 		})
 
-		if env.GatewayBudgets {
-			It("blocks a key over its budget with 429", func(ctx SpecContext) {
-				var codes []int
-				for range 5 {
-					code, _ := messages(ctx, keyL.Material, "claude-test", false)
-					codes = append(codes, code)
-					if code == http.StatusTooManyRequests {
-						break
-					}
+		It("blocks a key over its budget with 429", func(ctx SpecContext) {
+			var codes []int
+			for range 5 {
+				code, _ := messages(ctx, keyL.Material, "claude-test", false)
+				codes = append(codes, code)
+				if code == http.StatusTooManyRequests {
+					break
 				}
-				Expect(codes).To(Equal([]int{http.StatusOK, http.StatusOK, http.StatusTooManyRequests}))
-			})
-		}
+			}
+			Expect(codes).To(Equal([]int{http.StatusOK, http.StatusOK, http.StatusTooManyRequests}))
+		})
 
 		// usageOf returns the usage records the gateway kept of keyC's requests.
 		usageOf := func(ctx context.Context) []gateway.UsageRecord {
@@ -520,7 +506,7 @@ func anthropicSpec(env Env) {
 			// place or by a growing count. The log is shared by every spec of keyC, and the record of an
 			// earlier spec's request (a chat-completions call, a refused call) can land after this
 			// spec's first read: the count then grows, and the last record is not the cut stream's
-			// (#994, standalone run 44482919462: format openai, expected anthropic). The log only
+			// (#994, run 44482919462: format openai, expected anthropic). The log only
 			// grows, so every record after the first `before` is new.
 			var rec gateway.UsageRecord
 			Eventually(func() bool {

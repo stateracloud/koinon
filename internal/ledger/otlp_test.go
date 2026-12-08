@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -23,19 +22,35 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/ledger"
+	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/prices"
 )
 
-// These specs run the whole path from agentgateway's exported access log through the driver's
-// mapping into the ledger, so they import the driver package (an external test package; the
+// These specs run the whole path from the gateway's exported usage records through the receiver's
+// mapping into the ledger, so they import the wire package (an external test package; the
 // ledger itself imports none of it, see TestLedgerKnowsNoGatewayFields). The mapping is specified in
 // internal/gateway/usagewire.
 
-// fixture is one OTLP/HTTP export in the wire form that usagewire reads, captured from agentgateway v1.6.0
-// before its removal (#1334); see internal/gateway/usagewire/testdata/agentgateway-v1.6.0-logs.config.yaml for
-// how. It stays as a fixed sample of the wire.
+// fixture is one OTLP/HTTP export as koinon-gateway sends it (usagewire.Encode): a priced request, an
+// unpriced one, and a refusal the gateway answered itself, which is never charged.
 func fixture() []byte {
-	b, err := os.ReadFile("../gateway/usagewire/testdata/agentgateway-v1.6.0-logs.binpb")
+	at := time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC)
+	rec := func(id, model, cost string, status int64, upstream bool) gateway.UsageRecord {
+		r := gateway.UsageRecord{
+			RequestID: id, KeyID: "k-aaaaaaaaaaaa", Agent: gateway.AgentRef{Org: "acme", Name: fixtureAgent},
+			Time: at, Model: model, Format: modelformat.OpenAI, Status: status, UpstreamKnown: true, Upstream: upstream,
+			CostUSD: cost, RequestBytes: -1, ResponseBytes: -1,
+		}
+		if upstream {
+			r.InputTokens, r.OutputTokens, r.InputKnown, r.OutputKnown = 10, 30, true, true
+		}
+		return r
+	}
+	b, err := proto.Marshal(usagewire.Encode([]gateway.UsageRecord{
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b61", "fake/test-model", "0.0020", http.StatusOK, true),
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b62", "unpriced/model", "", http.StatusOK, true),
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b63", "unknown/model", "", http.StatusNotFound, false),
+	}))
 	Expect(err).NotTo(HaveOccurred())
 	return b
 }
@@ -105,7 +120,7 @@ var _ = Describe("Handler", func() {
 		return resp, &out
 	}
 
-	It("records the captured export once, however often it is replayed", func(ctx SpecContext) {
+	It("records an export once, however often it is replayed", func(ctx SpecContext) {
 		needDocker()
 		e := newEnv(ctx, "acme", fixtureAgent, "10.00")
 

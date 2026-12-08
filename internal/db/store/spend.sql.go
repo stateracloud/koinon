@@ -441,7 +441,7 @@ type InsertSpendEntryParams struct {
 // (principal 'system', no agent and no run: the provider echo check). Returns no row when the request id is already
 // recorded, so a replayed export is not charged twice. cost_usd is Koinon's
 // own computation from the raw usage and the dated price; gateway_cost_usd is
-// what agentgateway logged (NULL when it could not price the request). reserve_usd is NULL (zero)
+// what the gateway logged (NULL when it could not price the request). reserve_usd is NULL (zero)
 // for every entry that is not provisional, so a caller that holds nothing passes nothing.
 // provider_id is the provider that served the request, when Koinon knows its model; the daily cost
 // reconciliation sums a provider's entries by it. reasoning_known says whether reasoning_tokens is
@@ -754,8 +754,7 @@ SELECT model,
        -- Reasoning (thinking) tokens are part of output_tokens, billed at the output rate unless the
        -- price names a reasoning rate; this is the part the provider reported separately.
        coalesce(sum(reasoning_tokens), 0)::bigint AS reasoning_tokens,
-       -- False when no request reported a split (agentgateway v1.7.0 logs none for Anthropic
-       -- Messages, #78), so the report says "not reported" instead of 0. An entry written before
+       -- False when no request reported a split (#78), so the report says "not reported" instead of 0. An entry written before
        -- reasoning_known existed counts as reported when its split is above 0.
        coalesce(bool_or(coalesce(reasoning_known, reasoning_tokens > 0)), false)::boolean AS reasoning_reported,
        coalesce(sum(cost_usd) FILTER (WHERE NOT estimated), 0)::text AS reported_usd,
@@ -763,7 +762,7 @@ SELECT model,
        count(*) FILTER (WHERE estimated)::bigint AS estimated_requests,
        -- Estimated output: for a response cut short, the output usage the gateway logged.
        coalesce(sum(output_tokens) FILTER (WHERE estimated), 0)::bigint AS estimated_output_tokens,
-       -- agentgateway's own cost next to Koinon's, over the requests it priced, so a pricing
+       -- The gateway's own cost next to Koinon's, over the requests it priced, so a pricing
        -- difference shows without the raw rows.
        count(*) FILTER (WHERE gateway_cost_usd IS NOT NULL)::bigint AS gateway_requests,
        coalesce(sum(gateway_cost_usd), 0)::text AS gateway_usd,

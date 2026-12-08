@@ -278,7 +278,7 @@ func (g *Gateway) connect(ctx context.Context, key poolKey, t gateway.MCPTarget)
 }
 
 // caTransport returns a copy of base that verifies the target with the PEM bundle at caFile only,
-// as agentgateway's backendTLS.root does: the bundle replaces the system roots, and it applies to
+// so the bundle replaces the system roots, and it applies to
 // this target alone. A missing or unparsable file, or a base that is not an *http.Transport, fails
 // closed: the call is never made with other roots.
 func caTransport(base http.RoundTripper, caFile string) (http.RoundTripper, error) {

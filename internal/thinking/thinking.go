@@ -106,13 +106,12 @@ type UsageSplit string
 const (
 	// SplitAnthropic is usage.output_tokens_details.thinking_tokens of the Messages API (on the last
 	// message_delta when streaming). Koinon's model gateway reads it, and the ledger records the
-	// split (#78). agentgateway v1.7.0 does not read it, so on that path the gateway logs no split
-	// for these models: the ledger records it as unknown (spend_entries.reasoning_known false)
+	// split (#78). A record without it has the split unknown (spend_entries.reasoning_known false)
 	// unless an OpenRouter settlement reports one, and the thinking stays billed inside the output
-	// count, which agentgateway takes from the final message_delta.
+	// count.
 	SplitAnthropic UsageSplit = "anthropic-thinking-tokens"
 	// SplitCompletions is usage.completion_tokens_details.reasoning_tokens of chat completions, which
-	// agentgateway reads into the ledger.
+	// the gateway reads into the ledger.
 	SplitCompletions UsageSplit = "completions-reasoning-tokens"
 )
 

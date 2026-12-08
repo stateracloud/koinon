@@ -33,12 +33,10 @@ import (
 // its file (apiKey.file). No other component mounts it.
 //
 // A data key is "<provider ID>-<first 8 hex of the SHA-256 of the key's envelope>". A new key
-// is a new file name, so the rendered config changes and agentgateway reloads it (a Secret
-// volume updates in place without a pod restart, but agentgateway reads a key file only when
-// it loads the config, and a config that did not change would never reload). The order of a
-// pass is: write the new files, wait for kubelet to propagate them (Config.ProviderKeySettle;
-// agentgateway rejects a config naming a file that is not there yet, and does not retry it),
-// apply the config, then prune files no provider uses any more.
+// is a new file name, so the State changes and the gateway reads the new file (it caches a key
+// file it read by its path). The order of a pass is: write the new files, wait for kubelet to
+// propagate them (Config.ProviderKeySettle; the gateway cannot read a file that is not there
+// yet), apply the config, then prune files no provider uses any more.
 
 // ProviderKeyStore holds the gateway's provider key files.
 type ProviderKeyStore interface {

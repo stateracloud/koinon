@@ -49,8 +49,8 @@ func (p Profile) ApplyKindOverlay(dir, namespace string) error {
 
 // kindRouteManifests are the files of the pinned tree (relative to the tree root) that name the images ate-setup
 // deploys on the kind route: the kind bundle (control plane, router, egress gateway, object store, telemetry) plus
-// the two that ate-setup applies on its own, kind/postgres (the database) and pod-certificate-controller.yaml. The agentgateway
-// data plane, the fake data plane and the cloud-sql proxy are other routes and not listed.
+// the two that ate-setup applies on its own, kind/postgres (the database) and pod-certificate-controller.yaml. The third-party
+// gateway data plane, the fake data plane and the cloud-sql proxy are other routes and not listed.
 var kindRouteManifests = []string{
 	"manifests/ate-install/ate-api-server.yaml",
 	"manifests/ate-install/ate-controller.yaml",

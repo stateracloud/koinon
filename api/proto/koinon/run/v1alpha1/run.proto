@@ -114,8 +114,8 @@ message Run {
   string max_spend_usd = 19;
 }
 
-// Cost is model spend recorded by the spend ledger from agentgateway's access
-// log (plan item L1).
+// Cost is model spend recorded by the spend ledger from the gateway's usage
+// records (plan item L1).
 message Cost {
   // Charged model requests.
   int64 requests = 1;

@@ -149,7 +149,7 @@ type DB interface {
 }
 
 // RecordUsage adds tokens to a run's reported total and checks its limits (CheckRunLimits).
-// Whoever learns a run's token usage (the spend ledger, from agentgateway's access log) calls it
+// Whoever learns a run's token usage (the spend ledger, from the gateway's usage records) calls it
 // with the tokens used since the last report. Tokens are reported, not enforced (ADR 0081): the
 // limits that can end the run are its model requests and its spend. It returns the updated run;
 // pgx.ErrNoRows means the run has finished or does not exist in the org, and the usage is dropped.

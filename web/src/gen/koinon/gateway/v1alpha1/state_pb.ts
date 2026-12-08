@@ -1320,8 +1320,8 @@ export const FaultReasonSchema: GenEnum<FaultReason> = /*@__PURE__*/
 /**
  * GatewayStateService is the State stream of ADR 0097 decision 2.1: koinon-api sends a gateway copy
  * the full desired state of the gateway, one revision at a time, and the copy confirms each half of a
- * revision once it serves it. It is the config delivery of Koinon's own gateway; the agentgateway
- * drivers keep rendering files and CRDs. It is internal: only a gateway copy calls it.
+ * revision once it serves it. It is the config delivery of Koinon's own gateway. It is internal: only
+ * a gateway copy calls it.
  *
  * Nothing here carries secret material: a StateUpdate holds key ids and key hashes, never a key, and
  * names the file a credential is mounted at, never its content (ADR 0097 decision 5, the secret store).

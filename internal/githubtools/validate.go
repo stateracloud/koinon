@@ -368,4 +368,4 @@ func canonicalPullRequest(a PullRequestArgs) ([]byte, error) {
 	return Canonical(a)
 }
 
-var errNoIdentity = errors.New("this tool server answers only calls routed through Koinon's agentgateway, which identifies the agent")
+var errNoIdentity = errors.New("this tool server answers only calls routed through Koinon's gateway, which identifies the agent")

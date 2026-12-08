@@ -32,8 +32,6 @@ type usageCase struct {
 	wantReasoning int64
 	// cancel makes the client read the first bytes of the stream and then give up.
 	cancel bool
-	// gap names the KnownGaps entry for a case some gateway fails today ("" for none).
-	gap string
 }
 
 // wantUsage is the part of a gateway.UsageRecord a case states. Counts are the record's disjoint
@@ -62,10 +60,6 @@ func viewOf(r gateway.UsageRecord) wantUsage {
 		Input: r.InputTokens, Output: out, CacheRead: r.CacheReadTokens, CacheWrite: r.CacheWriteTokens,
 	}
 }
-
-// gapAgentgatewayFailed is the KnownGaps key of the error-event and client-cancel cases: agentgateway
-// v1.7.0 does not mark their records failed (#550).
-const gapAgentgatewayFailed = "#550"
 
 // usageSpec is the usage contract of ADR 0097 decision 4: per API format and provider dialect Koinon
 // routes (chat completions and Messages; streamed and not; cache read and write; reasoning; a stream
@@ -153,24 +147,24 @@ func usageSpec(env Env) {
 			want:   wantUsage{Format: modelformat.Anthropic, Stream: true, Status: 200, Failed: true, Input: 100, Output: 1},
 		},
 		{
-			name: "a chat completions stream with an error event mid-way", format: modelformat.OpenAI, model: "oai-errevent", stream: true, gap: gapAgentgatewayFailed,
+			name: "a chat completions stream with an error event mid-way", format: modelformat.OpenAI, model: "oai-errevent", stream: true,
 			script: fakemodel.Script{Model: "oai-errevent", Faults: fakemodel.Faults{OverloadedMidStream: true}, Turns: turn(plain)},
 			want:   wantUsage{Format: modelformat.OpenAI, Stream: true, Status: 200, Failed: true},
 		},
 		{
-			name: "a Messages stream with an error event mid-way", format: modelformat.Anthropic, model: "claude-errevent", stream: true, gap: gapAgentgatewayFailed,
+			name: "a Messages stream with an error event mid-way", format: modelformat.Anthropic, model: "claude-errevent", stream: true,
 			script: fakemodel.Script{Model: "claude-errevent", Faults: fakemodel.Faults{OverloadedMidStream: true}, Turns: turn(plain)},
 			want:   wantUsage{Format: modelformat.Anthropic, Stream: true, Status: 200, Failed: true, Input: 100, Output: 1},
 		},
 		// The client gives up after the first bytes of a stream the provider holds open: the gateway
 		// must record what it saw, once, as a failed response. The status is the gateway's to state.
 		{
-			name: "a chat completions stream the client cancels", format: modelformat.OpenAI, model: "oai-cancel", stream: true, cancel: true, gap: gapAgentgatewayFailed,
+			name: "a chat completions stream the client cancels", format: modelformat.OpenAI, model: "oai-cancel", stream: true, cancel: true,
 			script: fakemodel.Script{Model: "oai-cancel", Faults: fakemodel.Faults{StallMidStream: true}, Turns: turn(plain)},
 			want:   wantUsage{Format: modelformat.OpenAI, Stream: true, Failed: true},
 		},
 		{
-			name: "a Messages stream the client cancels", format: modelformat.Anthropic, model: "claude-cancel", stream: true, cancel: true, gap: gapAgentgatewayFailed,
+			name: "a Messages stream the client cancels", format: modelformat.Anthropic, model: "claude-cancel", stream: true, cancel: true,
 			script: fakemodel.Script{Model: "claude-cancel", Faults: fakemodel.Faults{StallMidStream: true}, Turns: turn(plain)},
 			want:   wantUsage{Format: modelformat.Anthropic, Stream: true, Failed: true, Input: 100, Output: 1},
 		},
@@ -290,22 +284,18 @@ func usageSpec(env Env) {
 		for _, c := range all {
 			It("records "+c.name, func(ctx SpecContext) {
 				send(ctx, c, c.name)
-				check := func() {
-					got := record(ctx, c.name)
-					Expect(viewOf(got)).To(Equal(c.want.statedBy(got)))
-					if !c.script.Faults.Truncate && !c.script.Faults.OverloadedMidStream && !c.script.Faults.StallMidStream {
-						// A finished response reports both sides, so the ledger charges the usage and
-						// never an estimate.
-						Expect(got.InputKnown && got.OutputKnown).To(BeTrue(), "usage reported for both sides")
-					}
+				got := record(ctx, c.name)
+				Expect(viewOf(got)).To(Equal(c.want.statedBy(got)))
+				if !c.script.Faults.Truncate && !c.script.Faults.OverloadedMidStream && !c.script.Faults.StallMidStream {
+					// A finished response reports both sides, so the ledger charges the usage and
+					// never an estimate.
+					Expect(got.InputKnown && got.OutputKnown).To(BeTrue(), "usage reported for both sides")
 				}
-				KnownGap(env, c.gap, check)
 			}, SpecTimeout(time.Minute))
 		}
 
-		// Chat completions carry reasoning_tokens inside completion_tokens_details, which
-		// agentgateway reads; the Messages API reports thinking_tokens inside
-		// output_tokens_details, which agentgateway v1.7.0 ignores (#1464).
+		// Chat completions carry reasoning_tokens inside completion_tokens_details; the Messages API
+		// reports thinking_tokens inside output_tokens_details (#1464).
 		for _, c := range cases {
 			if c.wantReasoning == 0 {
 				continue
@@ -313,26 +303,13 @@ func usageSpec(env Env) {
 			check := func(ctx SpecContext) {
 				send(ctx, c, c.name+thinkingSuffix)
 				got := record(ctx, c.name+thinkingSuffix)
-				expect := func() {
-					Expect(got.ReasoningKnown).To(BeTrue(), "the gateway recorded no thinking split")
-					if got.ReasoningKnown { // a failed Expect inside KnownGap does not stop the check
-						Expect(got.ReasoningTokens).To(Equal(c.wantReasoning))
-						Expect(got.OutputTokens).To(Equal(c.want.Output-c.wantReasoning), "the output excludes the thinking")
-					}
-				}
-				if c.format == modelformat.Anthropic {
-					KnownGap(env, "#1464", expect)
-					return
-				}
-				expect()
+				Expect(got.ReasoningKnown).To(BeTrue(), "the gateway recorded no thinking split")
+				Expect(got.ReasoningTokens).To(Equal(c.wantReasoning))
+				Expect(got.OutputTokens).To(Equal(c.want.Output-c.wantReasoning), "the output excludes the thinking")
 			}
-			_, gapMessages := env.KnownGaps["#1464"]
-			switch {
-			case c.format == modelformat.Anthropic && gapMessages:
-				It("records the thinking split of "+c.name+" (expected failure, #1464)", check, SpecTimeout(time.Minute))
-			case c.format == modelformat.Anthropic:
+			if c.format == modelformat.Anthropic {
 				It("records the thinking split of "+c.name, check, SpecTimeout(time.Minute))
-			default:
+			} else {
 				It("records the reasoning split of "+c.name, check, SpecTimeout(time.Minute))
 			}
 		}

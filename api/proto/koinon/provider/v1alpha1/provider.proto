@@ -65,7 +65,7 @@ service ProviderService {
 message Provider {
   string id = 1;
   string name = 2;
-  // type is the agentgateway provider name, such as openai, openrouter or ollama.
+  // type is the provider type name, such as openai, openrouter or ollama.
   string type = 3;
   string url = 4;
   // has_key is whether an API key is stored.
@@ -114,7 +114,7 @@ message Provider {
   string serving_detail = 22;
 }
 
-// ServingState is whether agentgateway serves a provider's models. It is derived from the models the
+// ServingState is whether the gateway serves a provider's models. It is derived from the models the
 // reconciler recorded as served and from the last gateway apply's failure; the API never calls the gateway.
 enum ServingState {
   SERVING_STATE_UNSPECIFIED = 0;

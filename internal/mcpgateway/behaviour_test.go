@@ -40,8 +40,6 @@ var _ = func() bool {
 		Name:    "koinon-gateway",
 		Host:    "127.0.0.1",
 		KeyFile: func(name string) string { return filepath.Join(dir, name) },
-		// The gateway scrubs the credentials it opened from what agents get (#1174).
-		ScrubsCredentials: true,
 		Start: func(_ context.Context, _ []int, files map[string]string, guard gatewaytest.Guard) (*gatewaytest.Gateway, error) {
 			for name, content := range files {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {

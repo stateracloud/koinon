@@ -37,11 +37,11 @@ type record struct {
 	Time   time.Time `json:"time"`
 	Method string    `json:"method"`
 	Path   string    `json:"path"`
-	// MCPMethod is agentgateway's Mcp-Method header, when it sent one.
+	// MCPMethod is the Mcp-Method header, when the gateway sent one.
 	MCPMethod string `json:"mcpMethod,omitempty"`
 	// Authorized says the credential header matched.
 	Authorized bool `json:"authorized"`
-	// Agent is the X-Koinon-Agent header agentgateway sets. It is empty on Koinon's MCP path, which sends
+	// Agent is the X-Koinon-Agent header. It is empty on Koinon's MCP path, which sends
 	// the header to Koinon's own tool servers only (#1235).
 	Agent string `json:"agent,omitempty"`
 	// UserAgent is the User-Agent header: koinon-api's add-time check sends "koinon-preflight".

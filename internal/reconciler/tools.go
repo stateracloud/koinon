@@ -29,7 +29,7 @@ func (r *Reconciler) activeConfig(ctx context.Context, a store.Agent) (agentconf
 	return cfg, nil
 }
 
-// ToolGrants is an agent's MCP allowlist, which agentgateway enforces as CEL (ADR 0008, 0042):
+// ToolGrants is an agent's MCP allowlist, which the gateway enforces (ADR 0008, 0042):
 // for every approved grant whose connector type has a tool server, the tools its scopes expose
 // unless its preset denies them, and Koinon's own ask_user when that server is configured. Ask-tier tools are listed too: calling one records an approval
 // request instead of acting.

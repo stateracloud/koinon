@@ -77,8 +77,8 @@ func eventOf(evs []store.RunEvent, kind string) []store.RunEvent {
 }
 
 var _ = Describe("Pool", func() {
-	// gateway.mcp.driver=koinon (ADR 0097 decision 5, #1239): the harness gets koinon-gateway's MCP URL,
-	// and the model path stays on agentgateway.
+	// ADR 0097 decision 5, #1239: the harness gets koinon-gateway's MCP URL, and the model path stays
+	// on the gateway URL.
 	It("hands the harness the MCP URL of its own setting, and the model URL of the gateway URL", func(ctx SpecContext) {
 		const mcpURL = "http://koinon-mcp-gateway.koinon.test:8080/mcp"
 		e := newEnv(ctx, harness.OpenCode)

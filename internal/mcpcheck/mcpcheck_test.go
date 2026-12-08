@@ -35,8 +35,8 @@ func (k keys) AgentKey(_ context.Context, _, agent pgtype.UUID) (string, error) 
 	return v, nil
 }
 
-// fakeGateway is a stand-in for agentgateway: an MCP server that lists, for each key, only the tools
-// the key is granted (a key without the grant sees none of a target's tools, as with failOpen).
+// fakeGateway is a stand-in for the gateway: an MCP server that lists, for each key, only the tools
+// the key is granted (a key without the grant sees none of a target's tools).
 func fakeGateway(grants map[string][]string) *httptest.Server {
 	return httptest.NewServer(mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		srv := mcp.NewServer(&mcp.Implementation{Name: "fake-gateway", Version: "0"}, nil)

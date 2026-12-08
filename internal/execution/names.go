@@ -86,7 +86,7 @@ type AgentNames struct {
 	// are where its credential may be sent.
 	GitHubProfile string
 	// KeySecret is the Kubernetes Secret in Koinon's namespace that holds the agent's
-	// agentgateway key.
+	// gateway key.
 	KeySecret string
 }
 
