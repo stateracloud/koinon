@@ -159,6 +159,9 @@ message Key {
   AgentRef agent = 2;
   // hash is "sha256:<hex>" of the key material.
   string hash = 3;
+  // run is the run ID of a per-run key (ADR 0073 decision 7), empty for a key with no run. The model
+  // path puts it in the usage record of each request the key makes.
+  string run = 4;
 }
 
 message ModelState {

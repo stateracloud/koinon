@@ -772,7 +772,10 @@ type Key struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Agent *AgentRef              `protobuf:"bytes,2,opt,name=agent,proto3" json:"agent,omitempty"`
 	// hash is "sha256:<hex>" of the key material.
-	Hash          string `protobuf:"bytes,3,opt,name=hash,proto3" json:"hash,omitempty"`
+	Hash string `protobuf:"bytes,3,opt,name=hash,proto3" json:"hash,omitempty"`
+	// run is the run ID of a per-run key (ADR 0073 decision 7), empty for a key with no run. The model
+	// path puts it in the usage record of each request the key makes.
+	Run           string `protobuf:"bytes,4,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -824,6 +827,13 @@ func (x *Key) GetAgent() *AgentRef {
 func (x *Key) GetHash() string {
 	if x != nil {
 		return x.Hash
+	}
+	return ""
+}
+
+func (x *Key) GetRun() string {
+	if x != nil {
+		return x.Run
 	}
 	return ""
 }
@@ -2462,11 +2472,12 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x06egress\x18\x05 \x01(\v2$.koinon.gateway.v1alpha1.EgressStateR\x06egress\"0\n" +
 	"\bAgentRef\x12\x10\n" +
 	"\x03org\x18\x01 \x01(\tR\x03org\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"b\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"t\n" +
 	"\x03Key\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x127\n" +
 	"\x05agent\x18\x02 \x01(\v2!.koinon.gateway.v1alpha1.AgentRefR\x05agent\x12\x12\n" +
-	"\x04hash\x18\x03 \x01(\tR\x04hash\"\xc8\x01\n" +
+	"\x04hash\x18\x03 \x01(\tR\x04hash\x12\x10\n" +
+	"\x03run\x18\x04 \x01(\tR\x03run\"\xc8\x01\n" +
 	"\n" +
 	"ModelState\x12;\n" +
 	"\x06limits\x18\x01 \x03(\v2#.koinon.gateway.v1alpha1.AgentLimitR\x06limits\x12?\n" +

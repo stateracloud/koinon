@@ -41,7 +41,7 @@ func Snapshot(s gateway.State) *gwv1.StateUpdate {
 func FromProto(u *gwv1.StateUpdate) gateway.State {
 	var s gateway.State
 	for _, k := range u.GetKeys() {
-		s.Keys = append(s.Keys, gateway.Key{ID: k.GetId(), Agent: agentFromProto(k.GetAgent()), Hash: k.GetHash()})
+		s.Keys = append(s.Keys, gateway.Key{ID: k.GetId(), Agent: agentFromProto(k.GetAgent()), Hash: k.GetHash(), Run: k.GetRun()})
 	}
 	m := u.GetModel()
 	for _, l := range m.GetLimits() {
@@ -175,8 +175,8 @@ func sortedCopy(in []string) []string {
 func keysToProto(keys []gateway.Key) []*gwv1.Key {
 	out := make([]*gwv1.Key, 0, len(keys))
 	for _, k := range keys {
-		// Named fields only: the id, the owner and the hash. Never a field added to Key later.
-		out = append(out, &gwv1.Key{Id: k.ID, Agent: agentToProto(k.Agent), Hash: k.Hash})
+		// Named fields only: the id, the owner, the hash and the run. Never a field added to Key later.
+		out = append(out, &gwv1.Key{Id: k.ID, Agent: agentToProto(k.Agent), Hash: k.Hash, Run: k.Run})
 	}
 	slices.SortFunc(out, func(a, b *gwv1.Key) int { return cmp.Compare(a.GetId(), b.GetId()) })
 	return out
