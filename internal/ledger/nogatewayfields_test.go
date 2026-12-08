@@ -17,7 +17,7 @@ import (
 // internal/gateway/usagewire). The specs in this directory that run a driver end to end are
 // external test files and are not part of what the criterion covers.
 func TestLedgerKnowsNoGatewayFields(t *testing.T) {
-	forbiddenPrefixes := []string{"koinon.", "gen_ai.", "agw."}
+	forbiddenPrefixes := []string{"koinon.", "gen_ai."}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

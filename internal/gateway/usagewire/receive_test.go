@@ -44,7 +44,6 @@ func llmRecord(attrs ...*commonpb.KeyValue) *logspb.LogRecord {
 	base := []*commonpb.KeyValue{
 		str("gen_ai.request.model", "fake/model"),
 		num("gen_ai.usage.input_tokens", 5), num("gen_ai.usage.output_tokens", 7),
-		str("agw.ai.usage.cost.total", "0.0012"),
 		str(usagewire.LogFieldAgent, "acme/"+fixtureAgent), str(usagewire.LogFieldKey, "k-aaaaaaaaaaaa"),
 		str(usagewire.LogFieldRequest, "6a0d1c58-7f7e-4b43-8d59-6f0a3c1f9a11"),
 	}
@@ -68,14 +67,15 @@ var _ = Describe("Decode", func() {
 			llmRecord(),
 			llmRecord(str(usagewire.LogFieldRequest, "")),
 			llmRecord(str(usagewire.LogFieldAgent, "no-slash")),
-			llmRecord(str("agw.ai.usage.cost.total", "-1")),
 			llmRecord(str(usagewire.LogFieldAgent, "")), // unauthenticated: skipped
 			&logspb.LogRecord{Attributes: []*commonpb.KeyValue{str("http.path", "/mcp")}},
 		))
 		Expect(entries).To(HaveLen(1))
-		Expect(entries[0].CostUSD).To(Equal("0.0012"))
+		// The wire carries no cost: the ledger prices the record itself.
+		Expect(entries[0].CostUSD).To(BeEmpty())
+		Expect(entries[0].InputTokens).To(Equal(int64(5)))
 		Expect(entries[0].Time).To(Equal(time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC)))
-		Expect(rejected).To(Equal(int64(3)))
+		Expect(rejected).To(Equal(int64(2)))
 		Expect(reason).To(ContainSubstring("request ID"))
 	})
 
@@ -84,24 +84,20 @@ var _ = Describe("Decode", func() {
 			r.Attributes = withoutAttrs(r.Attributes, keys...)
 			return r
 		}
-		noUsage := []string{"gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "agw.ai.usage.cost.total"}
-		withZeroCost := func(r *logspb.LogRecord) *logspb.LogRecord {
-			r.Attributes = append(withoutAttrs(r.Attributes, "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "agw.ai.usage.cost.total"), str("agw.ai.usage.cost.total", "0"))
-			return r
-		}
+		noUsage := []string{"gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"}
 		id := func(n string) *commonpb.KeyValue { return str(usagewire.LogFieldRequest, n) }
 		entries, rejected, reason := usagewire.Decode(export(
 			// charged: usage under a 500 (an upstream that failed after working)
 			llmRecord(num(usagewire.LogFieldStatus, 500), id("r-500-usage")),
-			// skipped: the gateway's own 429 and a 401, zero cost, no usage
-			withZeroCost(llmRecord(num(usagewire.LogFieldStatus, 429), id("r-429"))),
-			withZeroCost(llmRecord(num(usagewire.LogFieldStatus, 401), id("r-401"))),
-			// estimated: an upstream 400 with a zero cost, a 2xx without usage, and a record
+			// skipped: the gateway's own 429 and a 401, no usage
+			strip(llmRecord(num(usagewire.LogFieldStatus, 429), id("r-429")), noUsage...),
+			strip(llmRecord(num(usagewire.LogFieldStatus, 401), id("r-401")), noUsage...),
+			// estimated: an upstream 400 without usage, a 2xx without usage, and a record
 			// without a status (the client left before the headers)
-			withZeroCost(llmRecord(num(usagewire.LogFieldStatus, 400), num(usagewire.LogFieldRequestBytes, 10), id("r-400"))),
+			strip(llmRecord(num(usagewire.LogFieldStatus, 400), num(usagewire.LogFieldRequestBytes, 10), id("r-400")), noUsage...),
 			strip(llmRecord(num(usagewire.LogFieldStatus, 200), num(usagewire.LogFieldMaxTokens, 4000), num(usagewire.LogFieldRequestBytes, 900), id("r-200")), noUsage...),
 			strip(llmRecord(num(usagewire.LogFieldRequestBytes, 71), id("r-gone")), noUsage...),
-			// an older config's record without usage or status stays uncharged
+			// a record without usage, status or request bytes stays uncharged
 			strip(llmRecord(id("r-old")), noUsage...),
 		))
 		Expect(rejected).To(BeZero(), reason)
@@ -123,7 +119,7 @@ var _ = Describe("Decode", func() {
 			return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: v}}}
 		}
 		noUsage := func(r *logspb.LogRecord) *logspb.LogRecord {
-			r.Attributes = append(withoutAttrs(r.Attributes, "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "agw.ai.usage.cost.total"), str("agw.ai.usage.cost.total", "0"))
+			r.Attributes = withoutAttrs(r.Attributes, "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens")
 			return r
 		}
 		decode := func(recs ...*logspb.LogRecord) map[string]ledger.Entry {
@@ -234,16 +230,11 @@ var _ = Describe("Decode", func() {
 		Expect(rejected).To(Equal(int64(2)))
 	})
 
-	It("accepts numeric costs and tokens", func() {
-		rec := llmRecord(&commonpb.KeyValue{
-			Key:   "agw.ai.usage.cost.total",
-			Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: 0.25}},
-		},
-			str("gen_ai.usage.input_tokens", "12"))
+	It("accepts tokens sent as strings", func() {
+		rec := llmRecord(str("gen_ai.usage.input_tokens", "12"))
 		entries, rejected, _ := usagewire.Decode(export(rec))
 		Expect(rejected).To(BeZero())
 		Expect(entries).To(HaveLen(1))
-		Expect(entries[0].CostUSD).To(Equal("0.25"))
 		Expect(entries[0].InputTokens).To(Equal(int64(12)))
 	})
 })
