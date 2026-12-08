@@ -691,7 +691,9 @@
     "amends": [],
     "amended_by": [],
     "supersedes": [],
-    "superseded_by": [],
+    "superseded_by": [
+      "0138"
+    ],
     "relates": [],
     "related_by": [
       "0060",
@@ -1299,7 +1301,8 @@
     "relates": [],
     "related_by": [
       "0074",
-      "0079"
+      "0079",
+      "0138"
     ]
   },
   {
@@ -3998,6 +4001,29 @@
       "0133",
       "0134",
       "0135"
+    ],
+    "related_by": []
+  },
+  {
+    "number": "0138",
+    "file": "0138-ghcr-retention-rule.md",
+    "title": "GHCR retention rule and a cleanup tool for old package versions",
+    "status": "proposed",
+    "date": "2026-12-08",
+    "area": "engineering-process",
+    "tags": [
+      "release",
+      "registry",
+      "tooling"
+    ],
+    "amends": [],
+    "amended_by": [],
+    "supersedes": [
+      "0027"
+    ],
+    "superseded_by": [],
+    "relates": [
+      "0049"
     ],
     "related_by": []
   }

@@ -28,6 +28,7 @@ flowchart LR
   n0023["0023: Optional observability, hash-chained audit on by default"]
   n0025["0025: Deterministic, free CI with a continuous sandbox escape suite"]
   n0026["0026: Home lab for real isolation testing; Apache-2.0 with DCO"]
+  n0027["0027: Monorepo, one version, supply-chain hygiene"]
   n0029["0029: Run-level resume through the harness session"]
   n0030["0030: Postgres run state machine with an ownership epoch"]
   n0032["0032: Agent home on a PVC, checkpointed incrementally to object storage"]
@@ -115,6 +116,7 @@ flowchart LR
   n0135["0135: GitHub workflow pull requests merge through the queue"]
   n0136["0136: The URL policy refuses addresses that IANA marks not globally reachable"]
   n0137["0137: Outside contributions"]
+  n0138["0138: GHCR retention rule and a cleanup tool for old package versions"]
   n0013 --> n0040
   n0014 --> n0040
   n0016 --> n0040
@@ -289,4 +291,5 @@ flowchart LR
   n0102 --> n0135
   n0105 --> n0135
   n0056 --> n0136
+  n0027 ==>|supersedes| n0138
 ```
