@@ -8,7 +8,7 @@
 #            fake GitHub. Prerequisites: `make dev-kind-up`. Needs no configuration.
 #   remote   any other context listed in the git-ignored hack/dev/local.yaml (template:
 #            hack/dev/local.example.yaml): your registry, model provider, runtime class and Substrate.
-#            A maintainer's own lab is one example: keep its profile in the git-ignored local.yaml.
+#            A test cluster is one example: keep its profile in the git-ignored local.yaml.
 #
 # `tilt up`, or for example `tilt up -- --harnesses=opencode`. See docs/dev/loop.md.
 

@@ -489,7 +489,7 @@ var _ = Describe("The leak guard's feed counts (ADR 0091 decision 4, amendment 2
 	})
 
 	It("records, through the real feed, a result that carries its text twice, and the run carries on", func(ctx SpecContext) {
-		// Lab e2e step 6b on 1657dd6: opencode sends a finished tool's text as its content and
+		// E2e step 6b: opencode sends a finished tool's text as its content and
 		// again as its raw output, the two winnowed to the same fingerprints, the fingerprints'
 		// upsert refused the statement (SQLSTATE 21000), and every worker gave the run up until it
 		// failed.

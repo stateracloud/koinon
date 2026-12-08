@@ -21,7 +21,7 @@ type forgetfulNames struct{}
 func (forgetfulNames) ClaimActorName(context.Context, string, string) (bool, error) { return true, nil }
 
 // Issue #1092: atenet-egress caches an actor JWT by actor name, so a new actor under the name of a deleted
-// one got the deleted actor's token (lab, rc.33). The driver refuses a used name, from a durable ledger.
+// one got the deleted actor's token (seen on a test cluster). The driver refuses a used name, from a durable ledger.
 var _ = Describe("the actor name ledger", func() {
 	It("refuses to create an actor under the name of a deleted actor, and creates nothing", func(ctx SpecContext) {
 		d, c := newDriver()

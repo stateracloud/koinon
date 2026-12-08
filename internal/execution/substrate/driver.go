@@ -19,7 +19,7 @@
 //   - a snapshot is a Substrate tag on a suspended actor, with a Koinon-side SHA-256 digest that
 //     RestoreSandbox verifies (Substrate has no digest of its own; upstream T-25).
 //
-// Two behaviours of Substrate shape the code, both proven in the phase 0 lab run (ADR 0119,
+// Two behaviours of Substrate shape the code, both proven in the phase 0 run on a test cluster (ADR 0119,
 // Verification): any request that reaches the router resumes a suspended actor, so the driver sends
 // guest traffic only after it has read the actor as running from the control API, and before it
 // suspends it drains its own calls and then verifies that the actor stayed suspended (see suspend);
@@ -71,7 +71,7 @@ type Config struct {
 	Owner string
 	// Provisioner, when set, creates the atespace of an org. EnsureWorkspace then never calls CreateAtespace:
 	// the reconciler holds no global owner role (ADR 0128). Nil keeps the old behaviour, for a caller that is
-	// itself a global owner (a test, a single-principal lab).
+	// itself a global owner (a test, a single-principal test cluster).
 	Provisioner Provisioner
 	// PollInterval is how long the driver waits between reads of an actor's state while it waits
 	// for it to run. Default 250 ms; the wait backs off to eight times that.

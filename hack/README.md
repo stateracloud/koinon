@@ -8,7 +8,7 @@ a checkout and the tools in CONTRIBUTING.md.
 
 ## Maintainer scripts
 
-The scripts below drive the maintainers' workflow: claims, merging pull requests, the lab, and
+The scripts below drive the maintainers' workflow: claims, merging pull requests, and
 releases. Each one says so in its header (`# Maintainer script (hack/README.md): ...`) and
 names what needs the upstream project's rights and what still works from a fork.
 `hack/repo-contract-test.sh` checks that this list and those headers agree.

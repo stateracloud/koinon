@@ -40,7 +40,7 @@ const substrateImage2 = "registry.example.com/koinon/sandbox@sha256:111111111111
 // and a suspend keeps it with the actor's memory and root filesystem snapshot. The only
 // copy outside Substrate is the kopia home checkpoint, which is off by default
 // (reconciler.Config.Checkpoints). The fake Substrate keeps an actor's files across a suspend and
-// drops them with DeleteActor, as Substrate does with the snapshot prefix (lab, 2026-11-24).
+// drops them with DeleteActor, as Substrate does with the snapshot prefix (seen on a test cluster).
 //
 // Each spec that shows a loss of the home says so in a "HOME LOST" comment.
 var _ = Describe("The agent home on the Substrate driver", func() {

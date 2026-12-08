@@ -85,7 +85,7 @@ Source: [Firecracker tests README](https://github.com/firecracker-microvm/firecr
 (three lanes: required, optional, periodic). The upgrade test is "from v0.3". Scope: general pattern. In force: now.
 
 **S5. MUST** write what public CI cannot prove next to the test, with the place that proves it. The VM tier
-(Kata) is proven on a test cluster only.
+(microVM, KVM) is proven on a test cluster only.
 Why: GitHub says nested virtualization on hosted runners is not officially supported, so a gate must not
 depend on it ([GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)).
 Check: review. Source: Firecracker README (as S4). Scope: general pattern. In force: now.
@@ -111,7 +111,7 @@ Put a new check in the earliest row that fits. "yes" runs and blocks, "adv" runs
 | govulncheck | `go-vuln` (part of `go`, only if `go.mod` or `go.sum` changed), nightly `govulncheck.yml` | yes, if `go.mod` or `go.sum` changed | yes, same rule | nightly | yes | - | - | minutes | yes (`go`) |
 | Restore drill | `drill` job (ADR 0109) | - | - | - | yes | every tag (rc and final) | optional, informing (your own cluster) | about 30 min | no (a release check) |
 | Upgrade from last release | planned, #83, #519 | - | - | - | from v0.3 | from v0.3 | - | long | from v0.3 |
-| VM tier (Kata) | test cluster only | - | - | - | - | - | yes | n/a | no |
+| VM tier (microVM, KVM) | test cluster only | - | - | - | - | - | yes | n/a | no |
 | Real model | `docs/dev/real-model-tests.md` | outside CI | outside CI | outside CI | outside CI | outside CI | by hand | n/a | no |
 | Gateway load | `docs/dev/load-tests.md` (`make load-gateway`) | outside CI | outside CI | outside CI | outside CI | outside CI | by hand, in the cloud | n/a | no |
 

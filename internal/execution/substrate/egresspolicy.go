@@ -214,7 +214,7 @@ func gatewayRules(routes []GatewayRoute, egress *GatewayRoute) []*ateapiv1.Egres
 }
 
 // checkActorTokenEffects refuses rules where an actor JWT can reach anything other than a Koinon gateway listener,
-// or a listener with the JWT of another audience (issues #1386 and #1489; lab test of 2026-11-27). atenet-egress
+// or a listener with the JWT of another audience (issues #1386 and #1489; seen on a test cluster). atenet-egress
 // replaces the header on an HttpsRule (MITM) too, and then the upstream host, or the guest through an echo, sees
 // the token. So the effect is allowed only on the clear-text HttpRule of a gateway listener, with its one host,
 // its one port and exactly the effect of that listener. Every other rule, of any kind, must carry no

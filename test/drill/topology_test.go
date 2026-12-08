@@ -202,7 +202,7 @@ var publishedFakes = map[string]string{
 var unpublishedImages = map[string]string{
 	// The S3 server for home checkpoints is an upstream image (SeaweedFS), pinned by digest in the topology.
 	"ObjectStoreImage": "upstream image, pinned by digest; not built by this repository",
-	// The drill's OIDC provider is upstream Dex, pinned by digest; a lab mirrors that digest (ADR 0109, amendment 2026-11-13).
+	// The drill's OIDC provider is upstream Dex, pinned by digest; an air-gapped install can copy that digest (ADR 0109, amendment 2026-11-13).
 	"FakeIdPImage": "upstream image, pinned by digest; not built by this repository",
 }
 

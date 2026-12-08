@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 --
--- Lab run evidence (issue #926): the leak guard's decision records and what an export reads. Every
+-- Run evidence (issue #926): the leak guard's decision records and what an export reads. Every
 -- query takes @org_id and filters on it (TestQueriesAreOrgScoped).
 
 -- name: InsertLeakGuardDecision :exec

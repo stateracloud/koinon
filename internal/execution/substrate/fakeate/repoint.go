@@ -12,7 +12,7 @@ import (
 )
 
 // UpdateActor changes the template of an actor (issue #1482). Like Substrate it checks the uid and the
-// version, and it takes effect at the next resume. It has the trap of the lab (2026-11-27): a repoint
+// version, and it takes effect at the next resume. It has a trap seen on a test cluster: a repoint
 // that renames the container passes, and the home is then empty, because the gVisor checkpoint of the
 // home is keyed by the container name.
 func (s *controlServer) UpdateActor(_ context.Context, r *ateapiv1.UpdateActorRequest) (*ateapiv1.Actor, error) {
@@ -87,7 +87,7 @@ func (s *controlServer) ListActors(_ context.Context, r *ateapiv1.ListActorsRequ
 }
 
 // DeleteActorTemplate deletes a template. Like Substrate it has no in-use check: an actor that names the
-// template is stranded (the lab, 2026-11-27).
+// template is stranded (seen on a test cluster).
 func (s *controlServer) DeleteActorTemplate(_ context.Context, r *ateapiv1.DeleteActorTemplateRequest) (*ateapiv1.ActorTemplate, error) {
 	c := s.c
 	c.count("DeleteActorTemplate")

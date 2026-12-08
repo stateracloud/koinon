@@ -268,8 +268,8 @@ var _ = Describe("the Substrate access grants", func() {
 			Expect(cl.Policy(org).GetMetadata().GetVersion()).To(Equal(before.GetMetadata().GetVersion()))
 			Expect(substrateauthz.HasMember(cl.Policy(org), "editor", member(reconciler))).To(BeTrue())
 			Expect(substrateauthz.HasMember(cl.Policy(org), "editor", member(bReconciler))).To(BeFalse())
-			// The refusal is stable: no pass of B writes the policy, so A's policy never flips (the lab saw 12 flips in
-			// under three minutes without it).
+			// The refusal is stable: no pass of B writes the policy, so A's policy never flips (a test cluster saw many flips
+			// in minutes without it).
 			for range 5 {
 				Expect(provB.EnsureAtespace(ctx, org)).To(MatchError(execution.ErrForeign))
 			}

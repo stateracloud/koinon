@@ -14,7 +14,7 @@ import (
 // recordTimeout bounds the write of one decision record.
 const recordTimeout = 3 * time.Second
 
-// recordDecision writes the decision of one call to leak_guard_decisions (lab run evidence, #926):
+// recordDecision writes the decision of one call to leak_guard_decisions (run evidence, #926):
 // every decision, passes included, with the sink class, the verdict, its reasons, the length of the
 // text match, the size of the payload in bytes, the bytes charged to the run's count, the count before
 // the call, the fetch host and the one call that took the run over the threshold (#1058). Never an argument, a payload or a matched text.

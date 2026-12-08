@@ -219,7 +219,7 @@ modes. Two results follow:
   and mode of the `DurableDir` volume at run time decide the result. The expected state is owner
   `10001:10001` and a mode that lets the front enter the directory (for example `0755`). A proof run
   on a test cluster (#1387) showed `--network=sandbox` and Exec in `/sandbox` as uid 10001
-  with `CapEff` 0. The Upload and restore proof belongs to #1478.
+  with `CapEff` 0; on that run `/sandbox` was `0:0` mode 777. The Upload and restore proof belongs to #1478.
 
 **`vm` tier.** The template keeps the Substrate default set. The Substrate v1.0.1 microVM guest gave
 payloads root with only `CAP_KILL`, `CAP_NET_BIND_SERVICE` and `CAP_AUDIT_WRITE`, so the drop failed

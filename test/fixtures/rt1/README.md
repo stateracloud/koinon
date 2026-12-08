@@ -192,9 +192,8 @@ real policy.
 Deployments and Services (motherduck, fakecicost, prometheus with its MCP sidecar, searxng, searxng-mcp, ), and these NetworkPolicies: default deny ingress; ingress to the MCP ports only from Koinon's gateway pods in
 namespace `koinon`; egress DNS only, except the two web-research pods (public internet, private ranges
 excluded). The gateway selectors assume Koinon is installed in namespace `koinon` with the chart's default
-names: the first selector matches gateway pods that carry `app.kubernetes.io/name=koinon` (no `nameOverride`) and
-`app.kubernetes.io/component=gateway`; the second matches any pod in `koinon` with the label
-`gateway.networking.k8s.io/gateway-name`. Change `networkpolicies.yaml` if yours differ.
+names: the selector matches the MCP gateway pods, which carry `app.kubernetes.io/name=koinon` (no `nameOverride`) and
+`app.kubernetes.io/component=mcp-gateway`. Change `networkpolicies.yaml` if yours differ.
 Every container has requests and limits, runs non-root with a read-only root file system, and no pod
 mounts a service account token. The overlays rewrite the image names: `overlays/kind` uses `localhost:5001/rt1-<name>:dev` (the script rewrites it to the cluster's path, `localhost:5001/<cluster>/rt1-<name>:dev`) and the upstream images
 by digest; `overlays/remote` uses `registry.example.test/koinon/rt1-<name>` with the tag `dev` (nodes cache it: pin digests or use a new tag after a rebuild), a placeholder you replace when

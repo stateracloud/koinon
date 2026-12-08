@@ -19,7 +19,7 @@ const MaxActorNameLength = 63
 // NewActorName implements [execution.ActorNamer]: "<sandbox>-<16 lowercase hex from crypto/rand>" (issues #1386, #1485).
 // Substrate signs the JWT of an actor with the actor name, so a name is new for every actor and never reused. The
 // suffix has 64 bits, so that a name does not collide with a recently deleted one: the atenet-egress token cache
-// is keyed by actor name, and a reused name got the UID of a deleted actor (lab, 2026-11-27). The
+// is keyed by actor name, and a reused name got the UID of a deleted actor (seen on a test cluster). The
 // result is longer than [MaxActorNameLength] when the sandbox name is longer than 46 characters; the driver does not
 // shorten it, and Substrate then refuses the create with InvalidArgument (the Koinon sandbox names are 19 characters
 // or fewer). A random name is not the guard: the driver also refuses every name that its [ActorNameLedger] holds
@@ -36,7 +36,7 @@ func (d *Driver) NewActorName(sandbox string) string {
 // #1092). Substrate v1.0.1 forgets a deleted actor, but atenet-egress does not: it caches an actor JWT by actor name
 // until a third of its lifetime is left (cmd/atenet/internal/router/egress/actorjwt/actorjwt.go:32-34,90-92), and
 // the egress gateway caches a policy by name for 10 s (upstream #3267). A new actor under a used name can so get
-// the token of the deleted actor (lab, rc.33: about 1.5 s after the delete). The Koinon gateway refuses that token
+// the token of the deleted actor (seen on a test cluster about 1.5 s after the delete). The Koinon gateway refuses that token
 // by the actor UID (403 unknown_actor, internal/gateway/route/identity.go:94), so the harm is lost egress for the
 // new actor, not a leak of identity. The ledger is a second layer next to the random name of [Driver.NewActorName]:
 // the driver claims each name here before CreateActor and refuses a name that was claimed before
