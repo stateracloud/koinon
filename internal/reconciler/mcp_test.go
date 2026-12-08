@@ -282,6 +282,39 @@ var _ = Describe("Org MCP servers", func() {
 		Expect(t.CredentialFile).To(HavePrefix("/secrets/mcp/mcpv2-"))
 	})
 
+	It("keeps the plaintext credential files of an earlier release while a gateway copy has not acked the revision", func(ctx SpecContext) {
+		const mcpSecret = "koinon-gateway-mcp-keys"
+		const legacy = "koinon_test_not-a-real-token-legacy"
+		s := server(ctx, org, "wiki", "koinon_test_not-a-real-token-v2", map[string]string{"read": "auto"})
+		file := "mcp-" + s.ID + "-0a1b2c3d"
+		for _, name := range []string{secretName, mcpSecret} {
+			_, err := kube.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: map[string]string{"koinon.dev/managed-by": "koinon-reconciler"}},
+				Data:       map[string][]byte{file: []byte(legacy)},
+			}, metav1.CreateOptions{})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		rr, err := reconciler.New(pool, fakebackend.New(), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+			KeepWarmPerOrg: 2,
+			Prices:         prices.NewResolver(pricing.Embedded()),
+			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080}, Keys: ring,
+			ProviderKeys:   reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: secretName},
+			ProviderKeyDir: "/secrets/providers",
+			MCPKeys:        reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: mcpSecret},
+			MCPKeyDir:      "/secrets/mcp", URLPolicy: testPolicy, Logger: slog.New(slog.DiscardHandler),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		// A live gateway copy that acks nothing the pass stores: it may still read the old file.
+		keepCopyLive("legacy-plain-"+s.ID, "s1", true)
+
+		_ = rr.ReconcileAll(ctx)
+		for _, name := range []string{secretName, mcpSecret} {
+			sec, err := kube.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sec.Data).To(HaveKey(file), "%s: the revision is not acked, so the old file stays", name)
+		}
+	})
+
 	It("writes MCP credentials to their own Secret, away from the provider keys, when one is configured (#278 S4b)", func(ctx SpecContext) {
 		const mcpSecret = "koinon-gateway-mcp-keys"
 		osg := fakebackend.New()
