@@ -169,7 +169,13 @@ export function ToolRow({ server, tool: t, actions, onRefused }: { server: Serve
       )}
       {waitsForReview(t) && (
         <div className="flex flex-wrap items-center gap-2 text-sm" role="note">
-          <span>{t.reviewReason ? `Review: ${t.reviewReason}.` : 'New tool: agents do not get it until an admin reviews its text.'}</span>
+          <span>
+            {t.reviewReason
+              ? `Review: ${t.reviewReason}.`
+              : server.showUnreviewedTools && t.approvedHash === ''
+                ? 'New tool: this server shows new tools before review, so agents get its text now.'
+                : 'New tool: agents do not get it until an admin reviews its text.'}
+          </span>
           <Button variant="outline" size="sm" disabled={pending} aria-label={`Mark reviewed: ${t.name}`} onClick={() => void run(actions.acknowledgeReview(server.id, t.name, t.toolHash))}>
             Mark reviewed
           </Button>

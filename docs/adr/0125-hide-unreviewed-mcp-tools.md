@@ -63,7 +63,11 @@ The maintainer decided on 2026-11-24 to hide a tool until an admin reviews it.
    - The console: the "Show new tools before review" checkbox of the server form, for a server entered
      in the console. The server page shows the state of each server.
 
-   The switch dials nothing, so a change runs no preflight. The audit records each change in the
+   The switch dials nothing, so a change runs no preflight, and it keeps the server's health (state,
+   reason, failure count and the time since). Health starts over only when the URL, the transport,
+   the CA bundle, the certificate check or the credential changes, or when a declared server comes
+   back. A declared Secret's new credential value alone does not start health over: the service cannot
+   read the stored value to compare it, and the next probe with the new value sets the health. The audit records each change in the
    event of the save: `mcp_server.create`, `mcp_server.update` or `mcp_server.declare` carries
    `showUnreviewedTools` in its before and after state.
 5. **A limit on unreviewed rows.** The sync stores at most 256 tool rows with no approved hash for one

@@ -67,6 +67,40 @@ var _ = Describe("Service", func() {
 		}
 		return out
 	}
+	// makeUnhealthy marks the org's one server unhealthy as the prober leaves it after three failed
+	// probes, with a health_since in the past.
+	unhealthySince := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	makeUnhealthy := func(ctx SpecContext) mcpservers.Server {
+		GinkgoHelper()
+		list, err := svc.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(HaveLen(1))
+		_, err = pool.Exec(ctx, `UPDATE mcp_servers SET health = 'unhealthy', health_reason = 'connection refused',
+			consecutive_failures = 3, health_since = $2 WHERE org_id = $1`, org, unhealthySince)
+		Expect(err).NotTo(HaveOccurred())
+		return list[0]
+	}
+	healthOf := func(ctx SpecContext, s mcpservers.Server) (health, reason string, failures int32, since *time.Time) {
+		GinkgoHelper()
+		var r pgtype.Text
+		Expect(pool.QueryRow(ctx, `SELECT health::text, health_reason, consecutive_failures, health_since FROM mcp_servers WHERE id = $1`, s.ID).
+			Scan(&health, &r, &failures, &since)).To(Succeed())
+		return health, r.String, failures, since
+	}
+	expectUnhealthy := func(ctx SpecContext, s mcpservers.Server) {
+		GinkgoHelper()
+		health, reason, failures, since := healthOf(ctx, s)
+		Expect(health).To(Equal("unhealthy"))
+		Expect(reason).To(Equal("connection refused"))
+		Expect(failures).To(Equal(int32(3)))
+		Expect(since).NotTo(BeNil())
+		Expect(since.Equal(unhealthySince)).To(BeTrue(), "health_since is kept")
+	}
+	expectFreshHealth := func(ctx SpecContext, s mcpservers.Server) {
+		GinkgoHelper()
+		health, reason, failures, since := healthOf(ctx, s)
+		Expect([]any{health, reason, failures, since}).To(Equal([]any{"unknown", "", int32(0), (*time.Time)(nil)}))
+	}
 	create := func(ctx SpecContext, name, secret string) mcpservers.Server {
 		GinkgoHelper()
 		in := mcpservers.Input{Name: name, URL: "https://mcp.example.com/mcp", CredentialValue: secret, CredentialPrefix: "Bearer "}
@@ -358,6 +392,25 @@ var _ = Describe("Service", func() {
 				s, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{ShowUnreviewedTools: &off})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(s.ShowUnreviewedTools).To(BeFalse())
+			})
+			It("keeps the health of an unhealthy server on a switch-only update, and starts it over on a new URL or credential", func(ctx SpecContext) {
+				s, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "wiki", URL: "https://wiki.example.test/mcp"})
+				Expect(err).NotTo(HaveOccurred())
+				makeUnhealthy(ctx)
+				on := true
+				got, err := svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{ShowUnreviewedTools: &on})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(got.Health).To(Equal("unhealthy"))
+				expectUnhealthy(ctx, s)
+				u := "https://wiki2.example.test/mcp"
+				_, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{URL: &u})
+				Expect(err).NotTo(HaveOccurred())
+				expectFreshHealth(ctx, s)
+				makeUnhealthy(ctx)
+				v := "not-a-real-token"
+				_, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{Credential: &mcpservers.CredentialPatch{Value: &v}})
+				Expect(err).NotTo(HaveOccurred())
+				expectFreshHealth(ctx, s)
 			})
 		})
 
@@ -689,21 +742,26 @@ var _ = Describe("Service", func() {
 			Expect(err).To(MatchError(ContainSubstring("https")))
 		})
 		It("takes showUnreviewedTools from the Secret, audits each change, and goes back to off without the key (#1333)", func(ctx SpecContext) {
-			d := decl("s1", "uid/1", "wiki")
-			_, err := svc.ApplyDeclared(ctx, org, d)
+			shown := func() bool {
+				GinkgoHelper()
+				list, err := svc.List(ctx, org)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(list).To(HaveLen(1))
+				return list[0].ShowUnreviewedTools
+			}
+			on := decl("s1", "uid/1", "wiki")
+			on.ShowUnreviewedTools = true
+			_, err := svc.ApplyDeclared(ctx, org, on)
 			Expect(err).NotTo(HaveOccurred())
-			list, _ := svc.List(ctx, org)
-			Expect(list[0].ShowUnreviewedTools).To(BeFalse(), "off by default")
-			d = decl("s1", "uid/2", "wiki")
-			d.ShowUnreviewedTools = true
-			_, err = svc.ApplyDeclared(ctx, org, d)
+			Expect(shown()).To(BeTrue(), "a new declared server takes the key")
+			Expect(events(ctx, "mcp_server.declare")[0].Summary).To(ContainSubstring(`"showUnreviewedTools": true`))
+			_, err = svc.ApplyDeclared(ctx, org, decl("s1", "uid/2", "wiki"))
 			Expect(err).NotTo(HaveOccurred())
-			list, _ = svc.List(ctx, org)
-			Expect(list[0].ShowUnreviewedTools).To(BeTrue())
-			_, err = svc.ApplyDeclared(ctx, org, decl("s1", "uid/3", "wiki"))
+			Expect(shown()).To(BeFalse(), "a Secret without the key hides new tools again")
+			on.Version = "uid/3"
+			_, err = svc.ApplyDeclared(ctx, org, on)
 			Expect(err).NotTo(HaveOccurred())
-			list, _ = svc.List(ctx, org)
-			Expect(list[0].ShowUnreviewedTools).To(BeFalse(), "a Secret without the key hides new tools again")
+			Expect(shown()).To(BeTrue())
 			var changes []string
 			for _, e := range events(ctx, "mcp_server.declare") {
 				var sum struct{ Before, After map[string]any }
@@ -712,7 +770,21 @@ var _ = Describe("Service", func() {
 					changes = append(changes, fmt.Sprint(sum.Before["showUnreviewedTools"], "->", sum.After["showUnreviewedTools"]))
 				}
 			}
-			Expect(changes).To(ConsistOf("false->true", "true->false"))
+			Expect(changes).To(ConsistOf("true->false", "false->true"))
+		})
+		It("keeps the health of a declared server when the Secret changes only showUnreviewedTools, and starts it over on a new URL (#1333)", func(ctx SpecContext) {
+			d := decl("s1", "uid/1", "wiki")
+			_, err := svc.ApplyDeclared(ctx, org, d)
+			Expect(err).NotTo(HaveOccurred())
+			s := makeUnhealthy(ctx)
+			d.Version, d.ShowUnreviewedTools = "uid/2", true
+			_, err = svc.ApplyDeclared(ctx, org, d)
+			Expect(err).NotTo(HaveOccurred())
+			expectUnhealthy(ctx, s)
+			d.Version, d.URL = "uid/3", "https://decl2.example.com/mcp"
+			_, err = svc.ApplyDeclared(ctx, org, d)
+			Expect(err).NotTo(HaveOccurred())
+			expectFreshHealth(ctx, s)
 		})
 		It("keeps insecureSkipVerify of the Secret, refuses it with a caBundle or on http", func(ctx SpecContext) {
 			d := decl("s1", "uid/1", "wiki")

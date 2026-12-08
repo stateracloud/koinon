@@ -69,6 +69,7 @@ WHERE removed_at IS NULL AND id IS DISTINCT FROM sqlc.narg(except_id)::uuid;
 
 -- name: UpdateMCPServer :one
 -- A change of the URL, transport, CA bundle, certificate check or credential starts health over: the new settings are unproven.
+-- The caller says so with @reset_health; a patch that changes none of them keeps the health.
 -- credential is written only when @set_credential is true (the patch sets or removes it). The caller
 -- read the row without a lock, and `koinon-api keys rewrap` or `reencrypt` may have replaced the
 -- envelope since, so writing back the envelope that was read would undo it. credential_header and
@@ -92,7 +93,12 @@ SET url = @url, transport = @transport, ca_bundle = @ca_bundle, insecure_skip_ve
     -- The connection link described the old endpoint too: it is cleared, and a code-host tool of the server is
     -- external-high until an admin links it again (ADR 0091 decision 3).
     code_host_connection_id = CASE WHEN url IS DISTINCT FROM @url THEN NULL ELSE code_host_connection_id END,
-    health = 'unknown', health_reason = NULL, consecutive_failures = 0, health_since = NULL
+    -- Health starts over only when @reset_health is true: the caller sets it when the connection changes
+    -- (ADR 0125 decision 4). A change that dials nothing (show_unreviewed_tools) keeps the health.
+    health = CASE WHEN @reset_health::boolean THEN 'unknown'::mcp_health ELSE health END,
+    health_reason = CASE WHEN @reset_health::boolean THEN NULL ELSE health_reason END,
+    consecutive_failures = CASE WHEN @reset_health::boolean THEN 0 ELSE consecutive_failures END,
+    health_since = CASE WHEN @reset_health::boolean THEN NULL ELSE health_since END
 WHERE org_id = @org_id AND id = @id
 RETURNING *;
 
@@ -109,7 +115,12 @@ SET url = @url, transport = @transport, ca_bundle = @ca_bundle, insecure_skip_ve
     -- The connection link described the old endpoint too: it is cleared, and a code-host tool of the server is
     -- external-high until an admin links it again (ADR 0091 decision 3).
     code_host_connection_id = CASE WHEN url IS DISTINCT FROM @url THEN NULL ELSE code_host_connection_id END,
-    health = 'unknown', health_reason = NULL, consecutive_failures = 0, health_since = NULL
+    -- Health starts over only when @reset_health is true: the caller sets it when the connection changes
+    -- (ADR 0125 decision 4). A change that dials nothing (show_unreviewed_tools) keeps the health.
+    health = CASE WHEN @reset_health::boolean THEN 'unknown'::mcp_health ELSE health END,
+    health_reason = CASE WHEN @reset_health::boolean THEN NULL ELSE health_reason END,
+    consecutive_failures = CASE WHEN @reset_health::boolean THEN 0 ELSE consecutive_failures END,
+    health_since = CASE WHEN @reset_health::boolean THEN NULL ELSE health_since END
 WHERE org_id = @org_id AND id = @id AND source = 'secret'
 RETURNING *;
 

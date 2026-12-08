@@ -1983,8 +1983,13 @@ SET url = $1, transport = $2, ca_bundle = $3, insecure_skip_verify = $4, credent
     -- The connection link described the old endpoint too: it is cleared, and a code-host tool of the server is
     -- external-high until an admin links it again (ADR 0091 decision 3).
     code_host_connection_id = CASE WHEN url IS DISTINCT FROM $1 THEN NULL ELSE code_host_connection_id END,
-    health = 'unknown', health_reason = NULL, consecutive_failures = 0, health_since = NULL
-WHERE org_id = $10 AND id = $11 AND source = 'secret'
+    -- Health starts over only when @reset_health is true: the caller sets it when the connection changes
+    -- (ADR 0125 decision 4). A change that dials nothing (show_unreviewed_tools) keeps the health.
+    health = CASE WHEN $10::boolean THEN 'unknown'::mcp_health ELSE health END,
+    health_reason = CASE WHEN $10::boolean THEN NULL ELSE health_reason END,
+    consecutive_failures = CASE WHEN $10::boolean THEN 0 ELSE consecutive_failures END,
+    health_since = CASE WHEN $10::boolean THEN NULL ELSE health_since END
+WHERE org_id = $11 AND id = $12 AND source = 'secret'
 RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at
 `
 
@@ -1998,6 +2003,7 @@ type UpdateDeclaredMCPServerParams struct {
 	CredentialPrefix    string
 	Credential          []byte
 	DeclaredVersion     pgtype.Text
+	ResetHealth         bool
 	OrgID               pgtype.UUID
 	ID                  pgtype.UUID
 }
@@ -2013,6 +2019,7 @@ func (q *Queries) UpdateDeclaredMCPServer(ctx context.Context, arg UpdateDeclare
 		arg.CredentialPrefix,
 		arg.Credential,
 		arg.DeclaredVersion,
+		arg.ResetHealth,
 		arg.OrgID,
 		arg.ID,
 	)
@@ -2074,8 +2081,13 @@ SET url = $1, transport = $2, ca_bundle = $3, insecure_skip_verify = $4,
     -- The connection link described the old endpoint too: it is cleared, and a code-host tool of the server is
     -- external-high until an admin links it again (ADR 0091 decision 3).
     code_host_connection_id = CASE WHEN url IS DISTINCT FROM $1 THEN NULL ELSE code_host_connection_id END,
-    health = 'unknown', health_reason = NULL, consecutive_failures = 0, health_since = NULL
-WHERE org_id = $11 AND id = $12
+    -- Health starts over only when @reset_health is true: the caller sets it when the connection changes
+    -- (ADR 0125 decision 4). A change that dials nothing (show_unreviewed_tools) keeps the health.
+    health = CASE WHEN $11::boolean THEN 'unknown'::mcp_health ELSE health END,
+    health_reason = CASE WHEN $11::boolean THEN NULL ELSE health_reason END,
+    consecutive_failures = CASE WHEN $11::boolean THEN 0 ELSE consecutive_failures END,
+    health_since = CASE WHEN $11::boolean THEN NULL ELSE health_since END
+WHERE org_id = $12 AND id = $13
 RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at
 `
 
@@ -2090,11 +2102,13 @@ type UpdateMCPServerParams struct {
 	CredentialHeader    pgtype.Text
 	CredentialPrefix    string
 	Credential          []byte
+	ResetHealth         bool
 	OrgID               pgtype.UUID
 	ID                  pgtype.UUID
 }
 
 // A change of the URL, transport, CA bundle, certificate check or credential starts health over: the new settings are unproven.
+// The caller says so with @reset_health; a patch that changes none of them keeps the health.
 // credential is written only when @set_credential is true (the patch sets or removes it). The caller
 // read the row without a lock, and `koinon-api keys rewrap` or `reencrypt` may have replaced the
 // envelope since, so writing back the envelope that was read would undo it. credential_header and
@@ -2115,6 +2129,7 @@ func (q *Queries) UpdateMCPServer(ctx context.Context, arg UpdateMCPServerParams
 		arg.CredentialHeader,
 		arg.CredentialPrefix,
 		arg.Credential,
+		arg.ResetHealth,
 		arg.OrgID,
 		arg.ID,
 	)

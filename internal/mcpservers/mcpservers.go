@@ -1023,7 +1023,8 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		if err := s.policy.CheckResolvable(ctx, u); err != nil {
 			return err
 		}
-		if u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify {
+		connChanged := u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify
+		if connChanged {
 			if err := s.runPreflight(ctx, u, transport, caBundle, insecure); err != nil {
 				return err
 			}
@@ -1038,7 +1039,10 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		out, err = q.UpdateMCPServer(ctx, store.UpdateMCPServerParams{
 			OrgID: org, ID: sid, Url: u, Transport: store.McpTransport(transport), CaBundle: caBundle, InsecureSkipVerify: insecure,
 			ShowUnreviewedTools: showUnreviewed,
-			CredentialHeader:    pgtype.Text{String: header, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(prefix, len(cred) > 0),
+			// New connection settings or a new credential are unproven: health starts over. A patch of
+			// the switch alone keeps the health the prober found (ADR 0125 decision 4).
+			ResetHealth:      connChanged || patch.Credential != nil || patch.RemoveCredential,
+			CredentialHeader: pgtype.Text{String: header, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(prefix, len(cred) > 0),
 			// The envelope is rewritten only when this patch replaces or removes it. cur was read
 			// without a lock, and a concurrent `keys rewrap` or `reencrypt` may have replaced the
 			// envelope since (the preflight above widens that window); writing cur's back would undo it.
