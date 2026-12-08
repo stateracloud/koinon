@@ -59,13 +59,18 @@ On 2026-12-02 the maintainer deleted four unused packages by hand: `agentgateway
 9. **Keep** every version that no delete line names. A tag that the rule does not know (for example `latest`) stays.
    A cosign artifact whose subject is not kept also stays: it is tagged, and no delete line names it.
 10. The tool makes a dry run by default. It prints every version with `delete` or `keep` and the reason. Only the
-    flag `--delete` deletes. A delete run reads every package, so `--package` cannot go with `--delete`. When GHCR refuses the delete of a public version with more than 5000 downloads, the
-    tool logs it and continues. The last line counts the deleted, refused, failed and kept versions.
+    flag `--delete` deletes. A delete run reads every package, so `--package` cannot go with `--delete`. A dry run
+    with `--package` that does not name the chart does not read the chart pins, and its last line says so. When GHCR
+    refuses the delete of a public version with more than 5000 downloads, the tool logs it and continues. The last
+    line counts the deleted, refused, failed and kept versions.
 11. When the tool cannot read a package list, a manifest or a chart, it stops before it deletes anything. A
-    manifest that is not in the registry (404) also stops the run.
+    manifest that is not in the registry (404) also stops the run. A release can push while a delete run is in
+    progress. So, just before the first delete, the tool reads the version lists again and compares them with the
+    lists of its plan. If a package has a new version, or a version is gone or has other tags, the tool stops with an
+    error and deletes nothing. A new version stops the run also when the plan does not delete it: a reproducible
+    build can give a new release index an old untagged child digest.
 12. A weekly workflow runs the tool. Its first run is a dry run. The maintainer approves its list before the first
-    real delete. The workflow runs in the concurrency group of the release workflow, so a release push cannot tag a
-    digest while a delete run is in progress.
+    real delete.
 
 ## Alternatives considered
 
@@ -83,6 +88,8 @@ On 2026-12-02 the maintainer deleted four unused packages by hand: `agentgateway
 - Negative: an old dev build is gone after 30 days. To test an old commit, build it again. _(inferred)_
 - Negative: a public version with more than 5000 downloads stays. Only GitHub support can delete it. _(inferred)_
 - Negative: cosign artifacts of deleted versions stay until a later rule names them. _(inferred)_
+- Negative: the second read of decision 11 makes the race with a release smaller, but it does not stop it. A
+  release that pushes while the deletes run is not seen. _(inferred)_
 - Follow-ups: the weekly workflow (issue #1627, work item 3). The check of the first list against one old rc:
   `helm install` of that rc's chart and `cosign verify` of its images still work after the delete.
 
