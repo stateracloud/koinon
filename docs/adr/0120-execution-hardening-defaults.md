@@ -1216,3 +1216,26 @@ amendment and the token-header item 4 of the #1386 amendment, for the egress lis
   `Authorization` values, (b5) both headers: the token header wins and the upstream gets neither, (j) the model and
   MCP rules put a JWT of their own audience in `Authorization` and leave `Koinon-Actor-Token` alone, and a host with
   no gateway rule gets no replacement.
+
+## Amendment (2026-12-08, issue #1743): the egress listener is on by default
+
+The maintainer decided on 2026-12-08: `gateway.mcp.koinon.egress.enabled` is `true` by default for v0.1. The
+fallback (keep it off and warn) is not taken.
+
+- **Fact.** On Agent Substrate the actor egress policy allows the Koinon gateway listeners and nothing else, so
+  the egress listener is the only way out of a sandbox. With the listener off, an agent with a code-host grant or
+  a registry preset reached no host, although the environment said `applied`.
+- **Decision.** The default is on. The listener does not widen egress for other agents: the reconciler gives an
+  actor the egress rule only with a code-host grant, environment routes or plugin installs (the plugin-install
+  grant above). The gateway's route table still limits what the actor reaches.
+- **Off.** An operator may set `egress.enabled: false`. Then koinon-api refuses `environment_request` for a network
+  or registry request (the reason is `no_egress_listener`) and parks nothing, as no host could be opened. The chart
+  tells koinon-api with `--agent-environment-no-egress-listener`. The hosts of an operator save and the active
+  entries of the spec are not refused: an install that keeps the listener off (an upgrade with `--reuse-values`)
+  can still change its other settings. Such hosts stay stored and have no effect, as `Decide` refuses the request
+  for them at request time. The refusal comes before the check of the request, so a malformed request gets
+  `no_egress_listener` and not `bad_request`.
+- **pip and uv.** koinon-agentd writes `PIP_INDEX_URL` and `UV_DEFAULT_INDEX` with the public placeholder as the
+  password of the index URL, and `PIP_TRUSTED_HOST` with the gateway host, because pip ignores a plain-http index
+  on a host that is not trusted. A capture with pip 24.0 shows the placeholder in the `Basic` header. The egress rule replaces the `Authorization` header that this userinfo makes (the
+  #1086 amendment above), so the gateway sees the agent's identity.

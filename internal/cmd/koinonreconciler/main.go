@@ -222,7 +222,7 @@ func serve(ctx context.Context, cfg config) error {
 	if err := catalog.ValidateAllowedHosts(splitHosts(cfg.egressHosts + "," + cfg.allowedHosts)); err != nil {
 		return err
 	}
-	envCeiling, err := agentenv.CeilingFromConfig(cfg.agentEnvAllowed, cfg.agentEnvBlocked, cfg.agentEnvUnrestricted)
+	envCeiling, err := agentenv.CeilingFromConfig(cfg.agentEnvAllowed, cfg.agentEnvBlocked, cfg.agentEnvUnrestricted, false)
 	if err != nil {
 		return err
 	}

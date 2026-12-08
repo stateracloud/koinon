@@ -27,6 +27,13 @@ var _ = Describe("the effective spec", func() {
 		Expect(s.Dropped).To(Equal([]string{"*.exfil.example.org"}))
 	})
 
+	It("keeps a stored host when the install has no egress listener: the host has no effect, the spec does not fail", func() {
+		off := agentenv.Ceiling{NoEgressListener: true}
+		s, err := agentenv.SpecOf(agentenv.LevelDefault, off, []store.AgentEnvironmentEntry{row("network", "active", `{"host":"pypi.org"}`)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Patterns).To(Equal([]agentenv.Pattern{{Host: "pypi.org"}}))
+	})
+
 	It("gives no route for * when the platform did not enable Unrestricted", func() {
 		s, err := agentenv.SpecOf(agentenv.LevelUnrestricted, agentenv.Ceiling{}, []store.AgentEnvironmentEntry{row("network", "active", `{"host":"*"}`)})
 		Expect(err).NotTo(HaveOccurred())

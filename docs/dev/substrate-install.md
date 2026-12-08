@@ -737,8 +737,8 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   (`workerNetworkPolicy.controlPlaneApps`). Confirm the list against your Substrate manifests.
 - Each actor gets one Substrate `EgressPolicy` (issue #1444). The driver writes it while the actor is suspended,
   before each create, restore, start and resume: one `http` rule for each gateway host. Every actor gets the ports
-  of `--gateway-url` and `--gateway-mcp-url`. Only an actor whose agent has a code-host grant also gets the port of
-  `--gateway-egress-url`. When the grant changes, the reconciler changes the policy in place on its next pass, and
+  of `--gateway-url` and `--gateway-mcp-url`. Only an actor whose agent has a code-host grant, environment routes or
+  plugin installs also gets the port of `--gateway-egress-url`. When the grant changes, the reconciler changes the policy in place on its next pass, and
   the sandbox is not replaced. There is no other rule, so an actor reaches the gateway and nothing else. The gateway
   URLs must be `http://` URLs with a DNS name (no IP address), and the egress listener must not be on the host and
   port of another gateway URL: the reconciler refuses to start otherwise. `DeleteActor` also deletes the policy.

@@ -10,10 +10,10 @@ import (
 
 // CeilingFromConfig builds the platform ceiling from the install config of the chart (ADR 0129 decision 5;
 // the values agentEnvironment.allowedHosts, agentEnvironment.blockedHosts and
-// agentEnvironment.unrestrictedEnabled). An empty list is a valid ceiling: the default list of presets still
+// agentEnvironment.unrestrictedEnabled; noEgressListener is true when gateway.mcp.koinon.egress.enabled is false). An empty list is a valid ceiling: the default list of presets still
 // counts and nothing else is allowed without a human. A bad pattern is an error, so a typo in the chart stops
 // the process at the start and does not widen or narrow the ceiling in silence.
-func CeilingFromConfig(allowed, blocked []string, unrestricted bool) (Ceiling, error) {
+func CeilingFromConfig(allowed, blocked []string, unrestricted, noEgressListener bool) (Ceiling, error) {
 	clean := func(name string, in []string) ([]string, error) {
 		var out []string
 		for _, p := range in {
@@ -47,7 +47,7 @@ func CeilingFromConfig(allowed, blocked []string, unrestricted bool) (Ceiling, e
 	if err != nil {
 		return Ceiling{}, err
 	}
-	return Ceiling{Patterns: a, Blocked: b, UnrestrictedEnabled: unrestricted}, nil
+	return Ceiling{Patterns: a, Blocked: b, UnrestrictedEnabled: unrestricted, NoEgressListener: noEgressListener}, nil
 }
 
 func validGlob(p string) bool {

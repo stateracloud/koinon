@@ -25,9 +25,10 @@ import (
 
 // The clone through koinon-gateway's egress listener (ADR 0097, ADR 0120 sections 1 and 2, #1086 part C2).
 //
-// The install runs gateway.mcp.driver=koinon with gateway.mcp.koinon.egress.enabled (test/e2e/kind/
-// koinon-values.yaml). The fake Gitea (test/e2e/kind/fakes.yaml) serves git over HTTPS with the run CA and
-// accepts only its tokens. The agent's sandbox holds no token: koinon-agentd writes the git prefix
+// The install runs gateway.mcp.driver=koinon with the egress listener, which the chart turns on by default
+// (gateway.mcp.koinon.egress.enabled; test/e2e/kind/koinon-values.yaml does not set it). The fake Gitea
+// (test/e2e/kind/fakes.yaml) serves git over HTTPS with the run CA and accepts only its tokens. The agent's
+// sandbox holds no token: koinon-agentd writes the git prefix
 // (url.<gateway>/egress/<host>/.insteadOf) and a short-lived actor token, and the gateway attaches the
 // connection's read token. So a git-upload-pack that the fake answered 200 with a credential is the
 // gateway's work: the sandbox could not send one.
