@@ -5,7 +5,6 @@
 # that first needs it; prefer an existing tag, and never add a synonym of one.
 adr-process         how ADRs and decisions are written and kept
 agent-home          the agent's home volume, generations, checkpoints
-agentgateway        agentgateway: model, MCP and egress routes
 api                 the Koinon API, admin API, protobuf
 approvals           approvals, risk tiers, ask tier, scoped approvals
 audit               audit log, audit chain, audit export
@@ -26,6 +25,7 @@ egress              outbound network rules, egress hosts
 encryption          KEKs, DEKs, envelope encryption, key rotation
 eventing            events, queues, notifications between components
 flavors             agent flavors (OpenCode, Hermes, ...)
+gateway             koinon-gateway: model, MCP and egress routes
 github              GitHub, GHES, the GitHub App
 gitea               Gitea and other self-hosted forges
 governance          maintainership, contribution rules, DCO, code of conduct

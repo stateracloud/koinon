@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-23
 area: models-spend
-tags: [agentgateway, models, budgets, kubernetes]
+tags: [gateway, models, budgets, kubernetes]
 amends: ["0049"]
 ---
 # 0058. Gateway modes: standalone, kubernetes and shared
@@ -10,7 +10,7 @@ amends: ["0049"]
 - Status: Accepted; amended 2026-10-25 and 2026-10-26 (below)
 - Date: 2026-10-23
 - Area: models-spend
-- Tags: agentgateway, models, budgets, kubernetes
+- Tags: gateway, models, budgets, kubernetes
 - Amended by: [0132](0132-remove-agentgateway.md) (`gateway.mode` removed; MCP isolation and the header allowlist restated); [0097](0097-koinon-owned-gateway.md) (shared mode is not built; Kubernetes mode is frozen and deleted in step 3)
 - Amends: [0049](0049-v01-scope-decisions.md) (the two gateway modes become three)
 - Note (2026-11-06, [0097](0097-koinon-owned-gateway.md) decision 4, #274): **kubernetes mode is

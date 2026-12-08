@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-21
 area: connectors-tools
-tags: [mcp, agentgateway, credentials]
+tags: [mcp, gateway, credentials]
 decides: design.md#14
 ---
 # 0014. MCP and tools: shared servers outside sandboxes, one progressive endpoint per agent
@@ -11,7 +11,7 @@ decides: design.md#14
 - Amended by: [0132](0132-remove-agentgateway.md) (koinon-gateway is the MCP gateway)
 - Date: 2026-10-21
 - Area: connectors-tools
-- Tags: mcp, agentgateway, credentials
+- Tags: mcp, gateway, credentials
 - Decision: [design.md#14](../design.md)
 
 ## Context

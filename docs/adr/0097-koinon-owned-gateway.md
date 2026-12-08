@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-11-06
 area: models-spend
-tags: [agentgateway, mcp, models, spend-ledger, leak-guard]
+tags: [gateway, mcp, models, spend-ledger, leak-guard]
 amends: ["0006", "0013", "0040", "0041", "0049", "0050", "0056", "0057", "0058", "0073", "0084", "0091"]
 relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 ---
@@ -13,7 +13,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
 - Area: models-spend
-- Tags: agentgateway, mcp, models, spend-ledger, leak-guard
+- Tags: gateway, mcp, models, spend-ledger, leak-guard
 - Amends: [0040](0040-agentgateway-model-and-mcp-gateway.md) (supersedes in part decisions 1, 2 and 6 and
   the "Our own Go proxy" rejection: agentgateway becomes the first driver, not the destination),
   [0013](0013-model-access.md) (the "Our own Go proxy" alternative), [0041](0041-koinon-spend-ledger-and-budget-stops.md)

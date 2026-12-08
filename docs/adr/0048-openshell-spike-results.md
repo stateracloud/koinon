@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-21
 area: runtime-sandbox
-tags: [openshell, isolation, credentials, agentgateway, approvals]
+tags: [openshell, isolation, credentials, gateway, approvals]
 amends: ["0006", "0008", "0016", "0040", "0042", "0045"]
 ---
 # 0048. OpenShell spike results
@@ -10,7 +10,7 @@ amends: ["0006", "0008", "0016", "0040", "0042", "0045"]
 - Status: Accepted (2026-10-26, accepted after implementation)
 - Date: 2026-10-21
 - Area: runtime-sandbox
-- Tags: openshell, isolation, credentials, agentgateway, approvals
+- Tags: openshell, isolation, credentials, gateway, approvals
 - Amended by: [0052](0052-opencode-v2-flavor.md), [0049](0049-v01-scope-decisions.md) (extends it), [0075](0075-isolation-tiers.md) (decision 2), [0078](0078-sandbox-observer.md) (decision 3) and 2026-10-26 (below); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (superseded in part by 0120: decision 2, the install requirements, and decision 3, the hardening defaults); [0132](0132-remove-agentgateway.md) (decision 7: the ledger reads koinon-gateway's usage records; decision 8: tool visibility in koinon-gateway)
 - Amends: [0040](0040-agentgateway-model-and-mcp-gateway.md), [0042](0042-ask-tier-park-and-execute.md),
   [0045](0045-openshell-hardening-defaults.md); resolves the spike verification of

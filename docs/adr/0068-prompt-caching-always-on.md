@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-28
 area: models-spend
-tags: [prompt-caching, models, pricing, agentgateway]
+tags: [prompt-caching, models, pricing, gateway]
 relates: ["0048", "0056"]
 ---
 # 0068. Prompt caching is always on for models that support it
@@ -10,7 +10,7 @@ relates: ["0048", "0056"]
 - Status: Accepted
 - Date: 2026-10-28
 - Area: models-spend
-- Tags: prompt-caching, models, pricing, agentgateway
+- Tags: prompt-caching, models, pricing, gateway
 - Relates to: [#22](https://github.com/stateracloud/koinon/issues/22), [0048](0048-openshell-spike-results.md), [0056](0056-model-providers-pricing-and-budgets-per-org.md)
 
 ## Context

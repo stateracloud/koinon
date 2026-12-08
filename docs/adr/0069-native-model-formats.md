@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-28
 area: models-spend
-tags: [models, agentgateway, harness, prompt-caching]
+tags: [models, gateway, harness, prompt-caching]
 relates: ["0041", "0045", "0048", "0056", "0058", "0068"]
 ---
 # 0069. Models speak their family's native API format
@@ -11,7 +11,7 @@ relates: ["0041", "0045", "0048", "0056", "0058", "0068"]
 - Date: 2026-10-28
 - Amended by: [0132](0132-remove-agentgateway.md) (decision 3, the rendering of a model in koinon-gateway)
 - Area: models-spend
-- Tags: models, agentgateway, harness, prompt-caching
+- Tags: models, gateway, harness, prompt-caching
 - Relates to: [#22](https://github.com/stateracloud/koinon/issues/22), [0041](0041-koinon-spend-ledger-and-budget-stops.md), [0045](0045-openshell-hardening-defaults.md), [0048](0048-openshell-spike-results.md), [0056](0056-model-providers-pricing-and-budgets-per-org.md), [0058](0058-gateway-modes.md), [0068](0068-prompt-caching-always-on.md)
 
 ## Context

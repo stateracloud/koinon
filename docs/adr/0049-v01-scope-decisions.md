@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-22
 area: product-scope
-tags: [roadmap, github, approvals, install, agentgateway]
+tags: [roadmap, github, approvals, install, gateway]
 amends: ["0007", "0016", "0036", "0048"]
 ---
 # 0049. v0.1 scope: template, approvals, gateway modes and agentd placement
@@ -10,7 +10,7 @@ amends: ["0007", "0016", "0036", "0048"]
 - Status: Accepted
 - Date: 2026-10-22
 - Area: product-scope
-- Tags: roadmap, github, approvals, install, agentgateway
+- Tags: roadmap, github, approvals, install, gateway
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (models, budgets,
   connection secrets; the Helm model values are dropped),
   [0058](0058-gateway-modes.md) (gateway modes), [0051](0051-session-home-generations.md), and on 2026-10-26 by

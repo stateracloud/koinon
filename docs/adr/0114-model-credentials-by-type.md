@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-11-11
 area: models-spend
-tags: [credentials, models, budgets, spend-ledger, agentgateway]
+tags: [credentials, models, budgets, spend-ledger, gateway]
 amends: ["0013", "0015", "0044"]
 relates: ["0005", "0019", "0041", "0056", "0084", "0096", "0097", "0112"]
 ---
@@ -12,7 +12,7 @@ relates: ["0005", "0019", "0041", "0056", "0084", "0096", "0097", "0112"]
   release. Decision 5 names no qualifying auth type yet (Verification)
 - Date: 2026-11-11
 - Area: models-spend
-- Tags: credentials, models, budgets, spend-ledger, agentgateway
+- Tags: credentials, models, budgets, spend-ledger, gateway
 - Amends: [0013](0013-model-access.md) (decision 4, GitHub Copilot), [0044](0044-in-sandbox-credential-exception.md)
   (how its amendment of 2026-11-11 applies to subscription logins),
   [0015](0015-agent-environment-and-browser.md) (the allowlisted in-sandbox login example)
