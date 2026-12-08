@@ -84,6 +84,8 @@ const (
 	ReasonPrivateHost     Reason = "private_host"
 	ReasonBlocked         Reason = "platform_block_list"
 	ReasonReservedEnvName Reason = "reserved_env_name"
+	// ReasonNoEgressListener: the install has no egress listener, so no host can be opened for the agent.
+	ReasonNoEgressListener Reason = "no_egress_listener"
 	// ReasonPublicSuffix: a glob over a public suffix ("*.co.uk", "*.github.io") or over a cloud domain
 	// whose names belong to many owners ("*.amazonaws.com"). It reaches hosts of many owners, like "*",
 	// so a human always decides.
@@ -125,6 +127,10 @@ type Ceiling struct {
 	UnrestrictedEnabled bool
 	// Blocked are patterns that no request may reach (the platform block list, ADR 0113 decision 9).
 	Blocked []string
+	// NoEgressListener says that the install runs no gateway egress listener (the chart's
+	// gateway.mcp.koinon.egress.enabled is false). An agent reaches no host then, so a network or registry
+	// request cannot be applied. The zero value, a listener, is the chart default.
+	NoEgressListener bool
 }
 
 // Request is one request for a change of the environment.
@@ -153,6 +159,13 @@ type Decision struct {
 	Detail string
 }
 
+// stored is the ceiling for the rows that are already stored (a spec, an operator's list): the missing
+// egress listener does not turn them into errors. The rows stay and have no effect.
+func (c Ceiling) stored() Ceiling {
+	c.NoEgressListener = false
+	return c
+}
+
 // Decide is the policy of ADR 0129 decision 5. It is a pure function: the same request, level and ceiling
 // give the same decision.
 func Decide(req Request, level Level, c Ceiling) Decision {
@@ -160,10 +173,18 @@ func Decide(req Request, level Level, c Ceiling) Decision {
 		return Decision{Deny, ReasonBadRequest, "unknown level"}
 	}
 	switch req.Kind {
-	case KindNetwork:
+	case KindNetwork, KindRegistry:
+		// The agent's hosts are served by the gateway's egress listener only. Without it "applied" would open
+		// nothing, so no request of these kinds is applied or parked. The off level keeps its own reason. This
+		// check runs before the validation of the request: a malformed request or a private host gets this
+		// reason, not bad_request or private_host.
+		if c.NoEgressListener && level != LevelOff {
+			return Decision{Deny, ReasonNoEgressListener, "this install has no egress listener (gateway.mcp.koinon.egress.enabled is false), so no host can be opened for an agent"}
+		}
+		if req.Kind == KindRegistry {
+			return decideRegistry(req, level, c)
+		}
 		return decideNetwork(req, level, c)
-	case KindRegistry:
-		return decideRegistry(req, level, c)
 	case KindTool:
 		if level == LevelOff {
 			return Decision{Deny, ReasonLevelOff, ""}

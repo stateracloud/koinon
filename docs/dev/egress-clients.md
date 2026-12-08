@@ -16,7 +16,7 @@ on that rule. This page says which header each client carries (issue #1086).
 | git | `http.<base>/egress/.extraHeader` | `Koinon-Actor-Token` | kind e2e (`egressCloneE2E`) |
 | curl | `-H "Koinon-Actor-Token: koinon-actor-placeholder"` | `Koinon-Actor-Token` | by hand: a request capture |
 | npm | `//<host>/egress/registry.npmjs.org/:_authToken=koinon-actor-placeholder` | `Authorization: Bearer` | `internal/codehost` test with the real npm |
-| pip, uv | the placeholder as the password of the index URL (`http://__token__:koinon-actor-placeholder@<host>/egress/<host>/simple/`) | `Authorization: Bearer` (sent as `Basic`) | by hand: a request capture of pip and uv |
+| pip, uv | the placeholder as the password of the index URL (`http://__token__:koinon-actor-placeholder@<host>/egress/<host>/simple/`) | `Authorization: Bearer` (sent as `Basic`) | the URL form: `internal/agentd` spec; the header: by hand, a request capture of pip 24.0 and uv |
 | mise | none: it reads a host it names itself (GitHub releases) and has no base-URL setting | not served | not covered |
 
 The egress rule replaces two headers: `Koinon-Actor-Token` (no prefix) and `Authorization` (prefix
@@ -30,6 +30,14 @@ audience there, and a host with no gateway rule gets no replacement.
 
 npm and its `_authToken` need the guest's configuration: koinon-agentd writes `/sandbox/.npmrc` (never over a
 file that it did not write) for an agent with plugin installs, and the reconciler gives that agent the
-egress listener and the registry route. pip, uv and curl have no route yet: a package index needs a
-registry route in the default list first (issue #616). Without a route the gateway refuses the request
-(default deny).
+egress listener and the registry route. pip and uv need no file: koinon-agentd sets `PIP_INDEX_URL` and
+`UV_DEFAULT_INDEX` to the index URL with the placeholder as its password, for an agent whose environment
+reaches `pypi.org` (the `pypi` registry preset). It also sets `PIP_TRUSTED_HOST` to the gateway host: pip ignores
+a plain-http index on a host that is not local unless the host is trusted, and the hop is plain http by design.
+A capture with pip 24.0 shows the `Basic` header with the placeholder once the host is trusted. The registry presets give the agent routes for the registry
+hosts, so a request with a route is served with the agent's identity. curl has no setting of its own: it
+sends `KOINON_EGRESS_HEADER` by hand. Without a route the gateway refuses the request (default deny).
+
+The listener is on by default (`gateway.mcp.koinon.egress.enabled`). It is the only way out of a sandbox on
+Agent Substrate. With it off, an agent reaches no host, and `environment_request` refuses a network or
+registry request with the reason `no_egress_listener`.

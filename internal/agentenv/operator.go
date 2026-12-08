@@ -51,7 +51,10 @@ func (s Service) checkDesired(d Desired) error {
 	if len(d.Env) > MaxEnvVars {
 		return &InvalidError{Reason: ReasonBadRequest, Detail: fmt.Sprintf("at most %d environment variables", MaxEnvVars)}
 	}
-	c := s.ceiling()
+	// A host that an operator lists stays stored when the install has no egress listener: it has no effect
+	// (Decide refuses a request for it at request time), and the operator can still change the other
+	// settings of an install that keeps the listener off (an upgrade with --reuse-values).
+	c := s.ceiling().stored()
 	if d.Level == LevelUnrestricted && !c.UnrestrictedEnabled {
 		return &InvalidError{Reason: ReasonNotEnabled, Detail: "the unrestricted level"}
 	}

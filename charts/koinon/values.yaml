@@ -337,15 +337,18 @@ gateway:
       nodeSelector: {}
       tolerations: []
       affinity: {}
-      # The egress listener (ADR 0097, ADR 0120 sections 1 and 2, issue #1086 part C2). With it on, git of an
-      # agent with a code-host connection goes to <this Service>:<port>/egress/<host>/ and not to the forge.
-      # The gateway checks the run's actor token, matches the agent's forge routes and attaches the
-      # credential, so the sandbox holds no forge credential. koinon-agentd mints the token outside the guest
-      # with an Ed25519 key: only koinon-agentd mounts the private seed, and only this gateway mounts the
-      # public key. The reconciler adds an enforced L7 sandbox rule for this port. The direct forge rule of
-      # the sandbox stays until part C3. Off by default.
+      # The egress listener (ADR 0097, ADR 0120 sections 1 and 2, issue #1086 part C2). On Agent Substrate it
+      # is the only way out of a sandbox: the actor egress policy allows the Koinon gateway listeners and
+      # nothing else, and atenet-egress refuses every other connection. With the listener on, git of an
+      # agent with a code-host connection goes to <this Service>:<port>/egress/<host>/, and the package
+      # managers of the agent's registry presets go to the same base. atenet-egress puts the actor's JWT in
+      # the request outside the guest; the gateway checks it, matches the agent's routes and attaches the
+      # credential, so the sandbox holds no credential. The reconciler gives an actor the egress rule only
+      # with a code-host grant, environment routes or plugin installs, so the listener opens nothing for
+      # other agents. On by default (issue #1743). With it off, an agent reaches no host, and
+      # environment_request refuses a network or registry request with a reason that says so.
       egress:
-        enabled: false
+        enabled: true
         port: 8081
         # PEM bundle of extra CA roots, added to the system roots, that verify the forges the listener
         # reaches (a forge with a private CA). The host must also be in egress.allowedInternalHosts and

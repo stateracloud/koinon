@@ -147,8 +147,8 @@ func exactQuery(q map[string]string) (map[string]string, error) {
 func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.Route, cred *gatewayplan.ForgeCredential, env *staterev.Envelope, forgeErr error) {
 	ref := agentRef(w.org, w.agent.ID)
 	// The agent's git goes through the egress listener only when the install has one (Egress, the same
-	// chart setting that turns on koinon-agentd's egress prefix); without it the driver's own rule serves
-	// git, and no run waits for the credential.
+	// chart setting that turns on koinon-agentd's egress prefix; on by default). Without it the agent has
+	// no route to a forge on Agent Substrate, so no run waits for a credential that nothing would use.
 	_, grant, grantErr := providers.Default().ReadGrant(w.cfg)
 	expects := r.cfg.Egress != nil && (grant || grantErr != nil)
 	w.forgeExpects = expects

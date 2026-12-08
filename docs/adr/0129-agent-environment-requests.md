@@ -199,6 +199,10 @@ policy of the sandbox allows only Koinon's gateway listeners
     the userinfo of the index URL. Their downloads wait for the gateway to read the actor token from an
     `Authorization` bearer and for the egress hop to replace the placeholder there (#1086). Until then the
     manager settings above are correct but those downloads are refused; see the follow-ups.
+    Update of 2026-12-08 (#1743): the gateway reads the bearer and the egress hop replaces the placeholder (ADR
+    0120, amendment of 2026-12-01), and koinon-agentd now writes the placeholder as the password of the pip and
+    uv index URL, and `PIP_TRUSTED_HOST` for pip (pip ignores a plain-http index on a host it does not trust). The egress listener is on by default. With it off, a network or registry request is denied with
+    the reason `no_egress_listener`.
 
 ### Amendments to earlier ADRs
 
@@ -238,7 +242,7 @@ policy of the sandbox allows only Koinon's gateway listeners
   open). The index links of pip are solved by the gateway's rewrite, and a plain web fetch sends
   `KOINON_EGRESS_HEADER`; the identity of a client that can send only `Authorization` is not solved (#1086).
 - Follow-ups: the full UI pass (#1594); a per-path block list on a pattern route (decision 12); promotion of a
-  spec to a template; the actor identity of a client that can send only `Authorization` (pip, uv, mise; decision 14, #1086).
+  spec to a template; the actor identity of mise, which has no base-URL setting and no userinfo (decision 14, #1086). pip and uv send it through the userinfo of the index URL (update of 2026-12-08).
 
 ## Open questions
 

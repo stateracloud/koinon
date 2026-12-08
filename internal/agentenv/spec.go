@@ -55,6 +55,7 @@ func SpecOf(level Level, c Ceiling, rows []store.AgentEnvironmentEntry) (Spec, e
 	if level == LevelOff {
 		return s, nil
 	}
+	c = c.stored()
 	for _, r := range rows {
 		if r.State != "active" {
 			continue

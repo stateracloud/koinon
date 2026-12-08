@@ -169,8 +169,8 @@ mcp_rule_check() {
 		fail "$1: the egress rule for koinon-gateway names the egress port without the egress listener"
 	fi
 }
-mcp_rule_check "Substrate control plane" "$sub_np" no
-mcp_rule_check "Substrate control plane with the egress listener" "$(render_default -f "$CHART/ci/substrate-values.yaml" --set gateway.mcp.koinon.egress.enabled=true --show-only templates/substrate-networkpolicy.yaml)" yes
+mcp_rule_check "Substrate control plane (the egress listener is on by default)" "$sub_np" yes
+mcp_rule_check "Substrate control plane with the egress listener off" "$(render_default -f "$CHART/ci/substrate-values.yaml" --set gateway.mcp.koinon.egress.enabled=false --show-only templates/substrate-networkpolicy.yaml)" no
 grep -q 'port: 8081$' <<<"$mcp_np" || fail "koinon-gateway egress does not reach the tools port of koinon-api"
 grep -q 'cnpg.io/cluster: koinon-pg$' <<<"$mcp_np" || fail "koinon-gateway egress does not reach the Postgres pods"
 grep -q 'port: 5432$' <<<"$mcp_np" || fail "koinon-gateway egress does not name the Postgres port"

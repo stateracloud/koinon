@@ -39,7 +39,7 @@ var _ = Describe("FillEgressCA (#1487)", func() {
 				MCP struct {
 					Koinon struct {
 						Egress struct {
-							Enabled  bool   `yaml:"enabled"`
+							Enabled  *bool  `yaml:"enabled"`
 							CABundle string `yaml:"caBundle"`
 						} `yaml:"egress"`
 					} `yaml:"koinon"`
@@ -47,7 +47,8 @@ var _ = Describe("FillEgressCA (#1487)", func() {
 			} `yaml:"gateway"`
 		}
 		Expect(yaml.Unmarshal(out, &v)).To(Succeed())
-		Expect(v.Gateway.MCP.Koinon.Egress.Enabled).To(BeTrue())
+		// The file leaves egress.enabled to the chart default (on), so the kind e2e runs the default (issue #1743).
+		Expect(v.Gateway.MCP.Koinon.Egress.Enabled).To(BeNil())
 		Expect(v.Gateway.MCP.Koinon.Egress.CABundle).To(Equal(string(ca)))
 	})
 

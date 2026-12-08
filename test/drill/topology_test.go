@@ -291,7 +291,8 @@ func TestEveryImageTheDrillRequiresIsPublishedOrAllowlisted(t *testing.T) {
 	}
 }
 
-// The kind base values turn koinon-gateway's egress listener on with a CA placeholder; the drill must fill it, or
+// The kind base values hold a CA placeholder for koinon-gateway's egress listener (the chart turns the listener on by
+// default); the drill must fill it, or
 // the gateway refuses to start (#1487). A base file without the placeholder stays as it is.
 func TestTheBaseValuesGetTheRunsEgressCA(t *testing.T) {
 	top, err := drill.LoadTopology("topology/kind.yaml", "a1b2c3")
