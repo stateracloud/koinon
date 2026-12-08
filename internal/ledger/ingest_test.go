@@ -80,7 +80,7 @@ var _ = Describe("Ingester", func() {
 		Expect(e.run(ctx, r.ID).TokensUsed).To(Equal(int64(450)))
 	})
 
-	It("wakes the reconciler once, when a request reaches the limit (Kubernetes mode revokes the key then)", func(ctx SpecContext) {
+	It("wakes the reconciler once, when a request reaches the limit (it pushes the spent limit then)", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "0.05")
 		conn, err := db.Acquire(ctx)
 		Expect(err).NotTo(HaveOccurred())

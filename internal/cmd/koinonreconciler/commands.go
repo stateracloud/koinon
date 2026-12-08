@@ -236,7 +236,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.mcpKeysSecret, "mcp-keys-secret", "", "Secret that receives the MCP credential files and CA bundles, apart from the provider keys; empty: they go to the provider keys Secret")
 	fs.StringVar(&c.egressURL, "gateway-egress-url", "",
 		"koinon-gateway's egress listener as sandboxes reach it (#1086 part C2); with it the sandbox of an agent with a code-host grant may send git to the forge routes there")
-	fs.StringVar(&c.mcpKeysDir, "mcp-keys-dir", "", "directory where the gateway pods mount the MCP credentials Secret, for the rendered config; empty: --provider-keys-dir")
+	fs.StringVar(&c.mcpKeysDir, "mcp-keys-dir", "", "directory where the gateway pods mount the MCP credentials Secret, for the file paths in the State; empty: --provider-keys-dir")
 	fs.StringVar(&c.kekDir, "kek-dir", "", "directory with the mounted key-encryption keys Secret (files named by KEK ID plus \"active\")")
 	fs.StringVar(&c.metricsAddr, "metrics-addr", metrics.DefaultPort, "listen address of /metrics (Prometheus); empty disables it")
 	c.kekWrapping.Flags(fs)

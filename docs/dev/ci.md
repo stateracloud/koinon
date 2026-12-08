@@ -76,16 +76,17 @@ with stubs for `uname`, `pmset`, `docker` and `caffeinate`.
 ### The gateway behaviour suite (#272, ADR 0097 step 1)
 
 `internal/gateway/gatewaytest` is what Koinon needs from a gateway, stated as behaviour a client or
-the spend ledger sees. Koinon's own gateway runs the specs by supplying a `gatewaytest.Env`. Cases: key refusals and the do-not-retry marker, header allowlist
-and `kgw_` refusal, usage per API format and dialect (`usagespec.go`), guard coverage per MCP
-message kind (`mcpkindspec.go`), the budget stop with the overshoot measured (`budgetspec.go`),
-and a returned revision being served (`revisionspec.go`). The rendered config's ban on
-`response.body` and `bodyPrefix` stays in the driver render tests.
+the spend ledger sees. koinon-gateway runs the specs: its MCP path with `gatewaytest.RegisterMCP` and its
+model path with `gatewaytest.RegisterModel`, each with a `gatewaytest.Env`. Cases: org scoping of MCP
+servers, the credential header and the refusal of a key in another header (`spec.go`), the ready prompt
+(`promptspec.go`), the Anthropic Messages path and the header allowlist (`anthropic.go`), usage per API
+format and dialect (`usagespec.go`), the guard (`guardspec.go`, `leakcanaryspec.go`), guard coverage
+per MCP message kind (`mcpkindspec.go`) and the budget stop with the overshoot measured
+(`budgetspec.go`).
 
-A case the gateway fails is `gatewaytest.KnownGap(env, "#N", ...)`. An `Env` lists the gaps of its gateway in
-`Env.KnownGaps`; the case fails when the gap closes. The overshoot and the outcome of each MCP kind are
-written to the Ginkgo report (`-v`, or the JSON report). The real-guard case (`guardspec.go`) needs
-Postgres (pgtest).
+Every case must pass: the suite has no list of expected failures. The overshoot and the outcome of each
+MCP kind are written to the Ginkgo report (`-v`, or the JSON report). The real-guard case
+(`guardspec.go`) needs Postgres (pgtest).
 
 ## Persisted-state compatibility
 

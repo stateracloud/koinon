@@ -123,8 +123,8 @@ var _ = Describe("koinon-opencode model retries", func() {
 		Entry("a 429 the gateway marks x-should-retry: false", fakemodel.Faults{RateLimit: 1000, RetryAfter: 1, DoNotRetry: true}, SpecTimeout(3*time.Minute)),
 	)
 
-	It("ends at once on the standalone gateway's budget refusal, a 429 with a Retry-After of hours", func(ctx SpecContext) {
-		// old issue 342 cannot mark this one in standalone mode: Koinon's Retry-After cap makes it final, and
+	It("ends at once on an unmarked 429 with a Retry-After of hours", func(ctx SpecContext) {
+		// A provider's 429 is not marked x-should-retry: false: Koinon's Retry-After cap makes it final, and
 		// koinon-agentd then fails the turn as throttled (internal/agentd failure_class_test.go).
 		rs, took := failing(ctx, fakemodel.Faults{RateLimit: 1000, RetryAfter: 11812})
 		Expect(rs).To(HaveLen(1))

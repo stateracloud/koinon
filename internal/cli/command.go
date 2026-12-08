@@ -48,9 +48,9 @@ func EnvAlias(cmd *cobra.Command, flag string, names ...string) {
 }
 
 // ConfigKey names the key of the config file that sets the flag of cmd, with dots for nesting
-// ("gateway.mode"). Without it the key is the flag name. The file ranks below the environment
-// and above the flag's default; an empty value in the file leaves the default, since the chart
-// renders an unset value as empty. It panics when the flag does not exist.
+// ("execution.substrate.defaultTier"). Without it the key is the flag name. The file ranks below
+// the environment and above the flag's default; an empty value in the file leaves the default,
+// since the chart renders an unset value as empty. It panics when the flag does not exist.
 func ConfigKey(cmd *cobra.Command, flag, key string) {
 	addAnnotation(mustFlag(cmd, "ConfigKey", flag), configAnnotation, key)
 }

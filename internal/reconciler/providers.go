@@ -29,8 +29,8 @@ import (
 
 // Provider keys reach the gateway as files (plan item PV1, ADR 0056). The reconciler opens
 // each served provider's key and writes it into one Secret, one data key per provider; the
-// gateway mounts that Secret as a directory and the rendered config points every provider at
-// its file (apiKey.file). No other component mounts it.
+// gateway mounts that Secret as a directory and the State points every provider at its file
+// (gateway.Provider.APIKeyFile). No other component mounts it.
 //
 // A data key is "<provider ID>-<first 8 hex of the SHA-256 of the key's envelope>". A new key
 // is a new file name, so the State changes and the gateway reads the new file (it caches a key

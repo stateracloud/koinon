@@ -323,7 +323,7 @@ retries a refusal, as the plugin's own rule: a client error other than 408, 409 
 no access, a malformed request) and anything marked `x-should-retry: false` end after one request. It
 also keeps OpenCode's "no" (a failure that is not retryable, the gateway's `x-should-retry: false`,
 which OpenCode reads before the hook, a fourth timeout) and only shortens the schedule, never
-lengthens it. A refusal the gateway cannot mark, such as the standalone gateway's budget 429 with a
+lengthens it. A refusal that is not marked, such as a provider's 429 with a
 `Retry-After` of hours, ends on the `Retry-After` cap, and koinon-agentd fails the turn as throttled. The directory is outside every config
 root, so nothing loads the plugin without its options. No fork of OpenCode: the hook is its
 public plugin API.
