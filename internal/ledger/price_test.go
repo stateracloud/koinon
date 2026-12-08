@@ -207,6 +207,8 @@ var _ = Describe("Cost truth", func() {
 		s := e.lastEntry(ctx)
 		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.00"))
 		Expect(s.PriceRef).To(BeEmpty())
+		// Not flagged today; issue #1755 changes that.
+		Expect(s.CostFlagged).To(BeFalse())
 		var priced bool
 		Expect(db.QueryRow(ctx, `SELECT priced FROM spend_entries WHERE org_id = $1 AND request_id = $2`, e.org, u.RequestID).Scan(&priced)).To(Succeed())
 		Expect(priced).To(BeFalse())
