@@ -15,6 +15,9 @@ relates: ["0049"]
 - Supersedes in part: [0027](0027-repo-and-versioning.md) (the retention sentence of the amendment of 2026-11-05:
   "The old packages ... are neither deleted nor changed")
 - Relates to: [0049](0049-v01-scope-decisions.md) (release signing)
+- Verification: Pending ([#1627](https://github.com/stateracloud/koinon/issues/1627)): the text of the GHCR refusal
+  of a delete of a version with more than 5000 downloads (the tool looks for "5000" and "download" in the message of
+  a 4xx answer), and the field `metadata.container.tags` of the REST packages API. The first dry run checks both.
 
 ## Context
 
@@ -54,13 +57,15 @@ On 2026-12-02 the maintainer deleted four unused packages by hand: `agentgateway
 8. **Keep** the `sandbox` `buildcache-*` tags. Do not touch the packages `harness-base`, `harness-base-fetch` and
    `base/distroless-static`: other images pin them by digest.
 9. **Keep** every version that no delete line names. A tag that the rule does not know (for example `latest`) stays.
-   A cosign artifact whose subject is not kept is deleted.
+   A cosign artifact whose subject is not kept also stays: it is tagged, and no delete line names it.
 10. The tool makes a dry run by default. It prints every version with `delete` or `keep` and the reason. Only the
-    flag `--delete` deletes. When GHCR refuses the delete of a public version with more than 5000 downloads, the
+    flag `--delete` deletes. A delete run reads every package, so `--package` cannot go with `--delete`. When GHCR refuses the delete of a public version with more than 5000 downloads, the
     tool logs it and continues. The last line counts the deleted, refused, failed and kept versions.
-11. When the tool cannot read a package list, a manifest or a chart, it stops before it deletes anything.
+11. When the tool cannot read a package list, a manifest or a chart, it stops before it deletes anything. A
+    manifest that is not in the registry (404) also stops the run.
 12. A weekly workflow runs the tool. Its first run is a dry run. The maintainer approves its list before the first
-    real delete.
+    real delete. The workflow runs in the concurrency group of the release workflow, so a release push cannot tag a
+    digest while a delete run is in progress.
 
 ## Alternatives considered
 
@@ -74,9 +79,10 @@ On 2026-12-02 the maintainer deleted four unused packages by hand: `agentgateway
 ## Consequences
 
 - Positive: the packages stay small, and the list shows the releases. A delete never breaks a kept release, its
-  platforms or its signatures, because the tool walks the registry.
-- Negative: an old dev build is gone after 30 days. To test an old commit, build it again.
-- Negative: a public version with more than 5000 downloads stays. Only GitHub support can delete it.
+  platforms or its signatures, because the tool walks the registry. _(inferred)_
+- Negative: an old dev build is gone after 30 days. To test an old commit, build it again. _(inferred)_
+- Negative: a public version with more than 5000 downloads stays. Only GitHub support can delete it. _(inferred)_
+- Negative: cosign artifacts of deleted versions stay until a later rule names them. _(inferred)_
 - Follow-ups: the weekly workflow (issue #1627, work item 3). The check of the first list against one old rc:
   `helm install` of that rc's chart and `cosign verify` of its images still work after the delete.
 
@@ -92,8 +98,8 @@ On 2026-12-02 the maintainer deleted four unused packages by hand: `agentgateway
   `sha256-<hex>.sig` in the image's repository. Result: matches decision 3.
 - 2026-12-08, the OCI distribution spec (`spec.md`, "Referrers Tag Schema"): a client that has no referrers API
   uses the tag `sha256-<hex>`. Result: matches decision 3.
-- Not checked again in this ADR: the field names of the REST packages API (`metadata.container.tags`, the version
-  id). The tests of the tool use the field names of the API docs; the first dry run shows if they are wrong.
+- Not checked in this ADR: the refusal text of GHCR and the field names of the REST packages API
+  (`metadata.container.tags`, the version id). See the Verification line.
 
 ## Links
 
