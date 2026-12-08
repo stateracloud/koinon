@@ -314,6 +314,7 @@
                 "drainTimeoutSeconds": {"type": "integer", "minimum": 240},
                 "maxCallsPerOrg": {"type": "integer", "minimum": 1},
                 "maxCalls": {"type": "integer", "minimum": 1},
+                "replyWriteTimeoutSeconds": {"type": "integer", "minimum": 1},
                 "podDisruptionBudget": {
                   "type": "object",
                   "additionalProperties": false,

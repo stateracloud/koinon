@@ -249,6 +249,9 @@ type Metrics struct {
 	CallsRefusedBusy *prometheus.CounterVec
 	// CallsInFlight is the number of tool calls that hold a slot of the cap now, all orgs together.
 	CallsInFlight prometheus.Gauge
+	// ReplyWritesCut counts replies to agents whose write the gateway ended at Options.ReplyWriteTimeout. It
+	// has no label.
+	ReplyWritesCut prometheus.Counter
 }
 
 // The paths of CredentialRedactions.
@@ -296,6 +299,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_mcp_calls_in_flight",
 			Help: "MCP tool calls that koinon-gateway runs now, all orgs together.",
 		}),
+		ReplyWritesCut: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "koinon_gateway_mcp_reply_writes_cut_total",
+			Help: "Replies to agents whose write koinon-gateway ended because it took longer than the reply write timeout.",
+		}),
 	}
 	for _, s := range []string{busyOrg, busyPod} {
 		m.CallsRefusedBusy.WithLabelValues(s)
@@ -314,7 +321,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.NotesDropped, m.GuardFailures, m.Dropped, m.ToolsLeftOut, m.CredentialRedactions,
-			m.CredentialsTooShort, m.CredentialEvictions, m.CallsRefusedBusy, m.CallsInFlight)
+			m.CredentialsTooShort, m.CredentialEvictions, m.CallsRefusedBusy, m.CallsInFlight, m.ReplyWritesCut)
 	}
 	return m
 }
@@ -358,6 +365,12 @@ func (m *Metrics) evicted(n int) {
 func (m *Metrics) refusedBusy(scope string) {
 	if m != nil {
 		m.CallsRefusedBusy.WithLabelValues(scope).Inc()
+	}
+}
+
+func (m *Metrics) replyWriteCut() {
+	if m != nil {
+		m.ReplyWritesCut.Inc()
 	}
 }
 

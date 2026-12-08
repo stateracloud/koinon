@@ -119,6 +119,8 @@ type config struct {
 	// (issue 1359). A call over a cap is refused at once.
 	maxCallsPerOrg int
 	maxCalls       int
+	// replyWriteTimeout bounds the write of one MCP reply to the agent; a tools/call keeps its slot until then.
+	replyWriteTimeout time.Duration
 
 	drain time.Duration
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
@@ -163,7 +165,9 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.maxCallsPerOrg, "max-calls-per-org", mcpgateway.DefaultMaxCallsPerOrg,
 		"the most MCP tool calls of one org that this copy runs at the same time; a call over it is refused at once, before it reaches the MCP server")
 	fs.IntVar(&c.maxCalls, "max-calls", mcpgateway.DefaultMaxCalls,
-		"the most MCP tool calls of all orgs that this copy runs at the same time; a call holds its slot while it reads (at most 4 MiB), decodes and scrubs its reply")
+		"the most MCP tool calls of all orgs that this copy runs at the same time; a call holds its slot while it reads (at most 4 MiB), decodes and scrubs its reply and writes it to the agent")
+	fs.DurationVar(&c.replyWriteTimeout, "reply-write-timeout", mcpgateway.DefaultReplyWriteTimeout,
+		"the longest time the gateway takes to write one MCP reply to the agent, from its first byte; at the bound it closes the connection and the call's slot frees")
 	fs.DurationVar(&c.drain, "drain-timeout", defaultDrain,
 		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice)")
 }
@@ -213,6 +217,9 @@ func (c *config) validate() error {
 	}
 	if c.maxCallsPerOrg < 1 || c.maxCalls < 1 {
 		return errors.New("--max-calls-per-org and --max-calls must be at least 1: the gateway has no unbounded mode")
+	}
+	if c.replyWriteTimeout <= 0 {
+		return errors.New("--reply-write-timeout must be positive: the gateway has no unbounded mode")
 	}
 	if c.maxCallsPerOrg > c.maxCalls {
 		return fmt.Errorf("--max-calls-per-org (%d) must not be more than --max-calls (%d): one org could then take every slot", c.maxCallsPerOrg, c.maxCalls)
@@ -317,6 +324,9 @@ func run(ctx context.Context, cfg config) error {
 		// The caps on calls in flight (issue 1359); validate checked them.
 		MaxCallsPerOrg: cfg.maxCallsPerOrg,
 		MaxCalls:       cfg.maxCalls,
+		// The bound on the write of each reply to the agent; validate checked it. It is per response, not
+		// the listener's WriteTimeout, which would also cut a call (up to MinDrain) before its reply starts.
+		ReplyWriteTimeout: cfg.replyWriteTimeout,
 	}
 	if sub != nil && cfg.mcpPath {
 		if gopts.Actors, err = sub.identifier(actortoken.AudienceMCP); err != nil {
@@ -487,7 +497,9 @@ func run(ctx context.Context, cfg config) error {
 	if err != nil {
 		return fmt.Errorf("MCP listener: %w", err)
 	}
-	// net/http writes handler panics and connection errors to ErrorLog; route them through the scrub.
+	// net/http writes handler panics and connection errors to ErrorLog; route them through the scrub. No
+	// WriteTimeout: it runs from the request and would cut a tool call (up to MinDrain) before its reply
+	// starts. The MCP path bounds the write of each reply itself (--reply-write-timeout).
 	srv := &http.Server{
 		Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError),

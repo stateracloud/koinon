@@ -41,6 +41,9 @@ func (g *Gateway) snapOf(ctx context.Context) *snapshot {
 // Handler serves agents: the MCP endpoint, Streamable HTTP in the SDK's stateless mode. An agent
 // authenticates with its gateway key as a bearer token. Mount it at /mcp.
 //
+// The write of each reply is bounded by Options.ReplyWriteTimeout, from its first byte, and a tools/call
+// keeps its slot of the call caps until its reply is written or that bound cuts the connection.
+//
 // The SDK's DNS rebinding check is off (DisableLocalhostProtection). That check refuses a request
 // that arrives on a loopback address with a Host header that names another host. It protects a
 // local server that has no authentication. This handler refuses every request without a gateway
@@ -54,6 +57,9 @@ func (g *Gateway) Handler() http.Handler {
 		return g.serverFor(agent)
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g.o.ReplyWriteTimeout > 0 {
+			w = newReplyWriter(w, g.o.ReplyWriteTimeout, g.o.Metrics)
+		}
 		g.mu.Lock()
 		draining := g.drain
 		g.mu.Unlock()
@@ -98,6 +104,10 @@ func (g *Gateway) Handler() http.Handler {
 		// The logs, spans and audit rows of the request belong to the agent's org: they are scrubbed with the
 		// credential values of that org only (#1174).
 		rctx = WithScrubOrg(rctx, agent.Org)
+		// The SDK returns from ServeHTTP once it has written the reply, or given up on it.
+		hold := &replyHold{}
+		defer hold.end()
+		rctx = context.WithValue(rctx, replyHoldKey{}, hold)
 		mcpHandler.ServeHTTP(w, r.WithContext(rctx))
 	})
 }
@@ -154,12 +164,13 @@ func (g *Gateway) serverFor(agent gateway.AgentRef) *mcp.Server {
 				if !ok {
 					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad tools/call"}
 				}
-				// The slot of the cap on calls in flight (issue 1359) is held until the result is scrubbed
-				// here too: callTool takes it after the guard's call check and hands its release back.
+				// The slot of the cap on calls in flight (issue 1359) is held until the reply is written to
+				// the agent: callTool takes it after the guard's call check and hands its release back, and
+				// the request's handler runs it after the SDK wrote the reply (or the write bound cut it).
 				var slot func()
 				defer func() {
 					if slot != nil {
-						slot()
+						releaseAfterReply(ctx, slot)
 					}
 				}()
 				return g.o.Scrub.Result(agent.Org, g.callTool(ctx, agent, r.Params, &slot)), nil
@@ -290,7 +301,7 @@ func refusedResult(text string) *mcp.CallToolResult {
 // callTool sends one tools/call to the target that owns the tool. Grants and org visibility are
 // checked first, so the target is not even contacted for a call the agent may not make. It writes one
 // span and one audit row. When the call takes a slot of the cap on calls in flight, callTool sets *slot to
-// its release, and the caller runs it after it has processed the result; slot must not be nil.
+// its release, and the caller runs it once the reply is written to the agent; slot must not be nil.
 func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.CallToolParamsRaw, slot *func()) *mcp.CallToolResult {
 	start := time.Now()
 	row := AuditRow{Agent: agent}
@@ -384,7 +395,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// The cap on calls in flight (issue 1359) is taken after the call check: a call that waits for a
 	// person holds no slot, so approval waits cannot fill the cap. Over the cap, the call is refused at
 	// once and nothing goes upstream. The slot is the caller's org: that org's calls use the memory. The
-	// caller releases it after its own scrub of the result.
+	// caller releases it once the reply is written to the agent (replyHold).
 	release, busy := g.calls.acquire(agent.Org)
 	if release == nil {
 		reason := reasonOrgBusy
