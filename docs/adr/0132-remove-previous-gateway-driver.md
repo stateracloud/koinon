@@ -316,9 +316,10 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
    - **ADR 0041, the cut response and the spend report (amendment of 2026-10-28, RT1, items 2 and 4).** A
      response that a cancel cuts short is charged the usage that koinon-gateway recorded before the cut, and
      the provider's own figure replaces it when the provider can report one (the item for the RT1 amendment
-     of ADR 0056). The spend report (`GET /admin/v1/spend`) shows per model the estimated output tokens, a
-     gateway's own cost next to Koinon's over the requests that the gateway priced, and the flagged
-     requests. koinon-gateway sends no cost, so its gateway cost is always empty.
+     of ADR 0056). The spend report (`GET /admin/v1/spend`) shows per model the estimated output tokens and
+     the flagged requests. It shows no gateway cost, because koinon-gateway sends none (the item for ADR 0056
+     decision 5): the fields `gatewayRequests`, `gatewayUsd` and `gatewayComparedUsd` are deprecated and
+     never returned (issue #1668).
    - **ADR 0041, budgets without a window (amendment of 2026-10-28).** The ledger pushes only the 24-hour window
      (`ledger.Window`, `budget.DayWindow`). The budget counter of koinon-gateway also takes a limit with no
      window (only a new generation resets it), but the ledger does not push one. At midnight a windowed counter
@@ -358,7 +359,8 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
    - **ADR 0050 decisions 4, 6 and 7, unpriced models and the day window.** koinon-gateway serves only priced
      models (it skips a model without a price when it applies a config, `internal/modelgateway/gateway.go`)
      and answers 404 `model_not_found` for any other. The usage record carries no cost of the gateway, so no
-     gateway cost stands in for a missing Koinon price. The window is the UTC day (`budget.DayWindow`). When
+     gateway cost stands in for a missing Koinon price: the ledger records such a request unpriced, at no
+     cost (issue #1668). The window is the UTC day (`budget.DayWindow`). When
      an entry brings an agent to its limit, the ledger cancels the run with reason `spend_limit`;
      koinon-gateway has already refused the key's next request with 429 `budget_exceeded`.
    - **ADR 0050, gateway budget amounts (amendment of 2026-10-29, items 1 and 2).** A budget limit is an exact
@@ -382,6 +384,17 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      decision 4). There is no rendered gateway config and no gateway price catalog: the prices are Koinon's, and
      the ledger applies them. Budget amounts follow the items for ADR 0050, and only a new generation resets a
      gateway counter.
+   - **ADR 0056 decision 5 of the amendment of 2026-10-24 (cost truth), and the flagged reasons of item 3 of
+     the amendment of 2026-10-24 (W4).** Koinon's price is the only cost of a request. koinon-gateway sends no
+     cost of its own, so the ledger has nothing to compare with: the 1% comparison with the gateway's cost,
+     the flag reason `gateway_diff` and the gateway cost that stood in for a missing or unusable Koinon price
+     are removed (issue #1668). A request without a usable Koinon price is recorded unpriced, at no cost, and
+     a price that cannot be used stays flagged `price_error`. Migration `00131` drops
+     `spend_entries.gateway_cost_usd`, with the values that the previous gateway driver wrote. The flagged
+     endpoint keeps the reasons `usage_missing`, `max_output_capped` and `price_error`. `FlaggedPrice` fields
+     6 (`gateway_cost_usd`) and 7 (`gateway_diff`) and the admin API's `gatewayCostUsd` are deprecated and
+     never set: `api/proto/AGENTS.md` adds proto fields only and never deletes one. The 1% check of a
+     provider's billed cost (amendment of 2026-11-06) stays.
    - **ADR 0056 decision 4 of the amendment of 2026-10-23, org-scoped model names.** Agents ask for the plain
      model name. koinon-gateway resolves it in the org of the key and serves it only when the key's agent may use
      it (`resolve` in `internal/modelgateway`, `State.AllowedModels`). A client cannot choose another org.
@@ -472,8 +485,8 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      the unsigned agent header to a server that an org registered.
    - **ADR 0074 decision 5, the gateway's own cost.** koinon-gateway sends no cost of its own, and the usage
      record has no cost attribute (`usagewire`). So a model-call span carries the ledger's cost
-     (`gen_ai.usage.cost`, `koinon.cost_usd`) and no `koinon.gateway_cost_usd`, which the router writes only
-     for a spend entry that has a gateway cost.
+     (`gen_ai.usage.cost`, `koinon.cost_usd`) only. The attribute `koinon.gateway_cost_usd` is gone from
+     `internal/tracing/semconv` and the trace router (issue #1668).
    - **ADR 0075, the egress rule.** Egress leaves only through the egress path of the execution layer
      (atenet-egress, ADR 0119) and koinon-gateway.
    - **ADR 0079, the platform pins.** The platform pins that cooldown covers are such as OpenShell, Agent Sandbox
