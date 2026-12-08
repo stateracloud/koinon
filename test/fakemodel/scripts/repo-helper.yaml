@@ -6,7 +6,7 @@
 # turn whose `when` holds answers the request; an empty `when.toolResult` means "the last message
 # is not a tool result". Tool names match behind a harness's MCP prefix (koinon_create_pull_request
 # in OpenCode), and behind the gateway's target
-# prefix (koinon_github_create_pull_request: agentgateway runs with prefixMode always).
+# prefix (koinon_github_create_pull_request).
 #
 # The fake GitHub (internal/connectors/github/githubtest) numbers pull requests from 1 and links
 # them under https://github.test/, which is the URL the resumed run reports.

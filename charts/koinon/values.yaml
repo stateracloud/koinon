@@ -289,8 +289,6 @@ postgres:
 
 gateway:
   # koinon-gateway serves the model path and the MCP path (ADR 0097) as two Deployments of their own.
-  # agentgateway is removed (issue #1334): there is no gateway.mode, no gateway.standalone and no
-  # gateway.kubernetes.
   # The MCP path (ADR 0097, issues #278 and #1239): koinon-gateway serves it as its own Deployment and Service. It
   # follows the State stream of koinon-api. These MCP calls go to koinon-gateway: the approved calls of koinon-api
   # (KOINON_GATEWAY_MCP_URL), the agents' MCP calls (koinon-agentd's KOINON_AGENT_MCP_URL, and the sandbox network
