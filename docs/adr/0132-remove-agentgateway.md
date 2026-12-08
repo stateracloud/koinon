@@ -6,26 +6,31 @@ tags: [mcp, models, spend-ledger, leak-guard]
 amends: ["0003", "0008", "0013", "0014", "0023", "0024", "0025", "0027", "0036", "0040", "0041", "0042", "0044", "0048", "0049", "0050", "0052", "0054", "0056", "0057", "0058", "0061", "0067", "0069", "0070", "0071", "0073", "0074", "0075", "0079", "0081", "0084", "0092", "0093", "0096", "0097", "0107", "0120"]
 relates: ["0119", "0120"]
 ---
-# 0132. Remove agentgateway in v0.1
+# 0132. Remove the previous gateway driver in v0.1
 
-- Status: Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove agentgateway in v0.1)
+- Status: Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove the previous gateway driver in
+  v0.1)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
-- Amends: [0097](0097-koinon-owned-gateway.md) (step 3 happens in v0.1: the agentgateway driver and Kubernetes
-  mode are deleted, not frozen; sections 1, 4, 6 and 7 restated, section 16 retired),
-  [0040](0040-agentgateway-model-and-mcp-gateway.md) (agentgateway is no longer the model or the MCP gateway;
-  decisions 1, 2 and 4 restated, the Agent Router release check of 2026-11-12 retired),
+- Amends: [0097](0097-koinon-owned-gateway.md) (step 3 happens in v0.1: the previous gateway driver and
+  Kubernetes mode are deleted, not frozen; sections 1 to 7, 9 and 10 restated, the fallback of section 5 and
+  section 16 retired),
+  [0040](0040-agentgateway-model-and-mcp-gateway.md) (its gateway is no longer the model or the MCP gateway;
+  decisions 1 to 6 restated, the Agent Router release check of 2026-11-12 retired),
   [0058](0058-gateway-modes.md) (`gateway.mode` is gone: there is one mode; decision 2 and the amendments of
   2026-10-28 and 2026-10-30 restated; decision 3 and the amendments of 2026-10-25 and 2026-10-26 retired),
   [0003](0003-postgres-source-of-truth.md) (the GitOps scope), [0014](0014-mcp-and-tools.md) (the MCP gateway of
   the amendment by 0040), [0036](0036-v01-demo.md) (the gateway in the v0.1 components),
-  [0041](0041-koinon-spend-ledger-and-budget-stops.md) (budgets without a window, amendment of 2026-10-28),
-  [0048](0048-openshell-spike-results.md) (decisions 7 and 8, the ledger source and tool visibility),
+  [0041](0041-koinon-spend-ledger-and-budget-stops.md) (decisions 2, 4 and 5; the cut response and the spend
+  report of the RT1 amendment and budgets without a window, amendments of 2026-10-28),
+  [0048](0048-openshell-spike-results.md) (decisions 7 and 8, the ledger source and tool visibility; decision 6
+  retired),
   [0049](0049-v01-scope-decisions.md) (the small call on ledger ingestion),
-  [0050](0050-spend-ledger-ingestion-and-net-limits.md) (decision 2 and the budget amounts of the amendment of
-  2026-10-29 restated; its refused-reload items retired), [0057](0057-mcp-servers.md) (decision 6, discovery),
-  [0069](0069-native-model-formats.md) (decision 3, the rendering of a model), and the clauses of
+  [0050](0050-spend-ledger-ingestion-and-net-limits.md) (decisions 1, 2, 4, 6 and 7 and the budget amounts of
+  the amendment of 2026-10-29 restated; its refused-reload items retired), [0057](0057-mcp-servers.md)
+  (decision 6, discovery), [0069](0069-native-model-formats.md) (decision 3, the rendering of a model; the cost
+  of thinking and the thinking split), and the clauses of
   [0008](0008-approvals-and-risk-tiers.md), [0013](0013-model-access.md),
   [0023](0023-observability-and-audit.md), [0024](0024-roadmap.md), [0025](0025-testing-strategy.md),
   [0027](0027-repo-and-versioning.md), [0042](0042-ask-tier-park-and-execute.md),
@@ -43,21 +48,22 @@ relates: ["0119", "0120"]
 
 ## Context
 
-Since ADR 0097, koinon-gateway serves the model path and the MCP path. agentgateway stayed as a driver for
-installs that do not use Substrate. Two facts end that.
+Since ADR 0097, koinon-gateway serves the model path and the MCP path. The previous gateway driver, a
+third-party proxy (ADR 0040), stayed as a driver for installs that do not use Substrate. Two facts end that.
 
-- Substrate needs koinon-gateway on both paths (the actor token, issue #1489). The agentgateway driver has no user
+- Substrate needs koinon-gateway on both paths (the actor token, issue #1489). The previous driver has no user
   that v0.1 supports.
 - The measured median from task create to the first model request is 145 s. The reconciler waits about 140 s for
-  agentgateway to reload its ConfigMap before it starts a sandbox.
+  the previous driver to reload its ConfigMap before it starts a sandbox.
 
 ## Decision
 
-1. agentgateway is removed end to end: the reconcile pass, the chart, the installer, the tests and the docs. There is
-   no driver switch, no `gateway.mode`, no `gateway.standalone` and no `gateway.model.driver` or
-   `gateway.mcp.driver` value. The values schema refuses them.
-2. Everything agentgateway still served moves to koinon-gateway: the OTLP usage wire (package `usagewire`, formerly
-   under the agentgateway package name), the provider keys, the MCP keys and the leak guard.
+1. The previous gateway driver is removed end to end: the reconcile pass, the chart, the installer, the tests
+   and the docs. There is no driver switch, no `gateway.mode`, no `gateway.standalone` and no
+   `gateway.model.driver` or `gateway.mcp.driver` value. The values schema refuses them.
+2. Everything the previous driver still served moves to koinon-gateway: the OTLP usage wire (package
+   `usagewire`, formerly under the package of the previous driver), the provider keys, the MCP keys and the leak
+   guard. The usage record carries no cost of the gateway: the ledger prices each record with Koinon's prices.
 3. A key reaches koinon-gateway through the State stream. The reconciler publishes a revision and never waits for
    it. koinon-gateway acks the revision per half (model, MCP) in its `Report` call. A sandbox, a forge credential or an MCP probe that
    needs a key waits until every live copy has acked the revision that holds the key (`keyGate`). The wait is on
@@ -242,9 +248,9 @@ installs that do not use Substrate. Two facts end that.
    MCP apply succeeds is lagging for the model half; the wait of a run for an actor (`actorAckedRev`) needs the ack
    of each half that a copy serves.
 
-7. **The rules of older ADRs that named agentgateway.** This ADR replaces each rule below. Each item gives the
-   whole rule that holds now, so a reader does not have to go back to the older ADR. Each rule is checked against
-   the code on main of 2026-12-08. The older text stays as it was written.
+7. **The rules of older ADRs that named the previous gateway driver.** This ADR replaces each rule below. Each
+   item gives the whole rule that holds now, so a reader does not have to go back to the older ADR. Each rule is
+   checked against the code on main of 2026-12-08. The older text stays as it was written.
    - **ADR 0003, the GitOps scope.** GitOps is used only for the platform layer: Koinon itself (its chart, with
      koinon-gateway), the execution layer (Agent Substrate, ADR 0119) and their configuration. It is not used for
      tenant objects.
@@ -282,34 +288,42 @@ installs that do not use Substrate. Two facts end that.
      upstream of koinon-gateway in the e2e, so the model path in CI matches production.
    - **ADR 0027, the private mirror (amendment of 2026-11-12).** Retired: the mirror package of the old driver
      image was deleted on 2026-12-02 (ADR 0138), and no CI job pulls it.
-   - **ADR 0036, the gateway in the v0.1 components.** v0.1 needs koinon-gateway as the model gateway and the
+   - **ADR 0036, the gateway in the v0.1 components (and the same v0.1 need in the consequences of ADR
+     0008 and ADR 0042).** v0.1 needs koinon-gateway as the model gateway and the
      MCP gateway, with a GitHub MCP tool set split by risk tier, an approval service that parks the run and
      executes the approved call, and a minimal spend ledger.
    - **ADR 0040 decision 1.** koinon-gateway, Koinon's own Go code (ADR 0097), is Koinon's model gateway.
      LiteLLM is not part of the architecture.
-   - **ADR 0040 decision 4.** Provider keys live in the secret store and koinon-gateway loads them. Until their
-     own slice moves them to the credential fetch (decision 6, slice 1d), the reconciler writes them to the
-     Secret `koinon-gateway-providers` that the gateway mounts. They never reach the sandbox.
-   - **ADR 0040, the release check of Agent Router (amendment of 2026-11-12).** Retired. Its exit condition was
-     the removal of agentgateway, and this ADR removes it. No release step checks Agent Router. A change of the
-     gateway still needs a new ADR.
    - **ADR 0040 decision 3, the model path.** The harness's base URL points at the model listener of
      koinon-gateway. A Substrate guest holds only a placeholder: the execution layer adds the actor identity
      token outside the guest, and koinon-gateway checks it (ADR 0119). The gateway of the ADR 0040 diagram is
      koinon-gateway.
-   - **ADR 0040 decisions 5 and 6, cost data and the interface.** koinon-gateway exports a usage record for each
-     request, with tokens and attribution (`usagewire`), and sends no cost of its own. The ledger prices each
+   - **ADR 0040 decision 4.** Provider keys live in the secret store and koinon-gateway loads them. Until their
+     own slice moves them to the credential fetch (decision 6, slice 1d), the reconciler writes them to the
+     Secret `koinon-gateway-providers` that the gateway mounts. They never reach the sandbox.
+   - **ADR 0040 decisions 5 and 6, cost data and the interface (and the amendment of 2026-11-12).**
+     koinon-gateway exports a usage record for each request, with tokens and attribution (`usagewire`), and sends no cost of its own. The ledger prices each
      record with Koinon's prices (ADR 0056). Koinon talks to its gateway through the seam of the item for ADR
-     0097 section 1.
+     0097 section 1, and koinon-gateway applies each half on its own from the State stream
+     (`MCPGateway.ApplyMCP`, `ModelPathGateway.ApplyModel`; the amendment of 2026-11-12).
+   - **ADR 0040, the release check of Agent Router (amendment of 2026-11-12).** Retired. Its exit condition was
+     the removal of the previous gateway driver, and this ADR removes it. No release step checks Agent
+     Router. A change of the gateway still needs a new ADR.
+   - **ADR 0041 decisions 2, 4 and 5, the feed and the stop.** The ledger is fed from the usage records of
+     koinon-gateway, idempotent on the gateway's request ID. Koinon pushes each key's limit (the minimum of the
+     remaining budgets of every level) to koinon-gateway in the State. At 100% Koinon parks the run and pushes
+     the exhausted limit, so koinon-gateway refuses the key's further requests with 429 `budget_exceeded`.
+   - **ADR 0041, the cut response and the spend report (amendment of 2026-10-28, RT1, items 2 and 4).** A
+     response that a cancel cuts short is charged the usage that koinon-gateway recorded before the cut, and
+     the provider's own figure replaces it when the provider can report one (the item for the RT1 amendment
+     of ADR 0056). The spend report (`GET /admin/v1/spend`) shows per model the estimated output tokens, a
+     gateway's own cost next to Koinon's over the requests that the gateway priced, and the flagged
+     requests. koinon-gateway sends no cost, so its gateway cost is always empty.
    - **ADR 0041, budgets without a window (amendment of 2026-10-28).** The ledger pushes only the 24-hour window
      (`ledger.Window`, `budget.DayWindow`). The budget counter of koinon-gateway also takes a limit with no
      window (only a new generation resets it), but the ledger does not push one. At midnight a windowed counter
      resets before the reconciler pushes the generation of the new day, so the gateway can grant the previous
      net amount again until the next pass, at most 30 seconds.
-   - **ADR 0041 decisions 2, 4 and 5, the feed and the stop.** The ledger is fed from the usage records of
-     koinon-gateway, idempotent on the gateway's request ID. Koinon pushes each key's limit (the minimum of the
-     remaining budgets of every level) to koinon-gateway in the State. At 100% Koinon parks the run and pushes
-     the exhausted limit, so koinon-gateway refuses the key's further requests with 429 `budget_exceeded`.
    - **ADR 0042 decision 1 and its diagram.** Ask-tier scopes reach the agent only as MCP tools through
      koinon-gateway (the item for ADR 0008).
    - **ADR 0042, a leak becomes an approval (amendment of 2026-10-31).** koinon-gateway runs the leak guard
@@ -318,6 +332,9 @@ installs that do not use Substrate. Two facts end that.
      through koinon-api (#1301). A call that does not match adds no approval.
    - **ADR 0044 decision 1, a gateway-held credential.** A gateway-held credential is a provider credential of
      koinon-gateway and never enters the sandbox (ADR 0114).
+   - **ADR 0048 decision 6, standalone mode and its budget store.** Retired: there is no standalone mode and no
+     budget database. Each copy of koinon-gateway counts spend against the pushed limits itself (the items for
+     ADR 0050).
    - **ADR 0048 decision 7, the ledger source.** The ledger (ADR 0041) reads the usage record of each request
      (key, agent, request, tokens) that koinon-gateway exports (`usagewire`). It prices the record with Koinon's
      prices (ADR 0056) and keeps its own totals. It reads no gateway access log and no gateway counter.
@@ -326,18 +343,24 @@ installs that do not use Substrate. Two facts end that.
      grant binds) runs in Koinon's tool server (`internal/githubtools`). A denial reaches the agent as an
      ordinary tool error. There is no CEL `mcpAuthorization`, no ExtMCP processor and no OpenShell MCP endpoint
      allowlist.
-   - **ADR 0048 decision 6, standalone mode and its budget store.** Retired: there is no standalone mode and no
-     budget database. Each copy of koinon-gateway counts spend against the pushed limits itself (the items for
-     ADR 0050).
    - **ADR 0049, the small call on ledger ingestion.** koinon-gateway exports its usage records as OTLP logs to
      the `/v1/logs` receiver of koinon-api. Each copy sends the token of its own pod (the amendment of
      2026-12-02 of this ADR, below).
    - **ADR 0049, the two gateway modes and the limit push (decision, and the amendments of 2026-10-25 and
      2026-10-28).** Retired with the modes (the item for ADR 0058): one koinon-gateway, configured by the State
      stream. The per-agent limit is pushed to koinon-gateway. The pin of the old driver is gone.
+   - **ADR 0050 decision 1, transport.** koinon-gateway exports its usage records over OTLP/HTTP (protobuf) to
+     `/v1/logs` on koinon-api's internal OTLP listener (`--otlp-addr`, default `:4318`). The NetworkPolicy admits
+     only the gateway pods, and each pod sends its own token (the amendment of 2026-12-02 below).
    - **ADR 0050 decision 2, attribution.** The usage record of koinon-gateway carries `koinon.key`,
      `koinon.agent` and `koinon.request` (`usagewire`). The ledger maps each record to the agent and to its
      latest overlapping run, or to none.
+   - **ADR 0050 decisions 4, 6 and 7, unpriced models and the day window.** koinon-gateway serves only priced
+     models (it skips a model without a price when it applies a config, `internal/modelgateway/gateway.go`)
+     and answers 404 `model_not_found` for any other. The usage record carries no cost of the gateway, so no
+     gateway cost stands in for a missing Koinon price. The window is the UTC day (`budget.DayWindow`). When
+     an entry brings an agent to its limit, the ledger cancels the run with reason `spend_limit`;
+     koinon-gateway has already refused the key's next request with 429 `budget_exceeded`.
    - **ADR 0050, gateway budget amounts (amendment of 2026-10-29, items 1 and 2).** A budget limit is an exact
      USD decimal, rounded down to 9 fraction digits (`gateway.USDLimit`, `gateway.BudgetFractionDigits`), so
      Koinon never hands out more than the remainder. The reconciler publishes no key and no limit for an agent
@@ -347,13 +370,6 @@ installs that do not use Substrate. Two facts end that.
    - **ADR 0050, a refused gateway reload (amendment of 2026-10-29, items 3 to 6).** Retired: there is no config
      file and no reload. A copy that cannot apply a State revision does not ack it, and the failure shows in its
      log and in `koinon_gateway_state_revisions_applied_total{result="failed"}` (decision 6).
-   - **ADR 0050 decision 1, transport.** koinon-gateway exports its usage records over OTLP/HTTP (protobuf) to
-     `/v1/logs` on koinon-api's internal OTLP listener (`--otlp-addr`, default `:4318`). The NetworkPolicy admits
-     only the gateway pods, and each pod sends its own token (the amendment of 2026-12-02 below).
-   - **ADR 0050 decisions 4, 6 and 7, unpriced models and the day window.** koinon-gateway serves only priced
-     models (`ModelState.Unpriced`) and answers 404 for any other. The window is the UTC day
-     (`budget.DayWindow`). When an entry brings an agent to its limit, the ledger cancels the run with reason
-     `spend_limit`; koinon-gateway has already refused the key's next request with 429 `budget_exceeded`.
    - **ADR 0050, the OTLP bearer token (amendment of 2026-10-30).** Retired by the amendment of 2026-12-02 below:
      the shared token is gone, and each gateway pod sends the token of its own pod.
    - **ADR 0052 decision 4, readiness.** Koinon's MCP server publishes the prompt `koinon-ready`, and
@@ -369,6 +385,31 @@ installs that do not use Substrate. Two facts end that.
    - **ADR 0056 decision 4 of the amendment of 2026-10-23, org-scoped model names.** Agents ask for the plain
      model name. koinon-gateway resolves it in the org of the key and serves it only when the key's agent may use
      it (`resolve` in `internal/modelgateway`, `State.AllowedModels`). A client cannot choose another org.
+   - **ADR 0056, a response cut short (amendment of 2026-10-28, RT1).** koinon-gateway writes the usage
+     record of a request when the response ends, also when it is cut, with the usage that it read up to then.
+     It marks the record `Upstream` when the upstream cut the stream or ended it with an error event, and
+     `Canceled` when the client left (`internal/modelgateway/tap.go`; the amendment of 2026-11-30). The ledger
+     charges a cut response that usage, never `max_tokens`, estimates what is missing (the input from the
+     request bytes, the output by the amendment of 2026-11-12) and flags the entry. A streamed
+     Anthropic-format record is cut when it has an error or when the run that it is attributed to was
+     canceled at or before its time (`internal/ledger/ingest.go`). The provider's response ID comes from the
+     `x-generation-id` response header (`generationHeader` in `internal/modelgateway`), and the gateway
+     records no body. koinon-gateway sends no cost of its own, so only the provider's figure (the OpenRouter
+     settlement of item 3) replaces the recorded usage. Item 4 holds: the gateway records a request only when
+     it ends, so the reserve covers the only time in which a cost is not final.
+   - **ADR 0056, who answered (amendment of 2026-10-29, item 1).** koinon-gateway writes no usage record for a
+     request that it refuses itself (a bad or revoked key, a model that the key may not use, its own budget
+     429). It sets `koinon.upstream` (`usagewire.LogFieldUpstream`) on every record that it writes, false only
+     when it could not reach the provider (`transportError` in `internal/modelgateway`). The rules of items 2
+     and 3 hold as written.
+   - **ADR 0056, the output estimate of a cut response (amendment of 2026-11-12, item 1).** koinon-gateway
+     records the size of each response that it reads (`ResponseBytes`), so a cut response is estimated from
+     its measured size. The rule for an unknown size holds for a record without one: koinon-gateway sends
+     none when the upstream never answered.
+   - **ADR 0056, the documented limit of the amendment of 2026-11-30.** Retired: the previous gateway driver is
+     gone, and so are its expected failures in the gateway behaviour suite. Every case of the suite must pass
+     on koinon-gateway, which reads `output_tokens_details.thinking_tokens` and records a mid-stream error or
+     a cancel as a failure.
    - **ADR 0057 decision 6, discovery.** Discovery no longer depends on a gateway mode: there is one gateway.
      Koinon discovers the tools of a server with MCP `tools/list`. A platform admin offers discovered servers
      to orgs (v0.2).
@@ -410,6 +451,17 @@ installs that do not use Substrate. Two facts end that.
    - **ADR 0069 decision 3, the rendering of a model.** koinon-gateway serves one route for each org and model,
      in the format of the model. One rendering table (`gateway.RenderingOf`, `internal/gateway/formats.go`)
      gives, for each format, the request headers that the gateway sets and the body fields that it rewrites.
+   - **ADR 0069 decision 6 of the amendment of 2026-10-29, the cost of thinking.** Thinking tokens are billed
+     as output. koinon-gateway takes the reasoning part out of the output when the provider reports it
+     (`output_tokens_details.thinking_tokens` in Messages, `completion_tokens_details.reasoning_tokens` in chat
+     completions; `counts.merge` in `internal/modelgateway/tap.go`), and the ledger prices the disjoint
+     buckets: the reasoning part at the reasoning rate when the price names one, else at the output rate
+     (`pricing.Price`).
+   - **ADR 0069, the thinking split (amendment of 2026-10-31, decision 4, and the consequences of the
+     amendment of 2026-11-06).** koinon-gateway reads the thinking split of a Messages response (#1464), so
+     the ledger records the split of a Claude model, with `reasoning_known`, whenever Anthropic reports it. A
+     response that reports no split is recorded with the split unknown, and the trace exporter leaves
+     `gen_ai.usage.reasoning.output_tokens` out of its span.
    - **ADR 0070, 1-hour cache writes (amendment of 2026-10-28).** There is no gateway price catalog to render a
      rate into. A 1-hour write rate, when it lands, is a Koinon price that the ledger applies.
    - **ADR 0071, the skill scan's judge (not built).** The scan Job's NetworkPolicy admits koinon-gateway's model
@@ -418,14 +470,18 @@ installs that do not use Substrate. Two facts end that.
    - **ADR 0073, the delivery spike and the fallback.** Retired: the passport is delivered by koinon-gateway's
      MCP path (ADR 0097 section 8, #40), so no spike is needed. There is no fallback gateway, so no path sends
      the unsigned agent header to a server that an org registered.
+   - **ADR 0074 decision 5, the gateway's own cost.** koinon-gateway sends no cost of its own, and the usage
+     record has no cost attribute (`usagewire`). So a model-call span carries the ledger's cost
+     (`gen_ai.usage.cost`, `koinon.cost_usd`) and no `koinon.gateway_cost_usd`, which the router writes only
+     for a spend entry that has a gateway cost.
    - **ADR 0075, the egress rule.** Egress leaves only through the egress path of the execution layer
      (atenet-egress, ADR 0119) and koinon-gateway.
    - **ADR 0079, the platform pins.** The platform pins that cooldown covers are such as OpenShell, Agent Sandbox
      and CNPG; the old driver is no longer one.
    - **ADR 0081 decision 3, the run's spend limit at the gateway.** While a run with a spend limit is active, the
      key's pushed limit is the minimum of the remaining budgets, and koinon-gateway refuses the key's next
-     request once it is spent; the overshoot is at most one in-flight response per level. There are no gateway
-     modes. The request limit is not a key level: the ledger counts requests exactly.
+     request once it is spent; the overshoot is at most one in-flight response per concurrent call
+     (`ledger.AgentLimit`). There are no gateway modes. The request limit is not a key level: the ledger counts requests exactly.
    - **ADR 0084 decisions 1 and 10, and the timeout (amendment of 2026-11-03).** The guard runs in
      koinon-gateway's process (`internal/mcpguard`, with its own database login) and sees every MCP message. When
      the guard cannot decide (not loaded, an error, the 5 s backstop), koinon-gateway refuses the MCP call and
@@ -442,31 +498,46 @@ installs that do not use Substrate. Two facts end that.
      model path and the MCP path. The seam stays (`internal/gateway`: `ModelGateway`, `ModelPathGateway`,
      `MCPGateway`), and koinon-gateway is its only driver. Step 2 (section 5) ships in v0.1, with no fallback
      driver, and so does the deletion of step 3. The improvements of step 3 come later (the item for section 6).
-   - **ADR 0097 section 4, the fence.** The gateway behaviour suite (`internal/gateway/gatewaytest`) runs against
-     koinon-gateway (`internal/mcpgateway`, `internal/modelgateway`). The leak guard sees every MCP message.
-     The fail-closed rule stays: when the reply of a `tools/call` whose declared result would set a leg never
-     reaches the guard (an error reply or a cut stream), the call sets both session legs.
-   - **ADR 0097 section 6, step 3.** The improvements stay planned for v0.3, on koinon-gateway: the call
-     reservation of the worst-case cost before each model call against every budget level, the budget totals
-     table, the circuit breaker and Koinon-only prices, with unpriced models refused by default. The design and
-     the exit criteria of section 6 apply. The deletion of agentgateway is done in v0.1 (decision 1).
-   - **ADR 0097 section 7, what retires.** The agentgateway drivers and their config rendering, the ExtMcp
-     hooks, Kubernetes mode, the agentgateway image and its chart values are deleted in v0.1. Shared mode is
-     never built. The provider key settle (`--provider-key-settle`) stays until the provider keys move to the
-     credential fetch.
-   - **ADR 0097 section 16, Kubernetes mode with Substrate.** Retired: `gateway.mode` and the agentgateway
-     drivers are gone (decision 1), so no install has a gateway that does not check the actor token.
    - **ADR 0097 section 2, items 1, 3 and 5.** No driver renders files or CRDs: koinon-gateway follows the State
      stream. The leak guard is a Go call inside koinon-gateway; there is no ExtMcp gRPC. The old driver's names
      are gone outside the ADRs (#1334).
    - **ADR 0097 section 3, the usage record.** koinon-gateway writes usage records directly. No driver maps a
      gateway log to them.
-   - **ADR 0097 section 5, the fallback.** Retired: there is no fallback driver (decision 1). The gates on the
+   - **ADR 0097 section 4, the fence.** The gateway behaviour suite (`internal/gateway/gatewaytest`) runs against
+     koinon-gateway (`internal/mcpgateway`, `internal/modelgateway`). The leak guard sees every MCP message.
+     The fail-closed rule stays: when the reply of a `tools/call` whose declared result would set a leg never
+     reaches the guard (an error reply or a cut stream), the call sets both session legs.
+   - **ADR 0097 section 5, the fallback.** Retired: there is no fallback driver (decision 1), so no path
+     sends the agent header to a server that an org registered, and the e2e checks that such a server sees
+     none (`test/e2e/mcp_test.go`). The gates on the
      driver in sections 12 (item 0) and 14 hold for the one gateway: every MCP path is koinon-gateway.
+   - **ADR 0097 section 5, the live check of an agent's tools.** koinon-api checks an agent's live MCP tools
+     through `--gateway-mcp-check-url`, which the chart sets to koinon-gateway's MCP URL, the URL that the
+     agents use (`KOINON_GATEWAY_MCP_CHECK_URL`).
+   - **ADR 0097 section 5, the key gate (record of 2026-11-25).** The reconciler stores the State revision on
+     its own path; a failed store is retried in the pass and is then a pass error. The sandbox work of an
+     active agent whose key koinon-gateway is to serve waits until every served copy acked the first revision
+     that held the key (`keyGate`, `internal/reconciler/mcpprobe.go`). The pass does not wait: it holds the
+     agent with a message, and the ack wakes the next pass (decisions 3 and 4). An agent that is not active,
+     an agent with no key and a key that the copies already acked never wait. When the list of live copies
+     cannot be read, a key issued since the start waits. With no live copy every such key waits (the note of
+     2026-12-02 in that record). After a restart only the keys that the reconciler issued since the start
+     wait.
+   - **ADR 0097 section 6, step 3.** The improvements stay planned for v0.3, on koinon-gateway: the call
+     reservation of the worst-case cost before each model call against every budget level, the budget totals
+     table, the circuit breaker and Koinon-only prices, with unpriced models refused by default. The design and
+     the exit criteria of section 6 apply. The deletion of the previous gateway driver is done in v0.1 (decision 1).
+   - **ADR 0097 section 7, what retires.** The drivers of the previous gateway and their config rendering, the
+     ExtMcp hooks, Kubernetes mode, the image of the previous driver and its chart values are deleted in
+     v0.1. Shared mode is
+     never built. The provider key settle (`--provider-key-settle`) stays until the provider keys move to the
+     credential fetch.
    - **ADR 0097 section 9, no response bodies recorded.** koinon-gateway parses usage from the stream as it
      passes and records no body.
    - **ADR 0097 section 10, gateways a platform already runs.** The rule holds as written. A product named there
      is one that a platform may run, behind koinon-gateway, not a driver of Koinon.
+   - **ADR 0097 section 16, Kubernetes mode with Substrate.** Retired: `gateway.mode` and the drivers of the
+     previous gateway are gone (decision 1), so no install has a gateway that does not check the actor token.
    - **ADR 0107, the held gateway (amendment of 2026-11-11) and the running sandboxes.** The held render is
      checked by `hack/chart-check.d/99-restore-hold.sh` and the drill. The model calls of sandboxes that still
      run go through koinon-gateway, not koinon-api, so stop them first.
@@ -477,11 +548,12 @@ installs that do not use Substrate. Two facts end that.
 
 - The wait for a new agent key is the ack of the live copies, not a ConfigMap reload. The target is about 15 s from task
   create to the first model request. The kind e2e phase table below is the measure: it does not reach the target yet.
-- One gateway to run, patch and monitor. The agentgateway image, its proxy chart and its test image mirror leave
-  the supply chain.
+- One gateway to run, patch and monitor. The image of the previous driver, its proxy chart and its test image
+  mirror leave the supply chain.
 - With no live koinon-gateway copy, nothing is served. Work that needs a key (sandbox work, forge credentials, MCP
   probes) waits until a copy is live and acks (#1610). The status of a provider shows "saved" until a copy acks.
-- Installs that used `gateway.mode=kubernetes` or the agentgateway drivers must move to the defaults. The values
+- Installs that used `gateway.mode=kubernetes` or the drivers of the previous gateway must move to the
+  defaults. The values
   schema names the removed key.
 - Sealing MCP credentials to the gateway key (envelope v2) is the only behaviour: `KOINON_GATEWAY_MCP_SEAL_V2` and
   `gateway.mcpSealed` are removed; only the format gate (`--compat-expect`) holds v1 during a rolling upgrade.
@@ -517,7 +589,7 @@ revision in each koinon-gateway copy, and the settle of a new key file as a phas
 
 The quickstart e2e on kind (gVisor class), read from the database after the run. Times are from task create.
 Before: the lab median from task create to the first model request was 145 s, of which about 140 s was the
-agentgateway ConfigMap reload.
+ConfigMap reload of the previous driver.
 
 | Phase | First agent, fresh install (step 4) | New agent, warm install (step 6d) |
 | --- | --- | --- |

@@ -115,7 +115,7 @@ flowchart LR
   n0129["0129: Agent environment requests and network patterns"]
   n0130["0130: The external actor kind: people without a Koinon account on the task timeline"]
   n0131["0131: Sealed columns are declared by their owner"]
-  n0132["0132: Remove agentgateway in v0.1"]
+  n0132["0132: Remove the previous gateway driver in v0.1"]
   n0133["0133: Work items and board rules"]
   n0134["0134: Retire work claims"]
   n0135["0135: GitHub workflow pull requests merge through the queue"]

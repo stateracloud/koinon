@@ -3891,7 +3891,7 @@
   {
     "number": "0132",
     "file": "0132-remove-agentgateway.md",
-    "title": "Remove agentgateway in v0.1",
+    "title": "Remove the previous gateway driver in v0.1",
     "status": "proposed",
     "date": "2026-12-01",
     "area": "models-spend",
