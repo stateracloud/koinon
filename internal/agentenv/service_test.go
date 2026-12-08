@@ -117,7 +117,7 @@ var _ = Describe("the environment service", Ordered, func() {
 		Expect(active(ctx).Patterns).To(BeEmpty())
 	})
 
-	It("lets an operator save hosts when the install has no egress listener: they stay stored and open nothing", func(ctx SpecContext) {
+	It("lets an operator save hosts when the install has no egress listener: they stay stored", func(ctx SpecContext) {
 		ceiling.NoEgressListener = true
 		_, err := svc.SetOperator(ctx, agent, agentenv.Desired{Level: agentenv.LevelCustom, Hosts: []string{"docs.example.net"}}, user)
 		Expect(err).NotTo(HaveOccurred())
