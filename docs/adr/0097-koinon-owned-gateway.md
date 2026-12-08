@@ -9,7 +9,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 # 0097. A Koinon-owned gateway, in three steps
 
 - Status: Accepted (2026-11-06)
-- Amended by: [0132](0132-remove-agentgateway.md) (step 3 in v0.1: agentgateway deleted; decision 6 replaces
+- Amended by: [0132](0132-remove-agentgateway.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
 - Area: models-spend
