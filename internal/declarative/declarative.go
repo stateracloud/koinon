@@ -455,7 +455,8 @@ func (e *invalidError) Unwrap() error { return e.err }
 func isUserError(err error) bool {
 	var inv *catalog.InvalidError
 	return errors.As(err, &inv) || errors.Is(err, catalog.ErrConflict) ||
-		errors.Is(err, catalog.ErrNoKeys) || errors.Is(err, connections.ErrNoKeyring)
+		errors.Is(err, catalog.ErrNoKeys) || errors.Is(err, connections.ErrNoKeyring) ||
+		errors.Is(err, mcpservers.ErrNoGatewayKey)
 }
 
 // syncLockKey is the Postgres advisory lock that serialises Sync across koinon-api replicas.
