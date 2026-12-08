@@ -128,8 +128,8 @@ var gatewayGrants = []string{
 	`GRANT SELECT, INSERT ON gateway_recipient_key_loads TO ` + GatewayRole,
 	`GRANT UPDATE (loaded_at) ON gateway_recipient_key_loads TO ` + GatewayRole,
 	// An earlier release reported the formats each pod reads to component_reports (migration 00102). The format
-	// gate that read the reports is deleted (ADR 0097, amendment 2026-12-08), so the gateway loses that grant. The
-	// table stays: migrations are expand-only (ADR 0085).
+	// gate that read the reports is deleted (ADR 0097, amendment 2026-12-08), so the gateway loses that grant, its
+	// column grants too. The table stays: the pods of that release still write it during a rollout.
 	`REVOKE ALL ON component_reports FROM ` + GatewayRole,
 }
 

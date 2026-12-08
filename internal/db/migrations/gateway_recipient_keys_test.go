@@ -170,6 +170,39 @@ var _ = Describe("gateway recipient keys", func() {
 			Expect(column(ctx, g, "mcp_servers", "credential", "SELECT")).To(BeFalse())
 		})
 
+		// An upgrade: the release before slice 5 granted the gateway its format reports (table and column grants).
+		// Each migrate of this release runs GrantGateway (and "migrate --grants-only" again), which takes them all
+		// away and keeps the guard's column grants on mcp_servers.
+		It("takes the format-report grants of an earlier release away on upgrade, and keeps the mcp_servers columns", func(ctx SpecContext) {
+			g := migrations.GatewayRole
+			for _, stmt := range []string{
+				`GRANT SELECT, INSERT ON component_reports TO ` + g,
+				`GRANT UPDATE (reads, reported_at) ON component_reports TO ` + g,
+			} {
+				_, err := db.ExecContext(ctx, stmt)
+				Expect(err).NotTo(HaveOccurred(), stmt)
+			}
+			Expect(table(ctx, g, "component_reports", "INSERT")).To(BeTrue(), "the earlier grant is in place")
+			for range 2 {
+				ok, err := migrations.GrantGateway(ctx, db)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(ok).To(BeTrue())
+			}
+			for _, priv := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
+				Expect(table(ctx, g, "component_reports", priv)).To(BeFalse(), priv)
+			}
+			for _, col := range []string{"reads", "reported_at"} {
+				Expect(column(ctx, g, "component_reports", col, "UPDATE")).To(BeFalse(), col)
+			}
+			var anyCol sql.NullBool
+			Expect(db.QueryRowContext(ctx, `SELECT has_any_column_privilege($1, 'component_reports', 'SELECT, INSERT, UPDATE, REFERENCES')`, g).Scan(&anyCol)).To(Succeed())
+			Expect(anyCol.Bool).To(BeFalse(), "no column privilege on component_reports is left")
+			for _, col := range migrations.GatewayMCPServerColumns {
+				Expect(column(ctx, g, "mcp_servers", col, "SELECT")).To(BeTrue(), col)
+			}
+			Expect(column(ctx, g, "mcp_servers", "credential", "SELECT")).To(BeFalse())
+		})
+
 		It("lets the key-admin insert a key and move its state, and read no credential", func(ctx SpecContext) {
 			k := migrations.GatewayKeyAdminRole
 			Expect(table(ctx, k, "gateway_recipient_keys", "INSERT")).To(BeTrue())
