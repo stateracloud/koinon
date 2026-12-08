@@ -12,7 +12,6 @@ internal/audit/anchor_test.go
 internal/cmd/koinonapi/audit_test.go
 internal/cmd/koinonapi/keyaudit_test.go
 internal/cmd/koinongateway/gateway_test.go
-internal/cmd/koinongateway/load_test.go
 internal/declarative/declarative_test.go
 internal/declarative/run_test.go
 internal/execution/substrate/behaviour_test.go

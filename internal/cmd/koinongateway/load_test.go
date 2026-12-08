@@ -27,6 +27,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
@@ -113,7 +114,7 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		results = append(results, res)
-		Eventually(done, 30*time.Second).Should(Receive(BeNil()), "run returns without an error")
+		Eventually(done, racescale.D(30*time.Second)).Should(Receive(BeNil()), "run returns without an error")
 		// The first failed call starts after the shutdown delay, not at the signal.
 		Expect(res.Errors).To(BeNumerically(">", 0), "the replica is gone at the end of the run")
 		Expect(res.FirstError).To(BeNumerically(">=", termAt+shutdownDelay-500*time.Millisecond))
@@ -140,7 +141,7 @@ func startReplica(cfg config) (term func(), done <-chan error) {
 	go func() { ch <- run(ctx, cfg); close(fin) }()
 	DeferCleanup(func() {
 		cancel()
-		Eventually(fin, 60*time.Second).Should(BeClosed(), "the replica stops before the next spec")
+		Eventually(fin, racescale.D(60*time.Second)).Should(BeClosed(), "the replica stops before the next spec")
 	})
 	Eventually(func() bool {
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+cfg.healthAddr+"/readyz", nil)
@@ -153,7 +154,7 @@ func startReplica(cfg config) (term func(), done <-chan error) {
 		}
 		_ = resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
-	}, 15*time.Second, 50*time.Millisecond).Should(BeTrue(), "the replica becomes ready")
+	}, racescale.D(15*time.Second), 50*time.Millisecond).Should(BeTrue(), "the replica becomes ready")
 	return cancel, ch
 }
 

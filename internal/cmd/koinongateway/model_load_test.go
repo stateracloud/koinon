@@ -29,6 +29,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/money"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // The price of the load model and the cost of one call: 1000 input tokens at $3 and 100 output tokens
@@ -204,7 +205,7 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 		})
 		Expect(err).NotTo(HaveOccurred())
 		results = append(results, res)
-		Eventually(done, 60*time.Second).Should(Receive(BeNil()), "run returns without an error")
+		Eventually(done, racescale.D(60*time.Second)).Should(Receive(BeNil()), "run returns without an error")
 		Expect(res.Errors).To(BeNumerically(">", 0), "the replica refuses calls at the end of the run")
 		// The drain starts at termAt+shutdownDelay. A call that started before it and failed was cut,
 		// or refused while the gateway still had to serve. 100 ms covers the start of a call on loopback.
@@ -262,7 +263,7 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 				total += served[i]
 				bound += keyBound
 				// The spend the ledger sees: one usage record per served call, each at the call's cost.
-				Eventually(func() int64 { n, _ := usage.count(c.keyID(i)); return n }, 15*time.Second, 100*time.Millisecond).
+				Eventually(func() int64 { n, _ := usage.count(c.keyID(i)); return n }, racescale.D(15*time.Second), 100*time.Millisecond).
 					Should(Equal(served[i]), "key %d: one usage record per served call", i)
 				_, odd := usage.count(c.keyID(i))
 				Expect(odd).To(BeZero(), "key %d: every record has the script's usage", i)
