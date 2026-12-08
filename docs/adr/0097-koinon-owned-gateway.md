@@ -9,7 +9,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 # 0097. A Koinon-owned gateway, in three steps
 
 - Status: Accepted (2026-11-06)
-- Amended by: [0132](0132-remove-agentgateway.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
 - Area: models-spend
@@ -453,7 +453,7 @@ since the start wait; the keys of the first stored revision count as served.
 
 Amendment (2026-12-02): the rule "with no live copy nothing waits" no longer holds. With no live koinon-gateway
 copy the key gate fails closed: nothing is served, and work that needs a key waits until a copy is live and acks.
-See [ADR 0132](0132-remove-agentgateway.md) and #1610.
+See [ADR 0132](0132-remove-previous-gateway-driver.md) and #1610.
 
 Record (2026-11-12, #279 slice 3; the choices below are decided): the stream is served and consumed,
 with no cut-over. `internal/gateway/stateserver` serves `GatewayStateService` on the internal listener

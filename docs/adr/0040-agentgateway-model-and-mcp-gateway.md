@@ -11,7 +11,7 @@ amends: ["0013", "0014", "0016"]
 - Date: 2026-10-21
 - Area: models-spend
 - Tags: gateway, models, mcp
-- Amended by: [0132](0132-remove-agentgateway.md) (this gateway driver removed in v0.1; decisions 1 to 6 restated); [0097](0097-koinon-owned-gateway.md) (supersedes in part decisions 1, 2 and 6; this gateway becomes the first driver, not the destination); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (this gateway driver removed in v0.1; decisions 1 to 6 restated); [0097](0097-koinon-owned-gateway.md) (supersedes in part decisions 1, 2 and 6; this gateway becomes the first driver, not the destination); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer)
 - Amends: ADR 0013 (model access), ADR 0014 (MCP and tools), ADR 0016 (harness and deployment)
 - Verification: the OpenShell spike is done, see [0048](0048-openshell-spike-results.md); the agentgateway spike (deployment mode, ExtMCP routing) was Pending (old issue 3)
 

@@ -8,7 +8,7 @@ amends: ["0005"]
 # 0067. The concierge: a setup and management assistant in koinon-api
 
 - Status: Accepted
-- Amended by: [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-26
 - Area: work-model
 - Tags: identity, approvals, audit, ui

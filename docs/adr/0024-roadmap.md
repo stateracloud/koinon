@@ -9,7 +9,7 @@ decides: design.md#24
 
 - Status: Accepted
 - Amended: 2026-10-26 (releases from old issue 146)
-- Amended by: [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-21
 - Area: product-scope
 - Tags: roadmap, release

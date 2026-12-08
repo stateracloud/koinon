@@ -3890,7 +3890,7 @@
   },
   {
     "number": "0132",
-    "file": "0132-remove-agentgateway.md",
+    "file": "0132-remove-previous-gateway-driver.md",
     "title": "Remove the previous gateway driver in v0.1",
     "status": "proposed",
     "date": "2026-12-01",
