@@ -133,6 +133,7 @@ func decode(req *collogspb.ExportLogsServiceRequest, onReject func(kind string))
 				e := gateway.UsageRecord{
 					RequestID:    stringValue(attrs[LogFieldRequest]),
 					KeyID:        stringValue(attrs[LogFieldKey]),
+					Run:          stringValue(attrs[LogFieldRun]),
 					Model:        model,
 					InputTokens:  in,
 					OutputTokens: out,

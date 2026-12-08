@@ -9,6 +9,9 @@ const (
 	LogFieldKey = "koinon.key"
 	// LogFieldAgent is the key's agent (AgentRef.String: "<org slug>/<agent>").
 	LogFieldAgent = "koinon.agent"
+	// LogFieldRun is the run of a per-run key (Key.Run, ADR 0073 decision 7), absent for a key with no
+	// run. The ledger attributes the record to that run.
+	LogFieldRun = "koinon.run"
 	// LogFieldRequest is a per-request UUID; the ledger is idempotent on it.
 	LogFieldRequest = "koinon.request"
 
