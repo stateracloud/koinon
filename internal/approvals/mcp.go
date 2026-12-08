@@ -99,7 +99,7 @@ func (s *Service) executeMCP(ctx context.Context, row store.ApprovalRequest) (ma
 	})
 	switch {
 	case err == nil:
-		// The call left the org: charge and count its bytes (lab run evidence, #926). Evidence, not a control: a
+		// The call left the org: charge and count its bytes (run evidence, #926). Evidence, not a control: a
 		// failed write is logged and the result is returned.
 		var recErr error
 		if s.onSent != nil {

@@ -3,7 +3,7 @@
 #
 # Scripted answer to one pending ask_user question (#967): sign in as an org member or above through /auth/login,
 # find the open question by its run and question ID, and answer it with text taken from the run plan. For the
-# real-model runs (the lab runs of #51, RT3 in docs/dev/real-model-tests.md) that need a question answered
+# real-model runs (RT3 in docs/dev/real-model-tests.md) that need a question answered
 # without a person at the inbox. The answer never comes from the model: the script sends the choice or text
 # the plan holds, and only to the one question it names.
 #

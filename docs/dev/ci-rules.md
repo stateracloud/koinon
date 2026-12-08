@@ -15,7 +15,7 @@ Do not use it when:
 
 - You work in another repository. The docs site (`stateracloud/koinon-docs`) has its own CI.
 - Another CI system runs the code. These rules name GitHub Actions, the GitHub merge queue and rulesets.
-- You work on the lab and its scripts. The lab is outside the repository and outside public CI.
+- You work on a maintainer's own test cluster and its scripts. Those are outside public CI.
 - You cut a release. That is `docs/dev/releasing.md`. Rules R8 and V1 here only say what a release needs.
 - You want to know how a job works today. That is `docs/dev/ci.md`. This guide holds the rules, that page
   holds the description. If they disagree on a rule, ADR 0111 wins, then this guide. Fix the other page.
@@ -85,7 +85,7 @@ Source: [Firecracker tests README](https://github.com/firecracker-microvm/firecr
 (three lanes: required, optional, periodic). The upgrade test is "from v0.3". Scope: general pattern. In force: now.
 
 **S5. MUST** write what public CI cannot prove next to the test, with the place that proves it. The VM tier
-(Kata) is proven on the lab only.
+(microVM, KVM) is proven on a test cluster only.
 Why: GitHub says nested virtualization on hosted runners is not officially supported, so a gate must not
 depend on it ([GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)).
 Check: review. Source: Firecracker README (as S4). Scope: general pattern. In force: now.
@@ -94,7 +94,7 @@ Check: review. Source: Firecracker README (as S4). Scope: general pattern. In fo
 
 Put a new check in the earliest row that fits. "yes" runs and blocks, "adv" runs and never blocks, "-" does not run.
 
-| Kind of check | Example here | Pull request | Merge queue | Push to main | Nightly | Release | Lab | Time limit | Blocks merge |
+| Kind of check | Example here | Pull request | Merge queue | Push to main | Nightly | Release | Test cluster | Time limit | Blocks merge |
 |---|---|---|---|---|---|---|---|---|---|
 | Static and lint | `quick checks`, `lint-shell`, `scripts`, `go-lint`, `web-lint` | yes | yes | yes, unless the queue tested the tree | - | - | - | minutes | yes |
 | Unit | `go-test` (no container), `opencode plugin` (tsc, node --test) | yes | yes | as above | - | - | - | minutes | yes (`go`) |
@@ -111,7 +111,7 @@ Put a new check in the earliest row that fits. "yes" runs and blocks, "adv" runs
 | govulncheck | `go-vuln` (part of `go`, only if `go.mod` or `go.sum` changed), nightly `govulncheck.yml` | yes, if `go.mod` or `go.sum` changed | yes, same rule | nightly | yes | - | - | minutes | yes (`go`) |
 | Restore drill | `drill` job (ADR 0109) | - | - | - | yes | every tag (rc and final) | optional, informing (your own cluster) | about 30 min | no (a release check) |
 | Upgrade from last release | planned, #83, #519 | - | - | - | from v0.3 | from v0.3 | - | long | from v0.3 |
-| VM tier (Kata) | lab only | - | - | - | - | - | yes | n/a | no |
+| VM tier (microVM, KVM) | test cluster only | - | - | - | - | - | yes | n/a | no |
 | Real model | `docs/dev/real-model-tests.md` | outside CI | outside CI | outside CI | outside CI | outside CI | by hand | n/a | no |
 | Gateway load | `docs/dev/load-tests.md` (`make load-gateway`) | outside CI | outside CI | outside CI | outside CI | outside CI | by hand, in the cloud | n/a | no |
 

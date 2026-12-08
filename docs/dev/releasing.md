@@ -231,7 +231,7 @@ keep their upstream tag). A cluster that cannot build images mirrors them by dig
 signing of the release images). These are **test images, not product images**: the chart does not reference
 them, nothing installs them in production, and they carry no support promise. A signature says only that this
 workflow pushed the digest at that commit. A new GHCR package starts private: after the first rc, make each
-public in its package settings if the lab pulls anonymously (as under [Make the packages public](#make-the-packages-public)).
+public in its package settings if a test cluster pulls anonymously (as under [Make the packages public](#make-the-packages-public)).
 
 Adding an image needs no package setup: the first push creates the package. GHCR links a new package to the
 repository (which is what gives the workflow's `GITHUB_TOKEN` write access) asynchronously, so the first

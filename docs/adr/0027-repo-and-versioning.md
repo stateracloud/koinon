@@ -7,7 +7,7 @@ decides: design.md#27
 ---
 # 0027. Monorepo, one version, supply-chain hygiene
 
-- Status: Accepted; amended 2026-10-25 (below)
+- Status: Accepted; amended 2026-10-25 (below); the retention sentence of the amendment of 2026-11-05 superseded in part by [0138](0138-ghcr-retention-rule.md)
 - Date: 2026-10-21
 - Area: engineering-process
 - Tags: release, dependencies, registry, helm-chart, api
@@ -84,6 +84,7 @@ SBOMs.
   toolchain images are `koinon/e2e-toolchain` and `koinon/e2e-toolchain-web`. Where a workflow can,
   the prefix comes from `github.repository`; elsewhere it is the chart's `image.registry` default.
   The old packages (`koinon-api`, `flavor-opencode` and the rest) are neither deleted nor changed.
+  _(Changed by [0138](0138-ghcr-retention-rule.md): this retention sentence no longer holds; the retention rule of ADR 0138 decides which package versions are deleted.)_
   _(Changed: the packages are made public; see the amendment of 2026-11-12 below.)_ The spike probe image is no longer built.
 
 ## Amendment (#854, 2026-11-12): the packages are public

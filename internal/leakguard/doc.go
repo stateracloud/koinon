@@ -61,11 +61,11 @@
 //     runs of 26 to 31 symbols decode, and a few read as text with noise), 0.41 s for 128
 //     arguments of 8 KiB of base64 of UTF-8 Russian, 0.40 s for two halves of base64 of base64,
 //     0.32 s for 128 arguments of 8 KiB of UTF-16 prose, 0.30 s of 3 KiB of UTF-16 Russian, 0.28 s of UTF-16 Chinese, 0.25 s of 100 arguments of random bytes, and
-//     a few ms for 100 short arguments. The one measurement on a loaded node, a lab Linux node
+//     a few ms for 100 short arguments. The one measurement on a loaded node, a Linux test node
 //     of 3 CPUs shared with other test packages, is 2.1 times a laptop's (128 arguments of base64
 //     of UTF-8 Russian took 1.03 s there before the changes of the eighth round, 0.5 s here;
 //     0.29 s here after the ninth, 0.41 s after the tenth, which reads text with invalid bytes
-//     of many kinds in it, see below), so the slowest shapes take about 1.2 s there, and a lab node under parallel load took 1.0 to 1.1 s for the same shapes (2.8 s for the one-core smoke spec): the time a node takes is no property of the call. The texts
+//     of many kinds in it, see below), so the slowest shapes take about 1.2 s there, and a test node under parallel load took 1.0 to 1.1 s for the same shapes (2.8 s for the one-core smoke spec): the time a node takes is no property of the call. The texts
 //     of a call are decoded by up to 8 workers and the decoders of a text over 128 KiB run side
 //     by side, as a speed-up only: a pod with a small CPU limit gets no benefit.
 //
@@ -187,7 +187,7 @@
 //
 // The work budget decides; the clock does not. MaxWorkBytes (32 MiB) is the same on every machine:
 // a call that blows up decoding (deep nesting, a variant explosion, many long arguments)
-// reaches it with the same verdict on a laptop, a lab node under load and a pod with a small CPU
+// reaches it with the same verdict on a laptop, a test node under load and a pod with a small CPU
 // limit. The benign shapes measured (up to 1 MiB of
 // arguments in the slowest encodings) are charged 0.5 to 15 MB, under half of the budget, and
 // the specs assert both that and a cap per shape. MaxDuration (5 s) is a safety net for a stuck

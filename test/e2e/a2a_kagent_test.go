@@ -13,7 +13,7 @@ import (
 // The exchange of one task between the Koinon outbound client and the Koinon edge, with
 // input-required, runs without a cluster in internal/a2aout (loop_test.go). The state mapping is in
 // internal/a2aedge (state_test.go). The specs below need a real kagent agent, so they need kind. They
-// skip unless the lab gives them these (not a required CI job):
+// skip unless the operator gives them these (not a required CI job):
 //
 //	KOINON_E2E_A2A_URL    base URL of the Koinon edge, e.g. https://koinon.example/a2a/v1
 //	KOINON_E2E_KAGENT_URL base URL of the A2A endpoint of a kagent agent

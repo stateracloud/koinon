@@ -3,7 +3,7 @@
 #
 # The local gate command (koinon#321): runs the CI gates a change touches and blocks until it has a
 # verdict. Replaces an agent that polls test logs. Needs only Docker (and kind for the e2e, which is
-# not run here); no lab and no external-run status.
+# not run here); no test cluster and no external-run status.
 #
 #   hack/lane-gates.sh [<base>]     base defaults to origin/main
 #   hack/lane-gates.sh --start [<base>]

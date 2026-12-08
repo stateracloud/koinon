@@ -2,10 +2,10 @@
 
 package e2e_test
 
-// The run-1 story suite (issue 992, test plan W8a). Run 1 of the lab drives stories through the
+// The run-1 story suite (issue 992, test plan W8a). Run 1 drives stories through the
 // generated Connect clients against a real install: an agent from a template, an MCP tool in the ask
 // tier, a task created by another user with a question the creator answers, a run canceled mid-turn and
-// resumed, and the trace and org settings. A wrong RPC or field found on the lab cost a lab run each
+// resumed, and the trace and org settings. A wrong RPC or field found on a test cluster cost a run each
 // time. This suite drives the same calls on kind with the fake model, so it is a compile error or a red
 // night instead.
 //

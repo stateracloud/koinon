@@ -3,8 +3,7 @@
 # The web variant of the kind e2e toolchain (old issue 358): the toolchain image (Dockerfile here, passed in as
 # BASE by digest) plus Node, pnpm and Playwright's Chromium with its system packages, so
 # `SUITE=web test/e2e/run.sh` (no Substrate leg yet, #TBD) will need neither the Playwright CDN nor apt at run
-# time; only the npm registry for `pnpm install`. Published to ghcr.io/stateracloud/koinon/e2e-toolchain-web
-# by .github/workflows/e2e-toolchain.yml.
+# time; only the npm registry for `pnpm install`. No workflow publishes it: build it locally.
 #
 # Keep the versions in step with the repository: NODE_VERSION's major with actions/setup-node in
 # ci.yml, PNPM_VERSION with web/package.json's packageManager, PLAYWRIGHT_VERSION with its

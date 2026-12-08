@@ -85,13 +85,13 @@ type Topology struct {
 	Source  Install `yaml:"source" json:"source"`
 	Target  Install `yaml:"target" json:"target"`
 	// NamespaceHook is a manifest file the operator supplies (a path relative to the repository root, or
-	// absolute; a lab keeps it outside the repository). After the drill creates each of its namespaces it
+	// absolute; an operator keeps it outside the repository). After the drill creates each of its namespaces it
 	// applies the file there with `kubectl apply -n <namespace>`, so the operator can add the access objects the
 	// topology needs (for example ExternalSecrets that bring a credential in). The repository carries the
-	// mechanism only: no lab endpoint or store is named in it. Objects in the file must not name a namespace
+	// mechanism only: no private endpoint or store is named in it. Objects in the file must not name a namespace
 	// of their own (kubectl refuses a mismatch). The namespace goes away with the objects at the end of the run.
 	NamespaceHook string `yaml:"namespaceHook,omitempty" json:"namespaceHook,omitempty"`
-	// NamespaceLabels are added to every namespace the drill creates, before the hook is applied (a lab
+	// NamespaceLabels are added to every namespace the drill creates, before the hook is applied (an operator
 	// selects namespaces by them, for example to let a secret store serve them).
 	NamespaceLabels map[string]string `yaml:"namespaceLabels,omitempty" json:"namespaceLabels,omitempty"`
 	// FakesNamespace holds the drill's fake model server, fake MCP server, OIDC provider and object store.
@@ -107,7 +107,7 @@ type Topology struct {
 	// ObjectStoreImage is the S3 server for home checkpoints (phase 2), pinned by digest: SeaweedFS, Apache-2.0.
 	ObjectStoreImage string `yaml:"objectStoreImage" json:"objectStoreImage"`
 	// FakeIdPImage is the drill's OIDC provider, Dex (Apache-2.0), pinned by digest. It is the upstream image, not
-	// one the release builds: kind pulls it from ghcr.io, and a lab mirrors it by that digest.
+	// one the release builds: kind pulls it from ghcr.io, and an air-gapped install can copy it by that digest.
 	FakeIdPImage string `yaml:"fakeIdpImage" json:"fakeIdpImage"`
 	// Registry is the image registry of this topology (empty on kind: images are loaded into the node).
 	Registry string `yaml:"registry,omitempty" json:"registry,omitempty"`

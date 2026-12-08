@@ -3,7 +3,7 @@
 #
 # Scripted approver (#927): sign in as an org admin or owner through /auth/login, find the pending approval for
 # a repository, read it (GetApproval) and approve it with the hash it shows (Approve with args_sha256). For the
-# runs that need a pull request approved without a person at the web UI (the lab runs of #51 and #74), and for
+# runs that need a pull request approved without a person at the web UI (the real-model runs in docs/dev/real-model-tests.md), and for
 # any script that stands in for the approver. Approve accepts only admins and owners (ADR 0049).
 #
 # Usage: hack/approve-pr.sh <base-url> <cookie-jar> <org-id> <repo>

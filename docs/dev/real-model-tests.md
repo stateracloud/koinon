@@ -27,7 +27,7 @@ and anything that surprised you. Report problems as issues with the run's ID.
 ## Before you start
 
 1. A cluster you may break: `make dev-kind-up` (runc, one node) is enough for all three stories.
-   For the isolation tiers that need a VM runtime (Kata), use a cluster that has one and a remote
+   For the `vm` tier (a microVM per sandbox), use a cluster whose nodes have KVM and a remote
    Tilt profile or a release install ([loop.md](loop.md#remote-cluster)).
 2. Koinon installed on it: `make dev` (Tilt) or `helm install` of the chart.
 3. A model provider with a key you own and a budget you are willing to spend. Pick a model that

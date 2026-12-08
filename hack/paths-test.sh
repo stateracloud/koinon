@@ -149,7 +149,7 @@ example "documentation" "" 1 docs/design.md
 example "a change detection test" "scripts shell" 1 hack/changes-e2e-test.sh
 example "the Go change detection runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 1 hack/cmd/changes/e2edecide.go
 example "the rules reader runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 1 hack/internal/pathrules/pathrules.go
-example "another hack Go tool" "go scripts tidy" 1 hack/cmd/relayclass/classify.go
+example "another hack Go tool" "go scripts tidy" 1 hack/cmd/dashboardmetrics/main.go
 if [[ -s $tmp/differ ]]; then while IFS= read -r l; do bad "$l"; done <"$tmp/differ"; else ok; fi
 
 # The `vuln` rule itself (`everything` turns every job on for go.mod and go.sum, so the changes-level tests
