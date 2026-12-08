@@ -28,6 +28,10 @@ key of the external Secret (postgres.external.keys.mcpgateway) as the URL file.
 {{- if lt $drain 240 }}
 {{- fail "gateway.mcp.koinon.drainTimeoutSeconds must be at least 240, twice the call timeout of koinon-gateway (an approval wait and an upstream call): a shorter drain cuts a tool call in flight at each rollout" }}
 {{- end }}
+{{- /* One org's cap cannot be more than the pod's: koinon-gateway refuses it and does not start (issue 1359). */ -}}
+{{- if gt (int $m.maxCallsPerOrg) (int $m.maxCalls) }}
+{{- fail "gateway.mcp.koinon.maxCallsPerOrg must not be more than gateway.mcp.koinon.maxCalls: one org could take every slot of the pod" }}
+{{- end }}
 {{- $dbDir := include "koinon.mcpGatewayDBURLDir" . }}
 {{- $mcpKeysDir := include "koinon.gatewayMCPKeysDir" . }}
 {{- $gwKey := include "koinon.gwKey" . }}
@@ -140,6 +144,8 @@ spec:
             - --database-url-file={{ $dbDir }}/url
             - --shutdown-delay={{ $delay }}s
             - --drain-timeout={{ $drain }}s
+            - --max-calls-per-org={{ int $m.maxCallsPerOrg }}
+            - --max-calls={{ int $m.maxCalls }}
             {{- if $gwKey }}
             - --recipient-key-dir={{ include "koinon.gwKeyDir" . }}
             {{- end }}

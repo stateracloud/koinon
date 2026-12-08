@@ -1222,9 +1222,39 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
   out of memory. The gateway wraps each upstream client: a reply of type `application/json` may carry at most
   `Options.MaxResponseBytes` (default 4 MiB, `DefaultMaxResponseBytes`) in total, and one SSE event is bounded
   by the same value. A reply over the bound fails its call and logs one warning with the target name and the
-  limit. The log line has no argument and no result. The bound is per reply, not per pod: the gateway has no
-  cap on concurrent calls or on bytes in flight yet, so many large replies at once can still exceed the pod
-  limit. A per-org concurrency cap or a budget of bytes in flight is open work.
+  limit. The log line has no argument and no result. The bound is per reply, not per pod; the next rule bounds
+  the pod.
+- **A cap on tool calls in flight, per org and per pod (amendment 2026-12-08, #1359).** Each koinon-gateway copy
+  counts the tool calls that it runs. One org (the org of the calling agent) may run at most
+  `Options.MaxCallsPerOrg` calls at the same time (default 8, `DefaultMaxCallsPerOrg`), and all orgs together
+  at most `Options.MaxCalls` (default 32, `DefaultMaxCalls`). The flags are `--max-calls-per-org` and
+  `--max-calls`, and the chart values are `gateway.mcp.koinon.maxCallsPerOrg` and `maxCalls`. Each value is at
+  least 1, and the org cap is not more than the pod cap; the process and the chart refuse other values. A call
+  holds its slot while the gateway reads the upstream reply, decodes it and scrubs it, up to the end of the
+  gateway's own scrub of the result. So the pod cap bounds the replies that are read and processed at the same
+  time: 32 raw replies are at most 32 × 4 MiB = 128 MiB, and their decoded and scrubbed copies add to that.
+  The Go soft memory limit is 80% of the container limit (`internal/memlimit`, from
+  `KOINON_MEMORY_LIMIT_BYTES`). Nobody measured the peak heap at the default cap; the gateway load tests
+  (#280) measure it. The org cap is a quarter of the pod cap, so at least four orgs at their cap fit, and one
+  org at its cap does not block another org.
+  - _Why a cap on calls and not a budget of bytes._ The size of a reply is known only while the gateway reads
+    it. A byte budget must then either reserve the full reply bound for each call, which is a call cap in
+    other units, or fail a call in the middle of its reply. A call that fails after the server ran it can
+    lose the result of a write, and a call is never retried. A call cap refuses the call before any message
+    goes upstream, so a refused call ran nothing.
+  - _Why refuse at once and not wait._ A call over a cap gets a tool error at once (`IsError`), with a reason
+    that says which cap is full and that the call did not run. The agent can try again. A wait would hold the
+    agent's request, its connection and its memory in the gateway, it would hide the overload, and it would
+    use part of the call timeout. Envoy's circuit breakers also refuse an overflow at once (HTTP 503) and do
+    not queue past their limit.
+  - _Where the slot is taken._ After the grant checks and the guard's call check, and before the upstream call
+    or the built-in. `callTool` hands the release to the `tools/call` handler, which runs it after its scrub of
+    the result. A call that waits for a person's approval holds no slot, so approval waits cannot fill a
+    cap. Under overload, an approved call can still be refused; the agent sends it again.
+  - _Record._ The audit row has the outcome `refused_busy` (migration 00130). The counter
+    `koinon_gateway_mcp_calls_refused_busy_total{scope="org"|"pod"}` counts refusals, and the gauge
+    `koinon_gateway_mcp_calls_in_flight` shows the calls in flight. No metric has an org label (ADR 0023). The
+    caps are per copy: with 2 replicas, an org can run twice its cap in the cluster.
 - **v0.1 sends no progress notifications, so a call has one time limit.** The gateway answers each request with
   one JSON reply (`JSONResponse`). It sends nothing while the upstream call runs, and a tool call that runs
   longer than the call timeout (2 minutes) fails. A client that resets its timeout on progress gets no help

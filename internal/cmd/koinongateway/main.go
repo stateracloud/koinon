@@ -115,6 +115,11 @@ type config struct {
 	// (a held reconciler publishes none) and refuses every call on the MCP and model paths and every egress request.
 	restoreHold bool
 
+	// maxCallsPerOrg and maxCalls cap the tool calls in flight of this copy: per org, and all orgs together
+	// (issue 1359). A call over a cap is refused at once.
+	maxCallsPerOrg int
+	maxCalls       int
+
 	drain time.Duration
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
@@ -155,6 +160,10 @@ func (c *config) flags(fs *pflag.FlagSet) {
 		"internal hosts (names, IPs or CIDRs, optionally with a port) that the egress routes may reach although they are internal")
 	fs.DurationVar(&c.shutdownDelay, "shutdown-delay", 5*time.Second,
 		"on SIGTERM /readyz turns 503 at once and the gateway keeps serving for this long, so the Service and clients stop sending requests to it; then it drains")
+	fs.IntVar(&c.maxCallsPerOrg, "max-calls-per-org", mcpgateway.DefaultMaxCallsPerOrg,
+		"the most MCP tool calls of one org that this copy runs at the same time; a call over it is refused at once, before it reaches the MCP server")
+	fs.IntVar(&c.maxCalls, "max-calls", mcpgateway.DefaultMaxCalls,
+		"the most MCP tool calls of all orgs that this copy runs at the same time; a call holds its slot while it reads (at most 4 MiB), decodes and scrubs its reply")
 	fs.DurationVar(&c.drain, "drain-timeout", defaultDrain,
 		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice)")
 }
@@ -201,6 +210,12 @@ func (c *config) validate() error {
 	}
 	if c.drain <= 0 {
 		return errors.New("--drain-timeout must be positive")
+	}
+	if c.maxCallsPerOrg < 1 || c.maxCalls < 1 {
+		return errors.New("--max-calls-per-org and --max-calls must be at least 1: the gateway has no unbounded mode")
+	}
+	if c.maxCallsPerOrg > c.maxCalls {
+		return fmt.Errorf("--max-calls-per-org (%d) must not be more than --max-calls (%d): one org could then take every slot", c.maxCallsPerOrg, c.maxCalls)
 	}
 	// A tool call is never retried. It may wait up to the call timeout for a person's approval and then run
 	// upstream for up to the call timeout. A shorter drain cuts a call that is still running when a rollout
@@ -299,6 +314,9 @@ func run(ctx context.Context, cfg config) error {
 		Audit:   logAudit{log: log},
 		Logger:  log,
 		Scrub:   credScrub,
+		// The caps on calls in flight (issue 1359); validate checked them.
+		MaxCallsPerOrg: cfg.maxCallsPerOrg,
+		MaxCalls:       cfg.maxCalls,
 	}
 	if sub != nil && cfg.mcpPath {
 		if gopts.Actors, err = sub.identifier(actortoken.AudienceMCP); err != nil {
