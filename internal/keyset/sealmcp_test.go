@@ -4,9 +4,7 @@ package keyset_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
-	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -21,6 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
@@ -70,13 +69,13 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 	}
 	seed := func(ctx SpecContext, org, user pgtype.UUID) pgtype.UUID {
 		GinkgoHelper()
-		svc := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver})
-		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{
-			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp", CredentialPrefix: "Bearer ", CredentialValue: plaintext,
-		})
+		svc := mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver})
+		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp"})
 		Expect(err).NotTo(HaveOccurred())
 		var id pgtype.UUID
 		Expect(id.Scan(s.ID)).To(Succeed())
+		// No writer makes v1 now: the row holds the value an earlier release stored.
+		mcpserverstest.StoreV1(ctx, pool, ring, org, id, plaintext)
 		return id
 	}
 	formats := func(ctx SpecContext) (v1, v2 int) {
@@ -134,35 +133,13 @@ var _ = Describe("koinon-api keys seal-mcp", func() {
 		Expect(out.String()).NotTo(ContainSubstring(plaintext))
 	})
 
-	It("moves back with --to-v1 only where the identity holds the gateway key", func(ctx SpecContext) {
-		activate(ctx)
-		org, user, _ := pgtest.NewOrg(ctx, pool)
-		id := seed(ctx, org, user)
-		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{})).To(Succeed())
-		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{ToV1: true})).To(MatchError(keyset.ErrToV1Unavailable))
-
-		tool.GatewayKeyring = func(ctx context.Context) (*secretstore.RecipientKeyring, error) {
-			return secretstore.NewRecipientKeyring(gk), nil
-		}
-		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{ToV1: true})).To(Succeed())
-		v1, v2 := formats(ctx)
-		Expect([]int{v1, v2}).To(Equal([]int{1, 0}))
-		var raw []byte
-		Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE org_id = $1 AND id = $2`, org, id).Scan(&raw)).To(Succeed())
-		got, err := mcpservers.OpenCredential(ring, org, id, raw)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(Equal(plaintext))
-	})
-
-	It("keeps v2 unsealed while the write gate is shut", func(ctx SpecContext) {
+	It("needs no write gate: it moves while a component of an earlier release could still be running (slice 5)", func(ctx SpecContext) {
 		activate(ctx)
 		org, user, _ := pgtest.NewOrg(ctx, pool)
 		seed(ctx, org, user)
-		tool.SealGate = func(context.Context) error { return errors.New("1 gateway pod(s) do not read mcp-credential-v2") }
-		err := tool.SealMCP(ctx, keyset.SealMCPOptions{})
-		Expect(err).To(MatchError(ContainSubstring("nothing was changed")))
+		Expect(tool.SealMCP(ctx, keyset.SealMCPOptions{})).To(Succeed())
 		v1, v2 := formats(ctx)
-		Expect([]int{v1, v2}).To(Equal([]int{1, 0}))
+		Expect([]int{v1, v2}).To(Equal([]int{0, 1}))
 	})
 
 	It("counts v1 and v2 under the key ID in status and verify", func(ctx SpecContext) {

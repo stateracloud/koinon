@@ -33,9 +33,9 @@ import (
 	"github.com/stateracloud/koinon/internal/faketls"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
-	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/harness"
+	"github.com/stateracloud/koinon/internal/mcpcredfile"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/prices"
@@ -62,6 +62,9 @@ var _ = Describe("Org MCP servers", func() {
 		// gone holds the hosts that the reconciler's resolver answers with NXDOMAIN (#1594). The service that saves a
 		// server keeps testPolicy, so a spec can save a server and then let its name stop resolving.
 		gone map[string]bool
+		// rcpt is the gateway key the service seals each credential to (envelope v2, ADR 0097 decision 12). The
+		// reconciler never gets it.
+		rcpt mcpserverstest.Recipient
 	)
 
 	BeforeEach(func(ctx SpecContext) {
@@ -76,7 +79,8 @@ var _ = Describe("Org MCP servers", func() {
 		osg := fakebackend.New()
 		mg = &fakeModelGateway{}
 		kube = fake.NewClientset()
-		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(testPolicy)
+		rcpt = mcpserverstest.NewRecipient(ctx, pool)
+		svc = mcpservers.New(pool, nil).WithURLPolicy(testPolicy).WithRecipient(rcpt)
 		var err error
 		r, err = reconciler.New(pool, osg, mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
 			KeepWarmPerOrg: 2,
@@ -137,49 +141,26 @@ var _ = Describe("Org MCP servers", func() {
 		return gateway.AgentRef{Org: slug, Name: a.ID.String()}
 	}
 
-	It("renders an org-scoped target with its credential as a file, never the secret", func(ctx SpecContext) {
-		s := server(ctx, org, "wiki", "not-a-real-token", map[string]string{"read": "auto"})
-
-		Expect(r.ReconcileAll(ctx)).To(Succeed())
-
-		st := mg.last()
-		t, ok := targetOf(st, slug+"-wiki")
-		Expect(ok).To(BeTrue())
-		Expect(t.Org).To(Equal(slug))
-		Expect(t.URL).To(Equal("https://mcp.example.com/wiki"))
-		Expect(t.CredentialHeader).To(Equal("X-Api-Key"))
-		Expect(t.CredentialFile).To(HavePrefix("/secrets/providers/mcp-" + s.ID + "-"))
-		Expect(fmt.Sprintf("%+v", st)).NotTo(ContainSubstring("not-a-real-token"))
-
-		sec, err := kube.CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(sec.Data[strings.TrimPrefix(t.CredentialFile, "/secrets/providers/")])).To(Equal("not-a-real-token"))
-	})
+	// storedCredential reads a server's stored credential, as the database holds it.
+	storedCredential := func(ctx SpecContext, org pgtype.UUID, id string) []byte {
+		GinkgoHelper()
+		var stored []byte
+		Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE org_id = $1 AND id = $2::uuid`, org, id).Scan(&stored)).To(Succeed())
+		return stored
+	}
+	orgText := func(ctx SpecContext, org pgtype.UUID) string {
+		GinkgoHelper()
+		var t string
+		Expect(pool.QueryRow(ctx, `SELECT $1::uuid::text`, org).Scan(&t)).To(Succeed())
+		return t
+	}
 
 	It("copies a v2 credential as ciphertext and never opens it: no gateway key, no plaintext in the Secret, the target or the log (ADR 0097 decision 12, spec 2)", func(ctx SpecContext) {
 		const plaintext = "koinon_test_not-a-real-token-v2"
-		gk, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
-		Expect(err).NotTo(HaveOccurred())
-		// The database refuses a v2 credential whose key is not active: register the key, and retire it after.
-		Expect(gatewaykeys.Insert(ctx, pool, gk.Public())).To(Succeed())
-		_, err = gatewaykeys.Move(ctx, pool, gk.Public().ID(), gatewaykeys.Pending, gatewaykeys.Active)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func(ctx SpecContext) {
-			id := gk.Public().ID()
-			_, _ = gatewaykeys.Move(ctx, pool, id, gatewaykeys.Active, gatewaykeys.Retiring)
-			_, _ = gatewaykeys.Move(ctx, pool, id, gatewaykeys.Retiring, gatewaykeys.Retired)
-		})
-		sealing := mcpservers.New(pool, ring, nil).WithURLPolicy(testPolicy).WithRecipient(activeKey{gk.Public()})
-		actor := audit.System("koinon-test:spec")
-		s, err := sealing.Create(ctx, org, actor, user, mcpservers.Input{
-			Name: "sealed", URL: "https://mcp.example.com/sealed", CredentialHeader: "X-Api-Key", CredentialValue: plaintext,
-		})
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func(ctx SpecContext) { _ = sealing.Delete(ctx, org, actor, s.ID) })
+		s := server(ctx, org, "sealed", plaintext, map[string]string{"read": "auto"})
 		var sid pgtype.UUID
 		Expect(sid.Scan(s.ID)).To(Succeed())
-		var stored []byte
-		Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE org_id = $1 AND id = $2`, org, sid).Scan(&stored)).To(Succeed())
+		stored := storedCredential(ctx, org, s.ID)
 		Expect(stored).NotTo(ContainSubstring(plaintext))
 		Expect(secretstore.EnvelopeFormat(stored)).To(Equal(secretstore.FormatV2))
 
@@ -204,17 +185,101 @@ var _ = Describe("Org MCP servers", func() {
 		st := mg.last()
 		t, ok := targetOf(st, slug+"-sealed")
 		Expect(ok).To(BeTrue())
-		var orgText string
-		Expect(pool.QueryRow(ctx, `SELECT $1::uuid::text`, org).Scan(&orgText)).To(Succeed())
-		Expect(t.CredentialFile).To(HavePrefix("/secrets/providers/mcpv2-" + orgText + "-" + s.ID + "-"))
+		Expect(t.Org).To(Equal(slug))
+		Expect(t.URL).To(Equal("https://mcp.example.com/sealed"))
+		Expect(t.CredentialHeader).To(Equal("X-Api-Key"))
+		Expect(t.CredentialFile).To(HavePrefix("/secrets/providers/mcpv2-" + orgText(ctx, org) + "-" + s.ID + "-"))
 		sec, err := kube.CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(sec.Data[strings.TrimPrefix(t.CredentialFile, "/secrets/providers/")]).To(Equal(stored), "the Secret holds the database bytes")
+		file := strings.TrimPrefix(t.CredentialFile, "/secrets/providers/")
+		Expect(sec.Data[file]).To(Equal(stored), "the Secret holds the database bytes")
+		Expect(rcpt.Open(org, sid, sec.Data[file])).To(Equal(plaintext), "only the gateway key opens the file")
 		for k, v := range sec.Data {
 			Expect(string(v)).NotTo(ContainSubstring(plaintext), k)
 		}
 		Expect(fmt.Sprintf("%+v", st)).NotTo(ContainSubstring(plaintext))
 		Expect(log.String()).NotTo(ContainSubstring(plaintext))
+	})
+
+	// ADR 0097 12.5 step 3 (slice 5): the reconciler has no path that opens an MCP credential. A v1 value left from
+	// before the move is not served, and the reason names the command that moves it.
+	It("does not serve a v1 credential from before the move: it opens nothing, writes no file, and names keys seal-mcp", func(ctx SpecContext) {
+		const plaintext = "koinon_test_not-a-real-token-v1"
+		old := server(ctx, org, "old", "koinon_test_not-a-real-token-xx", map[string]string{"read": "auto"})
+		server(ctx, org, "good", "koinon_test_not-a-real-token-v2", map[string]string{"read": "auto"})
+		var oid pgtype.UUID
+		Expect(oid.Scan(old.ID)).To(Succeed())
+		mcpserverstest.StoreV1(ctx, pool, ring, org, oid, plaintext)
+
+		err := r.ReconcileAll(ctx)
+		Expect(err).To(MatchError(ContainSubstring(slug + "/old not served")))
+		Expect(err).To(MatchError(ContainSubstring("keys seal-mcp")))
+		_, ok := targetOf(mg.last(), slug+"-old")
+		Expect(ok).To(BeFalse(), "a v1 credential is never served")
+		_, ok = targetOf(mg.last(), slug+"-good")
+		Expect(ok).To(BeTrue(), "the other servers are served")
+
+		sec, err := kube.CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		for k, v := range sec.Data {
+			Expect(string(v)).NotTo(ContainSubstring(plaintext), k)
+			Expect(k).NotTo(ContainSubstring(old.ID), "no file of any kind for the v1 server")
+			Expect(mcpcredfile.IsLegacyPlain(k)).To(BeFalse(), "no plaintext file: %s", k)
+		}
+		Expect(fmt.Sprintf("%+v", mg.last())).NotTo(ContainSubstring(plaintext))
+
+		var reason *string
+		Expect(pool.QueryRow(ctx, `SELECT health_reason FROM mcp_servers WHERE id = $1`, old.ID).Scan(&reason)).To(Succeed())
+		Expect(reason).NotTo(BeNil())
+		Expect(*reason).To(And(HavePrefix(mcpservers.NotServedPrefix), ContainSubstring("envelope v1"), ContainSubstring("keys seal-mcp")))
+	})
+
+	// An install upgraded from a release before slice 5 can hold plaintext credential files ("mcp-...") in either
+	// Secret, for example when a refused server kept the ordinary prune back. The reconciler removes them once the
+	// gateway copies acked a revision of this release, even in a pass with errors: no plaintext stays in etcd.
+	It("removes the plaintext credential files of an earlier release from both Secrets, even in a pass that refuses a server", func(ctx SpecContext) {
+		const mcpSecret = "koinon-gateway-mcp-keys"
+		const legacy = "koinon_test_not-a-real-token-legacy"
+		lost := server(ctx, org, "lost", "", map[string]string{"read": "auto"})
+		s := server(ctx, org, "wiki", "koinon_test_not-a-real-token-v2", map[string]string{"read": "auto"})
+		for _, name := range []string{secretName, mcpSecret} {
+			_, err := kube.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: map[string]string{"koinon.dev/managed-by": "koinon-reconciler"}},
+				Data: map[string][]byte{
+					"mcp-" + s.ID + "-0a1b2c3d": []byte(legacy), "mcp-" + lost.ID + "-0a1b2c3d": []byte(legacy),
+					// A stale file of this release's kind: the ordinary prune removes it, and a pass with errors keeps it.
+					"mcpv2-stale-00000000": []byte("{}"),
+				},
+			}, metav1.CreateOptions{})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		rr, err := reconciler.New(pool, fakebackend.New(), mg, reconciler.KubeSecrets{Client: kube, Namespace: namespace}, reconciler.Config{
+			KeepWarmPerOrg: 2,
+			Prices:         prices.NewResolver(pricing.Embedded()),
+			Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080}, Keys: ring,
+			ProviderKeys:   reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: secretName},
+			ProviderKeyDir: "/secrets/providers",
+			MCPKeys:        reconciler.KubeProviderKeys{Client: kube, Namespace: namespace, Name: mcpSecret},
+			MCPKeyDir:      "/secrets/mcp", URLPolicy: testPolicy, Logger: slog.New(slog.DiscardHandler),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `UPDATE mcp_servers SET url = 'http://127.0.0.1:9/mcp' WHERE id = $1`, lost.ID)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(rr.ReconcileAll(ctx)).To(MatchError(ContainSubstring(slug + "/lost not served")))
+
+		for _, name := range []string{secretName, mcpSecret} {
+			sec, err := kube.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			for k, v := range sec.Data {
+				Expect(mcpcredfile.IsLegacyPlain(k)).To(BeFalse(), "%s still holds the plaintext file %s", name, k)
+				Expect(string(v)).NotTo(ContainSubstring(legacy), "%s/%s", name, k)
+			}
+			Expect(sec.Data).To(HaveKey("mcpv2-stale-00000000"), "the pass has an error, so the ordinary prune of %s waits", name)
+		}
+		t, ok := targetOf(mg.last(), slug+"-wiki")
+		Expect(ok).To(BeTrue())
+		Expect(t.CredentialFile).To(HavePrefix("/secrets/mcp/mcpv2-"))
 	})
 
 	It("writes MCP credentials to their own Secret, away from the provider keys, when one is configured (#278 S4b)", func(ctx SpecContext) {
@@ -242,11 +307,11 @@ var _ = Describe("Org MCP servers", func() {
 
 		t, ok := targetOf(mg.last(), slug+"-wiki")
 		Expect(ok).To(BeTrue())
-		Expect(t.CredentialFile).To(HavePrefix("/secrets/mcp/mcp-" + s.ID + "-"))
+		Expect(t.CredentialFile).To(HavePrefix("/secrets/mcp/mcpv2-" + orgText(ctx, org) + "-" + s.ID + "-"))
 		file := strings.TrimPrefix(t.CredentialFile, "/secrets/mcp/")
 		mcpSec, err := kube.CoreV1().Secrets(namespace).Get(ctx, mcpSecret, metav1.GetOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(mcpSec.Data[file])).To(Equal("koinon_test_not-a-real-token"))
+		Expect(mcpSec.Data[file]).To(Equal(storedCredential(ctx, org, s.ID)), "the MCP Secret holds the sealed envelope")
 		prov, err := kube.CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(prov.Data).NotTo(HaveKey(file), "the provider keys Secret holds no MCP credential")
@@ -1033,10 +1098,3 @@ func (l *lockedBuffer) String() string {
 	defer l.mu.Unlock()
 	return l.b.String()
 }
-
-// activeKey is a fixed gateway public key, the source koinon-api seals to.
-type activeKey struct {
-	pub secretstore.RecipientPublicKey
-}
-
-func (a activeKey) Current() (secretstore.RecipientPublicKey, error) { return a.pub, nil }

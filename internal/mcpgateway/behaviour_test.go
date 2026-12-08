@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/gatewaytest"
@@ -37,12 +36,14 @@ var _ = func() bool {
 		panic(err)
 	}
 	gatewaytest.RegisterMCP(gatewaytest.Env{
-		Name:    "koinon-gateway",
-		Host:    "127.0.0.1",
-		KeyFile: func(name string) string { return filepath.Join(dir, name) },
+		Name: "koinon-gateway",
+		Host: "127.0.0.1",
+		// Every file of the MCP cases is an MCP credential: it is sealed to the gateway key, as the reconciler
+		// copies it, because the gateway reads no plaintext credential (ADR 0097 12.5 step 3).
+		KeyFile: func(name string) string { return sealedPath(dir, name) },
 		Start: func(_ context.Context, _ []int, files map[string]string, guard gatewaytest.Guard) (*gatewaytest.Gateway, error) {
 			for name, content := range files {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				if err := writeSealed(sealedPath(dir, name), content); err != nil {
 					return nil, err
 				}
 			}
@@ -50,8 +51,9 @@ var _ = func() bool {
 			// AllowGuard, which serves no org target.
 			var logs syncBuffer
 			gw := mcpgateway.New(mcpgateway.Options{
-				Guard:  guard.Local,
-				Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+				Guard:       guard.Local,
+				Credentials: testCredentials,
+				Logger:      slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 			})
 			mux := http.NewServeMux()
 			mux.Handle("/mcp", gw.Handler())

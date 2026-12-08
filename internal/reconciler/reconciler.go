@@ -146,7 +146,7 @@ type Config struct {
 	ProviderKeys ProviderKeyStore
 	// ProviderKeyDir is where the gateway mounts ProviderKeys, for the key file paths that the State names.
 	ProviderKeyDir string
-	// MCPKeys receives the credential files and CA bundles of MCP servers (names mcp-..., mcpca-...), apart
+	// MCPKeys receives the credential files and CA bundles of MCP servers (names mcpv2-..., mcpca-...), apart
 	// from the provider keys, so koinon-gateway's MCP half mounts no provider key (ADR 0097 decision 5). Nil:
 	// they go to ProviderKeys.
 	MCPKeys ProviderKeyStore
@@ -404,7 +404,7 @@ func New(pool *pgxpool.Pool, backend execution.Compute, gw gateway.KeyIssuer, se
 		cfg: cfg, log: cfg.Logger, pool: pool, db: db, q: store.New(db), states: staterev.Publisher{DB: stateDB(cfg, db)},
 		backend: backend, gw: gw, secrets: secrets, forgeSeals: map[agentKey]forgeSeal{},
 		recreated: map[[16]byte]bool{}, prepFailed: prepFailures{orgs: map[[16]byte]error{}},
-		mcp: mcpservers.New(pool, nil, cfg.Logger), m: cfg.Metrics,
+		mcp: mcpservers.New(pool, cfg.Logger), m: cfg.Metrics,
 		remoteAgents: remoteagents.New(pool, nil, cfg.Logger).WithOpener(cfg.Keys).WithURLPolicy(cfg.URLPolicy),
 		plan: gatewayplan.New(gatewayplan.Config{
 			KeyDir: cfg.ProviderKeyDir, MCPKeyDir: cfg.MCPKeyDir, KeySettle: cfg.ProviderKeySettle, ToolServers: cfg.ToolServers,
@@ -876,6 +876,10 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 		}
 		if err := r.recordServed(ctx, outcome.Served); err != nil {
 			r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
+			errs = append(errs, err)
+		}
+		if err := r.dropLegacyPlain(ctx); err != nil {
+			r.m.PassErrors.WithLabelValues(errKindProviderKeys).Inc()
 			errs = append(errs, err)
 		}
 		if r.cfg.ProviderKeys != nil && len(provErrs) == 0 && len(mcpErrs) == 0 {

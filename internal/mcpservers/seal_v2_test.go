@@ -4,8 +4,8 @@ package mcpservers_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
@@ -13,7 +13,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
-	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/secretstore"
@@ -27,7 +26,8 @@ type fixedKey struct {
 
 func (f fixedKey) Current() (secretstore.RecipientPublicKey, error) { return f.pub, f.err }
 
-// koinon-api seals v2 when a gateway key is active, and v1 otherwise (ADR 0097 decision 12, spec 1).
+// koinon-api seals every credential to the gateway key (envelope v2, ADR 0097 decision 12, spec 1). Since slice 5
+// no component reads v1, so with no active key the write is refused: it never falls back to v1.
 var _ = Describe("sealing a server credential to the gateway key", func() {
 	const plaintext = "koinon_test_not-a-real-token-v2"
 	var (
@@ -43,7 +43,7 @@ var _ = Describe("sealing a server credential to the gateway key", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 	svcWith := func(src mcpservers.RecipientSource) *mcpservers.Service {
-		s := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
+		s := mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
 		if src != nil {
 			s = s.WithRecipient(src)
 		}
@@ -81,7 +81,9 @@ var _ = Describe("sealing a server credential to the gateway key", func() {
 		var sid pgtype.UUID
 		Expect(sid.Scan(s.ID)).To(Succeed())
 		// koinon-api's own opener (the KEK ring) cannot read it.
-		_, err = mcpservers.OpenCredential(ring, org, sid, raw)
+		var v1 secretstore.Envelope
+		Expect(json.Unmarshal(raw, &v1)).To(Succeed())
+		_, err = ring.Open(mcpservers.CredentialBinding(org, sid), v1)
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, secretstore.ErrUnsupportedFormat)).To(BeTrue())
 		// The gateway key opens it, with the binding of this row.
@@ -93,32 +95,46 @@ var _ = Describe("sealing a server credential to the gateway key", func() {
 		Expect(string(got)).To(Equal(plaintext))
 	})
 
-	It("seals v1 when no key is active", func(ctx SpecContext) {
+	// count is the number of servers of the org: a refused write stores no row.
+	count := func(ctx SpecContext) int {
+		GinkgoHelper()
+		var n int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_servers WHERE org_id = $1`, org).Scan(&n)).To(Succeed())
+		return n
+	}
+
+	It("refuses the write when no key is active, and stores no v1 value (slice 5)", func(ctx SpecContext) {
 		svc := svcWith(fixedKey{err: gatewaykeys.ErrNoActiveKey})
-		s, err := svc.Create(ctx, org, actor, user, in)
+		_, err := svc.Create(ctx, org, actor, user, in)
+		Expect(err).To(MatchError(mcpservers.ErrNoGatewayKey))
+		Expect(count(ctx)).To(BeZero())
+
+		By("a server with no credential needs no key")
+		bare := in
+		bare.Name, bare.CredentialHeader, bare.CredentialValue = "bare", "", ""
+		_, err = svc.Create(ctx, org, actor, user, bare)
 		Expect(err).NotTo(HaveOccurred())
-		raw := stored(ctx, s.ID)
-		Expect(secretstore.EnvelopeFormat(raw)).To(Equal(secretstore.FormatV1))
-		var sid pgtype.UUID
-		Expect(sid.Scan(s.ID)).To(Succeed())
-		got, err := mcpservers.OpenCredential(ring, org, sid, raw)
+
+		By("a new credential on a stored server is refused the same way, and the row keeps none")
+		s, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "later", URL: "https://mcp.example.com/later"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(Equal(plaintext))
+		value := plaintext
+		_, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{Credential: &mcpservers.CredentialPatch{Header: "X-Api-Key", Value: &value}})
+		Expect(err).To(MatchError(mcpservers.ErrNoGatewayKey))
+		Expect(stored(ctx, s.ID)).To(BeNil())
 	})
 
-	It("seals v1 while the format gate is shut (not every component reads v2)", func(ctx SpecContext) {
-		svc := svcWith(fixedKey{err: fmt.Errorf("%w: gateway pod(s) do not read it", formatgate.ErrNotReady)})
-		s, err := svc.Create(ctx, org, actor, user, in)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(secretstore.EnvelopeFormat(stored(ctx, s.ID))).To(Equal(secretstore.FormatV1))
+	It("refuses the write of a service that has no gateway key source", func(ctx SpecContext) {
+		_, err := svcWith(nil).Create(ctx, org, actor, user, in)
+		Expect(err).To(MatchError(mcpservers.ErrNoGatewayKey))
+		Expect(count(ctx)).To(BeZero())
 	})
 
 	It("refuses the write, and never falls back to v1, when the key cannot be read", func(ctx SpecContext) {
 		svc := svcWith(fixedKey{err: context.DeadlineExceeded})
 		_, err := svc.Create(ctx, org, actor, user, in)
 		Expect(err).To(HaveOccurred())
-		var n int
-		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_servers WHERE org_id = $1`, org).Scan(&n)).To(Succeed())
-		Expect(n).To(BeZero())
+		Expect(err).NotTo(MatchError(mcpservers.ErrNoGatewayKey), "a failed read is not \"no key\"")
+		Expect(count(ctx)).To(BeZero())
 	})
 })

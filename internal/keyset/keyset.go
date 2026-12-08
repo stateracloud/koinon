@@ -120,12 +120,6 @@ type Tool struct {
 	// the storage prefix of a new repository epoch (default DefaultProbeTimeout); ProbePoll how often
 	// they look for the answer (default one second).
 	ProbeTimeout, ProbePoll time.Duration
-	// SealGate is the write gate of seal-mcp (ADR 0097 12.5 step 1): it returns an error while any expected
-	// pod cannot read envelope v2. Nil means no gate (tests).
-	SealGate func(ctx context.Context) error
-	// GatewayKeyring loads the gateway private keys for seal-mcp --to-v1. Nil, or an error, means this
-	// identity cannot open v2 and the command refuses.
-	GatewayKeyring func(ctx context.Context) (*secretstore.RecipientKeyring, error)
 	// Sealed is the set of columns that hold envelopes. Nil means [registry.Set], the one list the owners
 	// declare (ADR 0131); a test sets its own.
 	Sealed *sealed.Set

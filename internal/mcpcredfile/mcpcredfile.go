@@ -4,13 +4,16 @@
 // credential (ADR 0097 decision 12). It holds no key and opens nothing: the reconciler, the gateway and
 // the writer of the credential share these names, and none of them may drift from the others.
 //
-// A credential reaches the gateway as one file in the key Secret. Two kinds exist, told apart by the file name:
+// A credential reaches the gateway as one file in the key Secret:
 //
-//	mcp-<server ID>-<8 hex of the envelope's SHA-256>                  plaintext (envelope v1, opened by the reconciler)
 //	mcpv2-<org ID>-<server ID>-<8 hex of the envelope's SHA-256>       ciphertext (envelope v2, opened by the gateway)
 //
-// A v2 name carries the org ID because the binding of the envelope names it (the gateway has the org slug
+// The name carries the org ID because the binding of the envelope names it (the gateway has the org slug
 // only). The name is not trusted: a wrong org or server ID makes the envelope fail to open.
+//
+// Releases before ADR 0097 decision 12 slice 5 also wrote plaintext files, "mcp-<server ID>-<8 hex>", for
+// envelope v1. Nothing writes or reads them now; [IsLegacyPlain] names them only so the reconciler can remove a
+// file that an earlier release left in a Secret.
 package mcpcredfile
 
 import (
@@ -29,11 +32,11 @@ const (
 	CredentialColumn = "credential"
 )
 
-// File name prefixes.
-const (
-	PlainPrefix  = "mcp-"
-	SealedPrefix = "mcpv2-"
-)
+// SealedPrefix starts the name of every credential file.
+const SealedPrefix = "mcpv2-"
+
+// legacyPlainPrefix started the name of a plaintext credential file of an earlier release.
+const legacyPlainPrefix = "mcp-"
 
 // Binding is the AAD binding of a server's credential.
 func Binding(org, server string) secretstore.Binding {
@@ -45,11 +48,6 @@ func digest(envelope []byte) string {
 	return hex.EncodeToString(sum[:4])
 }
 
-// PlainName is the file name of the plaintext credential of a v1 envelope.
-func PlainName(server pgtype.UUID, envelope []byte) string {
-	return PlainPrefix + server.String() + "-" + digest(envelope)
-}
-
 // SealedName is the file name of a v2 envelope, copied as it is.
 func SealedName(org, server pgtype.UUID, envelope []byte) string {
 	return SealedPrefix + org.String() + "-" + server.String() + "-" + digest(envelope)
@@ -59,7 +57,7 @@ func SealedName(org, server pgtype.UUID, envelope []byte) string {
 const uuidLen = 36
 
 // ParseSealed reads the org ID and the server ID from the base name of a v2 credential file. It reports
-// false for any other name, including a plaintext credential file.
+// false for any other name, including the plaintext file of an earlier release.
 func ParseSealed(base string) (org, server string, ok bool) {
 	rest, found := strings.CutPrefix(base, SealedPrefix)
 	if !found || len(rest) != 2*uuidLen+1+8+1 || rest[uuidLen] != '-' || rest[2*uuidLen+1] != '-' {
@@ -80,3 +78,7 @@ func ParseSealed(base string) (org, server string, ok bool) {
 
 // IsSealed reports whether a base name is a v2 credential file name.
 func IsSealed(base string) bool { return strings.HasPrefix(base, SealedPrefix) }
+
+// IsLegacyPlain reports whether a Secret key is the plaintext credential file of a release before slice 5
+// ("mcp-..."). It is never a file this release writes: the reconciler removes it (ADR 0097 12.5 step 3).
+func IsLegacyPlain(name string) bool { return strings.HasPrefix(name, legacyPlainPrefix) }

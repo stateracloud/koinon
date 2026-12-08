@@ -48,9 +48,12 @@ var _ = Describe("Service", func() {
 		org   pgtype.UUID
 		user  pgtype.UUID
 		actor audit.Actor
+		// rcpt is the gateway key every credential is sealed to (envelope v2, ADR 0097 decision 12).
+		rcpt mcpserverstest.Recipient
 	)
 	BeforeEach(func(ctx SpecContext) {
-		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
+		rcpt = mcpserverstest.NewRecipient(ctx, pool)
+		svc = mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).WithRecipient(rcpt)
 		org, user, _ = pgtest.NewOrg(ctx, pool)
 		actor = audit.User(user)
 	})
@@ -171,13 +174,13 @@ var _ = Describe("Service", func() {
 			var env []byte
 			Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE id = $1`, s.ID).Scan(&env)).To(Succeed())
 			Expect(string(env)).NotTo(ContainSubstring("not-a-real-token"))
-			got, err := mcpservers.OpenCredential(ring, org, uuidOf(s.ID), env)
+			got, err := rcpt.TryOpen(org, uuidOf(s.ID), env)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal("not-a-real-token"))
 
 			By("a copy in another org's row does not open")
 			other, _, _ := pgtest.NewOrg(ctx, pool)
-			_, err = mcpservers.OpenCredential(ring, other, uuidOf(s.ID), env)
+			_, err = rcpt.TryOpen(other, uuidOf(s.ID), env)
 			Expect(err).To(HaveOccurred())
 		})
 
@@ -529,21 +532,15 @@ var _ = Describe("Service", func() {
 			var before []byte
 			Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE id = $1`, s.ID).Scan(&before)).To(Succeed())
 
-			// The preflight runs between the update's read and its write, like a `keys rewrap` that
+			// The preflight runs between the update's read and its write, like a `keys reseal` that
 			// commits in that window: it re-seals the credential into a different envelope.
 			var rewrapped []byte
 			svc.WithPreflight(func(ctx context.Context, _ mcpservers.PreflightRequest) error {
-				plain, err := mcpservers.OpenCredential(ring, org, id, before)
+				plain, err := rcpt.TryOpen(org, id, before)
 				if err != nil {
 					return err
 				}
-				env, err := ring.Seal(mcpservers.CredentialBinding(org, id), []byte(plain))
-				if err != nil {
-					return err
-				}
-				if rewrapped, err = json.Marshal(env); err != nil {
-					return err
-				}
+				rewrapped = rcpt.Seal(org, id, plain)
 				_, err = pool.Exec(ctx, `UPDATE mcp_servers SET credential = $2 WHERE id = $1`, s.ID, rewrapped)
 				return err
 			})
@@ -555,7 +552,7 @@ var _ = Describe("Service", func() {
 			Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE id = $1`, s.ID).Scan(&after)).To(Succeed())
 			Expect(rewrapped).NotTo(Equal(before))
 			Expect(after).To(MatchJSON(rewrapped), "the update wrote back the envelope it read")
-			got, err := mcpservers.OpenCredential(ring, org, id, after)
+			got, err := rcpt.TryOpen(org, id, after)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal("not-a-real-token"))
 		})
@@ -568,14 +565,8 @@ var _ = Describe("Service", func() {
 			// URL-only update is in its preflight.
 			var replaced []byte
 			svc.WithPreflight(func(ctx context.Context, _ mcpservers.PreflightRequest) error {
-				env, err := ring.Seal(mcpservers.CredentialBinding(org, id), []byte("not-a-concurrent-token"))
-				if err != nil {
-					return err
-				}
-				if replaced, err = json.Marshal(env); err != nil {
-					return err
-				}
-				_, err = pool.Exec(ctx, `UPDATE mcp_servers SET credential = $2, credential_header = 'X-Api-Key', credential_prefix = '' WHERE id = $1`, s.ID, replaced)
+				replaced = rcpt.Seal(org, id, "not-a-concurrent-token")
+				_, err := pool.Exec(ctx, `UPDATE mcp_servers SET credential = $2, credential_header = 'X-Api-Key', credential_prefix = '' WHERE id = $1`, s.ID, replaced)
 				return err
 			})
 			u := "https://other.example.com/mcp"
@@ -588,7 +579,7 @@ var _ = Describe("Service", func() {
 			Expect(env).To(MatchJSON(replaced))
 			Expect(header).To(Equal("X-Api-Key"))
 			Expect(prefix).To(BeEmpty())
-			got, err := mcpservers.OpenCredential(ring, org, id, env)
+			got, err := rcpt.TryOpen(org, id, env)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal("not-a-concurrent-token"))
 		})
@@ -600,7 +591,7 @@ var _ = Describe("Service", func() {
 			Expect(err).NotTo(HaveOccurred())
 			var env []byte
 			Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE id = $1`, s.ID).Scan(&env)).To(Succeed())
-			got, err := mcpservers.OpenCredential(ring, org, uuidOf(s.ID), env)
+			got, err := rcpt.TryOpen(org, uuidOf(s.ID), env)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(v))
 
@@ -716,7 +707,7 @@ var _ = Describe("Service", func() {
 			tooShort(err)
 			var env []byte
 			Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE id = $1`, s.ID).Scan(&env)).To(Succeed())
-			got, err := mcpservers.OpenCredential(ring, org, uuidOf(s.ID), env)
+			got, err := rcpt.TryOpen(org, uuidOf(s.ID), env)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal("not-a-real-token"))
 

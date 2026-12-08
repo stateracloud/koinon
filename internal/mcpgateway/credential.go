@@ -40,7 +40,7 @@ type Credential struct {
 	Header string
 	Value  string
 	// RecipientKeyID is the ID of the gateway key that opened a sealed credential (ADR 0097 decision 12). It
-	// is empty for a plaintext credential. It is a name, never key material.
+	// is empty for a credential that no key opened (a test source, CredentialNone). It is a name, never key material.
 	RecipientKeyID string
 }
 
@@ -54,10 +54,24 @@ type OpenError struct {
 }
 
 func (e *OpenError) Error() string {
-	return fmt.Sprintf("mcpgateway: the sealed credential cannot be opened (%s)", e.Reason)
+	msg := fmt.Sprintf("mcpgateway: the sealed credential cannot be opened (%s)", e.Reason)
+	switch {
+	case errors.Is(e.Err, ErrNotSealed), errors.Is(e.Err, errV1Envelope):
+		// Fixed texts: they name no byte of the file.
+		msg += ": " + e.Err.Error()
+	}
+	return msg
 }
 
+// errV1Envelope is a v1 envelope (sealed to the KEK) in a credential file. The gateway holds no KEK; the move of
+// ADR 0097 12.5 seals the value to the gateway key.
+var errV1Envelope = fmt.Errorf("%w: the credential is envelope v1, which only the KEK opens; run \"koinon-api keys seal-mcp\" to seal it to the gateway key", secretstore.ErrUnsupportedFormat)
+
 func (e *OpenError) Unwrap() error { return e.Err }
+
+// ErrNotSealed means a credential file is not a sealed MCP credential (an mcpv2- file). The gateway reads no
+// plaintext credential file (ADR 0097 12.5 step 3): a file an earlier release wrote in the clear is refused.
+var ErrNotSealed = errors.New("the credential file is not sealed to the gateway key (an mcpv2- file); the gateway reads no plaintext credential")
 
 // CredentialSource resolves the credential for a call. It runs on every upstream request, so a
 // rotated Secret file or a refreshed token applies without a restart.
@@ -68,9 +82,10 @@ type CredentialSource interface {
 // StaticCredentials is the CredentialSource of ADR 0057 item 5: the header, prefix and file of the
 // target.
 //
-// A file named mcpv2-... holds a v2 envelope (ADR 0097 decision 12): the gateway opens it with Keys. With no
-// Keys, or with a key that does not fit, the read fails closed (an [*OpenError]). Any other file holds the
-// plaintext of a v1 credential, as before.
+// The file is named mcpv2-... and holds a v2 envelope (ADR 0097 decision 12): the gateway opens it with Keys.
+// With no Keys, or with a key that does not fit, the read fails closed (an [*OpenError]). Any other file, the
+// plaintext file of an earlier release or a v1 envelope, is refused the same way: the gateway has no plaintext
+// reader (12.5 step 3).
 type StaticCredentials struct {
 	// Keys are the gateway's recipient keys. Nil means no sealed credential can be opened.
 	Keys *secretstore.RecipientKeyring
@@ -89,30 +104,31 @@ func (c StaticCredentials) Credential(_ context.Context, t gateway.MCPTarget, _ 
 		// The error names the file, never its content.
 		return Credential{}, err
 	}
-	if base := filepath.Base(t.CredentialFile); mcpcredfile.IsSealed(base) {
-		plain, keyID, err := c.open(base, b)
-		if err != nil {
-			var oe *OpenError
-			if c.OnOpenFailure != nil && errors.As(err, &oe) {
-				c.OnOpenFailure(oe.Reason)
-			}
-			return Credential{}, err
+	defer clear(b)
+	plain, keyID, err := c.open(filepath.Base(t.CredentialFile), b)
+	if err != nil {
+		var oe *OpenError
+		if c.OnOpenFailure != nil && errors.As(err, &oe) {
+			c.OnOpenFailure(oe.Reason)
 		}
-		defer clear(plain)
-		return Credential{
-			Kind: CredentialStatic, Header: t.CredentialHeader,
-			Value: t.CredentialPrefix + strings.TrimRight(string(plain), "\r\n"), RecipientKeyID: keyID,
-		}, nil
+		return Credential{}, err
 	}
+	defer clear(plain)
 	return Credential{
 		Kind: CredentialStatic, Header: t.CredentialHeader,
-		Value: t.CredentialPrefix + strings.TrimRight(string(b), "\r\n"),
+		Value: t.CredentialPrefix + strings.TrimRight(string(plain), "\r\n"), RecipientKeyID: keyID,
 	}, nil
 }
 
 // open decrypts the content of a v2 credential file. The binding comes from the file name, and the envelope
 // is authenticated against it: a file copied to another server, org or column fails to open.
 func (c StaticCredentials) open(base string, content []byte) (plain []byte, keyID string, err error) {
+	if !mcpcredfile.IsSealed(base) {
+		return nil, "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: ErrNotSealed}
+	}
+	if f, err := secretstore.EnvelopeFormat(content); err == nil && f == secretstore.FormatV1 {
+		return nil, "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: errV1Envelope}
+	}
 	var env secretstore.EnvelopeV2
 	if err := json.Unmarshal(content, &env); err != nil || env.Format != secretstore.FormatV2 {
 		return nil, "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: secretstore.ErrUnsupportedFormat}

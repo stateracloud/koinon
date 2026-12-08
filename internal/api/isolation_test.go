@@ -1270,7 +1270,7 @@ func (e *env) newIsolationFixture(ctx context.Context, appKey []byte) orgFixture
 	Expect(sid.Scan(f.mcpServer)).To(Succeed())
 	var orgID pgtype.UUID
 	Expect(orgID.Scan(f.org)).To(Succeed())
-	_, err = mcpservers.New(e.pool, nil, nil).SyncTools(ctx, orgID, sid, []mcpservers.ListedTool{{Name: f.mcpTool, Description: "Search"}})
+	_, err = mcpservers.New(e.pool, nil).SyncTools(ctx, orgID, sid, []mcpservers.ListedTool{{Name: f.mcpTool, Description: "Search"}})
 	Expect(err).NotTo(HaveOccurred())
 	// The leak-guard settings: a trusted host and a threshold of the org's own.
 	f.trustedHost = fmt.Sprintf("trusted-%d.example.com", dbSeq.Add(1))

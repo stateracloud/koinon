@@ -275,7 +275,8 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		_, err = q.RecordAgentSandbox(ctx, store.RecordAgentSandboxParams{OrgID: org, AgentID: agent.ID, State: store.SandboxStateReady, HomeGeneration: "gen-" + slug})
 		Expect(err).NotTo(HaveOccurred())
 
-		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
+		svc = mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).
+			WithRecipient(mcpserverstest.NewRecipient(ctx, pool))
 		// tracker: both legs (the default declaration), an external-high tool, an external-low
 		// fetch tool and a code-host write.
 		tracker = newServer(ctx, "tracker", nil, "post_message", "read_issue", "fetch_page", "commit_file", "announce", "ping")

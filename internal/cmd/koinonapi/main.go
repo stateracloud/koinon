@@ -224,10 +224,7 @@ type config struct {
 	// URL the agent uses (koinon-agentd's KOINON_AGENT_MCP_URL). Empty: the check uses gatewayMCPURL.
 	gatewayMCPCheckURL string
 	// gatewayURL is koinon-gateway's model listener, for the provider echo check.
-	gatewayURL string
-	// compatExpect is the pods of each component the chart runs ("api=2,reconciler=1,gateway=2"). A format is
-	// written only when that many pods of each reader report that they read it (internal/formatgate).
-	compatExpect       string
+	gatewayURL         string
 	egressAllowedHosts string
 	// agentEnvAllowed, agentEnvBlocked and agentEnvUnrestricted are the platform ceiling of the agent
 	// environment requests (ADR 0129 decision 5).
@@ -359,7 +356,6 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.kekSecret, "kek-secret", "",
 		"Secret with the key-encryption keys, read through the Kubernetes API; takes precedence over --kek-dir")
 	fs.StringVar(&c.gatewayURL, "gateway-url", "", "koinon-gateway's model listener as koinon-api reaches it (for example http://koinon-gateway.koinon.svc:8080), for the provider echo check; empty disables the check")
-	fs.StringVar(&c.compatExpect, "compat-expect", "", "pods of each component the chart runs, as component=count pairs; a stored MCP credential is sealed to the gateway key (envelope v2) only when a key is active and that many pods of every reader report that they read it; empty keeps sealing off")
 	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "the MCP endpoint of koinon-gateway, for the calls humans approved on remote MCP servers; empty disables them")
 	fs.StringVar(&c.gatewayMCPCheckURL, "gateway-mcp-check-url", "", "the MCP endpoint agents use, for the live check of an agent's MCP tools; empty: --gateway-mcp-url")
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
@@ -674,8 +670,8 @@ func serve(ctx context.Context, cfg config) error {
 		return err
 	}
 	// The gateway's public key (ADR 0097 decision 12): koinon-api holds the active public key only, read
-	// from the table every reload interval. No caller seals a v2 envelope yet (slice 3); the key is held
-	// ready, and a row that fails its check is refused and logged.
+	// from the table every reload interval, and seals every stored MCP credential to it. A row that fails its
+	// check is refused and logged.
 	// Every koinon-api pod reports the formats it reads, and prunes the rows of pods that are gone.
 	safego.GoOrStop(bgCtx, slog.Default(), "format-report", stop, func(ctx context.Context) {
 		r := formatgate.NewReporter(pool, formatgate.API)
@@ -770,16 +766,6 @@ func serve(ctx context.Context, cfg config) error {
 			slog.Info("moved connection secrets into the store", "count", n)
 		}
 	}
-	// koinon-gateway serves every MCP path (ADR 0132), so a stored MCP credential is sealed to its key. The
-	// format gate holds v1 until every pod of every reader reports that it reads v2 (ADR 0097 decision 12.5
-	// step 1): it protects a rolling upgrade.
-	expect, err := formatgate.ParseExpect(cfg.compatExpect)
-	if err != nil {
-		return fmt.Errorf("--compat-expect: %w", err)
-	}
-	mcpRecipient := &formatgate.GatedKey{
-		Inner: gatewayKeys, Format: formatgate.MCPCredentialV2, Gate: formatgate.Gate{DB: pool, Expect: expect},
-	}
 	reg := metrics.NewRegistry()
 	apiMetrics := api.NewMetrics(reg)
 	agentEnv, err := agentenv.CeilingFromConfig(splitList(cfg.agentEnvAllowed), splitList(cfg.agentEnvBlocked), cfg.agentEnvUnrestricted, cfg.agentEnvNoEgress)
@@ -795,7 +781,7 @@ func serve(ctx context.Context, cfg config) error {
 		WatchPoll: cfg.watchPoll, TrustedOrigins: splitList(cfg.trustedOrigins), RestoreHold: cfg.restoreHold,
 		GuardByteCap: cfg.guardByteCap, PublicURL: cfg.publicURL, OIDCIssuer: cfg.oidcIssuer, OIDCRedirectURL: cfg.oidcRedirectURL,
 		AcceptImporterDeletions: cfg.restoreAcceptImporterDeletions,
-		MCPRecipient:            mcpRecipient,
+		MCPRecipient:            gatewayKeys,
 	}, apiassembly.Prebuilt{
 		Auth: authSvc, Hub: hub, Metrics: apiMetrics, Notifier: notifier, DirectMessages: directMessages, RunNow: runNow,
 	})

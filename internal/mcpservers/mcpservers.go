@@ -6,8 +6,8 @@
 // One service layer serves every caller: the UI's connect-rpc service, the admin API, the
 // declarative-Secret importer and the reconciler's prober. Each change is validated, written and
 // audited in one transaction. A server's static credential is sealed with the secret store
-// (internal/secretstore) and never leaves this package in the clear; only the reconciler opens it
-// (OpenCredential) to deliver it to the gateway.
+// to the gateway's public key (envelope v2, ADR 0097 decision 12) and never leaves this package in the clear.
+// Only koinon-gateway opens it: the reconciler copies the ciphertext.
 //
 // A server is either entered by a person (source "ui") or declared by a labelled Kubernetes Secret
 // (source "secret", read-only here, see package declarative), under the same rules as model
@@ -51,7 +51,6 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/db/store"
-	"github.com/stateracloud/koinon/internal/formatgate"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/mcpcredfile"
@@ -68,8 +67,12 @@ var (
 	ErrNotFound = catalog.ErrNotFound
 	ErrReadOnly = catalog.ErrReadOnly
 	ErrConflict = catalog.ErrConflict
-	ErrNoKeys   = catalog.ErrNoKeys
 )
+
+// ErrNoGatewayKey means no gateway key is active, so a credential cannot be sealed. A stored credential is always
+// sealed to the gateway's key (ADR 0097 decision 12, slice 5): no component reads another format. Callers map it to
+// Unavailable (HTTP 503). Message safe to show.
+var ErrNoGatewayKey = errors.New("no gateway key is active yet, so an MCP server credential cannot be stored; the gateway key Job activates one: try again in a minute")
 
 // ErrToolChanged is returned when a tool's declaration is set against a content hash that is no longer
 // the tool's: the server republished it since the admin read it. Callers map it to a conflict (Aborted,
@@ -84,9 +87,6 @@ func invalid(format string, a ...any) error { return &InvalidError{Msg: fmt.Spri
 func readOnly(secret string) error {
 	return fmt.Errorf("%w (managed by the Secret %s; change it there)", ErrReadOnly, secret)
 }
-
-// Keys seals and opens secret values; *secretstore.Keyring is one.
-type Keys = catalog.Keys
 
 // Table and column of server credentials, as bound into the AAD.
 const (
@@ -346,12 +346,12 @@ type Tool struct {
 // Service is the MCP server service layer.
 type Service struct {
 	pool      *pgxpool.Pool
-	keys      Keys
 	log       *slog.Logger
 	policy    catalog.URLPolicy
 	preflight Preflight
 	hold      *restorehold.Guard
-	// recipient, when set, is the public key MCP credentials are sealed to (see WithRecipient).
+	// recipient is the public key MCP credentials are sealed to (see WithRecipient). Without it no credential
+	// can be stored.
 	recipient RecipientSource
 }
 
@@ -378,12 +378,12 @@ type PreflightRequest struct {
 	InsecureSkipVerify bool
 }
 
-// New returns a Service. keys may be nil; servers with a credential then cannot be written.
-func New(pool *pgxpool.Pool, keys Keys, log *slog.Logger) *Service {
+// New returns a Service. A server with a credential can be written only once WithRecipient names the gateway's key.
+func New(pool *pgxpool.Pool, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{pool: pool, keys: keys, log: log}
+	return &Service{pool: pool, log: log}
 }
 
 // WithURLPolicy sets which hosts servers may name. The zero policy still denies loopback,
@@ -707,14 +707,15 @@ type RecipientSource interface {
 	Current() (secretstore.RecipientPublicKey, error)
 }
 
-// WithRecipient makes the service seal a credential to the gateway's key (envelope v2) when the source has an
-// `active` key, and as v1 (the KEK) when it has none. koinon-api always sets it: koinon-gateway serves every
-// MCP path (ADR 0132).
+// WithRecipient makes the service seal each credential to the gateway's key (envelope v2). koinon-api always
+// sets it: koinon-gateway serves every MCP path (ADR 0132) and opens only v2 (ADR 0097 decision 12, slice 5).
 func (s *Service) WithRecipient(r RecipientSource) *Service {
 	s.recipient = r
 	return s
 }
 
+// seal seals a credential to the active gateway key. With no active key it refuses (ErrNoGatewayKey): there is no
+// other format to fall back to, because no component reads v1 any more (ADR 0097 12.5 step 3).
 func (s *Service) seal(org, id pgtype.UUID, value string) ([]byte, error) {
 	if value == "" {
 		return nil, nil
@@ -723,56 +724,32 @@ func (s *Service) seal(org, id pgtype.UUID, value string) ([]byte, error) {
 	if err := ValidateCredentialValue(value); err != nil {
 		return nil, err
 	}
-	if s.recipient != nil {
-		pub, err := s.recipient.Current()
-		switch {
-		case err == nil:
-			env, err := secretstore.SealV2(pub, CredentialBinding(org, id), []byte(value))
-			if err != nil {
-				return nil, fmt.Errorf("mcpservers: seal credential to the gateway key: %w", err)
-			}
-			return json.Marshal(env)
-		case !errors.Is(err, gatewaykeys.ErrNoActiveKey) && !errors.Is(err, formatgate.ErrNotReady):
-			// A read that failed is not "no key": a silent v1 would put the plaintext back in the reconciler.
-			return nil, fmt.Errorf("mcpservers: gateway key: %w", err)
-		}
+	if s.recipient == nil {
+		return nil, ErrNoGatewayKey
 	}
-	if s.keys == nil {
-		return nil, ErrNoKeys
+	pub, err := s.recipient.Current()
+	switch {
+	case errors.Is(err, gatewaykeys.ErrNoActiveKey):
+		return nil, ErrNoGatewayKey
+	case err != nil:
+		return nil, fmt.Errorf("mcpservers: gateway key: %w", err)
 	}
-	env, err := s.keys.Seal(CredentialBinding(org, id), []byte(value))
+	env, err := secretstore.SealV2(pub, CredentialBinding(org, id), []byte(value))
 	if err != nil {
-		return nil, fmt.Errorf("mcpservers: seal credential: %w", err)
+		return nil, fmt.Errorf("mcpservers: seal credential to the gateway key: %w", err)
 	}
 	return json.Marshal(env)
 }
 
-// OpenCredential decrypts a server's credential, or returns "" for a server without one. Only the
-// reconciler calls it, to deliver credentials to the gateway.
-func OpenCredential(keys catalog.Opener, org, id pgtype.UUID, envelope []byte) (string, error) {
-	if len(envelope) == 0 {
-		return "", nil
-	}
-	if keys == nil {
-		return "", ErrNoKeys
-	}
-	var env secretstore.Envelope
-	if err := json.Unmarshal(envelope, &env); err != nil {
-		return "", invalid("server credential envelope is unreadable")
-	}
-	plain, err := keys.Open(CredentialBinding(org, id), env)
-	if err != nil {
-		return "", err
-	}
-	defer clear(plain)
-	return string(plain), nil
-}
-
 // ParseSealedCredential reads a stored v2 credential envelope for the reconciler's copy: it checks the shape and
-// opens nothing. The reconciler holds no gateway key and cannot open it. A value that is no v2 envelope, or
-// that names no valid key ID, is refused here, so a broken value is not copied into the Secret.
+// opens nothing. The reconciler holds no gateway key and cannot open it. A value that is no v2 envelope (a v1
+// value from before the move of ADR 0097 12.5, or a broken one), or that names no valid key ID, is refused here,
+// so it is not copied into the Secret. ErrV1Credential tells a v1 value apart, so the reason can name the move.
 func ParseSealedCredential(envelope []byte) (secretstore.EnvelopeV2, error) {
 	var env secretstore.EnvelopeV2
+	if f, err := secretstore.EnvelopeFormat(envelope); err == nil && f == secretstore.FormatV1 {
+		return env, ErrV1Credential
+	}
 	if err := json.Unmarshal(envelope, &env); err != nil || env.Format != secretstore.FormatV2 {
 		return env, invalid("server credential envelope is unreadable")
 	}
@@ -781,6 +758,11 @@ func ParseSealedCredential(envelope []byte) (secretstore.EnvelopeV2, error) {
 	}
 	return env, nil
 }
+
+// ErrV1Credential means a stored credential is still envelope v1 (sealed to the KEK, from a release before the move
+// of ADR 0097 12.5). No component opens v1 any more, so the server is not served until `koinon-api keys seal-mcp`
+// moves the value to v2. Message safe to show.
+var ErrV1Credential = errors.New(`its credential is still envelope v1, which no component serves: run "koinon-api keys seal-mcp"`)
 
 // Input creates a server.
 type Input struct {

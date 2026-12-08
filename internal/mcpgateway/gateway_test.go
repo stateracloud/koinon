@@ -47,7 +47,7 @@ var _ = Describe("the MCP path", func() {
 
 		guard = &recordingGuard{refuse: map[string]string{}}
 		audit = &auditLog{}
-		gw = mcpgateway.New(mcpgateway.Options{Guard: guard, Audit: audit})
+		gw = mcpgateway.New(mcpgateway.Options{Guard: guard, Audit: audit, Credentials: testCredentials})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
@@ -60,8 +60,8 @@ var _ = Describe("the MCP path", func() {
 			Keys: []gateway.Key{keyAcme.Key, keyNoGrant.Key, keyX.Key, keyExec.Key, keyTools.Key},
 			MCPState: gateway.MCPState{
 				MCP: []gateway.MCPTarget{
-					{Name: "acme-wiki", Org: "acme", URL: acme.URL + "/mcp", CredentialHeader: "X-Api-Key", CredentialFile: writeFile("acme-key", fakeToken+"\n")},
-					{Name: "globex-wiki", Org: "globex", URL: globex.URL + "/mcp", CredentialHeader: "X-Api-Key", CredentialFile: writeFile("globex-key", fakeToken+"-globex")},
+					{Name: "acme-wiki", Org: "acme", URL: acme.URL + "/mcp", CredentialHeader: "X-Api-Key", CredentialFile: sealedFile("acme-key", fakeToken+"\n")},
+					{Name: "globex-wiki", Org: "globex", URL: globex.URL + "/mcp", CredentialHeader: "X-Api-Key", CredentialFile: sealedFile("globex-key", fakeToken+"-globex")},
 					{Name: "acme-open", Org: "acme", URL: open.URL + "/mcp"},
 					// A platform target: one of Koinon's own tool servers (Org "").
 					{Name: "koinon-tools", URL: platform.URL + "/mcp"},

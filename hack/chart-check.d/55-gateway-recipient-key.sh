@@ -143,9 +143,10 @@ grep -Fq 'custody kms' <<<"$notes_kms" || fail "NOTES report custody kms with a 
 
 # koinon-api always seals MCP credentials to the gateway key (envelope v2); the seal-v2 switch is gone (ADR 0132).
 lacks "koinon-api has no KOINON_GATEWAY_MCP_SEAL_V2" 'KOINON_GATEWAY_MCP_SEAL_V2' "${gk[@]}"
-# The write gate counts the pods that must report the sealed format (ADR 0097 12.5 step 1, internal/formatgate).
-env_is KOINON_COMPAT_EXPECT '"api=1,reconciler=1,gateway=2"' "${gk[@]}"
-env_is KOINON_COMPAT_EXPECT '"api=3,reconciler=2,gateway=4"' "${gk[@]}" --set api.replicas=3 --set reconciler.replicas=2 --set gateway.mcp.koinon.replicas=4
+# Since slice 5 the write of v2 is not gated: every release that can run next to this one reads it (ADR 0097
+# decision 12). koinon-api has no --compat-expect flag, so the chart sets no KOINON_COMPAT_EXPECT.
+lacks "koinon-api has no KOINON_COMPAT_EXPECT" 'KOINON_COMPAT_EXPECT' "${gk[@]}"
+lacks "koinon-api has no KOINON_COMPAT_EXPECT without the key switch" 'KOINON_COMPAT_EXPECT'
 
 # The re-seal Job (slice 4): off by default, and it needs a rotationId.
 gres_only=(--show-only templates/gateway-reseal.yaml)

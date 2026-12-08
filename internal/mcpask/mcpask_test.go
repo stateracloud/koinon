@@ -127,7 +127,8 @@ var _ = Describe("the ask-tier proxy", func() {
 
 		gw = newFakeGateway(slug + "-tracker_create_issue")
 		DeferCleanup(func() { gw.CloseClientConnections(); go gw.Close() })
-		svc = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
+		svc = mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).
+			WithRecipient(mcpserverstest.NewRecipient(ctx, pool))
 		server, err = svc.Create(ctx, org, audit.System("koinon-test:spec"), user, mcpservers.Input{
 			Name: "tracker", URL: "https://mcp.example.com/mcp", CredentialHeader: "X-Api-Key", CredentialValue: "not-a-real-token",
 		})

@@ -30,6 +30,7 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/modelcheck"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
@@ -66,7 +67,8 @@ func newEnv(ctx context.Context) *env {
 	e.tokens = tokens.New(pool, clock)
 	ring := secretstoretest.Keyring()
 	e.catalog = catalog.New(pool, ring, nil)
-	e.mcp = mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})
+	e.mcp = mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).
+		WithRecipient(mcpserverstest.NewRecipient(ctx, pool))
 	mux := http.NewServeMux()
 	e.chat = &fakeChat{}
 	e.api = adminapi.New(pool, e.catalog, e.tokens, slog.New(slog.NewTextHandler(GinkgoWriter, nil)), pricing.Embedded()).WithMCP(e.mcp).

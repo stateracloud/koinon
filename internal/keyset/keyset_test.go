@@ -36,6 +36,7 @@ import (
 	"github.com/stateracloud/koinon/internal/kekhealth"
 	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
@@ -114,25 +115,27 @@ var _ = Describe("koinon-api keys", func() {
 		}
 		return ids
 	}
-	// seedMCP adds a remote MCP server whose credential is sealed under the active KEK.
+	// seedMCP adds a remote MCP server whose credential is still sealed under the active KEK (envelope v1): the
+	// stored form of an earlier release, which the KEK commands keep openable until seal-mcp moves it.
 	seedMCP := func(ctx SpecContext) pgtype.UUID {
 		GinkgoHelper()
-		svc := mcpservers.New(pool, ring(ctx), nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver})
-		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{
-			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp", CredentialPrefix: "Bearer ", CredentialValue: "fake-mcp-token",
-		})
+		svc := mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver})
+		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp"})
 		Expect(err).NotTo(HaveOccurred())
 		var id pgtype.UUID
 		Expect(id.Scan(s.ID)).To(Succeed())
+		mcpserverstest.StoreV1(ctx, pool, ring(ctx), org, id, "fake-mcp-token")
 		return id
 	}
 	openMCP := func(ctx SpecContext, r *secretstore.Keyring, id pgtype.UUID) {
 		GinkgoHelper()
-		var env []byte
-		Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE org_id = $1 AND id = $2`, org, id).Scan(&env)).To(Succeed())
-		got, err := mcpservers.OpenCredential(r, org, id, env)
+		var raw []byte
+		Expect(pool.QueryRow(ctx, `SELECT credential FROM mcp_servers WHERE org_id = $1 AND id = $2`, org, id).Scan(&raw)).To(Succeed())
+		var env secretstore.Envelope
+		Expect(json.Unmarshal(raw, &env)).To(Succeed())
+		got, err := r.Open(mcpservers.CredentialBinding(org, id), env)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(Equal("fake-mcp-token"))
+		Expect(string(got)).To(Equal("fake-mcp-token"))
 	}
 	openAll := func(ctx SpecContext, r *secretstore.Keyring, ids []string) {
 		GinkgoHelper()
@@ -401,7 +404,7 @@ var _ = Describe("koinon-api keys", func() {
 			_, _ = gatewaykeys.Move(ctx, pool, gk.ID(), gatewaykeys.Active, gatewaykeys.Retiring)
 			_, _ = gatewaykeys.Move(ctx, pool, gk.ID(), gatewaykeys.Retiring, gatewaykeys.Retired)
 		})
-		svc := mcpservers.New(pool, ring(ctx), nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver}).WithRecipient(activeRecipient{gk.Public()})
+		svc := mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver}).WithRecipient(activeRecipient{gk.Public()})
 		s, err := svc.Create(ctx, org, audit.User(user), user, mcpservers.Input{
 			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp", CredentialPrefix: "Bearer ", CredentialValue: "fake-mcp-token",
 		})

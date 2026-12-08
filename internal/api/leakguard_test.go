@@ -86,7 +86,7 @@ var _ = Describe("the leak guard settings in the UI API", func() {
 		Expect(pgid.Scan(sid)).To(Succeed())
 		var orgID pgtype.UUID
 		Expect(orgID.Scan(org)).To(Succeed())
-		_, err = mcpservers.New(e.pool, nil, nil).SyncTools(ctx, orgID, pgid, []mcpservers.ListedTool{
+		_, err = mcpservers.New(e.pool, nil).SyncTools(ctx, orgID, pgid, []mcpservers.ListedTool{
 			{Name: "create_issue", Description: "Create an issue", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		})
 		Expect(err).NotTo(HaveOccurred())
@@ -147,7 +147,7 @@ var _ = Describe("the leak guard settings in the UI API", func() {
 		Expect(orgID.Scan(org)).To(Succeed())
 		sync := func(description string) {
 			GinkgoHelper()
-			_, err := mcpservers.New(e.pool, nil, nil).SyncTools(ctx, orgID, pgid, []mcpservers.ListedTool{
+			_, err := mcpservers.New(e.pool, nil).SyncTools(ctx, orgID, pgid, []mcpservers.ListedTool{
 				{Name: "create_issue", Description: description, InputSchema: json.RawMessage(`{"type":"object"}`)},
 			})
 			Expect(err).NotTo(HaveOccurred())
