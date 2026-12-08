@@ -389,17 +389,17 @@ const insertSpendEntry = `-- name: InsertSpendEntry :one
 INSERT INTO spend_entries (
     org_id, agent_id, principal, run_id, task_id, request_id, key_id, model,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, reasoning_known,
-    cost_usd, gateway_cost_usd, price_ref, priced, estimated, estimate, cost_flagged,
+    cost_usd, price_ref, priced, estimated, estimate, cost_flagged,
     request_bytes, response_bytes, occurred_at, provisional, reserve_usd, response_id,
     upstream_status, provider_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11, $12, $13, $14::boolean,
-    ($15::text)::numeric, ($16::text)::numeric,
-    $17, $18, $19, $20::jsonb, $21,
-    $22, $23, $24,
-    $25, coalesce(($26::text)::numeric, 0), $27,
-    $28, $29
+    ($15::text)::numeric,
+    $16, $17, $18, $19::jsonb, $20,
+    $21, $22, $23,
+    $24, coalesce(($25::text)::numeric, 0), $26,
+    $27, $28
 )
 ON CONFLICT (org_id, request_id) DO NOTHING
 RETURNING id
@@ -421,7 +421,6 @@ type InsertSpendEntryParams struct {
 	ReasoningTokens  int64
 	ReasoningKnown   bool
 	CostUsd          string
-	GatewayCostUsd   pgtype.Text
 	PriceRef         pgtype.Text
 	Priced           bool
 	Estimated        bool
@@ -440,8 +439,7 @@ type InsertSpendEntryParams struct {
 // Records one request of an agent (principal 'agent', agent_id set) or of a system key of the org
 // (principal 'system', no agent and no run: the provider echo check). Returns no row when the request id is already
 // recorded, so a replayed export is not charged twice. cost_usd is Koinon's
-// own computation from the raw usage and the dated price; gateway_cost_usd is
-// what the gateway logged (NULL when it could not price the request). reserve_usd is NULL (zero)
+// own computation from the raw usage and the dated price, the only cost. reserve_usd is NULL (zero)
 // for every entry that is not provisional, so a caller that holds nothing passes nothing.
 // provider_id is the provider that served the request, when Koinon knows its model; the daily cost
 // reconciliation sums a provider's entries by it. reasoning_known says whether reasoning_tokens is
@@ -463,7 +461,6 @@ func (q *Queries) InsertSpendEntry(ctx context.Context, arg InsertSpendEntryPara
 		arg.ReasoningTokens,
 		arg.ReasoningKnown,
 		arg.CostUsd,
-		arg.GatewayCostUsd,
 		arg.PriceRef,
 		arg.Priced,
 		arg.Estimated,
@@ -559,13 +556,11 @@ func (q *Queries) LeaseSpendSettlement(ctx context.Context, arg LeaseSpendSettle
 const listFlaggedPrices = `-- name: ListFlaggedPrices :many
 SELECT coalesce(price_ref, '')::text AS price_ref, model,
        count(*)::bigint AS flagged,
-       count(*) FILTER (WHERE jsonb_exists(estimate, 'gateway_diff'))::bigint AS gateway_diff,
        count(*) FILTER (WHERE estimate->>'usage_missing' = 'true')::bigint AS usage_missing,
        count(*) FILTER (WHERE estimate->'estimate'->>'max_output_capped' = 'true')::bigint AS max_output_capped,
        count(*) FILTER (WHERE jsonb_exists(estimate, 'price_error'))::bigint AS price_error,
        max(occurred_at)::timestamptz AS last_seen,
-       sum(cost_usd)::text AS cost_usd,
-       sum(gateway_cost_usd)::text AS gateway_cost_usd
+       sum(cost_usd)::text AS cost_usd
 FROM spend_entries
 WHERE org_id = $1 AND occurred_at >= $2
   AND (cost_flagged OR estimate->'estimate'->>'max_output_capped' = 'true')
@@ -582,19 +577,16 @@ type ListFlaggedPricesRow struct {
 	PriceRef        string
 	Model           string
 	Flagged         int64
-	GatewayDiff     int64
 	UsageMissing    int64
 	MaxOutputCapped int64
 	PriceError      int64
 	LastSeen        pgtype.Timestamptz
 	CostUsd         string
-	GatewayCostUsd  string
 }
 
-// Price entries with requests Koinon flagged since @since, with how often, why and by how
-// much: the recomputed cost differs from the gateway's by more than 1% (gateway_diff), the
-// provider reported no usage (usage_missing), an estimated output was capped at the entry's
-// max_output, or the price could not be used (price_error).
+// Price entries with requests Koinon flagged since @since, with how often, why and their
+// cost: the provider reported no usage (usage_missing), an estimated output was capped at the
+// entry's max_output, or the price could not be used (price_error).
 func (q *Queries) ListFlaggedPrices(ctx context.Context, arg ListFlaggedPricesParams) ([]ListFlaggedPricesRow, error) {
 	rows, err := q.db.Query(ctx, listFlaggedPrices, arg.OrgID, arg.Since)
 	if err != nil {
@@ -608,13 +600,11 @@ func (q *Queries) ListFlaggedPrices(ctx context.Context, arg ListFlaggedPricesPa
 			&i.PriceRef,
 			&i.Model,
 			&i.Flagged,
-			&i.GatewayDiff,
 			&i.UsageMissing,
 			&i.MaxOutputCapped,
 			&i.PriceError,
 			&i.LastSeen,
 			&i.CostUsd,
-			&i.GatewayCostUsd,
 		); err != nil {
 			return nil, err
 		}
@@ -762,11 +752,6 @@ SELECT model,
        count(*) FILTER (WHERE estimated)::bigint AS estimated_requests,
        -- Estimated output: for a response cut short, the output usage the gateway logged.
        coalesce(sum(output_tokens) FILTER (WHERE estimated), 0)::bigint AS estimated_output_tokens,
-       -- The gateway's own cost next to Koinon's, over the requests it priced, so a pricing
-       -- difference shows without the raw rows.
-       count(*) FILTER (WHERE gateway_cost_usd IS NOT NULL)::bigint AS gateway_requests,
-       coalesce(sum(gateway_cost_usd), 0)::text AS gateway_usd,
-       coalesce(sum(cost_usd) FILTER (WHERE gateway_cost_usd IS NOT NULL), 0)::text AS gateway_compared_usd,
        count(*) FILTER (WHERE cost_flagged)::bigint AS flagged_requests,
        -- Requests whose provider bill is pending, and what they hold back from the gateway keys.
        count(*) FILTER (WHERE provisional)::bigint AS provisional_requests,
@@ -793,9 +778,6 @@ type SpendReportRow struct {
 	EstimatedUsd          string
 	EstimatedRequests     int64
 	EstimatedOutputTokens int64
-	GatewayRequests       int64
-	GatewayUsd            string
-	GatewayComparedUsd    string
 	FlaggedRequests       int64
 	ProvisionalRequests   int64
 	ReservedUsd           string
@@ -823,9 +805,6 @@ func (q *Queries) SpendReport(ctx context.Context, arg SpendReportParams) ([]Spe
 			&i.EstimatedUsd,
 			&i.EstimatedRequests,
 			&i.EstimatedOutputTokens,
-			&i.GatewayRequests,
-			&i.GatewayUsd,
-			&i.GatewayComparedUsd,
 			&i.FlaggedRequests,
 			&i.ProvisionalRequests,
 			&i.ReservedUsd,

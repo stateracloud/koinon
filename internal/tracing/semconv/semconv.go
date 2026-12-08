@@ -84,7 +84,6 @@ const (
 	KoinonOutcome         = "koinon.outcome"
 	KoinonFailureClass    = "koinon.failure_class"
 	KoinonCostUSD         = "koinon.cost_usd"
-	KoinonGatewayCostUSD  = "koinon.gateway_cost_usd"
 	KoinonCostPending     = "koinon.cost_pending"
 	KoinonToolKind        = "koinon.tool.kind"
 	KoinonToolStatus      = "koinon.tool.status"

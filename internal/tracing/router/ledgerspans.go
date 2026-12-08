@@ -31,8 +31,6 @@ type ModelCall struct {
 	ReasoningKnown bool
 	// Cost is Koinon's cost (the ledger's); nil when the entry is not priced.
 	Cost *float64
-	// GatewayCost is what the gateway logged; nil when it logged none.
-	GatewayCost *float64
 	// Provisional: the provider's own figure for the request is still pending, so Cost may change.
 	Provisional bool
 	Estimated   bool
@@ -110,9 +108,6 @@ func modelCallSpans(root *tracepb.Span, trace [16]byte, seq int32, calls []Model
 		}
 		if c.Cost != nil {
 			a = append(a, kvDouble(semconv.GenAIUsageCost, round12(*c.Cost)), kvDouble(semconv.KoinonCostUSD, round12(*c.Cost)))
-		}
-		if c.GatewayCost != nil {
-			a = append(a, kvDouble(semconv.KoinonGatewayCostUSD, round12(*c.GatewayCost)))
 		}
 		if c.pending() {
 			a = append(a, kvBool(semconv.KoinonCostPending, true))
