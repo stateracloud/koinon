@@ -4,11 +4,12 @@
 // 0049).
 //
 //   - Ingestion: a gateway driver yields Koinon usage records ([Entry], ADR 0097 decision 3):
-//     the gateway key and agent, a per-request id, the model and token counts in disjoint
+//     the gateway key, its agent and run, a per-request id, the model and token counts in disjoint
 //     buckets; it carries no cost. Package usagewire receives koinon-gateway's
 //     records over OTLP/HTTP and maps them; the ledger knows no gateway's field names.
-//     [Ingester] maps a record to the agent's run at the record's time and writes one
-//     spend_entries row, idempotent on the request id.
+//     [Ingester] attributes a record to the run its per-run key names (ADR 0073 decision 7), or,
+//     for a record with no run, to the agent's run at the record's time ([RunGrace]), and writes
+//     one spend_entries row, idempotent on the request id.
 //   - Run limits (ADR 0081): a recorded request adds its tokens to the run's reported total
 //     (tokens are reported, not enforced), and every recorded or settled entry of a run is
 //     followed by scheduler.CheckRunLimits, which cancels the run at its model-request or spend
@@ -40,10 +41,18 @@ import (
 // to the Unix epoch, so it starts at midnight UTC and the ledger uses the same boundaries).
 const Window = budget.DayWindow
 
-// RunGrace attributes a request that completes shortly after its run finished
-// (for example a response in flight when a run limit canceled the run) to
-// that run.
-const RunGrace = time.Minute
+// InFlightAfterEnd bounds how long after its run ended a request of the run still completes: a
+// response in flight when a run limit or a person canceled the run. agentd closes the harness at
+// the end, so the client goes away and the gateway ends the request soon after.
+const InFlightAfterEnd = time.Minute
+
+// RunGrace is the time window of a usage record that names no run (a request made with a key that
+// has no run, such as the agent's own key while an upgrade replaces it with per-run keys): the
+// record is attributed to the agent's run at its time, or to a run that ended at most RunGrace
+// before. A record of a per-run key names its run and uses no window (ADR 0073 decision 7).
+// It goes when no koinon-gateway copy sends an agent's record without a run any more (the exit
+// condition of the follow-up of #1737).
+const RunGrace = InFlightAfterEnd
 
 // IngestLag bounds how long the usage record of a request takes to reach the ledger: the gateway
 // exports in batches (koinon-gateway every second, and the receiver's own batching adds seconds). The ingest-lag histogram (koinon_api_ledger_ingest_lag_seconds) shows
@@ -51,10 +60,10 @@ const RunGrace = time.Minute
 const IngestLag = 30 * time.Second
 
 // CostSettledAfter is how long after a run ended its cost can still grow (issue #1059): a request
-// that completes up to RunGrace after the end belongs to the run, and its record needs up to
-// IngestLag to arrive. After this time, and with no request that waits for its provider's bill,
-// the cost of the run is settled (Cost.settled).
-const CostSettledAfter = RunGrace + IngestLag
+// in flight at the end completes up to InFlightAfterEnd later and still belongs to the run, and its
+// record needs up to IngestLag to arrive. After this time, and with no request that waits for its
+// provider's bill, the cost of the run is settled (Cost.settled).
+const CostSettledAfter = InFlightAfterEnd + IngestLag
 
 // CostSettled reports whether the cost of a run is final: the run ended at least CostSettledAfter
 // before now and no request of it is provisional. A run that has not ended is never settled.

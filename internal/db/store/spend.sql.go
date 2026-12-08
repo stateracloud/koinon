@@ -219,6 +219,40 @@ func (q *Queries) GetAgentReserveSince(ctx context.Context, arg GetAgentReserveS
 	return reserve_usd, err
 }
 
+const getAgentRunForEntry = `-- name: GetAgentRunForEntry :one
+SELECT id, task_id, agent_version_id, state, finished_at FROM runs
+WHERE org_id = $1 AND agent_id = $2 AND id = $3
+`
+
+type GetAgentRunForEntryParams struct {
+	OrgID   pgtype.UUID
+	AgentID pgtype.UUID
+	ID      pgtype.UUID
+}
+
+type GetAgentRunForEntryRow struct {
+	ID             pgtype.UUID
+	TaskID         pgtype.UUID
+	AgentVersionID pgtype.UUID
+	State          RunState
+	FinishedAt     pgtype.Timestamptz
+}
+
+// The run a usage record names by its per-run key (ADR 0073 decision 7), when it is a run of the
+// record's agent. The columns are FindRunAt's: the ledger treats both alike.
+func (q *Queries) GetAgentRunForEntry(ctx context.Context, arg GetAgentRunForEntryParams) (GetAgentRunForEntryRow, error) {
+	row := q.db.QueryRow(ctx, getAgentRunForEntry, arg.OrgID, arg.AgentID, arg.ID)
+	var i GetAgentRunForEntryRow
+	err := row.Scan(
+		&i.ID,
+		&i.TaskID,
+		&i.AgentVersionID,
+		&i.State,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const getAgentSpendSince = `-- name: GetAgentSpendSince :one
 SELECT coalesce(sum(cost_usd), 0)::text AS cost_usd
 FROM spend_entries

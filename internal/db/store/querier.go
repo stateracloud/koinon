@@ -559,6 +559,9 @@ type Querier interface {
 	// do not keep the sandbox up, but they hold off its recreation (has_held):
 	// a parked run resumes its session in the same home volume.
 	GetAgentRunActivity(ctx context.Context, arg GetAgentRunActivityParams) (GetAgentRunActivityRow, error)
+	// The run a usage record names by its per-run key (ADR 0073 decision 7), when it is a run of the
+	// record's agent. The columns are FindRunAt's: the ledger treats both alike.
+	GetAgentRunForEntry(ctx context.Context, arg GetAgentRunForEntryParams) (GetAgentRunForEntryRow, error)
 	// SPDX-License-Identifier: Apache-2.0
 	//
 	// Run limits (ADR 0081): an agent's overrides of the template's limits, and a run's usage against

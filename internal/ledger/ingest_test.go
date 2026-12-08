@@ -64,6 +64,66 @@ var _ = Describe("Ingester", func() {
 		Expect(e.run(ctx, second.ID).TokensUsed).To(Equal(int64(300)))
 	})
 
+	It("attributes a request with a per-run key to that run, also when it finishes after the run ended and another run started", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "10.00")
+		t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+		first := e.startRun(ctx, e.task(ctx), t0)
+		e.finishRun(ctx, first.ID, t0.Add(10*time.Minute))
+		// The second run starts 5 seconds after the first one ended: inside any time window.
+		second := e.startRun(ctx, e.task(ctx), t0.Add(10*time.Minute+5*time.Second))
+
+		byRun := func(at time.Time, run pgtype.UUID, in, out int64) ledger.Entry {
+			x := e.tokens(at, in, out)
+			x.Run = run.String()
+			return x
+		}
+		// Requests of the first run that were in flight when it ended: they finish after the second run
+		// started. And requests of the second run that finish at the same moments.
+		lateFirst := byRun(t0.Add(10*time.Minute+10*time.Second), first.ID, 1, 2)
+		lateFirst2 := byRun(t0.Add(10*time.Minute+40*time.Second), first.ID, 3, 4)
+		ownSecond := byRun(t0.Add(10*time.Minute+10*time.Second), second.ID, 10, 20)
+		// A request of the first run that finishes long after it ended: no time window holds it.
+		veryLate := byRun(t0.Add(30*time.Minute), first.ID, 5, 6)
+
+		res, err := ing.Ingest(ctx, []ledger.Entry{lateFirst, ownSecond, lateFirst2, veryLate})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res).To(Equal(ledger.Result{Recorded: 4}))
+
+		runOf := map[string]pgtype.UUID{}
+		rows, err := db.Query(ctx, `SELECT request_id, run_id FROM spend_entries WHERE org_id = $1`, e.org)
+		Expect(err).NotTo(HaveOccurred())
+		for rows.Next() {
+			var id string
+			var run pgtype.UUID
+			Expect(rows.Scan(&id, &run)).To(Succeed())
+			runOf[id] = run
+		}
+		Expect(rows.Err()).NotTo(HaveOccurred())
+		Expect(runOf[lateFirst.RequestID]).To(Equal(first.ID))
+		Expect(runOf[lateFirst2.RequestID]).To(Equal(first.ID))
+		Expect(runOf[veryLate.RequestID]).To(Equal(first.ID))
+		Expect(runOf[ownSecond.RequestID]).To(Equal(second.ID))
+		// Only the second run's own request counts in its tokens.
+		Expect(e.run(ctx, second.ID).TokensUsed).To(Equal(int64(30)))
+	})
+
+	It("records a request whose per-run key names a run of another agent without a run", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "10.00")
+		other := newEnv(ctx, uniq("org"), "", "10.00")
+		t0 := time.Now().Add(-time.Minute)
+		mine := e.startRun(ctx, e.task(ctx), t0)
+		theirs := other.startRun(ctx, other.task(ctx), t0)
+		x := e.tokens(time.Now(), 1, 1)
+		x.Run = theirs.ID.String()
+		res, err := ing.Ingest(ctx, []ledger.Entry{x})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res).To(Equal(ledger.Result{Recorded: 1}))
+		var run pgtype.UUID
+		Expect(db.QueryRow(ctx, `SELECT run_id FROM spend_entries WHERE org_id = $1 AND request_id = $2`, e.org, x.RequestID).Scan(&run)).To(Succeed())
+		Expect(run.Valid).To(BeFalse(), "neither the named run nor the agent's run %s by time", mine.ID)
+		Expect(other.run(ctx, theirs.ID).TokensUsed).To(BeZero())
+	})
+
 	It("records a replayed export once and charges its tokens once", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		r := e.startRun(ctx, e.task(ctx), time.Now().Add(-time.Minute))
