@@ -210,7 +210,7 @@ Labels: **[E]** = established (read directly in docs or source, cited). **[I]** 
 
 ## 5. What Koinon could adopt
 
-Koinon already prices requests at the gateway (agentgateway model catalog → USD in the OTLP access log) and
+Koinon already prices requests at the gateway (the gateway's model catalog → USD in the OTLP access log) and
 enforces a per-UTC-day USD limit by cancelling runs. Langfuse's value is in pricing *data modelling*, not in
 enforcement. All of these are **[I]** design suggestions, each tied to the Langfuse mechanism it comes from.
 
@@ -233,7 +233,7 @@ enforcement. All of these are **[I]** design suggestions, each tied to the Langf
    Langfuse stores `internal_model_id` and `usage_pricing_tier_id` [S5]. That lets you audit which price was used.
 6. **Conditional pricing tiers.** *From:* `PricingTier` with priority-ordered AND conditions over summed usage
    regexes and top-level request parameters [S7]. Covers long-context surcharges (>200k input) and service tiers
-   (`service_tier=priority/flex`). Check whether agentgateway's catalog can express these. If not, Koinon's ledger
+   (`service_tier=priority/flex`). Check whether the gateway's catalog can express these. If not, Koinon's ledger
    needs to re-price.
 7. **Keep provided-vs-computed side by side.** *From:* `provided_usage_details` / `usage_details` and
    `provided_cost_details` / `cost_details` [S14], with provided cost taking priority [S5]. Store the gateway's USD
@@ -249,7 +249,7 @@ enforcement. All of these are **[I]** design suggestions, each tied to the Langf
    consider using an upper bound (e.g. `max_tokens` for output) rather than a tokenizer count. Langfuse records
    zero in this case, which is fine for observing but a loophole for enforcing.
 10. **Force usage reporting on streams.** *From:* the Langfuse AI Gateway injecting `stream_options.include_usage` [S17].
-    Check that agentgateway does the same for OpenAI-style streaming. Otherwise streamed requests get no usage and
+    Check that the gateway does the same for OpenAI-style streaming. Otherwise streamed requests get no usage and
     no cost.
 11. **Flag unpriced usage.** *From:* Langfuse silently pricing unknown models and unpriced usage keys at $0 [S5], [S6].
     For an enforcing ledger, an unmatched model or an unpriced usage key should raise an alert, or fail closed under

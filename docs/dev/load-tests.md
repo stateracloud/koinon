@@ -11,9 +11,9 @@ The load suite measures `koinon-gateway` under concurrent calls, on its two path
 gateway, with the same calls to the same fake server, so the gateway's overhead is the difference.
 It runs in the cloud only. It is not a CI job, and `make test` does not run it.
 
-agentgateway is removed (ADR 0132). The agentgateway rows of the MCP baseline below are the frozen
-2026-11 baseline: they are the comparison of the two drivers that issue 280 asked for, and they are not
-measured again. The model path has one driver, `koinon-gateway`.
+The rows of the MCP baseline below marked "previous driver" are the previous third-party gateway driver,
+removed in v0.1 (ADR 0132). They are the frozen 2026-11 baseline: they are the comparison of the two drivers
+that issue 280 asked for, and they are not measured again. The model path has one driver, `koinon-gateway`.
 
 ## Use this page when
 
@@ -30,7 +30,7 @@ MCP path (fake MCP server `cmd/koinon-fakemcp`):
 | `tools/call` | N sessions each call one tool in a loop (closed loop). N is 1, 16, 64 and 256. |
 | `stream 20x500ms` | 64 calls at once, each held open for 10 s with 20 progress notifications. |
 | `drain after SIGTERM` | Calls of 1 s run while the process gets SIGTERM. The gateway must serve for `--shutdown-delay`, then refuse. No call that started before the delay ends may fail, so `firstError` must come after the delay. |
-| `restart under load` (agentgateway, frozen) | Calls of 1 s ran while the container was stopped (SIGTERM) and started again. `stall` (the longest time with no successful call) is the outage. |
+| `restart under load` (previous driver, frozen) | Calls of 1 s ran while the container was stopped (SIGTERM) and started again. `stall` (the longest time with no successful call) is the outage. |
 
 Model path (fake model server `cmd/koinon-fakemodel`, OpenAI chat completions):
 
@@ -112,7 +112,7 @@ the harness (`loadtest_test.go`) have neither and run in `make test`: they are f
   the gateway alone. Read the `direct` rows to see the share of the generator.
 - The fake model server keeps a list of every request it gets (for `/_fake/requests`). In a long run
   the list grows by some hundred MB; it is part of the direct numbers.
-- agentgateway (frozen rows only): the cloud VM kernel has no IPv6, so the suite set `IPV6_ENABLED=false`.
+- Previous driver (frozen rows only): the cloud VM kernel has no IPv6, so the suite set `IPV6_ENABLED=false`.
 
 ## Baseline: model path (2026-12)
 
@@ -173,10 +173,11 @@ How to read this:
 
 First run: commit `64e9f063`, 15 s per level, 2 s warm-up. Machine: cloud VM, Linux 6.18, 4 vCPU (Intel Xeon
 2.10 GHz), 15.7 GiB, Go 1.27.4, Docker 29.10.0. The load generator, the fake server and `koinon-gateway`
-share these 4 cores. agentgateway is the pinned image (`sha256:60216aaf...`). The client keeps a pool of
+share these 4 cores. The previous driver (defined at the top of this page) ran as its pinned image
+(`sha256:60216aaf...`). The client keeps a pool of
 idle connections for all sessions. (With the default pool of 2 idle connections per host, the client
-opens a new connection for nearly every call, and agentgateway shows transport errors from port
-exhaustion.) agentgateway is removed (ADR 0132): its rows are not measured again.
+opens a new connection for nearly every call, and the previous driver shows transport errors from port
+exhaustion.) Its rows are not measured again.
 
 | driver | scenario | conc. | calls | errors | calls/s | p50 | p95 | p99 |
 |---|---|--:|--:|--:|--:|--:|--:|--:|
@@ -184,10 +185,10 @@ exhaustion.) agentgateway is removed (ADR 0132): its rows are not measured again
 | direct | tools/call | 16 | 73175 | 0 | 4878 | 2.69 ms | 7.57 ms | 10.51 ms |
 | direct | tools/call | 64 | 87682 | 0 | 5845 | 9.43 ms | 25.06 ms | 34.78 ms |
 | direct | tools/call | 256 | 99925 | 0 | 6662 | 34.86 ms | 88.27 ms | 129.92 ms |
-| agentgateway | tools/call | 1 | 13729 | 0 | 915 | 0.99 ms | 1.64 ms | 2.31 ms |
-| agentgateway | tools/call | 16 | 49532 | 0 | 3302 | 4.12 ms | 10.36 ms | 14.61 ms |
-| agentgateway | tools/call | 64 | 61934 | 0 | 4129 | 14.17 ms | 32.88 ms | 44.90 ms |
-| agentgateway | tools/call | 256 | 61400 | 0 | 4093 | 55.05 ms | 140.80 ms | 192.59 ms |
+| previous driver | tools/call | 1 | 13729 | 0 | 915 | 0.99 ms | 1.64 ms | 2.31 ms |
+| previous driver | tools/call | 16 | 49532 | 0 | 3302 | 4.12 ms | 10.36 ms | 14.61 ms |
+| previous driver | tools/call | 64 | 61934 | 0 | 4129 | 14.17 ms | 32.88 ms | 44.90 ms |
+| previous driver | tools/call | 256 | 61400 | 0 | 4093 | 55.05 ms | 140.80 ms | 192.59 ms |
 | koinon-gateway | tools/call | 1 | 11674 | 0 | 778 | 1.05 ms | 2.62 ms | 5.69 ms |
 | koinon-gateway | tools/call | 16 | 29590 | 0 | 1973 | 6.11 ms | 20.42 ms | 27.57 ms |
 | koinon-gateway | tools/call | 64 | 27400 | 0 | 1827 | 29.72 ms | 76.35 ms | 89.47 ms |
@@ -196,20 +197,20 @@ exhaustion.) agentgateway is removed (ADR 0132): its rows are not measured again
 Latency is for successful calls. Throughput is successful calls per second.
 
 Long streams (64 calls, 10 s, 20 progress notifications each): direct 3840 of 3840 notifications
-arrive; agentgateway 3840 of 3840; `koinon-gateway` 0 of 3840. `koinon-gateway` does not forward MCP
+arrive; previous driver 3840 of 3840; `koinon-gateway` 0 of 3840. `koinon-gateway` does not forward MCP
 progress notifications yet. The calls themselves finish with no error.
 
 Disturbance runs (32 workers, calls of 1 s):
 
 - `koinon-gateway` drain: the first failed call starts at 6.0 s, which is the SIGTERM (4 s) plus `--shutdown-delay` (2 s). No call that started earlier failed. The drain is correct.
-- agentgateway restart: callers wait for the new process. Failed calls started at 4.0 s to 4.1 s (the stop), and no call succeeded for 2.1 s (the outage, measured by `stall`, in a solo run of this scenario).
+- Previous driver restart: callers wait for the new process. Failed calls started at 4.0 s to 4.1 s (the stop), and no call succeeded for 2.1 s (the outage, measured by `stall`, in a solo run of this scenario).
 
 How to read this:
 
-- At 256 sessions `koinon-gateway` drops calls ("the MCP server did not answer"). agentgateway and the
+- At 256 sessions `koinon-gateway` drops calls ("the MCP server did not answer"). The previous driver and the
   direct run have none. The limit is in `koinon-gateway`, on this 4-core VM.
-- At 1 to 64 sessions neither gateway has errors. agentgateway is faster than `koinon-gateway` at every
-  level. At 256 sessions agentgateway has 3.6 times the throughput of `koinon-gateway`, which also drops
+- At 1 to 64 sessions neither gateway has errors. The previous driver is faster than `koinon-gateway` at every
+  level. At 256 sessions the previous driver has 3.6 times the throughput of `koinon-gateway`, which also drops
   calls.
 - A stream run is three rounds of 64 calls of 10 s. calls/s divides by the real length of the run.
 

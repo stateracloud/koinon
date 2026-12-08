@@ -15,9 +15,9 @@ yet; that is slice 3.
 
 You install or upgrade koinon-gateway. The key is on by default (`gateway.mcp.koinon.recipientKey.enabled`).
 
-## Upgrade from agentgateway (#1334)
+## Upgrade from the previous gateway driver (#1334)
 
-agentgateway is removed. An install that used `gateway.mode=kubernetes`, `gateway.standalone.*` or a
+The previous third-party gateway driver is removed in v0.1 (ADR 0132). An install that used `gateway.mode=kubernetes`, `gateway.standalone.*` or a
 `gateway.mcp.driver` or `gateway.model.driver` value must remove those values: the values schema refuses them.
 After the upgrade:
 

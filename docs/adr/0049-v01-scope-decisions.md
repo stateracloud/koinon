@@ -208,7 +208,7 @@ procoduck answered these in a grilling session on 2026-10-21/22. This ADR record
 
 ## Amendment (2026-10-25, plan item G2): Kubernetes mode on native CRDs, budgets by the ledger
 
-procoduck decided this after the research in [agentgateway-k8s-crds](../research/agentgateway-k8s-crds.md)
+procoduck decided this after the research in [agentgateway-k8s-crds](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/agentgateway-k8s-crds.md)
 and a run against controller v1.6.0 on kind. It replaces the `rawConfig` design of the decision
 above (spike S2 stays a valid result: `rawConfig` budgets work, but they pull keys, models and the
 access log into one file whose every change rolls the proxy pods).

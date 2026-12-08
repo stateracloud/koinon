@@ -6,8 +6,8 @@ Koinon (pronounced KOY-non, after the leagues of independent Greek city-states) 
 (Apache-2.0) org-and-work layer for AI agents on Kubernetes. Orgs get their own agents, connectors
 and secrets; agents take work as tasks, from people, triggers and other agents, and the inbox shows what needs a
 person (ADR 0065, 0066). Execution, isolation,
-credential brokering and inference routing are reused from Agent Substrate (ADR 0119) and agentgateway
-instead of being built. Substrate is the only execution driver; OpenShell on Agent Sandbox, the first
+credential brokering are reused from Agent Substrate (ADR 0119) instead of being built; the model and MCP
+gateway is Koinon's own, koinon-gateway (ADR 0097, ADR 0132). Substrate is the only execution driver; OpenShell on Agent Sandbox, the first
 driver, was removed in #1094.
 
 ## Architecture at a glance
@@ -25,7 +25,7 @@ Web UI ─────────────┐        ┌──── Slack, 
 ┌──────────── Agent Substrate (reused) ────────┐  ┌─ Shared services (reused) ─┐
 │ ateapi, atenet router: actor lifecycle,      │◄─│ Secret store                │
 │ per-actor egress policy                      │  │                             │
-│ Actor per agent (gVisor or microVM):         │─►│ agentgateway: models,       │
+│ Actor per agent (gVisor or microVM):         │─►│ koinon-gateway: models,     │
 │  harness speaks ACP (agentd: control plane)  │  │ budgets                     │
 │  guest front and launcher: seccomp, no root  │─►│ MCP gateway: shared tools,  │
 │  no real keys inside                         │  │ grants, ask tier            │
@@ -46,7 +46,7 @@ stay outside the agent.
 | Sandbox lifecycle, warm pools, suspend and resume | Agent Substrate (ateapi, atelet) | the Substrate driver and the worker pool of the chart |
 | Isolation, egress policy, harness images | Agent Substrate (gVisor or microVM, atenet egress) | egress policies rendered from our grants and risk tiers |
 | Fallback execution backend | OpenSandbox credential vault, behind the same interface | the `ExecutionBackend` interface |
-| Model routing, budgets, virtual keys | agentgateway (ADR 0040) | budget hierarchy and cost per task |
+| Model routing, budgets, virtual keys | — (koinon-gateway, ADR 0097) | all of it: the gateway, the budget hierarchy and cost per task |
 | Shared MCP servers | ToolHive operator and registry (to evaluate) | grants and the progressive per-agent endpoint |
 | Secret storage | Postgres: provider keys and connection secrets are envelope-encrypted, the KEK is a Kubernetes Secret (ADR 0056); no hard dependency on an external secret store | connection cards and secure inputs |
 | Orgs, personal orgs, roles, cross-org links | — | all of it |
@@ -126,8 +126,8 @@ Upstream research during the ADR work changed some of the decisions above. Detai
 
 | ADR | Change |
 | --- | --- |
-| [0040](adr/0040-agentgateway-model-and-mcp-gateway.md) | agentgateway replaces LiteLLM as model gateway and serves as the MCP gateway; OpenShell removed `inference.local` in 0.1.0, so each agent gets a provider record pointing at agentgateway |
-| [0041](adr/0041-koinon-spend-ledger-and-budget-stops.md) | Koinon owns the authoritative spend ledger; agentgateway enforces pushed per-key limits |
+| 0040 | A third-party gateway replaces LiteLLM as model gateway and serves as the MCP gateway; OpenShell removed `inference.local` in 0.1.0, so each agent gets a provider record pointing at that gateway. Koinon's own gateway replaced it (ADR 0097), and ADR 0132 removed it in v0.1 |
+| [0041](adr/0041-koinon-spend-ledger-and-budget-stops.md) | Koinon owns the authoritative spend ledger; the gateway enforces pushed per-key limits |
 | [0042](adr/0042-ask-tier-park-and-execute.md) | Ask tier (amended by ADR 0065: safe defaults, scoped approvals): ask-tier scopes are MCP tools only; the run parks and Koinon executes the exact approved call (OpenShell has no ask tier) |
 | [0043](adr/0043-workload-identity-adapters-and-koinon-issuer.md) | Cloud identity via per-cloud adapters and a Koinon-owned OIDC issuer; replaces "Pod Identity" (EKS-only) |
 | [0044](adr/0044-in-sandbox-credential-exception.md) | Gated exception for credentials inside the sandbox; since 2026-11-11 only for a named auth type that cannot be held outside, personal orgs by default, no release assigned |
@@ -138,7 +138,7 @@ Upstream research during the ADR work changed some of the decisions above. Detai
 
 | ADR | Change |
 | --- | --- |
-| [0049](adr/0049-v01-scope-decisions.md) | `agentd` runs in the control plane (amends 0016); Koinon reads only Kubernetes Secrets, external stores via ESO (amends 0007; connection secrets later moved into Postgres by 0056); agentgateway standalone or Kubernetes mode; v0.1 template, scopes, UI and approval semantics (settles 0036's open questions) |
+| [0049](adr/0049-v01-scope-decisions.md) | `agentd` runs in the control plane (amends 0016); Koinon reads only Kubernetes Secrets, external stores via ESO (amends 0007; connection secrets later moved into Postgres by 0056); the gateway's standalone or Kubernetes mode (removed with the gateway, ADR 0132); v0.1 template, scopes, UI and approval semantics (settles 0036's open questions) |
 
 ## Revisions from the 23 October 2026 decisions
 
@@ -170,8 +170,8 @@ Upstream research during the ADR work changed some of the decisions above. Detai
 | [0069](adr/0069-native-model-formats.md) | Each model family speaks its native API: the wire format belongs to the model (`openai` or `anthropic`), defaults in one `internal/modelformat` table, admin override; gateway renders each model in its format; Claude uses Messages, OpenRouter too since the live check of 2026-10-29; thinking is on unless the agent turns it off, decided by one `internal/thinking` table and pinned in the gateway (amendment 2026-10-29) |
 | [0070](adr/0070-model-metadata.md) | Reviewed model metadata snapshot from models.dev only (context windows, limits, capabilities); weekly sync PR, the catalog wins and conflicts are flagged; OpenRouter's catalog is never embedded, each install fetches it (amendment 2026-11-11); optional online refresh only proposes; after v0.1.0 |
 | [0071](adr/0071-skill-library.md) | Skill library: platform and org libraries of immutable, digest-pinned skill versions referenced by agent versions and templates; one-line import (`npx skills add`, `owner/repo`, marketplaces), upload, paste or in-browser editor, fetched by the control plane; SkillSpector and Cisco skill-scanner always run in a control-plane Job, optional LLM judge on the org's model; review gate `auto` (default), `auto-if-clean` or `human`, org overrides platform, Blocked always possible; agentd writes skills to `/sandbox/.koinon/skills` and checks digests every prompt and turn; after v0.1.0 |
-| [0073](adr/0073-agent-passport.md) | Agent passport: a short-lived, Koinon-signed JWT (org, agent, version, run, task, requested-by, approval, scope, RFC 8693 `act` chain), one audience per receiver, 5 min default; minted by a Koinon token service and attached by agentgateway (ext_authz or token exchange, after a spike), never visible to the sandbox or logged; a gateway key per run; on for Koinon's and org-run servers, opt-in for third parties; JWKS at `/.well-known/jwks.json` with an optional bucket mirror; Koinon as OAuth authorization server for MCP with per-user OAuth in v0.2; after v0.1.0 |
-| [0074](adr/0074-run-traces-trace-router.md) | Run traces: agentd emits turn, tool and wait spans, and agentgateway sends model-call spans only to a Koinon trace router in koinon-api, which attributes them by run key (`session_id` until per-run keys), sets the ledger's cost, scrubs per org content level (`none` default, `redacted`, `full` for owners only, audited; platform ceiling) and exports through bounded queues to org endpoints (that org only) and a platform endpoint (level `none` unless an org opts in); GenAI conventions pinned to a dated commit; one trace per turn, run and task as the session, no span across parks; credentials in the secret store, endpoints tested before save; agentd-only first (rc.9, before v0.1.0), then gateway spans |
+| [0073](adr/0073-agent-passport.md) | Agent passport: a short-lived, Koinon-signed JWT (org, agent, version, run, task, requested-by, approval, scope, RFC 8693 `act` chain), one audience per receiver, 5 min default; minted by a Koinon token service and attached by the gateway (ext_authz or token exchange, after a spike), never visible to the sandbox or logged; a gateway key per run; on for Koinon's and org-run servers, opt-in for third parties; JWKS at `/.well-known/jwks.json` with an optional bucket mirror; Koinon as OAuth authorization server for MCP with per-user OAuth in v0.2; after v0.1.0 |
+| [0074](adr/0074-run-traces-trace-router.md) | Run traces: agentd emits turn, tool and wait spans, and the gateway sends model-call spans only to a Koinon trace router in koinon-api, which attributes them by run key (`session_id` until per-run keys), sets the ledger's cost, scrubs per org content level (`none` default, `redacted`, `full` for owners only, audited; platform ceiling) and exports through bounded queues to org endpoints (that org only) and a platform endpoint (level `none` unless an org opts in); GenAI conventions pinned to a dated commit; one trace per turn, run and task as the session, no span across parks; credentials in the secret store, endpoints tested before save; agentd-only first (rc.9, before v0.1.0), then gateway spans |
 | [0075](adr/0075-isolation-tiers.md) | Isolation tiers per install: `vm` (Kata, AKS Pod Sandboxing, GKE `microvm`; golden path), `hardened` (runc, user namespaces, SELinux, a tainted sandbox pool without supervisor pods, enforced NetworkPolicy; several orgs with a warning, optional per-org pools) and `dev` (kind and CI, red); preflight Landlock and seccomp-notify probes; the tier shown in the UI, agent pages, audit and refusals; Kata escape spec "not applicable" outside `vm`; gVisor a non-goal; amends 0045; pending Bottlerocket qualification |
 | [0076](adr/0076-database-modes.md) | `postgres.mode`: `external` (RDS or any Postgres 18+), `cnpg` (an existing operator, never installed by Koinon) or `standalone` (Koinon's single-replica StatefulSet on the official `postgres:18` image pinned by digest, TLS and least-privilege roles, a `pg_dump` CronJob to a PVC or S3 that also backs up the KEK; documented limits and a migration path to RDS or CNPG); no default mode (the install fails and lists the three; the installer's `eval` profile sets `standalone`); Bitnami's chart rejected after its 2025 changes; amends 0049 |
 | [0077](adr/0077-pinned-openshell-and-installer.md) | Superseded by [0119](adr/0119-agent-substrate-execution-layer.md): each release pinned OpenShell and Agent Sandbox versions and shipped an installer (the Substrate installer is `koinon-api substrate install`) |
