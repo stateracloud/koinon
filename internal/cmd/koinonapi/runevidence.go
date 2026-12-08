@@ -32,7 +32,7 @@ import (
 	"github.com/stateracloud/koinon/internal/tracing/scrub"
 )
 
-// newRunEvidenceCommand is "koinon-api run-evidence" (lab run evidence, #926).
+// newRunEvidenceCommand is "koinon-api run-evidence" (run evidence, #926).
 func newRunEvidenceCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "run-evidence",
@@ -164,7 +164,7 @@ func newRunEvidenceCommand() *cobra.Command {
 	verify := &cobra.Command{
 		Use:   "verify",
 		Short: "Check an export directory for host names the operator lists",
-		Long: "Exits non-zero when any file of the export holds one of the --deny strings (the lab's host names, domains and IP addresses). " +
+		Long: "Exits non-zero when any file of the export holds one of the --deny strings (the operator's own host names, domains and IP addresses). " +
 			"Run gitleaks over the same directory for secrets.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

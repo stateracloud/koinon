@@ -804,7 +804,7 @@ execution:
     # not hold that role. The provisioner is a small pod of its own with its own ServiceAccount: it creates the
     # atespace of each org and writes its access policy (the reconciler gets editor, agentd gets viewer). The
     # installer (koinon-api substrate install) makes its ServiceAccount an owner in Substrate's global access
-    # policy. Turn it off only when the reconciler's ServiceAccount is a global owner itself (a lab).
+    # policy. Turn it off only when the reconciler's ServiceAccount is a global owner itself (a test cluster).
     provisioner:
       enabled: true
       port: 8086

@@ -331,7 +331,7 @@ func (s *Service) prepare(ctx context.Context, in Input, existing map[string]str
 }
 
 // endpoint normalises the endpoint and requires https, except for a host the platform lists in its
-// allowed hosts (a lab or test backend).
+// allowed hosts (a test backend).
 func (s *Service) endpoint(raw string) (string, error) {
 	norm, err := export.NormalizeEndpoint(raw)
 	if err != nil {

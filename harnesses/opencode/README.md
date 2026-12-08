@@ -552,7 +552,7 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   `SET` its own values. `-cmd` is used rather than `-init` because `-init` prints a coloured
   "Loading resources" line to stderr on every start. `/tmp` is deliberately not under `/sandbox`
   (the checkpointed home). What backs `/tmp` in a Kata sandbox, and whether 1 GiB fits, is to be
-  checked on the home lab (RT1).
+  checked on a test cluster (RT1).
 - **Formatters.** `"formatter": false` in the config (`packages/schema/src/config.ts:70`;
   `packages/core/src/config/plugin/formatter.ts:30-31`) and no formatter binary in the image;
   `uv format` would download Ruff.

@@ -66,7 +66,7 @@ const (
 )
 
 // substrateAlgs are the only signature algorithms the Substrate verifier accepts. ate-idp-server
-// signs ES256 only (lab test of 2026-11-27, ADR 0120 amendment for #1386), so every other alg fails
+// signs ES256 only (seen on a test cluster, ADR 0120 amendment for #1386), so every other alg fails
 // closed with ErrAlgorithm.
 var substrateAlgs = []jose.SignatureAlgorithm{jose.ES256}
 

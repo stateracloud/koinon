@@ -184,7 +184,7 @@ keep chartsmoke ^web/(.*/)?([^/]*[^t]|[^/]*[^s]t|[^/]*[^e]st|[^/]*[^t]est|[^/]*[
 except chartsmoke ^(cmd|internal|connectors|api|pricing|web)/.*_test\.go$
 
 # --- escape: the admission specs (the only ones CI runs) read the chart and the testenv helper -----
-# The reconciler-side cases need kind or the lab (#66), so their packages are not triggers.
+# The reconciler-side cases need kind or a test cluster (#66), so their packages are not triggers.
 job escape ^(charts/|test/escape/|internal/testing/testenv/)
 
 # --- harnesses: the suite's Go imports are added by hack/ci-changes.sh (go list graph) ----------------

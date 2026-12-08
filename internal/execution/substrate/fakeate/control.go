@@ -232,7 +232,7 @@ func (s *controlServer) CreateActorTemplate(_ context.Context, r *ateapiv1.Creat
 	c.count("CreateActorTemplate")
 	t := cloneTemplate(r.GetActorTemplate())
 	k := key{t.GetMetadata().GetAtespace(), t.GetMetadata().GetName()}
-	// Substrate v1.0.0 refuses a template without resources (lab, 2026-11-26, issue #1092).
+	// Substrate v1.0.0 refuses a template without resources (seen on a test cluster, issue #1092).
 	if t.GetResources() == nil {
 		return nil, status.Error(codes.InvalidArgument, "actor_template.resources: Required value")
 	}
@@ -300,8 +300,8 @@ func (s *controlServer) CreateActor(_ context.Context, r *ateapiv1.CreateActorRe
 	a := &actor{
 		meta:     &ateapiv1.ResourceMetadata{Atespace: k.atespace, Name: k.name, Uid: c.newUID("act"), CreateTime: timestamppb.Now()},
 		template: tk,
-		// Substrate v1.0.0 starts a new actor suspended; ResumeActor boots it (lab, 2026-11-26,
-		// issue #1092). A tag-seeded actor is suspended too: UNVERIFIED, the lab has not shown it;
+		// Substrate v1.0.0 starts a new actor suspended; ResumeActor boots it (seen on a test cluster,
+		// issue #1092). A tag-seeded actor is suspended too: UNVERIFIED, no test cluster has shown it;
 		// the driver resumes either way.
 		state: ateapiv1.ActorState_ACTOR_STATE_SUSPENDED,
 		procs: map[string]*fproc{},

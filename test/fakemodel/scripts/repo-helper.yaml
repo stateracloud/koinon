@@ -60,7 +60,7 @@ turns:
       outputTokens: 40
   # The Substrate leg's sandbox check (#1428, scenarios.PullRequest.SandboxCheck): the agent's own shell, in the
   # actor of a real run, reads its kernel and the controls of the guest launcher. gVisor reports a kernel release
-  # that ends in "-gvisor" (lab: 4.19.0-gvisor on runsc release-20261102.0). The launcher of the gVisor tiers runs
+  # that ends in "-gvisor" (for example 4.19.0-gvisor on runsc release-20261102.0). The launcher of the gVisor tiers runs
   # the payload as uid 10001 with no_new_privs, a seccomp filter and no effective capability (ADR 0120 section 4,
   # issue #1387). Only a guest that has all of them prints the marker; any other guest leaves no turn that matches,
   # the model answers 400 and the run fails with the printed values in its transcript.

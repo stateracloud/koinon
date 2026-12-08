@@ -13,8 +13,8 @@ import (
 	ateapiv1 "github.com/stateracloud/koinon/internal/gen/substrate/ateapi/v1"
 )
 
-// DeleteAtespace deletes an empty atespace and its access policy, as real Substrate does (lab proof for issue
-// #1548, 2026-11-29): it refuses with FailedPrecondition "is not empty" while the atespace holds an actor, a tag or
+// DeleteAtespace deletes an empty atespace and its access policy, as real Substrate does (seen on a test cluster, issue
+// #1548): it refuses with FailedPrecondition "is not empty" while the atespace holds an actor, a tag or
 // a template (RESTRICT foreign keys), and the access policy goes with the atespace (ON DELETE CASCADE).
 func (s *controlServer) DeleteAtespace(_ context.Context, r *ateapiv1.DeleteAtespaceRequest) (*ateapiv1.Atespace, error) {
 	c := s.c
@@ -75,7 +75,7 @@ func (s *controlServer) ListTags(_ context.Context, r *ateapiv1.ListTagsRequest)
 
 // DeleteTag deletes a tag. Like Substrate v1.0.1 it has no in-use check: it deletes a tag that an actor borrows,
 // and that actor loses its home and cannot resume (workflow_tag.go DeleteTag: "do not delete a tag while clones of
-// it exist"; the lab, 2026-11-29). The fake marks such an actor (HomeLost); the caller must not delete the tag
+// it exist"; seen on a test cluster). The fake marks such an actor (HomeLost); the caller must not delete the tag
 // while an actor borrows it (issue #1560).
 func (s *controlServer) DeleteTag(_ context.Context, r *ateapiv1.DeleteTagRequest) (*ateapiv1.Tag, error) {
 	c := s.c

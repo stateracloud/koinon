@@ -146,8 +146,8 @@ var _ = Describe("the actor token effect of the gateway rules", func() {
 })
 
 // The fake enforces what ateapi enforces for these rules (Substrate 20778a6d, apivalidation and ateapi.proto).
-// The actor JWT may go only to a gateway listener, with that listener's own effect (issues #1386 and #1489, lab
-// test of 2026-11-27): atenet-egress also replaces the header on an https (MITM) rule, and then the upstream host
+// The actor JWT may go only to a gateway listener, with that listener's own effect (issues #1386 and #1489, seen
+// on a test cluster): atenet-egress also replaces the header on an https (MITM) rule, and then the upstream host
 // sees the token.
 var _ = Describe("the driver refuses the actor token effect on any other rule", func() {
 	model := substrate.ModelRoute(fakeate.GatewayHost, fakeate.GatewayPort)

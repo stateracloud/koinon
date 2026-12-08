@@ -346,7 +346,7 @@ var _ = Describe("Fourth review", func() {
 
 		// The one spec against the wall clock: the 5 s backstop, on one core, and serial, so that
 		// no other spec of a parallel run shares the core. The shape is the slowest one that
-		// failed on a loaded lab node (3 CPUs, other packages in parallel).
+		// failed on a loaded test node (3 CPUs, other packages in parallel).
 		It("is allowed within the 5 s backstop and the default work budget on one core", Serial, func() {
 			args := sliced(128, func(i int) string { return b64(string([]rune(russianProse)[i*50 : i*50+3000])) })
 			// 5 s as shipped; scaled only under -race (scaledLimits).

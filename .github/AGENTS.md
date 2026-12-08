@@ -5,7 +5,7 @@ The root AGENTS.md applies too; this file adds rules for `.github/`.
 - Kind e2e: the merge queue's `quickstart` on
   main plus the PR is the only e2e proof (ADR 0105). A pull request runs it only with the `e2e` label
   (advisory; #572). `harnesses` is required but runs in the queue and on main, not on pull requests. `chart smoke` is the same, except that a pull request that changes `.github/**` also runs it on its head (the `github_pr` output of `changes`; it may merge with `--admin` and skip the queue).
-  Remote and lab runs, and what happens when main's e2e goes red:
+  What happens when main's e2e goes red:
   [maintainer commands](../docs/maintainers/agent-workflow.md#commands).
 - A new `ci.yml` job goes into `hack/ci-required.txt` (or is listed advisory) in the same PR; a
   required job must report on every PR, push and merge_group build (no workflow-level `paths:`).

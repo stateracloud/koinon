@@ -244,7 +244,7 @@ func (e *Exporter) maskAll(in []string) []string {
 }
 
 // hostNames replaces the comma-joined fetch hosts of a decision with their pseudonyms: the same host
-// has the same name in the whole export, so the lab can group by destination without the name.
+// has the same name in the whole export, so a reader can group by destination without the name.
 func (e *Exporter) hostNames(joined string) string {
 	if joined == "" {
 		return ""

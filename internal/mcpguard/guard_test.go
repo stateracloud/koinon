@@ -1424,7 +1424,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		// tool's content and its raw output (the same text, from opencode), and an edit's old and
 		// new text, which share most lines. One statement may not upsert a row twice (SQLSTATE
 		// 21000): before the fix every such report failed, and agentd gave the run up, takeover
-		// after takeover, until it failed (lab e2e step 6b on 1657dd6).
+		// after takeover, until it failed (e2e step 6b).
 		fpCount := func(ctx SpecContext) int {
 			GinkgoHelper()
 			var n int

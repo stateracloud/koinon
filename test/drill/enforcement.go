@@ -21,7 +21,7 @@ var enforcementRE = regexp.MustCompile(`\bEnforcement:(\S*)`)
 
 // ParseExportEnforcement reads the sandbox enforcement mode out of the line `koinon-api run-evidence
 // export` prints (internal/runevidence.Summary, "exported {... Enforcement:enforce ...} to DIR"). The
-// drill reads the evidence through that command, the path the product and the lab use (#926), so a
+// drill reads the evidence through that command, the path the product uses (#926), so a
 // change in how the mode is recorded or exported shows here. An output without the field is an error,
 // not "unknown": the drill must not read a silent export as a pass.
 func ParseExportEnforcement(out string) (string, error) {

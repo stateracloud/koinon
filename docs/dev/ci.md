@@ -71,7 +71,7 @@ with stubs for `uname`, `pmset`, `docker` and `caffeinate`.
   `PROCS` is set. On Linux (CI) there is no cap unless `KOINON_GO_SLOTS` is set. The numbers are a
   starting point (2 x 4): measure one awake run (`docker stats` plus test process memory) and set
   `N = floor((VM memory - 2 GiB) / per-run peak)`.
-- Long unattended runs belong on the lab or a cloud host, not the Mac.
+- Long unattended runs belong on a remote host, not the Mac.
 
 ### The gateway behaviour suite (#272, ADR 0097 step 1)
 
@@ -153,7 +153,7 @@ Both use only the fake MCP server (`koinon-fakemcp`) as the receiver, and canari
   returned is refused outside a task (the agent reads `mcpguard.NoRunApprovalText`) and parked inside
   one; the approval's `McpCall.leak_guard` names both legs, `both_legs` and the `external-high` sink
   class, and nothing reaches the fake server before the approval. It runs wherever the kind e2e runs
-  (`e2e-kind`, the lab quickstart).
+  (`e2e-kind`).
 - **Raw MCP client in the actor** (`test/e2e/substrate_test.go`, step 6b): `e2e-kind.yml` sets `ESCAPE_MCP=1`, `run.sh` sets
   `KOINON_E2E_ESCAPE_SUBSTRATE=1`, and the step runs the same attack from a raw MCP client in the agent's own actor,
   inside a task (the fake model's `raw mcp exfil` turn). The gateway knows an actor only by the JWT that atenet-egress
@@ -431,7 +431,7 @@ migrate Job lacked) passed every package test and failed only in a full install.
 blocks until it has a verdict: the gates of `hack/preflight.sh` that the diff selects, plus the heavy
 CI jobs `hack/ci-changes.sh` (the bash form of `changes ci`) turns on for it (`chartsmoke`, `harnesses`, `escape`, each from its
 `lane` line in `hack/paths.rules`; the e2e is not part of it, see [testing layers](#testing-layers)). It needs Docker for the container gates and nothing
-else: no lab, no external-run status. It prints one line per gate,
+else: no test cluster, no external-run status. It prints one line per gate,
 
 ```
 gate=<name> rc=<n> seconds=<n> verdict=pass|fail|notrun [reason="..."] log=<path>
@@ -990,7 +990,7 @@ reports on every pull request, push and merge group build); it also runs in `hac
 | `e2e-kind.yml` | `pull_request`, `merge_group` | no secrets; `GITHUB_TOKEN`; `contents: read` by default; the `result` job has `actions: write` (re-runs the PR's `e2e result`) and the `bisect` job has `issues: write, actions: write` | ok; the nightly, push and dispatch triggers need write access, and a fork's token is read-only |
 | `claims.yml` | `pull_request`, `merge_group` (the `claim` job, not required since #682); `push` to `main` (`release`); no schedule (no sweeper since ADR 0104) | `GITHUB_TOKEN` only; the `claim` job has `contents: read, issues: read, pull-requests: read` and no secret; the `release` job (push to `main`) has `contents: write, issues: write, pull-requests: read`; no Environment, no App key | ok: the `claim` job checks out the base branch's tip at run time (`pull_request.base.ref`, not the stale `base.sha`; or `merge_group.base_sha`) and runs the base's `hack/claim.sh`; the PR's code never runs. `release` runs main's own file and script. On `pull_request` the workflow file is the PR head's; see the limit under "Workflow triggers" in the claims section |
 | `contributor-gate.yml` | none while the gate is off (`workflow_dispatch` only); `pull_request` and `merge_group` once it is on (the `contributor gate` job, #848) | `GITHUB_TOKEN` only; `contents: read` at top level, the job adds `pull-requests: read` (the queued pull request, `check-pr`); no secret, no Environment | ok: checks out the base branch's tip (`pull_request.base.ref`) or `merge_group.base_sha` and runs the base's `hack/contributor-gate.sh`; the PR's code never runs. The workflow file is the PR head's, so the guard is the code-owner review of `.github/`, as for `claims.yml` |
-| `release.yml`, `e2e-toolchain.yml` | tag push, schedule, dispatch (write access) | `permissions: {}` at top level; `release.yml` has `contents: write` (draft release) and `packages: write` in the release jobs and `id-token: write` in the signing job only; `e2e-toolchain.yml` has `packages: write` | ok: not reachable from a fork |
+| `release.yml` | tag push, schedule, dispatch (write access) | `permissions: {}` at top level; `release.yml` has `contents: write` (draft release) and `packages: write` in the release jobs and `id-token: write` in the signing job only | ok: not reachable from a fork |
 | `ubuntu-snapshot.yml` | schedule, dispatch (write access) | `permissions: {}` at top level; `resolve` has `contents: read` and no write token; `propose` has `contents: write, pull-requests: write` and pushes only `bot/ubuntu-snapshot` (guarded) | ok: not reachable from a fork; no secret besides `GITHUB_TOKEN`; needs the "create and approve pull requests" repository setting |
 | `harness-base.yml` | push to `main` (paths `harnesses/base/**`, `hack/harness-apt-base.sh`), dispatch (write access) | `permissions: {}` at top level; `prepare` has `contents: read`; `publish` has `contents: read`, `packages: write` (the images) and `id-token: write` (the keyless cosign signature); `pin` has `contents: write` and `pull-requests: write` and pushes only `bot/harness-base-pin` (guarded) | ok: not reachable from a fork; no secret besides `GITHUB_TOKEN`; needs the "create and approve pull requests" repository setting |
 | `scorecard.yml`, `govulncheck.yml`, `web-isolated.yml`, `review-prices.yml` | schedule, push, dispatch | `govulncheck.yml` and `web-isolated.yml` are `contents: read`; `review-prices.yml` has `issues: write`; `scorecard.yml` is `read-all` plus `security-events: write, id-token: write` | ok |

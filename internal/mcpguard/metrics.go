@@ -39,7 +39,7 @@ type Metrics struct {
 	// a result it saw (an error reply or a cut call), or a reply of a method it has no reading for. No
 	// label; the session they set both legs on is in the guard's warning.
 	Unseen prometheus.Counter
-	// RecordErrors counts decisions the guard could not write to leak_guard_decisions (lab run
+	// RecordErrors counts decisions the guard could not write to leak_guard_decisions (run
 	// evidence, #926). The call is not refused for it; the gap shows here and in the log. No label.
 	RecordErrors prometheus.Counter
 	// OverThreshold counts the runs that went over the byte threshold (ADR 0091 amendment

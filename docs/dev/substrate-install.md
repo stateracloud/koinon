@@ -183,7 +183,7 @@ Order of the step:
 5. Create the Substrate namespace (Pod Security `enforce`, `warn` and `audit` all `privileged`) when it is
    missing. On the `generic` platform the object store credentials go there.
 6. Run `ate-setup deploy ate-system` with pre-built release images of the pinned tag.
-7. Wait for the CRDs to be Established (applying a `SandboxConfig` right after the CRDs raced in the lab).
+7. Wait for the CRDs to be Established (applying a `SandboxConfig` right after the CRDs raced on a Talos install).
 8. Make sure the router allows `spiffe://cluster.local/ns/<substrate namespace>/sa/atenet-client`. The
    installer finds the router container by name (`atenet-router`), reads the flag in its command and
    arguments, and retries when the Deployment changed during the update. It also allows agentd's pod
@@ -223,17 +223,8 @@ recreate every Substrate sandbox, because the sandbox spec hash changes.
 Turn it on only with a reason. A golden snapshot clones memory from one sandbox to another. ADR 0120
 section 5.2 forbids that, and an admin who turns it on makes an exception to that rule.
 
-Cost, from the koinon-lab experiment of 2026-11-27 (lab-notes `experiments/2026-11-27-substrate-edges`,
-sections O8 and O8 vm tier). Time from create to the first successful Exec, 20 sandboxes per arm, 0 failures:
-
-| Tier | Golden off p50 / p95 | Golden on p50 / p95 |
-|---|---|---|
-| gVisor | 1.03 s / 1.42 s | 1.05 s / 1.58 s |
-| vm (microVM) | 2.65 s / 2.78 s | 3.50 s / 3.64 s |
-
-- Golden mode was not faster in these runs. On the vm tier it was slower.
-- A golden build takes 36-38 s. It holds a pool slot for about 21-23 s each time a template changes.
-- All runs used the 40 MB/s lab disk cap. The times include an extra chmod call, so they are an upper bound.
+Golden mode was not faster in measured runs, and on the vm tier it was slower. Do not turn it on to
+save start time.
 
 ### Permissions of the installer
 
@@ -844,7 +835,7 @@ encrypt these objects. Per-org encryption is planned for v0.2 (ADR 0120 section 
 install check for any point in this section. The operator must do each point.
 
 1. **Turn on server-side encryption (SSE) for the bucket.** Without it, the plain text of every file in a
-   home, also a file with mode 0600, is readable in the snapshot objects. The lab bucket had no SSE, and the
+   home, also a file with mode 0600, is readable in the snapshot objects. A test bucket had no SSE, and the
    objects `fs/pages.img.zstd` (gVisor), `durable-dir-home.tar.zstd` and `memory-ranges.zstd` (vm tier) held
    plain data. Set the default encryption of the bucket before the first sandbox starts:
    - AWS S3: S3 applies `SSE-S3` to new objects by default. To use `SSE-KMS`, set the default encryption of
@@ -872,7 +863,7 @@ install check for any point in this section. The operator must do each point.
    agents. Use the memory limit of each agent as the worst case. Each suspend replaces the old snapshot of
    that agent, and deleting the agent empties its prefix. A snapshot is about the size of the touched memory
    that does not compress, plus the home. It is not the limit. A tag adds one more full copy, but Koinon
-   makes no tag in v0.1. Lab values (Substrate v1.0.0, gVisor class, issue #1090): idle 3.4 MB; 0.5 GiB in
+   makes no tag in v0.1. Values measured on a test cluster (Substrate v1.0.0, gVisor class, issue #1090): idle 3.4 MB; 0.5 GiB in
    use, 541 MB; 1 GiB in use, 1.08 GB; 4 GiB in use, about 4.2 GB. The case of a full store is not tested
    yet. Until it is, make the store larger than the sum from this rule, and keep free space in it.
 
@@ -893,7 +884,7 @@ kopia, not from the snapshots in the Substrate bucket.
 Put the Substrate PostgreSQL on storage that does not share a disk with the snapshot store. Substrate ends
 an actor lease when one PostgreSQL commit stalls for more than about 10 s. The lease renews every 10 s and
 has a fixed deadline of 20 s (`lease.go`). A suspend that loses its lease fails after 20.9 s with a
-`Canceled` error and writes no log line. On koinon-lab, the snapshot upload loaded the same disk as the
+`Canceled` error and writes no log line. On a test cluster, the snapshot upload loaded the same disk as the
 PostgreSQL write-ahead log. Commits stalled for 8 to 9.1 s, and the margin was 0.4 s. Use `--postgres-storage-class`
 for a class that maps to a different disk than the class of `rustfs-data` (`--rustfs-storage-class`). A
 class name alone does not prove this: for example, `local-path` can place both claims on one node disk.
@@ -902,7 +893,7 @@ See [Options](#options).
 ## Verified and unverified
 
 Verified against the Substrate v1.0.1 source (commit `20778a6d`), its `ate-setup --help` and
-the koinon-lab install notes: the CRD names and the `v1` version, the Deployment names `ate-api-server`
+an install of the pinned version: the CRD names and the `v1` version, the Deployment names `ate-api-server`
 and `atenet-router`, the router flag `--ingress-allowed-spiffe-ids`, the SPIFFE ID
 `ns/<namespace>/sa/atenet-client`, the WorkerPool status (`replicas`, `readyReplicas`, a `Resolved`
 condition per sandbox class), the `ate-setup` command `deploy ate-system` and the flags used here, and
@@ -910,11 +901,11 @@ that `internal/version` takes its version and commit from `-ldflags -X`, and tha
 
 ### Unverified
 
-On a lab cluster whose issuer is an IPv6 address pods cannot reach, the issuer probe failed with the message
+On a Talos install whose issuer is an IPv6 address pods cannot reach, the issuer probe failed with the message
 above and the installer installed nothing. Everything after that check is not verified on a cluster; the names
 above come from the source:
 
-- `--namespace` other than `ate-system`: ate-setup has the flag, but the lab found that `deploy ate-system`
+- `--namespace` other than `ate-system`: ate-setup has the flag, but an install found that `deploy ate-system`
   names three namespaces literally. The SPIFFE ID and the checks follow the configured namespace; an
   install into another one is untested.
 - An S3-compatible object store and an external Postgres: `--storage-bucket-name` is the only storage flag
@@ -922,7 +913,7 @@ above come from the source:
   (`ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING`), which this step does not pass yet.
 - That `--credential-provider='{"name":"k8s.io"}'` is the provider Koinon wants.
 - A full install with the new options (`--postgres-storage-class` and the others) and the in-cluster issuer
-  probe on a cluster; the lab run before them stopped at the issuer probe.
+  probe on a cluster; the install run before them stopped at the issuer probe.
 - The chart's preflight hook with the Substrate driver on a real cluster (see "The chart's preflight hook").
 
 ### Known gaps
