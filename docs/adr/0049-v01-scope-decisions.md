@@ -19,7 +19,8 @@ amends: ["0007", "0016", "0036", "0048"]
   and on 2026-10-28 by [0076](0076-database-modes.md) (database modes) and
   [0077](0077-pinned-openshell-and-installer.md) (pinned prerequisites and the installer), and on
   2026-10-29 by [0081](0081-run-limits.md) (the per-run caps; the token cap of this ADR is replaced), and by
-  [0097](0097-koinon-owned-gateway.md) (Kubernetes-mode support ends with step 3)
+  [0097](0097-koinon-owned-gateway.md) (Kubernetes-mode support ends with step 3), and by
+  [0132](0132-remove-agentgateway.md) (ledger ingestion from koinon-gateway)
 - Amends: [0007](0007-connector-model.md), [0016](0016-harness-and-deployment.md),
   [0036](0036-v01-demo.md); extends [0048](0048-openshell-spike-results.md) (PR 15 in the previous repository)
 - Verification: agentgateway Kubernetes-mode `rawConfig` budgets verified by spike S2
