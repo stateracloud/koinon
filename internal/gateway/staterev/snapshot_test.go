@@ -229,6 +229,8 @@ var _ = Describe("secret material", func() {
 	// credential is mounted in the gateway, not the credential.
 	reviewedLeaves := []string{
 		"Keys[].Agent.Name", "Keys[].Agent.Org", "Keys[].Hash", "Keys[].ID",
+		// The run of a per-run key (ADR 0073 decision 7, #1737), reviewed 2026-12-08: a run ID, never key material.
+		"Keys[].Run",
 		"Limits{}.Amount", "Limits{}.Generation", "Limits{}.Unit", "Limits{}.Window", "Limits{}~Name", "Limits{}~Org",
 		"MCP[].Builtin", "MCP[].HandleKeyFile",
 		// The ask target flag (#1315), reviewed 2026-11-25: it says the target is Koinon's mcpask proxy.

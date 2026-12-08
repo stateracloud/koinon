@@ -11805,6 +11805,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "hash is \"sha256:<hex>\" of the key material."
+            },
+            {
+              "name": "run",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "run is the run ID of a per-run key (ADR 0073 decision 7), empty for a key with no run. The model\npath puts it in the usage record of each request the key makes."
             }
           ]
         },

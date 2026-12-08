@@ -2855,6 +2855,7 @@ Key is the gateway-side record of an API key: id, owner and hash. The key itself
 | id | 1 | `string` | singular |  |  |
 | agent | 2 | `koinon.gateway.v1alpha1.AgentRef` | singular |  |  |
 | hash | 3 | `string` | singular |  | hash is "sha256:&lt;hex&gt;" of the key material. |
+| run | 4 | `string` | singular |  | run is the run ID of a per-run key (ADR 0073 decision 7), empty for a key with no run. The model path puts it in the usage record of each request the key makes. |
 
 ### Message Limit
 

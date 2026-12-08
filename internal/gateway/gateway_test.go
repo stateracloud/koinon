@@ -323,6 +323,15 @@ var _ = Describe("State halves (ADR 0097 decision 2.1)", func() {
 		Expect(slices.IsSorted(at)).To(BeTrue(), "fault order in %q", msg)
 	})
 
+	It("takes a per-run key with a run ID and refuses one whose run is not a run ID", func() {
+		good := key
+		good.Run = "0197a5c4-1d2e-7f00-8a00-000000000001"
+		Expect(gateway.State{Keys: []gateway.Key{good}}.Validate()).To(Succeed())
+		bad := key
+		bad.Run = "run-1"
+		Expect(gateway.State{Keys: []gateway.Key{bad}}.Validate()).To(MatchError(ContainSubstring("run must be a run ID")))
+	})
+
 	It("reports a key fault through both views", func() {
 		s := gateway.State{Keys: []gateway.Key{{ID: "k1", Agent: agent, Hash: "nope"}}}
 		Expect(s.ModelConfig().Validate()).To(MatchError(ContainSubstring("hash must be")))

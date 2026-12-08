@@ -250,6 +250,11 @@ type Key struct {
 	Agent AgentRef
 	// Hash is "sha256:<hex>" of the key material.
 	Hash string
+	// Run is the run ID of a per-run key (ADR 0073 decision 7): the key serves that one run of Agent,
+	// and the model path puts the run in the usage record of each request the key makes. It is empty
+	// for a key with no run (the agent's own key, a system or internal key). Budgets stay keyed by
+	// agent, so a run key does not start a fresh budget window.
+	Run string
 }
 
 // IssuedKey is a new key with its material. Material must only be written to
@@ -816,7 +821,9 @@ var (
 	generation = regexp.MustCompile(`^[a-z0-9-]{0,64}$`)
 	keyID      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	keyHash    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	modelName  = regexp.MustCompile(`^[A-Za-z0-9_.:/@-]{1,256}$`)
+	// runID is a run's UUID in the canonical lower-case form (pgtype.UUID.String).
+	runID     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	modelName = regexp.MustCompile(`^[A-Za-z0-9_.:/@-]{1,256}$`)
 	// betaValue is one anthropic-beta value, a dated feature name such as thinking-binding-controls-2026-08-01.
 	betaValue = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 	// providerType is a provider type name, such as openai or openrouter.
@@ -875,6 +882,9 @@ func validateKeys(keys []Key) []error {
 		}
 		if err := k.Agent.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("key %q: %w", k.ID, err))
+		}
+		if k.Run != "" && !runID.MatchString(k.Run) {
+			errs = append(errs, fmt.Errorf("key %q: run must be a run ID", k.ID))
 		}
 		if seenID[k.ID] || seenHash[k.Hash] {
 			errs = append(errs, fmt.Errorf("key %q: duplicate id or hash", k.ID))
