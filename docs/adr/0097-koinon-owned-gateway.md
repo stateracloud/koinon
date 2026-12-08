@@ -1529,14 +1529,16 @@ fallback of the 12.5 patch-line rules does not apply. Decision 12 is done for th
   a valid chart value, with no warning and no schema refusal: with it no key is ever active, so no credential can
   be stored, and the error of each such save says why and names the switch.
 - **The format gate is deleted.** 12.5 step 1 makes the v2 write wait for the format gate, and the gate kept v1
-  while a pod could not read v2. Every release that can run next to this one reads v2: the release before it
-  has the v2 reader (slice 3), and a minor upgrade is stop, migrate, start (ADR 0085 decision 5, ADR 0099).
-  With no v1 fallback, the 2-minute hold would also refuse every save after each start of koinon-api. The
-  gate had no other format, so `internal/formatgate` is deleted with it: `Gate`, `ParseExpect`, `ErrNotReady`,
+  while a pod could not read v2. A release that has `gateway_recipient_keys` also has the v2 reader (slice 3),
+  so its pods read what this release writes. A release candidate from before the table has no v2 reader: during
+  the rollout from it, its pods cannot open a v2 credential and fail closed (they serve no such server) until
+  they are replaced. A minor upgrade is stop, migrate, start (ADR 0085 decision 5, ADR 0099). With no v1
+  fallback, the 2-minute hold would also refuse every save after each start of koinon-api. The gate had no
+  other format, so `internal/formatgate` is deleted with it: `Gate`, `ParseExpect`, `ErrNotReady`,
   `DefaultHold` and the hold, `GatedKey`, the reporters, `--compat-expect` and `KOINON_COMPAT_EXPECT`. The
   components no longer write `component_reports`, and the gateway role loses its grant on it. The table
-  (migration 00102) stays, as migrations are expand-only (ADR 0085). A later format change that needs a gate
-  designs one again; git history keeps this one.
+  (migration 00102) stays: the pods of an earlier release that has it still write it during a rollout. A later
+  format change that needs a gate designs one again; git history keeps this one.
 - **No `--to-v1`.** 12.5 step 2 keeps a reverse move for a rollback. No component reads v1, so a value moved
   back could not be served. The flag and its engine are removed. A rollback to a release before slice 3 is
   not supported once a v2 value exists.
