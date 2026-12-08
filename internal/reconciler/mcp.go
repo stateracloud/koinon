@@ -167,8 +167,11 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 // once every live gateway copy acked the pass's revision, so no copy uses one. So they go even in a pass with
 // errors, which holds the ordinary prune back: a refused server elsewhere must not keep a plaintext
 // credential in a Secret, and so in etcd. The provider keys Secret is cleaned too: releases before #278 S4b
-// put the MCP files there.
+// put the MCP files there. After one sweep with no error it reads neither Secret again until a restart.
 func (r *Reconciler) dropLegacyPlain(ctx context.Context) error {
+	if r.legacySwept.Load() {
+		return nil
+	}
 	var errs []error
 	for _, st := range []ProviderKeyStore{r.cfg.ProviderKeys, r.cfg.MCPKeys} {
 		if st == nil {
@@ -182,6 +185,9 @@ func (r *Reconciler) dropLegacyPlain(ctx context.Context) error {
 		if n > 0 {
 			r.log.Info("removed the plaintext MCP credential files of an earlier release", "files", n)
 		}
+	}
+	if len(errs) == 0 {
+		r.legacySwept.Store(true)
 	}
 	return errors.Join(errs...)
 }

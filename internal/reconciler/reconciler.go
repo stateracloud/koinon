@@ -307,9 +307,12 @@ type Reconciler struct {
 	keyRevMu sync.Mutex
 	// phases times the start phases that wait for koinon-gateway; lagLogged is the set of copies logged as
 	// lagging (a copy is logged when it starts to lag and when it is served again).
-	phases      startPhases
-	lagMu       sync.Mutex
-	lagLogged   map[gwv1.Half]map[string]bool
+	phases    startPhases
+	lagMu     sync.Mutex
+	lagLogged map[gwv1.Half]map[string]bool
+	// legacySwept is set once a pass removed the plaintext MCP credential files of an earlier release from both
+	// Secrets with no error (dropLegacyPlain): this release writes none, so later passes skip the two reads.
+	legacySwept atomic.Bool
 	keyRevs     map[string]int64
 	pendingKeys map[string]bool
 	// forgeRevs maps each forge credential name in the stored State to the first revision that held it
