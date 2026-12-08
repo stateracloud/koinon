@@ -42,6 +42,16 @@ if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate
   fail "koinon-gateway accepts a drain timeout shorter than twice its call timeout"
 fi
 has "koinon-gateway accepts a drain timeout equal to twice its call timeout" '--drain-timeout=240s$' "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=240 "${mcp_only[@]}"
+# The caps on tool calls in flight (issue 1359): per org and per pod, and one org's cap is never the whole pod's.
+has "koinon-gateway is told the per-org cap on calls in flight" '--max-calls-per-org=8$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway is told the pod cap on calls in flight" '--max-calls=32$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway takes a changed per-org cap" '--max-calls-per-org=4$' "${mcp[@]}" --set gateway.mcp.koinon.maxCallsPerOrg=4 "${mcp_only[@]}"
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.maxCallsPerOrg=40 >/dev/null 2>&1; then
+  fail "koinon-gateway accepts a per-org cap above the pod cap"
+fi
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${mcp[@]}" --set gateway.mcp.koinon.maxCalls=0 >/dev/null 2>&1; then
+  fail "koinon-gateway accepts a pod cap of 0"
+fi
 has "koinon-gateway readiness is /readyz" 'path: /readyz,' "${mcp[@]}" "${mcp_only[@]}"
 # The probe sees a copy without a fresh lease within 3 s (every 2 s, 1 s timeout, first failure), before the reconciler drops it (ADR 0132 decision 6).
 has "koinon-gateway readiness runs every 2 s" 'periodSeconds: 2$' "${mcp[@]}" "${mcp_only[@]}"

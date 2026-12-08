@@ -107,6 +107,15 @@ var _ = Describe("koinon-gateway's startup", func() {
 		Expect(checkWithJWT(NewRootCommand(), model, nil)).To(Succeed())
 	})
 
+	// Issue 1359: the caps on calls in flight have no unbounded mode, and one org's cap cannot be the whole pod's.
+	It("refuses a cap on calls in flight below 1, and an org cap above the pod cap", func() {
+		base := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID}
+		for _, bad := range [][]string{{"--max-calls-per-org", "0"}, {"--max-calls", "-1"}, {"--max-calls-per-org", "40", "--max-calls", "32"}} {
+			Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(base), bad...), nil)).NotTo(Succeed(), strings.Join(bad, " "))
+		}
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(base), "--max-calls-per-org", "32", "--max-calls", "32"), nil)).To(Succeed())
+	})
+
 	It("takes the guard's database login from --database-url-file, and refuses an empty or missing file before it serves anything", func() {
 		dsn := filepath.Join(GinkgoT().TempDir(), "dsn")
 		Expect(os.WriteFile(dsn, []byte("postgres://koinon_gateway@db.example/koinon\n"), 0o600)).To(Succeed())

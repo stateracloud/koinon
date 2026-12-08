@@ -244,6 +244,11 @@ type Metrics struct {
 	// CredentialEvictions counts opened values that a cap removed before Retain. A value removed so is no longer
 	// scrubbed: a rising count means that a cap is too low for the credentials in use.
 	CredentialEvictions prometheus.Counter
+	// CallsRefusedBusy counts tool calls refused because a cap on calls in flight was full, by scope: "org"
+	// (the calling org's cap) or "pod" (the cap of all orgs together) (issue 1359). It has no org label.
+	CallsRefusedBusy *prometheus.CounterVec
+	// CallsInFlight is the number of tool calls that hold a slot of the cap now, all orgs together.
+	CallsInFlight prometheus.Gauge
 }
 
 // The paths of CredentialRedactions.
@@ -283,6 +288,17 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_credential_evictions_total",
 			Help: "Opened credential values that koinon-gateway stopped scrubbing early because a cap was full.",
 		}),
+		CallsRefusedBusy: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_mcp_calls_refused_busy_total",
+			Help: "MCP tool calls refused before any upstream message because a cap on calls in flight was full, by scope (org or pod).",
+		}, []string{"scope"}),
+		CallsInFlight: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "koinon_gateway_mcp_calls_in_flight",
+			Help: "MCP tool calls that koinon-gateway runs now, all orgs together.",
+		}),
+	}
+	for _, s := range []string{busyOrg, busyPod} {
+		m.CallsRefusedBusy.WithLabelValues(s)
 	}
 	for _, p := range []string{redactAgent, redactTelemetry} {
 		m.CredentialRedactions.WithLabelValues(p)
@@ -298,7 +314,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.NotesDropped, m.GuardFailures, m.Dropped, m.ToolsLeftOut, m.CredentialRedactions,
-			m.CredentialsTooShort, m.CredentialEvictions)
+			m.CredentialsTooShort, m.CredentialEvictions, m.CallsRefusedBusy, m.CallsInFlight)
 	}
 	return m
 }
@@ -336,6 +352,24 @@ func (m *Metrics) shortCredential() {
 func (m *Metrics) evicted(n int) {
 	if m != nil {
 		m.CredentialEvictions.Add(float64(n))
+	}
+}
+
+func (m *Metrics) refusedBusy(scope string) {
+	if m != nil {
+		m.CallsRefusedBusy.WithLabelValues(scope).Inc()
+	}
+}
+
+func (m *Metrics) callStarted() {
+	if m != nil {
+		m.CallsInFlight.Inc()
+	}
+}
+
+func (m *Metrics) callEnded() {
+	if m != nil {
+		m.CallsInFlight.Dec()
 	}
 }
 

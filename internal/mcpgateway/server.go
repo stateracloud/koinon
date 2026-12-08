@@ -364,6 +364,24 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		finish(OutcomeRefusedGuard)
 		return refusedResult(v.Reason)
 	}
+	// The cap on calls in flight (issue 1359) is taken after the call check: a call that waits for a
+	// person holds no slot, so approval waits cannot fill the cap. Over the cap, the call is refused at
+	// once and nothing goes upstream. The slot is the caller's org: that org's calls use the memory.
+	release, busy := g.calls.acquire(agent.Org)
+	if release == nil {
+		reason := reasonOrgBusy
+		if busy == busyPod {
+			reason = reasonPodBusy
+		}
+		g.o.Metrics.refusedBusy(busy)
+		g.o.Logger.WarnContext(ctx, "mcp tool call refused: too many calls in flight", "target", target, "scope", busy)
+		row.Verdict = reason
+		finish(OutcomeRefusedBusy)
+		return refusedResult(reason)
+	}
+	defer release()
+	g.o.Metrics.callStarted()
+	defer g.o.Metrics.callEnded()
 	if t.Builtin != "" {
 		return g.callBuiltin(ctx, agent, t, tool, p.Arguments, &row, finish)
 	}

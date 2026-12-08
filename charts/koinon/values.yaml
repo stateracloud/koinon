@@ -315,6 +315,13 @@ gateway:
       # seconds (the gateway's call timeout), so the chart refuses a drain timeout below 240 (issue 1347).
       shutdownDelaySeconds: 5
       drainTimeoutSeconds: 270
+      # The most tool calls that one pod runs at the same time (issue 1359): of one org (the calling agent's
+      # org), and of all orgs together. A call over a cap is refused at once with a reason, before it reaches
+      # the MCP server, so it ran nothing and the agent may try again. Each call may hold one reply of up to
+      # 4 MiB, so maxCalls bounds the reply memory: 32 calls hold at most 128 MiB, half the memory limit
+      # below. Raise maxCalls only with the memory limit. maxCallsPerOrg must not be more than maxCalls.
+      maxCallsPerOrg: 8
+      maxCalls: 32
       podDisruptionBudget:
         maxUnavailable: 1
       resources:
