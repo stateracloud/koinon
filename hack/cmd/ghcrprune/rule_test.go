@@ -160,10 +160,12 @@ var _ = Describe("Plan", func() {
 			ver("api", 7, 41, "probe-7"),
 			ver("api", 8, 42, "go1.26-0123456789abcdef"),
 			ver("api", 9, 43, "dev-main"),
+			ver("api", 10, 44, "go1.27.4-0123abcd-web-4567ef89"), // an e2e-toolchain-web tag
 		}
 		expect(Input{Now: now, Versions: vs, MainTags: map[string]bool{"dev-main": true}},
 			want{1, false, "one of the newest 5"}, want{5, false, "one of the newest 5"},
 			want{6, true, "older than 30 days"}, want{7, true, "older than 30 days"}, want{8, true, "older than 30 days"},
+			want{10, true, "older than 30 days"},
 			want{9, false, "main references tag dev-main"})
 	})
 
@@ -191,7 +193,7 @@ var _ = Describe("Plan", func() {
 			want{10, false, "pinned by digest"})
 	})
 
-	It("deletes an old cosign artifact whose subject is deleted or gone", func() {
+	It("keeps an old cosign artifact whose subject is deleted or gone: no delete line names it", func() {
 		vs := append(fillers("api", 100, 10),
 			ver("api", 1, 60), // old untagged, deleted
 			ver("api", 2, 60, cosignTag(dg(1), ".sig")),
@@ -199,8 +201,8 @@ var _ = Describe("Plan", func() {
 		)
 		expect(Input{Now: now, Versions: vs},
 			want{1, true, "untagged"},
-			want{2, true, "cosign artifact or referrer whose subject is not kept"},
-			want{3, true, "cosign artifact or referrer whose subject is not kept"})
+			want{2, false, "cosign artifact of a version that is not kept; the rule names no delete for it"},
+			want{3, false, "cosign artifact of a version that is not kept; the rule names no delete for it"})
 	})
 
 	It("keeps a tag that no delete line names", func() {

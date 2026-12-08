@@ -6,12 +6,12 @@
 // their subject field, and the cosign sha256-<hex>.sig/.att/.sbom tags), applies the rule, and
 // prints one line per version: delete or keep, with the reason.
 //
-// A dry run is the default. Only --delete deletes. A public version with more than 5000
+// A dry run is the default. Only --delete deletes, and it reads every package (no --package). A public version with more than 5000
 // downloads cannot be deleted (GHCR refuses); the tool logs it and goes on. The last line counts
 // the deleted, refused, failed and kept versions.
 //
 // "A tag that main references" is read from the checkout: one `git grep -w -F` over the tree
-// of --main-ref for the dev, probe and go tags. The tool never deletes when a read fails.
+// of --main-ref (default origin/main) for the dev, probe and go tags. The tool never deletes when a read fails.
 //
 //	ghcrprune [--repo OWNER/NAME] [--package NAME]... [--checkout DIR] [--main-ref REF] [--delete]
 //
@@ -72,7 +72,7 @@ func main() {
 	flag.Var(&pkgs, "package", "a package to prune, without the repository prefix (repeat; default: every package linked to the repository)")
 	flag.BoolVar(&cfg.delete, "delete", false, "delete the versions; without it the run is a dry run")
 	flag.StringVar(&cfg.checkout, "checkout", ".", "the checkout to read main's tag references from")
-	flag.StringVar(&cfg.mainRef, "main-ref", "HEAD", "the commit of main in the checkout")
+	flag.StringVar(&cfg.mainRef, "main-ref", "origin/main", "the commit of main in the checkout")
 	flag.IntVar(&cfg.workers, "workers", 8, "parallel registry reads")
 	api := flag.String("api", "https://api.github.com", "the GitHub REST API base")
 	registry := flag.String("registry", "https://ghcr.io", "the registry base")
@@ -110,6 +110,10 @@ func main() {
 }
 
 func run(ctx context.Context, cfg config, d deps) (Summary, error) {
+	if cfg.delete && len(cfg.packages) > 0 {
+		// A delete run reads every package, so that it sees every pin of a kept chart.
+		return Summary{}, errors.New("--package cannot go with --delete: a delete run reads every package")
+	}
 	owner, name, _ := strings.Cut(cfg.repo, "/")
 	prefix := name + "/"
 	full := map[string]string{} // short package name -> full package name
@@ -209,9 +213,9 @@ func run(ctx context.Context, cfg config, d deps) (Summary, error) {
 	return sum, nil
 }
 
-// readManifests reads the manifest of every version, a few at a time. A version whose manifest
-// is gone (404) has no edges; any other failure stops the run, because a missing edge could
-// delete a kept child.
+// readManifests reads the manifest of every version, a few at a time. Any failure, a 404
+// included, stops the run: a missing manifest hides the children of an index or the subject of
+// a referrer, and a missing edge could delete a kept version.
 func readManifests(ctx context.Context, d deps, versions []Version, repoPath func(string) string, workers int) (map[Key]Manifest, error) {
 	out := map[Key]Manifest{}
 	var mu sync.Mutex
@@ -227,16 +231,13 @@ func readManifests(ctx context.Context, d deps, versions []Version, repoPath fun
 			m, err := d.reg.Manifest(ctx, repoPath(v.Package), v.Digest)
 			mu.Lock()
 			defer mu.Unlock()
-			switch {
-			case errors.Is(err, errNotFound):
-				say(d.log, "warning: %s %s: manifest not in the registry\n", v.Package, v.Digest)
-			case err != nil:
+			if err != nil {
 				if first == nil {
-					first = err
+					first = fmt.Errorf("%s %s: %w", v.Package, v.Digest, err)
 				}
-			default:
-				out[Key{v.Package, v.Digest}] = m
+				return
 			}
+			out[Key{v.Package, v.Digest}] = m
 		}(v)
 	}
 	wg.Wait()

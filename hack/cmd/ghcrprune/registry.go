@@ -25,10 +25,12 @@ const (
 	dockerManifestList = "application/vnd.docker.distribution.manifest.list.v2+json"
 	dockerManifest     = "application/vnd.docker.distribution.manifest.v2+json"
 	helmChartLayer     = "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+	// The artifact manifest of the OCI 1.1 release candidates; some old referrers use it.
+	ociArtifactManifest = "application/vnd.oci.artifact.manifest.v1+json"
 )
 
 var acceptManifests = strings.Join([]string{
-	ocispec.MediaTypeImageIndex, ocispec.MediaTypeImageManifest, dockerManifestList, dockerManifest,
+	ocispec.MediaTypeImageIndex, ocispec.MediaTypeImageManifest, dockerManifestList, dockerManifest, ociArtifactManifest,
 }, ", ")
 
 // Registry reads manifests and blobs over the OCI distribution API (ghcr.io). It answers a
@@ -43,7 +45,8 @@ type Registry struct {
 	tokens map[string]string // scope -> bearer token
 }
 
-// errNotFound is a 404 from the registry: a listed version whose manifest is gone.
+// errNotFound is a 404 from the registry: a listed version whose manifest is gone. It stops
+// the run like any other read error.
 var errNotFound = errors.New("not found in the registry")
 
 // Manifest reads one manifest and returns the digests it names: the children of an index, and its
@@ -95,6 +98,7 @@ func (r *Registry) ChartPins(ctx context.Context, repo, digest string) ([]string
 		return nil, err
 	}
 	var pins []string
+	layers := 0
 	for _, l := range m.Layers {
 		if l.MediaType != helmChartLayer {
 			continue
@@ -108,6 +112,10 @@ func (r *Registry) ChartPins(ctx context.Context, repo, digest string) ([]string
 			return nil, fmt.Errorf("chart %s@%s: %w", repo, digest, err)
 		}
 		pins = append(pins, found...)
+		layers++
+	}
+	if layers == 0 {
+		return nil, fmt.Errorf("chart %s@%s: no helm chart content layer", repo, digest)
 	}
 	return pins, nil
 }
@@ -208,10 +216,10 @@ func (r *Registry) token(ctx context.Context, challenge, scope string) (string, 
 		return "", err
 	}
 	if r.Token != "" {
-		// The token goes only to a realm on the registry's own host.
+		// The token goes only to a realm on the registry's own scheme and host.
 		base, err1 := url.Parse(r.Base)
 		realm, err2 := url.Parse(params["realm"])
-		if err1 != nil || err2 != nil || base.Host != realm.Host {
+		if err1 != nil || err2 != nil || base.Host != realm.Host || base.Scheme != realm.Scheme {
 			return "", fmt.Errorf("auth realm %q is not on the registry host; the token is not sent", params["realm"])
 		}
 		req.SetBasicAuth(r.User, r.Token)

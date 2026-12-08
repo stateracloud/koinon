@@ -167,7 +167,7 @@ func chartTgz(files map[string]string) []byte {
 // world is one fake GitHub and one fake registry with a small set of packages:
 //
 //	api:     10 young untagged, 1 rc index (children 2, 3), 4 its cosign .sig, 6 and 7 cosign tags of a gone subject
-//	sandbox: 10 young untagged, 8 old untagged that the rc chart pins, 9 old untagged
+//	sandbox: 10 young untagged, 8 old untagged that the rc chart pins, 9 and 11 old untagged
 //	charts/koinon: 20, the rc chart whose values pin 8
 //
 // It also lists 100 packages of another repository first, so the list takes two pages.
@@ -196,7 +196,7 @@ func newWorld() *world {
 	for i := range 10 {
 		gh.versions["koinon/api"] = append(gh.versions["koinon/api"], ghVersion(40+i, 1))
 	}
-	sb := []map[string]any{ghVersion(8, 200), ghVersion(9, 200)}
+	sb := []map[string]any{ghVersion(8, 200), ghVersion(9, 200), ghVersion(11, 200)}
 	for i := range 10 {
 		sb = append(sb, ghVersion(30+i, 1))
 	}
@@ -218,7 +218,7 @@ func newWorld() *world {
 	for _, v := range []int{2, 3, 4, 6, 7, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49} {
 		reg.manifests[fmt.Sprintf("acme/koinon/api@%s", dg(v))] = `{"schemaVersion":2,"layers":[]}`
 	}
-	for _, v := range []int{8, 9, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39} {
+	for _, v := range []int{8, 9, 11, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39} {
 		reg.manifests[fmt.Sprintf("acme/koinon/sandbox@%s", dg(v))] = `{"schemaVersion":2,"layers":[]}`
 	}
 	ghSrv := httptest.NewServer(gh)
@@ -257,39 +257,37 @@ var _ = Describe("run against fake GitHub and registry servers", func() {
 		Expect(line(out, "keep   api 4 ")).To(ContainSubstring("cosign artifact of kept " + dg(1)))
 		Expect(line(out, "keep   sandbox 8 ")).To(ContainSubstring("a kept chart pins this digest"))
 		Expect(line(out, "delete sandbox 9 ")).To(ContainSubstring("untagged, older than 14 days"))
-		Expect(line(out, "delete api 6 ")).To(ContainSubstring("subject is not kept"))
+		Expect(line(out, "keep   api 6 ")).To(ContainSubstring("cosign artifact of a version that is not kept"))
 		Expect(out).NotTo(ContainSubstring("other-"))
-		Expect(out).To(HaveSuffix("dry run: 3 to delete, 26 kept; nothing deleted (use --delete)\n"))
-		Expect(sum).To(Equal(Summary{Delete: 3, Kept: 26}))
+		Expect(out).To(HaveSuffix("dry run: 2 to delete, 28 kept; nothing deleted (use --delete)\n"))
+		Expect(sum).To(Equal(Summary{Delete: 2, Kept: 28}))
 		Expect(w.gh.deleted).To(BeEmpty())
 		Expect(w.reg.tokenAsks).To(BeNumerically(">=", 1))
 	})
 
 	It("with --delete, logs a refused version, goes on and counts it as kept", func() {
 		w := newWorld()
-		w.gh.refuse[6] = true
+		w.gh.refuse[9] = true
 		c := cfg
 		c.delete = true
 		sum, err := run(context.Background(), c, w.d)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(w.log.String()).To(ContainSubstring("refused: api 6 " + dg(6)))
-		Expect(w.gh.deleted).To(ConsistOf(
-			"/orgs/acme/packages/container/koinon%2Fapi/versions/7",
-			"/orgs/acme/packages/container/koinon%2Fsandbox/versions/9"))
-		Expect(sum).To(Equal(Summary{Delete: 3, Deleted: 2, Refused: 1, Kept: 26}))
-		Expect(w.out.String()).To(HaveSuffix("deleted 2, refused 1, failed 0, kept 27\n"))
+		Expect(w.log.String()).To(ContainSubstring("refused: sandbox 9 " + dg(9)))
+		Expect(w.gh.deleted).To(ConsistOf("/orgs/acme/packages/container/koinon%2Fsandbox/versions/11"))
+		Expect(sum).To(Equal(Summary{Delete: 2, Deleted: 1, Refused: 1, Kept: 28}))
+		Expect(w.out.String()).To(HaveSuffix("deleted 1, refused 1, failed 0, kept 29\n"))
 	})
 
 	It("counts another delete error as failed and goes on", func() {
 		w := newWorld()
-		w.gh.broken[7] = true
+		w.gh.broken[11] = true
 		c := cfg
 		c.delete = true
 		sum, err := run(context.Background(), c, w.d)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sum.Failed).To(Equal(1))
-		Expect(sum.Deleted).To(Equal(2))
-		Expect(w.log.String()).To(ContainSubstring("failed: api 7"))
+		Expect(sum.Deleted).To(Equal(1))
+		Expect(w.log.String()).To(ContainSubstring("failed: sandbox 11"))
 	})
 
 	It("stops before any delete when a manifest read fails", func() {
@@ -303,11 +301,58 @@ var _ = Describe("run against fake GitHub and registry servers", func() {
 		Expect(w.out.String()).To(BeEmpty())
 	})
 
-	It("does not send the token to an auth realm on another host", func() {
+	It("stops before any delete when the manifest of a kept index is gone (404)", func() {
 		w := newWorld()
-		w.reg.realm = "https://elsewhere.invalid/token"
-		_, err := run(context.Background(), cfg, w.d)
-		Expect(err).To(MatchError(ContainSubstring("not on the registry host")))
-		Expect(w.reg.tokenAsks).To(Equal(0))
+		delete(w.reg.manifests, "acme/koinon/api@"+dg(1))
+		c := cfg
+		c.delete = true
+		_, err := run(context.Background(), c, w.d)
+		Expect(err).To(MatchError(ContainSubstring("not found in the registry")))
+		Expect(w.gh.deleted).To(BeEmpty())
+		Expect(w.out.String()).To(BeEmpty())
 	})
+
+	It("stops when a release-tagged chart has no chart content layer", func() {
+		w := newWorld()
+		w.reg.manifests["acme/koinon/charts/koinon@"+dg(20)] = `{"schemaVersion":2,"layers":[]}`
+		_, err := run(context.Background(), cfg, w.d)
+		Expect(err).To(MatchError(ContainSubstring("no helm chart content layer")))
+		Expect(w.out.String()).To(BeEmpty())
+	})
+
+	It("refuses --package together with --delete, so that a delete run reads every chart pin", func() {
+		w := newWorld()
+		c := cfg
+		c.delete = true
+		c.packages = []string{"sandbox"}
+		_, err := run(context.Background(), c, w.d)
+		Expect(err).To(MatchError(ContainSubstring("--package cannot go with --delete")))
+		Expect(w.gh.deleted).To(BeEmpty())
+	})
+
+	It("reads a version list that spans two pages", func() {
+		w := newWorld()
+		var young []map[string]any
+		for i := range perPage {
+			young = append(young, ghVersion(1000+i, 1))
+			w.reg.manifests[fmt.Sprintf("acme/koinon/sandbox@%s", dg(1000+i))] = `{"schemaVersion":2,"layers":[]}`
+		}
+		// The old versions come last, on page 2.
+		w.gh.versions["koinon/sandbox"] = append(young, w.gh.versions["koinon/sandbox"]...)
+		sum, err := run(context.Background(), cfg, w.d)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(line(w.out.String(), "delete sandbox 9 ")).NotTo(BeEmpty())
+		Expect(sum.Delete + sum.Kept).To(Equal(30 + perPage))
+	})
+
+	DescribeTable("does not send the token to an auth realm on another host or scheme",
+		func(realm func(base string) string) {
+			w := newWorld()
+			w.reg.realm = realm(w.reg.srv.URL)
+			_, err := run(context.Background(), cfg, w.d)
+			Expect(err).To(MatchError(ContainSubstring("not on the registry host")))
+		},
+		Entry("another host", func(string) string { return "https://elsewhere.invalid/token" }),
+		Entry("the same host over https", func(base string) string { return strings.Replace(base, "http://", "https://", 1) + "/token" }),
+	)
 })

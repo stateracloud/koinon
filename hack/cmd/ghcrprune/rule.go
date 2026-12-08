@@ -31,8 +31,9 @@ var (
 	// releaseRE matches a final release tag and a release candidate tag, with or without "v". It
 	// keeps every rc, not only 0.1.0-rc.*: keeping more is the safe side.
 	releaseRE = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$`)
-	// devRE matches the short-lived build tags: dev-*, probe-* and go<version>-<hash>.
-	devRE = regexp.MustCompile(`^(dev-.+|probe-.+|go[0-9.]*-[0-9a-f]{7,64})$`)
+	// devRE matches the short-lived build tags: dev-*, probe-*, go<version>-<hash> and the
+	// e2e-toolchain-web form go<version>-<hash>-web-<hash>.
+	devRE = regexp.MustCompile(`^(dev-.+|probe-.+|go[0-9.]*-[0-9a-f]{7,64}(-web-[0-9a-f]{7,64})?)$`)
 	// cosignRE matches a cosign artifact tag (sha256-<hex>.sig, .att, .sbom) and the OCI referrers
 	// fallback tag (sha256-<hex>). The group is the hex of the subject digest.
 	cosignRE = regexp.MustCompile(`^sha256-([0-9a-f]{64})(\.(sig|att|sbom))?$`)
@@ -92,6 +93,7 @@ func Plan(in Input) []Decision {
 	decisions := make([]Decision, len(in.Versions))
 	kept := map[Key]bool{}
 	var queue []Key
+	var cosign []int // cosign-only versions: decided after the walk, so a kept subject names the reason
 	keep := func(i int, reason string) {
 		v := in.Versions[i]
 		decisions[i] = Decision{Version: v, Reason: reason}
@@ -145,8 +147,8 @@ func Plan(in Input) []Decision {
 				keep(i, "dev, probe or go tag younger than 30 days")
 			case class == classDev:
 				drop(i, "dev, probe or go tag older than 30 days, not among the newest 5, not referenced by main")
-			default: // classCosign
-				drop(i, "cosign artifact or referrer whose subject is not kept")
+			default: // classCosign: the walk keeps it when its subject is kept
+				cosign = append(cosign, i)
 			}
 		}
 	}
@@ -176,22 +178,32 @@ func Plan(in Input) []Decision {
 		k := Key{v.Package, v.Digest}
 		where[k] = append(where[k], i)
 	}
-	for len(queue) > 0 {
-		k := queue[0]
-		queue = queue[1:]
-		for _, e := range edges[k] {
-			if kept[e.to] {
-				continue
-			}
-			for _, i := range where[e.to] {
-				keep(i, e.reason+k.Digest)
-			}
-			if len(where[e.to]) == 0 { // a child that has no version: nothing to keep or delete
-				kept[e.to] = true
-				queue = append(queue, e.to)
+	walk := func() {
+		for len(queue) > 0 {
+			k := queue[0]
+			queue = queue[1:]
+			for _, e := range edges[k] {
+				if kept[e.to] {
+					continue
+				}
+				for _, i := range where[e.to] {
+					keep(i, e.reason+k.Digest)
+				}
+				if len(where[e.to]) == 0 { // a child that has no version: nothing to keep or delete
+					kept[e.to] = true
+					queue = append(queue, e.to)
+				}
 			}
 		}
 	}
+	walk()
+	// A cosign artifact whose subject is not kept is still tagged, and no delete line names it.
+	for _, i := range cosign {
+		if !kept[Key{in.Versions[i].Package, in.Versions[i].Digest}] {
+			keep(i, "cosign artifact of a version that is not kept; the rule names no delete for it")
+		}
+	}
+	walk()
 
 	sort.SliceStable(decisions, func(a, b int) bool {
 		x, y := decisions[a], decisions[b]
