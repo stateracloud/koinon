@@ -1038,9 +1038,12 @@ type UsageRecord struct {
 	RequestID string
 	// KeyID is the gateway key that made the request.
 	KeyID string
-	// Agent is the key's agent: the org slug and the agent ID. A run is found from it and Time
-	// (the per-run key of ADR 0073 will name the run directly).
+	// Agent is the key's agent: the org slug and the agent ID.
 	Agent AgentRef
+	// Run is the run ID of a per-run key (Key.Run, ADR 0073 decision 7): the ledger attributes the
+	// request to that run. It is empty for a key with no run (the agent's own key, a system key); the
+	// ledger then finds the run from Agent and Time.
+	Run string
 	// Time is when the gateway logged the request.
 	Time  time.Time
 	Model string

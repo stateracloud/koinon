@@ -27,6 +27,12 @@ ORDER BY (finished_at IS NULL AND state IN ('starting', 'running')
          started_at DESC, id DESC
 LIMIT 1;
 
+-- name: GetAgentRunForEntry :one
+-- The run a usage record names by its per-run key (ADR 0073 decision 7), when it is a run of the
+-- record's agent. The columns are FindRunAt's: the ledger treats both alike.
+SELECT id, task_id, agent_version_id, state, finished_at FROM runs
+WHERE org_id = @org_id AND agent_id = @agent_id AND id = @id;
+
 -- name: InsertSpendEntry :one
 -- Records one request of an agent (principal 'agent', agent_id set) or of a system key of the org
 -- (principal 'system', no agent and no run: the provider echo check). Returns no row when the request id is already

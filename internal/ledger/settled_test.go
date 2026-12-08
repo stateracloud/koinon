@@ -20,14 +20,14 @@ var _ = Describe("CostSettled", func() {
 		},
 		Entry("a run that has not ended", nil, int64(0), end.Add(time.Hour), false),
 		Entry("just after the end", &end, int64(0), end.Add(time.Second), false),
-		Entry("inside the grace for late requests", &end, int64(0), end.Add(ledger.RunGrace), false),
+		Entry("while a request in flight at the end can still complete", &end, int64(0), end.Add(ledger.InFlightAfterEnd), false),
 		Entry("one second before the settle time", &end, int64(0), end.Add(ledger.CostSettledAfter-time.Second), false),
 		Entry("at the settle time", &end, int64(0), end.Add(ledger.CostSettledAfter), true),
 		Entry("long after the end", &end, int64(0), end.Add(24*time.Hour), true),
 		Entry("a request waits for its provider's bill", &end, int64(1), end.Add(24*time.Hour), false),
 	)
 
-	It("leaves the late requests the grace attributes to the run time to arrive", func() {
-		Expect(ledger.CostSettledAfter).To(BeNumerically(">", ledger.RunGrace+ledger.IngestLag-time.Nanosecond))
+	It("leaves the requests in flight at the end time to arrive", func() {
+		Expect(ledger.CostSettledAfter).To(BeNumerically(">", ledger.InFlightAfterEnd+ledger.IngestLag-time.Nanosecond))
 	})
 })
