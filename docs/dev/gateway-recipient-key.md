@@ -26,8 +26,9 @@ After the upgrade:
 - The agents send their MCP calls and model calls to koinon-gateway. koinon-agentd gives the harness
   `KOINON_AGENT_MCP_URL`, and the actor's egress policy allows `/mcp` on koinon-gateway's Service only.
 - The gateway recipient key is on. koinon-api seals each new MCP credential to the active key (envelope v2).
-  Until the key Job has activated a key, koinon-api refuses a credential as unavailable (Connect
-  `Unavailable`, REST 503) and stores nothing: try again in a minute.
+  Until the gateway recipient key Job has activated a key, koinon-api refuses a credential as unavailable
+  (Connect `Unavailable`, REST 503) and stores nothing: try again when the Job is done. With
+  `gateway.mcp.koinon.recipientKey.enabled=false` no key is ever active, and the same refusal stays.
 - The reconciler's MCP prober lists tools through koinon-gateway (`gateway.mcpUrl`), so a server with a v2
   credential is probed as agents see it.
 - koinon-gateway needs its own database login (`postgres.cnpg.existingSecrets.mcpgateway`, or the key
@@ -73,7 +74,7 @@ with the label `custody` (`kms` or `local`). Do not state that koinon-api cannot
 
 ## Move the credentials to v2
 
-koinon-api seals each new credential to the gateway key. It never writes v1. A credential that an earlier
+koinon-api seals each new credential to the gateway recipient key. It never writes v1. A credential that an earlier
 release stored in v1 stays v1 until you move it, and no component of this release serves it: the
 reconciler marks that server unhealthy, and its reason names `koinon-api keys seal-mcp`. Move them with the
 release that runs now, before the upgrade:
@@ -81,7 +82,7 @@ release that runs now, before the upgrade:
 1. `koinon-api keys seal-mcp --dry-run` opens each v1 credential that would move and prints the counts.
    It writes nothing. Add `--org <uuid>` to limit it to one org.
 2. `koinon-api keys seal-mcp` moves them. It is safe to run again: it skips v2 values, and a row that
-   changed while the command ran is skipped and taken by the next run. It needs an active gateway key.
+   changed while the command ran is skipped and taken by the next run. It needs an active gateway recipient key.
 3. `koinon-api keys verify` must print 0 MCP credentials in v1. `keys status` shows the v2 count for each key ID.
 
 The report names counts, orgs and row IDs. It never prints a credential value.

@@ -2,14 +2,15 @@
 
 # The Secret read set of koinon-api, the reconciler and koinon-gateway
 
-- Status: Accepted, with [ADR 0097](../adr/0097-koinon-owned-gateway.md) decision 12.3 and section 17 (the reasons; the ADR wins if the two disagree)
+- Status: Accepted, with [ADR 0097](../adr/0097-koinon-owned-gateway.md) decision 12.3 and its amendment 2026-12-08 (the reasons; the ADR wins if the two disagree)
 - Area: security-audit
 - Tags: secrets
 
 This page says which Secrets of the release namespace each of the three components can read, and what each
 Secret holds, since ADR 0097 decision 12 is done (#1151 slice 5, #1442). The source is
-`charts/koinon/templates/rbac.yaml` (the Roles) and the pod volumes of `charts/koinon/templates/deployments.yaml`,
-`gateway-koinon-mcp.yaml` and `gateway-koinon-model.yaml`. When those change, change this page.
+`charts/koinon/templates/rbac.yaml` (the Roles) and the pod environment and volumes of
+`charts/koinon/templates/deployments.yaml`, `gateway-koinon-mcp.yaml` and `gateway-koinon-model.yaml`. When those
+change, change this page.
 
 ## Use this page when
 
@@ -18,11 +19,17 @@ install.
 
 ## The read set
 
-| Component | How it reads Secrets | Which Secrets it can read |
+A component reads a Secret in two ways: through the Kubernetes API (its Role), or through its pod, where the
+kubelet puts a Secret into an environment variable (`secretKeyRef`) or a volume. The pod column is from a render
+of the default values (`postgres.mode=cnpg`) and of `postgres.mode=external`; optional Secrets (an OIDC client
+secret, a KMS CA or token) are added when their values are set.
+
+| Component | Through the Kubernetes API | Through its pod |
 | --- | --- | --- |
-| koinon-api | Kubernetes API: `get`, `list`, `watch` and `create` on Secrets in the namespace; `update` on the KEK Secret by name; `delete` only while `secrets.migrateLegacyConnections` is set | Every Secret in the namespace. RBAC cannot limit `list` and `watch` by label, and koinon-api must import the labelled declarative Secrets, whose names it cannot know. |
-| koinon-reconciler | Kubernetes API: `create`, `get`, `update` and `delete` on Secrets, no `list` or `watch`; it mounts the KEK Secret | Each Secret whose name it knows: the KEK Secret (also mounted), the provider keys Secret, the MCP credentials Secret, the per-agent key Secrets, and any other Secret with a fixed name. The policy `reconciler-secrets` (`kek-guard.yaml`) lets it write only Secrets labelled `koinon.dev/managed-by=koinon-reconciler`. |
-| koinon-gateway | No Kubernetes API access. It reads mounted files only | The MCP path mounts the MCP credentials Secret and the gateway recipient key Secret (and the database login Secret in external mode). The model path mounts the provider keys Secret. |
+| koinon-api | `get`, `list`, `watch` and `create` on Secrets in the namespace; `update` on the KEK Secret by name; `delete` only while `secrets.migrateLegacyConnections` is set. So it can read every Secret in the namespace: RBAC cannot limit `list` and `watch` by label, and koinon-api must import the labelled declarative Secrets, whose names it cannot know. | cnpg: its login Secret (`<release>-db-api`, `PGPASSWORD`) and the cluster CA Secret (`<release>-pg-ca`). External: `postgres.external.secretName` (`DATABASE_URL`). Always: the install mark, the bootstrap admin Secret and the OTLP traces token. |
+| koinon-reconciler | `create`, `get`, `update` and `delete` on Secrets, no `list` or `watch`. So it can read each Secret whose name it knows: the KEK Secret, the provider keys Secret, the MCP credentials Secret, the per-agent key Secrets, and any other Secret with a fixed name. The policy `reconciler-secrets` (`kek-guard.yaml`) lets it write only Secrets labelled `koinon.dev/managed-by=koinon-reconciler`. | The KEK Secret (mounted). cnpg: `<release>-db-reconciler` and `<release>-pg-ca`. External: `postgres.external.secretName`. Always: the install mark and the Substrate guest key. |
+| koinon-gateway, MCP path (`<release>-mcp-gateway`) | None: no Kubernetes API access. | The MCP credentials Secret and the gateway recipient key Secret (mounted). cnpg: `<release>-db-mcpgateway` (`PGPASSWORD`) and `<release>-pg-ca`. External: `postgres.external.secretName` (mounted, the key `mcpgateway-uri`). |
+| koinon-gateway, model path (`<release>-model-gateway`) | None. | The provider keys Secret (mounted). |
 
 ## What each Secret holds
 
