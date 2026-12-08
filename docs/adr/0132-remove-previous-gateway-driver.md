@@ -384,13 +384,15 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      decision 4). There is no rendered gateway config and no gateway price catalog: the prices are Koinon's, and
      the ledger applies them. Budget amounts follow the items for ADR 0050, and only a new generation resets a
      gateway counter.
-   - **ADR 0056 decision 5 of the amendment of 2026-10-24 (cost truth), and the flagged reasons of item 3 of
-     the amendment of 2026-10-24 (W4).** Koinon's price is the only cost of a request. koinon-gateway sends no
+   - **ADR 0056 decision 5 of the amendment of 2026-10-24, PV2 and BG1 (cost truth), and the flagged reasons
+     of item 3 of the amendment of 2026-10-24, W4.** Koinon's price is the only cost of a request. koinon-gateway sends no
      cost of its own, so the ledger has nothing to compare with: the 1% comparison with the gateway's cost,
      the flag reason `gateway_diff` and the gateway cost that stood in for a missing or unusable Koinon price
      are removed (issue #1668). A request without a usable Koinon price is recorded unpriced, at no cost, and
-     a price that cannot be used stays flagged `price_error`. Migration `00131` drops
-     `spend_entries.gateway_cost_usd`, with the values that the previous gateway driver wrote. The flagged
+     a price that cannot be used stays flagged `price_error`. A request for a model with no Koinon price is
+     not flagged, against ADR 0041 decision 7; issue #1755 tracks that gap. Migration `00131` drops
+     `spend_entries.gateway_cost_usd`, with the values that the previous gateway driver wrote. It removes
+     the `gateway_diff` reason from the stored entries and unflags an entry that had no other reason. The flagged
      endpoint keeps the reasons `usage_missing`, `max_output_capped` and `price_error`. `FlaggedPrice` fields
      6 (`gateway_cost_usd`) and 7 (`gateway_diff`) and the admin API's `gatewayCostUsd` are deprecated and
      never set: `api/proto/AGENTS.md` adds proto fields only and never deletes one. The 1% check of a

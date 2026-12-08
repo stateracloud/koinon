@@ -120,7 +120,7 @@ func (in *Ingester) price(ctx context.Context, q *store.Queries, org pgtype.UUID
 	}
 	// No Koinon price: the request is recorded unpriced, at no cost and with no price version.
 	// koinon-gateway serves only priced models, so only a price or model that changed while the
-	// request ran gets here.
+	// request ran gets here. Such a request is not flagged and counts against no budget: issue #1755.
 	in.log().Warn("spend ledger: request for a model without a price", "agent", e.Agent.String(), "model", e.Model, "request", e.RequestID)
 	return p, nil
 }
