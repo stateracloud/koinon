@@ -38,8 +38,8 @@ release.
 GHCR does not let anyone delete a public version with more than 5000 downloads. The GitHub REST API refuses the
 delete with an error.
 
-On 2026-12-02 the maintainer deleted four unused packages by hand: `agentgateway`, `koinon/spike-probe`,
-`koinon/ate-env-guest` and `koinon/flavors/opencode`.
+On 2026-12-02 the maintainer deleted four unused packages by hand: the mirror of the previous gateway driver,
+`koinon/spike-probe`, `koinon/ate-env-guest` and `koinon/flavors/opencode`.
 
 ## Decision
 

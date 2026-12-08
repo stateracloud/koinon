@@ -183,8 +183,8 @@ agent, a state, and a timeline of events. A message to an agent starts a direct-
 
     **Where it runs.** Only `internal/mcpgateway` runs the built-in target. So the feature works when
     `mcp.driver` is `koinon`. Since #1239 that is the chart default; when this ADR was written, the
-    default was the `agentgateway` MCP driver. With the `agentgateway` driver (the fallback) the
-    reconciler does not serve the built-in target and reports why.
+    default was the previous gateway driver. With that driver (the fallback) the reconciler does not
+    serve the built-in target and reports why.
 
     **How the gateway gets its data.** The gateway reads no database. The reconciler pushes it in
     `gateway.MCPConfig`. `MCPTarget` gets the field `Builtin` (the value `a2a`). `MCPState.validate`
@@ -310,7 +310,7 @@ agent, a state, and a timeline of events. A message to an agent starts a direct-
 - Negative: a built-in row in `mcp_servers` means that code which writes servers must skip it
   (decision 10). _(inferred)_
 - Negative: the tools work only with `mcp.driver: koinon` (the default since #1239), so an install
-  with the `agentgateway` fallback does not have them (decision 10).
+  with the previous gateway driver as the fallback does not have them (decision 10).
 - Negative: the gateway builds a card fetch for each client, so a call to a new session costs one
   more request. _(inferred)_
 - Negative: the client polls. A long task costs one `GetTask` per interval.

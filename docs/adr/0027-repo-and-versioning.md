@@ -8,6 +8,7 @@ decides: design.md#27
 # 0027. Monorepo, one version, supply-chain hygiene
 
 - Status: Accepted; amended 2026-10-25 (below); the retention sentence of the amendment of 2026-11-05 superseded in part by [0138](0138-ghcr-retention-rule.md)
+- Amended by: [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-21
 - Area: engineering-process
 - Tags: release, dependencies, registry, helm-chart, api

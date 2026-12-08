@@ -8,6 +8,7 @@ relates: ["0003", "0007", "0020", "0023", "0031", "0033", "0041", "0045", "0052"
 # 0071. The skill library: pinned, scanned skills delivered by agentd
 
 - Status: Accepted (procoduck, 2026-10-28; built with the UI milestone after v0.1.0)
+- Amended by: [0132](0132-remove-agentgateway.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-28
 - Area: connectors-tools
 - Tags: skills, security, harness, flavors
