@@ -13,8 +13,7 @@ const DefaultMaxCallsPerOrg = 8
 // Options.MaxCalls is zero. A call holds its slot while the gateway reads the upstream reply (at most
 // [DefaultMaxResponseBytes], 4 MiB), decodes it and scrubs it. So the cap bounds the replies that are read
 // and processed at the same time: 32 raw replies are at most 128 MiB, and the decoded and scrubbed copies
-// add to that. It does not bound the write of the reply to the agent, which runs after the slot is free.
-// Nobody measured the peak heap at this cap.
+// add to that. Nobody measured the peak heap at this cap.
 const DefaultMaxCalls = 32
 
 // The reasons of a call over a cap. The agent gets the text, so it knows that nothing ran and that it may

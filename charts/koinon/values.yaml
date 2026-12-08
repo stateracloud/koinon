@@ -319,9 +319,8 @@ gateway:
       # org), and of all orgs together. A call over a cap is refused at once with a reason, before it reaches
       # the MCP server, so it ran nothing and the agent may try again. A call holds its slot while the
       # gateway reads (at most 4 MiB), decodes and scrubs the reply, so maxCalls bounds the replies in
-      # process: 32 raw replies are at most 128 MiB, plus their decoded copies. The write of the reply to
-      # the agent is not bounded by it. Raise maxCalls only with the memory limit. maxCallsPerOrg must not
-      # be more than maxCalls.
+      # process: 32 raw replies are at most 128 MiB, plus their decoded copies. Raise maxCalls only with
+      # the memory limit. maxCallsPerOrg must not be more than maxCalls.
       maxCallsPerOrg: 8
       maxCalls: 32
       podDisruptionBudget:

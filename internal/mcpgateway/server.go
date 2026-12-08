@@ -376,7 +376,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// The cap on calls in flight (issue 1359) is taken after the call check: a call that waits for a
 	// person holds no slot, so approval waits cannot fill the cap. Over the cap, the call is refused at
 	// once and nothing goes upstream. The slot is the caller's org: that org's calls use the memory. The
-	// caller releases it after its own scrub of the result; the write of the reply to the agent is outside it.
+	// caller releases it after its own scrub of the result.
 	release, busy := g.calls.acquire(agent.Org)
 	if release == nil {
 		reason := reasonOrgBusy

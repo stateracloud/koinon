@@ -1233,9 +1233,7 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
   holds its slot while the gateway reads the upstream reply, decodes it and scrubs it, up to the end of the
   gateway's own scrub of the result. So the pod cap bounds the replies that are read and processed at the same
   time: 32 raw replies are at most 32 × 4 MiB = 128 MiB, and their decoded and scrubbed copies add to that.
-  The cap does not bound the write of the reply to the agent: the SDK marshals and writes it after the slot
-  is free, and the HTTP server has no write timeout, so a client that reads slowly holds its reply longer
-  (follow-up issue). The Go soft memory limit is 80% of the container limit (`internal/memlimit`, from
+  The Go soft memory limit is 80% of the container limit (`internal/memlimit`, from
   `KOINON_MEMORY_LIMIT_BYTES`). Nobody measured the peak heap at the default cap; the gateway load tests
   (#280) measure it. The org cap is a quarter of the pod cap, so at least four orgs at their cap fit, and one
   org at its cap does not block another org.
