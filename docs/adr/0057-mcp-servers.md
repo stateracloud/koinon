@@ -21,7 +21,7 @@ amends: ["0014"]
 ADR 0014 and ADR 0040 put MCP servers behind agentgateway. They did not say how servers are added,
 where the list of available servers comes from, or how one agent is limited to some servers and
 tools. The research
-([MCP discovery through agentgateway](../research/mcp-discovery-agentgateway.md)) shows what
+([MCP discovery through agentgateway](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/mcp-discovery-agentgateway.md)) shows what
 agentgateway v1.6.0 offers: targets, `mcpAuthorization` rules, a management API and Kubernetes
 backends, but no client API to list targets.
 
@@ -373,7 +373,7 @@ amendment of 2026-10-24 was checked against the agentgateway v1.6.0 binary in th
 
 ## Links
 
-- [MCP discovery research](../research/mcp-discovery-agentgateway.md)
+- [MCP discovery research](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/mcp-discovery-agentgateway.md)
 - Published design: kept privately by the maintainers
 - ADRs [0014](0014-mcp-and-tools.md), [0040](0040-agentgateway-model-and-mcp-gateway.md),
   [0058](0058-gateway-modes.md)

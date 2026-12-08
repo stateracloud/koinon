@@ -8,7 +8,7 @@ v0.1 ships `github/` (ADR 0036, 0049) and `gitea/` (ADR 0062, 0063).
 - `schema/connector.schema.json`: the JSON Schema (2020-12) every connector type must pass.
 - `connectors.go`: embeds the types into the binary, validates them (schema plus the rules a schema
   cannot express) and answers what a grant allows: `Decide` (preset × scope tier → allow, ask or
-  deny), `Tools` (the MCP tool allowlist agentgateway enforces) and `Permissions` (what a minted
+  deny), `Tools` (the MCP tool allowlist the gateway enforces) and `Permissions` (what a minted
   credential is narrowed to).
 
 ## Format
@@ -30,7 +30,7 @@ v0.1 ships `github/` (ADR 0036, 0049) and `gitea/` (ADR 0062, 0063).
 - `spec.targets`: what grants are narrowed to (GitHub: `owner/name` repositories).
 - `spec.scopes`: each with a risk tier (ADR 0008), the provider permissions a credential for it is
   narrowed to, and either `network` rules (read tier only: direct access from the actor, enforced
-  at the gateway's egress listener, plan item C2) or `tools` (MCP tools behind agentgateway; every write goes
+  at the gateway's egress listener, plan item C2) or `tools` (MCP tools behind the gateway; every write goes
   through tools, ADR 0042).
 - `spec.presets`: for `read-only`, `standard` and `trusted`, the decision per tier. `forbidden` is
   always `deny`.

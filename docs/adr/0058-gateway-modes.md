@@ -23,7 +23,7 @@ amends: ["0049"]
 
 ADR 0049 chose two agentgateway modes behind one `ModelGateway` interface. Some installs already
 run a platform gateway that Koinon does not own, with its own management API. The research
-([MCP discovery](../research/mcp-discovery-agentgateway.md)) describes what Koinon can read and
+([MCP discovery](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/mcp-discovery-agentgateway.md)) describes what Koinon can read and
 write there.
 
 ## Decision
@@ -65,7 +65,7 @@ See the MCP discovery research report (agentgateway v1.6.0, 2026-10-23).
 
 ## Amendment (2026-10-25, plan item G2): Kubernetes mode
 
-Decided by procoduck; the research is [agentgateway-k8s-crds](../research/agentgateway-k8s-crds.md) and
+Decided by procoduck; the research is [agentgateway-k8s-crds](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/agentgateway-k8s-crds.md) and
 every point below was run against agentgateway controller v1.6.0 on kind
 (`hack/g2-kind.sh`, `internal/gateway/kubernetes`). The budget and isolation decisions are also in
 [0049](0049-v01-scope-decisions.md).
@@ -171,7 +171,7 @@ pod waits until the reconciler's next pass (at most the resync, 30 s by default)
 
 - ADRs [0040](0040-agentgateway-model-and-mcp-gateway.md), [0049](0049-v01-scope-decisions.md),
   [0056](0056-model-providers-pricing-and-budgets-per-org.md), [0057](0057-mcp-servers.md)
-- Research: [agentgateway Kubernetes CRDs](../research/agentgateway-k8s-crds.md)
+- Research: [agentgateway Kubernetes CRDs](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/agentgateway-k8s-crds.md)
 
 ## Amendment (2026-10-28): MCP isolation in Kubernetes mode is closed (agentgateway v1.7.0)
 

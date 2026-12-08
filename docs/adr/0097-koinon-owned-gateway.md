@@ -392,10 +392,10 @@ does today, no more (model path at parity, below).
   - The reason that the render does not change: in Kubernetes mode, a `transformation` on the one MCP
     route sets the header before agentgateway selects the target, so it cannot leave out one target. A
     `transformation` on the Backend runs after agentgateway injects the target's credential; the one that
-    Koinon tried stripped the credential ([research](../research/agentgateway-k8s-crds.md)). A Backend for
+    Koinon tried stripped the credential ([research](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/agentgateway-k8s-crds.md)). A Backend for
     each org would change the Kubernetes-mode shape that section 4 of this ADR freezes. In standalone mode,
     a policy on each target (`requestHeaderModifier` or `transformations` of `LocalMcpTarget`;
-    [research](../research/mcp-discovery-agentgateway.md)) can probably remove the header from an org's
+    [research](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/mcp-discovery-agentgateway.md)) can probably remove the header from an org's
     target. Koinon does not do this: step 3 deletes the path, and no test proves that such a policy keeps
     the target's credential on agentgateway v1.7.0. The operator text of `gateway.mcp.driver` in
     `charts/koinon/values.yaml` tells an operator about this disclosure.
