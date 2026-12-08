@@ -71,9 +71,13 @@ type Options struct {
 	// refused at once, before any message goes upstream (issue 1359).
 	MaxCallsPerOrg int
 	// MaxCalls bounds the tool calls of all orgs that this copy runs at the same time. With
-	// MaxResponseBytes it bounds the reply bytes in flight. Zero means [DefaultMaxCalls]; negative means no
-	// bound (for tests).
+	// MaxResponseBytes it bounds the reply bytes in flight, up to the write of each reply to the agent. Zero
+	// means [DefaultMaxCalls]; negative means no bound (for tests).
 	MaxCalls int
+	// ReplyWriteTimeout bounds the write of one reply to the agent: from its first byte to its last. A
+	// tools/call keeps its slot of the call caps until the reply is written or the bound cuts the connection.
+	// Zero means [DefaultReplyWriteTimeout]; negative means no bound (for tests).
+	ReplyWriteTimeout time.Duration
 	// ListTimeout bounds one target's part of a tools/list. Zero means 10 seconds.
 	ListTimeout time.Duration
 	// Builtins are the kinds of built-in target this process can run, by [gateway.MCPTarget.Builtin].
@@ -128,6 +132,9 @@ func New(o Options) *Gateway {
 	}
 	if o.MaxCalls == 0 {
 		o.MaxCalls = DefaultMaxCalls
+	}
+	if o.ReplyWriteTimeout == 0 {
+		o.ReplyWriteTimeout = DefaultReplyWriteTimeout
 	}
 	if o.ListTimeout == 0 {
 		o.ListTimeout = 10 * time.Second

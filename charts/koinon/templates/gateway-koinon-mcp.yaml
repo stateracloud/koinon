@@ -146,6 +146,7 @@ spec:
             - --drain-timeout={{ $drain }}s
             - --max-calls-per-org={{ int $m.maxCallsPerOrg }}
             - --max-calls={{ int $m.maxCalls }}
+            - --reply-write-timeout={{ int $m.replyWriteTimeoutSeconds }}s
             {{- if $gwKey }}
             - --recipient-key-dir={{ include "koinon.gwKeyDir" . }}
             {{- end }}

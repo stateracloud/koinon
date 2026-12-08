@@ -318,11 +318,16 @@ gateway:
       # The most tool calls that one pod runs at the same time (issue 1359): of one org (the calling agent's
       # org), and of all orgs together. A call over a cap is refused at once with a reason, before it reaches
       # the MCP server, so it ran nothing and the agent may try again. A call holds its slot while the
-      # gateway reads (at most 4 MiB), decodes and scrubs the reply, so maxCalls bounds the replies in
-      # process: 32 raw replies are at most 128 MiB, plus their decoded copies. Raise maxCalls only with
-      # the memory limit. maxCallsPerOrg must not be more than maxCalls.
+      # gateway reads (at most 4 MiB), decodes and scrubs the reply and writes it to the agent, so maxCalls
+      # bounds the replies in process: 32 raw replies are at most 128 MiB, plus their decoded copies. Raise
+      # maxCalls only with the memory limit. maxCallsPerOrg must not be more than maxCalls.
       maxCallsPerOrg: 8
       maxCalls: 32
+      # The longest time the gateway takes to write one reply to the agent, from its first byte (ADR 0097
+      # decision 14). At the bound it closes the connection, and the call's slot frees. The tool call before
+      # the reply is not under this bound. 30 s lets a client read a 4 MiB reply at 140 KiB/s, and it is the
+      # margin of the default drain timeout (270) over 240.
+      replyWriteTimeoutSeconds: 30
       podDisruptionBudget:
         maxUnavailable: 1
       resources:
