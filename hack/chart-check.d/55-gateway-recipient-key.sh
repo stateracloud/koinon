@@ -146,7 +146,7 @@ lacks "koinon-api has no KOINON_GATEWAY_MCP_SEAL_V2" 'KOINON_GATEWAY_MCP_SEAL_V2
 # Since slice 5 the write of v2 is not gated: every release that can run next to this one reads it (ADR 0097
 # decision 12). koinon-api has no --compat-expect flag, so the chart sets no KOINON_COMPAT_EXPECT.
 lacks "koinon-api has no KOINON_COMPAT_EXPECT" 'KOINON_COMPAT_EXPECT' "${gk[@]}"
-lacks "koinon-api has no KOINON_COMPAT_EXPECT without the key switch" 'KOINON_COMPAT_EXPECT'
+lacks "koinon-api has no KOINON_COMPAT_EXPECT with the key switch off" 'KOINON_COMPAT_EXPECT' --set gateway.mcp.koinon.recipientKey.enabled=false
 
 # The re-seal Job (slice 4): off by default, and it needs a rotationId.
 gres_only=(--show-only templates/gateway-reseal.yaml)

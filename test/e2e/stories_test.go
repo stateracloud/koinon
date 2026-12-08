@@ -232,7 +232,7 @@ var _ = Describe("the run-1 stories", Ordered, Label("stories"), func() {
 	It("S2. puts every new MCP tool in the ask tier, and refuses an unset tier", func(ctx SpecContext) {
 		fakeURL := fakeMCPURL
 		By("a server with a credential is added through the Connect client")
-		// koinon-api stores a credential only in v2 (ADR 0097 decision 12 slice 5): until the gateway key Job has
+		// koinon-api stores a credential only in v2 (ADR 0097 decision 12 slice 5): until the gateway recipient key Job has
 		// activated a key it refuses the write as unavailable and stores nothing.
 		var created *mcpserverv1alpha1.CreateServerResponse
 		Eventually(func(g Gomega) {
@@ -242,7 +242,7 @@ var _ = Describe("the run-1 stories", Ordered, Label("stories"), func() {
 				CredentialHeader: "X-Api-Key", CredentialValue: fakeMCPKey, CaBundle: fakeMCPCA(),
 			})
 			if connect.CodeOf(err) == connect.CodeUnavailable {
-				g.Expect(err).NotTo(HaveOccurred(), "no gateway key is active yet")
+				g.Expect(err).NotTo(HaveOccurred(), "no gateway recipient key is active yet")
 			}
 			Expect(err).NotTo(HaveOccurred())
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
