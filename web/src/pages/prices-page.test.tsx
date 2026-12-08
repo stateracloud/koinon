@@ -74,7 +74,7 @@ function setup(role = OrgRole.OWNER, warnings: string[] = []) {
         calls.flaggedSince.push(req.since?.seconds ?? 0n)
         return {
           flagged: [
-            create(FlaggedPriceSchema, { model: 'openai/gpt-6', priceRef: 'default@2026-10-24.1#openai-gpt', requests: 4n, gatewayDiff: 4n, costUsd: '0.42', gatewayCostUsd: '0.50', lastSeen: timestampFromMs(Date.now()) }),
+            create(FlaggedPriceSchema, { model: 'openai/gpt-6', priceRef: 'default@2026-10-24.1#openai-gpt', requests: 4n, maxOutputCapped: 4n, costUsd: '0.42', lastSeen: timestampFromMs(Date.now()) }),
             create(FlaggedPriceSchema, { model: 'local/q', requests: 1n, usageMissing: 1n, maxOutputCapped: 1n, lastSeen: timestampFromMs(Date.now()) }),
           ],
         }
@@ -257,7 +257,6 @@ describe('Prices page', () => {
     await openTab(/Flagged requests/)
     const flagged = await screen.findByRole('list', { name: 'Flagged requests' })
     expect(within(flagged).getByText('openai/gpt-6')).toBeInTheDocument()
-    expect(within(flagged).getByText('Koinon $0.42, gateway $0.50.')).toBeInTheDocument()
   })
 
   it('flags a price migrated from model rates whose estimate settings are generic', async () => {

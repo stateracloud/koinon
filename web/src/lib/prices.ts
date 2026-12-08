@@ -202,9 +202,8 @@ export function safeSource(e: PriceEntry): string | undefined {
   }
 }
 
-export type FlagReason = 'gateway_diff' | 'usage_missing' | 'max_output_capped' | 'price_error'
+export type FlagReason = 'usage_missing' | 'max_output_capped' | 'price_error'
 export const flagReasons: { value: FlagReason; label: string; help: string }[] = [
-  { value: 'gateway_diff', label: 'Cost differs from the gateway by more than 1%', help: 'Koinon’s cost and the gateway’s cost disagree. The gateway’s catalog may be out of date, or the provider bills a bucket this price does not name.' },
   { value: 'usage_missing', label: 'Usage missing', help: 'The provider reported no usage, so Koinon charged the request at the largest output it could have had.' },
   { value: 'max_output_capped', label: 'Capped at the largest output', help: 'An estimated output was cut to this price’s largest output. Raise it if the model can write more.' },
   { value: 'price_error', label: 'Price error', help: 'The stored price could not be used, so the request was recorded without a price.' },
@@ -212,7 +211,6 @@ export const flagReasons: { value: FlagReason; label: string; help: string }[] =
 
 export function reasonsOf(f: FlaggedPrice): FlagReason[] {
   const out: FlagReason[] = []
-  if (f.gatewayDiff > 0n) out.push('gateway_diff')
   if (f.usageMissing > 0n) out.push('usage_missing')
   if (f.maxOutputCapped > 0n) out.push('max_output_capped')
   if (f.priceError > 0n) out.push('price_error')

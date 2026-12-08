@@ -143,9 +143,9 @@ describe('default list markers', () => {
 })
 
 describe('flagged entries', () => {
-  const f = (model: string, p: Partial<{ gatewayDiff: bigint; usageMissing: bigint; maxOutputCapped: bigint; priceError: bigint; priceRef: string }>) =>
+  const f = (model: string, p: Partial<{ usageMissing: bigint; maxOutputCapped: bigint; priceError: bigint; priceRef: string }>) =>
     create(FlaggedPriceSchema, { model, requests: 1n, ...p })
-  const list = [f('openai/gpt', { gatewayDiff: 2n, priceRef: 'default@2026-10-23.1#gpt' }), f('anthropic/sonnet', { usageMissing: 1n, maxOutputCapped: 1n }), f('local/q', { priceError: 3n })]
+  const list = [f('openai/gpt', { maxOutputCapped: 2n, priceRef: 'default@2026-10-23.1#gpt' }), f('anthropic/sonnet', { usageMissing: 1n, maxOutputCapped: 1n }), f('local/q', { priceError: 3n })]
 
   it('names the reasons', () => {
     expect(reasonsOf(list[1])).toEqual(['usage_missing', 'max_output_capped'])
