@@ -103,6 +103,27 @@ var _ = Describe("the environment service", Ordered, func() {
 		Expect(rows[0].DecisionReason).To(Equal(string(agentenv.ReasonBlocked)))
 	})
 
+	It("does not apply a registry or network request when the install has no egress listener", func(ctx SpecContext) {
+		ceiling.NoEgressListener = true
+		for _, req := range []agentenv.Request{
+			{Kind: agentenv.KindRegistry, Preset: "pypi"},
+			{Kind: agentenv.KindNetwork, Patterns: []string{"github.com"}},
+		} {
+			res, err := svc.Request(ctx, agent, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.Status).To(Equal(agentenv.StatusDenied))
+			Expect(res.Reason).To(Equal(agentenv.ReasonNoEgressListener))
+		}
+		Expect(active(ctx).Patterns).To(BeEmpty())
+	})
+
+	It("lets an operator save hosts when the install has no egress listener: they stay stored and open nothing", func(ctx SpecContext) {
+		ceiling.NoEgressListener = true
+		_, err := svc.SetOperator(ctx, agent, agentenv.Desired{Level: agentenv.LevelCustom, Hosts: []string{"docs.example.net"}}, user)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(active(ctx).Patterns).To(HaveLen(1))
+	})
+
 	It("always parks *, and a human cannot approve it when the platform did not enable it", func(ctx SpecContext) {
 		res, err := svc.Request(ctx, agent, agentenv.Request{Kind: agentenv.KindNetwork, Patterns: []string{"*"}})
 		Expect(err).NotTo(HaveOccurred())

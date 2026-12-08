@@ -153,20 +153,20 @@ var _ = Describe("the routes of a spec", func() {
 
 var _ = Describe("CeilingFromConfig", func() {
 	It("reads lists of exact hosts and suffix globs, sorted and without duplicates", func() {
-		c, err := agentenv.CeilingFromConfig([]string{"*.Example.org", "docs.example.net", "docs.example.net", " "}, []string{"paste.example.com"}, true)
+		c, err := agentenv.CeilingFromConfig([]string{"*.Example.org", "docs.example.net", "docs.example.net", " "}, []string{"paste.example.com"}, true, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.Patterns).To(Equal([]string{"*.example.org", "docs.example.net"}))
 		Expect(c.Blocked).To(Equal([]string{"paste.example.com"}))
 		Expect(c.UnrestrictedEnabled).To(BeTrue())
 	})
 	It("accepts an empty config: no extra host, the presets still count", func() {
-		c, err := agentenv.CeilingFromConfig(nil, nil, false)
+		c, err := agentenv.CeilingFromConfig(nil, nil, false, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.Patterns).To(BeEmpty())
 	})
 	DescribeTable("refuses a bad entry, so a typo never widens the ceiling",
 		func(allowed, blocked []string) {
-			_, err := agentenv.CeilingFromConfig(allowed, blocked, false)
+			_, err := agentenv.CeilingFromConfig(allowed, blocked, false, false)
 			Expect(err).To(HaveOccurred())
 		},
 		Entry("star in the allowed list", []string{"*"}, nil),
@@ -250,5 +250,44 @@ var _ = Describe("wide patterns", func() {
 		rs, err = agentenv.Routes(ref, []agentenv.Pattern{{Host: "pypi.org"}}, blocked.Blocked)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rs).To(HaveLen(1))
+	})
+})
+
+var _ = Describe("an install with no egress listener", func() {
+	off := agentenv.Ceiling{UnrestrictedEnabled: true, NoEgressListener: true}
+
+	// A network or registry entry opens a host only through the egress listener (ADR 0120). Without it the
+	// entry would read "applied" and open nothing, so the policy refuses at every level, with a reason that
+	// names the cause.
+	DescribeTable("refuses what needs the listener, and names the cause",
+		func(req agentenv.Request, level agentenv.Level) {
+			d := agentenv.Decide(req, level, off)
+			Expect(d.Outcome).To(Equal(agentenv.Deny))
+			Expect(d.Reason).To(Equal(agentenv.ReasonNoEgressListener))
+			Expect(d.Detail).To(ContainSubstring("no egress listener"))
+		},
+		Entry("a registry preset on the default level", agentenv.Request{Kind: agentenv.KindRegistry, Preset: "pypi"}, agentenv.LevelDefault),
+		Entry("a preset host on the default level", agentenv.Request{Kind: agentenv.KindNetwork, Patterns: []string{"pypi.org"}}, agentenv.LevelDefault),
+		Entry("a host a human could approve", agentenv.Request{Kind: agentenv.KindNetwork, Patterns: []string{"example.com"}}, agentenv.LevelCustom),
+		Entry("* on the unrestricted level", agentenv.Request{Kind: agentenv.KindNetwork, Patterns: []string{"*"}}, agentenv.LevelUnrestricted),
+	)
+
+	It("still decides the kinds that open no host", func() {
+		d := agentenv.Decide(agentenv.Request{Kind: agentenv.KindTool, Name: "python", Value: "3.13.1"}, agentenv.LevelDefault, off)
+		Expect(d.Outcome).To(Equal(agentenv.Auto))
+	})
+
+	It("keeps the off level reason for an agent that has no network", func() {
+		d := agentenv.Decide(agentenv.Request{Kind: agentenv.KindRegistry, Preset: "pypi"}, agentenv.LevelOff, off)
+		Expect(d.Reason).To(Equal(agentenv.ReasonLevelOff))
+	})
+
+	It("reads the setting from the platform config", func() {
+		c, err := agentenv.CeilingFromConfig(nil, nil, false, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.NoEgressListener).To(BeTrue())
+		c, err = agentenv.CeilingFromConfig(nil, nil, false, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.NoEgressListener).To(BeFalse(), "a listener is assumed unless the chart says it is off")
 	})
 })

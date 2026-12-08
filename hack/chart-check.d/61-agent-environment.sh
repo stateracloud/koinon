@@ -17,3 +17,7 @@ has "the reconciler config turns unrestricted on" 'unrestrictedEnabled: true$' -
 for bad in '*' 'example.org/x' '10.0.0.1' 'Example.org'; do
   if render --set "agentEnvironment.allowedHosts={$bad}" >/dev/null 2>&1; then fail "agentEnvironment.allowedHosts must refuse '$bad'"; fi
 done
+# The egress listener is on by default (issue #1743), so koinon-api gets no flag. With the listener off, koinon-api refuses a
+# network or registry environment_request, as it would open nothing.
+lacks "koinon-api is not told that the listener is off by default" 'agent-environment-no-egress-listener' --show-only templates/deployments.yaml
+has "koinon-api is told that the listener is off" '"--agent-environment-no-egress-listener"' --show-only templates/deployments.yaml --set gateway.mcp.koinon.egress.enabled=false

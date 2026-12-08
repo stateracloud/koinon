@@ -215,7 +215,7 @@ func installKoinon(ctx context.Context, s *side, hold bool, cp *drill.Checkpoint
 	must(err, "values overlay")
 	overlayFile := filepath.Join(workDir, in.Release+"-values.yaml")
 	must(os.WriteFile(overlayFile, []byte(overlay), 0o600), "write values")
-	// The kind base file turns koinon-gateway's egress listener on with a CA placeholder (#1487): it gets the CA of
+	// The kind base file holds a CA placeholder for koinon-gateway's egress listener (#1487): it gets the CA of
 	// this run's fake MCP server (made in the first step), as the quickstart gives it the CA of its fakes.
 	base, err := drill.BaseValues(top.Path(repoRoot, top.ValuesFile), mcpTLS.CA)
 	must(err, "base values")
