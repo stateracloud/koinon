@@ -52,6 +52,7 @@ fi
 out=${out:-$repo/load-results/$(date -u +%Y%m%dT%H%M%SZ)}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
+rm -f "$out/failed"
 export KOINON_LOAD_OUT=$out KUBECONFIG=/dev/null
 : "${KOINON_LOAD_DURATION:=15s}" "${KOINON_LOAD_CONCURRENCY:=1,16,64,256}"
 export KOINON_LOAD_DURATION KOINON_LOAD_CONCURRENCY
@@ -88,16 +89,23 @@ trap 'kill "$sampler" 2>/dev/null || true' EXIT
 	for pkg in ./internal/gateway/loadtest ./internal/cmd/koinongateway; do
 		echo "## $pkg"
 		echo "load before $pkg: $(cut -d" " -f1-3 /proc/loadavg)" >>"$out/environment.txt"
-		go test -v -p 1 -count=1 -timeout 60m -tags load "$pkg" -ginkgo.label-filter=load -ginkgo.no-color 2>&1 |
-			grep -v ' INFO ' || true
+		# A failed spec, a build error or a timeout is a failed run: the exit status counts, not only the log.
+		if ! go test -v -p 1 -count=1 -timeout 60m -tags load "$pkg" -ginkgo.label-filter=load -ginkgo.no-color 2>&1 |
+			grep -v ' INFO '; then
+			echo "$pkg" >>"$out/failed"
+		fi
 		echo
 	done
 } | tee "$out/run.log" | sed "s/^[^|]*| driver |/| driver |/" | sed -n '/^| driver/,/^[^|]/{/^|/p};/^## /p;/^--- FAIL/p;/^FAIL/p' | tee "$out/report.md"
 kill "$sampler" 2>/dev/null || true
 wait "$sampler" 2>/dev/null || true
 echo "load end:    $(cut -d" " -f1-3 /proc/loadavg) (1, 5, 15 min)" >>"$out/environment.txt"
-if grep -q '^FAIL\|^--- FAIL' "$out/run.log"; then
+# A run with a failed suite is never a baseline: environment.txt and report.md say so.
+if [[ -s $out/failed ]] || grep -q '^FAIL\|^--- FAIL' "$out/run.log"; then
+	echo "result:      FAILED (not a baseline; see run.log)" >>"$out/environment.txt"
+	printf '\n**FAILED: a suite failed; these numbers are not a baseline (see run.log).**\n' >>"$out/report.md"
 	echo "load-gateway: a suite failed; see $out/run.log" >&2
 	exit 1
 fi
+echo "result:      pass" >>"$out/environment.txt"
 echo "load-gateway: results in $out"

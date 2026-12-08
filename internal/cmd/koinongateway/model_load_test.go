@@ -115,7 +115,11 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 		tokenFn string
 		results []loadtest.Result
 		cases   []budgetCase
+		store   *memStore
+		state   gateway.State
 	)
+	// The restart spec's key: one agent, one caller.
+	restart := budgetCase{name: "restart", agents: 1, callers: 1}
 	agent := gateway.AgentRef{Org: "acme", Name: "repo-helper"}
 
 	replica := func(shutdownDelay time.Duration) (base string, term func(), done <-chan error) {
@@ -152,16 +156,18 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 		// No window: a window edge inside the run would reset the counter. The window plays no part in
 		// a run of seconds.
 		limit := gateway.USDLimit(money.MustParse(budgetLimitUSD), 0, "load-1")
-		for _, c := range cases {
+		for _, c := range append(cases, restart) {
 			for i := range c.agents {
 				st.Keys = append(st.Keys, gateway.Key{ID: c.keyID(i), Agent: c.agent(i), Hash: gateway.HashKey(c.key(i))})
 				st.SetLimit(c.agent(i), &limit)
 			}
 		}
+		state = st
 		u := staterev.Snapshot(st)
 		u.Revision = 1
 		usage = &usageCounter{recs: map[string]int64{}, odd: map[string]int64{}}
-		apiURL = stateAPI(&memStore{cur: u}, usage.handler()).URL
+		store = &memStore{cur: u}
+		apiURL = stateAPI(store, usage.handler()).URL
 		tokenFn = writeToken()
 	}, NodeTimeout(3*time.Minute))
 
@@ -174,6 +180,8 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 			res, err := ep.ChatCalls(ctx, conc, 2*time.Second, loadtest.Duration())
 			Expect(err).NotTo(HaveOccurred())
 			results = append(results, res)
+			Expect(res.Calls).To(BeNumerically(">", 0), "calls are served at %d callers", conc)
+			Expect(res.Errors).To(BeZero(), "the model path drops no call at %d callers: %v", conc, res.ErrorKinds)
 		}
 	}, SpecTimeout(30*time.Minute))
 
@@ -190,7 +198,7 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 	It("drains: serves for the shutdown delay after SIGTERM, lets streams in flight finish and exports their usage", func(ctx SpecContext) {
 		const shutdownDelay = 2 * time.Second
 		const termAt = 4 * time.Second
-		// The drain key has its own counter of records: the other specs use k1 too.
+		// k1 is shared with the other specs: count the records from here.
 		before, _ := usage.count("k1")
 		base, term, done := replica(shutdownDelay)
 		ep := loadtest.ModelEndpoint{Driver: driver, BaseURL: base, Key: fakeKey}
@@ -279,4 +287,45 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 			results = append(results, res)
 		}
 	}, SpecTimeout(10*time.Minute))
+	// A replica restart (issue 280). The gateway's spend counters are in memory (budget.go): a new replica
+	// starts them at zero, and the spend carries over through the ledger, which pushes the limit net of the
+	// recorded spend under a new generation (ledger.AgentLimit). The ledger is played here by the test.
+	It("restarts: a new replica serves the same keys, and the ledger's net amount carries the spend over", func(ctx SpecContext) {
+		ep := func(base string) loadtest.ModelEndpoint {
+			return loadtest.ModelEndpoint{Driver: driver, BaseURL: base, Key: restart.key(0)}
+		}
+		// served makes calls in a row until the budget stops the key, and returns how many were served.
+		served := func(e loadtest.ModelEndpoint) (n int64) {
+			for range 10 {
+				_, err := e.Do(ctx, loadtest.ModelCall{Model: loadtest.ModelChat})
+				if loadtest.IsBudgetRefusal(err) {
+					return n
+				}
+				Expect(err).NotTo(HaveOccurred())
+				n++
+			}
+			return n
+		}
+		baseA, term, done := replica(50 * time.Millisecond)
+		Expect(served(ep(baseA))).To(Equal(int64(math.Ceil(budgetLimitCalls))), "replica A stops the key after the calls that reach the limit")
+		term()
+		Eventually(done, racescale.D(60*time.Second)).Should(Receive(BeNil()), "replica A stops")
+		Eventually(func() int64 { n, _ := usage.count(restart.keyID(0)); return n }, racescale.D(15*time.Second), 100*time.Millisecond).
+			Should(Equal(int64(math.Ceil(budgetLimitCalls))), "koinon-api has the spend of replica A")
+
+		// The ledger's next pass: the limit net of the 4 recorded calls ($0.018 > $0.01575, so 0), new generation.
+		spent := money.MustParse(fmt.Sprintf("%.4f", math.Ceil(budgetLimitCalls)*loadCallCostUSD))
+		net := gateway.USDLimit(money.MustParse(budgetLimitUSD).SubFloor(spent), 0, "load-2")
+		state.SetLimit(restart.agent(0), &net)
+		u := staterev.Snapshot(state)
+		u.Revision = 2
+		store.mu.Lock()
+		store.cur = u
+		store.mu.Unlock()
+
+		baseB, _, _ := replica(time.Second)
+		_, err := loadtest.ModelEndpoint{BaseURL: baseB, Key: fakeKey}.Do(ctx, loadtest.ModelCall{Model: loadtest.ModelChat})
+		Expect(err).NotTo(HaveOccurred(), "replica B serves a key without a limit")
+		Expect(served(ep(baseB))).To(BeZero(), "replica B refuses the key: its spend carried over")
+	}, SpecTimeout(5*time.Minute))
 })

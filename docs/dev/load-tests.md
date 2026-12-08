@@ -42,6 +42,7 @@ Model path (fake model server `cmd/koinon-fakemodel`, OpenAI chat completions):
 | `drain after SIGTERM (stream 12x250ms)` | 32 callers hold streams of about 2.75 s while the process gets SIGTERM at 4 s, with `--shutdown-delay` 2 s. The model path has its own drain rule (`internal/cmd/koinongateway/main.go`): after the delay it answers new calls with 503 `draining`, lets the streams in flight finish (up to `--drain-timeout`), and exports their usage records after the listener closes. The spec asserts that no call that started before the drain fails, and that koinon-api gets one usage record per served call. |
 | `budget agent-N` | N callers at once use one key. The key's limit is 3.5 calls ($0.01575 at $0.0045 a call). The calls take 100 ms, so many are in flight. The notes give the calls served, the calls past the limit, and the spend over the limit. The spec asserts the bound below. |
 | `budget org-64` | 64 callers at once use 4 keys of one org (16 each). Every key has the same limit of 3.5 calls, as `ledger.AgentLimit` pushes an org's remainder to each key of the org. |
+| `restarts` | One key with the 3.5-call limit spends it on replica A (4 calls, then refused), and A stops (SIGTERM and drain). The gateway's counters are in memory, so a new replica starts them at zero. The spend carries over through the ledger: the test, as the ledger, pushes the limit net of the 4 recorded calls (0) under a new generation. Replica B then serves a key without a limit and refuses the budget key at once. With the old limit B would serve the 4 calls again (the restart bound of ADR 0097 decision 5). The spec measures no throughput. |
 
 The budget bound. The gateway charges a call when it ends and refuses a key once its counter has
 reached the limit (`internal/modelgateway/budget.go`). So "a limit can be overshot by up to one
@@ -64,8 +65,8 @@ plus errors), calls per second (successful calls over the run length), and p50, 
 
 Not in the suite:
 
-- **Replica restart with a second replica.** The suite stops one replica. A second replica behind a
-  Service needs a cluster.
+- **Two replicas at the same time.** The `restarts` spec starts the new replica after the old one stops.
+  Two replicas behind a Service need a cluster.
 - **The Anthropic Messages route.** The model scenarios use chat completions. The two routes share the
   handler, the budget stop and the usage tap; only the tap's event parser differs.
 
@@ -82,7 +83,7 @@ KOINON_LOAD_DURATION=30s hack/load-gateway.sh --out /tmp/load
 
 The script writes `environment.txt` (the machine, and the load average before, every 30 s during, and after the run),
 `results.jsonl`, `report.md` and `run.log` to `load-results/<time>/` (not committed). Every number depends
-on the machine: say which one you used, and give the load average with the numbers. The suite alone keeps the 1-minute load at about 2 to 5 on 4 cores; a higher load means other work ran too.
+on the machine: say which one you used, and give the load average with the numbers. The suite alone keeps the 1-minute load at about 2 to 5 on 4 cores; a higher load means other work ran too. When a spec fails, the script exits 1, and `environment.txt` and `report.md` say `FAILED`: such numbers are not a baseline.
 
 How it is built:
 
@@ -95,7 +96,10 @@ How it is built:
   that process. The State server of the test also receives the usage export and counts the records by
   key. All calls go over the loopback.
 - The MCP replicas run with the caps on tool calls in flight (#1359) off, as in the 2026-11 baseline:
-  the suite measures the gateway, not the cap. The model replicas run the model path only.
+  the suite measures the gateway, not the cap. A real deployment cannot do this: the command refuses a
+  cap below 1 (`--max-calls`, `--max-calls-per-org`), and the default caps (32 in all, 8 per org) refuse
+  the calls of one org over 8 at the same time. So the MCP rows show the gateway without its cap, not a
+  deployment. The model replicas run the model path only; it has no such cap.
 
 Files: `internal/gateway/loadtest` (harness, the fake servers, the direct runs),
 `internal/cmd/koinongateway/load_test.go` (MCP path) and `internal/cmd/koinongateway/model_load_test.go`
@@ -112,7 +116,7 @@ the harness (`loadtest_test.go`) have neither and run in `make test`: they are f
 
 ## Baseline: model path (2026-12)
 
-Run of 2026-12-08: commit `40ecd2af`, 15 s per level, 2 s warm-up. Machine: cloud VM, Linux 6.18,
+Run of 2026-12-08: commit `68c6bf97`, 15 s per level, 2 s warm-up. Machine: cloud VM, Linux 6.18,
 4 vCPU (Intel Xeon 2.10 GHz), 15.7 GiB, Go 1.27.4, Docker 29.9.3. Load average (1 min) at the start 0.45;
 during the run 1.8 to 5.2 (every 30 s in `environment.txt`; the suite itself loads the 4 cores); at the
 end 1.64. An earlier run of the same day, with other work on the machine, had a third of these

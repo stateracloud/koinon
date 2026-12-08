@@ -52,6 +52,8 @@ var _ = Describe("the fake model server, called directly", Label("load"), func()
 			res, err := ep.ChatCalls(ctx, conc, 2*time.Second, loadtest.Duration())
 			Expect(err).NotTo(HaveOccurred())
 			results = append(results, res)
+			Expect(res.Calls).To(BeNumerically(">", 0), "calls are served at %d callers", conc)
+			Expect(res.Errors).To(BeZero(), "the fake model server drops no call at %d callers: %v", conc, res.ErrorKinds)
 		}
 		res, err := ep.Streams(ctx, 64, loadtest.Duration()+10*time.Second)
 		Expect(err).NotTo(HaveOccurred())
