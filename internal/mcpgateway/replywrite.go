@@ -5,6 +5,7 @@ package mcpgateway
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"sync"
@@ -27,17 +28,24 @@ type replyWriter struct {
 	rc    *http.ResponseController
 	bound time.Duration
 	m     *Metrics
+	log   *slog.Logger
 
-	arm sync.Once
-	cut sync.Once
+	arm  sync.Once
+	cut  sync.Once
+	warn sync.Once
 }
 
-func newReplyWriter(w http.ResponseWriter, bound time.Duration, m *Metrics) *replyWriter {
-	return &replyWriter{ResponseWriter: w, rc: http.NewResponseController(w), bound: bound, m: m}
+func newReplyWriter(w http.ResponseWriter, bound time.Duration, m *Metrics, log *slog.Logger) *replyWriter {
+	return &replyWriter{ResponseWriter: w, rc: http.NewResponseController(w), bound: bound, m: m, log: log}
 }
 
 func (w *replyWriter) start() {
-	w.arm.Do(func() { _ = w.rc.SetWriteDeadline(time.Now().Add(w.bound)) })
+	w.arm.Do(func() {
+		if err := w.rc.SetWriteDeadline(time.Now().Add(w.bound)); err != nil {
+			// The connection cannot take a deadline, so this reply has no bound. Say so once per reply.
+			w.warn.Do(func() { w.log.Warn("mcp reply write bound not applied", "err", err) })
+		}
+	})
 }
 
 func (w *replyWriter) ended(err error) error {
@@ -58,7 +66,7 @@ func (w *replyWriter) Write(p []byte) (int, error) {
 	return n, w.ended(err)
 }
 
-// FlushError is the flush that http.ResponseController calls.
+// FlushError is the flush that http.ResponseController calls. JSON mode (the gateway's mode) never calls it.
 func (w *replyWriter) FlushError() error {
 	w.start()
 	return w.ended(w.rc.Flush())
@@ -70,7 +78,8 @@ func (w *replyWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // replyHold keeps the slots of the call caps that one HTTP request took until the gateway has written the
 // request's reply (or the write bound cut it). The SDK writes the reply after the tools/call handler
 // returns, so the handler hands its release here and the request's handler runs it when it returns. A
-// release handed over after that (the client went away while its call still ran) runs at once.
+// release handed over after that runs at once. With SDK v1.9.0 that does not happen, as session.Close waits
+// for the running call; the branch guards against an SDK that returns before the call ends.
 type replyHold struct {
 	mu       sync.Mutex
 	done     bool

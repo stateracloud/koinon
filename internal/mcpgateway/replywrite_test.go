@@ -154,3 +154,16 @@ var _ = Describe("the bound on the write of a reply", func() {
 		Expect(text(res)).To(HaveLen(bigSize))
 	}, SpecTimeout(20*time.Second))
 })
+
+var _ = Describe("the hold of the slots of a reply", func() {
+	It("runs a release handed over after the reply at once", func() {
+		keep, end := mcpgateway.NewReplyHold()
+		var ran atomic.Int32
+		keep(func() { ran.Add(1) })
+		Expect(ran.Load()).To(BeZero(), "a release waits for the end of the reply")
+		end()
+		Expect(ran.Load()).To(BeEquivalentTo(1))
+		keep(func() { ran.Add(1) })
+		Expect(ran.Load()).To(BeEquivalentTo(2), "a release after the end frees its slot at once")
+	})
+})
