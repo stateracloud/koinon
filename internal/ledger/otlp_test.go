@@ -152,27 +152,15 @@ var _ = Describe("Handler", func() {
 		Expect(priced).To(Equal([]bool{true, false})) // fake/test-model, unpriced/model
 	})
 
-	It("stores nothing for the reload probe: no spend entry, run match or token usage", func(ctx SpecContext) {
+	It("charges a record of an agent to its running run", func(ctx SpecContext) {
 		needDocker()
-		e := newEnv(ctx, uniq("probe"), "", "10.00")
+		e := newEnv(ctx, uniq("run"), "", "10.00")
 		at := time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC) // llmRecord's time
 		run := e.startRun(ctx, e.task(ctx), at.Add(-time.Minute))
 
-		body, err := proto.Marshal(export(llmRecord(
-			str(usagewire.LogFieldKey, gateway.ReloadProbeKeyName),
-			str(usagewire.LogFieldAgent, e.ref().String()),
-		)))
+		body, err := proto.Marshal(export(llmRecord(str(usagewire.LogFieldAgent, e.ref().String()))))
 		Expect(err).NotTo(HaveOccurred())
-		resp, out := post(ctx, body, nil)
-		Expect(resp.StatusCode).To(Equal(http.StatusOK))
-		Expect(out.GetPartialSuccess().GetRejectedLogRecords()).To(BeZero())
-		Expect(e.spendEntries(ctx)).To(BeZero())
-		Expect(e.run(ctx, run.ID).TokensUsed).To(BeZero())
-
-		// The same record under a real key is charged to the run.
-		body, err = proto.Marshal(export(llmRecord(str(usagewire.LogFieldAgent, e.ref().String()))))
-		Expect(err).NotTo(HaveOccurred())
-		resp, _ = post(ctx, body, nil)
+		resp, _ := post(ctx, body, nil)
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(e.spendEntries(ctx)).To(Equal(1))
 		Expect(e.run(ctx, run.ID).TokensUsed).To(Equal(int64(12)))

@@ -77,9 +77,6 @@ func decode(req *collogspb.ExportLogsServiceRequest, onReject func(kind string))
 				for _, kv := range lr.GetAttributes() {
 					attrs[kv.GetKey()] = kv.GetValue()
 				}
-				if stringValue(attrs[LogFieldKey]) == gateway.ReloadProbeKeyName {
-					continue // the gateway driver's reload probe, never charged or run-attributed
-				}
 				model := stringValue(attrs[attrRequestModel])
 				// Usage in the koinon.* attributes (totals, see below), else the gen_ai
 				// attributes.
