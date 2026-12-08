@@ -4,8 +4,8 @@
 // 0049).
 //
 //   - Ingestion: a gateway driver yields Koinon usage records ([Entry], ADR 0097 decision 3):
-//     the gateway key and agent, a per-request id, the model, token counts in disjoint buckets
-//     and, optionally, the gateway's own cost. Package usagewire receives koinon-gateway's
+//     the gateway key and agent, a per-request id, the model and token counts in disjoint
+//     buckets; it carries no cost. Package usagewire receives koinon-gateway's
 //     records over OTLP/HTTP and maps them; the ledger knows no gateway's field names.
 //     [Ingester] maps a record to the agent's run at the record's time and writes one
 //     spend_entries row, idempotent on the request id.
@@ -15,9 +15,8 @@
 //     limit after the agent's, org's and platform's budgets were checked ([enforce]).
 //   - Cost truth (plan item PV2): the ledger recomputes each request's cost from the raw
 //     usage and the dated price ([prices.Resolver.Find]; the one place that prices a usage, #373) and records the price version it used.
-//     That cost counts for limits and reports; the gateway's own cost is kept beside it and
-//     a difference over 1% flags the price entry. Usage a provider did not report is estimated
-//     (package estimate), marked, and counted toward limits.
+//     That cost is the only one: it counts for limits and reports. Usage a provider did not
+//     report is estimated (package estimate), marked, and counted toward limits.
 //   - Budgets (plan item BG1, package budget): an agent's daily limit, the org's monthly cap
 //     and the platform ceiling. koinon-reconciler pushes the smallest remaining amount to
 //     the gateway as the key's budget, net of the spend already recorded ([AgentLimit]), so a

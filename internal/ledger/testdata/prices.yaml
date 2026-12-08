@@ -25,3 +25,13 @@ entries:
     max_output: 128000
     source: {url: "https://example.com/test-prices", accessed: 2000-01-01}
     note: "Test fixture: an expensive model that bills cache writes and hidden thinking."
+  - id: acme-unit
+    provider: openai
+    match: {glob: "acme/unit"}
+    valid_from: 2000-01-01
+    prices: {input: "1", output: "1", cache_read: "0", cache_write: "0"}
+    tokenizer: bytes
+    ratio: "3.0"
+    max_output: 1000000
+    source: {url: "https://example.com/test-prices", accessed: 2000-01-01}
+    note: "Test fixture: one USD per million input or output tokens and free cache parts, so a spec can ask for an exact cost."

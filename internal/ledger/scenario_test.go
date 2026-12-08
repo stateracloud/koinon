@@ -52,8 +52,8 @@ var _ = Describe("the repo-helper scenario's ledger", func() {
 	}
 	// streamed is a request the provider answered with usage, as the script's turns report it: in is
 	// the provider's total input and includes cached; the usage record carries disjoint buckets.
-	streamed := func(e *env, at time.Time, in, cached, out int64, cost string) ledger.Entry {
-		x := e.usage(at, flash, in-cached, out, cached, cost)
+	streamed := func(e *env, at time.Time, in, cached, out int64) ledger.Entry {
+		x := e.usage(at, flash, in-cached, out, cached)
 		x.Status = 200
 		return x
 	}
@@ -99,8 +99,8 @@ var _ = Describe("the repo-helper scenario's ledger", func() {
 		By("then the streamed requests, the script's two first turns, the second one reading the cache")
 		// 1200 in / 60 out at 0.20 and 2 per million; then 1350 in of which 1200 cached, 24 out.
 		_, err = ing.Ingest(ctx, []ledger.Entry{
-			streamed(e, t0, 1200, 0, 60, "0.00036"),
-			streamed(e, t0.Add(2*time.Second), 1350, 1200, 24, "0.000138"),
+			streamed(e, t0, 1200, 0, 60),
+			streamed(e, t0.Add(2*time.Second), 1350, 1200, 24),
 		})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -121,7 +121,7 @@ var _ = Describe("the repo-helper scenario's ledger", func() {
 		e, run := scenarioEnv(ctx)
 		t0 := time.Now().Add(-30 * time.Second)
 		_, err := ing.Ingest(ctx, []ledger.Entry{
-			streamed(e, t0, 1200, 0, 60, "0.00036"),
+			streamed(e, t0, 1200, 0, 60),
 			refusedTitle(e, t0.Add(time.Second)),
 		})
 		Expect(err).NotTo(HaveOccurred())
@@ -133,7 +133,7 @@ var _ = Describe("the repo-helper scenario's ledger", func() {
 	It("charges the cache read at the cache-read rate", func(ctx SpecContext) {
 		e, _ := scenarioEnv(ctx)
 		// 150 uncached input at 0.20, 1200 cache read at 0.05, 24 output at 2, per million.
-		_, err := ing.Ingest(ctx, []ledger.Entry{streamed(e, time.Now().Add(-time.Second), 1350, 1200, 24, "0.000138")})
+		_, err := ing.Ingest(ctx, []ledger.Entry{streamed(e, time.Now().Add(-time.Second), 1350, 1200, 24)})
 		Expect(err).NotTo(HaveOccurred())
 		s := e.lastEntry(ctx)
 		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.000138"))
