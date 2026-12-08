@@ -1704,7 +1704,7 @@ type SpendLine struct {
 	// EstimatedUsd Cost of requests whose usage was estimated. Counts toward limits.
 	EstimatedUsd string `json:"estimatedUsd"`
 
-	// FlaggedRequests Requests flagged for review (usage missing, an estimated output capped at the price's max_output, or an unusable price).
+	// FlaggedRequests Requests flagged for review (usage missing or partial, an unusable price, or a provider bill that differs from Koinon's price by more than 1%).
 	FlaggedRequests int64 `json:"flaggedRequests"`
 
 	// GatewayComparedUsd Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none.
