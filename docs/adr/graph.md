@@ -8,6 +8,7 @@ The `relates` links are left out; `hack/adr graph --relates` draws them.
 ```mermaid
 flowchart LR
   n0002["0002: One namespace per org, mapped to one OpenShell workspace"]
+  n0003["0003: Postgres via a Go API is the source of truth"]
   n0004["0004: Human identity: generic OIDC with roles in Postgres"]
   n0005["0005: Agents act as themselves"]
   n0006["0006: Identity layers: per-agent ServiceAccount, no usable token in the sandbox"]
@@ -279,7 +280,12 @@ flowchart LR
   n0127 --> n0130
   n0085 --> n0131
   n0096 --> n0131
+  n0003 --> n0132
+  n0014 --> n0132
+  n0036 --> n0132
   n0040 --> n0132
+  n0048 --> n0132
+  n0049 --> n0132
   n0058 --> n0132
   n0097 --> n0132
   n0082 --> n0133
