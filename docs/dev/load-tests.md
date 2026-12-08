@@ -80,9 +80,9 @@ make load-gateway LOAD_ARGS=--quick        # 3 s, levels 1 and 16: checks that t
 KOINON_LOAD_DURATION=30s hack/load-gateway.sh --out /tmp/load
 ```
 
-The script writes `environment.txt` (the machine, and the load average before and after the run),
+The script writes `environment.txt` (the machine, and the load average before, every 30 s during, and after the run),
 `results.jsonl`, `report.md` and `run.log` to `load-results/<time>/` (not committed). Every number depends
-on the machine: say which one you used, and give the load average with the numbers.
+on the machine: say which one you used, and give the load average with the numbers. The suite alone keeps the 1-minute load at about 2 to 5 on 4 cores; a higher load means other work ran too.
 
 How it is built:
 
@@ -112,23 +112,25 @@ the harness (`loadtest_test.go`) have neither and run in `make test`: they are f
 
 ## Baseline: model path (2026-12)
 
-Run of 2026-12-08: commit `f7db1d63` with this change, 15 s per level, 2 s warm-up. Machine: cloud VM,
-Linux 6.18, 4 vCPU (Intel Xeon 2.10 GHz), 15.7 GiB, Go 1.27.4, Docker 29.9.3. Load average at the start:
-0.98, 1.66, 1.85 (1, 5, 15 min); at the end 3.11, 4.29, 3.15 (the suite itself uses the 4 cores).
+Run of 2026-12-08: commit `40ecd2af`, 15 s per level, 2 s warm-up. Machine: cloud VM, Linux 6.18,
+4 vCPU (Intel Xeon 2.10 GHz), 15.7 GiB, Go 1.27.4, Docker 29.9.3. Load average (1 min) at the start 0.45;
+during the run 1.8 to 5.2 (every 30 s in `environment.txt`; the suite itself loads the 4 cores); at the
+end 1.64. An earlier run of the same day, with other work on the machine, had a third of these
+throughputs at 16 callers: compare runs only at a low load.
 
 | driver | scenario | conc. | calls | errors | calls/s | p50 | p95 | p99 |
 |---|---|--:|--:|--:|--:|--:|--:|--:|
-| direct | chat/completions | 1 | 48208 | 0 | 3214 | 0.30 ms | 0.44 ms | 0.58 ms |
-| direct | chat/completions | 16 | 385690 | 0 | 25712 | 0.42 ms | 1.63 ms | 3.98 ms |
-| direct | chat/completions | 64 | 434504 | 0 | 28957 | 1.54 ms | 6.82 ms | 10.79 ms |
-| direct | chat/completions | 256 | 306274 | 0 | 20410 | 8.42 ms | 34.34 ms | 55.24 ms |
-| koinon-gateway | chat/completions | 1 | 21334 | 0 | 1422 | 0.52 ms | 1.10 ms | 5.93 ms |
-| koinon-gateway | chat/completions | 16 | 40810 | 0 | 2720 | 4.40 ms | 15.50 ms | 24.17 ms |
-| koinon-gateway | chat/completions | 64 | 91514 | 0 | 6099 | 8.36 ms | 25.49 ms | 40.28 ms |
-| koinon-gateway | chat/completions | 256 | 102782 | 0 | 6837 | 33.19 ms | 80.30 ms | 114.61 ms |
+| direct | chat/completions | 1 | 50151 | 0 | 3343 | 0.29 ms | 0.42 ms | 0.54 ms |
+| direct | chat/completions | 16 | 429024 | 0 | 28601 | 0.37 ms | 1.43 ms | 3.76 ms |
+| direct | chat/completions | 64 | 477694 | 0 | 31845 | 1.43 ms | 5.99 ms | 9.76 ms |
+| direct | chat/completions | 256 | 485697 | 0 | 32374 | 6.02 ms | 21.00 ms | 32.25 ms |
+| koinon-gateway | chat/completions | 1 | 24730 | 0 | 1649 | 0.58 ms | 0.79 ms | 1.29 ms |
+| koinon-gateway | chat/completions | 16 | 121008 | 0 | 8066 | 1.56 ms | 4.88 ms | 7.78 ms |
+| koinon-gateway | chat/completions | 64 | 141734 | 0 | 9447 | 5.67 ms | 14.45 ms | 19.01 ms |
+| koinon-gateway | chat/completions | 256 | 121019 | 0 | 8058 | 30.57 ms | 57.28 ms | 74.91 ms |
 
 Long streams (64 streams of 24 events, 500 ms apart): direct 4608 of 4608 events, first event p50
-4.50 ms, p99 7.37 ms; `koinon-gateway` 4608 of 4608 events, first event p50 2.09 ms, p99 29.40 ms. No
+1.69 ms, p99 5.85 ms; `koinon-gateway` 4608 of 4608 events, first event p50 4.26 ms, p99 10.36 ms. No
 stream failed. The stream length (11.52 s) is the same through the gateway.
 
 Drain (32 callers, streams of 2.75 s, SIGTERM at 4 s, `--shutdown-delay` 2 s): the drain starts at
@@ -142,9 +144,9 @@ Budget overshoot (limit 3.5 calls = $0.01575; a call costs $0.0045 and takes 100
 |---|--:|--:|--:|--:|--:|--:|
 | agent-1 | 1 | 4 | 0 | 4 | $0.0180 | $0.0023 |
 | agent-16 | 16 | 16 | 12 | 19 | $0.0720 | $0.0563 |
-| agent-64 | 64 | 64 | 60 | 67 | $0.2880 | $0.2723 |
-| agent-256 | 256 | 256 | 252 | 259 | $1.1520 | $1.1363 |
-| org-64 (4 keys) | 64 | 68 | 64 | 76 | $0.3060 | $0.2903 |
+| agent-64 | 64 | 66 | 62 | 67 | $0.2970 | $0.2813 |
+| agent-256 | 256 | 258 | 254 | 259 | $1.1610 | $1.1453 |
+| org-64 (4 keys) | 64 | 64 | 60 | 76 | $0.2880 | $0.2723 |
 
 "Past the limit" is the calls after the ceil(3.5) = 4 calls that reach the limit. Every run is within
 the bound of `gateway.Limit` and ADR 0097. Every failed call was a budget refusal, and koinon-api got
@@ -152,11 +154,12 @@ one usage record per served call.
 
 How to read this:
 
-- The model path has no errors at any level. Its overhead over the direct call is 0.2 ms at p50 with
-  one caller. At 16 to 256 callers the gateway and the generator share the 4 cores, so the throughput of
-  the gateway is about a quarter to a third of the direct run.
-- The time to the first event of a stream does not grow through the gateway at p50. At p99 it adds
-  about 22 ms with 64 streams. Every event is forwarded.
+- The model path has no errors at any level. Its overhead over the direct call is 0.3 ms at p50 with
+  one caller and 1.2 ms with 16. At 16 to 256 callers the gateway and the generator share the 4 cores, so
+  the throughput of the gateway is about a quarter to a third of the direct run. Unlike the MCP path, it
+  drops no call at 256 callers.
+- The time to the first event of a stream grows by about 2.6 ms at p50 and 4.5 ms at p99 with 64
+  streams. Every event is forwarded.
 - The overshoot is close to the bound, not close to zero: when N calls start at the same time, all N
   pass the check before the first one is charged. With one caller the spend stops after the call that
   reaches the limit (less than one call over it). For an org, each key gets the org's remainder, so 4
@@ -211,14 +214,14 @@ The 2026-12 run (same machine, same load as the model path above) measured the M
 
 | driver | scenario | conc. | calls | errors | calls/s | p50 | p95 | p99 |
 |---|---|--:|--:|--:|--:|--:|--:|--:|
-| direct | tools/call | 1 | 29129 | 0 | 1942 | 0.51 ms | 0.67 ms | 0.89 ms |
-| direct | tools/call | 16 | 177543 | 0 | 11835 | 1.04 ms | 3.44 ms | 5.42 ms |
-| direct | tools/call | 64 | 196654 | 0 | 13108 | 3.76 ms | 12.04 ms | 17.30 ms |
-| direct | tools/call | 256 | 206565 | 0 | 13761 | 12.92 ms | 42.72 ms | 60.27 ms |
-| koinon-gateway | tools/call | 1 | 10815 | 0 | 721 | 1.28 ms | 1.97 ms | 4.45 ms |
-| koinon-gateway | tools/call | 16 | 35398 | 0 | 2356 | 5.66 ms | 15.59 ms | 23.46 ms |
-| koinon-gateway | tools/call | 64 | 57538 | 0 | 3833 | 13.81 ms | 36.13 ms | 55.20 ms |
-| koinon-gateway | tools/call | 256 | 37678 | 4326 (10.3 %) | 2508 | 67.19 ms | 227.21 ms | 408.33 ms |
+| direct | tools/call | 1 | 29012 | 0 | 1934 | 0.51 ms | 0.66 ms | 0.87 ms |
+| direct | tools/call | 16 | 177109 | 0 | 11805 | 1.06 ms | 3.37 ms | 5.28 ms |
+| direct | tools/call | 64 | 206733 | 0 | 13781 | 3.60 ms | 10.71 ms | 15.13 ms |
+| direct | tools/call | 256 | 187810 | 0 | 12515 | 14.55 ms | 49.61 ms | 72.75 ms |
+| koinon-gateway | tools/call | 1 | 12192 | 0 | 813 | 1.21 ms | 1.49 ms | 2.03 ms |
+| koinon-gateway | tools/call | 16 | 59376 | 0 | 3958 | 3.44 ms | 8.68 ms | 12.47 ms |
+| koinon-gateway | tools/call | 64 | 67243 | 0 | 4480 | 12.10 ms | 31.21 ms | 45.07 ms |
+| koinon-gateway | tools/call | 256 | 44814 | 6566 (12.8 %) | 2982 | 57.80 ms | 173.82 ms | 302.08 ms |
 
 The streams still get 0 of 3840 progress notifications through `koinon-gateway`, and the drain is still
 correct (the first failed call starts at 6.0 s).
