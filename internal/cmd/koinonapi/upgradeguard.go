@@ -29,7 +29,8 @@ const (
 // decision 12 slice 5): no component of this release serves a v1 credential, so an upgrade that left one would
 // take that server's tools away until someone moves it. The check is strict: it refuses whatever the schema has
 // and whether or not a gateway recipient key is active, and the error names the required stop, a release that
-// still serves v1 while keys seal-mcp moves the credentials. A database with no mcp_servers table yet is a fresh
+// still serves v1 while keys seal-mcp moves the credentials, or, for an install already past that stop, its own
+// release. It does not check which release wrote the schema. A database with no mcp_servers table yet is a fresh
 // install: nothing is stored, so nothing blocks.
 func checkNoV1MCPCredentials(ctx context.Context, db *sql.DB) error {
 	var n int64
@@ -47,8 +48,9 @@ func checkNoV1MCPCredentials(ctx context.Context, db *sql.DB) error {
 			"of them stays where it is), with gateway.mcp.koinon.recipientKey.enabled=true, and wait until a gateway "+
 			"recipient key is active (with the switch off, no key is ever active and keys seal-mcp cannot run). Then run "+
 			"\"koinon-api keys seal-mcp\" (try --dry-run first), check that \"koinon-api keys verify\" reports 0 in v1, "+
-			"and upgrade to this release again. An upgrade from %s or earlier straight to this release is not supported",
-			ErrV1MCPCredentials, n, requiredStop, firstSealStop, requiredStop, lastNoSeal)
+			"and upgrade to this release again. An install that already runs a release after %s runs keys seal-mcp with "+
+			"that release instead. An upgrade from %s or earlier straight to this release is not supported",
+			ErrV1MCPCredentials, n, requiredStop, firstSealStop, requiredStop, requiredStop, lastNoSeal)
 	}
 	return nil
 }
