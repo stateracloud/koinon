@@ -8,7 +8,7 @@ relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065"]
 ---
 # 0073. Agent passport: a verifiable identity for every agent call
 
-- Status: Accepted (delivery after v0.1.0)
+- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below)
 - Date: 2026-10-28
 - Area: tenancy-identity
 - Tags: identity, mcp, gateway, audit
@@ -156,7 +156,8 @@ procoduck decided the open points on 2026-10-28.
    - **Escape suite.** The escape suite checks that no JWT is readable in the sandbox's environment,
      files or home ([0025](0025-testing-strategy.md)).
 
-7. **A gateway key per run.**
+7. **A gateway key per run.** _(Changed: on Agent Substrate the run key is a key of the State that no
+   process holds, and the State binds the actor to its run – see the amendment below.)_
    - Each run gets its own short-lived gateway key bound to that run. agentd starts the run with it,
      and the key is revoked when the run ends or parks past its idle timeout.
    - The key's metadata carries the run ID, so `apiKey.run` names the run exactly. That makes the
@@ -306,3 +307,33 @@ sequenceDiagram
   [0058](0058-gateway-modes.md), [0065](0065-work-model-tasks-inbox.md), [0067](0067-concierge.md)
 - https://datatracker.ietf.org/doc/draft-ietf-oauth-transaction-tokens/
 - https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-chaining/
+
+## Amendment 2026-12-08: the run key on Agent Substrate (#1737)
+
+Decision 7 was written for a sandbox that held a gateway key behind an OpenShell placeholder. On Agent
+Substrate the guest holds no key: it sends the actor token placeholder, and the egress layer outside the
+guest puts the actor's JWT in its place (ADR 0120, amendment of 2026-11-27). The gateway finds the agent of
+the JWT in the State. So the run key is delivered through the State, and nothing new enters the sandbox.
+
+1. **The key.** koinon-reconciler issues a key for each run that is starting or running
+   (`run_gateway_keys`). The key is in the State with its run ID (`Key.run`). Its material is not kept:
+   no process presents it, because the actor's JWT stands for it. The agent's own key stays, for
+   Koinon's own callers and for an actor with no run.
+2. **The binding.** The State binds the agent's actor to the run that executes (`EgressActor.run`),
+   in the same revision that holds the run's key. The model path charges each request of the actor to
+   the key of that run, and the usage record carries the run (`koinon.run`). The key, and so the run,
+   is fixed when the request starts: a request in flight when its run ends is charged to that run.
+3. **agentd starts the run on its key.** koinon-agentd starts the harness only when every live gateway
+   copy acked the revision that binds the actor to the run (`gateway_agent_forge.run_id`). So the first
+   request of the run already uses the run's key. The placeholder in the sandbox does not change, and
+   no `provider update` is needed.
+4. **Revocation.** A key is revoked when its run ends, and when its run has been parked for the org's
+   idle timeout. A parked run that is not executing is not bound to the actor. A resumed run gets a new
+   key if its key was revoked.
+5. **The ledger.** A usage record that names a run is attributed to that run when the run belongs to the
+   record's agent, and to no run when it does not. No time window is used for it. A record with no run
+   (a key without one, for example during an upgrade) keeps the `RunGrace` window of
+   [0050](0050-spend-ledger-ingestion-and-net-limits.md) decision 2. A follow-up issue of #1737 states
+   when the window goes.
+6. **Unchanged.** Budgets stay keyed by agent. The passport's `run` claim (decision 3) is not built
+   yet; when it is, it reads the run of the key.

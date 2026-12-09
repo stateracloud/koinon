@@ -7,7 +7,7 @@ decides: design.md#30
 ---
 # 0030. Postgres run state machine with an ownership epoch
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-08 (below)
 - Amended by: [0065](0065-work-model-tasks-inbox.md), [0066](0066-triggers-and-scheduling.md)
 - Date: 2026-10-21
 - Area: work-model
@@ -249,6 +249,8 @@ batches), and decides:
 - **Limits.** Only a `401` or `403` is looked up; other statuses already arrive with a code or a
   recognisable text. The lookup needs the run to be attributed (the key's agent, the record's time
   inside the run, `ledger.RunGrace`), which holds for every request an agent's key makes.
+  _(Changed: a request of a per-run key is attributed by its run, with no time window – see the
+  amendment of 2026-12-08 below.)_
 
 ## Amendment 2026-11-11 (#21)
 
@@ -356,3 +358,12 @@ once, then `ask_user`" in the table above for the input that causes the overflow
   does not fit the model, and the maintainer decided on the catalog cap and a human. A
   `context_overflow` that still happens (an agent whose tool results grow the context) fails the run
   as before.
+
+## Amendment 2026-12-08: the refusal lookup reads the run of the key (#1737)
+
+The ledger lookup of the amendment of 2026-10-29 finds the run's refused request in `spend_entries`.
+A request of a per-run key ([0073](0073-agent-passport.md) decision 7) is attributed to its run by the
+run ID of the key, not by the record's time ([0050](0050-spend-ledger-ingestion-and-net-limits.md),
+amendment of 2026-12-08). So the lookup finds the refusal of the run also when the record arrives after
+the run ended, and never finds a refusal of another run of the agent. A request of a key with no run is
+attributed by time with `ledger.RunGrace`, as before.
