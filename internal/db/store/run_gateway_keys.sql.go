@@ -101,13 +101,14 @@ func (q *Queries) ListRunKeyRuns(ctx context.Context, arg ListRunKeyRunsParams) 
 
 const revokeRunGatewayKeys = `-- name: RevokeRunGatewayKeys :many
 UPDATE run_gateway_keys
-SET revoked_at = now()
-WHERE org_id = $1 AND agent_id = $2 AND revoked_at IS NULL
-  AND NOT (run_id = ANY($3::uuid[]))
+SET revoked_at = $1::timestamptz
+WHERE org_id = $2 AND agent_id = $3 AND revoked_at IS NULL
+  AND NOT (run_id = ANY($4::uuid[]))
 RETURNING key_id, run_id
 `
 
 type RevokeRunGatewayKeysParams struct {
+	Now     pgtype.Timestamptz
 	OrgID   pgtype.UUID
 	AgentID pgtype.UUID
 	Keep    []pgtype.UUID
@@ -119,9 +120,15 @@ type RevokeRunGatewayKeysRow struct {
 }
 
 // Revokes the live keys of the agent's runs that are not in @keep: the runs that ended or parked past the
-// idle timeout, every run of an agent that is not active. Returns the revoked keys.
+// idle timeout, every run of an agent that is not active. Returns the revoked keys. @now is the reconciler's
+// clock, the one ListRunKeyRuns measures the park with.
 func (q *Queries) RevokeRunGatewayKeys(ctx context.Context, arg RevokeRunGatewayKeysParams) ([]RevokeRunGatewayKeysRow, error) {
-	rows, err := q.db.Query(ctx, revokeRunGatewayKeys, arg.OrgID, arg.AgentID, arg.Keep)
+	rows, err := q.db.Query(ctx, revokeRunGatewayKeys,
+		arg.Now,
+		arg.OrgID,
+		arg.AgentID,
+		arg.Keep,
+	)
 	if err != nil {
 		return nil, err
 	}

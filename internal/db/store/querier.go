@@ -1755,7 +1755,8 @@ type Querier interface {
 	// Revokes only a grant that came from a platform admin group; it returns no row for any other.
 	RevokePlatformAdminFromGroup(ctx context.Context, userID pgtype.UUID) (pgtype.UUID, error)
 	// Revokes the live keys of the agent's runs that are not in @keep: the runs that ended or parked past the
-	// idle timeout, every run of an agent that is not active. Returns the revoked keys.
+	// idle timeout, every run of an agent that is not active. Returns the revoked keys. @now is the reconciler's
+	// clock, the one ListRunKeyRuns measures the park with.
 	RevokeRunGatewayKeys(ctx context.Context, arg RevokeRunGatewayKeysParams) ([]RevokeRunGatewayKeysRow, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	// Logout: revokes a live session and says whose it was, for the audit log. No row: nothing was live.
