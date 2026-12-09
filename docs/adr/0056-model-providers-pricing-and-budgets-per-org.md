@@ -7,7 +7,7 @@ amends: ["0007", "0021", "0041", "0049", "0050"]
 ---
 # 0056. Model providers, models, pricing and budgets per org
 
-- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md)
+- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 (below)
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: models, pricing, budgets, encryption, credentials, api
@@ -931,7 +931,8 @@ and absorb #1464, #1059 and #683.
   fails the suite until the wrapper is removed.
 - **Late requests (#1059).** `Cost.settled` (run proto, field 10) is true on a run's cost when the
   run has ended, `RunGrace` and an ingest lag bound of 30 seconds have passed
-  (`ledger.CostSettledAfter`), and no entry of the run is still provisional. Task costs do not carry
+  (`ledger.CostSettledAfter`), and no entry of the run is still provisional. _(Changed: the first bound
+  is `ledger.InFlightAfterEnd` – see the amendment of 2026-12-08 below.)_ Task costs do not carry
   it. The value is computed from these rules. It is not measured on real runs, because a measurement
   needs a real agent with a paid model. The bound is a constant, so a later measurement changes one
   line.
@@ -947,3 +948,13 @@ and absorb #1464, #1059 and #683.
   `KoinonKeyReloadStale` (the age of `koinon_kek_last_good_reload_timestamp_seconds`, which the key
   health monitor sets on each good reload, is over 10 minutes). The chart assertions are in
   `hack/chart-check.d/99-ledger-alerts.sh`.
+
+## Amendment 2026-12-08: the settle time does not use the attribution window (#1737)
+
+With per-run keys ([0073](0073-agent-passport.md) decision 7) the ledger attributes a request to its run
+by the run ID of its key, with no time window. `RunGrace` stays only for a record with no run
+([0050](0050-spend-ledger-ingestion-and-net-limits.md), amendment of 2026-12-08). The settle time of the
+amendment of 2026-11-30 keeps its value, one minute plus the ingest lag of 30 seconds. Its first part is
+now `ledger.InFlightAfterEnd`: the time in which a request that was in flight when its run ended still
+completes. That request belongs to the run whatever its end time, so its cost can still arrive in that
+time.
