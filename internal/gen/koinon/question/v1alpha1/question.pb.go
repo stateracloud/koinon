@@ -654,7 +654,7 @@ type isAnswerQuestionRequest_Answer interface {
 }
 
 type AnswerQuestionRequest_Choice struct {
-	// One of the question's choices, verbatim.
+	// One of the question's choices, verbatim; a trailing "(default)" may be left out.
 	Choice string `protobuf:"bytes,3,opt,name=choice,proto3,oneof"`
 }
 

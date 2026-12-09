@@ -18270,7 +18270,7 @@
               "label": "singular",
               "oneof": "answer",
               "deprecated": false,
-              "description": "One of the question's choices, verbatim."
+              "description": "One of the question's choices, verbatim; a trailing \"(default)\" may be left out."
             },
             {
               "name": "draft",

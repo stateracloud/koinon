@@ -14,7 +14,11 @@
 #                                  the script takes the one open question of that run, and refuses (exit 3, nothing
 #                                  sent) when the run has none (after the wait) or more than one
 # The answer comes from the environment, exactly one of:
-#   KOINON_ANSWER_CHOICE  one of the question's choices, verbatim (the script refuses any other text)
+#   KOINON_ANSWER_CHOICE  one of the question's choices; a trailing "(default)" may be left out. The match is the
+#                         server's (internal/questions): the exact choice first, else every choice that is equal once
+#                         a trailing "(default)", in any case, is removed from both and the space is trimmed; a text
+#                         that is only "(default)" keeps its text. Exactly one choice must match: the script sends it as
+#                         listed and refuses any other text
 #   KOINON_ANSWER_TEXT    free text
 # The login (KOINON_APPROVER_USER, KOINON_APPROVER_PASSWORD) and KOINON_APPROVER_WAIT work as in
 # hack/approve-pr.sh. The question list is read as one page.
@@ -67,9 +71,21 @@ done
 
 qid=$(jq -r '.id' <<<"$q")
 if [[ -n $choice ]]; then
-  jq -e --arg c "$choice" '.choices // [] | index($c) != null' <<<"$q" >/dev/null ||
-    { echo "question $qid has no such choice; its choices are: $(jq -c '.choices // []' <<<"$q")" >&2; exit 1; }
-  body=$(jq -n --arg o "$org" --arg q "$qid" --arg a "$choice" '{orgId: $o, questionId: $q, choice: $a}')
+  # The choices that the text names, as internal/questions matches them (see KOINON_ANSWER_CHOICE above).
+  # shellcheck disable=SC2016 # $c and $t are jq variables
+  m=$(jq -c --arg c "$choice" '
+    def trimmed: sub("\\A\\s+"; "") | sub("\\s+\\z"; "");
+    def unmarked: if length >= 9 and (.[-9:] | ascii_downcase) == "(default)"
+      then (.[:-9] | trimmed) as $r | if $r == "" then . else $r end
+      else . end;
+    ($c | trimmed) as $t | (.choices // []) as $cs
+    | if any($cs[]; . == $t) then [$t] else [$cs[] | select(unmarked == ($t | unmarked))] end' <<<"$q")
+  case $(jq 'length' <<<"$m") in
+  1) ;;
+  0) echo "question $qid has no such choice; its choices are: $(jq -c '.choices // []' <<<"$q")" >&2; exit 1 ;;
+  *) echo "the choice names more than one choice of question $qid: $m" >&2; exit 1 ;;
+  esac
+  body=$(jq -n --arg o "$org" --arg q "$qid" --argjson m "$m" '{orgId: $o, questionId: $q, choice: $m[0]}')
 else
   body=$(jq -n --arg o "$org" --arg q "$qid" --arg a "$text" '{orgId: $o, questionId: $q, text: $a}')
 fi

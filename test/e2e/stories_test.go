@@ -379,7 +379,7 @@ var _ = Describe("the run-1 stories", Ordered, Label("stories"), func() {
 			Expect(other.GetId()).NotTo(Equal(q.GetId()), "the admin is not a recipient, so the question is not in the admin's inbox")
 		}
 
-		By("rule: an answer is one of the choices, verbatim")
+		By("rule: an answer is one of the choices, verbatim or without a trailing \"(default)\"")
 		_, err = creator.Questions.AnswerQuestion(ctx, &questionv1alpha1.AnswerQuestionRequest{
 			OrgId: org, QuestionId: q.GetId(), Answer: &questionv1alpha1.AnswerQuestionRequest_Choice{Choice: "maybe"},
 		})

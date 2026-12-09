@@ -4390,7 +4390,7 @@ AnswerQuestionRequest carries exactly one of choice, accept_draft or text.
 | --- | --- | --- | --- | --- | --- |
 | org_id | 1 | `string` | singular |  |  |
 | question_id | 2 | `string` | singular |  |  |
-| choice | 3 | `string` | singular | answer | One of the question's choices, verbatim. |
+| choice | 3 | `string` | singular | answer | One of the question's choices, verbatim; a trailing "(default)" may be left out. |
 | draft | 4 | `string` | singular | answer | The draft, possibly edited by the person: send the text to use. An empty text means the draft as offered. |
 | text | 5 | `string` | singular | answer |  |
 

@@ -4,6 +4,8 @@ package questions_test
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"time"
 
@@ -39,6 +41,38 @@ var _ = Describe("Ask.Validate", func() {
 		a := base()
 		a.Default = "post it anyway"
 		Expect(a.Validate()).To(MatchError(ContainSubstring("one of the choices")))
+	})
+	It("takes a default that names a choice with or without a trailing (default), and keeps the choice as listed", func() {
+		var corpus struct {
+			Entries []struct {
+				Name      string `json:"name"`
+				Arguments struct {
+					Question string   `json:"question"`
+					Choices  []string `json:"choices"`
+					Default  string   `json:"default"`
+				} `json:"arguments"`
+				StoredDefault string `json:"stored_default"`
+				Error         string `json:"error"`
+			} `json:"entries"`
+		}
+		raw, err := os.ReadFile("testdata/ask_user_arguments.json")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(json.Unmarshal(raw, &corpus)).To(Succeed())
+		Expect(corpus.Entries).NotTo(BeEmpty())
+		for _, e := range corpus.Entries {
+			a := questions.Ask{Recipients: []pgtype.UUID{{Valid: true}}, Question: e.Arguments.Question, Choices: e.Arguments.Choices, Default: e.Arguments.Default}
+			if e.Error != "" {
+				Expect(a.Validate()).To(MatchError(ContainSubstring(e.Error)), e.Name)
+				continue
+			}
+			Expect(a.Validate()).To(Succeed(), e.Name)
+			Expect(a.Default).To(Equal(e.StoredDefault), e.Name)
+		}
+	})
+	It("refuses a default that names more than one choice once (default) is removed", func() {
+		a := base()
+		a.Choices, a.Default = []string{"Skip", "Skip (default)"}, "Skip (DEFAULT)"
+		Expect(a.Validate()).To(MatchError(ContainSubstring(`default "Skip (DEFAULT)" names more than one choice: "Skip", "Skip (default)"`)))
 	})
 	It("takes any default with free text", func() {
 		a := questions.Ask{Recipients: []pgtype.UUID{{Valid: true}}, Question: "What should the title be?", Default: "keep the current title"}
@@ -157,13 +191,49 @@ var _ = Describe("a question", func() {
 			Expect(err).To(MatchError(questions.ErrInvalid))
 		},
 		Entry("a listed choice", questions.Answer{Kind: store.QuestionAnswerKindChoice, Text: "post"}, ""),
-		Entry("a choice that is not listed", questions.Answer{Kind: store.QuestionAnswerKindChoice, Text: "maybe"}, "not one of the choices"),
+		Entry("a choice that is not listed", questions.Answer{Kind: store.QuestionAnswerKindChoice, Text: "maybe"}, `not one of the choices: "post", "do not post"`),
 		Entry("the draft as offered", questions.Answer{Kind: store.QuestionAnswerKindDraft}, ""),
 		Entry("the draft, edited", questions.Answer{Kind: store.QuestionAnswerKindDraft, Text: "Thanks!"}, ""),
 		Entry("free text", questions.Answer{Kind: store.QuestionAnswerKindText, Text: "post, but friendlier"}, ""),
 		Entry("empty text", questions.Answer{Kind: store.QuestionAnswerKindText, Text: "  "}, "empty"),
 		Entry("the default is not an answer a person gives", questions.Answer{Kind: store.QuestionAnswerKindDefault, Text: "x"}, "choice, the draft or text"),
 	)
+
+	It("does not take a blank answer for a choice that is only (default)", func(ctx SpecContext) {
+		ask.Choices, ask.Default = []string{"(default)", "post"}, "(default)"
+		row, _ := create(ctx, ask)
+		open(ctx)
+		err := tx(ctx, func(q *store.Queries, b audit.Batch) error {
+			_, err := questions.Respond(ctx, q, b, w.org, row.ID, w.user, questions.Answer{Kind: store.QuestionAnswerKindChoice, Text: "  "})
+			return err
+		})
+		Expect(err).To(MatchError(questions.ErrInvalid))
+		Expect(err).To(MatchError(ContainSubstring(`"" is not one of the choices: "(default)", "post"`)))
+	})
+
+	It("takes a choice without its trailing (default) and records the choice as listed", func(ctx SpecContext) {
+		ask.Choices, ask.Default = []string{"post", "do not post (default)"}, "do not post (default)"
+		row, _ := create(ctx, ask)
+		open(ctx)
+		var got store.Question
+		Expect(tx(ctx, func(q *store.Queries, b audit.Batch) (err error) {
+			got, err = questions.Respond(ctx, q, b, w.org, row.ID, w.user, questions.Answer{Kind: store.QuestionAnswerKindChoice, Text: "do not post"})
+			return err
+		})).To(Succeed())
+		Expect(got.Answer.String).To(Equal("do not post (default)"))
+	})
+
+	It("refuses a choice answer that names more than one choice once (default) is removed", func(ctx SpecContext) {
+		ask.Choices, ask.Default = []string{"Skip", "Skip (default)"}, "Skip"
+		row, _ := create(ctx, ask)
+		open(ctx)
+		err := tx(ctx, func(q *store.Queries, b audit.Batch) error {
+			_, err := questions.Respond(ctx, q, b, w.org, row.ID, w.user, questions.Answer{Kind: store.QuestionAnswerKindChoice, Text: "Skip (DEFAULT)"})
+			return err
+		})
+		Expect(err).To(MatchError(questions.ErrInvalid))
+		Expect(err).To(MatchError(ContainSubstring(`"Skip (DEFAULT)" names more than one choice: "Skip", "Skip (default)"`)))
+	})
 
 	It("resolves the park once, only when no approval or other question is open", func(ctx SpecContext) {
 		first, _ := create(ctx, ask)

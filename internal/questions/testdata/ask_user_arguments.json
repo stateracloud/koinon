@@ -1,0 +1,45 @@
+{
+  "notes": "No captured tool arguments yet: the ask_user arguments are reconstructed from documented shapes (see each 'source'), and #1770 replaces them with real captures. No entry holds a name, an email, a key or org data. 'stored_default' is the default the question keeps; 'error' is a part of the refusal.",
+  "entries": [
+    {
+      "name": "the choice carries (default), the default does not",
+      "source": "reconstructed: the form both providers sent in real runs; the text is not from a run",
+      "arguments": {
+        "question": "The release notes are ready. Should I publish them now?",
+        "choices": ["Wait for review (default)", "Publish now"],
+        "default": "Wait for review"
+      },
+      "stored_default": "Wait for review (default)"
+    },
+    {
+      "name": "the default carries (default), the choice does not",
+      "source": "reconstructed: the same form, the other way round",
+      "arguments": {
+        "question": "Post this reply on the ticket?",
+        "choices": ["Do not post", "Post the reply"],
+        "default": "Do not post (default)"
+      },
+      "stored_default": "Do not post"
+    },
+    {
+      "name": "both carry (default), in another case",
+      "source": "reconstructed",
+      "arguments": {
+        "question": "Which region should I deploy to?",
+        "choices": ["eu-west-1 (Default)", "us-east-1"],
+        "default": "eu-west-1 (default)"
+      },
+      "stored_default": "eu-west-1 (Default)"
+    },
+    {
+      "name": "a default that names no choice",
+      "source": "reconstructed",
+      "arguments": {
+        "question": "Merge the pull request?",
+        "choices": ["Leave it open (default)", "Merge"],
+        "default": "Close it"
+      },
+      "error": "default must be one of the choices: \"Leave it open (default)\", \"Merge\""
+    }
+  ]
+}
