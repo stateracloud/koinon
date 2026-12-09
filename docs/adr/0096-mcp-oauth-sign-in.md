@@ -3,33 +3,28 @@ status: accepted
 date: 2026-11-06
 area: connectors-tools
 tags: [mcp, auth, credentials, encryption]
-amends: ["0057", "0066", "0072", "0097"]
-relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"]
+amends: ["0057"]
+relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0097"]
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09 (below)
+- Status: Accepted (2026-11-06)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
 - Amended by: [0131](0131-sealed-columns-declared-by-owner.md) (a sealed sign-in value is a column declared by its owner), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Amends: [0057](0057-mcp-servers.md) (amendment 2026-10-24, items 2 and 5: the OAuth refusal and the
-  injection path for servers that need a sign-in); [0097](0097-koinon-owned-gateway.md) (Koinon's own
-  gateway; step 2 is the MCP path that delivers sign-in tokens; amendment 2026-12-09: decision 12 covers
-  sign-in tokens, in their own table with a narrow gateway write grant for refresh);
-  [0066](0066-triggers-and-scheduling.md) (amendment 2026-12-09: a trigger whose run waits for a sign-in is
-  held); [0072](0072-agent-model-run-now-echo-check.md) (amendment 2026-12-09: "Run now" on a held trigger
-  checks the sign-in, then refuses or releases the hold and fires)
+  injection path for servers that need a sign-in)
 - Relates to: [0005](0005-agent-identity.md) (agents act as themselves; `delegated-user`),
   [0073](0073-agent-passport.md) (the token service and its delivery spike, decisions 6, 11 and 12),
   [0056](0056-model-providers-pricing-and-budgets-per-org.md) (the KEK and envelopes),
   [0085](0085-upgrade-compatibility-and-recovery-policy.md) (`keys forget`, `keys reencrypt`, decisions 13 and 14),
   [0084](0084-leak-guard.md) and [0091](0091-leak-guard-by-destination.md) (the leak guard and sink classes),
-  [0065](0065-work-model-tasks-inbox.md) (parks and the inbox), [0030](0030-run-state-machine.md) (park
-  reasons), [0023](0023-observability-and-audit.md) (fixed metric labels)
-- Issue: #237; amendment 2026-12-09: #1774
-- Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
-  the amendment of 2026-12-09
+  [0065](0065-work-model-tasks-inbox.md) (parks and the inbox), [0023](0023-observability-and-audit.md) (fixed metric labels),
+  ADR 0097 (Koinon's own gateway; step 2 is the MCP path that delivers sign-in tokens; Proposed, on
+  branch `docs/258-own-gateway-adr`)
+- Issue: #237
+- Verification: Pending: the checks Koinon's own MCP path must pass (below), in ADR 0097 step 2 (v0.2)
 
 ## Context
 
@@ -39,9 +34,6 @@ remote MCP servers the same way. Today it cannot: a server whose 401 carries an 
 `resource_metadata` URL is refused when it is added (`internal/mcpservers/diagnose.go`; ADR 0057
 amendment item 2), and the quickstart's step 6b shows that refusal. Only one static credential per
 server exists, held as a file in the gateway-only Secret (ADR 0057 item 5).
-_(Changed: since ADR 0097 slice 5 the static credential is an envelope v2 sealed to the gateway key, stored in
-Postgres (`mcp_servers.credential`); the Secret holds only a copy of that envelope. See the amendment of
-2026-12-09 below, A5.7.)_
 
 The MCP authorization specification (version 2026-07-28) asks the client to:
 
@@ -94,8 +86,6 @@ term.
    stored sign-in carries an owner kind, `org` or `user`, and an owner ID from its first migration, so
    per-user sign-in (`delegated-user`, personal agents of [0019](0019-personal-agents-and-teams.md))
    follows with the agent passport without migrating the table.
-   _(Changed: the first slice stores one org sign-in per server and writes only the owner kind `org`; the UI
-   says plainly whose upstream account the agents use. See the amendment of 2026-12-09 below, A2.)_
 2. **A dead or missing sign-in parks the run and asks.** Before a run starts (before a sandbox is
    requested), Koinon checks the sign-ins of the servers the agent is allowed to use. A missing,
    lost, revoked or unrefreshable sign-in parks the run with reason `authorization_required` and posts
@@ -104,14 +94,9 @@ term.
    `403 insufficient_scope`, during the run parks it on that call the same way. A run is never failed
    outright for this, and the server's tools are never quietly dropped (the target's `failOpen` must
    not hide a missing sign-in).
-   _(Changed: the trigger or schedule that started such a run is also held until a sign-in, so later firings
-   do not add parked runs; a sign-in releases the hold and resumes the parked runs. See the amendment of
-   2026-12-09 below, A3.)_
 3. **Milestone: v0.2, with the agent passport.** This ADR is written now. The build lands in v0.2
    together with ADR 0073's token service and Koinon's own MCP path (ADR 0097 step 2). Until then the quickstart keeps refusing
    servers that ask each user to sign in, and `diagnose.go` keeps its refusal.
-   _(Changed: Koinon's MCP path, koinon-gateway, shipped in v0.1 and is the only MCP path (ADR 0132); the
-   sign-in build stays in v0.2. See the amendment of 2026-12-09 below, A5.)_
 4. **Testing in three stages.**
    - A: a fake AS and a fake OAuth MCP server in the kind e2e. This is the merge gate, and it replaces
      the quickstart's refusal step.
@@ -124,52 +109,32 @@ term.
    v0.2. The agentgateway delivery spike is dropped: a token handoff built on agentgateway would be
    built twice, once there and again when Koinon's MCP path replaces agentgateway's MCP configuration
    in the same release.
-   _(Changed: Koinon's MCP path shipped in v0.1 and is the only MCP path (ADR 0132); sign-in tokens still reach
-   MCP servers only through it, and the sign-in build stays in v0.2. See the amendment of 2026-12-09 below,
-   A5.5.)_
 6. **The gateway renews sign-in tokens** (maintainer decision 2026-11-06, second review). Only
    koinon-gateway can decrypt stored credentials (ADR 0097), so it refreshes sign-ins too. koinon-api
    runs discovery, the browser sign-in start and the callback, and seals the new tokens under the KEK
    without ever decrypting them.
-   _(Changed: koinon-api runs discovery, the browser sign-in start and the callback checks; the gateway redeems
-   the code and seals the tokens to its own key (envelope v2, ADR 0097 decision 12), so koinon-api never holds a
-   token. See the amendment of 2026-12-09 below, A1 and A6.)_
 
 ### 3. Koinon is the OAuth client, split between koinon-api and the gateway
 
 agentgateway cannot sign in, store or refresh, so all of that is Koinon's job. koinon-api starts and
 finishes the sign-in and seals the tokens; koinon-gateway, the only process that decrypts them,
 refreshes and attaches them.
-_(Changed: koinon-api runs discovery, starts the sign-in and checks the callback; koinon-gateway redeems the
-code, seals and stores the tokens, refreshes, attaches and revokes them. See the amendment of 2026-12-09 below,
-A6.)_
 
 - **Discovery.** The anonymous probe of ADR 0057 item 2 becomes discovery: follow `resource_metadata`
   (RFC 9728), else the well-known protected-resource URIs; read the AS metadata by RFC 8414 or OIDC
   discovery and require `issuer` to match. The probe still dials only addresses the egress policy
   allows and carries no credential. The Servers page shows "needs sign-in" instead of the refusal.
-  _(Changed: every OAuth request, in koinon-api and in the gateway, uses the URL policy's dial-time check and
-  follows no redirect. See the amendment of 2026-12-09 below, A5.)_
 - **Client identity, in spec order, kept per AS issuer.**
   1. An admin-entered client (client ID and, for a confidential client, its secret, sealed under the
      KEK) for an AS that offers neither CIMD nor DCR. Org-scoped.
-     _(Changed: the secret is sealed to the gateway key and opens only there. See the amendment of 2026-12-09
-     below, A6.)_
   2. CIMD: each install serves its client metadata document at
      `https://<public UI URL>/oauth/client-metadata.json`, naming its own callback URI. Only the
      document must be reachable by the AS; the redirect is opened by the user's browser, so a lab-only
      callback works. An install whose URL the AS cannot reach sets a public document URL (a chart
      value; the document holds no secret). Koinon prefers `private_key_jwt` with the install's JWKS
      (the ADR 0073 issuer) where the AS lists it, else `none` with PKCE.
-     _(Changed: the first slices use only `none` with PKCE and, for a confidential client, its client secret;
-     `private_key_jwt` comes later, in its own issue, because the token requests run in the gateway and the ADR
-     0073 issuer key is in koinon-api. See the amendment of 2026-12-09 below, A6.5.)_
-     _(Changed: the public UI URL is the chart value `publicUrl`; CIMD is offered only when the document URL
-     is HTTPS, and every callback must be HTTPS or `localhost`. See the amendment of 2026-12-09 below, A5.)_
   3. DCR, when the AS has no CIMD or the install cannot publish a document. The registration is kept
      per issuer and sealed.
-     _(Changed: the gateway runs the registration and seals a returned client secret and registration access token
-     to its own key. See the amendment of 2026-12-09 below, A6.)_
   - A changed issuer means re-registration (pre-registered and DCR); CIMD IDs are portable.
 - **The flow.** Authorization code with PKCE S256 and `resource` (RFC 8707, the server's canonical
   URL) on both requests. A pending flow (state, the person, the server, the recorded issuer, the
@@ -178,32 +143,21 @@ A6.)_
   person's Koinon session and `iss` against the recorded issuer, then exchanges the code. Scopes start
   from the 401's `scope`; step-up re-authorizes with the union, by a person, never inside a run.
   `offline_access` is requested when the AS lists it, because unattended runs need a refresh token.
-  _(Changed: koinon-api checks `state` and `iss` and hands the code and the verifier to the gateway over a new
-  internal call; the gateway exchanges the code. See the amendment of 2026-12-09 below, A6.)_
 - **Storage.** Access and refresh tokens are envelopes under the KEK (ADR 0056), in an org-owned
   table keyed by `(org_id, id)` with the owner kind and ID, the server, issuer, resource, scopes,
   expiry, status (`active`, `needs_sign_in`, `lost`, `revoked`), who signed in and when, the last
   refresh and the last error. koinon-api writes the envelopes after the callback (it seals, never
   decrypts); koinon-gateway alone decrypts them and rewrites them on refresh.
-  _(Changed: the gateway, not koinon-api, writes the tokens, sealed to the gateway key (envelope v2), never
-  under the KEK, in their own sign-in table; the gateway's database role gets a narrow UPDATE grant on that
-  table for refresh and one store function for a redeemed code. See the amendment of 2026-12-09 below, A1 and
-  A6.)_
 - **Refresh by koinon-gateway.** The gateway refreshes when less than 5 minutes remain, single-flight
   per sign-in: a Postgres row lock, so only one of several gateway replicas refreshes. It stores a
   rotated refresh token in the same transaction, before the new access token is used. `invalid_grant`
   makes the sign-in `needs_sign_in` at once; network and 5xx errors retry with backoff while an
   unexpired access token is still served.
-  _(Changed: single-flight is a lease on the sign-in row, not a row lock held over the call to the AS; the
-  rotated token is still written before use. See the amendment of 2026-12-09 below, A1.)_
 - **Delivery by Koinon's MCP path.** Koinon's MCP path (ADR 0097 step 2) reads the target's sign-in
   per upstream call, decrypts the current access token (refreshing it first when due), and attaches
   it to that target's upstream client only. The token exists only between the gateway and the MCP
   server; the sandbox holds only its gateway key placeholder. One gateway target per org and server
   stays (ADR 0057 item 4).
-  _(Changed: the gateway attaches a sign-in token only while the target's canonical URL equals the sign-in's
-  stored `resource`. A changed server URL makes the sign-in `needs_sign_in`, and a person must sign in again. See
-  the amendment of 2026-12-09 below, A1.5.)_
 - **Approvals.** An approved call runs through koinon-api with the executor key (ADR 0091 section 5).
   The gateway maps an executor call to the asking run's sign-in: the org sign-in now; for a
   per-user sign-in later, the run's `on_behalf_of` through the passport's `act` chain.
@@ -211,9 +165,6 @@ A6.)_
   (code exchange, refresh), both already in `go.mod`. Koinon owns the persisted state machine; the
   go-sdk `AuthorizationCodeHandler` keeps tokens in one process's memory and does not fit a split
   start and callback across replicas _(inferred)_.
-  _(Changed: `go.mod` has go-sdk v1.9.0; its handler still keeps tokens in one process's memory (now read,
-  not inferred), and Koinon passes its own HTTP client to `oauthex`, with the URL policy dialer and no
-  redirects. See the amendment of 2026-12-09 below, A5.)_
 
 ### 4. Traps the design must avoid
 
@@ -224,52 +175,30 @@ A6.)_
 - **Never rewrite the gateway Secret on refresh.** Kubelet propagation lag would force early refresh,
   every refresh would churn the Secret and the config, and per-user sign-in would need a target per
   user. Static credentials keep ADR 0057 item 5; sign-ins never go into that Secret.
-  _(Changed: static credentials no longer keep ADR 0057 item 5. Since ADR 0097 slice 5 they are envelopes v2 in
-  Postgres, and the Secret holds only a copy of each envelope. Sign-ins still never go into that Secret. See the
-  amendment of 2026-12-09 below, A5.7.)_
 - **The leak guard strips a server's current token from tool results.** The response phase knows the
   exact access token of that target and redacts it, closing the echo case (a server that reflects
   the `Authorization` header into a result). Sink classes do not change: a server that needs a
   sign-in declares its tools like any other, and its results count as private data (ADR 0091).
-  _(Changed: the gateway's credential scrub (ADR 0097 12.5, kind `signin`) does this by value, for the access
-  and the refresh token, in the texts of the sign-in's org. See the amendment of 2026-12-09 below, A5.)_
 - **`keys forget` takes the same "sign in again" path.** Every sign-in envelope, the pending verifier
   and the admin-entered or DCR client secrets are listed in the keys tool (`internal/keyset`). A
   forgotten key marks the sign-ins `lost`, which parks runs and posts "Sign in again" like
   `needs_sign_in`.
-  _(Changed: sign-in tokens and confidential client secrets are sealed to the gateway key, so `keys forget` of a
-  KEK does not touch them; a sign-in is `lost` when the gateway key of its envelope is lost. See the amendment
-  of 2026-12-09 below, A1 and A6.)_
 - **Deleting a server or removing a user revokes at the provider.** Deleting a server, removing a user
   from the org (their per-user sign-ins, later) or an admin's "Revoke" calls RFC 7009 revocation at
   the AS when it advertises an endpoint, then deletes the envelopes. An org sign-in whose signer leaves
   the org is flagged on the Servers page, not silently kept.
-  _(Changed: Koinon's copy is deleted also when the revocation fails or the AS has no revocation endpoint;
-  the failure goes to the audit log and the operator sees a warning that names the provider. See the
-  amendment of 2026-12-09 below, A4.)_
 - **A compromise adds "revoke all sign-ins".** `keys reencrypt` reseals but does not revoke (ADR 0085
   decision 14), so the compromise runbook gains a step that revokes every sign-in at its AS and marks
   them `revoked`, which feeds the same "Sign in again" path.
-  _(Changed: `keys reencrypt` does not touch sign-in tokens; a gateway key rotation reseals them, and the
-  revoke step belongs to a compromise of the gateway or its key. See the amendment of 2026-12-09 below, A1.)_
-  _(Changed: "revoke all sign-ins" follows A4 for each sign-in: it revokes at the AS, always deletes Koinon's copy,
-  and on a failed revocation writes the audit event and shows the warning. A revoked row is not kept. See the
-  amendment of 2026-12-09 below, A4.)_
 - **A sign-in is a person's account.** An org sign-in acts with the upstream account of whoever signed
   in (Cloudflare has no bot accounts). The UI names the signer and advises a dedicated service account
   at the upstream.
-  _(Changed: the UI text is fixed in the amendment of 2026-12-09 below, A2.)_
 
 ### 5. Audit and observability
 
 - Audit events: signed in (signer, issuer, scopes), refresh failed, signed in again, revoked, lost.
   Refreshes go to a ledger-style row per sign-in, not one audit event per call (ADR 0073 decision 10).
-  _(Changed: also revocation failed, trigger held and hold released. See the amendment of 2026-12-09 below,
-  A3 and A4.)_
 - A token is never logged, in the access log, the run timeline, traces or audit; only the sign-in ID.
-  _(Changed: this rule covers the access token, the refresh token, the authorization code, the PKCE verifier,
-  every client secret and the registration access token, in koinon-api and in the gateway. See the amendment of
-  2026-12-09 below, A6.3.)_
 - Metrics use fixed label sets (ADR 0023): for example refresh outcome and AS issuer class, never an
   org, user, agent, run or sign-in ID.
 
@@ -278,9 +207,6 @@ A6.)_
 - No secrets in sandboxes: tokens, refresh tokens, client secrets and PKCE verifiers stay in Postgres
   envelopes, koinon-api and the gateway. The escape suite checks that no sign-in token is readable in
   the sandbox's environment, files or home.
-  _(Changed: koinon-api keeps only the PKCE verifiers of pending flows, under the KEK; the tokens and the client
-  secrets are sealed to the gateway key and open only in the gateway. See the amendment of 2026-12-09 below, A1
-  and A6.)_
 - No Kyverno: nothing here needs admission policy beyond the native ValidatingAdmissionPolicy in use.
 - No CNI-specific features: egress to an AS and an MCP server uses the existing NetworkPolicy and
   `egress.allowedInternalHosts`.
@@ -301,8 +227,6 @@ credential), in the gateway behaviour suite and the stage A e2e:
 3. **A dead sign-in parks the run cleanly.** When the target's sign-in is dead, lost, revoked or
    cannot be refreshed, the agent gets a clean error the run parks on with `authorization_required` (decision
    2.2), not a 500.
-   _(Changed: slice 4 gives the clean error, and slice 5 parks the run on it. See the amendment of 2026-12-09
-   below, A10.)_
 4. **Refreshed tokens are picked up without reload.** After one gateway replica refreshes a sign-in, the
    next upstream call on any replica uses the new access token, with no config reload and no gateway
    restart; concurrent calls on one sign-in refresh it once.
@@ -316,14 +240,9 @@ These are checked in the build stages named in the table; a failed check leads t
 | Point | How it is answered |
 |---|---|
 | How the gateway's refresh row lock behaves under load (lock wait, a replica that dies mid-refresh) | ADR 0097 step 2 tests: concurrent calls on one sign-in refresh once; a killed refresher leaves the old refresh token usable |
-| How the refresh lease behaves under load (a copy that waits for the lease, a copy that dies while it holds the lease) (amendment of 2026-12-09, A1.6) | Slice 4 tests (A10): concurrent calls on one sign-in refresh once; a killed refresher leaves the old refresh token usable unless the AS rotated it, and then the sign-in becomes `needs_sign_in` |
 | Cloudflare's access-token lifetime, and whether a refresh token comes without `offline_access` | Stage C: record `expires_in` and the refresh behaviour over a day |
 | Cloudflare accepts a redirect URI on a private hostname | Stage C: CIMD with a private callback; fall back to a public callback if refused |
 | Pocket ID supports RFC 8707 `resource` (and DCR) | Stage B: a live check of the authorize and token requests with `resource` |
-| How the gateway authenticates koinon-api on the new internal call without Kubernetes API access (amendment of 2026-12-09, A6.4) | Slice 3a decides the mechanism and records it here; its tests refuse a caller that is not koinon-api |
-
-_(Changed: the first row is closed. A1.6 replaces the row lock with a lease, and the second row is the open point
-for the lease. See the amendment of 2026-12-09 below, A1.)_
 
 ## Alternatives considered
 
@@ -358,516 +277,13 @@ for the lease. See the amendment of 2026-12-09 below, A1.)_
   runs ask for a sign-in instead of failing; per-user sign-in needs no table migration.
 - Positive: sign-in tokens are decrypted only in koinon-gateway, the same as every other stored
   credential (ADR 0097); the internet-facing koinon-api only seals them.
-  _(Changed: koinon-api does not seal them either; it never holds a token (amendment of 2026-12-09, A6).)_
 - Negative: Koinon owns an OAuth client state machine (discovery, three client-identity methods,
   pending flows, refresh, revocation), split across koinon-api (sign-in) and koinon-gateway
   (refresh), and the gateway needs Postgres and egress to each AS for these servers.
-  _(Changed: koinon-api keeps discovery, the start and the callback checks; the code exchange, DCR, refresh and
-  revocation are in koinon-gateway (amendment of 2026-12-09, A6).)_
 - Negative: an org sign-in acts as one person's upstream account _(inferred)_.
 - Follow-ups: the checks for Koinon's MCP path, in ADR 0097's step 2 work; amend ADR 0057 items 2 and 5 when the build lands; the stage A fixtures and
   the quickstart step that replaces 6b; stages B and C tested on a maintainer cluster; the "revoke all
   sign-ins" step in the compromise runbook; the keys tool list.
-  _(Changed: the follow-ups are the slices of the amendment of 2026-12-09 below, A10; the checks for Koinon's MCP
-  path are in slices 4 and 5, not in ADR 0097's step 2 work, which shipped.)_
-
-## Amendment 2026-12-09: sealed sign-in tokens, held triggers and failed revocation (#1774)
-
-Issue #1774, parent #237. Nothing of this ADR is built yet: the server check still refuses OAuth servers
-(`internal/mcpservers/diagnose.go:21-22`, `:110-112`), and the park reasons are `approval`, `budget`, `a2a` and
-`input_required` only (`internal/db/migrations/00003_tickets_and_runs.sql:46`). Since 2026-11-06, main has moved
-under the design. ADR 0097 decision 12 seals static MCP credentials to a gateway key (envelope v2), and its slice 5
-(commit `b47e74f2d`, "serve MCP credentials sealed to the gateway key only", PR #1766) removed every v1 reader. ADR
-0132 made koinon-gateway the only MCP path, in v0.1.
-
-The maintainer decided A1 to A4 and A6 on 2026-12-09. A5 corrects points that main or the specification has
-overtaken; each was read in the code or the spec, and none is a new design choice. The text of the
-decisions above stays as it was decided; a marker at each changed decision points here.
-
-### A1. Storage: sign-in tokens sealed to the gateway key, in their own table
-
-1. **Format.** The access token and the refresh token are sealed to the gateway key: envelope v2, HPKE, the same
-   format as a static MCP credential (ADR 0097 12.1 and 12.2; `secretstore.SealV2` in
-   `internal/secretstore/recipient.go`). The binding names the org, the table, the row and the column, so an
-   envelope copied into another row, column or org does not open. The gateway redeems the code and seals the
-   tokens (A6), so koinon-api never holds a token in clear and cannot open a stored one. No sign-in token is
-   ever written under the KEK (v1). With no `active` gateway key, Koinon starts no sign-in and says why (Connect
-   `Unavailable`, as for a static credential since slice 5).
-2. **Custody.** On the `openbao` and `awskms` backends only the gateway can unwrap its key. On the `local`
-   backend koinon-api can read the wrapping key (ADR 0097 12.3), so no text or screen claims there that
-   koinon-api cannot decrypt a sign-in.
-3. **Their own table.** Sign-ins live in a sign-in table (working name `mcp_sign_ins`), keyed by
-   `(org_id, id)`, with the columns of section 3 ("Storage"). They are not a column of `mcp_servers`: there the
-   gateway keeps no UPDATE on the sealed column. The token columns are declared by their owner in the sealed
-   column registry (ADR 0131).
-4. **Grants.** Today the gateway's database role `koinon_gateway` reads `mcp_servers` by a column list that leaves
-   out the sealed `credential`, and it has no UPDATE on any sealed column (`internal/db/migrations/migrations.go`:
-   `GatewayRole`, `GatewayMCPServerColumns`, `gatewayGrants`, lines 79-130). Only the re-seal role
-   `koinon_gateway_reseal` can UPDATE `mcp_servers.credential` (`gatewayResealGrants`, lines 151-155). The sign-in
-   table adds these grants:
-   - `koinon_gateway`: SELECT on the table, and UPDATE of the refresh columns only: the two token envelopes, the
-     expiry, the granted scopes, the status, the last refresh, the last error, the refresh version and the
-     refresh lease (its holder and its end time). No DELETE, and no UPDATE of the owner, the server, the issuer,
-     the resource or the signer. A column grant cannot limit a value, so a status trigger limits the status that
-     each role may set. A gateway write may set it only to `needs_sign_in` or `lost`. A koinon-api write may set it
-     only to `revoked`. Only the store function (next item) sets `active`.
-   - `koinon_gateway`: EXECUTE on one function that stores a redeemed sign-in (A6). The function runs with the
-     rights of its owner (`SECURITY DEFINER`). It takes the org, the owner, the server, the issuer, the resource
-     and the signer from the pending flow row, not from the caller. It writes the token envelopes with status
-     `active`, clears the refresh lease, increases the refresh version, and deletes the pending row. It upserts: a
-     sign-in again or a step-up replaces the one org row of that server, it does not add a second one. It refuses
-     to overwrite a row in status `revoked`. Then the new sign-in fails with a clear error, and the gateway revokes
-     the new tokens at the AS (RFC 7009), as in A1.6. The person signs in again after the delete of A4. The
-     gateway has no INSERT on the table.
-   - `koinon_gateway`: SELECT on the non-secret columns of the pending flow table (the org, the server, the
-     issuer, the resource, the redirect URI and the scopes), not on the PKCE verifier. These are the inputs of
-     the token request (A6.2).
-   - `koinon_gateway` on the client registration table: SELECT, and INSERT and UPDATE of the registrations it
-     makes by DCR (A6). koinon-api writes an admin-entered client, with the secret sealed to the gateway key. The
-     table has two sealed columns: the client secret and the registration access token of a DCR registration
-     (A6.3).
-   - The koinon-api role: SELECT of every column except the token envelopes, UPDATE of the status to `revoked`,
-     and DELETE (a revocation, a deleted server). It has no INSERT and no write of a token column: it never holds
-     a token. It writes the pending flow rows.
-   - `koinon_gateway_reseal`: SELECT of `org_id`, `id` and the sealed columns, and UPDATE of the sealed columns,
-     of the sign-in table (the two token envelopes) and of the client registration table (the client secret and
-     the registration access token), for the re-seal after a gateway key rotation.
-   - Each of the two tables gets a key-check trigger of the same kind as `mcp_servers_credential_key_check`
-     (migration 00098), on its own sealed columns: a v1 envelope, or a v2 envelope whose key is not `active` or
-     `retiring`, is refused. `gateway_recipient_key_in_use` counts the token envelopes, the client secrets and
-     the registration access tokens, so a key is not retired while one of them names it.
-
-   This changes ADR 0097 12.4 and 12.7 spec 8 (markers there).
-5. **How the gateway reads a sign-in.** The gateway reads the row from Postgres for the upstream call. The row has a
-   refresh version that each write of new tokens increases. A copy keeps the opened access token in memory only
-   while the row's version is the one it opened. On each upstream call it reads the version and the status (a
-   small indexed read, no envelope). On a new version it reads and opens the row again. It sends a token only
-   while the status is `active`. Any other status gives the clean error of check 3. So after one copy refreshes,
-   the next call on every copy uses the new token (check 4 above). No copy sends an access token that an AS may
-   have invalidated at the refresh.
-
-   **The sign-in is bound to the server URL.** An admin can change `mcp_servers.url`
-   (`internal/db/queries/mcp.sql`, `UpdateMCPServer` and `UpdateDeclaredMCPServer`). The gateway attaches a
-   sign-in token only while the target's canonical URL equals the sign-in's stored `resource`. On a mismatch it
-   sends no token, gives the clean error of check 3, and sets the sign-in `needs_sign_in`. The token is not used
-   again, and a person must sign in again. koinon-api cannot write `resource` (item 4), so a compromised
-   koinon-api cannot repoint a sign-in to another host. The new sign-in takes `resource` from the new URL.
-
-   **A 401 from the upstream.** The copy reads the row once more. If the row holds a newer token, the copy retries
-   once with it. If not, the copy refreshes under the lease of item 6 and retries once. Only a 401 after that
-   parks the run (decision 2.2, "a 401 after a refresh").
-
-   Sign-ins do not go through the State stream (ADR 0132 decision 6) or a Secret. Each refresh would make a new
-   State revision or a Secret write (section 4, "Never rewrite the gateway Secret on refresh").
-6. **Refresh is single-flight across gateway copies: a lease.** The refresh has three steps:
-   - The copy takes the lease on the row with one short UPDATE. The UPDATE matches only when the status is
-     `active` and the lease is free or has run out.
-   - The copy calls the token endpoint outside any transaction.
-   - The copy writes the new envelopes, the expiry, a new refresh version and a free lease in one UPDATE. That
-     UPDATE checks that the status is still `active` and that the copy still holds the lease. The copy does this
-     before it uses the new access token.
-
-   That final UPDATE can match no row: the row is gone, the status is no longer `active`, or the copy lost the
-   lease to a sign-in again or to another copy. Then the copy does not use the new tokens, and it revokes them at
-   the AS (RFC 7009). Some ASes revoke the whole grant with its refresh token. Such an AS can then also end the
-   tokens that another copy stored for the same grant. The next refresh of that sign-in then gets
-   `invalid_grant`, and the sign-in becomes `needs_sign_in`, as after a spent refresh token (below).
-
-   The lease is longer than the timeout of the token request (for example 30 s against 10 s). A copy that finds
-   the lease taken waits for it. Meanwhile it serves the current access token while that token is still valid. A
-   copy that dies while it holds the lease leaves the lease to run out. If the AS had already rotated the refresh
-   token, the stored one is now spent. The next refresh then gets `invalid_grant`, and the sign-in becomes
-   `needs_sign_in`. OAuth 2.1 names this cost of rotation (quote in A9).
-
-   A row lock held over the call to the AS would keep a transaction and a pool connection open for the length of
-   that call. The lease does not. The reason for single-flight: an AS that rotates refresh tokens treats a second
-   use of a spent refresh token as theft. It then revokes the whole grant (OAuth 2.1 section 4.3.1, A9). The MCP
-   specification requires rotation for public clients.
-7. **The keys tools.**
-   - `keys forget` (ADR 0085 decision 13) and `keys reencrypt` (decision 14) act on values under a KEK. They skip v2
-     values (`internal/sealed/sealed.go`: `notV2` at lines 90-92, `isV2` at 277, 311 and 341-343, and the `kek_id`
-     selects at 352 and 388), so neither touches a sign-in token: a lost KEK leaves sign-ins `active`, and `keys
-     reencrypt` does not reseal them. A confidential client secret and a registration access token are sealed to
-     the gateway key too (A6), so the same holds for them. Both commands still act on the one sign-in value under
-     the KEK, the PKCE verifier of a pending flow (a lost one is deleted, and the person starts again). Neither
-     command revokes anything.
-   - A gateway key rotation (`koinon-gateway keys rotate`, then the re-seal Job `koinon-gateway keys reseal`, ADR
-     0097 12.4) reseals each sign-in row, each client secret and each registration access token whose envelope
-     names a `retiring` key, with a compare-and-swap on the old bytes. A refresh in between writes to the `active`
-     key, and the compare-and-swap keeps that write.
-   - A lost gateway key: there is no `keys forget` for it. The gateway fails closed (ADR 0097 12.6). It marks a
-     sign-in `lost` when its envelope names a key that `gateway_recipient_keys` lists as `retired` or does not
-     list at all, so a copy that has not yet loaded a new key does not drop a good sign-in. `lost` parks runs
-     and posts "Sign in again", as before.
-   - A compromise: on a KMS backend a KEK leak no longer exposes sign-in tokens. A leak of the gateway or of its
-     key does. Then the operator rotates the gateway key and runs "revoke all sign-ins" (section 4): a rotation
-     reseals, it does not revoke.
-
-### A2. Ownership: one org sign-in per server first
-
-1. The first slice stores one sign-in per org and server, with owner kind `org`, as decision 2.1 says. The owner
-   kind and owner ID columns exist from the first migration. The first slice allows only `org`; the per-user
-   slice (`delegated-user`, personal agents, with the passport's `on_behalf_of`) adds `user` without a new table.
-2. The UI says plainly whose upstream account the agents use, on the sign-in dialog, on the Servers page and in
-   the server list of each agent: "Agents in this org call {server} with the account that {person} signed in
-   with at {issuer host}." It names the person and the time of the sign-in, and it advises a dedicated service
-   account at the provider. When the AS gives no refresh token (the specification allows this), the page says
-   that runs will park when the access token expires.
-3. **Trade-off.** One person's upstream rights are shared by every agent with a grant to the server. The
-   provider's audit shows that person for every agent's call, and the person can see and revoke Koinon's access
-   from their own account. Koinon accepts this for the first slice: unattended runs need a token when no person
-   is present, and agents act as themselves (ADR 0005). The outside products read for this amendment do not
-   share one person's grant across many agents: LibreChat and Docker MCP Gateway bind a token to a person, and
-   Cloudflare Agents to one agent instance (A8).
-
-### A3. Unattended runs: park the run and hold its trigger
-
-1. A run with no usable token, or whose refresh fails, parks with reason `authorization_required`, and the
-   owner of the sign-in (the org admins for an org sign-in) gets an inbox item "Sign in again", as decision 2.2
-   says. The run records the sign-in (or the server, when there is no sign-in) that it waits for. The park
-   reason is a new value of `run_park_reason`; `runpark.Resolve` resumes only `approval` and `input_required`
-   parks today (`internal/runpark/runpark.go:27-31`), so the sign-in gets its own resume path.
-2. **The trigger is held.** A run that a trigger started can park this way, at the check before the sandbox or
-   during the run. Then Koinon also holds that trigger. A hold row names the org, the agent, the trigger, the
-   sign-in or server it waits for, the time, and the number of firings it skipped. The "Sign in again" item names
-   the held triggers and the skipped firings.
-   - **A skipped due time goes through the normal fire.** The tick of the scheduler (ADR 0066, the TR2
-     amendment) does not read holds. It enqueues each due time as today. The workflow ID and the dedupe key name
-     the trigger and the due time (`durable.TriggerFireKey`). The fire workflow (`createTask` in
-     `internal/triggers/schedule/schedule.go`) already checks that the trigger is still in effect. It then calls
-     `services.CreateTriggeredTask` (`internal/services/notify.go`), which claims the due time with `durable.Once`
-     (source `trigger`) and creates the task inside that claim. The hold check goes there, inside the claim. For a
-     held trigger, the effect adds one to the skip count of the hold and creates no task and no run. The claim
-     and the count commit together. So a due time counts once across replicas, DBOS recovery and retried steps.
-   - **A release fires nothing that the hold skipped.** A due time that the hold skipped has its workflow and its
-     dedupe record. The TR2 start-up catch-up cannot fire it. A replica that starts has an empty cursor and looks
-     back `CatchUp` (1 hour, `DefaultCatchUp`, `internal/triggers/schedule/schedule.go:52-53`). It enqueues the
-     latest due time whose start has passed (`:17-18`, `Tick` and `plan` at `:177-260`). That due time is a replay
-     of the workflow ID and of the dedupe key, so it creates nothing. Example: the hold starts at 10:00 and skips
-     the 10:00 due time. A sign-in releases the hold at 10:05. A replica restarts at 10:20. The catch-up names the
-     10:00 due time again, and nothing fires. The fire reads the hold when it runs, at the jittered start. So the
-     first due time whose fire runs after the release is the first that fires.
-3. **Release.** A sign-in to the server (status `active`) releases every hold that waits for it and resumes the
-   runs that are parked on it. A run past its park expiry was already canceled (ADR 0065). A hold is also
-   released when the trigger leaves the agent's active version, when the agent loses its grant to the server,
-   or when the server is deleted. An admin can release a hold by hand; the next firing then runs the check
-   again.
-4. **Which triggers.** Schedule triggers now, and code-host and chat event triggers when they ship (ADR 0066,
-   v0.2). Whether an event that arrives during a hold is kept for later is decided with those triggers. A
-   direct-message trigger is not held: a person is in the chat, the run parks, and the chat shows "Sign in
-   again".
-5. Audit events: trigger held and hold released, with the trigger and the sign-in or server. This changes ADR
-   0066 (the TR2 amendment, "no schedule state" and "missed due times"; markers there).
-6. **Run now on a held trigger** (maintainer decision 2026-12-09). "Run now" calls the same
-   `services.CreateTriggeredTask` as a firing, so the hold check would skip it with no word. Instead, "Run now" on
-   a held trigger checks the sign-in at once, before it creates a task:
-   - The sign-in is still missing, lost, revoked or `needs_sign_in`: "Run now" is refused with
-     `FailedPrecondition`, reason `authorization_required`, and a "Sign in again" link. No task is created, and the
-     hold stays.
-   - The sign-in is `active` again: the hold is released (audit event hold released) and the trigger fires.
-
-   The press alone never releases the hold. This follows the refusals that "Run now" already returns with
-   `triggers.ErrCannotRun` and a reason (`internal/services/triggers.go:96-100`). The check reads the sign-in
-   status only. It needs no sandbox and no call to the AS; whether it also asks the gateway to refresh a due
-   token is decided in slice 6. This changes ADR 0072 item 5 (a marker there).
-
-### A4. Revocation that fails
-
-1. When an admin deletes a sign-in ("Revoke") or a server, koinon-api asks koinon-gateway to revoke: only the
-   gateway can open the tokens. The request uses the internal call from koinon-api to the gateway that A6 adds.
-   Before that call, koinon-api sets the status of the row to `revoked`. Taking the refresh lease and the final
-   refresh write both require status `active` (A1.6), so from then on no refresh starts, and a refresh in flight
-   cannot store its tokens: it revokes them itself. The gateway does not take the lease. It reads the stored
-   tokens and sends an RFC 7009 revocation request for the refresh token, then for the access token, to the AS's
-   `revocation_endpoint`. A copy does not send a token of a `revoked` row upstream. When the gateway cannot be
-   reached, a refresh in flight still revokes the tokens it got, and the stored tokens are not revoked (item 3).
-   A sign-in that completes during the revocation cannot store its tokens either. The store function refuses to
-   overwrite a row in status `revoked` (A1.4). The new sign-in fails with a clear error, and the gateway revokes
-   the new tokens. The person signs in again after the delete. The same rule holds later for the per-user
-   sign-ins of a user who is removed from the org.
-2. **Koinon's copy is always deleted.** koinon-api deletes the sign-in row whatever the result of the
-   revocation. The "revoke all sign-ins" step of the compromise runbook (section 4) does items 1 to 3 for each
-   sign-in.
-3. **A failed revocation is recorded and shown.** It fails when the AS metadata has no `revocation_endpoint`,
-   when the AS does not answer or answers with an error, or when the gateway cannot be reached. Koinon then:
-   - writes an audit event (the org's chain, ADR 0023) `mcp_sign_in.revocation_failed` with the server, the issuer and the reason
-     class (`no_endpoint`, `unreachable`, `error_response`, `gateway_unavailable`), never a token;
-   - shows the operator a warning that names the provider, in the answer to the delete and on the Servers page
-     until an admin dismisses it: "Koinon deleted its copy of this sign-in, but {issuer} did not confirm the
-     revocation. Revoke Koinon's access at {issuer} by hand."
-   - Koinon does not retry: no token is left to send.
-4. Docker MCP Gateway keeps the local token after a failed revocation so the user can retry (A8). Koinon does
-   not: a kept token is a live credential for a server that an admin removed. The access token expires soon,
-   and the person who signed in can revoke the refresh token at the provider.
-
-### A5. Corrections: what main and the specification have overtaken
-
-1. **Specification version.** 2026-07-28 is still the newest dated version: the specification repository at
-   `8ac6f19d` (main on 2026-12-08) has the folders `2024-11-05` to `2026-07-28` and `draft`. No change.
-2. **go-sdk.** `go.mod` has `github.com/modelcontextprotocol/go-sdk` v1.9.0 (this ADR read v1.8.0) and
-   `golang.org/x/oauth2` v0.38.0. In v1.9.0, `auth.AuthorizationCodeHandler` still keeps the tokens
-   (`tokenSource`) and the DCR registrations (`registrations`, per issuer) in one process's memory, so the
-   decision in section 3 ("Library") holds; it is now read, not inferred. `oauthex` turns off its own checks of
-   private addresses when the caller brings its own dialer, and follows up to 10 redirects unless the caller sets
-   `CheckRedirect` (`oauthex/oauth2.go`, `newDiscoveryClient`). So Koinon passes its own HTTP client to every
-   `oauthex` and `x/oauth2` call: the dialer of the URL policy and a `CheckRedirect` that refuses every redirect.
-   `oauthex` reads `revocation_endpoint` but sends no revocation; Koinon sends the RFC 7009 request itself.
-3. **Discovery and SSRF.** `catalog.URLPolicy.DialContext` checks each address at dial time, which closes the
-   DNS rebinding window (`internal/catalog/urlpolicy.go:466-470`), and the server check refuses redirects
-   (`internal/mcpservers/diagnose.go:76`). Every OAuth request uses a client built the same way: protected
-   resource metadata, AS metadata, DCR, token, refresh and revocation, in koinon-api and in the gateway. ADR 0136 (Proposed) widens the
-   address blocks the policy refuses.
-4. **Client ID Metadata Document hosting.** The "public UI URL" is the chart value `publicUrl`
-   (`charts/koinon/values.yaml`), and it may be `http://` in a lab. The specification requires an HTTPS
-   `client_id` URL with a path, and redirect URIs that are HTTPS or `localhost` (A9). So Koinon offers CIMD only
-   when the document URL is HTTPS (`publicUrl`, or the public document URL of section 3). The callback must be
-   HTTPS or `localhost` for every client identity, so an install that serves only `http://` on another host
-   cannot sign in, and the Servers page says why. A private HTTPS hostname is still the open point for
-   Cloudflare in the table above.
-5. **Milestone.** Koinon's MCP path shipped in v0.1 and is the only MCP path (ADR 0132); agentgateway is gone.
-   The facts about agentgateway in the Context are history. The sign-in build stays in v0.2 (issue #1774 is in
-   v0.2).
-6. **Leak guard.** The strip of section 4 is now the gateway's credential scrub (ADR 0097 12.5, "Kinds"):
-   `credkind.MCPSignIn` (`signin`) is scrubbed by value (`internal/gateway/credkind/credkind.go:39-40`, `:92`)
-   in the texts of the sign-in's org. The gateway records the access token and the refresh token each time it
-   opens them. Sink classes do not change (ADR 0091).
-7. **Static credentials.** The Context and section 4 say that a static credential is a file in the gateway-only
-   Secret (ADR 0057 item 5). Since ADR 0097 slice 5 (PR #1766), a static credential is an envelope v2 sealed to
-   the gateway key, stored in Postgres in `mcp_servers.credential`. The reconciler copies the envelope unchanged
-   into an `mcpv2-` file (`internal/reconciler/mcp.go`, `internal/mcpcredfile/mcpcredfile.go`). The gateway
-   opens only such files and reads no plaintext credential (`internal/mcpgateway/credential.go`). Sign-ins still
-   never go into a Secret (A1.5).
-
-### A6. The gateway redeems the authorization code (maintainer decision 2026-12-09)
-
-1. **koinon-api runs the browser part.** It starts the sign-in and keeps the pending flow row. The row holds the
-   `state`, the person, the server, the recorded issuer, the resource, the redirect URI and the scopes. It also
-   holds the PKCE verifier under the KEK. The row lives about 10 minutes. koinon-api receives the callback. It
-   checks `state` against the person's Koinon session and `iss` against the recorded issuer (the table of the
-   specification, A9). Only then does it hand the code and the verifier to the gateway, with the ID of the
-   pending flow.
-2. **The gateway redeems the code.** The call carries only the ID of the pending flow, the code and the verifier.
-   The gateway reads the other inputs of the token request from the pending row: the issuer, the resource, the
-   redirect URI and the scopes. It uses its SELECT on the non-secret columns of the pending flow table (A1.4). It
-   takes the token endpoint only from the AS metadata of that issuer, never from the caller or the MCP server. It
-   reads and checks that metadata itself (the issuer match of section 3, through the URL policy client of A5.3).
-   It reads the client identity of the issuer. A confidential client's secret opens only in the gateway. The
-   gateway sends the token request with the code, the verifier, the redirect URI and `resource`. It seals the
-   tokens to its own key and stores them through the function of A1.4. That function takes the org, the owner,
-   the server and the issuer from the pending row. So the caller cannot name another org or server.
-3. **koinon-api never sees a token and never opens a client secret.** A confidential client secret is sealed
-   to the gateway key. An admin-entered secret passes through koinon-api only in the request that saves it, and
-   koinon-api seals it there, as it does for a static MCP credential. A DCR registration runs in the gateway. The
-   AS can return a `client_secret` and a `registration_access_token` (RFC 7591, RFC 7592). The
-   gateway seals both to its own key, in the client registration table, with the same column rules as the
-   client secret (A1.4). Neither reaches koinon-api. The first slices do not use the registration access token;
-   it is kept so that a later change can read, update or delete the registration (RFC 7592). A refresh and a
-   revocation already need the secret in the gateway. No process logs a token, an authorization code, a PKCE
-   verifier, a client secret or a registration access token (section 5).
-4. **The channel.** No call from koinon-api to the gateway fits today. The existing calls go the other way: the
-   gateway calls koinon-api's internal listener (`GatewayStateService`, `GatewayCredentialService`,
-   `GatewayApprovalService`, `GatewayEnvironmentService` in `api/proto/koinon/gateway/v1alpha1/`), with the
-   projected ServiceAccount token of a gateway pod. koinon-api reaches the gateway only on its MCP endpoint
-   (`KOINON_GATEWAY_MCP_URL`, `KOINON_GATEWAY_MCP_CHECK_URL`), which serves MCP calls, not sign-in work. So a new
-   internal call is needed; slice 3a adds it (A10). The gateway accepts it only from koinon-api: an authenticated
-   caller, and a NetworkPolicy that admits ingress to that listener from koinon-api pods only. koinon-api checks
-   the gateway's calls with TokenReview, but the gateway has no Kubernetes API access (ADR 0097 12.3), so slice 3a
-   chooses a check that keeps it so (open point below). A redemption names a pending flow row, and the store
-   function takes the org, the owner and the server from that row, so a caller cannot store a token for a sign-in
-   that no person started. The revocation of A4 and the DCR registration use the same call.
-5. **Why.** A1 seals every sign-in token to the gateway key. If koinon-api redeemed the code, it would hold the
-   tokens in clear between the token response and the seal, and it would need the client secret in clear, so
-   the secret would be stored twice (under the KEK and to the gateway key). With the gateway as the redeemer,
-   koinon-api holds no token in clear at any time, and every stored token and client secret opens only in the
-   gateway. The PKCE verifier of a pending flow stays under the KEK in koinon-api (item 1).
-   **Client authentication in the first slices.** The code exchange, the refresh and the revocation run in the
-   gateway, but the ADR 0073 issuer key, which would sign a `private_key_jwt` client assertion, is in koinon-api.
-   So the first slices use only `none` with PKCE (a public client, by CIMD or DCR) and, for a confidential
-   client (admin-entered or DCR), its client secret (`client_secret_basic`, or `client_secret_post` when the AS
-   lists only that). `private_key_jwt` comes later, in its own issue, which decides where the gateway gets the
-   assertion signed (for example by a call to koinon-api over the existing gateway-to-api listener). An AS that
-   accepts none of these methods cannot be signed in to until then, and the Servers page says why.
-6. **What stays.** A compromised koinon-api sees the codes and verifiers of sign-ins in progress. For a public
-   client (`none`, CIMD with PKCE) it could redeem such a code itself within its short life. It cannot read a
-   stored token or a confidential client's secret (on a KMS backend).
-
-### A7. Threat model
-
-| Threat | How it applies to Koinon | Mitigation | Required by |
-|---|---|---|---|
-| Confused deputy | An agent, or a prompt-injected agent, uses an org sign-in for data that the person who started its task may not see; an approved call that koinon-api executes uses another run's sign-in. | Grants per agent (`mcpAuthorization`); an executor call uses the sign-in of the run that asked; the UI names the signer (A2); per-user sign-in with `on_behalf_of` later. Koinon is not an MCP proxy with a static client ID in front of a third-party AS, so the consent rule for DCR does not apply as written. | MCP security considerations, "Confused Deputy Problem" |
-| Token passthrough | The gateway sends the agent's gateway key upstream, or sends one server's token to another server. | The sandbox holds only its gateway key placeholder; the gateway attaches a sign-in token only to the upstream request of its own target. | MCP authorization, "Token Handling" ("MUST NOT send tokens ... other than ones issued by the MCP server's authorization server"); MCP security best practices, "Token Passthrough" |
-| Redirect and callback attacks (code injection, login CSRF) | An attacker sends a person a callback URL with the attacker's code, so the org's agents use the attacker's account; the callback can land on any koinon-api copy. | PKCE S256, and refuse an AS that lists no `code_challenge_methods_supported`; `state` bound to the person's Koinon session and to a pending Postgres row of about 10 minutes; koinon-api checks `state` and `iss` before it hands the code to the gateway (A6); exact redirect URIs in the CIMD document; HTTPS callback (A5.4). | MCP security considerations: PKCE, redirect URIs, `state` (A9) |
-| Mix-up | Two ASes in one org, one malicious: a code issued by one AS is sent to the token endpoint of the other. | Record the issuer with the PKCE verifier; check `iss` by the table of the specification before the token request; client state kept per issuer. | RFC 9207 section 2.4; MCP authorization, "Authorization Response Validation"; MCP security considerations, "Mix-Up Attacks" |
-| Metadata spoofing | AS metadata at an attacker's URL claims an honest issuer. | Require `issuer` to equal the issuer the well-known URL was built from. | RFC 8414 section 3.3; MCP authorization server discovery |
-| Malicious `authorization_endpoint` | A malicious MCP server or AS sends the person's browser to a phishing page, or names a `javascript:` (or `data:`, `file:`) URL that runs in the Koinon UI's origin. | HTTPS only for the authorization URL, every other scheme refused; the endpoint is taken only from the metadata of the validated issuer (the issuer match above), never from the MCP server's response; the UI shows the issuer host before the redirect ("You are signing in at {issuer host}"). | MCP security best practices, "OAuth Authorization URL Validation" ("MUST validate authorization URLs and reject dangerous schemes") |
-| Spoofed caller of the gateway's sign-in call | A process other than koinon-api (a sandbox, another pod) calls the new internal call to redeem a code, store a token for another server, or ask for a revocation. | An authenticated caller (slice 3a); a NetworkPolicy that admits ingress to that listener from koinon-api only; a redemption is bound to a pending flow row, and the store function takes org, owner and server from it (A6.4). | Koinon's own boundary (ADR 0097 12.3) |
-| SSRF through discovery | A malicious MCP server sets `resource_metadata`, `authorization_servers` or the endpoints to an internal or cloud metadata address; koinon-api fetches them for discovery only; the gateway fetches them for DCR, the code exchange, refresh and revocation (A6). | The URL policy's dial-time check on every OAuth request; no redirects; the egress NetworkPolicy; ADR 0136 widens the refused blocks (A5.2, A5.3). | MCP security best practices, "Server-Side Request Forgery (SSRF)" ("MCP clients deployed to a server MUST consider SSRF risks") |
-| Refresh token reuse | Two gateway copies redeem the same rotated refresh token; the AS sees a reuse and revokes the grant. | A lease per sign-in; the rotated token is written before use; `invalid_grant` makes the sign-in `needs_sign_in` (A1.6). | OAuth 2.1 section 4.3.1 (refresh token rotation); MCP security considerations (rotation for public clients) |
-| Cross-org token use | A run of org B gets the token of org A's sign-in to the same server URL, a row is copied into another org, or a redeemed code is stored for another org. | The sign-in is keyed by `(org_id, id)` and looked up by the caller's org; the HPKE binding names the org, table, row and column, so a copied envelope does not open; the pending row belongs to the org of the person's session, and the store function takes the org and the server from that row, not from the call (A6). | MCP authorization, "Token Handling"; MCP security considerations, "Token Audience Binding and Validation" (RFC 8707) |
-| Repointed target | An admin edit, or a compromised koinon-api, changes `mcp_servers.url` of a server with a sign-in, so the gateway would send the token to a new host. | The gateway attaches a sign-in token only while the target's canonical URL equals the sign-in's stored `resource`; on a mismatch it sends no token and sets the sign-in `needs_sign_in`, and a person must sign in again; koinon-api cannot write `resource` (A1.4, A1.5). | MCP authorization, "Token Handling"; MCP security considerations, "Token Audience Binding and Validation" (RFC 8707) |
-| Token in a shared header on fan-out | `tools/list` and other `*/list` calls fan out to every server of the org, so a header set once for the call would send one server's token to all of them. | No shared header: the token goes only on its own target's upstream client; the check "each server gets only its own token on fan-out" (above). | MCP authorization, "Token Handling" |
-| Token leak into tool results | A server echoes the `Authorization` header into a result or an error, which then reaches the model. | The credential scrub removes the access and refresh tokens by value from results, errors, logs and spans of the org (A5.6); no token in audit, logs or traces (section 5). | MCP security considerations, "Token Theft" and secure token storage |
-| Token theft at rest and in koinon-api | A database dump, a backup, or a compromised koinon-api, which is the internet-facing process. | Envelope v2 to the gateway key; on a KMS backend koinon-api cannot open it (A1). The gateway redeems the code, so koinon-api never holds a token or a confidential client secret in clear; it still sees a code and verifier in progress, which a public client's AS would redeem for it (A6.6). | MCP security considerations ("MUST implement secure token storage") |
-| Scope step-up loop | A server keeps answering `403 insufficient_scope`; an unattended run cannot step up. | The union of scopes, a retry limit, step-up only by a person, and the run parks (decision 2.2). | MCP authorization, "Scope Challenge Handling" |
-
-### A8. Prior art
-
-Read on 2026-12-09 at the commits named in the links.
-
-- **LibreChat** ([`packages/api/src/mcp/oauth/tokens.ts`](https://github.com/danny-avila/LibreChat/blob/7b580c48848bfefd26d5777eb8cd1ca87f8ac9d9/packages/api/src/mcp/oauth/tokens.ts),
-  [`unattended.ts`](https://github.com/danny-avila/LibreChat/blob/7b580c48848bfefd26d5777eb8cd1ca87f8ac9d9/packages/api/src/mcp/oauth/unattended.ts),
-  [`hardenedFetch.ts`](https://github.com/danny-avila/LibreChat/blob/7b580c48848bfefd26d5777eb8cd1ca87f8ac9d9/packages/api/src/mcp/oauth/hardenedFetch.ts),
-  [`agents/authority/preflight.ts`](https://github.com/danny-avila/LibreChat/blob/7b580c48848bfefd26d5777eb8cd1ca87f8ac9d9/packages/api/src/agents/authority/preflight.ts)).
-  It stores MCP OAuth tokens per tenant, user and server, encrypted with one install key (AES-CBC). It
-  serializes refresh across replicas with a lease, because RFC 9700 servers treat a replayed refresh token as
-  theft. A caller with no person refreshes silently but never gets a sign-in prompt, and a scheduled run's
-  servers are checked first and recorded as `mcp_reauth_required`. Every OAuth fetch goes through an SSRF-safe
-  dialer with `redirect: 'error'`. Koinon takes the lease, the check before the run and the hardened fetch.
-- **MCP TypeScript SDK** ([`packages/client/src/client/auth.ts`](https://github.com/modelcontextprotocol/typescript-sdk/blob/afbf9de8303246c7af7a60fa5baa5c85fe6e20db/packages/client/src/client/auth.ts)).
-  It uses CIMD when the AS advertises it and the client has a document URL, else DCR, and it stores the client
-  information with the issuer. It drops stored tokens on `invalid_grant`. It sends `resource` only when protected
-  resource metadata exists; the specification asks for it always, and Koinon follows the specification.
-- **Cloudflare Agents** ([`packages/agents/src/mcp/client/do-oauth-client-provider.ts`](https://github.com/cloudflare/agents/blob/52a08792e9cf29ce1771f9197b2a96142dcf4471/packages/agents/src/mcp/client/do-oauth-client-provider.ts)).
-  It keeps MCP OAuth state in each agent's Durable Object storage, keyed by client name, server and client ID:
-  one agent instance, not one user. It uses CIMD when the AS supports it, else DCR, and its `state` carries a
-  nonce and the server ID.
-- **Docker MCP Gateway** ([`pkg/oauth/revoke.go`](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/pkg/oauth/revoke.go),
-  [`pkg/oauth/endpoint_validation.go`](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/pkg/oauth/endpoint_validation.go)).
-  A single-user desktop gateway. It keeps tokens in the OS credential helper, registers public DCR clients,
-  revokes at the provider (RFC 7009) before it deletes locally and keeps the local token when that fails, and
-  never follows redirects with credentials. Koinon deletes its copy also when the revocation fails (A4).
-- **agentgateway** ([`crates/agentgateway/src/http/auth/mod.rs`](https://github.com/agentgateway/agentgateway/blob/bfcb7f63ab8a4d6e6fb55c64633df8e536ee0df2/crates/agentgateway/src/http/auth/mod.rs)).
-  It has no upstream authorization-code client. Its backend auth kinds are passthrough, a static key, cloud
-  identities, JWT signing, RFC 8693 token exchange and Cross App Access (ID-JAG). These fit a machine identity,
-  not a person's browser sign-in.
-- **"Run now" on a held job** (A3.6). LibreChat stops a run that needs a new sign-in before it starts and offers
-  a reconnect action. GitHub Actions refuses `workflow_dispatch` to a disabled workflow (a secondary source).
-  Zapier and Airflow hold or queue the run instead. No product we read releases a hold on the press alone.
-  Not settled: whether LibreChat's check also gates its manual run.
-
-### A9. The specification points this amendment rests on
-
-From the MCP specification, version 2026-07-28, read in its source repository at commit `8ac6f19d`, because
-the published pages could not be fetched when this amendment was written. The file names below are in
-[`docs/specification/2026-07-28/basic/authorization`](https://github.com/modelcontextprotocol/modelcontextprotocol/tree/8ac6f19d8ba53dde4860021ab9e7f3e1187f120f/docs/specification/2026-07-28/basic/authorization).
-
-- Discovery (`authorization-server-discovery.mdx`, line 47): "MCP clients **MUST** support both discovery
-  mechanisms and use the resource metadata URL from the parsed `WWW-Authenticate` headers when present;
-  otherwise, they **MUST** fall back to constructing and requesting the well-known URIs in the order listed
-  above."
-- Issuer match (same file, line 94): "the `issuer` value in the document **MUST** be identical to the issuer
-  identifier used to construct the well-known URL. If they differ, the client **MUST NOT** use the metadata."
-- Client identity order (`client-registration.mdx`, lines 15-18): "1. Use pre-registered client information
-  ... 2. Use Client ID Metadata Documents if the Authorization Server indicates that it supports them ... 3. Use
-  Dynamic Client Registration as a fallback ... 4. Prompt the user to enter the client information if no other
-  option is available". Line 141: "**Deprecated**: Dynamic Client Registration is deprecated as of protocol
-  version `2026-07-28`".
-- CIMD URL (`client-registration.mdx`, lines 38-39): "Clients **MUST** host their metadata document at an HTTPS
-  URL" and "The `client_id` URL **MUST** use the "https" scheme and contain a path component".
-- PKCE (`security-considerations.mdx`, lines 53 and 57): "MCP clients **MUST** use the `S256` code challenge
-  method when technically capable" and "If `code_challenge_methods_supported` is absent, the authorization
-  server does not support PKCE and MCP clients **MUST** refuse to proceed."
-- Redirects and state (`security-considerations.mdx`, lines 43, 73 and 75): "All redirect URIs **MUST** be
-  either `localhost` or use HTTPS."; "Authorization servers **MUST** validate exact redirect URIs against
-  pre-registered values"; "MCP clients **SHOULD** use and verify state parameters".
-- `iss` (`index.mdx`, lines 192 and 196): "the client **MUST** record the `issuer` value ... and associate it
-  with the same per-request record used to store the PKCE code verifier"; "MCP clients **MUST** apply the
-  validation in RFC9207 Section 2.4 before transmitting the authorization code to any token endpoint".
-- Resource (`index.mdx`, line 252): "MCP clients **MUST** send this parameter regardless of whether
-  authorization servers support it."
-- Token handling (`index.mdx`, line 312): "MCP clients **MUST NOT** send tokens to the MCP server other than
-  ones issued by the MCP server's authorization server."
-- Refresh tokens (`index.mdx`, lines 326 and 329): "**MUST** keep refresh tokens confidential in transit and
-  storage" and "**MUST NOT** assume refresh tokens will be issued; the AS retains discretion".
-- Step-up (`index.mdx`, line 421): "Clients **SHOULD** implement retry limits and **SHOULD** track scope
-  upgrade attempts".
-- Storage and rotation (`security-considerations.mdx`, lines 30 and 34): "Clients and servers **MUST** implement
-  secure token storage" and "For public clients, authorization servers **MUST** rotate refresh tokens".
-- SSRF ([security best practices](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/8ac6f19d8ba53dde4860021ab9e7f3e1187f120f/docs/docs/2026-07-28/tutorials/security/security_best_practices.mdx),
-  lines 421, 462 and 487): "MCP clients deployed to a server **MUST** consider SSRF risks"; "Do not blindly
-  follow redirects to internal resources"; "Consider pinning DNS resolution results between check and use".
-- Authorization URL (security best practices, "OAuth Authorization URL Validation", lines 720-726): "MCP clients
-  **MUST** validate authorization URLs and reject dangerous schemes"; "authorization servers in production
-  **MUST** use `https://`"; "**MUST** reject `javascript:`, `data:`, `file:`, `vbscript:`, and other potentially
-  dangerous schemes".
-- Token passthrough (security best practices, "Token Passthrough", lines 286-289): "\"Token passthrough\" is an
-  anti-pattern where an MCP server accepts tokens from an MCP client without validating that the tokens were
-  properly issued _to the MCP server_ and passes them through to the downstream API." Koinon's gateway sits in
-  that position: it takes the agent's gateway key and sends a different, upstream token.
-
-Refresh token reuse, from OAuth 2.1 (draft 13, section 4.3.1, the section the MCP specification cites; read in
-the working group's repository at tag `draft-ietf-oauth-v2-1-13`): "If a refresh token is compromised and
-subsequently used by both the attacker and the legitimate client, one of them will present an invalidated
-refresh token, which will inform the authorization server of the breach. The authorization server cannot
-determine which party submitted the invalid refresh token, but it will revoke the active refresh token as well
-as the access authorization grant associated with it." The working group's current text (main at `3c98321f`)
-adds, in section 4.3.3 ("Refresh Token Recommendations"): "When refresh token rotation is used, a failure to
-deliver the refresh token response (e.g., due to a network error) can leave the client holding only an
-invalidated refresh token, forcing a new authorization flow."
-
-### A10. Sub-issues to file
-
-Code slices, in this order, each one lane and one PR:
-
-- **Slice 1.** Schema and grants: the sign-in table (with the refresh version and the refresh lease columns), the
-  pending flow table, the client registration table (with the sealed client secret and registration access token
-  columns), the park reason `authorization_required`; the grants of A1.4, among them the gateway's SELECT on the
-  non-secret columns of the pending flow table, the store function (which clears the lease and increases the
-  refresh version) and the status trigger (a gateway write sets only `needs_sign_in` or `lost`, a koinon-api write
-  only `revoked`); a key-check trigger on the sign-in table and one on the client registration table, and
-  `gateway_recipient_key_in_use` counting token envelopes, client secrets and registration access tokens; the
-  registry entries of ADR 0131; specs for each grant, and a spec that the store function refuses to overwrite a
-  row in status `revoked`.
-- **Slice 2.** Discovery and client identity in koinon-api: discovery through the URL policy client with no
-  redirects, the issuer match, the CIMD document at `publicUrl` (HTTPS only), and admin-entered clients kept per
-  issuer with the secret sealed to the gateway key at entry. Client authentication `none` and the client secret
-  only (A6.5). The refusal in `diagnose.go` stays.
-- **Slice 3a.** The internal call from koinon-api to koinon-gateway and its authentication: the listener, the
-  check of the caller without Kubernetes API access (the open point above), the NetworkPolicy, and tests that
-  refuse any other caller.
-- **Slice 3b.** The sign-in flow: start, the pending row, the callback (`state`, session, `iss`) in koinon-api;
-  the code and verifier handed to the gateway over the call of 3a; the code exchange in the gateway, with the
-  inputs from the pending row and the token endpoint from the checked AS metadata of its issuer (A6.2), the seal
-  to its key and the store function of A1.4; DCR in the gateway, with the client secret and the registration
-  access token sealed to its key (A6.3); the authorization URL checks of A7; the A2 UI
-  text; audit.
-- **Slice 4.** Delivery and refresh in koinon-gateway: read the sign-in per upstream call with the refresh version
-  check of A1.5, attach it to its own target only, refresh under the lease (status `active` only), write before
-  use, the revocation of new tokens by a refresher whose write matches no row (A1.6), `invalid_grant` to
-  `needs_sign_in`, the re-read on a 401, the scrub of both tokens, metrics with fixed labels; checks 1, 2 and 4
-  for Koinon's MCP path, and for check 3 the clean error (not a 500) on a dead sign-in; the tests of the open
-  point on the lease; a test that after a change of the server URL the gateway sends no token and the sign-in
-  becomes `needs_sign_in` (A1.5).
-- **Slice 5.** Park: the check before the sandbox, the park on a dead sign-in and mid-run (401 after the re-read
-  and a refresh, `403 insufficient_scope`), the "Sign in again" item, and the resume on a sign-in; check 3 for
-  Koinon's MCP path (the run parks with `authorization_required` on the clean error of slice 4).
-- **Slice 6.** Trigger hold: the hold table, the hold check and the skip count in `services.CreateTriggeredTask`,
-  inside the dedupe claim of the due time (A3.2), a test that a restart after a release does not fire a skipped
-  due time, the release, and their audit events (A3); "Run now" on a held trigger (A3.6), with a test that it is
-  refused while the sign-in is dead and that it releases the hold and fires once the sign-in is `active`.
-- **Slice 7.** Revocation and delete: the status `revoked` set by koinon-api before the call, the RFC 7009 request
-  in the gateway over the call of 3a, a test that a refresh in flight revokes its own tokens, a test that a sign-in
-  that completes during the revocation fails and leaves no stored token, the delete in every case, the audit
-  event and the warning of A4, the flag for a signer who left the org, and the "revoke all sign-ins" command for
-  the compromise runbook.
-- **Slice 8.** Keys: the re-seal Job covers sign-in rows, client secrets and registration access tokens, `lost`
-  for a sign-in under a lost gateway key, sign-in counts in `koinon-gateway keys status` and `koinon-api keys
-  verify`, and the KEK commands for pending flows.
-- **Slice 9.** Stage A e2e and turn-on: a fake authorization server and the `/oauth-mcp` case of
-  `cmd/koinon-fakemcp/main.go` extended into a fake OAuth MCP server; the kind e2e below; the Servers page "needs
-  sign-in" instead of the refusal in `diagnose.go`; the quickstart step that replaces 6b.
-- **Slice 10.** Docs: the GLOSSARY, the secret-keys runbook (the compromise step), and ADR 0057 items 2 and 5
-  marked when the build lands.
-
-Not in these slices: `private_key_jwt` client authentication (A6.5), a follow-up issue.
-
-Until slice 9 merges, an OAuth MCP server is still refused, so no agent uses a sign-in before the stage A e2e
-is green.
-The stage A e2e in kind covers the 401 discovery, PKCE, the refresh (rotation, and one refresh for concurrent
-calls), the `403 insufficient_scope` step-up, an `iss` mismatch that is refused, and an audience that the fake
-server refuses (a token for another `resource`). It is the merge gate of decision 2.4: the slice that lifts the
-refusal and turns the feature on (slice 9) does not merge without it green.
 
 ## Upstream verification
 
@@ -878,38 +294,15 @@ refusal and turns the feature on (slice 9) does not merge without it green.
   `mcp/guardrails/client.rs` (header mutation for all backends), `mcp/auth.rs`. Not checked at v1.7.0.
 - 2026-11-06: go-sdk v1.8.0 module cache (`auth/authorization_code.go`, `oauthex`).
 - 2026-11-06: Pocket ID docs and releases v2.13.0 (CIMD) and v2.14.0 (RFC 8414); `resource` unverified.
-- 2026-12-09 (amendment): the MCP specification repository at `8ac6f19d` (main, 2026-12-08): the 2026-07-28
-  authorization pages (`index.mdx`, `client-registration.mdx`, `authorization-server-discovery.mdx`,
-  `security-considerations.mdx`) and the security best practices page; the quotes of A9 were matched to those
-  lines. The published pages on modelcontextprotocol.io could not be fetched when this amendment was
-  written (network policy); that they match the repository text is inferred.
-- 2026-12-09: OAuth 2.1 draft at tag `draft-ietf-oauth-v2-1-13` (section 4.3.1) and the working group's main
-  branch at `3c98321f` (`oauth-wg/oauth-v2-1`, sections 4.3.1 and 4.3.3). RFC 9700, RFC 7009 and RFC 9207 were not
-  fetched (network policy); they are cited, not quoted.
-- 2026-12-09: go-sdk v1.9.0 and v1.8.0 module caches (`auth/authorization_code.go`, `oauthex/oauth2.go`,
-  `oauthex/auth_meta.go`); `go.mod` at `24782c290`.
-- 2026-12-09: LibreChat `7b580c4`, MCP TypeScript SDK `afbf9de`, Cloudflare Agents `52a0879`, Docker MCP
-  Gateway `4b5180c`, agentgateway `bfcb7f6`: the files linked in A8.
-- 2026-12-09: Koinon at `24782c290`: the files and lines cited in the amendment.
 
 ## Links
 
 - Issue #237 and its "Decisions (maintainer, 2026-11-06)" comment
 - https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization
 - https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-00
-- RFC 9728, RFC 8414, RFC 8707, RFC 9207, RFC 7591, RFC 7592, RFC 7009, RFC 8693
+- RFC 9728, RFC 8414, RFC 8707, RFC 9207, RFC 7591, RFC 7009, RFC 8693
 - https://claude.com/docs/connectors/building/authentication.md
 - https://pocket-id.org/docs/guides/client-id-metadata-documents
 - [0005](0005-agent-identity.md), [0057](0057-mcp-servers.md), [0073](0073-agent-passport.md),
   [0056](0056-model-providers-pricing-and-budgets-per-org.md), [0085](0085-upgrade-compatibility-and-recovery-policy.md),
   [0091](0091-leak-guard-by-destination.md), [0065](0065-work-model-tasks-inbox.md)
-- Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),
-  [0066](0066-triggers-and-scheduling.md), [0030](0030-run-state-machine.md), [0131](0131-sealed-columns-declared-by-owner.md),
-  [0132](0132-remove-previous-gateway-driver.md), [0136](0136-url-policy-refuses-non-global-addresses.md)
-- MCP specification 2026-07-28 source:
-  https://github.com/modelcontextprotocol/modelcontextprotocol/tree/8ac6f19d8ba53dde4860021ab9e7f3e1187f120f/docs/specification/2026-07-28/basic/authorization
-- OAuth 2.1 draft 13, section 4.3.1: https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13#section-4.3.1
-- RFC 9700: https://datatracker.ietf.org/doc/html/rfc9700
-- RFC 7009: https://datatracker.ietf.org/doc/html/rfc7009
-- RFC 9207: https://datatracker.ietf.org/doc/html/rfc9207
-- https://github.com/modelcontextprotocol/go-sdk (v1.9.0)

@@ -11,7 +11,7 @@ relates: ["0041", "0056", "0065", "0066", "0068", "0069"]
 - Date: 2026-10-28
 - Area: models-spend
 - Tags: models, triggers, budgets
-- Amended by: [0086](0086-stored-org-default-model.md) (the org default in the model precedence), [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09: "Run now" on a trigger held for an MCP sign-in)
+- Amended by: [0086](0086-stored-org-default-model.md) (the org default in the model precedence)
 - Relates to: [0041](0041-koinon-spend-ledger-and-budget-stops.md), [0056](0056-model-providers-pricing-and-budgets-per-org.md), [0065](0065-work-model-tasks-inbox.md), [0066](0066-triggers-and-scheduling.md), [0068](0068-prompt-caching-always-on.md), [0069](0069-native-model-formats.md)
 
 ## Context
@@ -51,10 +51,6 @@ namespaces come back altered), with nothing in Koinon able to say so.
    queued run of origin `scheduled`, so the agent's status, health, concurrency limit and budgets
    apply as they do to a scheduled fire (a spent budget stops the run where it stops a scheduled
    one; the fire itself checks none, as the scheduler's does not).
-   _(Changed by 0096: "Run now" on a trigger that is held for a missing or dead MCP sign-in checks the sign-in
-   first. While it is still dead, "Run now" is refused with `FailedPrecondition`, reason `authorization_required`,
-   and creates no task; when it is `active`, the hold is released and the trigger fires. See the ADR 0096
-   amendment of 2026-12-09, A3.6.)_
 6. **Marked as manual:** the `task.created` and `message` events carry `fire: manual` and `firedBy`
    (scheduled fires carry `fire: scheduled`), the title reads "Run now: ...", and the dedupe source
    is `trigger_manual`, so a manual fire never counts as the scheduled fire of the same second.
