@@ -64,7 +64,12 @@ var _ = Describe("Ingester", func() {
 		Expect(e.run(ctx, second.ID).TokensUsed).To(Equal(int64(300)))
 	})
 
-	It("attributes a request with a per-run key to that run, also when it finishes after the run ended and another run started", func(ctx SpecContext) {
+	// A record's time is the start of its request, as koinon-gateway sees it. A request of the first run's
+	// key can start after that run ended in the database: the harness sent it before agentd stopped it, or
+	// the run was canceled while the harness worked. Until every gateway copy serves the State that binds
+	// the actor to the next run, the actor's requests use the first run's key. Matched by time, such a
+	// request goes to the run that holds its time: the second run.
+	It("attributes a request with a per-run key to that run, also when it starts after the run ended and another run started", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 		first := e.startRun(ctx, e.task(ctx), t0)
@@ -77,12 +82,12 @@ var _ = Describe("Ingester", func() {
 			x.Run = run.String()
 			return x
 		}
-		// Requests of the first run that were in flight when it ended: they finish after the second run
-		// started. And requests of the second run that finish at the same moments.
+		// Requests of the first run's key that start after it ended, while the second run runs: inside the
+		// time window after the first run's end. And a request of the second run at the same moment.
 		lateFirst := byRun(t0.Add(10*time.Minute+10*time.Second), first.ID, 1, 2)
 		lateFirst2 := byRun(t0.Add(10*time.Minute+40*time.Second), first.ID, 3, 4)
 		ownSecond := byRun(t0.Add(10*time.Minute+10*time.Second), second.ID, 10, 20)
-		// A request of the first run that finishes long after it ended: no time window holds it.
+		// A request of the first run's key far outside any time window: the key decides, not the time.
 		veryLate := byRun(t0.Add(30*time.Minute), first.ID, 5, 6)
 
 		res, err := ing.Ingest(ctx, []ledger.Entry{lateFirst, ownSecond, lateFirst2, veryLate})
