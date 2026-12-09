@@ -13,8 +13,8 @@
 // skip-heavy: does a ci run switch its heavy jobs off (ci.yml `changes`). e2e-decide: does an e2e-kind.yml
 // run need the e2e (its `decide` job). Each function's comment holds its rule.
 //
-// hack/ci-changes.sh is the bash form of `ci`; hack/lane-gates.sh still runs it (and the gate reuse of
-// hack/gate-reuse-lib.sh hashes it) until those local gates move to this tool, and hack/ci-changes-test.sh
+// hack/ci-changes.sh is the bash form of `ci`; the bash form hack/lane-gates.sh still runs it (and the gate
+// reuse hashes it) until the bash local gates are deleted (`gates lane` runs `ci`, #1689), and hack/ci-changes-test.sh
 // checks that both give the same answers.
 //
 // --root is the checkout whose hack/paths.rules is read, default the working directory.

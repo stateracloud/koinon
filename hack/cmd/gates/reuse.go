@@ -40,6 +40,7 @@ import (
 var reuseSources = []string{
 	"hack/preflight.sh", "hack/lane-gates.sh", "hack/paths-lib.sh", "hack/gate-reuse-lib.sh", "hack/paths.rules",
 	"hack/versions.env", "hack/ci-changes.sh", "hack/cmd/gates/preflight.go", "hack/cmd/gates/reuse.go",
+	"hack/cmd/gates/lane.go",
 }
 
 // treeJobs are the CI jobs that compile or run Go code. RULE (#990, three review rounds of false greens):
