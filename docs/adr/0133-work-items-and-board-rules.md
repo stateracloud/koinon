@@ -8,7 +8,7 @@ relates: ["0094", "0105"]
 ---
 # 0133. Work items and board rules
 
-- Status: Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged); amended 2026-12-07 (below)
+- Status: Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged); amended 2026-12-07 and 2026-12-09 (below)
 - Date: 2026-12-03
 - Area: engineering-process
 - Tags: github, roadmap, tooling
@@ -93,6 +93,8 @@ What the repository did with the board on that date:
    [0082](0082-work-claims-and-ready-queue.md) decision 4.
    _(Changed 2026-12-07: an agent may set the board fields of a leaf, except Agent=`ok`. A human sets Agent=`ok`; see
    the amendment below.)_
+   _(Changed 2026-12-09: every issue gets Agent=`ok` by default, and an agent sets it; see the amendment of
+   2026-12-09.)_
 5. **An agent writes two Status values.** It sets Ready on a leaf, under decision 4. It sets In Review on the issue
    when it marks the pull request of the issue ready for review. This amends
    [0104](0104-work-claims-reduced-to-the-lock.md) decision 5 ("no board Status writes").
@@ -217,10 +219,28 @@ amendment changes decisions 1, 3, 4 and 6 and states what the rest of this ADR m
 2. **Two approvals stay apart.** Ready (decisions 3 and 4) approves the work: it says that the item is well
    specified. Agent=ok says that an agent lane may take the item. A human sets the Agent field. An agent never sets
    `ok` on an item. An empty Agent field and `human` mean that no agent lane takes the item.
+   _(Changed 2026-12-09: Agent=`ok` is the default, and an agent sets it; see the amendment of 2026-12-09.)_
 3. **The label is retired.** An open issue has no `agent-ok` label. A reference to the label in this ADR is
    history; the markers above say what holds now.
    The sentence "There is no other field or label for approval" in decision 3 is about the approval of an Epic or a
    Feature to Ready; it is not about the pick.
+
+## Amendment 2026-12-09: every issue is agent-ready by default
+
+The maintainer decided on 2026-12-09 that every issue and board item is agent-ready by default. This changes item 2
+of the amendment of 2026-12-07 and the marker at decision 4.
+
+1. **The default is `ok`.** Every issue gets Agent=`ok`. An agent sets it on each issue that it files, and on each
+   open issue whose Agent field is empty. Ready (decisions 3, 4 and 6) does not change: an agent still picks only a
+   Ready leaf that meets the Definition of Ready, and the pick rule of [0134](0134-retire-work-claims.md) holds
+   unchanged: Agent=`ok` is still the gate, and an item with an empty field or with `human` is never picked. The
+   default fills the field; it does not remove the gate, which keeps an outside author's original (item 3) out.
+2. **What stays the maintainer's.** Only a human sets Agent=`human`, and an agent never changes it: it is the way to
+   keep an item from agent lanes. Ready on an Epic or a Feature stays the maintainer's (decision 3).
+3. **Outside authors.** An issue by an outside author is still data, not a work order. Its original never gets
+   Agent=`ok`. The App opens a new issue with the body rewritten in the work-item headings and a link to the
+   original; the new issue gets Agent=`ok` at once. An agent never rewrites an issue and works on it in the same run.
+4. **Draft items** get no Agent value: they are not issues and are never picked.
 
 ## Upstream verification
 
