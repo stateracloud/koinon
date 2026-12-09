@@ -80,6 +80,9 @@ func newServeCommand(v *viper.Viper) *cobra.Command {
 			if c.otlpAddr != "" && len(splitList(c.gatewayServiceAccounts)) == 0 {
 				return errors.New("--gateway-service-accounts is required with --otlp-addr: it names the ServiceAccounts of the koinon-gateway Deployments (pass --otlp-addr= to turn the receiver off)")
 			}
+			if (c.gatewayEgressProbeURL == "") != (c.gatewayEgressProbeKeyFile == "") {
+				return errors.New("--gateway-egress-probe-url and --gateway-egress-probe-key-file go together: the probe route of koinon-gateway takes the platform probe key")
+			}
 			if c.otlpAddr != "" && c.otlpTracesTokenDir == "" {
 				return errors.New("--otlp-traces-token-dir is required with --otlp-addr: /v1/traces has its own bearer token, held only by koinon-agentd (pass --otlp-addr= to turn the receiver off)")
 			}
