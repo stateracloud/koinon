@@ -234,12 +234,15 @@ Decision 2 matched a request to a run by time. Per-run gateway keys ([0073](0073
 decision 7 and its amendment of 2026-12-08) make the match exact:
 
 1. A usage record of a per-run key carries the run ID (`koinon.run`). The ledger attributes the record
-   to that run when the run belongs to the record's agent, however long after the run ended the request
-   finished. When the agent has no such run, the record is kept with no run, and no other run is found by
-   time.
+   to that run when the run belongs to the record's agent, whatever the record's time. The time is the
+   start of the request, so decision 2 already gave a request that started in its run to that run. It
+   failed near a run boundary: a request of a run that started after the run ended (the harness sent it
+   before koinon-agentd stopped it, or the run was canceled while the harness worked) went to the next
+   run of the agent when that run had started, and to no run after the window. When the agent has no
+   such run, the record is kept with no run, and no other run is found by time.
 2. Only a record with no run uses the time window of decision 2 (`ledger.RunGrace`, one minute): a
    request of a key without a run, for example while an upgrade replaces the agent's key with run keys.
-   A follow-up issue of #1737 states when the window goes.
+   #RUNGRACE states when the window goes.
 3. The time after which a run's cost is settled (`ledger.CostSettledAfter`) does not change. It is now
    the bound on a request in flight at the end of its run (`ledger.InFlightAfterEnd`, one minute) plus
    the ingest lag, and no longer depends on the window.
