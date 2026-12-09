@@ -11,7 +11,7 @@ amends: ["0010", "0018", "0030", "0049"]
 - Date: 2026-10-26
 - Area: work-model
 - Tags: triggers, eventing, runs, database
-- Amended by: [0078](0078-sandbox-observer.md) (the wait cause set and where its input comes from)
+- Amended by: [0078](0078-sandbox-observer.md) (the wait cause set and where its input comes from), [0096](0096-mcp-oauth-sign-in.md) (TR2: a held trigger fires nothing until an MCP sign-in)
 - Relates to: old issue 146 (rounds 1 and 3, and the
   releases)
 - Amends: [0010](0010-eventing.md) (ingress, subscriptions), [0030](0030-run-state-machine.md)
@@ -378,6 +378,11 @@ Settles the open question on where per-org concurrency is enforced (old issue 14
   (the origin enum has `interactive` and `scheduled`; there is no `trigger` origin, so scheduled
   runs use `scheduled`, which interactive work outranks). The trigger ID is a slug unique only within
   its agent, so the creator ID and dedupe key use `schedule.TriggerUUID(agent, slug)`.
+  _(Changed by 0096: a trigger whose run parked with `authorization_required` is held until a sign-in releases
+  it; the hold is stored state. The tick still enqueues each due time. The fire calls
+  `services.CreateTriggeredTask`, which reads the hold inside the dedupe claim of the due time (`durable.Once`)
+  and, for a held trigger, counts a skip instead of creating a task. See the ADR 0096 amendment of 2026-12-09,
+  A3.)_
 - **Defaults (tunable in `schedule.Config`).** Pre-warm lead 2 minutes, jitter 0 to 30 s
   (millisecond resolution), tick 5 s, catch-up window 1 hour. The burst window (60 s) stays with
   TR3 and v0.2.
@@ -393,6 +398,9 @@ Settles the open question on where per-org concurrency is enforced (old issue 14
   the version that defines the trigger. A due time older than the window is skipped. A due time that
   another replica already fired is a dedupe replay and creates nothing. Without stored state, "down
   since" is not known, so the window is a bound rather than an exact rule.
+  _(Changed by 0096: a due time that a held trigger skipped has the same workflow ID and dedupe record as a
+  fired one, so the catch-up after a restart does not fire it, also after the hold is released. See the ADR
+  0096 amendment of 2026-12-09, A3.)_
 - **Changed or removed triggers.** The next tick reads the active version, so a new version
   activated with a changed cron or without the trigger stops the old schedule at once; a fire
   enqueued before that is dropped by the workflow when its trigger (ID and version) is no longer in
