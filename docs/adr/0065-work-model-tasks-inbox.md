@@ -4,7 +4,6 @@ date: 2026-10-26
 area: work-model
 tags: [tasks, approvals, runs, agent-home, chat]
 amends: ["0006", "0010", "0011", "0012", "0017", "0018", "0019", "0030", "0032", "0036", "0042", "0049", "0051", "0055"]
-relates: ["0096"]
 ---
 # 0065. Work model: A2A-shaped tasks, the inbox, and asking people and agents
 
@@ -13,8 +12,7 @@ relates: ["0096"]
 - Area: work-model
 - Tags: tasks, approvals, runs, agent-home, chat
 - Relates to: old issue 146 (rounds 1 and 2, and the
-  releases); [0096](0096-mcp-oauth-sign-in.md) (the park reason `authorization_required` and the "Sign in again"
-  inbox item)
+  releases)
 - Amends: [0010](0010-eventing.md) (tasks, not the board, are the queue),
   [0011](0011-agent-to-agent.md) (transport inside an install), [0030](0030-run-state-machine.md)
   (park reasons in use), [0032](0032-agent-home-checkpoints.md) (checkpoints in v0.1),

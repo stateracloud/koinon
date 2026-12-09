@@ -3,7 +3,7 @@ status: accepted
 date: 2026-11-01
 area: install-operations
 tags: [upgrade, backup-restore, migrations, secrets]
-relates: ["0027", "0030", "0032", "0045", "0056", "0060", "0066", "0076", "0077", "0096"]
+relates: ["0027", "0030", "0032", "0045", "0056", "0060", "0066", "0076", "0077"]
 ---
 # 0085. Upgrade, compatibility and recovery policy
 
@@ -12,7 +12,7 @@ relates: ["0027", "0030", "0032", "0045", "0056", "0060", "0066", "0076", "0077"
 - Area: install-operations
 - Tags: upgrade, backup-restore, migrations, secrets
 - Amended by: [0099](0099-no-schema-or-upgrade-promise-before-v0-3.md), [0109](0109-automated-restore-drill.md) (decisions 1, 15 and 18 and work item 22, by reference), [0131](0131-sealed-columns-declared-by-owner.md) (the list of envelope columns is declared by the owners)
-- Relates to: [0027](0027-repo-and-versioning.md) (forward-only migrations, upgrade test), [0030](0030-run-state-machine.md) (leases, epoch, takeover), [0032](0032-agent-home-checkpoints.md) (home checkpoints), [0056](0056-model-providers-pricing-and-budgets-per-org.md) (KEK and envelopes), [0060](0060-migrations-as-a-job.md) (migration Job), [0066](0066-triggers-and-scheduling.md) (DBOS), [0076](0076-database-modes.md) (database modes, backups), [0077](0077-pinned-openshell-and-installer.md) (OpenShell pins), [0045](0045-openshell-hardening-defaults.md) (pinned supervisor image), [0096](0096-mcp-oauth-sign-in.md) (MCP sign-in; its amendment of 2026-12-09 seals sign-in tokens to the gateway key, so decisions 13 and 14 do not touch them)
+- Relates to: [0027](0027-repo-and-versioning.md) (forward-only migrations, upgrade test), [0030](0030-run-state-machine.md) (leases, epoch, takeover), [0032](0032-agent-home-checkpoints.md) (home checkpoints), [0056](0056-model-providers-pricing-and-budgets-per-org.md) (KEK and envelopes), [0060](0060-migrations-as-a-job.md) (migration Job), [0066](0066-triggers-and-scheduling.md) (DBOS), [0076](0076-database-modes.md) (database modes, backups), [0077](0077-pinned-openshell-and-installer.md) (OpenShell pins), [0045](0045-openshell-hardening-defaults.md) (pinned supervisor image)
 - Issue: old issue 336; covers old issue 331 and #64
 
 ## Context
