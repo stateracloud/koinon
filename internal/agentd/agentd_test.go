@@ -672,9 +672,9 @@ var _ = Describe("Pool", func() {
 		Expect(e.gw.Calls("CreateSandbox")).To(Equal(1), "only newEnv created the sandbox")
 	})
 
-	It("renders the git configuration of the connection's host into the sandbox before the harness starts", func(ctx SpecContext) {
-		const ca = "-----BEGIN CERTIFICATE-----\nMIIBkoinon-test-not-a-real-certificate\n-----END CERTIFICATE-----\n"
-		e := newEnvWith(ctx, harness.OpenCode, func(e *env) string {
+	// ghesAgent is an env whose agent binds a GitHub connection of ghes.example.test with the CA bundle ca.
+	ghesAgent := func(ctx SpecContext, ca string) *env {
+		return newEnvWith(ctx, harness.OpenCode, func(e *env) string {
 			connID := uuid.New()
 			cfg, err := json.Marshal(connections.GitHubConfig{
 				AppID: 1, InstallationID: 2, Site: codehost.Site{BaseURL: "https://ghes.example.test", CABundle: ca},
@@ -689,6 +689,12 @@ var _ = Describe("Pool", func() {
 				`"grants":[{"connector":"github","scopes":["repo.read"],"preset":"standard"}],` +
 				`"bindings":[{"connector":"github","connectionId":"` + connID.String() + `","targets":["acme/widgets"]}]}`
 		})
+	}
+	const testCA = "-----BEGIN CERTIFICATE-----\nMIIBkoinon-test-not-a-real-certificate\n-----END CERTIFICATE-----\n"
+
+	It("renders the git configuration of the connection's host into the sandbox before the harness starts", func(ctx SpecContext) {
+		const ca = testCA
+		e := ghesAgent(ctx, ca)
 		r := e.enqueue(ctx, e.task(ctx, "hello"))
 		e.pool("agentd-a")
 		Eventually(runState(ctx, r)).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(store.RunStateSucceeded))
@@ -701,6 +707,29 @@ var _ = Describe("Pool", func() {
 		bundle, ok := e.files.get(codehost.SandboxGitCA)
 		Expect(ok).To(BeTrue())
 		Expect(string(bundle)).To(Equal(ca))
+	})
+
+	// D9 of ADR 0062: with the egress gateway the gateway verifies the code host with the connection's
+	// bundle, so the sandbox gets no CA file and git keeps its default trust store.
+	It("writes no CA bundle into the sandbox when git goes through the egress gateway", func(ctx SpecContext) {
+		e := ghesAgent(ctx, testCA)
+		// The egress path waits until koinon-gateway serves the agent's forge credential (forgewait.go).
+		_, err := db.Exec(ctx, `INSERT INTO gateway_agent_forge (org_id, agent_id, state_revision, served_at, failure)
+			VALUES ($1, $2, 1, now(), '')`, e.org, e.agent.ID)
+		Expect(err).NotTo(HaveOccurred())
+		r := e.enqueue(ctx, e.task(ctx, "hello"))
+		e.pool("agentd-a", func(c *agentd.Config) { c.EgressURL = "http://gw.koinon.invalid:8443" })
+		Eventually(runState(ctx, r)).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(store.RunStateSucceeded))
+		cfg, ok := e.files.get(codehost.SandboxGitConfig)
+		Expect(ok).To(BeTrue())
+		Expect(string(cfg)).To(ContainSubstring("http://gw.koinon.invalid:8443/egress/"))
+		Expect(string(cfg)).NotTo(ContainSubstring("sslCAInfo"))
+		_, ok = e.files.get(codehost.SandboxGitCA)
+		Expect(ok).To(BeFalse())
+		e.files.mu.Lock()
+		history := e.files.gitHistory[codehost.SandboxGitCA]
+		e.files.mu.Unlock()
+		Expect(history).To(Equal([][]byte{nil}), "the CA file is removed, never written")
 	})
 
 	It("ends what an earlier run left running before the harness starts, and records it", func(ctx SpecContext) {
