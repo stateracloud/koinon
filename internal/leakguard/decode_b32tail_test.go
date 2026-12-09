@@ -137,6 +137,9 @@ var _ = Describe("base32 with a short last block", func() {
 		Entry("zeros and ones", "0000000000000000000j1111000000000000000000000000000000"),
 		// base32 pieces of 18 bytes, where a cut that leaves no encoder's last block is wrong
 		Entry("words and numbers", "the March 2 next Traders for 2026 Traders projected export 1 four closes"),
+		// a block across a joint lengthens a part, and a tail by chance after it leads to a short
+		// stretch: the long part after the joint is still read
+		Entry("words and digits", "key million closes runs is 07 07 of Northwind runs renewal closes"),
 	)
 
 	// Pieces under 16 bytes are a block or two of symbols and a tail, as long as the blocks across

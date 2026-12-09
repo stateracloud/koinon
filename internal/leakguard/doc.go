@@ -210,27 +210,27 @@
 // # Known limits
 //
 // The guard does not catch:
-//   - text split across arguments that are not adjacent in call order or a named order, in pieces of k-1
-//     (20) canonical characters or fewer each; text reordered inside one argument (words swapped);
+//   - text split across arguments that are not adjacent in call order or a named order, in pieces
+//     shorter than one fingerprint window each; text reordered inside one argument (words swapped);
 //   - reversed text, ciphers, compression and encodings other than the ones above (base85,
 //     uuencode, punycode, ...);
-//   - an encoded stream whose separators are themselves symbols of its alphabet ("/" between
-//     chunks of standard base64, "a" to "f" between hex digits): the projection keeps them, and
-//     only chunks of 16 or more decoded bytes still decode;
+//   - an encoded stream whose separators are themselves symbols of its alphabet: the projection
+//     keeps them, and only long chunks still decode;
 //   - data carried in the host labels of a URL is checked for length and randomness but not
 //     charged to the per-host byte budget, and letters-only data is never judged random, so a
-//     run can carry about 20 KiB of letters-only text across 20 hosts within the URL rule;
-//   - a secret split into small pieces that are each encoded on their own and joined by a
-//     separator: base64 pieces under about 6 bytes, base32 pieces under about 10 and pieces of
-//     non-ASCII text are too short to decode, and the resynchronisation does not chain them;
-//   - when one text holds several runs that each have several UTF-16 readings (at most 4 each),
-//     only the k-th reading of each run is combined into the k-th child, so a leak that needs
-//     the second reading of one run and the third of another is not read;
+//     run can carry a large amount of letters-only text across many hosts within the URL rule;
+//   - a secret split into small pieces that are each encoded on their own and joined, with or
+//     without a separator: a piece too short to decode alone can pass when the resynchronisation
+//     does not chain it to the pieces beside it, or when a block that decodes to text by chance
+//     across a joint hides it;
+//   - when one text holds several runs that each have several UTF-16 readings, only the k-th
+//     reading of each run is combined into the k-th child, so a leak that needs the second
+//     reading of one run and the third of another is not read;
 //   - the same chain of short pieces when the text they carry is not ASCII: resync keeps text
 //     blocks of ASCII only (textBlock), so short chains of Cyrillic, Chinese or other scripts are
 //     not recovered, while the same text in one stretch is;
 //   - base32 of text that is not ASCII is not always found when it does not start at the run's
-//     first symbol.
+//     first symbol;
 //   - encodings of text with little variety (long runs of digits, hex, one word repeated) may not
 //     be found when the text is cut into short encoded pieces.
 //
