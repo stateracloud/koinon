@@ -140,6 +140,13 @@ var _ = Describe("malformed API answers", func() {
 		Entry("the matching run's head_sha is an object", `{"workflow_runs":[{"conclusion":"success","head_sha":{"a":1},"id":900,"head_commit":{"tree_id":"treeS"}}]}`, true),
 	)
 
+	It("queueCIHead keeps the first matching run when two match, as head -n1 did", func() {
+		g := gateFor(fakeRun{commit: `{"tree":{"sha":"treeS"}}`, qRuns: `{"workflow_runs":[{"id":900}]}`,
+			ciRuns: `{"workflow_runs":[{"conclusion":"success","head_sha":"qh","id":900,"head_commit":{"tree_id":"treeS"}},{"conclusion":"success","head_sha":"qh2","id":901,"head_commit":{"tree_id":"treeS"}}]}`})
+		Expect(g.queueCIHead()).To(Succeed())
+		Expect(g.qciHead).To(Equal("qh"))
+	})
+
 	DescribeTable("quickstartConclusion fails on a total_count or display_title of the wrong type",
 		func(runs string, wantErr bool) {
 			_, err := gateFor(fakeRun{e2eRuns: runs, checks: `{"check_runs":[]}`}).quickstartConclusion()
