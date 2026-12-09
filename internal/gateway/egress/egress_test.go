@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -29,12 +30,16 @@ import (
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/faketls"
+	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
+	"github.com/stateracloud/koinon/internal/gateway/credentialroute"
+	"github.com/stateracloud/koinon/internal/gateway/credfetch"
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/restorehold"
+	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/fakeactor"
 )
 
@@ -780,6 +785,87 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal("no_table"))
 		})
 
+		It("serves a request whose revision is replaced and whose envelope is dropped while it runs, with the newer revision (#1404)", func() {
+			// The code-host binding changes during a run. The request matches the routes of revision A; before it
+			// reads its envelope, the copy installs revision B and drops the envelope of A (credfetch.Store.Activate).
+			const (
+				orgID   = "0b9f1a2c-1111-4c2d-8e3f-000000000001"
+				agentID = "0b9f1a2c-2222-4c2d-8e3f-000000000002"
+			)
+			gk, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+			Expect(err).NotTo(HaveOccurred())
+			envs := map[gateway.SealedRef][]byte{}
+			seal := func(value string) route.Credential {
+				env, err := secretstore.SealV2(gk.Public(), forgecredfile.Binding(orgID, agentID), []byte(value))
+				Expect(err).NotTo(HaveOccurred())
+				raw, err := json.Marshal(env)
+				Expect(err).NotTo(HaveOccurred())
+				c := route.Credential{
+					Name: "org/acme/agent/" + agentID + "/codehost", Org: "acme", Agent: agentID, Scheme: route.SchemeBasic,
+					User: "x-access-token", OrgID: orgID, ID: forgecredfile.IDPrefix + agentID, Hash: forgecredfile.Hash(raw),
+				}
+				envs[c.Ref()] = raw
+				return c
+			}
+			credA, credB := seal(value+"-before"), seal(value+"-after")
+			r := credRoute()
+			r.Name, r.Agent, r.Credential = "org/acme/agent/"+agentID+"/forge-0", agentID, credA.Name
+			revision := func(c route.Credential) gateway.EgressState {
+				return gateway.EgressState{EgressRoutes: []route.Route{r}, EgressCredentials: []route.Credential{c}}
+			}
+			store := credfetch.New(credfetch.Config{
+				Fetcher: mapFetcher(envs), Verify: func(gateway.SealedRef, []byte) gateway.FaultReason { return "" },
+			})
+			ctx := context.Background()
+			store.Sync(ctx, []gateway.SealedRef{credA.Ref()})
+			Expect(st.ApplyEgress(ctx, revision(credA))).To(Succeed())
+			store.Activate([]gateway.SealedRef{credA.Ref()})
+
+			var swapped atomic.Bool
+			gw.SetCredentials(egress.SealedCredentials{
+				Keys: secretstore.NewRecipientKeyring(gk),
+				Envelopes: swapSource{store: store, before: func() {
+					defer GinkgoRecover()
+					if swapped.Swap(true) {
+						return
+					}
+					// What the State client does for revision B: fetch, install, then drop what no revision names.
+					store.Sync(ctx, []gateway.SealedRef{credB.Ref()})
+					Expect(st.ApplyEgress(ctx, revision(credB))).To(Succeed())
+					store.Activate([]gateway.SealedRef{credB.Ref()})
+					_, held := store.Envelope(credA.Ref())
+					Expect(held).To(BeFalse(), "the envelope of revision A is gone")
+				}},
+			})
+			builder := actortoken.Actor{Org: "acme", Agent: agentID, Run: "run-1"}
+			resp := do("GET", path("/acme/new.git/info/refs?service=git-upload-pack"), token(minter, builder), nil)
+			Expect(swapped.Load()).To(BeTrue())
+			Expect(resp.Header.Get(egress.RefusalHeader)).To(BeEmpty())
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+			Expect(upstreamCalls()[0].Header.Get("Authorization")).To(Equal(
+				"Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+value+"-after"))),
+				"the request is served with the credential of the revision that is installed")
+		})
+
+		It("decides a request at most 3 times when the credential set changes on every read, then refuses it (#1404)", func() {
+			// Each read of the credential fails, and before it the copy installs a newer set. Without a cap the
+			// request is decided again for ever; the hook stops the changes after 10 reads so the spec ends.
+			delete(opener.values, cred.ID)
+			apply(cred)
+			var reads atomic.Int32
+			gw.SetCredentials(hookOpener{next: opener, before: func() {
+				defer GinkgoRecover()
+				if reads.Add(1) <= 10 {
+					apply(cred)
+				}
+			}})
+			resp := do("GET", path("/acme/new.git/info/refs"), token(minter, acme), nil)
+			Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal(string(egress.ReasonNoCredential)))
+			Expect(reads.Load()).To(Equal(int32(3)), "the request is decided 3 times")
+			Expect(upstreamCalls()).To(BeEmpty())
+		})
+
 		It("masks the credential in the response headers and the body, also across reads", func() {
 			apply(cred)
 			answer = func(w http.ResponseWriter, _ *http.Request) {
@@ -911,6 +997,44 @@ func (f *fakeOpener) Open(c route.Credential) (string, error) {
 		return "", &egress.OpenError{Reason: "open", Err: errors.New("not fetched")}
 	}
 	return v, nil
+}
+
+// hookOpener is an egress.CredentialOpener that runs before on each Open, before it opens with next.
+type hookOpener struct {
+	next   egress.CredentialOpener
+	before func()
+}
+
+func (h hookOpener) Open(c route.Credential) (string, error) {
+	h.before()
+	return h.next.Open(c)
+}
+
+// mapFetcher is a credfetch.Fetcher that answers from the map.
+type mapFetcher map[gateway.SealedRef][]byte
+
+func (m mapFetcher) Fetch(_ context.Context, refs []gateway.SealedRef) (map[gateway.SealedRef]credentialroute.FetchResult, error) {
+	out := map[gateway.SealedRef]credentialroute.FetchResult{}
+	for _, r := range refs {
+		if b, ok := m[r]; ok {
+			out[r] = credentialroute.FetchResult{Envelope: b}
+		} else {
+			out[r] = credentialroute.FetchResult{Err: credentialroute.ErrNotFound}
+		}
+	}
+	return out, nil
+}
+
+// swapSource is an egress.EnvelopeSource over a credfetch.Store that runs before once, before it reads: the
+// moment between the route match of a request and the read of its envelope.
+type swapSource struct {
+	store  *credfetch.Store
+	before func()
+}
+
+func (s swapSource) Envelope(ref route.SealedRef) ([]byte, bool) {
+	s.before()
+	return s.store.Envelope(ref)
 }
 
 // rootsOf trusts the CA of the test upstream.

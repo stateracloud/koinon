@@ -28,6 +28,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 func TestStateClient(t *testing.T) {
@@ -239,10 +240,27 @@ func (c *credSyncer) Sync(_ context.Context, refs []gateway.SealedRef) {
 
 func (*credSyncer) Activate([]gateway.SealedRef) {}
 
+func (*credSyncer) Serve([]gateway.SealedRef) {}
+
 func (c *credSyncer) Faults() []gateway.CredentialFault {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]gateway.CredentialFault(nil), c.faults...)
+}
+
+// cutSyncer is a stateclient.CredentialSyncer whose Sync of a revision that names cut waits until the session
+// ends, as a fetch in flight does when its context is cancelled.
+type cutSyncer struct {
+	credSyncer
+	cut     gateway.SealedRef
+	entered chan struct{}
+}
+
+func (c *cutSyncer) Sync(ctx context.Context, refs []gateway.SealedRef) {
+	if slices.Contains(refs, c.cut) {
+		c.entered <- struct{}{}
+		<-ctx.Done()
+	}
 }
 
 // holdFetcher is a credfetch.Fetcher that answers from envs (a ref that is not in it is not found) and holds
@@ -492,6 +510,83 @@ var _ = Describe("the gateway State client", func() {
 			Expect(ok).To(BeFalse(), "revision 4 is applied: the old seal goes")
 			_, ok = store.Envelope(credA2.Ref())
 			Expect(ok).To(BeTrue())
+		})
+
+		It("keeps the envelopes that the egress routes serve when the MCP half of their revision failed (#1404)", func() {
+			start(20 * time.Millisecond)
+			eg := &egressApplier{}
+			egress = eg
+			hash := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+			cred := func(h string) route.Credential {
+				return route.Credential{
+					Name: "org/acme/agent/a1/codehost", Org: "acme", Agent: "a1", OrgID: "org-1", ID: "forge-a1",
+					Hash: hash(h), Scheme: route.SchemeBasic, User: "x-access-token",
+				}
+			}
+			credA, credA2, credA3 := cred("a"), cred("b"), cred("c")
+			fe := &holdFetcher{
+				envs: map[gateway.SealedRef][]byte{credA.Ref(): []byte("ea"), credA2.Ref(): []byte("ea2"), credA3.Ref(): []byte("ea3")},
+				hold: credA3.Ref(), entered: make(chan struct{}), release: make(chan struct{}),
+			}
+			store := credfetch.New(credfetch.Config{
+				Fetcher: fe, Verify: func(gateway.SealedRef, []byte) gateway.FaultReason { return "" },
+			})
+			lastCreds := func() []route.Credential {
+				eg.mu.Lock()
+				defer eg.mu.Unlock()
+				if len(eg.creds) == 0 {
+					return nil
+				}
+				return eg.creds[len(eg.creds)-1]
+			}
+			st.publishEgress(3, "wiki", []route.Route{forgeRoute}, credA)
+			runClient(func(cfg *stateclient.Config) { cfg.Credentials = store })
+			Eventually(acked(3, gwv1.Half_HALF_MCP), racescale.D(10*time.Second), 10*time.Millisecond).Should(BeTrue())
+
+			// Revision 4 rotates the credential. Its egress routes are installed, but its MCP half fails, so the
+			// fault list still describes revision 3.
+			mcp.setErr(errors.New("the MCP half cannot apply"))
+			st.publishEgress(4, "docs", []route.Route{forgeRoute}, credA2)
+			Eventually(lastCreds, racescale.D(10*time.Second), 10*time.Millisecond).Should(Equal([]route.Credential{credA2}))
+			_, ok := store.Envelope(credA2.Ref())
+			Expect(ok).To(BeTrue())
+
+			// Revision 5 arrives; while its credential is fetched, the egress routes of revision 4 still serve.
+			st.publishEgress(5, "docs", []route.Route{forgeRoute}, credA3)
+			Eventually(fe.entered, racescale.D(10*time.Second)).Should(Receive())
+			_, ok = store.Envelope(credA2.Ref())
+			Expect(ok).To(BeTrue(), "the egress routes of revision 4 still name this envelope")
+
+			mcp.setErr(nil)
+			close(fe.release)
+			Eventually(acked(5, gwv1.Half_HALF_MCP), racescale.D(10*time.Second), 10*time.Millisecond).Should(BeTrue())
+			_, ok = store.Envelope(credA2.Ref())
+			Expect(ok).To(BeFalse(), "revision 5 is served: the envelope of revision 4 goes")
+		})
+
+		It("applies nothing of a revision whose credential fetch the end of the session cut short (#1404)", func() {
+			start(20 * time.Millisecond)
+			eg := &egressApplier{}
+			egress = eg
+			credA := route.Credential{
+				Name: "org/acme/agent/a1/codehost", Org: "acme", Agent: "a1", OrgID: "org-1", ID: "forge-a1",
+				Hash: "sha256:" + strings.Repeat("a", 64), Scheme: route.SchemeBasic, User: "x-access-token",
+			}
+			credB := credA
+			credB.Hash = "sha256:" + strings.Repeat("b", 64)
+			cs := &cutSyncer{cut: credB.Ref(), entered: make(chan struct{})}
+			st.publishEgress(3, "wiki", []route.Route{forgeRoute}, credA)
+			runClient(func(cfg *stateclient.Config) { cfg.Credentials = cs })
+			Eventually(eg.calls, racescale.D(10*time.Second), 10*time.Millisecond).Should(HaveLen(1))
+
+			// The session ends while the copy fetches the credential of revision 4 (here: the copy stops).
+			st.publishEgress(4, "docs", []route.Route{forgeRoute}, credB)
+			Eventually(cs.entered, racescale.D(10*time.Second)).Should(Receive())
+			cancel()
+			Eventually(done, racescale.D(10*time.Second)).Should(Receive())
+			done <- nil // the cleanup of runClient waits for it too
+			Expect(eg.calls()).To(HaveLen(1), "the routes of revision 4 are not installed without their credential")
+			Expect(mcp.names()).NotTo(ContainElement("docs"))
 		})
 
 		It("carries the Substrate actors of a revision to the egress applier (issue #1386)", func() {

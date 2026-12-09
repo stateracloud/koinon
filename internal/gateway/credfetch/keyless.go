@@ -34,6 +34,9 @@ func (k *Keyless) Activate(refs []gateway.SealedRef) {
 	k.mu.Unlock()
 }
 
+// Serve does nothing: a copy without a key holds no envelope.
+func (*Keyless) Serve([]gateway.SealedRef) {}
+
 // Faults lists every credential that the applied revision names, each with reason unknown_key
 // (gateway.FaultSource).
 func (k *Keyless) Faults() []gateway.CredentialFault {
