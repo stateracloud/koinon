@@ -28,7 +28,7 @@ func (q *Queries) DeleteGatewayAgentForge(ctx context.Context, arg DeleteGateway
 }
 
 const getGatewayAgentForge = `-- name: GetGatewayAgentForge :one
-SELECT state_revision, served_at, failure
+SELECT state_revision, served_at, failure, run_id
 FROM gateway_agent_forge
 WHERE org_id = $1 AND agent_id = $2
 `
@@ -42,12 +42,18 @@ type GetGatewayAgentForgeRow struct {
 	StateRevision pgtype.Int8
 	ServedAt      pgtype.Timestamptz
 	Failure       string
+	RunID         pgtype.UUID
 }
 
 func (q *Queries) GetGatewayAgentForge(ctx context.Context, arg GetGatewayAgentForgeParams) (GetGatewayAgentForgeRow, error) {
 	row := q.db.QueryRow(ctx, getGatewayAgentForge, arg.OrgID, arg.AgentID)
 	var i GetGatewayAgentForgeRow
-	err := row.Scan(&i.StateRevision, &i.ServedAt, &i.Failure)
+	err := row.Scan(
+		&i.StateRevision,
+		&i.ServedAt,
+		&i.Failure,
+		&i.RunID,
+	)
 	return i, err
 }
 
@@ -73,15 +79,17 @@ func (q *Queries) MarkGatewayAgentForgeServed(ctx context.Context, arg MarkGatew
 
 const setGatewayAgentForge = `-- name: SetGatewayAgentForge :exec
 
-INSERT INTO gateway_agent_forge (org_id, agent_id, state_revision, failure)
-VALUES ($1, $2, $3, $4)
+INSERT INTO gateway_agent_forge (org_id, agent_id, state_revision, failure, run_id)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (org_id, agent_id) DO UPDATE
 SET state_revision = EXCLUDED.state_revision,
     failure = EXCLUDED.failure,
+    run_id = EXCLUDED.run_id,
     served_at = NULL,
     updated_at = now()
 WHERE gateway_agent_forge.state_revision IS DISTINCT FROM EXCLUDED.state_revision
    OR gateway_agent_forge.failure IS DISTINCT FROM EXCLUDED.failure
+   OR gateway_agent_forge.run_id IS DISTINCT FROM EXCLUDED.run_id
 `
 
 type SetGatewayAgentForgeParams struct {
@@ -89,19 +97,22 @@ type SetGatewayAgentForgeParams struct {
 	AgentID       pgtype.UUID
 	StateRevision pgtype.Int8
 	Failure       string
+	RunID         pgtype.UUID
 }
 
 // SPDX-License-Identifier: Apache-2.0
 //
 // When koinon-gateway serves an agent's forge credential (#1086 part C2). Org-owned.
-// Records what the agent expects of its forge credential (#1086 part C2). A new revision or cause
-// clears served_at; the same values change nothing.
+// Records what the agent expects of its forge credential (#1086 part C2) and the run that the revision binds
+// the agent's actor to (run_id, ADR 0073 decision 7; NULL for none). A new revision, cause or run clears
+// served_at; the same values change nothing.
 func (q *Queries) SetGatewayAgentForge(ctx context.Context, arg SetGatewayAgentForgeParams) error {
 	_, err := q.db.Exec(ctx, setGatewayAgentForge,
 		arg.OrgID,
 		arg.AgentID,
 		arg.StateRevision,
 		arg.Failure,
+		arg.RunID,
 	)
 	return err
 }

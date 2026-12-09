@@ -99,7 +99,9 @@ func (r *Reconciler) actorOf(w *work) *gatewayplan.Actor {
 	if w.sb.State == store.SandboxStateDeleting || w.sb.State == store.SandboxStateDeleted {
 		return nil
 	}
-	return &gatewayplan.Actor{Atespace: w.sb.Workspace, Name: w.sb.ActorName.String, UID: w.sb.ActorUid.String}
+	// The actor works for the run that is executing (ADR 0073 decision 7): the State binds it to that run,
+	// whose key the State holds too.
+	return &gatewayplan.Actor{Atespace: w.sb.Workspace, Name: w.sb.ActorName.String, UID: w.sb.ActorUid.String, Run: w.run}
 }
 
 // sandboxBlocked reports whether w's row is one this install may not run (issue #1548, ADR 0128): prepare could
@@ -125,13 +127,14 @@ func (r *Reconciler) blockedAsPlanned(w *work) bool {
 }
 
 // noteActors records, for each actor that revision rev holds, the first revision that held it, as
-// noteForge does for the forge credentials.
+// noteForge does for the forge credentials. An actor bound to another run is another entry: a run waits
+// for the revision that binds the actor to it.
 func (r *Reconciler) noteActors(actors []gateway.EgressActor, rev int64) {
 	r.keyRevMu.Lock()
 	defer r.keyRevMu.Unlock()
 	next := make(map[gatewayplan.Actor]int64, len(actors))
 	for _, a := range actors {
-		k := gatewayplan.Actor{Atespace: a.Atespace, Name: a.Name, UID: a.UID}
+		k := gatewayplan.Actor{Atespace: a.Atespace, Name: a.Name, UID: a.UID, Run: a.Run}
 		if old, ok := r.actorRevs[k]; ok && old <= rev {
 			next[k] = old
 		} else {
