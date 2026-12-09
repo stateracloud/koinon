@@ -289,8 +289,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, r, route.Decision{Reason: route.ReasonBadRequest}, "")
 		return
 	}
+	st := g.state.Load()
+	if st == nil {
+		st = &state{}
+	}
 	tok, repeated := route.TokenOf(r.Header)
-	req := route.Request{
+	d := route.NewGate(g.opts.Identifier, st.table).Check(route.Request{
 		// The upstream leg is always HTTPS: the gateway dials nothing else.
 		Scheme:        "https",
 		Token:         tok,
@@ -299,47 +303,19 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		Method:        r.Method,
 		Path:          path,
 		RawQuery:      r.URL.RawQuery,
+	})
+	if !d.Allowed {
+		g.refuse(w, r, d, authority)
+		return
 	}
-	var (
-		d    route.Decision
-		cred attached
-	)
-	// The route and its credential come from one installed set. The credential store drops an envelope only
-	// after the copy installed a newer set that does not name it (stateclient: Activate and Serve run after
-	// the apply). So when the envelope of a set is gone and a newer set is installed, the request is decided
-	// again with the newer set, as a request that comes after the install. A credential that is missing while
-	// the set did not change is refused. A request is decided at most maxDecisions times: a set that changes on
-	// every read does not hold the request in the loop, and the last missing credential is refused.
-	for st, round := g.state.Load(), 1; ; round++ {
-		if st == nil {
-			st = &state{}
-		}
-		d = route.NewGate(g.opts.Identifier, st.table).Check(req)
-		if !d.Allowed {
+	var cred attached
+	if d.Route.Credential != "" {
+		var ok bool
+		if cred, ok = g.credential(st, d); !ok {
+			d.Allowed, d.Reason = false, ReasonNoCredential
 			g.refuse(w, r, d, authority)
 			return
 		}
-		if d.Route.Credential == "" {
-			break
-		}
-		var err error
-		if cred, err = g.credential(st, d); err == nil {
-			break
-		}
-		if next := g.state.Load(); next != nil && next != st && round < maxDecisions {
-			st = next
-			continue
-		}
-		// The error names a file or a fixed reason, never the value.
-		reason := "read"
-		var oe *OpenError
-		if errors.As(err, &oe) {
-			reason = oe.Reason
-		}
-		g.opts.Log.Warn("egress credential unavailable", "route", d.Route.Name, "class", string(d.Route.Class), "kind", reason)
-		d.Allowed, d.Reason = false, ReasonNoCredential
-		g.refuse(w, r, d, authority)
-		return
 	}
 	// The upstream is the route's host and port, not the guest's text: the gate's decision and the dial
 	// target come from one source. The log line and the count come with the response (modifyResponse)
@@ -352,35 +328,32 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
 
-// maxDecisions is how many times serve decides one request when the credential set is replaced while the
-// request reads its credential. After that the request is refused with ReasonNoCredential.
-const maxDecisions = 3
-
-// errNoCredential: the set names no credential for the route, or one of another org or agent, or the
-// gateway has no opener yet.
-var errNoCredential = errors.New("egress: the route has no credential in the set")
-
-// credential reads the credential that the allowed route d names in the set st. It fails closed: a
-// credential that is not in the set, that belongs to another org or agent, or that cannot be opened is an
-// error, and the caller refuses the route.
-func (g *Gateway) credential(st *state, d route.Decision) (attached, error) {
+// credential reads the credential that the allowed route d names. It fails closed: a credential that
+// is not in the set, that belongs to another org or agent, or that cannot be opened refuses the route.
+func (g *Gateway) credential(st *state, d route.Decision) (attached, bool) {
 	c, ok := st.creds[d.Route.Credential]
 	op := g.opener.Load()
 	if !ok || op == nil || c.Org != d.Route.Org || c.Agent != d.Route.Agent || d.Route.Agent == "" {
-		return attached{}, errNoCredential
+		return attached{}, false
 	}
 	v, err := (*op).Open(c)
-	if err != nil {
-		return attached{}, err
+	if err == nil {
+		var a attached
+		if a, err = attach(c, v); err == nil {
+			if g.opts.Scrub != nil {
+				g.opts.Scrub(a.kind, c.Org, v, a.header)
+			}
+			return a, true
+		}
 	}
-	a, err := attach(c, v)
-	if err != nil {
-		return attached{}, err
+	// The error names a file or a fixed reason, never the value.
+	reason := "read"
+	var oe *OpenError
+	if errors.As(err, &oe) {
+		reason = oe.Reason
 	}
-	if g.opts.Scrub != nil {
-		g.opts.Scrub(a.kind, c.Org, v, a.header)
-	}
-	return a, nil
+	g.opts.Log.Warn("egress credential unavailable", "route", d.Route.Name, "class", string(d.Route.Class), "kind", reason)
+	return attached{}, false
 }
 
 // split reads the upstream authority and the escaped upstream path from a request to the gateway. It
