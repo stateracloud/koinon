@@ -121,7 +121,7 @@ var _ = Describe("Reconciling direct providers against their cost API", func() {
 
 	// charge ingests one request at t: 1000 in at 1 + 250 out at 2 per million, $0.0015.
 	charge := func(ctx SpecContext, t time.Time) {
-		x := e.usage(t, model, 1000, 250, 0, "")
+		x := e.usage(t, model, 1000, 250, 0)
 		_, err := ing.Ingest(ctx, []ledger.Entry{x})
 		Expect(err).NotTo(HaveOccurred())
 	}

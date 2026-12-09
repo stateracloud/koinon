@@ -409,16 +409,15 @@ func (s *Service) DefaultsDiff(ctx context.Context, from, to string) (fromV, toV
 	return from, to, pricing.Diff(a, b), nil
 }
 
-// Flagged is a price entry whose recomputed cost disagrees with the gateway's by more than 1%.
+// Flagged is a price entry with requests that the ledger flagged for review.
 type Flagged struct {
 	PriceRef string `json:"priceRef"`
 	Model    string `json:"model"`
 	Requests int64  `json:"requests"`
 	// Why counts the requests per reason; a request can have several.
-	GatewayDiff, UsageMissing, MaxOutputCapped, PriceError int64
-	LastSeen                                               time.Time `json:"lastSeen"`
-	CostUSD                                                string    `json:"costUsd"`
-	GatewayCostUSD                                         string    `json:"gatewayCostUsd"`
+	UsageMissing, MaxOutputCapped, PriceError int64
+	LastSeen                                  time.Time `json:"lastSeen"`
+	CostUSD                                   string    `json:"costUsd"`
 }
 
 // ListFlagged lists the entries flagged since a time.
@@ -429,7 +428,7 @@ func (s *Service) ListFlagged(ctx context.Context, org pgtype.UUID, since time.T
 	}
 	out := make([]Flagged, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Flagged{PriceRef: r.PriceRef, Model: r.Model, Requests: r.Flagged, GatewayDiff: r.GatewayDiff, UsageMissing: r.UsageMissing, MaxOutputCapped: r.MaxOutputCapped, PriceError: r.PriceError, LastSeen: r.LastSeen.Time, CostUSD: r.CostUsd, GatewayCostUSD: r.GatewayCostUsd})
+		out = append(out, Flagged{PriceRef: r.PriceRef, Model: r.Model, Requests: r.Flagged, UsageMissing: r.UsageMissing, MaxOutputCapped: r.MaxOutputCapped, PriceError: r.PriceError, LastSeen: r.LastSeen.Time, CostUSD: r.CostUsd})
 	}
 	return out, nil
 }

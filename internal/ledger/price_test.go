@@ -52,27 +52,27 @@ func (e *env) provisional(ctx SpecContext) int {
 	return n
 }
 
-func (e *env) usage(t time.Time, model string, in, out, cacheRead int64, gwCost string) ledger.Entry {
+func (e *env) usage(t time.Time, model string, in, out, cacheRead int64) ledger.Entry {
 	return ledger.Entry{
 		RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Model: model,
 		InputTokens: in, OutputTokens: out, InputKnown: true, OutputKnown: true, CacheReadTokens: cacheRead,
-		CostUSD: gwCost, RequestBytes: -1, ResponseBytes: -1, Time: t,
+		RequestBytes: -1, ResponseBytes: -1, Time: t,
 	}
 }
 
 type spendRow struct {
 	InputTokens, OutputTokens, CacheReadTokens int64
-	CostUsd, GatewayCostUsd, PriceRef          string
+	CostUsd, PriceRef                          string
 	Estimated, CostFlagged                     bool
 	Estimate                                   []byte
 }
 
 func (e *env) lastEntry(ctx SpecContext) spendRow {
 	var s spendRow
-	Expect(db.QueryRow(ctx, `SELECT input_tokens, output_tokens, cache_read_tokens, cost_usd::text, coalesce(gateway_cost_usd::text, ''),
+	Expect(db.QueryRow(ctx, `SELECT input_tokens, output_tokens, cache_read_tokens, cost_usd::text,
 		coalesce(price_ref, ''), estimated, cost_flagged, coalesce(estimate, '{}'::jsonb)
 		FROM spend_entries WHERE org_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`, e.org).Scan(
-		&s.InputTokens, &s.OutputTokens, &s.CacheReadTokens, &s.CostUsd, &s.GatewayCostUsd, &s.PriceRef, &s.Estimated, &s.CostFlagged, &s.Estimate)).To(Succeed())
+		&s.InputTokens, &s.OutputTokens, &s.CacheReadTokens, &s.CostUsd, &s.PriceRef, &s.Estimated, &s.CostFlagged, &s.Estimate)).To(Succeed())
 	return s
 }
 
@@ -82,8 +82,8 @@ var _ = Describe("Cost truth", func() {
 	It("recomputes the cost from raw usage and the dated default price, in disjoint buckets", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		e.model(ctx, "openrouter", flash)
-		// 500k input and 500k cache reads (the record's buckets are disjoint), 1k output. The gateway agrees.
-		_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 500_000, 1000, 500_000, "0.127")})
+		// 500k input and 500k cache reads (the record's buckets are disjoint), 1k output.
+		_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 500_000, 1000, 500_000)})
 		Expect(err).NotTo(HaveOccurred())
 		s := e.lastEntry(ctx)
 		// 500k * 0.20 + 500k * 0.05 + 1k * 2, per million.
@@ -109,7 +109,7 @@ var _ = Describe("Cost truth", func() {
 		}
 
 		By("600k output tokens and 400k reasoning (disjoint buckets): all billed at the output rate, none twice")
-		u := e.usage(time.Now(), flash, 1_000_000, 600_000, 0, "")
+		u := e.usage(time.Now(), flash, 1_000_000, 600_000, 0)
 		u.ReasoningTokens = 400_000
 		_, err := ing.Ingest(ctx, []ledger.Entry{u})
 		Expect(err).NotTo(HaveOccurred())
@@ -121,7 +121,7 @@ var _ = Describe("Cost truth", func() {
 		Expect(s.CostFlagged).To(BeFalse())
 
 		By("a provider that does not split thinking out (Anthropic Messages) bills it as the output it is")
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 1_000_000, 0, "")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 1_000_000, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ledger.FormatUSD(e.lastEntry(ctx).CostUsd)).To(Equal("2.20"))
 		Expect(reasoning()).To(BeZero())
@@ -144,7 +144,7 @@ var _ = Describe("Cost truth", func() {
 			ValidFrom: time.Now().Add(-time.Hour),
 		})
 		Expect(err).NotTo(HaveOccurred())
-		u = e.usage(time.Now(), flash, 1_000_000, 600_000, 0, "")
+		u = e.usage(time.Now(), flash, 1_000_000, 600_000, 0)
 		u.ReasoningTokens = 400_000
 		_, err = ing.Ingest(ctx, []ledger.Entry{u})
 		Expect(err).NotTo(HaveOccurred())
@@ -174,13 +174,13 @@ var _ = Describe("Cost truth", func() {
 		}
 
 		By("a Messages record without the split: unknown, and its thinking is billed inside the output")
-		_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), frontier, 1000, 1000, 0, "")})
+		_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), frontier, 1000, 1000, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(known()).To(HaveValue(BeFalse()))
 		Expect(e.lastEntry(ctx).OutputTokens).To(Equal(int64(1000)))
 
 		By("a chat-completions record that reports 0 reasoning tokens: known, 0 is a figure")
-		u := e.usage(time.Now(), flash, 1000, 1000, 0, "")
+		u := e.usage(time.Now(), flash, 1000, 1000, 0)
 		u.ReasoningKnown = true
 		_, err = ing.Ingest(ctx, []ledger.Entry{u})
 		Expect(err).NotTo(HaveOccurred())
@@ -188,7 +188,7 @@ var _ = Describe("Cost truth", func() {
 		Expect(report()).To(Equal(map[string]bool{flash: true, frontier: false}))
 
 		By("an entry written before reasoning_known existed reads as reported when its split is above 0")
-		u = e.usage(time.Now(), frontier, 1000, 1000, 0, "")
+		u = e.usage(time.Now(), frontier, 1000, 1000, 0)
 		u.ReasoningTokens, u.ReasoningKnown = 300, true
 		_, err = ing.Ingest(ctx, []ledger.Entry{u})
 		Expect(err).NotTo(HaveOccurred())
@@ -197,24 +197,21 @@ var _ = Describe("Cost truth", func() {
 		Expect(report()).To(Equal(map[string]bool{flash: true, frontier: true}))
 	})
 
-	It("charges its own cost and flags the entry when the gateway differs by more than 1%", func(ctx SpecContext) {
+	// Koinon's price is the only cost (ADR 0132, the item for ADR 0056 decision 5, #1668): no other
+	// figure in a record stands in for a missing price.
+	It("records a model without a Koinon price unpriced, at no cost and with no price ref", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
-		e.model(ctx, "openrouter", flash)
-		_, err := ing.Ingest(ctx, []ledger.Entry{
-			e.usage(time.Now(), flash, 1_000_000, 0, 0, "0.201"), // 0.20 vs 0.201: 0.5%
-			e.usage(time.Now(), flash, 1_000_000, 0, 0, "0.30"),  // 50%
-		})
+		u := e.usage(time.Now(), "acme/unpriced", 1_000_000, 1000, 0)
+		_, err := ing.Ingest(ctx, []ledger.Entry{u})
 		Expect(err).NotTo(HaveOccurred())
 		s := e.lastEntry(ctx)
-		Expect(s.CostFlagged).To(BeTrue())
-		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.20"))
-		Expect(ledger.FormatUSD(s.GatewayCostUsd)).To(Equal("0.30"))
-		flagged, err := q.ListFlaggedPrices(ctx, store.ListFlaggedPricesParams{OrgID: e.org, Since: pgtype.Timestamptz{Time: time.Now().Add(-time.Hour), Valid: true}})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(flagged).To(HaveLen(1))
-		Expect(flagged[0].Flagged).To(Equal(int64(1)))
-		Expect(flagged[0].GatewayDiff).To(Equal(int64(1)), "the reason is counted")
-		Expect(flagged[0].UsageMissing + flagged[0].PriceError + flagged[0].MaxOutputCapped).To(BeZero())
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.00"))
+		Expect(s.PriceRef).To(BeEmpty())
+		// Not flagged today; issue #1755 changes that.
+		Expect(s.CostFlagged).To(BeFalse())
+		var priced bool
+		Expect(db.QueryRow(ctx, `SELECT priced FROM spend_entries WHERE org_id = $1 AND request_id = $2`, e.org, u.RequestID).Scan(&priced)).To(Succeed())
+		Expect(priced).To(BeFalse())
 	})
 
 	It("lets an org override win and records its version", func(ctx SpecContext) {
@@ -230,14 +227,14 @@ var _ = Describe("Cost truth", func() {
 			ValidFrom: time.Now().Add(-time.Hour),
 		})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0, "")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		s := e.lastEntry(ctx)
 		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("1.00"))
 		Expect(s.PriceRef).To(Equal("org#" + o.ID))
 
 		// Requests before the override's valid_from keep the default price.
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-2*time.Hour), flash, 1_000_000, 0, 0, "")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-2*time.Hour), flash, 1_000_000, 0, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ledger.FormatUSD(e.lastEntry(ctx).CostUsd)).To(Equal("0.20"))
 
@@ -258,7 +255,7 @@ var _ = Describe("Cost truth", func() {
 			ValidFrom: time.Now().Add(-time.Hour),
 		})
 		Expect(err).NotTo(HaveOccurred())
-		u := e.usage(time.Now(), frontier, 0, 0, 0, "") // 1M tokens, all cache write
+		u := e.usage(time.Now(), frontier, 0, 0, 0) // 1M tokens, all cache write
 		u.CacheWriteTokens = 1_000_000
 		_, err = ing.Ingest(ctx, []ledger.Entry{u})
 		Expect(err).NotTo(HaveOccurred())
@@ -301,7 +298,7 @@ var _ = Describe("Cost truth", func() {
 		e.model(ctx, "openrouter", flash)
 		var batch []ledger.Entry
 		for i := 0; i < prices.MinCalibrationSamples; i++ {
-			u := e.usage(time.Now(), flash, 1000, 10, 0, "")
+			u := e.usage(time.Now(), flash, 1000, 10, 0)
 			u.RequestBytes = 1000 // 1 token per byte: far denser than the static 3.0 bytes per token
 			batch = append(batch, u)
 		}
@@ -329,8 +326,8 @@ var _ = Describe("An unusable stored price", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		res, err := ing.Ingest(ctx, []ledger.Entry{
-			bad.usage(time.Now(), flash, 1000, 10, 0, "0.5"),
-			good.usage(time.Now(), flash, 1_000_000, 0, 0, ""),
+			bad.usage(time.Now(), flash, 1000, 10, 0),
+			good.usage(time.Now(), flash, 1_000_000, 0, 0),
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Recorded).To(Equal(2))
@@ -338,12 +335,12 @@ var _ = Describe("An unusable stored price", func() {
 		Expect(b.CostFlagged).To(BeTrue())
 		Expect(b.PriceRef).To(BeEmpty())
 		Expect(string(b.Estimate)).To(ContainSubstring("price_error"))
-		Expect(ledger.FormatUSD(b.CostUsd)).To(Equal("0.50"), "the gateway's cost stands in")
+		Expect(ledger.FormatUSD(b.CostUsd)).To(Equal("0.00"), "no other cost stands in for Koinon's")
 		Expect(ledger.FormatUSD(good.lastEntry(ctx).CostUsd)).To(Equal("0.20"))
 
 		_, err = db.Exec(ctx, `INSERT INTO price_overrides (org_id, name, entry, valid_from, created_by) VALUES ($1, 'broken', '{"id":"broken"}', now() - interval '1 hour', 'test')`, good.org)
 		Expect(err).NotTo(HaveOccurred())
-		res, err = ing.Ingest(ctx, []ledger.Entry{good.usage(time.Now(), flash, 1000, 10, 0, "")})
+		res, err = ing.Ingest(ctx, []ledger.Entry{good.usage(time.Now(), flash, 1000, 10, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Recorded).To(Equal(1))
 		Expect(good.lastEntry(ctx).CostFlagged).To(BeTrue())
@@ -356,7 +353,7 @@ var _ = Describe("An unusable stored price", func() {
 		_, err := db.Exec(ctx, `INSERT INTO price_overrides (org_id, name, entry, valid_from, created_by) VALUES ($1, 'dear', '{"provider":"openrouter","match":{"glob":"acme/*"},"validFrom":"2020-01-01","prices":{"input":"999999","output":"1"},"tokenizer":"bytes","ratio":"3.0","maxOutput":10}', now() - interval '1 hour', 'test')`, e.org)
 		Expect(err).NotTo(HaveOccurred())
 
-		huge := e.usage(time.Now(), flash, 9_000_000_000_000_000, 0, 0, "")
+		huge := e.usage(time.Now(), flash, 9_000_000_000_000_000, 0, 0)
 		res, err := ing.Ingest(ctx, []ledger.Entry{huge})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Recorded).To(Equal(1))
@@ -373,7 +370,7 @@ var _ = Describe("An unusable stored price", func() {
 		_, err := db.Exec(ctx, `INSERT INTO price_overrides (org_id, name, entry, valid_from, created_by) VALUES ($1, 'toohigh', '{"provider":"openrouter","match":{"glob":"acme/*"},"validFrom":"2020-01-01","prices":{"input":"1000000","output":"1"},"tokenizer":"bytes","ratio":"3.0","maxOutput":10}', now() - interval '1 hour', 'test')`, e.org)
 		Expect(err).NotTo(HaveOccurred())
 
-		r := e.usage(time.Now(), flash, 1000, 10, 0, "")
+		r := e.usage(time.Now(), flash, 1000, 10, 0)
 		_, err = ing.Ingest(ctx, []ledger.Entry{r})
 		Expect(err).NotTo(HaveOccurred())
 		b := e.lastEntry(ctx)
@@ -393,7 +390,7 @@ var _ = Describe("An unusable stored price", func() {
 				MaxTokens: 9_000_000_000_000, RequestBytes: 100, ResponseBytes: -1, Time: time.Now(),
 			})
 		}
-		batch = append(batch, other.usage(time.Now(), flash, 1_000_000, 0, 0, ""))
+		batch = append(batch, other.usage(time.Now(), flash, 1_000_000, 0, 0))
 		res, err := ing.Ingest(ctx, batch)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Recorded).To(Equal(6))
@@ -755,7 +752,7 @@ var _ = Describe("Budgets", func() {
 
 		// 0.20 per entry: 20%, 40%, 60%, 80%.
 		for i := 0; i < 4; i++ {
-			_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0, "")})
+			_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0)})
 			Expect(err).NotTo(HaveOccurred())
 		}
 		Expect(e.run(ctx, r.ID).State).To(Equal(store.RunStateRunning))
@@ -764,7 +761,7 @@ var _ = Describe("Budgets", func() {
 		Expect(ns).To(HaveLen(1))
 		Expect(ns[0].Kind).To(Equal(budget.KindWarning))
 
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0, "")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		run := e.run(ctx, r.ID)
 		Expect(run.State).To(Equal(store.RunStateCanceled))
@@ -774,7 +771,7 @@ var _ = Describe("Budgets", func() {
 		Expect(ns).To(HaveLen(2))
 
 		// More spend in the same window does not alert again.
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0, "")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		ns, _ = q.ListNotifications(ctx, store.ListNotificationsParams{OrgID: e.org, UserID: e.user, MaxRows: 10})
 		Expect(ns).To(HaveLen(2))
@@ -808,7 +805,7 @@ var _ = Describe("Budgets", func() {
 		Expect(svc.SetPlatformCeiling(ctx, e.org, audit.User(e.user), e.user, ptr(money.MustParse("4")))).To(Succeed())
 		Expect(svc.SetOrgCap(ctx, e.org, audit.User(e.user), ptr(money.MustParse("5")))).NotTo(Succeed(), "the cap cannot exceed the ceiling")
 
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(now, flash, 5_000_000, 0, 0, "")}) // 1.00
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(now, flash, 5_000_000, 0, 0)}) // 1.00
 		Expect(err).NotTo(HaveOccurred())
 		l, _ = ledger.AgentLimit(ctx, q, e.agent, now)
 		Expect(l.Amount).To(Equal(money.MustParse("2")), "min(5-1, 3-1, 4-1)")
@@ -827,7 +824,7 @@ var _ = Describe("Budgets", func() {
 		Expect(budget.New(db).SetPlatformCeiling(ctx, e.org, audit.User(e.user), e.user, ptr(money.MustParse("0.20")))).To(Succeed())
 		t := e.task(ctx)
 		r := e.startRun(ctx, t, time.Now().Add(-time.Minute))
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0, "")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(e.run(ctx, r.ID).OutcomeReason.String).To(HavePrefix("platform ceiling reached"))
 		var kinds []string

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"regexp"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -20,8 +19,8 @@ import (
 	"github.com/stateracloud/koinon/pricing"
 )
 
-// FlagThreshold is the relative difference between Koinon's cost and the gateway's above which
-// the price entry is flagged (1%).
+// FlagThreshold is the relative difference between Koinon's cost and the provider's billed cost
+// above which a settled entry is flagged (1%).
 var FlagThreshold = big.NewRat(1, 100)
 
 // priced is what the ledger records for one request.
@@ -34,7 +33,6 @@ type priced struct {
 	reasoning                  int64
 	reasoningKnown             bool
 	cost                       money.USD
-	gatewayCost                pgtype.Text
 	ref                        pgtype.Text
 	priced, estimated, flagged bool
 	estimate                   []byte
@@ -84,7 +82,7 @@ func waivesRejected(m prices.Model) bool {
 }
 
 // price computes the request's cost from its usage (estimated when missing) and the price valid
-// at its time, and compares it with the gateway's.
+// at its time. Koinon's price is the only cost: a request without one is recorded unpriced.
 func (in *Ingester) price(ctx context.Context, q *store.Queries, org pgtype.UUID, e Entry) (priced, error) {
 	p := priced{
 		input: e.InputTokens, output: e.OutputTokens,
@@ -97,25 +95,13 @@ func (in *Ingester) price(ctx context.Context, q *store.Queries, org pgtype.UUID
 	if e.ResponseBytes >= 0 {
 		p.respBytes = pgtype.Int8{Int64: e.ResponseBytes, Valid: true}
 	}
-	var gw money.USD
-	if e.CostUSD != "" {
-		g, err := gatewayCost(e.CostUSD)
-		if err != nil {
-			// A cost that does not fit is not a reason to lose the request.
-			in.log().Warn("spend ledger: unusable gateway cost", "request", e.RequestID, "err", err)
-		} else {
-			gw = g
-			p.gatewayCost = pgtype.Text{String: g.Numeric(), Valid: true}
-		}
-	}
-
 	qt, err := in.Prices.Find(ctx, q, org, e.Model, e.Time)
 	p.model = qt.Model
 	if err != nil {
 		err = withRequest(e.RequestID, err)
 	} else {
 		var out priced
-		out, err = in.priceWith(ctx, q, org, e, p, qt, gw)
+		out, err = in.priceWith(ctx, q, org, e, p, qt)
 		if err == nil {
 			return out, nil
 		}
@@ -126,25 +112,20 @@ func (in *Ingester) price(ctx context.Context, q *store.Queries, org pgtype.UUID
 	}
 	if reason == prices.ReasonUnusablePrice {
 		// A stored price that cannot be used (or overflows) must not stop the batch or return
-		// 503: record the request unpriced and flagged with the error. The gateway's cost, if
-		// any, stands in.
+		// 503: record the request unpriced and flagged with the error.
 		in.log().Error("spend ledger: request not priced", "agent", e.Agent.String(), "model", e.Model, "request", e.RequestID, "err", err)
-		p.flagged, p.priced, p.ref = true, p.gatewayCost.Valid, pgtype.Text{}
-		if p.gatewayCost.Valid {
-			p.cost = gw
-		}
+		p.flagged, p.priced, p.ref = true, false, pgtype.Text{}
 		p.estimate, _ = json.Marshal(map[string]any{"price_error": err.Error()})
 		return p, nil
 	}
-	// No Koinon price: the gateway's cost stands in, flagged by having no price version.
+	// No Koinon price: the request is recorded unpriced, at no cost and with no price version.
+	// koinon-gateway serves only priced models, so only a price or model that changed between the
+	// request and its ingest gets here. Such a request is not flagged and counts against no budget: issue #1755.
 	in.log().Warn("spend ledger: request for a model without a price", "agent", e.Agent.String(), "model", e.Model, "request", e.RequestID)
-	if e.CostUSD != "" {
-		p.cost, p.priced = gw, true
-	}
 	return p, nil
 }
 
-func (in *Ingester) priceWith(ctx context.Context, q *store.Queries, org pgtype.UUID, e Entry, p priced, qt prices.Quote, gw money.USD) (priced, error) {
+func (in *Ingester) priceWith(ctx context.Context, q *store.Queries, org pgtype.UUID, e Entry, p priced, qt prices.Quote) (priced, error) {
 	res := qt.Resolution
 	p.ref = pgtype.Text{String: res.Ref, Valid: true}
 	p.priced = true
@@ -267,15 +248,8 @@ func (in *Ingester) priceWith(ctx context.Context, q *store.Queries, org pgtype.
 	if err != nil {
 		return p, withRequest(e.RequestID, err)
 	}
-	cost := charged.Cost
-	p.cost = cost
-	p.reserve = p.reserve.SubFloor(cost)
-	// Cost truth: our cost counts. A real (not estimated) request whose cost the gateway also
-	// logged is compared with it.
-	if !p.estimated && p.gatewayCost.Valid && differs(cost, gw) {
-		p.flagged = true
-		meta["gateway_diff"] = map[string]any{"cost_usd": cost.String(), "gateway_cost_usd": gw.String()}
-	}
+	p.cost = charged.Cost
+	p.reserve = p.reserve.SubFloor(p.cost)
 	raw, err := json.Marshal(meta)
 	if err != nil {
 		return p, err
@@ -292,29 +266,16 @@ func withRequest(requestID string, err error) error {
 	return fmt.Errorf("price request %s: %w", requestID, err)
 }
 
-// differs reports |cost - gateway| > 1% of the gateway's cost (any difference when it is 0).
-func differs(cost, gateway money.USD) bool {
-	d := int64(cost - gateway)
+// differs reports |cost - billed| > 1% of the billed cost (any difference when it is 0).
+func differs(cost, billed money.USD) bool {
+	d := int64(cost - billed)
 	if d < 0 {
 		d = -d
 	}
-	if gateway == 0 {
+	if billed == 0 {
 		return d != 0
 	}
 	diff := new(big.Rat).SetInt64(d)
-	limit := new(big.Rat).Mul(FlagThreshold, new(big.Rat).SetInt64(int64(gateway)))
+	limit := new(big.Rat).Mul(FlagThreshold, new(big.Rat).SetInt64(int64(billed)))
 	return diff.Cmp(limit) > 0
 }
-
-// gatewayCost converts the gateway's decimal total (up to 18 fraction digits) to money, rounding
-// half up at the twelfth digit.
-func gatewayCost(s string) (money.USD, error) {
-	r, ok := new(big.Rat).SetString(s)
-	if !ok || !decimalRE.MatchString(s) {
-		return 0, fmt.Errorf("ledger: invalid gateway cost %q", s)
-	}
-	return money.FromRat(r)
-}
-
-// decimalRE is a plain non-negative decimal (up to 10 integer and 18 fractional digits).
-var decimalRE = regexp.MustCompile(`^[0-9]{1,10}(\.[0-9]{1,18})?$`)

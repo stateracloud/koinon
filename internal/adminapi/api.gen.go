@@ -895,8 +895,11 @@ type FetchTrustedHost struct {
 // FlaggedPrice defines model for FlaggedPrice.
 type FlaggedPrice struct {
 	// CostUsd What Koinon computed (counts for limits and reports).
-	CostUsd        string    `json:"costUsd"`
-	GatewayCostUsd string    `json:"gatewayCostUsd"`
+	CostUsd string `json:"costUsd"`
+
+	// GatewayCostUsd Deprecated and never returned. The ledger keeps no gateway cost, as koinon-gateway sends none; costUsd is the only cost.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	GatewayCostUsd *string   `json:"gatewayCostUsd,omitempty"`
 	LastSeen       time.Time `json:"lastSeen"`
 	Model          string    `json:"model"`
 	PriceRef       string    `json:"priceRef"`
@@ -1701,19 +1704,22 @@ type SpendLine struct {
 	// EstimatedUsd Cost of requests whose usage was estimated. Counts toward limits.
 	EstimatedUsd string `json:"estimatedUsd"`
 
-	// FlaggedRequests Requests flagged for review (cost differs from the gateway's by more than 1%, usage missing, or an unusable price).
+	// FlaggedRequests Requests flagged for review (usage missing or partial, an unusable price, or a provider bill that differs from Koinon's price by more than 1%).
 	FlaggedRequests int64 `json:"flaggedRequests"`
 
-	// GatewayComparedUsd Koinon's cost of the same requests, to compare with gatewayUsd.
-	GatewayComparedUsd string `json:"gatewayComparedUsd"`
+	// GatewayComparedUsd Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	GatewayComparedUsd *string `json:"gatewayComparedUsd,omitempty"`
 
-	// GatewayRequests Requests the gateway priced itself.
-	GatewayRequests int64 `json:"gatewayRequests"`
+	// GatewayRequests Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	GatewayRequests *int64 `json:"gatewayRequests,omitempty"`
 
-	// GatewayUsd The gateway's own cost of those requests.
-	GatewayUsd  string `json:"gatewayUsd"`
-	InputTokens int64  `json:"inputTokens"`
-	Model       string `json:"model"`
+	// GatewayUsd Deprecated and never returned: the ledger keeps no gateway cost, as koinon-gateway sends none.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	GatewayUsd  *string `json:"gatewayUsd,omitempty"`
+	InputTokens int64   `json:"inputTokens"`
+	Model       string  `json:"model"`
 
 	// OutputTokens Output tokens, reasoning (thinking) tokens included.
 	OutputTokens int64 `json:"outputTokens"`
@@ -2119,7 +2125,7 @@ type ServerInterface interface {
 	// GetDefaultPriceChanges What changed in the default price list between two versions (after an upgrade).
 	// (GET /prices/defaults/changes)
 	GetDefaultPriceChanges(w http.ResponseWriter, r *http.Request, params GetDefaultPriceChangesParams)
-	// ListFlaggedPrices Price entries whose recomputed cost differs from the gateway's by more than 1%.
+	// ListFlaggedPrices Price entries with requests that Koinon flagged for review.
 	// (GET /prices/flagged)
 	ListFlaggedPrices(w http.ResponseWriter, r *http.Request, params ListFlaggedPricesParams)
 	// RetirePrice End a named price now. Its versions stay for the ledger entries that cite them.
@@ -6266,7 +6272,7 @@ type StrictServerInterface interface {
 	// GetDefaultPriceChanges What changed in the default price list between two versions (after an upgrade).
 	// (GET /prices/defaults/changes)
 	GetDefaultPriceChanges(ctx context.Context, request GetDefaultPriceChangesRequestObject) (GetDefaultPriceChangesResponseObject, error)
-	// ListFlaggedPrices Price entries whose recomputed cost differs from the gateway's by more than 1%.
+	// ListFlaggedPrices Price entries with requests that Koinon flagged for review.
 	// (GET /prices/flagged)
 	ListFlaggedPrices(ctx context.Context, request ListFlaggedPricesRequestObject) (ListFlaggedPricesResponseObject, error)
 	// RetirePrice End a named price now. Its versions stay for the ledger entries that cite them.

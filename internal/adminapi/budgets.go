@@ -187,7 +187,7 @@ func (s *Server) ListFlaggedPrices(ctx context.Context, req ListFlaggedPricesReq
 	for _, f := range list {
 		out.Flagged = append(out.Flagged, FlaggedPrice{
 			PriceRef: f.PriceRef, Model: f.Model, Requests: f.Requests, LastSeen: f.LastSeen,
-			CostUsd: ledgerUSD(f.CostUSD), GatewayCostUsd: ledgerUSD(f.GatewayCostUSD),
+			CostUsd: ledgerUSD(f.CostUSD),
 		})
 	}
 	return out, nil
@@ -228,8 +228,7 @@ func (s *Server) GetSpendReport(ctx context.Context, req GetSpendReportRequestOb
 		out.Models = append(out.Models, SpendLine{
 			Model: r.Model, Requests: r.Requests, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, ReasoningTokens: reasoning,
 			ReportedUsd: ledgerUSD(r.ReportedUsd), EstimatedUsd: ledgerUSD(r.EstimatedUsd), EstimatedRequests: r.EstimatedRequests,
-			EstimatedOutputTokens: r.EstimatedOutputTokens, GatewayRequests: r.GatewayRequests,
-			GatewayUsd: ledgerUSD(r.GatewayUsd), GatewayComparedUsd: ledgerUSD(r.GatewayComparedUsd), FlaggedRequests: r.FlaggedRequests,
+			EstimatedOutputTokens: r.EstimatedOutputTokens, FlaggedRequests: r.FlaggedRequests,
 			ProvisionalRequests: r.ProvisionalRequests, ReservedUsd: ledgerUSD(r.ReservedUsd),
 		})
 	}

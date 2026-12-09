@@ -34,11 +34,11 @@ var _ = Describe("Ingester", func() {
 		e.finishRun(ctx, first.ID, t0.Add(10*time.Minute))
 		second := e.startRun(ctx, e.task(ctx), t0.Add(20*time.Minute))
 
-		before := e.entry(t0.Add(-time.Minute), "0.001", 1, 1)                 // no run yet
-		during := e.entry(t0.Add(5*time.Minute), "0.002", 10, 20)              // first run
-		grace := e.entry(t0.Add(10*time.Minute+30*time.Second), "0.003", 1, 1) // just after it finished
-		idle := e.entry(t0.Add(15*time.Minute), "0.004", 1, 1)                 // between runs
-		later := e.entry(t0.Add(25*time.Minute), "0.005", 100, 200)            // second run
+		before := e.entry(t0.Add(-time.Minute), "0.001")                 // no run yet
+		during := e.entry(t0.Add(5*time.Minute), "0.002")                // first run
+		grace := e.entry(t0.Add(10*time.Minute+30*time.Second), "0.003") // just after it finished
+		idle := e.entry(t0.Add(15*time.Minute), "0.004")                 // between runs
+		later := e.tokens(t0.Add(25*time.Minute), 100, 200)              // second run
 
 		res, err := ing.Ingest(ctx, []ledger.Entry{before, during, grace, idle, later})
 		Expect(err).NotTo(HaveOccurred())
@@ -67,7 +67,7 @@ var _ = Describe("Ingester", func() {
 	It("records a replayed export once and charges its tokens once", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		r := e.startRun(ctx, e.task(ctx), time.Now().Add(-time.Minute))
-		batch := []ledger.Entry{e.entry(time.Now(), "0.01", 100, 50), e.entry(time.Now(), "0.02", 200, 100)}
+		batch := []ledger.Entry{e.tokens(time.Now(), 100, 50), e.tokens(time.Now(), 200, 100)}
 
 		res, err := ing.Ingest(ctx, batch)
 		Expect(err).NotTo(HaveOccurred())
@@ -100,13 +100,13 @@ var _ = Describe("Ingester", func() {
 				got = append(got, n.Payload)
 			}
 		}
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.03", 1, 1)})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.03")})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(drain()).NotTo(ContainElement(e.org.String()), "below the limit")
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.025", 1, 1)})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.025")})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(drain()).To(ContainElement(fmt.Sprint(e.org)), "the request that reaches the limit")
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.01", 1, 1)})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.01")})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(drain()).NotTo(ContainElement(fmt.Sprint(e.org)), "requests past the limit do not wake it again")
 	})
@@ -117,7 +117,7 @@ var _ = Describe("Ingester", func() {
 		Expect(err).NotTo(HaveOccurred())
 		r := e.startRun(ctx, e.task(ctx), time.Now().Add(-time.Minute))
 		// The agent's daily limit ($0.05) is spent first, then the org cap ($1.00) is crossed.
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.06", 1, 1)})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.06")})
 		Expect(err).NotTo(HaveOccurred())
 		conn, err := db.Acquire(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -125,7 +125,7 @@ var _ = Describe("Ingester", func() {
 		defer func() { _, _ = conn.Exec(context.Background(), `UNLISTEN *`) }()
 		_, err = conn.Exec(ctx, `LISTEN koinon_reconcile`)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.95", 1, 1)})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.95")})
 		Expect(err).NotTo(HaveOccurred())
 		wctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
@@ -138,7 +138,7 @@ var _ = Describe("Ingester", func() {
 
 	Describe("the org's system key (the provider echo check)", func() {
 		sysEntry := func(e *env, t time.Time, cost string) ledger.Entry {
-			x := e.entry(t, cost, 1, 1)
+			x := e.entry(t, cost)
 			x.Agent = gateway.AgentRef{Org: e.slug, Name: gateway.ModelCheckAgentName}
 			x.KeyID = "k-system"
 			return x
@@ -191,7 +191,7 @@ var _ = Describe("Ingester", func() {
 		})
 
 		It("leaves an entry of an org that does not exist unattributed", func(ctx SpecContext) {
-			x := ledger.Entry{RequestID: uniq("req"), KeyID: "k", Agent: gateway.AgentRef{Org: "no-such-org", Name: gateway.ModelCheckAgentName}, Model: "m", InputTokens: 1, OutputTokens: 1, CostUSD: "0.01", Time: time.Now()}
+			x := ledger.Entry{RequestID: uniq("req"), KeyID: "k", Agent: gateway.AgentRef{Org: "no-such-org", Name: gateway.ModelCheckAgentName}, Model: "m", InputTokens: 1, OutputTokens: 1, Time: time.Now()}
 			res, err := ing.Ingest(ctx, []ledger.Entry{x})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.Unattributed).To(Equal(1))
@@ -203,12 +203,12 @@ var _ = Describe("Ingester", func() {
 		t := e.task(ctx)
 		r := e.startRun(ctx, t, time.Now().Add(-time.Minute))
 		// Yesterday's spend is another window.
-		yesterday := e.entry(time.Now().Add(-ledger.Window), "1.00", 1, 1)
-		_, err := ing.Ingest(ctx, []ledger.Entry{yesterday, e.entry(time.Now(), "0.03", 1, 1)})
+		yesterday := e.entry(time.Now().Add(-ledger.Window), "1.00")
+		_, err := ing.Ingest(ctx, []ledger.Entry{yesterday, e.entry(time.Now(), "0.03")})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(e.run(ctx, r.ID).State).To(Equal(store.RunStateRunning))
 
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.025", 1, 1)})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.025")})
 		Expect(err).NotTo(HaveOccurred())
 		run := e.run(ctx, r.ID)
 		Expect(run.State).To(Equal(store.RunStateCanceled))
@@ -247,7 +247,7 @@ var _ = Describe("Ingester", func() {
 		}
 		Expect(claim()).To(MatchError(pgx.ErrNoRows), "one run per agent: the second task waits")
 
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.03", 1, 1), e.entry(time.Now(), "0.025", 1, 1)})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.03"), e.entry(time.Now(), "0.025")})
 		Expect(err).NotTo(HaveOccurred())
 		for _, id := range []pgtype.UUID{first.ID, second.ID} {
 			run := e.run(ctx, id)
@@ -258,7 +258,7 @@ var _ = Describe("Ingester", func() {
 		Expect(claim()).To(MatchError(pgx.ErrNoRows), "nothing starts on the spent budget")
 
 		By("the response that was in flight is still recorded, and is the whole overshoot")
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.02", 1, 1)})
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.02")})
 		Expect(err).NotTo(HaveOccurred())
 		l, err := ledger.AgentLimit(ctx, q, e.agent, time.Now())
 		Expect(err).NotTo(HaveOccurred())
@@ -270,11 +270,11 @@ var _ = Describe("Ingester", func() {
 
 	It("counts entries of unknown orgs and agents as unattributed", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
-		unknownAgent := e.entry(time.Now(), "0.01", 1, 1)
+		unknownAgent := e.entry(time.Now(), "0.01")
 		unknownAgent.Agent.Name = "019a0000-0000-7000-8000-00000000ffff"
-		unknownOrg := e.entry(time.Now(), "0.01", 1, 1)
+		unknownOrg := e.entry(time.Now(), "0.01")
 		unknownOrg.Agent = gateway.AgentRef{Org: "no-such-org", Name: e.agent.ID.String()}
-		res, err := ing.Ingest(ctx, []ledger.Entry{unknownAgent, unknownOrg, e.entry(time.Now(), "0.01", 1, 1)})
+		res, err := ing.Ingest(ctx, []ledger.Entry{unknownAgent, unknownOrg, e.entry(time.Now(), "0.01")})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res).To(Equal(ledger.Result{Recorded: 1, Unattributed: 2}))
 	})
@@ -293,9 +293,9 @@ var _ = Describe("Totals", func() {
 		other := e.task(ctx)
 
 		_, err := ing.Ingest(ctx, []ledger.Entry{
-			e.entry(t0.Add(time.Minute), "0.0001", 10, 20),
-			e.entry(t0.Add(2*time.Minute), "0.0002", 30, 40),
-			e.entry(t0.Add(21*time.Minute), "1.5", 100, 200),
+			e.tokens(t0.Add(time.Minute), 10, 20),        // 0.00003
+			e.tokens(t0.Add(2*time.Minute), 30, 40),      // 0.00007
+			e.tokens(t0.Add(21*time.Minute), 1000, 1000), // 0.002
 		})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -309,15 +309,15 @@ var _ = Describe("Totals", func() {
 		Expect(byRun[r1.ID].Requests).To(Equal(int64(2)))
 		Expect(byRun[r1.ID].InputTokens).To(Equal(int64(40)))
 		Expect(byRun[r1.ID].OutputTokens).To(Equal(int64(60)))
-		Expect(ledger.FormatUSD(byRun[r1.ID].CostUsd)).To(Equal("0.0003"))
-		Expect(ledger.FormatUSD(byRun[r2.ID].CostUsd)).To(Equal("1.50"))
+		Expect(ledger.FormatUSD(byRun[r1.ID].CostUsd)).To(Equal("0.0001"))
+		Expect(ledger.FormatUSD(byRun[r2.ID].CostUsd)).To(Equal("0.002"))
 
 		tasks, err := q.SumTaskCosts(ctx, store.SumTaskCostsParams{OrgID: e.org, TaskIds: []pgtype.UUID{t.ID, other.ID}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tasks).To(HaveLen(1), "a task without spend has no row")
 		Expect(tasks[0].TaskID).To(Equal(t.ID))
 		Expect(tasks[0].Requests).To(Equal(int64(3)))
-		Expect(ledger.FormatUSD(tasks[0].CostUsd)).To(Equal("1.5003"))
+		Expect(ledger.FormatUSD(tasks[0].CostUsd)).To(Equal("0.0021"))
 		Expect(tasks[0].Priced).To(BeTrue())
 	})
 })
@@ -333,8 +333,8 @@ var _ = Describe("AgentLimit", func() {
 		Expect(l.Amount).To(Equal(money.MustParse("10")))
 
 		_, err = ing.Ingest(ctx, []ledger.Entry{
-			e.entry(now.Add(-ledger.Window), "5", 1, 1), // the previous window
-			e.entry(now, "2.25", 1, 1),
+			e.entry(now.Add(-ledger.Window), "5"), // the previous window
+			e.entry(now, "2.25"),
 		})
 		Expect(err).NotTo(HaveOccurred())
 		net, err := ledger.AgentLimit(ctx, q, e.agent, now)

@@ -1285,7 +1285,7 @@ buckets of a request; org prices win over the default list. Admins and owners.
 | GetPlatformPriceVersion | `koinon.budget.v1alpha1.GetPlatformPriceVersionRequest` | `koinon.budget.v1alpha1.GetPlatformPriceVersionResponse` | - | GetPlatformPriceVersion returns one version with its entries and their provenance. |
 | GetPriceProposal | `koinon.budget.v1alpha1.GetPriceProposalRequest` | `koinon.budget.v1alpha1.GetPriceProposalResponse` | - | GetPriceProposal returns one proposal. |
 | GetPriceRefreshSettings | `koinon.budget.v1alpha1.GetPriceRefreshSettingsRequest` | `koinon.budget.v1alpha1.GetPriceRefreshSettingsResponse` | - | GetPriceRefreshSettings reads the scheduled refresh setting koinon-api runs with. The setting is Helm-owned: there is no write. |
-| ListFlaggedPrices | `koinon.budget.v1alpha1.ListFlaggedPricesRequest` | `koinon.budget.v1alpha1.ListFlaggedPricesResponse` | - | ListFlaggedPrices returns price entries whose recomputed cost differs from the gateway's by more than 1%. |
+| ListFlaggedPrices | `koinon.budget.v1alpha1.ListFlaggedPricesRequest` | `koinon.budget.v1alpha1.ListFlaggedPricesResponse` | - | ListFlaggedPrices returns the price entries with requests that Koinon flagged, with how often and why. |
 | ListPlatformPriceVersions | `koinon.budget.v1alpha1.ListPlatformPriceVersionsRequest` | `koinon.budget.v1alpha1.ListPlatformPriceVersionsResponse` | - | ListPlatformPriceVersions lists the versions of the platform list, newest first, without entries. |
 | ListPriceProposals | `koinon.budget.v1alpha1.ListPriceProposalsRequest` | `koinon.budget.v1alpha1.ListPriceProposalsResponse` | - | ListPriceProposals lists proposals, newest first. Empty state or class mean all. |
 | ListPriceSourceFetches | `koinon.budget.v1alpha1.ListPriceSourceFetchesRequest` | `koinon.budget.v1alpha1.ListPriceSourceFetchesResponse` | - | ListPriceSourceFetches returns the fetch log, newest first. |
@@ -1434,9 +1434,9 @@ No fields.
 | requests | 3 | `int64` | singular |  |  |
 | last_seen | 4 | `google.protobuf.Timestamp` | singular |  |  |
 | cost_usd | 5 | `string` | singular |  |  |
-| gateway_cost_usd | 6 | `string` | singular |  |  |
-| gateway_diff | 7 | `int64` | singular |  | Requests per reason; one request can have several. gateway_diff: Koinon's cost differs from the gateway's by more than 1%. usage_missing: the provider reported no usage, so the request was estimated. max_output_capped: an estimated output was capped at the price's max_output. price_error: the stored price could not be used. |
-| usage_missing | 8 | `int64` | singular |  |  |
+| gateway_cost_usd | 6 | `string` | singular |  | Deprecated. Never set: the ledger keeps no gateway cost, as koinon-gateway sends none (#1668). Koinon's cost (cost_usd) is the only cost. |
+| gateway_diff | 7 | `int64` | singular |  | Deprecated. Never set: with no gateway cost, there is no gateway difference (#1668). |
+| usage_missing | 8 | `int64` | singular |  | Requests per reason; one request can have several. usage_missing: the provider reported no usage, so the request was estimated. max_output_capped: an estimated output was capped at the price's max_output. price_error: the stored price could not be used. |
 | max_output_capped | 9 | `int64` | singular |  |  |
 | price_error | 10 | `int64` | singular |  |  |
 

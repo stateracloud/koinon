@@ -674,8 +674,8 @@ func (s *Server) ListFlaggedPrices(ctx context.Context, req *budgetv1alpha1.List
 	for _, f := range list {
 		res.Flagged = append(res.Flagged, &budgetv1alpha1.FlaggedPrice{
 			PriceRef: f.PriceRef, Model: f.Model, Requests: f.Requests, LastSeen: timestamppb.New(f.LastSeen),
-			CostUsd: ledger.FormatUSD(f.CostUSD), GatewayCostUsd: ledger.FormatUSD(f.GatewayCostUSD),
-			GatewayDiff: f.GatewayDiff, UsageMissing: f.UsageMissing, MaxOutputCapped: f.MaxOutputCapped, PriceError: f.PriceError,
+			CostUsd:      ledger.FormatUSD(f.CostUSD),
+			UsageMissing: f.UsageMissing, MaxOutputCapped: f.MaxOutputCapped, PriceError: f.PriceError,
 		})
 	}
 	return res, nil

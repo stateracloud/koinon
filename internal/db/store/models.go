@@ -3175,7 +3175,6 @@ type SpendEntry struct {
 	CacheReadTokens  int64
 	CacheWriteTokens int64
 	ReasoningTokens  int64
-	GatewayCostUsd   pgtype.Numeric
 	PriceRef         pgtype.Text
 	Estimated        bool
 	Estimate         []byte

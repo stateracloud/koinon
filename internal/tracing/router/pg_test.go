@@ -104,8 +104,8 @@ var _ = Describe("Postgres", Ordered, func() {
 		base := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
 		insert := func(req, modelName string, at time.Time, cost string, priced, provisional bool) {
 			_, err := pool.Exec(ctx, `INSERT INTO spend_entries (org_id, agent_id, run_id, task_id, request_id, key_id, model, input_tokens, output_tokens,
-				cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, gateway_cost_usd, priced, provisional, occurred_at)
-				VALUES ($1, $2, $3, $4, $5, 'key', $6, 100, 20, 60, 10, 5, $7::numeric, $7::numeric, $8, $9, $10)`,
+				cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, priced, provisional, occurred_at)
+				VALUES ($1, $2, $3, $4, $5, 'key', $6, 100, 20, 60, 10, 5, $7::numeric, $8, $9, $10)`,
 				org, agent, run, task, req, modelName, cost, priced, provisional, at)
 			Expect(err).NotTo(HaveOccurred())
 		}

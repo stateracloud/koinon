@@ -872,8 +872,7 @@ type Querier interface {
 	// Records one request of an agent (principal 'agent', agent_id set) or of a system key of the org
 	// (principal 'system', no agent and no run: the provider echo check). Returns no row when the request id is already
 	// recorded, so a replayed export is not charged twice. cost_usd is Koinon's
-	// own computation from the raw usage and the dated price; gateway_cost_usd is
-	// what the gateway logged (NULL when it could not price the request). reserve_usd is NULL (zero)
+	// own computation from the raw usage and the dated price, the only cost. reserve_usd is NULL (zero)
 	// for every entry that is not provisional, so a caller that holds nothing passes nothing.
 	// provider_id is the provider that served the request, when Koinon knows its model; the daily cost
 	// reconciliation sums a provider's entries by it. reasoning_known says whether reasoning_tokens is
@@ -1072,10 +1071,9 @@ type Querier interface {
 	// The external actors that the events of a task name, by ID (ADR 0130): what a task read shows
 	// beside each of their messages. The rows hold no name and no profile data.
 	ListExternalActors(ctx context.Context, arg ListExternalActorsParams) ([]ExternalActor, error)
-	// Price entries with requests Koinon flagged since @since, with how often, why and by how
-	// much: the recomputed cost differs from the gateway's by more than 1% (gateway_diff), the
-	// provider reported no usage (usage_missing), an estimated output was capped at the entry's
-	// max_output, or the price could not be used (price_error).
+	// Price entries with requests Koinon flagged since @since, with how often, why and their
+	// cost: the provider reported no usage (usage_missing), an estimated output was capped at the
+	// entry's max_output, or the price could not be used (price_error).
 	ListFlaggedPrices(ctx context.Context, arg ListFlaggedPricesParams) ([]ListFlaggedPricesRow, error)
 	// The newest fault list of each of the given copies for @half (rows with an empty list included).
 	ListGatewayStateFaults(ctx context.Context, arg ListGatewayStateFaultsParams) ([]ListGatewayStateFaultsRow, error)

@@ -5319,7 +5319,7 @@
             },
             {
               "name": "ListFlaggedPrices",
-              "description": "ListFlaggedPrices returns price entries whose recomputed cost differs from the gateway's\nby more than 1%.",
+              "description": "ListFlaggedPrices returns the price entries with requests that Koinon flagged, with how\noften and why.",
               "requestType": "koinon.budget.v1alpha1.ListFlaggedPricesRequest",
               "responseType": "koinon.budget.v1alpha1.ListFlaggedPricesResponse",
               "clientStreaming": false,
@@ -5998,8 +5998,8 @@
               "type": "string",
               "label": "singular",
               "oneof": "",
-              "deprecated": false,
-              "description": ""
+              "deprecated": true,
+              "description": "Never set: the ledger keeps no gateway cost, as koinon-gateway sends none\n(#1668). Koinon's cost (cost_usd) is the only cost."
             },
             {
               "name": "gateway_diff",
@@ -6007,8 +6007,8 @@
               "type": "int64",
               "label": "singular",
               "oneof": "",
-              "deprecated": false,
-              "description": "Requests per reason; one request can have several. gateway_diff: Koinon's cost differs\nfrom the gateway's by more than 1%. usage_missing: the provider reported no usage, so the\nrequest was estimated. max_output_capped: an estimated output was capped at the price's\nmax_output. price_error: the stored price could not be used."
+              "deprecated": true,
+              "description": "Never set: with no gateway cost, there is no gateway difference (#1668)."
             },
             {
               "name": "usage_missing",
@@ -6017,7 +6017,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": ""
+              "description": "Requests per reason; one request can have several. usage_missing: the provider reported no\nusage, so the request was estimated. max_output_capped: an estimated output was capped at the\nprice's max_output. price_error: the stored price could not be used."
             },
             {
               "name": "max_output_capped",

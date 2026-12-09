@@ -329,12 +329,6 @@
           "value": {
             "doubleValue": 0.25
           }
-        },
-        {
-          "key": "koinon.gateway_cost_usd",
-          "value": {
-            "doubleValue": 0.25
-          }
         }
       ],
       "endTimeUnixNano": "1793361602000000000",
@@ -463,12 +457,6 @@
         },
         {
           "key": "koinon.cost_usd",
-          "value": {
-            "doubleValue": 0.125
-          }
-        },
-        {
-          "key": "koinon.gateway_cost_usd",
           "value": {
             "doubleValue": 0.125
           }
