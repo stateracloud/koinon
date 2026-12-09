@@ -37,7 +37,10 @@ CREATE TABLE run_gateway_keys (
 CREATE UNIQUE INDEX run_gateway_keys_live ON run_gateway_keys (org_id, run_id) WHERE revoked_at IS NULL;
 CREATE INDEX run_gateway_keys_agent_live ON run_gateway_keys (org_id, agent_id) WHERE revoked_at IS NULL;
 
-ALTER TABLE gateway_agent_forge ADD COLUMN run_id uuid;
+-- A run is never deleted on its own today; should one be, the row keeps its revision and names no run, so
+-- the run's wait goes on until the next pass writes the row again.
+ALTER TABLE gateway_agent_forge ADD COLUMN run_id uuid,
+    ADD FOREIGN KEY (org_id, run_id) REFERENCES runs (org_id, id) ON DELETE SET NULL (run_id);
 
 -- +goose Down
 
