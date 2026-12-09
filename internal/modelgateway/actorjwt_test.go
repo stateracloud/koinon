@@ -11,6 +11,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
@@ -191,6 +193,7 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		s       *sink
 		actors  *boundActors
 		cfg     gateway.ModelConfig
+		met     *modelgateway.Metrics
 		release chan struct{}
 		arrived chan struct{}
 	)
@@ -233,7 +236,8 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		DeferCleanup(up.Close)
 		s = &sink{}
 		actors = &boundActors{actor: actortoken.Actor{Org: "acme", Agent: "helper"}}
-		gw = modelgateway.New(modelgateway.Options{Sink: s.put, Actors: actors})
+		met = modelgateway.NewMetrics(prometheus.NewRegistry())
+		gw = modelgateway.New(modelgateway.Options{Sink: s.put, Actors: actors, Metrics: met})
 		mux := http.NewServeMux()
 		for _, p := range gateway.RoutePaths() {
 			mux.Handle(p, gw.Handler())
@@ -282,6 +286,7 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 			_ = resp.Body.Close()
 		}
 		Eventually(runs).Should(Equal(map[string]string{a.ID: runA, b.ID: runB}))
+		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("run"))).To(Equal(2.0))
 	})
 
 	It("serves an actor bound to no run on the agent's own key, with no run in the record", func(ctx SpecContext) {
@@ -295,11 +300,14 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		Eventually(runs).Should(Equal(map[string]string{agentKey.ID: ""}))
+		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("agent"))).To(Equal(1.0))
+		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("run_key_missing"))).To(BeZero())
 	})
 
 	// The fallback of an actor bound to a run whose key the State does not hold: the request is served on
-	// the agent's key and its record names no run, so the ledger matches it by time.
-	It("serves an actor bound to a run without a key in the State on the agent's key, with no run in the record", func(ctx SpecContext) {
+	// the agent's key and its record names no run, so the ledger matches it by time. The counter makes the
+	// fallback visible.
+	It("serves an actor bound to a run without a key in the State on the agent's key, with no run in the record, and counts it", func(ctx SpecContext) {
 		close(release)
 		agentKey := runKey("")
 		cfg.Keys, cfg.RunKeys = []gateway.Key{agentKey}, []gateway.Key{runKey(runB)}
@@ -311,5 +319,7 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		Eventually(runs).Should(Equal(map[string]string{agentKey.ID: ""}))
+		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("run_key_missing"))).To(Equal(1.0))
+		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("run"))).To(BeZero())
 	})
 })
