@@ -29,3 +29,19 @@ describe('SetupGuideSteps collapse (#1594)', () => {
     expect(screen.queryByText(/checks passed/)).not.toBeInTheDocument()
   })
 })
+
+describe('SetupGuideSteps warnings (#1787)', () => {
+  const warning = create(CheckResultSchema, { check: 'gateway', ok: true, warning: true, message: 'Koinon could not test the host through koinon-gateway.' })
+
+  it('folds the steps but says that a passed check has a warning', () => {
+    render(<SetupGuideSteps steps={steps} results={[result('a', 'app', true), warning]} collapseWhenPassed />)
+    expect(screen.getByText('All 2 checks passed, one with a warning')).toBeInTheDocument()
+  })
+
+  it('shows a warning at its step as a warning, not as a pass', () => {
+    render(<SetupGuideSteps steps={steps} results={[create(CheckResultSchema, { check: 'w', step: 'key', ok: true, warning: true, message: 'look at this' })]} />)
+    const item = screen.getByRole('list', { name: 'Checks for Add the key' }).querySelector('li')
+    expect(item).toHaveTextContent('Warning: look at this (w)')
+    expect(item).toHaveAttribute('data-warning', 'true')
+  })
+})

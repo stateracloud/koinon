@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { CircleCheck, CircleX, ExternalLink } from 'lucide-react'
+import { CircleCheck, CircleX, ExternalLink, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { GuideText } from '@/components/guide-text'
 import type { CheckResult } from '@/gen/koinon/connection/v1alpha1/connection_pb'
+import { checkVerdict } from '@/lib/check-result'
 import type { GuideStep } from '@/lib/connector'
 
 export type SetupGuideStepsProps = {
@@ -20,11 +21,13 @@ export type SetupGuideStepsProps = {
 export function SetupGuideSteps({ steps, renderFields, results = [], collapseWhenPassed = false }: SetupGuideStepsProps) {
   const list = <StepList steps={steps} renderFields={renderFields} results={results} />
   if (collapseWhenPassed && results.length > 0 && results.every((r) => r.ok)) {
+    const warnings = results.filter((r) => r.warning).length
+    const passed = results.length === 1 ? 'The check passed' : `All ${results.length} checks passed`
     return (
       <details className="bg-card rounded-lg border p-4">
         <summary className="flex cursor-pointer items-center gap-2 font-medium">
-          <CircleCheck aria-hidden className="size-4 text-success" />
-          {results.length === 1 ? 'The check passed' : `All ${results.length} checks passed`}
+          {warnings > 0 ? <TriangleAlert aria-hidden className="size-4 text-warning" /> : <CircleCheck aria-hidden className="size-4 text-success" />}
+          {warnings === 0 ? passed : `${passed}, ${warnings === 1 ? 'one' : warnings} with a warning`}
         </summary>
         <div className="mt-3">{list}</div>
       </details>
@@ -73,13 +76,7 @@ function StepList({ steps, renderFields, results }: { steps: readonly GuideStep[
             {stepResults.length > 0 && (
               <ul className="grid gap-1 text-sm" aria-label={`Checks for ${s.title}`}>
                 {stepResults.map((r) => (
-                  <li key={r.check} className="flex items-start gap-2" data-ok={r.ok}>
-                    {r.ok ? <CircleCheck aria-hidden className="mt-0.5 size-4 text-success" /> : <CircleX aria-hidden className="text-destructive mt-0.5 size-4" />}
-                    <span>
-                      <span className="font-medium">{r.ok ? 'Passed' : 'Failed'}</span>
-                      {r.message && `: ${r.message}`} <span className="text-muted-foreground font-mono text-xs">({r.check})</span>
-                    </span>
-                  </li>
+                  <CheckResultItem key={r.check} result={r} />
                 ))}
               </ul>
             )}
@@ -87,5 +84,21 @@ function StepList({ steps, renderFields, results }: { steps: readonly GuideStep[
         )
       })}
     </ol>
+  )
+}
+
+/** CheckResultItem is one check result in a list, with an icon and its verdict. */
+export function CheckResultItem({ result: r }: { result: CheckResult }) {
+  const verdict = checkVerdict(r)
+  return (
+    <li className="flex items-start gap-2" data-ok={r.ok} data-warning={r.warning}>
+      {verdict === 'Passed' && <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />}
+      {verdict === 'Warning' && <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />}
+      {verdict === 'Failed' && <CircleX aria-hidden className="text-destructive mt-0.5 size-4 shrink-0" />}
+      <span>
+        <span className="font-medium">{verdict}</span>
+        {r.message && `: ${r.message}`} <span className="text-muted-foreground font-mono text-xs">({r.check})</span>
+      </span>
+    </li>
   )
 }
