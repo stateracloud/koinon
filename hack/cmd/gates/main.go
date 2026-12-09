@@ -5,6 +5,8 @@
 //
 //	gates go-test [--list | --goflags | PKG...]
 //	gates go-test-host <guard> [ARG...]
+//	gates preflight [--base REF] [--only LIST] [--list] [--no-reuse] [-v] | --stop
+//	gates gate-reuse logdir | fingerprint <job|gate|tree> <name> <merge-base>
 //
 // go-test: the Go test run of CI (`make test-go`, the `go-test` job of ci.yml), the Go form of
 // hack/go-test.sh with its host guards (hack/go-test-host.sh). Same arguments, environment, report
@@ -17,7 +19,15 @@
 // slept-between FROM TO, acquire-slot: takes a slot, then frees it). There is no release-slot: a CLI
 // call is a new process and owns no slot; the Go spec "does not free a slot it does not own" checks it.
 //
-// The tool runs from the repository root, as the script does (`cd "$(dirname "$0")/.."`): a package
+// preflight: the gates that a change can affect, before a push; the Go form of hack/preflight.sh and
+// hack/gate-reuse-lib.sh (#1688). Same arguments, environment, log and pid files, --stop, verdict-reuse
+// files and exit codes: 0 ok, 1 a gate failed, 3 a gate was incomplete, 2 a usage error. preflight.go
+// and reuse.go hold the rules. It runs in any git repository, from its top level.
+//
+// gate-reuse: the reuse functions on their own, for hack/preflight-stop-test.sh, which compares the
+// fingerprints of both forms (logdir; fingerprint KIND NAME MERGE-BASE).
+//
+// go-test and go-test-host run from the repository root, as the script does (`cd "$(dirname "$0")/.."`): a package
 // or REPORT_DIR argument is relative to the root, not to the caller's directory.
 //
 // Usage errors exit 2.
@@ -41,13 +51,22 @@ func main() {
 }
 
 func usage(w io.Writer) int {
-	_, _ = fmt.Fprintln(w, "usage: gates go-test [--list | --goflags | PKG...]\n       gates go-test-host <guard> [ARG...]")
+	_, _ = fmt.Fprintln(w, "usage: gates go-test [--list | --goflags | PKG...]\n       gates go-test-host <guard> [ARG...]\n"+
+		"       gates preflight [--base REF] [--only LIST] [--list] [--no-reuse] [-v] | --stop\n"+
+		"       gates gate-reuse logdir | fingerprint <job|gate|tree> <name> <merge-base>")
 	return 2
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return usage(stderr)
+	}
+	// These work in any git repository (the test fixtures are not the Koinon module).
+	switch args[0] {
+	case "preflight":
+		return preflightMain(args[1:], stdout, stderr)
+	case "gate-reuse":
+		return gateReuse(args[1:], stdout, stderr)
 	}
 	root, err := findRoot()
 	if err != nil {

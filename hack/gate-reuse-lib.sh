@@ -4,7 +4,9 @@
 # Verdict reuse of the local gates (#990). A green verdict is stored under the worktree's preflight
 # log directory with a fingerprint of the gate's inputs; the next run of the same gate with the same
 # fingerprint reports it from the store instead of running it again. Sourced by hack/preflight.sh
-# and hack/lane-gates.sh (after hack/paths-lib.sh; run inside the repository root).
+# and hack/lane-gates.sh (after hack/paths-lib.sh; run inside the repository root). Its Go form is
+# hack/cmd/gates/reuse.go (#1688), which `go tool gates preflight` uses; a change here goes there too,
+# and hack/preflight-stop-test.sh checks that both give the same fingerprint.
 #
 # A job or gate that runs Go code (and the `tree` kind) uses the tree kind: git's own snapshot of the
 # whole working tree. The inputs of any other gate are what its rule in hack/paths.rules says can affect it (the CI job rule
@@ -92,7 +94,8 @@ gate_fingerprint() { # <job|gate|tree> <name> <merge-base>
 		echo "$kind $name mb=$3"
 		# The scripts job also checks the commits (subject, identity): a new commit is a new input.
 		[[ $2 == scripts ]] && git rev-parse HEAD
-		git hash-object hack/preflight.sh hack/lane-gates.sh hack/paths-lib.sh hack/gate-reuse-lib.sh hack/paths.rules hack/versions.env hack/ci-changes.sh 2>/dev/null
+		# The same list as reuseSources of hack/cmd/gates/reuse.go: both forms give the same fingerprint (#1688).
+		git hash-object hack/preflight.sh hack/lane-gates.sh hack/paths-lib.sh hack/gate-reuse-lib.sh hack/paths.rules hack/versions.env hack/ci-changes.sh hack/cmd/gates/preflight.go hack/cmd/gates/reuse.go 2>/dev/null
 		printf '%s' "$sel"
 	} | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1
 }

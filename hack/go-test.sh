@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The bash form of the Go test run. `make test-go` and the `go-test` job of CI run the Go form, `go tool
-# gates go-test` (hack/cmd/gates, ADR 0118, #1687); hack/preflight.sh and hack/lane-gates.sh still run this
-# script until #1688 and #1689, and #1690 deletes it. A change here goes into hack/cmd/gates too:
+# gates go-test` (hack/cmd/gates, ADR 0118, #1687), and so does `go tool gates preflight` (#1688); only the
+# bash form hack/preflight.sh still runs this script, and #1690 deletes it. A change here goes into hack/cmd/gates too:
 # hack/go-test-test.sh and hack/go-test-host-test.sh fail when the two forms differ.
 # The suites listed in PARALLEL_SUITES run with Ginkgo's
 # parallel mode (-p, one OS process per core), every other package with plain `go test` (old issue 222).

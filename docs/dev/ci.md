@@ -12,7 +12,7 @@ describes how the jobs work today. `hack/ci-rules-check.sh` (job `scripts`) chec
 
 `go tool gates go-test` (`hack/cmd/gates`) is what `make test`, `make test-go` and the `go-test` job run. It is the Go
 form of `hack/go-test.sh` (ADR 0118, group port #1687): same arguments (`--list`, packages), environment, report
-files and exit codes. `hack/preflight.sh` and `hack/lane-gates.sh` still run the bash form until #1688 and #1689;
+files and exit codes. `go tool gates preflight` runs it for the `go` gate (#1688), so `hack/lane-gates.sh` does too;
 `hack/go-test-test.sh` and `hack/go-test-host-test.sh` run their checks against both forms and fail when they
 differ; #1690 deletes the bash form. `go tool`, not `go run`: the exit code 3 must reach the caller. The run: the
 agentd, api, durable, checkpoint and compat suites under
@@ -65,8 +65,8 @@ the same session and no `TESTCONTAINERS_RYUK_DISABLED`; a Go spec checks that pg
 A Mac that sleeps in the middle of a run stalls Docker and its port forwards, and every suite that
 shares the run's Postgres times out together (2026-11-11: 64 of 125 suites, 10186 s). The host guards
 guard against that: `hack/cmd/gates/host.go` in the Go form (`make test`), the functions of
-`hack/go-test-host.sh` in the bash form (sourced by `hack/go-test.sh`, so `hack/preflight.sh` and
-`hack/lane-gates.sh` get them). `hack/go-test-host-test.sh` tests each guard of both forms offline with
+`hack/go-test-host.sh` in the bash form (sourced by `hack/go-test.sh`, so the bash form `hack/preflight.sh`
+gets them). `hack/go-test-host-test.sh` tests each guard of both forms offline with
 stubs for `uname`, `pmset`, `docker` and `caffeinate` (the Go form through `gates go-test-host <guard>`).
 
 - **Keep awake.** On macOS the run holds `caffeinate -i -s -w <pid of the run>`: it ends with the run, with no timer to
@@ -448,7 +448,7 @@ migrate Job lacked) passed every package test and failed only in a full install.
 ## The local gate command
 
 `hack/lane-gates.sh [<base>]` (base defaults to `origin/main`) runs the gates your change touches and
-blocks until it has a verdict: the gates of `hack/preflight.sh` that the diff selects, plus the heavy
+blocks until it has a verdict: the gates of `go tool gates preflight` that the diff selects, plus the heavy
 CI jobs `hack/ci-changes.sh` (the bash form of `changes ci`) turns on for it (`chartsmoke`, `harnesses`, `escape`, each from its
 `lane` line in `hack/paths.rules`; the e2e is not part of it, see [testing layers](#testing-layers)). It needs Docker for the container gates and nothing
 else: no test cluster, no external-run status. It prints one line per gate,
@@ -476,7 +476,7 @@ its offline self-test (stubbed gates, run by the `scripts` job; escape cases put
 parallel, `LANE_GATES_JOBS` at a time (default 4; `1` is the old one-after-the-other). Its lines come out in plan order
 whatever the finishing order. `tidy` and `generate` rewrite files of the tree while they run (`tidy` puts
 `go.mod` and `go.sum` back, `generate` rewrites the generated code), so they run alone, one after the
-other, when the other gates are done. `hack/preflight.sh` keeps one pid file per gate
+other, when the other gates are done. Preflight keeps one pid file per gate
 (`<log directory>/preflight.<gate>.pid`): a second run of the same gate in a worktree is refused (exit
 2, `already in progress`, reported as `fail`), runs of different gates are not, and `--stop` stops every
 run of the worktree. A gate whose inputs are unchanged since its last green run is not run again
@@ -490,7 +490,7 @@ The `gate` rule only selects the remaining gates and does not list what their ch
 fingerprint the whole tree too (a rerun on an unchanged tree still reuses).
 The `scripts` gate also has `HEAD` in its fingerprint, because it checks commit subjects and identities. Preflight prints `go ok 0s (reused ...)`, lane-gates `verdict=pass reason="reused: ..."`.
 Only a pass is stored; `vuln`, `deps`, `fuzz`, `gitleaks` and `e2e` (time, network or history decide
-them) never reuse. `hack/preflight.sh --no-reuse` or `KOINON_GATE_REUSE=0` runs everything, and CI (`CI` is set)
+them) never reuse. `go tool gates preflight --no-reuse` or `KOINON_GATE_REUSE=0` runs everything, and CI (`CI` is set)
 always does. A stubbed lane-gates run (a test hook is set) neither reuses nor records. The `scripts`
 gate also reuses per line: after a fix, only the lines whose inputs changed run again.
 
@@ -744,7 +744,7 @@ for every run, so never filter on it. `pr-wait.sh` (and `pr-merge.sh`, which cal
 (#218, via `hack/lib/pr-verdict.sh`, "One verdict per workflow run"): no time window, and until the ready run
 has checks it prints `waiting for the ready run`. A re-run replays the original event: re-running a
 `ci (draft)` run after the PR is ready is a draft run again, and `pr-wait.sh` ignores it; to re-run, use the
-`ci` run of `ready_for_review` (or push). Get WIP feedback from `hack/preflight.sh`, not CI. Mark the PR
+`ci` run of `ready_for_review` (or push). Get WIP feedback from `go tool gates preflight`, not CI. Mark the PR
 ready (`gh pr ready`) before you wait on it with `hack/pr-wait.sh`. The merge queue
 re-runs every required check on its own commit.
 

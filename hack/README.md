@@ -3,7 +3,7 @@
 # hack/
 
 Scripts for building and checking Koinon. Most of them are for everyone: the gates `make`,
-`hack/preflight.sh` and CI run (lint, tests, chart checks, migrations, ADRs). They need nothing beyond
+`go tool gates preflight` (hack/cmd/gates) and CI run (lint, tests, chart checks, migrations, ADRs). They need nothing beyond
 a checkout and the tools in CONTRIBUTING.md.
 
 ## Maintainer scripts

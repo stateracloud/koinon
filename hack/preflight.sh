@@ -4,6 +4,10 @@
 # Runs the repo gates that your change can affect, before you push. The gates are the ones CI and
 # AGENTS.md name; this picks them from the changed files so nobody runs them by hand one by one.
 #
+# The bash form. Its callers run the Go form, `go tool gates preflight` (hack/cmd/gates, ADR 0118,
+# #1688); a later issue deletes this script. A change here goes into hack/cmd/gates/preflight.go too:
+# hack/preflight-test.sh and hack/preflight-stop-test.sh run against both forms and compare them.
+#
 #   hack/preflight.sh [--base origin/main] [--only g1,g2] [--list] [--no-reuse] [-v]
 #   hack/preflight.sh --stop
 #
@@ -55,7 +59,7 @@ while [[ $# -gt 0 ]]; do
 	-v) verbose=1; shift ;;
 	--no-reuse) noreuse=1; shift ;;
 	--stop) stop=1; shift ;;
-	-h | --help) sed -n 4,32p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h | --help) sed -n 4,36p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) echo "preflight: unknown argument $1 (see --help)" >&2; exit 2 ;;
 	esac
 done
