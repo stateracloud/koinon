@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -74,13 +75,14 @@ type env struct {
 	slug  string
 	user  pgtype.UUID
 	agent store.Agent
-	// unitServed: the org serves the unit model (env.tokens adds it on first use).
-	unitServed bool
+	// unitServed adds the unit model to the org on the first env.tokens call. A sync.Once, as specs call
+	// env.tokens from several goroutines at once.
+	unitServed *sync.Once
 }
 
 // newEnv creates the org and agent. agentID may be empty for a generated ID.
 func newEnv(ctx context.Context, slug, agentID, spendUSD string) *env {
-	e := &env{slug: slug}
+	e := &env{slug: slug, unitServed: &sync.Once{}}
 	// The org needs a manual owner by commit.
 	Expect(pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
@@ -182,14 +184,13 @@ const unit = "acme/unit"
 // tokens is a request by the env's agent at t on the unit model, with the usage reported: in and out
 // tokens, so it costs (in + out) / 1,000,000 USD.
 func (e *env) tokens(t time.Time, in, out int64) ledger.Entry {
-	if !e.unitServed {
-		e.unitServed = true
+	e.unitServed.Do(func() {
 		var pid pgtype.UUID
 		Expect(db.QueryRow(context.Background(), `INSERT INTO providers (org_id, name, type, url) VALUES ($1, $2, 'openai', 'https://example.com/v1') RETURNING id`,
 			e.org, uniq("prov")).Scan(&pid)).To(Succeed())
 		_, err := db.Exec(context.Background(), `INSERT INTO models (org_id, provider_id, name) VALUES ($1, $2, $3)`, e.org, pid, unit)
 		Expect(err).NotTo(HaveOccurred())
-	}
+	})
 	return ledger.Entry{
 		RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Model: unit,
 		InputTokens: in, OutputTokens: out, InputKnown: true, OutputKnown: true,
