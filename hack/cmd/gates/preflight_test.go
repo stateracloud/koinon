@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/testing/gitenv"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
@@ -108,15 +110,16 @@ func fixtureRepo(files map[string]string) string {
 	return dir
 }
 
-var gitEnv = []string{
-	"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
+// gitIdent is the commit identity of the fixture repositories; gitenv.Env leaves it out.
+var gitIdent = []string{
+	"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
 	"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid",
 }
 
+// gitIn runs git in dir with the isolated environment of internal/testing/gitenv (#1427).
 func gitIn(dir string, args ...string) {
-	c := exec.CommandContext(context.Background(), "git", args...)
-	c.Dir = dir
-	c.Env = append(os.Environ(), gitEnv...)
+	c := gitenv.Command(context.Background(), GinkgoT().TempDir(), dir, args...)
+	c.Env = append(c.Env, gitIdent...)
 	out, err := c.CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), "git %v: %s", args, out)
 }
@@ -132,10 +135,11 @@ func rulesFile() string {
 func preflightCmd(dir string, env []string, args ...string) *exec.Cmd {
 	c := exec.CommandContext(context.Background(), os.Args[0], append([]string{"preflight"}, args...)...)
 	c.Dir = dir
-	c.Env = append(append(os.Environ(), gitEnv...), append([]string{
-		"KOINON_GATES_MAIN=1", "PWD=" + dir, "CI=",
-		"HACK_PATHS_RULES=" + rulesFile(), "TMPDIR=" + GinkgoT().TempDir(),
-	}, env...)...)
+	// preflight starts git, so it gets the isolated environment of gitenv too.
+	c.Env = gitenv.Env(GinkgoT().TempDir(), append(append(slices.Clone(gitIdent),
+		"KOINON_GATES_MAIN=1", "PWD="+dir, "CI=",
+		"HACK_PATHS_RULES="+rulesFile(), "TMPDIR="+GinkgoT().TempDir(),
+	), env...)...)
 	return c
 }
 
