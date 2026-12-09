@@ -32,7 +32,7 @@ type Set struct {
 }
 
 // Make makes a CA and a server certificate for hosts (names and IPs) that the CA signs. The server
-// certificate is not a CA: strict clients (rustls, which agentgateway uses) refuse a CA certificate as
+// certificate is not a CA: strict clients (rustls, for example) refuse a CA certificate as
 // a server certificate. commonName names the CA.
 func Make(commonName string, hosts []string) (Set, error) {
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

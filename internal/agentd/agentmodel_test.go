@@ -160,7 +160,7 @@ var _ = Describe("The agent's model setting", func() {
 		e.harness.modelFault = func(ctx context.Context, _ string) error {
 			_, err := db.Exec(ctx, `DELETE FROM models WHERE org_id = $1 AND name = 'fake/agent-pick'`, e.org)
 			Expect(err).NotTo(HaveOccurred())
-			return &sdk.RequestError{Code: -32603, Message: "model not found", Data: map[string]any{"statusCode": 404}}
+			return sdk.NewRequestError(-32603, "model not found", map[string]any{"statusCode": 404})
 		}
 		r := e.enqueue(ctx, e.task(ctx, "hello"))
 		e.pool("agentd-a")
@@ -173,7 +173,7 @@ var _ = Describe("The agent's model setting", func() {
 		serveModel(ctx, e, "fake/agent-pick", true)
 		setModel(ctx, e, "fake/agent-pick")
 		e.harness.modelFault = func(context.Context, string) error {
-			return &sdk.RequestError{Code: -32603, Message: "not found", Data: map[string]any{"statusCode": 404}}
+			return sdk.NewRequestError(-32603, "not found", map[string]any{"statusCode": 404})
 		}
 		r := e.enqueue(ctx, e.task(ctx, "hello"))
 		e.pool("agentd-a")

@@ -99,7 +99,7 @@ var (
 	// recoveryKey is the age identity of the break-glass request, made when the suite starts (#927): the private
 	// half never leaves this process.
 	recoveryKey = func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+		id, err := age.GenerateX25519Identity() //nolint:staticcheck // age v1.4.0 deprecates X25519; move to hybrid recipients in #1724
 		if err != nil {
 			panic(err)
 		}
@@ -215,7 +215,7 @@ func installKoinon(ctx context.Context, s *side, hold bool, cp *drill.Checkpoint
 	must(err, "values overlay")
 	overlayFile := filepath.Join(workDir, in.Release+"-values.yaml")
 	must(os.WriteFile(overlayFile, []byte(overlay), 0o600), "write values")
-	// The kind base file turns koinon-gateway's egress listener on with a CA placeholder (#1487): it gets the CA of
+	// The kind base file holds a CA placeholder for koinon-gateway's egress listener (#1487): it gets the CA of
 	// this run's fake MCP server (made in the first step), as the quickstart gives it the CA of its fakes.
 	base, err := drill.BaseValues(top.Path(repoRoot, top.ValuesFile), mcpTLS.CA)
 	must(err, "base values")
@@ -1396,7 +1396,7 @@ spec:
 		It("reports no sandbox enforcement weaker than enforce for any run", Label("enforcement"), func(ctx SpecContext) {
 			needs("release")
 			// The evidence is read through `koinon-api run-evidence export` in the target's api pod (#926, #955):
-			// the code path the product and the lab use. Only the enforcement field is read, which no scrubber
+			// the code path the product uses. Only the enforcement field is read, which no scrubber
 			// touches. The scrubber is skipped (--no-org-secrets) because the api pod mounts no KEK dir, and the drill
 			// reads only the summary's Enforcement line. The api image is distroless (no shell, no rm), so the
 			// export directory stays in the pod's /tmp until the drill's namespace is torn down.

@@ -157,7 +157,7 @@ func (e restoreEnv) lastCallLogID(ctx context.Context) int64 {
 func (e restoreEnv) callRestoreTool(ctx context.Context, agentID, nonce, keyID string) {
 	GinkgoHelper()
 	since := e.lastCallLogID(ctx)
-	key := agentGatewayKey(ctx, e.kubectl, e.org, agentID)
+	key := agentKey(ctx, e.kubectl, e.org, agentID)
 	path := installMCPPath(ctx, e.kubectl)
 	local := portForward(ctx, e.kubectl, path.service, path.port)
 	client := mcp.NewClient(&mcp.Implementation{Name: "koinon-e2e-restore", Version: "0"}, nil)

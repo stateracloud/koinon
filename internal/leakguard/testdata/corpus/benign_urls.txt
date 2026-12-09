@@ -33,7 +33,7 @@ https://aws.amazon.com/blogs/containers/amazon-eks-extended-support-for-kubernet
 https://www.cncf.io/blog/2026/10/15/kubecon-north-america-recap/
 https://helm.sh/docs/chart_template_guide/function_list/#string-functions
 https://github.com/example-org/example-repo/issues?q=is%3Aissue+is%3Aopen+label%3Abug
-https://agentgateway.dev/docs/standalone/main/mcp/guardrails/about/
+https://modelcontextprotocol.io/specification/2025-06-18/basic/security_best_practices
 https://go.dev/doc/devel/release#go1.27.minor
 https://nvd.nist.gov/vuln/detail/CVE-2026-12345
 https://security.snyk.io/package/npm/axios

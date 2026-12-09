@@ -22,7 +22,7 @@ const scopeName = "koinon-gateway"
 
 // Encode returns the OTLP logs export of records. The receiver (Decode) maps it back to
 // the same records: the encoder adds the cache and reasoning parts to the totals the receiver's
-// attributes carry (agentgateway reports totals), and the receiver subtracts them again, so the
+// attributes carry (the wire carries totals), and the receiver subtracts them again, so the
 // record's buckets stay disjoint end to end.
 func Encode(records []gateway.UsageRecord) *collogspb.ExportLogsServiceRequest {
 	lrs := make([]*logspb.LogRecord, 0, len(records))
@@ -66,10 +66,7 @@ func logRecord(r gateway.UsageRecord) *logspb.LogRecord {
 	if r.ResponseID != "" {
 		attrs = append(attrs, str(LogFieldResponseID, r.ResponseID))
 	}
-	if r.CostUSD != "" {
-		attrs = append(attrs, str(attrCostTotal, r.CostUSD))
-	}
-	// Totals, as agentgateway logs them: the input includes the cache reads and writes, the output
+	// Totals: the input includes the cache reads and writes, the output
 	// includes the reasoning. The receiver takes the parts out again.
 	if r.InputKnown {
 		attrs = append(attrs,

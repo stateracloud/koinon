@@ -133,7 +133,7 @@ example() { # <name> <want jobs> <want e2e exit> <paths...>
 	ge=$(e2e_for "$@")
 	if [[ $got == "$wj" && $ge == "$we" ]]; then ok; else bad "$name: jobs [${got% }] want [${wj% }]; e2e exit $ge want $we"; fi
 }
-example "one hack script" "scripts shell" 1 hack/ship.sh
+example "one hack script" "scripts shell" 1 hack/board.sh
 example "a workflow other than ci.yml" "scripts shell" 1 .github/workflows/secrets.yml
 example "the Go test wrapper" "go scripts shell" 1 hack/go-test.sh
 example "e2e driver script" "go scripts shell" 0 test/e2e/run.sh
@@ -149,7 +149,7 @@ example "documentation" "" 1 docs/design.md
 example "a change detection test" "scripts shell" 1 hack/changes-e2e-test.sh
 example "the Go change detection runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 1 hack/cmd/changes/e2edecide.go
 example "the rules reader runs everything (CI plumbing)" "chart chartsmoke escape harnesses fuzz generate go opencodeplugin scripts shell tidy vuln web" 1 hack/internal/pathrules/pathrules.go
-example "another hack Go tool" "go scripts tidy" 1 hack/cmd/worktidy/decide.go
+example "another hack Go tool" "go scripts tidy" 1 hack/cmd/dashboardmetrics/main.go
 if [[ -s $tmp/differ ]]; then while IFS= read -r l; do bad "$l"; done <"$tmp/differ"; else ok; fi
 
 # The `vuln` rule itself (`everything` turns every job on for go.mod and go.sum, so the changes-level tests

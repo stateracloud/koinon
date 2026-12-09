@@ -143,7 +143,7 @@ func ListTools(ctx context.Context, endpoint, key string) ([]string, error) {
 // Server answers Path in koinon-api, which may read the agents' key Secrets.
 type Server struct {
 	Keys AgentKeys
-	// Gateway is agentgateway's MCP endpoint as koinon-api reaches it.
+	// Gateway is the gateway's MCP endpoint as koinon-api reaches it.
 	Gateway string
 	// List defaults to ListTools; tests replace it.
 	List func(ctx context.Context, endpoint, key string) ([]string, error)

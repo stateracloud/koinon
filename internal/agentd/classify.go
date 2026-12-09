@@ -68,9 +68,8 @@ func classifyPromptError(err error) classified {
 	var re *sdk.RequestError
 	if errors.As(err, &re) {
 		text = re.Message
-		if re.Data != nil {
-			b, _ := json.Marshal(re.Data)
-			text += " " + string(b)
+		if len(re.Data) > 0 && string(re.Data) != "null" { // "data": null was nil before the SDK kept raw JSON
+			text += " " + string(re.Data)
 			status, retryAfter = structured(re.Data)
 		}
 	} else {
@@ -160,9 +159,10 @@ func stopFailure(stop acp.StopReason) *failure {
 }
 
 // structured reads the HTTP status and the Retry-After (seconds) that a harness put in an
-// error's data, directly or under "headers"/"responseHeaders".
-func structured(data any) (status int, retryAfter time.Duration) {
-	m, ok := data.(map[string]any)
+// error's data, directly or under "headers"/"responseHeaders". The SDK keeps data as the
+// harness wrote it, so it is decoded here first.
+func structured(data json.RawMessage) (status int, retryAfter time.Duration) {
+	m, ok := acp.JSONValue(data).(map[string]any)
 	if !ok {
 		return 0, 0
 	}
@@ -211,9 +211,8 @@ func modelNotFound(err error) bool {
 	var re *sdk.RequestError
 	if errors.As(err, &re) {
 		text = re.Message
-		if re.Data != nil {
-			b, _ := json.Marshal(re.Data)
-			text += " " + string(b)
+		if len(re.Data) > 0 && string(re.Data) != "null" { // "data": null was nil before the SDK kept raw JSON
+			text += " " + string(re.Data)
 			status, _ = structured(re.Data)
 		}
 	}

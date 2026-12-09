@@ -73,8 +73,8 @@ func refusalNote(refs []refusal, cwd string) string {
 // noteRefusal remembers a rejected request for the turn in progress.
 func (r *runner) noteRefusal(req acp.PermissionRequest, d decision) {
 	f := refusal{Kind: d.Kind, Outside: d.Outside}
-	if req.ToolCall.Title != nil {
-		f.Title = *req.ToolCall.Title
+	if title, ok := req.ToolCall.Title.Value(); ok {
+		f.Title = title
 	}
 	r.refMu.Lock()
 	defer r.refMu.Unlock()

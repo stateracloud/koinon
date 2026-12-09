@@ -37,9 +37,9 @@ var _ = DescribeTable("the workspace check of permission requests",
 var _ = Describe("the options agentd answers a permission request with", func() {
 	read := acp.ToolKindRead
 	req := func(kind acp.ToolKind, path string, opts ...acp.PermissionOptionKind) acp.PermissionRequest {
-		r := acp.PermissionRequest{ToolCall: sdk.ToolCallUpdate{Kind: &kind}}
+		r := acp.PermissionRequest{ToolCall: sdk.ToolCallUpdate{Kind: sdk.PatchSet(kind)}}
 		if path != "" {
-			r.ToolCall.Locations = []sdk.ToolCallLocation{{Path: path}}
+			r.ToolCall.Locations = sdk.PatchSet([]sdk.ToolCallLocation{{Path: path}})
 		}
 		for i, k := range opts {
 			r.Options = append(r.Options, acp.PermissionOption{OptionId: sdk.PermissionOptionId(fmt.Sprint("o", i)), Kind: k})
@@ -75,7 +75,7 @@ var _ = Describe("the workspace check of permission requests with links", func()
 	read := acp.ToolKindRead
 	req := func(path string) acp.PermissionRequest {
 		return acp.PermissionRequest{
-			ToolCall: sdk.ToolCallUpdate{Kind: &read, Locations: []sdk.ToolCallLocation{{Path: path}}},
+			ToolCall: sdk.ToolCallUpdate{Kind: sdk.PatchSet(read), Locations: sdk.PatchSet([]sdk.ToolCallLocation{{Path: path}})},
 			Options:  []acp.PermissionOption{{OptionId: "yes", Kind: acp.AllowOnce}, {OptionId: "no", Kind: acp.RejectOnce}},
 		}
 	}
@@ -126,7 +126,7 @@ var _ = Describe("the workspace check of permission requests with links", func()
 	It("does not resolve a request without paths, or one rejected already", func() {
 		calls := 0
 		r := func(string, []string) ([]string, error) { calls++; return nil, errors.New("no") }
-		v, _, _ := agentd.Decide(agentd.DefaultPermissions(), acp.PermissionRequest{ToolCall: sdk.ToolCallUpdate{Kind: &read}, Options: req("").Options}, "/sandbox/work", r)
+		v, _, _ := agentd.Decide(agentd.DefaultPermissions(), acp.PermissionRequest{ToolCall: sdk.ToolCallUpdate{Kind: sdk.PatchSet(read)}, Options: req("").Options}, "/sandbox/work", r)
 		Expect(v).To(Equal(agentd.Allow))
 		decide("/etc/passwd", r)
 		Expect(calls).To(BeZero())

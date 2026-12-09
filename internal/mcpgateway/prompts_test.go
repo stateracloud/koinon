@@ -113,4 +113,40 @@ var _ = Describe("the readiness prompt (ADR 0052)", func() {
 		_, err = s.ListTools(ctx, nil)
 		Expect(err).NotTo(HaveOccurred())
 	})
+
+	// A client can reach the gateway through a forwarder that connects on a loopback address but
+	// keeps the client's host name: Docker Desktop's host.docker.internal does that (the harness
+	// suite on macOS, #1720), and so does a proxy in the pod if an operator adds one. The connection
+	// arrives on 127.0.0.1 here and the Host header names another host.
+	It("serves an agent whose request arrives on a loopback address under another host name (#1720)", func(ctx SpecContext) {
+		c := mcp.NewClient(&mcp.Implementation{Name: "koinon-test", Version: "0"}, nil)
+		s, err := c.Connect(ctx, &mcp.StreamableClientTransport{
+			Endpoint: front.URL + "/mcp", DisableStandaloneSSE: true, MaxRetries: -1,
+			HTTPClient: &http.Client{Transport: forwardedHost{key: keyNone.Material, host: "host.docker.internal"}},
+		}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = s.Close() })
+		res, err := s.ListPrompts(ctx, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Prompts).To(HaveExactElements(HaveField("Name", gateway.ReadyPromptExposed)))
+
+		// The key is still the gate: the same request without one is refused.
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, front.URL+"/mcp", http.NoBody)
+		Expect(err).NotTo(HaveOccurred())
+		req.Host = "host.docker.internal"
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		_ = resp.Body.Close()
+		Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
+	})
 })
+
+// forwardedHost sends the agent's key and names host in the Host header, whatever address it dials.
+type forwardedHost struct{ key, host string }
+
+func (f forwardedHost) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Host = f.host
+	r.Header.Set("Authorization", "Bearer "+f.key)
+	return http.DefaultTransport.RoundTrip(r)
+}

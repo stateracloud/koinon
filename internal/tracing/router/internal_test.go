@@ -575,7 +575,7 @@ func TestFlightReleasesWaitersWhenTheLeaderPanics(t *testing.T) {
 		_, err := f.do("k", func() (any, error) { return nil, errors.New("the second caller ran its own read instead of joining") })
 		errs <- err
 	}()
-	// One deadline for the whole spec, far beyond any slow machine: the lab once took more than 2 s.
+	// One deadline for the whole spec, far beyond any slow machine: a slow test node once took more than 2 s.
 	deadline := time.After(time.Minute)
 	for f.waiting("k") != 1 {
 		select {

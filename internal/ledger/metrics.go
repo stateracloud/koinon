@@ -13,11 +13,10 @@ const (
 	RejectInvalidReq    = "invalid_request_id" // missing or over-long request ID
 	RejectMissingKey    = "missing_key"        // no gateway key ID
 	RejectNegativeToken = "negative_tokens"
-	RejectInvalidCost   = "invalid_cost"
 	rejectUnattributed  = "unattributed" // the org or agent does not exist
 )
 
-var rejectReasons = []string{RejectInvalidAgent, RejectInvalidReq, RejectMissingKey, RejectNegativeToken, RejectInvalidCost, rejectUnattributed}
+var rejectReasons = []string{RejectInvalidAgent, RejectInvalidReq, RejectMissingKey, RejectNegativeToken, rejectUnattributed}
 
 // Metrics are the spend ledger's Prometheus metrics, served by koinon-api.
 type Metrics struct {

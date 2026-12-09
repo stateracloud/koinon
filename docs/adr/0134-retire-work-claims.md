@@ -4,19 +4,19 @@ date: 2026-12-03
 area: engineering-process
 tags: [claims, tooling, github, governance]
 relates: ["0105", "0133"]
-amends: ["0082", "0094"]
+amends: ["0082", "0094", "0137"]
 supersedes: ["0104"]
 ---
 # 0134. Retire work claims
 
-- Status: Proposed
+- Status: Proposed; amended 2026-12-07 (below)
 - Date: 2026-12-03
 - Area: engineering-process
 - Tags: claims, tooling, github, governance
 - Supersedes: [0104](0104-work-claims-reduced-to-the-lock.md) (whole)
 - Amends: [0082](0082-work-claims-and-ready-queue.md) decisions 1 to 10, the exit codes and the session lanes
   amendment; [0094](0094-work-claims-on-the-public-repository.md) decisions 1 to 7, with the `claims.yml` row of
-  decision 4
+  decision 4; [0137](0137-outside-contributions.md) decision 3 (the label becomes the board field Agent)
 - Relates to: [0105](0105-merge-queue-route.md), [0133](0133-work-items-and-board-rules.md)
 
 ## Context
@@ -62,6 +62,8 @@ requests are not board items) do not depend on claims, so this ADR does not chan
    GitHub: the board Status In Progress, the assignee, and the open pull requests with `Closes #N`.
    When the coordinating session starts again, it reads that state from GitHub. There is no other
    store.
+   _(Changed 2026-12-07: the pick rule reads the board field Agent=ok, not the label `agent-ok`; see the amendment
+   below.)_
 2. **Claims retire.** The claim refs, `hack/claim.sh`, `.github/workflows/claims.yml` and the `claim`
    check retire. The claim checks in `hack/wt.sh`, `hack/pr-merge.sh` and `hack/cmd/worktidy` retire
    with them. The existing refs stay as history. Nothing writes a new ref. The code goes in later pull
@@ -161,6 +163,30 @@ requests are not board items) do not depend on claims, so this ADR does not chan
 ## Open questions
 
 None.
+
+## Amendment 2026-12-07: the board field Agent replaces the label `agent-ok`
+
+The maintainer decided on 2026-12-07 that agent approval moves from the issue label `agent-ok` to a field of the
+board (project 1 of `stateracloud`). This changes the pick rule of decision 1 only.
+
+1. **The field.** The board has a single-select field `Agent` with two options. `ok`: an agent lane may take the
+   item. `human`: only the maintainer, or a session that the maintainer supervises, works on the item.
+2. **The pick rule.** Decision 1 reads: the coordinating session picks only an item that is Ready, has Agent=`ok`,
+   is in the current milestone, has no open "blocked by" link, has no open pull request with `Closes #N` and has no
+   other assignee, in order of Priority, then age. An item with an empty Agent field or with Agent=`human` is never
+   picked. All other parts of decision 1 stand.
+3. **The label is retired.** Every open issue that had the label `agent-ok` has Agent=`ok`. The label is deleted
+   after this change. Nothing reads it. A reference to `agent-ok` in an accepted ADR is history.
+   0082, 0094 and 0137 each have a marker that points here; 0133 has its own amendment of the same date.
+4. **Outside contributions.** [0137](0137-outside-contributions.md) decision 3 says that the maintainer adds the
+   label to the rewritten issue. It now says that the maintainer sets Agent=`ok` on that issue. The original issue
+   of the outside author never gets Agent=`ok`.
+5. **Reason.** The board is the one place where work is planned, approved and picked. Priority, Status, milestone,
+   blocking and Stage are all on the board. A reader sees the whole state of an item in one view. An approval that
+   is kept outside the board, as a label on the issue, is easy to miss. The board view does not show a label by
+   default. A person can read the board and not see that an item is not approved. A label can change without a
+   board event. A field keeps the approval next to the other facts that the pick rule reads. The rule then reads
+   all of them from one source.
 
 ## Upstream verification
 

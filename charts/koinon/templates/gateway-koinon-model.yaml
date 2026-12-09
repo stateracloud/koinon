@@ -1,7 +1,7 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
 {{- /*
 koinon-gateway serves the model path (ADR 0097, issue #279): the proxy and the usage tap. It is its own
-Deployment and Service next to the MCP gateway (agentgateway is removed, issue #1334). The agents' model calls
+Deployment and Service next to the MCP gateway. The agents' model calls
 come here (issue #1489): the guest holds no gateway key, and this gateway checks the actor JWT that atenet-egress
 adds.
 

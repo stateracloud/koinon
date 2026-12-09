@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package koinonreconciler is the command tree of koinon-reconciler, which renders agents into
-// Substrate actors, gateway routes and agentgateway keys (plan item R2, package
+// Substrate actors, gateway routes and gateway keys (plan item R2, package
 // internal/reconciler).
 //
 // Settings come from the chart's config file (--config, KOINON_CONFIG) and can be overridden
@@ -222,7 +222,7 @@ func serve(ctx context.Context, cfg config) error {
 	if err := catalog.ValidateAllowedHosts(splitHosts(cfg.egressHosts + "," + cfg.allowedHosts)); err != nil {
 		return err
 	}
-	envCeiling, err := agentenv.CeilingFromConfig(cfg.agentEnvAllowed, cfg.agentEnvBlocked, cfg.agentEnvUnrestricted)
+	envCeiling, err := agentenv.CeilingFromConfig(cfg.agentEnvAllowed, cfg.agentEnvBlocked, cfg.agentEnvUnrestricted, false)
 	if err != nil {
 		return err
 	}

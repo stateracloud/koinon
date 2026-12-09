@@ -51,7 +51,7 @@ are in [0046](0046-adr-conventions.md).
 | [0024](0024-roadmap.md) | Release roadmap from v0.1 to v1.0 | Accepted |
 | [0025](0025-testing-strategy.md) | Deterministic, free CI with a continuous sandbox escape suite | Accepted; amended 2026-11-02 (below); the lab as e2e evidence amended by [0105](0105-merge-queue-route.md); amended 2026-11-11 (below: real-model evals are local or own-cluster runs, no nightly eval job, the escape suite's OpenShell cases run on kind); amended 2026-11-26 (below: no `go-test-lab` status, no test result reuse, #682) |
 | [0026](0026-home-lab-and-license.md) | Home lab for real isolation testing; Apache-2.0 with DCO | Accepted; amended 2026-11-02 (below); the lab as merge evidence amended by [0105](0105-merge-queue-route.md); amended 2026-11-26 (below: the sign-off is checked in `quick checks`, #682) |
-| [0027](0027-repo-and-versioning.md) | Monorepo, one version, supply-chain hygiene | Accepted; amended 2026-10-25 (below) |
+| [0027](0027-repo-and-versioning.md) | Monorepo, one version, supply-chain hygiene | Accepted; amended 2026-10-25 (below); the retention sentence of the amendment of 2026-11-05 superseded in part by [0138](0138-ghcr-retention-rule.md) |
 | [0028](0028-name-koinon.md) | Name the project Koinon | Accepted |
 | [0029](0029-run-level-resume.md) | Run-level resume through the harness session | Accepted; amended by [0051](0051-session-home-generations.md) |
 | [0030](0030-run-state-machine.md) | Postgres run state machine with an ownership epoch | Accepted |
@@ -154,8 +154,10 @@ are in [0046](0046-adr-conventions.md).
 | [0129](0129-agent-environment-requests.md) | Agent environment requests and network patterns | Accepted (the maintainer decided on 2026-11-30, issue #616). Amends [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md) and [0120](0120-execution-hardening-defaults.md) section 2, items 1 and 5 |
 | [0130](0130-external-actor-kind.md) | The external actor kind: people without a Koinon account on the task timeline | Accepted (issue #1408; the maintainer accepted it on 2026-11-26) |
 | [0131](0131-sealed-columns-declared-by-owner.md) | Sealed columns are declared by their owner | Proposed (issue #700, 3D-1; the maintainer accepts it) |
-| [0132](0132-remove-agentgateway.md) | Remove agentgateway in v0.1 | Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove agentgateway in v0.1) |
-| [0133](0133-work-items-and-board-rules.md) | Work items and board rules | Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged) |
-| [0134](0134-retire-work-claims.md) | Retire work claims | Proposed |
-| [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md) | GitHub workflow pull requests merge through the queue | Proposed |
+| [0132](0132-remove-previous-gateway-driver.md) | Remove the previous gateway driver in v0.1 | Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove the previous gateway driver in v0.1) |
+| [0133](0133-work-items-and-board-rules.md) | Work items and board rules | Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged); amended 2026-12-07 (below) |
+| [0134](0134-retire-work-claims.md) | Retire work claims | Proposed; amended 2026-12-07 (below) |
+| [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md) | GitHub workflow pull requests merge through the queue | Accepted (procoduck, 2026-12-07) |
 | [0136](0136-url-policy-refuses-non-global-addresses.md) | The URL policy refuses addresses that IANA marks not globally reachable | Proposed |
+| [0137](0137-outside-contributions.md) | Outside contributions | Accepted (procoduck, 2026-12-07); amended by [0134](0134-retire-work-claims.md) (amendment of 2026-12-07) |
+| [0138](0138-ghcr-retention-rule.md) | GHCR retention rule and a cleanup tool for old package versions | Proposed |

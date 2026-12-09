@@ -20,8 +20,8 @@ the remaining workarounds are in ADR 0052 (amendment 2026-10-28). The bundled ru
 | Instructions | `/sandbox/.koinon/AGENTS.md`, named by the `instructions` key of the read-only config, written by koinon-agentd before every harness start from the run's agent version, and checked before every prompt. The entry script refuses to start (exit 64) when it is missing, empty or a symbolic link |
 | Session start | After `session/new` or `session/load`, agentd waits for the command `koinon:github_koinon-ready`, then selects the model with `session/set_config_option` (`configId` `model`, value `<entry>/<model>`: `koinon/<model>` or `koinon-anthropic/<model>`) |
 | Resume mode | `session/load` (replays history). OpenCode also advertises `session/resume`; Koinon does not rely on it |
-| Model endpoint | `--model-base-url` (agentgateway's LLM base, ending in `/v1`; the `koinon` entry posts to `/chat/completions` and `koinon-anthropic` to `/messages`, ADR 0069) and `--model` (the gateway's model name); key from `$OPENAI_API_KEY` |
-| MCP | `--mcp-url` (agentgateway's MCP route), server `koinon` in OpenCode's own config, `Authorization: Bearer <key>`; tools reach the model one by one as `koinon_<tool>` (`codemode: false`) |
+| Model endpoint | `--model-base-url` (koinon-gateway's model base, ending in `/v1`; the `koinon` entry posts to `/chat/completions` and `koinon-anthropic` to `/messages`, ADR 0069) and `--model` (the gateway's model name); key from `$OPENAI_API_KEY` |
+| MCP | `--mcp-url` (koinon-gateway's MCP route), server `koinon` in OpenCode's own config, `Authorization: Bearer <key>`; tools reach the model one by one as `koinon_<tool>` (`codemode: false`) |
 | Project configuration | Off (`OPENCODE_DISABLE_PROJECT_CONFIG=1`): a repository's `opencode.json(c)`, `.opencode/`, `.claude/`, `.agents/` and its top-level `AGENTS.md` have no effect |
 | State | `/sandbox/.local/share/opencode` (sessions in `opencode.db`), `/sandbox/.local/state/opencode` |
 | Home exclude paths | `/sandbox/.cache/opencode`, `/sandbox/.local/share/opencode/log` |
@@ -170,13 +170,13 @@ turn for them (`packages/core/src/mcp/index.ts`: "Initial connections stay async
 has no MCP status notification. It does turn MCP prompts into commands named
 `<server>:<prompt>` (`packages/core/src/plugin/command.ts`) and announces commands with
 `available_commands_update` (`packages/cli/src/acp/sessions.ts`). Koinon's MCP server publishes
-one prompt, `koinon-ready`, which agentgateway admits for every key, so `koinon:github_koinon-ready`
+one prompt, `koinon-ready`, which the gateway admits for every key, so `koinon:github_koinon-ready`
 appears once the server is connected. agentd waits for it (bounded; a timeout fails the run),
 then waits one more second: OpenCode registers the server's tools after a 100 ms debounce
 (`packages/core/src/tool/mcp.ts`), separately from the prompt path.
 
-The announcement says nothing about the tools of the MCP servers the agent may use: agentgateway
-runs `failOpen`, so a server it cannot reach is silently left out of the tool list. Before it starts
+The announcement says nothing about the tools of the MCP servers the agent may use: the gateway
+leaves a server it cannot reach out of the tool list without an error. Before it starts
 the harness, agentd therefore checks the control plane's health record of those servers (unhealthy,
 or failing probes below the threshold; a disabled or removed server only gets the note at session
 start). The reconciler's prober refreshes that record every 60 s, so a server that drops between two
@@ -323,7 +323,7 @@ retries a refusal, as the plugin's own rule: a client error other than 408, 409 
 no access, a malformed request) and anything marked `x-should-retry: false` end after one request. It
 also keeps OpenCode's "no" (a failure that is not retryable, the gateway's `x-should-retry: false`,
 which OpenCode reads before the hook, a fourth timeout) and only shortens the schedule, never
-lengthens it. A refusal the gateway cannot mark, such as the standalone gateway's budget 429 with a
+lengthens it. A refusal that is not marked, such as a provider's 429 with a
 `Retry-After` of hours, ends on the `Retry-After` cap, and koinon-agentd fails the turn as throttled. The directory is outside every config
 root, so nothing loads the plugin without its options. No fork of OpenCode: the hook is its
 public plugin API.
@@ -420,7 +420,7 @@ The global config directory is read-only and holds no plugins, project configura
 (`packages/core/src/config.ts` merges `OPENCODE_CONFIG_CONTENT` after the global config;
 `packages/core/src/config/plugin/source.ts` takes absolute directories). Plugins run inside
 OpenCode with its full privileges (old issue 84): a broken one can keep OpenCode from ever getting
-ready, which agentd's readiness timeout bounds; the sandbox policy and agentgateway, not
+ready, which agentd's readiness timeout bounds; the sandbox policy and koinon-gateway, not
 OpenCode, remain the boundary.
 
 ## Tools in the image
@@ -552,7 +552,7 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   `SET` its own values. `-cmd` is used rather than `-init` because `-init` prints a coloured
   "Loading resources" line to stderr on every start. `/tmp` is deliberately not under `/sandbox`
   (the checkpointed home). What backs `/tmp` in a Kata sandbox, and whether 1 GiB fits, is to be
-  checked on the home lab (RT1).
+  checked on a test cluster (RT1).
 - **Formatters.** `"formatter": false` in the config (`packages/schema/src/config.ts:70`;
   `packages/core/src/config/plugin/formatter.ts:30-31`) and no formatter binary in the image;
   `uv format` would download Ruff.

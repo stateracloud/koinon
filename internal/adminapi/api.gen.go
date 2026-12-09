@@ -996,6 +996,9 @@ type McpServer struct {
 	// Removed The declaring Secret was deleted; the server is disabled.
 	Removed *bool `json:"removed,omitempty"`
 
+	// ShowUnreviewedTools Present and true when agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. Absent while new tools are hidden until an admin reviews them.
+	ShowUnreviewedTools *bool `json:"showUnreviewedTools,omitempty"`
+
 	// Source `secret` entries are declared by a Kubernetes Secret and read-only here.
 	Source        Source             `json:"source"`
 	ToolsSyncedAt *time.Time         `json:"toolsSyncedAt,omitempty"`
@@ -1037,9 +1040,12 @@ type McpServerCreate struct {
 	Kind *McpServerKind `json:"kind,omitempty"`
 
 	// Name A DNS label of at most 24 characters. The gateway target is `<org slug>-<name>`.
-	Name      string                    `json:"name"`
-	Transport *McpServerCreateTransport `json:"transport,omitempty"`
-	Url       string                    `json:"url"`
+	Name string `json:"name"`
+
+	// ShowUnreviewedTools Shows the server's tools that no admin reviewed to agents before the review (ADR 0125 decision 4). Default false, so a new tool is hidden until an admin reviews it.
+	ShowUnreviewedTools *bool                     `json:"showUnreviewedTools,omitempty"`
+	Transport           *McpServerCreateTransport `json:"transport,omitempty"`
+	Url                 string                    `json:"url"`
 }
 
 // McpServerCreateTransport defines model for McpServerCreate.Transport.
@@ -1081,10 +1087,13 @@ type McpServerUpdate struct {
 	CredentialValue *string `json:"credentialValue,omitempty"`
 
 	// InsecureSkipVerify Turns the certificate check off (true) or on (false). Leave out to keep it. https only; refused together with a caBundle.
-	InsecureSkipVerify *bool                     `json:"insecureSkipVerify,omitempty"`
-	RemoveCredential   *bool                     `json:"removeCredential,omitempty"`
-	Transport          *McpServerUpdateTransport `json:"transport,omitempty"`
-	Url                *string                   `json:"url,omitempty"`
+	InsecureSkipVerify *bool `json:"insecureSkipVerify,omitempty"`
+	RemoveCredential   *bool `json:"removeCredential,omitempty"`
+
+	// ShowUnreviewedTools Shows tools that no admin reviewed before the review (true) or hides them until the review (false). Leave out to keep it.
+	ShowUnreviewedTools *bool                     `json:"showUnreviewedTools,omitempty"`
+	Transport           *McpServerUpdateTransport `json:"transport,omitempty"`
+	Url                 *string                   `json:"url,omitempty"`
 }
 
 // McpServerUpdateTransport defines model for McpServerUpdate.Transport.
@@ -1557,7 +1566,7 @@ type Provider struct {
 	// Source `secret` entries are declared by a Kubernetes Secret and read-only here.
 	Source Source `json:"source"`
 
-	// Type The upstream's provider type (agentgateway providerOverride).
+	// Type The upstream's provider type, such as openai, openrouter or ollama.
 	Type      string    `json:"type"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Url       string    `json:"url"`
@@ -1698,10 +1707,10 @@ type SpendLine struct {
 	// GatewayComparedUsd Koinon's cost of the same requests, to compare with gatewayUsd.
 	GatewayComparedUsd string `json:"gatewayComparedUsd"`
 
-	// GatewayRequests Requests agentgateway priced itself.
+	// GatewayRequests Requests the gateway priced itself.
 	GatewayRequests int64 `json:"gatewayRequests"`
 
-	// GatewayUsd agentgateway's own cost of those requests.
+	// GatewayUsd The gateway's own cost of those requests.
 	GatewayUsd  string `json:"gatewayUsd"`
 	InputTokens int64  `json:"inputTokens"`
 	Model       string `json:"model"`

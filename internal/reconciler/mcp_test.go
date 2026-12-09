@@ -330,7 +330,7 @@ var _ = Describe("Org MCP servers", func() {
 	})
 
 	Describe("the prober", func() {
-		// fakeGatewayServer answers like agentgateway for one target: tools prefixed with the target's
+		// fakeGatewayServer answers like the gateway for one target: tools prefixed with the target's
 		// name. A spec changes a tool's text with srv.AddTool.
 		fakeGatewayServer := func(target string, tools ...string) (host string, port int, stop func(), srv *mcp.Server) {
 			srv = mcp.NewServer(&mcp.Implementation{Name: "fake-gateway", Version: "0"}, nil)
@@ -585,15 +585,14 @@ var _ = Describe("Org MCP servers", func() {
 			})
 		})
 
-		It("lists tools through koinon-gateway, not agentgateway, when koinon-gateway serves /mcp (#1239)", func(ctx SpecContext) {
+		It("lists tools through the MCP listener, not the model listener, when one is configured (#1239)", func(ctx SpecContext) {
 			s := server(ctx, org, "wiki", "", nil)
-			// agentgateway lists nothing for the server, as it does for a target whose credential is
-			// sealed to the gateway key (ADR 0097 decision 12).
-			agwHost, agwPort, stopAgw := fakeGateway(slug + "-wiki")
-			DeferCleanup(stopAgw)
+			// The model listener lists nothing for the server.
+			modelHost, modelPort, stopModel := fakeGateway(slug + "-wiki")
+			DeferCleanup(stopModel)
 			host, port, stop := fakeGateway(slug+"-wiki", "read")
 			DeferCleanup(stop)
-			rr := probing(ctx, agwHost, agwPort, func(c *reconciler.Config) {
+			rr := probing(ctx, modelHost, modelPort, func(c *reconciler.Config) {
 				c.MCPGateway = reconciler.Endpoint{Host: host, Port: uint32(port)}
 			})
 			Expect(rr.ReconcileAll(ctx)).To(Succeed())

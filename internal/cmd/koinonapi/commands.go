@@ -157,7 +157,7 @@ func newMigrateCommand() *cobra.Command {
 		"instead of warning (the chart passes it on an external database, where nothing creates the role later; ADR 0100 decision 1.1a). It runs before any migration")
 	fs.BoolVar(&requireMCPV2, "require-mcp-v2", false, "refuse to migrate while any stored MCP credential is still envelope v1 (run keys seal-mcp first); ADR 0097 12.5 step 3. A release that drops the v1 read path turns it on by default")
 	fs.BoolVar(&waitGateway, "wait-gateway-role", false, "with --grants-only: also wait for the Koinon MCP gateway's group role and grant it "+
-		"(the chart passes it when gateway.mcp.driver=koinon, so a new CloudNativePG managed role is granted before the hook ends)")
+		"(the chart always passes it, so a new CloudNativePG managed role is granted before the hook ends)")
 	cli.EnvAlias(cmd, "database-url", "DATABASE_URL")
 	mustRequire(cmd, "database-url")
 	return cmd

@@ -2490,7 +2490,7 @@ Scope is a grantable capability of a connector type.
 | id | 1 | `string` | singular |  |  |
 | tier | 2 | `koinon.connection.v1alpha1.Tier` | singular |  |  |
 | description | 3 | `string` | singular |  |  |
-| tools | 4 | `string` | repeated |  | MCP tools the scope exposes behind agentgateway. |
+| tools | 4 | `string` | repeated |  | MCP tools the scope exposes behind the gateway. |
 
 ### Message SetConnectionSecretRequest
 
@@ -2660,8 +2660,8 @@ request for an agent that is not active.
 
 GatewayStateService is the State stream of ADR 0097 decision 2.1: koinon-api sends a gateway copy
 the full desired state of the gateway, one revision at a time, and the copy confirms each half of a
-revision once it serves it. It is the config delivery of Koinon's own gateway; the agentgateway
-drivers keep rendering files and CRDs. It is internal: only a gateway copy calls it.
+revision once it serves it. It is the config delivery of Koinon's own gateway. It is internal: only
+a gateway copy calls it.
 
 Nothing here carries secret material: a StateUpdate holds key ids and key hashes, never a key, and
 names the file a credential is mounted at, never its content (ADR 0097 decision 5, the secret store).
@@ -3276,6 +3276,7 @@ Allowance is a server an agent may use, optionally narrowed to some of its tools
 | class | 8 | `koinon.mcpserver.v1alpha1.ServerClass` | singular |  | class is what the server exposes; leaving it out is the unclassified default (kind "other", both legs). |
 | ca_bundle | 9 | `string` | singular |  | ca_bundle is a PEM bundle of the one CA that signs the server's certificate; only this CA is trusted for this server (it replaces the public roots). Empty uses the public roots. Certificates only, at most 64 KiB. |
 | insecure_skip_verify | 10 | `bool` | singular |  | insecure_skip_verify turns the certificate check off for this server (as curl -k). https only; refused together with ca_bundle. |
+| show_unreviewed_tools | 11 | `bool` | singular |  | show_unreviewed_tools shows the server's tools that no admin reviewed to agents before the review (ADR 0125 decision 4). Default false: a new tool is hidden until an admin reviews it. |
 
 ### Message CreateServerResponse
 
@@ -3380,6 +3381,7 @@ Server is a remote MCP server of the org. It never holds the credential.
 | ca_bundle | 25 | `string` | singular |  | ca_bundle is the PEM bundle of the one CA that signs this server's certificate. Only this CA is trusted for this server: it replaces the public roots (as curl --cacert does). Empty uses the public roots. It is public (certificates only). |
 | insecure_skip_verify | 26 | `bool` | singular |  | insecure_skip_verify says the server's certificate is NOT verified (as curl -k): TLS is used, but the server's identity is not checked and its credential can be sent to an impostor. https only; never set together with ca_bundle. |
 | unreviewed_tools_capped_at | 27 | `google.protobuf.Timestamp` | singular |  | unreviewed_tools_capped_at is set while the server is at the limit of tools that no admin reviewed (256, ADR 0125): the sync stores no new tool of it. Reviewing its tools (ReviewAllTools) makes room. Unset otherwise. |
+| show_unreviewed_tools | 28 | `bool` | singular |  | show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default. |
 
 ### Message ServerClass
 
@@ -3527,6 +3529,7 @@ ToolSink is what a tool declares about its calls (ADR 0091 decision 2).
 | remove_credential | 8 | `bool` | singular |  |  |
 | ca_bundle | 9 | `string` | optional |  | ca_bundle replaces the server's CA bundle; set to "" to go back to the public roots. Unset keeps it. |
 | insecure_skip_verify | 10 | `bool` | optional |  | insecure_skip_verify turns the certificate check off (true) or on (false). Unset keeps it. |
+| show_unreviewed_tools | 11 | `bool` | optional |  | show_unreviewed_tools shows tools that no admin reviewed before the review (true) or hides them until the review (false). Unset keeps it. |
 
 ### Message UpdateServerResponse
 
@@ -4242,7 +4245,7 @@ Provider is an upstream model API of the org. It never holds the key.
 | --- | --- | --- | --- | --- | --- |
 | id | 1 | `string` | singular |  |  |
 | name | 2 | `string` | singular |  |  |
-| type | 3 | `string` | singular |  | type is the agentgateway provider name, such as openai, openrouter or ollama. |
+| type | 3 | `string` | singular |  | type is the provider type name, such as openai, openrouter or ollama. |
 | url | 4 | `string` | singular |  |  |
 | has_key | 5 | `bool` | singular |  | has_key is whether an API key is stored. |
 | source | 6 | `string` | singular |  | source is "ui" for a provider entered here and "secret" for one declared by a Secret. |
@@ -4349,7 +4352,7 @@ message stays for wire compatibility; the server never fills it and refuses requ
 
 ### Enum ServingState
 
-ServingState is whether agentgateway serves a provider's models. It is derived from the models the
+ServingState is whether the gateway serves a provider's models. It is derived from the models the
 reconciler recorded as served and from the last gateway apply's failure; the API never calls the gateway.
 
 | Value | Number | Description |
@@ -4767,8 +4770,8 @@ CancelRunResponse holds the canceled run.
 
 ### Message Cost
 
-Cost is model spend recorded by the spend ledger from agentgateway's access
-log (plan item L1).
+Cost is model spend recorded by the spend ledger from the gateway's usage
+records (plan item L1).
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |

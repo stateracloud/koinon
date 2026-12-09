@@ -3,7 +3,7 @@
 // Package mcpask is the approval-gated proxy for the ask-tier tools of org MCP servers (ADR 0008,
 // 0042, plan item MC1).
 //
-// agentgateway offers an agent a server's auto-tier tools on the server's own target. Its ask-tier
+// The gateway offers an agent a server's auto-tier tools on the server's own target. Its ask-tier
 // tools it offers here: the gateway target "<org>-<server>-ask" points at /mcp-ask/<server> on
 // koinon-api's tools listener, which lists the same tools (name, description and input schema as the
 // server published them) and answers a call at once with "approval requested", exactly as the GitHub
@@ -13,7 +13,7 @@
 //
 // # Identity
 //
-// agentgateway sets gateway.AgentHeader to the authenticated key's agent, overwriting what the
+// The gateway sets gateway.AgentHeader to the authenticated key's agent, overwriting what the
 // client sent, and the listener is reachable from the gateway only (the chart's NetworkPolicy). Which
 // tools an agent sees is decided at the gateway from the rules the reconciler renders; the proxy
 // checks the agent's allowance, the server's state and the tool's tier again for every call.
@@ -207,7 +207,7 @@ func hiddenReason(tool string, waiting, changed []string) (string, bool) {
 }
 
 // Handler serves the proxy over Streamable HTTP, statelessly: each request builds the tool list it
-// answers from the database. Mount it at Path on a listener only agentgateway can reach.
+// answers from the database. Mount it at Path on a listener only the gateway can reach.
 func (s *Server) Handler() http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		name := strings.Trim(strings.TrimPrefix(r.URL.Path, Path), "/")

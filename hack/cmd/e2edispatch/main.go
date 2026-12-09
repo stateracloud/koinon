@@ -2,7 +2,7 @@
 
 // Command e2edispatch starts one run of .github/workflows/e2e-kind.yml, finds that run and prints
 // `run=<id> url=<url>` (issue 1488). It replaces the chain `gh workflow run ... && sleep && gh run list`,
-// which the sleep hook refuses and which can pick the wrong run.
+// which uses a foreground sleep (not allowed, docs/agents/subagent-brief.md) and which can pick the wrong run.
 //
 //	e2edispatch --ref REF [--suite go|web|drill] [--backup-restore] [--stories]
 //	            [--commit SHA --bisect-id ID] [--timeout 2m] [--dry-run]

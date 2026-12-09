@@ -21,7 +21,7 @@
 //     and, separately, the user's own permission on the repository; the fake checks the token's
 //     "read"/"write" level and the login's permission, which is what the two tokens of a Koinon
 //     connection differ by. Whether a real Gitea refuses a push with a read-scoped token over git
-//     HTTP is the escape suite's and the home-lab test's to confirm.
+//     HTTP is the escape suite's and a test cluster's to confirm.
 //   - GET .../pulls ignores everything except state, page and limit.
 //   - Opening a pull request whose head equals its base answers 422; Gitea words and codes
 //     this case differently across versions.
@@ -113,7 +113,7 @@ func NewUnstarted() *Fake {
 }
 
 // NewTLS starts a fake like New, but over TLS with a certificate no system root signs: trust
-// CAPEM. Gitea servers of the home lab and of GitHub Enterprise Server style installations are
+// CAPEM. Gitea servers of a private network and of GitHub Enterprise Server style installations are
 // like this, and Koinon only talks to https hosts.
 func NewTLS() *Fake {
 	f := NewUnstarted()

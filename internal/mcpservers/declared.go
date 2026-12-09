@@ -32,6 +32,9 @@ type Declared struct {
 	CABundle string
 	// InsecureSkipVerify is the Secret's insecureSkipVerify key: the certificate is not verified.
 	InsecureSkipVerify bool
+	// ShowUnreviewedTools is the Secret's showUnreviewedTools key: agents see a tool that no admin
+	// reviewed before the review (ADR 0125 decision 4).
+	ShowUnreviewedTools bool
 	// Disabled is the Secret's disabled key. It is applied in the transaction of the upsert, so a new
 	// server declared disabled is never visible enabled (ADR 0110 decision 5).
 	Disabled bool
@@ -41,7 +44,7 @@ type Declared struct {
 // changed. A declared server wins a name collision: the UI server of the same name is disabled
 // until the declared one goes. A name declared by another Secret is an error.
 func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared) (changed bool, err error) {
-	in := Input{Name: d.Name, URL: d.URL, Transport: d.Transport, CredentialHeader: d.CredentialHeader, CredentialPrefix: d.CredentialPrefix, CredentialValue: d.CredentialValue, CABundle: d.CABundle, InsecureSkipVerify: d.InsecureSkipVerify}
+	in := Input{Name: d.Name, URL: d.URL, Transport: d.Transport, CredentialHeader: d.CredentialHeader, CredentialPrefix: d.CredentialPrefix, CredentialValue: d.CredentialValue, CABundle: d.CABundle, InsecureSkipVerify: d.InsecureSkipVerify, ShowUnreviewedTools: d.ShowUnreviewedTools}
 	normalize(&in)
 	if err := ValidateName(in.Name); err != nil {
 		return false, err
@@ -121,7 +124,7 @@ func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared
 			row, err = q.CreateMCPServer(ctx, store.CreateMCPServerParams{
 				OrgID: org, ID: id, Name: in.Name, Url: in.URL, Transport: store.McpTransport(in.Transport),
 				CredentialHeader: pgtype.Text{String: in.CredentialHeader, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
-				CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify,
+				CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify, ShowUnreviewedTools: in.ShowUnreviewedTools,
 				Source: store.ConfigSourceSecret, ManagedBySecret: pgtype.Text{String: d.SecretName, Valid: true},
 				DeclaredVersion: pgtype.Text{String: d.Version, Valid: true},
 			})
@@ -136,7 +139,9 @@ func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared
 			}
 			row, err = q.UpdateDeclaredMCPServer(ctx, store.UpdateDeclaredMCPServerParams{
 				OrgID: org, ID: id, Url: in.URL, Transport: store.McpTransport(in.Transport), CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify,
-				CredentialHeader: pgtype.Text{String: in.CredentialHeader, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
+				ShowUnreviewedTools: in.ShowUnreviewedTools,
+				ResetHealth:         declaredConnChanged(*cur, in, len(cred) > 0),
+				CredentialHeader:    pgtype.Text{String: in.CredentialHeader, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
 				DeclaredVersion: pgtype.Text{String: d.Version, Valid: true},
 			})
 			if err != nil {
@@ -165,6 +170,18 @@ func (s *Service) ApplyDeclared(ctx context.Context, org pgtype.UUID, d Declared
 		return false, mapErr(err)
 	}
 	return changed, nil
+}
+
+// declaredConnChanged reports whether a new version of a declaring Secret changes how Koinon reaches the
+// server, so its health starts over: the URL, transport, CA bundle, certificate check, the credential's
+// header, prefix or presence, or a server that comes back (removed, or its credential lost). A Secret
+// that changes only showUnreviewedTools keeps the health (ADR 0125 decision 4). A new value of a stored
+// credential is not seen here: the stored envelope can be sealed to the gateway key, which this service
+// cannot open. The prober still probes the server, and one probe with the new value makes it healthy.
+func declaredConnChanged(cur store.McpServer, in Input, hasCred bool) bool {
+	return cur.RemovedAt.Valid || cur.CredentialLostAt.Valid ||
+		cur.Url != in.URL || string(cur.Transport) != in.Transport || cur.CaBundle != in.CABundle || cur.InsecureSkipVerify != in.InsecureSkipVerify ||
+		(len(cur.Credential) > 0) != hasCred || cur.CredentialHeader.String != prefixIf(in.CredentialHeader, hasCred) || cur.CredentialPrefix != prefixIf(in.CredentialPrefix, hasCred)
 }
 
 // removeServer marks a declared server removed: it stays as a disabled row, so the audit trail and

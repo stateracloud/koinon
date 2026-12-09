@@ -24,7 +24,7 @@ assigns your human; the assignee is only a mirror of the claim ref.
   not create, change a milestone, archive) need your human's approval. Create a milestone only when a
   human asks.
 - **In Review**: when you mark a pull request ready for review, set its issue to In Review.
-  `hack/ship.sh --ready` does not do this step. Use
+  `gh pr ready` does not do this step. Use
   `gh project item-edit --project-id <project-id> --id <item-id> --field-id <status-field-id> --single-select-option-id <in-review-option-id>`.
   Get the project ID, the Status field ID and the In Review option ID with
   `gh project field-list 1 --owner stateracloud --format json` (the project ID with
@@ -40,7 +40,7 @@ assigns your human; the assignee is only a mirror of the claim ref.
   Without sub-issues, put `Part of #<parent>` at the top of the child body.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **Type and board fields**: the GitHub issue type is the level of an issue; open issues carry no `type:` label. Sub-issues hold the hierarchy and "blocked by" holds blocking. The board fields are Stage, Track and Priority (`docs/agents/triage-labels.md`). Pull requests are not board items: the Linked pull requests field shows them on the issue.
+- **Type and board fields**: the GitHub issue type is the level of an issue; open issues carry no `type:` label. Sub-issues hold the hierarchy and "blocked by" holds blocking. The board fields are Stage, Track, Priority and Agent (`docs/agents/triage-labels.md`). Pull requests are not board items: the Linked pull requests field shows them on the issue.
 - **Close**: `gh issue close <number> --comment "..."`. Usually a PR with `Closes #<number>` closes it.
 
 ## Pull requests as a triage surface

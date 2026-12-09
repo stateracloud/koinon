@@ -181,18 +181,15 @@ agent, a state, and a timeline of events. A message to an agent starts a direct-
     The remote agent is disabled. The remote agent is unhealthy. The remote agent is in another
     org. The refusal text is fixed. It names no URL and no card text.
 
-    **Where it runs.** Only `internal/mcpgateway` runs the built-in target. So the feature works when
-    `mcp.driver` is `koinon`. Since #1239 that is the chart default; when this ADR was written, the
-    default was the `agentgateway` MCP driver. With the `agentgateway` driver (the fallback) the
-    reconciler does not serve the built-in target and reports why.
+    **Where it runs.** koinon-gateway (`internal/mcpgateway`) runs the built-in target in its own
+    process. It is the only gateway driver (ADR 0132), so every install serves the built-in target.
 
     **How the gateway gets its data.** The gateway reads no database. The reconciler pushes it in
     `gateway.MCPConfig`. `MCPTarget` gets the field `Builtin` (the value `a2a`). `MCPState.validate`
     accepts an empty URL for a target with `Builtin` set, and for no other target. A target has a
     list of `MCPRemoteAgent` entries: the name, the ID, the card URL, the credential file, the TLS
     trust, the pinned `card_hash`, and the IDs of the agents that have a grant. The reconciler
-    leaves out a remote agent that is disabled or unhealthy. A driver that cannot serve a
-    `Builtin` target refuses it with an error, so one config never fails for all orgs.
+    leaves out a remote agent that is disabled or unhealthy.
 
     **Rows.** The `mcp_tools` rows need a parent `mcp_servers` row. The org gets one built-in row,
     with the name `agents`, created with the first remote agent. The migration adds the column
@@ -309,8 +306,6 @@ agent, a state, and a timeline of events. A message to an agent starts a direct-
   _(inferred)_
 - Negative: a built-in row in `mcp_servers` means that code which writes servers must skip it
   (decision 10). _(inferred)_
-- Negative: the tools work only with `mcp.driver: koinon` (the default since #1239), so an install
-  with the `agentgateway` fallback does not have them (decision 10).
 - Negative: the gateway builds a card fetch for each client, so a call to a new session costs one
   more request. _(inferred)_
 - Negative: the client polls. A long task costs one `GetTask` per interval.

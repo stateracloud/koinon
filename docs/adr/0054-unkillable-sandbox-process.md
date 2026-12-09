@@ -8,6 +8,7 @@ amends: ["0051"]
 # 0054. A sandbox with an unkillable process is recreated
 
 - Status: Accepted; amended 2026-10-24 (below): detection, saving the work, the loop guard
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-23
 - Area: runtime-sandbox
 - Tags: sandbox, agent-home, approvals, runs

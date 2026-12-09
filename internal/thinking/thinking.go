@@ -106,13 +106,12 @@ type UsageSplit string
 const (
 	// SplitAnthropic is usage.output_tokens_details.thinking_tokens of the Messages API (on the last
 	// message_delta when streaming). Koinon's model gateway reads it, and the ledger records the
-	// split (#78). agentgateway v1.7.0 does not read it, so on that path the gateway logs no split
-	// for these models: the ledger records it as unknown (spend_entries.reasoning_known false)
+	// split (#78). A record without it has the split unknown (spend_entries.reasoning_known false)
 	// unless an OpenRouter settlement reports one, and the thinking stays billed inside the output
-	// count, which agentgateway takes from the final message_delta.
+	// count.
 	SplitAnthropic UsageSplit = "anthropic-thinking-tokens"
 	// SplitCompletions is usage.completion_tokens_details.reasoning_tokens of chat completions, which
-	// agentgateway reads into the ledger.
+	// the gateway reads into the ledger.
 	SplitCompletions UsageSplit = "completions-reasoning-tokens"
 )
 
@@ -253,7 +252,7 @@ type row struct {
 // The forms per kind of row. Sources, 2026-10-31 (deep dive G4 of old issue 316): Anthropic's adaptive
 // thinking, effort and display pages (platform.claude.com/docs/en/build-with-claude/), OpenRouter's
 // reasoning-tokens guide and models API (reasoning.mandatory, supported efforts), models.dev
-// reasoning_options, OpenAI's reasoning guide; the rc.9 home-lab runs for what each route reported.
+// reasoning_options, OpenAI's reasoning guide; the rc.9 runs on a test cluster for what each route reported.
 var (
 	// claudeOptional: Haiku 5.5 takes thinking {"type": "disabled"} on Anthropic and on OpenRouter's
 	// Messages route (which maps it to reasoning.enabled false).

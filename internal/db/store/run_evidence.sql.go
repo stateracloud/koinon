@@ -230,7 +230,7 @@ type InsertLeakGuardDecisionParams struct {
 
 // SPDX-License-Identifier: Apache-2.0
 //
-// Lab run evidence (issue #926): the leak guard's decision records and what an export reads. Every
+// Run evidence (issue #926): the leak guard's decision records and what an export reads. Every
 // query takes @org_id and filters on it (TestQueriesAreOrgScoped).
 // One decision of the MCP leak guard. The agent's running run is read in the same statement, so a
 // decision costs one round trip. No argument, payload or matched text is stored.

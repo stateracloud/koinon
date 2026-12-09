@@ -189,8 +189,11 @@ type Server struct {
 	// (256, ADR 0125): the sync stores no new tool of it. Reviewing its tools (ReviewAllTools) makes room.
 	// Unset otherwise.
 	UnreviewedToolsCappedAt *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=unreviewed_tools_capped_at,json=unreviewedToolsCappedAt,proto3" json:"unreviewed_tools_capped_at,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised
+	// text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default.
+	ShowUnreviewedTools bool `protobuf:"varint,28,opt,name=show_unreviewed_tools,json=showUnreviewedTools,proto3" json:"show_unreviewed_tools,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Server) Reset() {
@@ -410,6 +413,13 @@ func (x *Server) GetUnreviewedToolsCappedAt() *timestamppb.Timestamp {
 		return x.UnreviewedToolsCappedAt
 	}
 	return nil
+}
+
+func (x *Server) GetShowUnreviewedTools() bool {
+	if x != nil {
+		return x.ShowUnreviewedTools
+	}
+	return false
 }
 
 // ServerClass is what a server declares it exposes (ADR 0084 decision 8).
@@ -958,8 +968,11 @@ type CreateServerRequest struct {
 	// insecure_skip_verify turns the certificate check off for this server (as curl -k). https only;
 	// refused together with ca_bundle.
 	InsecureSkipVerify bool `protobuf:"varint,10,opt,name=insecure_skip_verify,json=insecureSkipVerify,proto3" json:"insecure_skip_verify,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// show_unreviewed_tools shows the server's tools that no admin reviewed to agents before the review
+	// (ADR 0125 decision 4). Default false: a new tool is hidden until an admin reviews it.
+	ShowUnreviewedTools bool `protobuf:"varint,11,opt,name=show_unreviewed_tools,json=showUnreviewedTools,proto3" json:"show_unreviewed_tools,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *CreateServerRequest) Reset() {
@@ -1062,6 +1075,13 @@ func (x *CreateServerRequest) GetInsecureSkipVerify() bool {
 	return false
 }
 
+func (x *CreateServerRequest) GetShowUnreviewedTools() bool {
+	if x != nil {
+		return x.ShowUnreviewedTools
+	}
+	return false
+}
+
 type CreateServerResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Server        *Server                `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
@@ -1123,8 +1143,11 @@ type UpdateServerRequest struct {
 	CaBundle *string `protobuf:"bytes,9,opt,name=ca_bundle,json=caBundle,proto3,oneof" json:"ca_bundle,omitempty"`
 	// insecure_skip_verify turns the certificate check off (true) or on (false). Unset keeps it.
 	InsecureSkipVerify *bool `protobuf:"varint,10,opt,name=insecure_skip_verify,json=insecureSkipVerify,proto3,oneof" json:"insecure_skip_verify,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// show_unreviewed_tools shows tools that no admin reviewed before the review (true) or hides them
+	// until the review (false). Unset keeps it.
+	ShowUnreviewedTools *bool `protobuf:"varint,11,opt,name=show_unreviewed_tools,json=showUnreviewedTools,proto3,oneof" json:"show_unreviewed_tools,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *UpdateServerRequest) Reset() {
@@ -1223,6 +1246,13 @@ func (x *UpdateServerRequest) GetCaBundle() string {
 func (x *UpdateServerRequest) GetInsecureSkipVerify() bool {
 	if x != nil && x.InsecureSkipVerify != nil {
 		return *x.InsecureSkipVerify
+	}
+	return false
+}
+
+func (x *UpdateServerRequest) GetShowUnreviewedTools() bool {
+	if x != nil && x.ShowUnreviewedTools != nil {
+		return *x.ShowUnreviewedTools
 	}
 	return false
 }
@@ -2402,7 +2432,8 @@ var File_koinon_mcpserver_v1alpha1_mcpserver_proto protoreflect.FileDescriptor
 
 const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\n" +
-	")koinon/mcpserver/v1alpha1/mcpserver.proto\x12\x19koinon.mcpserver.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a%koinon/outward/v1alpha1/outward.proto\"\xd7\t\n" +
+	")koinon/mcpserver/v1alpha1/mcpserver.proto\x12\x19koinon.mcpserver.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a%koinon/outward/v1alpha1/outward.proto\"\x8b\n" +
+	"\n" +
 	"\x06Server\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
@@ -2434,7 +2465,8 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x0eadmin_disabled\x18\x18 \x01(\v2&.koinon.outward.v1alpha1.AdminDisabledR\radminDisabled\x12\x1b\n" +
 	"\tca_bundle\x18\x19 \x01(\tR\bcaBundle\x120\n" +
 	"\x14insecure_skip_verify\x18\x1a \x01(\bR\x12insecureSkipVerify\x12W\n" +
-	"\x1aunreviewed_tools_capped_at\x18\x1b \x01(\v2\x1a.google.protobuf.TimestampR\x17unreviewedToolsCappedAt\"w\n" +
+	"\x1aunreviewed_tools_capped_at\x18\x1b \x01(\v2\x1a.google.protobuf.TimestampR\x17unreviewedToolsCappedAt\x122\n" +
+	"\x15show_unreviewed_tools\x18\x1c \x01(\bR\x13showUnreviewedTools\"w\n" +
 	"\vServerClass\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1d\n" +
 	"\n" +
@@ -2481,7 +2513,7 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x12ListServersRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\"R\n" +
 	"\x13ListServersResponse\x12;\n" +
-	"\aservers\x18\x01 \x03(\v2!.koinon.mcpserver.v1alpha1.ServerR\aservers\"\x87\x03\n" +
+	"\aservers\x18\x01 \x03(\v2!.koinon.mcpserver.v1alpha1.ServerR\aservers\"\xbb\x03\n" +
 	"\x13CreateServerRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
@@ -2493,9 +2525,10 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x05class\x18\b \x01(\v2&.koinon.mcpserver.v1alpha1.ServerClassR\x05class\x12\x1b\n" +
 	"\tca_bundle\x18\t \x01(\tR\bcaBundle\x120\n" +
 	"\x14insecure_skip_verify\x18\n" +
-	" \x01(\bR\x12insecureSkipVerify\"Q\n" +
+	" \x01(\bR\x12insecureSkipVerify\x122\n" +
+	"\x15show_unreviewed_tools\x18\v \x01(\bR\x13showUnreviewedTools\"Q\n" +
 	"\x14CreateServerResponse\x129\n" +
-	"\x06server\x18\x01 \x01(\v2!.koinon.mcpserver.v1alpha1.ServerR\x06server\"\xa0\x04\n" +
+	"\x06server\x18\x01 \x01(\v2!.koinon.mcpserver.v1alpha1.ServerR\x06server\"\xf3\x04\n" +
 	"\x13UpdateServerRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x15\n" +
@@ -2507,7 +2540,8 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x11remove_credential\x18\b \x01(\bR\x10removeCredential\x12 \n" +
 	"\tca_bundle\x18\t \x01(\tH\x05R\bcaBundle\x88\x01\x01\x125\n" +
 	"\x14insecure_skip_verify\x18\n" +
-	" \x01(\bH\x06R\x12insecureSkipVerify\x88\x01\x01B\x06\n" +
+	" \x01(\bH\x06R\x12insecureSkipVerify\x88\x01\x01\x127\n" +
+	"\x15show_unreviewed_tools\x18\v \x01(\bH\aR\x13showUnreviewedTools\x88\x01\x01B\x06\n" +
 	"\x04_urlB\f\n" +
 	"\n" +
 	"_transportB\x14\n" +
@@ -2516,7 +2550,8 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x11_credential_valueB\f\n" +
 	"\n" +
 	"_ca_bundleB\x17\n" +
-	"\x15_insecure_skip_verify\"Q\n" +
+	"\x15_insecure_skip_verifyB\x18\n" +
+	"\x16_show_unreviewed_tools\"Q\n" +
 	"\x14UpdateServerResponse\x129\n" +
 	"\x06server\x18\x01 \x01(\v2!.koinon.mcpserver.v1alpha1.ServerR\x06server\"\x89\x01\n" +
 	"\x15SetServerClassRequest\x12\x15\n" +

@@ -64,7 +64,7 @@ In the frontmatter (the docs repository's content schema checks the values):
 title: Models
 description: Add model providers and models per org, in the UI, with Kubernetes Secrets or the admin API.
 area: models-spend
-tags: [models, credentials, agentgateway]
+tags: [models, credentials, budgets]
 audience: [operator]
 ---
 ```

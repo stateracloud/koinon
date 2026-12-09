@@ -273,6 +273,9 @@ type Server struct {
 	// InsecureSkipVerify is set when the server's certificate is NOT verified (as curl -k): its identity
 	// is not checked and its credential can be sent to an impostor. Never with a CABundle; https only.
 	InsecureSkipVerify bool `json:"insecureSkipVerify,omitempty"`
+	// ShowUnreviewedTools is set when agents see a tool of this server that no admin reviewed, as
+	// sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden.
+	ShowUnreviewedTools bool `json:"showUnreviewedTools,omitempty"`
 	// Removed is set when the declaring Secret was deleted.
 	Removed bool `json:"removed,omitempty"`
 	// CredentialLostAt is set when the credential was lost with the KEK that encrypted it (keys
@@ -435,7 +438,7 @@ func toServer(r store.McpServer) Server {
 		ID: r.ID.String(), Name: r.Name, URL: r.Url, Transport: string(r.Transport),
 		HasCredential: len(r.Credential) > 0, CredentialHeader: r.CredentialHeader.String, CredentialPrefix: r.CredentialPrefix,
 		Source: string(r.Source), ManagedBySecret: r.ManagedBySecret.String, DisabledReason: r.DisabledReason.String,
-		CABundle: r.CaBundle, InsecureSkipVerify: r.InsecureSkipVerify,
+		CABundle: r.CaBundle, InsecureSkipVerify: r.InsecureSkipVerify, ShowUnreviewedTools: r.ShowUnreviewedTools,
 		Removed: r.RemovedAt.Valid, CredentialLostAt: timePtr(r.CredentialLostAt), UnreviewedToolsCappedAt: timePtr(r.UnreviewedToolsCappedAt), AdminDisabled: outward.FromRow(r.AdminDisabledAt, r.AdminDisabledBy, r.AdminDisabledNote), Health: string(r.Health), HealthReason: r.HealthReason.String,
 		HealthCheckedAt: timePtr(r.HealthCheckedAt), HealthSince: timePtr(r.HealthSince), ToolsSyncedAt: timePtr(r.ToolsSyncedAt),
 		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
@@ -475,7 +478,8 @@ func serverSummary(r store.McpServer) map[string]any {
 	return map[string]any{
 		"name": r.Name, "url": r.Url, "transport": string(r.Transport), "hasCredential": len(r.Credential) > 0,
 		"credentialHeader": r.CredentialHeader.String, "source": string(r.Source), "hasCABundle": r.CaBundle != "", "insecureSkipVerify": r.InsecureSkipVerify,
-		"kind": declarationOf(r).Kind, "dataClass": declarationOf(r).Legs,
+		"showUnreviewedTools": r.ShowUnreviewedTools,
+		"kind":                declarationOf(r).Kind, "dataClass": declarationOf(r).Legs,
 	}
 }
 
@@ -795,6 +799,9 @@ type Input struct {
 	CABundle string
 	// InsecureSkipVerify turns the certificate check off (as curl -k). https only, never with CABundle.
 	InsecureSkipVerify bool
+	// ShowUnreviewedTools shows the server's tools that no admin reviewed before the review (ADR 0125
+	// decision 4). False hides a new tool until an admin reviews it.
+	ShowUnreviewedTools bool
 }
 
 // Patch changes a server; nil fields stay.
@@ -808,6 +815,9 @@ type Patch struct {
 	CABundle *string
 	// InsecureSkipVerify turns the certificate check off (true) or on (false). Nil keeps it.
 	InsecureSkipVerify *bool
+	// ShowUnreviewedTools shows tools that no admin reviewed before the review (true) or hides them
+	// until the review (false). Nil keeps it. It dials nothing, so it runs no preflight.
+	ShowUnreviewedTools *bool
 }
 
 // CredentialPatch replaces the header, prefix or secret. Value nil keeps the stored secret.
@@ -895,6 +905,7 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 			OrgID: org, ID: id, Name: in.Name, Url: in.URL, Transport: store.McpTransport(in.Transport),
 			CredentialHeader: header, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
 			Source: store.ConfigSourceUi, CreatedBy: creator, CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify,
+			ShowUnreviewedTools: in.ShowUnreviewedTools,
 		}
 		createClass(&p, in.Class)
 		if in.Class != nil {
@@ -979,6 +990,10 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		if patch.InsecureSkipVerify != nil {
 			insecure = *patch.InsecureSkipVerify
 		}
+		showUnreviewed := cur.ShowUnreviewedTools
+		if patch.ShowUnreviewedTools != nil {
+			showUnreviewed = *patch.ShowUnreviewedTools
+		}
 		header, prefix, cred := cur.CredentialHeader.String, cur.CredentialPrefix, cur.Credential
 		value := ""
 		switch {
@@ -1008,7 +1023,8 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		if err := s.policy.CheckResolvable(ctx, u); err != nil {
 			return err
 		}
-		if u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify {
+		connChanged := u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify
+		if connChanged {
 			if err := s.runPreflight(ctx, u, transport, caBundle, insecure); err != nil {
 				return err
 			}
@@ -1022,6 +1038,10 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		}
 		out, err = q.UpdateMCPServer(ctx, store.UpdateMCPServerParams{
 			OrgID: org, ID: sid, Url: u, Transport: store.McpTransport(transport), CaBundle: caBundle, InsecureSkipVerify: insecure,
+			ShowUnreviewedTools: showUnreviewed,
+			// New connection settings or a new credential are unproven: health starts over. A patch of
+			// the switch alone keeps the health the prober found (ADR 0125 decision 4).
+			ResetHealth:      connChanged || patch.Credential != nil || patch.RemoveCredential,
 			CredentialHeader: pgtype.Text{String: header, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(prefix, len(cred) > 0),
 			// The envelope is rewritten only when this patch replaces or removes it. cur was read
 			// without a lock, and a concurrent `keys rewrap` or `reencrypt` may have replaced the
@@ -1371,7 +1391,7 @@ func ContentHash(description string, schema json.RawMessage) string {
 
 // ToolContentHash is the hash SyncTools keeps for a tool: of what it stores and offers (the
 // sanitised description and schema) and of what the server published. A tool's published text
-// reaches the model unchanged where Koinon does not serve it (agentgateway federates an auto tool's
+// reaches the model unchanged where Koinon does not serve it (the gateway federates an auto tool's
 // tools/list as is, ADR 0057), so a change only in what sanitising removes or cuts (an invisible
 // character, text past the cap) is a change of the tool too. A tool whose published text needed no
 // sanitising has the ContentHash of its text, as before.

@@ -10,7 +10,7 @@
 // issuer reachability) in the Substrate namespace, stopping before it changes anything else when one
 // fails and removing the namespace if it created it; it runs ate-setup deploy ate-system with the Koinon
 // profile; it waits until the CRDs are Established, because applying a SandboxConfig right after the
-// CRDs raced with the API server's discovery in the lab ("no matches for kind"); and it makes sure the
+// CRDs raced with the API server's discovery on a Talos install ("no matches for kind"); and it makes sure the
 // router allows the atenet client identity. The install checks of the preflight run last.
 package substrateinstall
 

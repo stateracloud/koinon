@@ -93,9 +93,9 @@ np_pairs() {
 		END { doc_end() }
 	' | sort -u
 }
-# Run the pairing on the default render and on one with the egress listener (gateway.mcp.koinon.egress.enabled), which
-# adds the gateway's egress-listener ingress rule for atenet-egress.
-for np_extra in "" "--set gateway.mcp.koinon.egress.enabled=true"; do
+# Run the pairing on the default render (the egress listener is on by default, issue #1743) and on one with the listener
+# off (gateway.mcp.koinon.egress.enabled=false), which leaves out the gateway's egress-listener ingress rule for atenet-egress.
+for np_extra in "" "--set gateway.mcp.koinon.egress.enabled=false"; do
 	np_args=($np_extra)
 	np_all=$(render "${wsub[@]}" "${np_args[@]}")
 	pairs=$(np_pairs <<<"$np_all")

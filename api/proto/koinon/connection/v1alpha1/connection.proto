@@ -133,7 +133,7 @@ message Scope {
   string id = 1;
   Tier tier = 2;
   string description = 3;
-  // MCP tools the scope exposes behind agentgateway.
+  // MCP tools the scope exposes behind the gateway.
   repeated string tools = 4;
 }
 

@@ -267,6 +267,15 @@ func notes(r Result) string {
 	if exp, ok := r.Notes["progressExpected"]; ok {
 		parts = append(parts, fmt.Sprintf("progress %.0f of %.0f", r.Notes["progressReceived"], exp))
 	}
+	if exp, ok := r.Notes["eventsExpected"]; ok {
+		parts = append(parts, fmt.Sprintf("events %.0f of %.0f; first event p50 %.2f ms, p99 %.2f ms",
+			r.Notes["eventsReceived"], exp, r.Notes["ttftP50Ms"], r.Notes["ttftP99Ms"]))
+	}
+	if lim, ok := r.Notes["limitCalls"]; ok {
+		parts = append(parts, fmt.Sprintf("limit %.2f calls; served %.0f (%.0f past the limit, bound %.0f); spend $%.6f over a $%.6f limit (+$%.6f)",
+			lim, r.Notes["servedCalls"], r.Notes["overshootCalls"], r.Notes["boundCalls"],
+			r.Notes["spendUSD"], r.Notes["limitUSD"], r.Notes["spendUSD"]-r.Notes["limitUSD"]))
+	}
 	if r.Errors > 0 {
 		parts = append(parts, fmt.Sprintf("failed calls started %.1f s to %.1f s", r.FirstError.Seconds(), r.LastError.Seconds()))
 	}

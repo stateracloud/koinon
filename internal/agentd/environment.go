@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -144,7 +145,10 @@ func packageEnv(egressURL string, hosts []string) []string {
 		out = append(out, "KOINON_EGRESS_URL="+base, "KOINON_EGRESS_HEADER="+codehost.ActorTokenHeader+": "+actortoken.Placeholder)
 	}
 	if reaches(hosts, "pypi.org") {
-		out = append(out, "PIP_INDEX_URL="+base+"pypi.org/simple", "UV_DEFAULT_INDEX="+base+"pypi.org/simple")
+		// No variable is better than an index URL without the token: the client would get 401 with no hint.
+		if idx, host, err := pypiIndex(base + "pypi.org/simple"); err == nil {
+			out = append(out, "PIP_INDEX_URL="+idx, "UV_DEFAULT_INDEX="+idx, "PIP_TRUSTED_HOST="+host)
+		}
 	}
 	if reaches(hosts, "registry.npmjs.org") {
 		out = append(out, "npm_config_registry="+base+"registry.npmjs.org/")
@@ -159,6 +163,25 @@ func packageEnv(egressURL string, hosts []string) []string {
 		out = append(out, "MISE_URL_REPLACEMENTS="+r)
 	}
 	return out
+}
+
+// pypiIndex returns the pip and uv index URL with the public placeholder as the password of its userinfo, and
+// the host of the URL without its port. pip and uv send the userinfo as a Basic Authorization header, which the
+// egress layer outside the guest replaces with the actor's token, and the gateway reads the token from that
+// header (docs/dev/egress-clients.md). With no userinfo the client sends no header and the gateway answers
+// no_token (401). pip ignores a plain-http index on a host that is not local unless the host is trusted
+// (PIP_TRUSTED_HOST takes a host, with an optional port that pip then matches; the host alone is enough). The
+// egress hop is plain http by design (ADR 0120). Nothing here is secret.
+func pypiIndex(raw string) (index, host string, err error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", "", err
+	}
+	if u.Hostname() == "" {
+		return "", "", fmt.Errorf("the egress URL has no host")
+	}
+	u.User = url.UserPassword("__token__", actortoken.Placeholder)
+	return u.String(), u.Hostname(), nil
 }
 
 // miseReplacements is the JSON object of mise's url_replacements setting (MISE_URL_REPLACEMENTS): one

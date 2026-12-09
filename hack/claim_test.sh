@@ -97,18 +97,46 @@ eq "assignees: none" "$(other_assignees '{}' alice)" ""
 
 # JQ_NEXT: skip held claims, open closing pull requests and other assignees; In Progress / In Review
 # with nothing holding the issue count as Ready.
-item() { # N STATUS ASSIGNEES_JSON [LABELS_JSON] [PRIORITY]
-  jq -nc --argjson n "$1" --arg s "$2" --argjson a "$3" --argjson l "${4:-[\"agent-ok\"]}" --arg p "${5-P1}" \
-    '{status:{name:$s},priority:{name:$p},lane:null,content:{number:$n,title:"t\($n)",state:"OPEN",createdAt:"2026-01-0\($n % 9 + 1)T00:00:00Z",repository:{nameWithOwner:"acme/koinon"},milestone:{title:"m1"},labels:{nodes:($l|map({name:.}))},assignees:{nodes:($a|map({login:.}))}}}'
+item() { # N STATUS ASSIGNEES_JSON [LABELS_JSON] [PRIORITY] [AGENT: ok, human or empty]
+  jq -nc --argjson n "$1" --arg s "$2" --argjson a "$3" --argjson l "${4:-[]}" --arg p "${5-P1}" --arg g "${6-ok}" \
+    '{status:{name:$s},priority:{name:$p},lane:null,agent:(if $g == "" then null else {name:$g} end),content:{number:$n,title:"t\($n)",state:"OPEN",createdAt:"2026-01-0\($n % 9 + 1)T00:00:00Z",repository:{nameWithOwner:"acme/koinon"},milestone:{title:"m1"},labels:{nodes:($l|map({name:.}))},assignees:{nodes:($a|map({login:.}))}}}'
 }
 board=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(
   item 1 Ready '[]'; item 2 Ready '[]'; item 3 Ready '[]'; item 4 Ready '["bob"]'; item 5 Ready '["Alice"]'
-  item 6 "In Progress" '[]'; item 7 "In Review" '[]'; item 8 Backlog '[]'; item 9 Ready '[]' '[]'))
+  item 6 "In Progress" '[]'; item 7 "In Review" '[]'; item 8 Backlog '[]'; item 9 Ready '[]' '["agent-ok"]' P1 ''; item 10 Ready '[]' '["agent-ok"]' P1 human))
 nx() { jq -r --arg repo acme/koinon --arg ms m1 --arg label "" --argjson held '[2]' --argjson prs '[3]' --arg human alice "$JQ_NEXT"' | map(.n) | join(",")' <<<"$board"; }
-eq "next: skips held, PR-closed, other-assigned, Backlog and non-agent-ok issues" "$(nx)" "1,5,6,7"
+eq "next: skips held, PR-closed, other-assigned, Backlog, and Agent empty or human even with the label agent-ok" "$(nx)" "1,5,6,7"
 board=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(
-  item 6 Ready '[]' '["agent-ok"]' P2; item 5 Ready '[]' '["agent-ok"]' ""; item 4 Ready '[]' '["agent-ok"]' P0; item 1 Ready '[]' '["agent-ok"]' P2))
+  item 6 Ready '[]' '[]' P2; item 5 Ready '[]' '[]' ""; item 4 Ready '[]' '[]' P0; item 1 Ready '[]' '[]' P2))
 eq "next: priority (none last), then age" "$(nx)" "4,1,6,5"
+
+# cmd_next end to end: the GraphQL query must ask for the Agent field. The fake gh returns the Agent
+# value only when the query text names it, so dropping `agent:` from the query empties the result.
+next_out=$(
+  PROJECT=1 PROJECT_OWNER=acme REPO=acme/koinon KOINON_CLAIM_MILESTONE=m1
+  human_login() { echo alice; }
+  list_claims() { echo '[]'; }
+  open_pr_closers() { echo '[]'; }
+  gh() {
+    case $* in
+      *graphql*) local q=$* page
+        page=$(jq -sc '[{data:{organization:{projectV2:{items:{nodes:.}}}}}]' < <(item 21 Ready '[]' '[]' P1 ok; item 22 Ready '[]' '[]' P1 human; item 23 Ready '[]' '[]' P1 ''))
+        if [[ $q != *'agent:fieldValueByName(name:"Agent")'* ]]; then page=$(jq -c 'map(.data.organization.projectV2.items.nodes |= map(del(.agent)))' <<<"$page"); fi
+        jq -c '.[]' <<<"$page" ;;
+      *blocked_by*) echo 0 ;;
+    esac
+  }
+  cmd_next 2>&1 | cut -f1 | tr '\n' ' '
+)
+eq "next: the query reads the Agent field (only Agent=ok is listed)" "$next_out" "#21 "
+
+# issue_agent: the Agent value of the item on this project, not another project's.
+agent_out=$(
+  PROJECT=1 OWNER=acme NAME=koinon
+  gh() { echo '{"data":{"repository":{"issue":{"projectItems":{"nodes":[{"project":{"number":2},"agent":{"name":"human"}},{"project":{"number":1},"agent":{"name":"ok"}}]}}}}}'; }
+  issue_agent 5
+)
+eq "issue_agent: reads the item of this project" "$agent_out" "ok"
 
 # ---- the surface: the header lists exactly the commands main dispatches ----
 header=$(bash "$claim" help | grep -oE '^  claim\.sh [a-z-]+' | awk '{print $2}'; bash "$claim" help | grep -oE '\| mine' | sed 's/| //')
@@ -131,7 +159,8 @@ stub_github() {
     [[ ${API_ERR:-} != "$1" ]] || die "cannot read the claim on #$1 (API error); retry"
     C=$(jq -c --arg n "$1" '.[] | select((.issue | tostring) == $n)' <<<"$FIX"); [[ -n $C ]] || return 1
   }
-  issue_json() { echo "${ISSUE_FIX:-{\"state\":\"open\",\"pull\":false,\"labels\":[\"agent-ok\"],\"assignees\":[]\}}"; }
+  issue_agent() { echo "${AGENT_FIX-ok}"; }
+  issue_json() { echo "${ISSUE_FIX:-{\"state\":\"open\",\"pull\":false,\"labels\":[],\"assignees\":[]\}}"; }
   open_pr_closers() { echo "${CLOSERS_FIX:-[]}"; }
   if [[ -z ${REAL_WRITE:-} ]]; then
     write_claim() { # logs the write and, unless LOSE names the ref, stores it in FIX
@@ -171,6 +200,13 @@ eq "take: a free issue" "$(rc_of "$r")" 0
 eq "take: writes holder login#main and assigns" "$(paste -sd';' "$WRITES")" "write 10 held holder=alice#main pr= by=;assign 10 alice"
 r=$(run take 10 --lane l10)
 eq "take --lane: the holder carries the lane" "$(head -1 "$WRITES")" "write 10 held holder=alice#l10 pr= by="
+eq "take: Agent=ok gives no warning" "$(grep -c 'board field Agent' <<<"$r")" 0
+for ag in human ""; do
+  r=$(AGENT_FIX=$ag run take 10)
+  eq "take: Agent '$ag' only warns (exit 0)" "$(rc_of "$r")" 0
+  eq "take: Agent '$ag' prints the warning" "$(grep -c '^claim: warning: #10: board field Agent is not ok$' <<<"$r")" 1
+  eq "take: Agent '$ag' still claims and assigns" "$(paste -sd';' "$WRITES")" "write 10 held holder=alice#main pr= by=;assign 10 alice"
+done
 FIX=$(cl 10 held alice#l10 alice | fix)
 r=$(run take 10 --lane l10)
 eq "take: already yours in this lane is exit 0" "$(rc_of "$r")" 0
@@ -214,7 +250,7 @@ r=$(CLOSERS_FIX='[{"number":50,"author":"bob","issues":[10]}]' run take 10)
 eq "take: another author's open pull request refuses" "$(rc_of "$r")" 2
 r=$(CLOSERS_FIX='[{"number":51,"author":"Alice","issues":[10]}]' run take 10)
 eq "take: your own open pull request is linked" "$(head -1 "$WRITES")" "write 10 held holder=alice#main pr=51 by="
-r=$(ISSUE_FIX='{"state":"open","pull":false,"labels":["agent-ok"],"assignees":["bob"]}' run take 10)
+r=$(ISSUE_FIX='{"state":"open","pull":false,"labels":[],"assignees":["bob"]}' run take 10)
 eq "take: someone else assigned refuses" "$(rc_of "$r")" 2
 r=$(ISSUE_FIX='{"state":"closed","pull":false,"labels":[],"assignees":[]}' run take 10)
 eq "take: a closed issue refuses" "$(rc_of "$r")" 2

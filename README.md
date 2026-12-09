@@ -105,7 +105,7 @@ For more: [`docs/design.md`](docs/design.md), the [ADR index](docs/adr/README.md
 - **Credentials stay out of the sandbox.** The sandbox holds no credential. Koinon's gateway
   adds the real secret only on requests to allowed endpoints. Model
   provider keys stay at the gateway; the sandbox's gateway key is worthless anywhere else
-  ([ADR 0040](docs/adr/0040-agentgateway-model-and-mcp-gateway.md),
+  ([ADR 0097](docs/adr/0097-koinon-owned-gateway.md),
   [ADR 0120](docs/adr/0120-execution-hardening-defaults.md)). One narrow, opt-in exception for
   credentials that cannot be held outside the sandbox is in
   [ADR 0044](docs/adr/0044-in-sandbox-credential-exception.md).

@@ -76,8 +76,8 @@ type Descriptor struct {
 	// registered, or "" when it announces none.
 	//
 	// OpenCode turns the MCP prompt koinon-ready (gateway.ReadyPrompt, published by Koinon's MCP
-	// server) into the command <server>:<prompt>, and its server is "koinon". agentgateway prefixes every
-	// prompt and tool with its target (prefixMode always, ADR 0057 amendment), and the prompt comes from the
+	// server) into the command <server>:<prompt>, and its server is "koinon". The gateway prefixes every
+	// prompt and tool with its target (ADR 0057 amendment), and the prompt comes from the
 	// "github" tools target, so the prompt is github_koinon-ready
 	// (harnesses/opencode/README.md, ADR 0052).
 	//

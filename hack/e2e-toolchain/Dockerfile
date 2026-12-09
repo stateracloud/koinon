@@ -34,7 +34,7 @@ ARG KUBECTL_SHA256_arm64=922df28df248cc00a9e025f947704f1d1482de64ece54cfe57e61f1
 # GOTOOLCHAIN=local: the image's Go is the one go.mod asks for; never download another.
 ENV GOTOOLCHAIN=local
 
-# The apt packages are not version-pinned (hadolint DL3008) on purpose: this is a local dev and lab
+# The apt packages are not version-pinned (hadolint DL3008) on purpose: this is a local dev
 # toolchain, not a shipped image, and the base is pinned by digest. Debian bookworm's archive drops
 # superseded versions, so an exact pin would break the build as soon as a security update lands,
 # while the harness images pin against an Ubuntu snapshot (harnesses/opencode/Dockerfile) because they

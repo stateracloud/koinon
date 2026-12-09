@@ -17,7 +17,7 @@ import (
 )
 
 // The crash and liveness path of issue #1481. A Substrate actor does not signal when pid 1 (the guest
-// front) exits: it stays RUNNING (lab-verified: pid 1 exit gives no crash signal). The driver gives the
+// front) exits: it stays RUNNING (verified on a test cluster: pid 1 exit gives no crash signal). The driver gives the
 // reconciler two calls: CheckFront finds that the front is silent, and RevertSandbox goes back to the
 // last snapshot. RevertActor accepts a RUNNING actor (Substrate cmd/ateapi/internal/controlapi/
 // workflow_revert.go, revertableStates), so a dead front is reverted directly. A SuspendActor first would

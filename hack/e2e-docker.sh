@@ -7,7 +7,7 @@
 #   hack/e2e-docker.sh [--out DIR] [--dry-run]
 #
 # This is for the dev loop, not merge evidence (ADR 0105): the merge queue's hosted `quickstart` is the
-# one e2e proof. A run on a lab host over SSH is in the repository koinon-lab-playbook (private, maintainers only), not here.
+# one e2e proof.
 # `go run ./hack/cmd/changes e2e` says whether a change needs an e2e run at all.
 #
 # The script runs the pinned toolchain image of hack/e2e-toolchain (the Go from go.mod and the kind, ko,

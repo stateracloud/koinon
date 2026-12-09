@@ -832,7 +832,7 @@ type Querier interface {
 	InsertHomeRepositoryEpoch(ctx context.Context, arg InsertHomeRepositoryEpochParams) (HomeRepositoryEpoch, error)
 	// SPDX-License-Identifier: Apache-2.0
 	//
-	// Lab run evidence (issue #926): the leak guard's decision records and what an export reads. Every
+	// Run evidence (issue #926): the leak guard's decision records and what an export reads. Every
 	// query takes @org_id and filters on it (TestQueriesAreOrgScoped).
 	// One decision of the MCP leak guard. The agent's running run is read in the same statement, so a
 	// decision costs one round trip. No argument, payload or matched text is stored.
@@ -873,7 +873,7 @@ type Querier interface {
 	// (principal 'system', no agent and no run: the provider echo check). Returns no row when the request id is already
 	// recorded, so a replayed export is not charged twice. cost_usd is Koinon's
 	// own computation from the raw usage and the dated price; gateway_cost_usd is
-	// what agentgateway logged (NULL when it could not price the request). reserve_usd is NULL (zero)
+	// what the gateway logged (NULL when it could not price the request). reserve_usd is NULL (zero)
 	// for every entry that is not provisional, so a caller that holds nothing passes nothing.
 	// provider_id is the provider that served the request, when Koinon knows its model; the daily cost
 	// reconciliation sums a provider's entries by it. reasoning_known says whether reasoning_tokens is
@@ -1782,7 +1782,7 @@ type Querier interface {
 	// The network enforcement mode observed in the sandbox's policy (ADR 0045): enforce, audit, none or
 	// unknown. Kept apart from RecordAgentSandbox, which many paths call without an observed sandbox.
 	SetAgentSandboxEnforcement(ctx context.Context, arg SetAgentSandboxEnforcementParams) error
-	// Records a newly issued agentgateway key by ID and hash.
+	// Records a newly issued gateway key by ID and hash.
 	SetAgentSandboxKey(ctx context.Context, arg SetAgentSandboxKeyParams) (AgentSandbox, error)
 	// Stores an operator message and nothing else. A note written from outside the agent's work item
 	// (a held-back agent, a gateway rejection) must not put an older state, phase or reason back over
@@ -2004,6 +2004,7 @@ type Querier interface {
 	UpdateDeclaredMCPServer(ctx context.Context, arg UpdateDeclaredMCPServerParams) (McpServer, error)
 	UpdateDeclaredProvider(ctx context.Context, arg UpdateDeclaredProviderParams) (Provider, error)
 	// A change of the URL, transport, CA bundle, certificate check or credential starts health over: the new settings are unproven.
+	// The caller says so with @reset_health; a patch that changes none of them keeps the health.
 	// credential is written only when @set_credential is true (the patch sets or removes it). The caller
 	// read the row without a lock, and `koinon-api keys rewrap` or `reencrypt` may have replaced the
 	// envelope since, so writing back the envelope that was read would undo it. credential_header and

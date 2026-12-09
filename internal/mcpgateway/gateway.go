@@ -66,6 +66,18 @@ type Options struct {
 	// MaxResponseBytes bounds one upstream reply (a JSON reply as a whole, one event of a stream). Zero means
 	// [DefaultMaxResponseBytes]; negative means no bound (for tests).
 	MaxResponseBytes int64
+	// MaxCallsPerOrg bounds the tool calls of one org (the calling agent's org) that this copy runs at the
+	// same time. Zero means [DefaultMaxCallsPerOrg]; negative means no bound (for tests). A call over it is
+	// refused at once, before any message goes upstream (issue 1359).
+	MaxCallsPerOrg int
+	// MaxCalls bounds the tool calls of all orgs that this copy runs at the same time. With
+	// MaxResponseBytes it bounds the reply bytes in flight, up to the write of each reply to the agent. Zero
+	// means [DefaultMaxCalls]; negative means no bound (for tests).
+	MaxCalls int
+	// ReplyWriteTimeout bounds the write of one reply to the agent: from its first byte to its last. A
+	// tools/call keeps its slot of the call caps until the reply is written or the bound cuts the connection.
+	// Zero means [DefaultReplyWriteTimeout]; negative means no bound (for tests).
+	ReplyWriteTimeout time.Duration
 	// ListTimeout bounds one target's part of a tools/list. Zero means 10 seconds.
 	ListTimeout time.Duration
 	// Builtins are the kinds of built-in target this process can run, by [gateway.MCPTarget.Builtin].
@@ -86,7 +98,8 @@ type Gateway struct {
 	g     failClosed     // the guard, as the gateway calls it: not loaded or panicking refuses
 	snap  atomic.Pointer[snapshot]
 
-	left leftOutSet // the tools each list left out (#1132)
+	left  leftOutSet // the tools each list left out (#1132)
+	calls *callCap   // the tool calls in flight, per org and in total (issue 1359)
 
 	mu         sync.Mutex
 	pool       map[poolKey]*upstream
@@ -114,6 +127,15 @@ func New(o Options) *Gateway {
 	if o.MaxResponseBytes == 0 {
 		o.MaxResponseBytes = DefaultMaxResponseBytes
 	}
+	if o.MaxCallsPerOrg == 0 {
+		o.MaxCallsPerOrg = DefaultMaxCallsPerOrg
+	}
+	if o.MaxCalls == 0 {
+		o.MaxCalls = DefaultMaxCalls
+	}
+	if o.ReplyWriteTimeout == 0 {
+		o.ReplyWriteTimeout = DefaultReplyWriteTimeout
+	}
 	if o.ListTimeout == 0 {
 		o.ListTimeout = 10 * time.Second
 	}
@@ -131,7 +153,10 @@ func New(o Options) *Gateway {
 	// o.Credentials is replaced with the wrapped source, so no line in the package can read the raw one.
 	creds := o.Scrub.Source(o.Credentials)
 	o.Credentials = creds
-	g := &Gateway{o: o, creds: creds, g: failClosed{g: o.Guard, log: o.Logger, m: o.Metrics}, pool: map[poolKey]*upstream{}}
+	g := &Gateway{
+		o: o, creds: creds, g: failClosed{g: o.Guard, log: o.Logger, m: o.Metrics}, pool: map[poolKey]*upstream{},
+		calls: newCallCap(o.MaxCallsPerOrg, o.MaxCalls),
+	}
 	g.snap.Store(&snapshot{})
 	return g
 }

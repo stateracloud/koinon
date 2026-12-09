@@ -1362,7 +1362,7 @@ components:
         name: {type: string, example: openrouter}
         type:
           type: string
-          description: The upstream's provider type (agentgateway providerOverride).
+          description: The upstream's provider type, such as openai, openrouter or ollama.
           example: openrouter
         url: {type: string, example: "https://openrouter.ai/api/v1"}
         hasKey:
@@ -1632,6 +1632,9 @@ components:
         insecureSkipVerify:
           type: boolean
           description: Present and true when the server's certificate is NOT verified (as curl -k). TLS is used, but the server's identity is not checked and its credential can be sent to an impostor. https only; never with caBundle.
+        showUnreviewedTools:
+          type: boolean
+          description: Present and true when agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. Absent while new tools are hidden until an admin reviews them.
         source: {$ref: "#/components/schemas/Source"}
         managedBySecret: {type: string}
         disabledReason: {type: string}
@@ -1898,6 +1901,9 @@ components:
         insecureSkipVerify:
           type: boolean
           description: Turns the certificate check off for this server (as curl -k). https only. Refused together with caBundle. Default false.
+        showUnreviewedTools:
+          type: boolean
+          description: Shows the server's tools that no admin reviewed to agents before the review (ADR 0125 decision 4). Default false, so a new tool is hidden until an admin reviews it.
         kind: {$ref: "#/components/schemas/McpServerKind"}
         dataClass: {$ref: "#/components/schemas/McpDataClass"}
     McpServerUpdate:
@@ -1917,6 +1923,9 @@ components:
         insecureSkipVerify:
           type: boolean
           description: Turns the certificate check off (true) or on (false). Leave out to keep it. https only; refused together with a caBundle.
+        showUnreviewedTools:
+          type: boolean
+          description: Shows tools that no admin reviewed before the review (true) or hides them until the review (false). Leave out to keep it.
     McpTool:
       type: object
       required: [serverId, name, description, readOnlyHint, tier, contentHash, descriptionOriginalLength, descriptionCapped, descriptionCleaned, present, firstSeenAt, lastSeenAt, sink]
@@ -2300,8 +2309,8 @@ components:
           type: integer
           format: int64
           description: "Output tokens of the estimated requests: for a response cut short, the output usage the gateway logged before the cut (none for a chat-completion stream)."
-        gatewayRequests: {type: integer, format: int64, description: "Requests agentgateway priced itself."}
-        gatewayUsd: {type: string, description: "agentgateway's own cost of those requests."}
+        gatewayRequests: {type: integer, format: int64, description: "Requests the gateway priced itself."}
+        gatewayUsd: {type: string, description: "The gateway's own cost of those requests."}
         gatewayComparedUsd: {type: string, description: "Koinon's cost of the same requests, to compare with gatewayUsd."}
         flaggedRequests: {type: integer, format: int64, description: "Requests flagged for review (cost differs from the gateway's by more than 1%, usage missing, or an unusable price)."}
         provisionalRequests: {type: integer, format: int64, description: "Requests whose provider bill is pending; their cost is Koinon's price of the usage the gateway logged until the provider reports."}

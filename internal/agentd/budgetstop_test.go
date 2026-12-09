@@ -34,7 +34,7 @@ var _ = Describe("A gateway refusal on a spent budget", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 	}
-	unauthorized := &sdk.RequestError{Code: -32000, Message: "Authentication required", Data: map[string]any{"details": "provider authentication required"}}
+	unauthorized := sdk.NewRequestError(-32000, "Authentication required", map[string]any{"details": "provider authentication required"})
 
 	DescribeTable("ends the run as a budget stop, recorded like the ledger's cancel",
 		func(ctx SpecContext, refusal error) {
@@ -64,9 +64,9 @@ var _ = Describe("A gateway refusal on a spent budget", func() {
 				Expect(ev).To(HaveKey("spent_usd"))
 			}
 		},
-		Entry("a 401 with its status", &sdk.RequestError{Code: -32000, Message: "Authentication required", Data: map[string]any{"statusCode": 401}}),
+		Entry("a 401 with its status", sdk.NewRequestError(-32000, "Authentication required", map[string]any{"statusCode": 401})),
 		Entry("OpenCode's 401 without a status", unauthorized),
-		Entry("a 429", &sdk.RequestError{Code: -32603, Message: "limit", Data: map[string]any{"statusCode": 429}}),
+		Entry("a 429", sdk.NewRequestError(-32603, "limit", map[string]any{"statusCode": 429})),
 	)
 
 	It("stops on the org's monthly cap too", func(ctx SpecContext) {

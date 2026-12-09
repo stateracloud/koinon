@@ -121,6 +121,7 @@ function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; fa
     outward: [] as SetOutwardTargetDisabledRequest[],
     listed: 0,
   }
+  let docsNow = docs
   const current = new Map([...tools, ...(opts.extraTools ?? [])].map((t) => [`${t.serverId}/${t.name}`, t]))
   const transport = createRouterTransport(({ service }) => {
     service(AuthService, { whoAmI: () => whoAmI({ role: opts.role }) })
@@ -155,7 +156,7 @@ function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; fa
       },
       listServers: () => {
         calls.listed++
-        return { servers: [docs, issues, managed, gone, ...(opts.extraServers ?? [])] }
+        return { servers: [docsNow, issues, managed, gone, ...(opts.extraServers ?? [])] }
       },
       listTools: () => ({ tools: [...current.values()] }),
       createServer: (req) => {
@@ -222,8 +223,13 @@ function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; fa
       },
     })
   })
-  renderApp(transport, opts.path ?? '/mcp-servers/s-docs')
-  return calls
+  const { queryClient } = renderApp(transport, opts.path ?? '/mcp-servers/s-docs')
+  // changeDocs swaps the stored server as another admin or a Secret would, then refetches the list as the page does.
+  const changeDocs = async (change: Partial<Server>) => {
+    docsNow = create(ServerSchema, { ...docs, ...change })
+    await queryClient.invalidateQueries()
+  }
+  return Object.assign(calls, { changeDocs })
 }
 
 /** serverPage waits for the detail page of one server and returns queries over it. */
@@ -279,6 +285,21 @@ describe('Servers page', () => {
     await waitFor(() => expect(calls.acks).toHaveLength(1))
     expect(calls.acks[0]).toMatchObject({ orgId: 'org-1', serverId: 's-fresh', tool: 'write_item', toolHash: 'hash-write-item' })
     await waitFor(() => expect(row.queryByText('Waits for review')).not.toBeInTheDocument())
+  })
+
+  it('says that agents get a new tool now on a server that shows new tools before review (#1333)', async () => {
+    const shows = create(ServerSchema, { id: 's-shows', name: 'trusted', url: 'https://trusted.example/mcp', source: 'ui', health: Health.HEALTHY, showUnreviewedTools: true })
+    const newTool = create(ToolSchema, { serverId: 's-shows', name: 'write_item', description: 'Write an item', tier: Tier.ASK, present: true, toolHash: 'hash-write-item', toolJson: '{"name":"write_item"}' })
+    const changed = create(ToolSchema, { serverId: 's-shows', name: 'edit_item', description: 'Edit an item', tier: Tier.ASK, present: true, toolHash: 'hash-edit-new', approvedHash: 'hash-edit-old', toolJson: '{"name":"edit_item"}' })
+    setup({ path: '/mcp-servers/s-shows', extraServers: [shows], extraTools: [newTool, changed] })
+    const note = within(await screen.findByRole('note', { name: 'Tools waiting for review: trusted' }))
+    expect(note.getByText(/This server shows new tools before review: agents get the text of a tool that no admin reviewed/)).toBeInTheDocument()
+    expect(note.queryByText(/Agents do not get the text/)).not.toBeInTheDocument()
+    const tl = within(await screen.findByRole('list', { name: 'Tools of trusted' }))
+    const row = within(tl.getAllByText('write_item')[0].closest('li')!)
+    expect(row.getByText('New tool: this server shows new tools before review, so agents get its text now.')).toBeInTheDocument()
+    const changedRow = within(tl.getAllByText('edit_item')[0].closest('li')!)
+    expect(changedRow.getByText('New tool: agents do not get it until an admin reviews its text.')).toBeInTheDocument()
   })
 
   it('shows one server with health as text, credential state and gateway target', async () => {
@@ -350,6 +371,7 @@ describe('Servers page', () => {
     const docsCard = await serverPage()
     const note = within(docsCard.getByRole('note', { name: 'Tools waiting for review: docs' }))
     expect(note.getByText(/1 tool waits for review/)).toBeInTheDocument()
+    expect(note.getByText(/Agents do not get the text of a tool that waits for review until an admin approves it/)).toBeInTheDocument()
     await userEvent.click(note.getByRole('button', { name: 'Review all tools of docs' }))
     expect(note.getByText(/approves the current text of 1 tool \(edit\) without changing a tier, and deletes 1 tool that the server no longer lists/)).toBeInTheDocument()
     await userEvent.click(note.getByRole('button', { name: 'Review all' }))
@@ -578,6 +600,39 @@ describe('Servers page', () => {
     cleanup()
     setup({ path: '/mcp-servers/s-ca', extraServers: [off, pinned] })
     expect((await serverPage('private')).getByText(/Only the CA given for this server is trusted/)).toBeInTheDocument()
+  })
+
+  it('turns "show new tools before review" on in the edit form and shows it on the server page (#1333)', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit server docs' }))
+    const form = screen.getByRole('form', { name: 'Edit server docs' })
+    const box = within(form).getByLabelText('Show new tools before review')
+    expect(box).not.toBeChecked()
+    await userEvent.click(box)
+    await userEvent.click(within(form).getByRole('button', { name: 'Save server' }))
+    await waitFor(() => expect(calls.updates).toHaveLength(1))
+    expect(calls.updates[0].showUnreviewedTools).toBe(true)
+    expect(calls.updates[0].url).toBeUndefined()
+    cleanup()
+    const shown = create(ServerSchema, { id: 's-new', name: 'trusted', url: 'https://trusted.example/mcp', source: 'secret', showUnreviewedTools: true })
+    setup({ path: '/mcp-servers/s-new', extraServers: [shown] })
+    expect((await serverPage('trusted')).getByText('Shown to agents before review')).toBeInTheDocument()
+  })
+
+  it('takes a switch change that arrives while the edit form is open, and does not revert it on save (#1333)', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit server docs' }))
+    const form = screen.getByRole('form', { name: 'Edit server docs' })
+    expect(within(form).getByLabelText('Show new tools before review')).not.toBeChecked()
+    await calls.changeDocs({ showUnreviewedTools: true })
+    await waitFor(() => expect(within(screen.getByRole('form', { name: 'Edit server docs' })).getByLabelText('Show new tools before review')).toBeChecked())
+    const again = screen.getByRole('form', { name: 'Edit server docs' })
+    await userEvent.clear(within(again).getByLabelText('URL'))
+    await userEvent.type(within(again).getByLabelText('URL'), 'https://other.example.com/mcp')
+    await userEvent.click(within(again).getByRole('button', { name: 'Save server' }))
+    await waitFor(() => expect(calls.updates).toHaveLength(1))
+    expect(calls.updates[0].url).toBe('https://other.example.com/mcp')
+    expect(calls.updates[0].showUnreviewedTools).toBeUndefined()
   })
 
   it('shows the OAuth refusal at the URL field and keeps the form', async () => {

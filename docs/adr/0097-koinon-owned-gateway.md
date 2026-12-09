@@ -2,18 +2,18 @@
 status: accepted
 date: 2026-11-06
 area: models-spend
-tags: [agentgateway, mcp, models, spend-ledger, leak-guard]
+tags: [gateway, mcp, models, spend-ledger, leak-guard]
 amends: ["0006", "0013", "0040", "0041", "0049", "0050", "0056", "0057", "0058", "0073", "0084", "0091"]
 relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
 - Status: Accepted (2026-11-06)
-- Amended by: [0132](0132-remove-agentgateway.md) (step 3 in v0.1: agentgateway deleted; decision 6 replaces
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
 - Area: models-spend
-- Tags: agentgateway, mcp, models, spend-ledger, leak-guard
+- Tags: gateway, mcp, models, spend-ledger, leak-guard
 - Amends: [0040](0040-agentgateway-model-and-mcp-gateway.md) (supersedes in part decisions 1, 2 and 6 and
   the "Our own Go proxy" rejection: agentgateway becomes the first driver, not the destination),
   [0013](0013-model-access.md) (the "Our own Go proxy" alternative), [0041](0041-koinon-spend-ledger-and-budget-stops.md)
@@ -392,10 +392,10 @@ does today, no more (model path at parity, below).
   - The reason that the render does not change: in Kubernetes mode, a `transformation` on the one MCP
     route sets the header before agentgateway selects the target, so it cannot leave out one target. A
     `transformation` on the Backend runs after agentgateway injects the target's credential; the one that
-    Koinon tried stripped the credential ([research](../research/agentgateway-k8s-crds.md)). A Backend for
+    Koinon tried stripped the credential ([research](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/agentgateway-k8s-crds.md)). A Backend for
     each org would change the Kubernetes-mode shape that section 4 of this ADR freezes. In standalone mode,
     a policy on each target (`requestHeaderModifier` or `transformations` of `LocalMcpTarget`;
-    [research](../research/mcp-discovery-agentgateway.md)) can probably remove the header from an org's
+    [research](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/mcp-discovery-agentgateway.md)) can probably remove the header from an org's
     target. Koinon does not do this: step 3 deletes the path, and no test proves that such a policy keeps
     the target's credential on agentgateway v1.7.0. The operator text of `gateway.mcp.driver` in
     `charts/koinon/values.yaml` tells an operator about this disclosure.
@@ -453,7 +453,7 @@ since the start wait; the keys of the first stored revision count as served.
 
 Amendment (2026-12-02): the rule "with no live copy nothing waits" no longer holds. With no live koinon-gateway
 copy the key gate fails closed: nothing is served, and work that needs a key waits until a copy is live and acks.
-See [ADR 0132](0132-remove-agentgateway.md) and #1610.
+See [ADR 0132](0132-remove-previous-gateway-driver.md) and #1610.
 
 Record (2026-11-12, #279 slice 3; the choices below are decided): the stream is served and consumed,
 with no cut-over. `internal/gateway/stateserver` serves `GatewayStateService` on the internal listener
@@ -1222,9 +1222,65 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
   out of memory. The gateway wraps each upstream client: a reply of type `application/json` may carry at most
   `Options.MaxResponseBytes` (default 4 MiB, `DefaultMaxResponseBytes`) in total, and one SSE event is bounded
   by the same value. A reply over the bound fails its call and logs one warning with the target name and the
-  limit. The log line has no argument and no result. The bound is per reply, not per pod: the gateway has no
-  cap on concurrent calls or on bytes in flight yet, so many large replies at once can still exceed the pod
-  limit. A per-org concurrency cap or a budget of bytes in flight is open work.
+  limit. The log line has no argument and no result. The bound is per reply, not per pod; the next rule bounds
+  the pod.
+- **A cap on tool calls in flight, per org and per pod (amendment 2026-12-08, #1359).** Each koinon-gateway copy
+  counts the tool calls that it runs. One org (the org of the calling agent) may run at most
+  `Options.MaxCallsPerOrg` calls at the same time (default 8, `DefaultMaxCallsPerOrg`), and all orgs together
+  at most `Options.MaxCalls` (default 32, `DefaultMaxCalls`). The flags are `--max-calls-per-org` and
+  `--max-calls`, and the chart values are `gateway.mcp.koinon.maxCallsPerOrg` and `maxCalls`. Each value is at
+  least 1, and the org cap is not more than the pod cap; the process and the chart refuse other values. A call
+  holds its slot while the gateway reads the upstream reply, decodes it, scrubs it and writes it to the agent,
+  up to the last byte of the reply (the next rule bounds that write). So the pod cap bounds the replies in the
+  gateway at the same time: 32 raw replies are at most 32 × 4 MiB = 128 MiB, and their decoded, scrubbed and
+  encoded copies add to that.
+  The Go soft memory limit is 80% of the container limit (`internal/memlimit`, from
+  `KOINON_MEMORY_LIMIT_BYTES`). Nobody measured the peak heap at the default cap; the gateway load tests
+  (#280) measure it. The org cap is a quarter of the pod cap, so at least four orgs at their cap fit, and one
+  org at its cap does not block another org.
+  - _Why a cap on calls and not a budget of bytes._ The size of a reply is known only while the gateway reads
+    it. A byte budget must then either reserve the full reply bound for each call, which is a call cap in
+    other units, or fail a call in the middle of its reply. A call that fails after the server ran it can
+    lose the result of a write, and a call is never retried. A call cap refuses the call before any message
+    goes upstream, so a refused call ran nothing.
+  - _Why refuse at once and not wait._ A call over a cap gets a tool error at once (`IsError`), with a reason
+    that says which cap is full and that the call did not run. The agent can try again. A wait would hold the
+    agent's request, its connection and its memory in the gateway, it would hide the overload, and it would
+    use part of the call timeout. Envoy's circuit breakers also refuse an overflow at once (HTTP 503) and do
+    not queue past their limit.
+  - _Where the slot is taken._ After the grant checks and the guard's call check, and before the upstream call
+    or the built-in. `callTool` hands the release to the `tools/call` handler, which hands it on to the
+    request's HTTP handler; that handler runs it when the SDK has written the reply. A call that waits for a
+    person's approval holds no slot, so approval waits cannot fill a cap. Under overload, an approved call can still
+    be refused; the agent sends it again.
+  - _Record._ The audit row has the outcome `refused_busy` (migration 00130). The counter
+    `koinon_gateway_mcp_calls_refused_busy_total{scope="org"|"pod"}` counts refusals, and the gauge
+    `koinon_gateway_mcp_calls_in_flight` shows the calls in flight. No metric has an org label (ADR 0023). The
+    caps are per copy: with 2 replicas, an org can run twice its cap in the cluster.
+- **A bound on the write of each reply to the agent (amendment 2026-12-08, part of #1334).** After the gateway
+  scrubs a result, the SDK encodes it and writes it to the agent over HTTP. The gateway bounds that write:
+  from the first byte of a reply to its last, at most `Options.ReplyWriteTimeout` (default 30 s,
+  `DefaultReplyWriteTimeout`). The flag is `--reply-write-timeout`, and the chart value is
+  `gateway.mcp.koinon.replyWriteTimeoutSeconds`. The chart value is at least 1 (seconds); the process refuses
+  a value that is not positive. At the bound the gateway closes the connection, and the agent gets a cut reply,
+  not a result.
+  A `tools/call` keeps its slot of the call caps until its reply is written or the bound cuts it. The counter
+  `koinon_gateway_mcp_reply_writes_cut_total` counts the replies that the bound cut. It has no label (ADR 0023).
+  - _Why a deadline per reply, and not the listener's `WriteTimeout`._ net/http starts `WriteTimeout` when it
+    reads the request. A tool call can take up to `MinDrain` (4 minutes: an approval wait and an upstream
+    call) before its reply starts, so a listener bound that is short enough for the write cuts long calls.
+    The gateway sets the deadline with `http.ResponseController.SetWriteDeadline` at the first `WriteHeader`,
+    `Write` or `Flush` of the reply, in its own HTTP handler around the SDK's handler. With `JSONResponse` the
+    SDK writes nothing before the result is ready, so the call is not under the bound. net/http removes the
+    deadline when the request ends, so the next request on a kept-alive connection starts without one.
+  - _Why a deadline and also a slot held through the write._ The slot keeps the pod cap a bound on every
+    reply in the gateway, up to its last byte. The deadline makes sure that each slot frees within the bound.
+    The two together give one number for the reply memory (the pod cap) and one for the time that a reply
+    holds it (the call timeout, then the write bound).
+  - _Default._ A reply is at most about 4 MiB, so 30 s lets a client read at 140 KiB/s; the agents reach the
+    gateway inside the cluster. 30 s is also the margin of the default drain (270 s) over `MinDrain`, so a
+    call that ends at the last moment of the default drain can still write its reply. The drain rule does not
+    change: with a drain of exactly `MinDrain`, the drain can cut such a write.
 - **v0.1 sends no progress notifications, so a call has one time limit.** The gateway answers each request with
   one JSON reply (`JSONResponse`). It sends nothing while the upstream call runs, and a tool call that runs
   longer than the call timeout (2 minutes) fails. A client that resets its timeout on progress gets no help

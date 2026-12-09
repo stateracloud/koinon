@@ -244,7 +244,7 @@ func mcpServerE2E(ctx context.Context, admin func(context.Context, string, strin
 	Expect(code).To(Equal(http.StatusOK), string(body))
 
 	By("the agent's own gateway key sees read_item directly and write_item only behind approval")
-	key := agentGatewayKey(ctx, kubectl, org, agentID)
+	key := agentKey(ctx, kubectl, org, agentID)
 	path := installMCPPath(ctx, kubectl)
 	local := portForward(ctx, kubectl, path.service, path.port)
 	client := mcp.NewClient(&mcp.Implementation{Name: "koinon-e2e", Version: "0"}, nil)
@@ -378,9 +378,9 @@ func leakGuardExfilE2E(ctx context.Context, admin func(context.Context, string, 
 	}
 }
 
-// agentGatewayKey reads the agent's gateway key from its Secret, with a kubectl bound to the e2e
+// agentKey reads the agent's gateway key from its Secret, with a kubectl bound to the e2e
 // cluster. The key never leaves this process.
-func agentGatewayKey(ctx context.Context, kubectl, org, agentID string) string {
+func agentKey(ctx context.Context, kubectl, org, agentID string) string {
 	GinkgoHelper()
 	var o, a pgtype.UUID
 	Expect(o.Scan(org)).To(Succeed())

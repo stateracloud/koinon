@@ -202,7 +202,7 @@ var publishedFakes = map[string]string{
 var unpublishedImages = map[string]string{
 	// The S3 server for home checkpoints is an upstream image (SeaweedFS), pinned by digest in the topology.
 	"ObjectStoreImage": "upstream image, pinned by digest; not built by this repository",
-	// The drill's OIDC provider is upstream Dex, pinned by digest; a lab mirrors that digest (ADR 0109, amendment 2026-11-13).
+	// The drill's OIDC provider is upstream Dex, pinned by digest; an air-gapped install can copy that digest (ADR 0109, amendment 2026-11-13).
 	"FakeIdPImage": "upstream image, pinned by digest; not built by this repository",
 }
 
@@ -291,7 +291,8 @@ func TestEveryImageTheDrillRequiresIsPublishedOrAllowlisted(t *testing.T) {
 	}
 }
 
-// The kind base values turn koinon-gateway's egress listener on with a CA placeholder; the drill must fill it, or
+// The kind base values hold a CA placeholder for koinon-gateway's egress listener (the chart turns the listener on by
+// default); the drill must fill it, or
 // the gateway refuses to start (#1487). A base file without the placeholder stays as it is.
 func TestTheBaseValuesGetTheRunsEgressCA(t *testing.T) {
 	top, err := drill.LoadTopology("topology/kind.yaml", "a1b2c3")

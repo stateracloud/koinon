@@ -2,16 +2,17 @@
 status: accepted
 date: 2026-10-28
 area: work-model
-tags: [tracing, runs, agentgateway, audit]
+tags: [tracing, runs, gateway, audit]
 amends: ["0023"]
 relates: ["0041", "0049", "0050", "0056", "0059", "0065", "0072", "0073"]
 ---
 # 0074. Run traces: a Koinon trace router to each org's OTLP backend
 
 - Status: Accepted; option C (decision 11 step 1) ships in v0.1.0-rc.9; amended 2026-10-30, 2026-10-31 and 2026-11-11 (below); platform destination and ceiling audit moved by [0100](0100-install-audit-chain.md) (note of 2026-11-07 below)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-28
 - Area: work-model
-- Tags: tracing, runs, agentgateway, audit
+- Tags: tracing, runs, gateway, audit
 - Amends: [0023](0023-observability-and-audit.md) (run traces, deferred there)
 - Relates to: [0041](0041-koinon-spend-ledger-and-budget-stops.md), [0049](0049-v01-scope-decisions.md), [0050](0050-spend-ledger-ingestion-and-net-limits.md), [0056](0056-model-providers-pricing-and-budgets-per-org.md), [0059](0059-v01-opencode-only.md), [0065](0065-work-model-tasks-inbox.md), [0072](0072-agent-model-run-now-echo-check.md), [0073](0073-agent-passport.md), old issue 213
 - Pending verification: OpenShell passing `traceparent` through, and agentgateway v1.7.0's tracing policy with CEL attributes (both not yet tested)

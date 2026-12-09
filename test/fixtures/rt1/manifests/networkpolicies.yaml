@@ -5,10 +5,8 @@
 # may connect, and nothing may leave the namespace except DNS lookups and, for the two web-research
 # pods only, public internet (see the end of this file).
 #
-# The gateway pods, as charts/koinon renders them in namespace "koinon":
-#   gateway.mode=standalone: app.kubernetes.io/name=koinon, app.kubernetes.io/component=gateway
-#   gateway.mode=kubernetes: gateway.networking.k8s.io/gateway-name (set by the controller)
-# Both peers are listed; the one that does not exist matches nothing.
+# The MCP gateway pods, as charts/koinon renders them in namespace "koinon" (templates/gateway-koinon-mcp.yaml):
+#   app.kubernetes.io/name=koinon (the chart name, unless nameOverride is set), app.kubernetes.io/component=mcp-gateway
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -57,13 +55,7 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: koinon
-              app.kubernetes.io/component: gateway
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: koinon
-          podSelector:
-            matchExpressions:
-              - {key: gateway.networking.k8s.io/gateway-name, operator: Exists}
+              app.kubernetes.io/component: mcp-gateway
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -84,13 +76,7 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: koinon
-              app.kubernetes.io/component: gateway
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: koinon
-          podSelector:
-            matchExpressions:
-              - {key: gateway.networking.k8s.io/gateway-name, operator: Exists}
+              app.kubernetes.io/component: mcp-gateway
 ---
 # Port 8080 is the MCP server. Prometheus itself listens on 127.0.0.1:9090 inside the pod and is not
 # reachable from outside it.
@@ -113,13 +99,7 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: koinon
-              app.kubernetes.io/component: gateway
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: koinon
-          podSelector:
-            matchExpressions:
-              - {key: gateway.networking.k8s.io/gateway-name, operator: Exists}
+              app.kubernetes.io/component: mcp-gateway
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -140,13 +120,7 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: koinon
-              app.kubernetes.io/component: gateway
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: koinon
-          podSelector:
-            matchExpressions:
-              - {key: gateway.networking.k8s.io/gateway-name, operator: Exists}
+              app.kubernetes.io/component: mcp-gateway
 ---
 # SearXNG has no authentication: only the MCP server may query it.
 apiVersion: networking.k8s.io/v1

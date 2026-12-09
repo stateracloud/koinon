@@ -23,9 +23,9 @@ import (
 const egressPolicyName = "default"
 
 // GatewayHost and GatewayPort are the gateway listener that specs give the driver as its gateway route (issue
-// #1444): the name the chart gives the standalone gateway in a release "koinon" in namespace "koinon". EgressPort
-// is the port of the gateway's egress listener on the same host, which only an actor with a code-host grant
-// reaches.
+// #1444): a fixed koinon-gateway host in namespace "koinon" (the chart splits the model and the MCP listener into
+// two Services; the specs need one host). EgressPort is the port of the gateway's egress listener on the same host,
+// which only an actor with a code-host grant reaches.
 const (
 	GatewayHost        = "koinon-gateway.koinon.svc.cluster.local"
 	GatewayPort uint32 = 8080

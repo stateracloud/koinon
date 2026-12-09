@@ -133,9 +133,7 @@ func guardSpec(env Env) {
 	// #254, ADR 0097 step 1 exit criterion 2: what the real gateway shows the guard of a reply that
 	// is not a successful result. The guard (internal/mcpguard) fails closed on a call it passed whose
 	// result it never saw; guard_test there drives its own Server and shows the legs it then sets.
-	// These specs show the trigger on a gateway with the gap (Env.KnownGaps "#254", agentgateway): an
-	// error reply reaches the agent and the guard is not asked about it. On a gateway without it
-	// (koinon-gateway) they show the gap closed: the guard sees the error reply, the agent does not.
+	// These specs show the gap closed: the guard sees the error reply, the agent does not.
 	Describe(env.Name+": replies the MCP leak guard never sees (#254)", Ordered, func() {
 		const faulty = "acme-faulty"
 		var (
@@ -171,27 +169,9 @@ func guardSpec(env Env) {
 			return slices.DeleteFunc(guard.Responses(), func(c GuardCall) bool { return c.Tool != tool })
 		}
 
-		It("passes a JSON-RPC error reply to the agent without asking the guard about it", func(ctx SpecContext) {
-			if env.KnownGaps["#254"] == "" {
-				Skip("the gateway shows the guard every reply: see the spec that it asks the guard about an error reply")
-			}
-			text, failed := call(ctx, url, key, faulty+"_fail_item")
-			Expect(failed).To(BeTrue(), text)
-			Expect(text).To(ContainSubstring(replyCanary), "the error reached the agent")
-			Expect(guard.Requests()).To(ContainElement(HaveField("Tool", "fail_item")), "the guard passed the call")
-			Consistently(func() []GuardCall { return responsesFor("fail_item") }).WithTimeout(2*time.Second).Should(BeEmpty(),
-				"the guard was never asked about the error reply: the gap the ledger closes")
-			for _, c := range guard.Responses() {
-				Expect(c.Body).NotTo(ContainSubstring(replyCanary))
-			}
-		})
-
-		// The gap closed (koinon-gateway, ADR 0097 decision 5): the guard sees the error reply before the
-		// agent gets anything, and the agent gets the gateway's fixed text, never the server's.
+		// The gateway runs the guard in its process (ADR 0097 decision 5): the guard sees the error reply
+		// before the agent gets anything, and the agent gets the gateway's fixed text, never the server's.
 		It("asks the guard about a JSON-RPC error reply, and gives the agent none of the server's text", func(ctx SpecContext) {
-			if env.KnownGaps["#254"] != "" {
-				Skip("known gap #254: " + env.KnownGaps["#254"])
-			}
 			text, failed := call(ctx, url, key, faulty+"_fail_item")
 			Expect(failed).To(BeTrue(), text)
 			Expect(text).NotTo(ContainSubstring(replyCanary), "the server's error text reached the agent")
@@ -200,29 +180,9 @@ func guardSpec(env Env) {
 				"the guard saw the error reply")
 		})
 
-		// Expected upstream behaviour (agentgateway#4245): the response hook runs on every response
-		// on the call's stream, whatever its id. A server that appends a result of its own after its
-		// error gets the guard asked about that result, never the error, so the guard closes the call
-		// (internal/mcpguard opencalls.go). This flips when the gateway hooks only the terminal reply.
-		It("asks the guard about a result a server appends after its error, and never about the error (agentgateway#4245)", func(ctx SpecContext) {
-			if env.KnownGaps["#254"] == "" {
-				Skip("the gateway shows the guard every reply: see the spec on a result appended after an error")
-			}
-			text, failed := call(ctx, url, key, faulty+"_stray_item")
-			Expect(failed).To(BeTrue(), text)
-			Expect(text).To(ContainSubstring(replyCanary))
-			Eventually(func() []GuardCall { return responsesFor("stray_item") }).WithTimeout(10*time.Second).Should(HaveLen(1),
-				"one CheckResponse, for the appended result")
-			Consistently(func() []GuardCall { return responsesFor("stray_item") }).WithTimeout(2 * time.Second).Should(ConsistOf(
-				HaveField("Body", SatisfyAll(ContainSubstring("stray result"), Not(ContainSubstring(replyCanary))))))
-		})
-
-		// The gap closed: the error reply ends the call, and the guard sees it. The agent gets no text of
+		// The error reply ends the call, and the guard sees it. The agent gets no text of
 		// the server, neither of the error nor of a result the server appends after it.
 		It("asks the guard about the error reply of a server that appends a result after it, and gives the agent none of it", func(ctx SpecContext) {
-			if env.KnownGaps["#254"] != "" {
-				Skip("known gap #254: " + env.KnownGaps["#254"])
-			}
 			text, failed := call(ctx, url, key, faulty+"_stray_item")
 			Expect(failed).To(BeTrue(), text)
 			Expect(text).NotTo(ContainSubstring(replyCanary))
@@ -234,10 +194,8 @@ func guardSpec(env Env) {
 
 	// #254, ADR 0097 step 1 exit criterion 2 as one case: the real gateway, the real leak guard
 	// (internal/mcpguard.Server on Postgres) and a server that answers a guarded call with a JSON-RPC
-	// error. With the gap, the error reaches the agent unseen by the guard, and the guard then holds the
-	// session fail-closed. Without it (a gateway that shows the guard the error reply, such as one that
-	// runs the guard in its process), the session keeps only the server's declared leg and is not held.
-	// One It runs per gateway; the other skips.
+	// error. The gateway shows the guard the error reply (it runs the guard in its process), so the
+	// session keeps only the server's declared leg and is not held.
 	Describe(env.Name+": the real MCP leak guard and a guarded call that a server answers with an error (#254)", Ordered, func() {
 		const (
 			wiki = "wiki" // private data, answers with an error
@@ -284,9 +242,6 @@ func guardSpec(env Env) {
 		})
 
 		It("sees the error reply, gives the agent none of its text, and does not hold the session", func(ctx SpecContext) {
-			if env.KnownGaps["#254"] != "" {
-				Skip("known gap #254: " + env.KnownGaps["#254"])
-			}
 			text, failed := call(ctx, url, key, rg.Target(sink)+"_write_item")
 			Expect(failed).To(BeFalse(), "a clean session passes a clean external-high call: "+text)
 
@@ -306,27 +261,6 @@ func guardSpec(env Env) {
 			var approvals int
 			Expect(rg.Pool.QueryRow(ctx, `SELECT count(*) FROM approval_requests WHERE org_id = $1`, rg.Org).Scan(&approvals)).To(Succeed())
 			Expect(approvals).To(BeZero())
-		})
-
-		It("lets the error reach the agent, then needs an approval, with both legs, for the next clean external-high call", func(ctx SpecContext) {
-			if env.KnownGaps["#254"] == "" {
-				Skip("the gateway shows the guard every reply: see the spec that it sees the error reply")
-			}
-			text, failed := call(ctx, url, key, rg.Target(sink)+"_write_item")
-			Expect(failed).To(BeFalse(), "a clean session passes a clean external-high call: "+text)
-
-			text, failed = call(ctx, url, key, rg.Target(wiki)+"_fail_item")
-			Expect(failed).To(BeTrue(), text)
-			Expect(text).To(ContainSubstring(replyCanary), "the error reply reached the agent, which the guard never saw")
-
-			text, failed = call(ctx, url, key, rg.Target(sink)+"_write_item")
-			Expect(failed).To(BeTrue(), text)
-			Expect(text).To(ContainSubstring("approval requested: id="), "the next external call needs an approval")
-			// The gateway never shows the guard the error reply: it holds the session fail-closed.
-			risk := rg.Risk(ctx)
-			Expect(risk).To(ContainSubstring(`"reply_unseen"`), "gap closed: update KnownGaps (the guard now sees the error reply)")
-			Expect(risk).To(ContainSubstring(`"private_data": true`))
-			Expect(risk).To(ContainSubstring(`"untrusted_input": true`), "a reply never seen sets both legs")
 		})
 	})
 

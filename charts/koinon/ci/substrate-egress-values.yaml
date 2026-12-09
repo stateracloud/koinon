@@ -3,7 +3,8 @@
 # gateway starts with --actor-token-verifier=substrate, the issuer of execution.substrate.actorJwt and the
 # CA bundle of the issuer's TLS (the ClusterTrustBundle projection; the smoke writes a fake CA). The verifier
 # does not contact the issuer at start, so the smoke needs no ate-idp-server. No Ed25519 actor token key
-# is made or mounted. The rest is substrate-values.yaml.
+# is made or mounted. The rest is substrate-values.yaml. The listener is also the chart default (issue #1743); this
+# file keeps the setting explicit, and substrate-no-egress-values.yaml is the off mode.
 execution:
   substrate:
     controlAddress: api.ate-system.svc.cluster.local:443

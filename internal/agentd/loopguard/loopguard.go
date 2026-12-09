@@ -160,7 +160,7 @@ func (d *Detector) Observe(n acp.SessionNotification) {
 	case u.AgentMessageChunk != nil:
 		id := ""
 		if m := u.AgentMessageChunk.MessageId; m != nil {
-			id = *m
+			id = string(*m)
 		}
 		if d.prev != "message" || id != d.msgID {
 			d.msgs++
@@ -175,7 +175,7 @@ func (d *Detector) Observe(n acp.SessionNotification) {
 		d.msgs, d.prev = 0, "tool"
 		c := d.call(string(t.ToolCallId))
 		c.kind, c.title = string(t.Kind), t.Title
-		c.input, c.output, c.content = pick(c.input, t.RawInput), pick(c.output, t.RawOutput), pickContent(c.content, t.Content)
+		c.input, c.output, c.content = pick(c.input, decoded(t.RawInput)), pick(c.output, decoded(t.RawOutput)), pickContent(c.content, t.Content)
 		if t.Status != "" {
 			c.status = t.Status
 		}
@@ -190,15 +190,19 @@ func (d *Detector) Observe(n acp.SessionNotification) {
 		}
 		d.prev = "tool"
 		c := d.call(string(t.ToolCallId))
-		if t.Kind != nil {
-			c.kind = string(*t.Kind)
+		// Value reads a null member as absent: in a tool_call_update, null leaves the value as it is (ACP v1).
+		if k, ok := t.Kind.Value(); ok {
+			c.kind = string(k)
 		}
-		if t.Title != nil {
-			c.title = *t.Title
+		if title, ok := t.Title.Value(); ok {
+			c.title = title
 		}
-		c.input, c.output, c.content = pick(c.input, t.RawInput), pick(c.output, t.RawOutput), pickContent(c.content, t.Content)
-		if t.Status != nil {
-			c.status = *t.Status
+		in, _ := t.RawInput.Value()
+		out, _ := t.RawOutput.Value()
+		content, _ := t.Content.Value()
+		c.input, c.output, c.content = pick(c.input, decoded(in)), pick(c.output, decoded(out)), pickContent(c.content, content)
+		if s, ok := t.Status.Value(); ok {
+			c.status = s
 		}
 		found = d.finish()
 	}
@@ -210,6 +214,10 @@ func (d *Detector) Observe(n acp.SessionNotification) {
 		}
 	}
 }
+
+// decoded decodes rawInput or rawOutput, so that digest marshals maps with sorted keys and the
+// same call always gets the same digest, whatever key order the agent wrote.
+func decoded(raw json.RawMessage) any { return acp.JSONValue(raw) }
 
 func pick(old, new any) any {
 	if new != nil {

@@ -233,7 +233,7 @@ if [ -n "$config_content" ]; then
   export OPENCODE_CONFIG_CONTENT="{$config_content}"
 fi
 
-# The agentgateway key under a name no built-in OpenCode provider reads: with OPENAI_API_KEY
+# The gateway key under a name no built-in OpenCode provider reads: with OPENAI_API_KEY
 # set, OpenCode's built-in openai provider activates on its own. On Agent Substrate the guest has
 # no key: it sends the fixed public placeholder (actortoken.Placeholder), and atenet-egress, outside
 # the guest, replaces the Authorization header with the actor's JWT for the model listener

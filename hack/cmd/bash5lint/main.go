@@ -10,9 +10,7 @@
 // bash 4+ syntax, and the guard itself uses only POSIX syntax. The lint checks the exact text, so the
 // message cannot drift between scripts.
 //
-// Hooks: the registered hack/hooks/*-check.sh start with the maintainer opt-in line (hookGate, issue
-// 843; POSIX, so bash 3.2 reaches it) and carry the fail-open variant of the guard (hookGuard) as their
-// second command. Any other bash shebang (#!/bin/bash, env -S bash, ...) is rejected.
+// Any other bash shebang (#!/bin/bash, env -S bash, ...) is rejected.
 //
 // Scope: every *.sh file under the root whose first line is `#!/usr/bin/env bash`. Not in scope, by
 // design (see ADR 0090): files without a bash shebang (libraries that are only sourced, such as
@@ -40,26 +38,7 @@ const (
 	shebangBash = "#!/usr/bin/env bash"
 
 	guard = `[ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }`
-
-	// PreToolUse hooks (hack/hooks/*-check.sh) skip with a message instead: exit 2 would block the tool call.
-	hookGuard = `[ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo '{"systemMessage":"Koinon hooks skipped: they need bash 5 or newer; on macOS: brew install bash"}'; exit 0; }`
-	// Maintainer hooks do nothing unless KOINON_MAINTAINER_HOOKS=1 (docs/maintainers/hooks.md); they drain stdin first.
-	hookGate = `[ "${KOINON_MAINTAINER_HOOKS:-}" = 1 ] || { cat >/dev/null; exit 0; }`
 )
-
-// registeredHooks is exactly the registered PreToolUse hooks. Add a new hook here when
-// .claude/settings.json registers it.
-var registeredHooks = []string{
-	"hack/hooks/agent-spawn-check.sh",
-	"hack/hooks/bash-read-check.sh",
-	"hack/hooks/read-result-check.sh",
-	"hack/hooks/sleep-chain-check.sh",
-	"hack/hooks/codegraph-prompt-check.sh",
-	"hack/hooks/context-cap-check.sh",
-	"hack/hooks/grilling-question-check.sh",
-	"hack/hooks/prose-question-stop-check.sh",
-	"hack/hooks/question-checklist-check.sh",
-}
 
 func main() {
 	if len(os.Args) != 2 {
@@ -121,39 +100,22 @@ func checkScript(rel, content string) (msg string, counted bool) {
 	if shebang != shebangBash {
 		return "", false
 	}
-	first, second := commands(lines[1:])
-	if slices.Contains(registeredHooks, rel) {
-		// hooks fail open: exit 2 would block the tool call (ADR 0090, point 6)
-		if first != hookGate || second != hookGuard {
-			return "a hook starts with the KOINON_MAINTAINER_HOOKS line, then the fail-open bash 5 guard", true
-		}
-		return "", true
-	}
+	first := firstCommand(lines[1:])
 	if first != guard {
 		return "the first command is not the bash 5 guard", true
 	}
 	return "", true
 }
 
-// commands returns the first two lines that are neither blank nor a comment.
-func commands(lines []string) (first, second string) {
-	var found []string
+// firstCommand returns the first line that is neither blank nor a comment.
+func firstCommand(lines []string) string {
 	for _, l := range lines {
 		if len(strings.Fields(l)) == 0 || strings.HasPrefix(strings.TrimLeft(l, " \t"), "#") {
 			continue
 		}
-		found = append(found, l)
-		if len(found) == 2 {
-			break
-		}
+		return l
 	}
-	if len(found) > 0 {
-		first = found[0]
-	}
-	if len(found) > 1 {
-		second = found[1]
-	}
-	return first, second
+	return ""
 }
 
 // listScripts returns the absolute paths of the *.sh files under root, sorted. In a git checkout

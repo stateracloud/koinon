@@ -101,6 +101,15 @@ var _ = Describe("the Postgres audit writer", func() {
 		Expect(got).To(Equal("card_changed"))
 	})
 
+	It("records a call that a full cap on calls in flight refused", func(ctx SpecContext) {
+		w := pgaudit.New(restricted)
+		row := mcpgateway.AuditRow{Agent: gateway.AgentRef{Org: "acme", Name: "reader"}, Target: "docs", Tool: "busy_search", Outcome: mcpgateway.OutcomeRefusedBusy, CredKind: "none"}
+		Expect(w.Record(ctx, row)).To(Succeed())
+		var got string
+		Expect(admin.QueryRow(ctx, `SELECT outcome FROM mcp_call_log WHERE tool = 'busy_search'`).Scan(&got)).To(Succeed())
+		Expect(got).To(Equal("refused_busy"))
+	})
+
 	It("cuts a tool name the agent chose that is longer than the column allows", func(ctx SpecContext) {
 		w := pgaudit.New(restricted)
 		row := mcpgateway.AuditRow{

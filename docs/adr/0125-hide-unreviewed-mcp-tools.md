@@ -53,8 +53,23 @@ The maintainer decided on 2026-11-24 to hide a tool until an admin reviews it.
    `mcp_servers.show_unreviewed_tools` is false by default. When an admin turns it on for a server, a
    tool of that server that no admin reviewed is served as sanitised text, as before. It sets the
    untrusted-input leg when the server declares that leg (ADR 0091). A changed tool is still left out:
-   the switch applies only to a tool that no admin reviewed. The API field, the declarative field and the
-   console switch are a follow-up.
+   the switch applies only to a tool that no admin reviewed. These set the switch, each one off by
+   default (#1333):
+   - The API: the field `show_unreviewed_tools` of `Server`, `CreateServerRequest` and
+     `UpdateServerRequest` (optional there: unset keeps it), and `showUnreviewedTools` of the admin API
+     server resources. These are new fields only.
+   - The declarative key `showUnreviewedTools` (`true` or `false`) of an mcp-server Secret, as
+     `insecureSkipVerify` (ADR 0057). A Secret without the key turns the switch off.
+   - The console: the "Show new tools before review" checkbox of the server form, for a server entered
+     in the console. The server page shows the state of each server.
+
+   The switch dials nothing, so a change runs no preflight, and it keeps the server's health (state,
+   reason, failure count and the time since). Health starts over only when the URL, the transport,
+   the CA bundle, the certificate check or the credential changes, or when a declared server comes
+   back. A declared Secret's new credential value alone does not start health over: the service cannot
+   read the stored value to compare it, and the next probe with the new value sets the health. The audit records each change in the
+   event of the save: `mcp_server.create`, `mcp_server.update` or `mcp_server.declare` carries
+   `showUnreviewedTools` in its before and after state.
 5. **A limit on unreviewed rows.** The sync stores at most 256 tool rows with no approved hash for one
    server (`mcpservers.MaxUnreviewedTools`). Absent rows count too, so a server cannot make room by
    dropping names. A row from before the pin (#1132) with a tier that an admin set does not count: an
@@ -114,8 +129,7 @@ The maintainer decided on 2026-11-24 to hide a tool until an admin reviews it.
 - Negative: an approved request for a tool that is hidden now fails when a person approves it, also
   when it was recorded while "show new tools before review" was on (decision 9). The agent asks again
   after an admin reviews the tool.
-- Follow-ups: the API, declarative and console field for "show new tools before review" (decision 4).
-  When PR 1228 has merged, main changes "Relates to" 0097 to "Amends" and adds
+- Follow-ups: when PR 1228 has merged, main changes "Relates to" 0097 to "Amends" and adds
   0125 to the "Amended by" line of ADR 0097. This PR does not edit ADR 0097, because PR 1228 edits it.
 
 ## Links

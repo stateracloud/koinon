@@ -78,16 +78,17 @@ if render "${aj[@]}" --set execution.substrate.workerNetworkPolicy.enabled=false
 fi
 grep -Fq 'reach the gateway listeners' "$out/aj.err" || fail "substrate: the empty atenet-egress selector error must name the gateway listeners"
 
+wsub_off=("${wsub[@]}" --set gateway.mcp.koinon.egress.enabled=false)
 # Issue #1489 (ADR 0120 amendment of 2026-11-27): the model and MCP listeners check the actor JWT too, also without
 # the egress listener. The model and MCP paths must be koinon-gateway's, agents send model calls there, and only
 # atenet-egress reaches the listeners.
 for gw_tpl in gateway-koinon-mcp gateway-koinon-model; do
-	has "substrate without the listener: $gw_tpl checks the issuer's JWT" '^            - "--actor-jwt-issuer=' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
-	has "substrate without the listener: $gw_tpl reads the issuer CA file" '^            - --actor-jwt-ca-file=/etc/koinon/substrate-idp-ca/ca.crt$' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
-	has "substrate without the listener: $gw_tpl mounts the issuer CA" '^            - name: substrate-idp-ca$' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
-	lacks "substrate without the listener: $gw_tpl has no Ed25519 setting" '--actor-token-issuer|actor-token-keys' "${wsub[@]}" --show-only "templates/$gw_tpl.yaml"
+	has "substrate without the listener: $gw_tpl checks the issuer's JWT" '^            - "--actor-jwt-issuer=' "${wsub_off[@]}" --show-only "templates/$gw_tpl.yaml"
+	has "substrate without the listener: $gw_tpl reads the issuer CA file" '^            - --actor-jwt-ca-file=/etc/koinon/substrate-idp-ca/ca.crt$' "${wsub_off[@]}" --show-only "templates/$gw_tpl.yaml"
+	has "substrate without the listener: $gw_tpl mounts the issuer CA" '^            - name: substrate-idp-ca$' "${wsub_off[@]}" --show-only "templates/$gw_tpl.yaml"
+	lacks "substrate without the listener: $gw_tpl has no Ed25519 setting" '--actor-token-issuer|actor-token-keys' "${wsub_off[@]}" --show-only "templates/$gw_tpl.yaml"
 done
-lacks "substrate without the listener: no egress listener flag" '--egress-addr' "${wsub[@]}" "${aj_gw[@]}"
+lacks "substrate without the listener: no egress listener flag" '--egress-addr' "${wsub_off[@]}" "${aj_gw[@]}"
 env_is KOINON_GATEWAY_URL '"http://koinon-model-gateway.koinon.svc.cluster.local:8080"' "${wsub[@]}"
 has "substrate: the reconciler gets the model listener" '^      modelUrl: http://koinon-model-gateway.koinon.svc.cluster.local:8080$' "${wsub[@]}" --show-only templates/config.yaml
 env_is KOINON_GATEWAY_URL '"http://gw.example.test:8080"' "${wsub[@]}" --set agentd.gatewayURL=http://gw.example.test:8080

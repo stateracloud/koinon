@@ -233,7 +233,9 @@ type config struct {
 	// environment requests (ADR 0129 decision 5).
 	agentEnvAllowed, agentEnvBlocked string
 	agentEnvUnrestricted             bool
-	providerAllowedHosts             string
+	// agentEnvNoEgress says that the install has no gateway egress listener: no network or registry request is applied.
+	agentEnvNoEgress     bool
+	providerAllowedHosts string
 }
 
 // serveFlags registers the flags of "koinon-api serve" (and of a bare "koinon-api", which serves).
@@ -370,6 +372,9 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 		"comma-separated exact hosts and *.suffix globs that no agent environment request may reach, whatever its level; platform-level")
 	fs.BoolVar(&c.agentEnvUnrestricted, "agent-environment-unrestricted", false,
 		"allow the unrestricted level and the host pattern * for an agent (ADR 0129); a request for * still asks a human")
+	fs.BoolVar(&c.agentEnvNoEgress, "agent-environment-no-egress-listener", false,
+		"the install runs no gateway egress listener (gateway.mcp.koinon.egress.enabled is false): an agent environment "+
+			"request for a network host or a registry is refused with a reason that says so, as it would open nothing")
 	fs.StringVar(&c.providerAllowedHosts, "provider-allowed-hosts", "",
 		"deprecated alias of --egress-allowed-hosts, kept for one release")
 	fs.BoolVar(&c.kekCreate, "kek-create", true, "create the --kek-secret Secret with a new key when it does not exist")
@@ -777,7 +782,7 @@ func serve(ctx context.Context, cfg config) error {
 	}
 	reg := metrics.NewRegistry()
 	apiMetrics := api.NewMetrics(reg)
-	agentEnv, err := agentenv.CeilingFromConfig(splitList(cfg.agentEnvAllowed), splitList(cfg.agentEnvBlocked), cfg.agentEnvUnrestricted)
+	agentEnv, err := agentenv.CeilingFromConfig(splitList(cfg.agentEnvAllowed), splitList(cfg.agentEnvBlocked), cfg.agentEnvUnrestricted, cfg.agentEnvNoEgress)
 	if err != nil {
 		return err
 	}
@@ -1138,7 +1143,7 @@ type migrateOptions struct {
 	// of warning. The chart passes it on an external database, where no hook will create the role
 	// later: the Job fails with the remedy rather than koinon-api logging a refused write forever.
 	requireWriter bool
-	// waitGateway makes --grants-only wait for the gateway group role too (gateway.mcp.driver=koinon).
+	// waitGateway makes --grants-only wait for the gateway group role too. The chart always sets it.
 	waitGateway bool
 	// requireMCPV2 refuses the migration while a stored MCP credential is still envelope v1.
 	requireMCPV2 bool

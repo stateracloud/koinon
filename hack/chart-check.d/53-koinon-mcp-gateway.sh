@@ -42,6 +42,30 @@ if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate
   fail "koinon-gateway accepts a drain timeout shorter than twice its call timeout"
 fi
 has "koinon-gateway accepts a drain timeout equal to twice its call timeout" '--drain-timeout=240s$' "${mcp[@]}" --set gateway.mcp.koinon.drainTimeoutSeconds=240 "${mcp_only[@]}"
+# The caps on tool calls in flight (issue 1359): per org and per pod, and one org's cap is never the whole pod's.
+has "koinon-gateway is told the per-org cap on calls in flight" '--max-calls-per-org=8$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway is told the pod cap on calls in flight" '--max-calls=32$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway takes a changed per-org cap" '--max-calls-per-org=4$' "${mcp[@]}" --set gateway.mcp.koinon.maxCallsPerOrg=4 "${mcp_only[@]}"
+# refuses_cap <what> <reason regex> <helm args...>: the render fails, and for the intended reason.
+refuses_cap() {
+  local what=$1 reason=$2 err
+  shift 2
+  if err=$(render "${mcp[@]}" "$@" 2>&1 >/dev/null); then
+    fail "koinon-gateway accepts $what"
+  elif ! grep -Eq "$reason" <<<"$err"; then
+    fail "koinon-gateway refuses $what, but not for the reason /$reason/: $err"
+  fi
+}
+refuses_cap "a per-org cap above the pod cap" 'maxCallsPerOrg must not be more than gateway\.mcp\.koinon\.maxCalls' --set gateway.mcp.koinon.maxCallsPerOrg=40
+refuses_cap "a pod cap of 0" "maxCalls'?: minimum: got 0, want 1" --set gateway.mcp.koinon.maxCalls=0
+refuses_cap "a per-org cap of 0" "maxCallsPerOrg'?: minimum: got 0, want 1" --set gateway.mcp.koinon.maxCallsPerOrg=0
+# The bound on the write of one reply to the agent (ADR 0097 decision 14): a default, a value the operator sets, no 0.
+has "koinon-gateway is told the bound on the write of a reply" '--reply-write-timeout=30s$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway takes a changed bound on the write of a reply" '--reply-write-timeout=90s$' "${mcp[@]}" --set gateway.mcp.koinon.replyWriteTimeoutSeconds=90 "${mcp_only[@]}"
+refuses_cap "a reply write bound of 0" "replyWriteTimeoutSeconds'?: minimum: got 0, want 1" --set gateway.mcp.koinon.replyWriteTimeoutSeconds=0
+# The reply memory under the pod cap needs the Go soft limit (internal/memlimit: 80% of the container limit).
+has "koinon-gateway gets its memory limit for the Go soft limit" 'name: KOINON_MEMORY_LIMIT_BYTES$' "${mcp[@]}" "${mcp_only[@]}"
+has "koinon-gateway memory limit comes from limits.memory" 'resource: limits.memory$' "${mcp[@]}" "${mcp_only[@]}"
 has "koinon-gateway readiness is /readyz" 'path: /readyz,' "${mcp[@]}" "${mcp_only[@]}"
 # The probe sees a copy without a fresh lease within 3 s (every 2 s, 1 s timeout, first failure), before the reconciler drops it (ADR 0132 decision 6).
 has "koinon-gateway readiness runs every 2 s" 'periodSeconds: 2$' "${mcp[@]}" "${mcp_only[@]}"
@@ -145,8 +169,8 @@ mcp_rule_check() {
 		fail "$1: the egress rule for koinon-gateway names the egress port without the egress listener"
 	fi
 }
-mcp_rule_check "Substrate control plane" "$sub_np" no
-mcp_rule_check "Substrate control plane with the egress listener" "$(render_default -f "$CHART/ci/substrate-values.yaml" --set gateway.mcp.koinon.egress.enabled=true --show-only templates/substrate-networkpolicy.yaml)" yes
+mcp_rule_check "Substrate control plane (the egress listener is on by default)" "$sub_np" yes
+mcp_rule_check "Substrate control plane with the egress listener off" "$(render_default -f "$CHART/ci/substrate-values.yaml" --set gateway.mcp.koinon.egress.enabled=false --show-only templates/substrate-networkpolicy.yaml)" no
 grep -q 'port: 8081$' <<<"$mcp_np" || fail "koinon-gateway egress does not reach the tools port of koinon-api"
 grep -q 'cnpg.io/cluster: koinon-pg$' <<<"$mcp_np" || fail "koinon-gateway egress does not reach the Postgres pods"
 grep -q 'port: 5432$' <<<"$mcp_np" || fail "koinon-gateway egress does not name the Postgres port"

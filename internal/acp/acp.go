@@ -182,12 +182,14 @@ func (c *Conn) ReadErr() error {
 func (c *Conn) Close() { c.t.abort() }
 
 // Dropped returns how many lines the reader did not pass on to the SDK. The rule: every message
-// without an id, except a valid session/update, is dropped. That covers extension and unknown
-// methods, session/update lines the SDK would reject, and request methods sent without an id
-// (such as session/request_permission): a message without an id can get no answer. Before the
-// drop, such a permission line reached the handler; now it is only counted here and reported in
-// the log when the connection ends. The SDK queues each such line like an update, so passing
-// them on would let a flood of them overflow its queue with no handler call to pace the reader by.
+// without an id, except a valid session/update, is dropped, and so is every session/update with
+// an id. That covers extension and unknown methods, session/update lines the SDK would reject, a
+// session/update sent as a request (the SDK would run it outside the ordered queue), and request
+// methods sent without an id (such as session/request_permission): a message without an id can
+// get no answer. Before the drop, such a permission line reached the handler; now it is only
+// counted here and reported in the log when the connection ends. The SDK queues each such line
+// like an update, so passing them on would let a flood of them overflow its queue with no
+// handler call to pace the reader by.
 func (c *Conn) Dropped() int64 { return c.t.dropped.Load() }
 
 // Done is closed when the connection has ended.
@@ -271,7 +273,14 @@ func (c *Conn) Prompt(ctx context.Context, id SessionID, text string) (StopReaso
 
 // PromptMeta is Prompt with meta in the request's _meta (for example a traceparent, ADR 0074).
 func (c *Conn) PromptMeta(ctx context.Context, id SessionID, text string, meta map[string]any) (StopReason, error) {
-	r, err := c.c.Prompt(ctx, sdk.PromptRequest{Meta: meta, SessionId: id, Prompt: []sdk.ContentBlock{sdk.TextBlock(text)}})
+	var m sdk.Meta
+	if meta != nil {
+		var err error
+		if m, err = sdk.NewMeta(meta); err != nil {
+			return "", fmt.Errorf("acp: encode prompt _meta: %w", err)
+		}
+	}
+	r, err := c.c.Prompt(ctx, sdk.PromptRequest{Meta: m, SessionId: id, Prompt: []sdk.ContentBlock{sdk.TextBlock(text)}})
 	if err != nil {
 		return "", err
 	}
@@ -315,11 +324,13 @@ func Flatten(n SessionNotification) Update {
 		}
 	case u.ToolCallUpdate != nil:
 		up := Update{Kind: "tool_call_update", ToolCallID: string(u.ToolCallUpdate.ToolCallId)}
-		if u.ToolCallUpdate.Title != nil {
-			up.ToolTitle = *u.ToolCallUpdate.Title
+		// A null member leaves the stored value unchanged in a tool_call_update (ACP v1), so
+		// Value reads it as absent, the same as a missing member.
+		if t, ok := u.ToolCallUpdate.Title.Value(); ok {
+			up.ToolTitle = t
 		}
-		if u.ToolCallUpdate.Status != nil {
-			up.ToolStatus = *u.ToolCallUpdate.Status
+		if s, ok := u.ToolCallUpdate.Status.Value(); ok {
+			up.ToolStatus = s
 		}
 		return up
 	case u.AvailableCommandsUpdate != nil:
@@ -338,6 +349,22 @@ func text(b sdk.ContentBlock) string {
 		return b.Text.Text
 	}
 	return ""
+}
+
+// JSONValue decodes a free-form member, such as the rawInput or rawOutput of a tool call, into
+// the value encoding/json gives for an any (map[string]any, []any, string, float64, bool). It
+// returns nil when the member is absent, null or not valid JSON. The SDK keeps such members as
+// the agent wrote them (json.RawMessage); code that type-switches on the value or marshals it
+// with sorted keys decodes it here first.
+func JSONValue(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil
+	}
+	return v
 }
 
 // Text concatenates the text of the updates of the given kind.
@@ -362,8 +389,24 @@ type client struct {
 
 var _ sdk.Client = client{}
 
+// SessionUpdate hands n to the handler with the kind evidence the reader took for it (see
+// [SentKind]). The SDK dispatches notifications one at a time, in the order the reader counted
+// them, so the oldest pending entry is n's; the digest confirms it. Only queued notifications
+// come here: classify drops a session/update sent as a request, which the SDK would run beside
+// the queue.
+//
+// A call with no pending entry is not one the reader counted (classify no longer matches the
+// SDK's dispatch). It gets no evidence, so the leak guard fails closed, and it does not count as
+// handled, so the drain does not fire before the counted updates are done.
 func (c client) SessionUpdate(ctx context.Context, n sdk.SessionNotification) error {
+	s, counted := c.t.head()
+	if !counted {
+		return c.h.SessionUpdate(ctx, n)
+	}
 	defer c.t.handled()
+	if s != nil {
+		ctx = context.WithValue(ctx, sentKindKey{}, s.confirm(n))
+	}
 	return c.h.SessionUpdate(ctx, n)
 }
 
@@ -386,10 +429,10 @@ const maxNotificationLag = 512
 type tracker struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
-	seq     int64   // notifications read so far
-	pend    []int64 // seq of each session/update read and not yet handled, oldest first
-	read    int64   // session/updates the SDK will dispatch
-	done    int64   // session/updates handled
+	seq     int64     // notifications read so far
+	pend    []pending // each session/update read and not yet handled, oldest first
+	read    int64     // session/updates the SDK will dispatch
+	done    int64     // session/updates handled
 	eof     bool
 	readErr error // set when the reader ended the stream itself, not the agent
 	aborted bool
@@ -438,8 +481,7 @@ var clientRequestMethods = map[string]bool{
 	sdk.ClientMethodTerminalRelease:          true,
 	sdk.ClientMethodTerminalWaitForExit:      true,
 	sdk.ClientMethodElicitationCreate:        true,
-	sdk.ClientMethodMcpConnect:               true,
-	sdk.ClientMethodMcpDisconnect:            true,
+	sdk.ClientMethodMcpMessage:               true,
 }
 
 // truncateMethod cuts s to at most n bytes at a rune boundary.
@@ -458,11 +500,14 @@ type dropInfo struct{ method, class string }
 
 func (t *tracker) noteFirstDrop(line []byte) {
 	var m struct {
-		Method string `json:"method"`
+		ID     *json.RawMessage `json:"id"`
+		Method string           `json:"method"`
 	}
 	_ = json.Unmarshal(line, &m)
 	d := dropInfo{method: truncateMethod(m.Method, maxDropMethodBytes), class: "unhandled method"}
 	switch {
+	case m.Method == sdk.ClientMethodSessionUpdate && m.ID != nil:
+		d.class = "session/update with id"
 	case m.Method == sdk.ClientMethodSessionUpdate:
 		d.class = "rejected session/update"
 	case clientRequestMethods[m.Method]:
@@ -493,15 +538,32 @@ func (t *tracker) update(f func()) {
 	}
 }
 
-// notified records a notification read; update is true for one the SDK hands to SessionUpdate.
-func (t *tracker) notified(update bool) {
+// pending is a session/update read and not yet handled: its seq, and for a tool update the kind
+// evidence (nil for another update).
+type pending struct {
+	seq  int64
+	sent *sentKind
+}
+
+// notified records a session/update read, which the SDK hands to SessionUpdate, with its kind
+// evidence.
+func (t *tracker) notified(sent *sentKind) {
 	t.update(func() {
 		t.seq++
-		if update {
-			t.read++
-			t.pend = append(t.pend, t.seq)
-		}
+		t.read++
+		t.pend = append(t.pend, pending{seq: t.seq, sent: sent})
 	})
+}
+
+// head returns the kind evidence of the oldest unhandled update: the one the SDK dispatches now.
+// ok is false when no update is pending.
+func (t *tracker) head() (sent *sentKind, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.pend) == 0 {
+		return nil, false
+	}
+	return t.pend[0].sent, true
 }
 
 func (t *tracker) handled() {
@@ -521,7 +583,7 @@ func (t *tracker) abort() { t.update(func() { t.aborted = true }) }
 func (t *tracker) waitLag() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for len(t.pend) > 0 && t.seq-t.pend[0]+1 >= maxNotificationLag && !t.aborted {
+	for len(t.pend) > 0 && t.seq-t.pend[0].seq+1 >= maxNotificationLag && !t.aborted {
 		t.cond.Wait()
 	}
 }
@@ -546,7 +608,7 @@ type countingReader struct {
 // The observer runs before the wait, so the number of updates it has seen ahead of the handler
 // does not grow with the lag: the leak guard counts them against what the gateway has reported
 // (taint.go).
-func (cr *countingReader) counted(line []byte, kind notificationKind) bool {
+func (cr *countingReader) counted(line []byte, kind notificationKind, sent *sentKind) bool {
 	switch kind {
 	case notifNone:
 		return true
@@ -564,7 +626,7 @@ func (cr *countingReader) counted(line []byte, kind notificationKind) bool {
 		cr.obs.UpdateRead(line)
 	}
 	cr.t.waitLag()
-	cr.t.notified(true)
+	cr.t.notified(sent)
 	return true
 }
 
@@ -621,11 +683,13 @@ func (cr *countingReader) readLine() {
 		}
 		if err != nil {
 			cr.fail = err
-			if len(line) > 0 && !cr.counted(line, classify(line)) {
-				line = nil
+			if len(line) > 0 {
+				if kind, sent := classify(line); !cr.counted(line, kind, sent) {
+					line = nil
+				}
 			}
 			cr.t.update(func() { cr.t.eof = true })
-		} else if !cr.counted(line[:len(line)-1], classify(line)) {
+		} else if kind, sent := classify(line); !cr.counted(line[:len(line)-1], kind, sent) {
 			line = nil
 		}
 		break
@@ -637,7 +701,7 @@ type notificationKind int
 
 const (
 	notifNone   notificationKind = iota // not queued by the SDK: a response, a request, a cancel or garbage
-	notifOther                          // no id and not a valid session/update: dropped (a request method without an id can get no answer)
+	notifOther                          // dropped: no id and not a valid session/update (a request method without an id can get no answer), or a session/update with an id
 	notifUpdate                         // queued, and handed to SessionUpdate
 )
 
@@ -648,14 +712,24 @@ const (
 // InvalidParams and never reaches the handler, so it counts as other: waiting for a handler
 // call that never comes would hold the reader forever.
 //
+// A session/update with an id (not null) is dropped too. ACP makes it a notification; the SDK
+// takes a message with an id and a method as a request and runs it at once, beside the queue.
+// It would reach SessionUpdate out of order and without a pending entry of its own (see
+// [client.SessionUpdate]). The peer gets no answer for that id (v0.13.5 answered result null);
+// a follow-up can answer -32601 by passing the SDK a line with the same id and an unknown method.
+//
 // Every other message without an id is dropped. The SDK would hand such a line to a client method
 // (it does not check for an id): a request method sent without an id, such as
 // session/request_permission, would run the handler, but no answer can go back, and the dispatcher
 // waits for the handler. For notifications the drop is right only while [client] implements
-// neither sdk.ExtensionMethodHandler nor UnstableCompleteElicitation;
-// TestClientImplementsNoNotificationHandler (acp_internal_test.go) fails when someone adds one.
-// Add the method to the session/update case here when you do.
-func classify(line []byte) notificationKind {
+// neither sdk.ExtensionMethodHandler nor sdk.ClientUnstableAuthStatusUpdate, and while its
+// CompleteElicitation ignores every call; TestClientImplementsNoNotificationHandler
+// (acp_internal_test.go) fails when that changes. Add the method to the session/update case here
+// when you do.
+//
+// For a tool_call or tool_call_update, classify also returns the kind as the harness sent it,
+// taken from the same params (see [SentKind]); it is nil for every other line.
+func classify(line []byte) (notificationKind, *sentKind) {
 	var m struct {
 		JSONRPC string            `json:"jsonrpc"`
 		ID      *json.RawMessage  `json:"id,omitempty"`
@@ -664,17 +738,26 @@ func classify(line []byte) notificationKind {
 		Result  json.RawMessage   `json:"result,omitempty"`
 		Error   *sdk.RequestError `json:"error,omitempty"`
 	}
-	if json.Unmarshal(line, &m) != nil || m.ID != nil || m.Method == "" || m.Method == "$/cancel_request" {
-		return notifNone
+	if json.Unmarshal(line, &m) != nil || m.Method == "" || m.Method == "$/cancel_request" {
+		return notifNone, nil
+	}
+	if m.ID != nil {
+		// A session/update sent with an id is a request. The SDK runs it on a goroutine of its
+		// own, outside the ordered queue, and it would call SessionUpdate with no queue entry
+		// of its own: it would take the entry of a queued update and count as handled.
+		if m.Method == sdk.ClientMethodSessionUpdate {
+			return notifOther, nil
+		}
+		return notifNone, nil
 	}
 	if m.Method != sdk.ClientMethodSessionUpdate {
-		return notifOther
+		return notifOther, nil
 	}
 	var n sdk.SessionNotification
 	if json.Unmarshal(m.Params, &n) != nil || n.Validate() != nil {
-		return notifOther
+		return notifOther, nil
 	}
-	return notifUpdate
+	return notifUpdate, decodeSentKind(m.Params, n)
 }
 
 func (c client) RequestPermission(ctx context.Context, req sdk.RequestPermissionRequest) (sdk.RequestPermissionResponse, error) {
@@ -712,6 +795,24 @@ func (client) TerminalOutput(context.Context, sdk.TerminalOutputRequest) (sdk.Te
 
 func (client) ReleaseTerminal(context.Context, sdk.ReleaseTerminalRequest) (sdk.ReleaseTerminalResponse, error) {
 	return sdk.ReleaseTerminalResponse{}, ErrUnsupported
+}
+
+// CreateElicitation refuses every elicitation/create. Initialize advertises no elicitation mode
+// (clientCapabilities.elicitation is unset): a run has no user who can fill in a form or open a
+// URL. The ACP spec gives the answer for a request in a mode the client has not advertised:
+// JSON-RPC -32602, Invalid params (https://agentclientprotocol.com/protocol/v1/elicitation).
+func (client) CreateElicitation(context.Context, sdk.CreateElicitationRequest) (sdk.CreateElicitationResponse, error) {
+	return sdk.CreateElicitationResponse{}, sdk.NewInvalidParams(map[string]string{
+		"error": "koinon-agentd advertises no elicitation mode",
+	})
+}
+
+// CompleteElicitation ignores the notification. The client accepts no elicitation, so every id
+// is unknown, and the spec says that the client ignores an unknown id. The reader drops
+// elicitation/complete before the SDK sees it (see classify); this method is the answer if a
+// line reaches the SDK all the same.
+func (client) CompleteElicitation(context.Context, sdk.CompleteElicitationNotification) error {
+	return nil
 }
 
 func (client) WaitForTerminalExit(context.Context, sdk.WaitForTerminalExitRequest) (sdk.WaitForTerminalExitResponse, error) {

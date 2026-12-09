@@ -94,6 +94,28 @@ var _ = Describe("remote MCP servers", func() {
 		Expect(code).To(Equal(http.StatusNotFound))
 	})
 
+	It(`sets "show new tools before review" at create and turns it off with a patch (#1333)`, func(ctx SpecContext) {
+		shown := func(raw []byte) any {
+			GinkgoHelper()
+			var m map[string]any
+			Expect(json.Unmarshal(raw, &m)).To(Succeed())
+			return m["showUnreviewedTools"]
+		}
+		code, raw := e.call(ctx, e.token, http.MethodPost, "/mcp-servers", map[string]any{"name": "plain", "url": "https://mcp.example.com/mcp"})
+		Expect(code).To(Equal(http.StatusCreated), string(raw))
+		Expect(shown(raw)).To(BeNil(), "off by default")
+		code, raw = e.call(ctx, e.token, http.MethodPost, "/mcp-servers", map[string]any{"name": "trusted", "url": "https://mcp.example.com/mcp", "showUnreviewedTools": true})
+		Expect(code).To(Equal(http.StatusCreated), string(raw))
+		Expect(shown(raw)).To(Equal(true))
+		s := decode[mcpServerJSON](raw)
+		code, raw = e.call(ctx, e.token, http.MethodGet, "/mcp-servers/"+s.ID, nil)
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		Expect(shown(raw)).To(Equal(true))
+		code, raw = e.call(ctx, e.token, http.MethodPatch, "/mcp-servers/"+s.ID, map[string]any{"showUnreviewedTools": false})
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		Expect(shown(raw)).To(BeNil())
+	})
+
 	It("refuses an internal URL and a bad name with 400, and a second server of the same name with 409", func(ctx SpecContext) {
 		code, raw := e.call(ctx, e.token, http.MethodPost, "/mcp-servers", map[string]any{"name": "a", "url": "http://169.254.169.254/mcp"})
 		Expect(code).To(Equal(http.StatusBadRequest), string(raw))

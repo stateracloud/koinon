@@ -289,8 +289,6 @@ postgres:
 
 gateway:
   # koinon-gateway serves the model path and the MCP path (ADR 0097) as two Deployments of their own.
-  # agentgateway is removed (issue #1334): there is no gateway.mode, no gateway.standalone and no
-  # gateway.kubernetes.
   # The MCP path (ADR 0097, issues #278 and #1239): koinon-gateway serves it as its own Deployment and Service. It
   # follows the State stream of koinon-api. These MCP calls go to koinon-gateway: the approved calls of koinon-api
   # (KOINON_GATEWAY_MCP_URL), the agents' MCP calls (koinon-agentd's KOINON_AGENT_MCP_URL, and the sandbox network
@@ -315,6 +313,19 @@ gateway:
       # seconds (the gateway's call timeout), so the chart refuses a drain timeout below 240 (issue 1347).
       shutdownDelaySeconds: 5
       drainTimeoutSeconds: 270
+      # The most tool calls that one pod runs at the same time (issue 1359): of one org (the calling agent's
+      # org), and of all orgs together. A call over a cap is refused at once with a reason, before it reaches
+      # the MCP server, so it ran nothing and the agent may try again. A call holds its slot while the
+      # gateway reads (at most 4 MiB), decodes and scrubs the reply and writes it to the agent, so maxCalls
+      # bounds the replies in process: 32 raw replies are at most 128 MiB, plus their decoded copies. Raise
+      # maxCalls only with the memory limit. maxCallsPerOrg must not be more than maxCalls.
+      maxCallsPerOrg: 8
+      maxCalls: 32
+      # The longest time the gateway takes to write one reply to the agent, from its first byte (ADR 0097
+      # decision 14). At the bound it closes the connection, and the call's slot frees. The tool call before
+      # the reply is not under this bound. 30 s lets a client read a 4 MiB reply at 140 KiB/s, and it is the
+      # margin of the default drain timeout (270) over 240.
+      replyWriteTimeoutSeconds: 30
       podDisruptionBudget:
         maxUnavailable: 1
       resources:
@@ -324,15 +335,18 @@ gateway:
       nodeSelector: {}
       tolerations: []
       affinity: {}
-      # The egress listener (ADR 0097, ADR 0120 sections 1 and 2, issue #1086 part C2). With it on, git of an
-      # agent with a code-host connection goes to <this Service>:<port>/egress/<host>/ and not to the forge.
-      # The gateway checks the run's actor token, matches the agent's forge routes and attaches the
-      # credential, so the sandbox holds no forge credential. koinon-agentd mints the token outside the guest
-      # with an Ed25519 key: only koinon-agentd mounts the private seed, and only this gateway mounts the
-      # public key. The reconciler adds an enforced L7 sandbox rule for this port. The direct forge rule of
-      # the sandbox stays until part C3. Off by default.
+      # The egress listener (ADR 0097, ADR 0120 sections 1 and 2, issue #1086 part C2). On Agent Substrate it
+      # is the only way out of a sandbox: the actor egress policy allows the Koinon gateway listeners and
+      # nothing else, and atenet-egress refuses every other connection. With the listener on, git of an
+      # agent with a code-host connection goes to <this Service>:<port>/egress/<host>/, and the package
+      # managers of the agent's registry presets go to the same base. atenet-egress puts the actor's JWT in
+      # the request outside the guest; the gateway checks it, matches the agent's routes and attaches the
+      # credential, so the sandbox holds no credential. The reconciler gives an actor the egress rule only
+      # with a code-host grant, environment routes or plugin installs, so the listener opens nothing for
+      # other agents. On by default (issue #1743). With it off, an agent reaches no host, and
+      # environment_request refuses a network or registry request with a reason that says so.
       egress:
-        enabled: false
+        enabled: true
         port: 8081
         # PEM bundle of extra CA roots, added to the system roots, that verify the forges the listener
         # reaches (a forge with a private CA). The host must also be in egress.allowedInternalHosts and
@@ -804,7 +818,7 @@ execution:
     # not hold that role. The provisioner is a small pod of its own with its own ServiceAccount: it creates the
     # atespace of each org and writes its access policy (the reconciler gets editor, agentd gets viewer). The
     # installer (koinon-api substrate install) makes its ServiceAccount an owner in Substrate's global access
-    # policy. Turn it off only when the reconciler's ServiceAccount is a global owner itself (a lab).
+    # policy. Turn it off only when the reconciler's ServiceAccount is a global owner itself (a test cluster).
     provisioner:
       enabled: true
       port: 8086

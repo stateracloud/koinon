@@ -78,7 +78,7 @@ func SubstrateAgentdSPIFFEID(namespace, serviceAccount string) string {
 }
 
 // SubstrateCRDs are the CRDs the preflight requires (plural.group), verified against the Substrate
-// v1.0.1 manifests and the koinon-lab install.
+// v1.0.1 manifests and a Talos install.
 var SubstrateCRDs = []string{
 	"sandboxconfigs." + SubstrateCRDGroup,
 	"workerpools." + SubstrateCRDGroup,
@@ -224,7 +224,7 @@ func ParseIssuer(doc []byte) (string, error) {
 
 // UnroutableIssuerHost says why a pod cannot reach the issuer host, or "" when the host looks
 // routable. It reads only the URL: the probe pod gives the real answer. An IPv6 unique-local
-// address (fc00::/7) is what Talos puts in the issuer (lab finding of #1089).
+// address (fc00::/7) is what Talos puts in the issuer (found on a Talos install, #1089).
 func UnroutableIssuerHost(issuer string) string {
 	u, err := url.Parse(issuer)
 	if err != nil || u.Hostname() == "" {

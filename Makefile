@@ -58,9 +58,16 @@ test-web: ## Run web tests
 .PHONY: lint
 lint: lint-go lint-web lint-proto migrate-lint adr-lint audit-batch-lint ## Run all linters
 
-.PHONY: tidy
-tidy: ## Report finished worktrees, merged branches and old claims (APPLY=1 cleans, DOCKER=1 adds Docker; hack/cmd/worktidy)
-	$(GO) tool worktidy $(if $(APPLY),--apply) $(if $(DOCKER),--docker)
+.PHONY: hooks
+hooks: ## Use the repository's git hooks (hack/githooks: gitleaks scans each push); run once per clone; keeps another core.hooksPath
+	@cur=$$(git config --get core.hooksPath || true); \
+	if [ -n "$$cur" ] && [ "$$cur" != hack/githooks ]; then \
+		echo "hooks: core.hooksPath is already '$$cur'; not changed. So git push does not run the repository's gitleaks hook."; \
+		echo "hooks: to use it: git config core.hooksPath hack/githooks. Its pre-push hook then calls only .git/hooks/pre-push, so hooks in '$$cur' stop running for this repository."; \
+		exit 0; \
+	fi; \
+	git config core.hooksPath hack/githooks && \
+	echo "hooks: core.hooksPath=hack/githooks (git push now runs gitleaks on what it sends)"
 
 .PHONY: lint-go
 lint-go: ## Lint Go code (per-worktree lock and cache, #236)
@@ -93,14 +100,6 @@ adr-lint: ## Check ADR numbers and the README index; offline tests of hack/claim
 	hack/approve-pr-test.sh
 	hack/answer-question-test.sh
 	hack/migrate-renumber-test.sh
-	hack/hooks/agent-spawn-check_test.sh
-	hack/hooks/read-hooks_test.sh
-	hack/hooks/sleep-chain-check_test.sh
-	hack/hooks/codegraph-prompt-check_test.sh
-	hack/hooks/context-cap-check_test.sh
-	hack/hooks/grilling-question-check_test.sh
-	hack/hooks/prose-question-stop-check_test.sh
-	hack/hooks/question-checklist-check_test.sh
 	hack/notes-expiry-test.sh
 
 .PHONY: migrate-lint

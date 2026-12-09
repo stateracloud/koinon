@@ -30,7 +30,7 @@ import {
   type ServerFormState,
 } from '@/lib/mcp-servers'
 
-const base: ServerFormState = { name: 'docs', url: ' https://mcp.example.com/mcp ', transport: 'streamable-http', mode: 'none', header: '', value: '', removeCredential: false, kind: 'other', legs: ['untrusted_input', 'private_data'], caBundle: '', insecureSkipVerify: false }
+const base: ServerFormState = { name: 'docs', url: ' https://mcp.example.com/mcp ', transport: 'streamable-http', mode: 'none', header: '', value: '', removeCredential: false, kind: 'other', legs: ['untrusted_input', 'private_data'], caBundle: '', insecureSkipVerify: false, showUnreviewedTools: false }
 const not = 'not-a-real-token'
 
 describe('serverNameError', () => {
@@ -44,7 +44,7 @@ describe('serverNameError', () => {
 
 describe('buildCreateRequest', () => {
   it('sends no credential fields without a credential', () => {
-    expect(buildCreateRequest(base)).toEqual({ name: 'docs', url: 'https://mcp.example.com/mcp', transport: 'streamable-http', credentialHeader: '', credentialPrefix: '', credentialValue: '', caBundle: '', insecureSkipVerify: false, class: { kind: 'other', dataClass: ['untrusted_input', 'private_data'] } })
+    expect(buildCreateRequest(base)).toEqual({ name: 'docs', url: 'https://mcp.example.com/mcp', transport: 'streamable-http', credentialHeader: '', credentialPrefix: '', credentialValue: '', caBundle: '', insecureSkipVerify: false, showUnreviewedTools: false, class: { kind: 'other', dataClass: ['untrusted_input', 'private_data'] } })
   })
   it('builds a bearer token as Authorization with the Bearer prefix', () => {
     expect(buildCreateRequest({ ...base, mode: 'bearer', value: not })).toMatchObject({ credentialHeader: 'Authorization', credentialPrefix: 'Bearer ', credentialValue: not })
@@ -260,5 +260,18 @@ describe('skipping certificate verification for a server', () => {
     expect(initialForm(s).insecureSkipVerify).toBe(true)
     expect(buildUpdateRequest(s, initialForm(s))).toEqual({})
     expect(buildUpdateRequest(s, { ...initialForm(s), insecureSkipVerify: false })).toEqual({ insecureSkipVerify: false })
+  })
+})
+
+describe('show new tools before review (#1333)', () => {
+  it('is off by default and sent with a new server', () => {
+    expect(initialForm().showUnreviewedTools).toBe(false)
+    expect(buildCreateRequest({ ...initialForm(), name: 'wiki', url: 'https://mcp.example.com/mcp', showUnreviewedTools: true })).toMatchObject({ showUnreviewedTools: true })
+  })
+  it('is read from the server and sent on an edit only when it changed', () => {
+    const s = create(ServerSchema, { id: 's-1', name: 'docs', url: 'https://mcp.example.com/mcp', transport: 'streamable-http', showUnreviewedTools: true })
+    expect(initialForm(s).showUnreviewedTools).toBe(true)
+    expect(buildUpdateRequest(s, initialForm(s))).toEqual({})
+    expect(buildUpdateRequest(s, { ...initialForm(s), showUnreviewedTools: false })).toEqual({ showUnreviewedTools: false })
   })
 })

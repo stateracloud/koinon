@@ -15,6 +15,6 @@ const (
 	// SubstratePinnedImageRepo is the registry path of the release images (ate-setup --image-repo).
 	// The images are pinned by tag (the release version), not by digest: image digests get pinned here when
 	// Substrate publishes them with the release. They are named by component under this path, for example
-	// ghcr.io/agent-substrate/substrate/ateapi:v1.0.1 (seen on koinon-lab, #1089).
+	// ghcr.io/agent-substrate/substrate/ateapi:v1.0.1 (seen on a Talos install, #1089).
 	SubstratePinnedImageRepo = "ghcr.io/agent-substrate/substrate"
 )

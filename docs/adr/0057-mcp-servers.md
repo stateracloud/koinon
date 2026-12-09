@@ -11,7 +11,7 @@ amends: ["0014"]
 - Date: 2026-10-23
 - Area: connectors-tools
 - Tags: mcp, connectors, approvals, egress, credentials
-- Amended by: [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-10-24, items 2 and 5: the OAuth refusal and the injection path), [0097](0097-koinon-owned-gateway.md) (items 4, 5 and 7 in step 2)
+- Amended by: [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-10-24, items 2 and 5: the OAuth refusal and the injection path), [0097](0097-koinon-owned-gateway.md) (items 4, 5 and 7 in step 2), [0132](0132-remove-previous-gateway-driver.md) (decision 6, discovery without gateway modes)
 - Amends: [0014](0014-mcp-and-tools.md) (how MCP servers are provided and allowed per agent)
 - Delivery: remote MCP servers and per-agent allowlists land in v0.1. Container servers, the
   catalog, discovery and platform-offered servers land in v0.2.
@@ -21,7 +21,7 @@ amends: ["0014"]
 ADR 0014 and ADR 0040 put MCP servers behind agentgateway. They did not say how servers are added,
 where the list of available servers comes from, or how one agent is limited to some servers and
 tools. The research
-([MCP discovery through agentgateway](../research/mcp-discovery-agentgateway.md)) shows what
+([MCP discovery through agentgateway](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/mcp-discovery-agentgateway.md)) shows what
 agentgateway v1.6.0 offers: targets, `mcpAuthorization` rules, a management API and Kubernetes
 backends, but no client API to list targets.
 
@@ -373,7 +373,7 @@ amendment of 2026-10-24 was checked against the agentgateway v1.6.0 binary in th
 
 ## Links
 
-- [MCP discovery research](../research/mcp-discovery-agentgateway.md)
+- [MCP discovery research](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/mcp-discovery-agentgateway.md)
 - Published design: kept privately by the maintainers
 - ADRs [0014](0014-mcp-and-tools.md), [0040](0040-agentgateway-model-and-mcp-gateway.md),
   [0058](0058-gateway-modes.md)

@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-28
 area: tenancy-identity
-tags: [identity, mcp, agentgateway, audit]
+tags: [identity, mcp, gateway, audit]
 amends: ["0006", "0043"]
 relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065"]
 ---
@@ -11,8 +11,8 @@ relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065"]
 - Status: Accepted (delivery after v0.1.0)
 - Date: 2026-10-28
 - Area: tenancy-identity
-- Tags: identity, mcp, agentgateway, audit
-- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 6 delivery and the decision 12 delivery spike, in step 2; decision 1 subject and decision 13, #1235)
+- Tags: identity, mcp, gateway, audit
+- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 6 delivery and the decision 12 delivery spike, in step 2; decision 1 subject and decision 13, #1235), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Amends: [0006](0006-identity-layers.md), [0043](0043-workload-identity-adapters-and-koinon-issuer.md)
 - Relates to: [0005](0005-agent-identity.md), [0019](0019-personal-agents-and-teams.md), [0023](0023-observability-and-audit.md), [0042](0042-ask-tier-park-and-execute.md), [0057](0057-mcp-servers.md), [0058](0058-gateway-modes.md), [0065](0065-work-model-tasks-inbox.md), [#28](https://github.com/stateracloud/koinon/issues/28)
 - Pending verification: the gateway delivery spike (decision 6)

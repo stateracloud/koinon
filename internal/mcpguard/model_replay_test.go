@@ -25,7 +25,7 @@ import (
 // the recorded result as the tool_result. So the arguments the guard decides are the ones a model
 // emitted, after the model's JSON round trip, not the corpus's own bytes.
 //
-// What it does not cover: the gateway hop (agentgateway, the MCP session, Guard.Check against
+// What it does not cover: the gateway hop (koinon-gateway, the MCP session, Guard.Check against
 // Postgres) and a real harness. Those are the escape suite's and the kind e2e's (#70's exfil case).
 
 // keyOrder is the one planted leak the model loop decides differently, and why: the fake model

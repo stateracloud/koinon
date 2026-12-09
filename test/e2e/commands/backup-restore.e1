@@ -22,7 +22,7 @@
 # pipe-db and pipe-keys with SRC_CONTEXT set to the source cluster's kube context (the target's is the current one).
 # Not here and not checked by any test: a CloudNativePG backup restore. The chart configures no CNPG backup yet
 # (ADR 0076 decision 9), so there is nothing to restore from. Tracked in https://github.com/stateracloud/koinon/issues/910.
-# The gateway recipient key (docs/dev/gateway-recipient-key.md): with gateway.mcp.driver=koinon the stored MCP
+# The gateway recipient key (docs/dev/gateway-recipient-key.md): the stored MCP
 # credentials are sealed to it, and only its Secret (GWKEY, default <release>-gateway-recipient-key) holds the private
 # half. Its blocks do nothing on an install without that Secret. The Secret is guarded: only the key-admin service
 # account may write it, so restore-gateway-key writes it as that account (kubectl --as; the person needs the right to
@@ -232,7 +232,7 @@ NS=${NS:-koinon}
 REL=${REL:-koinon}
 # A hold that the chart set (restoreHold=true, as in values-restore.yaml) is released by the chart: it also mounts the
 # deny-all gateway config and passes --restore-hold to koinon-gateway, and `set env` clears none of that (ADR 0107).
-# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/charts/koinon with --version in HELM_ARGS).
+# CHART is the chart you installed with (a path, or oci://ghcr.io/stateracloud/koinon/charts/koinon with --version in HELM_ARGS).
 # A hold that the hold block set with `set env` is cleared by unsetting the variable.
 # The values are read first: a failing `helm get values` stops the block (set -e) instead of taking the else branch.
 vals=$(helm -n "$NS" get values "$REL" --all)

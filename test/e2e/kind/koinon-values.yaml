@@ -18,13 +18,12 @@ postgres:
       size: 1Gi
 
 gateway:
-  # koinon-gateway also serves its egress listener (ADR 0097, #1086 part
-  # C2): an agent with a code-host connection sends git to <gateway>/egress/<host>/, and the gateway attaches the
-  # forge credential.
+  # koinon-gateway serves its egress listener by default (ADR 0097, #1086 part C2, #1743), so this file does not
+  # set egress.enabled: an agent with a code-host connection sends git to <gateway>/egress/<host>/, and the
+  # gateway attaches the forge credential.
   mcp:
     koinon:
       egress:
-        enabled: true
         # The run CA of the fake Gitea: test/e2e/run.sh replaces this line with a block that holds it.
         caBundle: "@E2E_EGRESS_CA@"
 

@@ -151,8 +151,8 @@ export const RunSchema: GenMessage<Run> = /*@__PURE__*/
   messageDesc(file_koinon_run_v1alpha1_run, 0);
 
 /**
- * Cost is model spend recorded by the spend ledger from agentgateway's access
- * log (plan item L1).
+ * Cost is model spend recorded by the spend ledger from the gateway's usage
+ * records (plan item L1).
  *
  * @generated from message koinon.run.v1alpha1.Cost
  */

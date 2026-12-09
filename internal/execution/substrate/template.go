@@ -34,7 +34,7 @@ var RuntimeClassSelector = project.Domain + "/runtime-class"
 // (checkpoint.HomeDir; the substrate package does not import checkpoint). A durable directory
 // persists across suspend and resume and takes part in a snapshot at every fidelity, so the home
 // survives an idle suspend without a Koinon checkpoint (issue #1090, maintainer decision 2026-11-25).
-// It does not survive DeleteActor without a tag (lab, 2026-11-25): archive and restore stay with the
+// It does not survive DeleteActor without a tag (seen on a test cluster): archive and restore stay with the
 // Koinon kopia checkpoint, outside Substrate (ADR 0032, amended by this issue). A durable directory
 // holds the home once in a memory snapshot, not twice.
 const (
@@ -51,7 +51,7 @@ const (
 // listener on port 80 without NET_BIND_SERVICE: the gVisor netstack has no privileged-port check.
 // This is true only while runsc runs with its own netstack (--network=sandbox, the runsc default);
 // with --network=host the host kernel checks the port and the front needs NET_BIND_SERVICE.
-// The vm tier keeps the Substrate default set until the lab proves it (issue #1462). Each call
+// The vm tier keeps the Substrate default set until a test cluster proves it (issue #1462). Each call
 // returns a new slice.
 func GVisorCapAdd() []string { return []string{"KILL", "SETGID", "SETPCAP", "SETUID"} }
 

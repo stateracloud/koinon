@@ -12,91 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stateracloud/koinon/internal/gateway"
 )
-
-// ProviderErrors maps the models the acme fake provider answers with an error status. The 429 with
-// the "-retry" name also sends x-should-retry: true, which the gateway must leave alone.
-var ProviderErrors = map[string]int{
-	"provider-400":       http.StatusBadRequest,
-	"provider-403":       http.StatusForbidden,
-	"provider-429":       http.StatusTooManyRequests,
-	"provider-429-retry": http.StatusTooManyRequests,
-	"provider-500":       http.StatusInternalServerError,
-}
-
-// fakeUpstream is an OpenAI-compatible chat completions server that reports
-// 10 input and 10 output tokens per request and counts requests in hits.
-func fakeUpstream(hits *atomic.Int64) *httptest.Server {
-	return newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		var req struct {
-			Model string `json:"model"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		w.Header().Set("Content-Type", "application/json")
-		// A provider that answers with an error status, to tell its answers from the gateway's own
-		// refusals (the do-not-retry marker, old issue 342).
-		if status, ok := ProviderErrors[req.Model]; ok {
-			if req.Model == "provider-429-retry" {
-				w.Header().Set(gateway.DoNotRetryHeader, "true")
-			}
-			w.WriteHeader(status)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": "provider says " + strconv.Itoa(status)}})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": "chatcmpl-test", "object": "chat.completion", "created": time.Now().Unix(), "model": req.Model,
-			"choices": []any{map[string]any{
-				"index": 0, "finish_reason": "stop",
-				"message": map[string]any{"role": "assistant", "content": "ok"},
-			}},
-			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
-		})
-	}))
-}
-
-// taggedUpstream is fakeUpstream that names itself in every answer, counts its requests
-// and keeps the last request body, so a spec can tell which org's provider answered and
-// what the gateway forced into the request.
-type taggedUpstream struct {
-	*httptest.Server
-	hits atomic.Int64
-	last atomic.Value // string: the last request body
-}
-
-func newTaggedUpstream(tag string) *taggedUpstream {
-	u := &taggedUpstream{}
-	u.Server = newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u.hits.Add(1)
-		raw, _ := io.ReadAll(r.Body)
-		u.last.Store(string(raw))
-		var req struct {
-			Model string `json:"model"`
-		}
-		_ = json.Unmarshal(raw, &req)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": "chatcmpl-test", "object": "chat.completion", "created": time.Now().Unix(), "model": req.Model,
-			"choices": []any{map[string]any{
-				"index": 0, "finish_reason": "stop",
-				"message": map[string]any{"role": "assistant", "content": "answered by " + tag},
-			}},
-			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
-		})
-	}))
-	return u
-}
-
-func (u *taggedUpstream) lastBody() string {
-	b, _ := u.last.Load().(string)
-	return b
-}
 
 // fakeTools is an MCP server with the two parking tools and a bypass tool
 // that no agent is granted (spike step 6). Each tool answers with the agent
@@ -120,8 +40,7 @@ func fakeTools() *httptest.Server {
 				return &mcp.GetPromptResult{Messages: []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: name}}}}, nil
 			})
 	}
-	// agentgateway reaches it through the testcontainers SSH tunnel, which
-	// arrives on localhost with Host: host.testcontainers.internal.
+	// A gateway in a container reaches it on localhost with another Host header.
 	return newServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true}))
 }
@@ -135,7 +54,7 @@ func port(s *httptest.Server) int {
 type bearer struct {
 	key  string
 	base http.RoundTripper
-	// spoof, when set, is sent as the agent header, which agentgateway must
+	// spoof, when set, is sent as the agent header, which the gateway must
 	// overwrite.
 	spoof string
 }

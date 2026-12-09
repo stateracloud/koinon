@@ -334,7 +334,7 @@ CLOSED"
 # 7c. (old issue 647) a draft is never green; after ready_for_review the draft's runs are ignored
 seq_set '{"state":"OPEN","isDraft":true,"mergeStateStatus":"BLOCKED","mergeCommit":null,"statusCheckRollup":[{"name":"quick checks","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-01T10:00:00Z"}]}'
 run 7 --checks --interval 0
-expect "--checks on a draft: DRAFT, exit 5" 5 "DRAFT: not tested, mark ready for review (hack/ship.sh --ready, gh pr ready)"
+expect "--checks on a draft: DRAFT, exit 5" 5 "DRAFT: not tested, mark ready for review (gh pr ready)"
 rdh() { # <rollup>: a ready PR with a head commit
   printf '{"state":"OPEN","isDraft":false,"mergeStateStatus":"CLEAN","mergeCommit":null,"headRefOid":"abc1234","statusCheckRollup":[%s]}' "$1"
 }

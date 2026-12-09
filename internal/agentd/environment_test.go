@@ -14,6 +14,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/agentd"
 	"github.com/stateracloud/koinon/internal/agentenv"
+	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 )
 
 // The agent's environment in the sandbox (ADR 0129 decision 7): variables and package manager settings in the
@@ -39,6 +40,20 @@ var _ = Describe("the agent environment in the sandbox", func() {
 		}))
 		Expect(managers(agentd.PackageEnv(egress, []string{"example.org"}))).To(BeEmpty())
 		Expect(agentd.PackageEnv(egress, nil)).To(BeEmpty())
+	})
+
+	// pip and uv send the userinfo of the index URL as a Basic header, and the egress layer outside the guest
+	// replaces the Authorization header with the actor's token (docs/dev/egress-clients.md). Without the
+	// userinfo no header is sent and the gateway answers no_token (401). pip also ignores a plain-http index on
+	// a host it does not trust, so PIP_TRUSTED_HOST names the gateway host (host only, no port).
+	It("gives the pip and uv index URL the public placeholder as its password, and pip the gateway as a trusted host", func() {
+		want := "https://__token__:" + actortoken.Placeholder + "@gw.koinon.svc:8443/egress/pypi.org/simple"
+		got := managers(agentd.PackageEnv(egress, []string{"pypi.org"}))
+		Expect(got).To(ConsistOf("PIP_INDEX_URL="+want, "UV_DEFAULT_INDEX="+want, "PIP_TRUSTED_HOST=gw.koinon.svc"))
+	})
+
+	It("sets no index variable when the egress URL cannot carry the token", func() {
+		Expect(managers(agentd.PackageEnv("http://bad host:80", []string{"pypi.org"}))).To(BeEmpty())
 	})
 
 	It("sends mise's downloads of every host pattern through the gateway, exact hosts first", func() {
@@ -77,7 +92,7 @@ var _ = Describe("the agent environment in the sandbox", func() {
 		Expect(managers(agentd.PackageEnv(egress, []string{"*.golang.org"}))).To(ConsistOf(
 			"GOPROXY=https://gw.koinon.svc:8443/egress/proxy.golang.org,off",
 			"GOSUMDB=sum.golang.org https://gw.koinon.svc:8443/egress/sum.golang.org"))
-		Expect(agentd.PackageEnv(egress, []string{"*"})).To(HaveLen(8))
+		Expect(agentd.PackageEnv(egress, []string{"*"})).To(HaveLen(9))
 	})
 
 	It("gives the agent's own HTTP clients the egress base and the public placeholder header, for any host", func() {

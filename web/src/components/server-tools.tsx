@@ -67,7 +67,10 @@ export function ToolsWaiting({
       <AlertDescription className="grid gap-2">
         {waiting.length > 0 && (
           <p>
-            {waiting.length} {waiting.length === 1 ? 'tool waits' : 'tools wait'} for review. Agents do not get the text of a tool that waits for review until an admin approves it.
+            {waiting.length} {waiting.length === 1 ? 'tool waits' : 'tools wait'} for review.{' '}
+            {s.showUnreviewedTools
+              ? 'This server shows new tools before review: agents get the text of a tool that no admin reviewed. A tool whose text changed stays hidden until an admin approves it.'
+              : 'Agents do not get the text of a tool that waits for review until an admin approves it.'}
           </p>
         )}
         {s.unreviewedToolsCappedAt && <p>This server is at the limit of tools that no admin reviewed. Koinon stores no new tool of it until you review its tools.</p>}
@@ -166,7 +169,13 @@ export function ToolRow({ server, tool: t, actions, onRefused }: { server: Serve
       )}
       {waitsForReview(t) && (
         <div className="flex flex-wrap items-center gap-2 text-sm" role="note">
-          <span>{t.reviewReason ? `Review: ${t.reviewReason}.` : 'New tool: agents do not get it until an admin reviews its text.'}</span>
+          <span>
+            {t.reviewReason
+              ? `Review: ${t.reviewReason}.`
+              : server.showUnreviewedTools && t.approvedHash === ''
+                ? 'New tool: this server shows new tools before review, so agents get its text now.'
+                : 'New tool: agents do not get it until an admin reviews its text.'}
+          </span>
           <Button variant="outline" size="sm" disabled={pending} aria-label={`Mark reviewed: ${t.name}`} onClick={() => void run(actions.acknowledgeReview(server.id, t.name, t.toolHash))}>
             Mark reviewed
           </Button>

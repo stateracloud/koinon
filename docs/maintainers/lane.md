@@ -4,15 +4,13 @@
 
 **Maintainers only.** A lane is one agent that works one issue in its own worktree and hands the
 result back to a parent session. This file is the procedure. It is plain text, so any tool can run it
-(Claude Code, Codex, Cursor). A tool runner only automates the steps:
-[`.claude/workflows/koinon-lane.js`](../../.claude/workflows/koinon-lane.js) is the opt-in runner for
-Claude Code. The claim, ship and merge steps are in [agent-workflow.md](agent-workflow.md); the
-rules for the lane agent are in [the subagent brief](../agents/subagent-brief.md).
+(Claude Code, Codex, Cursor). The claim, ship and merge steps are in
+[agent-workflow.md](agent-workflow.md); the rules for the lane agent are in [the subagent brief](../agents/subagent-brief.md).
 
 ## Roles
 
 - **Parent:** takes the claim (`hack/claim.sh take N --lane L`), makes the worktree
-  (`hack/wt.sh new`), starts the lane, and after the hand-back ships (`hack/ship.sh`) and merges.
+  (`git worktree add`), starts the lane, and after the hand-back ships and merges.
 - **Lane agent:** works only in its worktree. It never calls `claim.sh`, never pushes, never opens
   or edits a PR and never comments on the issue.
 - **Reviewer:** a separate agent that did not write the change.
@@ -48,7 +46,7 @@ rules for the lane agent are in [the subagent brief](../agents/subagent-brief.md
 
 A cloud lane whose brief lets it push and comment tells main its status only on GitHub: a NEW issue
 comment on the issue (before the pull request exists) or on the pull request. Do not only edit an old
-comment. The relay classifier reads these comments ([hooks.md](hooks.md#the-relay-classifier)):
+comment. Main reads these comments:
 
 - The first line is `<!-- koinon-lane-status -->`. Without it, the comment is not news for main.
 - A line that starts with `STOP` (the lane stopped and main must act), `question:` or `needs main`

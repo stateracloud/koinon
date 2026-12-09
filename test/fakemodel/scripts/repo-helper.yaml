@@ -6,7 +6,7 @@
 # turn whose `when` holds answers the request; an empty `when.toolResult` means "the last message
 # is not a tool result". Tool names match behind a harness's MCP prefix (koinon_create_pull_request
 # in OpenCode), and behind the gateway's target
-# prefix (koinon_github_create_pull_request: agentgateway runs with prefixMode always).
+# prefix (koinon_github_create_pull_request).
 #
 # The fake GitHub (internal/connectors/github/githubtest) numbers pull requests from 1 and links
 # them under https://github.test/, which is the URL the resumed run reports.
@@ -60,7 +60,7 @@ turns:
       outputTokens: 40
   # The Substrate leg's sandbox check (#1428, scenarios.PullRequest.SandboxCheck): the agent's own shell, in the
   # actor of a real run, reads its kernel and the controls of the guest launcher. gVisor reports a kernel release
-  # that ends in "-gvisor" (lab: 4.19.0-gvisor on runsc release-20261102.0). The launcher of the gVisor tiers runs
+  # that ends in "-gvisor" (for example 4.19.0-gvisor on runsc release-20261102.0). The launcher of the gVisor tiers runs
   # the payload as uid 10001 with no_new_privs, a seccomp filter and no effective capability (ADR 0120 section 4,
   # issue #1387). Only a guest that has all of them prints the marker; any other guest leaves no turn that matches,
   # the model answers 400 and the run fails with the printed values in its transcript.

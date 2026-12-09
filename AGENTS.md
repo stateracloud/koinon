@@ -2,7 +2,7 @@
 
 Instructions for coding agents working on Koinon. Humans: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Maintainers only:** merge and release rules: [MAINTAINING.md](MAINTAINING.md); claims, lanes, shipping and the lab:
+**Maintainers only:** merge and release rules: [MAINTAINING.md](MAINTAINING.md); claims, lanes and shipping:
 [docs/maintainers/agent-workflow.md](docs/maintainers/agent-workflow.md). A contribution needs none of it.
 
 ## Hard rules
@@ -41,7 +41,6 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
   generated code is stale.
 - Local cluster: kind is the dev loop (`make dev-kind-up`, `make dev`, `make test-e2e-kind`); see CONTRIBUTING.md,
   `docs/dev/loop.md` and `docs/dev/real-model-tests.md`.
-- Lab work (runs on the lab cluster, and the e2e on a remote Docker host over SSH) is in koinon-lab-playbook (private, maintainers only), not here.
 - Before you hand over or push: `hack/lane-gates.sh` (blocks; one `gate=… verdict=pass|fail|notrun` line per gate your
   change touches, `docs/dev/ci.md#the-local-gate-command`; a long run: `--start`, then `--wait <file> --max 540` again
   after each exit 75) or `hack/preflight.sh` (the diff-selected gates without the heavy jobs). Maintainers ship and merge with [their own scripts](docs/maintainers/agent-workflow.md#commands).
@@ -50,12 +49,13 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
   it ready (`gh pr ready`) for CI, and get WIP feedback from `hack/preflight.sh`.
 - Kind e2e: `go run ./hack/cmd/changes e2e` prints whether your change needs it. Read the text, not the exit code:
   `go run` reports the "cannot say" exit 2 as 1, and "cannot say" means needed. The rules for CI and e2e are in `.github/AGENTS.md`.
+- Once per clone: `make hooks` (`core.hooksPath=hack/githooks`), so `git push` runs gitleaks on what it sends.
 - Before pushing: `gitleaks git --redact --no-banner --log-opts="origin/main..HEAD" .`. CI scans every commit of a pull
   request, so a leak fixed in a later commit still fails.
 
 ## Picking up work
 
-- Work on an issue your human names, or a Ready issue labelled `agent-ok`; never start any other. Who may set Ready,
+- Work on an issue your human names, or a Ready issue whose board field Agent is `ok`; never start any other. Who may set Ready,
   and the other board rules: [ADR 0133](docs/adr/0133-work-items-and-board-rules.md).
 - Outside contributors do not claim: say on the issue that you are working on it. Maintainers' agents claim first:
   [claims and lanes](docs/maintainers/agent-workflow.md#picking-up-work); a lane agent follows [the lane
