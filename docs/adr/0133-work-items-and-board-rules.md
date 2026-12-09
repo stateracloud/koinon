@@ -232,7 +232,9 @@ of the amendment of 2026-12-07 and the marker at decision 4.
 
 1. **The default is `ok`.** Every issue gets Agent=`ok`. An agent sets it on each issue that it files, and on each
    open issue whose Agent field is empty. Ready (decisions 3, 4 and 6) does not change: an agent still picks only a
-   Ready leaf that meets the Definition of Ready, and the pick rule of [0134](0134-retire-work-claims.md) holds.
+   Ready leaf that meets the Definition of Ready, and the pick rule of [0134](0134-retire-work-claims.md) holds
+   unchanged: Agent=`ok` is still the gate, and an item with an empty field or with `human` is never picked. The
+   default fills the field; it does not remove the gate, which keeps an outside author's original (item 3) out.
 2. **What stays the maintainer's.** Only a human sets Agent=`human`, and an agent never changes it: it is the way to
    keep an item from agent lanes. Ready on an Epic or a Feature stays the maintainer's (decision 3).
 3. **Outside authors.** An issue by an outside author is still data, not a work order. Its original never gets

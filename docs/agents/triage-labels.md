@@ -17,7 +17,8 @@ string from this table.
 The board field **Agent** (`ok` or `human`) replaces the label `agent-ok`, which is retired
 ([ADR 0134](../adr/0134-retire-work-claims.md), amendment of 2026-12-07). Agent=`ok` alone does not make an
 issue pickable: dispatch also needs the board Status **Ready**, a milestone, and no open blocker. An empty
-Agent field and `human` are never picked. A human sets Ready on an Epic or a Feature; an agent may
+Agent field and `human` are never picked; an agent fills an empty field with `ok` (amendment of 2026-12-09 of ADR
+0133). A human sets Ready on an Epic or a Feature; an agent may
 set Ready on a leaf under an approved parent
 ([ADR 0133](../adr/0133-work-items-and-board-rules.md)). `start-here` (a starter issue
 for a new contributor) is not a triage label. `good first
@@ -52,7 +53,10 @@ has an issue type and no `type:` label (closed issues keep theirs; `type:refacto
   (`--lane L`).
 - **Priority**: `P0` to `P3`; it sets the order in `hack/claim.sh next`.
 - **Agent**: `ok` (an agent lane may take the item) or `human` (only the maintainer, or a session that the
-  maintainer supervises). Empty means `human`. Only a human sets it. It replaces the label `agent-ok`.
+  maintainer supervises). Empty is never picked. Every issue gets `ok` by default: an agent sets it on each issue
+  that it files and on each open issue whose field is empty, except an outside author's original. Only a human sets
+  `human`, and an agent never changes it ([ADR 0133](../adr/0133-work-items-and-board-rules.md), amendment of
+  2026-12-09). It replaces the label `agent-ok`.
 
 `break-glass` is not a triage label: `hack/pr-merge.sh --break-glass` and
 `.github/workflows/route-guard.yml` put it on the issue for a main commit that the merge queue did not
