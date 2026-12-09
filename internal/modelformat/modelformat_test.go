@@ -146,6 +146,21 @@ func TestTableIsConsistent(t *testing.T) {
 			t.Errorf("Offered(%s) leaks its table", p)
 		}
 	}
+	// ValidateModel lowercases the name, not the row, so a row must be lowercase to match. A row stands
+	// only while its provider type offers no Responses format: once one is offered, the row must go.
+	for _, r := range modelformat.UnservableRows() {
+		if r[1] != strings.ToLower(r[1]) {
+			t.Errorf("unservables row %s %s is not lowercase", r[0], r[1])
+		}
+		if modelformat.ValidateModel(r[0], r[1]) == nil {
+			t.Errorf("unservables row %s %s refuses nothing", r[0], r[1])
+		}
+		for _, f := range modelformat.Offered(r[0]) {
+			if strings.Contains(strings.ToLower(string(f)+" "+modelformat.Label(f)), "responses") {
+				t.Errorf("unservables row %s %s: the type offers the Responses format %s; remove the row", r[0], r[1], f)
+			}
+		}
+	}
 }
 
 func TestWorkspaceIDMatchesMigration(t *testing.T) {
