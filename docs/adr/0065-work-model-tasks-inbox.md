@@ -7,7 +7,7 @@ amends: ["0006", "0010", "0011", "0012", "0017", "0018", "0019", "0030", "0032",
 ---
 # 0065. Work model: A2A-shaped tasks, the inbox, and asking people and agents
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-09 (below)
 - Date: 2026-10-26
 - Area: work-model
 - Tags: tasks, approvals, runs, agent-home, chat
@@ -326,7 +326,8 @@ The diagram is a reading aid. The mapping from today's columns and parks is reco
   someone else (reassigning is TK4 or later).
 - **`default` is a required argument** (no documented fallback): free text, and when `choices` are
   given it must be one of them. It is stored with the question and shown in the inbox next to
-  Dismiss.
+  Dismiss. _(Changed: the default and a choice may differ by a trailing "(default)"; see the
+  amendment of 2026-12-09 below.)_
 - **The tool answers at once** ("question recorded ... end your turn") and records the question
   as `asked`, invisible. The park is agentd's turn-end transaction (ADR 0029, the approval pattern),
   and in that one transaction it opens the run's asked questions (`open`, so they show in the inbox),
@@ -523,3 +524,14 @@ or `run_failed`.
 
 A message on a completed task reopens it (`completed` to `submitted`, reason `follow_up`), for every
 task as ADR 0066 already does for direct-message threads; canceled and failed tasks still take none.
+
+## Amendment (2026-12-09, #1055): a default or a choice with a trailing "(default)"
+
+Models put "(default)" after the choice they propose as the default, in the choice or in the default
+("Skip (default)"). A `default` now names a choice when the two texts are equal once a trailing
+"(default)", in any case, is removed from both; the question stores the choice as it is listed. A
+person's choice answer is matched in the same way. Exactly one choice must match: a default that
+matches two choices ("Skip" and "Skip (default)") is refused, and a choice that is only "(default)"
+keeps its text. A default or an answer that names no choice is refused, and the error lists the
+choices. The specs read `ask_user` arguments from
+`internal/questions/testdata/ask_user_arguments.json`.

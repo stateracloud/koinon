@@ -7,11 +7,11 @@ amends: ["0007", "0021", "0041", "0049", "0050"]
 ---
 # 0056. Model providers, models, pricing and budgets per org
 
-- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 (below)
+- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09)
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: models, pricing, budgets, encryption, credentials, api
-- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 5 in step 3: the gateway's own cost and catalog fall away), [0136](0136-url-policy-refuses-non-global-addresses.md), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
+- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 5 in step 3: the gateway's own cost and catalog fall away), [0136](0136-url-policy-refuses-non-global-addresses.md), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver), [0030](0030-run-state-machine.md) (amendment of 2026-12-09: point 7 of the amendment of 2026-10-29, the reason of a provider 403)
 - Amends: [0049](0049-v01-scope-decisions.md) (the single Helm-configured upstream, now dropped, and
   template-only budgets), [0007](0007-connector-model.md) and [0021](0021-connector-setup-guides.md)
   (connection secrets move into the encrypted store), [0041](0041-koinon-spend-ledger-and-budget-stops.md) (price versions, raw
@@ -588,7 +588,8 @@ the last (the gateway's refusals) sentences of the 2026-10-24 decision (3) and o
    credential: a bearer token, a Koinon gateway key, a provider key (`sk-`, `sk-or-v1-`, ...), a
    credential-like field with its value, and any unbroken token of 40 or more characters. The cap
    bounds the rest, so a harness message that quotes a few words of the prompt can appear, never
-   more than that.
+   more than that. _(Changed: for a 403 the reason no longer appends the harness's text; see ADR 0030,
+   amendment of 2026-12-09.)_
 8. **Metrics.** None added. Labels stay the fixed sets of ADR 0023; the status and the excerpt are
    row data, not labels.
 9. **History is not rewritten.** Entries recorded before this change (the rc.7 phantom charges) stay
