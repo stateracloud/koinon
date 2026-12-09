@@ -45,6 +45,7 @@ func TestParseProviderFormats(t *testing.T) {
 	}{
 		{"a format the provider does not offer", "does not offer", providerSecret("openai", "", "- name: gpt\n  format: anthropic\n")},
 		{"an unknown format", "unknown model format", providerSecret("openrouter", "", "- name: m\n  format: gemini\n")},
+		{"a model that calls tools only on OpenAI's Responses API, on openai (#309)", `model "gpt-6-astra": this model calls tools only on OpenAI's Responses API`, providerSecret("openai", "", "- name: gpt-6-astra\n")},
 		{"a workspace ID on another type", "anthropic providers only", providerSecret("openai", "wrkspc_01", "")},
 		{"a malformed workspace ID", "wrkspc_", providerSecret("anthropic", "ws-1", "")},
 	}

@@ -340,11 +340,22 @@ func ValidateModelFormat(providerType, format string) error {
 	return nil
 }
 
-// ValidateModel checks a model's name and guard against its provider type.
+// ValidateModel checks a model's name and guard against its provider type, and refuses a model the
+// provider type cannot serve (modelformat.ValidateModel).
 func ValidateModel(name string, guard bool, providerType string) error {
 	if !modelPattern.MatchString(name) {
 		return invalid("model name must be 1 to 256 characters of letters, digits and _ . : / @ -")
 	}
+	if err := validateGuard(guard, providerType); err != nil {
+		return err
+	}
+	if err := modelformat.ValidateModel(providerType, name); err != nil {
+		return invalid("%s", err.Error())
+	}
+	return nil
+}
+
+func validateGuard(guard bool, providerType string) error {
 	if guard && providerType != GuardProviderType {
 		return invalid("the routing guard exists for %s providers only", GuardProviderType)
 	}
