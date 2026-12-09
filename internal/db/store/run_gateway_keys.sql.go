@@ -12,8 +12,8 @@ import (
 )
 
 const insertRunGatewayKey = `-- name: InsertRunGatewayKey :exec
-INSERT INTO run_gateway_keys (org_id, key_id, agent_id, run_id, key_hash)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO run_gateway_keys (org_id, key_id, agent_id, run_id, key_hash, issued_at)
+VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
 `
 
 type InsertRunGatewayKeyParams struct {
@@ -22,9 +22,11 @@ type InsertRunGatewayKeyParams struct {
 	AgentID pgtype.UUID
 	RunID   pgtype.UUID
 	KeyHash string
+	Now     pgtype.Timestamptz
 }
 
-// Records a new key of a run. The material is never stored.
+// Records a new key of a run. The material is never stored. @now is the reconciler's clock, the one
+// RevokeRunGatewayKeys stamps revoked_at with.
 func (q *Queries) InsertRunGatewayKey(ctx context.Context, arg InsertRunGatewayKeyParams) error {
 	_, err := q.db.Exec(ctx, insertRunGatewayKey,
 		arg.OrgID,
@@ -32,6 +34,7 @@ func (q *Queries) InsertRunGatewayKey(ctx context.Context, arg InsertRunGatewayK
 		arg.AgentID,
 		arg.RunID,
 		arg.KeyHash,
+		arg.Now,
 	)
 	return err
 }

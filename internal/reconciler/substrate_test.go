@@ -486,6 +486,9 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		Expect(keysB2).To(HaveLen(1))
 		Expect(keysB2).To(HaveKey(runB))
 		Expect(keysB2[runB]).NotTo(Equal(keysB[runB]), "a new key, not the revoked one")
+		var issuedAt time.Time
+		Expect(pool.QueryRow(ctx, "SELECT issued_at FROM run_gateway_keys WHERE org_id = $1 AND key_id = $2", org, keysB2[runB]).Scan(&issuedAt)).To(Succeed())
+		Expect(issuedAt).To(BeTemporally("~", *now.Load(), time.Millisecond), "issued_at is on the reconciler's clock, like revoked_at")
 		Expect(boundRun()).To(Equal(runB))
 		Expect(agentKeys()).To(HaveLen(1))
 	})

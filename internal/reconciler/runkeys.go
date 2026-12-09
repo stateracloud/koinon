@@ -75,7 +75,7 @@ func (r *Reconciler) ensureRunKeys(ctx context.Context, w *work) error {
 			keep = append(keep, row.ID)
 			k, ok := gateway.Key{ID: row.KeyID.String, Agent: ref, Hash: row.KeyHash.String, Run: run}, row.KeyID.Valid && row.KeyHash.Valid
 			if !ok {
-				k, ok = r.issueRunKey(ctx, w, ref, row.ID)
+				k, ok = r.issueRunKey(ctx, w, ref, row.ID, now)
 			}
 			if !ok {
 				continue
@@ -101,14 +101,16 @@ func (r *Reconciler) ensureRunKeys(ctx context.Context, w *work) error {
 	return nil
 }
 
-// issueRunKey issues and records a key for run. The material is not kept: nobody presents the key, the
-// actor's JWT stands for it. On a failure it logs why and reports false.
-func (r *Reconciler) issueRunKey(ctx context.Context, w *work, ref gateway.AgentRef, run pgtype.UUID) (gateway.Key, bool) {
+// issueRunKey issues and records a key for run, issued at now (the pass's clock, which also stamps
+// revoked_at). The material is not kept: nobody presents the key, the actor's JWT stands for it. On a
+// failure it logs why and reports false.
+func (r *Reconciler) issueRunKey(ctx context.Context, w *work, ref gateway.AgentRef, run pgtype.UUID, now time.Time) (gateway.Key, bool) {
 	id := execution.UUIDString(run.Bytes)
 	issued, err := r.gw.IssueKey(ctx, ref)
 	if err == nil {
 		err = r.q.InsertRunGatewayKey(ctx, store.InsertRunGatewayKeyParams{
 			OrgID: w.org.ID, KeyID: issued.ID, AgentID: w.agent.ID, RunID: run, KeyHash: issued.Hash,
+			Now: pgtype.Timestamptz{Time: now, Valid: true},
 		})
 	}
 	if err != nil {

@@ -26,7 +26,8 @@ CREATE TABLE run_gateway_keys (
     run_id     uuid        NOT NULL,
     -- "sha256:<hex>" of the key material. The material itself is not kept anywhere.
     key_hash   text        NOT NULL CHECK (key_hash ~ '^sha256:[0-9a-f]{64}$'),
-    issued_at  timestamptz NOT NULL DEFAULT now(),
+    -- Both times are on koinon-reconciler's clock, the one that measures a park against the idle timeout.
+    issued_at  timestamptz NOT NULL,
     revoked_at timestamptz,
     PRIMARY KEY (org_id, key_id),
     FOREIGN KEY (org_id, agent_id) REFERENCES agents (org_id, id) ON DELETE CASCADE,
