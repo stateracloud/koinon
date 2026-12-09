@@ -5,6 +5,7 @@ area: work-model
 tags: [runs, database, tasks, triggers]
 decides: design.md#30
 amends: ["0056"]
+relates: ["0096"]
 ---
 # 0030. Postgres run state machine with an ownership epoch
 
@@ -16,6 +17,7 @@ amends: ["0056"]
 - Area: work-model
 - Tags: runs, database, tasks, triggers
 - Decision: [design.md#30](../design.md)
+- Relates to: [0096](0096-mcp-oauth-sign-in.md) (the park reason `authorization_required`, resumed by an MCP sign-in)
 
 > Note (2026-11-11): `agentd` runs in the control plane, not in the sandbox ([0049](0049-v01-scope-decisions.md); see the amendment in [0016](0016-harness-and-deployment.md)). Read "the `agentd` instance in the sandbox" below as the `agentd` instance that owns the agent's run. The alarms table and the `AgentStateStore` interface were replaced; the amendments below say how.
 

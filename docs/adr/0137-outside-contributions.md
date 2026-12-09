@@ -7,7 +7,8 @@ relates: ["0026", "0105", "0133", "0134", "0135"]
 ---
 # 0137. Outside contributions
 
-- Status: Accepted (procoduck, 2026-12-07); amended by [0134](0134-retire-work-claims.md) (amendment of 2026-12-07)
+- Status: Accepted (procoduck, 2026-12-07); amended by [0134](0134-retire-work-claims.md) (amendment of 2026-12-07) and
+  [0133](0133-work-items-and-board-rules.md) (amendment of 2026-12-09)
 - Date: 2026-12-07
 - Area: engineering-process
 - Tags: governance, security, github, ci
@@ -69,6 +70,9 @@ say that the filter is not a boundary.
    _(Changed by [0134](0134-retire-work-claims.md), amendment of 2026-12-07: the maintainer sets the board
    field Agent to `ok` on the new issue, not the label. The original issue keeps Agent empty or `human`, and the
    label `agent-ok` is retired.)_
+   _(Changed by [0133](0133-work-items-and-board-rules.md), amendment of 2026-12-09: every issue gets Agent=`ok` by
+   default, so the new issue gets `ok` at once, without a read by the maintainer. The original issue never gets
+   `ok`, and an agent never rewrites an issue and works on it in the same run.)_
 
 4. **Fork workflow runs need approval for all external contributors.** The repository setting (Settings, Actions,
    General, "Approval for running fork pull request workflows from contributors") is "Require approval for all
