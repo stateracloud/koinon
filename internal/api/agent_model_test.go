@@ -16,8 +16,20 @@ import (
 )
 
 // serveModel adds a model to the org's catalog on a new provider, with an org price unless
-// unpriced, so the org serves it.
+// unpriced, so the org serves it, and records the model as served by the gateway.
 func serveModel(ctx context.Context, e *env, org, name string, priced bool) (provider string) {
+	GinkgoHelper()
+	provider = saveModel(ctx, e, org, name, priced)
+	// What koinon-reconciler records after an applied gateway state that serves the model.
+	_, err := e.pool.Exec(ctx, `INSERT INTO gateway_served_models (org_id, model_id, provider_id)
+		SELECT org_id, id, provider_id FROM models WHERE org_id = $1 AND provider_id = $2`, org, provider)
+	Expect(err).NotTo(HaveOccurred())
+	return provider
+}
+
+// saveModel is serveModel for a provider that the gateway does not serve yet: its serving state is
+// saved.
+func saveModel(ctx context.Context, e *env, org, name string, priced bool) (provider string) {
 	GinkgoHelper()
 	var providerID pgtype.UUID
 	Expect(e.pool.QueryRow(ctx, `INSERT INTO providers (org_id, name, type, url) VALUES ($1, $2, 'openai', 'http://fakemodel.example.com/v1') RETURNING id`,

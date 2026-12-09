@@ -24,6 +24,20 @@ type KeySource interface {
 	Key(ctx context.Context, org pgtype.UUID) (string, error)
 }
 
+// GatewayError is a reply of the gateway with a status other than 200 OK. Check reads the status
+// code: a 401 for a provider that the gateway does not serve yet is not a failure.
+type GatewayError struct {
+	StatusCode int
+	// Status is the status line, for example "401 Unauthorized".
+	Status string
+	// Body is the start of the reply body.
+	Body string
+}
+
+func (e *GatewayError) Error() string {
+	return fmt.Sprintf("the gateway answered %s: %s", e.Status, e.Body)
+}
+
 // GatewayChat sends the check through the gateway, with the org's key, so the request is subject
 // to the gateway's model list, its pricing and the spend ledger like any other. It uses the route
 // of the model's wire format, as a run does (ADR 0069): Messages (/v1/messages) for an anthropic
@@ -83,7 +97,7 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("the gateway answered %s: %s", resp.Status, snippet(raw))
+		return "", &GatewayError{StatusCode: resp.StatusCode, Status: resp.Status, Body: snippet(raw)}
 	}
 	if format == modelformat.Anthropic {
 		return messagesText(raw)

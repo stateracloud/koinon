@@ -115,6 +115,9 @@ var _ = Describe("the provider echo check", func() {
 		provider := serveModel(ctx, e, org, "fake/masking", true)
 		_, err := e.pool.Exec(ctx, `INSERT INTO models (org_id, provider_id, name) SELECT org_id, id, 'fake/faithful' FROM providers WHERE id = $1`, provider)
 		Expect(err).NotTo(HaveOccurred())
+		_, err = e.pool.Exec(ctx, `INSERT INTO gateway_served_models (org_id, model_id, provider_id)
+			SELECT org_id, id, provider_id FROM models WHERE provider_id = $1 AND name = 'fake/faithful'`, provider)
+		Expect(err).NotTo(HaveOccurred())
 		_, err = e.pool.Exec(ctx, `INSERT INTO price_overrides (org_id, name, entry, valid_from, created_by)
 			VALUES ($1, 'faithful', jsonb_build_object('provider', 'openai', 'match', jsonb_build_object('glob', 'fake/faithful'),
 			'validFrom', '2020-01-01', 'prices', jsonb_build_object('input', '1', 'output', '2'),
