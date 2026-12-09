@@ -616,7 +616,7 @@ read `response.body` (AGENTS.md, working rules).
   open for that. Thinking is billed either way: it is inside the output count.
 - If a live check shows OpenRouter's 0 is reliable on a route, decision 3 can accept it there.
 
-## Amendment 2026-12-09: the openai type refuses models that call tools only on Responses (#309)
+## Amendment (2026-12-09): the openai type refuses models that call tools only on Responses (#309)
 
 ### Context
 
@@ -633,13 +633,14 @@ models, so the failure itself is not verified live. A Responses format is later 
    serve in any format it offers. Each row has a provider type, a model name and a reason. A row matches
    the name and its dated variants (the name, then `-YYYY-MM-DD`), and ignores case.
    `modelformat.ValidateModel` reads the table.
-2. The rows are `gpt-6-astra` and `gpt-6.1-sol` on the `openai` type. The reason is "this model calls
-   tools only on OpenAI's Responses API, and Koinon serves a provider of type openai only as chat
-   completions".
+2. The rows are `gpt-6-astra` and `gpt-6.1-sol` on the `openai` type. The reason is "it calls tools
+   only on OpenAI's Responses API, and Koinon serves a provider of type openai only as chat
+   completions". The type change and the Secret put `model "<name>": ` before it.
 3. The catalog refuses such a model with that message (`catalog.ValidateModel`):
    - when a person adds it in the UI or the admin API (`POST /models` answers 400);
    - when a `model-provider` Secret declares it: the Secret is reported invalid and nothing of it is
-     applied, so no model of it is served;
+     applied, so a new Secret serves no model (decision 5 says what happens to a Secret that was
+     applied before);
    - when a person changes the type of a provider to a type that cannot serve one of its models.
 4. Only the `openai` type refuses these models. Koinon decides by the provider type, as the format
    offers do. The `openrouter` type serves `openai/gpt-6-astra` through OpenRouter's own API, so it does
@@ -647,8 +648,12 @@ models, so the failure itself is not verified live. A Responses format is later 
    models. `ollama` and other types are OpenAI-compatible upstreams whose model names Koinon does not
    know. A provider of another type at `https://api.openai.com/v1` is not refused: use the type `openai`
    for OpenAI's own API.
-5. Models that are already in the database stay as they are. No migration changes them, and a person
-   can still change or delete them.
+5. Models that are already in the database stay as they are, and no migration changes them.
+   - A person can still change or delete such a model that was added in the UI or the admin API.
+   - A `model-provider` Secret that was applied before and declares such a model now fails validation
+     on every version. The provider and its models from the last applied version stay, and the model
+     stays served. No edit to the Secret applies (for example `disabled: true` or a new key) until the
+     Secret no longer declares the model. The Secret's `Ignored` Event gives the reason.
 6. The rows go when the `openai` type offers a Responses format (#1767).
 
 ### The OpenAI routes that Koinon serves
@@ -656,7 +661,7 @@ models, so the failure itself is not verified live. A Responses format is later 
 | Provider type | Model names | Format | The agent posts to the gateway | The gateway posts to the upstream | Refused models |
 | --- | --- | --- | --- | --- | --- |
 | `openai` | OpenAI's names, for example `gpt-6-luna` | `openai` (chat completions) | `POST /v1/chat/completions` | `<provider URL>/chat/completions`, for example `https://api.openai.com/v1/chat/completions` | `gpt-6-astra`, `gpt-6.1-sol` and their dated variants, for example `gpt-6-astra-2026-08-01` |
-| `openrouter` | `openai/*`, for example `openai/gpt-6-astra` | `openai` (chat completions) | `POST /v1/chat/completions` | `<provider URL>/chat/completions`, for example `https://openrouter.ai/api/v1/chat/completions` | none |
+| `openrouter` | `openai/*`, for example `openai/gpt-6-astra` | `openai` (chat completions) by default; an admin can override an `openai/*` model to `anthropic` | `POST /v1/chat/completions` in the default format | `<provider URL>/chat/completions`, for example `https://openrouter.ai/api/v1/chat/completions` | none |
 
 No route uses OpenAI's Responses API (`/v1/responses`).
 
