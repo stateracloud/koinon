@@ -76,7 +76,7 @@ type unservable struct {
 }
 
 // responsesOnly is the reason for a model that calls tools only on OpenAI's Responses API.
-const responsesOnly = "this model calls tools only on OpenAI's Responses API, and Koinon serves a provider of type openai only as chat completions"
+const responsesOnly = "it calls tools only on OpenAI's Responses API, and Koinon serves a provider of type openai only as chat completions"
 
 // unservables lists the models a provider type cannot serve (#309). OpenAI's reasoning guide (read
 // 2026-11-07): "Chat Completions does not support function calling with GPT-6 Astra or GPT-6.1 Sol".
