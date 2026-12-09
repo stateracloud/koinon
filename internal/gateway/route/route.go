@@ -136,6 +136,13 @@ type Route struct {
 	// Credential names the secret the gateway attaches on this route. Empty means none. It is a name,
 	// never a value.
 	Credential string
+	// CABundle is PEM certificates that also verify the upstream of this route: the CA bundle of the
+	// org's code-host connection (ADR 0062 decision 3, issue #1786). The gateway verifies the route with
+	// its platform roots (the system roots and --egress-ca-file) plus these. Empty means the platform
+	// roots alone. It is public data, not a secret. Only an exact-host allow route of an org takes one.
+	// Compile does not parse it: the gateway parses it when it installs the set (codehost.ParseCABundle)
+	// and refuses only the routes whose bundle does not parse.
+	CABundle string
 }
 
 func (r Route) port() int {
@@ -203,13 +210,31 @@ func (r Route) validateScope() error {
 	if r.Agent != "" && r.Org == "" {
 		return fmt.Errorf("route %q: a route with an agent needs an org", r.Name)
 	}
-	if r.Deny && (r.Credential != "" || len(r.QueryKeys) > 0 || r.AnyQuery) {
-		return fmt.Errorf("route %q: a deny route has no credential, no query keys and no any-query", r.Name)
+	if r.Deny && (r.Credential != "" || r.CABundle != "" || len(r.QueryKeys) > 0 || r.AnyQuery) {
+		return fmt.Errorf("route %q: a deny route has no credential, no CA bundle, no query keys and no any-query", r.Name)
+	}
+	if err := r.validateCABundle(); err != nil {
+		return err
 	}
 	// A deny route matches decoded segments only: a prefix compares the escaped path, so an encoded
 	// letter ("/%61dmin") would pass it.
 	if r.Deny && r.PathPrefixes != nil {
 		return fmt.Errorf("route %q: a deny route takes path patterns (paths), not path prefixes", r.Name)
+	}
+	return nil
+}
+
+// validateCABundle checks the CA bundle of an allow route (issue #1786): only an exact-host route of an
+// org takes one, so the bundle of a connection never widens the roots of a host pattern or of another org.
+// The error never quotes the bundle. The gateway parses the bundle when it installs the set.
+func (r Route) validateCABundle() error {
+	switch {
+	case r.CABundle == "":
+		return nil
+	case r.HostPattern != "":
+		return fmt.Errorf("route %q: a host pattern route carries no CA bundle (only an exact-host route of an org takes one)", r.Name)
+	case r.Org == "":
+		return fmt.Errorf("route %q: a platform route (no org) carries no CA bundle: the platform roots are --egress-ca-file", r.Name)
 	}
 	return nil
 }
@@ -220,9 +245,9 @@ func (r Route) validateBlock() error {
 	switch {
 	case (r.Host == "") == (r.HostPattern == ""):
 		return fmt.Errorf("route %q: a block route has a host or a host pattern, not both", r.Name)
-	case r.Deny || r.Credential != "" || r.Port != 0 || len(r.Methods) > 0 || len(r.PathPrefixes) > 0 || len(r.Paths) > 0 ||
+	case r.Deny || r.Credential != "" || r.CABundle != "" || r.Port != 0 || len(r.Methods) > 0 || len(r.PathPrefixes) > 0 || len(r.Paths) > 0 ||
 		len(r.QueryKeys) > 0 || len(r.QueryValues) > 0 || r.AnyQuery:
-		return fmt.Errorf("route %q: a block route names a host only: no deny, credential, port, method, path or query", r.Name)
+		return fmt.Errorf("route %q: a block route names a host only: no deny, credential, CA bundle, port, method, path or query", r.Name)
 	case r.Agent != "" && r.Org == "":
 		return fmt.Errorf("route %q: a route with an agent needs an org", r.Name)
 	}
