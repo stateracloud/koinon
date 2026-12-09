@@ -83,8 +83,9 @@ func (r *runner) waitsForActor() bool { return r.p.cfg.ActorIdentityOutside }
 
 // waitForge waits until koinon-gateway serves the agent's forge credential, so the run's first clone
 // through the egress listener is not refused with 503 credential_unavailable (#1086 part C2). On Agent
-// Substrate it also waits until every live gateway copy holds the agent's actor (waitsForActor), so the
-// harness's first model call is not refused with 403. The wait polls the database: no kubelet volume
+// Substrate it also waits until every live gateway copy holds the agent's actor bound to this run and the
+// run's own gateway key (waitsForActor; ADR 0073 decision 7), so the harness's first model call is not
+// refused with 403 and is charged to this run. The wait polls the database: no kubelet volume
 // sync is on the path.
 // koinon-reconciler is the only component that knows: it records in gateway_agent_forge, for each
 // agent with a forge read grant, the State revision that holds the credential, and when every live
@@ -144,6 +145,10 @@ func (r *runner) waitForge(ctx context.Context) error {
 			// A run that expects no credential ignores the failure of the active version's grant: it waits
 			// for the revision of its actor only, which the failure row carries on Agent Substrate.
 			return &failure{reason: f.Failure + "; check the agent's code-host connection and the koinon-reconciler log, then run the task again"}
+		case f.ServedAt.Valid && r.waitsForActor() && f.RunID != r.run.ID:
+			// The served revision binds the agent's actor to another run, or to none (ADR 0073 decision 7):
+			// a request of this run would be charged to that run's key. koinon-reconciler binds the actor to
+			// the run that is executing and issues its key; wait for the revision that does.
 		case f.ServedAt.Valid:
 			if forge && r.waitsForActor() {
 				// On Agent Substrate the reconciler writes a row for every active agent, with or without a

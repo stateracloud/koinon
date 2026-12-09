@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -19,23 +20,35 @@ import (
 // State revision that carries it. So a run waits for the row of its actor before the harness starts, also
 // for an agent without a forge grant.
 var _ = Describe("The wait for the actor's gateway row (#1489)", func() {
-	record := func(ctx context.Context, e *env, rev int64, served bool) {
+	// record writes the agent's row; run is the run the revision binds the actor to (ADR 0073 decision 7),
+	// the zero UUID for none.
+	record := func(ctx context.Context, e *env, rev int64, served bool, run pgtype.UUID) {
 		GinkgoHelper()
-		_, err := db.Exec(ctx, `INSERT INTO gateway_agent_forge (org_id, agent_id, state_revision, served_at, failure)
-			VALUES ($1, $2, NULLIF($3::bigint, 0), CASE WHEN $4::bool THEN now() END, '')
+		_, err := db.Exec(ctx, `INSERT INTO gateway_agent_forge (org_id, agent_id, state_revision, served_at, failure, run_id)
+			VALUES ($1, $2, NULLIF($3::bigint, 0), CASE WHEN $4::bool THEN now() END, '', $5)
 			ON CONFLICT (org_id, agent_id) DO UPDATE SET state_revision = EXCLUDED.state_revision,
-			served_at = EXCLUDED.served_at, failure = EXCLUDED.failure`, e.org, e.agent.ID, rev, served)
+			served_at = EXCLUDED.served_at, failure = EXCLUDED.failure, run_id = EXCLUDED.run_id`, e.org, e.agent.ID, rev, served, run)
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	It("waits for the row without a forge grant, and starts when it is served", func(ctx SpecContext) {
+	It("waits for the row without a forge grant, and starts when it is served bound to the run", func(ctx SpecContext) {
 		e := newEnv(ctx, harness.OpenCode)
 		r := e.enqueue(ctx, e.task(ctx, "hello"))
 		e.pool("agentd-a", func(c *agentd.Config) { c.ActorIdentityOutside, c.ReconcileNudge = true, 100*time.Millisecond })
 		Eventually(func() []store.RunEvent { return eventOf(events(ctx, r), "run.waiting_for_forge") }).
 			WithTimeout(racescale.D(10 * time.Second)).Should(HaveLen(1))
 		Expect(runState(ctx, r)()).NotTo(Equal(store.RunStateSucceeded), "the harness does not start before the row is served")
-		record(ctx, e, 2, true)
+
+		By("a served row that binds the actor to no run, or to another run, does not start it")
+		record(ctx, e, 2, true, pgtype.UUID{})
+		Consistently(runState(ctx, r)).WithTimeout(racescale.D(time.Second)).ShouldNot(Equal(store.RunStateSucceeded))
+		var other pgtype.UUID
+		Expect(other.Scan("0197a5c4-1d2e-7f00-8a00-0000000000ff")).To(Succeed())
+		record(ctx, e, 3, true, other)
+		Consistently(runState(ctx, r)).WithTimeout(racescale.D(time.Second)).ShouldNot(Equal(store.RunStateSucceeded))
+
+		By("the row of the revision that binds the actor to this run starts it")
+		record(ctx, e, 4, true, r.ID)
 		Eventually(runState(ctx, r)).WithTimeout(racescale.D(15 * time.Second)).Should(Equal(store.RunStateSucceeded))
 	})
 
