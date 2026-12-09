@@ -7,7 +7,7 @@ relates: ["0041", "0056", "0065", "0066", "0068", "0069"]
 ---
 # 0072. The agent's model setting, "run now" for schedules, and the provider echo check
 
-- Status: Accepted; amended 2026-12-09 (below)
+- Status: Accepted
 - Date: 2026-10-28
 - Area: models-spend
 - Tags: models, triggers, budgets
@@ -72,8 +72,6 @@ namespaces come back altered), with nothing in Koinon able to say so.
    namespace>". `modelcheck.Compare` ignores surrounding whitespace and one pair of quotes and
    otherwise needs a character-for-character match; the word-level diff is returned. The latest
    result per provider is kept (`provider_echo_checks`) and shown with its time on the Providers page.
-   _(Changed: the check sends no request while the provider is not served yet; see the amendment of
-   2026-12-09 below.)_
 9. It runs only when an admin asks. Nothing schedules it and CI never runs it against a real model:
    tests use the fake model server.
 10. **The key and the metering** are koinon-reconciler's and the ledger's: the org's `model-check`
@@ -96,23 +94,3 @@ run, audited (`agent.thinking.set`, old and new value, one transaction, a repeat
 beside the model. The precedence is the agent's setting, then the template's `spec.model.thinking`,
 then **on**. The decision, the catalog and the flavor are in ADR 0069's amendment of the same date.
 `agentmodel.View` carries the thinking state, resolved for the effective model.
-
-## Amendment 2026-12-09 (#1590): no check while the provider is not served yet
-
-After an import or a change, the gateway serves a provider only after the next reconcile pass and the
-key settle time (`KeySettle`, 90 s by default). In this period the provider's serving state is `saved`
-(`catalog.ServingSaved`, issue #17). A check in this period got a gateway error (often a `401`) that
-looked like a failure, but it is the normal start.
-
-- The check reads the serving state from the catalog (`catalog.ProviderServing`), the same state that
-  the Providers page shows. It does not keep a second copy.
-- While the state is `saved`, the check sends no request and stores no result. It returns
-  `modelcheck.ErrNotServed`: "the provider is not served yet; try again in a few minutes". The admin
-  API answers `503` with code `unavailable` and `Retry-After`; the Connect API answers `Unavailable`.
-  This is the same mapping as `modelcheck.ErrNotReady` (the org's check key is not set up yet, #1055).
-- After a failed request, the check reads the provider and its state again. A gateway `401` gives the
-  same error when the state is `saved` again: the provider stopped being served while the request was
-  in flight (for example, an admin added a model). A provider that was disabled or removed in this
-  period has no state and keeps the gateway's error.
-- A `failed` provider keeps the gateway's error, with its serving reason added: "...; the provider
-  failed: <reason>".
