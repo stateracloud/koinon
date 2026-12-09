@@ -7,7 +7,8 @@
 //
 // The process holds no database login, no key-encryption key and no Kubernetes API access. Its only
 // inputs are the State stream (a bearer token, read from a file on every request), the credential
-// files of the MCP targets (a mounted Secret) and its listen addresses.
+// files of the MCP targets (a mounted Secret) and its listen addresses. With the egress listener it can also
+// hold the hash of the platform probe key (--egress-probe-key-hash-file), never the key itself.
 //
 // Every flag can also be set by an environment variable: KOINON_ plus the flag name in upper case
 // with dashes as underscores (--state-url is KOINON_STATE_URL).
@@ -46,6 +47,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
+	"github.com/stateracloud/koinon/internal/gateway/proberoute"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
@@ -108,6 +110,9 @@ type config struct {
 	// the URL policy that the egress dialer applies to every upstream address.
 	namespace          string
 	egressAllowedHosts []string
+	// egressProbeKeyHashFile holds the hash of the platform probe key ("sha256:<hex>", issue #1787). With it the
+	// main listener serves the egress probe route (package proberoute) to koinon-api. Empty: no probe route.
+	egressProbeKeyHashFile string
 
 	// restoreHold holds the gateway (ADR 0107, issue #1358): it is ready without a first State revision
 	// (a held reconciler publishes none) and refuses every call on the MCP and model paths and every egress request.
@@ -158,6 +163,9 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.namespace, "namespace", "", "Koinon's namespace: the egress routes never reach a Service in it")
 	fs.StringSliceVar(&c.egressAllowedHosts, "egress-allowed-hosts", nil,
 		"internal hosts (names, IPs or CIDRs, optionally with a port) that the egress routes may reach although they are internal")
+	fs.StringVar(&c.egressProbeKeyHashFile, "egress-probe-key-hash-file", "",
+		"file with the hash (sha256:<hex>) of the platform key that koinon-api sends to the egress probe route "+proberoute.Path+
+			" on the main listener; the gateway never holds the key itself. Needs --egress-addr. Empty: no probe route")
 	fs.DurationVar(&c.shutdownDelay, "shutdown-delay", 5*time.Second,
 		"on SIGTERM /readyz turns 503 at once and the gateway keeps serving for this long, so the Service and clients stop sending requests to it; then it drains")
 	fs.IntVar(&c.maxCallsPerOrg, "max-calls-per-org", mcpgateway.DefaultMaxCallsPerOrg,
@@ -206,6 +214,9 @@ func (c *config) validate() error {
 		if err := catalog.ValidateAllowedHosts(c.egressAllowedHosts); err != nil {
 			return fmt.Errorf("--egress-allowed-hosts: %w", err)
 		}
+	}
+	if c.egressProbeKeyHashFile != "" && c.egressAddr == "" {
+		return errors.New("--egress-probe-key-hash-file needs --egress-addr: the probe tests the upstream leg of the egress routes")
 	}
 	if c.shutdownDelay < 0 {
 		return errors.New("--shutdown-delay must not be negative")
@@ -475,6 +486,9 @@ func run(ctx context.Context, cfg config) error {
 	}
 
 	mux := http.NewServeMux()
+	if err := mountEgressProbe(mux, cfg, eg, log); err != nil {
+		return err
+	}
 	if cfg.mcpPath {
 		mux.Handle(mcpPath, heldRefuse(cfg.restoreHold, gw.Handler()))
 	}
@@ -633,6 +647,29 @@ func newEgress(ctx context.Context, cfg config, sub *substrateIdentity, reg prom
 	}
 	log.Info("egress routes loaded", "platform_routes", cfg.egressRoutesFile != "")
 	return eg, st, nil
+}
+
+// mountEgressProbe serves the egress probe route (issue #1787) on mux when cfg names the hash of the probe
+// key. It reads the hash once, so a missing or bad file stops the start; the handler reads it again on each
+// request, so a new key needs no restart. A held gateway answers the probe with 503 held (egress.Gateway.Probe).
+func mountEgressProbe(mux *http.ServeMux, cfg config, eg *egress.Gateway, log *slog.Logger) error {
+	if cfg.egressProbeKeyHashFile == "" || eg == nil {
+		return nil
+	}
+	if _, err := proberoute.ReadKeyHash(cfg.egressProbeKeyHashFile); err != nil {
+		return err
+	}
+	h, err := proberoute.NewHandler(proberoute.HandlerConfig{
+		Probe:   eg.Probe,
+		KeyHash: func() (string, error) { return proberoute.ReadKeyHash(cfg.egressProbeKeyHashFile) },
+		Log:     log,
+	})
+	if err != nil {
+		return err
+	}
+	mux.Handle(proberoute.Path, h)
+	log.Info("egress probe route on the main listener", "path", proberoute.Path)
+	return nil
 }
 
 // substrateIdentity is the Substrate actor JWT check of the process (issue #1489): one verifier, whose

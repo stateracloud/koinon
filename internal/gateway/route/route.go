@@ -346,6 +346,11 @@ func validPattern(p string) error {
 	return nil
 }
 
+// ValidHost checks an exact route host: one lower-case, fully qualified name with no trailing dot, no
+// wildcard, port, path or userinfo, and no IP literal. The egress probe (egress.Gateway.Probe) takes the
+// same hosts as a route.
+func ValidHost(h string) error { return validHost(h) }
+
 func validHost(h string) error {
 	switch {
 	case h == "":
