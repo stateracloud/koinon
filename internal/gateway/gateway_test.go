@@ -323,13 +323,41 @@ var _ = Describe("State halves (ADR 0097 decision 2.1)", func() {
 		Expect(slices.IsSorted(at)).To(BeTrue(), "fault order in %q", msg)
 	})
 
-	It("takes a per-run key with a run ID and refuses one whose run is not a run ID", func() {
-		good := key
-		good.Run = "0197a5c4-1d2e-7f00-8a00-000000000001"
-		Expect(gateway.State{Keys: []gateway.Key{good}}.Validate()).To(Succeed())
-		bad := key
-		bad.Run = "run-1"
-		Expect(gateway.State{Keys: []gateway.Key{bad}}.Validate()).To(MatchError(ContainSubstring("run must be a run ID")))
+	// ADR 0073 decision 7 (#1737): a gateway copy of the previous version reads State.Keys and drops
+	// Key.Run. With a run key in State.Keys it would see two keys for one agent and refuse the agent.
+	It("keeps per-run keys apart from State.Keys: a run key names a run, a key of State.Keys names none", func() {
+		run := key
+		run.ID, run.Hash, run.Run = "k1-run", "sha256:"+strings.Repeat("b", 64), "0197a5c4-1d2e-7f00-8a00-000000000001"
+		s := gateway.State{Keys: []gateway.Key{key}}
+		s.RunKeys = []gateway.Key{run}
+		Expect(s.Validate()).To(Succeed())
+		Expect(s.ModelConfig().RunKeys).To(Equal([]gateway.Key{run}), "the model half is handed the run keys")
+
+		inKeys := gateway.State{Keys: []gateway.Key{key, run}}
+		Expect(inKeys.Validate()).To(MatchError(ContainSubstring("a per-run key goes in the run keys")))
+
+		noRun := s
+		noRun.RunKeys = []gateway.Key{{ID: run.ID, Agent: agent, Hash: run.Hash}}
+		Expect(noRun.Validate()).To(MatchError(ContainSubstring("run must be a run ID")))
+		badRun := s
+		badRun.RunKeys = []gateway.Key{{ID: run.ID, Agent: agent, Hash: run.Hash, Run: "run-1"}}
+		Expect(badRun.Validate()).To(MatchError(ContainSubstring("run must be a run ID")))
+
+		dup := s
+		dup.RunKeys = []gateway.Key{{ID: key.ID, Agent: agent, Hash: run.Hash, Run: run.Run}}
+		Expect(dup.Validate()).To(MatchError(ContainSubstring("duplicate id or hash")), "an ID is unique across both lists")
+	})
+
+	It("takes the run keys of an agent with an invalid limit out too", func() {
+		run := key
+		run.ID, run.Hash, run.Run = "k1-run", "sha256:"+strings.Repeat("b", 64), "0197a5c4-1d2e-7f00-8a00-000000000001"
+		s := gateway.State{Keys: []gateway.Key{key}}
+		s.RunKeys = []gateway.Key{run}
+		s.SetLimit(agent, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("0.0000000001"), Window: time.Hour})
+		out, rej := s.WithoutInvalidLimits()
+		Expect(out.Keys).To(BeEmpty())
+		Expect(out.RunKeys).To(BeEmpty())
+		Expect(rej).To(HaveLen(2))
 	})
 
 	It("reports a key fault through both views", func() {

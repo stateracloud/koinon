@@ -391,9 +391,24 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 			u, err := staterev.Latest(ctx, pool)
 			Expect(err).NotTo(HaveOccurred())
 			out := map[string]string{}
-			for _, k := range staterev.FromProto(u).Keys {
-				if k.Agent.Name == ref && k.Run != "" {
+			for _, k := range staterev.FromProto(u).RunKeys {
+				if k.Agent.Name == ref {
 					out[k.Run] = k.ID
+				}
+			}
+			return out
+		}
+		// agentKeys are the agent's keys in State.Keys. A gateway copy of the previous version reads only
+		// that list and drops Key.run: it must still find one key for the agent, or it refuses the agent's
+		// model requests ("two keys: the gateway does not guess").
+		agentKeys := func() []gateway.Key {
+			GinkgoHelper()
+			u, err := staterev.Latest(ctx, pool)
+			Expect(err).NotTo(HaveOccurred())
+			var out []gateway.Key
+			for _, k := range staterev.FromProto(u).Keys {
+				if k.Agent.Name == ref {
+					out = append(out, k)
 				}
 			}
 			return out
@@ -421,6 +436,8 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		keysA := runKeys()
 		Expect(keysA).To(HaveKey(runA))
 		Expect(keysA).To(HaveLen(1))
+		Expect(agentKeys()).To(HaveLen(1), "State.Keys keeps one key for the agent while it has a run key")
+		Expect(agentKeys()[0].Run).To(BeEmpty())
 		Expect(boundRun()).To(Equal(runA))
 		Expect(forgeRun()).To(Equal(a.ID), "agentd starts run A on the row that names it")
 		pass(ctx)

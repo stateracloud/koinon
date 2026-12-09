@@ -251,9 +251,9 @@ type Key struct {
 	// Hash is "sha256:<hex>" of the key material.
 	Hash string
 	// Run is the run ID of a per-run key (ADR 0073 decision 7): the key serves that one run of Agent,
-	// and the model path puts the run in the usage record of each request the key makes. It is empty
-	// for a key with no run (the agent's own key, a system or internal key). Budgets stay keyed by
-	// agent, so a run key does not start a fresh budget window.
+	// and the model path puts the run in the usage record of each request the key makes. Only a key of
+	// ModelState.RunKeys has one; a key of State.Keys (the agent's own key, a system or internal key)
+	// has none. Budgets stay keyed by agent, so a run key does not start a fresh budget window.
 	Run string
 }
 
@@ -677,6 +677,11 @@ type ModelState struct {
 	// key's org to count. An agent without an entry may request all of its org's models; a system
 	// agent (IsSystemAgent) without one may request none.
 	Models map[AgentRef][]string
+	// RunKeys are the per-run keys (ADR 0073 decision 7, #1737), each with its Run. They are apart from
+	// State.Keys, which keeps one key per agent: a gateway copy that does not know them still finds the
+	// agent's key and writes records with no run. No caller presents a run key; the model path uses it
+	// for an actor that the State binds to the run (EgressActor.Run).
+	RunKeys []Key
 }
 
 // MCPState is the half of a State the MCP path serves (ADR 0097 decision 2.1): the upstream MCP
@@ -713,15 +718,19 @@ func (s State) WithoutInvalidLimits() (State, []Rejection) {
 			out.Limits[a] = l
 		}
 	}
-	out.Keys = nil
 	var rej []Rejection
-	for _, k := range s.Keys {
-		if err, ok := bad[k.Agent]; ok {
-			rej = append(rej, Rejection{Org: k.Agent.Org, Kind: "Key", Name: k.ID, Reason: "limit: " + err.Error()})
-			continue
+	keep := func(keys []Key) []Key {
+		var kept []Key
+		for _, k := range keys {
+			if err, ok := bad[k.Agent]; ok {
+				rej = append(rej, Rejection{Org: k.Agent.Org, Kind: "Key", Name: k.ID, Reason: "limit: " + err.Error()})
+				continue
+			}
+			kept = append(kept, k)
 		}
-		out.Keys = append(out.Keys, k)
+		return kept
 	}
+	out.Keys, out.RunKeys = keep(s.Keys), keep(s.RunKeys)
 	slices.SortFunc(rej, func(a, b Rejection) int { return strings.Compare(a.Name, b.Name) })
 	return out, rej
 }
@@ -845,7 +854,7 @@ const loaderDollar = ", which the gateway's config loader reads as an environmen
 // config. Drivers call it before rendering. The joined error lists the faults in a fixed order:
 // keys, then the model half (limits, providers, models), then the MCP half (targets, tools).
 func (s State) Validate() error {
-	errs := validateKeys(s.Keys)
+	errs := validateKeys(s.Keys, s.RunKeys)
 	errs = append(errs, s.ModelState.validate()...)
 	errs = append(errs, s.MCPState.validate()...)
 	return invalidState(errs)
@@ -853,12 +862,12 @@ func (s State) Validate() error {
 
 // Validate checks the keys and the model half, with the same errors State.Validate reports for them.
 func (c ModelConfig) Validate() error {
-	return invalidState(append(validateKeys(c.Keys), c.validate()...))
+	return invalidState(append(validateKeys(c.Keys, c.RunKeys), c.validate()...))
 }
 
 // Validate checks the keys and the MCP half, with the same errors State.Validate reports for them.
 func (c MCPConfig) Validate() error {
-	return invalidState(append(validateKeys(c.Keys), c.validate()...))
+	return invalidState(append(validateKeys(c.Keys, nil), c.validate()...))
 }
 
 func invalidState(errs []error) error {
@@ -869,11 +878,14 @@ func invalidState(errs []error) error {
 }
 
 // validateKeys checks the keys both halves share.
-func validateKeys(keys []Key) []error {
+// validateKeys checks the keys of State.Keys and the per-run keys of the model half together: an ID or a
+// hash is unique across both lists. A key of keys names no run (a gateway copy that does not know runs
+// would see two keys for one agent), and a run key names a run.
+func validateKeys(keys, runKeys []Key) []error {
 	var errs []error
 	seenID := map[string]bool{}
 	seenHash := map[string]bool{}
-	for _, k := range keys {
+	for i, k := range slices.Concat(keys, runKeys) {
 		if !keyID.MatchString(k.ID) {
 			errs = append(errs, fmt.Errorf("key %q: invalid id", k.ID))
 		}
@@ -883,8 +895,11 @@ func validateKeys(keys []Key) []error {
 		if err := k.Agent.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("key %q: %w", k.ID, err))
 		}
-		if k.Run != "" && !runID.MatchString(k.Run) {
-			errs = append(errs, fmt.Errorf("key %q: run must be a run ID", k.ID))
+		switch {
+		case i < len(keys) && k.Run != "":
+			errs = append(errs, fmt.Errorf("key %q: names a run: a per-run key goes in the run keys", k.ID))
+		case i >= len(keys) && !runID.MatchString(k.Run):
+			errs = append(errs, fmt.Errorf("run key %q: run must be a run ID", k.ID))
 		}
 		if seenID[k.ID] || seenHash[k.Hash] {
 			errs = append(errs, fmt.Errorf("key %q: duplicate id or hash", k.ID))
