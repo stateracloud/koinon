@@ -50,10 +50,12 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/restorehold"
@@ -74,8 +76,23 @@ const NoRouteTool = "environment_request"
 const (
 	// ReasonNoCredential: the route names a credential and the gateway cannot read it.
 	ReasonNoCredential route.Reason = "credential_unavailable" //nolint:gosec // a refusal reason, not a credential
-	// ReasonUpstream: the upstream could not be reached or failed before it answered.
+	// ReasonUpstream: the upstream could not be reached or failed before it answered, for a cause that no
+	// reason below names. A host pattern route gives it for every upstream failure (UpstreamReason).
 	ReasonUpstream route.Reason = "upstream_error"
+	// ReasonUpstreamPolicy: the URL policy of the gateway refused the host by name, or refused every address
+	// that the host resolves to. The platform setting egress.allowedInternalHosts can allow it.
+	ReasonUpstreamPolicy route.Reason = "upstream_policy"
+	// ReasonUpstreamDNS: the DNS lookup of the host answered that the name does not exist.
+	ReasonUpstreamDNS route.Reason = "upstream_dns"
+	// ReasonUpstreamDNSTemporary: the DNS lookup of the host did not answer (a timeout or SERVFAIL).
+	ReasonUpstreamDNSTemporary route.Reason = "upstream_dns_temporary"
+	// ReasonUpstreamConnectTimeout: the connection to an allowed address timed out. For an internal address,
+	// a NetworkPolicy of the gateway pod is a likely cause.
+	ReasonUpstreamConnectTimeout route.Reason = "upstream_connect_timeout"
+	// ReasonUpstreamRefused: the allowed address refused the connection.
+	ReasonUpstreamRefused route.Reason = "upstream_refused"
+	// ReasonUpstreamTLS: the gateway could not verify the certificate of the upstream.
+	ReasonUpstreamTLS route.Reason = "upstream_tls"
 	// ReasonDraining: the gateway stops and takes no new request.
 	ReasonDraining route.Reason = "draining"
 	// ReasonHeld: the install is held for restore (ADR 0107): a held gateway is ready but deny-all.
@@ -85,7 +102,58 @@ const (
 // reasons is every reason the metric can carry, so each series exists from the start.
 var reasons = append(route.Reasons(),
 	ReasonNoCredential, ReasonUpstream, ReasonDraining, ReasonHeld,
+	ReasonUpstreamPolicy, ReasonUpstreamDNS, ReasonUpstreamDNSTemporary,
+	ReasonUpstreamConnectTimeout, ReasonUpstreamRefused, ReasonUpstreamTLS,
 )
+
+// UpstreamReason maps an error of the upstream leg to a fixed reason. The dialer of package catalog gives
+// the class of a refusal or a lookup failure (catalog.DialError). A connect timeout, a refused connection
+// and a certificate that the gateway cannot verify come from the net and crypto/tls packages, so any
+// dialer gives them. Every other error, and nil, is ReasonUpstream.
+//
+// The reason is for the operator and for an exact route. A host pattern route sends ReasonUpstream to the
+// guest whatever the reason is (wireReason).
+func UpstreamReason(err error) route.Reason {
+	// A canceled request is the caller's, not the upstream's: it has no reason of its own.
+	if err == nil || errors.Is(err, context.Canceled) {
+		return ReasonUpstream
+	}
+	var de *catalog.DialError
+	if errors.As(err, &de) {
+		switch de.Failure {
+		case catalog.DialPolicy:
+			return ReasonUpstreamPolicy
+		case catalog.DialLookup:
+			return ReasonUpstreamDNS
+		case catalog.DialLookupTemporary:
+			return ReasonUpstreamDNSTemporary
+		}
+	}
+	// EHOSTUNREACH and ENETUNREACH stay ReasonUpstream for now. The connection test (#1787) decides whether
+	// they need a reason of their own.
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return ReasonUpstreamRefused
+	}
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Op == "dial" && oe.Timeout() {
+		return ReasonUpstreamConnectTimeout
+	}
+	var ve *tls.CertificateVerificationError
+	if errors.As(err, &ve) {
+		return ReasonUpstreamTLS
+	}
+	return ReasonUpstream
+}
+
+// wireReason is the reason that the guest gets for an upstream failure on route r. Only an exact route
+// sends the detailed reason. A host pattern route, such as "*", sends ReasonUpstream: with the detailed
+// reason, an agent could find which names resolve to internal addresses (design of issue #1589, D5).
+func wireReason(r route.Route, reason route.Reason) route.Reason {
+	if r.HostPattern != "" {
+		return ReasonUpstream
+	}
+	return reason
+}
 
 // classNone labels a request that matched no route.
 const classNone = "none"
@@ -539,10 +607,12 @@ func gatewayForm(authority string, u *url.URL) string {
 
 func (g *Gateway) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
 	t, _ := r.Context().Value(targetKey{}).(target)
-	g.opts.Metrics.count(t.route.Class, ReasonUpstream)
+	// The log and the metric keep the true reason; the guest gets wireReason.
+	why := UpstreamReason(err)
+	g.opts.Metrics.count(t.route.Class, why)
 	// The request line names the actor for a failed upstream too, so the audit shows who tried.
 	d := t.decision
-	d.Allowed, d.Reason = false, ReasonUpstream
+	d.Allowed, d.Reason = false, why
 	g.log(r, d, t.route.Host, http.StatusBadGateway)
 	reason := "upstream"
 	if errors.Is(err, context.Canceled) {
@@ -556,7 +626,7 @@ func (g *Gateway) upstreamError(w http.ResponseWriter, r *http.Request, err erro
 	msg := []byte(err.Error())
 	mask(msg, t.cred.needles)
 	g.opts.Log.Warn("egress upstream failed", "route", t.route.Name, "class", string(t.route.Class), "kind", reason, "err", string(msg))
-	w.Header().Set(RefusalHeader, string(ReasonUpstream))
+	w.Header().Set(RefusalHeader, string(wireReason(t.route, why)))
 	http.Error(w, "koinon-gateway: the upstream could not be reached", http.StatusBadGateway)
 }
 
