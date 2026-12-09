@@ -1,0 +1,70 @@
+{
+  "notes": "No captured provider data yet: the provider entries are reconstructed from documented shapes (see each 'source'), and #1770 replaces them with real captures. The harness entry is the one recorded entry. No entry holds a key, a request ID, a prompt, a name or an email. 'message' is the provider's own words in 'body'.",
+  "harness": {
+    "name": "OpenCode 2.2.0",
+    "source": "recorded: the ACP error -32000 OpenCode 2.2.0 reported for a provider 401 and 403 alike in the rc.7 re-run (ADR 0030, amendment 2026-10-29)",
+    "message": "Authentication required: provider authentication required"
+  },
+  "errors": [
+    {
+      "name": "OpenRouter moderation flag",
+      "source": "reconstructed from the error shape OpenRouter documents for a moderation refusal (code 403, metadata.reasons, metadata.flagged_input)",
+      "provider_type": "openrouter",
+      "status": 403,
+      "message": "vendor/model-a requires moderation on OpenRouter. Your input was flagged for \"harassment\"",
+      "body": {
+        "error": {
+          "code": 403,
+          "message": "vendor/model-a requires moderation on OpenRouter. Your input was flagged for \"harassment\"",
+          "metadata": {
+            "reasons": ["harassment"],
+            "flagged_input": "[placeholder: the start of the input]",
+            "provider_name": "VendorA",
+            "model_slug": "vendor/model-a"
+          }
+        }
+      }
+    },
+    {
+      "name": "Anthropic permission_error",
+      "source": "reconstructed from the error shape Anthropic documents for HTTP 403 (error.type permission_error)",
+      "provider_type": "anthropic",
+      "status": 403,
+      "message": "Your API key does not have permission to use the specified resource.",
+      "body": {
+        "type": "error",
+        "error": {
+          "type": "permission_error",
+          "message": "Your API key does not have permission to use the specified resource."
+        }
+      }
+    },
+    {
+      "name": "Anthropic authentication_error",
+      "source": "reconstructed from the error shape Anthropic documents for HTTP 401 (error.type authentication_error)",
+      "provider_type": "anthropic",
+      "status": 401,
+      "message": "invalid x-api-key",
+      "body": {
+        "type": "error",
+        "error": {
+          "type": "authentication_error",
+          "message": "invalid x-api-key"
+        }
+      }
+    },
+    {
+      "name": "OpenRouter missing key",
+      "source": "reconstructed from the error shape OpenRouter documents for HTTP 401",
+      "provider_type": "openrouter",
+      "status": 401,
+      "message": "No auth credentials found",
+      "body": {
+        "error": {
+          "code": 401,
+          "message": "No auth credentials found"
+        }
+      }
+    }
+  ]
+}

@@ -3,7 +3,10 @@
 package agentd_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"os"
 
 	sdk "github.com/coder/acp-go-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -62,13 +65,67 @@ var _ = Describe("Error classification", func() {
 
 	Describe("the gateway's record of the provider refusing the request", func() {
 		opencode := rpc("Authentication required: provider authentication required", nil)
+		// refused403 is the reason of a provider 403: neutral, since a 403 is often a content or policy
+		// refusal and sometimes a key without a permission, and with no harness text.
+		refused403 := func(from string) string {
+			return from + " refused the request (HTTP 403): often a content or policy refusal; check the provider's key permissions if this repeats."
+		}
 
 		It("makes a provider 403 a policy failure, not a gateway-key fault", func() {
 			class, gateway, reason := agentd.RefusedByProvider(opencode, 403, "openrouter")
 			Expect(class).To(Equal("policy"))
 			Expect(gateway).To(BeFalse(), "a spent budget's check must not take it")
-			Expect(reason).To(HavePrefix("The model provider (openrouter) refused the request (HTTP 403) [as reported by the harness: "))
-			Expect(reason).To(ContainSubstring("Authentication required: provider authentication required"), "the harness's own words stay, labelled as such")
+			Expect(reason).To(Equal(refused403("The model provider (openrouter)")))
+		})
+
+		// The corpus holds provider refusals in the shapes providers send and the words a harness
+		// reports for them: OpenCode's fixed text for every refusal, and for a 401 also that text
+		// followed by the provider's body, as a harness that passes the body on would say it.
+		It("gives a provider 403 the neutral reason without the harness's words; a 401 keeps them", func() {
+			var corpus struct {
+				Harness struct {
+					Message string `json:"message"`
+				} `json:"harness"`
+				Errors []struct {
+					Name         string          `json:"name"`
+					ProviderType string          `json:"provider_type"`
+					Status       int             `json:"status"`
+					Message      string          `json:"message"`
+					Body         json.RawMessage `json:"body"`
+				} `json:"errors"`
+			}
+			raw, err := os.ReadFile("testdata/provider_errors.json")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(json.Unmarshal(raw, &corpus)).To(Succeed())
+			Expect(corpus.Errors).NotTo(BeEmpty())
+			for _, e := range corpus.Errors {
+				var body bytes.Buffer
+				Expect(json.Compact(&body, e.Body)).To(Succeed())
+				switch e.Status {
+				case 403:
+					class, _, reason := agentd.RefusedByProvider(rpc(corpus.Harness.Message, nil), e.Status, e.ProviderType)
+					Expect(class).To(Equal("policy"), e.Name)
+					Expect(reason).To(Equal(refused403("The model provider ("+e.ProviderType+")")), e.Name)
+					Expect(reason).NotTo(ContainSubstring("Authentication required"), e.Name)
+				case 401:
+					for _, withBody := range []bool{false, true} {
+						said := corpus.Harness.Message
+						if withBody {
+							said += ": " + body.String()
+						}
+						class, _, reason := agentd.RefusedByProvider(rpc(said, nil), e.Status, e.ProviderType)
+						Expect(class).To(Equal("fatal"), e.Name)
+						Expect(reason).To(ContainSubstring("(HTTP 401)"), e.Name)
+						Expect(reason).To(ContainSubstring("[as reported by the harness: "), e.Name)
+						Expect(reason).To(ContainSubstring(corpus.Harness.Message), e.Name)
+						if withBody {
+							Expect(reason).To(ContainSubstring(e.Message), e.Name)
+						}
+					}
+				default:
+					Fail("the corpus has a status this spec does not check: " + e.Name)
+				}
+			}
 		})
 
 		It("makes a provider 401 a provider-key fault, fatal, not the agent's gateway key", func() {
@@ -81,7 +138,7 @@ var _ = Describe("Error classification", func() {
 
 		It("names the provider only when it is known", func() {
 			_, _, reason := agentd.RefusedByProvider(opencode, 403, "")
-			Expect(reason).To(HavePrefix("The model provider refused the request (HTTP 403) [as reported by the harness: "))
+			Expect(reason).To(Equal(refused403("The model provider")))
 		})
 	})
 
