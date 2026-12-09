@@ -43,10 +43,10 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
   `docs/dev/loop.md` and `docs/dev/real-model-tests.md`.
 - Before you hand over or push: `hack/lane-gates.sh` (blocks; one `gate=… verdict=pass|fail|notrun` line per gate your
   change touches, `docs/dev/ci.md#the-local-gate-command`; a long run: `--start`, then `--wait <file> --max 540` again
-  after each exit 75) or `hack/preflight.sh` (the diff-selected gates without the heavy jobs). Maintainers ship and merge with [their own scripts](docs/maintainers/agent-workflow.md#commands).
+  after each exit 75) or `go tool gates preflight` (the diff-selected gates without the heavy jobs). Maintainers ship and merge with [their own scripts](docs/maintainers/agent-workflow.md#commands).
 - `go mod tidy` must leave `go.mod` and `go.sum` unchanged; CI checks it.
 - A draft PR runs nothing in CI (its `go` and `web` report "draft: not run") and its green is not merge evidence; mark
-  it ready (`gh pr ready`) for CI, and get WIP feedback from `hack/preflight.sh`.
+  it ready (`gh pr ready`) for CI, and get WIP feedback from `go tool gates preflight`.
 - Kind e2e: `go run ./hack/cmd/changes e2e` prints whether your change needs it. Read the text, not the exit code:
   `go run` reports the "cannot say" exit 2 as 1, and "cannot say" means needed. The rules for CI and e2e are in `.github/AGENTS.md`.
 - Once per clone: `make hooks` (`core.hooksPath=hack/githooks`), so `git push` runs gitleaks on what it sends.

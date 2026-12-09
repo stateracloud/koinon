@@ -206,7 +206,7 @@ Why: a silent skip in CI is a proof that did not run.
 Check: `internal/testing/testenv` tests; `KOINON_REQUIRE` in the `go-test` job of `ci.yml`.
 Source: Koinon decision (old issue 507). Scope: Koinon only. In force: now.
 
-**T5. MUST** give every CI gate one local command (`hack/lane-gates.sh`, `hack/preflight.sh`). A new job adds its
+**T5. MUST** give every CI gate one local command (`hack/lane-gates.sh`, `go tool gates preflight`). A new job adds its
 gate there (L6). What cannot be equal: runner OS, CPU count, secrets, the clock.
 Why: an agent must be able to check before it pushes.
 Check: `hack/lane-gates-test.sh`, `hack/preflight-test.sh`, `hack/paths-test.sh`.

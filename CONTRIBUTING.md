@@ -107,7 +107,7 @@ These are the steps for a contribution. You need only git, `gh` and the tools in
    A new worktree has no `web/node_modules`: run `make web-deps` in it before `make generate`.
 3. Commit with a sign-off (see [Developer Certificate of Origin](#developer-certificate-of-origin)):
    `git commit -s -m "fix(api): short summary"`.
-4. Run the checks of your change: `hack/preflight.sh` (or `make lint` and `make test`).
+4. Run the checks of your change: `go tool gates preflight` (or `make lint` and `make test`).
 5. Push to your fork and open the pull request. The pre-push hook scans the new commits with gitleaks.
    Fill in the template, with "Closes #123" and the "AI use" field: `--fill` and `--body` skip the
    template, so do not use them.
