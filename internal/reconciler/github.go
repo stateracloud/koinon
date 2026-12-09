@@ -132,30 +132,37 @@ func l7Rules(in []connectors.HTTPRule) []execution.L7Rule {
 // baseURLOf returns the base URL of the host of the agent's code-host connection, empty for the
 // default host or an agent with no code-host binding.
 func (r *Reconciler) baseURLOf(ctx context.Context, w *work) (string, error) {
+	site, err := r.siteOf(ctx, w)
+	return site.BaseURL, err
+}
+
+// siteOf returns the site of the agent's code-host connection: its base URL (checked against the URL
+// policy) and its CA bundle. It is the zero Site for the default host or an agent with no code-host binding.
+func (r *Reconciler) siteOf(ctx context.Context, w *work) (codehost.Site, error) {
 	connector, b, ok := providers.Default().Binding(w.cfg)
 	if !ok || b.ConnectionID == "" {
-		return "", nil
+		return codehost.Site{}, nil
 	}
 	var id pgtype.UUID
 	if err := id.Scan(b.ConnectionID); err != nil || !id.Valid {
-		return "", fmt.Errorf("github grant: bad connection ID %q", b.ConnectionID)
+		return codehost.Site{}, fmt.Errorf("github grant: bad connection ID %q", b.ConnectionID)
 	}
 	conn, err := r.q.GetConnection(ctx, store.GetConnectionParams{OrgID: w.org.ID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil // ensureGitHub reports a missing connection when the grant needs one
+		return codehost.Site{}, nil // ensureGitHub reports a missing connection when the grant needs one
 	}
 	if err != nil {
-		return "", fmt.Errorf("github grant: read %s connection %s: %w", connector, b.ConnectionID, err)
+		return codehost.Site{}, fmt.Errorf("github grant: read %s connection %s: %w", connector, b.ConnectionID, err)
 	}
 	site, err := codehost.SiteOf(conn.Config)
 	if err != nil {
-		return "", fmt.Errorf("github grant: connection %s: %w", b.ConnectionID, err)
+		return codehost.Site{}, fmt.Errorf("github grant: connection %s: %w", b.ConnectionID, err)
 	}
 	if site.BaseURL != "" {
 		// Checked again at render with a fresh lookup, as for provider URLs.
 		if err := r.cfg.URLPolicy.CheckSandboxStrict(ctx, site.BaseURL); err != nil {
-			return "", fmt.Errorf("github grant: connection %s: %w", b.ConnectionID, err)
+			return codehost.Site{}, fmt.Errorf("github grant: connection %s: %w", b.ConnectionID, err)
 		}
 	}
-	return site.BaseURL, nil
+	return site, nil
 }

@@ -45,7 +45,7 @@ var _ = Describe("The org egress routes of an agent (#1086 part B)", func() {
 		read, ok, err := reconciler.GitHubReadAccess(cfg)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ok).To(BeTrue())
-		routes, err := reconciler.EgressRoutes(ref, read.Endpoints, false)
+		routes, err := reconciler.EgressRoutes(ref, read.Endpoints, "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(routes).NotTo(BeEmpty())
 		for _, r := range routes {
@@ -78,7 +78,7 @@ var _ = Describe("The org egress routes of an agent (#1086 part B)", func() {
 
 	It("serves the routes to the agent only, never to another agent or org", func() {
 		read := mustRead(cfg)
-		routes, err := reconciler.EgressRoutes(ref, read.Endpoints, true)
+		routes, err := reconciler.EgressRoutes(ref, read.Endpoints, "", true)
 		Expect(err).NotTo(HaveOccurred())
 		t := table(routes)
 		other := actortoken.Actor{Org: "acme", Agent: "00000000-0000-0000-0000-0000000000b2", Run: "r2"}
@@ -89,7 +89,7 @@ var _ = Describe("The org egress routes of an agent (#1086 part B)", func() {
 	})
 
 	It("adds the npm registry rule without a credential when plugin installs are on", func() {
-		routes, err := reconciler.EgressRoutes(ref, nil, true)
+		routes, err := reconciler.EgressRoutes(ref, nil, "", true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(routes).To(HaveLen(2))
 		for _, r := range routes {
@@ -108,14 +108,14 @@ var _ = Describe("The org egress routes of an agent (#1086 part B)", func() {
 	})
 
 	It("gives no route without a grant and without plugin installs", func() {
-		routes, err := reconciler.EgressRoutes(ref, nil, false)
+		routes, err := reconciler.EgressRoutes(ref, nil, "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(routes).To(BeEmpty())
 	})
 
 	DescribeTable("refuses a rule the route model cannot express exactly",
 		func(ep execution.Endpoint, want string) {
-			_, err := reconciler.EgressRoutes(ref, []execution.Endpoint{ep}, false)
+			_, err := reconciler.EgressRoutes(ref, []execution.Endpoint{ep}, "", false)
 			Expect(err).To(MatchError(ContainSubstring(want)))
 		},
 		Entry("an L4-only endpoint", execution.Endpoint{Host: "github.com", Port: 443}, "not an enforced REST endpoint"),
@@ -139,7 +139,7 @@ var _ = Describe("The org egress routes of an agent (#1086 part B)", func() {
 	)
 
 	It("refuses an incomplete agent ref", func() {
-		_, err := reconciler.EgressRoutes(gateway.AgentRef{Org: "acme"}, nil, true)
+		_, err := reconciler.EgressRoutes(gateway.AgentRef{Org: "acme"}, nil, "", true)
 		Expect(err).To(HaveOccurred())
 	})
 })

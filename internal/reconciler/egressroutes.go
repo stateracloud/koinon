@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/stateracloud/koinon/internal/catalog"
+	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway"
@@ -23,19 +24,24 @@ import (
 // EgressRoutes returns the org egress routes of one active agent: ref names it at the gateway
 // (gateway.AgentRef, Name is the agent ID; the actor token's agent claim must carry the same value).
 // forge are the enforced endpoints of its code-host grant (GitHubRead.Endpoints, nil without a
-// grant), and registry is set when its version turns plugin installs on.
+// grant), forgeCA is the CA bundle of the code-host connection ("" for none), and registry is set when
+// its version turns plugin installs on.
+//
+// The forge allow routes carry forgeCA, so koinon-gateway verifies the code host with its platform roots
+// plus the connection's bundle, as koinon-api does (ADR 0062 decision 3, issue #1786). The registry and
+// deny routes carry no bundle.
 //
 // The forge routes name the agent's code-host credential. Until the gateway can attach it (#1086
 // part C), a request on such a route is refused with 503 credential_unavailable: the routes are
 // enforced, never open without the rule. A rule that the route model cannot express exactly is an
 // error, and then the agent gets no route (fail closed, ADR 0120 2.2).
-func EgressRoutes(ref gateway.AgentRef, forge []execution.Endpoint, registry bool) ([]route.Route, error) {
+func EgressRoutes(ref gateway.AgentRef, forge []execution.Endpoint, forgeCA string, registry bool) ([]route.Route, error) {
 	if ref.Org == "" || ref.Name == "" {
 		return nil, fmt.Errorf("egress routes: the agent ref %q/%q is incomplete", ref.Org, ref.Name)
 	}
 	prefix := "org/" + ref.Org + "/agent/" + ref.Name + "/"
 	var out []route.Route
-	add := func(kind string, class route.Class, credential string, eps []execution.Endpoint) error {
+	add := func(kind string, class route.Class, credential, ca string, eps []execution.Endpoint) error {
 		for i, ep := range eps {
 			rs, err := endpointRoutes(ep, class)
 			if err != nil {
@@ -45,18 +51,18 @@ func EgressRoutes(ref gateway.AgentRef, forge []execution.Endpoint, registry boo
 				rs[j].Name = fmt.Sprintf("%s%s-%d-%d", prefix, kind, i, j)
 				rs[j].Org, rs[j].Agent = ref.Org, ref.Name
 				if !rs[j].Deny {
-					rs[j].Credential = credential
+					rs[j].Credential, rs[j].CABundle = credential, ca
 				}
 			}
 			out = append(out, rs...)
 		}
 		return nil
 	}
-	if err := add("forge", route.ClassForge, CodeHostCredentialName(ref), forge); err != nil {
+	if err := add("forge", route.ClassForge, CodeHostCredentialName(ref), forgeCA, forge); err != nil {
 		return nil, err
 	}
 	if registry {
-		if err := add("registry", route.ClassRegistry, "", npmEndpoints()); err != nil {
+		if err := add("registry", route.ClassRegistry, "", "", npmEndpoints()); err != nil {
 			return nil, err
 		}
 	}
@@ -138,6 +144,11 @@ func exactQuery(q map[string]string) (map[string]string, error) {
 	return out, nil
 }
 
+// unusableCABundle is the CA bundle that the reconciler puts on the forge routes of a connection whose stored
+// bundle does not parse. It holds no PEM block, so codehost.ParseCABundle refuses it, and koinon-gateway
+// closes the routes (issue #1786).
+const unusableCABundle = "koinon: the CA bundle of the code-host connection does not parse"
+
 // agentEgress returns the org egress routes of the active agent w, and the sealed code-host credential
 // its forge routes name (#1086 part C). A fault leaves the agent with no route, which closes its gateway
 // egress and opens nothing; it is logged. A credential that cannot be sealed leaves the routes without it: they fail closed.
@@ -164,11 +175,26 @@ func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.R
 		}
 		return nil
 	}
-	baseURL, err := r.baseURLOf(ctx, w)
+	site, err := r.siteOf(ctx, w)
 	if err != nil {
 		return nil, nil, nil, fail("the agent's code-host connection", err)
 	}
-	read, hasRead, err := GitHubReadAccessAt(w.cfg, baseURL)
+	forgeCA := site.CABundle
+	if strings.TrimSpace(forgeCA) == "" {
+		forgeCA = "" // as codehost.Site.Pool: blank text is no bundle
+	} else {
+		// koinon-api checks a bundle when it stores it; check it again with the same parser as the gateway.
+		// A bundle that fails is not sent. The forge routes stay, with unusableCABundle in place of the
+		// bundle: the gateway refuses that value and closes these routes with ca_bundle_unavailable. The
+		// routes are not left out, because an exact route settles its host, so a host pattern route of the
+		// agent cannot serve the forge host in their place (ADR 0129 decision 3).
+		if _, err := codehost.ParseCABundle(forgeCA); err != nil {
+			r.log.Error("the CA bundle of the agent's code-host connection does not parse; its forge routes are closed",
+				"org", w.org.Slug, "agent", ref.Name, "err", err)
+			forgeCA = unusableCABundle
+		}
+	}
+	read, hasRead, err := GitHubReadAccessAt(w.cfg, site.BaseURL)
 	if err != nil {
 		return nil, nil, nil, fail("the agent's code-host grant", err)
 	}
@@ -179,7 +205,7 @@ func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.R
 	if hasRead {
 		forge = read.Endpoints
 	}
-	routes, err = EgressRoutes(ref, forge, w.cfg.PluginInstallsOn(w.agent.Harness))
+	routes, err = EgressRoutes(ref, forge, forgeCA, w.cfg.PluginInstallsOn(w.agent.Harness))
 	if err != nil {
 		return nil, nil, nil, fail("the agent's forge routes", err)
 	}

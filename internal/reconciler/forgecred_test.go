@@ -5,9 +5,11 @@ package reconciler_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/stateracloud/koinon/internal/connections"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
+	"github.com/stateracloud/koinon/internal/faketls"
 	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
@@ -121,14 +124,17 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		return newReconcilerWith(recipient, fixedTokens{})
 	}
 
-	// readAgent makes an active agent of a new org with a repo.read grant on github.com.
-	readAgent := func(ctx SpecContext) (org, agent pgtype.UUID) {
+	// readAgentAt makes an active agent of a new org with a repo.read grant on the connection's site: site
+	// adds its fields (baseUrl, caBundle) to the connection's config.
+	readAgentAt := func(ctx SpecContext, site map[string]any) (org, agent pgtype.UUID) {
 		GinkgoHelper()
 		org, user := newOrg(ctx)
 		id := pgtype.UUID{Bytes: uuid.New(), Valid: true}
 		envelope, err := connections.SealFields(ring, org, id, map[string][]byte{connections.GitHubPrivateKeyField: []byte("unused")})
 		Expect(err).NotTo(HaveOccurred())
-		config, err := json.Marshal(map[string]any{"appId": 1, "installationId": 2})
+		fields := map[string]any{"appId": 1, "installationId": 2}
+		maps.Copy(fields, site)
+		config, err := json.Marshal(fields)
 		Expect(err).NotTo(HaveOccurred())
 		conn, err := q.CreateConnectionWithEnvelope(ctx, store.CreateConnectionWithEnvelopeParams{
 			OrgID: org, ID: id, Connector: "github", DisplayName: "github", Config: config,
@@ -149,6 +155,21 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		keepWarm(ctx, org, a.ID)
 		return org, a.ID
+	}
+	// readAgent makes an active agent of a new org with a repo.read grant on github.com.
+	readAgent := func(ctx SpecContext) (org, agent pgtype.UUID) {
+		GinkgoHelper()
+		return readAgentAt(ctx, nil)
+	}
+	routesOf := func(agent pgtype.UUID) []route.Route {
+		GinkgoHelper()
+		var out []route.Route
+		for _, rt := range mg.last().EgressRoutes {
+			if rt.Agent == execution.UUIDString(agent.Bytes) {
+				out = append(out, rt)
+			}
+		}
+		return out
 	}
 
 	credOf := func(agent pgtype.UUID) []route.Credential {
@@ -224,6 +245,71 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		Expect(r.ReconcileAll(ctx)).To(Succeed())
 		Expect(credOf(agent)).To(Equal(creds))
 		Expect(envelopeCount(ctx, org)).To(Equal(1))
+	})
+
+	// Issue #1786: the CA bundle of the connection goes on the forge routes, so koinon-gateway verifies the
+	// host that a private CA signs as koinon-api does.
+	It("puts the CA bundle of the connection on the agent's forge allow routes, and on no other route", func(ctx SpecContext) {
+		const host = "ghe.example.com"
+		set, err := faketls.Make("koinon-test GHE CA", []string{host})
+		Expect(err).NotTo(HaveOccurred())
+		r := newReconciler(staticRecipient{pub: gk.Public()})
+		_, agent := readAgentAt(ctx, map[string]any{"baseUrl": "https://" + host, "caBundle": string(set.CA)})
+		_, plain := readAgent(ctx)
+		Expect(r.ReconcileAll(ctx)).To(Succeed())
+
+		routes := routesOf(agent)
+		Expect(routes).NotTo(BeEmpty())
+		allow := 0
+		for _, rt := range routes {
+			Expect(rt.Host).To(Equal(host))
+			if rt.Deny {
+				Expect(rt.CABundle).To(BeEmpty(), rt.Name)
+				continue
+			}
+			allow++
+			Expect(rt.CABundle).To(Equal(string(set.CA)), rt.Name)
+		}
+		Expect(allow).To(BeNumerically(">", 0))
+		// The gateway takes the set: the bundle is on exact routes of the org only.
+		_, err = route.Compile(mg.last().EgressRoutes)
+		Expect(err).NotTo(HaveOccurred())
+		// A connection without a bundle gives routes without one.
+		Expect(routesOf(plain)).NotTo(BeEmpty())
+		for _, rt := range routesOf(plain) {
+			Expect(rt.CABundle).To(BeEmpty(), rt.Name)
+		}
+	})
+
+	It("closes the agent's forge routes when a certificate of its connection's stored CA bundle does not parse, and keeps them; other agents keep theirs", func(ctx SpecContext) {
+		set, err := faketls.Make("koinon-test GHE CA", []string{"ghe.example.com"})
+		Expect(err).NotTo(HaveOccurred())
+		malformed := string(set.CA) + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("koinon-test-not-a-cert")}))
+		r := newReconciler(staticRecipient{pub: gk.Public()})
+		_, bad := readAgentAt(ctx, map[string]any{"baseUrl": "https://ghe.example.com", "caBundle": malformed})
+		_, good := readAgentAt(ctx, map[string]any{"baseUrl": "https://ghe.example.com", "caBundle": string(set.CA)})
+		Expect(r.ReconcileAll(ctx)).To(Succeed())
+		// The routes stay, so a host pattern route of the agent cannot serve the forge host in their place
+		// (ADR 0129 decision 3). Their bundle is a value that the gateway refuses, so the gateway closes
+		// them; the stored bundle is not sent.
+		Expect(routesOf(bad)).NotTo(BeEmpty())
+		for _, rt := range routesOf(bad) {
+			if rt.Deny {
+				continue
+			}
+			Expect(rt.CABundle).NotTo(BeEmpty(), rt.Name)
+			Expect(rt.CABundle).NotTo(Equal(malformed), rt.Name)
+			_, err := codehost.ParseCABundle(rt.CABundle)
+			Expect(err).To(HaveOccurred(), rt.Name)
+		}
+		_, err = route.Compile(mg.last().EgressRoutes)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(routesOf(good)).NotTo(BeEmpty())
+		for _, rt := range routesOf(good) {
+			if !rt.Deny {
+				Expect(rt.CABundle).To(Equal(string(set.CA)), rt.Name)
+			}
+		}
 	})
 
 	It("seals the token again when the gateway key changes: the new key opens the new envelope, the old key does not", func(ctx SpecContext) {
