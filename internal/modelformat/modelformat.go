@@ -3,18 +3,21 @@
 // Package modelformat is the one table that knows which wire format a model speaks (ADR 0069).
 //
 // The format belongs to the model, not the provider: OpenRouter serves Claude and other families
-// through one provider, and each wants its own API. Three things live here and nowhere else:
+// through one provider, and each wants its own API. Four things live here and nowhere else:
 //
 //   - the formats each provider type offers (Offered),
-//   - the family preference, matched on the model name (preferences), and
-//   - the default rule that combines them (Default).
+//   - the family preference, matched on the model name (preferences),
+//   - the default rule that combines them (Default), and
+//   - the models a provider type cannot serve in any format it offers (unservables).
 //
 // A new format is one row in formats, plus rows in offers and preferences where it applies.
 // Callers never switch on provider types or model names to decide a format; they call this package.
 package modelformat
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -48,6 +51,7 @@ var formats = []row{
 // Provider types.
 const (
 	ProviderAnthropic  = "anthropic"
+	ProviderOpenAI     = "openai"
 	ProviderOpenRouter = "openrouter"
 )
 
@@ -60,6 +64,32 @@ var offers = map[string][]Format{
 	ProviderAnthropic:  {Anthropic},
 	ProviderOpenRouter: {OpenAI, Anthropic},
 }
+
+// unservable is one model that a provider type cannot serve in any format it offers.
+type unservable struct {
+	Provider string
+	// Model is the model's name. A dated variant (the name, then -YYYY-MM-DD) matches too, and the
+	// match ignores case.
+	Model string
+	// Reason says why, safe to show.
+	Reason string
+}
+
+// responsesOnly is the reason for a model that calls tools only on OpenAI's Responses API.
+const responsesOnly = "this model calls tools only on OpenAI's Responses API, and Koinon serves a provider of type openai only as chat completions"
+
+// unservables lists the models a provider type cannot serve (#309). OpenAI's reasoning guide (read
+// 2026-11-07): "Chat Completions does not support function calling with GPT-6 Astra or GPT-6.1 Sol".
+// The openai type offers only chat completions (offers), and every Koinon agent has tools, so these
+// models are refused on it. OpenRouter serves them through its own API and is not listed. The rows
+// go when the openai type offers a Responses format.
+var unservables = []unservable{
+	{Provider: ProviderOpenAI, Model: "gpt-6-astra", Reason: responsesOnly},
+	{Provider: ProviderOpenAI, Model: "gpt-6.1-sol", Reason: responsesOnly},
+}
+
+// datedSuffix is the date OpenAI appends to a model name to pin a snapshot.
+var datedSuffix = regexp.MustCompile(`^-\d{4}-\d{2}-\d{2}$`)
 
 // preference is one row of the family preference. The first row that matches wins.
 type preference struct {
@@ -145,6 +175,21 @@ func Validate(providerType string, f Format) error {
 	}
 	if !Offers(providerType, f) {
 		return fmt.Errorf("a %s provider does not offer the %s format; it offers %s", providerType, f, join(Offered(providerType)))
+	}
+	return nil
+}
+
+// ValidateModel refuses a model that a provider of this type cannot serve in any format it offers
+// (unservables). The message is safe to show.
+func ValidateModel(providerType, model string) error {
+	name := strings.ToLower(model)
+	for _, u := range unservables {
+		if u.Provider != providerType {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(name, u.Model); ok && (rest == "" || datedSuffix.MatchString(rest)) {
+			return errors.New(u.Reason)
+		}
 	}
 	return nil
 }
