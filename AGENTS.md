@@ -30,7 +30,8 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
 ## Commands
 
 - Build: `make build` · Test: `make test` · Lint: `make lint` · Codegen: `make generate`
-- Go only: `hack/go-test.sh` (what `make test` runs). Postgres tests need Docker and skip without it. One package, the
+- Go only: `go tool gates go-test` (what `make test` runs; `hack/go-test.sh` is its bash form until #1690). Postgres
+  tests need Docker and skip without it. One package, the
   `testing` tag and the parallel list: `docs/dev/ci.md#go-test-suites`.
 - Web only: `pnpm --dir web lint`, `pnpm --dir web typecheck`, `pnpm --dir web test` (one command per call, no `cd web
   &&` and no pipe, so sandbox allow rules match)

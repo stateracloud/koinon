@@ -37,19 +37,19 @@ build-web: ## Build the web UI
 
 .PHONY: test
 test: ## Run all unit tests; the web tests run even when the Go run failed or was incomplete (exit 3)
-	@rc=0; hack/go-test.sh || rc=$$?; \
+	@rc=0; $(GO) tool gates go-test || rc=$$?; \
 	$(MAKE) --no-print-directory test-web || rc=1; \
 	exit $$rc
 
 .PHONY: test-go
 test-go: ## Run Go tests like CI (Postgres tests need Docker); test/harnesses needs images, see test-harnesses
-	hack/go-test.sh
+	$(GO) tool gates go-test
 
 .PHONY: test-go-suite
-test-go-suite: ## Run one parallel Go suite under ginkgo -p: make test-go-suite SUITE=./internal/agentd (one of hack/go-test.sh --list)
-	@if [ -z "$$SUITE" ] || ! hack/go-test.sh --list | grep -Fxq -- "$$SUITE"; then \
-		echo "test-go-suite: SUITE must be one of (hack/go-test.sh --list):" >&2; hack/go-test.sh --list | sed 's/^/  /' >&2; exit 2; fi
-	hack/go-test.sh "$$SUITE"
+test-go-suite: ## Run one parallel Go suite under ginkgo -p: make test-go-suite SUITE=./internal/agentd (one of go tool gates go-test --list)
+	@if [ -z "$$SUITE" ] || ! $(GO) tool gates go-test --list | grep -Fxq -- "$$SUITE"; then \
+		echo "test-go-suite: SUITE must be one of (go tool gates go-test --list):" >&2; $(GO) tool gates go-test --list | sed 's/^/  /' >&2; exit 2; fi
+	$(GO) tool gates go-test "$$SUITE"
 
 .PHONY: test-web
 test-web: ## Run web tests

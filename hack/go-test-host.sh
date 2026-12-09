@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Host guards of hack/go-test.sh, sourced by it and by hack/go-test-host-test.sh (issue 551).
+# Host guards of hack/go-test.sh, sourced by it and by hack/go-test-host-test.sh (issue 551). The Go form
+# is hack/cmd/gates/host.go (#1687); hack/go-test-host-test.sh checks that both behave the same.
 # A Mac that sleeps in the middle of a run stalls Docker and its port forwards, and every suite that
 # shares the run's Postgres times out together; the run then reports dozens of product failures.
 # These functions keep the host awake for the run, refuse a start when Docker or its clock is wrong,
