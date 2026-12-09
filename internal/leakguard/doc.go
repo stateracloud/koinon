@@ -220,12 +220,12 @@
 //     charged to the per-host byte budget, and letters-only data is never judged random, so a
 //     run can carry a large amount of letters-only text across many hosts within the URL rule;
 //   - a secret split into small pieces that are each encoded on their own and joined, with or
-//     without a separator: a piece too short to decode alone can pass when the
-//     resynchronisation does not chain it to the pieces beside it, or when a block that decodes
-//     to text by chance across a joint hides it;
+//     without a separator: a piece too short to decode alone can pass when the resynchronisation
+//     does not chain it to the pieces beside it, or when a block that decodes to text by chance
+//     across a joint hides it;
 //   - when one text holds several runs that each have several UTF-16 readings, only the k-th
-//     reading of each run is combined into the k-th child, so a leak that needs
-//     the second reading of one run and the third of another is not read;
+//     reading of each run is combined into the k-th child, so a leak that needs the second
+//     reading of one run and the third of another is not read;
 //   - the same chain of short pieces when the text they carry is not ASCII: resync keeps text
 //     blocks of ASCII only (textBlock), so short chains of Cyrillic, Chinese or other scripts are
 //     not recovered, while the same text in one stretch is;

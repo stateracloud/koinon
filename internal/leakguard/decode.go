@@ -512,14 +512,14 @@ type seg struct {
 // them, fewer than a block. Of the cuts that leave an encoder's tail there (see lastBlock) and a
 // block of t after it, the one that cuts the least off s is taken, when s starts before t and t
 // goes on a block past s or itself ends in a tail; blocks are cut off s only when s does not
-// already end in a tail (see endsPart). The overlap looked at is at most three blocks: a block
+// already end a part (see endsPart). The overlap looked at is at most three blocks: a block
 // across the joint can lengthen each of the two stretches by one, and the next part read at the
 // wrong alignment can go on decoding to ASCII for one block more (digits do; more than that is
-// the known limit of doc.go). The bound also keeps the work per stretch fixed. Where a part ends in a tail before
-// the next part (after a cut or with no overlap at all), a stretch that starts within a block
-// before that joint is dropped. Where nothing is cut, resync decides as for any overlap (it cuts
-// the first blocks off a later long stretch, and drops a short one). A tail can be there by
-// chance, so a cut can be wrong: resync checks the reading without the cuts too.
+// the known limit of doc.go). The bound also keeps the work per stretch fixed. Where a part ends
+// in a tail before the next part (after a cut or with no overlap at all), a stretch that starts
+// within a block before that joint is dropped. Where nothing is cut, resync decides as for any
+// overlap (it cuts the first blocks off a later long stretch, and drops a short one). A tail can
+// be there by chance, so a cut can be wrong: resync checks the reading without the cuts too.
 func joints(stream []byte, c *blockCodec, found []seg) []seg {
 	slices.SortFunc(found, func(a, b seg) int { return cmp.Compare(a.start, b.start) })
 	from := func(p int) int { // the first stretch that starts at p or later
@@ -544,21 +544,11 @@ func joints(stream []byte, c *blockCodec, found []seg) []seg {
 		return -1
 	}
 	// endsPart reports whether a stretch that ends at p already ends a part, against a cut before a
-	// stretch t: a tail runs from p to the end of the stream or to a stretch, and when t is long,
-	// that stretch is long too. A tail is there by chance as often as a cut leaves one, and a short
-	// stretch after it can be a block of the next part read at the wrong alignment: that weighs
-	// less than a cut before a long stretch. resync checks the reading without the cut too.
+	// stretch t: a tail runs from p to a stretch or to the end of the stream, and t is short. A tail
+	// is there by chance as often as a cut leaves one, so it does not weigh more than a cut before a
+	// long stretch; resync checks the reading without the cut too.
 	endsPart := func(p int, long bool) bool {
-		b := partAfter(p)
-		if b < 0 || b == len(stream) || !long {
-			return b >= 0
-		}
-		for u := from(b); u < len(found) && found[u].start == b; u++ {
-			if found[u].long {
-				return true
-			}
-		}
-		return false
+		return !long && partAfter(p) >= 0
 	}
 	// across drops the stretches that start within a block before the joint at b: they start in
 	// the tail of the part before it and read on into the next part
