@@ -407,10 +407,11 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			upstream.Close()
 			resp := do("GET", "/egress/"+authority(regHost)+"/pkg", token(minter, acme), nil)
 			Expect(resp.StatusCode).To(Equal(http.StatusBadGateway))
-			Expect(count("registry", "upstream_error")).To(Equal(1.0))
+			// The closed upstream refuses the connection (issue #1785).
+			Expect(count("registry", "upstream_refused")).To(Equal(1.0))
 			Expect(count("registry", "allowed")).To(Equal(0.0))
 			// The audit line names the actor of the failed request.
-			Expect(logs.String()).To(ContainSubstring(`"result":"upstream_error"`))
+			Expect(logs.String()).To(ContainSubstring(`"result":"upstream_refused"`))
 			Expect(logs.String()).To(ContainSubstring(`"org":"acme"`))
 			Expect(logs.String()).To(ContainSubstring(`"run":"run-1"`))
 		})
@@ -538,7 +539,7 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			defer func() { _ = resp.Body.Close() }()
 			Expect(resp.StatusCode).To(Equal(http.StatusBadGateway))
-			Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal("upstream_error"))
+			Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal("upstream_policy"))
 			Expect(upstreamCalls()).To(BeEmpty())
 		})
 	})
