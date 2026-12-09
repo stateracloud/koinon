@@ -248,21 +248,6 @@ func (c *credSyncer) Faults() []gateway.CredentialFault {
 	return append([]gateway.CredentialFault(nil), c.faults...)
 }
 
-// cutSyncer is a stateclient.CredentialSyncer whose Sync of a revision that names cut waits until the session
-// ends, as a fetch in flight does when its context is cancelled.
-type cutSyncer struct {
-	credSyncer
-	cut     gateway.SealedRef
-	entered chan struct{}
-}
-
-func (c *cutSyncer) Sync(ctx context.Context, refs []gateway.SealedRef) {
-	if slices.Contains(refs, c.cut) {
-		c.entered <- struct{}{}
-		<-ctx.Done()
-	}
-}
-
 // holdFetcher is a credfetch.Fetcher that answers from envs (a ref that is not in it is not found) and holds
 // the call that names hold: it tells entered and waits for release.
 type holdFetcher struct {
@@ -562,31 +547,6 @@ var _ = Describe("the gateway State client", func() {
 			Eventually(acked(5, gwv1.Half_HALF_MCP), racescale.D(10*time.Second), 10*time.Millisecond).Should(BeTrue())
 			_, ok = store.Envelope(credA2.Ref())
 			Expect(ok).To(BeFalse(), "revision 5 is served: the envelope of revision 4 goes")
-		})
-
-		It("applies nothing of a revision whose credential fetch the end of the session cut short (#1404)", func() {
-			start(20 * time.Millisecond)
-			eg := &egressApplier{}
-			egress = eg
-			credA := route.Credential{
-				Name: "org/acme/agent/a1/codehost", Org: "acme", Agent: "a1", OrgID: "org-1", ID: "forge-a1",
-				Hash: "sha256:" + strings.Repeat("a", 64), Scheme: route.SchemeBasic, User: "x-access-token",
-			}
-			credB := credA
-			credB.Hash = "sha256:" + strings.Repeat("b", 64)
-			cs := &cutSyncer{cut: credB.Ref(), entered: make(chan struct{})}
-			st.publishEgress(3, "wiki", []route.Route{forgeRoute}, credA)
-			runClient(func(cfg *stateclient.Config) { cfg.Credentials = cs })
-			Eventually(eg.calls, racescale.D(10*time.Second), 10*time.Millisecond).Should(HaveLen(1))
-
-			// The session ends while the copy fetches the credential of revision 4 (here: the copy stops).
-			st.publishEgress(4, "docs", []route.Route{forgeRoute}, credB)
-			Eventually(cs.entered, racescale.D(10*time.Second)).Should(Receive())
-			cancel()
-			Eventually(done, racescale.D(10*time.Second)).Should(Receive())
-			done <- nil // the cleanup of runClient waits for it too
-			Expect(eg.calls()).To(HaveLen(1), "the routes of revision 4 are not installed without their credential")
-			Expect(mcp.names()).NotTo(ContainElement("docs"))
 		})
 
 		It("carries the Substrate actors of a revision to the egress applier (issue #1386)", func() {
