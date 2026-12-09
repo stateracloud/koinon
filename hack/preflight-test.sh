@@ -4,6 +4,11 @@
 # Offline tests of hack/preflight.sh: a temp git repository with a bare "origin", and every tool the
 # gates call (go, make, golangci-lint, pnpm, shellcheck, gitleaks, the hack/ checkers) as a stub that
 # logs its call. Nothing is built or linted for real, and no cluster is touched.
+#
+# Parity (ADR 0118, group port #1688): the cases run against the bash form (hack/preflight.sh) and the Go
+# form (`gates preflight`, hack/cmd/gates), one run of this script each. Every preflight call logs its exit
+# code and its output (times, temporary paths and the --stop hint made neutral); the two logs must agree.
+# PREFLIGHT_FORMS="bash" or "go" runs one form only (no parity check then).
 # shellcheck disable=SC2016 # the stubs are written with single quotes on purpose
 # shellcheck disable=SC2317 # has/hasnt/eq are called indirectly, through check
 
@@ -13,6 +18,28 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+# The parent run: one child run per form, then the parity check.
+if [[ -z ${PREFLIGHT_FORM:-} ]]; then
+	read -ra forms <<<"${PREFLIGHT_FORMS:-bash go}"
+	par=$(mktemp -d "${TMPDIR:-/tmp}/preflight-parity.XXXXXX") || exit 1
+	trap 'rm -rf "$par"' EXIT
+	(cd "$repo" && go build -o "$par/gates" ./hack/cmd/gates) || { echo "FAIL: cannot build hack/cmd/gates"; exit 1; }
+	rc=0
+	for f in "${forms[@]}"; do
+		echo "--- form $f"
+		PREFLIGHT_FORM=$f PREFLIGHT_GATES=$par/gates PREFLIGHT_PARITY=$par/parity.$f "$0" || rc=1
+	done
+	if [[ -e $par/parity.bash && -e $par/parity.go ]]; then
+		if diff "$par/parity.bash" "$par/parity.go"; then
+			echo "ok: bash and Go agree on $(grep -c ' rc=' "$par/parity.go") calls"
+		else
+			echo "FAIL: the bash and the Go form differ (< bash, > go)"
+			rc=1
+		fi
+	fi
+	exit "$rc"
+fi
+[[ $PREFLIGHT_FORM == go ]] && export KOINON_GO_TEST=hack/go-test.sh # the fixture's go-test stub, in place of `gates go-test`
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/koinon-test.XXXXXX") || exit 1 # explicit template: macOS mktemp -d ignores TMPDIR (old issue 466)
 trap '[[ -n ${KEEP_TMP:-} ]] || rm -rf "$tmp"' EXIT
 export KOINON_GATE_REUSE=0 # these cases flip fake tools between runs on an unchanged tree; hack/preflight-stop-test.sh tests reuse
@@ -20,7 +47,7 @@ export FAKE_LOG="$tmp/calls.log" TMPDIR="$tmp/tmpdir" GIT_CONFIG_GLOBAL=/dev/nul
 mkdir -p "$tmp/bin" "$tmp/tmpdir" "$tmp/limited"
 
 # A PATH with the stubs and only the plain tools the script needs (no real golangci-lint).
-for t in git bash env sed grep awk sort cat cmp cp rm mktemp tr tail head wc cksum dirname basename mkdir ls sh find diff true false sleep; do
+for t in git bash env sed grep awk sort cat cmp cp rm mktemp tr tail head wc cksum cut shasum sha256sum dirname basename mkdir ls sh find diff true false sleep; do
 	p=$(command -v "$t") && ln -sf "$p" "$tmp/limited/$t"
 done
 
@@ -73,6 +100,7 @@ cp "$repo/hack/buf-breaking-against.sh" "$seed/hack/buf-breaking-against.sh" # r
 # The gate `proto` runs hack/buf.sh (#1198); in the fixture it forwards to the logging `buf` stub, as the real one forwards to the pinned tool.
 printf '#!/usr/bin/env bash\nexec buf "$@"\n' >"$seed/hack/buf.sh"
 chmod +x "$seed/hack/"*.sh
+cp "$repo/hack/versions.env" "$seed/hack/versions.env" # the Go form reads the pins from the checkout
 printf 'module example.com/m\n\ngo 1.25\n' >"$seed/go.mod"
 echo "package foo" >"$seed/internal/foo/a.go"
 echo base >"$seed/README.txt"
@@ -117,10 +145,22 @@ has() { grep -q -- "$1" "$2"; }
 hasnt() { ! grep -q -- "$1" "$2"; }
 # shellcheck disable=SC2329
 eq() { [[ $1 == "$2" ]]; }
-pf() { # <outfile> <args...>: runs preflight in the cwd; echoes the exit code
+pre() { # <args...>: preflight in the form under test
+	case $PREFLIGHT_FORM in
+	bash) "$repo/hack/preflight.sh" "$@" ;;
+	go) "$PREFLIGHT_GATES" preflight "$@" ;;
+	esac
+}
+pf() { # <outfile> <args...>: runs preflight in the cwd; echoes the exit code and logs the call for the parity check
 	local out=$1 rc=0
 	shift
-	"$repo/hack/preflight.sh" "$@" >"$out" 2>&1 || rc=$?
+	pre "$@" >"$out" 2>&1 || rc=$?
+	if [[ -n ${PREFLIGHT_PARITY:-} ]]; then
+		{
+			echo "${out##*/} $* rc=$rc"
+			sed -E -e "s#${tmp}[^ )]*#TMP#g" -e 's/ [0-9]+s( |$)/ Ns\1/' -e 's/[0-9a-f]{40}/HASH/g' -e 's#hack/preflight.sh --stop|go tool gates preflight --stop#STOP#' "$out"
+		} >>"$PREFLIGHT_PARITY"
+	fi
 	echo "$rc"
 }
 commit_all() { git add -A && git commit -q -m change; }
@@ -265,7 +305,7 @@ w=$(fresh); cd "$w"
 echo "package foo // z" >>internal/foo/a.go; commit_all
 rc=0
 mv "$tmp/bin/golangci-lint" "$tmp/golangci-lint.off"
-PATH="$tmp/bin:$tmp/limited" "$repo/hack/preflight.sh" --only go >"$tmp/r2" 2>&1 || rc=$?
+rc=$(PATH="$tmp/bin:$tmp/limited" pf "$tmp/r2" --only go)
 mv "$tmp/golangci-lint.off" "$tmp/bin/golangci-lint"
 check "no golangci-lint: exit 0" eq "$rc" 0
 check "falls back to gofumpt" has '^go run mvdan.cc/gofumpt@v0.12.0 -l internal/foo/a.go' "$FAKE_LOG"
@@ -320,7 +360,7 @@ unset FAKE_GITLEAKS_RC
 export FAKE_GOFUMPT_OUT=internal/foo/a.go
 rc=0
 mv "$tmp/bin/golangci-lint" "$tmp/golangci-lint.off"
-PATH="$tmp/bin:$tmp/limited" "$repo/hack/preflight.sh" --only go >"$tmp/f3" 2>&1 || rc=$?
+rc=$(PATH="$tmp/bin:$tmp/limited" pf "$tmp/f3" --only go)
 mv "$tmp/golangci-lint.off" "$tmp/bin/golangci-lint"
 check "gofumpt diff fails the go gate" eq "$rc" 1
 unset FAKE_GOFUMPT_OUT
@@ -469,7 +509,7 @@ rc=$(pf "$tmp/d4" --only proto)
 check "buf failure fails preflight" eq "$rc" 1
 unset FAKE_BUF_RC
 rc=0
-PATH="$tmp/limited" "$repo/hack/preflight.sh" --only proto >"$tmp/d5" 2>&1 || rc=$?
+rc=$(PATH="$tmp/limited" pf "$tmp/d5" --only proto)
 check "no buf: proto skipped, exit 0" eq "$rc" 0
 check "no buf: skip line" has '^proto skip' "$tmp/d5"
 

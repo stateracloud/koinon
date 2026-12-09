@@ -312,7 +312,12 @@ var stopSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP}
 // main is the run with the signal handling (see the file comment): the first stop signal cancels the
 // run's context; the run stops, cleans up and writes the status file; then the process ends by that
 // signal. SIGQUIT is ignored (see the file comment).
-func (g *goTest) main() int {
+func (g *goTest) main() int { return withStopSignals(g.run) }
+
+// withStopSignals runs run as the one owner of a run: the first stop signal only cancels run's context
+// (its cause names the signal); run stops, cleans up and returns; then the process ends by that signal.
+// SIGQUIT is ignored. `gates go-test` and `gates preflight` use it.
+func withStopSignals(run func(context.Context) int) int {
 	// Ctrl-C is the stop key, as in bash; an unhandled SIGQUIT makes the Go runtime dump stacks and exit without cleanup.
 	signal.Ignore(syscall.SIGQUIT)
 	ctx, cancel := context.WithCancelCause(context.Background())
@@ -332,7 +337,7 @@ func (g *goTest) main() int {
 			cancel(sigCause{s.(syscall.Signal)}) // the first cause stays; a later signal changes nothing
 		}
 	}()
-	rc := g.run(ctx)
+	rc := run(ctx)
 	if sig, ok := stopSignal(ctx); ok {
 		signal.Reset(sig)
 		_ = syscall.Kill(os.Getpid(), sig)

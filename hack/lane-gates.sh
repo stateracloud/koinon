@@ -12,7 +12,8 @@
 #                                   print the verdict file's gate lines and exit with the run's code;
 #                                   75 when the run is still going after N seconds (default 600, 0 = look once)
 #
-# Which gates: the lint, test and consistency gates of hack/preflight.sh (`--list` picks them from
+# Which gates: the lint, test and consistency gates of `gates preflight` (hack/cmd/gates, the Go form of
+# hack/preflight.sh, #1688; built once per run; `--list` picks them from
 # the diff) plus the heavy CI jobs hack/ci-changes.sh turns on: chartsmoke (make test-chart-smoke),
 # harnesses (make test-harnesses) and escape (make test-admission). Neither list is repeated here.
 # Gates run in parallel, LANE_GATES_JOBS at a time (default 4); tidy and generate, which rewrite files of
@@ -38,7 +39,7 @@
 # (killed, host restart) is exit 1 with that said, never "still running" forever.
 #
 # Test hooks (hack/lane-gates-test.sh): LANE_GATES_PREFLIGHT, LANE_GATES_CHANGES, LANE_GATES_MAKE
-# replace hack/preflight.sh, hack/ci-changes.sh and make; LANE_GATES_MISSING_TOOLS="helm go" hides tools.
+# replace the built `gates preflight`, hack/ci-changes.sh and make; LANE_GATES_MISSING_TOOLS="helm go" hides tools.
 # LANE_GATES_ENVTEST_LOCKDIR replaces the envtest port lock directory (hack/gate-state-lib.sh).
 #
 # Tool state (#1296): the gates write buildx and pnpm state under the worktree's gate directory or
@@ -137,7 +138,6 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || { echo "lane-gates
 # shellcheck source=/dev/null
 . "$(dirname "$0")/gate-state-lib.sh" || exit 2
 paths_load || exit 2 # the `lane` lines of hack/paths.rules say which local gate stands for a CI job
-preflight=${LANE_GATES_PREFLIGHT:-hack/preflight.sh}
 changes=${LANE_GATES_CHANGES:-hack/ci-changes.sh}
 make_cmd=${LANE_GATES_MAKE:-make}
 export KUBECONFIG=/dev/null
@@ -149,6 +149,17 @@ for v in LANE_GATES_PREFLIGHT LANE_GATES_CHANGES LANE_GATES_MAKE LANE_GATES_MISS
 done
 
 logdir=$(mktemp -d "${TMPDIR:-/tmp}/lane-gates.XXXXXX") || exit 2
+# Preflight is the Go form (`gates preflight`, #1688), built once into this run's directory: the run calls it
+# once per gate, in parallel (ADR 0118, amendment of 2026-12-04, rule 1). A failed build verifies nothing.
+if [[ -n ${LANE_GATES_PREFLIGHT:-} ]]; then
+	preflight=("$LANE_GATES_PREFLIGHT")
+elif go build -o "$logdir/gates" ./hack/cmd/gates >"$logdir/gates-build.log" 2>&1; then
+	preflight=("$logdir/gates" preflight)
+else
+	echo "lane-gates FAIL: cannot build hack/cmd/gates (go build), so no gate can run; nothing was verified" >&2
+	sed 's/^/  | /' "$logdir/gates-build.log" | tail -5 >&2
+	exit 1
+fi
 # The tools under the gates write their state where the sandbox allows it (#1296; hack/gate-state-lib.sh).
 gate_state_env || { echo "lane-gates: cannot prepare the gate state under $(gate_logdir)/state" >&2; exit 2; }
 failed=0 notrun=0 ran=0
@@ -298,16 +309,16 @@ jobgates=""
 for j in $jobs; do
 	[[ $(paths_raw lane "$j") == "- preflight" ]] && jobgates="$jobgates $j"
 done
-list_out=$("$preflight" --base "$base" --list 2>"$logdir/list.err")
+list_out=$("${preflight[@]}" --base "$base" --list 2>"$logdir/list.err")
 list_rc=$?
 if [[ $list_rc -ne 0 ]]; then
-	echo "lane-gates FAIL: $preflight --list failed (exit $list_rc), so the gates cannot be chosen; nothing was verified" >&2
+	echo "lane-gates FAIL: ${preflight[*]} --list failed (exit $list_rc), so the gates cannot be chosen; nothing was verified" >&2
 	sed 's/^/  | /' "$logdir/list.err" | head -5 >&2
 	exit 1
 fi
 pre_gates=$(sed -n 's/^\([a-z0-9]*\):.*/\1/p' <<<"$list_out" | grep -vx e2e)
 if [[ -z $pre_gates ]]; then
-	echo "lane-gates FAIL: $preflight --list selected no gate (gitleaks is always selected); nothing was verified" >&2
+	echo "lane-gates FAIL: ${preflight[*]} --list selected no gate (gitleaks is always selected); nothing was verified" >&2
 	exit 1
 fi
 gates=$( { echo "$pre_gates"; for j in $jobgates; do echo "$j"; done; } | awk '!seen[$0]++')
@@ -315,7 +326,7 @@ run_pre_gate() { # <gate>: one preflight call, one line
 	local g=$1 log start rc secs reason inner
 	log=$logdir/$g.log
 	start=$SECONDS
-	"$preflight" --base "$base" --only "$g" >"$log" 2>&1
+	"${preflight[@]}" --base "$base" --only "$g" >"$log" 2>&1
 	rc=$?
 	secs=$((SECONDS - start))
 	reason=$(sed -n 's/^'"$g"' skip (\(.*\))$/\1/p' "$log" | head -1)
