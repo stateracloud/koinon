@@ -25,9 +25,10 @@ import (
 // guardrail) was therefore failed as a gateway-key fault and sent its people to debug keys that
 // were fine. The gateway knows better: its access log, which the spend ledger records, says whether
 // it called the provider and what status the provider answered. agentd asks the ledger. The log
-// carries no response body, so the words of the failure are the harness's own, labelled so.
+// carries no response body, so the words of a 401 failure are the harness's own, labelled so.
 //
-//   - a provider 403: policy, "the provider refused the request";
+//   - a provider 403: policy, "the provider refused the request", often a content or policy
+//     refusal, without the harness's words (they say "Authentication required");
 //   - a provider 401: the provider rejected the key Koinon holds for it, a fault of the provider
 //     record and not of the agent's gateway key;
 //   - no record of either: the gateway refused the key itself (a bad or revoked key is answered
@@ -115,16 +116,21 @@ func refusedByProvider(f *failure, ref providerRefusal) *failure {
 		from = "the model provider (" + ref.providerType + ")"
 	}
 	// The gateway's record has the status only: it carries no response body (ADR 0056 amendment
-	// 2026-10-29). What the provider said is
-	// shown only as the harness reported it, redacted and capped, and labelled as such.
-	harness := " [as reported by the harness: " + errbody.Excerpt(f.reason) + "]"
+	// 2026-10-29).
 	switch ref.status {
 	case 403:
+		// A provider 403 is often a refusal of the content or a policy refusal (a moderation flag, a
+		// guardrail), and sometimes a key without a permission. The harness's words name a failed
+		// authentication, which is wrong here, so they are not shown.
 		out.class = classPolicy
-		out.reason = fmt.Sprintf("%s refused the request (HTTP 403)%s", capitalize(from), harness)
+		out.reason = fmt.Sprintf("%s refused the request (HTTP 403): often a content or policy refusal; "+
+			"check the provider's key permissions if this repeats.", capitalize(from))
 	default: // 401
+		// What the provider said is shown only as the harness reported it, redacted and capped, and
+		// labelled as such.
 		out.class = classFatal
-		out.reason = fmt.Sprintf("%s rejected the API key Koinon holds for it (HTTP 401); check the provider's key in the catalog%s", capitalize(from), harness)
+		out.reason = fmt.Sprintf("%s rejected the API key Koinon holds for it (HTTP 401); check the provider's key in the catalog [as reported by the harness: %s]",
+			capitalize(from), errbody.Excerpt(f.reason))
 	}
 	return &out
 }

@@ -57,7 +57,7 @@ var _ = Describe("Who refused the model request", func() {
 		Eventually(runState(ctx, r)).WithTimeout(racescale.D(30 * time.Second)).Should(Equal(store.RunStateFailed))
 		got := getRun(ctx, r)
 		Expect(got.FailureClass.RunFailureClass).To(Equal(store.RunFailureClassPolicy))
-		Expect(got.OutcomeReason.String).To(HavePrefix("The model provider refused the request (HTTP 403) [as reported by the harness: "))
+		Expect(got.OutcomeReason.String).To(Equal("The model provider refused the request (HTTP 403): often a content or policy refusal; check the provider's key permissions if this repeats."))
 		task, err := q.GetTask(ctx, store.GetTaskParams{OrgID: e.org, ID: r.TaskID})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(task.State).To(Equal(store.TaskStateSubmitted), "a policy failure leaves the task open")
