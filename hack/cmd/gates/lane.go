@@ -299,8 +299,18 @@ func (l *lane) supervise(args []string) int {
 		c := exec.CommandContext(context.Background(), l.self, "lane", base) //nolint:gosec // this binary
 		c.Env = l.environ()
 		c.Stdout, c.Stderr = out, out
+		// A stop signal that was ignored when the supervisor started (nohup) stays ignored, as in
+		// withStopSignals: Notify would install a handler for it, and the run would not inherit SIG_IGN.
+		var want []os.Signal
+		for _, s := range stopSignals {
+			if !signal.Ignored(s) {
+				want = append(want, s)
+			}
+		}
 		sigs := make(chan os.Signal, 1)
-		signal.Notify(sigs, stopSignals...)
+		if len(want) > 0 { // Notify with no signals relays every signal
+			signal.Notify(sigs, want...)
+		}
 		if err := c.Start(); err == nil {
 			go func() {
 				for s := range sigs {

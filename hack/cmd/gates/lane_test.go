@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,9 +86,17 @@ var _ = Describe("gates lane stopped by a signal", func() {
 		later       bool
 		part, super int
 	}
+	// stopOpts: start runs `--start` and signals its supervisor; ignoreHUP starts the command with SIGHUP
+	// ignored (nohup); release checks that the gate outlives the signal for a while and then lets it end
+	// with 0.
+	type stopOpts struct {
+		start, ignoreHUP, release bool
+		sig                       syscall.Signal
+	}
 	// runStopped starts the run (or, with start, a --start run) with one gate at a time; the first gate
-	// (adr) blocks until the spec sends sig to the run (or to the --start supervisor).
-	runStopped := func(start bool, sig syscall.Signal) ended {
+	// (adr) blocks until the spec sends the signal to the run (or to the --start supervisor).
+	runStopped := func(o stopOpts) ended {
+		start, sig := o.start, o.sig
 		started, block := mkfifo("started"), mkfifo("block")
 		meta := GinkgoT().TempDir()
 		mark, later, gc := filepath.Join(meta, "mark"), filepath.Join(meta, "later"), filepath.Join(meta, "gc")
@@ -106,6 +115,10 @@ trap 'exit 0' USR1`), 1)
 			args = []string{"--start", "HEAD"}
 		}
 		c := laneCmd(dir, env, args...)
+		if o.ignoreHUP { // as nohup: the signal is ignored before the binary starts
+			c.Args = append([]string{"/bin/sh", "-c", `trap "" HUP; exec "$0" "$@"`, c.Path}, c.Args[1:]...)
+			c.Path = "/bin/sh"
+		}
 		var out bytes.Buffer
 		c.Stdout, c.Stderr = &out, &out
 		Expect(c.Start()).To(Succeed())
@@ -131,7 +144,8 @@ trap 'exit 0' USR1`), 1)
 			target = e.super
 		}
 		Expect(syscall.Kill(target, sig)).To(Succeed())
-		if sig == syscall.SIGQUIT {
+		if o.release {
+			Consistently(alive(e.part)).WithTimeout(racescale.D(time.Second)).Should(Succeed(), "the gate ended after the %v", sig)
 			Expect(syscall.Kill(e.part, syscall.SIGUSR1)).To(Succeed())
 		}
 		if start {
@@ -153,7 +167,7 @@ trap 'exit 0' USR1`), 1)
 	}
 
 	It("ends by the SIGTERM it got: the gate's command got it, no later gate ran, no gate line or summary was printed", func() {
-		e := runStopped(false, syscall.SIGTERM)
+		e := runStopped(stopOpts{sig: syscall.SIGTERM})
 		Expect(e.ws.Signaled()).To(BeTrue(), "exit status %d, output:\n%s", e.ws.ExitStatus(), e.output)
 		Expect(e.ws.Signal()).To(Equal(syscall.SIGTERM))
 		Expect(e.mark).To(Equal("TERM\n"))
@@ -163,8 +177,8 @@ trap 'exit 0' USR1`), 1)
 		Expect(e.output).NotTo(ContainSubstring("lane-gates FAIL"), "a summary for a stopped run")
 		Expect(alive(e.part)()).To(MatchError(syscall.ESRCH))
 	})
-	It("ignores SIGQUIT: the gate gets none, every gate runs and the run is ok", func() {
-		e := runStopped(false, syscall.SIGQUIT)
+	It("ignores SIGQUIT: the gate gets none, every gate runs, and the run ends with its verdict (exit 3: paths is notrun)", func() {
+		e := runStopped(stopOpts{sig: syscall.SIGQUIT, release: true})
 		Expect(e.ws.Exited()).To(BeTrue(), "signal %v, output:\n%s", e.ws.Signal(), e.output)
 		Expect(e.ws.ExitStatus()).To(Equal(3), "the paths gate is notrun (no committed change); output:\n%s", e.output)
 		Expect(e.mark).To(BeEmpty())
@@ -172,10 +186,93 @@ trap 'exit 0' USR1`), 1)
 		Expect(e.output).To(ContainSubstring("gate=adr rc=0"))
 	})
 	It("--start: a SIGTERM to the detached run reaches the gate, and the exit code 143 is written for --wait", func() {
-		e := runStopped(true, syscall.SIGTERM)
+		e := runStopped(stopOpts{start: true, sig: syscall.SIGTERM})
 		Expect(e.rc).To(Equal("143"), "verdict file:\n%s", e.output)
 		Expect(e.mark).To(Equal("TERM\n"))
 		Expect(e.later).To(BeFalse())
 		Expect(e.output).NotTo(ContainSubstring("gate=adr"))
+	})
+	It("--start under nohup: a SIGHUP to the detached run stays ignored, every gate runs and rc is the verdict", func() {
+		e := runStopped(stopOpts{start: true, ignoreHUP: true, release: true, sig: syscall.SIGHUP})
+		Expect(e.rc).To(Equal("3"), "verdict file:\n%s", e.output)
+		Expect(e.mark).To(BeEmpty())
+		Expect(e.later).To(BeTrue())
+		Expect(e.output).To(ContainSubstring("gate=adr rc=0"))
+	})
+})
+
+// The change detection without the LANE_GATES_CHANGES hook: the run builds hack/cmd/changes of the
+// repository and runs `changes ci <base>`. The fixture's own hack/cmd/changes is a small main that logs its
+// arguments and answers as FAKE_CHANGES_RC says; a build tag adds a file that does not compile.
+var _ = Describe("gates lane picks the CI jobs with the built changes ci", func() {
+	const changesMain = `package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+func main() {
+	_ = os.WriteFile(os.Getenv("FAKE_ARGS"), []byte(strings.Join(os.Args[1:], " ")), 0o644)
+	rc, _ := strconv.Atoi(os.Getenv("FAKE_CHANGES_RC"))
+	if rc != 0 {
+		fmt.Fprintln(os.Stderr, "no merge base")
+		os.Exit(rc)
+	}
+	fmt.Println("escape=false")
+}
+`
+	var gocache string
+	BeforeEach(func() {
+		out, err := exec.CommandContext(context.Background(), "go", "env", "GOCACHE").Output()
+		Expect(err).NotTo(HaveOccurred())
+		gocache = strings.TrimSpace(string(out))
+	})
+	run := func(env ...string) (int, string, string) {
+		dir := fixtureRepo(map[string]string{
+			"go.mod":                     "module example.com/fixture\n\ngo 1.25\n",
+			"hack/cmd/changes/main.go":   changesMain,
+			"hack/cmd/changes/broken.go": "//go:build broken\n\npackage main\n\nfunc broken( {\n",
+			"hack/preflight-stub.sh":     "#!/bin/sh\ncase \"$3\" in --list) echo \"gitleaks: always\" ;; esac\nexit 0\n",
+		})
+		Expect(os.WriteFile(filepath.Join(dir, "f"), []byte("change\n"), 0o644)).To(Succeed())
+		gitIn(dir, "add", "-A")
+		gitIn(dir, "commit", "-q", "-m", "change")
+		args := filepath.Join(GinkgoT().TempDir(), "args")
+		c := laneCmd(dir, append([]string{
+			"LANE_GATES_PREFLIGHT=" + filepath.Join(dir, "hack/preflight-stub.sh"), "FAKE_ARGS=" + args,
+			"GOCACHE=" + gocache, "GOTOOLCHAIN=local", "GOWORK=off", "GOPROXY=off", "GOFLAGS=",
+		}, env...), "HEAD~1")
+		out, err := c.CombinedOutput()
+		rc := 0
+		if err != nil {
+			var ee *exec.ExitError
+			Expect(errors.As(err, &ee)).To(BeTrue(), "%v: %s", err, out)
+			rc = ee.ExitCode()
+		}
+		b, _ := os.ReadFile(args)
+		return rc, string(out), string(b)
+	}
+	It("builds hack/cmd/changes and runs it as `changes ci <base>`", func() {
+		rc, out, args := run()
+		Expect(rc).To(Equal(0), out)
+		Expect(args).To(Equal("ci HEAD~1"))
+		Expect(out).To(MatchRegexp(`(?m)^gate=gitleaks rc=0 .*verdict=pass`))
+	})
+	It("fails, verifying nothing, when `changes ci` fails, and shows its error", func() {
+		rc, out, _ := run("FAKE_CHANGES_RC=2")
+		Expect(rc).To(Equal(1), out)
+		Expect(out).To(ContainSubstring("lane-gates FAIL: changes ci failed (exit 2), so the heavy gates cannot be chosen; nothing was verified"))
+		Expect(out).To(ContainSubstring("  | no merge base"))
+		Expect(out).NotTo(ContainSubstring("gate=gitleaks"))
+	})
+	It("fails, verifying nothing, when hack/cmd/changes does not build", func() {
+		rc, out, args := run("GOFLAGS=-tags=broken")
+		Expect(rc).To(Equal(1), out)
+		Expect(out).To(ContainSubstring("lane-gates FAIL: cannot build hack/cmd/changes (go build), so the heavy gates cannot be chosen; nothing was verified"))
+		Expect(args).To(BeEmpty(), "the tool ran after a failed build")
+		Expect(out).NotTo(ContainSubstring("gate=gitleaks"))
 	})
 })
