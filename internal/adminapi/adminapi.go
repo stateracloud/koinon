@@ -439,6 +439,10 @@ func (s *Server) problem(err error) (int, Error) {
 		return set(http.StatusConflict, Conflict, "an entry with this name already exists")
 	case errors.Is(err, catalog.ErrNoKeys):
 		return set(http.StatusServiceUnavailable, Internal, err.Error())
+	case errors.Is(err, mcpservers.ErrNoGatewayKey):
+		// It clears without an operator once the gateway recipient key Job activates a key, and a retry succeeds; the
+		// message also names the key switch, which koinon-api cannot see.
+		return set(http.StatusServiceUnavailable, Unavailable, err.Error())
 	case connect.CodeOf(err) == connect.CodeUnavailable:
 		msg := err.Error()
 		var ce *connect.Error

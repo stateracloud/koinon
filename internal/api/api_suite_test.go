@@ -46,6 +46,7 @@ import (
 	providerv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/provider/v1alpha1"
 	tokenv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/token/v1alpha1"
 	"github.com/stateracloud/koinon/internal/installbinding"
+	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/modelcheck"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/runwatch"
@@ -277,6 +278,8 @@ func newEnvOn(ctx context.Context, base *env, opts envOptions) *env {
 	set.Namespace = "koinon"
 	set.Resolver = pgtest.PublicResolver
 	set.SandboxResources = sandboxres.DefaultPolicy()
+	// koinon-api stores an MCP credential only sealed to a gateway key (ADR 0097 decision 12 slice 5).
+	set.MCPRecipient = mcpserverstest.NewRecipient(ctx, e.pool)
 	if opts.settings != nil {
 		opts.settings(&set)
 	}

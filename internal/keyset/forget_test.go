@@ -31,6 +31,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/keyset"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/remoteagents"
 	"github.com/stateracloud/koinon/internal/savedwork"
@@ -209,9 +210,14 @@ var _ = Describe("koinon-api keys forget", func() {
 			Name: pgtest.Uniq("p"), Type: "openai", URL: "https://x.example.com/v1", APIKey: "sk-b",
 		})
 		Expect(err).NotTo(HaveOccurred())
-		mcp, err := mcpservers.New(pool, r, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver}).Create(ctx, org, audit.User(user), user, mcpservers.Input{
-			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp", CredentialPrefix: "Bearer ", CredentialValue: "fake-mcp-token",
+		mcp, err := mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns, Resolver: pgtest.PublicResolver}).Create(ctx, org, audit.User(user), user, mcpservers.Input{
+			Name: pgtest.Uniq("m"), URL: "https://mcp.example.com/mcp",
 		})
+		Expect(err).NotTo(HaveOccurred())
+		var mcpID pgtype.UUID
+		Expect(mcpID.Scan(mcp.ID)).To(Succeed())
+		mcpserverstest.StoreV1(ctx, pool, r, org, mcpID, "fake-mcp-token") // a v1 value of an earlier release
+		_, err = pool.Exec(ctx, `UPDATE mcp_servers SET credential_prefix = 'Bearer ' WHERE org_id = $1 AND id = $2`, org, mcpID)
 		Expect(err).NotTo(HaveOccurred())
 		ra, err := remoteagents.New(pool, r, nil).WithURLPolicy(catalog.URLPolicy{Namespace: ns}).
 			WithFetcher(func(context.Context, remoteagents.FetchRequest, catalog.URLPolicy) (*a2aout.Card, error) {

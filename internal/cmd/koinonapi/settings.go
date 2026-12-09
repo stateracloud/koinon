@@ -87,7 +87,6 @@ var recordedSettings = []platformSetting{
 	setting("gateway-url", kindURL),
 	setting("gateway-mcp-url", kindURL),
 	setting("gateway-mcp-check-url", kindURL),
-	setting("compat-expect", kindValue),
 	setting("github-api-url", kindURL),
 	setting("cluster-domain", kindValue),
 

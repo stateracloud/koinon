@@ -179,7 +179,7 @@ var _ = Describe("Postgres", Ordered, func() {
 			_, _ = gatewaykeys.Move(ctx, pool, gk.ID(), gatewaykeys.Active, gatewaykeys.Retiring)
 			_, _ = gatewaykeys.Move(ctx, pool, gk.ID(), gatewaykeys.Retiring, gatewaykeys.Retired)
 		})
-		svc := mcpservers.New(pool, ring, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).WithRecipient(fixedRecipient{gk.Public()})
+		svc := mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).WithRecipient(fixedRecipient{gk.Public()})
 		_, err = svc.Create(ctx, o, audit.User(u), u, mcpservers.Input{
 			Name: "sealed", URL: "https://mcp.example.com/mcp", CredentialHeader: "X-Api-Key", CredentialValue: "koinon_test_not-a-real-token-v2",
 		})

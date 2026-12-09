@@ -154,7 +154,7 @@ var _ = Describe("the built-in target behind the MCP gateway", func() {
 		guard, audit = &spyGuard{}, &auditLog{}
 		sc = mcpgateway.NewCredentialScrub()
 		gw = mcpgateway.New(mcpgateway.Options{
-			Guard: guard, Audit: audit, Scrub: sc, CallTimeout: 10 * time.Second, ListTimeout: 5 * time.Second,
+			Guard: guard, Audit: audit, Scrub: sc, Credentials: fileCredentials{}, CallTimeout: 10 * time.Second, ListTimeout: 5 * time.Second,
 			Builtins: map[string]mcpgateway.Builtin{gateway.BuiltinA2A: a2atools.New(a2atools.Options{Policy: policy(), RequestTimeout: 5 * time.Second, Wait: time.Second, PollInterval: 20 * time.Millisecond})},
 		})
 		_, err = gw.ApplyMCP(context.Background(), cfg)

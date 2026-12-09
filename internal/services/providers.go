@@ -83,7 +83,7 @@ func (s *Server) catalogError(err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	case errors.Is(err, catalog.ErrConflict):
 		return connect.NewError(connect.CodeAlreadyExists, "an entry with this name already exists")
-	case errors.Is(err, catalog.ErrNoKeys):
+	case errors.Is(err, catalog.ErrNoKeys), errors.Is(err, mcpservers.ErrNoGatewayKey):
 		return connect.NewError(connect.CodeUnavailable, err.Error())
 	}
 	return s.dbError(err, "provider")

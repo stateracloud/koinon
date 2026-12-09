@@ -18,7 +18,7 @@ import (
 // anything is written (issue #462, ADR 0107).
 func TestPreflightRefusesWhileHeld(t *testing.T) {
 	calls := 0
-	svc := mcpservers.New(nil, nil, nil).
+	svc := mcpservers.New(nil, nil).
 		WithPreflight(func(context.Context, mcpservers.PreflightRequest) error { calls++; return nil }).
 		WithRestoreHold(restorehold.NewGuard(true))
 	// 192.31.196.1 (AS112-v4, RFC 7535) is globally reachable, so the URL policy accepts it; a

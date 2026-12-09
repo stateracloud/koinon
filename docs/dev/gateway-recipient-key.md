@@ -8,8 +8,9 @@
 
 koinon-gateway holds the private half of a key pair. koinon-api seals each stored MCP credential to the
 public half (envelope v2), and only the gateway can open it. This page says how an operator runs the
-key and what the install reports. It covers issue #1151, slice 2: the key lifecycle. No caller seals v2
-yet; that is slice 3.
+key and what the install reports. It covers issue #1151: the key lifecycle, the move of stored credentials,
+and the contract of slice 5 (no component serves a v1 MCP credential or reads a plaintext credential file; only
+`koinon-api keys seal-mcp` and the scrub of the trace router still open a v1 credential, with the KEK).
 
 ## Use this page when
 
@@ -25,8 +26,10 @@ After the upgrade:
   tools (`KOINON_GATEWAY_MCP_CHECK_URL`) to koinon-gateway.
 - The agents send their MCP calls and model calls to koinon-gateway. koinon-agentd gives the harness
   `KOINON_AGENT_MCP_URL`, and the actor's egress policy allows `/mcp` on koinon-gateway's Service only.
-- The gateway recipient key is on. When a key is active and the write gate is open, koinon-api seals new MCP
-  credentials to it (envelope v2).
+- The gateway recipient key is on. koinon-api seals each new MCP credential to the active key (envelope v2).
+  Until the gateway recipient key Job has activated a key, koinon-api refuses a credential as unavailable
+  (Connect `Unavailable`, REST 503) and stores nothing: try again when the Job is done. With
+  `gateway.mcp.koinon.recipientKey.enabled=false` no key is ever active, and the same refusal stays.
 - The reconciler's MCP prober lists tools through koinon-gateway (`gateway.mcpUrl`), so a server with a v2
   credential is probed as agents see it.
 - koinon-gateway needs its own database login (`postgres.cnpg.existingSecrets.mcpgateway`, or the key
@@ -72,23 +75,48 @@ with the label `custody` (`kms` or `local`). Do not state that koinon-api cannot
 
 ## Move the credentials to v2
 
-New credentials are sealed to the gateway key when a key is active and the write gate is open. Old ones stay
-v1 until you move them:
+koinon-api seals each new credential to the gateway recipient key. It never writes v1. A credential that an earlier
+release stored in v1 stays v1 until you move it, and no component of this release serves it: the
+reconciler marks that server unhealthy, and its reason names `koinon-api keys seal-mcp`. So the upgrade to this
+release has a required stop: move them with a release that still serves v1, before the upgrade.
+
+The stop is `v0.1.0-rc.41`. Any release from `v0.1.0-rc.30` to `v0.1.0-rc.41` also works: it still reads v1, has
+`keys seal-mcp` and `gateway_recipient_keys`, and its chart activates a gateway recipient key with the default
+values. `keys seal-mcp` needs an active key, so keep `gateway.mcp.koinon.recipientKey.enabled=true` and wait until the
+gateway recipient key Job has activated one. With the switch off no key is ever active, and the upgrade is blocked
+while a v1 credential remains. At the stop:
 
 1. `koinon-api keys seal-mcp --dry-run` opens each v1 credential that would move and prints the counts.
    It writes nothing. Add `--org <uuid>` to limit it to one org.
 2. `koinon-api keys seal-mcp` moves them. It is safe to run again: it skips v2 values, and a row that
-   changed while the command ran is skipped and taken by the next run. It refuses, and changes nothing,
-   while an expected pod cannot read v2.
+   changed while the command ran is skipped and taken by the next run.
 3. `koinon-api keys verify` must print 0 MCP credentials in v1. `keys status` shows the v2 count for each key ID.
+
+Then upgrade. An upgrade from `v0.1.0-rc.27` or earlier straight to this release is not supported: those releases
+have no `keys seal-mcp` and no `gateway_recipient_keys`.
+
+**After the upgrade**, run `koinon-api keys verify` again with the new release. During the rollout a koinon-api pod
+of the earlier release can still store a credential in v1 after the migration Job checked. If it prints more than 0
+MCP credentials in v1, run `koinon-api keys seal-mcp` with the new release: it still moves v1 to v2.
 
 The report names counts, orgs and row IDs. It never prints a credential value.
 
-`keys seal-mcp --to-v1` is the reverse move. It needs the private gateway key, so the `koinon-api` command
-refuses it and says why. Do not plan a rollback that relies on it before the gateway side has a command for it.
+There is no reverse move: no component serves v1, so `--to-v1` is gone (slice 5).
 
-The migration Job can refuse an upgrade while a v1 credential remains (`koinon-api migrate --require-mcp-v2`).
-The message names the commands above.
+The migration Job refuses an upgrade while a v1 credential remains: `koinon-api migrate` checks it by default
+(`--require-mcp-v2`, on by default since slice 5), applies no migration, and the message names the required stop,
+`koinon-api keys seal-mcp`, `koinon-api keys verify` and the `recipientKey.enabled` switch. It refuses whether or not
+a key is active, and whatever the schema has. The chart passes no flag and has no value to turn the check off.
+`--require-mcp-v2=false` on a migration that you run by hand migrates anyway; each server with a v1 credential then
+stays unserved until `keys seal-mcp` moves it.
+
+## The plaintext files of an earlier release
+
+Releases before slice 5 also wrote a plaintext credential file (`mcp-<server ID>-<8 hex>`) into the provider
+keys Secret and the MCP credentials Secret. Nothing writes or reads it now. The reconciler removes such a
+file from both Secrets in each pass after every gateway copy acked the revision, also in a pass that refuses
+a server. The gateway refuses any credential file that is not an `mcpv2-` file. What each component can read
+in Secrets is in [the Secret read set](secret-read-set.md).
 
 ## Re-seal after a rotation
 

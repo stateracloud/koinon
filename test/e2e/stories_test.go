@@ -232,11 +232,20 @@ var _ = Describe("the run-1 stories", Ordered, Label("stories"), func() {
 	It("S2. puts every new MCP tool in the ask tier, and refuses an unset tier", func(ctx SpecContext) {
 		fakeURL := fakeMCPURL
 		By("a server with a credential is added through the Connect client")
-		created, err := c.McpServers.CreateServer(ctx, &mcpserverv1alpha1.CreateServerRequest{
-			OrgId: org, Name: "stories-tracker", Url: fakeURL,
-			CredentialHeader: "X-Api-Key", CredentialValue: fakeMCPKey, CaBundle: fakeMCPCA(),
-		})
-		Expect(err).NotTo(HaveOccurred())
+		// koinon-api stores a credential only in v2 (ADR 0097 decision 12 slice 5): until the gateway recipient key Job has
+		// activated a key it refuses the write as unavailable and stores nothing.
+		var created *mcpserverv1alpha1.CreateServerResponse
+		Eventually(func(g Gomega) {
+			var err error
+			created, err = c.McpServers.CreateServer(ctx, &mcpserverv1alpha1.CreateServerRequest{
+				OrgId: org, Name: "stories-tracker", Url: fakeURL,
+				CredentialHeader: "X-Api-Key", CredentialValue: fakeMCPKey, CaBundle: fakeMCPCA(),
+			})
+			if connect.CodeOf(err) == connect.CodeUnavailable {
+				g.Expect(err).NotTo(HaveOccurred(), "no gateway recipient key is active yet")
+			}
+			Expect(err).NotTo(HaveOccurred())
+		}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
 		srv := created.GetServer()
 		Expect(srv.GetHasCredential()).To(BeTrue())
 		DeferCleanup(func(ctx context.Context) {
@@ -271,7 +280,7 @@ var _ = Describe("the run-1 stories", Ordered, Label("stories"), func() {
 		}
 
 		By("rule: SetToolTier refuses an unset tier")
-		_, err = c.McpServers.SetToolTier(ctx, &mcpserverv1alpha1.SetToolTierRequest{OrgId: org, ServerId: srv.GetId(), Tool: "read_item"})
+		_, err := c.McpServers.SetToolTier(ctx, &mcpserverv1alpha1.SetToolTierRequest{OrgId: org, ServerId: srv.GetId(), Tool: "read_item"})
 		expectRefused(err, connect.CodeInvalidArgument, "tier must be ask, auto or never")
 
 		readHash := ""

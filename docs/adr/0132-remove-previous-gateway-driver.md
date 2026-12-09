@@ -281,7 +281,7 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
    - **ADR 0023, the route of run traces (amendment of 2026-10-28), and ADR 0074 decision 1, model-call spans.**
      agentd emits the run's spans. koinon-gateway exports no spans: the trace router in koinon-api makes the
      model-call spans from the ledger (ADR 0074, amendment of 2026-10-30, item 3). The gateway never exports to a
-     third party. The spike on the old driver's tracing policy (ADR 0074 decision 4 and its delivery plan) is
+     third party. The spike on the old driver's tracing policy (ADR 0074 decision 11, the delivery plan) is
      retired, and the gateway of the ADR 0074 diagram is koinon-gateway.
    - **ADR 0024, the v0.1 row of the roadmap.** v0.1 uses koinon-gateway for models and for the GitHub MCP tool.
    - **ADR 0025, the fake model server in the e2e.** The fake model server (`test/fakemodel`) is a provider
@@ -570,8 +570,9 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
 - Installs that used `gateway.mode=kubernetes` or the drivers of the previous gateway must move to the
   defaults. The values
   schema names the removed key.
-- Sealing MCP credentials to the gateway key (envelope v2) is the only behaviour: `KOINON_GATEWAY_MCP_SEAL_V2` and
-  `gateway.mcpSealed` are removed; only the format gate (`--compat-expect`) holds v1 during a rolling upgrade.
+- Sealing MCP credentials to the gateway recipient key (envelope v2) is the only behaviour: `KOINON_GATEWAY_MCP_SEAL_V2`
+  and `gateway.mcpSealed` are removed. koinon-api writes no v1, and the format gate is deleted with `--compat-expect`
+  ([ADR 0097](0097-koinon-owned-gateway.md), amendment 2026-12-08, #1151 slice 5).
 
 ### Phase log (#1610)
 

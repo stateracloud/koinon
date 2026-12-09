@@ -13,6 +13,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
@@ -24,7 +25,7 @@ var _ = Describe("McpServerService show_unreviewed_tools", func() {
 		testenv.Require(testenv.Docker)
 		pool := pgtest.StartTemplate(ctx).NewDB(ctx)
 		org, user, _ := pgtest.NewOrg(ctx, pool)
-		s := &Server{pool: pool, q: store.New(pool), mcp: mcpservers.New(pool, nil, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver})}
+		s := &Server{pool: pool, q: store.New(pool), mcp: mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).WithRecipient(mcpserverstest.NewRecipient(ctx, pool))}
 		rctx := auth.WithPrincipal(context.Context(ctx), &auth.Principal{UserID: user, Memberships: []auth.Membership{{OrgID: org, Role: store.OrgRoleOwner}}})
 		orgID := org.String()
 

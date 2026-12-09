@@ -322,7 +322,7 @@ var _ = Describe("Model check", func() {
 func mcpInput() gatewayplan.Input {
 	srv := gatewayplan.MCPServer{
 		Org: acme, ID: uuid(20), Name: "wiki", URL: "https://wiki.example.com/mcp",
-		CredentialHeader: "authorization", CredentialPrefix: "Bearer ", File: "mcp-wiki-f1",
+		CredentialHeader: "authorization", CredentialPrefix: "Bearer ", File: "mcpv2-wiki-f1",
 		Tools: []gatewayplan.MCPTool{
 			{Name: "search", Present: true, Tier: gatewayplan.TierAuto},
 			{Name: "edit", Present: true, Tier: gatewayplan.TierAsk},
@@ -335,7 +335,7 @@ func mcpInput() gatewayplan.Input {
 	sick.ID, sick.Name, sick.File, sick.Unhealthy = uuid(21), "sick", "", true
 	return gatewayplan.Input{
 		Now: t0, Orgs: []gatewayplan.Org{acme}, Agents: []gatewayplan.Agent{agent(acme, 1, "a1")},
-		MCP: []gatewayplan.MCPServer{srv, sick}, MCPFiles: map[string][]byte{"mcp-wiki-f1": []byte("koinon_test_not-a-real-token")},
+		MCP: []gatewayplan.MCPServer{srv, sick}, MCPFiles: map[string][]byte{"mcpv2-wiki-f1": []byte("koinon_test_not-a-real-token")},
 	}
 }
 
@@ -406,7 +406,7 @@ var _ = Describe("MCP servers", func() {
 		in := mcpInput()
 		in.Allowances = allow
 		lk.systemErr = errors.New("no key")
-		_, err := p.Begin(in).Settle(context.Background(), []string{"mcp-wiki-f1"}, nil, lk)
+		_, err := p.Begin(in).Settle(context.Background(), []string{"mcpv2-wiki-f1"}, nil, lk)
 		Expect(err).To(HaveOccurred())
 
 		// The next pass writes nothing (the file is unchanged), yet the file has not had KeySettle.
@@ -415,7 +415,7 @@ var _ = Describe("MCP servers", func() {
 		for _, t := range pl.State.MCP {
 			Expect(t.Name).NotTo(Equal("acme-wiki"))
 		}
-		Expect(pl.Keep).To(HaveKey("mcp-wiki-f1"))
+		Expect(pl.Keep).To(HaveKey("mcpv2-wiki-f1"))
 	})
 
 	It("wakes the reconciler once, at the end of the settle of a pass that wrote key files (#249)", func() {
@@ -429,7 +429,7 @@ var _ = Describe("MCP servers", func() {
 		in := mcpInput()
 		in.Allowances = allow
 		start := time.Now()
-		_, err := p.Begin(in).Settle(context.Background(), []string{"mcp-wiki-f1", "mcp-wiki-f2"}, nil, lk)
+		_, err := p.Begin(in).Settle(context.Background(), []string{"mcpv2-wiki-f1", "mcpv2-wiki-f2"}, nil, lk)
 		Expect(err).NotTo(HaveOccurred())
 		Consistently(woken, 50*time.Millisecond).ShouldNot(Receive(), "not before the settle ends")
 		Eventually(woken, time.Second).Should(Receive())
@@ -452,13 +452,13 @@ var _ = Describe("MCP servers", func() {
 		})
 		in := mcpInput()
 		in.Allowances = allow
-		_, err := p.Begin(in).Settle(context.Background(), []string{"mcp-wiki-f1"}, nil, lk)
+		_, err := p.Begin(in).Settle(context.Background(), []string{"mcpv2-wiki-f1"}, nil, lk)
 		Expect(err).NotTo(HaveOccurred())
 		p.Close()
 		Consistently(woken, 300*time.Millisecond).ShouldNot(Receive())
 
 		// A pass after Close schedules nothing either.
-		_, err = p.Begin(in).Settle(context.Background(), []string{"mcp-wiki-f2"}, nil, lk)
+		_, err = p.Begin(in).Settle(context.Background(), []string{"mcpv2-wiki-f2"}, nil, lk)
 		Expect(err).NotTo(HaveOccurred())
 		Consistently(woken, 300*time.Millisecond).ShouldNot(Receive())
 	})
@@ -491,8 +491,8 @@ var _ = Describe("MCP servers", func() {
 		Expect(apply(nil)).To(ConsistOf("wiki", "sick"), "every server is new to a fresh process")
 		Expect(apply(nil)).To(BeEmpty(), "an unchanged server waits for the ticker")
 		Expect(apply(func(in *gatewayplan.Input) {
-			in.MCP[0].File = "mcp-wiki-f2"
-			in.MCPFiles = map[string][]byte{"mcp-wiki-f2": []byte("koinon_test_not-a-real-token")}
+			in.MCP[0].File = "mcpv2-wiki-f2"
+			in.MCPFiles = map[string][]byte{"mcpv2-wiki-f2": []byte("koinon_test_not-a-real-token")}
 		})).To(ConsistOf("wiki"), "a changed credential")
 		Expect(apply(func(in *gatewayplan.Input) { in.MCP[0].URL = "https://wiki2.example.test/mcp" })).To(ConsistOf("wiki"), "a changed URL")
 
@@ -511,24 +511,24 @@ var _ = Describe("MCP servers", func() {
 		settle(d, nil, nil, lk).Applied(gatewayplan.ApplyResult{})
 
 		in := mcpInput()
-		in.MCP[0].File = "mcp-wiki-f2"
-		in.MCPFiles = map[string][]byte{"mcp-wiki-f2": []byte("koinon_test_not-a-real-token")}
+		in.MCP[0].File = "mcpv2-wiki-f2"
+		in.MCPFiles = map[string][]byte{"mcpv2-wiki-f2": []byte("koinon_test_not-a-real-token")}
 		in.Allowances = allow
 		d = p.Begin(in)
-		pl := settle(d, []string{"mcp-wiki-f2"}, nil, lk)
+		pl := settle(d, []string{"mcpv2-wiki-f2"}, nil, lk)
 		var cred string
 		for _, t := range pl.State.MCP {
 			if t.Name == "acme-wiki" {
 				cred = t.CredentialFile
 			}
 		}
-		Expect(cred).To(Equal(path.Join(keyDir, "mcp-wiki-f1")))
-		Expect(pl.Keep).To(And(HaveKey("mcp-wiki-f1"), HaveKey("mcp-wiki-f2")))
+		Expect(cred).To(Equal(path.Join(keyDir, "mcpv2-wiki-f1")))
+		Expect(pl.Keep).To(And(HaveKey("mcpv2-wiki-f1"), HaveKey("mcpv2-wiki-f2")))
 
 		// With no previous file the server is not served at all.
 		fresh := newPlanner(time.Minute)
 		d = fresh.Begin(in)
-		pl = settle(d, []string{"mcp-wiki-f2"}, nil, lk)
+		pl = settle(d, []string{"mcpv2-wiki-f2"}, nil, lk)
 		for _, t := range pl.State.MCP {
 			Expect(t.Name).NotTo(Equal("acme-wiki"))
 		}

@@ -10,8 +10,8 @@ package e2e_test
 // recipient key (envelope v2), allows the quickstart's agent to call it, and calls a tool through
 // koinon-mcp-gateway. restore-open calls the tool again on the restored install: koinon-gateway must open the
 // restored credential with the restored key, and the audit row of the call names that key. Then it stores a new
-// credential and requires envelope v2: a restore that leaves fewer koinon-gateway copies than the chart expects
-// keeps the format gate shut, and new credentials would stay in v1 with no other signal.
+// credential and requires envelope v2 at once: since ADR 0097 decision 12 slice 5 koinon-api writes no v1 and has
+// no format gate to wait for.
 //
 // Both specs open their own port-forwards: the restore replaces the koinon-api and koinon-mcp-gateway pods, so
 // run.sh's forward to koinon-api does not reach the restored install.
@@ -22,11 +22,11 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
+	connect "connectrpc.com/connect/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -102,10 +102,19 @@ func (e restoreEnv) createServer(ctx context.Context, name string) string {
 	if id := e.serverID(ctx, name); id != "" {
 		return id
 	}
-	created, err := e.c.McpServers.CreateServer(ctx, &mcpserverv1alpha1.CreateServerRequest{
-		OrgId: e.org, Name: name, Url: fakeMCPURL, CredentialHeader: "X-Api-Key", CredentialValue: fakeMCPKey, CaBundle: fakeMCPCA(),
-	})
-	Expect(err).NotTo(HaveOccurred())
+	// Since ADR 0097 decision 12 slice 5 koinon-api stores a credential only in v2: until the gateway recipient key Job has
+	// activated a key it refuses the write as unavailable, and stores nothing. Retry until a key is active.
+	var created *mcpserverv1alpha1.CreateServerResponse
+	Eventually(func(g Gomega) {
+		var err error
+		created, err = e.c.McpServers.CreateServer(ctx, &mcpserverv1alpha1.CreateServerRequest{
+			OrgId: e.org, Name: name, Url: fakeMCPURL, CredentialHeader: "X-Api-Key", CredentialValue: fakeMCPKey, CaBundle: fakeMCPCA(),
+		})
+		if connect.CodeOf(err) == connect.CodeUnavailable {
+			g.Expect(err).NotTo(HaveOccurred(), "no gateway recipient key is active yet")
+		}
+		Expect(err).NotTo(HaveOccurred())
+	}).WithContext(ctx).WithTimeout(racescale.D(5 * time.Minute)).WithPolling(10 * time.Second).Should(Succeed())
 	Expect(created.GetServer().GetHasCredential()).To(BeTrue())
 	return created.GetServer().GetId()
 }
@@ -219,19 +228,9 @@ var _ = Describe("the restore drill's MCP credential", Label("restore"), func() 
 		}).WithContext(ctx).WithTimeout(racescale.D(8 * time.Minute)).WithPolling(5 * time.Second).Should(Succeed())
 
 		By("the credential is sealed to the active gateway recipient key (envelope v2)")
-		// koinon-api writes v2 once the format gate has been open for its hold. A credential written before that is
-		// in v1: keys seal-mcp moves it, and refuses while the gate is shut.
-		var keyID string
-		Eventually(func(g Gomega) {
-			format, k := e.credentialEnvelope(ctx, g, id)
-			if format != "2" {
-				out, err := runKubectl(ctx, e.kubectl, "-n", "koinon", "exec", "deploy/koinon-api", "--", "koinon-api", "keys", "seal-mcp", "--yes")
-				g.Expect(err).NotTo(HaveOccurred(), "keys seal-mcp: %s", out)
-				format, k = e.credentialEnvelope(ctx, g, id)
-			}
-			g.Expect(format).To(Equal("2"), "the credential of %s is not sealed to a gateway key", restoreServer)
-			keyID = k
-		}).WithContext(ctx).WithTimeout(racescale.D(6 * time.Minute)).WithPolling(15 * time.Second).Should(Succeed())
+		// koinon-api writes only v2 (slice 5): no format gate, no v1 fallback, no seal-mcp step.
+		format, keyID := e.credentialEnvelope(ctx, Default, id)
+		Expect(format).To(Equal("2"), "the credential of %s is not sealed to a gateway key", restoreServer)
 		Eventually(func(g Gomega) {
 			g.Expect(psqlPrimary(ctx, g, e.kubectl, "SELECT state FROM gateway_recipient_keys WHERE key_id = '"+keyID+"'")).
 				To(Equal([]string{"active"}), "the credential names the active gateway key")
@@ -278,28 +277,12 @@ var _ = Describe("the restore drill's MCP credential", Label("restore"), func() 
 		e.callRestoreTool(ctx, e.drillAgent(ctx), "restore-drill-after-restore", keyID)
 
 		By("a credential stored after the restore is sealed to the gateway key (envelope v2)")
-		// The format gate opens only when every expected copy of koinon-api, the reconciler and koinon-gateway
-		// reports v2, and then after its hold. A restore that leaves fewer copies than the chart expects keeps it
-		// shut, and this credential stays in v1. Each write while the gate holds is v1, so write again until v2.
+		// The restored database holds the active key, so the write is v2 at once: there is no format gate to wait for.
 		after := e.createServer(ctx, restoreAfterServer)
 		DeferCleanup(func(ctx context.Context) {
 			_, _ = e.c.McpServers.DeleteServer(ctx, &mcpserverv1alpha1.DeleteServerRequest{OrgId: e.org, ServerId: after})
 		})
-		Eventually(func(g Gomega) {
-			format, _ := e.credentialEnvelope(ctx, g, after)
-			if format != "2" {
-				value := fakeMCPKey
-				_, err := e.c.McpServers.UpdateServer(ctx, &mcpserverv1alpha1.UpdateServerRequest{OrgId: e.org, ServerId: after, CredentialValue: &value})
-				g.Expect(err).NotTo(HaveOccurred())
-				format, _ = e.credentialEnvelope(ctx, g, after)
-			}
-			g.Expect(format).To(Equal("2"), "a credential written after the restore is not in v2: is the format gate shut (fewer copies than the chart expects)?")
-		}).WithContext(ctx).WithTimeout(racescale.D(6 * time.Minute)).WithPolling(15 * time.Second).Should(Succeed())
+		format, _ := e.credentialEnvelope(ctx, Default, after)
+		Expect(format).To(Equal("2"), "a credential written after the restore is not in v2")
 	})
 })
-
-// runKubectl runs kubectl and returns its combined output.
-func runKubectl(ctx context.Context, kubectl string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, kubectl, args...).CombinedOutput()
-	return string(out), err
-}

@@ -375,9 +375,9 @@ replaces it, for an issuer that a different CA signs (an issuer outside the clus
 {{- end }}
 
 {{/*
-The Secret that holds the MCP credential files and CA bundles the reconciler opens (mcp-<id>-<hash>,
-mcpca-<id>-<hash>). It is separate from the provider keys Secret, so koinon-gateway mounts no LLM key
-(ADR 0097 decision 5).
+The Secret that holds the MCP credential files and CA bundles the reconciler copies (mcpv2-<org>-<id>-<hash>, sealed
+to the gateway key; mcpca-<id>-<hash>). It is separate from the provider keys Secret, so koinon-gateway mounts no LLM
+key (ADR 0097 decisions 5 and 12).
 */}}
 {{- define "koinon.gatewayMCPKeysName" -}}
 {{- include "koinon.componentName" (list . "gateway-mcp-keys") }}
@@ -458,11 +458,6 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 # The live check of an agent's MCP tools uses the same gateway.
 - name: KOINON_GATEWAY_MCP_CHECK_URL
   value: {{ include "koinon.gatewayMCPURL" . | quote }}
-# koinon-api seals a stored MCP credential to the gateway's public key once a key is active (ADR 0097 decision
-# 12, ADR 0132). Sealing starts only when this many pods of every component report that they read the sealed
-# format (ADR 0097 decision 12.5 step 1, internal/formatgate).
-- name: KOINON_COMPAT_EXPECT
-  value: {{ printf "api=%d,reconciler=%d,gateway=%d" (int .Values.api.replicas) (int .Values.reconciler.replicas) (int .Values.gateway.mcp.koinon.replicas) | quote }}
 # The provider echo check (rc.6) sends one request through the gateway's model listener.
 - name: KOINON_GATEWAY_URL
   value: {{ include "koinon.modelGatewayURL" . | quote }}

@@ -36,6 +36,7 @@ import (
 	"github.com/stateracloud/koinon/internal/declarative"
 	"github.com/stateracloud/koinon/internal/installbinding"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/outward"
 	"github.com/stateracloud/koinon/internal/restorehold"
@@ -62,7 +63,7 @@ var _ = Describe("Importer", func() {
 	BeforeEach(func(ctx SpecContext) {
 		kube = fake.NewClientset()
 		svc = catalog.New(pool, ring, nil)
-		mcp = mcpservers.New(pool, ring, nil)
+		mcp = mcpservers.New(pool, nil).WithRecipient(mcpserverstest.NewRecipient(ctx, pool))
 		logs.Reset()
 		imp = &declarative.Importer{
 			Client: kube, Namespace: ns, Pool: pool, Catalog: svc, MCP: mcp, Sealer: ring,
@@ -223,7 +224,7 @@ var _ = Describe("Importer", func() {
 	})
 
 	It("skips an mcp-server Secret while the install is held, and still applies the rest of the pass", func(ctx SpecContext) {
-		imp.MCP = mcpservers.New(pool, ring, nil).WithRestoreHold(restorehold.NewGuard(true))
+		imp.MCP = mcpservers.New(pool, nil).WithRecipient(mcpserverstest.NewRecipient(ctx, pool)).WithRestoreHold(restorehold.NewGuard(true))
 		put(ctx, "tracker", declarative.TypeMCPServer, slug, map[string]string{"name": "tracker", "url": "https://mcp.example.com/mcp"})
 		put(ctx, "prov", declarative.TypeModelProvider, slug, provider("prov"))
 		Expect(imp.Sync(ctx)).To(Succeed())
@@ -517,6 +518,39 @@ var _ = Describe("Importer", func() {
 			}
 		}
 		Expect(msg).To(ContainSubstring("key-encryption keys"))
+	})
+
+	// Since ADR 0097 decision 12 slice 5 koinon-api stores an MCP credential only sealed to the gateway recipient key.
+	// With no active key the MCP Secret is reported and retried; the pass goes on with the other Secrets.
+	It("reports an mcp-server Secret with a credential while no gateway recipient key is active, applies the others, and takes it once a key is", func(ctx SpecContext) {
+		imp.MCP = mcpservers.New(pool, nil)
+		put(ctx, "tracker", declarative.TypeMCPServer, slug, map[string]string{
+			"name": "tracker", "url": "https://mcp.example.com/mcp", "credentialScheme": "Bearer", "credential": "not-a-real-token",
+		})
+		put(ctx, "with-key", declarative.TypeModelProvider, slug, provider("with-key"))
+		Expect(imp.Sync(ctx)).To(Succeed())
+		list, err := svc.ListProviders(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(HaveLen(1), "the provider Secret is applied in the same pass")
+		servers, err := mcp.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(servers).To(BeEmpty())
+		var msg string
+		for _, e := range events(ctx) {
+			if e.Reason == declarative.ReasonInvalid && e.InvolvedObject.Name == "tracker" {
+				msg += e.Message
+			}
+		}
+		Expect(msg).To(ContainSubstring("gateway recipient key"))
+		Expect(msg).NotTo(ContainSubstring("not-a-real-token"))
+
+		By("the next pass with an active key takes the Secret as it is")
+		imp.MCP = mcp
+		Expect(imp.Sync(ctx)).To(Succeed())
+		servers, err = mcp.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(servers).To(HaveLen(1))
+		Expect(servers[0]).To(HaveField("HasCredential", true))
 	})
 
 	It("ignores a Secret for an unknown org", func(ctx SpecContext) {

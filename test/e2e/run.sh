@@ -384,7 +384,7 @@ go)
   # driver <label filter> <junit file> <json file> <log file> <go test timeout>: one pass of the Ginkgo driver.
   # Worst cases (the job limit in e2e-kind.yml is 75 minutes on the schedule and on stories=true): set-up and image
   # builds about 10, quickstart pass 30, stories pass 15, backup and restore 5 (with
-  # its restore specs; the format gate's hold after the restore is about 3 of it), tear-down 5: 73 minutes. The stories pass measured about 4 minutes on kind (limit 15, about 3 times). Keep the sum below that limit when you change one of them.
+  # its restore specs), tear-down 5: 73 minutes. The stories pass measured about 4 minutes on kind (limit 15, about 3 times). Keep the sum below that limit when you change one of them.
   # The BACKUP_RESTORE step is the home restore drill (an idle
   # stop, an archive and two restores, about 15 minutes; spec limit 30, go test 35), which needs the 75-minute job limit too.
   driver() {

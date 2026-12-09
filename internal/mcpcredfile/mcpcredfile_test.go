@@ -36,13 +36,20 @@ func TestSealedNameRoundTrips(t *testing.T) {
 	}
 }
 
-func TestPlainNameIsNotSealed(t *testing.T) {
-	name := mcpcredfile.PlainName(uuid(t, server), []byte("envelope"))
-	if !strings.HasPrefix(name, "mcp-"+server+"-") || mcpcredfile.IsSealed(name) {
-		t.Fatalf("name = %q", name)
+// The plaintext file name of an earlier release ("mcp-<server ID>-<8 hex>") is never read as sealed, and the
+// reconciler can tell it apart to remove it. The sealed and CA bundle names are not legacy files.
+func TestLegacyPlainName(t *testing.T) {
+	legacy := "mcp-" + server + "-0a1b2c3d"
+	if !mcpcredfile.IsLegacyPlain(legacy) || mcpcredfile.IsSealed(legacy) {
+		t.Fatalf("%q: legacy %v, sealed %v", legacy, mcpcredfile.IsLegacyPlain(legacy), mcpcredfile.IsSealed(legacy))
 	}
-	if _, _, ok := mcpcredfile.ParseSealed(name); ok {
+	if _, _, ok := mcpcredfile.ParseSealed(legacy); ok {
 		t.Fatal("a plaintext name parsed as sealed")
+	}
+	for _, name := range []string{mcpcredfile.SealedName(uuid(t, org), uuid(t, server), []byte("e")), "mcpca-" + server + "-0a1b2c3d", "mcpv2-x"} {
+		if mcpcredfile.IsLegacyPlain(name) {
+			t.Errorf("%q is not a legacy plaintext file", name)
+		}
 	}
 }
 

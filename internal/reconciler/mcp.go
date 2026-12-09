@@ -19,15 +19,15 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpcredfile"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/reconciler/gatewayplan"
-	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
 // Remote MCP servers (plan item MC1, ADR 0057). Each enabled server of an org becomes a gateway
 // target "<org slug>-<server>", visible to that org's keys only. A server's credential reaches the
-// gateway as a file in the same Secret as the provider keys, named
-// "mcp-<server ID>-<first 8 hex of the SHA-256 of the credential's envelope>", with the same
-// settle logic: the target is not served until kubelet has propagated the file, and a changed
-// credential keeps the previous file in use meanwhile.
+// gateway as a file in the MCP credentials Secret, named
+// "mcpv2-<org ID>-<server ID>-<first 8 hex of the SHA-256 of the envelope>" (mcpcredfile.SealedName). The file
+// holds the stored envelope v2 as it is: the reconciler copies ciphertext and never opens it, and only
+// koinon-gateway holds the key (ADR 0097 decision 12). The settle logic is the provider keys': the target is not
+// served until kubelet has propagated the file, and a changed credential keeps the previous file in use meanwhile.
 //
 // Agents get the tools of the servers they are allowed (agent_mcp_servers), by tier: tools in the
 // auto tier on the server's own target; tools in the ask tier on a second target,
@@ -53,7 +53,7 @@ type notServedMCP struct {
 }
 
 // loadMCP reads every org's enabled servers and their tools. A server that cannot be served (its URL
-// breaks the policy, its credential cannot be opened, its credential header or prefix holds a '$'
+// breaks the policy, its credential is not a sealed v2 envelope, its credential header or prefix holds a '$'
 // (#668), its target name clashes with another org's) is left out and reported, so one broken entry
 // does not stop the others. A database error aborts the pass.
 func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconcileRow) (servedMCP, []error, error) {
@@ -106,26 +106,15 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 					refuse(org.Slug, row.Name, row.ID, "%w", err)
 					continue
 				}
-				format, err := secretstore.EnvelopeFormat(row.Credential)
-				switch {
-				case err == nil && format == secretstore.FormatV2:
-					// Ciphertext (ADR 0097 decision 12): the reconciler copies the stored bytes and never opens
-					// them. Only the gateway holds the key. The check below reads the envelope's fields and no key.
-					if _, err := mcpservers.ParseSealedCredential(row.Credential); err != nil {
-						refuse(org.Slug, row.Name, row.ID, "%w", err)
-						continue
-					}
-					credential = row.Credential
-					s.File = mcpcredfile.SealedName(org.ID, row.ID, row.Credential)
-				default:
-					cred, err := mcpservers.OpenCredential(r.cfg.Keys, org.ID, row.ID, row.Credential)
-					if err != nil {
-						refuse(org.Slug, row.Name, row.ID, "its credential cannot be opened: %w", err)
-						continue
-					}
-					credential = []byte(cred)
-					s.File = mcpcredfile.PlainName(row.ID, row.Credential)
+				// Ciphertext only (ADR 0097 decision 12): the reconciler copies the stored bytes and never opens them.
+				// Only the gateway holds the key. The check reads the envelope's fields and no key. A v1 value (from
+				// before the move of 12.5) is refused with the command that moves it; nothing here can open it.
+				if _, err := mcpservers.ParseSealedCredential(row.Credential); err != nil {
+					refuse(org.Slug, row.Name, row.ID, "%w", err)
+					continue
 				}
+				credential = row.Credential
+				s.File = mcpcredfile.SealedName(org.ID, row.ID, row.Credential)
 				s.CredentialHeader, s.CredentialPrefix = row.CredentialHeader.String, row.CredentialPrefix
 			}
 			if row.CaBundle != "" || row.InsecureSkipVerify {
@@ -171,6 +160,51 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 		return out, errs, errors.New("reconciler: MCP servers have credentials but no key store is configured")
 	}
 	return out, errs, nil
+}
+
+// legacySeen is what the Puts of one pass read of each key store (slotProviders, slotMCP): whether a Put read
+// the store, and whether it then held a plaintext MCP credential file of an earlier release.
+type legacySeen struct {
+	read, legacy [2]bool
+}
+
+// note records the names a Put of the store in slot found there.
+func (s *legacySeen) note(slot int, present map[string]bool) {
+	s.read[slot] = true
+	for name := range present {
+		if mcpcredfile.IsLegacyPlain(name) {
+			s.legacy[slot] = true
+			return
+		}
+	}
+}
+
+// dropLegacyPlain removes the plaintext MCP credential files ("mcp-...") that a release before ADR 0097
+// decision 12 slice 5 wrote (12.5 step 3). This release never writes or names one, and the caller runs it only
+// once every live gateway copy acked the pass's revision, so no copy uses one. So they go even in a pass with
+// errors, which holds the ordinary prune back: a refused server elsewhere must not keep a plaintext
+// credential in a Secret, and so in etcd. The provider keys Secret is cleaned too: releases before #278 S4b
+// put the MCP files there.
+//
+// It runs in every acked pass, as a file can come back after a sweep (an old leader's Put still in flight).
+// It adds no read where the pass's Put already read the store: there it drops only when that Put found a
+// plaintext file. A store that no Put of the pass read is read here.
+func (r *Reconciler) dropLegacyPlain(ctx context.Context, seen legacySeen) error {
+	var errs []error
+	for slot, st := range [2]ProviderKeyStore{slotProviders: r.cfg.ProviderKeys, slotMCP: r.cfg.MCPKeys} {
+		if st == nil || (seen.read[slot] && !seen.legacy[slot]) {
+			continue
+		}
+		n, err := st.Drop(ctx, mcpcredfile.IsLegacyPlain)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reconciler: remove the plaintext MCP credential files of an earlier release: %w", err))
+			continue
+		}
+		if n > 0 {
+			r.log.Info("removed the plaintext MCP credential files of an earlier release", "files", n)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // recordMCPNotServed writes the reason of every server left out of the pass to its health (#1594). A failed write is

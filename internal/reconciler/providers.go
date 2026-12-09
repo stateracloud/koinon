@@ -45,6 +45,9 @@ type ProviderKeyStore interface {
 	Put(ctx context.Context, files map[string][]byte) (written []string, present map[string]bool, err error)
 	// Prune removes every entry not in keep.
 	Prune(ctx context.Context, keep map[string]bool) error
+	// Drop removes every entry whose name drop reports, and returns how many it removed. A store that does
+	// not exist yet holds nothing: Drop creates nothing.
+	Drop(ctx context.Context, drop func(name string) bool) (int, error)
 }
 
 // KubeProviderKeys keeps the files in one Secret of Koinon's namespace, created by the chart.
@@ -121,6 +124,32 @@ func (k KubeProviderKeys) Prune(ctx context.Context, keep map[string]bool) error
 		}
 		return changed
 	})
+}
+
+// Drop implements ProviderKeyStore.
+func (k KubeProviderKeys) Drop(ctx context.Context, drop func(name string) bool) (int, error) {
+	secrets := k.Client.CoreV1().Secrets(k.Namespace)
+	cur, err := secrets.Get(ctx, k.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("get secret %s/%s: %w", k.Namespace, k.Name, err)
+	}
+	n := 0
+	for name := range cur.Data {
+		if drop(name) {
+			delete(cur.Data, name)
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	if _, err := secrets.Update(ctx, cur, metav1.UpdateOptions{FieldManager: ManagedByValue}); err != nil {
+		return 0, fmt.Errorf("update secret %s/%s: %w", k.Namespace, k.Name, err)
+	}
+	return n, nil
 }
 
 // servedProviders is what a pass renders for providers: the gateway providers and the key
@@ -226,9 +255,16 @@ func (r *Reconciler) loadProviders(ctx context.Context, orgs []store.ListOrgsToR
 	return out, errs, nil
 }
 
-// keyFilePart is the key files of one store in a pass.
+// The key stores of a pass, by slot: the provider keys store and the MCP credentials store.
+const (
+	slotProviders = iota
+	slotMCP
+)
+
+// keyFilePart is the key files of one store in a pass. slot names the store.
 type keyFilePart struct {
 	what  string
+	slot  int
 	store ProviderKeyStore
 	files map[string][]byte
 }
@@ -241,7 +277,7 @@ func (r *Reconciler) splitKeyFiles(files map[string][]byte) []keyFilePart {
 		return nil
 	}
 	if r.cfg.MCPKeys == nil {
-		return []keyFilePart{{what: "provider keys", store: r.cfg.ProviderKeys, files: files}}
+		return []keyFilePart{{what: "provider keys", slot: slotProviders, store: r.cfg.ProviderKeys, files: files}}
 	}
 	providers, mcp := map[string][]byte{}, map[string][]byte{}
 	for name, v := range files {
@@ -253,10 +289,10 @@ func (r *Reconciler) splitKeyFiles(files map[string][]byte) []keyFilePart {
 	}
 	var out []keyFilePart
 	if len(providers) > 0 {
-		out = append(out, keyFilePart{what: "provider keys", store: r.cfg.ProviderKeys, files: providers})
+		out = append(out, keyFilePart{what: "provider keys", slot: slotProviders, store: r.cfg.ProviderKeys, files: providers})
 	}
 	if len(mcp) > 0 {
-		out = append(out, keyFilePart{what: "MCP credentials", store: r.cfg.MCPKeys, files: mcp})
+		out = append(out, keyFilePart{what: "MCP credentials", slot: slotMCP, store: r.cfg.MCPKeys, files: mcp})
 	}
 	return out
 }

@@ -8,7 +8,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06)
+- Status: Accepted (2026-11-06); amended 2026-12-08 (below)
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
@@ -804,6 +804,8 @@ The rule in item 2 holds either way.
 
 ### 12. MCP credentials sealed to a gateway key (amendment 2026-11-19, #1151)
 
+_(Changed: decision 12 is done for the static MCP credentials (#1151 slice 5); koinon-api writes no v1, the format gate and `--to-v1` are removed, and the upgrade preflight is on by default – see the amendment below.)_
+
 Maintainer decision 2026-11-19. Part of step 2 (decision 5, placement). This decision is design only:
 the code comes in the slices below. ADR 0091 needs no change: the leak guard does not touch stored
 credentials.
@@ -1491,6 +1493,85 @@ Checked 2026-11-06 in the research reports (Links), from source and docs; nothin
 - Not verified: Kata `vm` tier access to a host socket; the SPIFFE CSI driver's maturity; Coder AI
   Bridge's budget enforcement; hosted products' internal routing (inferred from
   their docs); Agent Substrate's default data plane.
+
+## Amendment 2026-12-08: decision 12 is done, the MCP credential contract (#1151 slice 5)
+
+#1151 slice 5. It changes decision 12 (the marker there points here). The maintainer decided on 2026-12-08 to delete
+the format gate (below).
+
+Slice 5 of decision 12 shipped while the patch-line marker is `none` (ADR 0085, ADR 0099), so the expand-only
+fallback of the 12.5 patch-line rules does not apply. Decision 12 is done for the static MCP credentials. Slice 6
+(provider keys and MCP sign-in tokens) stays a follow-up issue, not in #1151.
+
+**What is removed.**
+
+- **The reconciler's open path.** `mcpservers.OpenCredential` is deleted. The reconciler reads the envelope
+  header of each stored credential and copies a v2 envelope as it is into an `mcpv2-` file. No code path in the
+  reconciler opens an MCP credential, and it holds no gateway recipient key, so it cannot open a v2 value (12.7
+  spec 2). It still holds the KEK ring for the other stored secrets; that ring could open a v1 MCP binding if code
+  asked it to, and no reconciler code does.
+- **The plaintext files.** Nothing writes or reads `mcp-<server ID>-<8 hex>`. The reconciler removes such a
+  file of an earlier release from the provider keys Secret and from the MCP credentials Secret. It does this
+  in each pass after every gateway copy acked the revision, also in a pass that refuses a server. The prune of
+  the other stale files waits for a pass with no error, so a file left to that prune could stay in etcd for as
+  long as one server is refused.
+- **The legacy gateway reader.** koinon-gateway opens only `mcpv2-` files. It refuses a file of any other name
+  (reason `format`, nothing goes upstream), and a v1 envelope under an `mcpv2-` name with an error that names
+  `koinon-api keys seal-mcp`.
+- **The driver gate of 12.5 step 0** went with the previous gateway driver (ADR 0132).
+
+**What changes in 12.4 and 12.5** (this replaces those sentences; the text of decision 12 stays as it was decided):
+
+- **koinon-api writes no v1.** 12.4 says "with no `active` row it seals v1, as today". Since slice 5 no
+  component serves v1, so a v1 write would store a credential that nothing can use. With no active key,
+  koinon-api refuses a write that carries a credential as unavailable (Connect `Unavailable`, REST 503) and
+  stores nothing. A server with no credential needs no key. `gateway.mcp.koinon.recipientKey.enabled=false` stays
+  a valid chart value, with no warning and no schema refusal: with it no key is ever active, so no credential can
+  be stored, and the error of each such save says why and names the switch.
+- **The format gate is deleted.** 12.5 step 1 makes the v2 write wait for the format gate, and the gate kept v1
+  while a pod could not read v2. A release that has `gateway_recipient_keys` also has the v2 reader (slice 3),
+  so its pods read what this release writes. A release candidate from before the table has no v2 reader: during
+  the rollout from it, its pods cannot open a v2 credential and fail closed (they serve no such server) until
+  they are replaced. A minor upgrade is stop, migrate, start (ADR 0085 decision 5, ADR 0099). With no v1
+  fallback, the 2-minute hold would also refuse every save after each start of koinon-api. The gate had no
+  other format, so `internal/formatgate` is deleted with it: `Gate`, `ParseExpect`, `ErrNotReady`,
+  `DefaultHold` and the hold, `GatedKey`, the reporters, `--compat-expect` and `KOINON_COMPAT_EXPECT`. The
+  components no longer write `component_reports`, and the migration `drop_component_reports` drops the table
+  (migration 00102) with its grants (maintainer decision). Nothing reads or writes it, and an upgrade to this
+  release is a stop, migrate, start (ADR 0085 decision 5), so no pod of an earlier release writes it while the
+  migration runs. A release from before the drop still writes the table, so the migration sets
+  `min_reader_version` to its own version (ADR 0085 decision 8): the pods of such a release stay not Ready on
+  the new schema. A later format change that needs a gate designs one again; git history keeps this one.
+- **No `--to-v1`.** 12.5 step 2 keeps a reverse move for a rollback. No component serves v1, so a value moved
+  back could not be served. The flag and its engine are removed. A rollback to a release before slice 3 is
+  not supported once a v2 value exists.
+- **The preflight is strict, with a required stop.** `koinon-api migrate` refuses while a v1 MCP credential
+  remains (`--require-mcp-v2` defaults to true; the chart's migration Job passes no flag, and the chart has no
+  value to turn it off). It refuses whether or not a gateway recipient key is active, and whatever the schema
+  has, and it applies no migration. The maintainer decided this rule (#1151). The message names the required
+  stop:
+  - Upgrade to `v0.1.0-rc.41` first. Any release from `v0.1.0-rc.30` to `v0.1.0-rc.41` also works: each still
+    reads v1, has `gateway_recipient_keys` and `keys seal-mcp`, prints the v1 count in `keys verify`, and its
+    chart activates a gateway recipient key with the default values. (`v0.1.0-rc.28` and `rc.29` have the command,
+    but their chart activates no key by default.)
+  - With `gateway.mcp.koinon.recipientKey.enabled=true`, wait until a key is active. With the switch off no key is
+    ever active, so `keys seal-mcp` cannot run and the upgrade stays blocked while a v1 credential remains.
+  - Run `koinon-api keys seal-mcp`, check that `koinon-api keys verify` shows 0 in v1, then upgrade.
+  An upgrade from `v0.1.0-rc.27` or earlier straight to this release is not supported: those releases have
+  neither `gateway_recipient_keys` nor `keys seal-mcp`. That includes the retry of such a migration that failed
+  partway. After the upgrade the operator runs `koinon-api keys verify` again: during the rollout a koinon-api
+  pod of the earlier release can still store a v1 credential after the preflight passed. `keys seal-mcp` of this
+  release still moves it. `--require-mcp-v2=false`, on a migration run by hand, migrates anyway: each such server
+  then stays unserved, and its health reason names `koinon-api keys seal-mcp`.
+
+**What stays.** `keys seal-mcp` keeps exactly the move from v1 to v2 (open with the KEK, seal to the active key,
+compare-and-swap). The KEK commands still count and rewrap a v1 MCP credential until it moves. The trace router
+still opens a v1 MCP value with the KEK to scrub it; after the move none is left.
+
+**Follow-up.** ADR 0123 (Proposed) gives each remote agent of the built-in `a2a` target a credential file. The
+gateway reads no plaintext credential file, so that file must be sealed to the gateway key when it is built.
+
+The Secrets each component can read are in [`docs/dev/secret-read-set.md`](../dev/secret-read-set.md) (#1442).
 
 ## Links
 
