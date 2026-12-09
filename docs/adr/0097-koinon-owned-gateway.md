@@ -10,7 +10,9 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 
 - Status: Accepted (2026-11-06); amended 2026-12-08 (below)
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
-  the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
+  the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
+  decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
+  the gateway role gets a narrow UPDATE grant on that table for refresh and one store function)
 - Date: 2026-11-06
 - Area: models-spend
 - Tags: gateway, mcp, models, spend-ledger, leak-guard
@@ -327,6 +329,8 @@ does today, no more (model path at parity, below).
     koinon-api may encrypt (seal) new ones, for example after an OAuth callback lands on the public
     API, but never decrypts them. How the gateway gets its decrypt key, and what that means for each
     KEK backend, is decision 12 (it replaces the earlier text "comes from OpenBao").
+    _(Changed by 0096: for MCP sign-in tokens the gateway itself redeems the code and seals the tokens, so
+    koinon-api never holds one; see the ADR 0096 amendment of 2026-12-09, A6.)_
   - The leak guard and the passport check run inside the gateway as a library from the same image, so
     there is no network hop per call. koinon-api keeps writing policy to Postgres.
   - Today's facts this changes: koinon-api mounts the KEK (`charts/koinon/templates/deployments.yaml:123`)
@@ -818,6 +822,9 @@ the KEK, and its Role can `get`, `list` and `watch` every Secret in the namespac
 **Scope.** The static credential of an MCP server (`mcp_servers.credential`). Provider keys and MCP
 sign-in tokens (decision 5 names them) use the same mechanism later, in their own issue (slice 6). Their
 envelopes stay at v1 until then.
+_(Changed by 0096: MCP sign-in tokens are sealed to the gateway key from their first write and are never v1;
+they are built in the slices of the ADR 0096 amendment of 2026-12-09, not in slice 6. Provider keys stay in
+slice 6.)_
 
 #### 12.1 The scheme: HPKE, from the Go standard library
 
@@ -931,6 +938,13 @@ claims "koinon-api cannot decrypt" on the `local` backend.
   the value, seals it to the active key, and writes it with a compare-and-swap on the old bytes, so a
   write by koinon-api in between is not lost. (4) When no row names the old key (`keys verify`), the old key becomes `retired`, after a wait longer than the reload interval of koinon-api, and the key-admin identity deletes its wrapped private key. The trigger above is the last guard. Rotation
   re-seals; it never rewraps a DEK, because a DEK can be read only with the private key.
+  _(Changed by 0096: the re-seal role also gets SELECT and UPDATE of the token columns of the sign-in table and of
+  the client secret and registration access token columns of the client registration table; each of those tables
+  gets its own key-check trigger of the same kind as the one above, and `gateway_recipient_key_in_use` counts
+  their envelopes; the gateway's normal role gets SELECT on the sign-in table and UPDATE of its refresh columns,
+  EXECUTE on its store function, SELECT on the non-secret columns of the pending flow table, and SELECT on the
+  client registration table with INSERT and UPDATE of the DCR registrations it makes there; see the ADR 0096
+  amendment of 2026-12-09, A1 and A6.)_
 - The gateway holds every `active` and `retiring` private key, and picks the key by `recipient_key_id`.
   An unknown key ID fails closed (12.6).
 - **KEK rotation and gateway key rotation are independent.** A KEK rotation does not touch v2 values.
@@ -1131,6 +1145,15 @@ The gateway still has no KEK.
    refuses an upgrade while the count is above zero.
 8. Column grants: the gateway database role cannot read a column it does not need (the column grants of #278 are merged, and this spec keeps them), and cannot UPDATE any column; the re-seal role has SELECT on `org_id`, `id` and `credential` and UPDATE on `credential`, nothing else, which is what the compare-and-swap needs; the
    koinon-api role cannot INSERT or UPDATE `gateway_recipient_keys`.
+   _(Changed by 0096: one exception, the sign-in tables. The gateway role may SELECT the sign-in table and UPDATE
+   its refresh columns (the token envelopes, expiry, scopes, status, last refresh, last error, refresh version,
+   and the refresh lease holder and end time), EXECUTE the function that stores a redeemed sign-in, SELECT the
+   non-secret columns of the pending flow table (org, server, issuer, resource, redirect URI, scopes; not the PKCE
+   verifier), and SELECT the client registration table and INSERT and UPDATE the DCR registrations it makes;
+   nothing else. The re-seal role also has SELECT on `org_id`, `id` and the sealed columns, and UPDATE on the
+   sealed columns, of the sign-in table (the two token envelopes) and of the client registration table (the
+   client secret and the registration access token); nothing else. See the ADR 0096 amendment of 2026-12-09, A1
+   and A6.)_
 
 #### 12.8 Slices
 
@@ -1151,6 +1174,8 @@ twice the guess, go back to the maintainer).
 5. **Contract.** Remove the reconciler's open path, the plaintext files, the legacy gateway reader; docs
    and the GLOSSARY; mark this decision "done". Before the marker names v0.3.
 6. **Follow-up issue, not in #1151:** provider keys and MCP sign-in tokens on the same scheme.
+   _(Changed by 0096: MCP sign-in tokens are in the slices of the ADR 0096 amendment of 2026-12-09; this slice
+   keeps provider keys.)_
 
 ### 13. Tool lists are pinned to the approved hash (amendment 2026-11-19, #1132)
 
@@ -1502,6 +1527,8 @@ the format gate (below).
 Slice 5 of decision 12 shipped while the patch-line marker is `none` (ADR 0085, ADR 0099), so the expand-only
 fallback of the 12.5 patch-line rules does not apply. Decision 12 is done for the static MCP credentials. Slice 6
 (provider keys and MCP sign-in tokens) stays a follow-up issue, not in #1151.
+_(Changed by 0096: MCP sign-in tokens moved to the slices of the ADR 0096 amendment of 2026-12-09; slice 6 keeps
+provider keys.)_
 
 **What is removed.**
 
