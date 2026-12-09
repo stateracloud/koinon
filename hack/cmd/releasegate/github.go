@@ -216,6 +216,15 @@ func tsv(v any) string {
 	return raw(v)
 }
 
+// scalar is true for a value that @tsv can print: null, a string, a number or a boolean.
+func scalar(v any) bool {
+	switch v.(type) {
+	case []any, map[string]any:
+		return false
+	}
+	return true
+}
+
 // str is a member that must be a string; "" for null, missing or another type.
 func str(v any) string {
 	s, _ := v.(string)

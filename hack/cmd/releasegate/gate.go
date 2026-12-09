@@ -428,18 +428,25 @@ func (g *gate) queueCIHead() error {
 	if err != nil {
 		return failf("cannot list the merge_group ci runs")
 	}
+	// Every run is read before the first match decides: jq read them all, and a run that breaks the
+	// schema failed the call (fail closed).
+	found := false
 	for _, r := range runs {
 		concl, err1 := field(r, "conclusion")
 		tid, err2 := field(r, "head_commit", "tree_id")
 		if err1 != nil || err2 != nil {
 			return failf("cannot list the merge_group ci runs")
 		}
-		if concl == "success" && tid == tree {
-			head, _ := field(r, "head_sha")
-			id, _ := field(r, "id")
-			g.qciHead, g.qciRun = tsv(head), tsv(id)
-			break
+		if found || concl != "success" || tid != tree {
+			continue
 		}
+		head, err1 := field(r, "head_sha")
+		id, err2 := field(r, "id")
+		if err1 != nil || err2 != nil || !scalar(head) || !scalar(id) {
+			return failf("cannot list the merge_group ci runs") // @tsv fails on an array or object
+		}
+		g.qciHead, g.qciRun = tsv(head), tsv(id)
+		found = true
 	}
 	if g.qciHead == "" {
 		return nil
@@ -821,10 +828,16 @@ func (g *gate) quickstartConclusion() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if n, ok := tc.(json.Number); ok {
-			if f, err := n.Float64(); err == nil && f > total {
-				total = f
-			}
+		n, ok := alt(tc, json.Number("0")).(json.Number)
+		if !ok {
+			return "", fmt.Errorf("total_count is a %s, not a number", jqType(tc))
+		}
+		f, err := n.Float64()
+		if err != nil {
+			return "", err
+		}
+		if f > total {
+			total = f
 		}
 		runs, err := each(p, "workflow_runs", false)
 		if err != nil {
@@ -836,8 +849,15 @@ func (g *gate) quickstartConclusion() (string, error) {
 				return "", err
 			}
 			seen[interp(id)] = true
-			title, _ := field(r, "display_title")
-			if bisectT.MatchString(str(title)) {
+			title, err := field(r, "display_title")
+			if err != nil {
+				return "", err
+			}
+			t, ok := alt(title, "").(string)
+			if !ok {
+				return "", fmt.Errorf("display_title is a %s, not a string", jqType(title)) // jq's test() fails on it
+			}
+			if bisectT.MatchString(t) {
 				bisect[interp(id)] = true
 			}
 		}
@@ -882,10 +902,13 @@ func (g *gate) queueQuickstartRun() (string, int) {
 		if err1 != nil || err2 != nil {
 			return "", 2
 		}
-		id, head := tsv(idv), tsv(headv)
-		if id == "" {
-			continue
+		if _, ok := idv.(json.Number); !ok {
+			return "", 2 // a run with no numeric id breaks the schema: fail closed
 		}
+		if !scalar(headv) {
+			return "", 2
+		}
+		id, head := tsv(idv), tsv(headv)
 		n++
 		if n > g.queueRunLimit {
 			break

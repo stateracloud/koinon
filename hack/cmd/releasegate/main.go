@@ -73,6 +73,9 @@ type sigCause struct{ sig syscall.Signal }
 
 func (c sigCause) Error() string { return "stopped by " + c.sig.String() }
 
+// withStopSignals is a copy of withStopSignals in hack/cmd/gates/gotest.go (a main package cannot be
+// imported). Keep the two in step until a shared package takes them (#1690 or #1694).
+//
 // withStopSignals runs run as the one owner of a run: the first stop signal only cancels run's context;
 // run stops, cleans up and returns; then the process ends by that signal. SIGQUIT is ignored.
 func withStopSignals(run func(context.Context) int) int {
@@ -104,6 +107,10 @@ func withStopSignals(run func(context.Context) int) int {
 	return rc
 }
 
+// findRoot and moduleOf are copies of those in hack/cmd/gates/main.go, without the $PWD spelling of a
+// symlinked directory (the gate prints no path under the root). Keep them in step until a shared package
+// takes them (#1690 or #1694).
+//
 // findRoot is the nearest directory at or above the working directory whose go.mod declares the Koinon
 // module (the bash form used the directory above its own script).
 func findRoot() (string, error) {

@@ -55,6 +55,7 @@ if [[ -z ${RELEASE_GATE_FORM:-} ]]; then
 	exit "$rc"
 fi
 
+: "${RELEASE_GATE_BIN:?run without RELEASE_GATE_FORM}"
 gate=$here/release-gate.sh
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT

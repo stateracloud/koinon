@@ -106,3 +106,62 @@ var _ = Describe("releasegate gate as a process", func() {
 		Expect(stderr.String()).To(BeEmpty())
 	})
 })
+
+// Fail closed on answers that break GitHub's schema (#1693 review): where the jq filter of the bash
+// form failed (and so the gh call), the Go form fails too. Each table has a well-formed control.
+var _ = Describe("malformed API answers", func() {
+	const (
+		commit  = "gh api repos/o/r/git/commits/aaaa111"
+		ciRuns  = "gh api repos/o/r/actions/workflows/ci.yml/runs?event=merge_group&status=success&per_page=30"
+		qRuns   = "gh api --paginate repos/o/r/actions/runs?event=merge_group&head_sha=qh&per_page=100"
+		e2eRuns = "gh api --paginate repos/o/r/actions/workflows/e2e-kind.yml/runs?head_sha=aaaa111&per_page=100"
+		checks  = "gh api --paginate repos/o/r/commits/aaaa111/check-runs?per_page=100"
+		mgRuns  = "gh api repos/o/r/actions/workflows/e2e-kind.yml/runs?event=merge_group&status=success&per_page=30"
+		jobs    = "gh api repos/o/r/actions/runs/77/jobs?per_page=100"
+	)
+	gateFor := func(f fakeRun) *gate {
+		g, _, _ := newGate(f, gateEnv)
+		g.sha, g.repo, g.tag, g.queueRunLimit = "aaaa111", "o/r", "v1.2.3-rc.1", 30
+		return g
+	}
+
+	DescribeTable("queueCIHead reads every merge_group ci run before the first match decides",
+		func(runs string, wantErr bool) {
+			err := gateFor(fakeRun{commit: `{"tree":{"sha":"treeS"}}`, ciRuns: runs, qRuns: `{"workflow_runs":[{"id":900}]}`}).queueCIHead()
+			if wantErr {
+				Expect(err).To(MatchError("cannot list the merge_group ci runs"))
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+		},
+		Entry("well-formed", `{"workflow_runs":[{"conclusion":"success","head_sha":"qh","id":900,"head_commit":{"tree_id":"treeS"}},{"conclusion":"success","head_commit":null}]}`, false),
+		Entry("a later run whose head_commit is a string", `{"workflow_runs":[{"conclusion":"success","head_sha":"qh","id":900,"head_commit":{"tree_id":"treeS"}},{"conclusion":"success","head_commit":"x"}]}`, true),
+		Entry("the matching run's head_sha is an object", `{"workflow_runs":[{"conclusion":"success","head_sha":{"a":1},"id":900,"head_commit":{"tree_id":"treeS"}}]}`, true),
+	)
+
+	DescribeTable("quickstartConclusion fails on a total_count or display_title of the wrong type",
+		func(runs string, wantErr bool) {
+			_, err := gateFor(fakeRun{e2eRuns: runs, checks: `{"check_runs":[]}`}).quickstartConclusion()
+			if wantErr {
+				Expect(err).To(HaveOccurred())
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+		},
+		Entry("well-formed (null title, no total_count)", `{"workflow_runs":[{"id":1,"display_title":null}]}`, false),
+		Entry("a display_title that is a number", `{"total_count":1,"workflow_runs":[{"id":1,"display_title":5}]}`, true),
+		Entry("a total_count that is a string", `{"total_count":"1","workflow_runs":[{"id":1,"display_title":"e2e-kind"}]}`, true),
+	)
+
+	DescribeTable("queueQuickstartRun is 2 (an API error) for a run with no numeric id",
+		func(runs string, want int) {
+			_, rc := gateFor(fakeRun{
+				commit: `{"tree":{"sha":"treeS"}}`, mgRuns: runs,
+				jobs: `{"jobs":[{"id":2,"name":"quickstart","conclusion":"success"}]}`,
+			}).queueQuickstartRun()
+			Expect(rc).To(Equal(want))
+		},
+		Entry("well-formed", `{"workflow_runs":[{"id":77,"head_sha":"aaaa111"}]}`, 0),
+		Entry("an id that is null", `{"workflow_runs":[{"id":null,"head_sha":"aaaa111"},{"id":77,"head_sha":"aaaa111"}]}`, 2),
+	)
+})
