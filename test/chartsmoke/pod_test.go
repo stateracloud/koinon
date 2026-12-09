@@ -403,6 +403,37 @@ func (w *workload) ProbeStatus(ctx context.Context, pr *corev1.Probe, deadline t
 	return 0, fmt.Sprintf("%s did not answer within %s: %s", url, deadline, last)
 }
 
+// PostStatus sends one POST with a JSON body to path on the named container port, with the bearer key
+// when key is not empty, and returns the HTTP status and the body. It polls until the deadline while the
+// connection fails, and returns 0 and why not when nothing answers.
+func (w *workload) PostStatus(ctx context.Context, port, path, key, body string, deadline time.Duration) (int, string, string) {
+	n := w.portNumber(intOrName{name: port})
+	mapped, err := w.Ctr.MappedPort(ctx, fmt.Sprintf("%d/tcp", n))
+	if err != nil {
+		return 0, "", fmt.Sprintf("port %d is not published: %v", n, err)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%s%s", mapped.Port(), path)
+	httpClient := &http.Client{Timeout: 30 * time.Second}
+	last := "no answer yet"
+	stop := time.Now().Add(deadline)
+	for time.Now().Before(stop) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		resp, err := httpClient.Do(req)
+		if err == nil {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+			_ = resp.Body.Close()
+			return resp.StatusCode, string(b), ""
+		}
+		last = err.Error()
+		time.Sleep(250 * time.Millisecond)
+	}
+	return 0, "", fmt.Sprintf("%s did not answer within %s: %s", url, deadline, last)
+}
+
 // env resolves the container's environment. It returns the variables by name (for $(NAME) in
 // args) and the final list.
 func (r *runner) env(ctx context.Context, owner string, ps corev1.PodSpec, c corev1.Container) (map[string]string, map[string]string) {

@@ -30,10 +30,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
+	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/proberoute"
 	"github.com/stateracloud/koinon/internal/guestauth"
 	"github.com/stateracloud/koinon/internal/imagecacheca"
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // Deadlines from the brief: a Job finishes, and a Deployment's probes answer, within a minute.
@@ -215,6 +218,14 @@ func describeMode(name, valuesFile string) {
 						Expect(cl.Secret(ctx, name)).NotTo(BeNil(), name)
 						Expect(cl.Secret(ctx, name).Data).To(HaveKey("token"), name)
 					}
+				}
+				// With the egress listener: the platform probe key of the egress probe route (issue #1787), with
+				// the hash that koinon-gateway compares.
+				if generated["koinon-egress-probe-key"] {
+					s := cl.Secret(ctx, "koinon-egress-probe-key")
+					Expect(s).NotTo(BeNil())
+					Expect(string(s.Data["token"])).To(MatchRegexp(`^[0-9a-f]{64}$`))
+					Expect(string(s.Data["token.sha256"])).To(Equal(gateway.HashKey(string(s.Data["token"]))))
 				}
 				// With the substrate driver: the key that signs the guest API tokens (issue #1309), a hex
 				// Ed25519 seed under "key" that the reconciler and agentd read at start.
@@ -442,6 +453,25 @@ func describeMode(name, valuesFile string) {
 		It("starts koinon-api and answers its probes", func(ctx SpecContext) {
 			ready["koinon-api"] = startDeployment(ctx, rn, r, "koinon-api")
 			accounted = append(accounted, "koinon-api")
+			// With the egress listener, koinon-api reads the platform probe key at start (issue #1787): a missing
+			// or short key file stops it, so the start above proves the mount. It mounts the key only.
+			api := r.deployment("koinon-api").Spec.Template.Spec
+			env := map[string]string{}
+			for _, e := range api.Containers[0].Env {
+				env[e.Name] = e.Value
+			}
+			if u := env["KOINON_GATEWAY_EGRESS_PROBE_URL"]; u != "" {
+				Expect(u).To(HavePrefix("http://koinon-mcp-gateway."))
+				Expect(u).To(HaveSuffix(proberoute.Path))
+				Expect(env["KOINON_GATEWAY_EGRESS_PROBE_KEY_FILE"]).To(Equal("/etc/koinon/egress-probe/token"))
+				var items []corev1.KeyToPath
+				for _, v := range api.Volumes {
+					if v.Name == "egress-probe-key" && v.Secret != nil {
+						items = v.Secret.Items
+					}
+				}
+				Expect(items).To(ConsistOf(corev1.KeyToPath{Key: "token", Path: "token"}), "koinon-api mounts the probe key only, never its hash")
+			}
 			// The KEK Secret is created by the API on its first start (KOINON_KEK_CREATE).
 			Expect(cl.Secret(ctx, kekSecretName(r))).NotTo(BeNil(), "the key-encryption Secret exists")
 		}, SpecTimeout(3*time.Minute))
@@ -774,6 +804,33 @@ func describeMode(name, valuesFile string) {
 				// before any listener starts, and reads the issuer's keys on the first token. A bad CA stops the pod.
 				Eventually(func() string { return w.Logs(ctx) }).WithTimeout(time.Minute).
 					Should(ContainSubstring("egress routes loaded"), "the egress listener loaded its routes; logs:\n%s", w.Logs(ctx))
+			}
+			if i := slices.IndexFunc(c.Args, func(a string) bool { return strings.HasPrefix(a, "--egress-probe-key-hash-file=") }); i >= 0 {
+				// The egress probe route on the main listener (issue #1787): the pod mounts only the hash of the
+				// platform probe key, and the route refuses a request without the key.
+				Eventually(func() string { return w.Logs(ctx) }).WithTimeout(racescale.D(time.Minute)).
+					Should(ContainSubstring("egress probe route on the main listener"), "the gateway read the hash of the probe key; logs:\n%s", w.Logs(ctx))
+				secret := ""
+				for _, v := range ps.Volumes {
+					if v.Name == "egress-probe-key-hash" && v.Secret != nil {
+						secret = v.Secret.SecretName
+						Expect(v.Secret.Items).To(ConsistOf(corev1.KeyToPath{Key: "token.sha256", Path: "token.sha256"}), "the gateway mounts the hash only")
+					}
+				}
+				Expect(secret).NotTo(BeEmpty(), "the gateway mounts the probe key Secret")
+				const probe = `{"host":"koinon-test.invalid"}`
+				st, body, why := w.PostStatus(ctx, "mcp", proberoute.Path, "", probe, 10*time.Second)
+				Expect(why).To(BeEmpty(), "the probe route did not answer; logs:\n%s", w.Logs(ctx))
+				Expect(st).To(Equal(http.StatusUnauthorized), "no key, no probe: %s", body)
+				key := string(cl.Secret(ctx, secret).Data["token"])
+				Expect(key).NotTo(BeEmpty())
+				st, body, why = w.PostStatus(ctx, "mcp", proberoute.Path, key, probe, 10*time.Second)
+				Expect(why).To(BeEmpty(), "the probe route did not answer; logs:\n%s", w.Logs(ctx))
+				if slices.Contains(c.Args, "--restore-hold") {
+					Expect(st).To(Equal(http.StatusServiceUnavailable), "a held gateway runs no probe: %s", body)
+				} else {
+					Expect(st).To(Equal(http.StatusOK), "the key from the Secret matches the hash that the pod holds: %s", body)
+				}
 			}
 			Expect(c.ReadinessProbe).NotTo(BeNil())
 			status, why := w.ProbeStatus(ctx, c.ReadinessProbe, 10*time.Second)
