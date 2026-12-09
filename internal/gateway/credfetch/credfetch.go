@@ -7,10 +7,13 @@
 // other credential and reports the fault list in its acknowledgement (gateway.FaultSource). A transient fault
 // is fetched again until it clears. Nothing here logs or returns an envelope or a value.
 //
-// Two sets of credentials count: the ones that the newest State names (Sync) and the ones of the revision that
-// the copy applied (Activate). The store keeps the envelopes of both, so the routes of the applied revision
-// keep their envelopes while the next revision is fetched (a rotation never makes them 503). The fault list
-// describes the applied revision alone, because the State client sends it with that revision's ack.
+// Three sets of credentials count: the ones that the newest State names (Sync), the ones of the revision whose
+// MCP half the copy applied (Activate), and the ones of the revision whose egress routes the copy serves (Serve).
+// The store keeps the envelopes of all three, so the routes that the copy serves keep their envelopes while the
+// next revision is fetched (a rotation never makes them 503), also when the MCP half of their revision failed.
+// The fault list describes the revision of Activate alone, because the State client sends it with that
+// revision's ack. An envelope goes only when a later Activate or Serve no longer names it, and the State client
+// calls both after the copy installed the newer revision: egress.Gateway relies on this order.
 //
 // This is the model of Envoy SDS and Istio: the proxy asks for a secret by name and version, and a secret that
 // cannot be loaded is reported for that secret alone.
@@ -74,10 +77,12 @@ type Store struct {
 	waiting atomic.Int32
 
 	mu sync.RWMutex
-	// want is what the newest Sync named, sorted; active is what the applied revision names (Activate).
+	// want is what the newest Sync named, sorted; active is what the applied revision names (Activate); served
+	// is what the egress routes that the copy serves name (Serve).
 	want   []gateway.SealedRef
 	wanted map[gateway.SealedRef]bool
 	active map[gateway.SealedRef]bool
+	served map[gateway.SealedRef]bool
 	envs   map[gateway.SealedRef][]byte
 	faults map[gateway.SealedRef]gateway.FaultReason
 }
@@ -96,7 +101,7 @@ func New(cfg Config) *Store {
 	}
 	return &Store{
 		cfg: cfg, log: log, wanted: map[gateway.SealedRef]bool{}, active: map[gateway.SealedRef]bool{},
-		envs: map[gateway.SealedRef][]byte{}, faults: map[gateway.SealedRef]gateway.FaultReason{},
+		served: map[gateway.SealedRef]bool{}, envs: map[gateway.SealedRef][]byte{}, faults: map[gateway.SealedRef]gateway.FaultReason{},
 	}
 }
 
@@ -137,8 +142,9 @@ func (s *Store) visibleFaults() map[gateway.SealedRef]gateway.FaultReason {
 	return out
 }
 
-// kept reports whether the newest State or the applied revision names r. The caller holds mu.
-func (s *Store) kept(r gateway.SealedRef) bool { return s.wanted[r] || s.active[r] }
+// kept reports whether the newest State, the applied revision or the served egress routes name r. The caller
+// holds mu.
+func (s *Store) kept(r gateway.SealedRef) bool { return s.wanted[r] || s.active[r] || s.served[r] }
 
 // dropUnkept removes the envelopes and the faults that neither set names. The caller holds mu.
 func (s *Store) dropUnkept() {
@@ -199,6 +205,20 @@ func (s *Store) Activate(refs []gateway.SealedRef) {
 	if changed && s.cfg.OnChange != nil {
 		s.cfg.OnChange()
 	}
+}
+
+// Serve records refs as the credentials that the egress routes of the copy name now: the State client calls it
+// right after it installed the egress routes of a revision. Their envelopes stay until a later Serve, Activate
+// and Sync no longer name them, so a failed apply of the MCP half never takes the envelopes of the routes that
+// are served. It changes no fault, never fetches and never waits for a fetch.
+func (s *Store) Serve(refs []gateway.SealedRef) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.served = make(map[gateway.SealedRef]bool, len(refs))
+	for _, r := range refs {
+		s.served[r] = true
+	}
+	s.dropUnkept()
 }
 
 // sortRefs returns a sorted copy of refs without repeats.
