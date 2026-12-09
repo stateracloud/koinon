@@ -128,9 +128,12 @@ func (r *runner) writeGitConfig(ctx context.Context, workspace, sandbox string) 
 	if err != nil {
 		return &failure{reason: "git configuration for the code host: " + err.Error()}
 	}
-	hasCA := strings.TrimSpace(h.site.CABundle) != ""
-	cfg := codehost.GitConfig(h.loc, hasCA)
 	r.egress = r.egressGit(h)
+	// On the egress path koinon-gateway verifies the code host with the connection's bundle (ADR 0062
+	// D9), so git in the sandbox talks only to the gateway and gets no CA file; a file left from an
+	// earlier run is removed. The file is kept for the OpenShell driver only.
+	hasCA := strings.TrimSpace(h.site.CABundle) != "" && !r.egress
+	cfg := codehost.GitConfig(h.loc, hasCA)
 	if r.egress {
 		cfg = append(cfg, r.egressGitConfig(h.loc)...)
 	}
