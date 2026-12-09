@@ -61,6 +61,10 @@ type UnavailableError struct{ Msg string }
 
 func (e *UnavailableError) Error() string { return e.Msg }
 
+// ErrNotReady means the org's check key is not set up yet: koinon-reconciler writes it on a pass,
+// so a later try succeeds. Callers map it to Unavailable (HTTP 503). The message is safe to show.
+var ErrNotReady = errors.New("the check is not ready yet: Koinon is still setting up the org's check key; try again shortly")
+
 // BusyError means a check of the org is already running.
 type BusyError struct{}
 
@@ -186,7 +190,7 @@ func Diff(a, b string) []Segment {
 // Check sends the echo request to a model of the provider and stores the result. The model must
 // belong to the provider and be served and priced by the org (the gateway answers 404 for the
 // rest). The check, its stored result and its audit event are the only effects; a gateway failure
-// stores nothing and returns *UnavailableError.
+// stores nothing and returns *UnavailableError, and a check key that is not set up yet ErrNotReady.
 func (s *Service) Check(ctx context.Context, org, provider pgtype.UUID, model string, actor audit.Actor, user pgtype.UUID) (Result, error) {
 	if err := s.hold.Err(); err != nil {
 		return Result{}, err
@@ -243,6 +247,9 @@ func (s *Service) Check(ctx context.Context, org, provider pgtype.UUID, model st
 		cctx, cancel := context.WithTimeout(ctx, s.Timeout)
 		defer cancel()
 		reply, err := s.chat.Complete(cctx, org, model, format, Prompt)
+		if errors.Is(err, ErrNotReady) {
+			return ErrNotReady
+		}
 		if err != nil {
 			return &UnavailableError{Msg: "the model did not answer the check: " + err.Error()}
 		}

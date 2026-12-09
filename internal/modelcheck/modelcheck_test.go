@@ -12,7 +12,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/modelcheck"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/testing/fakemodel"
@@ -68,6 +73,9 @@ var _ = Describe("Compare", func() {
 
 type key string
 
+// org is an org ID for the specs that need one.
+var org = pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+
 func (k key) Key(context.Context, pgtype.UUID) (string, error) { return string(k), nil }
 
 var _ = Describe("GatewayChat", func() {
@@ -111,6 +119,25 @@ var _ = Describe("GatewayChat", func() {
 		},
 		Entry("openai: chat completions", modelformat.OpenAI, "/v1/chat/completions"),
 		Entry("anthropic: Messages", modelformat.Anthropic, "/v1/messages"),
+	)
+
+	// koinon-reconciler writes the org's check key into a Secret on a pass; until then the Secret is
+	// missing or holds no key. The check says that it is not ready yet, and names no Secret.
+	DescribeTable("says the check is not ready yet while the org's key is not set up",
+		func(ctx SpecContext, secrets ...runtime.Object) {
+			kube := kubefake.NewClientset(secrets...)
+			_, err := modelcheck.GatewayChat{
+				URL:  "http://gateway.invalid",
+				Keys: mcpservers.KubeExecKeys{Client: kube, Namespace: "koinon", SecretName: mcpservers.ModelCheckSecretName},
+			}.Complete(ctx, org, "m", modelformat.OpenAI, "hi")
+			Expect(err).To(MatchError(modelcheck.ErrNotReady))
+			Expect(err).To(MatchError(ContainSubstring("the check is not ready yet")))
+			Expect(err).To(MatchError(ContainSubstring("try again shortly")), "the admin API asks for a retry after 30 s")
+			Expect(err.Error()).NotTo(ContainSubstring("Secret"))
+			Expect(err.Error()).NotTo(ContainSubstring(mcpservers.ModelCheckSecretName(org)))
+		},
+		Entry("no Secret yet"),
+		Entry("a Secret without the key", &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "koinon", Name: mcpservers.ModelCheckSecretName(org)}}),
 	)
 
 	It("reports a gateway refusal", func(ctx SpecContext) {

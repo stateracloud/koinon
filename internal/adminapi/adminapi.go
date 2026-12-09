@@ -406,6 +406,9 @@ func (s *Server) problem(err error) (int, Error) {
 		return set(http.StatusBadRequest, InvalidRequest, min.Msg)
 	case errors.As(err, &busy):
 		return set(http.StatusConflict, Conflict, busy.Error())
+	case errors.Is(err, modelcheck.ErrNotReady):
+		// It clears without an operator once koinon-reconciler writes the org's check key: a retry succeeds.
+		return set(http.StatusServiceUnavailable, Unavailable, err.Error())
 	case errors.As(err, &mun):
 		return set(http.StatusServiceUnavailable, Internal, mun.Msg)
 	case errors.Is(err, agentmodel.ErrNotFound), errors.Is(err, modelcheck.ErrNotFound), errors.Is(err, pgx.ErrNoRows):

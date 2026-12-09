@@ -12,9 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	providerv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/provider/v1alpha1"
+	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/modelcheck"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/testing/fakemodel"
@@ -157,6 +159,19 @@ var _ = Describe("the provider echo check", func() {
 		provider := serveModel(ctx, e, org, "fake/not-scripted", true)
 		_, err := check(ctx, owner, provider, "fake/not-scripted") // the fake answers 404 for an unknown model
 		Expect(codeOf(err)).To(Equal(connect.CodeUnavailable))
+		Expect(count(ctx, e, `SELECT count(*) FROM provider_echo_checks WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	It("says the check is not ready yet, naming no Secret, while the org's check key is not set up", func(ctx SpecContext) {
+		provider := serveModel(ctx, e, org, "fake/faithful", true)
+		noKey := newEnvOn(ctx, e, envOptions{modelChat: modelcheck.GatewayChat{
+			URL:  "http://gateway.invalid",
+			Keys: mcpservers.KubeExecKeys{Client: kubefake.NewClientset(), Namespace: "koinon", SecretName: mcpservers.ModelCheckSecretName},
+		}})
+		_, err := check(ctx, owner.on(noKey), provider, "fake/faithful")
+		Expect(codeOf(err)).To(Equal(connect.CodeUnavailable), "a retry later succeeds")
+		Expect(err.Error()).To(ContainSubstring("the check is not ready yet"))
+		Expect(err.Error()).NotTo(ContainSubstring("Secret"))
 		Expect(count(ctx, e, `SELECT count(*) FROM provider_echo_checks WHERE org_id = $1`, org)).To(BeZero())
 	})
 
