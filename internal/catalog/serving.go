@@ -94,6 +94,22 @@ func (s *Service) withServing(ctx context.Context, org pgtype.UUID, list []Provi
 	return nil
 }
 
+// ProviderServing returns the serving status of one provider, the same that ListProviders and
+// GetProvider give for it. Other services read the state here, so it has one source.
+func ProviderServing(ctx context.Context, db store.DBTX, p store.Provider) (Serving, error) {
+	rows, err := store.New(db).ListProviderServing(ctx, p.OrgID)
+	if err != nil {
+		return Serving{}, err
+	}
+	var facts store.ListProviderServingRow
+	for _, r := range rows {
+		if r.ProviderID == p.ID {
+			facts = r
+		}
+	}
+	return servingOf(toProvider(p), facts), nil
+}
+
 // unservedDetail says how long a provider has been saved without being served. Past an hour the
 // minute count is no use, so it gives hours and days.
 func unservedDetail(age time.Duration) string {
