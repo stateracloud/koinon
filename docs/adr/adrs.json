@@ -3916,7 +3916,7 @@
     "number": "0132",
     "file": "0132-remove-previous-gateway-driver.md",
     "title": "Remove the previous gateway driver in v0.1",
-    "status": "proposed",
+    "status": "accepted",
     "date": "2026-12-01",
     "area": "models-spend",
     "tags": [

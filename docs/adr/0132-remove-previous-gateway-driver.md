@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-01
 area: models-spend
 tags: [mcp, models, spend-ledger, leak-guard]
@@ -8,8 +8,8 @@ relates: ["0119", "0120"]
 ---
 # 0132. Remove the previous gateway driver in v0.1
 
-- Status: Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove the previous gateway driver in
-  v0.1)
+- Status: Accepted (procoduck, 2026-12-09; issue #1334; the maintainer decided on 2026-12-01 to remove the
+  previous gateway driver in v0.1)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
