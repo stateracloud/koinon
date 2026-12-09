@@ -9,7 +9,8 @@
 koinon-gateway holds the private half of a key pair. koinon-api seals each stored MCP credential to the
 public half (envelope v2), and only the gateway can open it. This page says how an operator runs the
 key and what the install reports. It covers issue #1151: the key lifecycle, the move of stored credentials,
-and the contract of slice 5 (no component reads a v1 MCP credential or a plaintext credential file).
+and the contract of slice 5 (no component serves a v1 MCP credential or reads a plaintext credential file; only
+`koinon-api keys seal-mcp` and the scrub of the trace router still open a v1 credential, with the KEK).
 
 ## Use this page when
 
