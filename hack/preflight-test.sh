@@ -158,7 +158,7 @@ pf() { # <outfile> <args...>: runs preflight in the cwd; echoes the exit code an
 	if [[ -n ${PREFLIGHT_PARITY:-} ]]; then
 		{
 			echo "${out##*/} $* rc=$rc"
-			sed -E -e "s#$tmp[^ )]*#TMP#g" -e 's/ [0-9]+s( |$)/ Ns\1/' -e 's/[0-9a-f]{40}/HASH/g' -e 's#hack/preflight.sh --stop|go tool gates preflight --stop#STOP#' "$out"
+			sed -E -e "s#${tmp}[^ )]*#TMP#g" -e 's/ [0-9]+s( |$)/ Ns\1/' -e 's/[0-9a-f]{40}/HASH/g' -e 's#hack/preflight.sh --stop|go tool gates preflight --stop#STOP#' "$out"
 		} >>"$PREFLIGHT_PARITY"
 	fi
 	echo "$rc"
