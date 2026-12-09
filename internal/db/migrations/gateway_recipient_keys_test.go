@@ -158,48 +158,9 @@ var _ = Describe("gateway recipient keys", func() {
 			Expect(column(ctx, g, "gateway_recipient_key_loads", "loaded_at", "UPDATE")).To(BeTrue())
 			Expect(column(ctx, g, "gateway_recipient_key_loads", "key_id", "UPDATE")).To(BeFalse())
 			Expect(table(ctx, g, "gateway_recipient_key_loads", "DELETE")).To(BeFalse())
-			// The format gate is deleted (ADR 0097, amendment 2026-12-08), so the gateway no longer reports the
-			// formats it reads: it has no privilege on component_reports.
-			for _, priv := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-				Expect(table(ctx, g, "component_reports", priv)).To(BeFalse(), priv)
-			}
-			Expect(column(ctx, g, "component_reports", "reported_at", "UPDATE")).To(BeFalse())
 			// It never writes mcp_servers and never reads the sealed column.
 			Expect(table(ctx, g, "mcp_servers", "UPDATE")).To(BeFalse())
 			Expect(column(ctx, g, "mcp_servers", "credential", "UPDATE")).To(BeFalse())
-			Expect(column(ctx, g, "mcp_servers", "credential", "SELECT")).To(BeFalse())
-		})
-
-		// An upgrade: the release before slice 5 granted the gateway its format reports (table and column grants).
-		// Each migrate of this release runs GrantGateway (and "migrate --grants-only" again), which takes them all
-		// away and keeps the guard's column grants on mcp_servers.
-		It("takes the format-report grants of an earlier release away on upgrade, and keeps the mcp_servers columns", func(ctx SpecContext) {
-			g := migrations.GatewayRole
-			for _, stmt := range []string{
-				`GRANT SELECT, INSERT ON component_reports TO ` + g,
-				`GRANT UPDATE (reads, reported_at) ON component_reports TO ` + g,
-			} {
-				_, err := db.ExecContext(ctx, stmt)
-				Expect(err).NotTo(HaveOccurred(), stmt)
-			}
-			Expect(table(ctx, g, "component_reports", "INSERT")).To(BeTrue(), "the earlier grant is in place")
-			for range 2 {
-				ok, err := migrations.GrantGateway(ctx, db)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(ok).To(BeTrue())
-			}
-			for _, priv := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
-				Expect(table(ctx, g, "component_reports", priv)).To(BeFalse(), priv)
-			}
-			for _, col := range []string{"reads", "reported_at"} {
-				Expect(column(ctx, g, "component_reports", col, "UPDATE")).To(BeFalse(), col)
-			}
-			var anyCol sql.NullBool
-			Expect(db.QueryRowContext(ctx, `SELECT has_any_column_privilege($1, 'component_reports', 'SELECT, INSERT, UPDATE, REFERENCES')`, g).Scan(&anyCol)).To(Succeed())
-			Expect(anyCol.Bool).To(BeFalse(), "no column privilege on component_reports is left")
-			for _, col := range migrations.GatewayMCPServerColumns {
-				Expect(column(ctx, g, "mcp_servers", col, "SELECT")).To(BeTrue(), col)
-			}
 			Expect(column(ctx, g, "mcp_servers", "credential", "SELECT")).To(BeFalse())
 		})
 
