@@ -144,10 +144,6 @@ type CredentialSyncer interface {
 	// calls it under its lock, together with the record of the applied revision, so a Report never pairs a
 	// revision with the fault list of another. It must not block.
 	Activate(refs []gateway.SealedRef)
-	// Serve records refs as the credentials that the installed egress routes name: their envelopes stay while
-	// those routes are served, whatever the MCP half does. The client calls it right after the egress apply. It
-	// must not block.
-	Serve(refs []gateway.SealedRef)
 	gateway.FaultSource
 }
 
@@ -581,19 +577,13 @@ func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 	if c.cfg.Credentials != nil {
 		// The sealed credentials first: the routes of the revision then find the envelopes they name, and the
 		// copy acks the revision only after it fetched and opened them. A credential that cannot be had is a
-		// fault in the ack, not a failure of the revision. The envelopes of the served routes stay until Serve and
-		// activate no longer name them, so those routes keep working while this revision is fetched.
+		// fault in the ack, not a failure of the revision. The envelopes of the applied revision stay until
+		// activate, so its routes keep working while this revision is fetched.
 		c.syncCredentials(ctx, refs)
 		activate = func() { c.cfg.Credentials.Activate(refs) }
 	}
 	if c.cfg.Egress != nil {
 		c.egress(ctx, u.GetRevision(), state.EgressState)
-		if c.cfg.Credentials != nil {
-			// The routes of this revision are installed now (or, after a route fault, the platform routes alone,
-			// which name no credential). The envelopes of this revision stay, and the ones that only the routes
-			// before named can go: egress.Gateway decides a request that still holds those routes again with these.
-			c.cfg.Credentials.Serve(refs)
-		}
 	}
 	if activate != nil && c.cfg.MCP == nil {
 		// No MCP half carries the faults: the routes of this revision are active now, so the envelopes that

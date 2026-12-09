@@ -164,24 +164,6 @@ var _ = Describe("Store", func() {
 		Expect(s.Faults()).To(BeEmpty(), "R+1 does not name m")
 	})
 
-	It("keeps the envelopes of the served egress routes until a later Serve, also when Activate names older ones (#1404)", func(ctx SpecContext) {
-		// Revision R names a and is applied. R+1 names b: its routes are served, but its MCP half failed, so
-		// Activate still names a. R+2 names a again.
-		apply(ctx, a)
-		s.Serve([]gateway.SealedRef{a})
-		s.Sync(ctx, []gateway.SealedRef{b})
-		s.Serve([]gateway.SealedRef{b})
-		s.Sync(ctx, []gateway.SealedRef{a})
-		_, ok := s.Envelope(b)
-		Expect(ok).To(BeTrue(), "the served routes of R+1 name b")
-		Expect(s.Faults()).To(BeEmpty())
-		Expect(changes.Load()).To(BeZero(), "Serve changes no fault")
-
-		s.Serve([]gateway.SealedRef{a})
-		_, ok = s.Envelope(b)
-		Expect(ok).To(BeFalse(), "the routes of R+2 are served: no set names b any more")
-	})
-
 	It("does not undo a newer Sync when a retry runs while that Sync fetches", func(ctx SpecContext) {
 		c := gateway.SealedRef{OrgID: "o", ID: "forge-c", Hash: "sha256:c"}
 		missing := gateway.SealedRef{OrgID: "o", ID: "forge-m", Hash: "sha256:m"}
