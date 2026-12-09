@@ -33,21 +33,8 @@ func (f *fakeChat) Complete(_ context.Context, _ pgtype.UUID, model string, _ mo
 	return f.reply, f.err
 }
 
-// serveModel adds a priced model on a new provider that the gateway serves, and returns the
-// provider's ID.
+// serveModel adds a priced model on a new provider and returns the provider's ID.
 func serveModel(ctx context.Context, e *env, name string, priced bool) string {
-	GinkgoHelper()
-	provider := saveModel(ctx, e, name, priced)
-	// What koinon-reconciler records after an applied gateway state that serves the model.
-	_, err := pool.Exec(ctx, `INSERT INTO gateway_served_models (org_id, model_id, provider_id)
-		SELECT org_id, id, provider_id FROM models WHERE org_id = $1 AND provider_id = $2`, e.org, provider)
-	Expect(err).NotTo(HaveOccurred())
-	return provider
-}
-
-// saveModel adds a priced model on a new provider that the gateway does not serve yet (its serving
-// state is saved), and returns the provider's ID.
-func saveModel(ctx context.Context, e *env, name string, priced bool) string {
 	GinkgoHelper()
 	var providerID pgtype.UUID
 	Expect(pool.QueryRow(ctx, `INSERT INTO providers (org_id, name, type, url) VALUES ($1, $2, 'openai', 'http://fakemodel.example.com/v1') RETURNING id`,
@@ -279,6 +266,5 @@ var _ = Describe("agents in the admin API (rc.6)", func() {
 			Expect(got.Message).NotTo(ContainSubstring("Secret"))
 			Expect(got.Message).NotTo(ContainSubstring(mcpservers.ModelCheckSecretName(e.org)))
 		})
-
 	})
 })
