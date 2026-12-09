@@ -50,7 +50,9 @@ type Options struct {
 	HTTPClient *http.Client
 	// Metrics counts requests and failures with fixed label sets. Nil counts nothing.
 	Metrics *Metrics
-	// Logger gets the gateway's own log lines. They never carry bodies, keys or IDs of agents.
+	// Logger gets the gateway's own log lines. They never carry bodies or keys. They carry no IDs of agents,
+	// except the warning of an actor request served on the agent's key because the State holds no key of
+	// its run: that line names the agent and the run, so an operator can find the run.
 	Logger *slog.Logger
 	// KeyTTL is how long a provider key file is cached. Zero means 30 seconds.
 	KeyTTL time.Duration
@@ -285,7 +287,8 @@ func unique[N comparable](keys []gateway.Key, by func(gateway.Key) N) map[N]gate
 // actorKey is the key of a request that an actor JWT identifies: the per-run key of the run the
 // actor's record names, else the agent's own key. An actor bound to a run whose key the State does
 // not hold falls back to the agent's key: the record then names no run, and the ledger matches it by
-// time. which is the label of Metrics.ActorKeys that says which case it was.
+// time. which is the label of Metrics.ActorKeys that says which case it was; the handler also logs the
+// fallback.
 func (s *snapshot) actorKey(agent gateway.AgentRef, run string) (gateway.Key, string, bool) {
 	which := actorKeyAgent
 	if run != "" {
