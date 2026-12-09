@@ -7,7 +7,7 @@ amends: ["0007", "0036", "0049"]
 ---
 # 0062. Code-host connectors: one interface per provider, capabilities as data
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-09 (below)
 - Date: 2026-10-26
 - Area: connectors-tools
 - Tags: connectors, github, gitea, egress
@@ -76,6 +76,8 @@ Research (2026-10-26) on how the providers differ:
 3. **Hosts per connection.** A connection has a base URL and an optional CA bundle. The network
    rules, the git credential helper and the git config are rendered from the connection's host
    instead of fixed type hosts.
+   _(Changed: on the gateway egress path, koinon-gateway applies the connection's CA bundle to the
+   forge routes of the connection; see the [amendment of 2026-12-09](#amendment-2026-12-09-the-ca-bundle-on-the-gateway-egress-path-1786) below.)_
 4. **Write path.** Writes go through the provider's API where the API can make the commit exactly.
    GitHub (github.com and GHES) keeps its Git Data API. Where it cannot, koinon-api builds the
    commit and pushes it over git: Gitea always, Azure DevOps when it lands. The sandbox never
@@ -203,6 +205,9 @@ Checked 2026-10-26 (research notes `gitea-overlap.md`, `forge-and-trackers.md`):
   host's certificate; the bundle matters to OpenShell's upstream connection, which Koinon does
   not configure yet. Not verified against the home lab (no cluster access in this item): if
   OpenShell's CA is delivered through neither path, drop `http.sslCAInfo` in the sandbox.
+  _(Changed: the sandbox `http.sslCAInfo` file is kept for the OpenShell driver only. On the Agent
+  Substrate gateway path it does not verify the upstream; koinon-gateway does. See the
+  [amendment of 2026-12-09](#amendment-2026-12-09-the-ca-bundle-on-the-gateway-egress-path-1786) below.)_
 - 2026-10-27 (CH2 review): a declared connection Secret takes optional `baseUrl` and `caBundle`
   keys, validated as the API does.
 - Amendment 2026-10-27 (CH6, commit by git push): `Capabilities.Writes` is `api` (default) or
@@ -219,6 +224,38 @@ Checked 2026-10-26 (research notes `gitea-overlap.md`, `forge-and-trackers.md`):
   the branch exists at any value (go-git's `PushContext` would fill in the advertised value and
   fast-forward a branch that is an ancestor of the commit). A rejection is mapped to `ErrBranchExists`
   when the ref is then found on the host. A commit that deletes every file uses the empty tree.
+
+### Amendment 2026-12-09: the CA bundle on the gateway egress path (#1786)
+
+#1786, a slice of #1589. The maintainer accepted the design of #1589 on 2026-12-09 (decisions D4 and D9). It
+changes decision 3 and the CH2 amendment of 2026-10-27 (the markers there point here). The gateway side is in
+[ADR 0097, amendment of 2026-12-09 (#1786)](0097-koinon-owned-gateway.md#amendment-2026-12-09-the-ca-bundle-of-a-connection-on-the-egress-routes-1786).
+
+- **The problem.** On Agent Substrate, git in the sandbox sends a forge request as plain HTTP to the egress
+  listener of koinon-gateway, and koinon-gateway makes the HTTPS connection to the code host. Before this
+  amendment, koinon-gateway verified each upstream with one root pool: the system roots and the chart-wide
+  `--egress-ca-file`. It did not apply the CA bundle of the connection. So a code host that a private CA signs
+  failed through the gateway, but the connection test in koinon-api passed with the bundle.
+- **The decision (D4).** The reconciler puts the CA bundle of the connection on the forge allow routes of each
+  agent that the connection serves. koinon-gateway verifies such a route with the system roots, plus
+  `--egress-ca-file`, plus the bundle of the route. The chart-wide `egress.caBundle` stays: it holds the
+  platform-wide roots. The CA bundle of a connection is the normal place for the private CA of a forge.
+- **The sandbox file (D9).** koinon-agentd writes `http.sslCAInfo` and the CA file into the sandbox for the
+  OpenShell driver only: there, the guest makes the TLS connection. On the Agent Substrate gateway path, git
+  talks plain HTTP to the gateway, so the file does not verify the upstream. There koinon-agentd writes no
+  `http.sslCAInfo` and removes a CA file that an earlier run left. A marker in `internal/agentd/gitconfig.go`
+  records this.
+- **What stays.** koinon-api applies the bundle as before (the Gitea and GitHub clients, the push writer).
+- **One check of the bundle.** koinon-api, koinon-reconciler and koinon-gateway use the same parser,
+  `codehost.ParseCABundle`: at most 256 KiB, PEM `CERTIFICATE` blocks only, at least one, and each block parses
+  as an X.509 certificate. koinon-api refuses a bundle that fails when it stores it. The reconciler checks it
+  again: for a stored bundle that fails, it keeps the forge routes of the agents of that connection and puts a
+  value in place of the bundle that the parser refuses, so the gateway closes these routes. Other agents keep
+  theirs. koinon-gateway checks it a third time: a bundle that fails closes only the routes that name it, and
+  other routes and orgs are still served. A route whose bundle the State message does not hold is also closed:
+  the gateway keeps the route and refuses it, so a host pattern route of the agent does not serve the forge
+  host in its place (ADR 0129 decision 3). A route that carries a bundle never opens with the platform roots
+  alone.
 
 ## Links
 

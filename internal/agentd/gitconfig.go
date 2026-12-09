@@ -24,6 +24,11 @@ import (
 // a CA bundle, http.sslCAInfo. /etc/gitconfig includes the file. The agent can write the home,
 // but nothing in these files is secret, and the credential only ever leaves the sandbox through
 // the gateway's egress routes for the connection's host.
+//
+// Decided 2026-12-09 (issue #1786, ADR 0062 amendment of 2026-12-09, D9): the http.sslCAInfo file is
+// kept for the OpenShell driver only, where the guest makes the TLS connection. On the Agent
+// Substrate gateway path, git sends plain HTTP to koinon-gateway, and koinon-gateway verifies the
+// upstream with the connection's CA bundle on the forge routes; there the file verifies nothing.
 
 // gitScriptMarker names the scripts below, for logs and for tests that fake the sandbox.
 const (
