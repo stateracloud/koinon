@@ -95,6 +95,8 @@ var _ = Describe("the v1 MCP credential preflight", func() {
 		Expect(msg).To(ContainSubstring("gateway.mcp.koinon.recipientKey.enabled"), "the switch that blocks the stop when off")
 		Expect(msg).To(ContainSubstring(`"koinon-api keys seal-mcp"`))
 		Expect(msg).To(ContainSubstring(`"koinon-api keys verify"`))
+		Expect(msg).To(ContainSubstring("An install that already runs a release after v0.1.0-rc.41 runs keys seal-mcp with that release instead."),
+			"an install past the stop does not go back to it")
 		Expect(msg).To(ContainSubstring("v0.1.0-rc.27 or earlier"), "the upgrade that is not supported")
 		Expect(msg).NotTo(ContainSubstring(plaintext))
 	}
