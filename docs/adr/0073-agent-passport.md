@@ -316,13 +316,20 @@ guest puts the actor's JWT in its place (ADR 0120, amendment of 2026-11-27). The
 the JWT in the State. So the run key is delivered through the State, and nothing new enters the sandbox.
 
 1. **The key.** koinon-reconciler issues a key for each run that is starting or running
-   (`run_gateway_keys`). The key is in the State with its run ID (`Key.run`). Its material is not kept:
-   no process presents it, because the actor's JWT stands for it. The agent's own key stays, for
-   Koinon's own callers and for an actor with no run.
+   (`run_gateway_keys`). The key is in the model half of the State with its run ID
+   (`ModelState.run_keys`, `Key.run`), apart from the agent keys (`StateUpdate.keys`), which keep one key
+   per agent. A gateway copy that does not know run keys ignores the field: it serves the actor on the
+   agent's key and writes records with no run. Its material is not kept: no process presents it, because
+   the actor's JWT stands for it. The agent's own key stays, for Koinon's own callers and for an actor
+   with no run. When the reconciler cannot issue a run's key, the run holds none in that pass, the actor
+   is bound to no run, and the run waits (item 3).
 2. **The binding.** The State binds the agent's actor to the run that executes (`EgressActor.run`),
    in the same revision that holds the run's key. The model path charges each request of the actor to
    the key of that run, and the usage record carries the run (`koinon.run`). The key, and so the run,
-   is fixed when the request starts: a request in flight when its run ends is charged to that run.
+   is fixed when the request starts: a request in flight when its run ends is charged to that run, and so
+   is a request that starts after the run ended but before every gateway copy serves the next binding.
+   An actor bound to a run whose key the State does not hold falls back to the agent's key, and its
+   record names no run; `koinon_gateway_model_actor_keys_total{key="run_key_missing"}` counts it.
 3. **agentd starts the run on its key.** koinon-agentd starts the harness only when every live gateway
    copy acked the revision that binds the actor to the run (`gateway_agent_forge.run_id`). So the first
    request of the run already uses the run's key. The placeholder in the sandbox does not change, and
@@ -333,7 +340,7 @@ the JWT in the State. So the run key is delivered through the State, and nothing
 5. **The ledger.** A usage record that names a run is attributed to that run when the run belongs to the
    record's agent, and to no run when it does not. No time window is used for it. A record with no run
    (a key without one, for example during an upgrade) keeps the `RunGrace` window of
-   [0050](0050-spend-ledger-ingestion-and-net-limits.md) decision 2. A follow-up issue of #1737 states
-   when the window goes.
+   [0050](0050-spend-ledger-ingestion-and-net-limits.md) decision 2. #RUNGRACE states when the window
+   goes.
 6. **Unchanged.** Budgets stay keyed by agent. The passport's `run` claim (decision 3) is not built
    yet; when it is, it reads the run of the key.

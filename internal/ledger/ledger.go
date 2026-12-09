@@ -51,7 +51,7 @@ const InFlightAfterEnd = time.Minute
 // record is attributed to the agent's run at its time, or to a run that ended at most RunGrace
 // before. A record of a per-run key names its run and uses no window (ADR 0073 decision 7).
 // It goes when no koinon-gateway copy sends an agent's record without a run any more (the exit
-// condition of the follow-up of #1737).
+// condition of #RUNGRACE).
 const RunGrace = InFlightAfterEnd
 
 // IngestLag bounds how long the usage record of a request takes to reach the ledger: the gateway
