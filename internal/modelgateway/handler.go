@@ -142,6 +142,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		g.o.Metrics.actorKey(which)
+		if which == actorKeyMissing {
+			// The degraded path of ADR 0073 decision 7: the record names no run. The metric label set is
+			// fixed (ADR 0023), so this line names the agent and the run; never a key. It is written for
+			// each such request: the package has no rate limit for log lines, and the case is rare (the
+			// reconciler binds an actor only to a run whose key the State holds).
+			g.o.Logger.Warn("served an actor request on the agent's key: the State holds no key of the actor's run",
+				"agent", agent.String(), "run", run)
+		}
 	} else if key, ok = snap.authenticate(token); !ok {
 		g.refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
 		return

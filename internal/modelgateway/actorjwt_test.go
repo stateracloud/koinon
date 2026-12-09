@@ -5,6 +5,7 @@ package modelgateway_test
 import (
 	"bytes"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -25,6 +26,24 @@ const (
 	unknownJWT     = "koinon_test_not-a-real-unknown-actor-jwt"
 	unavailableJWT = "koinon_test_not-a-real-jwt-keys-down"
 )
+
+// logBuffer is a log sink that the handler goroutines and the spec can share.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // fakeActors stands in for the Substrate identifier of the model audience.
 type fakeActors map[string]actortoken.Actor
@@ -194,6 +213,7 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		actors  *boundActors
 		cfg     gateway.ModelConfig
 		met     *modelgateway.Metrics
+		logs    *logBuffer
 		release chan struct{}
 		arrived chan struct{}
 	)
@@ -236,8 +256,10 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		DeferCleanup(up.Close)
 		s = &sink{}
 		actors = &boundActors{actor: actortoken.Actor{Org: "acme", Agent: "helper"}}
-		met = modelgateway.NewMetrics(prometheus.NewRegistry())
-		gw = modelgateway.New(modelgateway.Options{Sink: s.put, Actors: actors, Metrics: met})
+		met, logs = modelgateway.NewMetrics(prometheus.NewRegistry()), &logBuffer{}
+		gw = modelgateway.New(modelgateway.Options{
+			Sink: s.put, Actors: actors, Metrics: met, Logger: slog.New(slog.NewTextHandler(logs, nil)),
+		})
 		mux := http.NewServeMux()
 		for _, p := range gateway.RoutePaths() {
 			mux.Handle(p, gw.Handler())
@@ -302,12 +324,13 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		Eventually(runs).Should(Equal(map[string]string{agentKey.ID: ""}))
 		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("agent"))).To(Equal(1.0))
 		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("run_key_missing"))).To(BeZero())
+		Expect(logs.String()).NotTo(ContainSubstring("agent's key"), "an actor with no run is not a fallback")
 	})
 
 	// The fallback of an actor bound to a run whose key the State does not hold: the request is served on
-	// the agent's key and its record names no run, so the ledger matches it by time. The counter makes the
-	// fallback visible.
-	It("serves an actor bound to a run without a key in the State on the agent's key, with no run in the record, and counts it", func(ctx SpecContext) {
+	// the agent's key and its record names no run, so the ledger matches it by time. The counter and a
+	// warning that names the agent and the run make the fallback visible.
+	It("serves an actor bound to a run without a key in the State on the agent's key, with no run in the record, and counts and logs it", func(ctx SpecContext) {
 		close(release)
 		agentKey := runKey("")
 		cfg.Keys, cfg.RunKeys = []gateway.Key{agentKey}, []gateway.Key{runKey(runB)}
@@ -321,5 +344,13 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		Eventually(runs).Should(Equal(map[string]string{agentKey.ID: ""}))
 		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("run_key_missing"))).To(Equal(1.0))
 		Expect(testutil.ToFloat64(met.ActorKeys.WithLabelValues("run"))).To(BeZero())
+		line := logs.String()
+		Expect(line).To(ContainSubstring("level=WARN"))
+		Expect(line).To(ContainSubstring("agent=acme/helper"))
+		Expect(line).To(ContainSubstring("run=" + runA))
+		Expect(line).NotTo(ContainSubstring(agentKey.ID), "no key ID")
+		Expect(line).NotTo(ContainSubstring(agentKey.Hash), "no key hash")
+		Expect(line).NotTo(ContainSubstring(gateway.KeyPrefix), "no key material")
+		Expect(line).NotTo(ContainSubstring(actorJWT), "no actor token")
 	})
 })
