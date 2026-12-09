@@ -8,7 +8,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08 (below)
+- Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (below)
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
@@ -537,6 +537,8 @@ also the npm CLI's spelling of a scoped package (`/@scope%2fname`); that needs a
 npm traffic goes through the gateway.
 
 Record (2026-12-03): the file delivery of this record is replaced. The State names the envelope by org ID, credential ID and hash, and the gateway fetches it from koinon-api (ADR 0132, slice 1d of #1610); the seal, the binding and the scope rules below still hold, but no `forgev2-` file exists and no key settle time applies.
+
+_(Changed: no key settle time applies to a forge credential. When an agent's code-host binding changes during a run, each gateway copy serves the old credential until it holds the new one; see the amendment of 2026-12-09 below.)_
 
 Record (2026-11-24, #1086 part C1): the gateway attaches the forge credential. The reconciler mints the
 agent's code-host token (read-only, as for the OpenShell provider record) and seals it at once to the
@@ -1572,6 +1574,56 @@ still opens a v1 MCP value with the KEK to scrub it; after the move none is left
 gateway reads no plaintext credential file, so that file must be sealed to the gateway key when it is built.
 
 The Secrets each component can read are in [`docs/dev/secret-read-set.md`](../dev/secret-read-set.md) (#1442).
+
+## Amendment 2026-12-09: a code-host binding that changes during a run (#1404)
+
+It changes the record of #1086 part C1 in decision 5 (the marker there points here). The record of 2026-12-03
+replaced the file delivery. This amendment says what that means when an agent's code-host binding changes during a
+run: a repository is added, or the binding moves to another connection or host.
+
+The reconciler mints a token for the new scope, seals it, and publishes the new routes and the new credential in one
+State revision (`forgeCredential` and `scopeOf` in `internal/reconciler/forgecred.go`). No key settle time applies.
+Each gateway copy does these steps on its own for each revision (`stateclient.Client.handle`):
+
+1. It fetches each envelope that the revision names and that it does not hold (`credfetch.Store.Sync`). During the
+   fetch it serves the revision that it installed before, and the envelopes of that revision stay readable. When the
+   stream session ends during the fetch, the copy applies nothing of the revision; the reconnect delivers the newest
+   revision again.
+2. It installs the routes and the credentials of the revision in one step (`egress.Gateway.ApplyWithCredentials`),
+   and then records the envelopes that these routes name (`credfetch.Store.Serve`).
+3. It records the credentials of the revision for its fault list (`credfetch.Store.Activate`): when the MCP half of
+   the revision is recorded as applied, or, in a copy with no MCP half, right after the egress apply. Both happen
+   before the Report that carries the ack.
+
+An envelope goes only when the newest State, the revision of the fault list and the installed routes no longer
+name it. So it goes only after the copy installed a newer set of routes, also when the MCP half of a revision failed.
+A request matches its route in one installed set and reads the credential of that set. When the envelope of that
+set is already gone, a newer set is installed, and the gateway decides the request again with the newer set, as a
+request that comes after the install (`egress.Gateway.serve`). The gateway decides one request at most 3 times,
+and then refuses it with `credential_unavailable`.
+
+When each fetch succeeds, a copy serves the routes of the old binding with the old credential until it holds the
+new envelope, and then the routes of the new binding with the new credential. In that case no git request through
+the gateway gets 503 `credential_unavailable` because of the change, on any copy. A request in flight keeps the
+credential that it started with. A repository that only one binding allows gets `no_route` or `path_not_allowed`
+from a copy while that copy serves the other binding. The spec `internal/cmd/koinongateway/bindingchange_test.go`
+shows this with two copies, one of them slow to fetch the new envelope, and git requests during the whole change.
+
+Limit: these cases still refuse git requests with 503 `credential_unavailable` during a change. Issue #1775 covers
+them.
+
+- The fetch of the new envelope fails (koinon-api answers with an error). The copy records a fault, it also
+  applies the revision, and the routes that name the new credential are refused until a later fetch succeeds (the
+  copy tries again every 2 s). A spec in `bindingchange_test.go` shows this.
+- The reconciler cannot mint or seal the token for the new scope. It publishes the new routes with no credential
+  (`internal/reconciler/egressroutes.go:189-196`), so every repository of the agent is refused until a later pass
+  seals the token.
+- A copy that starts again fetches before its first Report. koinon-api answers `FailedPrecondition`
+  (`internal/gateway/credentialroute/credentialroute.go:184`), and the copy refuses the routes until the retry 2 s
+  later.
+
+The copy does not send the old credential on the new routes, because a token is never sent to a host or a
+repository that it was not minted for.
 
 ## Links
 
