@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests hack/answer-question.sh against a fake API (python3): the login, the open question of the right run and ID,
-# a choice that must be one of the offered choices, free text, and the refusals (no such question, a question of
-# another run, a decided question, a wrong choice, a missing answer, a wrong login).
+# a choice that must name one of the offered choices (a trailing "(default)" may be left out), free text, and the
+# refusals (no such question, a question of another run, a decided question, a wrong or ambiguous choice, a missing
+# answer, a wrong login).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -100,6 +101,24 @@ start "$qs"
 KOINON_ANSWER_CHOICE="Maybe" answerer 1 run-1 q-want
 check "$out" "has no such choice" "a text that is not a choice is refused"
 nocheck "$(cat "$tmp/calls")" 'AnswerQuestion' "a refused choice sends no answer"
+stop
+
+# A trailing "(default)" may be left out, as the server matches it; the choice is sent as listed.
+start '[{"id":"q-d","runId":"run-1","state":"QUESTION_STATE_OPEN","choices":["Open the pull request","Skip (default)"]}]'
+KOINON_ANSWER_CHOICE="Skip" answerer 0 run-1 q-d
+check "$(cat "$tmp/calls")" '"choice": "Skip (default)"' "a choice without its (default) is sent as listed"
+stop
+
+start '[{"id":"q-d","runId":"run-1","state":"QUESTION_STATE_OPEN","choices":["Skip","Skip (default)"]}]'
+KOINON_ANSWER_CHOICE="Skip (DEFAULT)" answerer 1 run-1 q-d
+check "$out" 'names more than one choice' "a choice that names two choices is refused"
+nocheck "$(cat "$tmp/calls")" 'AnswerQuestion' "an ambiguous choice sends no answer"
+stop
+
+start '[{"id":"q-d","runId":"run-1","state":"QUESTION_STATE_OPEN","choices":["(default)","Post"]}]'
+KOINON_ANSWER_CHOICE="  " answerer 1 run-1 q-d
+check "$out" "has no such choice" "a blank choice does not match a choice that is only (default)"
+nocheck "$(cat "$tmp/calls")" 'AnswerQuestion' "a blank choice sends no answer"
 stop
 
 start "$qs"

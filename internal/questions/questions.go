@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -197,8 +198,15 @@ func (a *Ask) Validate() error {
 		}
 		seen[c] = true
 	}
-	if len(a.Choices) > 0 && !slices.Contains(a.Choices, a.Default) {
-		return invalid("default must be one of the choices when choices are given")
+	if len(a.Choices) > 0 {
+		switch m := choicesFor(a.Choices, a.Default); len(m) {
+		case 1:
+			a.Default = m[0]
+		case 0:
+			return invalid("default must be one of the choices: %s", quoted(a.Choices))
+		default:
+			return invalid("default %q names more than one choice: %s", a.Default, quoted(m))
+		}
 	}
 	if !a.RemindAt.IsZero() && !a.ExpiresAt.IsZero() && !a.RemindAt.Before(a.ExpiresAt) {
 		return invalid("the reminder must come before the expiry")
@@ -266,6 +274,46 @@ func ChoicesOf(row store.Question) []string {
 	var out []string
 	_ = json.Unmarshal(row.Choices, &out)
 	return out
+}
+
+// defaultMark is the note models add to the choice they propose as the default, in either the
+// choice or the default ("Skip (default)").
+const defaultMark = "(default)"
+
+// withoutDefaultMark removes a trailing "(default)", in any case, from s. A text that is only
+// "(default)" stays as it is, so it never matches a blank text.
+func withoutDefaultMark(s string) string {
+	if n := len(s) - len(defaultMark); n >= 0 && strings.EqualFold(s[n:], defaultMark) {
+		if rest := strings.TrimSpace(s[:n]); rest != "" {
+			return rest
+		}
+	}
+	return s
+}
+
+// choicesFor returns the listed choices that s names: the choice with the same text, or else every
+// choice whose text is the same once a trailing "(default)" is removed from both. The caller takes
+// exactly one match.
+func choicesFor(choices []string, s string) []string {
+	if slices.Contains(choices, s) {
+		return []string{s}
+	}
+	var out []string
+	for _, c := range choices {
+		if withoutDefaultMark(c) == withoutDefaultMark(s) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// quoted lists the choices for an error message.
+func quoted(choices []string) string {
+	out := make([]string, len(choices))
+	for i, c := range choices {
+		out[i] = strconv.Quote(c)
+	}
+	return strings.Join(out, ", ")
 }
 
 func mustJSON(v any) []byte {
@@ -350,8 +398,14 @@ func (a Answer) check(row store.Question) (Answer, error) {
 	a.Text = strings.TrimSpace(a.Text)
 	switch a.Kind {
 	case store.QuestionAnswerKindChoice:
-		if !slices.Contains(ChoicesOf(row), a.Text) {
-			return a, invalid("%q is not one of the choices", a.Text)
+		choices := ChoicesOf(row)
+		switch m := choicesFor(choices, a.Text); len(m) {
+		case 1:
+			a.Text = m[0]
+		case 0:
+			return a, invalid("%q is not one of the choices: %s", a.Text, quoted(choices))
+		default:
+			return a, invalid("%q names more than one choice: %s", a.Text, quoted(m))
 		}
 	case store.QuestionAnswerKindDraft:
 		if !row.Draft.Valid {

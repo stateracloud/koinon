@@ -96,7 +96,8 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 			"for a task a trigger or an agent created, the trigger's notify target (by default the org's admins). " +
 			"'choices' lists answers the person can pick (at most 10); 'draft' is text you propose (a reply to post, a " +
 			"title) that they can accept or edit. 'default' is required: the safe answer Koinon uses if the question is " +
-			"dismissed or nobody answers by the expiry in the result; if you give choices it must be one of them. Choose a default that " +
+			"dismissed or nobody answers by the expiry in the result; if you give choices it must be one of them (a " +
+			"trailing '(default)' is ignored when matching). Choose a default that " +
 			"is safe to act on without a person (for example 'do not post', 'skip'). You are told when the default " +
 			"was applied. Do not ask twice, and do not work around the pause.",
 	}, s.askUser)
@@ -121,7 +122,7 @@ type Args struct {
 	Question string   `json:"question" jsonschema:"the question, in plain words"`
 	Draft    string   `json:"draft,omitempty" jsonschema:"text you propose, which the person can accept or edit"`
 	Choices  []string `json:"choices,omitempty" jsonschema:"answers to offer as buttons, at most 10"`
-	Default  string   `json:"default" jsonschema:"the safe answer used if the question is dismissed or expires; one of choices when given"`
+	Default  string   `json:"default" jsonschema:"the safe answer used if the question is dismissed or expires; one of choices when given; a trailing (default) is ignored when matching"`
 }
 
 // Result is the structured result of the tool.
