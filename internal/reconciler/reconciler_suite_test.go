@@ -5,6 +5,7 @@ package reconciler_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -200,6 +201,15 @@ type fakeModelGateway struct {
 	// cancelLag is how long a cancelled IssueKey takes to return after it saw the cancel (a slow call that
 	// unwinds, or a loaded runner). The loop logs why it stopped only after the pass returns.
 	cancelLag time.Duration
+	// failNext makes the next failNext IssueKey calls fail (a key store that is down for a moment).
+	failNext int
+}
+
+// failIssues makes the next n IssueKey calls fail.
+func (f *fakeModelGateway) failIssues(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failNext = n
 }
 
 func (f *fakeModelGateway) canceledAt() time.Time {
@@ -220,6 +230,11 @@ func (f *fakeModelGateway) IssueKey(ctx context.Context, agent gateway.AgentRef)
 	f.mu.Lock()
 	hold, entered := f.hold, f.entered
 	f.issueAt = append(f.issueAt, time.Now())
+	if f.failNext > 0 {
+		f.failNext--
+		f.mu.Unlock()
+		return gateway.IssuedKey{}, errors.New("fake key store: unavailable")
+	}
 	f.mu.Unlock()
 	if hold != nil {
 		if entered != nil {

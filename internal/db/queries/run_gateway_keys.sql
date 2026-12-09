@@ -23,9 +23,10 @@ VALUES (@org_id, @key_id, @agent_id, @run_id, @key_hash);
 
 -- name: RevokeRunGatewayKeys :many
 -- Revokes the live keys of the agent's runs that are not in @keep: the runs that ended or parked past the
--- idle timeout, every run of an agent that is not active. Returns the revoked keys.
+-- idle timeout, every run of an agent that is not active. Returns the revoked keys. @now is the reconciler's
+-- clock, the one ListRunKeyRuns measures the park with.
 UPDATE run_gateway_keys
-SET revoked_at = now()
+SET revoked_at = sqlc.arg(now)::timestamptz
 WHERE org_id = @org_id AND agent_id = @agent_id AND revoked_at IS NULL
   AND NOT (run_id = ANY(@keep::uuid[]))
 RETURNING key_id, run_id;
