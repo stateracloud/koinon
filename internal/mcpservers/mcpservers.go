@@ -74,7 +74,7 @@ var (
 // tell a key Job that has not run yet from a key switch that is off, so the message names both. Callers map it to
 // Unavailable (HTTP 503): the first case clears without an operator. Message safe to show.
 var ErrNoGatewayKey = errors.New("no gateway recipient key is active, so an MCP server credential cannot be stored. " +
-	"After an install or a key rotation, the gateway recipient key Job activates one within minutes: try again then. " +
+	"After an install, the gateway recipient key Job activates one within minutes: try again then. " +
 	"With gateway.mcp.koinon.recipientKey.enabled=false no key is ever active: turn it on to store MCP credentials")
 
 // ErrToolChanged is returned when a tool's declaration is set against a content hash that is no longer
