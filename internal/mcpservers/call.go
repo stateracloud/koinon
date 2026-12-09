@@ -15,9 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"github.com/stateracloud/koinon/internal/gateway"
 )
 
 // Approved ask-tier calls are made through the gateway (ADR 0057 amendment), with a per-org executor
@@ -162,18 +164,22 @@ type KubeExecKeys struct {
 	SecretName func(org pgtype.UUID) string
 }
 
-// Key returns the org's key.
+// Key returns the org's key. While the Secret does not exist or holds no key, the error wraps
+// gateway.ErrKeyNotIssued.
 func (k KubeExecKeys) Key(ctx context.Context, org pgtype.UUID) (string, error) {
 	name := ExecSecretName
 	if k.SecretName != nil {
 		name = k.SecretName
 	}
 	s, err := k.Client.CoreV1().Secrets(k.Namespace).Get(ctx, name(org), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return "", fmt.Errorf("%w: the Secret %s does not exist", gateway.ErrKeyNotIssued, name(org))
+	}
 	if err != nil {
 		return "", fmt.Errorf("read the org's key from the Secret %s: %w", name(org), err)
 	}
 	if len(s.Data[ExecKeyDataKey]) == 0 {
-		return "", fmt.Errorf("the Secret %s holds no key", name(org))
+		return "", fmt.Errorf("%w: the Secret %s holds no key", gateway.ErrKeyNotIssued, name(org))
 	}
 	return string(s.Data[ExecKeyDataKey]), nil
 }
