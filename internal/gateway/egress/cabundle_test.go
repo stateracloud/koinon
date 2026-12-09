@@ -26,6 +26,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/testing/fakeactor"
 )
 
@@ -260,6 +261,34 @@ var _ = Describe("egress routes with the CA bundle of a connection (issue #1786)
 		Expect(reads.Load()).To(Equal(int32(2)), "the request is decided again one time")
 		Expect(identifies.Load()).To(Equal(int32(2)))
 		expectRefs(resp)
+	})
+
+	It("closes an exact route whose CA bundle the State message does not hold; a host pattern of the agent does not serve its host", func(ctx SpecContext) {
+		// The platform roots hold the private CA, so the "*" route of the agent could serve the forge host.
+		platform := x509.NewCertPool()
+		Expect(platform.AppendCertsFromPEM(private.CA)).To(BeTrue())
+		pgw, err := egress.New(egress.Options{
+			Identifier: ver, Dial: dial, RootCAs: platform,
+			Metrics: egress.NewMetrics(prometheus.NewRegistry()), Log: slog.New(slog.DiscardHandler),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		gw = pgw
+		gwSrv = httptest.NewServer(pgw.Handler())
+		DeferCleanup(gwSrv.Close)
+		var s gateway.State
+		s.EgressRoutes = []route.Route{forge(builder, string(private.CA)), {
+			Name: "org/acme/agent/builder/env-0", Class: route.ClassRegistry, Org: builder.Org, Agent: builder.Agent,
+			HostPattern: "*", Methods: []string{"GET"}, PathPrefixes: []string{"/"}, AnyQuery: true,
+		}}
+		u := staterev.Snapshot(s)
+		u.Egress.CaBundles = nil // the message does not hold the bundle that the forge route names
+		back, err := staterev.Decode(u)
+		Expect(err).To(MatchError(ContainSubstring(`egress route "org/acme/agent/builder/forge-0-0"`)))
+		Expect(egress.StateRoutes{Gateway: pgw}.ApplyEgress(ctx, back.EgressState)).
+			To(MatchError(ContainSubstring(`route "org/acme/agent/builder/forge-0-0"`)))
+		resp := infoRefs(ctx, builder)
+		Expect(resp.StatusCode).To(Equal(http.StatusServiceUnavailable))
+		Expect(resp.Header.Get(egress.RefusalHeader)).To(Equal(string(egress.ReasonCABundle)))
 	})
 })
 

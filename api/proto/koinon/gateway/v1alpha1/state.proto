@@ -322,6 +322,18 @@ message EgressState {
   // the gateway finds the org and the agent of an actor JWT here, never in the token. An actor that is
   // not here, or a UID that is not equal, is refused.
   repeated EgressActor actors = 3;
+  // ca_bundles are the CA bundles that the routes name in ca_bundle_hash, each one time (issue #1786).
+  // A route whose bundle is not here, or whose bundle does not have its hash, closes the org routes.
+  repeated EgressCABundle ca_bundles = 4;
+}
+
+// EgressCABundle is the CA bundle of a code-host connection: PEM certificates that also verify the
+// upstream of the routes that name it (issue #1786, ADR 0062 decision 3). It is public data, not a
+// secret. The gateway takes at most 256 KiB of PEM.
+message EgressCABundle {
+  // hash is "sha256:" and the lower-case hex of the SHA-256 of pem.
+  string hash = 1;
+  string pem = 2;
 }
 
 // EgressActor is one Agent Substrate actor of a sandbox that is not deleted or archived. It holds no
@@ -398,4 +410,8 @@ message EgressRoute {
   // and 5): it names host or host_pattern only and refuses every request to a matching host before any host
   // pattern route is consulted. It does not refuse a request that an exact-host route serves.
   bool block = 16;
+  // ca_bundle_hash names the CA bundle of the route in EgressState.ca_bundles (issue #1786). The gateway
+  // verifies the route with its platform roots plus that bundle. Empty means the platform roots alone. Only
+  // an exact-host allow route of an org takes one.
+  string ca_bundle_hash = 17;
 }

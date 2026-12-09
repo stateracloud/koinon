@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
@@ -82,6 +83,7 @@ func richState() gateway.State {
 			Name: "org/acme/agent/alpha/forge-0-0", Class: route.ClassForge, Org: "acme", Agent: "alpha", Host: "github.com", Port: 443,
 			Methods: []string{"GET"}, Paths: []string{"/acme/app.git/info/refs", "/acme/app/info/refs"},
 			QueryValues: map[string]string{"service": "git-upload-pack"}, AnyQuery: true, Credential: "org/acme/agent/alpha/codehost",
+			CABundle: testCABundle,
 		},
 		{
 			Name: "org/acme/agent/alpha/forge-0-1", Class: route.ClassForge, Org: "acme", Agent: "alpha", Host: "github.com",
@@ -90,6 +92,7 @@ func richState() gateway.State {
 		{
 			Name: "org/zeta/shared", Class: route.ClassRegistry, Org: "zeta", Host: "registry.npmjs.org",
 			Methods: []string{"HEAD", "GET"}, PathPrefixes: []string{"/b", "/a"}, QueryKeys: []string{"z", "y"},
+			CABundle: testCABundle,
 		},
 	}
 	s.EgressCredentials = []route.Credential{
@@ -102,6 +105,9 @@ func richState() gateway.State {
 	}
 	return s
 }
+
+// testCABundle is the CA bundle of a connection on two routes of richState. Snapshot does not parse it.
+const testCABundle = "-----BEGIN CERTIFICATE-----\nkoinon-test-not-a-real-cert\n-----END CERTIFICATE-----\n"
 
 var _ = Describe("Snapshot", func() {
 	It("round-trips every field of a State", func() {
@@ -124,6 +130,65 @@ var _ = Describe("Snapshot", func() {
 		Expect(back.EgressCredentials).To(Equal([]route.Credential{s.EgressCredentials[1], s.EgressCredentials[0]}))
 		// Sorted by workspace, name and UID.
 		Expect(back.EgressActors).To(Equal([]gateway.EgressActor{s.EgressActors[1], s.EgressActors[0]}))
+	})
+
+	It("sends a CA bundle that two routes carry one time, and gives it back on each route (issue #1786)", func() {
+		u := staterev.Snapshot(richState())
+		bundles := u.GetEgress().GetCaBundles()
+		Expect(bundles).To(HaveLen(1))
+		Expect(bundles[0].GetPem()).To(Equal(testCABundle))
+		Expect(bundles[0].GetHash()).To(MatchRegexp(`^sha256:[0-9a-f]{64}$`))
+		var named []string
+		for _, r := range u.GetEgress().GetRoutes() {
+			if h := r.GetCaBundleHash(); h != "" {
+				Expect(h).To(Equal(bundles[0].GetHash()))
+				named = append(named, r.GetName())
+			}
+		}
+		Expect(named).To(ConsistOf("org/acme/agent/alpha/forge-0-0", "org/zeta/shared"))
+		back := staterev.FromProto(u)
+		for _, r := range back.EgressRoutes {
+			if slices.Contains(named, r.Name) {
+				Expect(r.CABundle).To(Equal(testCABundle), r.Name)
+			} else {
+				Expect(r.CABundle).To(BeEmpty(), r.Name)
+			}
+		}
+	})
+
+	DescribeTable("keeps a route whose CA bundle the message does not hold, closed with a bundle that does not parse, and says so; the rest of the State stays",
+		func(edit func(u *gwv1.StateUpdate)) {
+			u := staterev.Snapshot(richState())
+			edit(u)
+			back, err := staterev.Decode(u)
+			Expect(err).To(MatchError(ContainSubstring(`egress route "org/acme/agent/alpha/forge-0-0" names the CA bundle sha256:`)))
+			Expect(err).To(MatchError(ContainSubstring(`egress route "org/zeta/shared"`)))
+			// The route stays in the State, so it still settles its host against a host pattern (ADR 0129
+			// decision 3), and the gateway closes it with ca_bundle_unavailable.
+			var names []string
+			for _, r := range back.EgressRoutes {
+				names = append(names, r.Name)
+				if r.Name == "org/acme/agent/alpha/forge-0-1" {
+					Expect(r.CABundle).To(BeEmpty())
+					continue
+				}
+				Expect(r.CABundle).NotTo(BeEmpty(), r.Name)
+				_, perr := codehost.ParseCABundle(r.CABundle)
+				Expect(perr).To(HaveOccurred(), r.Name)
+			}
+			Expect(names).To(ConsistOf("org/acme/agent/alpha/forge-0-0", "org/acme/agent/alpha/forge-0-1", "org/zeta/shared"))
+			Expect(back.EgressCredentials).To(HaveLen(2))
+			Expect(back.Keys).NotTo(BeEmpty())
+		},
+		Entry("no bundle with the hash", func(u *gwv1.StateUpdate) { u.Egress.CaBundles = nil }),
+		Entry("a bundle that does not have its hash", func(u *gwv1.StateUpdate) {
+			u.Egress.CaBundles[0].Pem = strings.Replace(u.Egress.CaBundles[0].GetPem(), "koinon-test", "koinon-edit", 1)
+		}),
+	)
+
+	It("decodes a message that Snapshot made with no error", func() {
+		_, err := staterev.Decode(staterev.Snapshot(richState()))
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("carries the egress actors without routes or credentials, and differs when an actor UID changes", func() {
@@ -260,6 +325,9 @@ var _ = Describe("secret material", func() {
 		"EgressRoutes[].Deny", "EgressRoutes[].Host", "EgressRoutes[].HostPattern", "EgressRoutes[].Methods[]", "EgressRoutes[].Name",
 		"EgressRoutes[].Org", "EgressRoutes[].PathPrefixes[]", "EgressRoutes[].Paths[]", "EgressRoutes[].Port",
 		"EgressRoutes[].QueryKeys[]", "EgressRoutes[].QueryValues{}", "EgressRoutes[].QueryValues{}~key",
+		// The CA bundle of a connection on an exact route (issue #1786), reviewed 2026-12-09: PEM
+		// certificates, public data. The wire holds it one time per bundle, named by its sha256.
+		"EgressRoutes[].CABundle",
 		// The egress credentials (#1086 part C), reviewed 2026-11-24. The credential is a sealed
 		// envelope that only the gateway key opens, named by ID and hash; the other fields scope it.
 		"EgressCredentials[].Agent", "EgressCredentials[].Name",
@@ -296,7 +364,7 @@ var _ = Describe("secret material", func() {
 		// The converse: every string on the wire is a canary of a reviewed field or a constant.
 		for _, quoted := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(text, -1) {
 			v := quoted[1]
-			if _, ok := canaries[v]; ok || isFieldName(v) || isNumber(v) {
+			if _, ok := canaries[v]; ok || isFieldName(v) || isNumber(v) || isHash(v) {
 				continue
 			}
 			Fail("unexpected value on the wire: " + v)
@@ -368,6 +436,9 @@ func isFieldName(s string) bool {
 }
 
 func isNumber(s string) bool { return regexp.MustCompile(`^[0-9]+$`).MatchString(s) }
+
+// isHash: the name of a CA bundle on the wire ("sha256:" and hex), which Snapshot derives from the bundle.
+func isHash(s string) bool { return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(s) }
 
 // leafPaths lists the leaf fields of t. "[]" is a slice, "{}" a map value, "{}~Field" a field of a
 // map key.
