@@ -39,7 +39,7 @@ Owner: "repo" means a pull request changes it. "Owner" means only the human owne
 | Migrations are numbered, forward-only and, on a patch line, expand-only | `hack/migrate-lint.sh` (ADR 0047, 0085, 0099) | the script exits 1 with the file and rule | Add a new migration instead of editing a merged one; `hack/migrate-renumber.sh` after merging main | repo |
 | A dependency is at least 3 days old | `hack/dep-age-check.sh` (ADR 0079) | the script exits 1 with the version and its age | Pick an older version, or wait; a security fix follows the fast path in ADR 0079 | repo |
 | Release tags are immutable | the `release tags: immutable` ruleset (`docs/dev/releasing.md`) | push of a moved or deleted tag is refused | Cut the next rc tag | owner |
-| Write only where the sandbox allows | Claude Code sandbox, set in the owner's local settings; worktrees in an allowed directory | `Operation not permitted` | A worktree in an allowed directory; `$TMPDIR`. `hack/lane-gates.sh` reports a sandbox denial as `notrun` | owner |
+| Write only where the sandbox allows | Claude Code sandbox, set in the owner's local settings; worktrees in an allowed directory | `Operation not permitted` | A worktree in an allowed directory; `$TMPDIR`. `go tool gates lane` reports a sandbox denial as `notrun` | owner |
 | No cluster by default | rule in AGENTS.md "Working rules" (explicit `KUBECONFIG`); no hook | text only | `KUBECONFIG=/dev/null`, or an explicit file | repo |
 
 Guards in the table: 21.

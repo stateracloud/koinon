@@ -23,8 +23,8 @@ result back to a parent session. This file is the procedure. It is plain text, s
    every test, doc and CI job list that mentions what you change. Add a test for each behaviour the
    issue's "done when" names. Commit with `git commit -s` in Conventional Commits, with
    `Closes #N` in the body of the main commit.
-3. **Gates.** Run the gates once with `hack/lane-gates.sh --start origin/main`. It detaches the run
-   and prints a verdict file at once. Then call `hack/lane-gates.sh --wait <file> --max 540`: it
+3. **Gates.** Run the gates once with `go tool gates lane --start origin/main`. It detaches the run
+   and prints a verdict file at once. Then call `go tool gates lane --wait <file> --max 540`: it
    blocks for at most 540 seconds (less than the 600 s tool limit) and exits 75 while the run
    continues, so call it again after a 75. A tool time limit then does not lose the verdict. The run picks the gates the change touches and prints one
    `gate=... verdict=pass|fail|notrun` line each. `notrun` is not green. The gates write their tool

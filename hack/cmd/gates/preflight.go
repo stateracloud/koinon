@@ -604,16 +604,23 @@ func (p *preflight) exec(ctx context.Context, out io.Writer, s step) int {
 	return p.start(ctx, stdout, out, s)
 }
 
-// start runs one step: 127 when the command is not found, 126 when it cannot run, 128+n when a signal
-// ended it. The step runs in a process group of its own; a stopped run sends the group its signal and
-// then kills what is left of the group.
+// start runs one step with startCmd, in the step's directory.
 func (p *preflight) start(ctx context.Context, stdout, stderr io.Writer, s step) int {
-	c := exec.CommandContext(ctx, s.argv[0], s.argv[1:]...) //nolint:gosec // the gate commands of this tool
-	c.Dir = s.dir
-	c.Env = append(p.environ(), s.env...)
+	env := append(p.environ(), s.env...)
 	if s.dir != "" {
-		c.Env = append(c.Env, "PWD="+p.top+"/"+s.dir) // the last value of a key counts
+		env = append(env, "PWD="+p.top+"/"+s.dir) // the last value of a key counts
 	}
+	return startCmd(ctx, env, s.dir, stdout, stderr, s.argv)
+}
+
+// startCmd runs argv in dir with env: 127 when the command is not found, 126 when it cannot run, 128+n
+// when a signal ended it. The command runs in a process group of its own; a stopped run (ctx) sends the
+// group the signal that stopped the run and then kills what is left of the group. `gates preflight` and
+// `gates lane` run their gate commands with it.
+func startCmd(ctx context.Context, env []string, dir string, stdout, stderr io.Writer, argv []string) int {
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // the gate commands of this tool
+	c.Dir = dir
+	c.Env = env
 	c.Stdout, c.Stderr = stdout, stderr
 	ownGroup(c, func() syscall.Signal {
 		if sig, ok := stopSignal(ctx); ok {
@@ -622,7 +629,7 @@ func (p *preflight) start(ctx context.Context, stdout, stderr io.Writer, s step)
 		return syscall.SIGTERM
 	})
 	if err := c.Start(); err != nil {
-		_, _ = fmt.Fprintf(stderr, "%s: %v\n", s.argv[0], err)
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", argv[0], err)
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			return 127
 		}
@@ -1068,7 +1075,7 @@ func copyFile(from, to string) error {
 }
 
 func isFile(p string) bool {
-	st, err := os.Stat(p)
+	st, err := os.Stat(p) //nolint:gosec // only tests whether a file of the checkout or the caller's verdict file exists
 	return err == nil && st.Mode().IsRegular()
 }
 

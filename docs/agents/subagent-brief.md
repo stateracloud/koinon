@@ -39,7 +39,7 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
 - The parent gives you a worktree. Run every command against it: `git -C <worktree> …`, or absolute
   paths. The shell's directory resets between calls.
 - Never call `hack/claim.sh`: the parent owns claims (one lane per subagent, ADR 0104).
-- No shared cluster: `KUBECONFIG=/dev/null` is for unit tests only. The kind gates of `hack/lane-gates.sh` and
+- No shared cluster: `KUBECONFIG=/dev/null` is for unit tests only. The kind gates of `go tool gates lane` and
   `make test-e2e-kind` fail with it: give them the kubeconfig file of your own kind cluster, by explicit path.
   CI never calls paid models; neither do you.
 - The Claude sandbox blocks kind, docker and `make test-e2e-*` (the docker socket and the fetch of the
@@ -66,7 +66,7 @@ Parents pick the model by the work; it applies to cloud lanes and `SendMessage` 
 - Never `git stash`: it is shared across worktrees. Commit, or leave the change in place.
 
 ## Check and ship
-- `hack/lane-gates.sh` is the blocking form: preflight's gates plus the heavy CI jobs, one `verdict=` line each, `notrun` (not `fail`) when the machine cannot run one. Do not poll logs. A run can take longer than the 600 s tool limit: use `hack/lane-gates.sh --start`, then `hack/lane-gates.sh --wait <file> --max 540` in the foreground, again after each exit 75.
+- `go tool gates lane` (bash form: `hack/lane-gates.sh`) is the blocking form: preflight's gates plus the heavy CI jobs, one `verdict=` line each, `notrun` (not `fail`) when the machine cannot run one. Do not poll logs. A run can take longer than the 600 s tool limit: use `go tool gates lane --start`, then `go tool gates lane --wait <file> --max 540` in the foreground, again after each exit 75.
 - `go tool gates preflight` runs the gates your change touches (lint with gofumpt, vet, tests, tidy,
   generate, migrations, ADRs, docs, chart, web, shellcheck, gitleaks) and prints one line per gate.
   It must pass before you hand back.

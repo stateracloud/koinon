@@ -12,7 +12,7 @@ describes how the jobs work today. `hack/ci-rules-check.sh` (job `scripts`) chec
 
 `go tool gates go-test` (`hack/cmd/gates`) is what `make test`, `make test-go` and the `go-test` job run. It is the Go
 form of `hack/go-test.sh` (ADR 0118, group port #1687): same arguments (`--list`, packages), environment, report
-files and exit codes. `go tool gates preflight` runs it for the `go` gate (#1688), so `hack/lane-gates.sh` does too;
+files and exit codes. `go tool gates preflight` runs it for the `go` gate (#1688), so `go tool gates lane` does too;
 `hack/go-test-test.sh` and `hack/go-test-host-test.sh` run their checks against both forms and fail when they
 differ; #1690 deletes the bash form. `go tool`, not `go run`: the exit code 3 must reach the caller. The run: the
 agentd, api, durable, checkpoint and compat suites under
@@ -447,9 +447,10 @@ migrate Job lacked) passed every package test and failed only in a full install.
 
 ## The local gate command
 
-`hack/lane-gates.sh [<base>]` (base defaults to `origin/main`) runs the gates your change touches and
+`go tool gates lane [<base>]` (base defaults to `origin/main`; the Go form of `hack/lane-gates.sh` and
+`hack/gate-state-lib.sh`, #1689, which stay until the bash form is deleted) runs the gates your change touches and
 blocks until it has a verdict: the gates of `go tool gates preflight` that the diff selects, plus the heavy
-CI jobs `hack/ci-changes.sh` (the bash form of `changes ci`) turns on for it (`chartsmoke`, `harnesses`, `escape`, each from its
+CI jobs `changes ci` turns on for it (`chartsmoke`, `harnesses`, `escape`, each from its
 `lane` line in `hack/paths.rules`; the e2e is not part of it, see [testing layers](#testing-layers)). It needs Docker for the container gates and nothing
 else: no test cluster, no external-run status. It prints one line per gate,
 
@@ -468,11 +469,12 @@ test failure next to such a line stays `fail`. The `generate` and `web` gates ne
 (`buf` runs `web/node_modules/.bin/protoc-gen-es`): `make web-deps` installs it, preflight tries one
 `pnpm --dir web install --offline --frozen-lockfile` when it is missing, and if that fails the gate is
 `notrun` (`web dependencies missing`), never `fail` (#541). It never says `ok` unless every selected gate passed and at least one ran: a
-crash of `preflight --list` or `ci-changes.sh`, or an empty gate list, exits 1, and a CI job with no
+crash of `preflight --list` or `changes ci`, or an empty gate list, exits 1, and a CI job with no
 local gate is `notrun`. Agents run this one command instead of polling logs. `hack/lane-gates-test.sh` is
 its offline self-test (stubbed gates, run by the `scripts` job; escape cases put stub helm/go on PATH so it runs without the host tools).
+It runs every case against both forms and fails when their exit codes or lines differ (ADR 0118 parity test).
 
-**Parallel gates, one lock per gate, verdict reuse (#990).** `lane-gates.sh` runs its gates in
+**Parallel gates, one lock per gate, verdict reuse (#990).** `gates lane` runs its gates in
 parallel, `LANE_GATES_JOBS` at a time (default 4; `1` is the old one-after-the-other). Its lines come out in plan order
 whatever the finishing order. `tidy` and `generate` rewrite files of the tree while they run (`tidy` puts
 `go.mod` and `go.sum` back, `generate` rewrites the generated code), so they run alone, one after the
@@ -508,16 +510,16 @@ fails when the target loses the flag or the job stops calling it (Go's default o
 failed the compaction spec for time, #980).
 
 **Getting the verdict without blocking (#654).** A lane that must hand back cannot wait on a run, and a
-background task dies with its turn. `hack/lane-gates.sh --start [<base>]` runs the same command in its own
+background task dies with its turn. `go tool gates lane --start [<base>]` runs the same command in its own
 session and prints a verdict file path at once (next to it: `pid`, and `rc` when the run ends).
-`hack/lane-gates.sh --wait <file> [--max N]` prints the `gate=…` lines and the closing `lane-gates …` line
+`go tool gates lane --wait <file> [--max N]` prints the `gate=…` lines and the closing `lane-gates …` line
 and exits with the run's code (0, 1, 3), or 75 "still running" after N seconds (default 600; `--max 0`
 looks once); call it again after a 75. A run that vanished without an exit code is exit 1.
 
-**Tool state in the sandbox (#1296).** A lane runs `lane-gates.sh` in the Claude Code sandbox, which
+**Tool state in the sandbox (#1296).** A lane runs `gates lane` in the Claude Code sandbox, which
 lets a process write only to the worktree, `$TMPDIR` and the `allowWrite` entries of the settings. The
 tools under the gates wrote state outside those paths, so a sandboxed run got `operation not permitted`
-in place of a verdict. `hack/gate-state-lib.sh` now gives each tool a path the sandbox allows, and a
+in place of a verdict. `hack/cmd/gates/state.go` (bash form: `hack/gate-state-lib.sh`) now gives each tool a path the sandbox allows, and a
 value that is already set (CI, your shell) wins:
 
 - `BUILDX_CONFIG` is `<gate log directory>/state/buildx`: a copy, made again each run, of the builder
@@ -623,7 +625,7 @@ One source, `hack/paths.rules`. Which paths turn on which job or gate is data, i
 `hack/internal/pathrules` by `hack/cmd/changes` (CI: the `changes` outputs, the kind e2e decision and the
 `--admin` guards of `hack/pr-merge.sh`, the go-test check of `hack/release-gate.sh`), and through
 `hack/paths-lib.sh` by `hack/ci-changes.sh` (the same answers as `changes ci`, see "Go port" below), `hack/preflight.sh` (which gates run, and the `scripts` gate) and `hack/lane-gates.sh` (the
-`lane` lines: which local gate stands for a CI job). The file's header defines the kinds of line;
+`lane` lines: which local gate stands for a CI job; its Go form `gates lane` reads them through `hack/internal/pathrules`). The file's header defines the kinds of line;
 the comment above each rule says why it exists. `changes ci` adds the `go list` build
 graphs of the harnesses and chartsmoke suites; `changes e2e` adds the binaries' build graph. Change a rule in
 that file and nowhere else.
@@ -700,8 +702,8 @@ that file and nowhere else.
   branch's tree (`git archive <base> go.mod go.sum hack`, built in a directory of its own, `--root` on
   that directory), so a pull request cannot change the rule that decides whether it is tested; the
   changed files and the `go list` build graph come from the checkout. Of the bash scripts only
-  `hack/ci-changes.sh` (with `hack/paths-lib.sh`) is left: `hack/lane-gates.sh` runs it and
-  `hack/gate-reuse-lib.sh` hashes it, until those local gates move to the Go tool; `hack/ci-changes-test.sh`
+  `hack/ci-changes.sh` (with `hack/paths-lib.sh`) is left: the bash form `hack/lane-gates.sh` runs it and
+  the gate reuse hashes it, until the bash form of the local gates is deleted (`go tool gates lane` runs `changes ci`, #1689); `hack/ci-changes-test.sh`
   and `hack/paths-test.sh` fail when it and `changes ci` disagree. The cases of the Go table test
   (`hack/cmd/changes/testdata/`) are the bash scripts' answers, recorded before the scripts were deleted.
 
@@ -710,7 +712,7 @@ of `hack/cmd/changes` (same input, output and exit codes):
 
 | Old script | Command now | What it decides |
 | --- | --- | --- |
-| `hack/ci-changes.sh` | `changes ci` | Which CI jobs a change turns on. The bash form stays for `hack/lane-gates.sh`. |
+| `hack/ci-changes.sh` | `changes ci` | Which CI jobs a change turns on. The bash form stays for `hack/lane-gates.sh` (`gates lane` runs `changes ci`). |
 | `hack/needs-e2e.sh` | `changes e2e` | Does the change need the kind e2e (exit 0 needed, 1 not needed, 2 cannot say). |
 | `hack/e2e-decide.sh` | `changes e2e-decide` | Does an `e2e-kind.yml` run need the e2e (its `decide` job). |
 | `hack/ci-skip-heavy.sh` | `changes skip-heavy` | Does a `ci` run switch its heavy jobs off (`decide`, `apply`). |
