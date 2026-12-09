@@ -3,7 +3,7 @@ status: accepted
 date: 2026-12-03
 area: engineering-process
 tags: [github, roadmap, tooling]
-amends: ["0082", "0104"]
+amends: ["0082", "0104", "0137"]
 relates: ["0094", "0105"]
 ---
 # 0133. Work items and board rules
@@ -14,7 +14,8 @@ relates: ["0094", "0105"]
 - Tags: github, roadmap, tooling
 - Amends: [0082](0082-work-claims-and-ready-queue.md) (decision 4: who sets Ready);
   [0104](0104-work-claims-reduced-to-the-lock.md) (decision 5 and "Board Status": agents set Ready on a leaf and In
-  Review)
+  Review); [0137](0137-outside-contributions.md) (decision 3: the rewritten issue of an outside author gets
+  Agent=`ok` at once; amendment of 2026-12-09)
 - Relates to: [0094](0094-work-claims-on-the-public-repository.md), [0105](0105-merge-queue-route.md)
 
 ## Context
