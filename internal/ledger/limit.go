@@ -19,21 +19,20 @@ import (
 	"github.com/stateracloud/koinon/internal/money"
 )
 
-// AgentLimit returns the budget to push to agentgateway for agent at now: the smallest of the
+// AgentLimit returns the budget to push to the gateway for agent at now: the smallest of the
 // agent's remaining daily limit, its org's remaining monthly cap, the remaining platform ceiling
 // and, while the agent has a run, the run's remaining spend limit (package budget; ADR 0041 decision
 // 5, ADR 0081), net of the spend recorded in each window. The run level is why the gateway can stop
 // a run between ledger passes: overshoot is bounded by one in-flight response per concurrent call (ADR 0097), as for the others.
 //
-// agentgateway charges a budget after each response and keeps the running total per key and
-// budget name. Pushing the full limit after the gateway lost that total (proxy pod replaced,
-// SQLite reset, key rotated: ADR 0049, spike S2) would hand out the whole limit again, so the
+// The gateway charges a budget after each response and keeps the running total per agent and
+// generation. Pushing the full limit after the gateway lost that total (gateway pod replaced,
+// key rotated: ADR 0049) would hand out the whole limit again, so the
 // amount is the remainder, never below zero. A remainder must not be charged against a total
 // that already holds the same spend, so the budget name carries a generation derived from the
 // day and a digest of the recorded spends: every new net amount starts a fresh counter in the
-// gateway, which then counts only spend the ledger has not seen yet. The window stays 24 hours so
-// that agentgateway can delete the expired counters at startup (a windowless counter would stay
-// forever); ADR 0041 accepts the lag after midnight, bounded by one reconcile pass.
+// gateway, which then counts only spend the ledger has not seen yet. The window stays 24 hours;
+// ADR 0041 accepts the lag after midnight, bounded by one reconcile pass.
 //
 // Spend the gateway charged but the ledger has not recorded when the amount is computed (the
 // OTLP export lag, about a second) is in neither and can be overspent once more; the bound of
@@ -42,7 +41,7 @@ import (
 //
 // Every key of an org is pushed the same org remaining, so while ingest is stalled N agents can
 // spend N times it before the gateway stops them; the ledger cancels the org's runs once it records
-// the spend. Old counters are not deleted (agentgateway has no API for it); see ADR 0056.
+// the spend; see ADR 0056.
 //
 // It returns nil for an agent without an active version and no limit at all.
 func AgentLimit(ctx context.Context, q *store.Queries, agent store.Agent, now time.Time) (*gateway.Limit, error) {

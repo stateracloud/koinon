@@ -12,8 +12,7 @@
 // Each upstream client connects through [guardTransport]. It wraps the SDK [mcp.Connection], the
 // pattern of the SDK's LoggingTransport, so every raw JSON-RPC message passes the [Guard] before the
 // SDK dispatches it: results, errors, notifications and server-initiated requests, and the requests
-// the gateway sends. agentgateway's guard hook sees only the successful replies of tools/call (issue
-// 254).
+// the gateway sends (issue 254).
 //
 // # What the gateway refuses
 //

@@ -202,7 +202,8 @@
     "amends": [],
     "amended_by": [
       "0042",
-      "0048"
+      "0048",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -314,7 +315,7 @@
     "area": "models-spend",
     "tags": [
       "models",
-      "agentgateway",
+      "gateway",
       "budgets",
       "spend-ledger",
       "credentials"
@@ -326,7 +327,8 @@
       "0041",
       "0044",
       "0097",
-      "0114"
+      "0114",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -342,7 +344,7 @@
     "area": "connectors-tools",
     "tags": [
       "mcp",
-      "agentgateway",
+      "gateway",
       "credentials"
     ],
     "decides": "design.md#14",
@@ -578,7 +580,8 @@
     "amended_by": [
       "0074",
       "0100",
-      "0119"
+      "0119",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -617,7 +620,9 @@
     ],
     "decides": "design.md#24",
     "amends": [],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [],
@@ -641,7 +646,8 @@
     "decides": "design.md#25",
     "amends": [],
     "amended_by": [
-      "0105"
+      "0105",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -692,7 +698,9 @@
     ],
     "decides": "design.md#27",
     "amends": [],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [
       "0138"
@@ -989,7 +997,7 @@
     "date": "2026-10-21",
     "area": "models-spend",
     "tags": [
-      "agentgateway",
+      "gateway",
       "models",
       "mcp"
     ],
@@ -1022,7 +1030,7 @@
       "spend-ledger",
       "budgets",
       "pricing",
-      "agentgateway"
+      "gateway"
     ],
     "amends": [
       "0013"
@@ -1067,7 +1075,8 @@
     "amended_by": [
       "0048",
       "0065",
-      "0084"
+      "0084",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1124,7 +1133,8 @@
       "0015"
     ],
     "amended_by": [
-      "0114"
+      "0114",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1238,7 +1248,7 @@
       "openshell",
       "isolation",
       "credentials",
-      "agentgateway",
+      "gateway",
       "approvals"
     ],
     "amends": [
@@ -1281,7 +1291,7 @@
       "github",
       "approvals",
       "install",
-      "agentgateway"
+      "gateway"
     ],
     "amends": [
       "0007",
@@ -1322,7 +1332,7 @@
     "tags": [
       "spend-ledger",
       "budgets",
-      "agentgateway",
+      "gateway",
       "pricing"
     ],
     "amends": [
@@ -1392,7 +1402,8 @@
       "0048"
     ],
     "amended_by": [
-      "0079"
+      "0079",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1442,7 +1453,9 @@
     "amends": [
       "0051"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [],
@@ -1501,6 +1514,7 @@
     "amended_by": [
       "0097",
       "0098",
+      "0132",
       "0136"
     ],
     "supersedes": [],
@@ -1570,7 +1584,7 @@
     "date": "2026-10-23",
     "area": "models-spend",
     "tags": [
-      "agentgateway",
+      "gateway",
       "models",
       "budgets",
       "kubernetes"
@@ -1663,7 +1677,8 @@
     ],
     "amends": [],
     "amended_by": [
-      "0119"
+      "0119",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1858,7 +1873,9 @@
     "amends": [
       "0005"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [],
@@ -1877,7 +1894,7 @@
       "prompt-caching",
       "models",
       "pricing",
-      "agentgateway"
+      "gateway"
     ],
     "amends": [],
     "amended_by": [],
@@ -1907,7 +1924,7 @@
     "area": "models-spend",
     "tags": [
       "models",
-      "agentgateway",
+      "gateway",
       "harness",
       "prompt-caching"
     ],
@@ -1946,7 +1963,8 @@
     ],
     "amends": [],
     "amended_by": [
-      "0098"
+      "0098",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -1972,7 +1990,9 @@
       "flavors"
     ],
     "amends": [],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -2035,7 +2055,7 @@
     "tags": [
       "identity",
       "mcp",
-      "agentgateway",
+      "gateway",
       "audit"
     ],
     "amends": [
@@ -2043,7 +2063,8 @@
       "0043"
     ],
     "amended_by": [
-      "0097"
+      "0097",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2073,13 +2094,15 @@
     "tags": [
       "tracing",
       "runs",
-      "agentgateway",
+      "gateway",
       "audit"
     ],
     "amends": [
       "0023"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -2119,7 +2142,8 @@
     ],
     "amended_by": [
       "0119",
-      "0120"
+      "0120",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2258,7 +2282,8 @@
     ],
     "amended_by": [
       "0112",
-      "0113"
+      "0113",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2331,7 +2356,9 @@
       "0049",
       "0050"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -2426,7 +2453,8 @@
     ],
     "amended_by": [
       "0091",
-      "0097"
+      "0097",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2663,7 +2691,9 @@
     "amends": [
       "0091"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -2691,7 +2721,9 @@
       "spend-ledger"
     ],
     "amends": [],
-    "amended_by": [],
+    "amended_by": [
+      "0132"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -2763,7 +2795,8 @@
       "0057"
     ],
     "amended_by": [
-      "0131"
+      "0131",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2791,7 +2824,7 @@
     "date": "2026-11-06",
     "area": "models-spend",
     "tags": [
-      "agentgateway",
+      "gateway",
       "mcp",
       "models",
       "spend-ledger",
@@ -3134,7 +3167,8 @@
     "amends": [],
     "amended_by": [
       "0110",
-      "0116"
+      "0116",
+      "0132"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -3357,7 +3391,7 @@
       "models",
       "budgets",
       "spend-ledger",
-      "agentgateway"
+      "gateway"
     ],
     "amends": [
       "0013",
@@ -3552,7 +3586,8 @@
       "0097"
     ],
     "amended_by": [
-      "0129"
+      "0129",
+      "0132"
     ],
     "supersedes": [
       "0045",
@@ -3855,8 +3890,8 @@
   },
   {
     "number": "0132",
-    "file": "0132-remove-agentgateway.md",
-    "title": "Remove agentgateway in v0.1",
+    "file": "0132-remove-previous-gateway-driver.md",
+    "title": "Remove the previous gateway driver in v0.1",
     "status": "proposed",
     "date": "2026-12-01",
     "area": "models-spend",
@@ -3868,17 +3903,43 @@
     ],
     "amends": [
       "0003",
+      "0008",
+      "0013",
       "0014",
+      "0023",
+      "0024",
+      "0025",
+      "0027",
       "0036",
       "0040",
       "0041",
+      "0042",
+      "0044",
       "0048",
       "0049",
       "0050",
+      "0052",
+      "0054",
+      "0056",
       "0057",
       "0058",
+      "0061",
+      "0067",
       "0069",
-      "0097"
+      "0070",
+      "0071",
+      "0073",
+      "0074",
+      "0075",
+      "0079",
+      "0081",
+      "0084",
+      "0092",
+      "0093",
+      "0096",
+      "0097",
+      "0107",
+      "0120"
     ],
     "amended_by": [],
     "supersedes": [],

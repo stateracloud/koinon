@@ -8,6 +8,7 @@ amends: ["0008"]
 # 0042. Ask tier: park the run, Koinon executes the approved call
 
 - Status: Accepted; amended by [0048](0048-openshell-spike-results.md), [0065](0065-work-model-tasks-inbox.md) and [0084](0084-leak-guard.md)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-21
 - Area: work-model
 - Tags: approvals, runs, mcp, leak-guard

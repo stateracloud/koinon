@@ -9,6 +9,7 @@ relates: ["0023", "0041", "0042", "0056", "0068", "0072", "0081", "0084"]
 # 0092. Leak guard judge: rules, then a cheap judge model, then a person
 
 - Status: Accepted (decisions by procoduck, 2026-11-03)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-11-03
 - Area: security-audit
 - Tags: leak-guard, models, approvals, prompt-caching

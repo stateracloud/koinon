@@ -281,7 +281,7 @@ func (c *Checker) checkNetworkPolicy(ctx context.Context) Result {
 		return Result{
 			Check: check, Status: Warn,
 			Message: NetPolNotEnforced,
-			Fix:     "install a network plugin that enforces NetworkPolicy, or restrict access to the OTLP receiver and agentgateway another way",
+			Fix:     "install a network plugin that enforces NetworkPolicy, or restrict access to the OTLP receiver and koinon-gateway another way",
 		}
 	}
 	return Result{Check: check, Status: Pass, Message: "a NetworkPolicy denying ingress blocked a probe connection in the release namespace"}

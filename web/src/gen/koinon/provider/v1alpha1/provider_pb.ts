@@ -36,7 +36,7 @@ export type Provider = Message<"koinon.provider.v1alpha1.Provider"> & {
   name: string;
 
   /**
-   * type is the agentgateway provider name, such as openai, openrouter or ollama.
+   * type is the provider type name, such as openai, openrouter or ollama.
    *
    * @generated from field: string type = 3;
    */
@@ -1142,7 +1142,7 @@ export const SetDefaultModelResponseSchema: GenMessage<SetDefaultModelResponse> 
   messageDesc(file_koinon_provider_v1alpha1_provider, 32);
 
 /**
- * ServingState is whether agentgateway serves a provider's models. It is derived from the models the
+ * ServingState is whether the gateway serves a provider's models. It is derived from the models the
  * reconciler recorded as served and from the last gateway apply's failure; the API never calls the gateway.
  *
  * @generated from enum koinon.provider.v1alpha1.ServingState

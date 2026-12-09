@@ -8,7 +8,7 @@
 // The type holds up to about 9.2 million USD, far above any limit Koinon accepts ([MaxLimit]);
 // arithmetic is checked and reports overflow instead of wrapping.
 //
-// Floats are never used for a stored or sent amount: agentgateway's config takes a decimal with at
+// Floats are never used for a stored or sent amount: the gateway's config takes a decimal with at
 // most nine fraction digits, which [USD.Floor] and [USD.Fixed] produce exactly; the database stores numeric(24,12) and crosses the Go boundary as text.
 package money
 

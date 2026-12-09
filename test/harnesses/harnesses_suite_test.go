@@ -5,7 +5,7 @@
 // as UID 10001 with a read-only root file system and the home on a volume, and the harness
 // started with a non-TTY exec, speaking ACP on stdin and stdout through internal/acp. The
 // harness talks to an in-process fake model server and a minimal MCP server standing in for
-// agentgateway.
+// koinon-gateway.
 //
 // Plain Docker has no credential placeholder substitution, so the container gets a fake key
 // directly. No real key or paid model is ever used.

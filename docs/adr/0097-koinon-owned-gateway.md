@@ -2,18 +2,18 @@
 status: accepted
 date: 2026-11-06
 area: models-spend
-tags: [agentgateway, mcp, models, spend-ledger, leak-guard]
+tags: [gateway, mcp, models, spend-ledger, leak-guard]
 amends: ["0006", "0013", "0040", "0041", "0049", "0050", "0056", "0057", "0058", "0073", "0084", "0091"]
 relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
 - Status: Accepted (2026-11-06)
-- Amended by: [0132](0132-remove-agentgateway.md) (step 3 in v0.1: agentgateway deleted; decision 6 replaces
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
 - Area: models-spend
-- Tags: agentgateway, mcp, models, spend-ledger, leak-guard
+- Tags: gateway, mcp, models, spend-ledger, leak-guard
 - Amends: [0040](0040-agentgateway-model-and-mcp-gateway.md) (supersedes in part decisions 1, 2 and 6 and
   the "Our own Go proxy" rejection: agentgateway becomes the first driver, not the destination),
   [0013](0013-model-access.md) (the "Our own Go proxy" alternative), [0041](0041-koinon-spend-ledger-and-budget-stops.md)
@@ -392,10 +392,10 @@ does today, no more (model path at parity, below).
   - The reason that the render does not change: in Kubernetes mode, a `transformation` on the one MCP
     route sets the header before agentgateway selects the target, so it cannot leave out one target. A
     `transformation` on the Backend runs after agentgateway injects the target's credential; the one that
-    Koinon tried stripped the credential ([research](../research/agentgateway-k8s-crds.md)). A Backend for
+    Koinon tried stripped the credential ([research](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/agentgateway-k8s-crds.md)). A Backend for
     each org would change the Kubernetes-mode shape that section 4 of this ADR freezes. In standalone mode,
     a policy on each target (`requestHeaderModifier` or `transformations` of `LocalMcpTarget`;
-    [research](../research/mcp-discovery-agentgateway.md)) can probably remove the header from an org's
+    [research](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/mcp-discovery-agentgateway.md)) can probably remove the header from an org's
     target. Koinon does not do this: step 3 deletes the path, and no test proves that such a policy keeps
     the target's credential on agentgateway v1.7.0. The operator text of `gateway.mcp.driver` in
     `charts/koinon/values.yaml` tells an operator about this disclosure.
@@ -453,7 +453,7 @@ since the start wait; the keys of the first stored revision count as served.
 
 Amendment (2026-12-02): the rule "with no live copy nothing waits" no longer holds. With no live koinon-gateway
 copy the key gate fails closed: nothing is served, and work that needs a key waits until a copy is live and acks.
-See [ADR 0132](0132-remove-agentgateway.md) and #1610.
+See [ADR 0132](0132-remove-previous-gateway-driver.md) and #1610.
 
 Record (2026-11-12, #279 slice 3; the choices below are decided): the stream is served and consumed,
 with no cut-over. `internal/gateway/stateserver` serves `GatewayStateService` on the internal listener

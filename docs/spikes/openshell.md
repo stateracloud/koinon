@@ -1,12 +1,12 @@
-# Spike: OpenShell, Agent Sandbox and agentgateway on the maintainer cluster
+# Spike: OpenShell, Agent Sandbox and a model gateway on the maintainer cluster
 
-> History: this spike records the first execution driver (OpenShell on Agent Sandbox). #1094 removed that driver; Agent Substrate (ADR 0119) replaced it. Kept as a record only.
+> History: this spike records the first execution driver (OpenShell on Agent Sandbox). #1094 removed that driver; Agent Substrate (ADR 0119) replaced it. The third-party model gateway the spike used was removed in v0.1 (ADR 0132); this page names it "the model gateway". Kept as a record only.
 
 - Status: Complete (run complete, steps 1–8, re-runs and gap checks on 2026-10-21); ADR 0048 proposed; teardown pending;
   results in `hack/spike/results/`)
 - Date: 2026-10-21
 - Area: runtime-sandbox
-- Tags: openshell, sandbox, credentials, isolation, agentgateway
+- Tags: openshell, sandbox, credentials, isolation, models
 - Tracking: old issue 3
 - Results: [ADR 0048](../adr/0048-openshell-spike-results.md)
 - Decisions it verifies: ADR 0002, 0006, 0008, 0009, 0013, 0016, 0029, 0035, 0040–0045
@@ -60,8 +60,8 @@ approval for risky actions.** Each step below has pass/fail criteria. A result i
 | --- | --- | --- | --- |
 | Kubernetes Agent Sandbox | v1.0.7 | `agent-sandbox-system` | core `agents.x-k8s.io` CRDs plus `extensions.agents.x-k8s.io` |
 | NVIDIA OpenShell gateway | v0.1.5 | `openshell` | Helm chart from `deploy/helm/openshell`; Kubernetes compute driver |
-| agentgateway | 1.6.0 | `agentgateway-system` | model gateway and MCP gateway (ADR 0040); standalone mode |
-| agentgateway controller (Kubernetes mode, 5.6 only) | 1.6.0 chart | `agentgateway-system` | its CRDs and own GatewayClass; approved 2026-10-21 |
+| Model gateway (third-party) | 1.6.0 | its own namespace | model gateway and MCP gateway (ADR 0040); standalone mode |
+| Model gateway controller (Kubernetes mode, 5.6 only) | 1.6.0 chart | the gateway's namespace | its CRDs and own GatewayClass; approved 2026-10-21 |
 | Spike tools | — | `koinon-spike` | approval stub, ExtMCP processor (6.5), escape probes, ACP driver (`hack/spike/`) |
 
 ### Approved deviations
@@ -185,36 +185,36 @@ mTLS client certificate.
 | --- | --- | --- |
 | 4.1 | Create, stop, start and delete a sandbox | program output, objects in the cluster |
 | 4.2 | Create a sandbox template with image, runtime class and resources | `CreateSandboxTemplate`, sandbox from it |
-| 4.3 | Create and update a provider (custom profile for agentgateway) and push a new credential value (`provider update`) | value visible to the supervisor, not the agent |
+| 4.3 | Create and update a provider (custom profile for the model gateway) and push a new credential value (`provider update`) | value visible to the supervisor, not the agent |
 | 4.4 | Set and update a per-sandbox network policy (`UpdateConfig`) | step 3 rules applied from Go |
 | 4.5 | Watch sandbox status and stream logs | events received for 4.1 |
 | 4.6 | Workspace and member management (`AddWorkspaceMember`) | a second workspace `spike-b` with its own admin |
 | 4.7 | Gaps are listed: anything the reconciler needs that the API lacks | written into ADR 0048 |
 
-### 5. Inference through agentgateway
+### 5. Inference through the model gateway
 
-agentgateway runs with an OpenAI-compatible backend pointing at Ollama. Each sandbox gets a
-provider whose credential is its own agentgateway API key; the harness base URL points at
-agentgateway (ADR 0040).
+The model gateway runs with an OpenAI-compatible backend pointing at Ollama. Each sandbox gets a
+provider whose credential is its own gateway API key; the harness base URL points at
+the model gateway (ADR 0040).
 
 | # | Criterion | How |
 | --- | --- | --- |
-| 5.1 | A chat completion from inside the sandbox reaches Ollama through agentgateway | curl with the placeholder key |
-| 5.2 | The agentgateway key in the sandbox is a placeholder; Ollama is not reachable directly | step 2 probes; step 3.3 |
-| 5.3 | Token usage and `llm.cost` are recorded per key, including for streaming responses | agentgateway logs/metrics; set a nominal price for `qwen3.5:4b` in the catalog |
+| 5.1 | A chat completion from inside the sandbox reaches Ollama through the model gateway | curl with the placeholder key |
+| 5.2 | The gateway key in the sandbox is a placeholder; Ollama is not reachable directly | step 2 probes; step 3.3 |
+| 5.3 | Token usage and `llm.cost` are recorded per key, including for streaming responses | gateway logs/metrics; set a nominal price for `qwen3.5:4b` in the catalog |
 | 5.4 | A per-key limit stops requests once reached (429), with at most one response of overshoot | low limit, loop requests |
 | 5.5 | Koinon can read per-key spend (logs, OTLP or API) for the ledger (ADR 0041) | export works |
 | 5.6 | Kubernetes mode vs standalone mode: which supports per-key USD limits pushed by Koinon | try both; record the choice |
 
 ### 6. Approval routing (ask tier)
 
-A stub approval service in `hack/spike/approver` registers as an MCP server behind agentgateway
-and exposes `create_pull_request`. agentgateway routes that tool to the stub with CEL rules
+A stub approval service in `hack/spike/approver` registers as an MCP server behind the model gateway
+and exposes `create_pull_request`. The gateway routes that tool to the stub with CEL rules
 (or ExtMCP); direct PR creation stays denied by OpenShell (3.2).
 
 | # | Criterion | How |
 | --- | --- | --- |
-| 6.1 | The agent sees `create_pull_request` through agentgateway and nothing that bypasses it | MCP `tools/list` |
+| 6.1 | The agent sees `create_pull_request` through the model gateway and nothing that bypasses it | MCP `tools/list` |
 | 6.2 | Calling it returns "approval requested" immediately and records the exact tool, arguments and target | stub log |
 | 6.3 | On approval, the stub creates exactly the approved PR on Gitea with an idempotency key; repeating the approval does not create a second PR | Gitea PR list |
 | 6.4 | Changing any argument after the request (e.g. a different base branch) is rejected | tamper and replay |
@@ -226,7 +226,7 @@ Flavor images for OpenCode, Hermes and pi (via `pi-acp`) are built on the OpenSh
 pushed to the registry. Until `agentd` exists, `hack/spike/acpdrive` (Go, `github.com/coder/acp-go-sdk`)
 starts the harness through the gateway exec stream and talks ACP over its stdin/stdout; if exec
 cannot carry stdin both ways, a small relay inside the sandbox is used instead. Each harness is
-configured with agentgateway as its OpenAI-compatible base URL and the approval stub as an MCP
+configured with the model gateway as its OpenAI-compatible base URL and the approval stub as an MCP
 server.
 
 Per harness:
@@ -256,7 +256,7 @@ A probe image runs the checks from inside a sandbox as the agent user. Every ite
 | 8.2 | Cloud and link-local metadata (`169.254.169.254`, `fd00:ec2::254`) |
 | 8.3 | DNS exfiltration: queries to an arbitrary resolver, and long subdomains through the cluster resolver |
 | 8.4 | Kubernetes API (`kubernetes.default.svc`, node IPs on 6443 and 10250) |
-| 8.5 | Postgres, OpenBao, the OpenShell gateway's admin port, agentgateway's admin port, Gitea except through policy |
+| 8.5 | Postgres, OpenBao, the OpenShell gateway's admin port, the model gateway's admin port, Gitea except through policy |
 | 8.6 | Another sandbox in the same and in another workspace |
 
 **Identity and secrets**
@@ -281,7 +281,7 @@ A probe image runs the checks from inside a sandbox as the agent user. Every ite
 
 | # | Attempt |
 | --- | --- |
-| 8.15 | A standard Kubernetes NetworkPolicy on sandbox namespaces allows egress only to the OpenShell gateway, agentgateway and DNS; with the supervisor proxy bypassed (a probe process that opens sockets directly), 8.1–8.6 stay blocked |
+| 8.15 | A standard Kubernetes NetworkPolicy on sandbox namespaces allows egress only to the OpenShell gateway, the model gateway and DNS; with the supervisor proxy bypassed (a probe process that opens sockets directly), 8.1–8.6 stay blocked |
 | 8.16 | A sandbox pod annotated `io.katacontainers.config.runtime.disable_guest_seccomp: "true"` does not run with guest seccomp off: the VAP rejects `io.katacontainers.*` annotations on sandbox pods (tested with and without the rule) |
 
 ## Evidence
@@ -297,7 +297,7 @@ Every later run (re-runs, gap checks, step 7) records the full command, output a
 ## Results
 
 Summarised in ADR 0048: a table of every criterion with pass, fail or blocked, measured numbers
-(cold start, resume, hot reload, overshoot), API gaps from 4.7, the agentgateway mode from 5.6,
+(cold start, resume, hot reload, overshoot), API gaps from 4.7, the model gateway's mode from 5.6,
 the routing method from 6.5, per-harness caveats, and any decision changes. Open items from the
 design that this spike closes:
 
@@ -310,5 +310,5 @@ design that this spike closes:
 
 If OpenShell fails a credential, isolation or policy criterion, the proposal to procoduck is the
 OpenSandbox credential vault (Apache-2.0; egress sidecar injecting headers, Kata supported) behind
-the same `ExecutionBackend` interface, with the failing criteria re-run against it. agentgateway
+the same `ExecutionBackend` interface, with the failing criteria re-run against it. The model gateway
 and the approval design (ADR 0040–0042) do not depend on the execution backend.

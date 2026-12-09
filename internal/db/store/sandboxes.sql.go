@@ -1093,7 +1093,7 @@ type SetAgentSandboxKeyParams struct {
 	AgentID        pgtype.UUID
 }
 
-// Records a newly issued agentgateway key by ID and hash.
+// Records a newly issued gateway key by ID and hash.
 func (q *Queries) SetAgentSandboxKey(ctx context.Context, arg SetAgentSandboxKeyParams) (AgentSandbox, error) {
 	row := q.db.QueryRow(ctx, setAgentSandboxKey,
 		arg.GatewayKeyID,

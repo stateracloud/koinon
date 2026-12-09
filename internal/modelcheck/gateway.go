@@ -22,7 +22,7 @@ type KeySource interface {
 	Key(ctx context.Context, org pgtype.UUID) (string, error)
 }
 
-// GatewayChat sends the check through agentgateway, with the org's key, so the request is subject
+// GatewayChat sends the check through the gateway, with the org's key, so the request is subject
 // to the gateway's model list, its pricing and the spend ledger like any other. It uses the route
 // of the model's wire format, as a run does (ADR 0069): Messages (/v1/messages) for an anthropic
 // model, chat completions (/v1/chat/completions) for the rest.

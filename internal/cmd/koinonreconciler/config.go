@@ -94,14 +94,14 @@ type config struct {
 	clusterDomain  string
 }
 
-// gatewayEndpoint parses the agentgateway URL into the host and port the provider profile
+// gatewayEndpoint parses koinon-gateway's model listener URL into the host and port the provider profile
 // binds the key to.
 func (c *config) gatewayEndpoint() (reconciler.Endpoint, error) {
 	return endpointOf("--gateway-url", c.gatewayURL)
 }
 
-// mcpGatewayEndpoint parses koinon-gateway's MCP URL (gateway.mcp.driver=koinon) into the host and port
-// the provider profile allows /mcp on. Empty: the zero Endpoint, and agentgateway serves /mcp.
+// mcpGatewayEndpoint parses koinon-gateway's MCP URL into the host and port the provider profile
+// allows /mcp on. Empty: the zero Endpoint, and /mcp is on the model listener.
 func (c *config) mcpGatewayEndpoint() (reconciler.Endpoint, error) {
 	if c.gatewayMCPURL == "" {
 		return reconciler.Endpoint{}, nil
@@ -124,7 +124,7 @@ func (c *config) egressEndpoint() (*reconciler.Endpoint, error) {
 // substrateGatewayRoutes are the gateway listeners of the Substrate actor egress policy (issues #1444 and #1489):
 // routes for every actor (koinon-gateway's model and MCP listeners), and egress, the egress listener, which only an
 // actor of an agent with a code-host grant gets (nil without --gateway-egress-url). Each listener checks the actor
-// JWT of its own audience, so the guest calls only koinon-gateway: agentgateway (--gateway-url) is not a route, and
+// JWT of its own audience, so the guest calls only these listeners: --gateway-url is not a route, and
 // --gateway-model-url and --gateway-mcp-url are required. The guest calls them over cleartext HTTP (ADR 0120), and
 // the policy has HTTP rules only, so an https URL is refused.
 func (c *config) substrateGatewayRoutes() (routes []substrate.GatewayRoute, egress *substrate.GatewayRoute, err error) {

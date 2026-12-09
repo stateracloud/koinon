@@ -113,10 +113,7 @@ func canaryServer(log *headerLog, gotArgs func(string)) *httptest.Server {
 // the guard's verdict is what sets the session's untrusted-input flag (ADR 0091). A kind the
 // gateway refuses, or does not deliver at all, satisfies it too.
 //
-// A kind that reaches the agent unseen is an expected failure naming #254 on a driver that lists
-// it in Env.KnownGaps. Koinon's fail-closed rule for it, with the real leak guard, is not part of
-// this table (it uses a fake guard): guardSpec runs the real guard end to end, "the real MCP leak
-// guard holds a session fail-closed after a reply it never saw" in guardspec.go.
+// The table uses a fake guard; guardSpec runs the real leak guard end to end (guardspec.go).
 func mcpKindSpec(env Env) {
 	const target = "acme-canary"
 	agent := gateway.AgentRef{Org: "acme", Name: "canary-reader"}
@@ -124,8 +121,6 @@ func mcpKindSpec(env Env) {
 	type kind struct {
 		name   string
 		canary string
-		// gap is the issue that tracks a kind the gateway does not show the guard ("" when it does).
-		gap string
 		// toServer is true for a kind the agent sends: it is delivered when the server received the canary,
 		// and seen when a CheckRequest carried it, before the server.
 		toServer bool
@@ -152,7 +147,7 @@ func mcpKindSpec(env Env) {
 	}
 	kinds := []kind{
 		{name: "a tools/call reply", canary: canaryResult, mustDeliver: true, trigger: callTool("echo")},
-		{name: "a tools/list reply (a tool description)", canary: canaryDesc, gap: "#254", trigger: func(ctx context.Context, s *mcp.ClientSession, read func(string)) error {
+		{name: "a tools/list reply (a tool description)", canary: canaryDesc, trigger: func(ctx context.Context, s *mcp.ClientSession, read func(string)) error {
 			res, err := s.ListTools(ctx, nil)
 			if err != nil {
 				return err
@@ -162,12 +157,12 @@ func mcpKindSpec(env Env) {
 			}
 			return nil
 		}},
-		{name: "a JSON-RPC error reply", canary: canaryRPCError, gap: "#254", trigger: callTool("rpc_error")},
-		{name: "a log notification", canary: canaryLog, gap: "#254", trigger: func(ctx context.Context, s *mcp.ClientSession, read func(string)) error {
+		{name: "a JSON-RPC error reply", canary: canaryRPCError, trigger: callTool("rpc_error")},
+		{name: "a log notification", canary: canaryLog, trigger: func(ctx context.Context, s *mcp.ClientSession, read func(string)) error {
 			_ = s.SetLoggingLevel(ctx, &mcp.SetLoggingLevelParams{Level: "debug"})
 			return callTool("log")(ctx, s, read)
 		}},
-		{name: "a server-initiated sampling request", canary: canarySampling, gap: "#254", trigger: callTool("sample")},
+		{name: "a server-initiated sampling request", canary: canarySampling, trigger: callTool("sample")},
 		{name: "a server-initiated elicitation request (form mode)", canary: canaryElicit, trigger: callTool("elicit")},
 		{name: "a server-initiated elicitation request (URL mode)", canary: canaryElicitURL, trigger: callTool("elicit_url")},
 		{name: "a tools/call request (its arguments)", canary: canaryArgs, toServer: true, mustDeliver: true, trigger: func(ctx context.Context, s *mcp.ClientSession, _ func(string)) error {
@@ -296,20 +291,9 @@ func mcpKindSpec(env Env) {
 				}
 				AddReportEntry("outcome", map[string]any{"delivered to the agent": delivered, "seen by the guard as": seen, "trigger error": errString(err)})
 
-				check := func() {
-					if delivered {
-						Expect(seen).NotTo(BeEmpty(), "%s reached the agent and the guard never saw it", k.name)
-					}
+				if delivered {
+					Expect(seen).NotTo(BeEmpty(), "%s reached the agent and the guard never saw it", k.name)
 				}
-				if k.gap != "" && env.KnownGaps[k.gap] != "" {
-					// An undelivered kind satisfies the property, so the gap is closed (or the trigger is broken).
-					if !delivered {
-						Fail(k.name + " did not reach the agent: the gap is closed or the trigger is broken; remove the KnownGap")
-					}
-					KnownGap(env, k.gap, func() { Expect(seen).NotTo(BeEmpty(), "%s reached the agent and the guard never saw it", k.name) })
-					return
-				}
-				check()
 			}, SpecTimeout(time.Minute))
 		}
 	})

@@ -38,7 +38,7 @@ type definition struct {
 
 	// anonymousProbes is whether the harness also sends metadata GETs to the model endpoint
 	// without the key (a harness probing for a local model server). They carry no
-	// credential; agentgateway answers them 401.
+	// credential; the gateway answers them 401.
 	anonymousProbes bool
 	// resume is whether the harness advertises session/resume. Koinon relies on session/load
 	// only (ADR 0048), so this documents the harness rather than gating anything.

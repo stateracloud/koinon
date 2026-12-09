@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package koinonreconciler is the command tree of koinon-reconciler, which renders agents into
-// Substrate actors, gateway routes and agentgateway keys (plan item R2, package
+// Substrate actors, gateway routes and gateway keys (plan item R2, package
 // internal/reconciler).
 //
 // Settings come from the chart's config file (--config, KOINON_CONFIG) and can be overridden

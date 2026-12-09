@@ -39,7 +39,7 @@ const (
 // maps to a tier and the tier to a verdict; a kind or tier without an entry is rejected.
 //
 // Harness permission requests are about actions inside the sandbox. Actions with effects
-// outside (a pull request, an issue comment) are MCP tools behind agentgateway, whose
+// outside (a pull request, an issue comment) are MCP tools behind the gateway, whose
 // approval tiers Koinon enforces there (plan items C3, P1); they never reach this policy.
 type PermissionPolicy struct {
 	Tiers    map[acp.ToolKind]Tier

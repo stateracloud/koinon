@@ -1391,7 +1391,7 @@ func ContentHash(description string, schema json.RawMessage) string {
 
 // ToolContentHash is the hash SyncTools keeps for a tool: of what it stores and offers (the
 // sanitised description and schema) and of what the server published. A tool's published text
-// reaches the model unchanged where Koinon does not serve it (agentgateway federates an auto tool's
+// reaches the model unchanged where Koinon does not serve it (the gateway federates an auto tool's
 // tools/list as is, ADR 0057), so a change only in what sanitising removes or cuts (an invisible
 // character, text past the cap) is a change of the tool too. A tool whose published text needed no
 // sanitising has the ContentHash of its text, as before.

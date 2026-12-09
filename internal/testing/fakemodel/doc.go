@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package fakemodel is a scripted, deterministic model server for tests (ADR 0025). CI never
-// calls paid models; it points harnesses, agentgateway and Koinon's own code at this server.
+// calls paid models; it points harnesses, the gateway and Koinon's own code at this server.
 //
 // It speaks two wire formats:
 //

@@ -139,7 +139,7 @@ func (o OpenRouter) Usage(ctx context.Context, p Provider, id string) (Usage, er
 	}
 	out := Usage{
 		// OpenRouter's prompt count includes cached tokens and its completion count includes
-		// reasoning, as agentgateway's consistent semantics do.
+		// reasoning, as the usage wire's totals do.
 		InputTokens:     first(g.Data.NativeTokensPrompt, g.Data.TokensPrompt),
 		OutputTokens:    first(g.Data.NativeTokensCompletion, g.Data.TokensCompletion),
 		CacheReadTokens: first(g.Data.NativeTokensCached),

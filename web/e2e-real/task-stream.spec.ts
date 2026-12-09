@@ -72,7 +72,7 @@ test('sign in, create an agent and a task, watch the reply stream, approve, run 
   await expect(cap).toContainText('Spent this month')
 
   // A UI-added provider is not served at once: the reconciler picks the row up on its 30 s resync, then
-  // the key reaches agentgateway through the kubelet's Secret sync (about 170 s on kind). The Providers
+  // the key reaches the gateway through the kubelet's Secret sync (about 170 s on kind). The Providers
   // page shows the provider's serving status (issue #17); wait for it to say Serving. A failed status can
   // be transient (the pass between adding the model and its price), so it is not asserted at once: the
   // page keeps polling, and the reason is reported only if Serving never comes.

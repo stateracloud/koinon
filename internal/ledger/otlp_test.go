@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -23,19 +22,36 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/ledger"
+	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/prices"
 )
 
-// These specs run the whole path from agentgateway's exported access log through the driver's
-// mapping into the ledger, so they import the driver package (an external test package; the
+// These specs run the whole path from the gateway's exported usage records through the receiver's
+// mapping into the ledger, so they import the wire package (an external test package; the
 // ledger itself imports none of it, see TestLedgerKnowsNoGatewayFields). The mapping is specified in
 // internal/gateway/usagewire.
 
-// fixture is one OTLP/HTTP export in the wire form that usagewire reads, captured from agentgateway v1.6.0
-// before its removal (#1334); see internal/gateway/usagewire/testdata/agentgateway-v1.6.0-logs.config.yaml for
-// how. It stays as a fixed sample of the wire.
+// fixture is one OTLP/HTTP export as koinon-gateway sends it (usagewire.Encode): a request for a model
+// with a Koinon price, one for a model without, and a refusal the gateway answered itself, which is
+// never charged. The record carries no gateway cost, so only Koinon's price charges.
 func fixture() []byte {
-	b, err := os.ReadFile("../gateway/usagewire/testdata/agentgateway-v1.6.0-logs.binpb")
+	at := time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC)
+	rec := func(id, model string, status int64, upstream bool) gateway.UsageRecord {
+		r := gateway.UsageRecord{
+			RequestID: id, KeyID: "k-aaaaaaaaaaaa", Agent: gateway.AgentRef{Org: "acme", Name: fixtureAgent},
+			Time: at, Model: model, Format: modelformat.OpenAI, Status: status, UpstreamKnown: true, Upstream: upstream,
+			RequestBytes: -1, ResponseBytes: -1,
+		}
+		if upstream {
+			r.InputTokens, r.OutputTokens, r.InputKnown, r.OutputKnown = 10, 30, true, true
+		}
+		return r
+	}
+	b, err := proto.Marshal(usagewire.Encode([]gateway.UsageRecord{
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b61", flash, http.StatusOK, true),
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b62", "unpriced/model", http.StatusOK, true),
+		rec("3f1c2a4e-0b6d-4c1e-9a7f-1d2e3f4a5b63", "unknown/model", http.StatusNotFound, false),
+	}))
 	Expect(err).NotTo(HaveOccurred())
 	return b
 }
@@ -60,7 +76,6 @@ func llmRecord(attrs ...*commonpb.KeyValue) *logspb.LogRecord {
 	base := []*commonpb.KeyValue{
 		str("gen_ai.request.model", "fake/model"),
 		num("gen_ai.usage.input_tokens", 5), num("gen_ai.usage.output_tokens", 7),
-		str("agw.ai.usage.cost.total", "0.0012"),
 		str(usagewire.LogFieldAgent, "acme/"+fixtureAgent), str(usagewire.LogFieldKey, "k-aaaaaaaaaaaa"),
 		str(usagewire.LogFieldRequest, "6a0d1c58-7f7e-4b43-8d59-6f0a3c1f9a11"),
 	}
@@ -105,9 +120,10 @@ var _ = Describe("Handler", func() {
 		return resp, &out
 	}
 
-	It("records the captured export once, however often it is replayed", func(ctx SpecContext) {
+	It("records an export once, however often it is replayed", func(ctx SpecContext) {
 		needDocker()
 		e := newEnv(ctx, "acme", fixtureAgent, "10.00")
+		e.model(ctx, "openrouter", flash)
 
 		resp, out := post(ctx, fixture(), nil)
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
@@ -126,7 +142,8 @@ var _ = Describe("Handler", func() {
 		var cost string
 		var priced []bool
 		Expect(db.QueryRow(ctx, `SELECT sum(cost_usd)::text FROM spend_entries WHERE org_id = $1`, e.org).Scan(&cost)).To(Succeed())
-		Expect(ledger.FormatUSD(cost)).To(Equal("0.002"))
+		// acme/flash: 10 input tokens at $0.20 and 30 output tokens at $2 per million.
+		Expect(ledger.FormatUSD(cost)).To(Equal("0.000062"))
 		rows, err := db.Query(ctx, `SELECT priced FROM spend_entries WHERE org_id = $1 ORDER BY model`, e.org)
 		Expect(err).NotTo(HaveOccurred())
 		for rows.Next() {
@@ -134,30 +151,18 @@ var _ = Describe("Handler", func() {
 			Expect(rows.Scan(&p)).To(Succeed())
 			priced = append(priced, p)
 		}
-		Expect(priced).To(Equal([]bool{true, false})) // fake/test-model, unpriced/model
+		Expect(priced).To(Equal([]bool{true, false})) // acme/flash, unpriced/model
 	})
 
-	It("stores nothing for the reload probe: no spend entry, run match or token usage", func(ctx SpecContext) {
+	It("charges a record of an agent to its running run", func(ctx SpecContext) {
 		needDocker()
-		e := newEnv(ctx, uniq("probe"), "", "10.00")
+		e := newEnv(ctx, uniq("run"), "", "10.00")
 		at := time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC) // llmRecord's time
 		run := e.startRun(ctx, e.task(ctx), at.Add(-time.Minute))
 
-		body, err := proto.Marshal(export(llmRecord(
-			str(usagewire.LogFieldKey, gateway.ReloadProbeKeyName),
-			str(usagewire.LogFieldAgent, e.ref().String()),
-		)))
+		body, err := proto.Marshal(export(llmRecord(str(usagewire.LogFieldAgent, e.ref().String()))))
 		Expect(err).NotTo(HaveOccurred())
-		resp, out := post(ctx, body, nil)
-		Expect(resp.StatusCode).To(Equal(http.StatusOK))
-		Expect(out.GetPartialSuccess().GetRejectedLogRecords()).To(BeZero())
-		Expect(e.spendEntries(ctx)).To(BeZero())
-		Expect(e.run(ctx, run.ID).TokensUsed).To(BeZero())
-
-		// The same record under a real key is charged to the run.
-		body, err = proto.Marshal(export(llmRecord(str(usagewire.LogFieldAgent, e.ref().String()))))
-		Expect(err).NotTo(HaveOccurred())
-		resp, _ = post(ctx, body, nil)
+		resp, _ := post(ctx, body, nil)
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(e.spendEntries(ctx)).To(Equal(1))
 		Expect(e.run(ctx, run.ID).TokensUsed).To(Equal(int64(12)))

@@ -25,7 +25,7 @@ import (
 // so a turn can be cancelled while it waits for the model.
 const hangMarker = "KOINON-HANG"
 
-// gateway stands in for agentgateway: the fake model server under /v1 and a minimal MCP
+// gateway stands in for koinon-gateway: the fake model server under /v1 and a minimal MCP
 // server with one tool and one prompt under /mcp, on one listener the containers reach through
 // host.docker.internal.
 type gateway struct {
@@ -147,10 +147,10 @@ func (g *gateway) mcpMethods() []string {
 // mcpTool is the one tool the stand-in MCP server offers.
 const mcpTool = "koinon_contract_ping"
 
-// readyPrompt is the one prompt it offers, as Koinon's MCP server does behind agentgateway
+// readyPrompt is the one prompt it offers, as Koinon's MCP server does behind the gateway
 // (gateway.ReadyPrompt): a harness that turns MCP prompts into commands announces it once the
 // server is connected, which koinon-agentd waits for (ADR 0052).
-// agentgateway names it after its target (prefixMode always): github_koinon-ready.
+// The gateway names it after its target: github_koinon-ready.
 const readyPrompt = "github_koinon-ready"
 
 // serveMCP is the smallest Streamable HTTP MCP server a harness accepts: JSON responses to

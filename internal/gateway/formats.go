@@ -5,7 +5,6 @@ package gateway
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/stateracloud/koinon/internal/modelformat"
 )
@@ -129,16 +128,4 @@ func (r Rendering) RequestHeaders(p Provider, m Model) []Header {
 		return nil
 	}
 	return r.Headers(p, m)
-}
-
-// RejectExpr is the CEL condition under which a request is admitted as far as body fields go: none of
-// the fields any format rejects is present. "" when no format rejects a field.
-func RejectExpr() string {
-	var parts []string
-	for _, f := range modelformat.All() {
-		for _, field := range renderings[f].Reject {
-			parts = append(parts, "!has(llmRequest."+field+")")
-		}
-	}
-	return strings.Join(parts, " && ")
 }

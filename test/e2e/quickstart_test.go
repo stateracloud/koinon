@@ -912,7 +912,7 @@ var _ = Describe("the quickstart", Ordered, func() {
 		Expect(kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL")
 		fakeModel := strings.TrimRight(os.Getenv("KOINON_E2E_FAKEMODEL_URL"), "/")
 		Expect(fakeModel).NotTo(BeEmpty(), "KOINON_E2E_FAKEMODEL_URL")
-		key := agentGatewayKey(ctx, kubectl, org, agent.GetId())
+		key := agentKey(ctx, kubectl, org, agent.GetId())
 		local := portForward(ctx, kubectl, "svc/koinon-model-gateway", "8080")
 
 		send := func(query string, header ...string) (int, string) {

@@ -9,6 +9,7 @@ relates: ["0023", "0056", "0066", "0068"]
 # 0081. Run limits: model requests, spend and time; tokens are reported, not enforced
 
 - Status: Accepted
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-29
 - Area: work-model
 - Tags: runs, budgets, spend-ledger, pricing

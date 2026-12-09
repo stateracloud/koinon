@@ -33,7 +33,7 @@ var _ = Describe("the environment_request tool", func() {
 		Expect(s.Tools).NotTo(HaveKey(gateway.AgentRef{Org: "acme", Name: "a2"}))
 	})
 
-	It("adds nothing when the gateway cannot serve it", func() {
+	It("adds nothing when the tool is off", func() {
 		s := plan(false, agent(acme, 1, "a1"))
 		for _, t := range s.MCP {
 			Expect(t.Builtin).To(BeEmpty())

@@ -2,7 +2,7 @@
 
 // Package reconciler drives each agent toward its desired execution state (plan item R2):
 //
-//   - an active agent gets its org's workspace (one per org, ADR 0002), an agentgateway key
+//   - an active agent gets its org's workspace (one per org, ADR 0002), a gateway key
 //     issued through the ModelGateway (material in a Kubernetes Secret in Koinon's namespace,
 //     only the hash in gateway config and Postgres), and a Substrate actor on its harness image
 //     with a persistent home (ADR 0119); its egress is the gateway's routes (ADR 0097);
@@ -110,7 +110,7 @@ type Config struct {
 	// it on each pass. Nil means the empty ceiling: no "*" and no block list.
 	EnvironmentCeiling func() agentenv.Ceiling
 	// EnvironmentTool offers the MCP tool environment_request to every active agent (ADR 0129 decision 4).
-	// Only the Koinon MCP gateway serves it: set it when koinon-gateway serves the MCP path.
+	// koinon-gateway serves it in its own process: set it when the gateway's MCP URL is configured.
 	EnvironmentTool bool
 	// InstallOwner is this install's [execution.OwnerID] (issue #1548). With it, the reconciler names every
 	// org atespace with [execution.InstallWorkspaceName], uses no recorded atespace name that does not carry it,
@@ -129,29 +129,29 @@ type Config struct {
 	MCPAckWait time.Duration
 	MCPAckPoll time.Duration
 
-	// Gateway is agentgateway's LLM listener as sandboxes reach it.
+	// Gateway is koinon-gateway's model listener as sandboxes reach it.
 	Gateway Endpoint
 	// Egress is koinon-gateway's egress listener as sandboxes reach it (#1086 part C2). With it, the
 	// sandbox of an agent with a code-host grant gets a rule for the forge routes there (forge routes).
 	// Nil: no such rule, and git reaches the forge only through the driver's own rule.
 	Egress *Endpoint
-	// MCPGateway is koinon-gateway's MCP listener as sandboxes reach it, when koinon-gateway serves the
-	// agents' MCP path (gateway.mcp.driver=koinon, ADR 0097 decision 5). The sandbox profile then allows
-	// /mcp on it and not on Gateway, and the MCP prober lists tools through it. Zero: agentgateway serves /mcp
-	// on Gateway.
+	// MCPGateway is koinon-gateway's MCP listener as sandboxes reach it (ADR 0097 decision 5). The
+	// sandbox profile then allows /mcp on it and not on Gateway, and the MCP prober lists tools through
+	// it. Zero: /mcp is on Gateway.
 	MCPGateway Endpoint
 	// Keys opens the provider keys stored in Postgres (the secret store).
 	Keys catalog.Opener
 	// ProviderKeys receives the opened keys for the gateway. Required when any served
 	// provider has a key.
 	ProviderKeys ProviderKeyStore
-	// ProviderKeyDir is where the gateway mounts ProviderKeys, for the rendered config.
+	// ProviderKeyDir is where the gateway mounts ProviderKeys, for the key file paths that the State names.
 	ProviderKeyDir string
 	// MCPKeys receives the credential files and CA bundles of MCP servers (names mcp-..., mcpca-...), apart
-	// from the provider keys, so koinon-gateway mounts no provider key (ADR 0097 decision 5). Nil: they go to
-	// ProviderKeys, as in kubernetes mode.
+	// from the provider keys, so koinon-gateway's MCP half mounts no provider key (ADR 0097 decision 5). Nil:
+	// they go to ProviderKeys.
 	MCPKeys ProviderKeyStore
-	// MCPKeyDir is where the gateway pods mount MCPKeys, for the rendered config. Empty: ProviderKeyDir.
+	// MCPKeyDir is where the gateway pods mount MCPKeys, for the key file paths that the State names. Empty:
+	// ProviderKeyDir.
 	MCPKeyDir string
 	// ForgeRecipient is the gateway key the reconciler seals an agent's code-host token to, for the
 	// agent's forge routes at koinon-gateway (#1086 part C, ADR 0097 decision 12). Nil delivers no forge
@@ -165,15 +165,15 @@ type Config struct {
 	URLPolicy catalog.URLPolicy
 	// ProviderKeySettle is how long a pass waits, after writing a new provider key file, before it
 	// applies a config that names the file: kubelet needs about a minute to update a mounted Secret
-	// and agentgateway rejects a config whose key file is missing. Zero applies at once.
+	// and the gateway cannot read a key file that is missing. Zero applies at once.
 	ProviderKeySettle time.Duration
 	// ToolServers maps a connector type ID to the URL of its MCP tool server
 	// (for github: koinon-api's tools listener, plan item C3). Each becomes an
-	// agentgateway MCP target named after the connector, and every active
+	// MCP target named after the connector, and every active
 	// agent is allowed the tools its approved grants expose. Empty serves no
 	// tools.
 	ToolServers map[string]string
-	// MCPAskURL is the base URL, as agentgateway reaches it, of koinon-api's approval-gated MCP tool
+	// MCPAskURL is the base URL, as the gateway reaches it, of koinon-api's approval-gated MCP tool
 	// proxy (internal/mcpask); an org server "wiki" has its ask-tier tools at <MCPAskURL>/wiki. Empty
 	// offers no ask-tier tools of org MCP servers.
 	MCPAskURL string
@@ -433,11 +433,8 @@ const (
 
 // publishState stores the state of this pass as a revision of the State stream when it differs from
 // the latest one (ADR 0097 decision 2.1). koinon-gateway serves the MCP half from the stream, so the
-// revision is the State itself for it: it is stored on its own path, before and whatever the
-// agentgateway Apply does, so an agentgateway outage or a rejected config does not freeze key revokes
-// and grants on koinon-gateway (#1239). The state is the one a driver serves, without the keys of
-// agents whose limit is invalid (WithoutInvalidLimits), so a gateway that follows the stream serves
-// what the agentgateway drivers serve.
+// revision is the State itself for it (#1239). The state is without the keys of agents whose limit
+// is invalid (WithoutInvalidLimits).
 //
 // It returns the stored revision that holds the state (the new one, or the latest when nothing
 // changed). A failure is retried a few times in the pass; then it is a pass error, and the sandbox

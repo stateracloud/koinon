@@ -95,7 +95,7 @@ var _ = Describe("URLPolicy", func() {
 		Entry("a name that resolves to metadata", "http://meta.example.com/v1"),
 		Entry("a name that resolves to link-local v6", "http://v6.example.com/v1"),
 		Entry("localhost on another port than the allowed one", "http://localhost:9999/v1"),
-		// The forms agentgateway's URL parser reads as IPv4 addresses.
+		// The forms a WHATWG URL parser reads as IPv4 addresses.
 		Entry("octal 0177.0.0.1", "http://0177.0.0.1/"),
 		Entry("short 127.1", "http://127.1/"),
 		Entry("hex 0x7f.0.0.1", "http://0x7f.0.0.1/"),
@@ -1083,8 +1083,8 @@ func mustUUID(s string) pgtype.UUID {
 	return id
 }
 
-// agentgateway's config loader expands $NAME and ${NAME} over the whole standalone config file, so a
-// provider URL that carries '$' is refused when it is saved (#668).
+// A provider URL that carries '$' is refused when it is saved: a config loader can expand $NAME and
+// ${NAME} (#668).
 var _ = DescribeTable("ValidateProvider refuses '$' in the URL",
 	func(rawURL string) {
 		err := catalog.ValidateProvider("openrouter", "openrouter", rawURL)

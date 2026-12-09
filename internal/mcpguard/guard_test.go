@@ -384,7 +384,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		Expect(can("mcp_call_log", "UPDATE")).To(BeFalse())
 	})
 
-	It("parks a held call through koinon-api's approval route as the restricted koinon_gateway role, with the agentgateway path's result (#1301)", func(ctx SpecContext) {
+	It("parks a held call through koinon-api's approval route as the restricted koinon_gateway role, with the ask-tier proxy path's result (#1301)", func(ctx SpecContext) {
 		restricted := restrictedPool(ctx, pool)
 		Expect(q.InsertAgentMCPServer(ctx, store.InsertAgentMCPServerParams{OrgID: org, AgentID: agent.ID, ServerID: uuidOf(tracker.ID)})).To(Succeed())
 
@@ -444,7 +444,7 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		Expect(status).To(Equal(string(store.ApprovalStatusPending)))
 		Expect(string(risk)).To(ContainSubstring("reasons"), "the card carries the guard's reading")
 
-		By("the agentgateway path answers the same call with the same approval")
+		By("the ask-tier proxy path answers the same call with the same approval")
 		r := call(ctx, "tracker", "post_message", held)
 		Expect(passed(r)).To(BeFalse())
 		Expect(reason(r)).To(Equal(v.Reason))

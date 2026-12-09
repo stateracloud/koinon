@@ -141,7 +141,7 @@ type Scope struct {
 	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Tier        Tier                   `protobuf:"varint,2,opt,name=tier,proto3,enum=koinon.connection.v1alpha1.Tier" json:"tier,omitempty"`
 	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	// MCP tools the scope exposes behind agentgateway.
+	// MCP tools the scope exposes behind the gateway.
 	Tools         []string `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

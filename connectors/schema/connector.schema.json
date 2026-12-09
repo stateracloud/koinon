@@ -233,7 +233,7 @@
           "items": { "$ref": "#/$defs/networkRule" }
         },
         "tools": {
-          "description": "MCP tools behind agentgateway that this scope grants. A grant's CEL allowlist is the union over its non-denied scopes.",
+          "description": "MCP tools behind the gateway that this scope grants. The gateway lists and calls only the tools of a grant's non-denied scopes.",
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }

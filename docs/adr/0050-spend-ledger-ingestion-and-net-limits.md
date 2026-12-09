@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-22
 area: models-spend
-tags: [spend-ledger, budgets, agentgateway, pricing]
+tags: [spend-ledger, budgets, gateway, pricing]
 amends: ["0041"]
 ---
 # 0050. Spend ledger ingestion and net limits
@@ -10,8 +10,8 @@ amends: ["0041"]
 - Status: Accepted (2026-10-26, accepted after implementation); amended by [0056](0056-model-providers-pricing-and-budgets-per-org.md) and 2026-10-23 (below)
 - Date: 2026-10-22
 - Area: models-spend
-- Tags: spend-ledger, budgets, agentgateway, pricing
-- Amended by: [0081](0081-run-limits.md) (decision 5, the token cap, is replaced), [0097](0097-koinon-owned-gateway.md) (the ledger reads a usage record, not access-log fields), [0132](0132-remove-agentgateway.md) (decision 2 and the budget amounts restated for koinon-gateway; the reload rules retired)
+- Tags: spend-ledger, budgets, gateway, pricing
+- Amended by: [0081](0081-run-limits.md) (decision 5, the token cap, is replaced), [0097](0097-koinon-owned-gateway.md) (the ledger reads a usage record, not access-log fields), [0132](0132-remove-previous-gateway-driver.md) (decisions 1, 2, 4, 6 and 7 and the budget amounts restated for koinon-gateway; the reload rules retired)
 - Amends: [0041](0041-koinon-spend-ledger-and-budget-stops.md) (answers its open questions on the
   transport and on unpriced models, for v0.1)
 

@@ -154,7 +154,7 @@ are in [0046](0046-adr-conventions.md).
 | [0129](0129-agent-environment-requests.md) | Agent environment requests and network patterns | Accepted (the maintainer decided on 2026-11-30, issue #616). Amends [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md) and [0120](0120-execution-hardening-defaults.md) section 2, items 1 and 5 |
 | [0130](0130-external-actor-kind.md) | The external actor kind: people without a Koinon account on the task timeline | Accepted (issue #1408; the maintainer accepted it on 2026-11-26) |
 | [0131](0131-sealed-columns-declared-by-owner.md) | Sealed columns are declared by their owner | Proposed (issue #700, 3D-1; the maintainer accepts it) |
-| [0132](0132-remove-agentgateway.md) | Remove agentgateway in v0.1 | Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove agentgateway in v0.1) |
+| [0132](0132-remove-previous-gateway-driver.md) | Remove the previous gateway driver in v0.1 | Proposed (issue #1334; the maintainer decided on 2026-12-01 to remove the previous gateway driver in v0.1) |
 | [0133](0133-work-items-and-board-rules.md) | Work items and board rules | Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged); amended 2026-12-07 (below) |
 | [0134](0134-retire-work-claims.md) | Retire work claims | Proposed; amended 2026-12-07 (below) |
 | [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md) | GitHub workflow pull requests merge through the queue | Accepted (procoduck, 2026-12-07) |

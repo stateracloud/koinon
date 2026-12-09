@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-22
 area: product-scope
-tags: [roadmap, github, approvals, install, agentgateway]
+tags: [roadmap, github, approvals, install, gateway]
 amends: ["0007", "0016", "0036", "0048"]
 ---
 # 0049. v0.1 scope: template, approvals, gateway modes and agentd placement
@@ -10,7 +10,7 @@ amends: ["0007", "0016", "0036", "0048"]
 - Status: Accepted
 - Date: 2026-10-22
 - Area: product-scope
-- Tags: roadmap, github, approvals, install, agentgateway
+- Tags: roadmap, github, approvals, install, gateway
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (models, budgets,
   connection secrets; the Helm model values are dropped),
   [0058](0058-gateway-modes.md) (gateway modes), [0051](0051-session-home-generations.md), and on 2026-10-26 by
@@ -20,7 +20,8 @@ amends: ["0007", "0016", "0036", "0048"]
   [0077](0077-pinned-openshell-and-installer.md) (pinned prerequisites and the installer), and on
   2026-10-29 by [0081](0081-run-limits.md) (the per-run caps; the token cap of this ADR is replaced), and by
   [0097](0097-koinon-owned-gateway.md) (Kubernetes-mode support ends with step 3), and by
-  [0132](0132-remove-agentgateway.md) (ledger ingestion from koinon-gateway)
+  [0132](0132-remove-previous-gateway-driver.md) (ledger ingestion from koinon-gateway; the two gateway modes, the
+  limit push of each mode and the pin of the previous gateway driver retired)
 - Amends: [0007](0007-connector-model.md), [0016](0016-harness-and-deployment.md),
   [0036](0036-v01-demo.md); extends [0048](0048-openshell-spike-results.md) (PR 15 in the previous repository)
 - Verification: agentgateway Kubernetes-mode `rawConfig` budgets verified by spike S2
@@ -208,7 +209,7 @@ procoduck answered these in a grilling session on 2026-10-21/22. This ADR record
 
 ## Amendment (2026-10-25, plan item G2): Kubernetes mode on native CRDs, budgets by the ledger
 
-procoduck decided this after the research in [agentgateway-k8s-crds](../research/agentgateway-k8s-crds.md)
+procoduck decided this after the research in [agentgateway-k8s-crds](https://github.com/stateracloud/koinon/blob/ea7527a51270683841fbd91815920bf73568c7e1/docs/research/agentgateway-k8s-crds.md)
 and a run against controller v1.6.0 on kind. It replaces the `rawConfig` design of the decision
 above (spike S2 stays a valid result: `rawConfig` budgets work, but they pull keys, models and the
 access log into one file whose every change rolls the proxy pods).

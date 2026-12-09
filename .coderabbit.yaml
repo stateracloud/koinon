@@ -69,9 +69,8 @@ reviews:
         only, never Kyverno.
     - path: "internal/gateway/**"
       instructions: |
-        agentgateway log and tracer CEL expressions never read response.body or bodyPrefix: that
-        makes the gateway buffer and record every response. Use the status, the headers and the
-        parsed LLM fields.
+        The gateway's usage records and spans never carry a response body. Use the status, the
+        headers and the parsed LLM fields.
   # Findings only. Docstrings is the one finishing touch on: it opens a follow-up pull request and
   # runs only when asked. The ones that can commit to the reviewed branch stay off.
   finishing_touches:

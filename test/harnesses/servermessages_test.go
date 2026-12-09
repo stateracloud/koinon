@@ -36,9 +36,8 @@ import (
 // specs run the koinon-opencode image against the gateway in this process, with the fake model, and
 // check that no text of a server request reaches the model.
 //
-// The agentgateway fallback driver passes these requests on to the client, so there the client
-// decides. The behaviour suite records for each driver what reaches the agent and what the guard sees
-// (internal/gateway/gatewaytest, mcpkindspec.go), so this file does not run agentgateway.
+// The behaviour suite records what reaches the agent and what the guard sees
+// (internal/gateway/gatewaytest, mcpkindspec.go).
 const (
 	messagesTarget = "acme-messages"
 	messagesTool   = "server_messages"
@@ -403,7 +402,7 @@ var _ = Describe("koinon-opencode and MCP server requests behind Koinon's gatewa
 		Expect(guard.Responses()).To(ContainElement(And(HaveField("Tool", messagesTool), HaveField("Body", ContainSubstring("KOINON-RESULT-MARKER")))),
 			"the guard saw the call's result")
 		// The gateway shows the guard every message a server sends (ADR 0097 decision 5), the
-		// server's requests and the notification too; agentgateway showed only the call and its result.
+		// server's requests and the notification too.
 		for _, m := range []struct{ method, marker string }{
 			{"sampling/createMessage", "KOINON-SAMPLING-MARKER"},
 			{"elicitation/create", "KOINON-ELICITATION-MARKER"},

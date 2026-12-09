@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package gateway is Koinon's boundary to the model and MCP gateway (ADR 0040).
+// Package gateway is Koinon's boundary to the model and MCP gateway (ADR 0097).
 //
-// Callers describe what the gateway should serve as a [State] and hand it to a
-// [ModelGateway] driver with Apply. The standalone driver (package
-// gateway/standalone) renders agentgateway's local config file; the Kubernetes-mode
-// driver (package gateway/kubernetes, plan item G2) renders agentgateway CRDs from the
-// same State.
+// Callers describe what the gateway should serve as a [State]. The reconciler stores each State
+// as a revision of the State stream, and koinon-gateway applies each half of it (packages
+// modelgateway and mcpgateway) and acknowledges it (ADR 0132 decision 3).
 //
 // Key material never enters a State. IssueKey returns it exactly once; the caller
 // stores it in a Kubernetes Secret and keeps
@@ -151,7 +149,7 @@ var (
 	dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
-// Validate reports whether a is safe to embed in gateway config and CEL.
+// Validate reports whether a is a valid agent ref: the org is an org slug and the name a DNS label.
 func (a AgentRef) Validate() error {
 	if !orgSlug.MatchString(a.Org) {
 		return fmt.Errorf("gateway: invalid agent ref %q: org must be an org slug (%s)", a.String(), OrgSlugPattern)
@@ -184,15 +182,9 @@ func AgentFromHeader(h http.Header) (AgentRef, error) {
 	return ParseAgentRef(v[0])
 }
 
-// OrgHeader is the request header agentgateway sets on every LLM request from the
-// authenticated key's org. Drivers render model entries that match on it, so an org's
-// plain model name resolves to that org's model only. Clients cannot choose it: the
-// gateway overwrites whatever they send.
-const OrgHeader = "x-koinon-org"
-
 // AgentHeader is the request header the gateway sets on the MCP requests it forwards: the
-// authenticated key's agent (AgentRef.String). agentgateway sets it on every target; Koinon's MCP
-// path (ADR 0097 decision 5) sets it on platform targets only, the tool servers that trust it.
+// authenticated key's agent (AgentRef.String). Koinon's MCP path (ADR 0097 decision 5) sets it on
+// platform targets only, the tool servers that trust it.
 // Drivers render it so that a client-supplied value is overwritten; MCP
 // targets trust it only because they are reachable from the gateway alone.
 const AgentHeader = "X-Koinon-Agent"
@@ -232,8 +224,8 @@ const ReadyPrompt = "koinon-ready"
 // ReadyTarget is the platform MCP target that publishes ReadyPrompt: Koinon's MCP server.
 const ReadyTarget = "github"
 
-// ReadyPromptExposed is the prompt as agents see it: both drivers prefix every prompt and tool with
-// the name of its target (agentgateway's prefixMode always), and Koinon's MCP server is ReadyTarget.
+// ReadyPromptExposed is the prompt as agents see it: the gateway prefixes every prompt and tool with
+// the name of its target, and Koinon's MCP server is ReadyTarget.
 const ReadyPromptExposed = ReadyTarget + "_" + ReadyPrompt
 
 // KoinonTarget is the MCP target of Koinon's own agent tools (ask_user, plan item TK3), offered to
@@ -295,7 +287,7 @@ func NewKey(agent AgentRef) (IssuedKey, error) {
 	}, nil
 }
 
-// HashKey returns the "sha256:<hex>" form agentgateway's keyHash expects.
+// HashKey returns the "sha256:<hex>" form of a key's hash that [Key.Hash] carries.
 func HashKey(material string) string {
 	sum := sha256.Sum256([]byte(material))
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -308,9 +300,8 @@ type LimitUnit string
 // carries: Koinon budgets money, and the amount is an exact money.USD (old issue 245).
 const USD LimitUnit = "USD"
 
-// BudgetFractionDigits is how many fraction digits of a USD limit the gateway accepts: standalone
-// agentgateway v1.7.0 rejects its whole config for a budget with more ("USD budget limits support
-// at most 9 fractional digits"). A gateway upgrade revisits it (ADR 0050, amendment 2026-10-29).
+// BudgetFractionDigits is how many fraction digits of a USD limit the gateway accepts; Validate
+// rejects a limit with more (ADR 0050, amendment 2026-10-29).
 const BudgetFractionDigits = 9
 
 // Limit is a per-agent spend limit enforced in the request path. Spend is
@@ -322,15 +313,13 @@ type Limit struct {
 	// Amount is exact, in USD with at most BudgetFractionDigits fraction digits (USDLimit rounds
 	// down to it; Validate rejects more).
 	Amount money.USD
-	// Window is the accounting window. agentgateway aligns windows to the Unix
-	// epoch (24h starts at midnight UTC). Zero means no window: since agentgateway
-	// v1.7 the counter then accumulates for the lifetime of its name and never
-	// resets, so only a new Generation starts a fresh one. Koinon does not use
-	// that yet: agentgateway deletes only expired windowed counters at startup,
-	// so every unwindowed generation would stay in its table (and in memory) forever.
+	// Window is the accounting window. The gateway aligns windows to the Unix
+	// epoch (24h starts at midnight UTC). Zero means no window: the counter then
+	// accumulates for the lifetime of its name and never resets, so only a new
+	// Generation starts a fresh one. The spend ledger always sets a window.
 	Window time.Duration
-	// Generation names the gateway's spend counter for this limit. agentgateway
-	// keys budget usage by key and budget name, so a new Generation starts a
+	// Generation names the gateway's spend counter for this limit. The gateway
+	// keys spend by agent and generation, so a new Generation starts a
 	// fresh counter. The spend ledger pushes limits net of recorded spend and
 	// changes Generation with every new net amount, so spend is never counted
 	// both in the amount and in the gateway's counter (plan item L1). Empty
@@ -346,9 +335,9 @@ func USDLimit(amount money.USD, window time.Duration, generation string) Limit {
 	return Limit{Unit: USD, Amount: amount.Floor(BudgetFractionDigits), Window: window, Generation: generation}
 }
 
-// Validate reports why the gateway cannot take the limit, or nil. A limit that fails it is
-// quarantined with its key by drivers that can (standalone: one bad limit must not freeze the file).
-// AppliedWindow is the window a gateway applies: agentgateway takes whole seconds at the smallest, so a
+// Validate reports why the gateway cannot take the limit, or nil. The reconciler publishes no key and
+// no limit for an agent whose limit fails it (State.WithoutInvalidLimits), so only that agent fails.
+// AppliedWindow is the window a gateway applies: the gateway takes whole seconds at the smallest, so a
 // positive window below that rounds up to the next second and 0 stays "no window". Rendering and the
 // State snapshot (internal/gateway/staterev) both use it, so what is stored is what is applied.
 func (l Limit) AppliedWindow() time.Duration {
@@ -379,8 +368,8 @@ type Provider struct {
 	Org string
 	// Name is unique within the org; it names the provider in logs and key files.
 	Name string
-	// Type names the upstream for the cost catalog and telemetry (agentgateway's
-	// providerOverride), for example "openrouter" or "ollama".
+	// Type names the upstream for the cost catalog and telemetry, for example
+	// "openrouter" or "ollama".
 	Type string
 	// BaseURL is the OpenAI-compatible base, for example https://openrouter.ai/api/v1.
 	BaseURL string
@@ -408,9 +397,9 @@ type Model struct {
 	// Guard turns on the routing guard (ADR 0048): the gateway forces GuardOverrides
 	// into every request body.
 	Guard bool
-	// Price is per million tokens in USD. agentgateway charges zero for models
-	// it cannot price (ADR 0041), so drivers do not serve models without a
-	// price: requests for them are rejected as unknown models (plan item L1).
+	// Price is per million tokens in USD. The gateway does not serve a model
+	// without a price: requests for it are rejected as unknown models (ADR 0041,
+	// plan item L1).
 	// A free model needs an explicit zero price.
 	Price *Price
 }
@@ -431,7 +420,7 @@ type Price struct {
 	Reasoning  string
 	// Tiers raise or lower rates once the input side of a request (input, cache
 	// reads and cache writes together) exceeds ContextOver tokens. A tier overlays
-	// the base rates: unset fields keep the base rate (agentgateway's model catalog).
+	// the base rates: unset fields keep the base rate.
 	Tiers []PriceTier
 }
 
@@ -445,7 +434,7 @@ type PriceTier struct {
 	Reasoning   string
 }
 
-// Unpriced returns "<org>/<model>" for each model without a price; drivers do not serve them.
+// Unpriced returns "<org>/<model>" for each model without a price; koinon-gateway does not serve them.
 func (s ModelState) Unpriced() []string {
 	var out []string
 	for _, p := range s.Providers {
@@ -464,7 +453,7 @@ func ModelRef(org, model string) string { return org + "/" + model }
 // MCPTarget is an upstream MCP server.
 type MCPTarget struct {
 	// Name prefixes the target's tools when several targets are multiplexed. It is a DNS-label style
-	// name without underscores (agentgateway reserves them as delimiters).
+	// name without underscores (the gateway joins a target and a tool name with one).
 	Name string
 	URL  string
 	// SSE says the server speaks the legacy SSE transport; the default is Streamable HTTP.
@@ -488,9 +477,9 @@ type MCPTarget struct {
 	// server's identity is not verified. It needs an https URL and excludes CAFile.
 	InsecureSkipVerify bool
 	// Builtin makes the target one that the gateway runs in its own process (ADR 0123 decision 10):
-	// it has no upstream URL, and the credential, CA and URL fields above stay empty. The only value
-	// is [BuiltinA2A]. A driver that cannot serve such a target leaves it out (see
-	// [MCPState.WithoutBuiltin]).
+	// it has no upstream URL, and the credential, CA and URL fields above stay empty. The values are
+	// [BuiltinA2A] and [BuiltinEnvironment]. koinon-gateway, the only gateway, serves every built-in
+	// target.
 	Builtin string
 	// RemoteAgents are the external A2A agents of a [BuiltinA2A] target. No other target has any.
 	RemoteAgents []MCPRemoteAgent
@@ -567,38 +556,6 @@ func (r MCPRemoteAgent) Target(org string) MCPTarget {
 		CredentialHeader: r.CredentialHeader, CredentialPrefix: r.CredentialPrefix, CredentialFile: r.CredentialFile,
 		CAFile: r.CAFile, InsecureSkipVerify: r.InsecureSkipVerify,
 	}
-}
-
-// WithoutBuiltin returns s without its [MCPTarget.Builtin] targets and the grants of them, and one
-// Rejection for each target left out. A driver that cannot run a built-in target (agentgateway
-// has no code of ours in it) uses it, so one such target never fails the config of the other orgs.
-func (s MCPState) WithoutBuiltin() (MCPState, []Rejection) {
-	var rej []Rejection
-	left := map[string]bool{}
-	out := MCPState{}
-	for _, t := range s.MCP {
-		if t.Builtin == "" {
-			out.MCP = append(out.MCP, t)
-			continue
-		}
-		left[t.Name] = true
-		rej = append(rej, Rejection{Org: t.Org, Kind: "MCPTarget", Name: t.Name, Reason: "built-in target: this gateway driver cannot serve it (needs mcp.driver koinon)"})
-	}
-	if len(left) == 0 {
-		return s, nil
-	}
-	for a, grants := range s.Tools {
-		for _, g := range grants {
-			if left[g.Target] {
-				continue
-			}
-			if out.Tools == nil {
-				out.Tools = map[AgentRef][]ToolGrant{}
-			}
-			out.Tools[a] = append(out.Tools[a], g)
-		}
-	}
-	return out, rej
 }
 
 // ToolGrant allows an agent to see and call some tools of one MCP target.
@@ -862,20 +819,19 @@ var (
 	modelName  = regexp.MustCompile(`^[A-Za-z0-9_.:/@-]{1,256}$`)
 	// betaValue is one anthropic-beta value, a dated feature name such as thinking-binding-controls-2026-08-01.
 	betaValue = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
-	// providerType is an agentgateway providerOverride.
+	// providerType is a provider type name, such as openai or openrouter.
 	providerType = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 	keyPath      = regexp.MustCompile(`^/[A-Za-z0-9_./-]{1,256}$`)
-	// targetName is agentgateway's SectionName rule for MCP targets (lowercase letters, digits, '-'
-	// and '.'; '_' and '+' are its delimiters).
+	// targetName is the rule for MCP target names (lowercase letters, digits, '-' and '.'; '_' and
+	// '+' are delimiters).
 	targetName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,126}[a-z0-9])?$`)
 	// headerName is an HTTP token.
 	headerName = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$`)
 )
 
-// loaderDollar ends the error for an org-supplied string with '$' that a driver writes into the
-// gateway's config: agentgateway's file loader reads $NAME and ${NAME} as environment variables
-// (#668). The org-facing validators (catalog, mcpservers) refuse it first; this is the backstop
-// every driver passes.
+// loaderDollar ends the error for an org-supplied string with '$' in the gateway's config: a
+// config loader can read $NAME and ${NAME} as environment variables (#668). The org-facing
+// validators (catalog, mcpservers) refuse it first; this is the backstop every driver passes.
 const loaderDollar = ", which the gateway's config loader reads as an environment variable"
 
 // Validate checks s for values that would be unsafe or ambiguous in gateway
@@ -913,8 +869,6 @@ func validateKeys(keys []Key) []error {
 	for _, k := range keys {
 		if !keyID.MatchString(k.ID) {
 			errs = append(errs, fmt.Errorf("key %q: invalid id", k.ID))
-		} else if k.ID == ReloadProbeKeyName {
-			errs = append(errs, fmt.Errorf("key %q: reserved for the reload probe", k.ID))
 		}
 		if !keyHash.MatchString(k.Hash) {
 			errs = append(errs, fmt.Errorf("key %q: hash must be sha256:<64 hex>", k.ID))
@@ -1076,16 +1030,9 @@ func (s MCPState) validate() []error {
 	return errs
 }
 
-const (
-	// ReloadProbeKeyName is the ID of the key a driver puts in each
-	// config to detect its reload (standalone.ReloadProbeKey). Its requests
-	// never reach a model; the spend ledger drops them.
-	ReloadProbeKeyName = "koinon-reload-probe"
-)
-
 // UsageRecord is the Koinon usage record (ADR 0097 decision 3): one per gateway request, whichever
 // gateway served it. The spend ledger reads only this and never a gateway's own fields; each driver
-// maps what its gateway logs into it (for agentgateway, package agentgateway).
+// maps what its gateway logs into it (for koinon-gateway, package usagewire).
 type UsageRecord struct {
 	// RequestID is unique per request and is the ledger's idempotency key.
 	RequestID string
@@ -1130,8 +1077,9 @@ type UsageRecord struct {
 	// ResponseID is the provider's response ID (an OpenRouter generation ID), empty when none.
 	ResponseID string
 
-	// CostUSD is the gateway's own cost as a decimal string, empty when the driver has none or
-	// could not price the request. It is compared with Koinon's own computation, never charged.
+	// CostUSD is a gateway's own cost as a decimal string, empty when it has none. koinon-gateway
+	// prices nothing and the usage wire carries no cost (ADR 0132), so it is empty for every
+	// ingested record. When set, it is compared with Koinon's own computation, never charged.
 	CostUSD string
 
 	// Cut is set by the ledger, never by a driver: a response with output usage that was cut
@@ -1140,8 +1088,8 @@ type UsageRecord struct {
 }
 
 // UsageReader yields usage records, for drivers whose gateway can be polled.
-// The spend ledger does not poll: agentgateway pushes its access log over OTLP
-// to koinon-api (package agentgateway maps it to usage records), so drivers return NoUsage.
+// The spend ledger does not poll: koinon-gateway pushes its usage records over OTLP
+// to koinon-api (package usagewire), so drivers return NoUsage.
 type UsageReader interface {
 	ReadUsage(ctx context.Context, since time.Time) ([]UsageRecord, error)
 }

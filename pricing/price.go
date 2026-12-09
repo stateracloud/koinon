@@ -6,7 +6,7 @@
 // one request: input (not cached), cache read, cache write, output (not reasoning) and
 // reasoning. A token is never in two buckets, so it is never billed twice. Optional tiers
 // replace rates once the input side of a request (input, cache reads and cache writes
-// together) exceeds a number of tokens, as in agentgateway's model catalog. Rates are exact
+// together) exceeds a number of tokens. Rates are exact
 // integers (package money); no floats.
 //
 // An [Entry] adds a match pattern (glob or regex on the model name, for a provider type), an
@@ -206,7 +206,7 @@ func (b Breakdown) Total() (money.USD, error) {
 }
 
 // Cost prices u. A bucket without its own rate is billed at the rate it would be if the
-// provider did not split it out, as agentgateway does: cache reads and writes at the input
+// provider did not split it out: cache reads and writes at the input
 // rate, reasoning at the output rate. Nothing is billed twice because the buckets do not overlap.
 func (p Price) Cost(u Usage) (Breakdown, money.USD, error) {
 	r := p.Effective(u.Context())
@@ -237,7 +237,7 @@ func (p Price) Cost(u Usage) (Breakdown, money.USD, error) {
 	return b, total, err
 }
 
-// Gateway converts p for agentgateway's model catalog (the gateway's own budget backstop).
+// Gateway converts p for the gateway's model prices (the gateway's own budget backstop).
 func (p Price) Gateway() gateway.Price {
 	w := p.Base.Wire()
 	g := gateway.Price{Input: w.Input, Output: w.Output, CacheRead: w.CacheRead, CacheWrite: w.CacheWrite, Reasoning: w.Reasoning}

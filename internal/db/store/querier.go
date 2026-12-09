@@ -873,7 +873,7 @@ type Querier interface {
 	// (principal 'system', no agent and no run: the provider echo check). Returns no row when the request id is already
 	// recorded, so a replayed export is not charged twice. cost_usd is Koinon's
 	// own computation from the raw usage and the dated price; gateway_cost_usd is
-	// what agentgateway logged (NULL when it could not price the request). reserve_usd is NULL (zero)
+	// what the gateway logged (NULL when it could not price the request). reserve_usd is NULL (zero)
 	// for every entry that is not provisional, so a caller that holds nothing passes nothing.
 	// provider_id is the provider that served the request, when Koinon knows its model; the daily cost
 	// reconciliation sums a provider's entries by it. reasoning_known says whether reasoning_tokens is
@@ -1782,7 +1782,7 @@ type Querier interface {
 	// The network enforcement mode observed in the sandbox's policy (ADR 0045): enforce, audit, none or
 	// unknown. Kept apart from RecordAgentSandbox, which many paths call without an observed sandbox.
 	SetAgentSandboxEnforcement(ctx context.Context, arg SetAgentSandboxEnforcementParams) error
-	// Records a newly issued agentgateway key by ID and hash.
+	// Records a newly issued gateway key by ID and hash.
 	SetAgentSandboxKey(ctx context.Context, arg SetAgentSandboxKeyParams) (AgentSandbox, error)
 	// Stores an operator message and nothing else. A note written from outside the agent's work item
 	// (a held-back agent, a gateway rejection) must not put an older state, phase or reason back over

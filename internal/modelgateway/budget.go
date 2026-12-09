@@ -48,8 +48,8 @@ func newBudgets() *budgets {
 	return &budgets{c: map[counterKey]*counter{}, live: map[counterKey]struct{}{}}
 }
 
-// windowOf returns the start of the window that contains now. Windows align to the Unix epoch, as
-// agentgateway's do: a 24 h window starts at midnight UTC.
+// windowOf returns the start of the window that contains now. Windows align to the Unix epoch: a
+// 24 h window starts at midnight UTC.
 func windowOf(l gateway.Limit, now time.Time) int64 {
 	w := int64(l.AppliedWindow() / time.Second)
 	if w == 0 {

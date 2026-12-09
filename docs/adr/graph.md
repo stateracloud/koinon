@@ -27,6 +27,7 @@ flowchart LR
   n0019["0019: Personal agents call team agents through membership"]
   n0021["0021: Machine-readable connector setup guides and secure inputs"]
   n0023["0023: Optional observability, hash-chained audit on by default"]
+  n0024["0024: Release roadmap from v0.1 to v1.0"]
   n0025["0025: Deterministic, free CI with a continuous sandbox escape suite"]
   n0026["0026: Home lab for real isolation testing; Apache-2.0 with DCO"]
   n0027["0027: Monorepo, one version, supply-chain hygiene"]
@@ -66,6 +67,7 @@ flowchart LR
   n0067["0067: The concierge: a setup and management assistant in koinon-api"]
   n0069["0069: Models speak their family's native API format"]
   n0070["0070: Model metadata: a reviewed snapshot from models.dev and OpenRouter"]
+  n0071["0071: The skill library: pinned, scanned skills delivered by agentd"]
   n0072["0072: The agent's model setting, #quot;run now#quot; for schedules, and the provider echo check"]
   n0073["0073: Agent passport: a verifiable identity for every agent call"]
   n0074["0074: Run traces: a Koinon trace router to each org's OTLP backend"]
@@ -84,6 +86,7 @@ flowchart LR
   n0090["0090: Every repository script requires bash 5"]
   n0091["0091: Leak guard by destination: sink classes, session legs and a byte cap"]
   n0092["0092: Leak guard judge: rules, then a cheap judge model, then a person"]
+  n0093["0093: koinon.core: one Koinon-owned OpenCode plugin instead of a fork"]
   n0094["0094: Work claims on the public repository: one lock, claims by comment, a conflict check, the native merge queue"]
   n0096["0096: MCP sign-in: OAuth-authorized remote MCP servers"]
   n0097["0097: A Koinon-owned gateway, in three steps"]
@@ -112,7 +115,7 @@ flowchart LR
   n0129["0129: Agent environment requests and network patterns"]
   n0130["0130: The external actor kind: people without a Koinon account on the task timeline"]
   n0131["0131: Sealed columns are declared by their owner"]
-  n0132["0132: Remove agentgateway in v0.1"]
+  n0132["0132: Remove the previous gateway driver in v0.1"]
   n0133["0133: Work items and board rules"]
   n0134["0134: Retire work claims"]
   n0135["0135: GitHub workflow pull requests merge through the queue"]
@@ -282,17 +285,43 @@ flowchart LR
   n0085 --> n0131
   n0096 --> n0131
   n0003 --> n0132
+  n0008 --> n0132
+  n0013 --> n0132
   n0014 --> n0132
+  n0023 --> n0132
+  n0024 --> n0132
+  n0025 --> n0132
+  n0027 --> n0132
   n0036 --> n0132
   n0040 --> n0132
   n0041 --> n0132
+  n0042 --> n0132
+  n0044 --> n0132
   n0048 --> n0132
   n0049 --> n0132
   n0050 --> n0132
+  n0052 --> n0132
+  n0054 --> n0132
+  n0056 --> n0132
   n0057 --> n0132
   n0058 --> n0132
+  n0061 --> n0132
+  n0067 --> n0132
   n0069 --> n0132
+  n0070 --> n0132
+  n0071 --> n0132
+  n0073 --> n0132
+  n0074 --> n0132
+  n0075 --> n0132
+  n0079 --> n0132
+  n0081 --> n0132
+  n0084 --> n0132
+  n0092 --> n0132
+  n0093 --> n0132
+  n0096 --> n0132
   n0097 --> n0132
+  n0107 --> n0132
+  n0120 --> n0132
   n0082 --> n0133
   n0104 --> n0133
   n0082 --> n0134

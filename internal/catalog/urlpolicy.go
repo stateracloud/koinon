@@ -42,7 +42,7 @@ import (
 // renders it, which narrows DNS rebinding but cannot close it: the gateway resolves the name itself
 // at request time. Put a NetworkPolicy on the gateway's egress for a hard limit.
 //
-// Hosts are read the way agentgateway's URL parser (WHATWG) reads them: a host whose last label is a
+// Hosts are read the way a WHATWG URL parser reads them: a host whose last label is a
 // number (decimal, 0x hex or leading-0 octal) is an IPv4 address in any of its short forms, so
 // 0177.0.0.1, 127.1, 0x7f.0.0.1 and 2130706433 are all 127.0.0.1; one that is not a valid address is
 // refused.
@@ -890,7 +890,7 @@ func (p URLPolicy) check(ctx context.Context, rawURL string, mode lookupMode) er
 	}
 	if ip, numeric, ok := whatwgIPv4(host); numeric {
 		if !ok {
-			return deny("it is not a valid IP address, and agentgateway would not read it as a name")
+			return deny("it is not a valid IP address, and a URL parser would not read it as a name")
 		}
 		return check(ip, "it is")
 	}

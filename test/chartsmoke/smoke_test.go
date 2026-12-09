@@ -47,10 +47,10 @@ const (
 )
 
 // thirdPartyDeployments are rendered Deployments the smoke test does not run: they are not
-// Koinon's binaries, so no Koinon flag or mount can break them. koinon-gateway is agentgateway,
-// whose configuration the reconciler writes at run time. koinon-imagecache is Zot, the Substrate
-// image cache (issue #1170); the chart-check assertions and the substrate spec cover its render.
-var thirdPartyDeployments = []string{"koinon-gateway", "koinon-imagecache"}
+// Koinon's binaries, so no Koinon flag or mount can break them. koinon-imagecache is Zot, the
+// Substrate image cache (issue #1170); the chart-check assertions and the substrate spec cover its
+// render.
+var thirdPartyDeployments = []string{"koinon-imagecache"}
 
 // platformJobs are Jobs that inspect the cluster platform (Agent Substrate, the
 // gateway controller), which envtest does not have. They must run their checks and report: exit 1
@@ -739,27 +739,20 @@ func describeMode(name, valuesFile string) {
 				}
 			}
 			Expect(drain).To(BeNumerically(">", 0), "koinon-agentd gets KOINON_DRAIN_DEADLINE")
-			// The agents' MCP URL (#1239): koinon-gateway's /mcp with gateway.mcp.driver=koinon, and unset with
-			// agentgateway (agentd then uses <KOINON_GATEWAY_URL>/mcp). agentd started with it above.
-			if r.deployment("koinon-mcp-gateway") != nil {
-				Expect(agentMCP).To(HavePrefix("http://koinon-mcp-gateway."), "koinon-agentd gets koinon-gateway's MCP URL")
-				Expect(agentMCP).To(HaveSuffix("/mcp"))
-			} else {
-				Expect(agentMCP).To(BeEmpty(), "koinon-agentd gets no MCP URL with the agentgateway MCP driver")
-			}
+			// The agents' MCP URL (#1239): koinon-gateway's /mcp. agentd started with it above.
+			Expect(agentMCP).To(HavePrefix("http://koinon-mcp-gateway."), "koinon-agentd gets koinon-gateway's MCP URL")
+			Expect(agentMCP).To(HaveSuffix("/mcp"))
 			Expect(ps.TerminationGracePeriodSeconds).NotTo(BeNil())
 			Expect(time.Duration(*ps.TerminationGracePeriodSeconds) * time.Second).To(BeNumerically(">=", drain+30*time.Second))
 		}, SpecTimeout(3*time.Minute))
 
-		// koinon-gateway (the MCP path, gateway.mcp.driver=koinon). The Docker network has no Service DNS,
+		// koinon-gateway (the MCP path). The Docker network has no Service DNS,
 		// so it cannot reach koinon-api's State stream and must stay unready unless held (issue #1358): that keeps a rollout
 		// from taking old pods away before a new pod can serve. It must still run, answer its liveness
 		// probe and serve /metrics, with the args, the mounts and the environment the chart gives it.
 		It("starts koinon-mcp-gateway, alive; ready only when held, without a config", func(ctx SpecContext) {
 			d := r.deployment("koinon-mcp-gateway")
-			if d == nil {
-				Skip("gateway.mcp.driver is not koinon in this values file")
-			}
+			Expect(d).NotTo(BeNil(), "the chart always renders koinon-mcp-gateway")
 			Expect(d.Spec.Replicas).NotTo(BeNil())
 			Expect(*d.Spec.Replicas).To(BeNumerically(">=", 2), "the MCP gateway runs two replicas at least")
 			ps := d.Spec.Template.Spec
@@ -809,15 +802,13 @@ func describeMode(name, valuesFile string) {
 			Expect(*ps.TerminationGracePeriodSeconds).To(BeNumerically(">=", 60))
 		}, SpecTimeout(3*time.Minute))
 
-		// koinon-gateway (the model path, gateway.model.driver=koinon). The Docker network has no Service DNS,
+		// koinon-gateway (the model path). The Docker network has no Service DNS,
 		// so it cannot reach koinon-api's State stream and must stay unready unless held (issue #1358): that keeps a rollout
 		// from taking old pods away before a new pod can serve. It must still run, answer its liveness
 		// probe and serve /metrics, with the args, the mounts and the environment the chart gives it.
 		It("starts koinon-model-gateway, alive; ready only when held, without a config", func(ctx SpecContext) {
 			d := r.deployment("koinon-model-gateway")
-			if d == nil {
-				Skip("gateway.model.driver is not koinon in this values file")
-			}
+			Expect(d).NotTo(BeNil(), "the chart always renders koinon-model-gateway")
 			Expect(d.Spec.Replicas).NotTo(BeNil())
 			Expect(*d.Spec.Replicas).To(BeNumerically(">=", 2), "the model gateway runs two replicas at least")
 			ps := d.Spec.Template.Spec

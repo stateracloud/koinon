@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package askuser is the MCP server for Koinon's own agent tool ask_user (plan item TK3; ADR 0065
-// decisions 8 and 10a), served behind agentgateway as the "koinon" target, so an agent sees it as
+// decisions 8 and 10a), served behind the gateway as the "koinon" target, so an agent sees it as
 // koinon_ask_user.
 //
 // ask_user(to, question, draft?, choices?, default) records a question for a person, answers the
@@ -13,7 +13,7 @@
 //
 // # Identity
 //
-// As for the GitHub tools (package githubtools): agentgateway sets gateway.AgentHeader to the
+// As for the GitHub tools (package githubtools): the gateway sets gateway.AgentHeader to the
 // authenticated key's agent, and this server trusts that header and nothing else. koinon-api serves
 // it on the tools listener, which the chart's NetworkPolicy opens to the gateway only.
 package askuser
@@ -109,7 +109,7 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 	return s
 }
 
-// Handler serves MCP over Streamable HTTP. Mount it on a listener only agentgateway can reach.
+// Handler serves MCP over Streamable HTTP. Mount it on a listener only the gateway can reach.
 func (s *Server) Handler() http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp },
 		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true})
@@ -133,7 +133,7 @@ type Result struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
-var errNoIdentity = errors.New("this tool server answers only calls routed through Koinon's agentgateway, which identifies the agent")
+var errNoIdentity = errors.New("this tool server answers only calls routed through Koinon's gateway, which identifies the agent")
 
 type caller struct {
 	org   store.Org

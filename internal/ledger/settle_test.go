@@ -354,7 +354,7 @@ var _ = Describe("Settling responses cut short", func() {
 
 	It("pushes a limit with at most nine fraction digits, rounded down (old issue 245)", func(ctx SpecContext) {
 		// A provider's own cost can carry ten digits; the remainder of a $1.00 limit then has ten
-		// too, and agentgateway rejects its whole config for a budget with more than nine.
+		// too, and the gateway refuses a budget with more than nine (gateway.BudgetFractionDigits).
 		_, err := db.Exec(ctx, `INSERT INTO spend_entries (org_id, agent_id, request_id, key_id, model, input_tokens, output_tokens, cost_usd, priced, occurred_at)
 			VALUES ($1, $2, 'ten-digits', 'k', 'm', 1, 1, 0.0172757592, true, $3)`, e.org, e.agent.ID, clock)
 		Expect(err).NotTo(HaveOccurred())
@@ -552,7 +552,7 @@ var _ = Describe("Settling responses cut short", func() {
 		Expect(revisions(ctx)).To(HaveLen(1))
 	})
 
-	// #78: agentgateway logs no thinking split for Anthropic Messages; OpenRouter's generation may
+	// #78: a gateway record may have no thinking split for Anthropic Messages; OpenRouter's generation may
 	// report one (native_tokens_reasoning), and a generation without one must not erase the split
 	// the gateway did log.
 	It("takes the thinking split from the bill, keeps the logged one when the bill has none, and says when neither had one", func(ctx SpecContext) {
@@ -727,7 +727,7 @@ var _ = Describe("Settling responses cut short", func() {
 	})
 
 	Describe("a streamed Anthropic-format response", func() {
-		// partial is what agentgateway logs for a cut Messages stream: message_start's usage.
+		// partial is what a gateway records for a cut Messages stream: message_start's usage.
 		partial := func(id string) ledger.Entry {
 			x := cut(id)
 			x.Format, x.Stream, x.OutputKnown, x.OutputTokens = modelformat.Anthropic, true, true, 1
@@ -773,7 +773,7 @@ var _ = Describe("Settling responses cut short", func() {
 
 		It("is cut when the proxy logged an error for it, whatever its run did", func(ctx SpecContext) {
 			x := partial("gen-err")
-			x.Error = "Upstream" // agentgateway v1.7.0 for a stream the upstream cut: 200, out=1
+			x.Error = "Upstream" // a stream the upstream cut: 200, out=1
 			_, err := in.Ingest(ctx, []ledger.Entry{x})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(e.run(ctx, run.ID).State).To(Equal(store.RunStateRunning), "the run was not canceled")

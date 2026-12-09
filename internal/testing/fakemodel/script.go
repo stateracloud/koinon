@@ -233,7 +233,7 @@ type conversation struct {
 
 // mcpPrefixes are what harnesses put before the tools of Koinon's MCP server, which every
 // harness names project.Name: OpenCode <server>_<tool>; the mcp__<server>__<tool> form is kept for other harnesses.
-// agentgateway puts the target in front of every tool (prefixMode always), and Koinon's own tools are
+// The gateway puts the target in front of every tool, and Koinon's own tools are
 // the "github" target.
 // Koinon's own agent tools (ask_user, cancel_task) are the "koinon" target: koinon_koinon_ask_user in OpenCode.
 var mcpPrefixes = []string{

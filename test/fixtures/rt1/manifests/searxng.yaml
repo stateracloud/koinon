@@ -122,7 +122,7 @@ spec:
             # port included, so every spelling of the Service name is listed with and without :8080.
             # The gateway connects by the Service name and sends no browser Origin.
             - {name: MCP_HTTP_HARDEN, value: "true"}
-            # Sessionless: agentgateway does not keep the MCP server's legacy sessions.
+            # Sessionless: the gateway does not keep the MCP server's legacy sessions.
             - {name: MCP_HTTP_STATELESS, value: "true"}
             # Every agent's calls reach this pod from the gateway's single pod IP, so the per-IP in-flight
             # limit (default 8) is effectively the global one. Raise it, and keep the global limit above
