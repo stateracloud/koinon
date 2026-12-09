@@ -136,10 +136,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		// The key, and so the run of the usage record, is fixed here: a request that is still in flight
 		// when its run ends is charged to that run (ADR 0073 decision 7).
-		if key, ok = snap.actorKey(agent, run); !ok {
+		var which string
+		if key, which, ok = snap.actorKey(agent, run); !ok {
 			g.refuse(w, http.StatusForbidden, "refused: the agent has no gateway key")
 			return
 		}
+		g.o.Metrics.actorKey(which)
 	} else if key, ok = snap.authenticate(token); !ok {
 		g.refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
 		return

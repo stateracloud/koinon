@@ -285,15 +285,17 @@ func unique[N comparable](keys []gateway.Key, by func(gateway.Key) N) map[N]gate
 // actorKey is the key of a request that an actor JWT identifies: the per-run key of the run the
 // actor's record names, else the agent's own key. An actor bound to a run whose key the State does
 // not hold falls back to the agent's key: the record then names no run, and the ledger matches it by
-// time.
-func (s *snapshot) actorKey(agent gateway.AgentRef, run string) (gateway.Key, bool) {
+// time. which is the label of Metrics.ActorKeys that says which case it was.
+func (s *snapshot) actorKey(agent gateway.AgentRef, run string) (gateway.Key, string, bool) {
+	which := actorKeyAgent
 	if run != "" {
 		if k, ok := s.byRun[runRef{agent, run}]; ok {
-			return k, true
+			return k, actorKeyRun, true
 		}
+		which = actorKeyMissing
 	}
 	k, ok := s.byAgent[agent]
-	return k, ok
+	return k, which, ok
 }
 
 func (s *snapshot) authenticate(token string) (gateway.Key, bool) {
