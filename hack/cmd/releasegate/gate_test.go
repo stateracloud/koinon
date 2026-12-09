@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/stateracloud/koinon/internal/testing/racescale"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -89,19 +91,19 @@ var _ = Describe("releasegate gate as a process", func() {
 				child, err = strconv.Atoi(strings.TrimSpace(string(b)))
 			}
 			return err
-		}).WithTimeout(30 * time.Second).Should(Succeed())
+		}).WithTimeout(racescale.D(30 * time.Second)).Should(Succeed())
 		DeferCleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
 
 		Expect(c.Process.Signal(syscall.SIGQUIT)).To(Succeed())
 		Consistently(done).WithTimeout(500 * time.Millisecond).ShouldNot(Receive())
 
 		Expect(c.Process.Signal(syscall.SIGTERM)).To(Succeed())
-		Eventually(done).WithTimeout(10 * time.Second).Should(Receive())
+		Eventually(done).WithTimeout(racescale.D(10 * time.Second)).Should(Receive())
 		ws, ok := c.ProcessState.Sys().(syscall.WaitStatus)
 		Expect(ok).To(BeTrue())
 		Expect(ws.Signaled()).To(BeTrue(), "exit status %d, stderr %q", c.ProcessState.ExitCode(), stderr.String())
 		Expect(ws.Signal()).To(Equal(syscall.SIGTERM))
-		Eventually(func() error { return syscall.Kill(child, 0) }).WithTimeout(5 * time.Second).Should(MatchError(syscall.ESRCH))
+		Eventually(func() error { return syscall.Kill(child, 0) }).WithTimeout(racescale.D(5 * time.Second)).Should(MatchError(syscall.ESRCH))
 		Expect(stdout.String()).To(BeEmpty())
 		Expect(stderr.String()).To(BeEmpty())
 	})
@@ -141,8 +143,10 @@ var _ = Describe("malformed API answers", func() {
 	)
 
 	It("queueCIHead keeps the first matching run when two match, as head -n1 did", func() {
-		g := gateFor(fakeRun{commit: `{"tree":{"sha":"treeS"}}`, qRuns: `{"workflow_runs":[{"id":900}]}`,
-			ciRuns: `{"workflow_runs":[{"conclusion":"success","head_sha":"qh","id":900,"head_commit":{"tree_id":"treeS"}},{"conclusion":"success","head_sha":"qh2","id":901,"head_commit":{"tree_id":"treeS"}}]}`})
+		g := gateFor(fakeRun{
+			commit: `{"tree":{"sha":"treeS"}}`, qRuns: `{"workflow_runs":[{"id":900}]}`,
+			ciRuns: `{"workflow_runs":[{"conclusion":"success","head_sha":"qh","id":900,"head_commit":{"tree_id":"treeS"}},{"conclusion":"success","head_sha":"qh2","id":901,"head_commit":{"tree_id":"treeS"}}]}`,
+		})
 		Expect(g.queueCIHead()).To(Succeed())
 		Expect(g.qciHead).To(Equal("qh"))
 	})
