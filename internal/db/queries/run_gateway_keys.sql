@@ -17,9 +17,10 @@ WHERE r.org_id = @org_id AND r.agent_id = @agent_id
 ORDER BY (r.state IN ('starting', 'running')) DESC, r.claimed_at DESC NULLS LAST, r.id DESC;
 
 -- name: InsertRunGatewayKey :exec
--- Records a new key of a run. The material is never stored.
-INSERT INTO run_gateway_keys (org_id, key_id, agent_id, run_id, key_hash)
-VALUES (@org_id, @key_id, @agent_id, @run_id, @key_hash);
+-- Records a new key of a run. The material is never stored. @now is the reconciler's clock, the one
+-- RevokeRunGatewayKeys stamps revoked_at with.
+INSERT INTO run_gateway_keys (org_id, key_id, agent_id, run_id, key_hash, issued_at)
+VALUES (@org_id, @key_id, @agent_id, @run_id, @key_hash, sqlc.arg(now)::timestamptz);
 
 -- name: RevokeRunGatewayKeys :many
 -- Revokes the live keys of the agent's runs that are not in @keep: the runs that ended or parked past the

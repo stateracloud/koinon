@@ -859,7 +859,8 @@ type Querier interface {
 	// A complete checkpoint for a snapshot no checkpoint of the repository names. No row: one does (a
 	// backup recorded it since the listing), or @id is taken.
 	InsertResyncedHomeCheckpoint(ctx context.Context, arg InsertResyncedHomeCheckpointParams) (HomeCheckpoint, error)
-	// Records a new key of a run. The material is never stored.
+	// Records a new key of a run. The material is never stored. @now is the reconciler's clock, the one
+	// RevokeRunGatewayKeys stamps revoked_at with.
 	InsertRunGatewayKey(ctx context.Context, arg InsertRunGatewayKeyParams) error
 	// Starts the run's next turn with the given trace ID. seq comes from the run's counter, taken under
 	// the run's row lock (the way run_events.seq does), so concurrent writers cannot pick the same number.
