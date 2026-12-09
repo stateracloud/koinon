@@ -178,6 +178,15 @@ var _ = Describe("the provider echo check", func() {
 		Expect(count(ctx, e, `SELECT count(*) FROM provider_echo_checks WHERE org_id = $1`, org)).To(BeZero())
 	})
 
+	It("asks for a retry, with no request and no stored result, until the gateway serves the provider", func(ctx SpecContext) {
+		provider := saveModel(ctx, e, org, "fake/faithful", true)
+		_, err := check(ctx, owner, provider, "fake/faithful")
+		Expect(codeOf(err)).To(Equal(connect.CodeUnavailable), "a retry later succeeds")
+		Expect(err.Error()).To(ContainSubstring("the provider is not served yet; try again in a few minutes"))
+		Expect(fake.Requests()).To(BeEmpty())
+		Expect(count(ctx, e, `SELECT count(*) FROM provider_echo_checks WHERE org_id = $1`, org)).To(BeZero())
+	})
+
 	It("runs one check per org at a time: a second while one is in flight is refused, with no second request", func(ctx SpecContext) {
 		provider := serveModel(ctx, e, org, "fake/slow", true)
 		release := make(chan struct{})
