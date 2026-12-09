@@ -248,7 +248,7 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 
 	It("charges a request to the run key it started with, also when it finishes after the next run's key replaced it", func(ctx SpecContext) {
 		agentKey, a, b := runKey(""), runKey(runA), runKey(runB)
-		cfg.Keys = []gateway.Key{agentKey, a}
+		cfg.Keys, cfg.RunKeys = []gateway.Key{agentKey}, []gateway.Key{a}
 		_, err := gw.ApplyModel(ctx, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		actors.bind(runA)
@@ -262,7 +262,7 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 		Eventually(arrived).Should(Receive())
 
 		By("run A ends: its key is revoked and the actor is bound to run B")
-		cfg.Keys = []gateway.Key{agentKey, b}
+		cfg.RunKeys = []gateway.Key{b}
 		_, err = gw.ApplyModel(ctx, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		actors.bind(runB)
@@ -287,11 +287,27 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 	It("serves an actor bound to no run on the agent's own key, with no run in the record", func(ctx SpecContext) {
 		close(release)
 		agentKey := runKey("")
-		cfg.Keys = []gateway.Key{agentKey, runKey(runA)}
+		cfg.Keys, cfg.RunKeys = []gateway.Key{agentKey}, []gateway.Key{runKey(runA)}
 		_, err := gw.ApplyModel(ctx, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		resp := post()
 		Expect(resp.StatusCode).To(Equal(http.StatusOK), "a run key does not make the agent's own key ambiguous")
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		Eventually(runs).Should(Equal(map[string]string{agentKey.ID: ""}))
+	})
+
+	// The fallback of an actor bound to a run whose key the State does not hold: the request is served on
+	// the agent's key and its record names no run, so the ledger matches it by time.
+	It("serves an actor bound to a run without a key in the State on the agent's key, with no run in the record", func(ctx SpecContext) {
+		close(release)
+		agentKey := runKey("")
+		cfg.Keys, cfg.RunKeys = []gateway.Key{agentKey}, []gateway.Key{runKey(runB)}
+		_, err := gw.ApplyModel(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		actors.bind(runA)
+		resp := post()
+		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		Eventually(runs).Should(Equal(map[string]string{agentKey.ID: ""}))

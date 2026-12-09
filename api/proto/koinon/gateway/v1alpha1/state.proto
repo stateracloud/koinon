@@ -159,8 +159,9 @@ message Key {
   AgentRef agent = 2;
   // hash is "sha256:<hex>" of the key material.
   string hash = 3;
-  // run is the run ID of a per-run key (ADR 0073 decision 7), empty for a key with no run. The model
-  // path puts it in the usage record of each request the key makes.
+  // run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of
+  // ModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage
+  // record of each request the key makes.
   string run = 4;
 }
 
@@ -168,6 +169,12 @@ message ModelState {
   repeated AgentLimit limits = 1;
   repeated Provider providers = 2;
   repeated AgentModels models = 3;
+  // run_keys are the per-run keys (ADR 0073 decision 7, #1737): one key for each run that holds one,
+  // each with its run. They are not in StateUpdate.keys, which keeps one key per agent: a gateway copy
+  // that does not know this field ignores it, serves each actor on the agent's key and writes records
+  // with no run. No caller presents a run key: the model path uses it for an actor that EgressActor.run
+  // binds to the run.
+  repeated Key run_keys = 4;
 }
 
 message AgentLimit {

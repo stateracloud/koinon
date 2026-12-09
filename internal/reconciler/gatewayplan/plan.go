@@ -65,8 +65,10 @@ type Agent struct {
 	Active bool
 	// Key is the agent's key, zero (empty ID) when the agent has none in hand.
 	Key gateway.Key
-	// RunKeys are the per-run keys of the agent's runs (ADR 0073 decision 7). They go into the state with
-	// the agent's key, for an active agent that has one: the agent's limit covers them.
+	// RunKeys are the per-run keys of the agent's runs (ADR 0073 decision 7). They go into the model half of
+	// the state (ModelState.RunKeys), apart from the agent's key, for an active agent that has its own key:
+	// the agent's limit covers them. State.Keys keeps one key per agent, so a gateway copy that does not
+	// know run keys still serves the agent.
 	RunKeys []gateway.Key
 	// Tools are the MCP tools the active version's grants allow.
 	Tools []gateway.ToolGrant
@@ -348,15 +350,16 @@ func (p *Planner) Begin(in Input) *Draft {
 	d := &Draft{p: p, in: in, Files: map[string][]byte{}}
 	tools := map[gateway.AgentRef][]gateway.ToolGrant{}
 	var (
-		keys   []gateway.Key
-		egress []route.Route
-		actors []gateway.EgressActor
+		keys    []gateway.Key
+		runKeys []gateway.Key
+		egress  []route.Route
+		actors  []gateway.EgressActor
 	)
 	for _, a := range in.Agents {
 		if a.Key.ID != "" {
 			keys = append(keys, a.Key)
 			if a.Active {
-				keys = append(keys, a.RunKeys...)
+				runKeys = append(runKeys, a.RunKeys...)
 			}
 		}
 		if len(a.Tools) > 0 {
@@ -387,6 +390,7 @@ func (p *Planner) Begin(in Input) *Draft {
 		targets = append(targets, gateway.MCPTarget{Name: gateway.EnvironmentTarget, Builtin: gateway.BuiltinEnvironment})
 	}
 	d.state = gateway.State{Keys: keys, Providers: providers, MCP: targets, Tools: tools}
+	d.state.RunKeys = runKeys
 	d.state.EgressRoutes = egress
 	d.state.EgressActors = actors
 	p.warnUnpriced(d.state)

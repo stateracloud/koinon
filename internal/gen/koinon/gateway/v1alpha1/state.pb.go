@@ -773,8 +773,9 @@ type Key struct {
 	Agent *AgentRef              `protobuf:"bytes,2,opt,name=agent,proto3" json:"agent,omitempty"`
 	// hash is "sha256:<hex>" of the key material.
 	Hash string `protobuf:"bytes,3,opt,name=hash,proto3" json:"hash,omitempty"`
-	// run is the run ID of a per-run key (ADR 0073 decision 7), empty for a key with no run. The model
-	// path puts it in the usage record of each request the key makes.
+	// run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of
+	// ModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage
+	// record of each request the key makes.
 	Run           string `protobuf:"bytes,4,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -839,10 +840,16 @@ func (x *Key) GetRun() string {
 }
 
 type ModelState struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Limits        []*AgentLimit          `protobuf:"bytes,1,rep,name=limits,proto3" json:"limits,omitempty"`
-	Providers     []*Provider            `protobuf:"bytes,2,rep,name=providers,proto3" json:"providers,omitempty"`
-	Models        []*AgentModels         `protobuf:"bytes,3,rep,name=models,proto3" json:"models,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Limits    []*AgentLimit          `protobuf:"bytes,1,rep,name=limits,proto3" json:"limits,omitempty"`
+	Providers []*Provider            `protobuf:"bytes,2,rep,name=providers,proto3" json:"providers,omitempty"`
+	Models    []*AgentModels         `protobuf:"bytes,3,rep,name=models,proto3" json:"models,omitempty"`
+	// run_keys are the per-run keys (ADR 0073 decision 7, #1737): one key for each run that holds one,
+	// each with its run. They are not in StateUpdate.keys, which keeps one key per agent: a gateway copy
+	// that does not know this field ignores it, serves each actor on the agent's key and writes records
+	// with no run. No caller presents a run key: the model path uses it for an actor that EgressActor.run
+	// binds to the run.
+	RunKeys       []*Key `protobuf:"bytes,4,rep,name=run_keys,json=runKeys,proto3" json:"run_keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -894,6 +901,13 @@ func (x *ModelState) GetProviders() []*Provider {
 func (x *ModelState) GetModels() []*AgentModels {
 	if x != nil {
 		return x.Models
+	}
+	return nil
+}
+
+func (x *ModelState) GetRunKeys() []*Key {
+	if x != nil {
+		return x.RunKeys
 	}
 	return nil
 }
@@ -2477,12 +2491,13 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x127\n" +
 	"\x05agent\x18\x02 \x01(\v2!.koinon.gateway.v1alpha1.AgentRefR\x05agent\x12\x12\n" +
 	"\x04hash\x18\x03 \x01(\tR\x04hash\x12\x10\n" +
-	"\x03run\x18\x04 \x01(\tR\x03run\"\xc8\x01\n" +
+	"\x03run\x18\x04 \x01(\tR\x03run\"\x81\x02\n" +
 	"\n" +
 	"ModelState\x12;\n" +
 	"\x06limits\x18\x01 \x03(\v2#.koinon.gateway.v1alpha1.AgentLimitR\x06limits\x12?\n" +
 	"\tproviders\x18\x02 \x03(\v2!.koinon.gateway.v1alpha1.ProviderR\tproviders\x12<\n" +
-	"\x06models\x18\x03 \x03(\v2$.koinon.gateway.v1alpha1.AgentModelsR\x06models\"{\n" +
+	"\x06models\x18\x03 \x03(\v2$.koinon.gateway.v1alpha1.AgentModelsR\x06models\x127\n" +
+	"\brun_keys\x18\x04 \x03(\v2\x1c.koinon.gateway.v1alpha1.KeyR\arunKeys\"{\n" +
 	"\n" +
 	"AgentLimit\x127\n" +
 	"\x05agent\x18\x01 \x01(\v2!.koinon.gateway.v1alpha1.AgentRefR\x05agent\x124\n" +
@@ -2710,33 +2725,34 @@ var file_koinon_gateway_v1alpha1_state_proto_depIdxs = []int32{
 	14, // 13: koinon.gateway.v1alpha1.ModelState.limits:type_name -> koinon.gateway.v1alpha1.AgentLimit
 	16, // 14: koinon.gateway.v1alpha1.ModelState.providers:type_name -> koinon.gateway.v1alpha1.Provider
 	21, // 15: koinon.gateway.v1alpha1.ModelState.models:type_name -> koinon.gateway.v1alpha1.AgentModels
-	11, // 16: koinon.gateway.v1alpha1.AgentLimit.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
-	15, // 17: koinon.gateway.v1alpha1.AgentLimit.limit:type_name -> koinon.gateway.v1alpha1.Limit
-	17, // 18: koinon.gateway.v1alpha1.Provider.models:type_name -> koinon.gateway.v1alpha1.Model
-	18, // 19: koinon.gateway.v1alpha1.Model.thinking:type_name -> koinon.gateway.v1alpha1.Thinking
-	19, // 20: koinon.gateway.v1alpha1.Model.price:type_name -> koinon.gateway.v1alpha1.Price
-	20, // 21: koinon.gateway.v1alpha1.Price.tiers:type_name -> koinon.gateway.v1alpha1.PriceTier
-	11, // 22: koinon.gateway.v1alpha1.AgentModels.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
-	23, // 23: koinon.gateway.v1alpha1.MCPState.targets:type_name -> koinon.gateway.v1alpha1.MCPTarget
-	25, // 24: koinon.gateway.v1alpha1.MCPState.tools:type_name -> koinon.gateway.v1alpha1.AgentTools
-	24, // 25: koinon.gateway.v1alpha1.MCPTarget.remote_agents:type_name -> koinon.gateway.v1alpha1.RemoteAgent
-	11, // 26: koinon.gateway.v1alpha1.AgentTools.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
-	26, // 27: koinon.gateway.v1alpha1.AgentTools.grants:type_name -> koinon.gateway.v1alpha1.ToolGrant
-	30, // 28: koinon.gateway.v1alpha1.EgressState.routes:type_name -> koinon.gateway.v1alpha1.EgressRoute
-	29, // 29: koinon.gateway.v1alpha1.EgressState.credentials:type_name -> koinon.gateway.v1alpha1.EgressCredential
-	28, // 30: koinon.gateway.v1alpha1.EgressState.actors:type_name -> koinon.gateway.v1alpha1.EgressActor
-	31, // 31: koinon.gateway.v1alpha1.EgressRoute.query_values:type_name -> koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
-	2,  // 32: koinon.gateway.v1alpha1.GatewayStateService.StreamState:input_type -> koinon.gateway.v1alpha1.StreamStateRequest
-	3,  // 33: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:input_type -> koinon.gateway.v1alpha1.AckRevisionRequest
-	6,  // 34: koinon.gateway.v1alpha1.GatewayStateService.Report:input_type -> koinon.gateway.v1alpha1.ReportRequest
-	10, // 35: koinon.gateway.v1alpha1.GatewayStateService.StreamState:output_type -> koinon.gateway.v1alpha1.StateUpdate
-	4,  // 36: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:output_type -> koinon.gateway.v1alpha1.AckRevisionResponse
-	9,  // 37: koinon.gateway.v1alpha1.GatewayStateService.Report:output_type -> koinon.gateway.v1alpha1.ReportResponse
-	35, // [35:38] is the sub-list for method output_type
-	32, // [32:35] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	12, // 16: koinon.gateway.v1alpha1.ModelState.run_keys:type_name -> koinon.gateway.v1alpha1.Key
+	11, // 17: koinon.gateway.v1alpha1.AgentLimit.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
+	15, // 18: koinon.gateway.v1alpha1.AgentLimit.limit:type_name -> koinon.gateway.v1alpha1.Limit
+	17, // 19: koinon.gateway.v1alpha1.Provider.models:type_name -> koinon.gateway.v1alpha1.Model
+	18, // 20: koinon.gateway.v1alpha1.Model.thinking:type_name -> koinon.gateway.v1alpha1.Thinking
+	19, // 21: koinon.gateway.v1alpha1.Model.price:type_name -> koinon.gateway.v1alpha1.Price
+	20, // 22: koinon.gateway.v1alpha1.Price.tiers:type_name -> koinon.gateway.v1alpha1.PriceTier
+	11, // 23: koinon.gateway.v1alpha1.AgentModels.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
+	23, // 24: koinon.gateway.v1alpha1.MCPState.targets:type_name -> koinon.gateway.v1alpha1.MCPTarget
+	25, // 25: koinon.gateway.v1alpha1.MCPState.tools:type_name -> koinon.gateway.v1alpha1.AgentTools
+	24, // 26: koinon.gateway.v1alpha1.MCPTarget.remote_agents:type_name -> koinon.gateway.v1alpha1.RemoteAgent
+	11, // 27: koinon.gateway.v1alpha1.AgentTools.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
+	26, // 28: koinon.gateway.v1alpha1.AgentTools.grants:type_name -> koinon.gateway.v1alpha1.ToolGrant
+	30, // 29: koinon.gateway.v1alpha1.EgressState.routes:type_name -> koinon.gateway.v1alpha1.EgressRoute
+	29, // 30: koinon.gateway.v1alpha1.EgressState.credentials:type_name -> koinon.gateway.v1alpha1.EgressCredential
+	28, // 31: koinon.gateway.v1alpha1.EgressState.actors:type_name -> koinon.gateway.v1alpha1.EgressActor
+	31, // 32: koinon.gateway.v1alpha1.EgressRoute.query_values:type_name -> koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
+	2,  // 33: koinon.gateway.v1alpha1.GatewayStateService.StreamState:input_type -> koinon.gateway.v1alpha1.StreamStateRequest
+	3,  // 34: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:input_type -> koinon.gateway.v1alpha1.AckRevisionRequest
+	6,  // 35: koinon.gateway.v1alpha1.GatewayStateService.Report:input_type -> koinon.gateway.v1alpha1.ReportRequest
+	10, // 36: koinon.gateway.v1alpha1.GatewayStateService.StreamState:output_type -> koinon.gateway.v1alpha1.StateUpdate
+	4,  // 37: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:output_type -> koinon.gateway.v1alpha1.AckRevisionResponse
+	9,  // 38: koinon.gateway.v1alpha1.GatewayStateService.Report:output_type -> koinon.gateway.v1alpha1.ReportResponse
+	36, // [36:39] is the sub-list for method output_type
+	33, // [33:36] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_koinon_gateway_v1alpha1_state_proto_init() }

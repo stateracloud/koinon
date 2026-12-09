@@ -41,9 +41,12 @@ func Snapshot(s gateway.State) *gwv1.StateUpdate {
 func FromProto(u *gwv1.StateUpdate) gateway.State {
 	var s gateway.State
 	for _, k := range u.GetKeys() {
-		s.Keys = append(s.Keys, gateway.Key{ID: k.GetId(), Agent: agentFromProto(k.GetAgent()), Hash: k.GetHash(), Run: k.GetRun()})
+		s.Keys = append(s.Keys, keyFromProto(k))
 	}
 	m := u.GetModel()
+	for _, k := range m.GetRunKeys() {
+		s.RunKeys = append(s.RunKeys, keyFromProto(k))
+	}
 	for _, l := range m.GetLimits() {
 		if s.Limits == nil {
 			s.Limits = map[gateway.AgentRef]gateway.Limit{}
@@ -182,8 +185,15 @@ func keysToProto(keys []gateway.Key) []*gwv1.Key {
 	return out
 }
 
+func keyFromProto(k *gwv1.Key) gateway.Key {
+	return gateway.Key{ID: k.GetId(), Agent: agentFromProto(k.GetAgent()), Hash: k.GetHash(), Run: k.GetRun()}
+}
+
 func modelToProto(m gateway.ModelState) *gwv1.ModelState {
 	out := &gwv1.ModelState{}
+	if len(m.RunKeys) > 0 {
+		out.RunKeys = keysToProto(m.RunKeys)
+	}
 	for _, a := range sortedAgents(m.Limits) {
 		l := m.Limits[a]
 		out.Limits = append(out.Limits, &gwv1.AgentLimit{Agent: agentToProto(a), Limit: &gwv1.Limit{

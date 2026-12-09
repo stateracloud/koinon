@@ -122,12 +122,13 @@ type route struct {
 type snapshot struct {
 	rev  gateway.Revision
 	keys map[string]gateway.Key // by "sha256:" hash
-	// byAgent is the one key with no run of each agent, for a request that an actor JWT identifies
-	// with no run. An agent with more than one such key has none here: such a request is refused
-	// (fail closed).
+	// byAgent is the one key of each agent (State.Keys), for a request that an actor JWT identifies
+	// with no run. An agent with more than one key has none here: such a request is refused (fail
+	// closed).
 	byAgent map[gateway.AgentRef]gateway.Key
-	// byRun is the per-run key of each run (ADR 0073 decision 7), for a request that an actor JWT
-	// identifies with the actor's current run. A run with more than one key has none here.
+	// byRun is the per-run key of each run (ModelState.RunKeys, ADR 0073 decision 7), for a request that
+	// an actor JWT identifies with the actor's current run. A run with more than one key has none here.
+	// A run key is not in keys: no caller presents one.
 	byRun  map[runRef]gateway.Key
 	state  gateway.ModelState
 	routes map[string]map[string]route // org -> model name -> route (priced models only)
@@ -155,7 +156,8 @@ func (g *Gateway) ApplyModel(ctx context.Context, c gateway.ModelConfig) (gatewa
 		}
 		s.keys[k.Hash] = k
 	}
-	s.byAgent, s.byRun = keysByAgent(c.Keys)
+	s.byAgent = unique(c.Keys, func(k gateway.Key) gateway.AgentRef { return k.Agent })
+	s.byRun = unique(c.RunKeys, func(k gateway.Key) runRef { return runRef{k.Agent, k.Run} })
 	for _, p := range c.Providers {
 		u, err := url.Parse(p.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -213,8 +215,8 @@ func tiersOf(ts []gateway.PriceTier) []pricing.WireTier {
 
 // revisionOf derives the revision from the content, so equal configs give equal revisions.
 func revisionOf(c gateway.ModelConfig) gateway.Revision {
-	keys := make([]string, 0, len(c.Keys))
-	for _, k := range c.Keys {
+	keys := make([]string, 0, len(c.Keys)+len(c.RunKeys))
+	for _, k := range slices.Concat(c.Keys, c.RunKeys) {
 		keys = append(keys, k.ID+"|"+k.Agent.String()+"|"+k.Hash+"|"+k.Run)
 	}
 	sort.Strings(keys)
@@ -263,22 +265,12 @@ type runRef struct {
 	run   string
 }
 
-// keysByAgent maps each agent with exactly one key without a run to that key, and each run with
-// exactly one per-run key to that key.
-func keysByAgent(keys []gateway.Key) (map[gateway.AgentRef]gateway.Key, map[runRef]gateway.Key) {
-	return unique(keys, func(k gateway.Key) (gateway.AgentRef, bool) { return k.Agent, k.Run == "" }),
-		unique(keys, func(k gateway.Key) (runRef, bool) { return runRef{k.Agent, k.Run}, k.Run != "" })
-}
-
-// unique maps the name of each key that by names (ok) to the key, leaving out a name two keys share.
-func unique[N comparable](keys []gateway.Key, by func(gateway.Key) (N, bool)) map[N]gateway.Key {
+// unique maps the name (by) of each key to the key, leaving out a name two keys share.
+func unique[N comparable](keys []gateway.Key, by func(gateway.Key) N) map[N]gateway.Key {
 	out := make(map[N]gateway.Key, len(keys))
 	many := map[N]bool{}
 	for _, k := range keys {
-		n, ok := by(k)
-		if !ok {
-			continue
-		}
+		n := by(k)
 		if _, seen := out[n]; seen {
 			many[n] = true
 		}
@@ -292,8 +284,8 @@ func unique[N comparable](keys []gateway.Key, by func(gateway.Key) (N, bool)) ma
 
 // actorKey is the key of a request that an actor JWT identifies: the per-run key of the run the
 // actor's record names, else the agent's own key. An actor bound to a run whose key the State does
-// not hold (a State written before per-run keys) falls back to the agent's key: the record then
-// names no run, and the ledger matches it by time.
+// not hold falls back to the agent's key: the record then names no run, and the ledger matches it by
+// time.
 func (s *snapshot) actorKey(agent gateway.AgentRef, run string) (gateway.Key, bool) {
 	if run != "" {
 		if k, ok := s.byRun[runRef{agent, run}]; ok {

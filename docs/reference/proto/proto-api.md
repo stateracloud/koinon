@@ -2855,7 +2855,7 @@ Key is the gateway-side record of an API key: id, owner and hash. The key itself
 | id | 1 | `string` | singular |  |  |
 | agent | 2 | `koinon.gateway.v1alpha1.AgentRef` | singular |  |  |
 | hash | 3 | `string` | singular |  | hash is "sha256:&lt;hex&gt;" of the key material. |
-| run | 4 | `string` | singular |  | run is the run ID of a per-run key (ADR 0073 decision 7), empty for a key with no run. The model path puts it in the usage record of each request the key makes. |
+| run | 4 | `string` | singular |  | run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of ModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage record of each request the key makes. |
 
 ### Message Limit
 
@@ -2916,6 +2916,7 @@ where the target's own CA bundle (public certificates) is mounted, empty for the
 | limits | 1 | `koinon.gateway.v1alpha1.AgentLimit` | repeated |  |  |
 | providers | 2 | `koinon.gateway.v1alpha1.Provider` | repeated |  |  |
 | models | 3 | `koinon.gateway.v1alpha1.AgentModels` | repeated |  |  |
+| run_keys | 4 | `koinon.gateway.v1alpha1.Key` | repeated |  | run_keys are the per-run keys (ADR 0073 decision 7, #1737): one key for each run that holds one, each with its run. They are not in StateUpdate.keys, which keeps one key per agent: a gateway copy that does not know this field ignores it, serves each actor on the agent's key and writes records with no run. No caller presents a run key: the model path uses it for an actor that EgressActor.run binds to the run. |
 
 ### Message Price
 
