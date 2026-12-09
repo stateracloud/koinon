@@ -829,6 +829,75 @@ var _ = Describe("Service", func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
+		// #309: OpenAI's Responses-only models cannot call tools on chat completions, the only format
+		// Koinon serves for the openai type, and every agent has tools.
+		Describe("a model that calls tools only on OpenAI's Responses API", func() {
+			const why = "calls tools only on OpenAI's Responses API, and Koinon serves a provider of type openai only as chat completions"
+
+			It("is refused on an openai provider when a person adds it, and not on OpenRouter", func(ctx SpecContext) {
+				direct := mk(ctx, "openai", "openai", "https://api.openai.com/v1")
+				for _, name := range []string{"gpt-6-astra", "gpt-6.1-sol", "gpt-6-astra-2026-08-01"} {
+					_, err := svc.CreateModel(ctx, org, actor, user, catalog.ModelInput{ProviderID: direct.ID, Name: name})
+					var inv *catalog.InvalidError
+					Expect(errors.As(err, &inv)).To(BeTrue(), "%s: %v", name, err)
+					Expect(err).To(MatchError(ContainSubstring(why)), name)
+				}
+				Expect(svc.ListModels(ctx, org)).To(BeEmpty())
+				Expect(events(ctx, "model.create")).To(BeEmpty())
+
+				Expect(model(ctx, direct, "gpt-6-luna", "")).To(HaveField("Format", "openai"))
+				router := create(ctx, "openrouter", "")
+				Expect(model(ctx, router, "openai/gpt-6-astra", "")).To(HaveField("Format", "openai"))
+			})
+
+			It("refuses a provider type change to openai that would serve one", func(ctx SpecContext) {
+				custom := mk(ctx, "proxy", "custom-vendor", "https://llm.example.com/v1")
+				m := model(ctx, custom, "gpt-6.1-sol", "")
+				openai := "openai"
+				_, err := svc.UpdateProvider(ctx, org, actor, custom.ID, catalog.ProviderPatch{Type: &openai})
+				Expect(err).To(MatchError(ContainSubstring(why)))
+				Expect(err).To(MatchError(ContainSubstring(`"gpt-6.1-sol"`)))
+				p, err := svc.GetProvider(ctx, org, custom.ID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(p.Type).To(Equal("custom-vendor"))
+				Expect(svc.DeleteModel(ctx, org, actor, m.ID)).To(Succeed())
+				_, err = svc.UpdateProvider(ctx, org, actor, custom.ID, catalog.ProviderPatch{Type: &openai})
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("keeps a model saved before the refusal, and lets a person change it", func(ctx SpecContext) {
+				direct := mk(ctx, "openai", "openai", "https://api.openai.com/v1")
+				var id pgtype.UUID
+				Expect(pool.QueryRow(ctx, `INSERT INTO models (org_id, provider_id, name) VALUES ($1, $2, 'gpt-6-astra') RETURNING id`,
+					org, mustUUID(direct.ID)).Scan(&id)).To(Succeed())
+				oai := "openai"
+				upd, err := svc.UpdateModel(ctx, org, actor, id.String(), catalog.ModelPatch{Format: &oai})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(upd).To(And(HaveField("Name", "gpt-6-astra"), HaveField("FormatOverridden", true)))
+			})
+
+			It("is reported invalid when a Secret declares it on an openai provider, and nothing is served", func(ctx SpecContext) {
+				d := catalog.DeclaredProvider{
+					SecretName: "openai-secret", Version: "v1", Name: "openai", Type: "openai", URL: "https://api.openai.com/v1",
+					Models: []catalog.DeclaredModel{{Name: "gpt-6-luna"}, {Name: "gpt-6-astra-2026-08-01"}},
+				}
+				_, err := svc.ApplyDeclaredProvider(ctx, org, d)
+				var inv *catalog.InvalidError
+				Expect(errors.As(err, &inv)).To(BeTrue(), "%v", err)
+				Expect(err).To(MatchError(ContainSubstring(`model "gpt-6-astra-2026-08-01"`)))
+				Expect(err).To(MatchError(ContainSubstring(why)))
+				Expect(svc.ListProviders(ctx, org)).To(BeEmpty())
+				Expect(svc.ListModels(ctx, org)).To(BeEmpty())
+
+				routed := d
+				routed.SecretName, routed.Name, routed.Type, routed.URL = "openrouter-secret", "openrouter", "openrouter", "https://openrouter.ai/api/v1"
+				routed.Models = []catalog.DeclaredModel{{Name: "openai/gpt-6-astra"}, {Name: "openai/gpt-6.1-sol"}}
+				_, err = svc.ApplyDeclaredProvider(ctx, org, routed)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(svc.ListModels(ctx, org)).To(HaveLen(2))
+			})
+		})
+
 		It("stores the workspace ID for anthropic providers only", func(ctx SpecContext) {
 			_, err := svc.CreateProvider(ctx, org, actor, user, catalog.ProviderInput{Name: "o", Type: "openai", URL: "https://api.openai.com/v1", AnthropicWorkspaceID: "wrkspc_01"})
 			Expect(err).To(MatchError(ContainSubstring("anthropic providers only")))
