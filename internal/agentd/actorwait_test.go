@@ -33,6 +33,10 @@ var _ = Describe("The wait for the actor's gateway row (#1489)", func() {
 
 	It("waits for the row without a forge grant, and starts when it is served bound to the run", func(ctx SpecContext) {
 		e := newEnv(ctx, harness.OpenCode)
+		// other is another run of the agent, ended before any pool runs, which the row can name.
+		other := e.enqueue(ctx, e.task(ctx, "other"))
+		_, err := q.CancelRun(ctx, store.CancelRunParams{OrgID: e.org, ID: other.ID, OutcomeReason: "user canceled"})
+		Expect(err).NotTo(HaveOccurred())
 		r := e.enqueue(ctx, e.task(ctx, "hello"))
 		e.pool("agentd-a", func(c *agentd.Config) { c.ActorIdentityOutside, c.ReconcileNudge = true, 100*time.Millisecond })
 		Eventually(func() []store.RunEvent { return eventOf(events(ctx, r), "run.waiting_for_forge") }).
@@ -42,9 +46,7 @@ var _ = Describe("The wait for the actor's gateway row (#1489)", func() {
 		By("a served row that binds the actor to no run, or to another run, does not start it")
 		record(ctx, e, 2, true, pgtype.UUID{})
 		Consistently(runState(ctx, r)).WithTimeout(racescale.D(time.Second)).ShouldNot(Equal(store.RunStateSucceeded))
-		var other pgtype.UUID
-		Expect(other.Scan("0197a5c4-1d2e-7f00-8a00-0000000000ff")).To(Succeed())
-		record(ctx, e, 3, true, other)
+		record(ctx, e, 3, true, other.ID)
 		Consistently(runState(ctx, r)).WithTimeout(racescale.D(time.Second)).ShouldNot(Equal(store.RunStateSucceeded))
 
 		By("the row of the revision that binds the actor to this run starts it")
