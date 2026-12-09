@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/agentmodel"
 	"github.com/stateracloud/koinon/internal/audit"
+	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/outward"
@@ -64,6 +66,12 @@ func (e *UnavailableError) Error() string { return e.Msg }
 // ErrNotReady means the org's check key is not set up yet: koinon-reconciler writes it on a pass,
 // so a later try succeeds. Callers map it to Unavailable (HTTP 503). The message is safe to show.
 var ErrNotReady = errors.New("the check is not ready yet: Koinon is still setting up the org's check key; try again shortly")
+
+// ErrNotServed means the gateway does not serve the provider yet: its serving state is saved
+// (catalog.ServingSaved). After an import or a change, the reconciler applies the provider on its
+// next pass and the key reaches the gateway after the key settle time, so a later try succeeds.
+// Callers map it to Unavailable (HTTP 503), as ErrNotReady. The message is safe to show.
+var ErrNotServed = errors.New("the provider is not served yet; try again in a few minutes")
 
 // BusyError means a check of the org is already running.
 type BusyError struct{}
@@ -190,7 +198,8 @@ func Diff(a, b string) []Segment {
 // Check sends the echo request to a model of the provider and stores the result. The model must
 // belong to the provider and be served and priced by the org (the gateway answers 404 for the
 // rest). The check, its stored result and its audit event are the only effects; a gateway failure
-// stores nothing and returns *UnavailableError, and a check key that is not set up yet ErrNotReady.
+// stores nothing and returns *UnavailableError, a check key that is not set up yet ErrNotReady, and a
+// provider that the gateway does not serve yet (serving state saved) ErrNotServed, with no request.
 func (s *Service) Check(ctx context.Context, org, provider pgtype.UUID, model string, actor audit.Actor, user pgtype.UUID) (Result, error) {
 	if err := s.hold.Err(); err != nil {
 		return Result{}, err
@@ -230,6 +239,13 @@ func (s *Service) Check(ctx context.Context, org, provider pgtype.UUID, model st
 	} else if err != nil {
 		return Result{}, err
 	}
+	// The serving state comes from the catalog, as the Providers page shows it. A saved provider is
+	// not on the gateway yet: a request would only get a 401 or another error that looks like a failure.
+	if sv, err := catalog.ProviderServing(ctx, s.pool, p); err != nil {
+		return Result{}, err
+	} else if sv.State == catalog.ServingSaved {
+		return Result{}, ErrNotServed
+	}
 	if s.chat == nil {
 		return Result{}, &UnavailableError{Msg: "the echo check is not configured: koinon-api has no gateway to send it through"}
 	}
@@ -251,7 +267,7 @@ func (s *Service) Check(ctx context.Context, org, provider pgtype.UUID, model st
 			return ErrNotReady
 		}
 		if err != nil {
-			return &UnavailableError{Msg: "the model did not answer the check: " + err.Error()}
+			return s.chatError(ctx, p, err)
 		}
 		unchanged, diff := Compare(Line, reply)
 		res = Result{ProviderID: p.ID, Model: model, Unchanged: unchanged, Sent: Line, Received: reply, Diff: diff}
@@ -271,6 +287,33 @@ func (s *Service) Check(ctx context.Context, org, provider pgtype.UUID, model st
 		return nil
 	})
 	return res, err
+}
+
+// chatError is the error for a failed request. It reads the provider and its serving state again,
+// because they can change while the request is in flight (for example, an admin adds a model that
+// the gateway does not serve yet). A gateway 401 for a provider that is saved again is the normal
+// start, so it gives ErrNotServed. A failed provider keeps the gateway's answer, with its serving
+// reason. Any other state (serving, or none for a provider disabled or removed) keeps the answer.
+func (s *Service) chatError(ctx context.Context, p store.Provider, err error) error {
+	msg := "the model did not answer the check: " + err.Error()
+	cur, gerr := store.New(s.pool).GetProvider(ctx, store.GetProviderParams{OrgID: p.OrgID, ID: p.ID})
+	if errors.Is(gerr, pgx.ErrNoRows) {
+		return &UnavailableError{Msg: msg}
+	} else if gerr != nil {
+		return gerr
+	}
+	sv, serr := catalog.ProviderServing(ctx, s.pool, cur)
+	if serr != nil {
+		return serr
+	}
+	var reply *GatewayError
+	switch {
+	case sv.State == catalog.ServingSaved && errors.As(err, &reply) && reply.StatusCode == http.StatusUnauthorized:
+		return ErrNotServed
+	case sv.State == catalog.ServingFailed:
+		msg += "; the provider failed: " + sv.Reason
+	}
+	return &UnavailableError{Msg: msg}
 }
 
 // Latest returns the latest result of each provider that has one, by provider ID.

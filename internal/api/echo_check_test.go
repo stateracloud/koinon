@@ -115,6 +115,9 @@ var _ = Describe("the provider echo check", func() {
 		provider := serveModel(ctx, e, org, "fake/masking", true)
 		_, err := e.pool.Exec(ctx, `INSERT INTO models (org_id, provider_id, name) SELECT org_id, id, 'fake/faithful' FROM providers WHERE id = $1`, provider)
 		Expect(err).NotTo(HaveOccurred())
+		_, err = e.pool.Exec(ctx, `INSERT INTO gateway_served_models (org_id, model_id, provider_id)
+			SELECT org_id, id, provider_id FROM models WHERE provider_id = $1 AND name = 'fake/faithful'`, provider)
+		Expect(err).NotTo(HaveOccurred())
 		_, err = e.pool.Exec(ctx, `INSERT INTO price_overrides (org_id, name, entry, valid_from, created_by)
 			VALUES ($1, 'faithful', jsonb_build_object('provider', 'openai', 'match', jsonb_build_object('glob', 'fake/faithful'),
 			'validFrom', '2020-01-01', 'prices', jsonb_build_object('input', '1', 'output', '2'),
@@ -172,6 +175,15 @@ var _ = Describe("the provider echo check", func() {
 		Expect(codeOf(err)).To(Equal(connect.CodeUnavailable), "a retry later succeeds")
 		Expect(err.Error()).To(ContainSubstring("the check is not ready yet"))
 		Expect(err.Error()).NotTo(ContainSubstring("Secret"))
+		Expect(count(ctx, e, `SELECT count(*) FROM provider_echo_checks WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	It("asks for a retry, with no request and no stored result, until the gateway serves the provider", func(ctx SpecContext) {
+		provider := saveModel(ctx, e, org, "fake/faithful", true)
+		_, err := check(ctx, owner, provider, "fake/faithful")
+		Expect(codeOf(err)).To(Equal(connect.CodeUnavailable), "a retry later succeeds")
+		Expect(err.Error()).To(ContainSubstring("the provider is not served yet; try again in a few minutes"))
+		Expect(fake.Requests()).To(BeEmpty())
 		Expect(count(ctx, e, `SELECT count(*) FROM provider_echo_checks WHERE org_id = $1`, org)).To(BeZero())
 	})
 
