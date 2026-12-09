@@ -4,7 +4,7 @@ date: 2026-11-03
 area: security-audit
 tags: [leak-guard, egress, mcp, github]
 amends: ["0084"]
-relates: ["0042", "0051", "0057", "0062", "0080"]
+relates: ["0042", "0051", "0057", "0062", "0080", "0096"]
 ---
 # 0091. Leak guard by destination: sink classes, session legs and a byte cap
 
@@ -14,7 +14,7 @@ relates: ["0042", "0051", "0057", "0062", "0080"]
 - Tags: leak-guard, egress, mcp, github
 - Amended by: [0097](0097-koinon-owned-gateway.md) (decision 4, in step 1: a reply the guard never saw sets both legs)
 - Amends: [0084](0084-leak-guard.md) (the main protection moves from the text check to where a call sends data; decisions 2, 3, 5, 7, 8 and 12 change)
-- Relates to: [0042](0042-ask-tier-park-and-execute.md) (approvals), [0051](0051-session-home-generations.md) (home generations), [0057](0057-mcp-servers.md) (tool tiers), [0062](0062-code-host-connectors.md) (code-host repository list), [0080](0080-tool-set-matches-egress-and-escape-hosts.md) (no web egress from the sandbox)
+- Relates to: [0042](0042-ask-tier-park-and-execute.md) (approvals), [0051](0051-session-home-generations.md) (home generations), [0057](0057-mcp-servers.md) (tool tiers), [0062](0062-code-host-connectors.md) (code-host repository list), [0080](0080-tool-set-matches-egress-and-escape-hosts.md) (no web egress from the sandbox), [0096](0096-mcp-oauth-sign-in.md) (MCP sign-in: a server that needs a sign-in keeps its sink classes, and the gateway scrubs its tokens from results)
 - Issue: old issue 625, part of #51; changes old issue 348, old issue 349, old issue 350, old issue 351, #70 and old issue 609
 
 ## Context

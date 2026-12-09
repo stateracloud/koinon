@@ -4,7 +4,7 @@ date: 2026-11-06
 area: connectors-tools
 tags: [mcp, auth, credentials, encryption]
 amends: ["0057", "0066", "0072", "0097"]
-relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"]
+relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091", "0136"]
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
@@ -26,7 +26,10 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   [0085](0085-upgrade-compatibility-and-recovery-policy.md) (`keys forget`, `keys reencrypt`, decisions 13 and 14),
   [0084](0084-leak-guard.md) and [0091](0091-leak-guard-by-destination.md) (the leak guard and sink classes),
   [0065](0065-work-model-tasks-inbox.md) (parks and the inbox), [0030](0030-run-state-machine.md) (park
-  reasons), [0023](0023-observability-and-audit.md) (fixed metric labels)
+  reasons), [0023](0023-observability-and-audit.md) (fixed metric labels; the org audit chain that records a failed
+  revocation),
+  [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
+  OAuth request)
 - Issue: #237; amendment 2026-12-09: #1774
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
