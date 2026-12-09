@@ -463,6 +463,59 @@ func checkPort(u *url.URL) error {
 	return nil
 }
 
+// DialFailure is the class of a failed dial of the policy's dialers. The set is fixed, so a caller can map
+// it to a fixed reason (the gateway's egress refusal, issue #1785).
+type DialFailure string
+
+// The classes of a DialError.
+const (
+	// DialPolicy: the policy refused the host by name, or refused every address it resolves to.
+	DialPolicy DialFailure = "policy"
+	// DialLookup: the DNS lookup answered that the name does not exist (NXDOMAIN, or no record of the
+	// type), or gave no address.
+	DialLookup DialFailure = "lookup"
+	// DialLookupTemporary: the DNS lookup gave no answer about the name: a timeout, SERVFAIL, another server
+	// failure (REFUSED, NOTIMP, FORMERR) or any other lookup error. Only a timeout or a temporary failure is
+	// also a *TemporaryError (IsTemporary): the other failures keep the error they had before.
+	DialLookupTemporary DialFailure = "lookup_temporary"
+	// DialCanceled: the caller canceled the dial during the lookup. It says nothing about the name.
+	DialCanceled DialFailure = "canceled"
+	// DialConnect: the connection to an address that the policy allowed failed.
+	DialConnect DialFailure = "connect"
+)
+
+// DialError is a failed dial of the policy's dialers. It wraps the error that the dialer returned before
+// this type existed (an *InvalidError, a *TemporaryError or the error of net.Dialer), so errors.As and
+// IsTemporary find it, and its text does not change.
+type DialError struct {
+	Failure DialFailure
+	// Addr is the address that the dialer refused or could not connect to. It is the zero Addr when the
+	// failure comes before an address (a refusal by name, a lookup).
+	Addr netip.Addr
+	// Internal says that Addr is in a range the policy denies unless the platform allows it: a private,
+	// loopback, link-local or other special-purpose address. A connect failure to such an address can come
+	// from a NetworkPolicy of the caller's pod, not from the host.
+	Internal bool
+	Err      error
+}
+
+func (e *DialError) Error() string { return e.Err.Error() }
+func (e *DialError) Unwrap() error { return e.Err }
+
+// Timeout passes on the Timeout of the net.Error in the chain. net/http wraps a dial error in a
+// *url.Error, whose Timeout asks its direct cause only, so without this method a dial timeout through a
+// policy dialer would not be a timeout for the client.
+func (e *DialError) Timeout() bool {
+	var ne net.Error
+	return errors.As(e.Err, &ne) && ne.Timeout()
+}
+
+// Temporary passes on the Temporary of the net.Error in the chain, as Timeout does.
+func (e *DialError) Temporary() bool {
+	var ne interface{ Temporary() bool }
+	return errors.As(e.Err, &ne) && ne.Temporary()
+}
+
 // DialContext is a net.Dialer DialContext that connects only to addresses the policy allows. It is
 // for clients that call a URL Check accepted: it closes the window between the check and the
 // connection (DNS rebinding) by checking the addresses it dials. A host the platform allowed by
@@ -482,15 +535,16 @@ func (p URLPolicy) dialer(d *net.Dialer, absolute bool) func(ctx context.Context
 		given := strings.ToLower(host)
 		if absolute {
 			if err := p.sandboxHost(given, "the host"); err != nil {
-				return nil, err
+				return nil, &DialError{Failure: DialPolicy, Err: err}
 			}
 		}
 		host = strings.TrimSuffix(given, ".")
 		if why := zoned(host); why != "" {
-			return nil, invalid("the host %q is refused: %s", host, why)
+			return nil, &DialError{Failure: DialPolicy, Err: invalid("the host %q is refused: %s", host, why)}
 		}
 		allowed := p.allowedName(host, net.JoinHostPort(host, port))
 		if allowed && !absolute {
+			// The net.Dialer resolves the name, so the address is not known here.
 			return d.DialContext(ctx, network, addr)
 		}
 		var addrs []netip.Addr
@@ -502,31 +556,57 @@ func (p URLPolicy) dialer(d *net.Dialer, absolute bool) func(ctx context.Context
 				name += "."
 			}
 			if addrs, err = p.lookup(ctx, name); err != nil {
-				if absolute {
-					if isTemporaryLookup(err) {
-						return nil, &TemporaryError{Msg: fmt.Sprintf("the host %q could not be checked, the DNS lookup of the absolute name failed: %v", host, err), Err: err}
-					}
-					return nil, invalid("the host %q does not resolve as an absolute name, and a name without a trailing dot may be expanded by a search domain: %s", host, p.fullNameHint(host))
-				}
-				return nil, err
+				return nil, p.lookupError(host, absolute, err)
 			}
 		}
 		var last error
 		for _, a := range addrs {
 			if !allowed && deniedAddr(a) && !p.allowedAddr(a) {
-				last = invalid("the host %q resolves to an address the egress policy denies", host)
+				last = &DialError{Failure: DialPolicy, Addr: a, Internal: true, Err: invalid("the host %q resolves to an address the egress policy denies", host)}
 				continue
 			}
 			c, err := d.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
 			if err == nil {
 				return c, nil
 			}
-			last = err
+			last = &DialError{Failure: DialConnect, Addr: a, Internal: deniedAddr(a), Err: err}
 		}
 		if last == nil {
-			last = errors.New("no address")
+			last = &DialError{Failure: DialLookup, Err: errors.New("no address")}
 		}
 		return nil, last
+	}
+}
+
+// lookupError is the error of the dialer when the lookup of host failed with err. Only a definite answer
+// that the name does not exist is DialLookup; a cancel is DialCanceled, and every other failure says nothing
+// about the name (DialLookupTemporary). The lookup error stays in the chain in each case, a context error
+// included.
+func (p URLPolicy) lookupError(host string, absolute bool, err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return &DialError{Failure: DialCanceled, Err: fmt.Errorf("the DNS lookup of the host %q was canceled: %w", host, err)}
+	case isNoSuchHost(err):
+		if absolute {
+			err = p.unresolved(host, err)
+		}
+		return &DialError{Failure: DialLookup, Err: err}
+	}
+	if absolute {
+		if isTemporaryLookup(err) {
+			err = &TemporaryError{Msg: fmt.Sprintf("the host %q could not be checked, the DNS lookup of the absolute name failed: %v", host, err), Err: err}
+		} else {
+			err = p.unresolved(host, err)
+		}
+	}
+	return &DialError{Failure: DialLookupTemporary, Err: err}
+}
+
+// unresolved is the refusal of a host whose absolute name did not resolve. It wraps the lookup error.
+func (p URLPolicy) unresolved(host string, err error) error {
+	return &InvalidError{
+		Msg: fmt.Sprintf("the host %q does not resolve as an absolute name, and a name without a trailing dot may be expanded by a search domain: %s", host, p.fullNameHint(host)),
+		Err: err,
 	}
 }
 
@@ -697,7 +777,7 @@ func (p URLPolicy) GatewayDialContext(d *net.Dialer) func(ctx context.Context, n
 			return nil, err
 		}
 		if why := p.ownName(host); why != "" {
-			return nil, invalid("the host %q is refused: %s", host, why)
+			return nil, &DialError{Failure: DialPolicy, Err: invalid("the host %q is refused: %s", host, why)}
 		}
 		return dial(ctx, network, addr)
 	}
