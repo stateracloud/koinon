@@ -209,6 +209,11 @@ func IsInternalAgent(a AgentRef) bool {
 // with the principal "system" and no run.
 const ModelCheckAgentName = "model-check"
 
+// ErrKeyNotIssued means an org's key of one of Koinon's own principals (MCPExecAgentName,
+// ModelCheckAgentName) is not stored yet: koinon-reconciler issues it and writes its Secret on a
+// pass, so a later try can succeed. Readers of the key wrap it.
+var ErrKeyNotIssued = errors.New("the org's key is not issued yet")
+
 // IsSystemAgent reports whether a is a system principal: a key of Koinon's own that requests
 // models (unlike the internal MCP agents) but belongs to no agent. Its models are exactly the ones
 // State.Models lists for it, none by default.

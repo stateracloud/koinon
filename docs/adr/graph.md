@@ -122,6 +122,7 @@ flowchart LR
   n0136["0136: The URL policy refuses addresses that IANA marks not globally reachable"]
   n0137["0137: Outside contributions"]
   n0138["0138: GHCR retention rule and a cleanup tool for old package versions"]
+  n0056 --> n0030
   n0013 --> n0040
   n0014 --> n0040
   n0016 --> n0040

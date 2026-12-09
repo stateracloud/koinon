@@ -12,9 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/harness"
+	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/modelcheck"
 	"github.com/stateracloud/koinon/internal/modelformat"
 )
@@ -245,6 +247,24 @@ var _ = Describe("agents in the admin API (rc.6)", func() {
 			Expect(fmt.Sprint(e.chat.calls)).To(Equal("[vendor/a-model]"))
 			st, _ = e.call(ctx, e.token, http.MethodPost, "/providers/019a0000-0000-7000-8000-00000000ffff/echo-check", map[string]any{"model": "vendor/a-model"})
 			Expect(st).To(Equal(http.StatusNotFound))
+		})
+
+		It("answers 503 unavailable, naming no Secret, while the org's check key is not set up yet", func(ctx SpecContext) {
+			provider := serveModel(ctx, e, "vendor/a-model", true)
+			// What the gateway client answers while koinon-reconciler has not written the key's Secret.
+			_, e.chat.err = modelcheck.GatewayChat{
+				URL:  "http://gateway.invalid",
+				Keys: mcpservers.KubeExecKeys{Client: kubefake.NewClientset(), Namespace: "koinon", SecretName: mcpservers.ModelCheckSecretName},
+			}.Complete(ctx, e.org, "vendor/a-model", modelformat.OpenAI, modelcheck.Prompt)
+			st, raw := e.call(ctx, e.token, http.MethodPost, "/providers/"+provider+"/echo-check", map[string]any{"model": "vendor/a-model"})
+			Expect(st).To(Equal(http.StatusServiceUnavailable), string(raw))
+			got := decode[struct {
+				Error struct{ Code, Message string }
+			}](raw).Error
+			Expect(got.Code).To(Equal("unavailable"), "a retry later succeeds")
+			Expect(got.Message).To(ContainSubstring("the check is not ready yet"))
+			Expect(got.Message).NotTo(ContainSubstring("Secret"))
+			Expect(got.Message).NotTo(ContainSubstring(mcpservers.ModelCheckSecretName(e.org)))
 		})
 	})
 })

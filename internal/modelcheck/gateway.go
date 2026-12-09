@@ -14,10 +14,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/modelformat"
 )
 
-// KeySource yields the gateway key the check's request is sent with.
+// KeySource yields the gateway key the check's request is sent with. While the org's key is not
+// stored yet, its error wraps gateway.ErrKeyNotIssued.
 type KeySource interface {
 	Key(ctx context.Context, org pgtype.UUID) (string, error)
 }
@@ -36,6 +38,9 @@ type GatewayChat struct {
 // Complete implements Chat.
 func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string, format modelformat.Format, prompt string) (string, error) {
 	key, err := g.Keys.Key(ctx, org)
+	if errors.Is(err, gateway.ErrKeyNotIssued) {
+		return "", ErrNotReady // the error names a Secret, which is not for the person who asked
+	}
 	if err != nil {
 		return "", err
 	}

@@ -130,7 +130,7 @@ message AnswerQuestionRequest {
   string org_id = 1;
   string question_id = 2;
   oneof answer {
-    // One of the question's choices, verbatim.
+    // One of the question's choices, verbatim; a trailing "(default)" may be left out.
     string choice = 3;
     // The draft, possibly edited by the person: send the text to use. An empty text means the draft as offered.
     string draft = 4;

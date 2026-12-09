@@ -272,7 +272,7 @@ export type AnswerQuestionRequest = Message<"koinon.question.v1alpha1.AnswerQues
    */
   answer: {
     /**
-     * One of the question's choices, verbatim.
+     * One of the question's choices, verbatim; a trailing "(default)" may be left out.
      *
      * @generated from field: string choice = 3;
      */

@@ -315,6 +315,8 @@ func (s *Server) echoError(err error) error {
 		return connect.NewError(connect.CodeInvalidArgument, inv.Msg)
 	case errors.As(err, &un):
 		return connect.NewError(connect.CodeUnavailable, un.Msg)
+	case errors.Is(err, modelcheck.ErrNotReady):
+		return connect.NewError(connect.CodeUnavailable, err.Error())
 	case errors.Is(err, modelcheck.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, "provider not found")
 	}
