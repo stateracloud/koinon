@@ -281,7 +281,7 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
    - **ADR 0023, the route of run traces (amendment of 2026-10-28), and ADR 0074 decision 1, model-call spans.**
      agentd emits the run's spans. koinon-gateway exports no spans: the trace router in koinon-api makes the
      model-call spans from the ledger (ADR 0074, amendment of 2026-10-30, item 3). The gateway never exports to a
-     third party. The spike on the old driver's tracing policy (ADR 0074 decision 4 and its delivery plan) is
+     third party. The spike on the old driver's tracing policy (ADR 0074 decision 11, the delivery plan) is
      retired, and the gateway of the ADR 0074 diagram is koinon-gateway.
    - **ADR 0024, the v0.1 row of the roadmap.** v0.1 uses koinon-gateway for models and for the GitHub MCP tool.
    - **ADR 0025, the fake model server in the e2e.** The fake model server (`test/fakemodel`) is a provider
