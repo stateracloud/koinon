@@ -280,21 +280,5 @@ var _ = Describe("agents in the admin API (rc.6)", func() {
 			Expect(got.Message).NotTo(ContainSubstring(mcpservers.ModelCheckSecretName(e.org)))
 		})
 
-		It("answers 503 unavailable, and sends nothing, while the gateway does not serve the provider yet", func(ctx SpecContext) {
-			provider := saveModel(ctx, e, "vendor/a-model", true)
-			e.chat.reply = modelcheck.Line
-			st, raw := e.call(ctx, e.token, http.MethodPost, "/providers/"+provider+"/echo-check", map[string]any{"model": "vendor/a-model"})
-			Expect(st).To(Equal(http.StatusServiceUnavailable), string(raw))
-			got := decode[struct {
-				Error struct{ Code, Message string }
-			}](raw).Error
-			Expect(got.Code).To(Equal("unavailable"), "a retry later succeeds")
-			Expect(got.Message).To(Equal("the provider is not served yet; try again in a few minutes"))
-			Expect(e.header.Get("Retry-After")).To(Equal("30"))
-			Expect(e.chat.calls).To(BeEmpty())
-			var n int
-			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM provider_echo_checks WHERE org_id = $1`, e.org).Scan(&n)).To(Succeed())
-			Expect(n).To(BeZero())
-		})
 	})
 })

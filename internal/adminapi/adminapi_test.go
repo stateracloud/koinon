@@ -53,8 +53,6 @@ type env struct {
 	router  routers.Router
 	// chat answers the echo check in place of the gateway.
 	chat *fakeChat
-	// header is the header of the last response of call.
-	header http.Header
 }
 
 func newEnv(ctx context.Context) *env {
@@ -126,7 +124,6 @@ func (e *env) call(ctx context.Context, token, method, path string, body any) (i
 		},
 		Status: resp.StatusCode, Header: resp.Header, Body: io.NopCloser(bytes.NewReader(raw)),
 	})).To(Succeed(), "response %d %s", resp.StatusCode, raw)
-	e.header = resp.Header
 	return resp.StatusCode, raw
 }
 
