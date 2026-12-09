@@ -23,6 +23,9 @@
 //   - The upstream leg is HTTPS only, to the exact host and port of the route, through the dialer the
 //     caller gives (the URL policy of package catalog in the binary: no loopback, link-local,
 //     metadata or private address unless the platform allowed the host).
+//   - The upstream's certificate is verified with the platform roots (the system roots and
+//     --egress-ca-file). An exact route of an org can add the CA bundle of its code-host connection
+//     (route.Route.CABundle, issue #1786); a host pattern route never takes one.
 //   - The actor token, Authorization, Cookie, Proxy-* and Forwarded headers of the guest never reach
 //     the upstream. The gateway alone attaches a credential, and only to the route that names it: the
 //     credential's org and agent are the route's, the route matched the actor's token, and the value
@@ -39,9 +42,12 @@ package egress
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -49,6 +55,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -56,6 +63,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/stateracloud/koinon/internal/catalog"
+	"github.com/stateracloud/koinon/internal/codehost"
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/restorehold"
@@ -97,11 +105,14 @@ const (
 	ReasonDraining route.Reason = "draining"
 	// ReasonHeld: the install is held for restore (ADR 0107): a held gateway is ready but deny-all.
 	ReasonHeld route.Reason = "held"
+	// ReasonCABundle: the route carries a CA bundle that does not parse (codehost.ParseCABundle), so the
+	// gateway cannot verify its upstream. Only the routes that name that bundle are refused (issue #1786).
+	ReasonCABundle route.Reason = "ca_bundle_unavailable"
 )
 
 // reasons is every reason the metric can carry, so each series exists from the start.
 var reasons = append(route.Reasons(),
-	ReasonNoCredential, ReasonUpstream, ReasonDraining, ReasonHeld,
+	ReasonNoCredential, ReasonUpstream, ReasonDraining, ReasonHeld, ReasonCABundle,
 	ReasonUpstreamPolicy, ReasonUpstreamDNS, ReasonUpstreamDNSTemporary,
 	ReasonUpstreamConnectTimeout, ReasonUpstreamRefused, ReasonUpstreamTLS,
 )
@@ -205,7 +216,9 @@ type Options struct {
 	// an exact route. Nil means Dial. A pattern request uses its own transport, so no pooled connection
 	// of an exact route serves it.
 	PatternDial func(ctx context.Context, network, addr string) (net.Conn, error)
-	// RootCAs verify the upstream. Nil means the system roots.
+	// RootCAs are the platform roots that verify every upstream: the system roots and --egress-ca-file in
+	// the binary. Nil means the system roots. A route with a CA bundle (route.Route.CABundle, the bundle of
+	// the org's code-host connection) is verified with these roots plus its bundle (issue #1786).
 	RootCAs *x509.CertPool
 	// ResponseHeaderTimeout bounds the wait for the upstream's response headers. Zero means 60 s.
 	ResponseHeaderTimeout time.Duration
@@ -224,11 +237,15 @@ type Options struct {
 	Held bool
 }
 
-// state is one installed set: the route table and the credentials its routes name. Both change
-// together, so a request never pairs a route with the credential of another set.
+// state is one installed set: the route table, the credentials its routes name and the transports of
+// the CA bundles its routes carry. All change together, so a request never pairs a route with the
+// credential or the roots of another set: serve reads the set once and decides the route, the credential
+// and the transport from it.
 type state struct {
 	table *route.Table
 	creds map[string]route.Credential
+	// cas is the transport of each route that carries a CA bundle, by route name.
+	cas map[string]http.RoundTripper
 }
 
 // Gateway serves the egress routes. The zero value is not usable; call New.
@@ -238,6 +255,12 @@ type Gateway struct {
 	opener   atomic.Pointer[CredentialOpener]
 	draining atomic.Bool
 	proxy    *httputil.ReverseProxy
+	// newTransport makes an upstream transport with the given dialer and roots.
+	newTransport func(dial func(ctx context.Context, network, addr string) (net.Conn, error), roots *x509.CertPool) *http.Transport
+	// caMu orders the installs of sets. caCache holds one transport per CA bundle (key: the hex sha256 of
+	// the bundle), and only for the bundles that the installed set names, so it never grows past the set.
+	caMu    sync.Mutex
+	caCache map[string]*http.Transport
 }
 
 // New returns a Gateway with no route table: it refuses every request until Apply.
@@ -255,12 +278,12 @@ func New(opts Options) (*Gateway, error) {
 	if opts.Credentials != nil {
 		g.SetCredentials(opts.Credentials)
 	}
-	newTransport := func(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Transport {
+	g.newTransport = func(dial func(ctx context.Context, network, addr string) (net.Conn, error), roots *x509.CertPool) *http.Transport {
 		return &http.Transport{
 			// Never an environment proxy: the route names the host the gateway connects to.
 			Proxy:                 nil,
 			DialContext:           dial,
-			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: opts.RootCAs},
+			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 			ForceAttemptHTTP2:     true,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
@@ -272,14 +295,14 @@ func New(opts Options) (*Gateway, error) {
 			MaxIdleConnsPerHost: 32,
 		}
 	}
-	t := newTransport(opts.Dial)
+	t := g.newTransport(opts.Dial, opts.RootCAs)
 	var pt http.RoundTripper = t
 	if opts.PatternDial != nil {
-		pt = newTransport(opts.PatternDial)
+		pt = g.newTransport(opts.PatternDial, opts.RootCAs)
 	}
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite:        g.rewrite,
-		Transport:      patternTransport{exact: t, pattern: pt},
+		Transport:      routeTransport{exact: t, pattern: pt},
 		ModifyResponse: g.modifyResponse,
 		ErrorHandler:   g.upstreamError,
 		ErrorLog:       slog.NewLogLogger(opts.Log.Handler(), slog.LevelWarn),
@@ -289,23 +312,124 @@ func New(opts Options) (*Gateway, error) {
 	return g, nil
 }
 
-// patternTransport sends a request that a host pattern route allowed through the strict transport.
-type patternTransport struct{ exact, pattern http.RoundTripper }
+// routeTransport picks the transport of a request: the strict transport for a request that a host pattern
+// route allowed, the transport of the route's CA bundle for a route that carries one, and else the
+// transport with the platform roots.
+type routeTransport struct{ exact, pattern http.RoundTripper }
 
-func (p patternTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if t, _ := r.Context().Value(targetKey{}).(target); t.route.HostPattern != "" {
+// errNoCATransport fails a route with a CA bundle that has no transport in its set. install never makes
+// such a set; the check keeps the route closed if one ever exists.
+var errNoCATransport = errors.New("egress: the route's CA bundle has no transport")
+
+func (p routeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	t, _ := r.Context().Value(targetKey{}).(target)
+	switch {
+	case t.route.HostPattern != "":
 		return p.pattern.RoundTrip(r)
+	case t.ca != nil:
+		return t.ca.RoundTrip(r)
+	case t.route.CABundle != "":
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+		return nil, errNoCATransport
 	}
 	return p.exact.RoundTrip(r)
 }
 
 // Apply installs the route table with no credentials. Nil removes it, and then every request is
-// refused.
-func (g *Gateway) Apply(t *route.Table) { g.state.Store(&state{table: t}) }
+// refused. A route whose CA bundle does not parse is refused (ReasonCABundle); the fault is logged.
+func (g *Gateway) Apply(t *route.Table) {
+	if err := g.install(t, nil); err != nil {
+		g.opts.Log.Error("egress: routes with a CA bundle that does not parse are refused", "err", err)
+	}
+}
 
-// ApplyWithCredentials installs the route table and the credentials its routes name in one step.
-func (g *Gateway) ApplyWithCredentials(t *route.Table, creds map[string]route.Credential) {
-	g.state.Store(&state{table: t, creds: creds})
+// ApplyWithCredentials installs the route table and the credentials its routes name in one step, with a
+// transport for each CA bundle that its routes carry. It always installs the set. A route whose CA bundle
+// does not parse gets no transport and is refused with ReasonCABundle; the other routes are served. The
+// error names each such route and the cause, never the bundle.
+func (g *Gateway) ApplyWithCredentials(t *route.Table, creds map[string]route.Credential) error {
+	return g.install(t, creds)
+}
+
+// install makes the transports of the CA bundles of t and stores the set. A transport is kept from the
+// set before when its bundle is the same (one transport per bundle hash). The transports of the bundles
+// that t no longer names are dropped: CloseIdleConnections closes only their idle connections, and a
+// request in flight keeps its transport and its connection, which closes after IdleConnTimeout once the
+// request ends. A bundle that does not parse gives its routes no transport (serve refuses them); the
+// returned error names those routes and a prefix of the bundle hash, never the bundle.
+func (g *Gateway) install(t *route.Table, creds map[string]route.Credential) error {
+	g.caMu.Lock()
+	defer g.caMu.Unlock()
+	next := map[string]*http.Transport{}
+	bad := map[string]error{}   // bundle hash -> the parse error
+	keys := map[string]string{} // bundle -> the hex sha256: each distinct bundle is hashed one time
+	var byRoute map[string]http.RoundTripper
+	var faults []error
+	for _, r := range t.Routes() {
+		if r.CABundle == "" {
+			continue
+		}
+		key, ok := keys[r.CABundle]
+		if !ok {
+			sum := sha256.Sum256([]byte(r.CABundle))
+			key = hex.EncodeToString(sum[:])
+			keys[r.CABundle] = key
+		}
+		tr, ok := next[key]
+		if !ok && bad[key] == nil {
+			if tr, ok = g.caCache[key]; !ok {
+				roots, err := g.caRoots(r.CABundle)
+				if err != nil {
+					bad[key] = err
+				} else {
+					tr, ok = g.newTransport(g.opts.Dial, roots), true
+				}
+			}
+			if ok {
+				next[key] = tr
+			}
+		}
+		if err := bad[key]; err != nil {
+			faults = append(faults, fmt.Errorf("egress: route %q: the CA bundle sha256:%s: %w", r.Name, key[:12], err))
+			continue
+		}
+		if byRoute == nil {
+			byRoute = map[string]http.RoundTripper{}
+		}
+		byRoute[r.Name] = tr
+	}
+	g.state.Store(&state{table: t, creds: creds, cas: byRoute})
+	for key, tr := range g.caCache {
+		if _, ok := next[key]; !ok {
+			tr.CloseIdleConnections()
+		}
+	}
+	g.caCache = next
+	return errors.Join(faults...)
+}
+
+// caRoots returns the platform roots (Options.RootCAs, or the system roots) plus the certificates of
+// bundle. The bundle is untrusted input: codehost.ParseCABundle, the parse that koinon-api and the
+// reconciler apply too, checks its size and parses each certificate.
+func (g *Gateway) caRoots(bundle string) (*x509.CertPool, error) {
+	certs, err := codehost.ParseCABundle(bundle)
+	if err != nil {
+		return nil, err
+	}
+	var pool *x509.CertPool
+	if g.opts.RootCAs != nil {
+		pool = g.opts.RootCAs.Clone()
+	} else if sys, err := x509.SystemCertPool(); err == nil && sys != nil {
+		pool = sys
+	} else {
+		pool = x509.NewCertPool()
+	}
+	for _, c := range certs {
+		pool.AddCert(c)
+	}
+	return pool, nil
 }
 
 // SetCredentials sets the opener of the credentials. The binary calls it once the gateway keys load;
@@ -331,7 +455,8 @@ type target struct {
 	rawQuery  string
 	route     route.Route
 	decision  route.Decision
-	cred      attached // empty for a route without a credential
+	cred      attached          // empty for a route without a credential
+	ca        http.RoundTripper // the transport of the route's CA bundle; nil for a route without one
 }
 
 type targetKey struct{}
@@ -371,6 +496,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	var (
 		d    route.Decision
 		cred attached
+		ca   http.RoundTripper
 	)
 	// The route and its credential come from one installed set. The credential store drops an envelope only
 	// after the copy installed a newer set that does not name it (stateclient: Activate and Serve run after
@@ -378,6 +504,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	// again with the newer set, as a request that comes after the install. A credential that is missing while
 	// the set did not change is refused. A request is decided at most maxDecisions times: a set that changes on
 	// every read does not hold the request in the loop, and the last missing credential is refused.
+	// The transport of the route's CA bundle comes from the same set as the route and the credential, in the
+	// same round (issue #1786). A route whose bundle has no transport in its set is refused: its bundle did
+	// not parse, which a newer set of the same revision does not change.
 	for st, round := g.state.Load(), 1; ; round++ {
 		if st == nil {
 			st = &state{}
@@ -386,6 +515,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		if !d.Allowed {
 			g.refuse(w, r, d, authority)
 			return
+		}
+		ca = nil
+		if d.Route.CABundle != "" {
+			if ca = st.cas[d.Route.Name]; ca == nil {
+				d.Allowed, d.Reason = false, ReasonCABundle
+				g.refuse(w, r, d, authority)
+				return
+			}
 		}
 		if d.Route.Credential == "" {
 			break
@@ -416,7 +553,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if port == 0 {
 		port = 443
 	}
-	t := target{authority: canonicalAuthority(d.Route.Host, port), path: path, rawQuery: r.URL.RawQuery, route: d.Route, decision: d, cred: cred}
+	t := target{authority: canonicalAuthority(d.Route.Host, port), path: path, rawQuery: r.URL.RawQuery, route: d.Route, decision: d, cred: cred, ca: ca}
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
 
@@ -637,7 +774,7 @@ func (g *Gateway) refuse(w http.ResponseWriter, r *http.Request, d route.Decisio
 		status = http.StatusUnauthorized
 	case route.ReasonBadRequest:
 		status = http.StatusBadRequest
-	case route.ReasonNoTable, route.ReasonIdentityUnavailable, ReasonNoCredential, ReasonDraining, ReasonHeld:
+	case route.ReasonNoTable, route.ReasonIdentityUnavailable, ReasonNoCredential, ReasonDraining, ReasonHeld, ReasonCABundle:
 		status = http.StatusServiceUnavailable
 	}
 	g.opts.Metrics.count(d.Route.Class, d.Reason)

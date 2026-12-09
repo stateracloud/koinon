@@ -24,6 +24,11 @@ import (
 // a CA bundle, http.sslCAInfo. /etc/gitconfig includes the file. The agent can write the home,
 // but nothing in these files is secret, and the credential only ever leaves the sandbox through
 // the gateway's egress routes for the connection's host.
+//
+// Decided 2026-12-09 (issue #1786, ADR 0062 amendment of 2026-12-09, D9): the http.sslCAInfo file is
+// kept for the OpenShell driver only, where the guest makes the TLS connection. On the Agent
+// Substrate gateway path, git sends plain HTTP to koinon-gateway, and koinon-gateway verifies the
+// upstream with the connection's CA bundle on the forge routes; there the file verifies nothing.
 
 // gitScriptMarker names the scripts below, for logs and for tests that fake the sandbox.
 const (
@@ -123,9 +128,12 @@ func (r *runner) writeGitConfig(ctx context.Context, workspace, sandbox string) 
 	if err != nil {
 		return &failure{reason: "git configuration for the code host: " + err.Error()}
 	}
-	hasCA := strings.TrimSpace(h.site.CABundle) != ""
-	cfg := codehost.GitConfig(h.loc, hasCA)
 	r.egress = r.egressGit(h)
+	// On the egress path koinon-gateway verifies the code host with the connection's bundle (ADR 0062
+	// D9), so git in the sandbox talks only to the gateway and gets no CA file; a file left from an
+	// earlier run is removed. The file is kept for the OpenShell driver only.
+	hasCA := strings.TrimSpace(h.site.CABundle) != "" && !r.egress
+	cfg := codehost.GitConfig(h.loc, hasCA)
 	if r.egress {
 		cfg = append(cfg, r.egressGitConfig(h.loc)...)
 	}

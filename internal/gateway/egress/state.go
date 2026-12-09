@@ -48,7 +48,8 @@ type StateRoutes struct {
 }
 
 // ApplyEgress merges the org routes of e with the platform routes and installs the result with the
-// credentials of e. A fault in the routes or the credentials installs the platform routes alone. The
+// credentials of e. A fault in the routes or the credentials installs the platform routes alone. A CA bundle
+// that does not parse closes only the routes that name it. The
 // actors of e replace the actor table first, whatever the routes do, so an actor that the revision
 // removed loses its identity; a bad actor row is skipped and returned with any route fault, and the other
 // actors stay (issue #1485).
@@ -71,7 +72,11 @@ func (s StateRoutes) ApplyEgress(_ context.Context, e gateway.EgressState) error
 		s.Gateway.Apply(s.Platform)
 		return errors.Join(actorErr, fmt.Errorf("egress: the org credentials: %w", err))
 	}
-	s.Gateway.ApplyWithCredentials(t, creds)
+	// A CA bundle that does not parse closes only the routes that name it (issue #1786): the set is
+	// installed, and the fault is returned so the caller logs and counts it.
+	if err := s.Gateway.ApplyWithCredentials(t, creds); err != nil {
+		return errors.Join(actorErr, fmt.Errorf("egress: the org CA bundles: %w", err))
+	}
 	return actorErr
 }
 

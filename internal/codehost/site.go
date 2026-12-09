@@ -59,51 +59,60 @@ func (s Site) Pool() (*x509.CertPool, error) {
 	return CertPool(s.CABundle)
 }
 
-// CertPool parses a PEM bundle into the system roots plus its certificates. It fails when the
-// bundle holds no certificate, or anything else than PEM certificates.
+// CertPool parses a PEM bundle into the system roots plus its certificates. It fails when
+// ParseCABundle refuses the bundle.
 func CertPool(bundle string) (*x509.CertPool, error) {
-	if err := ValidateCABundle(bundle); err != nil {
+	certs, err := ParseCABundle(bundle)
+	if err != nil {
 		return nil, err
 	}
 	pool, err := x509.SystemCertPool()
 	if err != nil || pool == nil {
 		pool = x509.NewCertPool()
 	}
-	if !pool.AppendCertsFromPEM([]byte(bundle)) {
-		return nil, errors.New("the CA bundle holds no PEM certificate")
+	for _, c := range certs {
+		pool.AddCert(c)
 	}
 	return pool, nil
 }
 
-// ValidateCABundle checks the size and the PEM of a CA bundle: it holds certificates only, at least
-// one. It is the check a record applies when it stores a bundle; CertPool applies it, too.
+// ValidateCABundle is the check a record applies when it stores a bundle: ParseCABundle without its
+// certificates.
 func ValidateCABundle(bundle string) error {
-	if len(bundle) > MaxCABundleBytes {
-		return fmt.Errorf("the CA bundle is larger than %d KiB", MaxCABundleBytes>>10)
-	}
-	return checkPEM(bundle)
+	_, err := ParseCABundle(bundle)
+	return err
 }
 
-// checkPEM rejects a bundle with a block that is not a certificate, which could be a private key
-// pasted by mistake: the bundle is stored as public config and copied into sandboxes.
-func checkPEM(bundle string) error {
+// ParseCABundle is the one parse of a CA bundle (issue #1786): koinon-api applies it when it stores a
+// bundle, the reconciler before it puts a connection's bundle on the egress routes, and koinon-gateway
+// before it verifies a route with it. The bundle is at most MaxCABundleBytes, holds CERTIFICATE blocks
+// only (a private key pasted by mistake is refused: the bundle is stored as public config and copied into
+// sandboxes), at least one, and each block parses as an X.509 certificate. The error never quotes the
+// bundle.
+func ParseCABundle(bundle string) ([]*x509.Certificate, error) {
+	if len(bundle) > MaxCABundleBytes {
+		return nil, fmt.Errorf("the CA bundle is larger than %d KiB", MaxCABundleBytes>>10)
+	}
+	var certs []*x509.Certificate
 	rest := []byte(bundle)
-	n := 0
 	for {
 		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
+		if block, rest = pem.Decode(rest); block == nil {
 			break
 		}
 		if block.Type != "CERTIFICATE" {
-			return fmt.Errorf("the CA bundle holds a %q block; only CERTIFICATE blocks are allowed", block.Type)
+			return nil, fmt.Errorf("the CA bundle holds a %q block; only CERTIFICATE blocks are allowed", block.Type)
 		}
-		n++
+		c, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("the CA bundle's certificate %d does not parse: %w", len(certs)+1, err)
+		}
+		certs = append(certs, c)
 	}
-	if n == 0 {
-		return errors.New("the CA bundle holds no PEM certificate")
+	if len(certs) == 0 {
+		return nil, errors.New("the CA bundle holds no PEM certificate")
 	}
-	return nil
+	return certs, nil
 }
 
 // CapabilitiesOf builds the capability descriptor of a code-host connector type from its data.

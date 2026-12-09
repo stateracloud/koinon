@@ -574,7 +574,9 @@ func (c *Client) delivered(rev int64) {
 // revision's forge credentials" too (#1086 part C2), so a run's first clone never meets the routes of an
 // older revision.
 func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
-	state := staterev.FromProto(u)
+	// A route that names a CA bundle that the message does not hold stays in the revision, closed (staterev.Decode);
+	// the rest of the revision is applied. The egress half counts the fault as a failed apply (c.egress).
+	state, decodeErr := staterev.Decode(u)
 	refs := credentialRefs(state.EgressCredentials)
 	// activate makes the credentials of this revision the ones whose faults the acks carry. It runs under mu.
 	var activate func()
@@ -593,7 +595,7 @@ func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 		activate = func() { c.cfg.Credentials.Activate(refs) }
 	}
 	if c.cfg.Egress != nil {
-		c.egress(ctx, u.GetRevision(), state.EgressState)
+		c.egress(ctx, u.GetRevision(), state.EgressState, decodeErr)
 		if c.cfg.Credentials != nil {
 			// The routes of this revision are installed now (or, after a route fault, the platform routes alone,
 			// which name no credential). The envelopes of this revision stay, and the ones that only the routes
@@ -645,14 +647,18 @@ func (c *Client) syncCredentials(ctx context.Context, refs []gateway.SealedRef) 
 }
 
 // egress applies the org egress routes of every revision, also a replayed one: the apply is cheap
-// and idempotent. A failure does not end the session, because a replay carries the same routes.
-func (c *Client) egress(ctx context.Context, rev int64, e gateway.EgressState) {
+// and idempotent. A failure does not end the session, because a replay carries the same routes. decodeErr is
+// the fault of staterev.Decode (a CA bundle that the message does not hold): the set is applied with the
+// routes that name the bundle closed, and the apply counts as failed, as for a bundle that does not parse.
+func (c *Client) egress(ctx context.Context, rev int64, e gateway.EgressState, decodeErr error) {
 	actx, cancel := context.WithTimeout(ctx, c.cfg.ApplyTimeout)
 	defer cancel()
-	if err := c.cfg.Egress.ApplyEgress(actx, e); err != nil {
+	if err := errors.Join(decodeErr, c.cfg.Egress.ApplyEgress(actx, e)); err != nil {
 		c.cfg.Metrics.Applied.WithLabelValues(halfEgress, resultFailed).Inc()
-		// A route fault serves the platform routes alone; a bad actor row is skipped and the other actors stay.
-		c.log.Error("the org egress routes or actors of a State revision had a fault; a route fault serves the platform routes alone, and bad actor rows are skipped while the other actors are served",
+		// A route fault serves the platform routes alone; a CA bundle that does not parse or that the revision
+		// does not hold closes only the routes that name it (issue #1786); a bad actor row is skipped and the
+		// other actors stay.
+		c.log.Error("the org egress routes or actors of a State revision had a fault; a route fault serves the platform routes alone, a CA bundle fault closes only the routes that name the bundle, and bad actor rows are skipped while the other actors are served",
 			"revision", rev, "routes", len(e.EgressRoutes), "credentials", len(e.EgressCredentials), "actors", len(e.EgressActors), "err", err)
 		return
 	}

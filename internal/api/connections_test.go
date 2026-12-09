@@ -30,6 +30,7 @@ import (
 	"github.com/stateracloud/koinon/internal/connectors/github"
 	"github.com/stateracloud/koinon/internal/connectors/github/githubtest"
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/faketls"
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	connectionv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/connection/v1alpha1"
 	outwardv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/outward/v1alpha1"
@@ -242,6 +243,10 @@ var _ = Describe("ConnectionService", func() {
 	})
 
 	It("rejects a base URL that is not a bare https host and a CA bundle that is not certificates", func(ctx SpecContext) {
+		good, err := faketls.Make("koinon-test GHES CA", []string{"ghes.example.com"})
+		Expect(err).NotTo(HaveOccurred())
+		// A CERTIFICATE block that does not parse, after one that does (issue #1786: each block must parse).
+		malformed := string(good.CA) + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("koinon-test-not-a-cert")}))
 		for _, req := range []*connectionv1alpha1.CreateGitHubConnectionRequest{
 			{BaseUrl: "http://ghes.example.com"},
 			{BaseUrl: "https://ghes.example.com/enterprise"},
@@ -252,6 +257,7 @@ var _ = Describe("ConnectionService", func() {
 			{BaseUrl: "https://gitea.ns.svc:443"},
 			{CaBundle: "not pem"},
 			{CaBundle: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("not-a-real-key")}))},
+			{CaBundle: malformed},
 		} {
 			req.OrgId, req.AppId, req.InstallationId, req.PrivateKey = org, gh.AppID, gh.InstallationID, string(gh.PEM)
 			_, err := owner.conns.CreateGitHubConnection(ctx, req)
