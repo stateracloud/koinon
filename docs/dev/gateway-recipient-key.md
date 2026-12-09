@@ -76,22 +76,37 @@ with the label `custody` (`kms` or `local`). Do not state that koinon-api cannot
 
 koinon-api seals each new credential to the gateway recipient key. It never writes v1. A credential that an earlier
 release stored in v1 stays v1 until you move it, and no component of this release serves it: the
-reconciler marks that server unhealthy, and its reason names `koinon-api keys seal-mcp`. Move them with the
-release that runs now, before the upgrade:
+reconciler marks that server unhealthy, and its reason names `koinon-api keys seal-mcp`. So the upgrade to this
+release has a required stop: move them with a release that still serves v1, before the upgrade.
+
+The stop is `v0.1.0-rc.41`. Any release from `v0.1.0-rc.30` to `v0.1.0-rc.41` also works: it still reads v1, has
+`keys seal-mcp` and `gateway_recipient_keys`, and its chart activates a gateway recipient key with the default
+values. `keys seal-mcp` needs an active key, so keep `gateway.mcp.koinon.recipientKey.enabled=true` and wait until the
+gateway recipient key Job has activated one. With the switch off no key is ever active, and the upgrade is blocked
+while a v1 credential remains. At the stop:
 
 1. `koinon-api keys seal-mcp --dry-run` opens each v1 credential that would move and prints the counts.
    It writes nothing. Add `--org <uuid>` to limit it to one org.
 2. `koinon-api keys seal-mcp` moves them. It is safe to run again: it skips v2 values, and a row that
-   changed while the command ran is skipped and taken by the next run. It needs an active gateway recipient key.
+   changed while the command ran is skipped and taken by the next run.
 3. `koinon-api keys verify` must print 0 MCP credentials in v1. `keys status` shows the v2 count for each key ID.
+
+Then upgrade. An upgrade from `v0.1.0-rc.27` or earlier straight to this release is not supported: those releases
+have no `keys seal-mcp` and no `gateway_recipient_keys`.
+
+**After the upgrade**, run `koinon-api keys verify` again with the new release. During the rollout a koinon-api pod
+of the earlier release can still store a credential in v1 after the migration Job checked. If it prints more than 0
+MCP credentials in v1, run `koinon-api keys seal-mcp` with the new release: it still moves v1 to v2.
 
 The report names counts, orgs and row IDs. It never prints a credential value.
 
 There is no reverse move: no component serves v1, so `--to-v1` is gone (slice 5).
 
 The migration Job refuses an upgrade while a v1 credential remains: `koinon-api migrate` checks it by default
-(`--require-mcp-v2`, on by default since slice 5), applies no migration, and the message names
-`koinon-api keys seal-mcp`. `--require-mcp-v2=false` migrates anyway; each server with a v1 credential then
+(`--require-mcp-v2`, on by default since slice 5), applies no migration, and the message names the required stop,
+`koinon-api keys seal-mcp`, `koinon-api keys verify` and the `recipientKey.enabled` switch. It refuses whether or not
+a key is active, and whatever the schema has. The chart passes no flag and has no value to turn the check off.
+`--require-mcp-v2=false` on a migration that you run by hand migrates anyway; each server with a v1 credential then
 stays unserved until `keys seal-mcp` moves it.
 
 ## The plaintext files of an earlier release

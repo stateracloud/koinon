@@ -72,20 +72,63 @@ var _ = Describe("the v1 MCP credential preflight", func() {
 		return cmd.ExecuteContext(ctx)
 	}
 
-	It("refuses by default while a v1 credential remains, names keys seal-mcp, and prints no value (slice 5)", func(ctx SpecContext) {
-		server(ctx, nil)
-		err := runMigrate(ctx)
+	// activate stores an active gateway recipient key, as the gateway recipient key Job does.
+	activate := func(ctx SpecContext) {
+		GinkgoHelper()
+		k, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+		Expect(err).NotTo(HaveOccurred())
+		pub := k.Public()
+		_, err = pool.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at)
+			VALUES ($1, $2, $3, 'active', now())`, pub.ID(), pub.Suite(), pub.Bytes())
+		Expect(err).NotTo(HaveOccurred())
+	}
+	// expectRequiredStop checks the refusal: nothing was migrated, the count, the required stop and the steps at it,
+	// and no value.
+	expectRequiredStop := func(err error, count string) {
+		GinkgoHelper()
 		Expect(errors.Is(err, ErrV1MCPCredentials)).To(BeTrue(), "%v", err)
-		Expect(err.Error()).To(ContainSubstring("1 credential(s)"))
-		Expect(err.Error()).To(ContainSubstring(`"koinon-api keys seal-mcp"`))
-		Expect(err.Error()).To(ContainSubstring("no migration was applied"))
-		Expect(err.Error()).NotTo(ContainSubstring(plaintext))
+		msg := err.Error()
+		Expect(msg).To(ContainSubstring(count + " credential(s)"))
+		Expect(msg).To(ContainSubstring("no migration was applied"))
+		Expect(msg).To(ContainSubstring("v0.1.0-rc.41"), "the required stop")
+		Expect(msg).To(ContainSubstring("v0.1.0-rc.30"), "the first release that can be the stop")
+		Expect(msg).To(ContainSubstring("gateway.mcp.koinon.recipientKey.enabled"), "the switch that blocks the stop when off")
+		Expect(msg).To(ContainSubstring(`"koinon-api keys seal-mcp"`))
+		Expect(msg).To(ContainSubstring(`"koinon-api keys verify"`))
+		Expect(msg).To(ContainSubstring("v0.1.0-rc.27 or earlier"), "the upgrade that is not supported")
+		Expect(msg).NotTo(ContainSubstring(plaintext))
+	}
+
+	// The check is strict: no component of this release serves a v1 credential, and only a release that still
+	// reads v1 can move it. So the operator stops at such a release first, whatever this database has.
+	It("refuses while a v1 credential remains and no gateway recipient key is active, and names the required stop", func(ctx SpecContext) {
+		server(ctx, nil)
+		expectRequiredStop(runMigrate(ctx), "1")
 	}, SpecTimeout(2*time.Minute))
 
-	It("passes by default when every stored credential is v2, and when none is stored", func(ctx SpecContext) {
-		Expect(runMigrate(ctx)).To(Succeed())
+	It("refuses while a v1 credential remains and a gateway recipient key is active", func(ctx SpecContext) {
+		server(ctx, nil)
+		server(ctx, nil)
+		activate(ctx)
+		expectRequiredStop(runMigrate(ctx), "2")
+	}, SpecTimeout(2*time.Minute))
+
+	// v0.1.0-rc.27 and earlier have no gateway_recipient_keys. A database from such a release, or the retry of a
+	// migration from it that failed partway, is refused the same way.
+	It("refuses while a v1 credential remains and the schema has no gateway_recipient_keys", func(ctx SpecContext) {
+		server(ctx, nil)
+		_, err := pool.Exec(ctx, `DROP TABLE gateway_recipient_keys CASCADE`)
+		Expect(err).NotTo(HaveOccurred())
+		expectRequiredStop(runMigrate(ctx), "1")
+	}, SpecTimeout(2*time.Minute))
+
+	It("passes when every stored credential is v2", func(ctx SpecContext) {
 		rcpt := mcpserverstest.NewRecipient(ctx, pool)
 		server(ctx, &rcpt)
+		Expect(runMigrate(ctx)).To(Succeed())
+	}, SpecTimeout(2*time.Minute))
+
+	It("passes when no MCP server is stored", func(ctx SpecContext) {
 		Expect(runMigrate(ctx)).To(Succeed())
 	}, SpecTimeout(2*time.Minute))
 

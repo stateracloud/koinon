@@ -156,7 +156,7 @@ func newMigrateCommand() *cobra.Command {
 	fs.BoolVar(&requireWriter, "require-install-writer", false, "fail when the install audit writer role does not exist, "+
 		"instead of warning (the chart passes it on an external database, where nothing creates the role later; ADR 0100 decision 1.1a). It runs before any migration")
 	fs.BoolVar(&requireMCPV2, "require-mcp-v2", true, "refuse to migrate while any stored MCP credential is still envelope v1, which no component of this release serves "+
-		"(run keys seal-mcp first; ADR 0097 12.5 step 3). --require-mcp-v2=false migrates anyway: each such server then stays unserved until keys seal-mcp moves it")
+		"(run keys seal-mcp at the required stop, v0.1.0-rc.41, first; ADR 0097 12.5 step 3). --require-mcp-v2=false migrates anyway: each such server then stays unserved until keys seal-mcp moves it")
 	fs.BoolVar(&waitGateway, "wait-gateway-role", false, "with --grants-only: also wait for the Koinon MCP gateway's group role and grant it "+
 		"(the chart always passes it, so a new CloudNativePG managed role is granted before the hook ends)")
 	cli.EnvAlias(cmd, "database-url", "DATABASE_URL")
