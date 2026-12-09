@@ -11287,6 +11287,33 @@
           ]
         },
         {
+          "name": "EgressCABundle",
+          "fullName": "koinon.gateway.v1alpha1.EgressCABundle",
+          "file": "koinon/gateway/v1alpha1/state.proto",
+          "description": "EgressCABundle is the CA bundle of a code-host connection: PEM certificates that also verify the\nupstream of the routes that name it (issue #1786, ADR 0062 decision 3). It is public data, not a\nsecret. The gateway takes at most 256 KiB of PEM.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "hash",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "hash is \"sha256:\" and the lower-case hex of the SHA-256 of pem."
+            },
+            {
+              "name": "pem",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "EgressCredential",
           "fullName": "koinon.gateway.v1alpha1.EgressCredential",
           "file": "koinon/gateway/v1alpha1/state.proto",
@@ -11526,6 +11553,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "block makes the route an entry of the platform block list of agent environments (ADR 0129 decisions 3\nand 5): it names host or host_pattern only and refuses every request to a matching host before any host\npattern route is consulted. It does not refuse a request that an exact-host route serves."
+            },
+            {
+              "name": "ca_bundle_hash",
+              "number": 17,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "ca_bundle_hash names the CA bundle of the route in EgressState.ca_bundles (issue #1786). The gateway\nverifies the route with its platform roots plus that bundle. Empty means the platform roots alone. Only\nan exact-host allow route of an org takes one."
             }
           ]
         },
@@ -11562,6 +11598,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "actors are Koinon's record of the Agent Substrate actors (issue #1386, ADR 0120 amendment item 5):\nthe gateway finds the org and the agent of an actor JWT here, never in the token. An actor that is\nnot here, or a UID that is not equal, is refused."
+            },
+            {
+              "name": "ca_bundles",
+              "number": 4,
+              "type": "koinon.gateway.v1alpha1.EgressCABundle",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "ca_bundles are the CA bundles that the routes name in ca_bundle_hash, each one time (issue #1786).\nA route whose bundle is not here, or whose bundle does not have its hash, closes the org routes."
             }
           ]
         },

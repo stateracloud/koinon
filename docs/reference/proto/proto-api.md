@@ -2739,6 +2739,17 @@ token, only names.
 | agent | 5 | `string` | singular |  |  |
 | run | 6 | `string` | singular |  |  |
 
+### Message EgressCABundle
+
+EgressCABundle is the CA bundle of a code-host connection: PEM certificates that also verify the
+upstream of the routes that name it (issue #1786, ADR 0062 decision 3). It is public data, not a
+secret. The gateway takes at most 256 KiB of PEM.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| hash | 1 | `string` | singular |  | hash is "sha256:" and the lower-case hex of the SHA-256 of pem. |
+| pem | 2 | `string` | singular |  |  |
+
 ### Message EgressCredential
 
 EgressCredential is one credential of the egress routes. The sealed envelope (v2, ADR 0097 decision
@@ -2780,6 +2791,7 @@ EgressRoute is one org route (gateway route.Route). It names a credential, never
 | credential | 14 | `string` | singular |  | credential is the name of the secret the gateway attaches. Empty means none. |
 | host_pattern | 15 | `string` | singular |  | host_pattern is "*.example.com" or "*" instead of host (ADR 0129). It needs org and agent, takes port 443 and carries no credential. |
 | block | 16 | `bool` | singular |  | block makes the route an entry of the platform block list of agent environments (ADR 0129 decisions 3 and 5): it names host or host_pattern only and refuses every request to a matching host before any host pattern route is consulted. It does not refuse a request that an exact-host route serves. |
+| ca_bundle_hash | 17 | `string` | singular |  | ca_bundle_hash names the CA bundle of the route in EgressState.ca_bundles (issue #1786). The gateway verifies the route with its platform roots plus that bundle. Empty means the platform roots alone. Only an exact-host allow route of an org takes one. |
 
 ### Message EgressState
 
@@ -2791,6 +2803,7 @@ route file. A route that fails to load closes all org routes; it never opens one
 | routes | 1 | `koinon.gateway.v1alpha1.EgressRoute` | repeated |  |  |
 | credentials | 2 | `koinon.gateway.v1alpha1.EgressCredential` | repeated |  | credentials say where the gateway reads each credential that a route names, and how it sends it (#1086 part C). A route whose credential is not here is refused (503 credential_unavailable). |
 | actors | 3 | `koinon.gateway.v1alpha1.EgressActor` | repeated |  | actors are Koinon's record of the Agent Substrate actors (issue #1386, ADR 0120 amendment item 5): the gateway finds the org and the agent of an actor JWT here, never in the token. An actor that is not here, or a UID that is not equal, is refused. |
+| ca_bundles | 4 | `koinon.gateway.v1alpha1.EgressCABundle` | repeated |  | ca_bundles are the CA bundles that the routes name in ca_bundle_hash, each one time (issue #1786). A route whose bundle is not here, or whose bundle does not have its hash, closes the org routes. |
 
 ### Message EnvironmentItem
 

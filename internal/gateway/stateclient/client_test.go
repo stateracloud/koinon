@@ -605,6 +605,24 @@ var _ = Describe("the gateway State client", func() {
 			Expect(eg.actors[0]).To(Equal([]gateway.EgressActor{actor}))
 		})
 
+		It("counts a revision that names a CA bundle it does not hold as a failed egress apply (issue #1786)", func() {
+			start(20 * time.Millisecond)
+			eg := &egressApplier{} // the applier accepts the set: the decode fault alone fails the half
+			egress = eg
+			r := forgeRoute
+			r.CABundle = "-----BEGIN CERTIFICATE-----\nkoinon-test-not-a-real-cert\n-----END CERTIFICATE-----\n"
+			st.publishEgress(6, "wiki", []route.Route{r})
+			st.mu.Lock()
+			st.cur.Egress.CaBundles = nil
+			st.mu.Unlock()
+			m := stateclient.NewMetrics(nil)
+			run(m)
+			Eventually(eg.calls, 10*time.Second, 10*time.Millisecond).Should(HaveLen(1))
+			Expect(eg.calls()[0]).To(HaveLen(1), "the route is kept, closed")
+			Eventually(func() float64 { return testutil.ToFloat64(m.Applied.WithLabelValues("egress", "failed")) }).Should(Equal(1.0))
+			Expect(testutil.ToFloat64(m.Applied.WithLabelValues("egress", "ok"))).To(BeZero())
+		})
+
 		It("counts a refused set and still applies and acks the halves", func() {
 			start(20 * time.Millisecond)
 			eg := &egressApplier{err: errors.New("egress: the org routes: bad")}

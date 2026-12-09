@@ -12,6 +12,10 @@ package staterev
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -36,10 +40,26 @@ func Snapshot(s gateway.State) *gwv1.StateUpdate {
 	}
 }
 
-// FromProto is the inverse of Snapshot, for the gateway side of the stream. The revision is not
-// part of a State.
+// FromProto is Decode without its error, for a message that Snapshot made: such a message holds every CA
+// bundle that its routes name, so Decode gives no error for it.
 func FromProto(u *gwv1.StateUpdate) gateway.State {
+	s, _ := Decode(u)
+	return s
+}
+
+// Decode is the inverse of Snapshot, for the gateway side of the stream. The revision is not part of a
+// State. An egress route that names a CA bundle that the message does not hold, or a bundle that does not
+// have its hash, stays in the State with missingCABundle in place of the bundle, and the error names the
+// route and the hash (issue #1786). codehost.ParseCABundle refuses that value, so the gateway closes the
+// route with ca_bundle_unavailable, and it is never served with the platform roots alone. The route is not
+// left out: an exact route settles its host, so a host pattern of the same agent cannot serve that host
+// in its place (ADR 0129 decision 3). The rest of the State is whole, except when a deny, block or host
+// pattern route names a missing bundle: route.Compile refuses a bundle on those routes, so the whole org set
+// is refused and the gateway serves the platform routes only (egress.StateRoutes.ApplyEgress). That fails
+// closed, and the reconciler never sends such a route.
+func Decode(u *gwv1.StateUpdate) (gateway.State, error) {
 	var s gateway.State
+	var errs []error
 	for _, k := range u.GetKeys() {
 		s.Keys = append(s.Keys, keyFromProto(k))
 	}
@@ -82,13 +102,21 @@ func FromProto(u *gwv1.StateUpdate) gateway.State {
 			s.Tools[a] = append(s.Tools[a], gateway.ToolGrant{Target: g.GetTarget(), Tools: slices.Clone(g.GetTools()), All: g.GetAll()})
 		}
 	}
+	bundles := caBundlesFromProto(u.GetEgress().GetCaBundles())
 	for _, r := range u.GetEgress().GetRoutes() {
+		ca, ok := bundles.of(r.GetCaBundleHash())
+		if !ok {
+			errs = append(errs, fmt.Errorf("staterev: egress route %q names the CA bundle %s, which the message does not hold with that hash: the route is closed",
+				r.GetName(), r.GetCaBundleHash()))
+			ca = missingCABundle
+		}
 		s.EgressRoutes = append(s.EgressRoutes, route.Route{
 			Name: r.GetName(), Class: route.Class(r.GetClass()), Org: r.GetOrg(), Agent: r.GetAgent(),
 			Host: r.GetHost(), HostPattern: r.GetHostPattern(), Port: int(r.GetPort()), Methods: slices.Clone(r.GetMethods()),
 			PathPrefixes: slices.Clone(r.GetPathPrefixes()), Paths: slices.Clone(r.GetPaths()),
 			QueryKeys: slices.Clone(r.GetQueryKeys()), QueryValues: maps.Clone(r.GetQueryValues()),
 			AnyQuery: r.GetAnyQuery(), Deny: r.GetDeny(), Block: r.GetBlock(), Credential: r.GetCredential(),
+			CABundle: ca,
 		})
 	}
 	for _, c := range u.GetEgress().GetCredentials() {
@@ -102,7 +130,7 @@ func FromProto(u *gwv1.StateUpdate) gateway.State {
 			Atespace: a.GetAtespace(), Name: a.GetName(), UID: a.GetUid(), Org: a.GetOrg(), Agent: a.GetAgent(), Run: a.GetRun(),
 		})
 	}
-	return s
+	return s, errors.Join(errs...)
 }
 
 // egressToProto returns the egress half, or nil when it has no route, no credential and no actor, so a
@@ -112,16 +140,25 @@ func egressToProto(e gateway.EgressState) *gwv1.EgressState {
 		return nil
 	}
 	out := &gwv1.EgressState{}
+	bundles := map[string]string{} // hash -> PEM: each bundle goes on the wire one time
 	for _, r := range e.EgressRoutes {
+		var hash string
+		if r.CABundle != "" {
+			hash = caBundleHash(r.CABundle)
+			bundles[hash] = r.CABundle
+		}
 		out.Routes = append(out.Routes, &gwv1.EgressRoute{
 			Name: r.Name, Class: string(r.Class), Org: r.Org, Agent: r.Agent, Host: r.Host, HostPattern: r.HostPattern,
 			Port:    int32(r.Port), //nolint:gosec // route.Compile bounds the port to 0..65535
 			Methods: sortedCopy(r.Methods), PathPrefixes: sortedCopy(r.PathPrefixes), Paths: sortedCopy(r.Paths),
 			QueryKeys: sortedCopy(r.QueryKeys), QueryValues: maps.Clone(r.QueryValues),
-			AnyQuery: r.AnyQuery, Deny: r.Deny, Block: r.Block, Credential: r.Credential,
+			AnyQuery: r.AnyQuery, Deny: r.Deny, Block: r.Block, Credential: r.Credential, CaBundleHash: hash,
 		})
 	}
 	slices.SortFunc(out.Routes, func(a, b *gwv1.EgressRoute) int { return cmp.Compare(a.GetName(), b.GetName()) })
+	for _, h := range slices.Sorted(maps.Keys(bundles)) {
+		out.CaBundles = append(out.CaBundles, &gwv1.EgressCABundle{Hash: h, Pem: bundles[h]})
+	}
 	for _, c := range e.EgressCredentials {
 		out.Credentials = append(out.Credentials, &gwv1.EgressCredential{
 			Name: c.Name, Org: c.Org, Agent: c.Agent, Scheme: c.Scheme, User: c.User,
@@ -138,6 +175,38 @@ func egressToProto(e gateway.EgressState) *gwv1.EgressState {
 		return cmp.Or(cmp.Compare(a.GetAtespace(), b.GetAtespace()), cmp.Compare(a.GetName(), b.GetName()), cmp.Compare(a.GetUid(), b.GetUid()))
 	})
 	return out
+}
+
+// missingCABundle is the CA bundle that Decode puts on a route whose bundle the message does not hold. It
+// holds no PEM block, so codehost.ParseCABundle refuses it and the gateway closes the route.
+const missingCABundle = "koinon: the State message does not hold the CA bundle of this route"
+
+// caBundleHash is the name of a CA bundle on the wire: "sha256:" and the hex of its SHA-256.
+func caBundleHash(pem string) string {
+	sum := sha256.Sum256([]byte(pem))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// caBundles are the CA bundles of a message by hash; only a bundle whose PEM has its hash is kept.
+type caBundles map[string]string
+
+func caBundlesFromProto(in []*gwv1.EgressCABundle) caBundles {
+	out := caBundles{}
+	for _, b := range in {
+		if caBundleHash(b.GetPem()) == b.GetHash() {
+			out[b.GetHash()] = b.GetPem()
+		}
+	}
+	return out
+}
+
+// of returns the bundle that hash names: "" for no hash, and false when the message does not hold it.
+func (c caBundles) of(hash string) (string, bool) {
+	if hash == "" {
+		return "", true
+	}
+	pem, ok := c[hash]
+	return pem, ok
 }
 
 func agentToProto(a gateway.AgentRef) *gwv1.AgentRef { return &gwv1.AgentRef{Org: a.Org, Name: a.Name} }
