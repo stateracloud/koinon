@@ -4,11 +4,14 @@ date: 2026-10-21
 area: work-model
 tags: [runs, database, tasks, triggers]
 decides: design.md#30
+amends: ["0056"]
 ---
 # 0030. Postgres run state machine with an ownership epoch
 
-- Status: Accepted; amended 2026-12-08 (below)
+- Status: Accepted; amended 2026-12-08 and 2026-12-09 (below)
 - Amended by: [0065](0065-work-model-tasks-inbox.md), [0066](0066-triggers-and-scheduling.md)
+- Amends: [0056](0056-model-providers-pricing-and-budgets-per-org.md) point 7 of its amendment of 2026-10-29
+  (the amendment of 2026-12-09 below: the reason of a provider 403 appends no harness text)
 - Date: 2026-10-21
 - Area: work-model
 - Tags: runs, database, tasks, triggers
@@ -230,6 +233,8 @@ batches), and decides:
 | provider `401` | `fatal` | "The model provider ... rejected the API key Koinon holds for it (HTTP 401); check the provider's key in the catalog [as reported by the harness: ...]" |
 | none | `fatal`, gateway fault | the error text as before |
 
+_(Changed: the reason of a provider `403` names no harness text; see the amendment of 2026-12-09 below.)_
+
 - **No record means the gateway refused the key itself.** A bad or revoked key is answered before any
   provider is called, and has no agent to attribute a record to, so the absence of a provider record
   is the evidence. This costs the full wait before such a run fails; it is a failing run either way.
@@ -241,7 +246,8 @@ batches), and decides:
   body (ADR 0056 amendment 2026-10-29, point 6: agentgateway would buffer every response). The
   harness's own error text is appended, labelled "as reported by the harness", redacted and capped
   at 512 characters (`errbody.Excerpt`), so the reason may be shown to the person and written to the
-  run's events.
+  run's events. _(Changed: only for a `401`; a `403` reason appends no harness text, see the amendment
+  of 2026-12-09 below.)_
 - **Not retried.** `policy` and `fatal` are not retried (the table above).
 - **Upstream.** OpenCode should put the status code and error body in the ACP error `data`; the
   structured `statusCode` is already read first (`structured`). The ledger lookup is the fallback
@@ -367,3 +373,18 @@ run ID of the key, not by the record's time ([0050](0050-spend-ledger-ingestion-
 amendment of 2026-12-08). So the lookup finds the refusal of the run also when the record arrives after
 the run ended, and never finds a refusal of another run of the agent. A request of a key with no run is
 attributed by time with `ledger.RunGrace`, as before.
+
+## Amendment 2026-12-09 (#1055): the reason of a provider 403 quotes no harness text
+
+This changes the `403` row of the table in the amendment of 2026-10-29. A provider `403` is often a
+refusal of the content or a policy refusal (a moderation flag, a content guardrail; OpenRouter's
+moderation error), and sometimes a key that lacks a permission (Anthropic's `permission_error`). The
+harness's words for it ("Authentication required") are wrong there, so the reason no longer quotes
+them:
+
+| The gateway's record | Class | Reason shown |
+| --- | --- | --- |
+| provider `403` | `policy` | "The model provider (openrouter) refused the request (HTTP 403): often a content or policy refusal; check the provider's key permissions if this repeats." |
+
+The `401` row is not changed: its reason keeps the harness's text, labelled "as reported by the
+harness". The specs read provider error bodies from `internal/agentd/testdata/provider_errors.json`.
