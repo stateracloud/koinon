@@ -56,6 +56,11 @@ bare='(^|[[:space:];&|])buf (lint|breaking|generate|build|format|dep|export|conv
 ! grep -nE "^[^#]*$bare" hack/preflight.sh || fail "hack/preflight.sh calls a bare buf"
 grep -q 'hack/buf.sh lint' hack/preflight.sh || fail "preflight gate proto does not run hack/buf.sh lint"
 grep -q 'hack/buf.sh breaking' hack/preflight.sh || fail "preflight gate proto does not run hack/buf.sh breaking"
+# The Go form (`gates preflight`, #1688): no command named "buf"; the gate runs hack/buf.sh lint and breaking.
+gopf=hack/cmd/gates/preflight.go
+! grep -nE '^[^/]*"buf"' "$gopf" || fail "$gopf runs a bare buf"
+grep -q '"hack/buf.sh", "lint"' "$gopf" || fail "the Go preflight gate proto does not run hack/buf.sh lint"
+grep -q '"hack/buf.sh", "breaking"' "$gopf" || fail "the Go preflight gate proto does not run hack/buf.sh breaking"
 # generate.sh calls a shell function `buf`; that function must be the one-line delegate to hack/buf.sh.
 grep -qE '^buf\(\) \{ GO=\$GO "\$buf_sh" "\$@"; \}$' hack/generate.sh || fail "the buf function of hack/generate.sh is not the delegate to hack/buf.sh"
 grep -q '^buf_sh=.*/buf.sh$' hack/generate.sh || fail "hack/generate.sh does not name hack/buf.sh"

@@ -431,19 +431,22 @@ func readVersions(path string) map[string]string {
 // --- pid files ----------------------------------------------------------------------------------
 
 // claimGate: true when the process pid now holds the gate's pid file; else the holder's pid, when one
-// is known. The file is created exclusively: of two runs that start at once, one wins. A file of a run
-// that died is taken over under a mkdir lock (atomic); a run that loses the lock reports a conflict
-// (fail closed) instead of deleting a file the winner just wrote.
+// is known. The pid is written to a temporary file of its own, which is then hard-linked to the pid
+// file: the link fails when the file exists (of two runs that start at once, one wins), and a reader
+// never sees the file empty or with half a pid, so it never reads a claim in progress as stale. (The
+// bash form creates the file with noclobber and then writes the pid; it keeps that small window.) A
+// file of a run that died is taken over under a mkdir lock (atomic); a run that loses the lock reports
+// a conflict (fail closed) instead of deleting a file the winner just wrote.
 func claimGate(logdir, g string, pid int, probe func(int) error) (string, bool) {
 	pf := logdir + "/preflight." + g + ".pid"
 	me := strconv.Itoa(pid)
 	create := func() bool {
-		f, err := os.OpenFile(pf, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // the pid file of this worktree
-		if err != nil {
+		tmp := pf + ".tmp." + me
+		if err := os.WriteFile(tmp, []byte(me+"\n"), 0o644); err != nil { //nolint:gosec // the pid file of this worktree
 			return false
 		}
-		_, werr := f.WriteString(me + "\n")
-		return f.Close() == nil && werr == nil
+		defer func() { _ = os.Remove(tmp) }()
+		return os.Link(tmp, pf) == nil
 	}
 	if create() {
 		return "", true
@@ -498,20 +501,32 @@ func (p *preflight) release() {
 }
 
 // stopRuns is --stop: SIGTERM to the process tree of every run of this worktree, then the pid files and
-// the takeover locks go.
+// the takeover locks go. The pid file of a run that answers kill -0 with EPERM (alive, but this process
+// may not signal it, as from another sandbox) stays: the run still holds its gate.
 func (p *preflight) stopRuns() int {
 	pfs, _ := filepath.Glob(p.logdir + "/preflight.*.pid")
 	pfs = append(pfs, p.logdir+"/preflight.pid") // the pid file of an older preflight
-	var stopped []string
+	var stopped, refused []string
 	for _, pf := range pfs {
 		st, err := os.Stat(pf)
 		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
 		s := readPidFile(pf)
-		if pid, err := strconv.Atoi(s); err == nil && pid > 0 && p.probe(pid) == nil && !contains(stopped, s) {
-			killTree(pid)
-			stopped = append(stopped, s)
+		if pid, err := strconv.Atoi(s); err == nil && pid > 0 {
+			switch perr := p.probe(pid); {
+			case perr == nil:
+				if !contains(stopped, s) {
+					killTree(pid)
+					stopped = append(stopped, s)
+				}
+			case errors.Is(perr, syscall.EPERM):
+				if !contains(refused, s) {
+					p.outf("preflight: cannot stop run %s (not permitted)", s)
+					refused = append(refused, s)
+				}
+				continue // keep the file
+			}
 		}
 		_ = os.Remove(pf)
 	}
@@ -519,9 +534,10 @@ func (p *preflight) stopRuns() int {
 	for _, l := range locks {
 		_ = os.Remove(l)
 	}
-	if len(stopped) > 0 {
+	switch {
+	case len(stopped) > 0:
 		p.outf("preflight: stopped run %s of %s", strings.Join(stopped, " "), p.root)
-	} else {
+	case len(refused) == 0:
 		p.outf("preflight: no run in progress for %s", p.root)
 	}
 	return 0
