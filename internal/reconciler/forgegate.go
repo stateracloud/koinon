@@ -37,6 +37,8 @@ type forgeRow struct {
 	rev     int64
 	failure string
 	served  bool
+	// run is the run that rev binds the agent's actor to (ADR 0073 decision 7), "" for none.
+	run string
 }
 
 // noteForge records, for each forge credential that revision rev holds, the first revision that held
@@ -208,11 +210,13 @@ func (r *Reconciler) forgeWant(w *work) (forgeRow, bool) {
 	if w.actor == nil {
 		return forgeRow{failure: failure}, true
 	}
+	// The actor is bound to the run that is executing, and the row names that run: koinon-agentd starts the
+	// harness of a run only on a served row that names it, so the run's first request uses its own key.
 	arev, ok := r.actorRev(*w.actor)
 	if !ok {
 		return forgeRow{failure: failure}, true
 	}
-	return forgeRow{rev: max(rev, arev), failure: failure}, true
+	return forgeRow{rev: max(rev, arev), failure: failure, run: w.actor.Run}, true
 }
 
 // recordForge writes what each agent of the pass expects of its forge credential (gateway_agent_forge)
@@ -241,7 +245,7 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 			}
 			continue
 		}
-		if old, had := r.forgeRows[k]; had && old.rev == row.rev && old.failure == row.failure {
+		if old, had := r.forgeRows[k]; had && old.rev == row.rev && old.failure == row.failure && old.run == row.run {
 			row.served = old.served
 		}
 		if row.rev > 0 && !row.served {
@@ -284,15 +288,16 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 			}
 		}
 		old, had := r.forgeRows[k]
-		if !had || old.rev != row.rev || old.failure != row.failure {
+		if !had || old.rev != row.rev || old.failure != row.failure || old.run != row.run {
 			if err := r.q.SetGatewayAgentForge(ctx, store.SetGatewayAgentForgeParams{
 				OrgID: k.org, AgentID: k.agent, StateRevision: pgtype.Int8{Int64: row.rev, Valid: row.rev > 0}, Failure: row.failure,
+				RunID: runUUID(row.run),
 			}); err != nil {
 				errs = append(errs, err)
 				delete(r.forgeRows, k)
 				continue
 			}
-			old = forgeRow{rev: row.rev, failure: row.failure}
+			old = forgeRow{rev: row.rev, failure: row.failure, run: row.run}
 		}
 		if row.served && !old.served {
 			if err := r.q.MarkGatewayAgentForgeServed(ctx, store.MarkGatewayAgentForgeServedParams{
@@ -328,4 +333,13 @@ func (r *Reconciler) recordForge(ctx context.Context, items []*work) error {
 		return fmt.Errorf("reconciler: record the forge credential state: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+// runUUID is the run ID of a forge row, NULL for none.
+func runUUID(run string) pgtype.UUID {
+	var id pgtype.UUID
+	if run == "" || id.Scan(run) != nil {
+		return pgtype.UUID{}
+	}
+	return id
 }

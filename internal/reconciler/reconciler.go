@@ -498,6 +498,10 @@ type work struct {
 	key      gateway.Key
 	material string
 	keyErr   error
+	// runKeys are the live per-run keys of the agent's runs, and run is the ID of the run that is
+	// executing, which the State binds the agent's actor to; "" for none (runkeys.go).
+	runKeys []gateway.Key
+	run     string
 	// noRoom is set when a resume in this pass was refused because no worker has room. The next record of the
 	// sandbox carries the wait reason (holdForWorkerRoom, wakeForBackup).
 	noRoom bool
@@ -1204,6 +1208,10 @@ func (r *Reconciler) prepare(ctx context.Context, org store.ListOrgsToReconcileR
 			w.key, w.material = key, material
 		}
 	}
+	// Without its runs' keys a running run would lose its key by omission: abort the pass instead.
+	if err := r.ensureRunKeys(ctx, w); err != nil {
+		return nil, fmt.Errorf("%w: the run keys of agent %s: %w", errAbortPass, execution.UUIDString(a.ID.Bytes), err)
+	}
 	return w, nil
 }
 
@@ -1293,7 +1301,7 @@ func (r *Reconciler) planAgent(w *work) gatewayplan.Agent {
 	w.actor = r.actorOf(w)
 	return gatewayplan.Agent{
 		Org: gatewayplan.Org{ID: w.org.ID, Slug: w.org.Slug}, ID: w.agent.ID, Ref: agentRef(w.org, w.agent.ID),
-		Active: w.agent.Status == store.AgentStatusActive, Key: w.key, Tools: w.tools, Egress: w.egress,
+		Active: w.agent.Status == store.AgentStatusActive, Key: w.key, RunKeys: w.runKeys, Tools: w.tools, Egress: w.egress,
 		Forge: w.forge, Actor: w.actor,
 	}
 }

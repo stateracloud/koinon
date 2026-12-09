@@ -859,6 +859,8 @@ type Querier interface {
 	// A complete checkpoint for a snapshot no checkpoint of the repository names. No row: one does (a
 	// backup recorded it since the listing), or @id is taken.
 	InsertResyncedHomeCheckpoint(ctx context.Context, arg InsertResyncedHomeCheckpointParams) (HomeCheckpoint, error)
+	// Records a new key of a run. The material is never stored.
+	InsertRunGatewayKey(ctx context.Context, arg InsertRunGatewayKeyParams) error
 	// Starts the run's next turn with the given trace ID. seq comes from the run's counter, taken under
 	// the run's row lock (the way run_events.seq does), so concurrent writers cannot pick the same number.
 	InsertRunTurn(ctx context.Context, arg InsertRunTurnParams) (RunTurn, error)
@@ -1338,6 +1340,14 @@ type Querier interface {
 	// Pages of the run's events in write order.
 	ListRunEvidenceEvents(ctx context.Context, arg ListRunEvidenceEventsParams) ([]RunEvent, error)
 	ListRunEvidenceTurns(ctx context.Context, arg ListRunEvidenceTurnsParams) ([]RunTurn, error)
+	// SPDX-License-Identifier: Apache-2.0
+	//
+	// A gateway key per run (ADR 0073 decision 7, #1737). koinon-reconciler is the only writer. Org-owned.
+	// The runs of an agent that hold a per-run key: each run that is starting or running, and a parked run
+	// until it has been parked for @idle_seconds at @now. With each, its live key, if it has one. The run that
+	// is executing comes first: of the starting and running runs (one at a time, ADR 0009), the one claimed
+	// last.
+	ListRunKeyRuns(ctx context.Context, arg ListRunKeyRunsParams) ([]ListRunKeyRunsRow, error)
 	// The model calls of a run in a turn's window, for the trace router's model-call spans (ADR 0074,
 	// decision 3): the ledger's rows with the provider type and ID of the model the agent asked for. The
 	// model name is the one the agent used, with or without the org slug the gateway prefixes. A row at or
@@ -1744,6 +1754,9 @@ type Querier interface {
 	RevokeOtherUserSessions(ctx context.Context, arg RevokeOtherUserSessionsParams) error
 	// Revokes only a grant that came from a platform admin group; it returns no row for any other.
 	RevokePlatformAdminFromGroup(ctx context.Context, userID pgtype.UUID) (pgtype.UUID, error)
+	// Revokes the live keys of the agent's runs that are not in @keep: the runs that ended or parked past the
+	// idle timeout, every run of an agent that is not active. Returns the revoked keys.
+	RevokeRunGatewayKeys(ctx context.Context, arg RevokeRunGatewayKeysParams) ([]RevokeRunGatewayKeysRow, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	// Logout: revokes a live session and says whose it was, for the audit log. No row: nothing was live.
 	RevokeSessionReturningUser(ctx context.Context, arg RevokeSessionReturningUserParams) (pgtype.UUID, error)
@@ -1821,8 +1834,9 @@ type Querier interface {
 	// SPDX-License-Identifier: Apache-2.0
 	//
 	// When koinon-gateway serves an agent's forge credential (#1086 part C2). Org-owned.
-	// Records what the agent expects of its forge credential (#1086 part C2). A new revision or cause
-	// clears served_at; the same values change nothing.
+	// Records what the agent expects of its forge credential (#1086 part C2) and the run that the revision binds
+	// the agent's actor to (run_id, ADR 0073 decision 7; NULL for none). A new revision, cause or run clears
+	// served_at; the same values change nothing.
 	SetGatewayAgentForge(ctx context.Context, arg SetGatewayAgentForgeParams) error
 	// koinon-reconciler, after an apply that took effect: a provider the pass left out of the render
 	// (its URL is not allowed, its key cannot be opened, a price is unusable) is failed with the reason.
