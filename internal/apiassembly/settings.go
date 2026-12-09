@@ -12,6 +12,7 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/sandboxres"
+	"github.com/stateracloud/koinon/internal/services"
 )
 
 // Settings is what Assemble reads from the flags and nothing else. The flag set owns its parsing;
@@ -41,6 +42,9 @@ type Settings struct {
 	// ADR 0132). koinon-api always sets it. Nil refuses every MCP credential (mcpservers.ErrNoGatewayKey): no
 	// component reads one sealed any other way (slice 5).
 	MCPRecipient mcpservers.RecipientSource
+	// GatewayProbe tests a connection's code host through koinon-gateway, as agents reach it (issue #1787).
+	// Nil: the connection test gives a warning that it could not test that path.
+	GatewayProbe services.GatewayProber
 	// GitHubAPIURL is the base URL of the GitHub API.
 	GitHubAPIURL string
 	// WatchPoll is the backstop poll interval of WatchRun.

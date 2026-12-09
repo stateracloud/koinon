@@ -2149,6 +2149,7 @@ CheckResult is one setup-guide check.
 | step | 2 | `string` | singular |  | The setup-guide step it validates, so the UI can point at it. |
 | ok | 3 | `bool` | singular |  |  |
 | message | 4 | `string` | singular |  | What went wrong, or what was found. Never contains secrets. |
+| warning | 5 | `bool` | singular |  | The check did not fail, but message warns of a probable problem: for example, Koinon could not ask koinon-gateway to test the host as agents reach it. ok is true when warning is set, so a warning never makes the connection failing. |
 
 ### Message Connection
 

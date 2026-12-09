@@ -9229,6 +9229,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "What went wrong, or what was found. Never contains secrets."
+            },
+            {
+              "name": "warning",
+              "number": 5,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The check did not fail, but message warns of a probable problem: for example, Koinon could not ask\nkoinon-gateway to test the host as agents reach it. ok is true when warning is set, so a warning\nnever makes the connection failing."
             }
           ]
         },

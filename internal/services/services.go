@@ -26,6 +26,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"time"
 
 	"github.com/stateracloud/koinon/internal/agentenv"
@@ -180,6 +181,12 @@ type Options struct {
 	RestoreHold *restorehold.Guard
 	// Environment serves the agent environment RPCs (ADR 0129). Nil: they answer Unimplemented.
 	Environment *agentenv.Service
+	// GatewayProbe tests a connection's code host through koinon-gateway, as agents reach it (issue
+	// #1787). Nil: the connection test gives a warning that it could not test that path.
+	GatewayProbe GatewayProber
+	// HostResolver looks a code host up for the text of a gateway warning. Nil is URLPolicy.Resolver, and
+	// then the system resolver.
+	HostResolver func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // Server implements the four services.
@@ -226,6 +233,10 @@ type Server struct {
 	outward *outward.Service
 	// environment holds the agent environment spec and policy (ADR 0129); nil when not configured.
 	environment *agentenv.Service
+	// gatewayProbe tests a code host through koinon-gateway (issue #1787); nil when not configured.
+	gatewayProbe GatewayProber
+	// resolveHost looks a code host up for the text of a gateway warning; nil is the system resolver.
+	resolveHost func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // New returns a Server backed by pool.
@@ -260,6 +271,10 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		budgets: budget.New(pool), prices: prices.New(pool, opts.Logger, opts.Prices),
 		agentModels: agentmodel.New(pool, prices.NewResolver(opts.Prices)), agentResources: agentresources.New(pool, sandboxPolicy(opts)), modelCheck: opts.ModelCheck, runNow: opts.RunNow, traces: opts.Traces, leakGuard: orgsettings.NewService(pool),
 		environment: opts.Environment, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
+		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver,
+	}
+	if s.resolveHost == nil {
+		s.resolveHost = opts.URLPolicy.Resolver
 	}
 	if s.dm != nil {
 		s.dm.bind(s)
