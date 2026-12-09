@@ -4,7 +4,7 @@ date: 2026-11-06
 area: models-spend
 tags: [gateway, mcp, models, spend-ledger, leak-guard]
 amends: ["0006", "0013", "0040", "0041", "0049", "0050", "0056", "0057", "0058", "0073", "0084", "0091"]
-relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
+relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"]
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
@@ -34,7 +34,9 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096"]
   [0069](0069-native-model-formats.md) (native formats, so no format translation),
   [0074](0074-run-traces-trace-router.md) (gateway spans), [0085](0085-upgrade-compatibility-and-recovery-policy.md)
   (patch-line rules for each step), [0045](0045-openshell-hardening-defaults.md) and [0075](0075-isolation-tiers.md)
-  (untouched), [0023](0023-observability-and-audit.md) (fixed metric labels); ADR 0096, MCP sign-in
+  (untouched), [0023](0023-observability-and-audit.md) (fixed metric labels),
+  [0129](0129-agent-environment-requests.md) (host pattern routes get no detailed upstream reason, amendment of
+  2026-12-09); ADR 0096, MCP sign-in
   ([PR #248](https://github.com/stateracloud/koinon/pull/248), not yet merged; its section 3 delivery and
   its gateway spike are affected in step 2)
 - Issue: [#258](https://github.com/stateracloud/koinon/issues/258)
@@ -510,6 +512,9 @@ registry levels of ADR 0113; part C attaches the credential from the secret stor
 source type, mints the actor token outside the guest for both drivers and drops the OpenShell transition
 profile. Prior art: Fly.io's Tokenizer (a proxy that adds the credential, the client holds none), git
 `url.<base>.insteadOf`, and npm and pip registry mirrors that take a path prefix.
+
+_(Changed: an upstream failure has a fixed reason, and only an exact route sends it to the guest; see the
+amendment of 2026-12-09 below.)_
 
 Record (2026-11-24, #1086 part B; the choices below are decided): the org routes come from the sources
 that exist today, the code-host grant of each active agent and its npm plugin-install rule. The registry
@@ -1624,6 +1629,69 @@ them.
 
 The copy does not send the old credential on the new routes, because a token is never sent to a host or a
 repository that it was not minted for.
+
+## Amendment 2026-12-09: the reasons of an egress upstream failure (#1785)
+
+#1785, a slice of #1589. It changes the #1086 part A record of the egress routes (the marker there points here).
+The maintainer accepted the design of #1589 on 2026-12-09. Its decision D5 says who sees the reason.
+
+**The problem.** Before this amendment, each failure of the upstream leg gave one reason, `upstream_error`. A
+refusal of the URL policy, a DNS failure, a connect timeout, a refused connection and a TLS failure looked the
+same. An operator could not tell which setting to change.
+
+**The reasons.** The set is fixed. `egress.UpstreamReason` maps the error of the upstream leg to one reason:
+
+| Reason | Cause | How the gateway finds it |
+|--------|-------|--------------------------|
+| `upstream_policy` | The URL policy refused the host by name, or refused each address that the host resolves to. | `catalog.DialError` with the class `policy` |
+| `upstream_dns` | The DNS lookup answered that the name does not exist (NXDOMAIN or no record), or gave no address. | `catalog.DialError` with the class `lookup` |
+| `upstream_dns_temporary` | The DNS lookup gave no answer about the name: a timeout, SERVFAIL, another server failure (REFUSED, NOTIMP, FORMERR) or any other lookup error. | `catalog.DialError` with the class `lookup_temporary` |
+| `upstream_connect_timeout` | The connection to an allowed address timed out. | a `*net.OpError` of the operation `dial` whose `Timeout()` is true |
+| `upstream_refused` | The allowed address refused the connection. | `syscall.ECONNREFUSED` in the error chain |
+| `upstream_tls` | The gateway could not verify the certificate of the upstream. | `*tls.CertificateVerificationError` in the error chain |
+| `upstream_error` | Any other failure: for example a canceled request (also a cancel during the lookup, class `canceled`), a timeout after the connection, an unreachable host or network, another TLS failure, or a body that the gateway cannot scan. | none of the above |
+
+**The address class.** The dialers of `catalog.URLPolicy` return a `*catalog.DialError`. It gives the class, the
+address that the dialer refused or could not connect to, and `Internal`: the address is in a range that the policy
+denies unless the platform allows it (private, loopback, link-local and the other special-purpose ranges).
+`DialError` wraps the error that the dialer returned before, so its text does not change and `errors.As`,
+`errors.Is` and `catalog.IsTemporary` find the wrapped error. `DialError` also passes on `Timeout()` and
+`Temporary()` of the `net.Error` in its chain: net/http wraps a dial error in a `*url.Error`, whose `Timeout()`
+asks only its direct cause, so a client still sees a dial timeout as a timeout. Two errors change: a lookup that
+a cancel stops gives a wrapped `context.Canceled` and no longer a refusal of the name, and the refusal of a name
+that does not resolve now wraps the lookup error (`catalog.InvalidError.Err`). A connect timeout to an internal address can come
+from the NetworkPolicy of the gateway pod (`networkPolicy.gatewayEgressTo`). A timeout cannot prove this, because
+the host can be down too. The connection test of #1787 uses the class to name the setting, with the word "likely".
+
+**Who sees the reason.**
+
+- An exact route (a route with a host) sends the reason in the `Koinon-Egress-Refusal` header of its 502.
+- A host pattern route (`*.example.com` or `*`, ADR 0129) sends `upstream_error` for each upstream failure. With
+  the detailed reason, an agent with `*` could find which names resolve to internal addresses
+  (`upstream_policy`) and which names exist (`upstream_dns`). The header does not hide the time to the
+  answer: on a pattern route, an agent can still tell an instant 502 (a refusal or a lookup failure) from a
+  slow one (a connect timeout).
+- The log line and the metric `koinon_gateway_egress_requests_total{class,reason}` keep the detailed reason for
+  both kinds of route. The labels stay the fixed class and reason (ADR 0023): no host, org, agent or run. Each
+  new reason has a series from the start.
+- The probe of the connection test (#1787) will use `UpstreamReason` too.
+
+**What stays.** The status of an upstream failure stays 502, and the body text of the 502 does not change. A dialer that
+is not the URL policy dialer (a test stand-in) still gives `upstream_connect_timeout`, `upstream_refused` and
+`upstream_tls` from the errors of the Go standard library, and `upstream_error` for the rest.
+
+**Prior art.** Envoy gives each failed request a fixed response flag in its access log: `UF` (upstream
+connection failure), `UH` (no healthy upstream), `URX` (retry limit), `DF` (DNS resolution failed)
+([`utility.h`](https://github.com/envoyproxy/envoy/blob/b2239adaf1fd3a69f217006e1a500f26467efb06/source/common/stream_info/utility.h#L80-L104)).
+It gives the reason of a TLS failure in the operator `UPSTREAM_TRANSPORT_FAILURE_REASON`. Envoy does not tell a
+connect timeout from a refused connection: both are `UF`. Koinon tells them apart, because for an internal
+address a timeout points to a NetworkPolicy. Squid has a fixed error type per class: `ERR_ACCESS_DENIED`,
+`ERR_CONNECT_FAIL`, `ERR_SECURE_CONNECT_FAIL`, `ERR_DNS_FAIL`
+([`forward.h`](https://github.com/squid-cache/squid/blob/76d813169215a82dea60b8a0820d0b100120263e/src/error/forward.h#L18-L35)).
+The Go standard library (go1.27.4) has a type or a value for each class that this amendment uses:
+`net.DNSError` (`IsNotFound`, `IsTimeout`, `IsTemporary`), `net.OpError.Timeout`, `syscall.ECONNREFUSED` and
+`tls.CertificateVerificationError`. Envoy and Squid show the class to the operator. Koinon also shows it to the
+guest, but only on an exact route.
 
 ## Links
 
