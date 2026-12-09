@@ -8,7 +8,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (below)
+- Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (three amendments, below)
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults)
 - Date: 2026-11-06
@@ -588,6 +588,10 @@ only. A run of an agent whose grant gives no read access gets 503 `credential_un
 gateway: it fails closed. The kind e2e clones from a fake Gitea over HTTPS through the listener.
 Prior art: SPIFFE JWT-SVIDs (a short-lived identity, not a credential), git's
 `insteadOf` and `http.extraHeader`.
+
+_(Changed: `--egress-ca-file` holds the platform-wide roots. A forge route also carries the CA bundle of its
+connection, and the gateway verifies the route with both; see the
+[amendment of 2026-12-09 (#1786)](#amendment-2026-12-09-the-ca-bundle-of-a-connection-on-the-egress-routes-1786) below.)_
 
 **The fallback.** agentgateway stays selectable for v0.2 only, for an install that hits a Koinon
 gateway bug. It is the v0.1 setup (agentgateway on both paths), so MCP sign-in and the passport need
@@ -1692,6 +1696,78 @@ The Go standard library (go1.27.4) has a type or a value for each class that thi
 `net.DNSError` (`IsNotFound`, `IsTimeout`, `IsTemporary`), `net.OpError.Timeout`, `syscall.ECONNREFUSED` and
 `tls.CertificateVerificationError`. Envoy and Squid show the class to the operator. Koinon also shows it to the
 guest, but only on an exact route.
+
+## Amendment 2026-12-09: the CA bundle of a connection on the egress routes (#1786)
+
+#1786, a slice of #1589. It changes the #1086 part C2 record of the egress listener (the marker there points
+here). The maintainer accepted the design of #1589 on 2026-12-09 (decision D4). The code-host side is in
+[ADR 0062, amendment of 2026-12-09](0062-code-host-connectors.md#amendment-2026-12-09-the-ca-bundle-on-the-gateway-egress-path-1786).
+
+**The problem.** The egress listener verified every upstream with one root pool: the system roots and
+`--egress-ca-file` (`gateway.mcp.koinon.egress.caBundle`). An org admin cannot set that file. So a forge that a
+private CA signs, with the CA in the CA bundle of its connection (ADR 0062 decision 3), failed with 502
+`upstream_tls` through the gateway.
+
+**The decision.**
+
+- A route has an optional CA bundle (`route.Route.CABundle`): PEM certificates, public data, not a secret.
+  `route.Compile` takes it on an exact-host allow route of an org only. It refuses the bundle on a host pattern
+  route (`*.example.com` or `*`), on a platform route, on a deny route and on a block route. So the bundle of one
+  connection never widens the roots of a pattern or of another org. `route.Compile` does not parse the bundle.
+- The reconciler puts the CA bundle of the connection's site on the forge allow routes of the agent
+  (`EgressRoutes`). Registry and deny routes carry none. When the stored bundle does not parse, the reconciler
+  does not send it: it keeps the forge routes and puts a value in their place that `codehost.ParseCABundle`
+  refuses, so the gateway closes these routes. The routes are not left out, for the same reason as below.
+- The State carries each bundle one time (add-only fields): `EgressState.ca_bundles` holds the PEM and its name
+  `sha256:<hex>`, and `EgressRoute.ca_bundle_hash` names it. When the message does not hold the bundle of a
+  route, or the bundle does not have its hash, `staterev.Decode` keeps the route and puts a value in place of
+  the bundle that `codehost.ParseCABundle` refuses. It returns an error that names the route. So the gateway
+  closes the route with 503 `ca_bundle_unavailable` (below). The route is not left out: an exact route settles
+  its host (ADR 0129 decision 3), so a host pattern route of the same agent, such as `*`, does not serve that
+  host in its place. koinon-gateway counts the error as a failed apply of the egress half.
+- koinon-gateway verifies a route with a bundle with the system roots, plus `--egress-ca-file`, plus the bundle.
+  A route without a bundle uses the platform roots, as before.
+- The gateway keeps one transport per bundle hash, and only for the bundles that the installed set names. It
+  closes the idle connections of a transport that the new set does not name. A connection in flight on that
+  transport ends when its request ends; the transport closes it after its idle timeout.
+- The transports are part of the installed set, with the route table and the credentials. The rules of the
+  amendment of 2026-12-09 (#1404) apply to the transport as to the credential: in each decision round of
+  `egress.Gateway.serve`, the request reads the set one time and takes its route, its credential and its
+  transport from that set. When the round decides the request again with a newer set, it takes all three from
+  the newer set. So a set never pairs a route with the roots of another set. The gateway decides one request at
+  most 3 times. A request that is in flight keeps its transport.
+- The gateway checks the bundle with `codehost.ParseCABundle`, the parser that koinon-api and the reconciler
+  also use: at most 256 KiB, PEM `CERTIFICATE` blocks only, at least one, and each block parses as an X.509
+  certificate. A bundle that fails closes only the routes that name it: the gateway refuses them with 503
+  `ca_bundle_unavailable`, as it refuses a route whose credential it does not hold. Other routes and other orgs
+  are still served. The gateway reports the fault: the error names the route and a prefix of the bundle hash,
+  and koinon-gateway counts it as a failed apply. No log line and no error holds the bundle.
+- The apply metric (`koinon_gateway_state_revisions_applied_total`, `half="egress"`) counts the egress half of a
+  revision, not each org. So the bundle fault of one org makes the egress apply of the full revision count as
+  `result="failed"`, while the routes of other orgs are served. Operators must
+  read a failed egress apply with this in mind, and find the org in the error of the log line.
+
+**What stays.** The fixed reasons of the amendment of 2026-12-09 (#1785) do not change: a route whose roots do
+not verify the host gives 502 `upstream_tls` on an exact route. The sandbox `http.sslCAInfo` file is kept for
+the OpenShell driver only (ADR 0062, amendment of 2026-12-09).
+
+**Prior art.** Each of these sets the trust of an upstream per upstream, not per proxy:
+
+- Envoy sets `trusted_ca` in the `CertificateValidationContext` of the `UpstreamTlsContext` of each cluster
+  ([`common.proto`](https://github.com/envoyproxy/envoy/blob/f973f9df2d080ed25932fcbccdf7bdd897af4fb5/api/envoy/extensions/transport_sockets/tls/v3/common.proto#L464-L512),
+  [`cluster.proto`](https://github.com/envoyproxy/envoy/blob/f973f9df2d080ed25932fcbccdf7bdd897af4fb5/api/envoy/config/cluster/v3/cluster.proto#L1223-L1228)).
+  An inline `trusted_ca` gets a name "generated from a hash of its `trusted_ca` data", as Koinon names a bundle by
+  its hash.
+- Istio sets `caCertificates` in the `ClientTLSSettings` of a `DestinationRule`, per host
+  ([`destination_rule.proto`](https://github.com/istio/api/blob/d3422e9dbb9a57a778f81eab06baa6b5966526c7/networking/v1alpha3/destination_rule.proto#L1073-L1079)).
+- Argo CD sets a TLS certificate per repository server: "TLS certificates are configured on a per-server, not on
+  a per-repository basis"
+  ([private-repositories.md](https://github.com/argoproj/argo-cd/blob/09e82c707728c46aa87191713a6051a0c44ec7b9/docs/user-guide/private-repositories.md#L322-L334)).
+- Koinon's MCP gateway sets a CA bundle per MCP target (`internal/mcpgateway/upstream.go`, `caTransport`).
+
+What differs: in Envoy, Istio and the MCP gateway the bundle replaces the system roots. Here it adds to them, as
+koinon-api does with the same bundle (`codehost.CertPool`), so a forge behind a public CA keeps working when a
+bundle is set.
 
 ## Links
 
