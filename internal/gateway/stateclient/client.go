@@ -584,6 +584,12 @@ func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 		// fault in the ack, not a failure of the revision. The envelopes of the served routes stay until Serve and
 		// activate no longer name them, so those routes keep working while this revision is fetched.
 		c.syncCredentials(ctx, refs)
+		if err := ctx.Err(); err != nil {
+			// The session ended during the fetch (a stream restart or a stop). A fetch cut short says nothing
+			// about the credentials, so nothing of the revision is applied: the routes must not go out without the
+			// envelopes they name. The reconnect delivers the newest revision again.
+			return err
+		}
 		activate = func() { c.cfg.Credentials.Activate(refs) }
 	}
 	if c.cfg.Egress != nil {
