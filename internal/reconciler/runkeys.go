@@ -117,7 +117,8 @@ func (r *Reconciler) issueRunKey(ctx context.Context, w *work, ref gateway.Agent
 		r.log.Warn("could not issue the gateway key of a run; the run waits for the next pass", append(w.logAttrs(), "run", id, "error", err)...)
 		return gateway.Key{}, false
 	}
-	r.keyIssued(issued.ID)
+	// No keyIssued: that pending mark feeds keyGate, which gates the agent's own key only. A run waits for
+	// its key through gateway_agent_forge.run_id instead (agentd waitForge).
 	r.log.Info("issued the gateway key of a run", append(w.logAttrs(), "run", id, "key_id", issued.ID)...)
 	return gateway.Key{ID: issued.ID, Agent: ref, Hash: issued.Hash, Run: id}, true
 }
