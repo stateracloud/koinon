@@ -1542,11 +1542,24 @@ fallback of the 12.5 patch-line rules does not apply. Decision 12 is done for th
 - **No `--to-v1`.** 12.5 step 2 keeps a reverse move for a rollback. No component reads v1, so a value moved
   back could not be served. The flag and its engine are removed. A rollback to a release before slice 3 is
   not supported once a v2 value exists.
-- **The preflight is on by default.** `koinon-api migrate` refuses while a v1 MCP credential remains
-  (`--require-mcp-v2` defaults to true; the chart's migration Job passes no flag). It applies no migration, and
-  the message names `koinon-api keys seal-mcp`, which the operator runs with the release that runs now.
-  `--require-mcp-v2=false` migrates anyway: each such server then stays unserved, and its health reason names
-  `koinon-api keys seal-mcp`, which still moves v1 to v2 in this release.
+- **The preflight is strict, with a required stop.** `koinon-api migrate` refuses while a v1 MCP credential
+  remains (`--require-mcp-v2` defaults to true; the chart's migration Job passes no flag, and the chart has no
+  value to turn it off). It refuses whether or not a gateway recipient key is active, and whatever the schema
+  has, and it applies no migration. The maintainer decided this rule (#1151). The message names the required
+  stop:
+  - Upgrade to `v0.1.0-rc.41` first. Any release from `v0.1.0-rc.30` to `v0.1.0-rc.41` also works: each still
+    reads v1, has `gateway_recipient_keys` and `keys seal-mcp`, prints the v1 count in `keys verify`, and its
+    chart activates a gateway recipient key with the default values. (`v0.1.0-rc.28` and `rc.29` have the command,
+    but their chart activates no key by default.)
+  - With `gateway.mcp.koinon.recipientKey.enabled=true`, wait until a key is active. With the switch off no key is
+    ever active, so `keys seal-mcp` cannot run and the upgrade stays blocked while a v1 credential remains.
+  - Run `koinon-api keys seal-mcp`, check that `koinon-api keys verify` shows 0 in v1, then upgrade.
+  An upgrade from `v0.1.0-rc.27` or earlier straight to this release is not supported: those releases have
+  neither `gateway_recipient_keys` nor `keys seal-mcp`. That includes the retry of such a migration that failed
+  partway. After the upgrade the operator runs `koinon-api keys verify` again: during the rollout a koinon-api
+  pod of the earlier release can still store a v1 credential after the preflight passed. `keys seal-mcp` of this
+  release still moves it. `--require-mcp-v2=false`, on a migration run by hand, migrates anyway: each such server
+  then stays unserved, and its health reason names `koinon-api keys seal-mcp`.
 
 **What stays.** `keys seal-mcp` keeps exactly the move from v1 to v2 (open with the KEK, seal to the active key,
 compare-and-swap). The KEK commands still count and rewrap a v1 MCP credential until it moves. The trace router
