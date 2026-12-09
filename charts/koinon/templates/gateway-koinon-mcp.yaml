@@ -170,6 +170,9 @@ spec:
             {{- if $eg.caBundle }}
             - --egress-ca-file=/etc/koinon/egress-ca/ca.crt
             {{- end }}
+            # The egress probe route on this listener (issue #1787): koinon-api's connection test asks it to test a code
+            # host as agents reach it. The pod holds only the hash of the platform probe key.
+            - --egress-probe-key-hash-file={{ include "koinon.egressProbeKeyDir" . }}/token.sha256
             {{- end }}
           env:
             {{- if eq .Values.postgres.mode "cnpg" }}
@@ -245,6 +248,9 @@ spec:
               mountPath: /etc/koinon/egress-ca
               readOnly: true
             {{- end }}
+            - name: egress-probe-key-hash
+              mountPath: {{ include "koinon.egressProbeKeyDir" . }}
+              readOnly: true
             {{- end }}
             {{- with include "koinon.substrateActorJWTCAVolumeMount" . | trim }}
             # The CA bundle of the Substrate issuer (issues #1386 and #1489): public certificates only.
@@ -292,6 +298,14 @@ spec:
           configMap:
             name: {{ $name }}-egress-ca
         {{- end }}
+        # The hash of the platform probe key only, never the key (issue #1787).
+        - name: egress-probe-key-hash
+          secret:
+            secretName: {{ include "koinon.egressProbeKeyName" . }}
+            defaultMode: 0444
+            items:
+              - key: token.sha256
+                path: token.sha256
         {{- end }}
         {{- with include "koinon.substrateActorJWTCAVolume" . | trim }}
         {{- . | nindent 8 }}
