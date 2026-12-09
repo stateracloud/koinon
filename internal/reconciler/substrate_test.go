@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -50,6 +51,8 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		org  pgtype.UUID
 		user pgtype.UUID
 		r    *reconciler.Reconciler
+		// mgw is the model gateway of the reconcilers that newR makes.
+		mgw *fakeModelGateway
 		// newR makes a second reconciler on the same backend and database: a leader change.
 		newR func() *reconciler.Reconciler
 		now  atomic.Pointer[time.Time]
@@ -128,8 +131,9 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		org, user = newOrg(ctx)
 		ws = execution.WorkspaceName(org.Bytes)
 		addProvider(ctx, org, user, "upstream", "", "fake")
+		mgw = &fakeModelGateway{}
 		newR = func() *reconciler.Reconciler {
-			rr, err := reconciler.New(pool, d, &fakeModelGateway{},
+			rr, err := reconciler.New(pool, d, mgw,
 				reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, reconciler.Config{
 					Prices:         prices.NewResolver(pricing.Embedded()),
 					Gateway:        reconciler.Endpoint{Host: "koinon-gateway.koinon.svc", Port: 8080},
@@ -377,6 +381,149 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 			Atespace: ws, Name: second.ActorName.String, UID: second.ActorUid.String,
 			Org: slug, Agent: execution.UUIDString(agent.ID.Bytes),
 		}}), "only the current actor")
+	})
+
+	// ADR 0073 decision 7 (#1737): a gateway key per run.
+	It("issues a gateway key for each run, binds the actor to the run that executes, and revokes the key when the run ends or parks too long", func(ctx SpecContext) {
+		agent := newAgent(ctx, org, user)
+		ref := execution.UUIDString(agent.ID.Bytes)
+		pass(ctx)
+		pass(ctx)
+		// runKeys are the per-run keys of the agent in the newest stored State, by run.
+		runKeys := func() map[string]string {
+			GinkgoHelper()
+			u, err := staterev.Latest(ctx, pool)
+			Expect(err).NotTo(HaveOccurred())
+			out := map[string]string{}
+			for _, k := range staterev.FromProto(u).RunKeys {
+				if k.Agent.Name == ref {
+					out[k.Run] = k.ID
+				}
+			}
+			return out
+		}
+		// agentKeys are the agent's keys in State.Keys. A gateway copy of the previous version reads only
+		// that list and drops Key.run: it must still find one key for the agent, or it refuses the agent's
+		// model requests ("two keys: the gateway does not guess").
+		agentKeys := func() []gateway.Key {
+			GinkgoHelper()
+			u, err := staterev.Latest(ctx, pool)
+			Expect(err).NotTo(HaveOccurred())
+			var out []gateway.Key
+			for _, k := range staterev.FromProto(u).Keys {
+				if k.Agent.Name == ref {
+					out = append(out, k)
+				}
+			}
+			return out
+		}
+		boundRun := func() string {
+			GinkgoHelper()
+			actors := stateActors(ctx, agent.ID)
+			Expect(actors).To(HaveLen(1))
+			return actors[0].Run
+		}
+		forgeRun := func() pgtype.UUID {
+			GinkgoHelper()
+			var run pgtype.UUID
+			Expect(pool.QueryRow(ctx, "SELECT run_id FROM gateway_agent_forge WHERE org_id = $1 AND agent_id = $2", org, agent.ID).Scan(&run)).To(Succeed())
+			return run
+		}
+		Expect(runKeys()).To(BeEmpty(), "no run, no run key")
+		Expect(boundRun()).To(BeEmpty())
+
+		By("a running run gets its own key, and the actor is bound to it")
+		queueRun(ctx, org, user, agent.ID)
+		a := claimRun(ctx, org)
+		runA := execution.UUIDString(a.ID.Bytes)
+		pass(ctx)
+		keysA := runKeys()
+		Expect(keysA).To(HaveKey(runA))
+		Expect(keysA).To(HaveLen(1))
+		Expect(agentKeys()).To(HaveLen(1), "State.Keys keeps one key for the agent while it has a run key")
+		Expect(agentKeys()[0].Run).To(BeEmpty())
+		Expect(boundRun()).To(Equal(runA))
+		Expect(forgeRun()).To(Equal(a.ID), "agentd starts run A on the row that names it")
+		pass(ctx)
+		Expect(runKeys()).To(Equal(keysA), "a later pass keeps the key")
+
+		By("run A ends and run B starts: A's key is revoked, B gets a new one")
+		_, err := q.FinishRun(ctx, store.FinishRunParams{OrgID: org, ID: a.ID, Epoch: a.Epoch, Outcome: store.RunStateSucceeded})
+		Expect(err).NotTo(HaveOccurred())
+		queueRun(ctx, org, user, agent.ID)
+		b := claimRun(ctx, org)
+		runB := execution.UUIDString(b.ID.Bytes)
+		pass(ctx)
+		keysB := runKeys()
+		Expect(keysB).To(HaveLen(1))
+		Expect(keysB).To(HaveKey(runB))
+		Expect(keysB[runB]).NotTo(Equal(keysA[runA]))
+		Expect(boundRun()).To(Equal(runB))
+		Expect(forgeRun()).To(Equal(b.ID))
+		var revoked bool
+		Expect(pool.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM run_gateway_keys WHERE org_id = $1 AND key_id = $2", org, keysA[runA]).Scan(&revoked)).To(Succeed())
+		Expect(revoked).To(BeTrue())
+
+		By("a parked run keeps its key, unbound, until it has been parked for the idle timeout")
+		_, err = q.ParkRun(ctx, store.ParkRunParams{OrgID: org, ID: b.ID, Epoch: b.Epoch, ParkReason: store.RunParkReasonApproval})
+		Expect(err).NotTo(HaveOccurred())
+		pass(ctx)
+		Expect(runKeys()).To(Equal(keysB))
+		Expect(boundRun()).To(BeEmpty(), "no run executes: the actor works for none")
+		advance(11 * time.Minute)
+		pass(ctx)
+		Expect(runKeys()).To(BeEmpty())
+		Expect(pool.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM run_gateway_keys WHERE org_id = $1 AND key_id = $2", org, keysB[runB]).Scan(&revoked)).To(Succeed())
+		Expect(revoked).To(BeTrue())
+
+		By("run B resumes after the idle timeout: it gets a new key, and its old key stays out of the State")
+		_, err = q.ResolveRunPark(ctx, store.ResolveRunParkParams{OrgID: org, ID: b.ID})
+		Expect(err).NotTo(HaveOccurred())
+		resumed := claimRun(ctx, org)
+		Expect(resumed.ID).To(Equal(b.ID))
+		pass(ctx)
+		keysB2 := runKeys()
+		Expect(keysB2).To(HaveLen(1))
+		Expect(keysB2).To(HaveKey(runB))
+		Expect(keysB2[runB]).NotTo(Equal(keysB[runB]), "a new key, not the revoked one")
+		var issuedAt time.Time
+		Expect(pool.QueryRow(ctx, "SELECT issued_at FROM run_gateway_keys WHERE org_id = $1 AND key_id = $2", org, keysB2[runB]).Scan(&issuedAt)).To(Succeed())
+		Expect(issuedAt).To(BeTemporally("~", *now.Load(), time.Millisecond), "issued_at is on the reconciler's clock, like revoked_at")
+		Expect(boundRun()).To(Equal(runB))
+		Expect(agentKeys()).To(HaveLen(1))
+	})
+
+	// A failed issue of one run's key does not stop the pass (#1737 review): the other agents are reconciled,
+	// the run's actor stays unbound, so its run waits, and the next pass issues the key.
+	It("leaves the actor unbound and goes on with the pass when a run key cannot be issued", func(ctx SpecContext) {
+		agent := newAgent(ctx, org, user)
+		ref := execution.UUIDString(agent.ID.Bytes)
+		pass(ctx)
+		pass(ctx)
+		queueRun(ctx, org, user, agent.ID)
+		run := claimRun(ctx, org)
+		other := newAgent(ctx, org, user)
+		otherRef := execution.UUIDString(other.ID.Bytes)
+
+		mgw.failIssues(1) // the run key: the first key this pass issues
+		pass(ctx)
+		u, err := staterev.Latest(ctx, pool)
+		Expect(err).NotTo(HaveOccurred())
+		st := staterev.FromProto(u)
+		Expect(st.RunKeys).To(BeEmpty())
+		Expect(slices.ContainsFunc(st.Keys, func(k gateway.Key) bool { return k.Agent.Name == otherRef })).To(BeTrue(), "the pass went on to the next agent")
+		actors := stateActors(ctx, agent.ID)
+		Expect(actors).To(HaveLen(1))
+		Expect(actors[0].Run).To(BeEmpty(), "no key, so the actor is not bound to the run: the run waits")
+
+		pass(ctx)
+		u, err = staterev.Latest(ctx, pool)
+		Expect(err).NotTo(HaveOccurred())
+		st = staterev.FromProto(u)
+		Expect(st.RunKeys).To(HaveLen(1))
+		Expect(st.RunKeys[0].Agent.Name).To(Equal(ref))
+		Expect(st.RunKeys[0].Run).To(Equal(execution.UUIDString(run.ID.Bytes)))
+		Expect(stateActors(ctx, agent.ID)[0].Run).To(Equal(execution.UUIDString(run.ID.Bytes)))
 	})
 
 	// Issue #1481: the crash and liveness path.

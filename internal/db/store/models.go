@@ -2102,6 +2102,7 @@ type GatewayAgentForge struct {
 	ServedAt      pgtype.Timestamptz
 	Failure       string
 	UpdatedAt     pgtype.Timestamptz
+	RunID         pgtype.UUID
 }
 
 type GatewayProviderFailure struct {
@@ -3073,6 +3074,16 @@ type RunEvent struct {
 	CreatedAt       pgtype.Timestamptz
 	SourceSeq       pgtype.Int8
 	ContentPurgedAt pgtype.Timestamptz
+}
+
+type RunGatewayKey struct {
+	OrgID     pgtype.UUID
+	KeyID     string
+	AgentID   pgtype.UUID
+	RunID     pgtype.UUID
+	KeyHash   string
+	IssuedAt  pgtype.Timestamptz
+	RevokedAt pgtype.Timestamptz
 }
 
 type RunTurn struct {

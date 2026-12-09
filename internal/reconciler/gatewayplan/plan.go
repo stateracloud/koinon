@@ -65,6 +65,11 @@ type Agent struct {
 	Active bool
 	// Key is the agent's key, zero (empty ID) when the agent has none in hand.
 	Key gateway.Key
+	// RunKeys are the per-run keys of the agent's runs (ADR 0073 decision 7). They go into the model half of
+	// the state (ModelState.RunKeys), apart from the agent's key, for an active agent that has its own key:
+	// the agent's limit covers them. State.Keys keeps one key per agent, so a gateway copy that does not
+	// know run keys still serves the agent.
+	RunKeys []gateway.Key
 	// Tools are the MCP tools the active version's grants allow.
 	Tools []gateway.ToolGrant
 	// Egress are the agent's org egress routes (#1086 part B): its forge grants and its registry
@@ -84,9 +89,25 @@ type Agent struct {
 }
 
 // Actor is the Substrate identity of an agent's sandbox actor: its workspace (atespace), its name and its
-// UID. The plan adds the org slug and the agent ref.
+// UID, and the run it works for ("" for none; its key is in Agent.RunKeys). The plan adds the org slug and
+// the agent ref.
 type Actor struct {
 	Atespace, Name, UID string
+	Run                 string
+}
+
+// runIn is the run the actor works for, when the state holds that run's key: an actor is never bound to a
+// run whose key the state leaves out (an agent without its own key).
+func (x *Actor) runIn(a Agent) string {
+	if x.Run == "" || a.Key.ID == "" {
+		return ""
+	}
+	for _, k := range a.RunKeys {
+		if k.Run == x.Run {
+			return x.Run
+		}
+	}
+	return ""
 }
 
 // ForgeCredential is an agent's sealed code-host token (#1086 part C, slice 1d of #1610): the State names its
@@ -329,13 +350,17 @@ func (p *Planner) Begin(in Input) *Draft {
 	d := &Draft{p: p, in: in, Files: map[string][]byte{}}
 	tools := map[gateway.AgentRef][]gateway.ToolGrant{}
 	var (
-		keys   []gateway.Key
-		egress []route.Route
-		actors []gateway.EgressActor
+		keys    []gateway.Key
+		runKeys []gateway.Key
+		egress  []route.Route
+		actors  []gateway.EgressActor
 	)
 	for _, a := range in.Agents {
 		if a.Key.ID != "" {
 			keys = append(keys, a.Key)
+			if a.Active {
+				runKeys = append(runKeys, a.RunKeys...)
+			}
 		}
 		if len(a.Tools) > 0 {
 			tools[a.Ref] = a.Tools
@@ -348,6 +373,7 @@ func (p *Planner) Begin(in Input) *Draft {
 			if a.Actor != nil {
 				actors = append(actors, gateway.EgressActor{
 					Atespace: a.Actor.Atespace, Name: a.Actor.Name, UID: a.Actor.UID, Org: a.Ref.Org, Agent: a.Ref.Name,
+					Run: a.Actor.runIn(a),
 				})
 			}
 		}
@@ -364,6 +390,7 @@ func (p *Planner) Begin(in Input) *Draft {
 		targets = append(targets, gateway.MCPTarget{Name: gateway.EnvironmentTarget, Builtin: gateway.BuiltinEnvironment})
 	}
 	d.state = gateway.State{Keys: keys, Providers: providers, MCP: targets, Tools: tools}
+	d.state.RunKeys = runKeys
 	d.state.EgressRoutes = egress
 	d.state.EgressActors = actors
 	p.warnUnpriced(d.state)

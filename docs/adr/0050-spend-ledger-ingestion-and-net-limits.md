@@ -7,7 +7,7 @@ amends: ["0041"]
 ---
 # 0050. Spend ledger ingestion and net limits
 
-- Status: Accepted (2026-10-26, accepted after implementation); amended by [0056](0056-model-providers-pricing-and-budgets-per-org.md) and 2026-10-23 (below)
+- Status: Accepted (2026-10-26, accepted after implementation); amended by [0056](0056-model-providers-pricing-and-budgets-per-org.md) and 2026-10-23 (below); amended 2026-12-08 (below)
 - Date: 2026-10-22
 - Area: models-spend
 - Tags: spend-ledger, budgets, gateway, pricing
@@ -49,7 +49,8 @@ Facts checked against agentgateway v1.6.0 (source tag `v1.6.0`) on 2026-10-22:
    access log. The ledger maps `koinon.agent` (`<org slug>/<agent id>`) to the agent, and the run to
    the latest-started run of that agent that had started by the record's time and had not finished
    more than a minute before it. Requests outside any run are kept with no run and still count
-   against the agent's limit.
+   against the agent's limit. _(Changed: a record of a per-run key names its run and uses no time
+   window – see the amendment below.)_
 3. **Idempotency.** `spend_entries` is unique on `(org_id, request_id)`; a replayed export changes
    nothing, including run token totals. Records of unknown agents are reported back as OTLP
    `partial_success` rejections; a database error answers `503`, which the exporter may retry.
@@ -226,3 +227,26 @@ with the Koinon usage record (ADR 0097, issue #273). The container end-to-end te
 - ADRs [0041](0041-koinon-spend-ledger-and-budget-stops.md), [0048](0048-openshell-spike-results.md),
   [0049](0049-v01-scope-decisions.md)
 - https://github.com/agentgateway/agentgateway/tree/v1.6.0/schema
+
+## Amendment 2026-12-08: attribution by the run key (#1737)
+
+Decision 2 matched a request to a run by time. Per-run gateway keys ([0073](0073-agent-passport.md)
+decision 7 and its amendment of 2026-12-08) make the match exact:
+
+1. A usage record of a per-run key carries the run ID (`koinon.run`). The ledger attributes the record
+   to that run when the run belongs to the record's agent, whatever the record's time. The time is the
+   start of the request, so decision 2 already gave a request that started in its run to that run. It
+   failed near a run boundary: a request of a run that started after the run ended (the harness sent it
+   before koinon-agentd stopped it, or the run was canceled while the harness worked) went to the next
+   run of the agent when that run had started, and to no run after the window. When the agent has no
+   such run, the record is kept with no run, and no other run is found by time.
+2. Only a record with no run uses the time window of decision 2 (`ledger.RunGrace`, one minute).
+   Records with no run stay after the upgrade: a request of an actor bound to no run (the binding ends
+   with the run, so the last requests of a canceled run use the agent's key, and the window still gives
+   them to that run), a request that falls back to the agent's key because the State holds no key of the
+   actor's run, a request of Koinon's own callers on the agent's key, and, during an upgrade, a request
+   that an older koinon-gateway copy serves. `RunGrace` stays for these records. #1758 decides when and
+   how it goes.
+3. The time after which a run's cost is settled (`ledger.CostSettledAfter`) does not change. It is now
+   the bound on a request in flight at the end of its run (`ledger.InFlightAfterEnd`, one minute) plus
+   the ingest lag, and no longer depends on the window.

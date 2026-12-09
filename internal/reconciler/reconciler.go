@@ -271,7 +271,7 @@ type Reconciler struct {
 	// wsCalls holds the ensureWorkspace call in progress per org (under wsMu). A second caller for the same org
 	// waits for it, bounded by its own context, instead of making a second call.
 	wsCalls map[[16]byte]*wsCall
-	// passMu guards recreated and prepFailed. It is never held across a backend or database call.
+	// passMu guards recreated, prepFailed and idleTimeouts. It is never held across a backend or database call.
 	passMu sync.Mutex
 	// recreated holds the orgs whose atespace this pass found with a new UID (ensureWorkspace).
 	recreated map[[16]byte]bool
@@ -279,6 +279,8 @@ type Reconciler struct {
 	// workspaces map, which holds only definitive outcomes (see the LimitRange note in ensureWorkspace), and the
 	// sandbox jobs never read it.
 	prepFailed prepFailures
+	// idleTimeouts is the idle timeout of each org this pass read it for (ensureRunKeys): one read per org.
+	idleTimeouts map[[16]byte]time.Duration
 	// forgeSeals is the sealed code-host token of each agent (under mu), so an unchanged token keeps its
 	// file name between passes.
 	forgeSeals map[agentKey]forgeSeal
@@ -498,6 +500,10 @@ type work struct {
 	key      gateway.Key
 	material string
 	keyErr   error
+	// runKeys are the live per-run keys of the agent's runs, and run is the ID of the run that is
+	// executing, which the State binds the agent's actor to; "" for none (runkeys.go).
+	runKeys []gateway.Key
+	run     string
 	// noRoom is set when a resume in this pass was refused because no worker has room. The next record of the
 	// sandbox carries the wait reason (holdForWorkerRoom, wakeForBackup).
 	noRoom bool
@@ -669,6 +675,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	r.passMu.Lock()
 	r.recreated = map[[16]byte]bool{} // the orgs whose atespace this pass found made again
 	r.prepFailed = prepFailures{orgs: map[[16]byte]error{}}
+	r.idleTimeouts = map[[16]byte]time.Duration{}
 	r.passMu.Unlock()
 	var (
 		items []*work
@@ -1204,6 +1211,10 @@ func (r *Reconciler) prepare(ctx context.Context, org store.ListOrgsToReconcileR
 			w.key, w.material = key, material
 		}
 	}
+	// Without the list of its runs a running run would lose its key by omission: abort the pass instead.
+	if err := r.ensureRunKeys(ctx, w); err != nil {
+		return nil, fmt.Errorf("%w: the run keys of agent %s: %w", errAbortPass, execution.UUIDString(a.ID.Bytes), err)
+	}
 	return w, nil
 }
 
@@ -1293,7 +1304,7 @@ func (r *Reconciler) planAgent(w *work) gatewayplan.Agent {
 	w.actor = r.actorOf(w)
 	return gatewayplan.Agent{
 		Org: gatewayplan.Org{ID: w.org.ID, Slug: w.org.Slug}, ID: w.agent.ID, Ref: agentRef(w.org, w.agent.ID),
-		Active: w.agent.Status == store.AgentStatusActive, Key: w.key, Tools: w.tools, Egress: w.egress,
+		Active: w.agent.Status == store.AgentStatusActive, Key: w.key, RunKeys: w.runKeys, Tools: w.tools, Egress: w.egress,
 		Forge: w.forge, Actor: w.actor,
 	}
 }

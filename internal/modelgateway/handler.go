@@ -128,15 +128,27 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if g.o.Actors != nil && !gateway.IsGatewayKey(token) {
 		// A Substrate guest: atenet-egress put the actor JWT here (issue #1489). No fallback to a key. The
 		// JWT never goes upstream: upstreamHeaders forwards no Authorization of the client.
-		agent, refusal := gateway.IdentifyActor(g.o.Actors, token)
+		agent, run, refusal := gateway.IdentifyActorRun(g.o.Actors, token)
 		if refusal != nil {
 			g.o.Logger.Info("refused a model request: actor token", "reason", refusal.Reason, "status", refusal.Status)
 			g.refuseActor(w, refusal)
 			return
 		}
-		if key, ok = snap.byAgent[agent]; !ok {
+		// The key, and so the run of the usage record, is fixed here: a request that is still in flight
+		// when its run ends is charged to that run (ADR 0073 decision 7).
+		var which string
+		if key, which, ok = snap.actorKey(agent, run); !ok {
 			g.refuse(w, http.StatusForbidden, "refused: the agent has no gateway key")
 			return
+		}
+		g.o.Metrics.actorKey(which)
+		if which == actorKeyMissing {
+			// The degraded path of ADR 0073 decision 7: the record names no run. The metric label set is
+			// fixed (ADR 0023), so this line names the agent and the run; never a key. It is written for
+			// each such request: the package has no rate limit for log lines, and the case is rare (the
+			// reconciler binds an actor only to a run whose key the State holds).
+			g.o.Logger.Warn("served an actor request on the agent's key: the State holds no key of the actor's run",
+				"agent", agent.String(), "run", run)
 		}
 	} else if key, ok = snap.authenticate(token); !ok {
 		g.refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
@@ -206,7 +218,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	c := &call{
 		g: g, start: g.o.Now(), agent: key.Agent, price: rt.price,
 		rec: gateway.UsageRecord{
-			RequestID: uuid.NewString(), KeyID: key.ID, Agent: key.Agent, Time: g.o.Now(),
+			RequestID: uuid.NewString(), KeyID: key.ID, Agent: key.Agent, Run: key.Run, Time: g.o.Now(),
 			Model: rt.m.Name, Format: format, Stream: stream, UpstreamKnown: true, Upstream: true,
 			MaxTokens: maxTokens, RequestBytes: int64(len(body)), ResponseBytes: -1,
 		},

@@ -11805,6 +11805,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "hash is \"sha256:<hex>\" of the key material."
+            },
+            {
+              "name": "run",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of\nModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage\nrecord of each request the key makes."
             }
           ]
         },
@@ -12111,6 +12120,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "run_keys",
+              "number": 4,
+              "type": "koinon.gateway.v1alpha1.Key",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "run_keys are the per-run keys (ADR 0073 decision 7, #1737): one key for each run that holds one,\neach with its run. They are not in StateUpdate.keys, which keeps one key per agent: a gateway copy\nthat does not know this field ignores it, serves each actor on the agent's key and writes records\nwith no run. No caller presents a run key: the model path uses it for an actor that EgressActor.run\nbinds to the run."
             }
           ]
         },
