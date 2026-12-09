@@ -57,9 +57,12 @@ func readOnly(secret string) error {
 type InvalidError struct {
 	Msg    string
 	Reason string
+	// Err is the cause, when there is one (a lookup error). It is not part of the message.
+	Err error
 }
 
 func (e *InvalidError) Error() string { return e.Msg }
+func (e *InvalidError) Unwrap() error { return e.Err }
 
 func invalid(format string, a ...any) error { return &InvalidError{Msg: fmt.Sprintf(format, a...)} }
 
