@@ -376,9 +376,7 @@ func (s *Service) UpdateModel(ctx context.Context, org pgtype.UUID, actor audit.
 		if patch.Guard != nil {
 			guard = *patch.Guard
 		}
-		// The name does not change here, so only the guard is checked: a model saved before a
-		// refusal in modelformat.ValidateModel stays editable (#309).
-		if err := validateGuard(guard, prov.Type); err != nil {
+		if err := ValidateModel(cur.Name, guard, prov.Type); err != nil {
 			return err
 		}
 		format, overridden := cur.Format, cur.FormatOverridden
@@ -463,10 +461,9 @@ func OpenKey(keys Opener, org, id pgtype.UUID, envelope []byte) (string, error) 
 // text is a nullable text column: NULL for "".
 func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 
-// refitModelFormats follows a provider's type change (ADR 0069): a model the new type cannot serve
-// (modelformat.ValidateModel, #309) refuses the change; a model whose format an admin set must still
-// be offered by the new type, or the change is refused; every other model takes the new type's
-// default.
+// refitModelFormats follows a provider's type change (ADR 0069): a model whose format an admin set
+// must still be offered by the new type, or the change is refused; every other model takes the
+// new type's default.
 func refitModelFormats(ctx context.Context, q *store.Queries, b audit.Batch, org pgtype.UUID, actor audit.Actor, prov store.Provider) error {
 	models, err := q.ListModels(ctx, org)
 	if err != nil {
@@ -475,9 +472,6 @@ func refitModelFormats(ctx context.Context, q *store.Queries, b audit.Batch, org
 	for _, m := range models {
 		if m.ProviderID != prov.ID {
 			continue
-		}
-		if err := modelformat.ValidateModel(prov.Type, m.Name); err != nil {
-			return invalid("model %q: %s; delete the model first, or keep the provider's type", m.Name, err.Error())
 		}
 		if m.FormatOverridden {
 			if err := modelformat.Validate(prov.Type, modelformat.Format(m.Format)); err != nil {

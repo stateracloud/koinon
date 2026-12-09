@@ -84,44 +84,6 @@ func TestResolve(t *testing.T) {
 	}
 }
 
-// OpenAI: "Chat Completions does not support function calling with GPT-6 Astra or GPT-6.1 Sol" (#309).
-// Every Koinon agent has tools, so the openai type, which Koinon serves only as chat completions,
-// refuses them. OpenRouter and other types reach the model through their own API and are not refused.
-func TestValidateModelRefusesResponsesOnlyModelsOnOpenAI(t *testing.T) {
-	refused := []string{
-		"gpt-6-astra", "gpt-6.1-sol", "gpt-6-astra-2026-08-01", "gpt-6.1-sol-2026-11-20", "GPT-6-Astra",
-	}
-	for _, m := range refused {
-		err := modelformat.ValidateModel("openai", m)
-		if err == nil {
-			t.Errorf("ValidateModel(openai, %s) = nil, want a refusal", m)
-			continue
-		}
-		for _, want := range []string{"calls tools only on OpenAI's Responses API", "serves a provider of type openai only as chat completions"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("ValidateModel(openai, %s) = %q, want it to contain %q", m, err, want)
-			}
-		}
-	}
-	allowed := [][2]string{
-		{"openai", "gpt-6-luna"},
-		{"openai", "gpt-6-astra-mini"},     // not a dated variant: another model
-		{"openai", "gpt-6-astra-20260801"}, // not the dated form OpenAI uses
-		{"openai", "gpt-5"},
-		{"openrouter", "openai/gpt-6-astra"},
-		{"openrouter", "openai/gpt-6.1-sol"},
-		{"openrouter", "gpt-6-astra"},
-		{"ollama", "gpt-6-astra"},
-		{"anthropic", "gpt-6-astra"},
-		{"custom-vendor", "gpt-6.1-sol"},
-	}
-	for _, c := range allowed {
-		if err := modelformat.ValidateModel(c[0], c[1]); err != nil {
-			t.Errorf("ValidateModel(%s, %s) = %v, want nil", c[0], c[1], err)
-		}
-	}
-}
-
 // Every provider type's first offered format and every preference must be a known format, and
 // every format must be offered by someone, so a new format cannot be added half way.
 func TestTableIsConsistent(t *testing.T) {
@@ -144,21 +106,6 @@ func TestTableIsConsistent(t *testing.T) {
 		offered[0] = "mutated"
 		if modelformat.Offered(p)[0] == "mutated" {
 			t.Errorf("Offered(%s) leaks its table", p)
-		}
-	}
-	// ValidateModel lowercases the name, not the row, so a row must be lowercase to match. A row stands
-	// only while its provider type offers no Responses format: once one is offered, the row must go.
-	for _, r := range modelformat.UnservableRows() {
-		if r[1] != strings.ToLower(r[1]) {
-			t.Errorf("unservables row %s %s is not lowercase", r[0], r[1])
-		}
-		if modelformat.ValidateModel(r[0], r[1]) == nil {
-			t.Errorf("unservables row %s %s refuses nothing", r[0], r[1])
-		}
-		for _, f := range modelformat.Offered(r[0]) {
-			if strings.Contains(strings.ToLower(string(f)+" "+modelformat.Label(f)), "responses") {
-				t.Errorf("unservables row %s %s: the type offers the Responses format %s; remove the row", r[0], r[1], f)
-			}
 		}
 	}
 }
