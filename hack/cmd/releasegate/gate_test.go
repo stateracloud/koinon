@@ -136,6 +136,7 @@ var _ = Describe("malformed API answers", func() {
 		},
 		Entry("well-formed", `{"workflow_runs":[{"conclusion":"success","head_sha":"qh","id":900,"head_commit":{"tree_id":"treeS"}},{"conclusion":"success","head_commit":null}]}`, false),
 		Entry("a later run whose head_commit is a string", `{"workflow_runs":[{"conclusion":"success","head_sha":"qh","id":900,"head_commit":{"tree_id":"treeS"}},{"conclusion":"success","head_commit":"x"}]}`, true),
+		Entry("a later matching run whose id is an object", `{"workflow_runs":[{"conclusion":"success","head_sha":"qh","id":900,"head_commit":{"tree_id":"treeS"}},{"conclusion":"success","head_sha":"qh2","id":{"a":1},"head_commit":{"tree_id":"treeS"}}]}`, true),
 		Entry("the matching run's head_sha is an object", `{"workflow_runs":[{"conclusion":"success","head_sha":{"a":1},"id":900,"head_commit":{"tree_id":"treeS"}}]}`, true),
 	)
 
@@ -153,15 +154,19 @@ var _ = Describe("malformed API answers", func() {
 		Entry("a total_count that is a string", `{"total_count":"1","workflow_runs":[{"id":1,"display_title":"e2e-kind"}]}`, true),
 	)
 
-	DescribeTable("queueQuickstartRun is 2 (an API error) for a run with no numeric id",
-		func(runs string, want int) {
+	const green = `{"jobs":[{"id":2,"name":"quickstart","conclusion":"success"}]}`
+	DescribeTable("queueQuickstartRun is 2 (an API error) for a run with no numeric id or a job that breaks the schema",
+		func(runs, jobsJSON string, want int) {
 			_, rc := gateFor(fakeRun{
-				commit: `{"tree":{"sha":"treeS"}}`, mgRuns: runs,
-				jobs: `{"jobs":[{"id":2,"name":"quickstart","conclusion":"success"}]}`,
+				commit: `{"tree":{"sha":"treeS"}}`, mgRuns: runs, jobs: jobsJSON,
+				// the jobs of a run whose id is null (`runs//jobs`) are green too: only the id check can give 2
+				"gh api repos/o/r/actions/runs//jobs?per_page=100": green,
 			}).queueQuickstartRun()
 			Expect(rc).To(Equal(want))
 		},
-		Entry("well-formed", `{"workflow_runs":[{"id":77,"head_sha":"aaaa111"}]}`, 0),
-		Entry("an id that is null", `{"workflow_runs":[{"id":null,"head_sha":"aaaa111"},{"id":77,"head_sha":"aaaa111"}]}`, 2),
+		Entry("well-formed", `{"workflow_runs":[{"id":77,"head_sha":"aaaa111"}]}`, green, 0),
+		Entry("an id that is null", `{"workflow_runs":[{"id":null,"head_sha":"aaaa111"}]}`, green, 2),
+		Entry("a job after the green quickstart that is not an object", `{"workflow_runs":[{"id":77,"head_sha":"aaaa111"}]}`,
+			`{"jobs":[{"id":2,"name":"quickstart","conclusion":"success"},"x"]}`, 2),
 	)
 })

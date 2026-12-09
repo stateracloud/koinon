@@ -437,16 +437,19 @@ func (g *gate) queueCIHead() error {
 		if err1 != nil || err2 != nil {
 			return failf("cannot list the merge_group ci runs")
 		}
-		if found || concl != "success" || tid != tree {
+		if concl != "success" || tid != tree {
 			continue
 		}
+		// jq formats every matching run with @tsv, the first one decides
 		head, err1 := field(r, "head_sha")
 		id, err2 := field(r, "id")
 		if err1 != nil || err2 != nil || !scalar(head) || !scalar(id) {
 			return failf("cannot list the merge_group ci runs") // @tsv fails on an array or object
 		}
-		g.qciHead, g.qciRun = tsv(head), tsv(id)
-		found = true
+		if !found {
+			g.qciHead, g.qciRun = tsv(head), tsv(id)
+			found = true
+		}
 	}
 	if g.qciHead == "" {
 		return nil
@@ -931,6 +934,9 @@ func (g *gate) queueQuickstartRun() (string, int) {
 		if err != nil {
 			return "", 2
 		}
+		// every job is read before a green one decides: jq read them all, and one that breaks the schema
+		// failed the call
+		green := false
 		for _, j := range jobs {
 			name, err1 := field(j, "name")
 			concl, err2 := field(j, "conclusion")
@@ -938,8 +944,11 @@ func (g *gate) queueQuickstartRun() (string, int) {
 				return "", 2
 			}
 			if name == "quickstart" && concl == "success" {
-				return id, 0
+				green = true
 			}
+		}
+		if green {
+			return id, 0
 		}
 	}
 	return "", 1
