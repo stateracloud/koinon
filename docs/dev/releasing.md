@@ -77,7 +77,9 @@ the images, the chart's `version` and `appVersion` all come from the tag, withou
    A queue run older than the newest `QUEUE_RUN_LIMIT` (90 days of API retention at most) is not found and
    the gate fails closed.
    The gate also requires the `quickstart` job of the kind e2e to have succeeded on the commit. It
-   reruns no tests. `hack/release-gate-test.sh` tests it against a stubbed `gh`.
+   reruns no tests. The release workflow runs the gate as `go tool releasegate gate` (`hack/cmd/releasegate`, the Go
+   form of `hack/release-gate.sh`, #1693). `hack/release-gate-test.sh` tests both forms against a stubbed `gh`
+   and fails when they differ.
    It also asks for the restore drill (ADR 0109 decision 2, #1039): every tag, rc or final, needs its own green
    drill on kind in project CI. The push of the tag starts the `drill` job of `e2e-kind.yml`; it uploads the
    `drill-logs` artifact, and the gate reads the `drill-result.json` in it. That result must say the tagged commit,
