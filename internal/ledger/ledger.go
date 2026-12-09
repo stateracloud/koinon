@@ -46,12 +46,16 @@ const Window = budget.DayWindow
 // the end, so the client goes away and the gateway ends the request soon after.
 const InFlightAfterEnd = time.Minute
 
-// RunGrace is the time window of a usage record that names no run (a request made with a key that
-// has no run, such as the agent's own key while an upgrade replaces it with per-run keys): the
-// record is attributed to the agent's run at its time, or to a run that ended at most RunGrace
-// before. A record of a per-run key names its run and uses no window (ADR 0073 decision 7).
-// It goes when no koinon-gateway copy sends an agent's record without a run any more (the exit
-// condition of #RUNGRACE).
+// RunGrace is the time window of a usage record that names no run: the record is attributed to the
+// agent's run at its time, or to a run that ended at most RunGrace before. A record of a per-run key
+// names its run and uses no window (ADR 0073 decision 7).
+//
+// Records with no run stay after the upgrade to per-run keys: a request of an actor bound to no run
+// (the binding ends with the run, so the last requests of a canceled run use the agent's key, and
+// RunGrace still gives them to that run), a request that falls back to the agent's key because the
+// State holds no key of the actor's run (run_key_missing), a request of Koinon's own callers on the
+// agent's key, and, during an upgrade, a request that an older koinon-gateway copy serves. RunGrace
+// stays for these records; #1758 decides when and how it goes.
 const RunGrace = InFlightAfterEnd
 
 // IngestLag bounds how long the usage record of a request takes to reach the ledger: the gateway
