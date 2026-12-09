@@ -240,9 +240,13 @@ decision 7 and its amendment of 2026-12-08) make the match exact:
    before koinon-agentd stopped it, or the run was canceled while the harness worked) went to the next
    run of the agent when that run had started, and to no run after the window. When the agent has no
    such run, the record is kept with no run, and no other run is found by time.
-2. Only a record with no run uses the time window of decision 2 (`ledger.RunGrace`, one minute): a
-   request of a key without a run, for example while an upgrade replaces the agent's key with run keys.
-   #RUNGRACE states when the window goes.
+2. Only a record with no run uses the time window of decision 2 (`ledger.RunGrace`, one minute).
+   Records with no run stay after the upgrade: a request of an actor bound to no run (the binding ends
+   with the run, so the last requests of a canceled run use the agent's key, and the window still gives
+   them to that run), a request that falls back to the agent's key because the State holds no key of the
+   actor's run, a request of Koinon's own callers on the agent's key, and, during an upgrade, a request
+   that an older koinon-gateway copy serves. `RunGrace` stays for these records. #1758 decides when and
+   how it goes.
 3. The time after which a run's cost is settled (`ledger.CostSettledAfter`) does not change. It is now
    the bound on a request in flight at the end of its run (`ledger.InFlightAfterEnd`, one minute) plus
    the ingest lag, and no longer depends on the window.

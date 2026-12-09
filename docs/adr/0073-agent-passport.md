@@ -329,7 +329,8 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    is fixed when the request starts: a request in flight when its run ends is charged to that run, and so
    is a request that starts after the run ended but before every gateway copy serves the next binding.
    An actor bound to a run whose key the State does not hold falls back to the agent's key, and its
-   record names no run; `koinon_gateway_model_actor_keys_total{key="run_key_missing"}` counts it.
+   record names no run; `koinon_gateway_model_actor_keys_total{key="run_key_missing"}` counts it, and
+   koinon-gateway logs a warning that names the agent and the run, never a key.
 3. **agentd starts the run on its key.** koinon-agentd starts the harness only when every live gateway
    copy acked the revision that binds the actor to the run (`gateway_agent_forge.run_id`). So the first
    request of the run already uses the run's key. The placeholder in the sandbox does not change, and
@@ -339,8 +340,10 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    key if its key was revoked.
 5. **The ledger.** A usage record that names a run is attributed to that run when the run belongs to the
    record's agent, and to no run when it does not. No time window is used for it. A record with no run
-   (a key without one, for example during an upgrade) keeps the `RunGrace` window of
-   [0050](0050-spend-ledger-ingestion-and-net-limits.md) decision 2. #RUNGRACE states when the window
-   goes.
+   keeps the `RunGrace` window of [0050](0050-spend-ledger-ingestion-and-net-limits.md) decision 2. Such
+   records stay: a request of an actor bound to no run (also the last requests of a canceled run, which
+   the window still gives to that run), the fallback of item 2, a request of Koinon's own callers on
+   the agent's key, and, during an upgrade, a request that an older gateway copy serves. `RunGrace`
+   stays for these records. #1758 decides when and how it goes.
 6. **Unchanged.** Budgets stay keyed by agent. The passport's `run` claim (decision 3) is not built
    yet; when it is, it reads the run of the key.
