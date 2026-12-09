@@ -145,7 +145,7 @@ trap 'exit 0' USR1`), 1)
 		}
 		Expect(syscall.Kill(target, sig)).To(Succeed())
 		if o.release {
-			Consistently(alive(e.part)).WithTimeout(racescale.D(time.Second)).Should(Succeed(), "the gate ended after the %v", sig)
+			Consistently(alive(e.part)).WithTimeout(time.Second).Should(Succeed(), "the gate ended after the %v", sig)
 			Expect(syscall.Kill(e.part, syscall.SIGUSR1)).To(Succeed())
 		}
 		if start {
