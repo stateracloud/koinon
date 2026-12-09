@@ -48,8 +48,10 @@ tilt_modules/
 **/report.json
 __pycache__/
 
-# hack/go-test-test.sh makes a failing-test fixture inside the module while it runs.
-/internal/zzfailfixture.*/
+# hack/go-test-test.sh makes test fixtures inside the module while it runs (internal/zz<name>fixture.XXXXXX);
+# ignored, so a gate that lists untracked files does not pick them up. (hack/go-test-host-test.sh works in a
+# copy of the module.)
+/internal/zz*fixture.*/
 
 # Per-user Claude Code files (#847). The repository has no shared Claude Code config; these hold
 # one person's local settings, memory, scheduled tasks and

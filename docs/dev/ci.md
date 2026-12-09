@@ -10,16 +10,33 @@ describes how the jobs work today. `hack/ci-rules-check.sh` (job `scripts`) chec
 
 ## Go test suites
 
-`hack/go-test.sh` is what `make test` runs: the agentd, api, durable, checkpoint and compat suites under
+`go tool gates go-test` (`hack/cmd/gates`) is what `make test`, `make test-go` and the `go-test` job run. It is the Go
+form of `hack/go-test.sh` (ADR 0118, group port #1687): same arguments (`--list`, packages), environment, report
+files and exit codes. `hack/preflight.sh` and `hack/lane-gates.sh` still run the bash form until #1688 and #1689;
+`hack/go-test-test.sh` and `hack/go-test-host-test.sh` run their checks against both forms and fail when they
+differ; #1690 deletes the bash form. `go tool`, not `go run`: the exit code 3 must reach the caller. The run: the
+agentd, api, durable, checkpoint and compat suites under
 Ginkgo `-p` (one shared Postgres server per run, a template-copied database per process, see
 `internal/testing/pgtest`), the rest under `go test` (Postgres tests need Docker; they skip without
-it). A new suite joins the parallel list in that script once it shares no database, fixed port or
+it). A new suite joins the parallel list (`parallelSuites` in `hack/cmd/gates/gotest.go` and `PARALLEL_SUITES` in
+`hack/go-test.sh`, while both exist) once it shares no database, fixed port or
 fixed path between processes. `hack/testverdict` reports a skipped suite as SKIPPED (not PASS) and
-fails one that did not run (NOT RUN); `hack/go-test.sh` exits 3 when an expected requirement
+fails one that did not run (NOT RUN); the run exits 3 when an expected requirement
 (docker, git, helm) was missing. `make test-chart-smoke` also expects `volumecopy`, the chart smoke suite's check that a file copied into a pod volume is readable, with its group, from a second container (a runtime that does not copy into a volume leaves it empty, #1242). A plain `func TestX` that passes in a Ginkgo package counts as a run
 test, so the suite reads "partly run" when only that test ran. A plain test that calls `testenv.RequireT`
 in a package under `-p` fails the verdict (the ginkgo CLI emits no `go test` events): make it a spec. One package: `go test ./internal/x` (serial) or
-`GOFLAGS=-tags=testing go tool ginkgo -p ./internal/x` (the `testing` tag gives kopia an instant test key derivation; without it kopia specs are several times slower under `-race`; `hack/go-test.sh` sets it). `test/harnesses` needs the harness images: `make test-harnesses`.
+`GOFLAGS=-tags=testing go tool ginkgo -p ./internal/x` (the `testing` tag gives kopia an instant test key derivation; without it kopia specs are several times slower under `-race`; `go tool gates go-test` sets it). `test/harnesses` needs the harness images: `make test-harnesses`.
+
+A signal (SIGINT, SIGTERM or SIGHUP) stops `gates go-test`: every child runs in a process group of
+its own, the running part's group gets the signal, the run waits for the part and sends SIGKILL to what is
+left of the group, starts no other part, cleans up (keep-awake, slot, Postgres, its directory), writes 128+n
+to `KOINON_RC_FILE` and ends by the same signal. SIGQUIT (Ctrl-\\) is ignored and the run goes on, as in the
+bash form: Ctrl-C is the stop key. A SIGHUP or SIGINT that was ignored when the run started (nohup, a background job)
+stays ignored. Ctrl-Z (SIGTSTP) stops only `gates`: the parts go on in their own groups. Through `go tool` the caller sees exit 1 for a process that a
+signal ended (`cmd/go/internal/tool`, go.dev/issue/79540); `KOINON_RC_FILE` holds 128+n. The bash form
+differs in three ways (#1687): its status file holds the status of its last finished command, it does not
+stop or wait for the running part on SIGTERM or SIGHUP, and after a SIGINT that the part handled itself it
+starts the next part. The rules are in the comment of `hack/cmd/gates/gotest.go`.
 
 ### No test result reuse (#682)
 
@@ -31,7 +48,7 @@ Reason: issue #682 (decision D4): these steps cost CI time and give little value
 `hack/go-test-test.sh` and `hack/ci-cache-test.sh` check that it stays
 removed.
 
-`hack/go-test.sh` also exports one `TESTCONTAINERS_SESSION_ID` for the whole run, before `hack/pgserver`
+The run also exports one `TESTCONTAINERS_SESSION_ID` for the whole run, before `hack/pgserver`
 starts, so pgserver and every test process share one testcontainers session and one Ryuk reaper.
 Why: Ryuk exits 10 s after its last client disconnects. On a fresh runner a cold image pull leaves
 gaps that long between packages; testcontainers-go v0.44.0 then finds the dying reaper without
@@ -40,17 +57,19 @@ context deadline exceeded` ([testcontainers-go#3867](https://github.com/testcont
 pgserver keeps a container, hence a reaper connection, for the whole run, so Ryuk never idles out
 mid-run and still cleans up after a crashed one. Ryuk stays on everywhere; do not set
 `TESTCONTAINERS_RYUK_DISABLED` in CI. Runs without pgserver (a single-package `go test`) are not
-covered; the upgrade path is #173. `hack/go-test-test.sh` pins the export and its order.
+covered; the upgrade path is #173. `hack/go-test-test.sh` checks that two test processes of one run see
+the same session and no `TESTCONTAINERS_RYUK_DISABLED`; a Go spec checks that pgserver gets the session.
 
 #### Host guards for a Mac (issue 551)
 
 A Mac that sleeps in the middle of a run stalls Docker and its port forwards, and every suite that
-shares the run's Postgres times out together (2026-11-11: 64 of 125 suites, 10186 s). The functions of
-`hack/go-test-host.sh` (sourced by `hack/go-test.sh`, so `make test`, `hack/preflight.sh` and
-`hack/lane-gates.sh` all get them) guard against that; `hack/go-test-host-test.sh` tests each offline
-with stubs for `uname`, `pmset`, `docker` and `caffeinate`.
+shares the run's Postgres times out together (2026-11-11: 64 of 125 suites, 10186 s). The host guards
+guard against that: `hack/cmd/gates/host.go` in the Go form (`make test`), the functions of
+`hack/go-test-host.sh` in the bash form (sourced by `hack/go-test.sh`, so `hack/preflight.sh` and
+`hack/lane-gates.sh` get them). `hack/go-test-host-test.sh` tests each guard of both forms offline with
+stubs for `uname`, `pmset`, `docker` and `caffeinate` (the Go form through `gates go-test-host <guard>`).
 
-- **Keep awake.** On macOS the run holds `caffeinate -i -s -w $$`: it ends with the run, with no timer to
+- **Keep awake.** On macOS the run holds `caffeinate -i -s -w <pid of the run>`: it ends with the run, with no timer to
   run out. `-s` works on AC power only; on battery the script warns. Other systems: nothing happens.
 - **Docker and clock.** Before the tests, the daemon must answer `docker version` within
   `KOINON_DOCKER_PING_SECONDS` (default 30, a cold CI daemon is slow). The clock is then read with `docker info`
@@ -65,7 +84,7 @@ with stubs for `uname`, `pmset`, `docker` and `caffeinate`.
 - **Deadlines.** `testenv`'s Docker check (`GetProvider()` and `Health`) shares one 30 s deadline.
   `go test` gets `-timeout` from `GO_TEST_TIMEOUT` (default 20m per package). `ginkgo` gets `--timeout`
   from `GINKGO_TIMEOUT` (default 1h); Ginkgo applies it to the whole `-p` run, not to each package.
-- **Heavy runs per Mac.** At most `KOINON_GO_SLOTS` (default 2) `go-test.sh` runs at once on one Mac:
+- **Heavy runs per Mac.** At most `KOINON_GO_SLOTS` (default 2) heavy runs (either form) at once on one Mac:
   a slot is a directory under `$TMPDIR/koinon-go-slots` (`KOINON_GO_SLOTS_DIR`) holding the owner's pid;
   a dead owner's slot is taken over, and a waiting run prints one line. Each run uses `PROCS=4` unless
   `PROCS` is set. On Linux (CI) there is no cap unless `KOINON_GO_SLOTS` is set. The numbers are a
@@ -107,7 +126,7 @@ release's code and holds three formats:
   password that came out of the envelope above (fake password `koinon_test_not-a-real-password`),
   and compared file by file.
 
-The suite is in the parallel list of `hack/go-test.sh`: it takes its databases from `pgtest.Run`
+The suite is in the parallel list of `go tool gates go-test --list`: it takes its databases from `pgtest.Run`
 (one per spec, unique per process), binds no port and writes only to temp directories. It sits in
 its own package, not in `internal/db/migrations`, because it spans three subsystems.
 
@@ -543,8 +562,9 @@ missing from the board has status `none` and shows in `backlog`), and caches the
 
 The `go-race-serial` and `go-race-parallel` jobs (parts of the required `go` check, so they are already in
 `hack/ci-required.txt` through its aggregator; two jobs so they run side by side, not one after the other,
-issue 572) run `ginkgo -race` on the packages with real concurrency: `internal/reconciler` and
-`internal/ledger` with one process, `internal/agentd` and `internal/durable` with `-p` (the same parallel
+issue 572) run `ginkgo -race` on the packages with real concurrency: `internal/reconciler`,
+`internal/ledger` and `hack/cmd/gates` (the run, the signal and the child waits of `gates go-test`,
+#1687) with one process, `internal/agentd` and `internal/durable` with `-p` (the same parallel
 suites as `hack/go-test.sh`). Before issue 44 only the reconciler ran with `-race`; `go-test` still
 runs without it, because the race build is several times slower. Add a package here when it starts
 goroutines or shares state behind a lock; `hack/go-test-test.sh` checks the list. A reported race is
