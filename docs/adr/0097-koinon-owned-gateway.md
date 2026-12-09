@@ -1536,9 +1536,12 @@ fallback of the 12.5 patch-line rules does not apply. Decision 12 is done for th
   fallback, the 2-minute hold would also refuse every save after each start of koinon-api. The gate had no
   other format, so `internal/formatgate` is deleted with it: `Gate`, `ParseExpect`, `ErrNotReady`,
   `DefaultHold` and the hold, `GatedKey`, the reporters, `--compat-expect` and `KOINON_COMPAT_EXPECT`. The
-  components no longer write `component_reports`, and the gateway role loses its grant on it. The table
-  (migration 00102) stays: the pods of an earlier release that has it still write it during a rollout. A later
-  format change that needs a gate designs one again; git history keeps this one.
+  components no longer write `component_reports`, and the migration `drop_component_reports` drops the table
+  (migration 00102) with its grants (maintainer decision). Nothing reads or writes it, and an upgrade to this
+  release is a stop, migrate, start (ADR 0085 decision 5), so no pod of an earlier release writes it while the
+  migration runs. A release from before the drop still writes the table, so the migration sets
+  `min_reader_version` to its own version (ADR 0085 decision 8): the pods of such a release stay not Ready on
+  the new schema. A later format change that needs a gate designs one again; git history keeps this one.
 - **No `--to-v1`.** 12.5 step 2 keeps a reverse move for a rollback. No component reads v1, so a value moved
   back could not be served. The flag and its engine are removed. A rollback to a release before slice 3 is
   not supported once a v2 value exists.
