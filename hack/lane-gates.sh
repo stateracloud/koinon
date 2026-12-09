@@ -3,7 +3,9 @@
 #
 # The local gate command (koinon#321): runs the CI gates a change touches and blocks until it has a
 # verdict. Replaces an agent that polls test logs. Needs only Docker (and kind for the e2e, which is
-# not run here); no test cluster and no external-run status.
+# not run here); no test cluster and no external-run status. Its Go form is `go tool gates lane`
+# (hack/cmd/gates/lane.go, #1689), which the docs name; a change here goes there too, and
+# hack/lane-gates-test.sh runs its cases against both forms and compares them.
 #
 #   hack/lane-gates.sh [<base>]     base defaults to origin/main
 #   hack/lane-gates.sh --start [<base>]
@@ -55,7 +57,7 @@ set -uo pipefail
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0") # before any cd: --start re-runs this file
 
 case ${1:-} in
--h | --help) sed -n 4,35p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+-h | --help) sed -n 4,37p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 --wait)
 	shift
 	wfile="" wmax=600

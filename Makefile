@@ -243,7 +243,7 @@ test-fence-kind: ## Prove the Substrate fence on its own throwaway kind cluster 
 # need a cluster you point it at (`make test-escape-substrate`, docs/dev/escape-substrate.md).
 ENVTEST_K8S_VERSION ?= 1.37.0
 SETUP_ENVTEST       ?= $(GO) run sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.2
-# KOINON_ENVTEST_ASSETS=<dir> skips setup-envtest: hack/lane-gates.sh finds the assets once with
+# KOINON_ENVTEST_ASSETS=<dir> skips setup-envtest: `go tool gates lane` finds the assets once with
 # `make envtest-assets` and gives the directory to each envtest gate (#1296). The name is Koinon's
 # own, so a KUBEBUILDER_ASSETS of another version in your shell never replaces the pin above.
 envtest_assets       = $${KOINON_ENVTEST_ASSETS:-$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)}

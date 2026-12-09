@@ -360,10 +360,13 @@ unset KOINON_GO_SLOTS KOINON_GO_SLOTS_DIR KOINON_GO_SLOT_POLL
 echo "ok (bash): release frees only its own slot"
 echo "ok (bash): a slot taken over by another waiter during a stale takeover is restored, not deleted"
 
-# lane-gates classifies the Docker and host-slept messages that both forms print.
-grep -q "Docker answers but gave no clock" hack/lane-gates.sh || fail "lane-gates must classify the no-clock message"
-grep -q "Docker did not answer within" hack/lane-gates.sh || fail "lane-gates must classify the no-ping message"
-grep -q 'host slept' hack/lane-gates.sh || fail "lane-gates does not classify host slept"
+# Both forms of lane-gates (hack/lane-gates.sh, `gates lane` in hack/cmd/gates/lane.go) classify the Docker
+# and host-slept messages that both forms of go-test print.
+for lg in hack/lane-gates.sh hack/cmd/gates/lane.go; do
+	grep -q "Docker answers but gave no clock" "$lg" || fail "$lg must classify the no-clock message"
+	grep -q "Docker did not answer within" "$lg" || fail "$lg must classify the no-ping message"
+	grep -q 'host slept' "$lg" || fail "$lg does not classify host slept"
+done
 echo "ok: lane-gates classifies the host guard messages"
 
 # Parity: both forms gave the same exit code (and output) on every call.

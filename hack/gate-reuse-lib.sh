@@ -95,7 +95,7 @@ gate_fingerprint() { # <job|gate|tree> <name> <merge-base>
 		# The scripts job also checks the commits (subject, identity): a new commit is a new input.
 		[[ $2 == scripts ]] && git rev-parse HEAD
 		# The same list as reuseSources of hack/cmd/gates/reuse.go: both forms give the same fingerprint (#1688).
-		git hash-object hack/preflight.sh hack/lane-gates.sh hack/paths-lib.sh hack/gate-reuse-lib.sh hack/paths.rules hack/versions.env hack/ci-changes.sh hack/cmd/gates/preflight.go hack/cmd/gates/reuse.go 2>/dev/null
+		git hash-object hack/preflight.sh hack/lane-gates.sh hack/paths-lib.sh hack/gate-reuse-lib.sh hack/paths.rules hack/versions.env hack/ci-changes.sh hack/cmd/gates/preflight.go hack/cmd/gates/reuse.go hack/cmd/gates/lane.go 2>/dev/null
 		printf '%s' "$sel"
 	} | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1
 }

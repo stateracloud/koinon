@@ -6,6 +6,7 @@
 //	gates go-test [--list | --goflags | PKG...]
 //	gates go-test-host <guard> [ARG...]
 //	gates preflight [--base REF] [--only LIST] [--list] [--no-reuse] [-v] | --stop
+//	gates lane [BASE] | --start [BASE] | --wait FILE [--max N]
 //	gates gate-reuse logdir | fingerprint <job|gate|tree> <name> <merge-base>
 //
 // go-test: the Go test run of CI (`make test-go`, the `go-test` job of ci.yml), the Go form of
@@ -23,6 +24,12 @@
 // hack/gate-reuse-lib.sh (#1688). Same arguments, environment, log and pid files, --stop, verdict-reuse
 // files and exit codes: 0 ok, 1 a gate failed, 3 a gate was incomplete, 2 a usage error. preflight.go
 // and reuse.go hold the rules. It runs in any git repository, from its top level.
+//
+// lane: the local gate command, before a hand-over or a push: preflight's gates plus the heavy CI jobs
+// the change turns on, one verdict line each; the Go form of hack/lane-gates.sh and hack/gate-state-lib.sh
+// (#1689). Same arguments, environment, test hooks, verdict lines, --start/--wait files and exit codes: 0
+// every gate passed, 1 a gate failed, 3 a gate did not run on this machine, 2 a usage error, 75 (--wait)
+// still running. lane.go and state.go hold the rules. It runs in any git repository, from its top level.
 //
 // gate-reuse: the reuse functions on their own, for hack/preflight-stop-test.sh, which compares the
 // fingerprints of both forms (logdir; fingerprint KIND NAME MERGE-BASE).
@@ -53,6 +60,7 @@ func main() {
 func usage(w io.Writer) int {
 	_, _ = fmt.Fprintln(w, "usage: gates go-test [--list | --goflags | PKG...]\n       gates go-test-host <guard> [ARG...]\n"+
 		"       gates preflight [--base REF] [--only LIST] [--list] [--no-reuse] [-v] | --stop\n"+
+		"       gates lane [BASE] | --start [BASE] | --wait FILE [--max N]\n"+
 		"       gates gate-reuse logdir | fingerprint <job|gate|tree> <name> <merge-base>")
 	return 2
 }
@@ -65,6 +73,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "preflight":
 		return preflightMain(args[1:], stdout, stderr)
+	case "lane":
+		return laneMain(args[1:], stdout, stderr)
 	case "gate-reuse":
 		return gateReuse(args[1:], stdout, stderr)
 	}

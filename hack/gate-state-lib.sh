@@ -7,7 +7,8 @@
 # (buildx its activity file under ~/.docker/buildx, pnpm its store under ~/.local/share or
 # ~/Library, buf its module cache under ~/.cache/buf), so a sandboxed run got EPERM instead of a
 # verdict. gate_state_env points each one at a path the sandbox allows. Sourced by hack/lane-gates.sh after hack/gate-reuse-lib.sh (it uses
-# gate_logdir), inside the repository root.
+# gate_logdir), inside the repository root. Its Go form is hack/cmd/gates/state.go (#1689); a change here
+# goes there too (hack/lane-gates-test.sh checks both).
 #
 # A value that is already set wins: CI and a person who exports one keep their own.
 #

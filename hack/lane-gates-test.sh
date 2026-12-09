@@ -4,6 +4,11 @@
 # Offline self-test of hack/lane-gates.sh (koinon#321): stub preflight, ci-changes and make, then
 # check the per-gate lines, the verdicts (pass, fail, notrun with a reason) and the exit codes.
 # No Docker, no network, no real gate runs.
+#
+# Parity (ADR 0118, group port #1689): the cases run against the bash form (hack/lane-gates.sh with
+# hack/gate-state-lib.sh) and the Go form (`gates lane`, hack/cmd/gates), one run of this script each.
+# Every checked call logs its exit code and its output (times, temporary paths and pids made neutral);
+# the two logs must agree. LANE_GATES_FORMS="bash" or "go" runs one form only (no parity check then).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -11,6 +16,34 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 script=$PWD/hack/lane-gates.sh
+# The parent run: one child run per form, then the parity check.
+if [[ -z ${LANE_GATES_FORM:-} ]]; then
+	read -ra forms <<<"${LANE_GATES_FORMS:-bash go}"
+	par=$(mktemp -d "${TMPDIR:-/tmp}/lane-gates-parity.XXXXXX") || exit 1
+	trap 'rm -rf "$par"' EXIT
+	go build -o "$par/gates" ./hack/cmd/gates || { echo "FAIL: cannot build hack/cmd/gates"; exit 1; }
+	prc=0
+	for f in "${forms[@]}"; do
+		echo "--- form $f"
+		LANE_GATES_FORM=$f LANE_GATES_BIN=$par/gates LANE_GATES_PARITY=$par/parity.$f "$PWD/hack/lane-gates-test.sh" || prc=1
+	done
+	if [[ -e $par/parity.bash && -e $par/parity.go ]]; then
+		if diff "$par/parity.bash" "$par/parity.go"; then
+			echo "ok: bash and Go agree on $(grep -c '^== ' "$par/parity.go") calls"
+		else
+			echo "FAIL: the bash and the Go form differ (< bash, > go)"
+			prc=1
+		fi
+	fi
+	exit "$prc"
+fi
+case $LANE_GATES_FORM in
+bash) lg=(bash "$script") ;;
+go) lg=("$LANE_GATES_BIN" lane) ;;
+*) echo "LANE_GATES_FORM must be bash or go" >&2; exit 2 ;;
+esac
+# The rules of this checkout (the bash form's default; the scratch repository below has none).
+export HACK_PATHS_RULES=$PWD/hack/paths.rules
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lane-gates-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 export TMPDIR=$tmp
@@ -85,13 +118,23 @@ nonempty_base=$(git -C "$repo" rev-parse HEAD)
 echo b >"$repo/f" && git -C "$repo" commit -q -am two
 # run <env assignments...>: sets out and rc.
 run() {
-	out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" "$@" bash "$script" "$nonempty_base" 2>&1)
+	out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" "$@" "${lg[@]}" "$nonempty_base" 2>&1)
 	rc=$?
 }
 indent() { while IFS= read -r l; do echo "  | $l"; done <<<"$out"; }
+# note <name>: logs the call's exit code and its output for the parity check, with the parts that differ
+# from run to run made neutral (seconds, temporary names, the worktree hash, pids).
+note() {
+	{
+		echo "== $1 rc=$rc"
+		sed -E -e "s#$tmp#TMP#g" -e 's/seconds=[0-9]+/seconds=N/g' -e 's#lane-gates(-run)?\.[A-Za-z0-9]+#lane-gates\1.X#g' \
+			-e 's#koinon-preflight/[0-9a-f]{12}#koinon-preflight/H#g' -e 's/pid [0-9]+/pid N/g' <<<"$out"
+	} >>"${LANE_GATES_PARITY:-/dev/null}"
+}
 expect() { # <name> <want rc> <pattern>...
 	local name=$1 want=$2 p
 	shift 2
+	note "$name"
 	total=$((total + 1))
 	if [[ $rc -ne $want ]]; then
 		echo "FAIL: $name: exit $rc, want $want"; indent; fails=$((fails + 1)); return
@@ -104,7 +147,7 @@ expect() { # <name> <want rc> <pattern>...
 }
 
 # No committed change: the path gates are notrun and ci-changes.sh is not asked (it would say everything).
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes-bad" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go" bash "$script" HEAD 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes-bad" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go" "${lg[@]}" HEAD 2>&1); rc=$?
 expect "empty committed diff" 3 '^gate=paths rc=0 .*verdict=notrun reason="no committed change"' '^gate=go .*verdict=pass'
 
 # Every gate passes; e2e is not run; the Docker-free machine path is not taken.
@@ -180,7 +223,7 @@ echo "FAIL	github.com/stateracloud/koinon/internal/sandbox"
 exit 1
 EOF2
 chmod +x "$tmp/make-sbx"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-sbx" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-sbx" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "sandbox word is a failure" 1 '^gate=escape rc=1 .*verdict=fail'
 
 # ci-changes turns on go while preflight does not select it: the go gate still runs.
@@ -197,7 +240,7 @@ echo "--- FAIL: TestReal (0.1s)"
 exit 1
 EOF2
 chmod +x "$tmp/make-mixed"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-mixed" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-mixed" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "failure beats docker text" 1 '^gate=escape rc=1 .*verdict=fail'
 
 # Helm / gitleaks failure markers beat EPERM text (#349).
@@ -207,7 +250,7 @@ echo "Error: INSTALLATION FAILED: open /tmp/x: operation not permitted"
 exit 1
 EOF2
 chmod +x "$tmp/make-helmerr"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-helmerr" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-helmerr" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "helm Error beats sandbox denial" 1 '^gate=escape rc=1 .*verdict=fail'
 cat >"$tmp/make-gitleaks" <<'EOF2'
 #!/usr/bin/env bash
@@ -216,7 +259,7 @@ echo "WRN leaks found: 1"
 exit 1
 EOF2
 chmod +x "$tmp/make-gitleaks"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-gitleaks" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-gitleaks" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "gitleaks leaks found beats sandbox denial" 1 '^gate=escape rc=1 .*verdict=fail'
 cat >"$tmp/make-bufnet" <<'EOF2'
 #!/usr/bin/env bash
@@ -224,7 +267,7 @@ echo "Failure: the server hosted at that remote is unavailable."
 exit 1
 EOF2
 chmod +x "$tmp/make-bufnet"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-bufnet" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-bufnet" STUB_GATES="" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "buf remote unavailable is network denied" 3 '^gate=escape rc=1 .*verdict=notrun reason="network denied"'
 
 # A second run of the same gate holding that gate's pid file: fail with a reason that says why (#349, #990).
@@ -236,30 +279,32 @@ echo "preflight: the gitleaks gate is already in progress for /tmp/x (run 12345)
 exit 2
 EOF2
 chmod +x "$tmp/preflight-busy"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight-busy" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_JOBS="" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight-busy" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_JOBS="" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "parallel preflight is named" 1 '^gate=gitleaks rc=2 .*verdict=fail reason="preflight already running this gate in this worktree"'
 
 # The gates run in parallel (#990): two slow gates take about one gate's time, no gate reports `already
 # in progress`, and the lines come out in plan order whatever the finishing order.
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go web" STUB_JOBS="" STUB_SLEEP=4 bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go web" STUB_JOBS="" STUB_SLEEP=4 "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "two gates run at once" 0 '^gate=go .*verdict=pass' '^gate=web .*verdict=pass' '^lane-gates ok'
 if grep -q 'already in progress' <<<"$out"; then echo "FAIL: two parallel gates: a gate reported already in progress"; fails=$((fails + 1)); fi
 total=$((total + 1))
 t0=$SECONDS
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go web chart" STUB_JOBS="" STUB_SLEEP=3 bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go web chart" STUB_JOBS="" STUB_SLEEP=3 "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 wall=$((SECONDS - t0))
 total=$((total + 1))
 if [[ $wall -ge 9 ]]; then echo "FAIL: four 3 s gates took ${wall}s, they did not run in parallel"; fails=$((fails + 1)); fi
+note "four gates in parallel"
 order=$(sed -n 's/^gate=\([a-z]*\) .*/\1/p' <<<"$out" | tr '\n' ' ')
 total=$((total + 1))
 if [[ $order != "go web chart gitleaks " ]]; then echo "FAIL: gate lines are out of plan order: $order"; fails=$((fails + 1)); fi
 # LANE_GATES_JOBS=1 is the old behaviour: one at a time.
 t0=$SECONDS
-out=$(cd "$repo" && env LANE_GATES_JOBS=1 LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go web" STUB_JOBS="" STUB_SLEEP=2 bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_JOBS=1 LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go web" STUB_JOBS="" STUB_SLEEP=2 "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 total=$((total + 1))
 if [[ $((SECONDS - t0)) -lt 6 ]]; then echo "FAIL: LANE_GATES_JOBS=1 ran three 2 s gates in under 6 s"; fails=$((fails + 1)); fi
 # The two gates that rewrite the tree (tidy, generate) run after the others, alone.
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="tidy go generate" STUB_JOBS="" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="tidy go generate" STUB_JOBS="" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
+note "tidy and generate last"
 order=$(sed -n 's/^gate=\([a-z]*\) .*/\1/p' <<<"$out" | tr '\n' ' ')
 total=$((total + 1))
 if [[ $order != "go gitleaks tidy generate " ]]; then echo "FAIL: tidy and generate do not run last, in order: $order"; fails=$((fails + 1)); fi
@@ -271,7 +316,7 @@ echo "fatal: no merge base" >&2
 exit 128
 EOF2
 chmod +x "$tmp/changes-bad"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes-bad" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes-bad" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "ci-changes fails" 1 'ci-changes.*failed|changes-bad failed' 'no merge base'
 
 # A missing tool for a heavy job is notrun with the tool named.
@@ -299,7 +344,7 @@ echo " Test Files  1 failed (1)"
 exit 1
 EOF2
 chmod +x "$tmp/make-vitest"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-vitest" STUB_GATES="go" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-vitest" STUB_GATES="go" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "vitest failure beats sandbox denial" 1 '^gate=escape rc=1 .*verdict=fail'
 # The pnpm store lock denied by a sandbox is notrun, although pnpm prints "Error:" (#1242).
 cat >"$tmp/make-pnpmlock" <<'EOF2'
@@ -309,7 +354,7 @@ echo "  Failed to open the store operation lock: Operation not permitted (os err
 exit 1
 EOF2
 chmod +x "$tmp/make-pnpmlock"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-pnpmlock" STUB_GATES="go" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-pnpmlock" STUB_GATES="go" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "pnpm store lock denial" 3 '^gate=escape rc=1 .*verdict=notrun reason="sandbox denial \(pnpm store lock\)"'
 # The pnpm lock signature next to a real test failure is still a fail (failure markers win).
 cat >"$tmp/make-pnpmlock-fail" <<'EOF2'
@@ -320,7 +365,7 @@ echo "  Failed to open the store operation lock: Operation not permitted (os err
 exit 1
 EOF2
 chmod +x "$tmp/make-pnpmlock-fail"
-out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-pnpmlock-fail" STUB_GATES="go" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" bash "$script" "$nonempty_base" 2>&1); rc=$?
+out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-pnpmlock-fail" STUB_GATES="go" STUB_JOBS="escape" PATH="$tmp/bin-up:$PATH" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
 expect "pnpm store lock with a real failure" 1 '^gate=escape rc=1 .*verdict=fail'
 # Hooks print a warning.
 run STUB_GATES="go"
@@ -328,9 +373,9 @@ expect "hook warning" 0 'warning: test hook LANE_GATES_PREFLIGHT is set'
 
 # --start / --wait (#654): detach, a verdict file, the same lines and exit codes, 75 while running.
 startrun() { # <env assignments...>: sets vfile
-	vfile=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" "$@" bash "$script" --start "$nonempty_base" 2>/dev/null)
+	vfile=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" "$@" "${lg[@]}" --start "$nonempty_base" 2>/dev/null)
 }
-waitrun() { out=$(cd "$repo" && bash "$script" --wait "$@" 2>&1); rc=$?; }
+waitrun() { out=$(cd "$repo" && "${lg[@]}" --wait "$@" 2>&1); rc=$?; }
 startrun STUB_GATES="go tidy"
 total=$((total + 1))
 [[ -f $vfile ]] || { echo "FAIL: --start printed no verdict file ($vfile)"; fails=$((fails + 1)); }
@@ -361,13 +406,16 @@ waitrun
 expect "wait without a file" 2 'needs the verdict file'
 waitrun "$vfile" --max x
 expect "wait bad max" 2 '--max needs a number'
-out=$(cd "$repo" && bash "$script" --start no-such-ref-xyz 2>&1); rc=$?
+out=$(cd "$repo" && "${lg[@]}" --start no-such-ref-xyz 2>&1); rc=$?
 expect "start unknown base" 2 'unknown base'
 
 # --start by a relative path from a subdirectory: the run must find the script (the first cut did not).
+# The Go form has no script to find: it starts from the subdirectory.
 mkdir -p "$repo/hack" "$repo/sub"
 cp hack/lane-gates.sh hack/paths-lib.sh hack/gate-reuse-lib.sh hack/gate-state-lib.sh hack/paths.rules "$repo/hack/"
-vfile=$(cd "$repo/sub" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go" bash ../hack/lane-gates.sh --start "$nonempty_base" 2>/dev/null)
+sub_lg=(bash ../hack/lane-gates.sh)
+[[ $LANE_GATES_FORM == bash ]] || sub_lg=("${lg[@]}")
+vfile=$(cd "$repo/sub" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go" "${sub_lg[@]}" --start "$nonempty_base" 2>/dev/null)
 waitrun "$vfile" --max 30
 expect "start by a relative path from a subdirectory" 0 '^gate=go .*verdict=pass' '^lane-gates ok'
 # A run that dies with a code that is no verdict (here 127) is a failure with its tail, not that code.
@@ -394,7 +442,7 @@ esac
 EOF2
 chmod +x "$tmp/make-state"
 staterun() { # <env assignments...>: one run with the state stub; sets out and rc
-	out=$(cd "$repo" && env -u KOINON_ENVTEST_ASSETS LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-state" STUB_GATES="" STUB_ASSETS_DIR="$tmp/assets" PATH="$tmp/bin-up:$PATH" "$@" bash "$script" "$nonempty_base" 2>&1)
+	out=$(cd "$repo" && env -u KOINON_ENVTEST_ASSETS LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make-state" STUB_GATES="" STUB_ASSETS_DIR="$tmp/assets" PATH="$tmp/bin-up:$PATH" "$@" "${lg[@]}" "$nonempty_base" 2>&1)
 	rc=$?
 }
 gate_log() { # <gate>: the log path of the gate's line in $out
@@ -462,9 +510,9 @@ total=$((total + 1))
 [[ -e $tmp/assets-called ]] || { echo "FAIL: state: envtest-assets did not run for the escape gate"; fails=$((fails + 1)); }
 
 # Usage errors.
-out=$(cd "$repo" && bash "$script" --nope 2>&1); rc=$?
+out=$(cd "$repo" && "${lg[@]}" --nope 2>&1); rc=$?
 expect "unknown flag" 2 'unknown argument'
-out=$(cd "$repo" && bash "$script" no-such-ref-xyz 2>&1); rc=$?
+out=$(cd "$repo" && "${lg[@]}" no-such-ref-xyz 2>&1); rc=$?
 expect "unknown base" 2 'unknown base'
 
 if [[ $fails -gt 0 ]]; then
