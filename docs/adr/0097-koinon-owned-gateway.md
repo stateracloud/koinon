@@ -1542,7 +1542,7 @@ fallback of the 12.5 patch-line rules does not apply. Decision 12 is done for th
   migration runs. A release from before the drop still writes the table, so the migration sets
   `min_reader_version` to its own version (ADR 0085 decision 8): the pods of such a release stay not Ready on
   the new schema. A later format change that needs a gate designs one again; git history keeps this one.
-- **No `--to-v1`.** 12.5 step 2 keeps a reverse move for a rollback. No component reads v1, so a value moved
+- **No `--to-v1`.** 12.5 step 2 keeps a reverse move for a rollback. No component serves v1, so a value moved
   back could not be served. The flag and its engine are removed. A rollback to a release before slice 3 is
   not supported once a v2 value exists.
 - **The preflight is strict, with a required stop.** `koinon-api migrate` refuses while a v1 MCP credential
