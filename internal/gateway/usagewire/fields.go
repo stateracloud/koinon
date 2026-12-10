@@ -46,9 +46,11 @@ const (
 	// generation ID, x-generation-id), so the ledger can ask the provider later what it billed for a
 	// response cut short (ADR 0056, amendment 2026-10-28).
 	LogFieldResponseID = "koinon.response_id"
-	// LogFieldUpstream is whether the gateway called the provider for this request (a boolean). It tells a
-	// status the provider answered from one the gateway made itself (a bad or revoked key, a model the key
-	// may not use, its own budget): the ledger charges and attributes the first and ignores the second
-	// (ADR 0056, amendment 2026-10-29). A record without the field is one of an older gateway.
+	// LogFieldUpstream (a boolean) tells a status the provider answered from one the gateway made itself (a
+	// bad or revoked key, a model the key may not use, its own budget): the ledger charges and attributes the
+	// first and ignores the second (ADR 0056, amendment 2026-10-29). transportError in internal/modelgateway
+	// sets it false in two cases only: the gateway could not connect to the provider (a dial error), or the
+	// provider answered with a redirect that the gateway does not follow. Any other transport error leaves it
+	// true (ADR 0132, note of 2026-12-10). A record without the field is one of an older gateway.
 	LogFieldUpstream = "koinon.upstream"
 )
