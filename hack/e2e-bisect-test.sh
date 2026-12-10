@@ -229,6 +229,17 @@ check "$(cat "$fx/calls")" "bisect_id=999" "the dispatch carries the bisect id"
 nocheck "$(cat "$fx/calls")" "run watch" "never gh run watch"
 nocheck "$(cat "$fx/calls")" "stories=true" "a quickstart-failure bisect does not ask for the stories"
 
+# A cancelled run is unknown, never the culprit.
+echo '{"status":"completed","conclusion":"cancelled"}' >"$fx/view-222.json"
+rm -f "$fx/dispatched-flag"
+: >"$fx/calls"
+out=$(bis --head HEAD)
+check "$out" "candidate .*: unknown" "a cancelled run is unknown"
+nocheck "$out" "candidate .*: fail" "a cancelled run is not a fail"
+check "$(cat "$fx/calls")" "Outcome unknown" "a cancelled run: the issue says the outcome is unknown"
+nocheck "$(cat "$fx/calls")" "Culprit:" "a cancelled run names no culprit"
+echo '{"status":"completed","conclusion":"failure"}' >"$fx/view-222.json"
+
 # A stories-red bisect: the baseline is the newest nightly whose stories passed (run 40), not the newer
 # push (50) or the newer nightly that was green without the stories (60).
 cat >"$fx/runs2.json" <<JSON

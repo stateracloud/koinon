@@ -176,6 +176,25 @@ var _ = Describe("bisect", func() {
 			Expect(edit[4]).To(Equal("e2e story suite red on main, advisory: fix(chart): the culprit"))
 		})
 
+		It("reads a cancelled run as unknown, never as the culprit", func() {
+			a := ghAnswers()
+			a["gh run view 74 --json status,conclusion"] = `{"status":"completed","conclusion":"cancelled"}`
+			s := newGhScript(a)
+			b, out, _, _ := newBisect(s, env)
+			Expect(b.main([]string{"--head", "HEAD"})).To(Equal(0))
+			Expect(out.String()).To(ContainSubstring("candidate 2222222222aa: pass\ncandidate 4444444444aa: unknown\n"))
+			var edit []string
+			for _, c := range s.calls {
+				if len(c.args) > 1 && c.args[0] == "issue" && c.args[1] == "edit" {
+					edit = c.args
+				}
+			}
+			Expect(edit).To(HaveLen(7))
+			Expect(edit[4]).To(Equal("e2e story suite red on main, advisory (555555555)"))
+			Expect(edit[6]).NotTo(ContainSubstring("Culprit:"))
+			Expect(edit[6]).To(ContainSubstring("Outcome unknown (cancelled, timed out or not found) for: 444444444 ."))
+		})
+
 		It("polls a run until it completes and reads an unfinished one as unknown after the timeout", func() {
 			a := ghAnswers()
 			s := newGhScript(a)

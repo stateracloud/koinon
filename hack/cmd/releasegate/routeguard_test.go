@@ -211,6 +211,19 @@ var _ = Describe("route-guard", func() {
 		Entry("a merge_commit_sha that is an object", `{"merged_at":"x","merge_commit_sha":{"a":1}}`, "route-guard: aaaaaaaaaaaa could not verify the route to main"),
 	)
 
+	It("follows only a merge subject on the first line, not the same words later in the message", func() {
+		a := rgAnswers()
+		a[rgPulls] = `[]`
+		a[rgCommit] = `{"tree":{"sha":"tree1"},"message":"fix: x\n\nMerge pull request #7 from o/b"}`
+		a["gh api repos/o/r/pulls/7"] = `{"merged_at":"2026-12-02T18:32:58Z","merge_commit_sha":"` + rgSHA + `","head":{"sha":"headsha"}}`
+		a["gh api --paginate repos/o/r/pulls/7/files"] = `[{"filename":"hack/x.sh"}]`
+		s := newGhScript(a)
+		r, _, _, _ := newRouteGuard(s, rgEnv)
+		Expect(r.main()).To(Equal(0))
+		title, _ := issueOf(s)
+		Expect(title).To(Equal("route-guard: aaaaaaaaaaaa reached main by a direct push"))
+	})
+
 	// #1676: the bash form wrote "#16751675".
 	It("names the pull request once in the issue", func() {
 		a := rgAnswers()
@@ -261,7 +274,7 @@ var _ = Describe("route-guard", func() {
 		Entry("a later run that is a string", rgRuns, `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}},"x"]}`, false, true),
 		Entry("a later run whose head_commit is a number", rgRuns, `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}},{"id":10,"head_commit":5}]}`, false, true),
 		Entry("a matching run whose id is an object (its jobs cannot be read)", rgRuns, `{"workflow_runs":[{"id":{"a":1},"head_commit":{"tree_id":"tree1"}}]}`, false, true),
-		Entry("a job after the green ones that is a string", rgRuns, queueRun, false, false),
+		Entry("control: a queue run", rgRuns, queueRun, false, false),
 		Entry("pulls that is an object", rgPulls, `{"number":42}`, false, true),
 		Entry("a file after the first that is a number", "gh api --paginate repos/o/r/pulls/42/files", `[{"filename":"hack/x.sh"},5]`, false, true),
 		Entry("control: checks of a .github pull request", rgChecks, `{"check_runs":[{"id":1,"name":"go","status":"completed","conclusion":"success","app":{"id":15368}},{"id":2,"name":"quick checks","status":"completed","conclusion":"success","app":{"id":15368}},{"id":3,"name":"dco","status":"completed","conclusion":"success","app":{"id":15368}},{"id":4,"name":{"a":1},"status":"completed","app":{"id":99}}]}`, true, false),

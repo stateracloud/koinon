@@ -303,6 +303,14 @@ echo '{"tree":{"sha":"tree1"},"message":"Merge pull request #7 from o/b"}' >"$tm
 FAKE_FAIL_PULL=1 run
 has "merge message, pull request unreadable: could not verify" 'could not verify'
 
+# 4f. the merge subject counts only on the first line of the message
+reset
+echo '[]' >"$tmp/pulls.json"
+printf '%s\n' '{"tree":{"sha":"tree1"},"message":"fix: x\n\nMerge pull request #7 from o/b"}' >"$tmp/commit.json"
+echo '{"merged_at":"2026-12-02T18:32:58Z","merge_commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":{"sha":"headsha"}}' >"$tmp/pull.json"
+run
+has "merge subject on a later line: a direct push" 'reached main by a direct push'
+
 # 4e. the pull request is named once (#1676 said "#16751675")
 reset
 run
