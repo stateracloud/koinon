@@ -101,6 +101,8 @@ type Gateway struct {
 	left  leftOutSet // the tools each list left out (#1132)
 	calls *callCap   // the tool calls in flight, per org and in total (issue 1359)
 
+	progress progressRoutes // the upstream calls that forward progress to an agent (#1744)
+
 	mu         sync.Mutex
 	pool       map[poolKey]*upstream
 	refreshing map[poolKey]bool // a list_changed relist is running

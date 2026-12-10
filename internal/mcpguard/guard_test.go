@@ -1709,6 +1709,37 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			Expect(approvals(ctx)).To(BeZero())
 		})
 
+		It("judges a progress notification of a call as the call's result, and keeps the call open until the result (#1744)", func(ctx SpecContext) {
+			gg := mcpguard.NewGatewayGuard(guard, nil)
+			Expect(gg.Load(ctx)).To(Succeed())
+			ref := gateway.AgentRef{Org: slug, Name: agent.ID.String()}
+			progress := func(tool, message string) mcpgateway.Verdict {
+				GinkgoHelper()
+				params := map[string]any{"progressToken": "koinon-x", "progress": 1, "message": message}
+				raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
+				Expect(err).NotTo(HaveOccurred())
+				return gg.Inspect(ctx, mcpgateway.Message{
+					Target: mcpservers.TargetName(slug, "wiki"), Agent: ref, Dir: mcpgateway.FromUpstream,
+					Kind: mcpgateway.KindNotification, Method: "notifications/progress", Tool: tool, Raw: raw,
+				})
+			}
+			r := call(ctx, "wiki", "read_page", map[string]any{"page": "retention-plan"})
+			Expect(passed(r)).To(BeTrue(), reason(r))
+			By("a notification that goes to no call sets no leg")
+			Expect(progress("", secretPage).Refuse).To(BeFalse())
+			Expect(legsOf(ctx)).To(Equal(mcpguard.Legs{}))
+			By("a notification of the call sets the legs of its tool and records its text, and the call stays open")
+			Expect(progress("read_page", "reading: "+secretPage).Refuse).To(BeFalse())
+			Expect(legsOf(ctx)).To(Equal(mcpguard.Legs{PrivateData: true}), "the legs of a read_page result")
+			Expect(openCalls(ctx)).To(Equal(1), "only the result closes the call")
+			Expect(result(ctx, "wiki", "read_page", "the page is empty").GetPass()).NotTo(BeNil())
+			Expect(openCalls(ctx)).To(BeZero())
+			By("the text of the notification is caught later, though the result did not carry it")
+			r = call(ctx, "tracker", "post_message", map[string]any{"text": "fyi: " + secretPage[40:300]})
+			Expect(reason(r)).To(HavePrefix("approval requested: id="))
+			Expect(riskOf(ctx)).To(ContainSubstring(`"match"`))
+		})
+
 		It("decides a second call while the first is in flight with both legs, and the result clears it", func(ctx SpecContext) {
 			Expect(passed(call(ctx, "wiki", "read_page", map[string]any{"page": "a"}))).To(BeTrue())
 			r := call(ctx, "wiki", "read_page", map[string]any{"page": "b"})

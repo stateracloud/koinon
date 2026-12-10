@@ -41,7 +41,12 @@ func (g *Gateway) snapOf(ctx context.Context) *snapshot {
 // Handler serves agents: the MCP endpoint, Streamable HTTP in the SDK's stateless mode. An agent
 // authenticates with its gateway key as a bearer token. Mount it at /mcp.
 //
-// The write of each reply is bounded by Options.ReplyWriteTimeout, from its first byte, and a tools/call
+// A tools/call whose _meta carries a progressToken gets a text/event-stream reply with the progress of its
+// upstream call (#1744); every other request gets one JSON reply. The SDK sets the reply type per handler, not
+// per request, so the gateway has one handler of each type and peeks at the body to choose.
+//
+// The write of each reply is bounded by Options.ReplyWriteTimeout: a JSON reply from its first byte to its last,
+// a streamed reply for each write, and in total by both stages of the call and one write bound. A tools/call
 // keeps its slot of the call caps until its reply is written or that bound cuts the connection.
 //
 // The SDK's DNS rebinding check is off (DisableLocalhostProtection). That check refuses a request
@@ -52,13 +57,20 @@ func (g *Gateway) snapOf(ctx context.Context) *snapshot {
 // Docker Desktop's host.docker.internal (the harness suite on macOS, #1720), or a proxy in the pod if
 // an operator adds one.
 func (g *Gateway) Handler() http.Handler {
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+	server := func(r *http.Request) *mcp.Server {
 		agent, _ := r.Context().Value(agentKey{}).(gateway.AgentRef)
 		return g.serverFor(agent)
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
+	}
+	opts := mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true}
+	jsonHandler := mcp.NewStreamableHTTPHandler(server, &opts)
+	streamOpts := opts
+	streamOpts.JSONResponse = false
+	streamHandler := mcp.NewStreamableHTTPHandler(server, &streamOpts)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rw *replyWriter
 		if g.o.ReplyWriteTimeout > 0 {
-			w = newReplyWriter(w, g.o.ReplyWriteTimeout, g.o.Metrics, g.o.Logger)
+			rw = newReplyWriter(w, g.o.ReplyWriteTimeout, g.o.Metrics, g.o.Logger)
+			w = rw
 		}
 		g.mu.Lock()
 		draining := g.drain
@@ -108,6 +120,18 @@ func (g *Gateway) Handler() http.Handler {
 		hold := &replyHold{}
 		defer hold.end()
 		rctx = context.WithValue(rctx, replyHoldKey{}, hold)
+		mcpHandler := jsonHandler
+		if token, ok := peekProgress(r); ok {
+			mcpHandler = streamHandler
+			var cancel context.CancelFunc
+			rctx, cancel = context.WithCancel(rctx)
+			defer cancel()
+			rctx = context.WithValue(rctx, progressKey{}, progressRequest{token: token, req: rctx})
+			if rw != nil {
+				// A cut ends the request, so the SDK stops waiting for the call and ends it.
+				rw.stream(2*g.o.CallTimeout+g.o.ReplyWriteTimeout, cancel)
+			}
+		}
 		mcpHandler.ServeHTTP(w, r.WithContext(rctx))
 	})
 }
@@ -173,6 +197,21 @@ func (g *Gateway) serverFor(agent gateway.AgentRef) *mcp.Server {
 						releaseAfterReply(ctx, slot)
 					}
 				}()
+				// A call with a progress token has an event stream (Handler). Its progress is written before its
+				// reply: the sink's queue is written when the call returns, before the SDK writes the reply.
+				if pr, ok := ctx.Value(progressKey{}).(progressRequest); ok {
+					if ss, ok := req.GetSession().(*mcp.ServerSession); ok {
+						// The SDK does not end a handler when its request ends. A streamed reply that the agent
+						// left, or that the write bound cut, ends the call here, and the call frees its slot.
+						var cancel context.CancelFunc
+						ctx, cancel = context.WithCancel(ctx)
+						defer cancel()
+						defer context.AfterFunc(pr.req, cancel)()
+						sink := newProgressSink(ctx, ss, pr.token, agent.Org, g.o.Scrub, g.o.Metrics)
+						defer sink.close()
+						ctx = context.WithValue(ctx, progressSinkKey{}, sink)
+					}
+				}
 				return g.o.Scrub.Result(agent.Org, g.callTool(ctx, agent, r.Params, &slot)), nil
 			case "prompts/list":
 				return g.listPrompts(ctx, agent), nil
@@ -424,7 +463,15 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	u, err := g.session(cctx, t, agent)
 	var res *mcp.CallToolResult
 	if err == nil {
-		res, err = u.session.CallTool(cctx, &mcp.CallToolParams{Name: tool, Arguments: p.Arguments})
+		// The agent's _meta does not go upstream: it is not checked by the guard, and it can carry Koinon's own
+		// IDs. A call that asked for progress sends the gateway's own token, mapped back to the agent's (#1744).
+		params := &mcp.CallToolParams{Name: tool, Arguments: p.Arguments}
+		if sink := progressSinkOf(ctx); sink != nil {
+			token, remove := g.progress.add(u.gt.conn.Load(), sink, tool)
+			params.SetProgressToken(token)
+			defer remove()
+		}
+		res, err = u.session.CallTool(cctx, params)
 		u.release()
 		if err == nil {
 			// The result is scrubbed with the values of the org as it enters (#1174).

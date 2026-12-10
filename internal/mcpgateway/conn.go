@@ -30,6 +30,8 @@ type guardTransport struct {
 	log     *slog.Logger
 	metrics *Metrics
 	agent   gateway.AgentRef
+	// progress gets the progress notifications the guard lets through (#1744). Nil drops them.
+	progress *progressRoutes
 
 	conn atomic.Pointer[guardConn] // the connection Connect made, for the liveness check
 }
@@ -48,9 +50,10 @@ func (t *guardTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 	}
 	c := &guardConn{
 		inner: inner, guard: t.guard, target: t.target, org: t.org, cred: t.cred, agent: t.agent,
-		timeout: t.timeout, log: t.log, metrics: t.metrics,
+		timeout: t.timeout, log: t.log, metrics: t.metrics, progress: t.progress,
 		in: make(chan readResult, 16), done: make(chan struct{}), pending: map[string]pendingCall{}, owed: map[string]*owedEntry{},
-		workers: make(chan struct{}, maxInboundWorkers), notes: make(chan jsonrpc.Message, maxQueuedNotes),
+		notesWake: make(chan struct{}),
+		workers:   make(chan struct{}, maxInboundWorkers), notes: make(chan jsonrpc.Message, maxQueuedNotes),
 	}
 	t.conn.Store(c)
 	// The connect context may end when Connect returns; the pump lives as long as the connection.
@@ -68,15 +71,16 @@ type readResult struct {
 // guardConn is the guarded connection. A goroutine reads the inner connection, so refusals can
 // answer a call without a read from the inner connection.
 type guardConn struct {
-	inner   mcp.Connection
-	guard   Guard
-	target  string
-	org     string
-	cred    string
-	timeout time.Duration
-	log     *slog.Logger
-	metrics *Metrics
-	agent   gateway.AgentRef
+	inner    mcp.Connection
+	guard    Guard
+	target   string
+	org      string
+	cred     string
+	timeout  time.Duration
+	log      *slog.Logger
+	metrics  *Metrics
+	agent    gateway.AgentRef
+	progress *progressRoutes
 
 	life context.Context //nolint:containedctx // the lifetime of the connection, not of a call
 	stop context.CancelFunc
@@ -93,6 +97,14 @@ type guardConn struct {
 	mu      sync.Mutex
 	pending map[string]pendingCall // request ID -> the call the gateway sent
 	owed    map[string]*owedEntry  // server requests the SDK has not yet answered
+
+	// A response does not overtake a notification that the target sent before it: a progress notification of a
+	// call must reach the SDK before the call's result (#1744). notesIn counts the notifications the pump read
+	// (only the pump writes it); notesOut those the note loop is done with.
+	notesIn   uint64
+	nmu       sync.Mutex
+	notesOut  uint64
+	notesWake chan struct{} // closed and replaced at each notesOut step
 }
 
 // owedEntry is one server request the SDK has not yet answered. Its timer and its reply hold the
@@ -312,12 +324,13 @@ func (c *guardConn) pump() {
 			c.enqueueNote(msg)
 			continue
 		}
+		notesBefore := c.notesIn
 		select {
 		case c.workers <- struct{}{}:
 			c.wg.Add(1)
 			go func() {
 				defer func() { <-c.workers; c.wg.Done() }()
-				c.handle(msg)
+				c.handle(msg, notesBefore)
 			}()
 		default:
 			if err := c.overloaded(msg); err != nil {
@@ -339,6 +352,7 @@ func (c *guardConn) pump() {
 func (c *guardConn) enqueueNote(msg jsonrpc.Message) {
 	select {
 	case c.notes <- msg:
+		c.notesIn++
 	default:
 		c.metrics.noteDropped()
 		if c.log != nil {
@@ -347,13 +361,48 @@ func (c *guardConn) enqueueNote(msg jsonrpc.Message) {
 	}
 }
 
-// handle runs the guard on a response or a server request and passes the result on.
-func (c *guardConn) handle(msg jsonrpc.Message) {
+// handle runs the guard on a response or a server request and passes the result on. A response first waits until
+// the note loop is done with the notesBefore notifications read before it, so the guard judges the messages of a
+// call in the order of the wire: a progress notification before the result that closes the call (#1744). The wait
+// and the guard share the one bound of the response's context, and the wait ends when the connection does.
+func (c *guardConn) handle(msg jsonrpc.Message, notesBefore uint64) {
 	ctx, cancel, p := c.contextFor(msg)
 	defer cancel()
+	if _, isResp := msg.(*jsonrpc.Response); isResp {
+		c.waitNotes(ctx, notesBefore)
+	}
 	if out, ok := c.inbound(ctx, msg, p); ok {
 		c.deliver(readResult{msg: out})
 	}
+}
+
+// waitNotes waits until the note loop is done with n notifications, or ctx ends.
+func (c *guardConn) waitNotes(ctx context.Context, n uint64) {
+	for {
+		c.nmu.Lock()
+		if c.notesOut >= n {
+			c.nmu.Unlock()
+			return
+		}
+		wake := c.notesWake
+		c.nmu.Unlock()
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return
+		case <-c.done:
+			return
+		}
+	}
+}
+
+// noteDone records that the note loop is done with one more notification.
+func (c *guardConn) noteDone() {
+	c.nmu.Lock()
+	c.notesOut++
+	close(c.notesWake)
+	c.notesWake = make(chan struct{})
+	c.nmu.Unlock()
 }
 
 // contextFor returns the context a message is judged under: the call's own context for a response,
@@ -402,6 +451,7 @@ func (c *guardConn) noteLoop() {
 				c.deliver(readResult{msg: out})
 			}
 			cancel()
+			c.noteDone()
 		case <-c.done:
 			return
 		}
@@ -413,6 +463,12 @@ func (c *guardConn) inbound(ctx context.Context, msg jsonrpc.Message, p pendingC
 	switch m := msg.(type) {
 	case *jsonrpc.Request:
 		if !m.ID.IsValid() {
+			if m.Method == "notifications/progress" {
+				// The gateway forwards progress itself, to the agent call whose token it carries; the SDK client
+				// has no use for it.
+				c.progressNote(ctx, m)
+				return nil, false
+			}
 			v := c.guard.Inspect(ctx, c.message(FromUpstream, KindNotification, m.Method, m))
 			if v.Refuse || !slices.Contains(UpstreamPushes, m.Method) {
 				return nil, false
@@ -444,6 +500,34 @@ func (c *guardConn) inbound(ctx context.Context, msg jsonrpc.Message, p pendingC
 		return m, true
 	}
 	return msg, true
+}
+
+// progressNote hands one progress notification to the agent call whose token it carries (#1744). The guard
+// judges every one; it gets the tool of the call only for a notification that goes to the agent, so it sets
+// the call's legs for those only. A notification with no call, or over its call's rate, goes nowhere; route or
+// admit counted it. One that the guard refuses goes nowhere either, and is counted here.
+func (c *guardConn) progressNote(ctx context.Context, m *jsonrpc.Request) {
+	gm := c.message(FromUpstream, KindNotification, m.Method, m)
+	var (
+		r  progressRoute
+		n  *mcp.ProgressNotificationParams
+		ok bool
+	)
+	if c.progress != nil {
+		r, n, ok = c.progress.route(c, m.Params, c.metrics)
+	}
+	if ok && r.sink.admit() {
+		gm.Tool = r.tool
+	}
+	v := c.guard.Inspect(ctx, gm)
+	if gm.Tool == "" {
+		return
+	}
+	if v.Refuse {
+		c.metrics.progressDropped(progressDropGuard)
+		return
+	}
+	r.sink.offer(n)
 }
 
 // serverRequest handles a request the target sent. The gateway advertised no sampling and no
