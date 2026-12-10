@@ -107,6 +107,28 @@ var GatewayMCPServerColumns = []string{
 // the sealed secret_envelope, the secret's name or the connection's config.
 var GatewayConnectionColumns = []string{"org_id", "id", "removed_at", "secret_fingerprint"}
 
+// GatewaySignInRefreshColumns are the columns of mcp_sign_ins the gateway may UPDATE: the refresh columns of ADR
+// 0096 A1.4 (the token envelopes, the expiry, the granted scopes, the status, the last refresh, the last error, the
+// refresh version and the refresh lease). It never writes the owner, the server, the issuer, the resource or the
+// signer. A trigger limits the status it may set (mcp_sign_ins_status_guard, migration 00135).
+var GatewaySignInRefreshColumns = []string{
+	"access_token", "refresh_token", "expires_at", "scopes", "status", "refreshed_at", "last_error",
+	"refresh_version", "lease_holder", "lease_until",
+}
+
+// GatewaySignInFlowColumns are the columns of mcp_sign_in_flows the gateway may read: the inputs of the token
+// request (ADR 0096 A1.4, A6.2), never the PKCE verifier, the state or the person.
+var GatewaySignInFlowColumns = []string{
+	"org_id", "id", "mcp_server_id", "issuer", "resource", "redirect_uri", "scopes", "expires_at",
+}
+
+// GatewayOAuthClientUpdateColumns are the columns of mcp_oauth_clients the gateway may UPDATE, on the rows it
+// registered by DCR (a trigger refuses the others). It never changes the issuer or the source of a row.
+var GatewayOAuthClientUpdateColumns = []string{
+	"client_id", "token_endpoint_auth_method", "client_secret", "client_secret_expires_at",
+	"registration_access_token", "registration_client_uri",
+}
+
 // gatewayGrants are the privileges of GatewayRole. Each line names why the gateway needs it.
 var gatewayGrants = []string{
 	// The guard identifies the server and reads the code-host connection's scope (mcpguard,
@@ -127,6 +149,17 @@ var gatewayGrants = []string{
 	`GRANT SELECT ON gateway_recipient_keys, install_identity, kek_bound_only TO ` + GatewayRole,
 	`GRANT SELECT, INSERT ON gateway_recipient_key_loads TO ` + GatewayRole,
 	`GRANT UPDATE (loaded_at) ON gateway_recipient_key_loads TO ` + GatewayRole,
+	// MCP sign-ins (ADR 0096 A1.4): the gateway reads a sign-in for the upstream call and refreshes it. It stores a
+	// redeemed sign-in only through the store function, which takes the org, the owner and the server from the
+	// pending flow. It has no INSERT and no DELETE on the sign-ins.
+	`GRANT SELECT ON mcp_sign_ins TO ` + GatewayRole,
+	`GRANT UPDATE (` + strings.Join(GatewaySignInRefreshColumns, ", ") + `) ON mcp_sign_ins TO ` + GatewayRole,
+	`GRANT EXECUTE ON FUNCTION mcp_sign_in_store(uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[]) TO ` + GatewayRole,
+	// The inputs of the token request from the pending flow, not its PKCE verifier (A6.2).
+	`GRANT SELECT (` + strings.Join(GatewaySignInFlowColumns, ", ") + `) ON mcp_sign_in_flows TO ` + GatewayRole,
+	// The client identity of an issuer, and the registrations the gateway makes by DCR (A6.3).
+	`GRANT SELECT, INSERT ON mcp_oauth_clients TO ` + GatewayRole,
+	`GRANT UPDATE (` + strings.Join(GatewayOAuthClientUpdateColumns, ", ") + `) ON mcp_oauth_clients TO ` + GatewayRole,
 }
 
 // GatewayKeyAdminRole is the NOLOGIN group role of the gateway key-admin Job's login (ADR 0097 12.3,
@@ -135,8 +168,9 @@ var gatewayGrants = []string{
 const GatewayKeyAdminRole = "koinon_gateway_key_admin"
 
 // GatewayResealRole is the NOLOGIN group role of the re-seal Job's login (ADR 0097 12.4). Its grant is
-// the one the compare-and-swap needs: SELECT on org_id, id and credential and UPDATE of credential on
-// mcp_servers, and the public rows to find the active key. Nothing else.
+// the one the compare-and-swap needs: SELECT on org_id, id and the sealed columns and UPDATE of the sealed
+// columns of mcp_servers, mcp_sign_ins and mcp_oauth_clients, and the public rows to find the active key.
+// Nothing else.
 const GatewayResealRole = "koinon_gateway_reseal"
 
 var gatewayKeyAdminGrants = []string{
@@ -152,11 +186,18 @@ var gatewayResealGrants = []string{
 	`GRANT SELECT ON gateway_recipient_keys, install_identity, kek_bound_only TO ` + GatewayResealRole,
 	`GRANT SELECT (org_id, id, credential) ON mcp_servers TO ` + GatewayResealRole,
 	`GRANT UPDATE (credential) ON mcp_servers TO ` + GatewayResealRole,
+	// The sealed columns of the MCP sign-ins and of the OAuth clients (ADR 0096 A1.4, A1.7).
+	`GRANT SELECT (org_id, id, access_token, refresh_token) ON mcp_sign_ins TO ` + GatewayResealRole,
+	`GRANT UPDATE (access_token, refresh_token) ON mcp_sign_ins TO ` + GatewayResealRole,
+	`GRANT SELECT (org_id, id, client_secret, registration_access_token) ON mcp_oauth_clients TO ` + GatewayResealRole,
+	`GRANT UPDATE (client_secret, registration_access_token) ON mcp_oauth_clients TO ` + GatewayResealRole,
 }
 
 // GrantGatewayKeyRoles gives GatewayKeyAdminRole and GatewayResealRole their privileges and returns the
-// roles it granted. A role that does not exist is skipped (the chart creates them only with the
-// gateway key switch), so the next migrate or --grants-only run grants it once it does.
+// roles it granted. A role that does not exist is skipped (the chart creates them only with the gateway key
+// switch), so the next migrate or --grants-only run grants it once it does. When the shared application role
+// (AppRole) exists, it also narrows that role again on the gateway key tables and on the MCP sign-in tables
+// (grantAppMCPSignIns).
 func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 	var granted []string
 	// The shared application role keeps SELECT only. Default privileges may have given it more after the
@@ -174,6 +215,9 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 			if _, err := db.ExecContext(ctx, stmt); err != nil {
 				return granted, err
 			}
+		}
+		if err := grantAppMCPSignIns(ctx, db); err != nil {
+			return granted, err
 		}
 	}
 	for _, r := range []struct {
@@ -196,6 +240,124 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 	}
 	return granted, nil
 }
+
+// AppSignInColumns are the columns of mcp_sign_ins the shared application role (koinon-api) may read: every
+// column but the two token envelopes (ADR 0096 A1.4). It updates only the status, to `revoked` (a trigger
+// limits the value), and deletes a row. It never inserts a sign-in.
+var AppSignInColumns = []string{
+	"org_id", "id", "owner_kind", "owner_id", "mcp_server_id", "issuer", "resource", "signed_in_by", "signed_in_at",
+	"expires_at", "scopes", "status", "refreshed_at", "last_error", "refresh_version", "lease_holder", "lease_until",
+	"created_at", "updated_at",
+}
+
+// AppSignInFlowUpdateColumns are the columns of a pending flow the shared application role may UPDATE: the
+// key commands rewrap the verifier, and keys forget expires the flow of a lost verifier. It never changes the
+// org, the server, the issuer or the resource of a flow, which the gateway uses for the token request.
+var AppSignInFlowUpdateColumns = []string{"code_verifier", "expires_at"}
+
+// AppOAuthClientColumns are the columns of mcp_oauth_clients the shared application role may read: never the
+// client secret or the registration access token.
+var AppOAuthClientColumns = []string{
+	"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "client_secret_expires_at",
+	"registration_client_uri", "created_by", "created_at", "updated_at",
+}
+
+// AppOAuthClientInsertColumns and AppOAuthClientUpdateColumns are what koinon-api writes of an admin-entered
+// client (a trigger refuses its write to a DCR row). The secret is sealed to the gateway key.
+var (
+	AppOAuthClientInsertColumns = []string{
+		"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "client_secret",
+		"client_secret_expires_at", "created_by",
+	}
+	AppOAuthClientUpdateColumns = []string{"client_id", "token_endpoint_auth_method", "client_secret", "client_secret_expires_at"}
+)
+
+// appColumnGrant is one privilege of the shared application role on one table. all grants it on the whole
+// table; otherwise cols are the only columns that may have it.
+type appColumnGrant struct {
+	table, priv string
+	all         bool
+	cols        []string
+}
+
+var appMCPSignInGrants = []appColumnGrant{
+	{table: "mcp_sign_ins", priv: "SELECT", cols: AppSignInColumns},
+	{table: "mcp_sign_ins", priv: "INSERT"},
+	{table: "mcp_sign_ins", priv: "UPDATE", cols: []string{"status"}},
+	{table: "mcp_sign_ins", priv: "DELETE", all: true},
+	{table: "mcp_sign_in_flows", priv: "SELECT", all: true},
+	{table: "mcp_sign_in_flows", priv: "INSERT", all: true},
+	{table: "mcp_sign_in_flows", priv: "UPDATE", cols: AppSignInFlowUpdateColumns},
+	{table: "mcp_sign_in_flows", priv: "DELETE", all: true},
+	{table: "mcp_oauth_clients", priv: "SELECT", cols: AppOAuthClientColumns},
+	{table: "mcp_oauth_clients", priv: "INSERT", cols: AppOAuthClientInsertColumns},
+	{table: "mcp_oauth_clients", priv: "UPDATE", cols: AppOAuthClientUpdateColumns},
+	{table: "mcp_oauth_clients", priv: "DELETE", all: true},
+}
+
+// grantAppMCPSignIns gives the shared application role its privileges on the MCP sign-in tables (ADR 0096
+// A1.4). It is the only place that sets them: migration 00135 grants that role nothing. Default privileges give
+// the role DML on every new table, so this narrows each privilege to its columns again on every migrate. A
+// whole-table grant is revoked only when it is there: a revoke also removes the column grants, and a running
+// koinon-api must not lose them on every migrate. A column added later gets no privilege until it is named here.
+func grantAppMCPSignIns(ctx context.Context, db Execer) error {
+	stmts := []string{
+		`REVOKE TRUNCATE, REFERENCES, TRIGGER ON mcp_sign_ins, mcp_sign_in_flows, mcp_oauth_clients FROM ` + AppRole,
+		`REVOKE EXECUTE ON FUNCTION mcp_sign_in_store(uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[]) FROM ` + AppRole,
+	}
+	for _, stmt := range stmts {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	for _, g := range appMCPSignInGrants {
+		if g.all {
+			if _, err := db.ExecContext(ctx, `GRANT `+g.priv+` ON `+g.table+` TO `+AppRole); err != nil {
+				return err
+			}
+			continue
+		}
+		var wide bool
+		if err := db.QueryRowContext(ctx, `SELECT has_table_privilege($1, $2, $3)`, AppRole, g.table, g.priv).Scan(&wide); err != nil {
+			return err
+		}
+		if wide {
+			if _, err := db.ExecContext(ctx, `REVOKE `+g.priv+` ON `+g.table+` FROM `+AppRole); err != nil {
+				return err
+			}
+		}
+		var list string
+		if err := db.QueryRowContext(ctx, `SELECT coalesce(string_agg(column_name::text, ',' ORDER BY ordinal_position), '')
+			FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1`, g.table).Scan(&list); err != nil {
+			return err
+		}
+		allowed := map[string]bool{}
+		for _, c := range g.cols {
+			allowed[c] = true
+		}
+		var others []string
+		for c := range strings.SplitSeq(list, ",") {
+			if c != "" && !allowed[c] {
+				others = append(others, c)
+			}
+		}
+		if len(others) > 0 {
+			if _, err := db.ExecContext(ctx, `REVOKE `+g.priv+` (`+strings.Join(others, ", ")+`) ON `+g.table+` FROM `+AppRole); err != nil {
+				return err
+			}
+		}
+		if len(g.cols) > 0 {
+			if _, err := db.ExecContext(ctx, `GRANT `+g.priv+` (`+strings.Join(g.cols, ", ")+`) ON `+g.table+` TO `+AppRole); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AppRole is the shared application role of koinon-api, koinon-reconciler and koinon-agentd (the chart's CNPG
+// bootstrap creates it, ADR 0003). It holds DML on new tables by default privileges.
+const AppRole = "koinon_app"
 
 // GrantGateway gives GatewayRole its privileges and reports whether it did: false when the role does
 // not exist yet. Like GrantInstallAuditWriter it runs as the table owner after the goose migrations on

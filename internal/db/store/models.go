@@ -1356,10 +1356,11 @@ func AllRunOriginValues() []RunOrigin {
 type RunParkReason string
 
 const (
-	RunParkReasonApproval      RunParkReason = "approval"
-	RunParkReasonBudget        RunParkReason = "budget"
-	RunParkReasonA2a           RunParkReason = "a2a"
-	RunParkReasonInputRequired RunParkReason = "input_required"
+	RunParkReasonApproval              RunParkReason = "approval"
+	RunParkReasonBudget                RunParkReason = "budget"
+	RunParkReasonA2a                   RunParkReason = "a2a"
+	RunParkReasonInputRequired         RunParkReason = "input_required"
+	RunParkReasonAuthorizationRequired RunParkReason = "authorization_required"
 )
 
 func (e *RunParkReason) Scan(src interface{}) error {
@@ -1403,6 +1404,7 @@ func AllRunParkReasonValues() []RunParkReason {
 		RunParkReasonBudget,
 		RunParkReasonA2a,
 		RunParkReasonInputRequired,
+		RunParkReasonAuthorizationRequired,
 	}
 }
 
@@ -2475,6 +2477,22 @@ type McpCallLog struct {
 	RecipientKeyID string
 }
 
+type McpOauthClient struct {
+	OrgID                   pgtype.UUID
+	ID                      pgtype.UUID
+	Issuer                  string
+	Source                  string
+	ClientID                string
+	TokenEndpointAuthMethod string
+	ClientSecret            []byte
+	ClientSecretExpiresAt   pgtype.Timestamptz
+	RegistrationAccessToken []byte
+	RegistrationClientUri   pgtype.Text
+	CreatedBy               pgtype.UUID
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+}
+
 type McpServer struct {
 	OrgID                   pgtype.UUID
 	ID                      pgtype.UUID
@@ -2512,6 +2530,47 @@ type McpServer struct {
 	InsecureSkipVerify      bool
 	ShowUnreviewedTools     bool
 	UnreviewedToolsCappedAt pgtype.Timestamptz
+}
+
+type McpSignIn struct {
+	OrgID          pgtype.UUID
+	ID             pgtype.UUID
+	OwnerKind      string
+	OwnerID        pgtype.UUID
+	McpServerID    pgtype.UUID
+	Issuer         string
+	Resource       string
+	SignedInBy     pgtype.UUID
+	SignedInAt     pgtype.Timestamptz
+	AccessToken    []byte
+	RefreshToken   []byte
+	ExpiresAt      pgtype.Timestamptz
+	Scopes         []string
+	Status         string
+	RefreshedAt    pgtype.Timestamptz
+	LastError      pgtype.Text
+	RefreshVersion int64
+	LeaseHolder    pgtype.Text
+	LeaseUntil     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type McpSignInFlow struct {
+	OrgID        pgtype.UUID
+	ID           pgtype.UUID
+	State        string
+	StartedBy    pgtype.UUID
+	OwnerKind    string
+	OwnerID      pgtype.UUID
+	McpServerID  pgtype.UUID
+	Issuer       string
+	Resource     string
+	RedirectUri  string
+	Scopes       []string
+	CodeVerifier []byte
+	CreatedAt    pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
 }
 
 type McpTool struct {

@@ -99,6 +99,8 @@ const (
 	ParkReason_PARK_REASON_BUDGET         ParkReason = 2
 	ParkReason_PARK_REASON_A2A            ParkReason = 3
 	ParkReason_PARK_REASON_INPUT_REQUIRED ParkReason = 4
+	// The run needs an MCP sign-in that is missing or no longer works (ADR 0096). A person signs in again.
+	ParkReason_PARK_REASON_AUTHORIZATION_REQUIRED ParkReason = 5
 )
 
 // Enum value maps for ParkReason.
@@ -109,13 +111,15 @@ var (
 		2: "PARK_REASON_BUDGET",
 		3: "PARK_REASON_A2A",
 		4: "PARK_REASON_INPUT_REQUIRED",
+		5: "PARK_REASON_AUTHORIZATION_REQUIRED",
 	}
 	ParkReason_value = map[string]int32{
-		"PARK_REASON_UNSPECIFIED":    0,
-		"PARK_REASON_APPROVAL":       1,
-		"PARK_REASON_BUDGET":         2,
-		"PARK_REASON_A2A":            3,
-		"PARK_REASON_INPUT_REQUIRED": 4,
+		"PARK_REASON_UNSPECIFIED":            0,
+		"PARK_REASON_APPROVAL":               1,
+		"PARK_REASON_BUDGET":                 2,
+		"PARK_REASON_A2A":                    3,
+		"PARK_REASON_INPUT_REQUIRED":         4,
+		"PARK_REASON_AUTHORIZATION_REQUIRED": 5,
 	}
 )
 
@@ -1276,14 +1280,15 @@ const file_koinon_run_v1alpha1_run_proto_rawDesc = "" +
 	"\x10RUN_STATE_PARKED\x10\x04\x12\x17\n" +
 	"\x13RUN_STATE_SUCCEEDED\x10\x05\x12\x14\n" +
 	"\x10RUN_STATE_FAILED\x10\x06\x12\x16\n" +
-	"\x12RUN_STATE_CANCELED\x10\a*\x90\x01\n" +
+	"\x12RUN_STATE_CANCELED\x10\a*\xb8\x01\n" +
 	"\n" +
 	"ParkReason\x12\x1b\n" +
 	"\x17PARK_REASON_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PARK_REASON_APPROVAL\x10\x01\x12\x16\n" +
 	"\x12PARK_REASON_BUDGET\x10\x02\x12\x13\n" +
 	"\x0fPARK_REASON_A2A\x10\x03\x12\x1e\n" +
-	"\x1aPARK_REASON_INPUT_REQUIRED\x10\x04*\x97\x02\n" +
+	"\x1aPARK_REASON_INPUT_REQUIRED\x10\x04\x12&\n" +
+	"\"PARK_REASON_AUTHORIZATION_REQUIRED\x10\x05*\x97\x02\n" +
 	"\fFailureClass\x12\x1d\n" +
 	"\x19FAILURE_CLASS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17FAILURE_CLASS_TRANSIENT\x10\x01\x12\x1b\n" +

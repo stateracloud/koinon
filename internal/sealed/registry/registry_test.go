@@ -83,11 +83,12 @@ func TestRegistryIsAValidSet(t *testing.T) {
 	g := NewWithT(t)
 	g.Expect(func() { registry.Set() }).NotTo(Panic())
 	g.Expect(registry.Set().Columns()).To(HaveLen(len(registry.Columns())))
-	g.Expect(registry.Columns()).To(HaveLen(10))
+	g.Expect(registry.Columns()).To(HaveLen(15))
 }
 
 // A credential of an org is scrubbed from the org's traces: every org-owned column has Secrets, except
-// saved work, which is files (ADR 0074 decision 6). The platform's column belongs to no org.
+// saved work, which is files (ADR 0074 decision 6), and the columns sealed to the gateway key, which the
+// gateway scrubs (ADR 0096 A5.6). The platform's column belongs to no org.
 func TestEveryOrgColumnExceptSavedWorkHasSecrets(t *testing.T) {
 	g := NewWithT(t)
 	for _, c := range registry.Columns() {
@@ -96,6 +97,8 @@ func TestEveryOrgColumnExceptSavedWorkHasSecrets(t *testing.T) {
 			g.Expect(c.Secrets).To(BeNil(), "%s is the platform's: no org trace holds it", c)
 		case c.Table == "saved_work":
 			g.Expect(c.Secrets).To(BeNil(), "saved work is files, not a credential")
+		case c.GatewayOnly:
+			g.Expect(c.Secrets).To(BeNil(), "%s is sealed to the gateway key: the gateway scrubs it, this router cannot open it", c)
 		default:
 			g.Expect(c.Secrets).NotTo(BeNil(), "%s is an org's credential: the trace router must scrub it", c)
 		}

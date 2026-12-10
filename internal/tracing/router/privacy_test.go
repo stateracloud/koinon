@@ -356,16 +356,22 @@ var _ = Describe("Hostile or repeated input", func() {
 })
 
 var _ = Describe("The secret columns", func() {
-	It("are the registry's org columns that declare their secrets: saved work and the platform's destination are left out", func() {
+	It("are the registry's org columns that declare their secrets: saved work, the platform's destination and the columns sealed to the gateway key are left out", func() {
 		have := map[[2]string]bool{}
 		for _, c := range router.SecretColumnNames() {
 			have[c] = true
 		}
-		// Saved work is files, not credentials; the platform destination has no org. The registry test of
+		// Saved work is files, not credentials; the platform destination has no org; a column sealed to the gateway
+		// key opens only in the gateway, which scrubs it (ADR 0096 A5.6). The registry test of
 		// internal/sealed/registry fails for any other org column without Secrets.
 		except := map[[2]string]bool{
 			{"saved_work", "envelope"}:                             true,
 			{tracedest.PlatformTable, tracedest.CredentialsColumn}: true,
+		}
+		for _, c := range registry.Columns() {
+			if c.GatewayOnly {
+				except[[2]string{c.Table, c.Column}] = true
+			}
 		}
 		for _, c := range registry.Columns() {
 			k := [2]string{c.Table, c.Column}

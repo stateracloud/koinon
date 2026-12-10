@@ -33,6 +33,8 @@ var (
 		LostName: func(row, agent string) string { return agent + "/" + row },
 	}
 	platform = sealed.Column{Table: "sealed_platform", Column: "envelope", Platform: true, Lost: sealed.Lost{Mark: "lost_at = now()", Summary: "platform"}}
+	// gatewayOnly names a table that does not exist: a verb that read it would fail.
+	gatewayOnly = sealed.Column{Table: "sealed_gateway_only", Column: "envelope", GatewayOnly: true}
 )
 
 func env(kek string) string { return fmt.Sprintf(`{"fmt":1,"kek_id":%q}`, kek) }
@@ -94,6 +96,17 @@ var _ = Describe("NewSet", func() {
 		_, err := sealed.NewSet(bad)
 		Expect(err).To(MatchError(ContainSubstring("platform column")))
 	})
+	It("refuses a GatewayOnly column with a Lost rule, Secrets or Platform", func() {
+		for _, bad := range []sealed.Column{
+			{Table: "gw_items", Column: "envelope", GatewayOnly: true, Lost: sealed.Lost{Mark: "lost_at = now()", Summary: "gw"}},
+			{Table: "gw_items", Column: "envelope", GatewayOnly: true, Secrets: sealed.WholeSecret},
+			{Table: "gw_items", Column: "envelope", GatewayOnly: true, Platform: true},
+		} {
+			_, err := sealed.NewSet(bad)
+			Expect(err).To(MatchError(ContainSubstring("GatewayOnly")))
+		}
+		Expect(sealed.NewSet(gatewayOnly)).NotTo(BeNil(), "it needs no Lost rule")
+	})
 	It("keeps its own copy of the list", func() {
 		in := []sealed.Column{items, others}
 		s := newSet(in...)
@@ -133,6 +146,30 @@ var _ = Describe("Usage and Any", func() {
 		_, err := pool.Exec(ctx, `INSERT INTO sealed_platform (envelope) VALUES ($1)`, env("kek-a"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.Any(ctx, pool)).To(BeTrue(), "the platform column counts")
+	})
+})
+
+// A GatewayOnly column holds no KEK value, and koinon-api, which runs the verbs, cannot read it (ADR 0096 A1.4).
+var _ = Describe("a GatewayOnly column", func() {
+	It("is listed but read by no verb", func(ctx SpecContext) {
+		putItem(ctx, org1, row1, env("kek-a"))
+		s := newSet(items, gatewayOnly)
+		Expect(s.Columns()).To(HaveLen(2))
+		usage, err := s.Usage(ctx, pool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(usage).To(Equal(map[string]int{"kek-a": 1}))
+		Expect(s.Any(ctx, pool)).To(BeTrue())
+		Expect(s.Read(ctx, pool, func(secretstore.Binding, []byte) error { return nil })).To(Equal(sealed.Report{Seen: 1}))
+		Expect(s.Rewrite(ctx, pool, func(secretstore.Binding, []byte) ([]byte, error) { return nil, nil })).To(Equal(sealed.Report{Seen: 1}))
+		orgs, err := s.Orgs(ctx, pool, "kek-a")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(orgs).To(HaveLen(1))
+		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			lost, err := s.Forget(ctx, tx, orgs[0], "kek-a")
+			Expect(lost).To(HaveLen(1))
+			return err
+		})
+		Expect(err).NotTo(HaveOccurred())
 	})
 })
 
