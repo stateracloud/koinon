@@ -22,6 +22,7 @@ import (
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1/agentv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/installbinding"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/runwatch"
 )
 
@@ -81,6 +82,15 @@ var _ = Describe("Assemble", func() {
 		srv, err := start(ready, apiassembly.Settings{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(get(ctx, srv, adminapi.BasePath+"/providers")).To(Equal(http.StatusUnauthorized))
+	})
+
+	It("serves the CIMD document of MCP sign-in at an HTTPS public URL only, and never the web UI there", func(ctx SpecContext) {
+		srv, err := start(ready, apiassembly.Settings{PublicURL: "https://koinon.example.com"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get(ctx, srv, mcpsignin.CIMDPath)).To(Equal(http.StatusOK))
+		srv, err = start(ready, apiassembly.Settings{PublicURL: "http://koinon.lab.example"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get(ctx, srv, mcpsignin.CIMDPath)).To(Equal(http.StatusNotFound))
 	})
 
 	It("registers the Connect services, which refuse a call with no session", func(ctx SpecContext) {

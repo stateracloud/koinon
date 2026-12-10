@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpsignin_test
+
+import (
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/mcpsignin"
+)
+
+// The order of the MCP specification ("Client Registration"): a stored pre-registered client, then CIMD, then
+// DCR. Client authentication is none or the client secret only (ADR 0096, amendment of 2026-12-09, A6.5).
+var _ = Describe("the client identity of a sign-in", func() {
+	const (
+		issuer = "https://as.example.com"
+		cimdID = "https://koinon.example.com/oauth/client-metadata.json"
+	)
+	admin := func(method string) *mcpsignin.Client {
+		return &mcpsignin.Client{Issuer: issuer, Source: mcpsignin.SourceAdmin, ClientID: "entered", AuthMethod: method}
+	}
+	dcr := &mcpsignin.Client{Issuer: issuer, Source: mcpsignin.SourceDCR, ClientID: "registered", AuthMethod: mcpsignin.AuthNone}
+
+	DescribeTable("picks the identity",
+		func(as oauthex.AuthServerMeta, stored *mcpsignin.Client, want mcpsignin.ClientChoice) {
+			as.Issuer = issuer
+			got, err := mcpsignin.ChooseClient(&as, stored, cimdID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(want))
+		},
+		Entry("an admin-entered client before CIMD",
+			oauthex.AuthServerMeta{ClientIDMetadataDocumentSupported: true}, admin(mcpsignin.AuthClientSecretBasic),
+			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthClientSecretBasic}),
+		Entry("client_secret_post when the server lists only that",
+			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"private_key_jwt", "client_secret_post"}}, admin(mcpsignin.AuthClientSecretBasic),
+			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthClientSecretPost}),
+		Entry("CIMD before a client registered by DCR",
+			oauthex.AuthServerMeta{ClientIDMetadataDocumentSupported: true, RegistrationEndpoint: issuer + "/register"}, dcr,
+			mcpsignin.ClientChoice{Kind: mcpsignin.ClientCIMD, ClientID: cimdID, AuthMethod: mcpsignin.AuthNone}),
+		Entry("a client registered by DCR when the server has no CIMD",
+			oauthex.AuthServerMeta{RegistrationEndpoint: issuer + "/register"}, dcr,
+			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "registered", AuthMethod: mcpsignin.AuthNone}),
+		Entry("a new DCR registration when there is nothing else",
+			oauthex.AuthServerMeta{RegistrationEndpoint: issuer + "/register"}, nil,
+			mcpsignin.ClientChoice{Kind: mcpsignin.ClientRegister}),
+	)
+
+	DescribeTable("refuses",
+		func(as oauthex.AuthServerMeta, stored *mcpsignin.Client, want error) {
+			as.Issuer = issuer
+			_, err := mcpsignin.ChooseClient(&as, stored, cimdID)
+			Expect(err).To(MatchError(want))
+		},
+		Entry("a server that accepts only private_key_jwt for a confidential client",
+			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"private_key_jwt"}}, admin(mcpsignin.AuthClientSecretBasic), mcpsignin.ErrNoClientAuth),
+		Entry("a server that does not accept a public client",
+			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic"}}, admin(mcpsignin.AuthNone), mcpsignin.ErrNoClientAuth),
+		Entry("a stored client of another issuer",
+			oauthex.AuthServerMeta{}, &mcpsignin.Client{Issuer: "https://other.example.com", ClientID: "x", AuthMethod: mcpsignin.AuthNone}, mcpsignin.ErrClientIssuer),
+		Entry("a server with no CIMD and no DCR, and no stored client",
+			oauthex.AuthServerMeta{}, nil, mcpsignin.ErrNoClientIdentity),
+	)
+})
