@@ -33,6 +33,11 @@ const (
 	OpenAI Format = "openai"
 	// Anthropic is the Messages API.
 	Anthropic Format = "anthropic"
+	// Responses is OpenAI's Responses API, served stateless (ADR 0069, amendment of 2026-12-10). It
+	// has no row in formats yet: it becomes known, and the openai type offers it, when the gateway
+	// and the harness serve it (#1826). Until then only the preferences name it, and Default falls
+	// back to what the provider offers.
+	Responses Format = "responses"
 )
 
 // row describes one known format.
@@ -105,6 +110,13 @@ type preference struct {
 var preferences = []preference{
 	{Prefix: "claude-", Format: Anthropic},
 	{Prefix: "anthropic/", Format: Anthropic},
+	// OpenAI reasoning models from GPT-5.4 on call tools only on the Responses API (OpenAI's
+	// migration guide, read 2026-12-10: from GPT-5.4, chat completions refuses tool calls with a
+	// reasoning effort other than none). Responses also serves the other models of these families.
+	// Only the openai type: OpenRouter serves its openai/* names on its own chat completions API.
+	{Provider: ProviderOpenAI, Prefix: "gpt-5.4", Format: Responses},
+	{Provider: ProviderOpenAI, Prefix: "gpt-5.5", Format: Responses},
+	{Provider: ProviderOpenAI, Prefix: "gpt-6", Format: Responses},
 }
 
 const fallbackPreference = OpenAI
