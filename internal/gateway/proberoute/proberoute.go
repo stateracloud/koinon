@@ -13,9 +13,9 @@
 //
 // The design rules:
 //
-//   - A platform probe key authenticates the caller. The ensure-secrets Job makes it. koinon-api mounts the
-//     key, and the gateway mounts only its hash ("sha256:<hex>", the form of gateway.Key.Hash). The gateway
-//     compares the hashes in constant time.
+//   - A platform probe key authenticates the caller (package platformkey). The ensure-secrets Job makes it.
+//     koinon-api mounts the key, and the gateway mounts only its hash ("sha256:<hex>", the form of
+//     gateway.Key.Hash). The gateway compares the hashes in constant time.
 //   - The request names an exact host, a port and the connection's CA bundle. It never carries a
 //     credential, and the probe sends none.
 //   - The answer is a fixed reason, an HTTP status and one flag. It never holds the body of the host, an
@@ -26,21 +26,17 @@ package proberoute
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/stateracloud/koinon/internal/codehost"
-	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
+	"github.com/stateracloud/koinon/internal/gateway/platformkey"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 )
 
@@ -51,8 +47,6 @@ const (
 	MaxBodyBytes = codehost.MaxCABundleBytes + 4<<10
 	// DefaultTimeout bounds one request of the Client: the probe's own bound and a margin.
 	DefaultTimeout = egress.ProbeTimeout + 5*time.Second
-	// minKeyLength is the shortest key the Client sends. The ensure-secrets Job makes 64 hex characters.
-	minKeyLength = 32
 )
 
 // ReasonUnauthorized is the reason of a request without the probe key, or with another key.
@@ -154,14 +148,11 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // authorized reports whether the request carries exactly one bearer key whose hash is the hash of the
-// probe key. The hashes are compared in constant time. A hash that cannot be read refuses every request.
+// probe key. The header is checked first, so a request without a key reads no file. A hash that cannot be
+// read refuses every request.
 func (h handler) authorized(hd http.Header) bool {
-	v := hd.Values("Authorization")
-	if len(v) != 1 {
-		return false
-	}
-	key, ok := strings.CutPrefix(v[0], "Bearer ")
-	if !ok || key == "" {
+	key, ok := platformkey.Bearer(hd)
+	if !ok {
 		return false
 	}
 	want, err := h.KeyHash()
@@ -169,8 +160,7 @@ func (h handler) authorized(hd http.Header) bool {
 		h.Log.Warn("egress probe: the hash of the probe key cannot be read; every probe is refused", "err", err)
 		return false
 	}
-	got := gateway.HashKey(key)
-	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	return platformkey.Matches(key, want)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v Response) {
@@ -180,34 +170,16 @@ func writeJSON(w http.ResponseWriter, status int, v Response) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// key names the probe key in errors.
+const key platformkey.Key = "egress probe key"
+
 // ReadKeyHash reads the hash of the probe key from file. The hash must be "sha256:" and 64 lower-case hex
 // characters. An error names the file, never its content.
-func ReadKeyHash(file string) (string, error) {
-	b, err := os.ReadFile(file) //nolint:gosec // the path is the operator's flag
-	if err != nil {
-		return "", fmt.Errorf("read the hash of the egress probe key: %w", err)
-	}
-	h := strings.TrimSpace(string(b))
-	hex, ok := strings.CutPrefix(h, "sha256:")
-	if !ok || len(hex) != 64 || strings.Trim(hex, "0123456789abcdef") != "" {
-		return "", fmt.Errorf("the file %s does not hold the hash of the egress probe key (sha256:<64 hex characters>)", file)
-	}
-	return h, nil
-}
+func ReadKeyHash(file string) (string, error) { return key.ReadHash(file) }
 
 // ReadKey reads the probe key from file. The key must be at least 32 characters with no white space. An
 // error names the file, never its content.
-func ReadKey(file string) (string, error) {
-	b, err := os.ReadFile(file) //nolint:gosec // the path is the operator's flag
-	if err != nil {
-		return "", fmt.Errorf("read the egress probe key: %w", err)
-	}
-	k := strings.TrimSpace(string(b))
-	if len(k) < minKeyLength || strings.ContainsAny(k, " \t\r\n") {
-		return "", fmt.Errorf("the file %s does not hold an egress probe key of at least %d characters", file, minKeyLength)
-	}
-	return k, nil
-}
+func ReadKey(file string) (string, error) { return key.Read(file) }
 
 // ClientConfig configures a Client.
 type ClientConfig struct {
@@ -231,8 +203,7 @@ type Client struct {
 
 // NewClient returns a Client. It reads the key file once, so a missing or bad key fails at start.
 func NewClient(cfg ClientConfig) (*Client, error) {
-	u, err := url.Parse(cfg.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if !platformkey.ValidURL(cfg.URL) {
 		return nil, errors.New("proberoute: the probe URL must be an http(s) URL with a host and no user, query or fragment")
 	}
 	if cfg.KeyFile == "" {
@@ -244,15 +215,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = DefaultTimeout
 	}
-	hc := &http.Client{}
-	if cfg.HTTP != nil {
-		c := *cfg.HTTP
-		hc = &c
-	}
-	hc.Timeout = cfg.Timeout
-	// The key goes to koinon-gateway only: never follow a redirect to another host.
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{url: cfg.URL, keyFile: cfg.KeyFile, hc: hc}, nil
+	return &Client{url: cfg.URL, keyFile: cfg.KeyFile, hc: platformkey.HTTPClient(cfg.HTTP, cfg.Timeout)}, nil
 }
 
 // UnavailableError is a probe that koinon-gateway did not run: it could not be reached, it is held or
