@@ -289,13 +289,22 @@ func checkStrictReasoning(body []byte) error {
 //   - previous_response_id must not be set (a null is the same as absent), and
 //   - a function_call_output needs the reasoning item that came with its call: OpenAI says that
 //     reasoning items returned with tool calls must be passed back with the tool outputs. The
-//     server remembers the reasoning item it returned with each call_id; a call it never
-//     returned is not checked.
+//     server remembers the reasoning item it returned with each call (model, call_id); a call it
+//     never returned is not checked,
+//   - a reasoning item in input needs a non-empty encrypted_content: a stateless request cannot
+//     resolve the item otherwise, which is what a client sends when it forgets to ask for
+//     include ["reasoning.encrypted_content"], and
+//   - an item_reference is refused: a store:false request cannot resolve references.
+
+// reasoningKey keys the reasoning memory: generated call IDs repeat across models.
+func reasoningKey(model, callID string) string { return model + "\x00" + callID }
 
 // checkStrictResponses validates a Responses body. reasoningFor maps the call_id of the calls the
-// server returned to the ID of their reasoning item. It returns the message of the 400.
+// server returned to the ID of their reasoning item, see reasoningKey. It returns the message of the
+// 400.
 func checkStrictResponses(body []byte, reasoningFor map[string]string) error {
 	var top struct {
+		Model  string          `json:"model"`
 		Store  json.RawMessage `json:"store"`
 		PrevID json.RawMessage `json:"previous_response_id"`
 		Input  json.RawMessage `json:"input"`
@@ -312,7 +321,13 @@ func checkStrictResponses(body []byte, reasoningFor map[string]string) error {
 	have := map[string]bool{}
 	items := responsesItems(top.Input)
 	for _, it := range items {
-		if it.Type == "reasoning" {
+		switch it.Type {
+		case "item_reference":
+			return errors.New("input: item_reference is not allowed; with store false a reference cannot be resolved, send the item itself")
+		case "reasoning":
+			if enc := bytes.TrimSpace(it.EncryptedContent); len(enc) == 0 || string(enc) == "null" || string(enc) == `""` {
+				return fmt.Errorf("input: reasoning item %q has no encrypted_content; a stateless request cannot resolve it (send include [\"reasoning.encrypted_content\"] and pass the item back as returned)", it.ID)
+			}
 			have[it.ID] = true
 		}
 	}
@@ -320,7 +335,7 @@ func checkStrictResponses(body []byte, reasoningFor map[string]string) error {
 		if it.Type != "function_call_output" {
 			continue
 		}
-		if id, ok := reasoningFor[it.CallID]; ok && !have[id] {
+		if id, ok := reasoningFor[reasoningKey(top.Model, it.CallID)]; ok && !have[id] {
 			return fmt.Errorf("input: function_call_output %q needs its reasoning item %q in input", it.CallID, id)
 		}
 	}

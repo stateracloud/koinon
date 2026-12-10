@@ -203,17 +203,30 @@ var _ = Describe("Responses API", func() {
 		Expect(names(evs)).NotTo(ContainElement("response.completed"))
 	})
 
-	It("ends with response.incomplete when the reply is longer than max_output_tokens", func(ctx SpecContext) {
+	It("cuts the output to max_output_tokens and ends with response.incomplete", func(ctx SpecContext) {
 		Expect(srv.Register(fakemodel.Script{
-			Model: "gpt-6-astra", Turns: []fakemodel.Turn{{Text: "a long answer", Usage: fakemodel.Usage{OutputTokens: 50}}},
+			Model: "gpt-6-astra", Turns: []fakemodel.Turn{{Text: "a long answer that goes on", Usage: fakemodel.Usage{OutputTokens: 50}}},
 		})).To(Succeed())
 		evs := events(ctx, body([]any{user}, map[string]any{"max_output_tokens": 16}))
-		Expect(evs[len(evs)-1].name).To(Equal("response.incomplete"))
-		Expect(evs[len(evs)-1].data).To(ContainSubstring(`"incomplete_details":{"reason":"max_output_tokens"}`))
+		last := evs[len(evs)-1]
+		Expect(last.name).To(Equal("response.incomplete"))
+		Expect(last.data).To(ContainSubstring(`"incomplete_details":{"reason":"max_output_tokens"}`))
+		Expect(last.data).To(ContainSubstring(`"output_tokens":16`))
+		Expect(last.data).NotTo(ContainSubstring("goes on"))
+		var done event
+		for _, e := range evs {
+			if e.name == "response.output_item.done" {
+				done = e
+			}
+		}
+		Expect(done.data).To(ContainSubstring(`"status":"incomplete"`))
 
 		code, out := send(ctx, body([]any{user}, map[string]any{"max_output_tokens": 16}))
 		Expect(code).To(Equal(http.StatusOK))
 		Expect(out).To(HaveKeyWithValue("status", "incomplete"))
+		Expect(out["usage"]).To(HaveKeyWithValue("output_tokens", BeNumerically("==", 16)))
+		got := items(out)
+		Expect(got[len(got)-1]).To(HaveKeyWithValue("status", "incomplete"))
 	})
 
 	It("answers an unknown model with the OpenAI error", func(ctx SpecContext) {
@@ -266,6 +279,48 @@ var _ = Describe("Responses API", func() {
 			By("it takes the same input with the reasoning item")
 			code, out = send(ctx, body(answer([]any{user}, first), nil))
 			Expect(code).To(Equal(http.StatusOK), "%v", out)
+		})
+
+		It("keeps the reasoning of two scripts apart when they share generated call IDs", func(ctx SpecContext) {
+			Expect(srv.Register(fakemodel.Script{Model: "plain", Turns: []fakemodel.Turn{
+				{ToolCalls: []fakemodel.ToolCall{{Name: "get_weather"}}},
+				{When: fakemodel.When{ToolResult: fakemodel.AnyTool, AssistantTurns: intPtr(1)}, Text: "done"},
+			}})).To(Succeed())
+			_, first := send(ctx, body([]any{user}, nil))
+			Expect(items(first)[0]).To(HaveKeyWithValue("type", "reasoning"))
+
+			pb := func(in []any) map[string]any { return body(in, map[string]any{"model": "plain"}) }
+			_, call := send(ctx, pb([]any{user}))
+			Expect(items(call)).To(HaveLen(1))
+			Expect(items(call)[0]["call_id"]).To(Equal(items(first)[1]["call_id"]))
+			code, out := send(ctx, pb(answer([]any{user}, call)))
+			Expect(code).To(Equal(http.StatusOK), "%v", out)
+		})
+
+		It("refuses a reasoning item without encrypted_content", func(ctx SpecContext) {
+			_, first := send(ctx, body([]any{user}, nil))
+			for name, mutate := range map[string]func(map[string]any){
+				"missing": func(it map[string]any) { delete(it, "encrypted_content") },
+				"empty":   func(it map[string]any) { it["encrypted_content"] = "" },
+				"null":    func(it map[string]any) { it["encrypted_content"] = nil },
+			} {
+				in := answer([]any{user}, first)
+				rs := map[string]any{}
+				for k, v := range in[1].(map[string]any) {
+					rs[k] = v
+				}
+				mutate(rs)
+				in[1] = rs
+				code, out := send(ctx, body(in, nil))
+				Expect(code).To(Equal(http.StatusBadRequest), name)
+				Expect(errMessage(out)).To(And(ContainSubstring("encrypted_content"), ContainSubstring("reasoning.encrypted_content")), name)
+			}
+		})
+
+		It("refuses an item_reference", func(ctx SpecContext) {
+			code, out := send(ctx, body([]any{user, map[string]any{"type": "item_reference", "id": "rs_fake_0"}}, nil))
+			Expect(code).To(Equal(http.StatusBadRequest))
+			Expect(errMessage(out)).To(ContainSubstring("item_reference"))
 		})
 
 		It("replays two tool calls in sequence, with the reasoning items and the results sent back each turn", func(ctx SpecContext) {

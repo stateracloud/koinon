@@ -21,7 +21,9 @@
 //     {"type":"reasoning","id","encrypted_content","summary":[]} before its text and calls. The
 //     stream ends with response.failed after about half the events when the script sets
 //     overloadedMidStream, and with response.incomplete (status incomplete, reason
-//     max_output_tokens) when the turn's output tokens exceed the request's max_output_tokens. It
+//     max_output_tokens) when the turn's output tokens exceed the request's max_output_tokens: the
+//     usage then reports output_tokens equal to the cap, the last output item has status
+//     "incomplete", and its text, or the arguments of a call, are cut in the same proportion. It
 //     sends no "data: [DONE]": no official source says that a Responses stream has one (research
 //     of 2026-12-10, claim R12), and clients treat the terminal event as the end.
 //
@@ -29,7 +31,8 @@
 // Strict Responses mode ([Server.SetStrictResponses]) refuses with HTTP 400 a body whose store is
 // not exactly false (an absent store counts as true, the API default), any previous_response_id, and
 // a request whose input holds a function_call_output while the reasoning item the server returned
-// with that call is not in input (see strict.go).
+// with that call (kept per model and call_id) is not in input, a reasoning item without
+// encrypted_content, and any item_reference (see strict.go).
 //
 // GET /_fake/requests lists the path and model of every request received (for tests that reach the
 // binary over the network).
