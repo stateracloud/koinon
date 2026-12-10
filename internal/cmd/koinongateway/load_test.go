@@ -96,6 +96,10 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 		res, err := endpoint(addr).Streams(ctx, 64, 20, 500*time.Millisecond, loadtest.Duration()+10*time.Second)
 		Expect(err).NotTo(HaveOccurred())
 		results = append(results, res)
+		// A call with a progress token gets an event stream with every progress notification (#1744).
+		Expect(res.Errors).To(BeZero(), "no stream fails: %v", res.ErrorKinds)
+		Expect(res.Notes["progressExpected"]).To(BeNumerically(">", 0))
+		Expect(res.Notes["progressReceived"]).To(BeNumerically(">=", res.Notes["progressExpected"]), "the gateway forwards every notification")
 	}, SpecTimeout(10*time.Minute))
 
 	It("drains: serves for the shutdown delay after SIGTERM and lets calls in flight finish", func(ctx SpecContext) {
