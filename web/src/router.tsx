@@ -21,6 +21,7 @@ import { PlatformMcpServersPage } from '@/pages/platform-mcp-servers-page'
 import { ConnectionPage } from '@/pages/connection-page'
 import { ConnectionsPage } from '@/pages/connections-page'
 import { type GitHubLinkResult, parseGitHubLinkResult } from '@/lib/github-link'
+import { type McpSignInResult, parseMcpSignInResult } from '@/lib/mcp-sign-in'
 import { BudgetsPage } from '@/pages/budgets-page'
 import { PlatformBudgetsPage } from '@/pages/platform-budgets-page'
 import { PricesPage } from '@/pages/prices-page'
@@ -171,7 +172,16 @@ export const connectionRoute = createRoute({ getParentRoute: () => orgRoute, pat
 
 export const providersRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/providers', component: ProvidersPage })
 export const orgSettingsRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/org', component: OrgSettingsPage })
-export const mcpServersRoute = createRoute({ getParentRoute: () => orgRoute, path: '/mcp-servers', component: ServersPage })
+export const mcpServersRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: '/mcp-servers',
+  // mcp_sign_in is the result of the MCP sign-in callback (internal/mcpsignin).
+  validateSearch: (s: Record<string, unknown>): { mcp_sign_in?: McpSignInResult } => {
+    const r = parseMcpSignInResult(s.mcp_sign_in)
+    return r ? { mcp_sign_in: r } : {}
+  },
+  component: ServersPage,
+})
 export const newMcpServerRoute = createRoute({ getParentRoute: () => orgRoute, path: '/mcp-servers/new', component: NewServerPage })
 export const mcpServerRoute = createRoute({ getParentRoute: () => orgRoute, path: '/mcp-servers/$serverId', component: ServerPage })
 /** The OAuth clients that admins enter for MCP sign-in (#1827); issuer fills in the form for a new client. */
