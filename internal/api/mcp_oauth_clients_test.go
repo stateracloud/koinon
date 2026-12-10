@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api_test
+
+import (
+	"encoding/json"
+
+	connect "connectrpc.com/connect/v2"
+	"github.com/jackc/pgx/v5"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/stateracloud/koinon/internal/apiassembly"
+	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/secretstore"
+)
+
+// The OAuth clients that an org admin enters for MCP sign-in (#1827; ADR 0096, amendment of 2026-12-09, A6.3 and
+// A6.5). koinon-api seals the secret to the active gateway key in the request that saves it, and no call returns
+// it.
+var _ = Describe("McpOAuthClientService", func() {
+	const (
+		issuer  = "https://as.example.com"
+		secret  = "koinon_test_not-a-real-client-secret"
+		rotated = "koinon_test_not-a-real-rotated-secret"
+	)
+	var (
+		e       *env
+		keys    *gatewaykeys.PublicKeys
+		gk      *secretstore.RecipientKey
+		org     string
+		admin   *client
+		member  *client
+		noValue = func(m proto.Message) {
+			GinkgoHelper()
+			b, err := protojson.Marshal(m)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(b)).NotTo(ContainSubstring(secret))
+			Expect(string(b)).NotTo(ContainSubstring(rotated))
+		}
+	)
+	BeforeEach(func(ctx SpecContext) {
+		keys = &gatewaykeys.PublicKeys{}
+		e = newEnv(ctx, envOptions{settings: func(s *apiassembly.Settings) { s.MCPRecipient = keys }})
+		var err error
+		gk, err = secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gatewaykeys.Insert(ctx, e.pool, gk.Public())).To(Succeed())
+		_, err = gatewaykeys.Move(ctx, e.pool, gk.ID(), gatewaykeys.Pending, gatewaykeys.Active)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(keys.Refresh(ctx, e.pool)).To(Succeed())
+		org, _ = e.newTeamOrg(ctx)
+		admin = e.userIn(ctx, org, store.OrgRoleAdmin)
+		member = e.userIn(ctx, org, store.OrgRoleMember)
+	})
+
+	// stored reads the sealed secret of a client as the database owner.
+	stored := func(ctx SpecContext, id string) (keyID string, plain string) {
+		GinkgoHelper()
+		var raw []byte
+		Expect(e.pool.QueryRow(ctx, `SELECT client_secret FROM mcp_oauth_clients WHERE org_id = $1 AND id = $2`, org, id).Scan(&raw)).To(Succeed())
+		Expect(string(raw)).NotTo(ContainSubstring(secret))
+		var env secretstore.EnvelopeV2
+		Expect(json.Unmarshal(raw, &env)).To(Succeed())
+		got, err := gk.Open(mcpsignin.ClientSecretBinding(org, id), env)
+		Expect(err).NotTo(HaveOccurred())
+		return env.RecipientKeyID, string(got)
+	}
+	count := func(ctx SpecContext) int {
+		GinkgoHelper()
+		var n int
+		Expect(e.pool.QueryRow(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org).Scan(&n)).To(Succeed())
+		return n
+	}
+
+	It("lets an admin create, list, replace and delete a client: sealed to the active gateway key, never returned, audited", func(ctx SpecContext) {
+		created, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC, ClientSecret: secret,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		noValue(created)
+		c := created.GetClient()
+		Expect(c.GetIssuer()).To(Equal(issuer))
+		Expect(c.GetSource()).To(Equal("admin"))
+		Expect(c.GetSecretSet()).To(BeTrue())
+		Expect(c.GetAuth()).To(Equal(mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC))
+		keyID, plain := stored(ctx, c.GetId())
+		Expect(keyID).To(Equal(gk.ID()), "sealed to the active gateway key")
+		Expect(plain).To(Equal(secret))
+
+		listed, err := admin.oauthClients.ListOAuthClients(ctx, &mcpserverv1alpha1.ListOAuthClientsRequest{OrgId: org})
+		Expect(err).NotTo(HaveOccurred())
+		noValue(listed)
+		Expect(listed.GetClients()).To(HaveLen(1))
+		Expect(listed.GetClients()[0].GetSecretSet()).To(BeTrue())
+
+		kept, err := admin.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: c.GetId(), ClientId: "koinon-2", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_POST,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(kept.GetClient().GetClientId()).To(Equal("koinon-2"))
+		Expect(kept.GetClient().GetAuth()).To(Equal(mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_POST))
+		_, plain = stored(ctx, c.GetId())
+		Expect(plain).To(Equal(secret), "an empty secret keeps the stored one")
+
+		replaced, err := admin.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: c.GetId(), ClientId: "koinon-2", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC, ClientSecret: rotated,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		noValue(replaced)
+		keyID, plain = stored(ctx, c.GetId())
+		Expect(keyID).To(Equal(gk.ID()))
+		Expect(plain).To(Equal(rotated))
+
+		_, err = admin.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: org, Id: c.GetId()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count(ctx)).To(BeZero())
+
+		rows, err := e.pool.Query(ctx, `SELECT action, actor_id, target_id, summary::text FROM audit_events
+			WHERE org_id = $1 AND target_kind = 'mcp_oauth_client' ORDER BY chain_seq`, org)
+		Expect(err).NotTo(HaveOccurred())
+		type event struct{ Action, Actor, Target, Summary string }
+		events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[event])
+		Expect(err).NotTo(HaveOccurred())
+		actions := make([]string, 0, len(events))
+		for _, ev := range events {
+			actions = append(actions, ev.Action)
+			Expect(ev.Actor).To(Equal(admin.userID))
+			Expect(ev.Target).To(Equal(c.GetId()))
+			Expect(ev.Summary).NotTo(ContainSubstring(secret))
+			Expect(ev.Summary).NotTo(ContainSubstring(rotated))
+		}
+		Expect(actions).To(Equal([]string{
+			"mcp_oauth_client.create", "mcp_oauth_client.replace", "mcp_oauth_client.replace", "mcp_oauth_client.delete",
+		}))
+	})
+
+	It("refuses a member every call, and stores nothing", func(ctx SpecContext) {
+		created, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{OrgId: org, Issuer: issuer, ClientId: "koinon"})
+		Expect(err).NotTo(HaveOccurred())
+		id := created.GetClient().GetId()
+
+		_, err = member.oauthClients.ListOAuthClients(ctx, &mcpserverv1alpha1.ListOAuthClientsRequest{OrgId: org})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+		_, err = member.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: "https://other.example.com", ClientId: "x", ClientSecret: secret,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+		_, err = member.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: id, ClientId: "x", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_NONE,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+		_, err = member.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: org, Id: id})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+		_, err = member.oauthClients.DiscoverOAuthClient(ctx, &mcpserverv1alpha1.DiscoverOAuthClientRequest{OrgId: org, ServerUrl: "https://mcp.example.com/mcp"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+
+		listed, err := admin.oauthClients.ListOAuthClients(ctx, &mcpserverv1alpha1.ListOAuthClientsRequest{OrgId: org})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed.GetClients()).To(HaveLen(1))
+		Expect(listed.GetClients()[0].GetClientId()).To(Equal("koinon"), "the member changed nothing")
+	})
+
+	It("stores no secret while no gateway key is active", func(ctx SpecContext) {
+		_, err := gatewaykeys.Move(ctx, e.pool, gk.ID(), gatewaykeys.Active, gatewaykeys.Retiring)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(keys.Refresh(ctx, e.pool)).To(Succeed())
+		_, err = admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon", ClientSecret: secret,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnavailable))
+		Expect(count(ctx)).To(BeZero())
+	})
+
+	It("refuses a second client for the same issuer", func(ctx SpecContext) {
+		_, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{OrgId: org, Issuer: issuer, ClientId: "a"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{OrgId: org, Issuer: issuer, ClientId: "b"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
+	})
+})

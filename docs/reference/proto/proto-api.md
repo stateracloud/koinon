@@ -3226,7 +3226,27 @@ LeakGuard is the org's effective configuration.
 
 ## koinon.mcpserver.v1alpha1
 
-Files: `koinon/mcpserver/v1alpha1/mcpserver.proto`
+Files: `koinon/mcpserver/v1alpha1/mcpserver.proto`, `koinon/mcpserver/v1alpha1/oauth_client.proto`
+
+### Service McpOAuthClientService
+
+McpOAuthClientService manages the OAuth clients that an org admin enters for the authorization servers of
+remote MCP servers (ADR 0096, amendment of 2026-12-09, A6.3 and A6.5; issue #1827). A sign-in needs one for
+an authorization server that supports neither a client ID metadata document (CIMD) nor dynamic client
+registration (DCR). The org has at most one client for each issuer. Admins and owners only: a member gets
+PERMISSION_DENIED.
+
+The client secret is write-only. koinon-api seals it to the active gateway key in the request that saves
+it and stores only the sealed envelope; only the gateway can open it. No call returns the secret: a client
+shows only that a secret is set.
+
+| Method | Request | Response | Streaming | Description |
+| --- | --- | --- | --- | --- |
+| CreateOAuthClient | `koinon.mcpserver.v1alpha1.CreateOAuthClientRequest` | `koinon.mcpserver.v1alpha1.CreateOAuthClientResponse` | - | CreateOAuthClient enters a client for an issuer. A second client for the same issuer fails with ALREADY_EXISTS. A secret with no active gateway key fails with UNAVAILABLE, and nothing is stored. Audited as mcp_oauth_client.create. |
+| DeleteOAuthClient | `koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest` | `koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse` | - | DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete. |
+| DiscoverOAuthClient | `koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest` | `koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse` | - | DiscoverOAuthClient reads the authorization server of a remote MCP server (RFC 9728, RFC 8414) and says how a sign-in would identify Koinon to it. It first sends the server one anonymous MCP initialize request, so a resource metadata URL that the server names only in its 401 is found. It changes nothing. A discovery that fails gives the identity UNKNOWN with a fixed reason, which quotes nothing the server sent. |
+| ListOAuthClients | `koinon.mcpserver.v1alpha1.ListOAuthClientsRequest` | `koinon.mcpserver.v1alpha1.ListOAuthClientsResponse` | - | ListOAuthClients returns the org's clients: those an admin entered and those the gateway registered by DCR. |
+| ReplaceOAuthClient | `koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest` | `koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse` | - | ReplaceOAuthClient replaces the client ID, the client authentication and the secret of a client that an admin entered. The issuer does not change: a client of another issuer is a new client. A client that the gateway registered by DCR fails with FAILED_PRECONDITION. Audited as mcp_oauth_client.replace. |
 
 ### Service McpServerService
 
@@ -3278,6 +3298,22 @@ Allowance is a server an agent may use, optionally narrowed to some of its tools
 | server_id | 1 | `string` | singular |  |  |
 | tools | 2 | `string` | repeated |  | tools narrows the allowance; empty allows the whole server, including tools it adds later (which enter the ask tier). |
 
+### Message CreateOAuthClientRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| issuer | 2 | `string` | singular |  | issuer must be an https URL with no query and no fragment, written exactly as the metadata of the authorization server names it. |
+| client_id | 3 | `string` | singular |  |  |
+| auth | 4 | `koinon.mcpserver.v1alpha1.ClientAuthMethod` | singular |  | auth defaults to CLIENT_SECRET_BASIC with a client_secret and to NONE without one. |
+| client_secret | 5 | `string` | singular |  | client_secret is the secret of a confidential client. Empty for NONE. |
+
+### Message CreateOAuthClientResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| client | 1 | `koinon.mcpserver.v1alpha1.OAuthClient` | singular |  |  |
+
 ### Message CreateServerRequest
 
 | Field | Number | Type | Label | Oneof | Description |
@@ -3300,6 +3336,17 @@ Allowance is a server an agent may use, optionally narrowed to some of its tools
 | --- | --- | --- | --- | --- | --- |
 | server | 1 | `koinon.mcpserver.v1alpha1.Server` | singular |  |  |
 
+### Message DeleteOAuthClientRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| id | 2 | `string` | singular |  |  |
+
+### Message DeleteOAuthClientResponse
+
+No fields.
+
 ### Message DeleteServerRequest
 
 | Field | Number | Type | Label | Oneof | Description |
@@ -3310,6 +3357,22 @@ Allowance is a server an agent may use, optionally narrowed to some of its tools
 ### Message DeleteServerResponse
 
 No fields.
+
+### Message DiscoverOAuthClientRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| server_url | 2 | `string` | singular |  | server_url is the URL of the remote MCP server, an https URL. |
+
+### Message DiscoverOAuthClientResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| issuer | 1 | `string` | singular |  | issuer is the issuer of the authorization server that the server names. |
+| identity | 2 | `koinon.mcpserver.v1alpha1.SignInClientIdentity` | singular |  |  |
+| client | 3 | `koinon.mcpserver.v1alpha1.OAuthClient` | singular |  | client is the org's client for the issuer, when it has one. |
+| reason | 4 | `string` | singular |  | reason says why for NEEDS_CLIENT, NO_CLIENT_AUTH and UNKNOWN; empty otherwise. |
 
 ### Message GetAgentServersRequest
 
@@ -3323,6 +3386,18 @@ No fields.
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | servers | 1 | `koinon.mcpserver.v1alpha1.Allowance` | repeated |  |  |
+
+### Message ListOAuthClientsRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+
+### Message ListOAuthClientsResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| clients | 1 | `koinon.mcpserver.v1alpha1.OAuthClient` | repeated |  |  |
 
 ### Message ListServersRequest
 
@@ -3348,6 +3423,37 @@ No fields.
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | tools | 1 | `koinon.mcpserver.v1alpha1.Tool` | repeated |  |  |
+
+### Message OAuthClient
+
+OAuthClient is an OAuth client of the org at one authorization server. It never holds the secret.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| id | 1 | `string` | singular |  |  |
+| issuer | 2 | `string` | singular |  | issuer is the issuer identifier of the authorization server, exactly as its metadata names it. |
+| source | 3 | `string` | singular |  | source is "admin" for a client entered here and "dcr" for one that the gateway registered. Only an "admin" client can be replaced. |
+| client_id | 4 | `string` | singular |  |  |
+| auth | 5 | `koinon.mcpserver.v1alpha1.ClientAuthMethod` | singular |  |  |
+| secret_set | 6 | `bool` | singular |  | secret_set says the client has a client secret. The secret itself is never returned. |
+| created_at | 7 | `google.protobuf.Timestamp` | singular |  |  |
+| updated_at | 8 | `google.protobuf.Timestamp` | singular |  |  |
+
+### Message ReplaceOAuthClientRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| id | 2 | `string` | singular |  | id is the client to replace. |
+| client_id | 3 | `string` | singular |  |  |
+| auth | 4 | `koinon.mcpserver.v1alpha1.ClientAuthMethod` | singular |  | auth is required. |
+| client_secret | 5 | `string` | singular |  | client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client secret method; NONE drops the secret. |
+
+### Message ReplaceOAuthClientResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| client | 1 | `koinon.mcpserver.v1alpha1.OAuthClient` | singular |  |  |
 
 ### Message ReviewAllToolsRequest
 
@@ -3553,6 +3659,18 @@ ToolSink is what a tool declares about its calls (ADR 0091 decision 2).
 | --- | --- | --- | --- | --- | --- |
 | server | 1 | `koinon.mcpserver.v1alpha1.Server` | singular |  |  |
 
+### Enum ClientAuthMethod
+
+ClientAuthMethod is the client authentication of a client at the token endpoint (ADR 0096 A6.5).
+private_key_jwt is not supported yet (#1806).
+
+| Value | Number | Description |
+| --- | --- | --- |
+| CLIENT_AUTH_METHOD_UNSPECIFIED | 0 |  |
+| CLIENT_AUTH_METHOD_NONE | 1 | NONE: a public client. It sends no secret; PKCE protects the sign-in. |
+| CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC | 2 | CLIENT_SECRET_BASIC: the client ID and the secret in the Authorization header (RFC 6749 section 2.3.1). |
+| CLIENT_AUTH_METHOD_CLIENT_SECRET_POST | 3 | CLIENT_SECRET_POST: the client ID and the secret in the body of the token request. |
+
 ### Enum Health
 
 | Value | Number | Description |
@@ -3561,6 +3679,21 @@ ToolSink is what a tool declares about its calls (ADR 0091 decision 2).
 | HEALTH_UNKNOWN | 1 |  |
 | HEALTH_HEALTHY | 2 |  |
 | HEALTH_UNHEALTHY | 3 | UNHEALTHY: three probes in a row failed; the server's tools are withdrawn from agents. |
+
+### Enum SignInClientIdentity
+
+SignInClientIdentity is how a sign-in would identify Koinon to an authorization server, in the order of the
+MCP specification ("Client Registration").
+
+| Value | Number | Description |
+| --- | --- | --- |
+| SIGN_IN_CLIENT_IDENTITY_UNSPECIFIED | 0 |  |
+| SIGN_IN_CLIENT_IDENTITY_ENTERED | 1 | ENTERED: the client that an admin entered for the issuer. |
+| SIGN_IN_CLIENT_IDENTITY_CIMD | 2 | CIMD: the install's client ID metadata document. |
+| SIGN_IN_CLIENT_IDENTITY_DCR | 3 | DCR: a client that the gateway registered, or registers at the first sign-in. |
+| SIGN_IN_CLIENT_IDENTITY_NEEDS_CLIENT | 4 | NEEDS_CLIENT: the authorization server supports neither CIMD (that this install can use) nor DCR. An admin must enter a client for the issuer. |
+| SIGN_IN_CLIENT_IDENTITY_NO_CLIENT_AUTH | 5 | NO_CLIENT_AUTH: the authorization server accepts none of the client authentication methods that Koinon uses for the client it would use; reason says why. |
+| SIGN_IN_CLIENT_IDENTITY_UNKNOWN | 6 | UNKNOWN: discovery failed, for example because the server publishes no OAuth metadata; reason says why. |
 
 ### Enum Tier
 

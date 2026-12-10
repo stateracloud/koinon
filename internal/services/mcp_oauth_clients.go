@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package services
+
+import (
+	"context"
+	"errors"
+
+	connect "connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/stateracloud/koinon/internal/catalog"
+	"github.com/stateracloud/koinon/internal/db/store"
+	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
+	"github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1/mcpserverv1alpha1connect"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
+)
+
+// The McpOAuthClientService keeps the OAuth clients that an org admin enters for MCP sign-in (#1827; ADR 0096,
+// amendment of 2026-12-09, A6.3 and A6.5). Every call needs the admin role. The client secret is write-only:
+// mcpsignin.Clients seals it to the active gateway key at entry, and no response carries it.
+
+var _ mcpserverv1alpha1connect.McpOAuthClientServiceHandler = (*Server)(nil)
+
+// SignInDiscoverer reads the authorization server of a remote MCP server: it probes the server for its 401
+// challenge first. mcpsignin.Discoverer is one.
+type SignInDiscoverer interface {
+	DiscoverServer(ctx context.Context, serverURL string) (mcpsignin.Discovery, error)
+}
+
+var clientAuthToProto = map[string]mcpserverv1alpha1.ClientAuthMethod{
+	mcpsignin.AuthNone:              mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_NONE,
+	mcpsignin.AuthClientSecretBasic: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC,
+	mcpsignin.AuthClientSecretPost:  mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_POST,
+}
+
+var clientAuthFromProto = map[mcpserverv1alpha1.ClientAuthMethod]string{
+	mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_UNSPECIFIED:         "",
+	mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_NONE:                mcpsignin.AuthNone,
+	mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC: mcpsignin.AuthClientSecretBasic,
+	mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_POST:  mcpsignin.AuthClientSecretPost,
+}
+
+func oauthClientProto(c mcpsignin.Client) *mcpserverv1alpha1.OAuthClient {
+	return &mcpserverv1alpha1.OAuthClient{
+		Id: c.ID, Issuer: c.Issuer, Source: c.Source, ClientId: c.ClientID, Auth: clientAuthToProto[c.AuthMethod], SecretSet: c.SecretSet,
+		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt),
+	}
+}
+
+// clientAuth maps the client authentication of a request. An unknown value is refused; UNSPECIFIED is "", which
+// the store reads as "from the secret" at entry and refuses on a replace.
+func clientAuth(m mcpserverv1alpha1.ClientAuthMethod) (string, error) {
+	s, ok := clientAuthFromProto[m]
+	if !ok {
+		return "", connect.NewError(connect.CodeInvalidArgument, "auth must be NONE, CLIENT_SECRET_BASIC or CLIENT_SECRET_POST")
+	}
+	return s, nil
+}
+
+// oauthClientCaller authorizes an admin call and checks the client store is wired.
+func (s *Server) oauthClientCaller(ctx context.Context, orgID string) (caller, error) {
+	c, err := authorize(ctx, orgID, store.OrgRoleAdmin)
+	if err != nil {
+		return caller{}, err
+	}
+	if s.oauthClients == nil {
+		return caller{}, connect.NewError(connect.CodeUnimplemented, "OAuth clients for MCP sign-in are not configured")
+	}
+	return c, nil
+}
+
+// oauthClientError maps the errors of the client store. Their messages are safe to show.
+func (s *Server) oauthClientError(err error) error {
+	var inv *mcpsignin.InvalidError
+	switch {
+	case errors.As(err, &inv):
+		return connect.NewError(connect.CodeInvalidArgument, inv.Msg)
+	case errors.Is(err, mcpsignin.ErrNotFound):
+		return connect.NewError(connect.CodeNotFound, "OAuth client not found")
+	case errors.Is(err, mcpsignin.ErrConflict):
+		return connect.NewError(connect.CodeAlreadyExists, "the org already has an OAuth client for this issuer: replace it or delete it")
+	case errors.Is(err, catalog.ErrReadOnly):
+		return connect.NewError(connect.CodeFailedPrecondition, mcpsignin.ErrRegisteredClient.Error())
+	case errors.Is(err, mcpsignin.ErrNoGatewayKey):
+		return connect.NewError(connect.CodeUnavailable, err.Error())
+	}
+	return s.dbError(err, "OAuth client")
+}
+
+// ListOAuthClients implements McpOAuthClientService. Admins and owners.
+func (s *Server) ListOAuthClients(ctx context.Context, req *mcpserverv1alpha1.ListOAuthClientsRequest) (*mcpserverv1alpha1.ListOAuthClientsResponse, error) {
+	c, err := s.oauthClientCaller(ctx, req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.oauthClients.List(ctx, c.org)
+	if err != nil {
+		return nil, s.oauthClientError(err)
+	}
+	out := make([]*mcpserverv1alpha1.OAuthClient, 0, len(list))
+	for _, cl := range list {
+		out = append(out, oauthClientProto(cl))
+	}
+	return &mcpserverv1alpha1.ListOAuthClientsResponse{Clients: out}, nil
+}
+
+// CreateOAuthClient implements McpOAuthClientService. Admins and owners.
+func (s *Server) CreateOAuthClient(ctx context.Context, req *mcpserverv1alpha1.CreateOAuthClientRequest) (*mcpserverv1alpha1.CreateOAuthClientResponse, error) {
+	c, err := s.oauthClientCaller(ctx, req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	method, err := clientAuth(req.GetAuth())
+	if err != nil {
+		return nil, err
+	}
+	cl, err := s.oauthClients.Enter(requestCtx(ctx), c.org, c.auditActor(), c.p.UserID, mcpsignin.ClientInput{
+		Issuer: req.GetIssuer(), ClientID: req.GetClientId(), AuthMethod: method, ClientSecret: req.GetClientSecret(),
+	})
+	if err != nil {
+		return nil, s.oauthClientError(err)
+	}
+	return &mcpserverv1alpha1.CreateOAuthClientResponse{Client: oauthClientProto(cl)}, nil
+}
+
+// ReplaceOAuthClient implements McpOAuthClientService. Admins and owners.
+func (s *Server) ReplaceOAuthClient(ctx context.Context, req *mcpserverv1alpha1.ReplaceOAuthClientRequest) (*mcpserverv1alpha1.ReplaceOAuthClientResponse, error) {
+	c, err := s.oauthClientCaller(ctx, req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	method, err := clientAuth(req.GetAuth())
+	if err != nil {
+		return nil, err
+	}
+	if method == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "auth is required: NONE, CLIENT_SECRET_BASIC or CLIENT_SECRET_POST")
+	}
+	cl, err := s.oauthClients.Replace(requestCtx(ctx), c.org, c.auditActor(), req.GetId(), mcpsignin.Replacement{
+		ClientID: req.GetClientId(), AuthMethod: method, ClientSecret: req.GetClientSecret(),
+	})
+	if err != nil {
+		return nil, s.oauthClientError(err)
+	}
+	return &mcpserverv1alpha1.ReplaceOAuthClientResponse{Client: oauthClientProto(cl)}, nil
+}
+
+// DeleteOAuthClient implements McpOAuthClientService. Admins and owners.
+func (s *Server) DeleteOAuthClient(ctx context.Context, req *mcpserverv1alpha1.DeleteOAuthClientRequest) (*mcpserverv1alpha1.DeleteOAuthClientResponse, error) {
+	c, err := s.oauthClientCaller(ctx, req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.oauthClients.Delete(requestCtx(ctx), c.org, c.auditActor(), req.GetId()); err != nil {
+		return nil, s.oauthClientError(err)
+	}
+	return &mcpserverv1alpha1.DeleteOAuthClientResponse{}, nil
+}
+
+// discoveryReasons are the errors of a failed discovery whose text is safe to show (they quote nothing a
+// server sent).
+var discoveryReasons = []error{
+	mcpsignin.ErrNotHTTPS, mcpsignin.ErrNoResourceMetadata, mcpsignin.ErrResourceMismatch, mcpsignin.ErrNoAuthServer,
+	mcpsignin.ErrNoAuthServerMetadata, mcpsignin.ErrIssuerMismatch, mcpsignin.ErrNoPKCE, mcpsignin.ErrRedirect,
+}
+
+// DiscoverOAuthClient implements McpOAuthClientService. Admins and owners. It reaches outward, so a restore
+// hold refuses it.
+func (s *Server) DiscoverOAuthClient(ctx context.Context, req *mcpserverv1alpha1.DiscoverOAuthClientRequest) (*mcpserverv1alpha1.DiscoverOAuthClientResponse, error) {
+	c, err := s.oauthClientCaller(ctx, req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	if s.signInDiscovery == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, "the discovery of MCP sign-in is not configured")
+	}
+	if err := s.refuseWhileHeld(); err != nil {
+		return nil, err
+	}
+	d, err := s.signInDiscovery.DiscoverServer(ctx, req.GetServerUrl())
+	if err != nil {
+		reason := "the authorization server of this server could not be discovered"
+		for _, r := range discoveryReasons {
+			if errors.Is(err, r) {
+				reason = r.Error()
+				break
+			}
+		}
+		return &mcpserverv1alpha1.DiscoverOAuthClientResponse{Identity: mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_UNKNOWN, Reason: reason}, nil
+	}
+	out := &mcpserverv1alpha1.DiscoverOAuthClientResponse{Issuer: d.Issuer}
+	var stored *mcpsignin.Client
+	switch cl, err := s.oauthClients.ForIssuer(ctx, c.org, d.Issuer); {
+	case err == nil:
+		stored = &cl
+		out.Client = oauthClientProto(cl)
+	case !errors.Is(err, mcpsignin.ErrNotFound):
+		return nil, s.oauthClientError(err)
+	}
+	choice, err := mcpsignin.ChooseClient(d.AuthServer, stored, s.cimdClientID)
+	switch {
+	case errors.Is(err, mcpsignin.ErrNoClientIdentity):
+		out.Identity, out.Reason = mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_NEEDS_CLIENT, err.Error()
+	case err != nil:
+		out.Identity, out.Reason = mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_NO_CLIENT_AUTH, err.Error()
+	case choice.Kind == mcpsignin.ClientCIMD:
+		out.Identity = mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_CIMD
+	case choice.Kind == mcpsignin.ClientStored && stored != nil && stored.Source == mcpsignin.SourceAdmin:
+		out.Identity = mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_ENTERED
+	default:
+		out.Identity = mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_DCR
+	}
+	return out, nil
+}

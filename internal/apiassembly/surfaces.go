@@ -77,6 +77,10 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		SandboxResources: &set.SandboxResources, ScopeSync: scopeSync, ModelCheck: d.echo, Traces: d.traces, RestoreHold: d.hold, Environment: &d.env,
 		Hub: pre.Hub, WatchPollInterval: set.WatchPoll, WatchHeartbeatInterval: set.WatchHeartbeat, WatchCancelGrace: set.WatchCancelGrace, Keys: d.keys, Tokens: d.tokens, Hosts: d.hosts, Approvals: d.approvals, GitHubLinks: links, Catalog: d.catalog, MCP: d.mcp, RemoteAgents: d.remoteAgents, Notifier: pre.Notifier, DirectMessages: pre.DirectMessages, RunNow: pre.RunNow, URLPolicy: d.urlPolicy, Prices: pricing.Embedded(), Logger: out.Logger,
 		GatewayProbe: set.GatewayProbe,
+		// The OAuth clients that admins enter for MCP sign-in (#1827): a secret is sealed to the same gateway key as
+		// an MCP credential. Discovery uses the URL policy client of mcpsignin (no proxy, no redirect).
+		OAuthClients: mcpsignin.NewClients(out.Pool, set.MCPRecipient), SignInDiscovery: mcpsignin.NewDiscoverer(d.urlPolicy, nil),
+		CIMDClientID: mcpsignin.CIMDClientID(set.PublicURL),
 	})
 	pool, kube := out.Pool, out.Kube
 	admin := adminapi.New(pool, d.catalog, d.tokens, out.Logger, pricing.Embedded()).WithMCP(d.mcp).WithOutward(outward.New(pool).WithRestoreHold(d.hold)).WithTriggers(svc).WithModelCheck(d.echo).

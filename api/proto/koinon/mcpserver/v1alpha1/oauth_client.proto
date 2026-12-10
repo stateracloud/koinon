@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package koinon.mcpserver.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1;mcpserverv1alpha1";
+
+// McpOAuthClientService manages the OAuth clients that an org admin enters for the authorization servers of
+// remote MCP servers (ADR 0096, amendment of 2026-12-09, A6.3 and A6.5; issue #1827). A sign-in needs one for
+// an authorization server that supports neither a client ID metadata document (CIMD) nor dynamic client
+// registration (DCR). The org has at most one client for each issuer. Admins and owners only: a member gets
+// PERMISSION_DENIED.
+//
+// The client secret is write-only. koinon-api seals it to the active gateway key in the request that saves
+// it and stores only the sealed envelope; only the gateway can open it. No call returns the secret: a client
+// shows only that a secret is set.
+service McpOAuthClientService {
+  // ListOAuthClients returns the org's clients: those an admin entered and those the gateway registered by
+  // DCR.
+  rpc ListOAuthClients(ListOAuthClientsRequest) returns (ListOAuthClientsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CreateOAuthClient enters a client for an issuer. A second client for the same issuer fails with
+  // ALREADY_EXISTS. A secret with no active gateway key fails with UNAVAILABLE, and nothing is stored.
+  // Audited as mcp_oauth_client.create.
+  rpc CreateOAuthClient(CreateOAuthClientRequest) returns (CreateOAuthClientResponse);
+  // ReplaceOAuthClient replaces the client ID, the client authentication and the secret of a client that an
+  // admin entered. The issuer does not change: a client of another issuer is a new client. A client that the
+  // gateway registered by DCR fails with FAILED_PRECONDITION. Audited as mcp_oauth_client.replace.
+  rpc ReplaceOAuthClient(ReplaceOAuthClientRequest) returns (ReplaceOAuthClientResponse);
+  // DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete.
+  rpc DeleteOAuthClient(DeleteOAuthClientRequest) returns (DeleteOAuthClientResponse);
+  // DiscoverOAuthClient reads the authorization server of a remote MCP server (RFC 9728, RFC 8414) and says
+  // how a sign-in would identify Koinon to it. It first sends the server one anonymous MCP initialize request,
+  // so a resource metadata URL that the server names only in its 401 is found. It changes nothing. A discovery
+  // that fails gives the identity UNKNOWN with a fixed reason, which quotes nothing the server sent.
+  rpc DiscoverOAuthClient(DiscoverOAuthClientRequest) returns (DiscoverOAuthClientResponse);
+}
+
+// ClientAuthMethod is the client authentication of a client at the token endpoint (ADR 0096 A6.5).
+// private_key_jwt is not supported yet (#1806).
+enum ClientAuthMethod {
+  CLIENT_AUTH_METHOD_UNSPECIFIED = 0;
+  // NONE: a public client. It sends no secret; PKCE protects the sign-in.
+  CLIENT_AUTH_METHOD_NONE = 1;
+  // CLIENT_SECRET_BASIC: the client ID and the secret in the Authorization header (RFC 6749 section 2.3.1).
+  CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC = 2;
+  // CLIENT_SECRET_POST: the client ID and the secret in the body of the token request.
+  CLIENT_AUTH_METHOD_CLIENT_SECRET_POST = 3;
+}
+
+// OAuthClient is an OAuth client of the org at one authorization server. It never holds the secret.
+message OAuthClient {
+  string id = 1;
+  // issuer is the issuer identifier of the authorization server, exactly as its metadata names it.
+  string issuer = 2;
+  // source is "admin" for a client entered here and "dcr" for one that the gateway registered. Only an
+  // "admin" client can be replaced.
+  string source = 3;
+  string client_id = 4;
+  ClientAuthMethod auth = 5;
+  // secret_set says the client has a client secret. The secret itself is never returned.
+  bool secret_set = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+}
+
+message ListOAuthClientsRequest {
+  string org_id = 1;
+}
+
+message ListOAuthClientsResponse {
+  repeated OAuthClient clients = 1;
+}
+
+message CreateOAuthClientRequest {
+  string org_id = 1;
+  // issuer must be an https URL with no query and no fragment, written exactly as the metadata of the
+  // authorization server names it.
+  string issuer = 2;
+  string client_id = 3;
+  // auth defaults to CLIENT_SECRET_BASIC with a client_secret and to NONE without one.
+  ClientAuthMethod auth = 4;
+  // client_secret is the secret of a confidential client. Empty for NONE.
+  string client_secret = 5 [debug_redact = true];
+}
+
+message CreateOAuthClientResponse {
+  OAuthClient client = 1;
+}
+
+message ReplaceOAuthClientRequest {
+  string org_id = 1;
+  // id is the client to replace.
+  string id = 2;
+  string client_id = 3;
+  // auth is required.
+  ClientAuthMethod auth = 4;
+  // client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client
+  // secret method; NONE drops the secret.
+  string client_secret = 5 [debug_redact = true];
+}
+
+message ReplaceOAuthClientResponse {
+  OAuthClient client = 1;
+}
+
+message DeleteOAuthClientRequest {
+  string org_id = 1;
+  string id = 2;
+}
+
+message DeleteOAuthClientResponse {}
+
+// SignInClientIdentity is how a sign-in would identify Koinon to an authorization server, in the order of the
+// MCP specification ("Client Registration").
+enum SignInClientIdentity {
+  SIGN_IN_CLIENT_IDENTITY_UNSPECIFIED = 0;
+  // ENTERED: the client that an admin entered for the issuer.
+  SIGN_IN_CLIENT_IDENTITY_ENTERED = 1;
+  // CIMD: the install's client ID metadata document.
+  SIGN_IN_CLIENT_IDENTITY_CIMD = 2;
+  // DCR: a client that the gateway registered, or registers at the first sign-in.
+  SIGN_IN_CLIENT_IDENTITY_DCR = 3;
+  // NEEDS_CLIENT: the authorization server supports neither CIMD (that this install can use) nor DCR. An
+  // admin must enter a client for the issuer.
+  SIGN_IN_CLIENT_IDENTITY_NEEDS_CLIENT = 4;
+  // NO_CLIENT_AUTH: the authorization server accepts none of the client authentication methods that
+  // Koinon uses for the client it would use; reason says why.
+  SIGN_IN_CLIENT_IDENTITY_NO_CLIENT_AUTH = 5;
+  // UNKNOWN: discovery failed, for example because the server publishes no OAuth metadata; reason says why.
+  SIGN_IN_CLIENT_IDENTITY_UNKNOWN = 6;
+}
+
+message DiscoverOAuthClientRequest {
+  string org_id = 1;
+  // server_url is the URL of the remote MCP server, an https URL.
+  string server_url = 2;
+}
+
+message DiscoverOAuthClientResponse {
+  // issuer is the issuer of the authorization server that the server names.
+  string issuer = 1;
+  SignInClientIdentity identity = 2;
+  // client is the org's client for the issuer, when it has one.
+  OAuthClient client = 3;
+  // reason says why for NEEDS_CLIENT, NO_CLIENT_AUTH and UNKNOWN; empty otherwise.
+  string reason = 4;
+}
