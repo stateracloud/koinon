@@ -3,11 +3,11 @@ status: accepted
 date: 2026-10-23
 area: models-spend
 tags: [models, pricing, budgets, encryption, credentials, api]
-amends: ["0007", "0021", "0041", "0049", "0050"]
+amends: ["0007", "0021", "0041", "0049", "0050", "0097"]
 ---
 # 0056. Model providers, models, pricing and budgets per org
 
-- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09)
+- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755)
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: models, pricing, budgets, encryption, credentials, api
@@ -15,8 +15,10 @@ amends: ["0007", "0021", "0041", "0049", "0050"]
 - Amends: [0049](0049-v01-scope-decisions.md) (the single Helm-configured upstream, now dropped, and
   template-only budgets), [0007](0007-connector-model.md) and [0021](0021-connector-setup-guides.md)
   (connection secrets move into the encrypted store), [0041](0041-koinon-spend-ledger-and-budget-stops.md) (price versions, raw
-  usage, estimates and the budget levels), [0050](0050-spend-ledger-ingestion-and-net-limits.md)
-  (the per-agent limit and unpriced models)
+  usage, estimates and the budget levels; decision 7 in the ledger: the amendment of 2026-12-10),
+  [0050](0050-spend-ledger-ingestion-and-net-limits.md) (the per-agent limit and unpriced models),
+  [0097](0097-koinon-owned-gateway.md) (the fallback price for unpriced models, as the ledger uses it:
+  the amendment of 2026-12-10)
 - Delivery: per-org providers, models and budgets in the UI and admin API, the price schema and the
   budgets land in v0.1; see [docs/plans/v0.1.md](../plans/v0.1.md). Plan item PV1 (2026-10-23)
   built the backend of decisions 1 to 4 and 8; PV2 and BG1 (2026-10-24) built decisions 5 to 7; the
@@ -190,7 +192,9 @@ Research: [Claude token estimation](../research/claude-token-estimation.md).
    stands in and the entry has no price ref. A stored price that cannot be used (a rate from before the
    stricter validation, an override that no longer parses, a cost that overflows) never stops a batch or
    returns 503: the request is recorded unpriced and flagged with the error, the reconciler skips and
-   reports the model, and other orgs are unaffected. Model rates are validated with exactly what
+   reports the model, and other orgs are unaffected. _(Changed: a request with no Koinon price is
+   charged the price of its time or the fallback price for unpriced models, and flagged; see the
+   [amendment of 2026-12-10 (#1755)](#amendment-2026-12-10-a-request-without-a-koinon-price-is-charged-and-flagged-1755) below.)_ Model rates are validated with exactly what
    `money.ParseRate` accepts, and `koinon-api` logs stored rates that fail it on start.
 6. **Estimates when usage is missing.** (1) Counts the provider reported, even early ones such as
    Anthropic's `message_start` `input_tokens`, are used as reported and are not estimates. (2) Otherwise
@@ -959,3 +963,67 @@ amendment of 2026-11-30 keeps its value, one minute plus the ingest lag of 30 se
 now `ledger.InFlightAfterEnd`: the time in which a request that was in flight when its run ended still
 completes. That request belongs to the run whatever its end time, so its cost can still arrive in that
 time.
+
+## Amendment 2026-12-10: a request without a Koinon price is charged and flagged (#1755)
+
+The ledger recorded a request that no Koinon price matched at $0, and did not flag it. That was against
+[0041](0041-koinon-spend-ledger-and-budget-stops.md) decision 7 and [0097](0097-koinon-owned-gateway.md)
+("Unpriced models: refuse by default"): a $0 request counts against no budget. koinon-gateway serves
+only priced models, so this occurs only when the model, its provider or its price changes between the
+request and its ingest. The provider bills the request all the same. procoduck chose option 2 of #1755:
+charge an estimate and flag it. This refines decision 5 of the amendment of 2026-10-24 (cost truth).
+
+1. **The price of the request's time.** When the ledger finds no price for the enabled model, it finds
+   the model as it was: a disabled model or a model of a disabled provider (`prices.LookupServed`,
+   query `GetServedModelForPricing`; an enabled model of the name first, else the one that changed
+   last). It then prices the request with the entry valid at the request's time, by the usual
+   precedence and the usual `price_ref` (`Resolver.FindServed`). An org price that was retired after
+   the request still prices it, as before. As in the usual order, when no entry was valid at the
+   request's time, the ledger uses the entry valid now and also flags `price_fallback`. The entry is
+   flagged with the reason `price_at_request`.
+2. **A deleted model.** When the model is deleted (its provider can be deleted too), the ledger takes
+   the latest earlier request of that model name in the same org in the 30 days before the request,
+   `(at-30d, at]`, that a matched price priced (query `GetEarlierPricedSpend`). It prices the request
+   with the price that request's `price_ref` names, as that price was at the request's time: for an org
+   price, the version of the same name valid then and not retired; for a platform or default entry, the
+   entry of that ID valid then. When the provider still exists, its own prices come first, as in
+   point 1, with the fallback of point 1 to the entry valid now. The entry is flagged
+   `price_at_request`. For the price of the earlier request, when no version of it was valid at the
+   request's time, the ledger does not use the current version. Only when there is no such earlier
+   request, or no version of its price was valid at the request's time, does the ledger charge the
+   fallback (point 3). A stored version that cannot be used is flagged `price_error` (point 5). The
+   partial index `spend_entries_model_priced` on `(org_id, model, occurred_at DESC)`, for the rows priced by a
+   matched price (migration 00141), keeps this lookup to a few index pages.
+3. **The fallback price.** When no price matches at the request's time or now, and no earlier request
+   gives one (point 2), the ledger charges the fallback price for
+   unpriced models and flags the entry with the reason `unpriced_fallback`. The entry's `price_ref` is
+   `fallback@flag#unpriced` or `fallback@list:<default list version>#unpriced`, and its `estimate`
+   object keeps the rates under `fallback_price`. The entry is `priced`: its cost is not a lower
+   bound.
+4. **The fallback rule.** The fallback is never zero and always has a `max_output`, as 0097 requires.
+   koinon-api's `--unpriced-fallback-price` sets it, as
+   `input=<USD per million tokens>,output=<USD>,max_output=<tokens>`, with the optional `cache_read`,
+   `cache_write` and `reasoning`. Every rate must be above zero. Without the flag, the fallback is the
+   highest rate of each bucket in the default price list, tiers included: it never charges less than a
+   listed model would. Its `max_output` is the one of the entry with the highest output rate (the
+   larger one on a tie), so the output rate and its bound come from one model. Its estimate settings are the list's
+   most conservative ones. koinon-api does not start with a value of zero, without a `max_output`, or
+   with a default list that gives no non-zero rate. The `max_output` bounds the estimate of a response
+   without usage, as for any price (decision 6 of the amendment of 2026-10-24). The flag is recorded in
+   `platform.settings.observed`.
+5. **What does not change.** koinon-gateway still refuses a model without a price (0097): the fallback
+   charges only a usage record that the ledger cannot price otherwise, and it serves no model. The flag
+   reasons `usage_missing`, `max_output_capped` and `price_error` do not change. A stored price that
+   cannot be used is still recorded unpriced and flagged `price_error`. The settlement path does not
+   change: a provider's bill still replaces the ledger's cost.
+6. **The flagged list.** `ListFlaggedPrices` counts both reasons. `FlaggedPrice` adds the fields 11
+   (`price_at_request`) and 12 (`unpriced_fallback`). The admin API's `FlaggedPrice` returns every
+   reason count (`usageMissing`, `maxOutputCapped`, `priceError`, `priceAtRequest`, `unpricedFallback`).
+   The prices page shows the reasons and filters by them.
+
+Alternatives considered: option 1 of #1755 (flag `no_price` and keep $0) leaves the request outside
+every budget, which 0097 rejects. A fallback that the platform admin saves in the database, as 0097
+describes for the gateway, needs an API, a page and an audit path. The flag fits the configuration
+pattern of the other price settings (`--prices-refresh-*`) and has a safe default, so no install
+charges $0. A database setting can replace the flag when koinon-gateway serves unpriced models at the
+fallback.
