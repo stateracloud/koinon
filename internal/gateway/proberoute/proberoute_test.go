@@ -116,7 +116,10 @@ var _ = Describe("the egress probe route (issue #1787)", func() {
 
 	It("refuses every caller when the hash file is gone, and logs why without the key", func(ctx SpecContext) {
 		Expect(os.Remove(hashFile)).To(Succeed())
-		resp, _ := post(ctx, []string{"Bearer " + key}, `{"host":"git.corp.example.test"}`)
+		resp, _ := post(ctx, nil, `{"host":"git.corp.example.test"}`)
+		Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
+		Expect(logs.String()).To(BeEmpty(), "a request without a key reads no hash file")
+		resp, _ = post(ctx, []string{"Bearer " + key}, `{"host":"git.corp.example.test"}`)
 		Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
 		Expect(probes()).To(BeZero())
 		Expect(logs.String()).To(ContainSubstring("every probe is refused"))
