@@ -394,9 +394,11 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    that it redeems (ADR 0096 A6). No other process of Koinon ever holds a private passport key. On a KMS backend no
    other process can open a stored one (item 4).
 2. **Storage.** A new table `passport_signing_keys` holds one row for each key: `kid`, `alg`, the public key (JWK),
-   the state, the times, and the private key envelope. The binding of the envelope names the org `platform`
-   (`sealed.PlatformName`), the table, the row (the `kid`) and the column. The envelope column is a `GatewayOnly`
-   column of the sealed-column registry (ADR 0131). The key is never in the chart values, a ConfigMap, a
+   the state, the times, and the private key envelope. The envelope column is a plain `GatewayOnly` column of the
+   sealed-column registry (ADR 0131), not a `Platform` column: the registry refuses a column that is both. The
+   gateway gives the binding the org `platform` (the value of `sealed.PlatformName`, because a passport key belongs
+   to the install, not to an org), the table, the row (the `kid`) and the column. So each envelope opens only in its
+   own key row. The key is never in the chart values, a ConfigMap, a
    Kubernetes Secret or a log.
 3. **Grants.** The gateway role adds a key and changes the states only through two `SECURITY DEFINER` functions,
    a store function and a rotate function, and it has SELECT on the table. koinon-api's role (`koinon_app`) has
@@ -440,9 +442,11 @@ the JWT in the State. So the run key is delivered through the State, and nothing
      leak of a gateway key, the operator also runs `koinon-api keys passport-rotate --emergency` (item 9). The
      operator docs say this where they describe the gateway key rotation.
 8. **Exception to the 24-hour rule (for the maintainer).** The Done when of #1746 says that a new key is in the JWK
-   set at least 24 hours before it signs. Two keys sign at once: the first key of an install, because no receiver
-   trusts the issuer before it, and the key after an emergency rotation, because otherwise no passport could be
-   made for 24 hours.
+   set at least 24 hours before it signs. In two cases a new key becomes `current` and signs at once, with no time
+   in the JWK set before: the first key of an install, because no receiver trusts the issuer before it, and the key
+   after an emergency rotation, because otherwise no passport could be made for 24 hours. The states of item 6 do
+   not change: one key only is `current` at a time. The first key of an install has no key before it. After an
+   emergency rotation, every key before it is `revoked` (item 9), so none is `previous`.
 9. **Emergency rotation.** `koinon-api keys passport-rotate --emergency` sets every published key to `revoked`
    and writes one install audit event. It writes nothing else: no State field and no message to the gateway.
    Each gateway copy reads the key table every 10 seconds (item 5). When a copy finds that its `current` key
