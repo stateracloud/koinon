@@ -77,6 +77,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/proberoute"
+	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
@@ -230,7 +231,11 @@ type config struct {
 	// agents reach it. Empty: the test says that it could not test that path.
 	gatewayEgressProbeURL     string
 	gatewayEgressProbeKeyFile string
-	egressAllowedHosts        string
+	// gatewaySignInURL and gatewaySignInKeyFile are the sign-in listener of koinon-gateway and the key it takes
+	// (issue #1798): the internal call for MCP sign-in (ADR 0096, amendment of 2026-12-10). Empty: no sign-in call.
+	gatewaySignInURL     string
+	gatewaySignInKeyFile string
+	egressAllowedHosts   string
 	// agentEnvAllowed, agentEnvBlocked and agentEnvUnrestricted are the platform ceiling of the agent
 	// environment requests (ADR 0129 decision 5).
 	agentEnvAllowed, agentEnvBlocked string
@@ -368,6 +373,10 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 			"): the connection test asks it to test the code host as agents reach it; needs --gateway-egress-probe-key-file; empty: the test gives a warning that it could not test that path")
 	fs.StringVar(&c.gatewayEgressProbeKeyFile, "gateway-egress-probe-key-file", "",
 		"file with the platform key of the egress probe route; the gateway holds only its hash. Read at start and on each probe")
+	fs.StringVar(&c.gatewaySignInURL, "gateway-signin-url", "",
+		"the base URL of koinon-gateway's sign-in listener (for example http://koinon-mcp-gateway.koinon.svc.cluster.local:8082), for the MCP sign-in calls; needs --gateway-signin-key-file; empty: no sign-in call")
+	fs.StringVar(&c.gatewaySignInKeyFile, "gateway-signin-key-file", "",
+		"file with the sign-in key of koinon-gateway's sign-in listener; the gateway holds only its hash. Read at start and on each call")
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
 		"comma-separated hosts (optionally host:port) that providers and MCP servers may name although they are internal "+
 			"(loopback, link-local, metadata and Koinon's own namespace are denied otherwise); platform-level")
@@ -772,6 +781,13 @@ func serve(ctx context.Context, cfg config) error {
 			return fmt.Errorf("--gateway-egress-probe-url: %w", err)
 		}
 		gatewayProbe = probe
+	}
+	// The sign-in listener of koinon-gateway (issue #1798). A missing or bad key file stops the start. The client
+	// has no caller yet: the code exchange (slice 3b of #237) and the revocation (slice 7) use it.
+	if cfg.gatewaySignInURL != "" {
+		if _, err := signinroute.NewClient(signinroute.ClientConfig{URL: cfg.gatewaySignInURL, KeyFile: cfg.gatewaySignInKeyFile}); err != nil {
+			return fmt.Errorf("--gateway-signin-url: %w", err)
+		}
 	}
 	asm, err := apiassembly.Assemble(ctx, apiassembly.Outside{
 		Pool: pool, Kube: kube, Keyring: keyring, Binding: binding, BindingOwner: bindingOwner, Ready: gate.ReadyHandler(),
