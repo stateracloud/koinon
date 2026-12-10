@@ -47,6 +47,51 @@ func TestPreferredIgnoresWhatIsOffered(t *testing.T) {
 	}
 }
 
+// OpenAI reasoning models from GPT-5.4 on call tools only on the Responses API (#1767), so on the openai
+// type they prefer the responses format. The rows match the name only on that type: OpenRouter and
+// other types keep their names on chat completions.
+func TestPreferredResponsesOnOpenAI(t *testing.T) {
+	responses := []string{
+		"gpt-5.4", "gpt-5.4-mini", "gpt-5.5", "gpt-6-astra", "gpt-6-astra-2026-08-01", "gpt-6-luna", "gpt-6.1-sol", "GPT-6.1-Sol",
+	}
+	for _, m := range responses {
+		if got := modelformat.Preferred("openai", m); got != modelformat.Responses {
+			t.Errorf("Preferred(openai, %s) = %s, want responses", m, got)
+		}
+	}
+	chat := [][2]string{
+		{"openai", "gpt-5"},
+		{"openai", "gpt-5.3"},
+		{"openai", "gpt-4o"},
+		{"openai", "o3"},
+		{"openrouter", "openai/gpt-6-astra"},
+		{"openrouter", "gpt-6-luna"},
+		{"ollama", "gpt-6-luna"},
+		{"custom-vendor", "gpt-5.5"},
+	}
+	for _, c := range chat {
+		if got := modelformat.Preferred(c[0], c[1]); got != modelformat.OpenAI {
+			t.Errorf("Preferred(%s, %s) = %s, want openai", c[0], c[1], got)
+		}
+	}
+}
+
+// The openai type does not offer responses until the gateway and the harness serve it (#1826), so the
+// preference changes no default and no admin can choose the format yet.
+func TestResponsesIsNotOfferedYet(t *testing.T) {
+	if modelformat.Known(modelformat.Responses) {
+		t.Fatal("responses is known; this spec and the pending list of the migration spec go with #1826")
+	}
+	for _, m := range []string{"gpt-6-luna", "gpt-5.4", "gpt-6-astra"} {
+		if got := modelformat.Default("openai", m); got != modelformat.OpenAI {
+			t.Errorf("Default(openai, %s) = %s, want openai", m, got)
+		}
+	}
+	if err := modelformat.Validate("openai", modelformat.Responses); err == nil {
+		t.Error("Validate(openai, responses) = nil, want a refusal")
+	}
+}
+
 func TestValidate(t *testing.T) {
 	ok := [][2]string{{"anthropic", "anthropic"}, {"openrouter", "openai"}, {"openrouter", "anthropic"}, {"openai", "openai"}}
 	for _, c := range ok {
@@ -122,8 +167,9 @@ func TestValidateModelRefusesResponsesOnlyModelsOnOpenAI(t *testing.T) {
 	}
 }
 
-// Every provider type's first offered format and every preference must be a known format, and
-// every format must be offered by someone, so a new format cannot be added half way.
+// Every provider type's offered formats must be known, so a format cannot be offered half way. A
+// preference may name a format that is not known yet (responses until #1826): Default falls back to
+// what the provider offers.
 func TestTableIsConsistent(t *testing.T) {
 	for _, f := range modelformat.All() {
 		if !modelformat.Known(f) || modelformat.Label(f) == string(f) {

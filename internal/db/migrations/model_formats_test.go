@@ -19,6 +19,11 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
 
+// notYetKnown are the formats the CHECK allows before internal/modelformat knows them: the schema
+// lands first, and the format becomes known when the gateway and the harness serve it. responses
+// becomes known with its harness entry (#1826); the list is empty after that.
+var notYetKnown = []string{"responses"}
+
 var _ = Describe("the model formats migration (ADR 0069)", func() {
 	It("backfills anthropic for the models of anthropic providers and keeps the rest on openai", func(ctx SpecContext) {
 		names, err := fs.Glob(migrations.FS, "*_model_formats.sql")
@@ -67,7 +72,7 @@ var _ = Describe("the model formats migration (ADR 0069)", func() {
 			"gpt-5":                      "openai:false",
 		}))
 
-		By("the CHECK lists exactly the formats the table knows")
+		By("the CHECK lists exactly the formats the table knows, and the ones not yet known")
 		var def string
 		Expect(old.QueryRowContext(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'models_format_check'`).Scan(&def)).To(Succeed())
 		var inCheck []string
@@ -77,8 +82,9 @@ var _ = Describe("the model formats migration (ADR 0069)", func() {
 		var known []string
 		for _, f := range modelformat.All() {
 			known = append(known, string(f))
+			Expect(notYetKnown).NotTo(ContainElement(string(f)), "%s is known: remove it from notYetKnown", f)
 		}
-		Expect(inCheck).To(ConsistOf(known))
+		Expect(inCheck).To(ConsistOf(append(known, notYetKnown...)))
 
 		By("the CHECKs refuse an unknown format and a workspace ID on another type")
 		_, err = old.ExecContext(ctx, `UPDATE models SET format = 'gemini'`)
