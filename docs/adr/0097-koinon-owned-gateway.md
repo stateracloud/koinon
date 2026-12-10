@@ -8,11 +8,14 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (five amendments, below)
+- Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (five amendments, below); amendment 2026-12-10
+  accepted (below, #1746)
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
-  the gateway role gets a narrow UPDATE grant on that table for refresh and one store function)
+  the gateway role gets a narrow UPDATE grant on that table for refresh and one store function);
+  [0073](0073-agent-passport.md) (amendment 2026-12-10: decision 12 covers the passport signing keys, which
+  only the gateway opens; in step 2 the gateway signs the claims that the token service in koinon-api builds)
 - Date: 2026-11-06
 - Area: models-spend
 - Tags: gateway, mcp, models, spend-ledger, leak-guard
@@ -369,6 +372,9 @@ does today, no more (model path at parity, below).
   the MCP sign-in token (ADR 0096) and the passport (ADR 0073). Each exists only between the gateway and
   the MCP server. This replaces ADR 0073's delivery through ext_authz and `backendAuth`, its delivery
   spike, and ADR 0096's gateway spike; the token service in koinon-api stays.
+  _(Changed 2026-12-10: the token service in koinon-api checks a mint and builds the claims, and the gateway checks
+  and signs them with a passport key that only it makes and opens; see the [amendment of 2026-12-10](#amendment-2026-12-10-the-passport-signing-keys-1746) below
+  and the [ADR 0073 amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746), P1 and P2.)_
 - **The agent header for Koinon's own tool servers** (#281). The GitHub tools MCP server trusts agentgateway's
   agent header today (`charts/koinon/templates/deployments.yaml:265`; removal research A14). Koinon's
   MCP path sets an equivalent, Koinon-named header after the key check, and NetworkPolicy keeps the tool
@@ -822,6 +828,9 @@ Unverified: whether the Kata `vm` tier (ADR 0075) can see a host socket at all; 
 The rule in item 2 holds either way.
 
 ### 12. MCP credentials sealed to a gateway key (amendment 2026-11-19, #1151)
+
+_(Changed 2026-12-10: the gateway makes the private passport signing keys of ADR 0073 and seals them to the gateway
+key, and only the gateway opens them – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-passport-signing-keys-1746) below.)_
 
 _(Changed: decision 12 is done for the static MCP credentials (#1151 slice 5); koinon-api writes no v1, the format gate and `--to-v1` are removed, and the upgrade preflight is on by default – see the amendment below.)_
 
@@ -1868,6 +1877,46 @@ What differs: in Koinon the gateway holds the credential and koinon-api must nev
 credential on the probe and returns a fixed reason only. The Kubernetes documentation does not say whether a
 NetworkPolicy drops or refuses a packet, so the check says "likely" for a timeout and names the setting for a
 refusal too.
+
+## Amendment 2026-12-10: the passport signing keys (#1746)
+
+- Status: **Accepted** (2026-12-10), with the ADR 0073 amendment of 2026-12-10.
+- [The ADR 0073 amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746)
+  (P1 and P2) has the full decision. This note records what
+  it changes here. The markers at step 2 (decision 5) and at decision 12 point here.
+
+1. **Decision 12 covers the passport signing keys.** koinon-gateway makes each passport key pair and seals the
+   private key to its own gateway key (envelope v2), as it seals the sign-in tokens it redeems (ADR 0096 A6). The
+   envelope is in its own table (`passport_signing_keys`), as a `GatewayOnly` column of the sealed-column registry
+   (ADR 0131). Only koinon-gateway makes, opens and uses it. The gateway role writes the table only through a store
+   function and a rotate function. `koinon_app` has SELECT on the public columns and may only set a key to
+   `revoked`; the migration revokes its other rights, as for `gateway_recipient_keys` (12.3). The custody report
+   of 12.3 applies to it: gateway-only on `openbao` and `awskms`, none on `local`.
+2. **A gateway key rotation rotates the passport key.** The re-seal of 12.4 covers only `mcp_servers` today, so a
+   passport key is not re-sealed. When the `active` gateway key changes, the gateway makes a new passport key sealed
+   to it, and the old passport key retires by the schedule of ADR 0073 (P1.7). `gateway_recipient_key_in_use` counts
+   the passport envelopes, so a gateway key cannot retire while a published passport key is sealed to it. After a
+   leak of a gateway key, the operator also runs `koinon-api keys passport-rotate --emergency`. The scheduled
+   rotation keeps the old passport key signing for up to 24 hours more, and the leaked gateway key opens it.
+3. **Step 2: who signs.** The token service stays in koinon-api. It checks a mint, writes the mint row and builds
+   the claims. koinon-gateway asks for them on the internal listener of the State stream, with the projected token
+   of its pod, checks them and signs them with its `current` key. So the passport never exists in koinon-api, and
+   there is no koinon-api call for each message: the gateway keeps a passport for each run, audience and scope, and
+   asks again at 75 % of its lifetime. Each gateway copy reads the key table every 10 seconds. When its `current`
+   passport key changed (after an emergency rotation, for example), it drops every cached passport. The State
+   carries nothing for this.
+4. **What stays.** The passport check runs in the gateway as a library (step 2, placement). The scrub by shape of
+   12.5 does not change.
+
+**Why.** The passport is a credential for each receiver that trusts it. Decision 5 keeps such credentials out of
+the internet-facing koinon-api, and decision 12 already has a key that only the gateway opens. A key under the KEK
+would be open to koinon-api and to the reconciler, and a key table that `koinon_app` can write would let
+koinon-api, the reconciler or koinon-agentd add a public key of their own. The gain is protection from key theft:
+a compromised koinon-api never holds a private passport key, so the forgery stops when the compromise ends.
+koinon-api stays trusted for the claims. It builds them, answers the mint calls and serves the discovery document
+and the JWK set, so while it is compromised it can make outside receivers accept a forged passport. Koinon's own
+verifier reads the key table, so a key that only koinon-api publishes does not fool it. The maintainer decides if
+this residual risk is accepted (ADR 0073 P1, residual risks).
 
 ## Links
 
