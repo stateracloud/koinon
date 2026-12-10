@@ -1436,9 +1436,11 @@ No fields.
 | cost_usd | 5 | `string` | singular |  |  |
 | gateway_cost_usd | 6 | `string` | singular |  | Deprecated. Never set: the ledger keeps no gateway cost, as koinon-gateway sends none (#1668). Koinon's cost (cost_usd) is the only cost. |
 | gateway_diff | 7 | `int64` | singular |  | Deprecated. Never set: with no gateway cost, there is no gateway difference (#1668). |
-| usage_missing | 8 | `int64` | singular |  | Requests per reason; one request can have several. usage_missing: the provider reported no usage, so the request was estimated. max_output_capped: an estimated output was capped at the price's max_output. price_error: the stored price could not be used. |
+| usage_missing | 8 | `int64` | singular |  | Requests per reason; one request can have several. usage_missing: the provider reported no usage, so the request was estimated. max_output_capped: an estimated output was capped at the price's max_output. price_error: the stored price could not be used. price_at_request: the model or its provider was disabled or deleted before the ingest, so the request was charged the price valid at its time. unpriced_fallback: no price matched, so the request was charged the fallback price for unpriced models (ADR 0056, amendment of 2026-12-10). |
 | max_output_capped | 9 | `int64` | singular |  |  |
 | price_error | 10 | `int64` | singular |  |  |
+| price_at_request | 11 | `int64` | singular |  |  |
+| unpriced_fallback | 12 | `int64` | singular |  |  |
 
 ### Message GetAgentBudgetRequest
 

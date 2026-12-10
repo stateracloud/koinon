@@ -213,6 +213,32 @@ var _ = Describe("BudgetService and PriceService", func() {
 		Expect(got.GetBudget().GetEstimatedThisMonthUsd()).To(Equal("1.00"))
 	})
 
+	// ADR 0056, amendment of 2026-12-10 (#1755). The admin API spec checks every reason count; this
+	// one checks the two new fields of FlaggedPrice and who may read them.
+	It("returns price_at_request and unpriced_fallback in the flagged prices, for admins only", func(ctx SpecContext) {
+		var orgID pgtype.UUID
+		Expect(orgID.Scan(org)).To(Succeed())
+		a := owner.activeAgent(ctx, org)
+		_, err := e.pool.Exec(ctx, `INSERT INTO spend_entries (org_id, request_id, agent_id, key_id, model, input_tokens, output_tokens,
+			occurred_at, cost_usd, priced, cost_flagged, price_ref, estimate) VALUES
+			($1, 'r1', $2, 'k', 'gone/model', 1, 1, now(), 0.5, true, true, 'org#p1', '{"price_at_request": true}'),
+			($1, 'r2', $2, 'k', 'new/model', 1, 1, now(), 0.3, true, true, 'fallback@flag#unpriced', '{"unpriced_fallback": true}')`,
+			orgID, a.GetId())
+		Expect(err).NotTo(HaveOccurred())
+		res, err := priceSvc(owner).ListFlaggedPrices(ctx, &budgetv1alpha1.ListFlaggedPricesRequest{OrgId: org})
+		Expect(err).NotTo(HaveOccurred())
+		byRef := map[string]*budgetv1alpha1.FlaggedPrice{}
+		for _, f := range res.GetFlagged() {
+			byRef[f.GetPriceRef()] = f
+		}
+		Expect(byRef["org#p1"].GetPriceAtRequest()).To(Equal(int64(1)))
+		Expect(byRef["fallback@flag#unpriced"].GetUnpricedFallback()).To(Equal(int64(1)))
+
+		member := e.userIn(ctx, org, store.OrgRoleMember)
+		_, err = priceSvc(member).ListFlaggedPrices(ctx, &budgetv1alpha1.ListFlaggedPricesRequest{OrgId: org})
+		Expect(codeOf(err)).To(Equal(connect.CodePermissionDenied))
+	})
+
 	It("lists a user's own notifications and marks them read", func(ctx SpecContext) {
 		admin := e.userIn(ctx, org, store.OrgRoleAdmin)
 		var orgID, userID pgtype.UUID

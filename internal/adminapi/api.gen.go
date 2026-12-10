@@ -901,9 +901,24 @@ type FlaggedPrice struct {
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GatewayCostUsd *string   `json:"gatewayCostUsd,omitempty"`
 	LastSeen       time.Time `json:"lastSeen"`
-	Model          string    `json:"model"`
-	PriceRef       string    `json:"priceRef"`
-	Requests       int64     `json:"requests"`
+
+	// MaxOutputCapped Requests whose estimated output was capped at the price's maxOutput.
+	MaxOutputCapped int64  `json:"maxOutputCapped"`
+	Model           string `json:"model"`
+
+	// PriceAtRequest Requests whose model or provider was disabled or deleted before Koinon recorded them; charged the price valid at the request's time.
+	PriceAtRequest int64 `json:"priceAtRequest"`
+
+	// PriceError Requests whose stored price could not be used; they have no cost.
+	PriceError int64  `json:"priceError"`
+	PriceRef   string `json:"priceRef"`
+	Requests   int64  `json:"requests"`
+
+	// UnpricedFallback Requests that no price matched; charged the fallback price for unpriced models (koinon-api --unpriced-fallback-price).
+	UnpricedFallback int64 `json:"unpricedFallback"`
+
+	// UsageMissing Requests whose provider reported no usage, so Koinon estimated it.
+	UsageMissing int64 `json:"usageMissing"`
 }
 
 // FlaggedPriceList defines model for FlaggedPriceList.

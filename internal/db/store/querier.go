@@ -1118,7 +1118,9 @@ type Querier interface {
 	ListExternalActors(ctx context.Context, arg ListExternalActorsParams) ([]ExternalActor, error)
 	// Price entries with requests Koinon flagged since @since, with how often, why and their
 	// cost: the provider reported no usage (usage_missing), an estimated output was capped at the
-	// entry's max_output, or the price could not be used (price_error).
+	// entry's max_output, the price could not be used (price_error), the model or its provider was
+	// disabled or deleted before the ingest so the price of the request's time was used
+	// (price_at_request), or no price matched so the fallback price was charged (unpriced_fallback).
 	ListFlaggedPrices(ctx context.Context, arg ListFlaggedPricesParams) ([]ListFlaggedPricesRow, error)
 	// The newest fault list of each of the given copies for @half (rows with an empty list included).
 	ListGatewayStateFaults(ctx context.Context, arg ListGatewayStateFaultsParams) ([]ListGatewayStateFaultsRow, error)
