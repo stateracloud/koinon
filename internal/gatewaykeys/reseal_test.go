@@ -18,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/sealed"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -182,6 +183,20 @@ var _ = Describe("re-sealing MCP credentials after a rotation (ADR 0097 12.4, sp
 		_, err := gatewaykeys.Resealer{DB: pool, Keyring: secretstore.NewRecipientKeyring(oldK, new)}.Run(ctx)
 		Expect(err).To(MatchError(ContainSubstring("no GatewayOnly column")))
 		Expect(keyOf(ctx, id)).To(Equal(oldK.ID()))
+	})
+})
+
+// A gateway key rotation does not re-seal a passport signing key: it makes a new one (ADR 0073 P1.7).
+var _ = Describe("ResealColumns", func() {
+	It("walks the GatewayOnly columns of the orgs, not those of the install", func() {
+		org := sealed.Column{Table: "org_items", Column: "token", GatewayOnly: true}
+		inst := sealed.Column{Table: "install_items", Column: "envelope", Key: "kid", GatewayOnly: true, Install: true}
+		kek := sealed.Column{Table: "kek_items", Column: "secret", Lost: sealed.Lost{Mark: "lost_at = now()", Summary: "kek"}}
+		var got []string
+		for _, c := range gatewaykeys.ResealColumns([]sealed.Column{org, inst, kek}) {
+			got = append(got, c.String())
+		}
+		Expect(got).To(Equal([]string{"mcp_servers.credential", "org_items.token"}))
 	})
 })
 

@@ -35,6 +35,8 @@ var (
 	platform = sealed.Column{Table: "sealed_platform", Column: "envelope", Platform: true, Lost: sealed.Lost{Mark: "lost_at = now()", Summary: "platform"}}
 	// gatewayOnly names a table that does not exist: a verb that read it would fail.
 	gatewayOnly = sealed.Column{Table: "sealed_gateway_only", Column: "envelope", GatewayOnly: true}
+	// install is a GatewayOnly column of an install-wide table, named by its kid (the passport signing keys).
+	install = sealed.Column{Table: "sealed_install", Column: "envelope", Key: "kid", GatewayOnly: true, Install: true}
 )
 
 func env(kek string) string { return fmt.Sprintf(`{"fmt":1,"kek_id":%q}`, kek) }
@@ -107,6 +109,16 @@ var _ = Describe("NewSet", func() {
 		}
 		Expect(sealed.NewSet(gatewayOnly)).NotTo(BeNil(), "it needs no Lost rule")
 	})
+	It("refuses an Install column that is not GatewayOnly, or that has an Agent", func() {
+		for _, bad := range []sealed.Column{
+			{Table: "inst_items", Column: "envelope", Key: "kid", Install: true, Lost: sealed.Lost{Mark: "lost_at = now()", Summary: "inst"}},
+			{Table: "inst_items", Column: "envelope", Key: "kid", GatewayOnly: true, Install: true, Agent: "agent_id"},
+		} {
+			_, err := sealed.NewSet(bad)
+			Expect(err).To(MatchError(ContainSubstring("Install")))
+		}
+		Expect(sealed.NewSet(install)).NotTo(BeNil())
+	})
 	It("keeps its own copy of the list", func() {
 		in := []sealed.Column{items, others}
 		s := newSet(in...)
@@ -124,6 +136,9 @@ var _ = Describe("Column", func() {
 		Expect(platform.Binding("x", "y")).To(Equal(secretstore.Binding{OrgID: "platform", Table: "sealed_platform", RowID: "platform", Column: "envelope"}))
 		Expect(items.RowKey()).To(Equal("id"))
 		Expect(others.RowKey()).To(Equal("slot"))
+	})
+	It("binds a column of the install to the org platform and to its row", func() {
+		Expect(install.Binding(org1, "kid-1")).To(Equal(secretstore.Binding{OrgID: "platform", Table: "sealed_install", RowID: "kid-1", Column: "envelope"}))
 	})
 })
 

@@ -1893,8 +1893,9 @@ refusal too.
    function and a rotate function. `koinon_app` has SELECT on the public columns and may only set a key to
    `revoked`; the migration revokes its other rights, as for `gateway_recipient_keys` (12.3). The custody report
    of 12.3 applies to it: gateway-only on `openbao` and `awskms`, none on `local`.
-2. **A gateway key rotation rotates the passport key.** The re-seal of 12.4 covers only `mcp_servers` today, so a
-   passport key is not re-sealed. When the `active` gateway key changes, the gateway makes a new passport key sealed
+2. **A gateway key rotation rotates the passport key.** The re-seal of 12.4 walks every `GatewayOnly` column of the
+   sealed-column registry except the `Install` columns (ADR 0131, amendment of 2026-12-10, item 3). The passport key
+   column is an `Install` column, so a passport key is not re-sealed. When the `active` gateway key changes, the gateway makes a new passport key sealed
    to it, and the old passport key retires by the schedule of ADR 0073 (P1.7). `gateway_recipient_key_in_use` counts
    the passport envelopes, so a gateway key cannot retire while a published passport key is sealed to it. After a
    leak of a gateway key, the operator also runs `koinon-api keys passport-rotate --emergency`. The scheduled
