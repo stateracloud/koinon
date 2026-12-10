@@ -30,7 +30,7 @@ func UUID(s string) pgtype.UUID {
 // ColumnContract registers six specs for the declaration col, against the migrated schema:
 //
 //  1. the column exists and has type jsonb;
-//  2. its row key, its agent column and org_id (unless it is a platform column) exist;
+//  2. its row key, its agent column and org_id (unless it is a platform or an Install column) exist;
 //  3. its Lost mark is valid SQL for the table (a GatewayOnly column has none);
 //  4. its binding is the one the owner's writer binds (binding is that writer's function, with the org and
 //     the row as text; nil skips the check for a column with no such function);
@@ -50,7 +50,7 @@ func ColumnContract(col sealed.Column, binding func(org, row string) secretstore
 
 		ginkgo.It("has the columns that name its rows", func(ctx ginkgo.SpecContext) {
 			names := []string{col.RowKey()}
-			if !col.Platform {
+			if !col.Platform && !col.Install {
 				names = append(names, "org_id")
 			}
 			if col.Agent != "" {
@@ -83,8 +83,11 @@ func ColumnContract(col sealed.Column, binding func(org, row string) secretstore
 				ginkgo.Skip("the owner has no binding function for this column")
 			}
 			org, row := "7a1c2f3e-0b5d-4c6a-8e9f-1a2b3c4d5e6f", "0d9e8c7b-6a5f-4e3d-9c2b-1a0f9e8d7c6b"
-			if col.Platform {
+			switch {
+			case col.Platform:
 				org, row = sealed.PlatformName, sealed.PlatformName
+			case col.Install:
+				org = sealed.PlatformName
 			}
 			gomega.Expect(col.Binding(org, row)).To(gomega.Equal(binding(org, row)))
 			gomega.Expect(col.Binding(org, row).Table).To(gomega.Equal(col.Table))

@@ -57,9 +57,15 @@ type Column struct {
 	// client secrets, ADR 0096 A1.4). No verb of a Set reads it: it holds no KEK value to count,
 	// rewrite or forget, and koinon-api, which runs the verbs, has no grant to read it. The gateway
 	// scrubs its values. It has no Lost and no Secrets. The re-seal Job of a gateway key rotation
-	// moves them (gatewaykeys.ResealColumns lists them), and a gateway key that one of their envelopes
-	// names cannot retire, because gateway_recipient_key_in_use counts them.
+	// moves them, except an Install column (gatewaykeys.ResealColumns lists them), and a gateway key
+	// that one of their envelopes names cannot retire, because gateway_recipient_key_in_use counts them.
 	GatewayOnly bool
+	// Install marks a GatewayOnly column of a table that belongs to the install, not to an org: the
+	// passport signing keys (ADR 0073, amendment of 2026-12-10, P1.2). The table has no org_id. Its
+	// binding names the org [PlatformName] and the row by its Key. It is not a Platform column: the
+	// table has many rows. The re-seal Job of a gateway key rotation does not move it, because a
+	// gateway key rotation replaces such a key with a new one (P1.7).
+	Install bool
 }
 
 // Lost is what keys forget does to a row of a [Column] besides it clears the envelope.
@@ -80,10 +86,14 @@ func (c Column) RowKey() string {
 }
 
 // Binding is the AAD binding of the envelope of the row row of the org org. For a platform column
-// both are ignored: the binding names [PlatformName].
+// both are ignored: the binding names [PlatformName]. For an Install column org is ignored: the
+// binding names the org [PlatformName] and the row row.
 func (c Column) Binding(org, row string) secretstore.Binding {
-	if c.Platform {
+	switch {
+	case c.Platform:
 		org, row = PlatformName, PlatformName
+	case c.Install:
+		org = PlatformName
 	}
 	return secretstore.Binding{OrgID: org, Table: c.Table, RowID: row, Column: c.Column}
 }
@@ -108,7 +118,7 @@ type Set struct{ cols []Column }
 // NewSet checks the columns and returns them as a Set. It refuses a name that is not a plain SQL
 // identifier (the names go into SQL text), a column listed twice, a column with no Lost mark or
 // summary, a platform column with a Key or an Agent, a GatewayOnly column with a Lost rule, Secrets or
-// Platform, and an empty list.
+// Platform, an Install column that is not GatewayOnly or has an Agent, and an empty list.
 func NewSet(cols ...Column) (*Set, error) {
 	if len(cols) == 0 {
 		return nil, errors.New("sealed: a set needs at least one column")
@@ -129,6 +139,9 @@ func NewSet(cols ...Column) (*Set, error) {
 			}
 		} else if c.Lost.Mark == "" || c.Lost.Summary == "" {
 			return nil, fmt.Errorf("sealed: %s has no Lost mark or summary: keys forget would not know what to do", c)
+		}
+		if c.Install && (!c.GatewayOnly || c.Agent != "") {
+			return nil, fmt.Errorf("sealed: %s is an Install column: it is GatewayOnly and has no Agent", c)
 		}
 		if c.Platform && (c.Key != "" || c.Agent != "") {
 			return nil, fmt.Errorf("sealed: %s is a platform column: it has no Key and no Agent", c)

@@ -59,11 +59,13 @@ var ErrNoActive = errors.New("gatewaykeys: no gateway key is active, so there is
 
 // ResealColumns are the columns that hold only envelopes sealed to the gateway key, in the order the re-seal
 // walks them: the MCP credential, then the GatewayOnly columns of declared, the columns that their owners
-// declare (ADR 0131). The re-seal role's grant names exactly these (migrations.go, gatewayResealGrants).
+// declare (ADR 0131). The re-seal role's grant names exactly these (migrations.go, gatewayResealGrants). An
+// Install column is not among them: a gateway key rotation replaces a passport signing key with a new one sealed
+// to the new gateway key, and never re-seals it (ADR 0073 P1.7).
 func ResealColumns(declared []sealed.Column) []sealed.Column {
 	cols := []sealed.Column{{Table: mcpcredfile.ServersTable, Column: mcpcredfile.CredentialColumn}}
 	for _, c := range declared {
-		if c.GatewayOnly {
+		if c.GatewayOnly && !c.Install {
 			cols = append(cols, c)
 		}
 	}

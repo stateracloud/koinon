@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package passportkeys_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/db/migrations"
+	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/passport"
+	"github.com/stateracloud/koinon/internal/passportkeys"
+	"github.com/stateracloud/koinon/internal/secretstore"
+	"github.com/stateracloud/koinon/internal/testing/pgtest"
+)
+
+// The first passport signing key (ADR 0073, amendment of 2026-12-10, P1.1, P1.2, P1.5, P1.8; issue #1844), and the
+// key table as the key source of koinon-api (P3.5, P3.6). The gateway and koinon-api each act as their own
+// database role.
+var _ = Describe("passport signing keys", func() {
+	var (
+		pool, gateway, api *pgxpool.Pool
+		gk                 *secretstore.RecipientKey
+	)
+	// asRole returns a pool whose connections act as role.
+	asRole := func(ctx context.Context, role string) *pgxpool.Pool {
+		GinkgoHelper()
+		cfg, err := pgxpool.ParseConfig(pool.Config().ConnString())
+		Expect(err).NotTo(HaveOccurred())
+		cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+			_, err := c.Exec(ctx, `SET ROLE `+role)
+			return err
+		}
+		p, err := pgxpool.NewWithConfig(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(p.Close)
+		return p
+	}
+	addGatewayKey := func(ctx context.Context, k *secretstore.RecipientKey, state string) {
+		GinkgoHelper()
+		_, err := pool.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at)
+			VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'active' THEN now() END)`, k.ID(), k.Suite(), k.Public().Bytes(), state)
+		Expect(err).NotTo(HaveOccurred())
+	}
+	signer := func(keyring *secretstore.RecipientKeyring) passportkeys.Gateway {
+		return passportkeys.Gateway{DB: gateway, Keyring: keyring, Version: "v0.0.0-test"}
+	}
+	envelopeOf := func(ctx context.Context, kid string) secretstore.EnvelopeV2 {
+		GinkgoHelper()
+		var raw []byte
+		Expect(pool.QueryRow(ctx, `SELECT envelope FROM passport_signing_keys WHERE kid = $1`, kid).Scan(&raw)).To(Succeed())
+		var env secretstore.EnvelopeV2
+		Expect(json.Unmarshal(raw, &env)).To(Succeed())
+		return env
+	}
+
+	BeforeEach(func(ctx SpecContext) {
+		pool = pgtest.Start(ctx)
+		db := stdlib.OpenDBFromPool(pool)
+		DeferCleanup(func() { _ = db.Close() })
+		for _, r := range []string{migrations.GatewayRole, migrations.AppRole} {
+			Expect(pgtest.EnsureRole(ctx, db, r)).To(Succeed())
+		}
+		ok, err := migrations.GrantGateway(ctx, db)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		_, err = migrations.GrantGatewayKeyRoles(ctx, db)
+		Expect(err).NotTo(HaveOccurred())
+		gateway = asRole(ctx, migrations.GatewayRole)
+		api = asRole(ctx, migrations.AppRole)
+
+		gk, err = secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+		Expect(err).NotTo(HaveOccurred())
+		addGatewayKey(ctx, gk, "active")
+	})
+
+	It("makes the first key once and seals it to the active gateway key, bound to the platform and its kid", func(ctx SpecContext) {
+		keyring := secretstore.NewRecipientKeyring(gk)
+		// Gateway copies start together: one key is made, and each copy gets it.
+		var (
+			wg   sync.WaitGroup
+			mu   sync.Mutex
+			kids []string
+		)
+		for range 4 {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				s, err := signer(keyring).Ensure(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				mu.Lock()
+				kids = append(kids, s.KeyID())
+				mu.Unlock()
+			})
+		}
+		wg.Wait()
+		Expect(kids).To(HaveLen(4))
+		kid := kids[0]
+		Expect(kids).To(HaveEach(kid))
+		again, err := signer(keyring).Ensure(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.KeyID()).To(Equal(kid))
+		var n int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys`).Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(1), "the key is made once")
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM install_audit_events WHERE action = 'passport.key.create' AND target_id = $1`, kid).Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(1))
+
+		env := envelopeOf(ctx, kid)
+		Expect(env.Format).To(Equal(secretstore.FormatV2))
+		Expect(env.RecipientKeyID).To(Equal(gk.ID()))
+		b := passportkeys.Binding(kid)
+		Expect(b).To(Equal(secretstore.Binding{OrgID: "platform", Table: "passport_signing_keys", RowID: kid, Column: "envelope"}))
+		plain, err := keyring.Open(b, env)
+		Expect(err).NotTo(HaveOccurred())
+		priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), plain)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jws.Thumbprint(&priv.PublicKey)).To(Equal(kid))
+		for _, other := range []secretstore.Binding{
+			{OrgID: "platform", Table: "passport_signing_keys", RowID: "another-kid", Column: "envelope"},
+			{OrgID: "00000000-0000-0000-0000-000000000001", Table: "passport_signing_keys", RowID: kid, Column: "envelope"},
+		} {
+			_, err := keyring.Open(other, env)
+			Expect(err).To(HaveOccurred(), "the envelope opens only in its own row: %+v", other)
+		}
+	})
+
+	It("signs at once with the first key, and the key table verifies it as koinon-api", func(ctx SpecContext) {
+		s, err := signer(secretstore.NewRecipientKeyring(gk)).Ensure(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		var state string
+		Expect(pool.QueryRow(ctx, `SELECT state FROM passport_signing_keys WHERE kid = $1`, s.KeyID()).Scan(&state)).To(Succeed())
+		Expect(state).To(Equal("current"))
+
+		now := time.Now()
+		payload, err := json.Marshal(map[string]any{
+			"iss": "https://koinon.example.com", "sub": "koinon:org:agent", "aud": "https://tools.example.com/mcp",
+			"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "jti": "koinon_test_jti",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		token, err := s.Sign(payload)
+		Expect(err).NotTo(HaveOccurred())
+		v, err := passport.NewVerifier(passport.Config{
+			Issuer: "https://koinon.example.com", Audience: "https://tools.example.com/mcp", Keys: passportkeys.Table{DB: api},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		claims, err := v.Verify(ctx, token)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claims.KeyID).To(Equal(s.KeyID()))
+	})
+
+	It("waits for an active gateway key that it holds", func(ctx SpecContext) {
+		_, err := signer(secretstore.NewRecipientKeyring()).Ensure(ctx)
+		Expect(err).To(MatchError(passportkeys.ErrNoGatewayKey), "the gateway does not hold the active key yet")
+		_, err = pool.Exec(ctx, `UPDATE gateway_recipient_keys SET state = 'retiring', retiring_at = now() WHERE key_id = $1`, gk.ID())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = signer(secretstore.NewRecipientKeyring(gk)).Ensure(ctx)
+		Expect(err).To(MatchError(passportkeys.ErrNoGatewayKey), "no gateway key is active")
+		var n int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys`).Scan(&n)).To(Succeed())
+		Expect(n).To(BeZero())
+	})
+
+	It("refuses a stored key whose private key is not the key of its kid", func(ctx SpecContext) {
+		a, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		b, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		jwk, err := jws.PublicJWKOf(&a.PublicKey)
+		Expect(err).NotTo(HaveOccurred())
+		other, err := b.Bytes()
+		Expect(err).NotTo(HaveOccurred())
+		env, err := secretstore.SealV2(gk.Public(), passportkeys.Binding(jwk.Kid), other)
+		Expect(err).NotTo(HaveOccurred())
+		jb, _ := json.Marshal(jwk)
+		eb, _ := json.Marshal(env)
+		_, err = pool.Exec(ctx, `INSERT INTO passport_signing_keys (kid, public_jwk, state, envelope, current_at) VALUES ($1, $2, 'current', $3, now())`,
+			jwk.Kid, jb, eb)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = signer(secretstore.NewRecipientKeyring(gk)).Ensure(ctx)
+		Expect(err).To(MatchError(passportkeys.ErrKeyMismatch))
+	})
+
+	It("gives koinon-api the public keys of the published keys only, with no private member", func(ctx SpecContext) {
+		s, err := signer(secretstore.NewRecipientKeyring(gk)).Ensure(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		kids := map[string]string{s.KeyID(): "current"}
+		for _, state := range []string{"next", "previous", "retired", "revoked"} {
+			k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			Expect(err).NotTo(HaveOccurred())
+			jwk, err := jws.PublicJWKOf(&k.PublicKey)
+			Expect(err).NotTo(HaveOccurred())
+			jb, _ := json.Marshal(jwk)
+			_, err = pool.Exec(ctx, `INSERT INTO passport_signing_keys (kid, public_jwk, state, envelope)
+				VALUES ($1, $2, $3, CASE WHEN $3 IN ('next', 'previous') THEN $4::jsonb END)`,
+				jwk.Kid, jb, state, `{"fmt":2,"recipient_key_id":"`+gk.ID()+`"}`)
+			Expect(err).NotTo(HaveOccurred())
+			kids[jwk.Kid] = state
+		}
+		keys, err := passportkeys.Table{DB: api}.PassportKeys(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		var states []string
+		for _, k := range keys {
+			states = append(states, kids[k.Kid])
+			_, err := k.PublicKey()
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(states).To(ConsistOf("current", "next", "previous"))
+		b, err := json.Marshal(keys)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Contains(string(b), `"d"`)).To(BeFalse())
+	})
+})

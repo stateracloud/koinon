@@ -398,6 +398,9 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    (`sealed.PlatformName`), the table, the row (the `kid`) and the column. The envelope column is a `GatewayOnly`
    column of the sealed-column registry (ADR 0131). The key is never in the chart values, a ConfigMap, a
    Kubernetes Secret or a log.
+   _(Changed 2026-12-10, #1844: the column is a `GatewayOnly` column of the `Install` kind, because the table has no
+   `org_id`; the re-seal skips it – see the [ADR 0131 amendment of 2026-12-10](0131-sealed-columns-declared-by-owner.md#amendment-2026-12-10-columns-sealed-to-the-gateway-key-only-1796),
+   item 3.)_
 3. **Grants.** The gateway role adds a key and changes the states only through two `SECURITY DEFINER` functions,
    a store function and a rotate function, and it has SELECT on the table. koinon-api's role (`koinon_app`) has
    SELECT on the public columns only, and UPDATE of the state column only. A trigger lets that role set one
@@ -429,11 +432,13 @@ the JWT in the State. So the run key is delivered through the State, and nothing
      JWK set for at least 24 hours. The gateway adds a new `next` key at once.
    - The old key becomes `previous`. It stays in the JWK set for the longest passport lifetime (900 s) plus the
      clock skew (60 s) after it stopped signing. Then it becomes `retired`, and its envelope is deleted.
-   - **A gateway key rotation rotates the passport key; it does not re-seal it.** The re-seal of 0097 12.4 covers
-     only `mcp_servers` today (`internal/gatewaykeys/reseal.go`). When the `active` gateway key changes, the gateway
-     replaces the `next` key with one sealed to the new gateway key, and makes it `current` after its 24 hours,
-     before the 30 days end. `gateway_recipient_key_in_use` counts the passport envelopes, so the old gateway key
-     cannot retire while a passport key sealed to it is still published.
+   - **A gateway key rotation rotates the passport key; it does not re-seal it.** The re-seal of 0097 12.4 walks
+     every `GatewayOnly` column of the sealed-column registry except the `Install` columns. The passport key column
+     is an `Install` column, so the re-seal skips it (`internal/gatewaykeys/reseal.go`; ADR 0131, amendment of
+     2026-12-10, item 3). When the `active` gateway key changes, the gateway replaces the `next` key with one
+     sealed to the new gateway key, and makes it `current` after its 24 hours, before the 30 days end.
+     `gateway_recipient_key_in_use` counts the passport envelopes, so the old gateway key cannot retire while a
+     passport key sealed to it is still published.
    - **A leaked gateway key also needs an emergency passport rotation.** The scheduled rotation above keeps the
      old passport key: it signs for up to 24 hours more and then stays published for 960 s. A person who has the
      leaked gateway key and the envelope can open that passport key and sign with it in that time. So after a
