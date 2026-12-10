@@ -172,6 +172,7 @@ var _ = Describe("route-guard", func() {
 		r.main()
 		Expect(s.issueCalls()).To(BeEmpty())
 		Expect(out.String()).To(BeEmpty())
+		Expect(s.seen[rgJobs]).To(Equal(1), "no read after the stop")
 	})
 
 	// #1641: GitHub listed no pull request for the merge commit of #1640 right after the merge.

@@ -138,12 +138,14 @@ var _ = Describe("bisect", func() {
 		ghAnswers := func() map[string]string {
 			a := bisectAnswers()
 			a[runs] = `[{"databaseId":60,"headSha":"` + bsC5 + `","event":"schedule","conclusion":"success"},` +
+				`{"databaseId":65,"headSha":"` + bsC4 + `","event":"schedule","conclusion":"success"},` +
 				`{"databaseId":999,"headSha":"` + bsC5 + `","event":"push","conclusion":"failure"},` +
 				`{"databaseId":55,"headSha":"x","event":"workflow_dispatch","conclusion":"success"},` +
 				`{"databaseId":50,"headSha":"` + bsC3 + `","event":"push","conclusion":"success"},` +
 				`{"databaseId":40,"headSha":"` + bsG + `","event":"schedule","conclusion":"success"}]`
 			a[issues] = `[]`
 			a["gh api repos/x/y/actions/runs/60/artifacts"] = "!fail"
+			a["gh api repos/x/y/actions/runs/65/artifacts"] = `{"artifacts":[{"name":"stories-green","expired":true}]}`
 			a["gh api repos/x/y/actions/runs/40/artifacts"] = `{"artifacts":[{"name":"other","expired":false},{"name":"stories-green","expired":false}]}`
 			a["gh label create e2e-regression --color B60205 --description The kind e2e is red on main"] = ""
 			for _, c := range []string{bsC2, bsC4} {
