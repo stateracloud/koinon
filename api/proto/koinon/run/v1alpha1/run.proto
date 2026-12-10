@@ -51,6 +51,8 @@ enum ParkReason {
   PARK_REASON_BUDGET = 2;
   PARK_REASON_A2A = 3;
   PARK_REASON_INPUT_REQUIRED = 4;
+  // The run needs an MCP sign-in that is missing or no longer works (ADR 0096). A person signs in again.
+  PARK_REASON_AUTHORIZATION_REQUIRED = 5;
 }
 
 // FailureClass says what kind of error ended a run (ADR 0030, amendment of 2026-10-26). Retries

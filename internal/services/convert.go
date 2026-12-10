@@ -198,10 +198,11 @@ var failureClassToProto = enumTable[store.RunFailureClass, runv1alpha1.FailureCl
 }
 
 var parkReasonToProto = enumTable[store.RunParkReason, runv1alpha1.ParkReason]{
-	store.RunParkReasonApproval:      runv1alpha1.ParkReason_PARK_REASON_APPROVAL,
-	store.RunParkReasonBudget:        runv1alpha1.ParkReason_PARK_REASON_BUDGET,
-	store.RunParkReasonA2a:           runv1alpha1.ParkReason_PARK_REASON_A2A,
-	store.RunParkReasonInputRequired: runv1alpha1.ParkReason_PARK_REASON_INPUT_REQUIRED,
+	store.RunParkReasonApproval:              runv1alpha1.ParkReason_PARK_REASON_APPROVAL,
+	store.RunParkReasonBudget:                runv1alpha1.ParkReason_PARK_REASON_BUDGET,
+	store.RunParkReasonA2a:                   runv1alpha1.ParkReason_PARK_REASON_A2A,
+	store.RunParkReasonInputRequired:         runv1alpha1.ParkReason_PARK_REASON_INPUT_REQUIRED,
+	store.RunParkReasonAuthorizationRequired: runv1alpha1.ParkReason_PARK_REASON_AUTHORIZATION_REQUIRED,
 }
 
 func runProto(r store.Run) *runv1alpha1.Run {
