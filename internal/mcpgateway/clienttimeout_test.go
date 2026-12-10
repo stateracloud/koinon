@@ -14,7 +14,8 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 )
 
-// v0.1 sends no progress notifications (ADR 0097 section 14). A client with a shorter request timeout than
+// A call without a progress token gets no progress notifications (ADR 0097 section 14 and its amendment of
+// 2026-12-10), and a target need not send any. A client with a shorter request timeout than
 // two stages of a call (approval wait and upstream call, MinDrain) gives up while the gateway still runs
 // the call, and a call is never retried. The harness config keeps its timeout at or above MinDrain.
 var _ = Describe("the OpenCode MCP request timeout", func() {

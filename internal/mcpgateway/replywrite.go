@@ -23,6 +23,11 @@ const DefaultReplyWriteTimeout = 30 * time.Second
 // approval wait and the upstream call have their own bound (Options.CallTimeout). With JSONResponse the SDK
 // writes nothing before the result is ready. net/http removes the deadline when the request ends, so the
 // next request on a kept-alive connection starts without it.
+//
+// A streamed reply (stream, #1744) writes while its call runs, so one deadline from the first byte would cut a
+// call that streams longer than the bound. It has a deadline for each write instead, plus a total bound from the
+// start of the request: a stalled agent is cut one bound after its last write, and an agent that keeps reading
+// is never cut before the call can end.
 type replyWriter struct {
 	http.ResponseWriter
 	rc    *http.ResponseController
@@ -33,24 +38,50 @@ type replyWriter struct {
 	arm  sync.Once
 	cut  sync.Once
 	warn sync.Once
+
+	streamed bool      // a deadline for each write, up to end
+	end      time.Time // the total bound of a streamed reply
+	onCut    func()    // ends the request of a streamed reply when the bound cut it
 }
 
 func newReplyWriter(w http.ResponseWriter, bound time.Duration, m *Metrics, log *slog.Logger) *replyWriter {
 	return &replyWriter{ResponseWriter: w, rc: http.NewResponseController(w), bound: bound, m: m, log: log}
 }
 
+// stream makes the reply a streamed one: each write gets the bound, and no write ends later than total after now.
+// onCut runs once when a deadline cuts a write. It must be called before the first byte of the reply.
+func (w *replyWriter) stream(total time.Duration, onCut func()) {
+	w.streamed, w.end, w.onCut = true, time.Now().Add(total), onCut
+}
+
 func (w *replyWriter) start() {
-	w.arm.Do(func() {
-		if err := w.rc.SetWriteDeadline(time.Now().Add(w.bound)); err != nil {
-			// The connection cannot take a deadline, so this reply has no bound. Say so once per reply.
-			w.warn.Do(func() { w.log.Warn("mcp reply write bound not applied", "err", err) })
+	if w.streamed {
+		// The SDK writes one stream from one goroutine at a time (its stream lock), so the deadlines do not race.
+		t := time.Now().Add(w.bound)
+		if t.After(w.end) {
+			t = w.end
 		}
-	})
+		w.deadline(t)
+		return
+	}
+	w.arm.Do(func() { w.deadline(time.Now().Add(w.bound)) })
+}
+
+func (w *replyWriter) deadline(t time.Time) {
+	if err := w.rc.SetWriteDeadline(t); err != nil {
+		// The connection cannot take a deadline, so this reply has no bound. Say so once per reply.
+		w.warn.Do(func() { w.log.Warn("mcp reply write bound not applied", "err", err) })
+	}
 }
 
 func (w *replyWriter) ended(err error) error {
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		w.cut.Do(w.m.replyWriteCut)
+		w.cut.Do(func() {
+			w.m.replyWriteCut()
+			if w.onCut != nil {
+				w.onCut()
+			}
+		})
 	}
 	return err
 }
@@ -66,7 +97,8 @@ func (w *replyWriter) Write(p []byte) (int, error) {
 	return n, w.ended(err)
 }
 
-// FlushError is the flush that http.ResponseController calls. JSON mode (the gateway's mode) never calls it.
+// FlushError is the flush that http.ResponseController calls. A JSON reply never calls it; a streamed reply calls
+// it after each event.
 func (w *replyWriter) FlushError() error {
 	w.start()
 	return w.ended(w.rc.Flush())
