@@ -41,7 +41,8 @@ func (e *GatewayError) Error() string {
 // GatewayChat sends the check through the gateway, with the org's key, so the request is subject
 // to the gateway's model list, its pricing and the spend ledger like any other. It uses the route
 // of the model's wire format, as a run does (ADR 0069): Messages (/v1/messages) for an anthropic
-// model, chat completions (/v1/chat/completions) for the rest.
+// model, Responses (/v1/responses) for a responses model, chat completions (/v1/chat/completions)
+// for the rest.
 type GatewayChat struct {
 	// URL is the gateway's LLM listener, for example http://koinon-gateway.koinon.svc:8080.
 	URL  string
@@ -67,8 +68,18 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 		"max_tokens": 200,
 		"stream":     false,
 	}
-	if format == modelformat.Anthropic {
+	switch format {
+	case modelformat.Anthropic:
 		path = "/v1/messages"
+	case modelformat.Responses:
+		// Stateless, as a run is (ADR 0069, amendment of 2026-12-10); the gateway sets store too.
+		path, payload = "/v1/responses", map[string]any{
+			"model":             model,
+			"input":             prompt,
+			"max_output_tokens": 200,
+			"store":             false,
+			"stream":            false,
+		}
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -99,10 +110,46 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 	if resp.StatusCode != http.StatusOK {
 		return "", &GatewayError{StatusCode: resp.StatusCode, Status: resp.Status, Body: snippet(raw)}
 	}
-	if format == modelformat.Anthropic {
+	switch format {
+	case modelformat.Anthropic:
 		return messagesText(raw)
+	case modelformat.Responses:
+		return responsesText(raw)
 	}
 	return completionText(raw)
+}
+
+// responsesText joins the output_text parts of the message items of a Responses reply.
+func responsesText(raw []byte) (string, error) {
+	var out struct {
+		Output []struct {
+			Type    string `json:"type"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", fmt.Errorf("the reply is not a Responses reply: %w", err)
+	}
+	var sb strings.Builder
+	n := 0
+	for _, item := range out.Output {
+		if item.Type != "message" {
+			continue
+		}
+		for _, c := range item.Content {
+			if c.Type == "output_text" {
+				sb.WriteString(c.Text)
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return "", errors.New("the reply has no text content")
+	}
+	return sb.String(), nil
 }
 
 func completionText(raw []byte) (string, error) {

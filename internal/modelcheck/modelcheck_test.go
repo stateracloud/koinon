@@ -121,6 +121,37 @@ var _ = Describe("GatewayChat", func() {
 		Entry("anthropic: Messages", modelformat.Anthropic, "/v1/messages"),
 	)
 
+	// The Responses API takes input and max_output_tokens. The check is stateless as a run is (ADR
+	// 0069, amendment of 2026-12-10), though the gateway sets store: false itself.
+	It("posts one stateless response on the responses route and returns its output text", func(ctx SpecContext) {
+		var gotPath string
+		var body map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_, _ = w.Write([]byte(`{"object":"response","status":"completed","output":[` +
+				`{"type":"reasoning","summary":[],"encrypted_content":"opaque"},` +
+				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hel"},{"type":"refusal","refusal":"no"},{"type":"output_text","text":"lo"}]}]}`))
+		}))
+		DeferCleanup(srv.Close)
+		got, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal("hello"))
+		Expect(gotPath).To(Equal("/v1/responses"))
+		Expect(body).To(Equal(map[string]any{
+			"model": "m", "input": "hi", "max_output_tokens": float64(200), "store": false, "stream": false,
+		}))
+	})
+
+	It("reports a response with no output text", func(ctx SpecContext) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"object":"response","status":"incomplete","output":[{"type":"reasoning","summary":[]}]}`))
+		}))
+		DeferCleanup(srv.Close)
+		_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
+		Expect(err).To(MatchError(ContainSubstring("no text")))
+	})
+
 	// koinon-reconciler writes the org's check key into a Secret on a pass; until then the Secret is
 	// missing or holds no key. The check says that it is not ready yet, and names no Secret.
 	DescribeTable("says the check is not ready yet while the org's key is not set up",
