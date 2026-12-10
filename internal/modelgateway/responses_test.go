@@ -436,4 +436,85 @@ var _ = Describe("the responses format (#1824)", func() {
 		Eventually(records).Should(HaveLen(1))
 		Expect(records()[0].Error).To(Equal("Upstream"))
 	})
+
+	// A body that is not one JSON value is malformed: the tap must not fail on it, and it reads no
+	// usage from it.
+	DescribeTable("reads no usage from a malformed JSON body, in every format",
+		func(ctx SpecContext, path, model string) {
+			answer = `]]{"usage":{"input_tokens":5,"output_tokens":5,"prompt_tokens":5,"completion_tokens":5}}`
+			url, material := serve(ctx)
+			status, out := post(ctx, url, material, path, `{"model":"`+model+`","input":"hi","messages":[]}`)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(out).To(Equal(answer))
+			Eventually(records).Should(HaveLen(1))
+			r := records()[0]
+			Expect(r.Error).To(Equal("Upstream"))
+			Expect(r.InputKnown).To(BeFalse())
+			Expect(r.OutputKnown).To(BeFalse())
+		},
+		Entry("responses", "/v1/responses", "gpt-6-astra"),
+		Entry("chat completions", "/v1/chat/completions", "gpt-5"),
+		Entry("messages", "/v1/messages", "claude-x"),
+	)
+
+	// A data line longer than one MiB is scanned as it passes, not parsed whole. The scan must read the
+	// event as the parse of a short line does (encoding/json: the last of two equal keys wins, and a
+	// malformed line is no event). PAD marks where the large text goes; the same stream without it is
+	// short.
+	DescribeTable("reads a terminal event larger than one MiB as it reads a short one",
+		func(ctx SpecContext, stream string, wantUsage bool, wantError string) {
+			recordOf := func(s string) gateway.UsageRecord {
+				mu.Lock()
+				recs = nil
+				answer, contentType = s, "text/event-stream"
+				mu.Unlock()
+				url, material := serve(ctx)
+				status, out := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","stream":true}`)
+				Expect(status).To(Equal(http.StatusOK))
+				Expect(out).To(HaveLen(len(s)))
+				Eventually(records).Should(HaveLen(1))
+				return records()[0]
+			}
+			small := recordOf(strings.ReplaceAll(stream, "PAD", ""))
+			big := recordOf(strings.ReplaceAll(stream, "PAD", strings.Repeat("x", 2<<20)))
+			for _, r := range []gateway.UsageRecord{small, big} {
+				Expect(r.Error).To(Equal(wantError))
+				if wantUsage {
+					expectUsage(r)
+				} else {
+					Expect(r.InputKnown).To(BeFalse())
+					Expect(r.OutputKnown).To(BeFalse())
+				}
+			}
+			type tokens struct {
+				in, out, cacheRead, cacheWrite, reasoning int64
+				inKnown, outKnown, reasoningKnown         bool
+			}
+			of := func(r gateway.UsageRecord) tokens {
+				return tokens{
+					r.InputTokens, r.OutputTokens, r.CacheReadTokens, r.CacheWriteTokens, r.ReasoningTokens,
+					r.InputKnown, r.OutputKnown, r.ReasoningKnown,
+				}
+			}
+			Expect(of(big)).To(Equal(of(small)))
+		},
+		Entry("two usage objects in the response: the last", responsesHead+
+			`data: {"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1},"instructions":"PAD","usage":`+
+			responsesUsage+`}}`+"\n\n", true, ""),
+		Entry("two types: the last, terminal", responsesHead+
+			`data: {"type":"response.in_progress","response":{"instructions":"PAD","usage":`+responsesUsage+`},"type":"response.completed"}`+"\n\n",
+			true, ""),
+		Entry("two types: the last, not terminal", responsesHead+
+			`data: {"type":"response.completed","response":{"instructions":"PAD","usage":`+responsesUsage+`},"type":"response.in_progress"}`+"\n\n",
+			false, "Upstream"),
+		Entry("a line without its last brace: no event", responsesHead+
+			`data: {"type":"response.completed","response":{"instructions":"PAD","usage":`+responsesUsage+`}`+"\n\n",
+			false, "Upstream"),
+		Entry("a line that starts with closing brackets: no event", responsesHead+
+			`data: ]]{"type":"response.completed","response":{"instructions":"PAD","usage":`+responsesUsage+`}}`+"\n\n",
+			false, "Upstream"),
+		Entry("an error event after the terminal event: failed", responsesHead+responsesCompleted+
+			`data: {"type":"error","code":"server_error","message":"PAD"}`+"\n\n",
+			true, "Upstream"),
+	)
 })
