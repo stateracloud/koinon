@@ -46,7 +46,13 @@ type Server struct {
 	seq      int
 	// strictMessages makes /v1/messages check bodies and headers as Anthropic does (strict.go).
 	strictMessages bool
-	created        int64
+	// strictResponses makes /v1/responses refuse what a stateless Responses client must not send
+	// (strict.go).
+	strictResponses bool
+	// reasoningFor maps (model, call_id) of each tool call the server returned to the ID of the
+	// reasoning item returned with it, for strict Responses mode (reasoningKey).
+	reasoningFor map[string]string
+	created      int64
 }
 
 type entry struct {
@@ -73,6 +79,7 @@ func New(scripts ...Script) (*Server, error) {
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
 	s.mux.HandleFunc("POST /v1/messages", s.messages)
+	s.mux.HandleFunc("POST /v1/responses", s.responses)
 	s.mux.HandleFunc("GET /v1/models", s.models)
 	s.mux.HandleFunc("GET /_fake/requests", s.listRequests)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -295,6 +302,10 @@ type reply struct {
 	seq     int
 	created int64
 	faults  Faults
+	// incomplete is set by capped: the turn's output was cut to the request's max_output_tokens.
+	incomplete bool
+	// cutShare is {max_output_tokens, output tokens} of a capped reply.
+	cutShare [2]int
 }
 
 // readBody reads and records a request body, and decodes it into v.
