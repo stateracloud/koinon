@@ -83,6 +83,11 @@ var _ = Describe("koinon-api's startup", func() {
 			To(MatchError(ContainSubstring("--gateway-egress-probe-url and --gateway-egress-probe-key-file go together")))
 		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_GATEWAY_EGRESS_PROBE_KEY_FILE": "/probe/token"})).
 			To(MatchError(ContainSubstring("--gateway-egress-probe-url and --gateway-egress-probe-key-file go together")))
+		By("the sign-in URL of koinon-gateway and its key file go together (issue #1798)")
+		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_GATEWAY_SIGNIN_URL": "http://gw:8082"})).
+			To(MatchError(ContainSubstring("--gateway-signin-url and --gateway-signin-key-file go together")))
+		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_GATEWAY_SIGNIN_KEY_FILE": "/signin/token"})).
+			To(MatchError(ContainSubstring("--gateway-signin-url and --gateway-signin-key-file go together")))
 	})
 
 	It("names the variable whose value does not parse", func() {

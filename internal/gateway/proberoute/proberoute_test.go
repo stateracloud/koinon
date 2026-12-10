@@ -107,6 +107,9 @@ var _ = Describe("the egress probe route (issue #1787)", func() {
 		Entry("no key", nil),
 		Entry("another key", []string{"Bearer " + otherKey}),
 		Entry("the hash as the key", []string{"Bearer " + gateway.HashKey(key)}),
+		// Each internal route of the gateway has its own key (issue #1798): the sign-in key opens the sign-in
+		// listener only.
+		Entry("the sign-in key", []string{"Bearer koinon_test_not-a-real-signin-key-00000000"}),
 		Entry("the key without the Bearer scheme", []string{key}),
 		Entry("the key twice", []string{"Bearer " + key, "Bearer " + key}),
 		// atenet-egress also reaches the main listener (the agents' MCP calls on Substrate). It sends an actor JWT,
