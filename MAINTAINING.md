@@ -138,7 +138,7 @@ A release is a Git tag. The full procedure is
 1. Find the newest commit on `main` whose required checks are green. Write down its SHA.
 2. Tag that SHA, not the tip of `main`, and push the tag: `vX.Y.Z-rc.N` for a release candidate,
    `vX.Y.Z` for a final release.
-3. The `release` workflow runs. Its `gate` job (`hack/release-gate.sh`) refuses the release unless:
+3. The `release` workflow runs. Its `gate` job (`go tool releasegate gate`, the Go form of `hack/release-gate.sh`) refuses the release unless:
    the tag is a SemVer release tag; the commit is on `main`; every required check of the tagged
    commit's `hack/ci-required.txt` is green on the commit or on its merge queue build, or, for a check
    that runs only on pull requests, on the merged pull request's head (for an admin merge, the gate

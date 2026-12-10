@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Maintainer script (hack/README.md): runs in the upstream release workflow; it only reads, so it also runs from a fork.
+# Maintainer script (hack/README.md): it only reads, so it also runs from a fork. The release workflow runs its Go form,
+# `go tool releasegate gate` (hack/cmd/releasegate, #1693); hack/release-gate-test.sh fails when the two forms differ.
+# Change both, or only the Go form once this file is deleted (ADR 0118, a later pull request).
 #
 # The release gate (plan item REL1): refuses a release unless the tag is a SemVer release tag, the
 # tagged commit is on main, and the required CI checks concluded success on that commit. It does
