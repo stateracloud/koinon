@@ -420,6 +420,12 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    opens the envelope, derives the `kid` from the opened key (RFC 7638) and refuses the key when that `kid` is not
    the `kid` of the row. It signs only with the key in state `current`. It drops a key from memory when the key is
    no longer `current` or `previous`.
+   _(Added 2026-12-10, #1845: the gateway holds the private key of the `current` key only. Each read of the table
+   ends after one read interval (10 s). When the table cannot be read, the gateway keeps that key until 960 s after
+   the start of its last successful read (the longest passport lifetime plus the clock skew), and no longer, also
+   while a read still hangs: a timer then drops the key and raises the signal of item 9, because by then the key
+   may be revoked or retired. `passportkeys.Keeper.Watch` returns that time with the key. The mint of a later
+   slice of #1746 caps the `exp` of each passport at that time.)_
 6. **The states.** `next` (published, signs nothing), `current` (published, signs), `previous` (published, signs
    nothing), `retired` and `revoked` (not published, envelope deleted). The JWK set holds the keys in `next`,
    `current` and `previous`. `koinon_app` may update only the state column, so it cannot delete an envelope
@@ -444,10 +450,32 @@ the JWT in the State. So the run key is delivered through the State, and nothing
      leaked gateway key and the envelope can open that passport key and sign with it in that time. So after a
      leak of a gateway key, the operator also runs `koinon-api keys passport-rotate --emergency` (item 9). The
      operator docs say this where they describe the gateway key rotation.
+
+   _(Added 2026-12-10, #1845: the rotate function (migration 00140) settles these points. A `next` key sealed to a
+   gateway key that is no longer `active` becomes `retired`, not `revoked`: it never signed. A unique index keeps
+   one `next` key, as one `current` key. When no key is `current`, a key signs at once: see
+   [the marker at item 8](#p1-8-no-current). A gateway copy reads the table every 10 s, and each read ends
+   after at most 10 s. So, while its reads succeed, it can sign with the old key for up to 30 s after the database
+   made it `previous`: the rest of the read that ran at that time (up to 10 s), the wait before the next read
+   (10 s), and the next read (up to 10 s). Such a passport expires at most 930 s after that, inside the 960 s for
+   which the key stays published: the 60 s of skew covers the 30 s. During a database outage, a copy keeps the key
+   for at most 960 s after the start of its last successful read, which came before the key became `previous`,
+   and then signs nothing (item 5). Its passports stay inside the 960 s only because the mint of a later slice
+   caps their `exp` at that time.)_
 8. **Exception to the 24-hour rule (for the maintainer).** The Done when of #1746 says that a new key is in the JWK
-   set at least 24 hours before it signs. Two keys sign at once: the first key of an install, because no receiver
-   trusts the issuer before it, and the key after an emergency rotation, because otherwise no passport could be
-   made for 24 hours.
+   set at least 24 hours before it signs. In two cases a new key becomes `current` and signs at once, with no time
+   in the JWK set before: the first key of an install, because no receiver trusts the issuer before it, and the key
+   after an emergency rotation, because otherwise no passport could be made for 24 hours. The states of item 6 do
+   not change: one key only is `current` at a time. The first key of an install has no key before it. After an
+   emergency rotation, every key before it is `revoked` (item 9), so none is `previous`.
+   <a id="p1-8-no-current"></a>_(Changed 2026-12-10, #1845, accepted by the maintainer on 2026-12-10: a third
+   case. When no key is `current`, a key signs at once. When a published `next` key is usable, it becomes
+   `current`, and the event is `passport.key.rotate` with reason `no_current`. When no `next` key is usable (there
+   is none, or it is sealed to an older gateway key, so it retires first with reason `gateway_key`), the key that
+   the gateway offers is inserted as `current`, and the event is `passport.key.create` with `state: current`. Only
+   `previous` keys may be published then, and they never sign again. Only a revoke by hand of some keys, not the
+   command of item 9, gives this third case. Otherwise no passport could be made until a `next` key had its 24
+   hours, or until the `previous` keys retire.)_
 9. **Emergency rotation.** `koinon-api keys passport-rotate --emergency` sets every published key to `revoked`
    and writes one install audit event. It writes nothing else: no State field and no message to the gateway.
    Each gateway copy reads the key table every 10 seconds (item 5). When a copy finds that its `current` key
@@ -456,12 +484,21 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    signs at once (item 8), and a new `next` key. The JWK set then holds only the new keys. A scheduled rotation
    also changes the `current` key, so it also clears the cache; this costs one new mint for each cached entry,
    once in 30 days.
+   _(Added 2026-12-10, #1845: the signal is the channel that `passportkeys.Keeper.Watch` returns with the `current`
+   key, under one lock. It closes when the kid of the `current` key changes, also when no key is `current` any
+   more. "About 10 seconds" in the window below is one read interval. While its reads succeed, a gateway copy
+   finds the change within 30 s, for the reason of item 7. When a read finds no `current` key and the new key
+   cannot be added, the copy holds no key and signs nothing until a later read adds one.)_
    - **The window.** New passports use the new key within about 10 seconds (one read interval), plus the time to
      make the key. A receiver accepts an old passport until it reads the new JWK set: up to 300 s more (the
      `max-age` of P3.5), or at once for a receiver that reads again on each unknown `kid`.
 10. **Audit.** The store and rotate functions write one install audit event for the first key and for each
     rotation (`passport.key.create`, `passport.key.rotate`), in the same transaction. The emergency command writes
     `passport.key.rotate_emergency`. An event holds `kid` values, never key material.
+    _(Changed 2026-12-10, #1845: each step of a rotation writes its own event. `passport.key.create` is also written
+    for each new `next` key, and a third action, `passport.key.retire`, for each key that leaves the JWK set without
+    a revoke: a `previous` key after its 960 s, or a `next` key sealed to an older gateway key. The `reason` of
+    `passport.key.rotate` is `schedule`, `gateway_key` or `no_current`.)_
 
 **Why.** The passport is a credential for each receiver that trusts it. ADR 0097 moves such credentials out of the
 internet-facing koinon-api, and decision 12 already gives koinon-gateway a key that no other process opens. A key
