@@ -53,9 +53,21 @@ After the upgrade:
   credential, State envelope, sign-in token, client secret, registration access token or published passport
   signing key. It then deletes the wrapped private key. When it keeps a key, its reason points to
   `koinon-gateway keys status` for the counts by kind. `keys reseal` moves the MCP credentials, State envelopes,
-  sign-in tokens and OAuth client values. It never moves a passport signing key (ADR 0073 P1.7): a gateway key that
-  seals a published passport key stays `retiring` until a passport key rotation replaces that key. The rotation comes
-  with #1845; until then, such a gateway key cannot retire.
+  sign-in tokens and OAuth client values. It never moves a passport signing key (ADR 0073 P1.7). koinon-gateway
+  replaces it: within 30 s of the activation of the new gateway key, it makes a new `next` passport key sealed to
+  the new key. That key becomes `current` after 24 hours in the JWK set, and the old passport key leaves the JWK set
+  960 s later. A pod reads the key table every 10 s, and each read ends after at most 10 s. So, while its reads
+  succeed, a pod can sign with the old passport key for up to 30 s after it left `current`: the rest of the read
+  that ran then, the 10 s wait, and the next read. Such a passport expires inside those 960 s. While the database
+  cannot be read, a pod keeps its passport key for at most 960 s after the start of its last successful read, and
+  then signs nothing until a read succeeds; the passport mint of a later release caps each passport's expiry at
+  that time. So a gateway key that seals a published passport key can retire about 24 hours and 16 minutes after
+  the new gateway key became active. Until then the Job keeps it `retiring`.
+- After a leak of the gateway key, also run `koinon-api keys passport-rotate --emergency` once the new gateway key
+  is active (ADR 0073 P1.7, P1.9). The scheduled replacement keeps the old passport key signing for up to 24 hours,
+  and the leaked gateway key opens it. The command revokes every published passport key and writes one install
+  audit event. While the pods can read the key table, one gateway pod makes a new passport key within 30 s. It is
+  sealed to the active gateway key, and it signs at once. The other pods load that key. Then no passport key keeps the old gateway key from its retirement.
 - `koinon-gateway keys status` prints every key, which gateway pods loaded it, and what still names it:
   `mcp-credentials`, `state-envelopes`, `sign-ins` (a sign-in counts once for its two tokens), `revoked-sign-ins`
   (of those, the revoked ones), `oauth-clients` and `passport-keys` (the published passport signing keys). It prints
