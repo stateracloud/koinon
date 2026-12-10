@@ -31,7 +31,7 @@ func UUID(s string) pgtype.UUID {
 //
 //  1. the column exists and has type jsonb;
 //  2. its row key, its agent column and org_id (unless it is a platform column) exist;
-//  3. its Lost mark is valid SQL for the table;
+//  3. its Lost mark is valid SQL for the table (a GatewayOnly column has none);
 //  4. its binding is the one the owner's writer binds (binding is that writer's function, with the org and
 //     the row as text; nil skips the check for a column with no such function);
 //  5. its Secrets function does not panic on input that is empty or not JSON;
@@ -67,6 +67,9 @@ func ColumnContract(col sealed.Column, binding func(org, row string) secretstore
 		})
 
 		ginkgo.It("has a Lost mark that is valid SQL", func(ctx ginkgo.SpecContext) {
+			if col.GatewayOnly {
+				ginkgo.Skip("keys forget never reads a column sealed to the gateway key")
+			}
 			err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s WHERE false`, col.Table, col.LostSet()))
 				return err

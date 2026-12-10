@@ -49,8 +49,17 @@ type Column struct {
 	// Agent value. Empty means the Key value.
 	LostName func(row, agent string) string
 	// Secrets, when set, lists the secret strings in the opened value of a row. The trace router
-	// scrubs them from traces. A column with no Secrets holds no credential (saved work is files).
+	// scrubs them from traces. A column with no Secrets holds no credential (saved work is files), or
+	// it is GatewayOnly.
 	Secrets func(plain []byte) []string
+	// GatewayOnly marks a column that holds only envelopes v2, sealed to the gateway key (ADR 0097
+	// decision 12), and that koinon-api's database role cannot read (the MCP sign-in tokens and
+	// client secrets, ADR 0096 A1.4). No verb of a Set reads it: it holds no KEK value to count,
+	// rewrite or forget, and koinon-api, which runs the verbs, has no grant to read it. The gateway
+	// scrubs its values. It has no Lost and no Secrets. Slice 8 of #237 adds the re-seal of these
+	// columns after a gateway key rotation; until then a gateway key that one of their envelopes names
+	// cannot retire, because gateway_recipient_key_in_use counts them.
+	GatewayOnly bool
 }
 
 // Lost is what keys forget does to a row of a [Column] besides it clears the envelope.
@@ -98,7 +107,8 @@ type Set struct{ cols []Column }
 
 // NewSet checks the columns and returns them as a Set. It refuses a name that is not a plain SQL
 // identifier (the names go into SQL text), a column listed twice, a column with no Lost mark or
-// summary, a platform column with a Key or an Agent, and an empty list.
+// summary, a platform column with a Key or an Agent, a GatewayOnly column with a Lost rule, Secrets or
+// Platform, and an empty list.
 func NewSet(cols ...Column) (*Set, error) {
 	if len(cols) == 0 {
 		return nil, errors.New("sealed: a set needs at least one column")
@@ -113,7 +123,11 @@ func NewSet(cols ...Column) (*Set, error) {
 		if c.Table == "" || c.Column == "" {
 			return nil, fmt.Errorf("sealed: a column needs a table and a column name, got %q", c)
 		}
-		if c.Lost.Mark == "" || c.Lost.Summary == "" {
+		if c.GatewayOnly {
+			if c.Lost != (Lost{}) || c.Secrets != nil || c.Platform {
+				return nil, fmt.Errorf("sealed: %s is GatewayOnly: no KEK verb reads it, so it has no Lost, no Secrets and is no platform column", c)
+			}
+		} else if c.Lost.Mark == "" || c.Lost.Summary == "" {
 			return nil, fmt.Errorf("sealed: %s has no Lost mark or summary: keys forget would not know what to do", c)
 		}
 		if c.Platform && (c.Key != "" || c.Agent != "") {
@@ -131,6 +145,17 @@ func NewSet(cols ...Column) (*Set, error) {
 // Columns returns the columns in walk order. The caller may change the slice.
 func (s *Set) Columns() []Column { return append([]Column(nil), s.cols...) }
 
+// kek is the columns the verbs read, in walk order: every column but the GatewayOnly ones.
+func (s *Set) kek() []Column {
+	out := make([]Column, 0, len(s.cols))
+	for _, c := range s.cols {
+		if !c.GatewayOnly {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // Querier is the part of a pool or a transaction that the read verbs need.
 type Querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -146,7 +171,7 @@ type Beginner interface {
 // Usage counts the stored KEK envelopes per KEK ID. A v2 envelope names no KEK and is not counted.
 func (s *Set) Usage(ctx context.Context, db Querier) (map[string]int, error) {
 	out := map[string]int{}
-	for _, c := range s.cols {
+	for _, c := range s.kek() {
 		rows, err := db.Query(ctx, fmt.Sprintf(
 			`SELECT %[2]s->>'kek_id', count(*) FROM %[1]s WHERE %[2]s IS NOT NULL AND `+notV2(c.Column)+` GROUP BY 1`, c.Table, c.Column))
 		if err != nil {
@@ -171,7 +196,7 @@ func (s *Set) Usage(ctx context.Context, db Querier) (map[string]int, error) {
 
 // Any tells whether any stored value is sealed under a KEK, so that some KEK is needed to read it.
 func (s *Set) Any(ctx context.Context, db Querier) (bool, error) {
-	for _, c := range s.cols {
+	for _, c := range s.kek() {
 		var found bool
 		if err := db.QueryRow(ctx, fmt.Sprintf(
 			`SELECT EXISTS (SELECT 1 FROM %s WHERE %s IS NOT NULL AND `+notV2(c.Column)+`)`, c.Table, c.Column)).Scan(&found); err != nil {
@@ -318,7 +343,7 @@ func (s *Set) Read(ctx context.Context, db Querier, fn ReadFunc) Report {
 
 // walk lists each column and runs one on each row. Seen counts the rows that did not fail.
 func (s *Set) walk(ctx context.Context, db Querier, rep *Report, one func(Row) (bool, error), changed *int) {
-	for _, c := range s.cols {
+	for _, c := range s.kek() {
 		rows, err := s.rows(ctx, db, c)
 		if err != nil {
 			rep.Failures = append(rep.Failures, Failure{Row: Row{Column: c}, Err: err})
@@ -347,7 +372,7 @@ func isV2(raw []byte) bool {
 // org and are not read.
 func (s *Set) Orgs(ctx context.Context, db Querier, kek string) ([]pgtype.UUID, error) {
 	var parts []string
-	for _, c := range s.cols {
+	for _, c := range s.kek() {
 		if !c.Platform {
 			parts = append(parts, fmt.Sprintf(`SELECT org_id FROM %s WHERE %s->>'kek_id' = $1`, c.Table, c.Column))
 		}
@@ -377,7 +402,7 @@ type LostRow struct {
 // with the marks (the audit event, new repository epochs). Platform columns are not changed here.
 func (s *Set) Forget(ctx context.Context, tx Querier, org pgtype.UUID, kek string) ([]LostRow, error) {
 	var out []LostRow
-	for _, c := range s.cols {
+	for _, c := range s.kek() {
 		if c.Platform {
 			continue
 		}
