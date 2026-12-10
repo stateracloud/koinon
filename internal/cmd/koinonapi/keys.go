@@ -16,9 +16,11 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/keyset"
+	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 )
@@ -44,6 +46,8 @@ type keysOptions struct {
 	// org and dryRun are the flags of seal-mcp.
 	org    string
 	dryRun bool
+	// emergency is the flag of passport-rotate.
+	emergency bool
 }
 
 // prompterFor decides whether a keys command may ask the person (cli.PrompterFor); tests replace it.
@@ -124,6 +128,30 @@ func newKeysCommand() *cobra.Command {
 	sealMCP.Flags().StringVar(&o.org, "org", "", "move only the credentials of this org (a UUID)")
 	sealMCP.Flags().BoolVar(&o.dryRun, "dry-run", false, "open every credential that would move and report the counts; write nothing")
 	add.Flags().StringVar(&o.id, "id", "", "the new KEK's ID (default kek-YYYYMMDD-xxxx)")
+	// passport-rotate needs no KEK: it only revokes the published passport signing keys (ADR 0073 P1.9).
+	passportRotate := confirmed(&cobra.Command{
+		Use:   "passport-rotate",
+		Short: "After a leak of a passport signing key or of the gateway key: revoke every published passport signing key (needs --emergency); koinon-gateway then makes a new key that signs at once",
+		Long: "With --emergency, set every published passport signing key (next, current and previous) to revoked and write one " +
+			"install audit event. While it can read the key table, each koinon-gateway copy finds the change within 30 s, drops its " +
+			"cached passports and makes a new key that signs at once. A receiver accepts an old passport until it reads the new JWK set again (at most 300 s). " +
+			"After a leak of the gateway key, rotate the gateway key first. Without --emergency it does nothing: koinon-gateway " +
+			"rotates the keys on its schedule.",
+		Args: cobra.NoArgs,
+		PreRunE: func(*cobra.Command, []string) error {
+			if !o.emergency {
+				return errors.New("passport-rotate runs only with --emergency: koinon-gateway rotates the passport signing keys on its schedule")
+			}
+			if o.dbURL == "" {
+				return errors.New("--database-url is required")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runPassportRotate(cmd.Context(), o, cmd.OutOrStdout(), prompterFor(cmd))
+		},
+	})
+	passportRotate.Flags().BoolVar(&o.emergency, "emergency", false, "revoke every published passport signing key now")
 	keys.AddCommand(
 		sub("status", "List the KEKs, the active one and the values each wraps", cobra.NoArgs, true),
 		add,
@@ -134,6 +162,7 @@ func newKeysCommand() *cobra.Command {
 		confirmed(sub("forget [ID]", "Give up on a lost KEK: mark every value it sealed as lost and start new home repositories (on a terminal, pick it from a list without ID)", oneOrPrompt, true)),
 		newRepos,
 		sealMCP,
+		passportRotate,
 		sub("verify", "Open every sealed value with the key set and report what does not open, and count the MCP credentials, MCP sign-ins and pending sign-in flows; read-only (the check after a restore)", cobra.NoArgs, true),
 		sub("compare", "Read the output of keys status of another install from standard input and check that this key set holds its KEKs with the same fingerprints and the same active KEK; only IDs and fingerprints cross (the check before and after a restore into a fresh namespace)", cobra.NoArgs, false),
 		sub("export", "Print the key set as a Secret manifest, the KEK backup (redirect it into a file; restore it with import)", cobra.NoArgs, false),
@@ -222,6 +251,42 @@ func runKeys(ctx context.Context, o keysOptions, cmd string, rest []string, out 
 		return tool.Import(ctx)
 	}
 	return fmt.Errorf("unknown keys command %q", cmd)
+}
+
+// runPassportRotate is "keys passport-rotate --emergency" (ADR 0073 P1.9). It writes nothing but the key states
+// and its install audit event: no State field and no message to the gateway.
+func runPassportRotate(ctx context.Context, o keysOptions, out io.Writer, prompt *cli.Prompter) error {
+	if prompt != nil && !o.yes {
+		ok, err := prompt.Confirm(ctx, "Revoke every published passport signing key?",
+			"Passports signed with them stop verifying at Koinon at once, and at a receiver when it reads the JWK set again. "+
+				"koinon-gateway makes a new key within 30 s while it can read the key table; until then it signs no passport.")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return cli.ErrCancelled
+		}
+	}
+	pool, err := pgxpool.New(ctx, o.dbURL)
+	if err != nil {
+		return fmt.Errorf("connect to postgres: %w", err)
+	}
+	defer pool.Close()
+	kids, err := passportkeys.RevokeAll(ctx, pool, audit.CLI("keys passport-rotate"))
+	if err != nil {
+		return err
+	}
+	if len(kids) == 0 {
+		_, err = fmt.Fprintln(out, "no passport signing key was published; koinon-gateway makes a new one")
+		return err
+	}
+	for _, kid := range kids {
+		if _, err := fmt.Fprintf(out, "revoked %s\n", kid); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(out, "revoked %d passport signing key(s); koinon-gateway makes a new key that signs at once, within 30 s while it can read the key table\n", len(kids))
+	return err
 }
 
 func firstOrEmpty(a []string) string {
