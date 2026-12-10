@@ -67,7 +67,8 @@ type Message struct {
 	// response).
 	Method string
 	// Tool is the tool name of a tools/call: on the request, and on the result or error that answers
-	// it. It is "" for any other message.
+	// it. On a notifications/progress it is the tool of the agent's call that gets the notification,
+	// or "" when it goes to no call (#1744). It is "" for any other message.
 	Tool string
 	// Raw is the message as it is on the wire. The guard reads it and keeps no reference to it.
 	Raw []byte
@@ -252,6 +253,10 @@ type Metrics struct {
 	// ReplyWritesCut counts replies to agents whose write the gateway ended at Options.ReplyWriteTimeout. It
 	// has no label.
 	ReplyWritesCut prometheus.Counter
+	// ProgressDropped counts upstream progress notifications that the gateway did not give to the agent, by reason:
+	// "rate" (over the limit of its call), "queue" (the agent did not take the earlier ones in time), "no_call"
+	// (no call in flight on the session has its token) or "guard" (the guard refused it) (#1744).
+	ProgressDropped *prometheus.CounterVec
 }
 
 // The paths of CredentialRedactions.
@@ -303,6 +308,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_mcp_reply_writes_cut_total",
 			Help: "Replies to agents whose write koinon-gateway ended because it took longer than the reply write timeout.",
 		}),
+		ProgressDropped: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_mcp_progress_dropped_total",
+			Help: "Upstream MCP progress notifications that koinon-gateway did not give to the agent, by reason (rate, queue, no_call or guard).",
+		}, []string{"reason"}),
+	}
+	for _, r := range []string{progressDropRate, progressDropQueue, progressDropNoCall, progressDropGuard} {
+		m.ProgressDropped.WithLabelValues(r)
 	}
 	for _, s := range []string{busyOrg, busyPod} {
 		m.CallsRefusedBusy.WithLabelValues(s)
@@ -321,7 +333,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.NotesDropped, m.GuardFailures, m.Dropped, m.ToolsLeftOut, m.CredentialRedactions,
-			m.CredentialsTooShort, m.CredentialEvictions, m.CallsRefusedBusy, m.CallsInFlight, m.ReplyWritesCut)
+			m.CredentialsTooShort, m.CredentialEvictions, m.CallsRefusedBusy, m.CallsInFlight, m.ReplyWritesCut, m.ProgressDropped)
 	}
 	return m
 }
@@ -371,6 +383,12 @@ func (m *Metrics) refusedBusy(scope string) {
 func (m *Metrics) replyWriteCut() {
 	if m != nil {
 		m.ReplyWritesCut.Inc()
+	}
+}
+
+func (m *Metrics) progressDropped(reason string) {
+	if m != nil {
+		m.ProgressDropped.WithLabelValues(reason).Inc()
 	}
 }
 

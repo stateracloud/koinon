@@ -33,6 +33,19 @@ func resultLegs(srv store.McpServer, d sinkclass.Declaration) Legs {
 // fingerprints of a result that carries private data. An error is returned and the gateway
 // withholds the result (fail closed): a result the guard did not record could be leaked unseen.
 func (g *Guard) CheckResult(ctx context.Context, r Result) error {
+	return g.checkResult(ctx, r, true)
+}
+
+// CheckProgress records what a progress notification of a call brings into the agent's session, as
+// CheckResult does for the call's result: the legs of the call's tool, and the fingerprints of r.Result
+// (the notification's message, as a JSON string). It does not close the call: the result does that
+// (#1744). An error is returned and the gateway withholds the notification (fail closed).
+func (g *Guard) CheckProgress(ctx context.Context, r Result) error {
+	return g.checkResult(ctx, r, false)
+}
+
+// checkResult is CheckResult, and CheckProgress when closeCall is false.
+func (g *Guard) checkResult(ctx context.Context, r Result, closeCall bool) error {
 	ctx, cancel := context.WithTimeout(ctx, Deadline)
 	defer cancel()
 	c, refused, err := g.identify(ctx, r.Agent, r.Target)
@@ -58,13 +71,13 @@ func (g *Guard) CheckResult(ctx context.Context, r Result) error {
 			}
 			c.org, c.agent = org, agent
 		}
-		return g.recordResult(ctx, c, r, legs)
+		return g.recordResult(ctx, c, r, legs, closeCall)
 	}
 	_, decl, err := g.tool(ctx, c, r.Tool)
 	if err != nil {
 		return err
 	}
-	return g.recordResult(ctx, c, r, resultLegs(c.server, decl))
+	return g.recordResult(ctx, c, r, resultLegs(c.server, decl), closeCall)
 }
 
 // CheckUnseen handles a reply of a kind the guard has no reading for (any method but tools/call; the
@@ -109,11 +122,12 @@ func (g *Guard) CheckUnseen(ctx context.Context, agent, target string, reply jso
 	return nil
 }
 
-// recordResult records a result the gateway reported and closes its call (#254): only once the
-// legs are recorded, so a result the guard could not record leaves its call open, and fails closed.
-func (g *Guard) recordResult(ctx context.Context, c caller, r Result, legs Legs) error {
+// recordResult records a result the gateway reported and, when closeCall is set, closes its call
+// (#254): only once the legs are recorded, so a result the guard could not record leaves its call
+// open, and fails closed.
+func (g *Guard) recordResult(ctx context.Context, c caller, r Result, legs Legs, closeCall bool) error {
 	sess, err := g.record(ctx, c, legs, r.Result)
-	if err != nil || sess == nil {
+	if err != nil || sess == nil || !closeCall {
 		return err
 	}
 	// The result is matched to a call by target and tool, not by JSON-RPC id: the ledger covers honest

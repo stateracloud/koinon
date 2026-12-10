@@ -256,7 +256,7 @@ func (g *Gateway) connect(ctx context.Context, key poolKey, t gateway.MCPTarget)
 	}
 	gt := &guardTransport{
 		inner: inner, guard: g.g, target: t.Name, org: t.Org, cred: credKind.String(), agent: key.agent,
-		timeout: g.o.CallTimeout, log: g.o.Logger, metrics: g.o.Metrics,
+		timeout: g.o.CallTimeout, log: g.o.Logger, metrics: g.o.Metrics, progress: &g.progress,
 	}
 	s, err := client.Connect(sctx, gt, nil)
 	if err != nil {

@@ -167,3 +167,39 @@ var _ = Describe("the hold of the slots of a reply", func() {
 		Expect(ran.Load()).To(BeEquivalentTo(2), "a release after the end frees its slot at once")
 	})
 })
+
+// The total bound of a streamed reply (#1744): a deadline for each write does not end a stream that the agent keeps
+// reading, so the total bound does. The seam is the writer behind a real HTTP/1.1 listener and a client that reads.
+var _ = Describe("the total bound of a streamed reply", func() {
+	It("cuts a stream that the agent keeps reading once the total bound passes", func(ctx SpecContext) {
+		m := mcpgateway.NewMetrics(nil)
+		cut := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Each write is far inside the bound of one write; only the total bound can cut the stream.
+			sw := mcpgateway.NewStreamWriter(w, 10*time.Second, 300*time.Millisecond, m, func() { close(cut) })
+			rc := http.NewResponseController(sw)
+			for {
+				if _, err := io.WriteString(sw, "data: x\n\n"); err != nil {
+					return
+				}
+				if rc.Flush() != nil {
+					return
+				}
+				select {
+				case <-time.After(20 * time.Millisecond):
+				case <-r.Context().Done():
+					return
+				}
+			}
+		}))
+		DeferCleanup(srv.Close)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		Expect(err).NotTo(HaveOccurred())
+		resp, err := srv.Client().Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = resp.Body.Close() })
+		go func() { _, _ = io.Copy(io.Discard, resp.Body) }() // the agent reads all the time
+		Eventually(cut, racescale.D(5*time.Second)).Should(BeClosed())
+		Expect(testutil.ToFloat64(m.ReplyWritesCut)).To(Equal(1.0))
+	}, SpecTimeout(racescale.D(20*time.Second)))
+})

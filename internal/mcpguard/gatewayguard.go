@@ -134,8 +134,15 @@ func (a *GatewayGuard) Inspect(ctx context.Context, m mcpgateway.Message) mcpgat
 		// No request of ours is behind it, or a method the guard does not read.
 		return a.unseen(ctx, agent, m)
 	case mcpgateway.KindNotification:
-		// No leg is set: the gateway relays none of a server's notifications to the agent today. A slice
-		// that relays one (progress, log) puts server text into the session and must revisit this line.
+		if m.Method == "notifications/progress" && m.Tool != "" {
+			// The gateway relays this one to the agent's call of m.Tool (#1744): its message is server text
+			// in the session, so it sets the legs a result of the tool sets, and its fingerprints are kept.
+			err := a.g.CheckProgress(ctx, Result{Target: m.Target, Agent: agent, Tool: m.Tool, Result: progressMessageOf(m.Raw)})
+			return a.verdict(err, "progress", m)
+		}
+		// No leg is set: the gateway relays no other notification of a server to the agent, and no progress
+		// notification without a call (Tool is empty). A slice that relays another one (log) puts server text
+		// into the session and must revisit this line.
 		return mcpgateway.Verdict{}
 	case mcpgateway.KindRequest:
 		switch m.Method {
@@ -171,6 +178,23 @@ func (a *GatewayGuard) verdict(err error, what string, m mcpgateway.Message) mcp
 		text = "withheld by the leak guard: it could not record this reply (an internal error); try again later"
 	}
 	return mcpgateway.Verdict{Refuse: true, Reason: text}
+}
+
+// progressMessageOf is the message of a progress notification, as a JSON string, or nil when it has none.
+func progressMessageOf(raw []byte) json.RawMessage {
+	var n struct {
+		Params struct {
+			Message string `json:"message"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(raw, &n) != nil || n.Params.Message == "" {
+		return nil
+	}
+	out, err := json.Marshal(n.Params.Message)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 // resultOf is the "result" member of a JSON-RPC response, or nil.

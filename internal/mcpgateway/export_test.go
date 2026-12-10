@@ -39,3 +39,14 @@ func NewReplyHold() (keep func(release func()), end func()) {
 	h := &replyHold{}
 	return h.keep, h.end
 }
+
+// ProgressCalls is the count of upstream calls in flight that forward progress to an agent (#1744).
+func ProgressCalls(g *Gateway) int { return g.progress.len() }
+
+// NewStreamWriter wraps w with the write bound of a streamed reply: bound for each write, total for all of them.
+// onCut runs when a deadline cut a write.
+func NewStreamWriter(w http.ResponseWriter, bound, total time.Duration, m *Metrics, onCut func()) http.ResponseWriter {
+	rw := newReplyWriter(w, bound, m, slog.New(slog.DiscardHandler))
+	rw.stream(total, onCut)
+	return rw
+}

@@ -23,8 +23,9 @@ const MinSecretLen = 8
 //
 // A nil *Secrets is an empty set. The set holds the values in memory, so it never prints them.
 type Secrets struct {
-	nodes []acNode
-	count int
+	nodes   []acNode
+	count   int
+	longest int // the length of the longest pattern
 }
 
 type acEdge struct {
@@ -104,6 +105,7 @@ func NewSecrets(values ...string) *Secrets {
 			cur = s.child(cur, p[i], true)
 		}
 		s.nodes[cur].out = len(p)
+		s.longest = max(s.longest, len(p))
 	}
 	s.count = len(patterns)
 	s.link()
@@ -116,6 +118,15 @@ func (s *Secrets) Len() int {
 		return 0
 	}
 	return s.count
+}
+
+// MaxLen reports the length in bytes of the longest pattern the set matches, escaped forms included. A text cut
+// MaxLen bytes after a point keeps whole every match that begins before that point.
+func (s *Secrets) MaxLen() int {
+	if s == nil {
+		return 0
+	}
+	return s.longest
 }
 
 // String never prints a value.

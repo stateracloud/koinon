@@ -91,6 +91,29 @@ func FindPassports(s string) [][2]int {
 	return out
 }
 
+// CutPassportStart returns where a passport that the end of s may cut short begins, or len(s) when the end of s
+// can cut none. FindPassports finds a passport only with the dot after its payload, so a text cut before that dot
+// keeps the header and a part of the payload. Such a passport ends s: it lies in the last run of base64url bytes
+// and dots. The first point in that run where a header begins, or where the end of s cuts the start of a header
+// ("e", "ey"), is returned. The header is not decoded: a cut header cannot be decoded.
+func CutPassportStart(s string) int {
+	run := len(s)
+	for run > 0 && (isB64URL(s[run-1]) || s[run-1] == '.') {
+		run--
+	}
+	for i := run; i < len(s); i++ {
+		if s[i] != 'e' {
+			continue
+		}
+		for _, p := range headerStarts {
+			if strings.HasPrefix(s[i:], p) || strings.HasPrefix(p, s[i:]) {
+				return i
+			}
+		}
+	}
+	return len(s)
+}
+
 func hasHeaderStart(seg string) bool {
 	for _, p := range headerStarts {
 		if strings.HasPrefix(seg, p) {
