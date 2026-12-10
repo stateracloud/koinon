@@ -462,6 +462,10 @@ func run(ctx context.Context, cfg config) error {
 			}
 		}
 	}
+	// The load suite's keys, in a build with the tag "load" only (loadkeys_on.go); nil in every other build.
+	if c := loadCredentials(); keys == nil && c != nil {
+		gopts.Credentials = c
+	}
 	gw := mcpgateway.New(gopts)
 	var (
 		mg        *modelgateway.Gateway

@@ -31,9 +31,12 @@ var _ = Describe("the fake MCP server, called directly", Label("load"), func() {
 			res, err := ep.ToolCalls(ctx, conc, 2*time.Second, loadtest.Duration())
 			Expect(err).NotTo(HaveOccurred())
 			results = append(results, res)
+			Expect(res.Calls).To(BeNumerically(">", 0), "calls are served at %d sessions", conc)
+			Expect(res.Errors).To(BeZero(), "the fake MCP server drops no call at %d sessions: %v", conc, res.ErrorKinds)
 		}
 		res, err := ep.Streams(ctx, 64, 20, 500*time.Millisecond, loadtest.Duration()+10*time.Second)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Errors).To(BeZero(), "the fake server completes every stream: %v", res.ErrorKinds)
 		Expect(res.Notes["progressReceived"]).To(BeNumerically(">=", res.Notes["progressExpected"]), "the fake server sends every notification")
 		results = append(results, res)
 		Expect(loadtest.Save(results)).To(Succeed())
