@@ -8,7 +8,8 @@
 
 koinon-gateway holds the private half of a key pair. koinon-api seals each stored MCP credential to the
 public half (envelope v2), and only the gateway can open it. The tokens of an MCP sign-in, and the client secret
-and registration access token of an OAuth client, are sealed to the same key (ADR 0096 A1). This page says how an operator runs the
+and registration access token of an OAuth client, are sealed to the same key (ADR 0096 A1). The gateway also seals
+the private passport signing keys to it (ADR 0073, amendment of 2026-12-10, P1). This page says how an operator runs the
 key and what the install reports. It covers issue #1151: the key lifecycle, the move of stored credentials,
 and the contract of slice 5 (no component serves a v1 MCP credential or reads a plaintext credential file; only
 `koinon-api keys seal-mcp` and the scrub of the trace router still open a v1 credential, with the KEK).
@@ -49,11 +50,16 @@ After the upgrade:
 - `rotate` adds a pending key. The gateway pods load it and report. The Job then makes it active and
   the old key `retiring`. Credentials sealed to the old key stay readable.
 - `retire` retires a `retiring` key after a grace wait, and only when no stored value names it: no MCP
-  credential, State envelope, sign-in token, client secret or registration access token. It then deletes the
-  wrapped private key.
+  credential, State envelope, sign-in token, client secret, registration access token or published passport
+  signing key. It then deletes the wrapped private key. When it keeps a key, its reason points to
+  `koinon-gateway keys status` for the counts by kind. `keys reseal` moves the MCP credentials, State envelopes,
+  sign-in tokens and OAuth client values. It never moves a passport signing key (ADR 0073 P1.7): a gateway key that
+  seals a published passport key stays `retiring` until a passport key rotation replaces that key. The rotation comes
+  with #1845; until then, such a gateway key cannot retire.
 - `koinon-gateway keys status` prints every key, which gateway pods loaded it, and what still names it:
   `mcp-credentials`, `state-envelopes`, `sign-ins` (a sign-in counts once for its two tokens), `revoked-sign-ins`
-  (of those, the revoked ones) and `oauth-clients`. It prints counts only, never a value.
+  (of those, the revoked ones), `oauth-clients` and `passport-keys` (the published passport signing keys). It prints
+  counts only, never a value.
 
 ## Where the keys are
 
@@ -76,6 +82,13 @@ the two are equal.
 
 The install reports the level: the NOTES text, and the metric `koinon_gateway_recipient_key_custody`
 with the label `custody` (`kms` or `local`). Do not state that koinon-api cannot decrypt on `local`.
+
+The level holds for every value sealed to the gateway key, the passport signing keys included (table
+`passport_signing_keys`, ADR 0073 P1.4): on `openbao` and `awskms` only the gateway can open a private passport key;
+on `local` there is no custody, and koinon-api and the reconciler can open one. The database roles add to this on
+every backend: `koinon_app` (koinon-api, the reconciler, koinon-agentd) cannot read the envelope column, cannot add
+a key and can only set a key to `revoked`. With one shared database role (an external database that does not
+follow the install guide) these grants do not hold.
 
 ## Move the credentials to v2
 

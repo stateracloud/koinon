@@ -140,6 +140,10 @@ grep -Fq 'custody local' <<<"$notes_local" || fail "NOTES report custody local w
 if grep -Fq 'koinon-api cannot' <<<"$notes_local"; then fail "NOTES never claim koinon-api cannot decrypt on the local backend"; fi
 notes_kms=$(gnotes "${gk[@]}" "${gkms[@]}")
 grep -Fq 'custody kms' <<<"$notes_kms" || fail "NOTES report custody kms with a KMS"
+# The custody covers the passport signing keys, sealed to the same key (ADR 0073 P1.4).
+for n in "$notes_local" "$notes_kms"; do
+	grep -Fq 'passport signing keys' <<<"$n" || fail "NOTES name the passport signing keys in the custody report"
+done
 
 # koinon-api always seals MCP credentials to the gateway key (envelope v2); the seal-v2 switch is gone (ADR 0132).
 lacks "koinon-api has no KOINON_GATEWAY_MCP_SEAL_V2" 'KOINON_GATEWAY_MCP_SEAL_V2' "${gk[@]}"
