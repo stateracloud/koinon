@@ -339,6 +339,18 @@
                     }
                   }
                 },
+                "signIn": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "port": {"type": "integer", "minimum": 1, "maximum": 65535, "not": {"enum": [15020, 15021]}},
+                    "key": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {"existingSecret": {"type": "string"}}
+                    }
+                  }
+                },
                 "recipientKey": {
                   "type": "object",
                   "additionalProperties": false,

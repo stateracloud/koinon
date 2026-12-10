@@ -107,6 +107,9 @@ var _ = Describe("the egress probe route (issue #1787)", func() {
 		Entry("no key", nil),
 		Entry("another key", []string{"Bearer " + otherKey}),
 		Entry("the hash as the key", []string{"Bearer " + gateway.HashKey(key)}),
+		// Each internal route of the gateway has its own key (issue #1798): the sign-in key opens the sign-in
+		// listener only.
+		Entry("the sign-in key", []string{"Bearer koinon_test_not-a-real-signin-key-00000000"}),
 		Entry("the key without the Bearer scheme", []string{key}),
 		Entry("the key twice", []string{"Bearer " + key, "Bearer " + key}),
 		// atenet-egress also reaches the main listener (the agents' MCP calls on Substrate). It sends an actor JWT,
@@ -116,7 +119,10 @@ var _ = Describe("the egress probe route (issue #1787)", func() {
 
 	It("refuses every caller when the hash file is gone, and logs why without the key", func(ctx SpecContext) {
 		Expect(os.Remove(hashFile)).To(Succeed())
-		resp, _ := post(ctx, []string{"Bearer " + key}, `{"host":"git.corp.example.test"}`)
+		resp, _ := post(ctx, nil, `{"host":"git.corp.example.test"}`)
+		Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
+		Expect(logs.String()).To(BeEmpty(), "a request without a key reads no hash file")
+		resp, _ = post(ctx, []string{"Bearer " + key}, `{"host":"git.corp.example.test"}`)
 		Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
 		Expect(probes()).To(BeZero())
 		Expect(logs.String()).To(ContainSubstring("every probe is refused"))

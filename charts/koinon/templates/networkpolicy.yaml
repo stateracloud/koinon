@@ -175,6 +175,14 @@ spec:
       from:
         {{- include "koinon.atenetEgressPeer" . | nindent 8 }}
     {{- end }}
+    # The sign-in listener (ADR 0096, amendment of 2026-12-10, issue #1798): koinon-api pods only. No sandbox, no
+    # atenet-egress and no other pod of Koinon reaches it. The second fence; the first is the sign-in key.
+    - ports:
+        - port: signin
+      from:
+        - podSelector:
+            matchLabels:
+              {{- include "koinon.selectorLabels" (list . "api") | nindent 14 }}
     {{- with .Values.networkPolicy.metricsFrom }}
     - ports:
         - port: stats

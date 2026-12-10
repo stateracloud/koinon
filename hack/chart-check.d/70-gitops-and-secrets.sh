@@ -42,7 +42,7 @@ own=(--set bootstrapAdmin.existingSecret=mine-admin
 	--set postgres.cnpg.existingSecrets.reconciler=mine-reconciler --set postgres.cnpg.existingSecrets.agentd=mine-agentd
 	--set postgres.cnpg.existingSecrets.mcpgateway=mine-mcpgateway --set postgres.cnpg.existingSecrets.gwkeyadmin=mine-gwkeyadmin
 	--set postgres.cnpg.existingSecrets.reseal=mine-reseal --set execution.substrate.guestKey.existingSecret=mine-guest-key --set execution.substrate.imageCache.enabled=false
-	--set gateway.mcp.koinon.egress.probeKey.existingSecret=mine-egress-probe-key)
+	--set gateway.mcp.koinon.egress.probeKey.existingSecret=mine-egress-probe-key --set gateway.mcp.koinon.signIn.key.existingSecret=mine-signin-key)
 if render "${own[@]}" --show-only templates/ensure-secrets.yaml >/dev/null 2>&1; then
 	fail "the ensure-secrets hook renders although every Secret is supplied"
 fi
@@ -69,7 +69,7 @@ has "the hook still ensures the others" 'koinon-db-migrate' --set postgres.cnpg.
 # External Postgres with a given admin Secret: no Job either.
 if render --set postgres.mode=external --set postgres.external.secretName=dsns --set bootstrapAdmin.existingSecret=mine-admin \
 	--set api.otlpTracesToken.existingSecret=mine-otlp-traces --set installMark.existingSecret=mine-mark --set execution.substrate.guestKey.existingSecret=mine-guest-key --set execution.substrate.imageCache.enabled=false \
-	--set gateway.mcp.koinon.egress.probeKey.existingSecret=mine-egress-probe-key \
+	--set gateway.mcp.koinon.egress.probeKey.existingSecret=mine-egress-probe-key --set gateway.mcp.koinon.signIn.key.existingSecret=mine-signin-key \
 	--show-only templates/ensure-secrets.yaml >/dev/null 2>&1; then
 	fail "the ensure-secrets hook renders in external mode with an existing admin Secret"
 fi

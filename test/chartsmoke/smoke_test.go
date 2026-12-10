@@ -32,6 +32,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/proberoute"
+	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	"github.com/stateracloud/koinon/internal/guestauth"
 	"github.com/stateracloud/koinon/internal/imagecacheca"
 	"github.com/stateracloud/koinon/internal/project"
@@ -226,6 +227,17 @@ func describeMode(name, valuesFile string) {
 					Expect(s).NotTo(BeNil())
 					Expect(string(s.Data["token"])).To(MatchRegexp(`^[0-9a-f]{64}$`))
 					Expect(string(s.Data["token.sha256"])).To(Equal(gateway.HashKey(string(s.Data["token"]))))
+				}
+				// The sign-in key of the sign-in listener of koinon-gateway (issue #1798), with the hash that the
+				// gateway compares. It is not the egress probe key.
+				if generated["koinon-signin-key"] {
+					s := cl.Secret(ctx, "koinon-signin-key")
+					Expect(s).NotTo(BeNil())
+					Expect(string(s.Data["token"])).To(MatchRegexp(`^[0-9a-f]{64}$`))
+					Expect(string(s.Data["token.sha256"])).To(Equal(gateway.HashKey(string(s.Data["token"]))))
+					if p := cl.Secret(ctx, "koinon-egress-probe-key"); p != nil {
+						Expect(s.Data["token"]).NotTo(Equal(p.Data["token"]), "each internal route of the gateway has its own key")
+					}
 				}
 				// With the substrate driver: the key that signs the guest API tokens (issue #1309), a hex
 				// Ed25519 seed under "key" that the reconciler and agentd read at start.
@@ -472,6 +484,17 @@ func describeMode(name, valuesFile string) {
 				}
 				Expect(items).To(ConsistOf(corev1.KeyToPath{Key: "token", Path: "token"}), "koinon-api mounts the probe key only, never its hash")
 			}
+			// koinon-api reads the sign-in key at start (issue #1798): a missing or short key file stops it, so the
+			// start above proves the mount. It mounts the key only, never its hash.
+			Expect(env["KOINON_GATEWAY_SIGNIN_URL"]).To(MatchRegexp(`^http://koinon-mcp-gateway\.[^/]+:[0-9]+$`))
+			Expect(env["KOINON_GATEWAY_SIGNIN_KEY_FILE"]).To(Equal("/etc/koinon/signin-key/token"))
+			var signInItems []corev1.KeyToPath
+			for _, v := range api.Volumes {
+				if v.Name == "signin-key" && v.Secret != nil {
+					signInItems = v.Secret.Items
+				}
+			}
+			Expect(signInItems).To(ConsistOf(corev1.KeyToPath{Key: "token", Path: "token"}), "koinon-api mounts the sign-in key only, never its hash")
 			// The KEK Secret is created by the API on its first start (KOINON_KEK_CREATE).
 			Expect(cl.Secret(ctx, kekSecretName(r))).NotTo(BeNil(), "the key-encryption Secret exists")
 		}, SpecTimeout(3*time.Minute))
@@ -830,6 +853,33 @@ func describeMode(name, valuesFile string) {
 					Expect(st).To(Equal(http.StatusServiceUnavailable), "a held gateway runs no probe: %s", body)
 				} else {
 					Expect(st).To(Equal(http.StatusOK), "the key from the Secret matches the hash that the pod holds: %s", body)
+				}
+			}
+			// The sign-in listener (issue #1798): the pod mounts only the hash of the sign-in key, and the listener
+			// refuses a call without the key. The calls behind the check come in later slices (501).
+			Expect(c.Args).To(ContainElement(HavePrefix("--signin-addr=")))
+			Eventually(func() string { return w.Logs(ctx) }).WithTimeout(racescale.D(time.Minute)).
+				Should(ContainSubstring("sign-in listener started"), "the gateway read the hash of the sign-in key; logs:\n%s", w.Logs(ctx))
+			signInSecret := ""
+			for _, v := range ps.Volumes {
+				if v.Name == "signin-key-hash" && v.Secret != nil {
+					signInSecret = v.Secret.SecretName
+					Expect(v.Secret.Items).To(ConsistOf(corev1.KeyToPath{Key: "token.sha256", Path: "token.sha256"}), "the gateway mounts the hash of the sign-in key only")
+				}
+			}
+			Expect(signInSecret).NotTo(BeEmpty(), "the gateway mounts the sign-in key Secret")
+			{
+				st, body, why := w.PostStatus(ctx, "signin", signinroute.PathRedeem, "", `{}`, 10*time.Second)
+				Expect(why).To(BeEmpty(), "the sign-in listener did not answer; logs:\n%s", w.Logs(ctx))
+				Expect(st).To(Equal(http.StatusUnauthorized), "no key, no sign-in call: %s", body)
+				key := string(cl.Secret(ctx, signInSecret).Data["token"])
+				Expect(key).NotTo(BeEmpty())
+				st, body, why = w.PostStatus(ctx, "signin", signinroute.PathRedeem, key, `{}`, 10*time.Second)
+				Expect(why).To(BeEmpty(), "the sign-in listener did not answer; logs:\n%s", w.Logs(ctx))
+				if slices.Contains(c.Args, "--restore-hold") {
+					Expect(st).To(Equal(http.StatusServiceUnavailable), "a held gateway refuses the sign-in call: %s", body)
+				} else {
+					Expect(st).To(Equal(http.StatusNotImplemented), "the key from the Secret matches the hash that the pod holds: %s", body)
 				}
 			}
 			Expect(c.ReadinessProbe).NotTo(BeNil())

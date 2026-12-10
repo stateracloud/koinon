@@ -8,7 +8,8 @@
 // The process holds no database login, no key-encryption key and no Kubernetes API access. Its only
 // inputs are the State stream (a bearer token, read from a file on every request), the credential
 // files of the MCP targets (a mounted Secret) and its listen addresses. With the egress listener it can also
-// hold the hash of the platform probe key (--egress-probe-key-hash-file), never the key itself.
+// hold the hash of the platform probe key (--egress-probe-key-hash-file), and with the sign-in listener the
+// hash of the sign-in key (--signin-key-hash-file), never a key itself.
 //
 // Every flag can also be set by an environment variable: KOINON_ plus the flag name in upper case
 // with dashes as underscores (--state-url is KOINON_STATE_URL).
@@ -49,6 +50,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
 	"github.com/stateracloud/koinon/internal/gateway/proberoute"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
@@ -114,6 +116,11 @@ type config struct {
 	// main listener serves the egress probe route (package proberoute) to koinon-api. Empty: no probe route.
 	egressProbeKeyHashFile string
 
+	// signInAddr serves the sign-in listener (package signinroute, issue #1798): the internal call of koinon-api
+	// for MCP sign-in. signInKeyHashFile holds the hash of the sign-in key ("sha256:<hex>"). Both or neither.
+	signInAddr        string
+	signInKeyHashFile string
+
 	// restoreHold holds the gateway (ADR 0107, issue #1358): it is ready without a first State revision
 	// (a held reconciler publishes none) and refuses every call on the MCP and model paths and every egress request.
 	restoreHold bool
@@ -166,6 +173,10 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.egressProbeKeyHashFile, "egress-probe-key-hash-file", "",
 		"file with the hash (sha256:<hex>) of the platform key that koinon-api sends to the egress probe route "+proberoute.Path+
 			" on the main listener; the gateway never holds the key itself. Needs --egress-addr. Empty: no probe route")
+	fs.StringVar(&c.signInAddr, "signin-addr", "",
+		"address of the sign-in listener, where koinon-api sends its MCP sign-in calls (code exchange, registration, revocation); needs --signin-key-hash-file. Empty disables it")
+	fs.StringVar(&c.signInKeyHashFile, "signin-key-hash-file", "",
+		"file with the hash (sha256:<hex>) of the sign-in key that koinon-api sends to the sign-in listener; the gateway never holds the key itself. Read at start and on each call")
 	fs.DurationVar(&c.shutdownDelay, "shutdown-delay", 5*time.Second,
 		"on SIGTERM /readyz turns 503 at once and the gateway keeps serving for this long, so the Service and clients stop sending requests to it; then it drains")
 	fs.IntVar(&c.maxCallsPerOrg, "max-calls-per-org", mcpgateway.DefaultMaxCallsPerOrg,
@@ -218,6 +229,9 @@ func (c *config) validate() error {
 	if c.egressProbeKeyHashFile != "" && c.egressAddr == "" {
 		return errors.New("--egress-probe-key-hash-file needs --egress-addr: the probe tests the upstream leg of the egress routes")
 	}
+	if err := c.validateSignIn(); err != nil {
+		return err
+	}
 	if c.shutdownDelay < 0 {
 		return errors.New("--shutdown-delay must not be negative")
 	}
@@ -240,6 +254,41 @@ func (c *config) validate() error {
 		return fmt.Errorf("--drain-timeout (%s) must be at least %s (the MCP call timeout twice: approval wait and upstream call): a call in flight at SIGTERM would be cut", c.drain, mcpgateway.MinDrain)
 	}
 	return nil
+}
+
+// validateSignIn checks the flags of the sign-in listener (issue #1798): it is never served without the hash of
+// its key, and it has a port of its own.
+func (c *config) validateSignIn() error {
+	switch {
+	case c.signInAddr == "" && c.signInKeyHashFile == "":
+		return nil
+	case c.signInAddr == "":
+		return errors.New("--signin-key-hash-file needs --signin-addr: the key is for the sign-in listener")
+	case c.signInKeyHashFile == "":
+		return errors.New("--signin-addr needs --signin-key-hash-file: the sign-in listener is never served open")
+	}
+	port, err := addrPort(c.signInAddr)
+	if err != nil {
+		return fmt.Errorf("--signin-addr: %w", err)
+	}
+	// Every listener of the process, so a shared port is refused here and not at the bind after the main
+	// listener is up. An empty address (a listener that is off) has no port and is skipped.
+	for _, other := range []string{c.listenAddr, c.egressAddr, c.healthAddr, c.metricsAddr} {
+		// ":8080" and "0.0.0.0:8080" are one port: compare the ports, not the address strings.
+		if p, err := addrPort(other); err == nil && p == port {
+			return errors.New("--signin-addr must differ from --listen-addr, --egress-addr, --health-addr and --metrics-addr: the sign-in listener has a port of its own")
+		}
+	}
+	return nil
+}
+
+// addrPort returns the port of a listen address (host:port, the host may be empty).
+func addrPort(addr string) (string, error) {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return "", fmt.Errorf("%q is not a listen address (host:port)", addr)
+	}
+	return port, nil
 }
 
 // validateActorToken checks the flags of the Substrate actor JWT check (ADR 0120, amendment for issue #1386).
@@ -508,11 +557,19 @@ func run(ctx context.Context, cfg config) error {
 		Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError),
 	}
-	served := make(chan error, 2)
+	served := make(chan error, 3)
 	safego.Go(ctx, log, "mcp-listener", func(context.Context) { served <- srv.Serve(ln) })
 	egSrv, err := serveEgress(ctx, cfg, eg, log, served)
 	if err != nil {
 		_ = srv.Close()
+		return err
+	}
+	signIn, signInSrv, err := serveSignIn(ctx, cfg, log, served)
+	if err != nil {
+		_ = srv.Close()
+		if egSrv != nil {
+			_ = egSrv.Close()
+		}
 		return err
 	}
 	safego.Go(ctx, log, "mcp-sweep", func(ctx context.Context) {
@@ -545,6 +602,9 @@ func run(ctx context.Context, cfg config) error {
 		if egSrv != nil {
 			_ = egSrv.Close()
 		}
+		if signInSrv != nil {
+			_ = signInSrv.Close()
+		}
 		_ = srv.Close()
 		if !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("listener: %w", err)
@@ -565,6 +625,9 @@ func run(ctx context.Context, cfg config) error {
 	if mg != nil {
 		mg.Drain()
 	}
+	if signIn != nil {
+		signIn.Drain()
+	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.drain)
 	defer cancel()
 	egDone := make(chan struct{})
@@ -580,11 +643,25 @@ func run(ctx context.Context, cfg config) error {
 			}
 		})
 	}
+	signInDone := make(chan struct{})
+	if signInSrv == nil {
+		close(signInDone)
+	} else {
+		// The sign-in listener drains with the MCP listener, under the same deadline.
+		safego.Go(sctx, log, "signin-drain", func(ctx context.Context) {
+			defer close(signInDone)
+			if err := signInSrv.Shutdown(ctx); err != nil {
+				_ = signInSrv.Close()
+				log.Warn("drain deadline passed: open sign-in calls were closed", "err", err)
+			}
+		})
+	}
 	if err := srv.Shutdown(sctx); err != nil {
 		_ = srv.Close()
 		log.Warn("drain deadline passed: open requests were closed", "err", err)
 	}
 	<-egDone
+	<-signInDone
 	if exp != nil {
 		// Run flushes what is queued once its context ends; wait for it so the last records reach the ledger.
 		stopExport()
@@ -746,6 +823,38 @@ func serveEgress(ctx context.Context, cfg config, eg *egress.Gateway, log *slog.
 	safego.Go(ctx, log, "egress-listener", func(context.Context) { served <- srv.Serve(ln) })
 	log.Info("egress listener started", "listen", ln.Addr().String())
 	return srv, nil
+}
+
+// serveSignIn starts the sign-in listener (issue #1798) when cfg names one, and returns nils when it does not.
+// It reads the hash of the sign-in key once, so a missing or bad file stops the start; the handler reads it
+// again on each call, so a new key needs no restart. The handler is served as it is, never through a ServeMux:
+// it checks the key before it looks at the path. The listener's end is sent to served.
+func serveSignIn(ctx context.Context, cfg config, log *slog.Logger, served chan<- error) (*signinroute.Handler, *http.Server, error) {
+	if cfg.signInAddr == "" {
+		return nil, nil, nil
+	}
+	if _, err := signinroute.ReadKeyHash(cfg.signInKeyHashFile); err != nil {
+		return nil, nil, err
+	}
+	h, err := signinroute.NewHandler(signinroute.HandlerConfig{
+		KeyHash: func() (string, error) { return signinroute.ReadKeyHash(cfg.signInKeyHashFile) },
+		Held:    cfg.restoreHold,
+		Log:     log,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.signInAddr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sign-in listener: %w", err)
+	}
+	srv := &http.Server{
+		Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError),
+	}
+	safego.Go(ctx, log, "signin-listener", func(context.Context) { served <- srv.Serve(ln) })
+	log.Info("sign-in listener started", "listen", ln.Addr().String())
+	return h, srv, nil
 }
 
 // loadChecker is the guard's view of its database login (mcpguard.GatewayGuard.Loaded).
