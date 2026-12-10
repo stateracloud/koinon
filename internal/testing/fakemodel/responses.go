@@ -34,6 +34,8 @@ type responsesItem struct {
 	Name    string          `json:"name"`
 	Content json.RawMessage `json:"content"`
 	Output  json.RawMessage `json:"output"`
+	// EncryptedContent is the opaque state of a reasoning item.
+	EncryptedContent json.RawMessage `json:"encrypted_content"`
 }
 
 // responsesItems returns the input as items; a plain string is one user message.
@@ -148,10 +150,14 @@ func (r reply) reasoningID() string { return fmt.Sprintf("rs_fake_%d", r.turnIdx
 func (r reply) hasReasoning() bool { return r.turn.Usage.ReasoningTokens > 0 }
 
 func (r reply) reasoningItem() map[string]any {
-	return map[string]any{
+	it := map[string]any{
 		"type": "reasoning", "id": r.reasoningID(), "summary": []any{},
 		"encrypted_content": "enc_fake_" + r.reasoningID(),
 	}
+	if r.incomplete && r.turn.Text == "" && len(r.turn.ToolCalls) == 0 {
+		it["status"] = "incomplete"
+	}
+	return it
 }
 
 func (r reply) messageItem(text string, final bool) map[string]any {
@@ -159,7 +165,7 @@ func (r reply) messageItem(text string, final bool) map[string]any {
 	status := "in_progress"
 	if final {
 		content = []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}}
-		status = "completed"
+		status = r.itemStatus(len(r.turn.ToolCalls) == 0)
 	}
 	return map[string]any{
 		"type": "message", "id": fmt.Sprintf("msg_fake_%d", r.seq), "status": status, "role": "assistant", "content": content,
@@ -169,7 +175,7 @@ func (r reply) messageItem(text string, final bool) map[string]any {
 func (r reply) callItem(i int, final bool) map[string]any {
 	args, status := "", "in_progress"
 	if final {
-		args, status = r.turn.ToolCalls[i].argumentsJSON(), "completed"
+		args, status = r.arguments(i), r.itemStatus(i == len(r.turn.ToolCalls)-1)
 	}
 	return map[string]any{
 		"type": "function_call", "id": fmt.Sprintf("fc_fake_%d_%d", r.turnIdx, i), "status": status,
@@ -192,9 +198,50 @@ func (r reply) responsesOutput() []any {
 	return out
 }
 
-// responsesStatus is "incomplete" when the reply is longer than the request's max_output_tokens.
-func (r reply) responsesStatus(maxOutput int) string {
-	if maxOutput > 0 && r.turn.Usage.OutputTokens > maxOutput {
+// capped cuts the turn to the request's max_output_tokens when its output is longer: the usage
+// reports the cap, and the last output item, whose text or arguments keep the same share of their
+// length as the cap keeps of the output tokens, ends "incomplete". The cut is by length, not by
+// tokenizer, as the fake estimates tokens.
+func (r reply) capped(maxOutput int) reply {
+	out := r.turn.Usage.OutputTokens
+	if maxOutput <= 0 || out <= maxOutput {
+		return r
+	}
+	t := r.turn
+	t.Usage.OutputTokens = maxOutput
+	t.Usage.ReasoningTokens = min(t.Usage.ReasoningTokens, maxOutput)
+	if len(t.ToolCalls) == 0 && t.Text != "" {
+		// The text is the last item; with calls, the last call's arguments are cut (arguments).
+		rs := []rune(t.Text)
+		t.Text = string(rs[:len(rs)*maxOutput/out])
+	}
+	r.turn, r.incomplete = t, true
+	r.cutShare = [2]int{maxOutput, out}
+	return r
+}
+
+// arguments is the arguments string of call i, cut when it is the last item of a capped reply.
+func (r reply) arguments(i int) string {
+	a := r.turn.ToolCalls[i].argumentsJSON()
+	if r.incomplete && i == len(r.turn.ToolCalls)-1 {
+		rs := []rune(a)
+		return string(rs[:len(rs)*r.cutShare[0]/r.cutShare[1]])
+	}
+	return a
+}
+
+// itemStatus is the status of a finished output item: "incomplete" for the last item of a capped
+// reply. last tells whether the item is the last of the output.
+func (r reply) itemStatus(last bool) string {
+	if r.incomplete && last {
+		return "incomplete"
+	}
+	return "completed"
+}
+
+// status is the status of the response.
+func (r reply) status() string {
+	if r.incomplete {
 		return "incomplete"
 	}
 	return "completed"
@@ -263,13 +310,13 @@ func (r reply) responsesEvents(status string) []sseEvent {
 		add("response.output_item.done", map[string]any{"output_index": idx, "item": r.messageItem(r.turn.Text, true)})
 		idx++
 	}
-	for i, c := range r.turn.ToolCalls {
+	for i := range r.turn.ToolCalls {
 		id := r.callItem(i, false)["id"]
 		add("response.output_item.added", map[string]any{"output_index": idx, "item": r.callItem(i, false)})
-		for _, frag := range splitHalf(c.argumentsJSON()) {
+		for _, frag := range splitHalf(r.arguments(i)) {
 			add("response.function_call_arguments.delta", map[string]any{"item_id": id, "output_index": idx, "delta": frag})
 		}
-		add("response.function_call_arguments.done", map[string]any{"item_id": id, "output_index": idx, "arguments": c.argumentsJSON()})
+		add("response.function_call_arguments.done", map[string]any{"item_id": id, "output_index": idx, "arguments": r.arguments(i)})
 		add("response.output_item.done", map[string]any{"output_index": idx, "item": r.callItem(i, true)})
 		idx++
 	}
@@ -290,7 +337,7 @@ func (s *Server) noteReasoning(rep reply) {
 		s.reasoningFor = map[string]string{}
 	}
 	for i := range rep.turn.ToolCalls {
-		s.reasoningFor[rep.toolCallID("call", i)] = rep.reasoningID()
+		s.reasoningFor[reasoningKey(rep.model, rep.toolCallID("call", i))] = rep.reasoningID()
 	}
 }
 
@@ -319,7 +366,8 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.noteReasoning(rep)
-	status := rep.responsesStatus(req.MaxOutputTokens)
+	rep = rep.capped(req.MaxOutputTokens)
+	status := rep.status()
 	if req.Stream {
 		events := rep.responsesEvents(status)
 		if rep.faults.OverloadedMidStream {

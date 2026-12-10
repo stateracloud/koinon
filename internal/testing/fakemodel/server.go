@@ -49,8 +49,8 @@ type Server struct {
 	// strictResponses makes /v1/responses refuse what a stateless Responses client must not send
 	// (strict.go).
 	strictResponses bool
-	// reasoningFor maps the call_id of each tool call the server returned to the ID of the reasoning
-	// item returned with it, for strict Responses mode.
+	// reasoningFor maps (model, call_id) of each tool call the server returned to the ID of the
+	// reasoning item returned with it, for strict Responses mode (reasoningKey).
 	reasoningFor map[string]string
 	created      int64
 }
@@ -302,6 +302,10 @@ type reply struct {
 	seq     int
 	created int64
 	faults  Faults
+	// incomplete is set by capped: the turn's output was cut to the request's max_output_tokens.
+	incomplete bool
+	// cutShare is {max_output_tokens, output tokens} of a capped reply.
+	cutShare [2]int
 }
 
 // readBody reads and records a request body, and decodes it into v.
