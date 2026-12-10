@@ -8,8 +8,8 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (five amendments, below); amendment 2026-12-10
-  accepted (below, #1746)
+- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09 and 2026-12-10 (seven amendments, below; one of
+  2026-12-10 for #1746)
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
@@ -1308,7 +1308,8 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
     `koinon_gateway_mcp_calls_refused_busy_total{scope="org"|"pod"}` counts refusals, and the gauge
     `koinon_gateway_mcp_calls_in_flight` shows the calls in flight. No metric has an org label (ADR 0023). The
     caps are per copy: with 2 replicas, an org can run twice its cap in the cluster.
-- **A bound on the write of each reply to the agent (amendment 2026-12-08, part of #1334).** After the gateway
+- **A bound on the write of each reply to the agent (amendment 2026-12-08, part of #1334).** _(Changed for a
+  streamed reply: a deadline for each write and a total bound; see the amendment of 2026-12-10 below.)_ After the gateway
   scrubs a result, the SDK encodes it and writes it to the agent over HTTP. The gateway bounds that write:
   from the first byte of a reply to its last, at most `Options.ReplyWriteTimeout` (default 30 s,
   `DefaultReplyWriteTimeout`). The flag is `--reply-write-timeout`, and the chart value is
@@ -1332,7 +1333,9 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
     gateway inside the cluster. 30 s is also the margin of the default drain (270 s) over `MinDrain`, so a
     call that ends at the last moment of the default drain can still write its reply. The drain rule does not
     change: with a drain of exactly `MinDrain`, the drain can cut such a write.
-- **v0.1 sends no progress notifications, so a call has one time limit.** The gateway answers each request with
+- _(Changed: a tools/call with a progress token gets an event stream with the progress of its upstream call; see
+  the amendment of 2026-12-10 below. A call without a token keeps the rule here.)_
+  **v0.1 sends no progress notifications, so a call has one time limit.** The gateway answers each request with
   one JSON reply (`JSONResponse`). It sends nothing while the upstream call runs, and a tool call that runs
   longer than the call timeout (2 minutes) fails. A client that resets its timeout on progress gets no help
   from the gateway. The harness config therefore sets the OpenCode request timeout of the `koinon` MCP server
@@ -1917,6 +1920,101 @@ koinon-api stays trusted for the claims. It builds them, answers the mint calls 
 and the JWK set, so while it is compromised it can make outside receivers accept a forged passport. Koinon's own
 verifier reads the key table, so a key that only koinon-api publishes does not fool it. The maintainer decides if
 this residual risk is accepted (ADR 0073 P1, residual risks).
+
+## Amendment 2026-12-10: progress notifications of a tool call (#1744)
+
+#1744, part of #1334. It changes two rules of decision 14 (the markers there point here): "v0.1 sends no progress
+notifications" and the bound on the write of each reply. The maintainer chose this design on 2026-12-08: an event
+stream only for a call that asks for progress.
+
+**The problem.** The gateway answered every request with one JSON reply. It sent no progress notification of a
+tool call to the agent. In the load suite's long-stream scenario, 0 of 3840 notifications arrived through
+koinon-gateway. An agent that shows the progress of a long call, or that keeps a call alive on progress, got
+nothing until the reply.
+
+**The rule.**
+
+- **The reply type, per request.** A `tools/call` whose `_meta` has a `progressToken` gets a `text/event-stream`
+  reply. The token is a JSON string or a JSON integer of at most 256 bytes. Every other request gets one JSON reply,
+  as before: a call without a token, a call with a token of another form, a batch and every other method. The Go
+  SDK sets the reply type for a handler, not for a request (`StreamableHTTPOptions.JSONResponse`). So the gateway
+  has two SDK handlers, one of each type, and reads the body first to choose. It reads only the body of a `POST`
+  with `Content-Type: application/json`, and decodes it only when it holds the word `progressToken`. The body read
+  has the SDK's own limit (4 MiB), and the SDK then reads the same bytes.
+- **The gateway's own token upstream.** Upstream sessions are shared by the calls of one agent on one target. Two
+  calls of that agent can use the same token, as most clients count their tokens from 1. So the gateway sends its
+  own token for each upstream call (`koinon-` and 128 random bits) and maps it back to the agent's token. The
+  maintainer chose the gateway's own token only, never the agent's
+  ([decision](https://github.com/stateracloud/koinon/issues/1744#issuecomment-7587189247)). The map entry goes when
+  the upstream call ends, also when the agent cancels the call or the call times out. A notification counts only on the upstream connection of its call, so a
+  target cannot reach the call of another session with a token it learned. The agent's `_meta` does not go
+  upstream: the guard does not check it, and it can carry Koinon's own IDs (an approval ID, ADR 0073 decision 13).
+- **The leak guard.** The guard judges each progress notification on the wire, as every other upstream message
+  (decision 5); a refused one stops there. The gateway first finds the call of the notification and gives the
+  guard the tool of that call (`Message.Tool`). The guard then judges the notification as a result of that tool
+  (`Guard.CheckProgress`, on the path of `CheckResult`): it sets the legs that a result of the tool sets
+  (untrusted input, private data; ADR 0091 decision 4) and records the fingerprints of the message. It does not
+  close the call; only the result does, so the call stays open in the ledger of unseen replies until then. A
+  notification that goes to no call gets no tool, sets no leg, and reaches no agent. The text of the `message` is
+  then scrubbed with the credential values and shapes of the agent's org, as a tool result is (decision 12,
+  #1174). The agent gets the progress, the total and the scrubbed message, with its own token. The upstream's
+  `_meta` of the notification stays out.
+- **The rate limit and the size.** One call forwards a burst of 10 notifications, then 10 a second. The rest is
+  dropped. A progress bar does not need more, and a target cannot use progress to flood an agent. The rate limit
+  comes before the guard, so a flood costs the guard no more than the rate. The message is cut to 1 KiB, on a
+  UTF-8 boundary. The scrub reads only the first 1 KiB plus the longest form of a recorded value, so every value
+  that starts in the kept part is matched whole. A value replaced by the mask makes the text shorter and can pull
+  a part of a value that this first cut split into the kept part, so the gateway drops that many bytes from the
+  end before the last cut. A passport is scrubbed by its shape, and the shape needs the dot after the payload: a
+  passport that the first cut split before that dot is not matched. Such a passport ends the scrubbed text, so the
+  gateway also drops the text from the point where it may begin. Each call has a queue of 10 notifications; when
+  the agent does not take them in time, a new one is dropped. So the progress of one call holds at most about
+  10 KiB. The counter `koinon_gateway_mcp_progress_dropped_total{reason}` counts each progress notification that the
+  gateway inspects and does not give to the agent: `rate`, `queue`, `no_call` (a late notification, or a token that
+  no call on the connection has) and `guard` (the guard refused it). It has no org label (ADR 0023). A notification
+  that a full inspection queue drops is counted before its method is read, in
+  `koinon_gateway_mcp_notifications_dropped_total`.
+- **The order.** A target sends the progress of a call before the call's result. The gateway keeps that order: a
+  result waits until the gateway is done with the notifications that the target sent before it, so the guard
+  judges them before the result that closes the call. The queue of the call is written to the agent before the
+  reply.
+- **The write bound of a streamed reply.** A JSON reply keeps the bound of decision 14: from its first byte to its
+  last, at most `ReplyWriteTimeout` (30 s). A streamed reply writes while its call runs, so that bound would cut a
+  call that streams longer than 30 s. A streamed reply has a deadline of `ReplyWriteTimeout` for each write (each
+  event and each keep-alive comment), and in total at most two call timeouts and one write bound from the start of
+  the request: the approval wait, the upstream call and the last write. With the defaults that is 4 min 30 s, the
+  default drain (270 s). The SDK writes a keep-alive comment after 30 s without an event, so an agent that stops
+  reading is cut at the latest about 60 s after its last read. A cut ends the agent's request and the call: the
+  gateway cancels the upstream call and frees the call's slot.
+- **The caps.** A streamed call holds its slot of the per-org and per-pod caps until its stream ends or the write
+  bound cuts it, as a JSON reply does. A call over a cap gets its refusal on the stream.
+
+**What stays.** The gateway stays stateless: there is still no `notifications/tools/list_changed` (decision 14).
+Progress of a call is the only server message that reaches the agent; sampling and elicitation stay refused. A
+call without a progress token has one time limit, so the OpenCode request timeout stays at 270 s.
+
+**Prior art.**
+
+- Docker MCP Gateway keeps one upstream client for each server and agent session
+  ([`clientpool.go`](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/pkg/gateway/clientpool.go#L22-L25)).
+  It passes the agent's whole `_meta` to the upstream call
+  ([`handlers.go`](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/pkg/gateway/handlers.go#L127-L131)),
+  and its progress handler sends each notification unchanged to the agent's session
+  ([`mcp_client.go`](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/pkg/mcp/mcp_client.go#L49-L53)).
+  Its HTTP handler uses the SDK defaults, so every reply is an event stream
+  ([`transport.go`](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/pkg/gateway/transport.go#L59-L61)).
+- agentgateway relays each agent session to its own upstream sessions. It sends the agent's request with its
+  `_meta` upstream and gives the upstream messages back as an event stream with keep-alive
+  ([`handler.rs`](https://github.com/agentgateway/agentgateway/blob/92f45e310372385c66351db92a1ea3fb5c5076e2/crates/agentgateway/src/mcp/handler.rs#L1551-L1615),
+  [`session.rs`](https://github.com/agentgateway/agentgateway/blob/92f45e310372385c66351db92a1ea3fb5c5076e2/crates/agentgateway/src/mcp/session.rs#L1253-L1275)).
+- AWS AgentCore Gateway (closed source) makes streaming an option of the gateway. With it on, a request that
+  accepts `text/event-stream` gets an event stream; any other request gets one JSON reply and no progress
+  ([sample README](https://github.com/awslabs/agentcore-samples/blob/7f87d25364b0efabf0f615bdf39bb796d415a6cd/01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/01-attach-targets/mcp/mcp-servers/03-streaming/README.md#L9-L31)).
+
+What differs: Docker and agentgateway do not share an upstream session between agent sessions, so they pass the
+agent's token unchanged. Koinon shares one per target and agent, so it maps the token. Koinon does not choose by
+`Accept`, as AgentCore does: the Go SDK needs every client to accept both types, so the header does not tell them
+apart. None of the three sources sets a write deadline for each event or a rate limit for progress.
 
 ## Links
 
