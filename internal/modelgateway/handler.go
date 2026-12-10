@@ -95,16 +95,6 @@ func keyInOtherHeader(h http.Header) bool {
 	return false
 }
 
-func formatOfPath(p string) (modelformat.Format, bool) {
-	for _, f := range modelformat.All() {
-		r, err := gateway.RenderingOf(gateway.Model{Format: f})
-		if err == nil && r.Path == p {
-			return f, true
-		}
-	}
-	return "", false
-}
-
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if g.draining() {
 		w.Header().Set("Retry-After", "1")
@@ -154,7 +144,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
 		return
 	}
-	format, ok := formatOfPath(r.URL.Path)
+	format, ok := gateway.FormatOfPath(r.URL.Path)
 	if !ok {
 		g.refuse(w, http.StatusNotFound, "refused: no such route")
 		return
@@ -189,10 +179,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rendering, _ := gateway.RenderingOf(rt.m)
-	for _, f := range rendering.Reject {
-		if _, present := fields[f]; present {
-			g.refuse(w, http.StatusForbidden, "refused: the field "+f+" is not allowed")
-			return
+	// A field is refused with any value, null included, and in any casing of its name: a provider
+	// that reads a name without regard to case must not find a refused field the gateway let pass.
+	for k := range fields {
+		for _, f := range rendering.Reject {
+			if strings.EqualFold(k, f) {
+				g.refuse(w, http.StatusForbidden, "refused: the field "+f+" is not allowed")
+				return
+			}
 		}
 	}
 	var stream bool
@@ -211,9 +205,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var maxTokens int64
-	_ = json.Unmarshal(fields["max_tokens"], &maxTokens)
-	if maxTokens == 0 {
-		_ = json.Unmarshal(fields["max_completion_tokens"], &maxTokens)
+	for _, f := range rendering.OutputLimit {
+		_ = json.Unmarshal(fields[f], &maxTokens)
+		if maxTokens != 0 {
+			break
+		}
 	}
 	c := &call{
 		g: g, start: g.o.Now(), agent: key.Agent, price: rt.price,
@@ -287,12 +283,21 @@ func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, m gateway.Mo
 			}
 		case "tools":
 			if raw, ok := out[bf.Field]; ok {
-				kept, err := keepClientTools(raw)
+				kept, err := keepClientTools(raw, r.Tools)
 				if err != nil {
 					return nil, err
 				}
 				out[bf.Field] = kept
 			}
+		case "store":
+			// The API's default is true, so the field is always set. A key that differs only in
+			// casing goes too: the upstream must find one store, and it is false.
+			for k := range out {
+				if strings.EqualFold(k, bf.Field) {
+					delete(out, k)
+				}
+			}
+			out[bf.Field] = json.RawMessage(`false`)
 		}
 	}
 	if m.Guard {
@@ -307,26 +312,83 @@ func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, m gateway.Mo
 	return json.Marshal(out)
 }
 
-// keepClientTools keeps the tools the agent's harness runs itself: the ones without a type or of type
-// "custom". Everything else is a tool the provider runs.
-func keepClientTools(raw json.RawMessage) (json.RawMessage, error) {
+// keepClientTools keeps the tools the agent's harness runs itself, as the format's keep-list says.
+// Everything else is a tool the provider runs.
+func keepClientTools(raw json.RawMessage, keep gateway.ToolKeep) (json.RawMessage, error) {
 	var tools []json.RawMessage
 	if err := json.Unmarshal(raw, &tools); err != nil {
 		return nil, err
 	}
 	kept := make([]json.RawMessage, 0, len(tools))
 	for _, t := range tools {
-		var probe struct {
-			Type *string `json:"type"`
-		}
-		if err := json.Unmarshal(t, &probe); err != nil {
+		// The keys are read exactly: Go's decoding into a struct would also take "Type" for "type",
+		// which the provider does not.
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(t, &m); err != nil {
 			return nil, err
 		}
-		if probe.Type == nil || *probe.Type == "custom" {
-			kept = append(kept, t)
+		if m == nil {
+			return nil, errors.New("modelgateway: a tool is not an object")
 		}
+		var typ *string
+		if raw, ok := m["type"]; ok {
+			// A null type is no type.
+			if err := json.Unmarshal(raw, &typ); err != nil {
+				return nil, errors.New("modelgateway: a tool type is not a string")
+			}
+		}
+		if !keep.Keeps(typ) || hasCaseVariant(m, "type") {
+			continue
+		}
+		// A tool with a key twice reads differently to parsers that keep the first value and to
+		// those that keep the last, as Go does: such a tool goes upstream as the gateway read it.
+		dup, err := duplicateKey(t)
+		if err != nil {
+			return nil, err
+		}
+		if dup {
+			if t, err = json.Marshal(m); err != nil {
+				return nil, err
+			}
+		}
+		kept = append(kept, t)
 	}
 	return json.Marshal(kept)
+}
+
+// hasCaseVariant reports whether m has a key that is name in another casing.
+func hasCaseVariant(m map[string]json.RawMessage, name string) bool {
+	for k := range m {
+		if k != name && strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// duplicateKey reports whether the JSON object raw has a key more than once at its top level.
+func duplicateKey(raw json.RawMessage) (bool, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil { // the opening brace
+		return false, err
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return false, err
+		}
+		key, _ := tok.(string)
+		if seen[key] {
+			return true, nil
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // call is the state of one proxied request.
