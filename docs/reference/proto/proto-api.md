@@ -4931,6 +4931,7 @@ ParkReason says why a parked run waits.
 | PARK_REASON_BUDGET | 2 |  |
 | PARK_REASON_A2A | 3 |  |
 | PARK_REASON_INPUT_REQUIRED | 4 |  |
+| PARK_REASON_AUTHORIZATION_REQUIRED | 5 | The run needs an MCP sign-in that is missing or no longer works (ADR 0096). A person signs in again. |
 
 ### Enum RunState
 

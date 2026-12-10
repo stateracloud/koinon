@@ -1356,10 +1356,11 @@ func AllRunOriginValues() []RunOrigin {
 type RunParkReason string
 
 const (
-	RunParkReasonApproval      RunParkReason = "approval"
-	RunParkReasonBudget        RunParkReason = "budget"
-	RunParkReasonA2a           RunParkReason = "a2a"
-	RunParkReasonInputRequired RunParkReason = "input_required"
+	RunParkReasonApproval              RunParkReason = "approval"
+	RunParkReasonBudget                RunParkReason = "budget"
+	RunParkReasonA2a                   RunParkReason = "a2a"
+	RunParkReasonInputRequired         RunParkReason = "input_required"
+	RunParkReasonAuthorizationRequired RunParkReason = "authorization_required"
 )
 
 func (e *RunParkReason) Scan(src interface{}) error {
@@ -1403,6 +1404,7 @@ func AllRunParkReasonValues() []RunParkReason {
 		RunParkReasonBudget,
 		RunParkReasonA2a,
 		RunParkReasonInputRequired,
+		RunParkReasonAuthorizationRequired,
 	}
 }
 
