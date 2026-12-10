@@ -69,6 +69,13 @@ type Rendering struct {
 	Reject []string
 	// Tools is the keep-list of the tools body field, when Body has it.
 	Tools ToolKeep
+	// RefuseItemReferences refuses (403) a request whose input list holds an item reference: an item
+	// of type item_reference, or an item without a type and without a role, which the Responses API
+	// reads as a reference. A type is read in any casing of its key and its value.
+	RefuseItemReferences bool
+	// ToolChoice, when set, is the keep-list of a tool_choice object's type: a tool_choice object of
+	// another type is refused (403). A string or null tool_choice ("auto", "none", "required") passes.
+	ToolChoice *ToolKeep
 	// OutputLimit are the body fields that carry the request's output token limit, in order: the
 	// first that holds a number other than 0 is the record's MaxTokens.
 	OutputLimit []string
@@ -134,12 +141,17 @@ var renderings = map[modelformat.Format]Rendering{
 	// computer, shell, image_generation...), which reach past the sandbox as mcp_servers does on
 	// Messages. The gateway sets store to false, refuses the stateful fields and keeps only the
 	// function and custom tools, which the harness runs.
+	//
+	// A stateless request carries every input item in full, so an item reference is refused. A
+	// tool_choice may name only a tool the harness runs, as the tools list keeps only those.
 	modelformat.Responses: {
-		Path:        "/v1/responses",
-		Body:        []BodyField{{Field: "store"}, {Field: "tools"}},
-		Reject:      []string{"previous_response_id", "conversation", "background", "prompt"},
-		Tools:       ToolKeep{Types: []string{"function", "custom"}, StrictType: true},
-		OutputLimit: []string{"max_output_tokens"},
+		Path:                 "/v1/responses",
+		Body:                 []BodyField{{Field: "store"}, {Field: "tools"}},
+		Reject:               []string{"previous_response_id", "conversation", "background", "prompt"},
+		Tools:                ToolKeep{Types: []string{"function", "custom"}, StrictType: true},
+		RefuseItemReferences: true,
+		ToolChoice:           &ToolKeep{Types: []string{"function", "custom"}},
+		OutputLimit:          []string{"max_output_tokens"},
 	},
 }
 
