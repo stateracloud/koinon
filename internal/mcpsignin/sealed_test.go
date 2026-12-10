@@ -7,11 +7,17 @@ import (
 
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/sealed/sealedtest"
+	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
-// No writer binds these columns yet (slices 3b and 4 of #237), so the binding check is skipped.
+// koinon-api seals the client secret of an admin-entered client (Clients.Enter). No writer binds the other
+// columns yet (slices 3b and 4 of #237), so their binding check is skipped.
 var _ = Describe("sealed columns", func() {
 	for _, c := range mcpsignin.SealedColumns() {
-		sealedtest.ColumnContract(c, nil)
+		var binding func(org, row string) secretstore.Binding
+		if c.Table == mcpsignin.ClientsTable && c.Column == mcpsignin.ClientSecretColumn {
+			binding = mcpsignin.ClientSecretBinding
+		}
+		sealedtest.ColumnContract(c, binding)
 	}
 })

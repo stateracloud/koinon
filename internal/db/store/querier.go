@@ -270,6 +270,15 @@ type Querier interface {
 	CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) (ApiToken, error)
 	// SPDX-License-Identifier: Apache-2.0
 	//
+	// MCP sign-ins (ADR 0096, amendment of 2026-12-09). koinon-api writes the OAuth clients that an admin enters
+	// (source `admin`). The client secret is an envelope v2 sealed to the gateway key: koinon-api writes it once and
+	// never reads it, and its database role has no SELECT on the column (migrations.AppOAuthClientColumns). So no
+	// query here returns client_secret or registration_access_token, and none uses RETURNING *.
+	//
+	// Every query on an org-owned table takes @org_id and filters on it (TestQueriesAreOrgScoped).
+	CreateAdminMCPOAuthClient(ctx context.Context, arg CreateAdminMCPOAuthClientParams) (CreateAdminMCPOAuthClientRow, error)
+	// SPDX-License-Identifier: Apache-2.0
+	//
 	// Every query on an org-owned table takes @org_id and filters on it
 	// (TestQueriesAreOrgScoped).
 	// New agents are drafts (ADR 0020).
@@ -418,6 +427,7 @@ type Querier interface {
 	DeleteGroupMappingsExcept(ctx context.Context, arg DeleteGroupMappingsExceptParams) (int64, error)
 	DeleteHomeRepositoryProbe(ctx context.Context, arg DeleteHomeRepositoryProbeParams) error
 	DeleteLeakGuardSession(ctx context.Context, arg DeleteLeakGuardSessionParams) error
+	DeleteMCPOAuthClient(ctx context.Context, arg DeleteMCPOAuthClientParams) (DeleteMCPOAuthClientRow, error)
 	DeleteMCPServer(ctx context.Context, arg DeleteMCPServerParams) (int64, error)
 	DeleteModel(ctx context.Context, arg DeleteModelParams) (int64, error)
 	// The rows nobody reads any more: expired ones (the command gave up or died), whether answered or not.
@@ -665,6 +675,7 @@ type Querier interface {
 	GetLiveRunForAgent(ctx context.Context, arg GetLiveRunForAgentParams) (Run, error)
 	GetLocalCredential(ctx context.Context, userID pgtype.UUID) (LocalCredential, error)
 	GetLocalCredentialByUsername(ctx context.Context, username string) (LocalCredential, error)
+	GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuthClientByIssuerParams) (GetMCPOAuthClientByIssuerRow, error)
 	GetMCPServer(ctx context.Context, arg GetMCPServerParams) (McpServer, error)
 	GetMCPTool(ctx context.Context, arg GetMCPToolParams) (McpTool, error)
 	// Locks the tool row until the transaction ends: a sync that republishes the tool waits, so what an
@@ -1136,6 +1147,7 @@ type Querier interface {
 	// The copies seen within @max_age_seconds (the database clock, so replicas need no common clock).
 	// @half is 'mcp' or 'model': only the copies that serve that half. Any other value: every live copy.
 	ListLiveGatewayStateCopies(ctx context.Context, arg ListLiveGatewayStateCopiesParams) ([]string, error)
+	ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([]ListMCPOAuthClientsRow, error)
 	ListMCPServers(ctx context.Context, orgID pgtype.UUID) ([]McpServer, error)
 	// The servers whose code-host connection is the one being deleted, locked so the delete can audit the
 	// unlink the foreign key (ON DELETE SET NULL) is about to do.
