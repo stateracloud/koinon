@@ -25,9 +25,12 @@
 //     full limit again. When recorded spend reaches a limit, the ingester cancels the run
 //     (every open run of the org for an org-wide limit) with a task event naming the limit.
 //
-// Unpriced models are not served at all (the gateway drivers render only
-// priced models), so every charged request has a cost. A record that still
-// arrives without one is kept with priced = false.
+// Unpriced models are not served at all (koinon-gateway serves only priced
+// models), so every charged request has a cost. A record that still arrives
+// without one (the model, its provider or its price changed before the ingest)
+// is charged the price of its time, or else the fallback price for unpriced
+// models, and flagged (ADR 0056, amendment of 2026-12-10). Only a stored price
+// that cannot be used leaves an entry with priced = false, flagged price_error.
 package ledger
 
 import (

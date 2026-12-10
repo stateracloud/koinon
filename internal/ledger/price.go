@@ -81,8 +81,21 @@ func waivesRejected(m prices.Model) bool {
 	return m.ProviderType != "" && !providertype.For(m.ProviderType).BillsRejectedRequests
 }
 
+// Flag reasons of a request that Find found no price for (ADR 0056, amendment of 2026-12-10, #1755).
+// The estimate object of the entry holds the reason as true, and the price report counts it.
+const (
+	// FlagPriceAtRequest: the model or its provider is disabled or deleted now; the request is
+	// charged the price that was valid at its time.
+	FlagPriceAtRequest = "price_at_request"
+	// FlagUnpricedFallback: no price matched at the request's time or now; the request is charged the
+	// fallback price for unpriced models.
+	FlagUnpricedFallback = "unpriced_fallback"
+)
+
 // price computes the request's cost from its usage (estimated when missing) and the price valid
-// at its time. Koinon's price is the only cost: a request without one is recorded unpriced.
+// at its time. Koinon's price is the only cost. A request Find has no price for is charged the price
+// of its time from the model as it was then, or else the fallback price for unpriced models, and
+// flagged: it is never recorded at $0 without a flag (#1755).
 func (in *Ingester) price(ctx context.Context, q *store.Queries, org pgtype.UUID, e Entry) (priced, error) {
 	p := priced{
 		input: e.InputTokens, output: e.OutputTokens,
@@ -96,42 +109,73 @@ func (in *Ingester) price(ctx context.Context, q *store.Queries, org pgtype.UUID
 		p.respBytes = pgtype.Int8{Int64: e.ResponseBytes, Valid: true}
 	}
 	qt, err := in.Prices.Find(ctx, q, org, e.Model, e.Time)
+	flag := ""
+	if reason, ok := prices.Unpriceable(err); ok && reason == prices.ReasonNoPrice {
+		qt, flag, err = in.unpriced(ctx, q, org, e)
+	}
 	p.model = qt.Model
 	if err != nil {
 		err = withRequest(e.RequestID, err)
 	} else {
 		var out priced
-		out, err = in.priceWith(ctx, q, org, e, p, qt)
+		out, err = in.priceWith(ctx, q, org, e, p, qt, flag)
 		if err == nil {
 			return out, nil
 		}
 	}
-	reason, ok := prices.Unpriceable(err)
-	if !ok {
+	if _, ok := prices.Unpriceable(err); !ok {
 		return p, err
 	}
-	if reason == prices.ReasonUnusablePrice {
-		// A stored price that cannot be used (or overflows) must not stop the batch or return
-		// 503: record the request unpriced and flagged with the error.
-		in.log().Error("spend ledger: request not priced", "agent", e.Agent.String(), "model", e.Model, "request", e.RequestID, "err", err)
-		p.flagged, p.priced, p.ref = true, false, pgtype.Text{}
-		p.estimate, _ = json.Marshal(map[string]any{"price_error": err.Error()})
-		return p, nil
-	}
-	// No Koinon price: the request is recorded unpriced, at no cost and with no price version.
-	// koinon-gateway serves only priced models, so only a price or model that changed between the
-	// request and its ingest gets here. Such a request is not flagged and counts against no budget: issue #1755.
-	in.log().Warn("spend ledger: request for a model without a price", "agent", e.Agent.String(), "model", e.Model, "request", e.RequestID)
+	// A stored price that cannot be used (or overflows) must not stop the batch or return 503:
+	// record the request unpriced and flagged with the error.
+	in.log().Error("spend ledger: request not priced", "agent", e.Agent.String(), "model", e.Model, "request", e.RequestID, "err", err)
+	p.flagged, p.priced, p.ref = true, false, pgtype.Text{}
+	p.estimate, _ = json.Marshal(map[string]any{"price_error": err.Error()})
 	return p, nil
 }
 
-func (in *Ingester) priceWith(ctx context.Context, q *store.Queries, org pgtype.UUID, e Entry, p priced, qt prices.Quote) (priced, error) {
+// unpriced finds the price of a request Find found none for. koinon-gateway serves only priced
+// models, so the model, its provider or its price changed between the request and its ingest. The
+// price valid at the request's time from the model as it was (disabled, or deleted with its provider
+// still known) comes first; else the fallback price for unpriced models. It returns the flag reason.
+func (in *Ingester) unpriced(ctx context.Context, q *store.Queries, org pgtype.UUID, e Entry) (prices.Quote, string, error) {
+	qt, err := in.Prices.FindServed(ctx, q, org, e.Model, e.Time)
+	if err == nil {
+		in.log().Warn("spend ledger: request for a model no longer served, charged the price of its time", "agent", e.Agent.String(), "model", e.Model, "request", e.RequestID, "price", qt.Resolution.Ref)
+		return qt, FlagPriceAtRequest, nil
+	}
+	if reason, ok := prices.Unpriceable(err); !ok || reason != prices.ReasonNoPrice {
+		return qt, "", err
+	}
+	res, err := in.Prices.UnpricedFallback()
+	if err != nil {
+		return qt, "", err
+	}
+	in.log().Warn("spend ledger: request for a model without a price, charged the fallback price", "agent", e.Agent.String(), "model", e.Model, "request", e.RequestID, "price", res.Ref)
+	return prices.Quote{Model: qt.Model, Resolution: res}, FlagUnpricedFallback, nil
+}
+
+// priceWith prices the request at qt. flag, when set, is the reason ([FlagPriceAtRequest],
+// [FlagUnpricedFallback]) the entry is flagged whatever its usage.
+func (in *Ingester) priceWith(ctx context.Context, q *store.Queries, org pgtype.UUID, e Entry, p priced, qt prices.Quote, flag string) (priced, error) {
 	res := qt.Resolution
 	p.ref = pgtype.Text{String: res.Ref, Valid: true}
 	p.priced = true
 	meta := map[string]any{"price_ref": res.Ref}
 	if res.Fallback {
 		meta["price_fallback"] = "no price was valid at the request time; the current one was used"
+	}
+	if flag != "" {
+		meta[flag] = true
+		p.flagged = true
+	}
+	if flag == FlagUnpricedFallback {
+		// The rates the entry was charged at, so the entry says what the fallback was then.
+		w := res.Entry.Prices
+		meta["fallback_price"] = map[string]any{
+			"input": w.Input, "output": w.Output, "cache_read": w.CacheRead, "cache_write": w.CacheWrite, "reasoning": w.Reasoning,
+			"max_output": res.Entry.MaxOutput,
+		}
 	}
 	if !e.InputKnown || !e.OutputKnown {
 		params, err := prices.Calibrated(ctx, q, org, e.Model, res)

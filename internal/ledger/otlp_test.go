@@ -139,19 +139,25 @@ var _ = Describe("Handler", func() {
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(e.spendEntries(ctx)).To(Equal(2))
 
-		var cost string
-		var priced []bool
-		Expect(db.QueryRow(ctx, `SELECT sum(cost_usd)::text FROM spend_entries WHERE org_id = $1`, e.org).Scan(&cost)).To(Succeed())
-		// acme/flash: 10 input tokens at $0.20 and 30 output tokens at $2 per million.
-		Expect(ledger.FormatUSD(cost)).To(Equal("0.000062"))
-		rows, err := db.Query(ctx, `SELECT priced FROM spend_entries WHERE org_id = $1 ORDER BY model`, e.org)
+		type row struct {
+			Model, Cost     string
+			Priced, Flagged bool
+		}
+		var got []row
+		rows, err := db.Query(ctx, `SELECT model, cost_usd::text, priced, cost_flagged FROM spend_entries WHERE org_id = $1 ORDER BY model`, e.org)
 		Expect(err).NotTo(HaveOccurred())
 		for rows.Next() {
-			var p bool
-			Expect(rows.Scan(&p)).To(Succeed())
-			priced = append(priced, p)
+			var r row
+			Expect(rows.Scan(&r.Model, &r.Cost, &r.Priced, &r.Flagged)).To(Succeed())
+			r.Cost = ledger.FormatUSD(r.Cost)
+			got = append(got, r)
 		}
-		Expect(priced).To(Equal([]bool{true, false})) // acme/flash, unpriced/model
+		Expect(got).To(Equal([]row{
+			// 10 input tokens at $0.20 and 30 output tokens at $2 per million.
+			{Model: flash, Cost: "0.000062", Priced: true},
+			// No price: the fallback price of the fixture list, input $10 and output $50 per million (#1755).
+			{Model: "unpriced/model", Cost: "0.0016", Priced: true, Flagged: true},
+		}))
 	})
 
 	It("charges a record of an agent to its running run", func(ctx SpecContext) {

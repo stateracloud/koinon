@@ -76,6 +76,14 @@ func (e *env) lastEntry(ctx SpecContext) spendRow {
 	return s
 }
 
+// flagMeta is the entry's estimate object, where the ledger says why it flagged the entry.
+func flagMeta(s spendRow) map[string]any {
+	GinkgoHelper()
+	var meta map[string]any
+	Expect(json.Unmarshal(s.Estimate, &meta)).To(Succeed())
+	return meta
+}
+
 var _ = Describe("Cost truth", func() {
 	BeforeEach(needDocker)
 
@@ -198,20 +206,275 @@ var _ = Describe("Cost truth", func() {
 	})
 
 	// Koinon's price is the only cost (ADR 0132, the item for ADR 0056 decision 5, #1668): no other
-	// figure in a record stands in for a missing price.
-	It("records a model without a Koinon price unpriced, at no cost and with no price ref", func(ctx SpecContext) {
+	// figure in a record stands in for a missing price. A request that no price matched, at its time
+	// or now, is charged the fallback price for unpriced models and flagged, never recorded at $0
+	// (ADR 0056, amendment of 2026-12-10, #1755). Without a configured fallback that price is the
+	// highest rate of each bucket in the default list, with the max_output of its entry with the
+	// highest output rate: input 10 and
+	// output 50 in the fixture list.
+	It("charges a model without a Koinon price the fallback price, and flags it unpriced_fallback", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
-		u := e.usage(time.Now(), "acme/unpriced", 1_000_000, 1000, 0)
+		u := e.usage(time.Now(), "acme/unpriced", 100_000, 1000, 0)
 		_, err := ing.Ingest(ctx, []ledger.Entry{u})
 		Expect(err).NotTo(HaveOccurred())
 		s := e.lastEntry(ctx)
-		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.00"))
-		Expect(s.PriceRef).To(BeEmpty())
-		// Not flagged today; issue #1755 changes that.
-		Expect(s.CostFlagged).To(BeFalse())
+		// 100k input at 10 and 1k output at 50, per million.
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("1.05"))
+		Expect(s.PriceRef).To(Equal("fallback@list:2000-01-01.1#unpriced"))
+		Expect(s.CostFlagged).To(BeTrue())
+		Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
+		Expect(flagMeta(s)).NotTo(HaveKey("price_at_request"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("fallback_price", HaveKeyWithValue("output", "50")))
 		var priced bool
 		Expect(db.QueryRow(ctx, `SELECT priced FROM spend_entries WHERE org_id = $1 AND request_id = $2`, e.org, u.RequestID).Scan(&priced)).To(Succeed())
-		Expect(priced).To(BeFalse())
+		Expect(priced).To(BeTrue(), "the fallback is a price: the cost is not a lower bound")
+	})
+
+	// The gateway exports a usage record when the response ends, and the ledger ingests it later. An
+	// admin may disable or delete the model or its provider in between; the provider billed the
+	// request all the same (#1755).
+	It("prices a request of a model disabled or deleted since at the price of the request's time, and flags it price_at_request", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		pid := e.model(ctx, "openrouter", flash)
+		before := time.Now().Add(-time.Minute)
+		ingest := func() spendRow {
+			GinkgoHelper()
+			_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(before, flash, 1_000_000, 1000, 0)})
+			Expect(err).NotTo(HaveOccurred())
+			return e.lastEntry(ctx)
+		}
+		list, _ := priceList.Current()
+		flashRef := pricing.Ref(list.Version, "acme-flash")
+
+		By("served: priced as usual, not flagged")
+		s := ingest()
+		Expect(s.PriceRef).To(Equal(flashRef))
+		Expect(s.CostFlagged).To(BeFalse())
+
+		By("the org disables the model: the price of the request's time, flagged")
+		_, err := db.Exec(ctx, `UPDATE models SET disabled_reason = 'admin' WHERE org_id = $1 AND name = $2`, e.org, flash)
+		Expect(err).NotTo(HaveOccurred())
+		s = ingest()
+		// 1M input at 0.20 and 1k output at 2, per million.
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.202"))
+		Expect(s.PriceRef).To(Equal(flashRef))
+		Expect(s.CostFlagged).To(BeTrue())
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
+		Expect(flagMeta(s)).NotTo(HaveKey("unpriced_fallback"))
+		var provider pgtype.UUID
+		Expect(db.QueryRow(ctx, `SELECT provider_id FROM spend_entries WHERE org_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`, e.org).Scan(&provider)).To(Succeed())
+		Expect(provider).To(Equal(pid), "the entry names the provider that served it")
+
+		By("the org disables the provider instead: the same")
+		_, err = db.Exec(ctx, `UPDATE models SET disabled_reason = NULL WHERE org_id = $1 AND name = $2`, e.org, flash)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.Exec(ctx, `UPDATE providers SET disabled_reason = 'shadowed' WHERE org_id = $1 AND id = $2`, e.org, pid)
+		Expect(err).NotTo(HaveOccurred())
+		s = ingest()
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.202"))
+		Expect(s.CostFlagged).To(BeTrue())
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
+
+		By("the org deletes the model: the provider of its earlier requests prices it")
+		_, err = db.Exec(ctx, `DELETE FROM models WHERE org_id = $1 AND name = $2`, e.org, flash)
+		Expect(err).NotTo(HaveOccurred())
+		s = ingest()
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.202"))
+		Expect(s.PriceRef).To(Equal(flashRef))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
+
+		By("the org deletes the provider too: the price that the latest earlier request used, flagged")
+		_, err = db.Exec(ctx, `DELETE FROM providers WHERE org_id = $1 AND id = $2`, e.org, pid)
+		Expect(err).NotTo(HaveOccurred())
+		s = ingest()
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.202"))
+		Expect(s.PriceRef).To(Equal(flashRef))
+		Expect(s.CostFlagged).To(BeTrue())
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
+		Expect(flagMeta(s)).NotTo(HaveKey("unpriced_fallback"))
+	})
+
+	// The maintainer's decision on #1755, round 1: with the model and its provider deleted, the price
+	// ref of the latest earlier request of the model names the price; it is resolved as it was at the
+	// request's time.
+	It("prices a request of a deleted model and provider at the version of the earlier request's price valid at its time", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		pid := e.model(ctx, "openrouter", flash)
+		svc := prices.New(db, nil, priceList)
+		set := func(input string, from time.Time) prices.Override {
+			GinkgoHelper()
+			o, err := svc.SetOverride(ctx, e.org, audit.User(e.user), prices.OverrideInput{
+				Entry: pricing.Entry{
+					ID: "flash-contract", Provider: "openrouter", Match: pricing.Match{Glob: flash},
+					Spec:      pricing.Spec{Prices: pricing.Wire{Input: input, Output: "2"}},
+					Tokenizer: pricing.TokenizerBytes, Ratio: "3.0", MaxOutput: 4096,
+				},
+				ValidFrom: from,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return o
+		}
+		v1 := set("1", time.Now().Add(-3*time.Hour))
+		_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-2*time.Hour), flash, 1_000_000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e.lastEntry(ctx).PriceRef).To(Equal("org#" + v1.ID))
+		v2 := set("3", time.Now().Add(-30*time.Minute))
+
+		_, err = db.Exec(ctx, `DELETE FROM providers WHERE org_id = $1 AND id = $2`, e.org, pid)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("a request before the new version: the version valid then")
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-time.Hour), flash, 1_000_000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		s := e.lastEntry(ctx)
+		Expect(s.PriceRef).To(Equal("org#" + v1.ID))
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("1.00"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
+
+		By("a request after it: the earlier request names the price v1, and v2 is that price at the request's time")
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-time.Minute), flash, 1_000_000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		s = e.lastEntry(ctx)
+		Expect(s.PriceRef).To(Equal("org#" + v2.ID))
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("3.00"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
+
+		By("the org retires the price: nothing was valid at the request's time, so the fallback price, flagged")
+		Expect(svc.RetireOverride(ctx, e.org, audit.User(e.user), "flash-contract")).To(Succeed())
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), flash, 1_000_000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		s = e.lastEntry(ctx)
+		Expect(s.PriceRef).To(Equal("fallback@list:2000-01-01.1#unpriced"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
+	})
+
+	It("prices a request of a deleted model and provider from the newest earlier request that a real price priced", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		pid := e.model(ctx, "openrouter", flash)
+		earlier := func(at time.Time) ledger.Entry {
+			GinkgoHelper()
+			u := e.usage(at, flash, 1_000_000, 0, 0)
+			_, err := ing.Ingest(ctx, []ledger.Entry{u})
+			Expect(err).NotTo(HaveOccurred())
+			return u
+		}
+
+		By("a default entry priced the oldest request, then an org price a newer one")
+		earlier(time.Now().Add(-4 * time.Hour))
+		o, err := prices.New(db, nil, priceList).SetOverride(ctx, e.org, audit.User(e.user), prices.OverrideInput{
+			Entry: pricing.Entry{
+				ID: "flash-contract", Provider: "openrouter", Match: pricing.Match{Glob: flash},
+				Spec:      pricing.Spec{Prices: pricing.Wire{Input: "1", Output: "2"}},
+				Tokenizer: pricing.TokenizerBytes, Ratio: "3.0", MaxOutput: 4096,
+			},
+			ValidFrom: time.Now().Add(-3 * time.Hour),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		earlier(time.Now().Add(-150 * time.Minute))
+		Expect(e.lastEntry(ctx).PriceRef).To(Equal("org#" + o.ID))
+
+		By("the newest earlier request was charged the fallback price")
+		fb := earlier(time.Now().Add(-2 * time.Hour))
+		_, err = db.Exec(ctx, `UPDATE spend_entries SET price_ref = 'fallback@list:2000-01-01.1#unpriced' WHERE org_id = $1 AND request_id = $2`, e.org, fb.RequestID)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = db.Exec(ctx, `DELETE FROM providers WHERE org_id = $1 AND id = $2`, e.org, pid)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("the request: the org price of the newest real-priced request, not the fallback and not the older default entry")
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-time.Hour), flash, 1_000_000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		s := e.lastEntry(ctx)
+		Expect(s.PriceRef).To(Equal("org#" + o.ID))
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("1.00"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
+	})
+
+	It("never takes another org's earlier requests, nor one older than 30 days, and then charges the fallback price", func(ctx SpecContext) {
+		a := newEnv(ctx, uniq("org"), "", "100.00")
+		b := newEnv(ctx, uniq("org"), "", "100.00")
+		pid := b.model(ctx, "openrouter", flash)
+		_, err := ing.Ingest(ctx, []ledger.Entry{b.usage(time.Now().Add(-time.Hour), flash, 1000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.Exec(ctx, `DELETE FROM providers WHERE org_id = $1 AND id = $2`, b.org, pid)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("org B served and deleted the model; org A never had it")
+		_, err = ing.Ingest(ctx, []ledger.Entry{a.usage(time.Now(), flash, 1000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		s := a.lastEntry(ctx)
+		Expect(s.PriceRef).To(Equal("fallback@list:2000-01-01.1#unpriced"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
+
+		By("org A's only earlier request of the model is older than 30 days")
+		apid := a.model(ctx, "openrouter", frontier)
+		_, err = ing.Ingest(ctx, []ledger.Entry{a.usage(time.Now().Add(-31*24*time.Hour), frontier, 1000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(a.lastEntry(ctx).PriceRef).NotTo(HavePrefix("fallback@"))
+		_, err = db.Exec(ctx, `DELETE FROM providers WHERE org_id = $1 AND id = $2`, a.org, apid)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = ing.Ingest(ctx, []ledger.Entry{a.usage(time.Now(), frontier, 1000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		s = a.lastEntry(ctx)
+		Expect(s.PriceRef).To(Equal("fallback@list:2000-01-01.1#unpriced"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
+	})
+
+	// ADR 0097: the fallback is never zero and has a max_output, so the estimate of a response without
+	// usage stays bounded.
+	It("charges the configured fallback price, and bounds an estimate by its max_output", func(ctx SpecContext) {
+		f, err := prices.ParseUnpricedFallback("input=1,output=2,max_output=2000")
+		Expect(err).NotTo(HaveOccurred())
+		configured := *ing
+		configured.Prices = prices.NewResolver(priceList).WithUnpricedFallback(f)
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+
+		_, err = configured.Ingest(ctx, []ledger.Entry{e.usage(time.Now(), "acme/unpriced", 1_000_000, 1000, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		s := e.lastEntry(ctx)
+		// 1M input at 1 and 1k output at 2, per million.
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("1.002"))
+		Expect(s.PriceRef).To(Equal("fallback@flag#unpriced"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
+
+		By("a stream that ended without usage and logged no max_tokens: the bound is the fallback's max_output")
+		_, err = configured.Ingest(ctx, []ledger.Entry{{
+			RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Model: "acme/unpriced", Status: 200,
+			Format: modelformat.OpenAI, Stream: true, RequestBytes: 3000, ResponseBytes: -1, Time: time.Now(),
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		s = e.lastEntry(ctx)
+		Expect(s.CostFlagged).To(BeTrue())
+		Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("usage_missing", true))
+		Expect(flagMeta(s)["estimate"]).To(And(
+			HaveKeyWithValue("reserve_output_tokens", BeNumerically("==", 2000)),
+			HaveKeyWithValue("max_output_fallback", true)))
+		Expect(s.OutputTokens).To(BeNumerically("<=", 2000))
+	})
+
+	It("prices a request at the org price of its time when the org retired that price and disabled the model since", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		e.model(ctx, "openrouter", flash)
+		svc := prices.New(db, nil, priceList)
+		o, err := svc.SetOverride(ctx, e.org, audit.User(e.user), prices.OverrideInput{
+			Entry: pricing.Entry{
+				ID: "flash-contract", Provider: "openrouter", Match: pricing.Match{Glob: flash},
+				Spec:      pricing.Spec{Prices: pricing.Wire{Input: "1", Output: "2"}},
+				Tokenizer: pricing.TokenizerBytes, Ratio: "3.0", MaxOutput: 4096,
+			},
+			ValidFrom: time.Now().Add(-2 * time.Hour),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.RetireOverride(ctx, e.org, audit.User(e.user), "flash-contract")).To(Succeed())
+		_, err = db.Exec(ctx, `UPDATE models SET disabled_reason = 'admin' WHERE org_id = $1 AND name = $2`, e.org, flash)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-time.Hour), flash, 1_000_000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		s := e.lastEntry(ctx)
+		Expect(s.PriceRef).To(Equal("org#" + o.ID))
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("1.00"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
 	})
 
 	It("lets an org override win and records its version", func(ctx SpecContext) {
@@ -344,6 +607,44 @@ var _ = Describe("An unusable stored price", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Recorded).To(Equal(1))
 		Expect(good.lastEntry(ctx).CostFlagged).To(BeTrue())
+	})
+
+	// ADR 0056, amendment of 2026-12-10, point 5: the price an earlier request names is stored, so a
+	// version of it that cannot be used is a price_error, not the fallback price.
+	It("records a request of a deleted model and provider unpriced and flagged when the earlier request's price cannot be used", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		pid := e.model(ctx, "openrouter", flash)
+		o, err := prices.New(db, nil, priceList).SetOverride(ctx, e.org, audit.User(e.user), prices.OverrideInput{
+			Entry: pricing.Entry{
+				ID: "flash-contract", Provider: "openrouter", Match: pricing.Match{Glob: flash},
+				Spec:      pricing.Spec{Prices: pricing.Wire{Input: "1", Output: "2"}},
+				Tokenizer: pricing.TokenizerBytes, Ratio: "3.0", MaxOutput: 4096,
+			},
+			ValidFrom: time.Now().Add(-3 * time.Hour),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-2*time.Hour), flash, 1_000_000, 0, 0)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e.lastEntry(ctx).PriceRef).To(Equal("org#" + o.ID))
+		_, err = db.Exec(ctx, `DELETE FROM providers WHERE org_id = $1 AND id = $2`, e.org, pid)
+		Expect(err).NotTo(HaveOccurred())
+
+		for name, entry := range map[string]string{
+			"a rate from before the stricter validation": `jsonb_set(entry, '{prices,input}', '"1.1234567"')`,
+			"an entry that no longer parses":             `'{"prices":"broken"}'::jsonb`,
+		} {
+			By(name)
+			_, err = db.Exec(ctx, `UPDATE price_overrides SET entry = `+entry+` WHERE org_id = $1 AND id = $2`, e.org, o.ID)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-time.Hour), flash, 1000, 10, 0)})
+			Expect(err).NotTo(HaveOccurred())
+			s := e.lastEntry(ctx)
+			Expect(s.CostFlagged).To(BeTrue())
+			Expect(s.PriceRef).To(BeEmpty())
+			Expect(flagMeta(s)).To(HaveKey("price_error"))
+			Expect(flagMeta(s)).NotTo(HaveKey("unpriced_fallback"))
+			Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.00"))
+		}
 	})
 
 	It("names the request in the error of a cost that does not fit, and flags it unpriced", func(ctx SpecContext) {
