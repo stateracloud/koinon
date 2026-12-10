@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package modelgateway_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/modelformat"
+	"github.com/stateracloud/koinon/internal/modelgateway"
+)
+
+// Recorded Responses answers, in the shape of OpenAI's API reference (ResponseUsage, the streaming
+// events; read 2026-12-10). input_tokens includes the cached tokens and output_tokens includes the
+// reasoning tokens, as prompt_tokens and completion_tokens do on chat completions.
+const (
+	responsesUsage = `{"input_tokens":120,"input_tokens_details":{"cached_tokens":30},` +
+		`"output_tokens":50,"output_tokens_details":{"reasoning_tokens":20},"total_tokens":170}`
+
+	responsesJSON = `{"id":"resp_1","object":"response","created_at":1765324800,"status":"completed",` +
+		`"error":null,"incomplete_details":null,"model":"gpt-6-astra","store":false,"output":[` +
+		`{"id":"rs_1","type":"reasoning","summary":[],"encrypted_content":"opaque"},` +
+		`{"id":"msg_1","type":"message","status":"completed","role":"assistant","content":[` +
+		`{"type":"output_text","text":"the \"usage\" is fine","annotations":[]}]}],` +
+		`"usage":` + responsesUsage + `}`
+
+	// responsesHead is a stream up to its terminal event. A text delta that mentions "usage" must not
+	// count: only the terminal event's response.usage does.
+	responsesHead = "event: response.created\n" +
+		`data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_1","status":"in_progress","error":null,"usage":null}}` + "\n\n" +
+		"event: response.in_progress\n" +
+		`data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_1","status":"in_progress","usage":null}}` + "\n\n" +
+		"event: response.output_item.added\n" +
+		`data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"msg_1","type":"message","status":"in_progress","role":"assistant","content":[]}}` + "\n\n" +
+		"event: response.output_text.delta\n" +
+		`data: {"type":"response.output_text.delta","sequence_number":3,"item_id":"msg_1","output_index":0,"content_index":0,"delta":"{\"usage\":{\"input_tokens\":999999}}"}` + "\n\n"
+
+	responsesCompleted = "event: response.completed\n" +
+		`data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_1","status":"completed","error":null,"usage":` + responsesUsage + `}}` + "\n\n"
+
+	responsesIncomplete = "event: response.incomplete\n" +
+		`data: {"type":"response.incomplete","sequence_number":4,"response":{"id":"resp_1","status":"incomplete",` +
+		`"incomplete_details":{"reason":"max_output_tokens"},"error":null,"usage":` + responsesUsage + `}}` + "\n\n"
+
+	responsesFailed = "event: response.failed\n" +
+		`data: {"type":"response.failed","sequence_number":4,"response":{"id":"resp_1","status":"failed",` +
+		`"error":{"code":"server_error","message":"The model failed."},"usage":` + responsesUsage + `}}` + "\n\n"
+)
+
+// The responses format (ADR 0069, amendment of 2026-12-10, decision 2): koinon-gateway keeps every
+// request stateless, removes the tools OpenAI runs itself, and counts the usage of response.usage.
+var _ = Describe("the responses format (#1824)", func() {
+	type upstreamCall struct {
+		path string
+		raw  string
+		body map[string]json.RawMessage
+	}
+	var (
+		mu    sync.Mutex
+		calls []upstreamCall
+		recs  []gateway.UsageRecord
+		// answer is what the upstream sends: a JSON body or an SSE stream.
+		answer      string
+		contentType string
+	)
+
+	BeforeEach(func() {
+		calls, recs = nil, nil
+		answer, contentType = responsesJSON, "application/json"
+	})
+
+	upstreamCalls := func() []upstreamCall {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]upstreamCall(nil), calls...)
+	}
+	records := func() []gateway.UsageRecord {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]gateway.UsageRecord(nil), recs...)
+	}
+
+	// serve runs the model gateway in front of an upstream that records each request and sends answer.
+	serve := func(ctx SpecContext) (string, string) {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]json.RawMessage
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &body)
+			mu.Lock()
+			calls = append(calls, upstreamCall{path: r.URL.Path, raw: string(raw), body: body})
+			a, ct := answer, contentType
+			mu.Unlock()
+			w.Header().Set("Content-Type", ct)
+			_, _ = io.WriteString(w, a)
+		}))
+		DeferCleanup(up.Close)
+		keyFile := filepath.Join(GinkgoT().TempDir(), "key")
+		Expect(os.WriteFile(keyFile, []byte("koinon_test_not-a-real-provider-key\n"), 0o600)).To(Succeed())
+		gw := modelgateway.New(modelgateway.Options{Sink: func(r gateway.UsageRecord) {
+			mu.Lock()
+			defer mu.Unlock()
+			recs = append(recs, r)
+		}})
+		mux := http.NewServeMux()
+		for _, p := range gateway.RoutePaths() {
+			mux.Handle(p, gw.Handler())
+		}
+		srv := httptest.NewServer(mux)
+		DeferCleanup(srv.Close)
+		k, err := gateway.NewKey(gateway.AgentRef{Org: "acme", Name: "helper"})
+		Expect(err).NotTo(HaveOccurred())
+		cfg := gateway.ModelConfig{Keys: []gateway.Key{k.Key}}
+		cfg.Providers = []gateway.Provider{{
+			Org: "acme", Name: "p", Type: "openai", BaseURL: up.URL + "/v1", APIKeyFile: keyFile,
+			Models: []gateway.Model{
+				{Name: "gpt-6-astra", Format: modelformat.Responses, Price: &gateway.Price{Input: "1", Output: "1"}},
+				{Name: "gpt-5", Format: modelformat.OpenAI, Price: &gateway.Price{Input: "1", Output: "1"}},
+				{Name: "claude-x", Format: modelformat.Anthropic, Price: &gateway.Price{Input: "1", Output: "1"}},
+			},
+		}}
+		_, err = gw.ApplyModelUnchecked(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		return srv.URL, k.Material
+	}
+
+	post := func(ctx SpecContext, url, material, path, body string) (int, string) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+path, strings.NewReader(body))
+		Expect(err).NotTo(HaveOccurred())
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+material)
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = resp.Body.Close() }()
+		out, err := io.ReadAll(resp.Body)
+		Expect(err).NotTo(HaveOccurred())
+		return resp.StatusCode, string(out)
+	}
+
+	It("is served on POST /v1/responses, a route of the table", func() {
+		r, err := gateway.RenderingOf(gateway.Model{Format: modelformat.Responses})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Path).To(Equal("/v1/responses"))
+		Expect(gateway.RoutePaths()).To(ContainElement("/v1/responses"))
+	})
+
+	It("passes the request to <provider URL>/responses and the answer back unchanged", func(ctx SpecContext) {
+		url, material := serve(ctx)
+		status, out := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi"}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Expect(out).To(Equal(responsesJSON))
+		Expect(upstreamCalls()).To(HaveLen(1))
+		Expect(upstreamCalls()[0].path).To(Equal("/v1/responses"))
+	})
+
+	It("serves a model only on the route of its own format", func(ctx SpecContext) {
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/chat/completions", `{"model":"gpt-6-astra","messages":[]}`)
+		Expect(status).To(Equal(http.StatusNotFound))
+		status, _ = post(ctx, url, material, "/v1/responses", `{"model":"gpt-5","input":"hi"}`)
+		Expect(status).To(Equal(http.StatusNotFound))
+		Expect(upstreamCalls()).To(BeEmpty())
+	})
+
+	// The API's default is store: true, so the gateway sets the field on every request.
+	DescribeTable("sets store: false on every upstream body",
+		func(ctx SpecContext, body string) {
+			url, material := serve(ctx)
+			status, _ := post(ctx, url, material, "/v1/responses", body)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+			got := upstreamCalls()[0].body
+			Expect(string(got["store"])).To(Equal("false"))
+			for k := range got {
+				if strings.EqualFold(k, "store") {
+					Expect(k).To(Equal("store"), "no other spelling of store reaches the upstream")
+				}
+			}
+		},
+		Entry("the client omits store", `{"model":"gpt-6-astra","input":"hi"}`),
+		Entry("the client sends store: true", `{"model":"gpt-6-astra","input":"hi","store":true}`),
+		Entry("the client sends store: false", `{"model":"gpt-6-astra","input":"hi","store":false}`),
+		Entry("the client sends store: null", `{"model":"gpt-6-astra","input":"hi","store":null}`),
+		Entry("the client sends store as a string", `{"model":"gpt-6-astra","input":"hi","store":"true"}`),
+		Entry("the client sends store twice, true last", `{"model":"gpt-6-astra","input":"hi","store":false,"store":true}`),
+		Entry("the client sends Store in other casing", `{"model":"gpt-6-astra","input":"hi","Store":true,"STORE":true}`),
+		Entry("a streamed request", `{"model":"gpt-6-astra","input":"hi","stream":true,"store":true}`),
+	)
+
+	// These fields need state at OpenAI or make OpenAI run the request without the gateway.
+	DescribeTable("refuses a stateful field with 403 and sends nothing upstream",
+		func(ctx SpecContext, field, value string) {
+			url, material := serve(ctx)
+			status, out := post(ctx, url, material, "/v1/responses",
+				`{"model":"gpt-6-astra","input":"hi","`+field+`":`+value+`}`)
+			Expect(status).To(Equal(http.StatusForbidden))
+			Expect(out).To(ContainSubstring("is not allowed"))
+			Expect(upstreamCalls()).To(BeEmpty())
+			Expect(records()).To(BeEmpty())
+		},
+		Entry("previous_response_id", "previous_response_id", `"resp_0"`),
+		Entry("conversation", "conversation", `"conv_0"`),
+		Entry("conversation as an object", "conversation", `{"id":"conv_0"}`),
+		Entry("background", "background", `true`),
+		Entry("background: false is still refused", "background", `false`),
+		Entry("prompt", "prompt", `{"id":"pmpt_0","version":"1"}`),
+		Entry("previous_response_id: null, as the Anthropic row refuses a present field", "previous_response_id", `null`),
+		Entry("previous_response_id in other casing", "Previous_Response_ID", `"resp_0"`),
+	)
+
+	It("keeps only the function and custom tools and drops every tool OpenAI runs itself", func(ctx SpecContext) {
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","tools":[
+			{"type":"function","name":"read","parameters":{"type":"object","properties":{}}},
+			{"type":"web_search"},
+			{"type":"web_search_preview"},
+			{"type":"file_search","vector_store_ids":["vs_1"]},
+			{"type":"mcp","server_label":"x","server_url":"https://mcp.example.invalid"},
+			{"type":"code_interpreter","container":{"type":"auto"}},
+			{"type":"computer_use_preview","display_width":1,"display_height":1,"environment":"browser"},
+			{"type":"shell"},
+			{"type":"local_shell"},
+			{"type":"image_generation"},
+			{"type":"custom","name":"patch"},
+			{"type":"Function","name":"cased"},
+			{"name":"untyped"},
+			{"type":"mcp","type":"function","name":"twice"}
+		]}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Expect(upstreamCalls()).To(HaveLen(1))
+		var tools []map[string]json.RawMessage
+		Expect(json.Unmarshal(upstreamCalls()[0].body["tools"], &tools)).To(Succeed())
+		var names []string
+		for _, t := range tools {
+			var typ, name string
+			Expect(json.Unmarshal(t["type"], &typ)).To(Succeed())
+			_ = json.Unmarshal(t["name"], &name)
+			Expect(typ).To(BeElementOf("function", "custom"))
+			names = append(names, name)
+		}
+		// A tool with its type twice reaches the upstream with the one type the gateway read.
+		Expect(names).To(Equal([]string{"read", "patch", "twice"}))
+		Expect(upstreamCalls()[0].raw).NotTo(ContainSubstring(`"mcp"`))
+	})
+
+	It("refuses a tools value that is not a list of objects", func(ctx SpecContext) {
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","tools":[{"type":7}]}`)
+		Expect(status).To(Equal(http.StatusBadRequest))
+		Expect(upstreamCalls()).To(BeEmpty())
+	})
+
+	// The keep-list is per format: the anthropic row still keeps untyped and custom tools. Both read
+	// the type key exactly, as the provider does, and refuse a refused field in any casing.
+	It("keeps the anthropic keep-list, and reads tool types and refused fields as the provider does", func(ctx SpecContext) {
+		answer = `{"type":"message","content":[],"usage":{"input_tokens":1,"output_tokens":1}}`
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/messages", `{"model":"claude-x","max_tokens":8,"messages":[],"tools":[
+			{"name":"untyped"},
+			{"type":"custom","name":"custom"},
+			{"type":"function","name":"function"},
+			{"type":"web_search_20250305","Type":"custom","name":"cased"},
+			{"type":null,"name":"null_type"}
+		]}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Expect(upstreamCalls()).To(HaveLen(1))
+		var tools []struct{ Name string }
+		Expect(json.Unmarshal(upstreamCalls()[0].body["tools"], &tools)).To(Succeed())
+		Expect(tools).To(Equal([]struct{ Name string }{{"untyped"}, {"custom"}, {"null_type"}}))
+		Expect(upstreamCalls()[0].body).NotTo(HaveKey("store"), "store is a field of the responses row only")
+
+		status, _ = post(ctx, url, material, "/v1/messages", `{"model":"claude-x","max_tokens":8,"messages":[],"MCP_Servers":[]}`)
+		Expect(status).To(Equal(http.StatusForbidden))
+		Expect(upstreamCalls()).To(HaveLen(1))
+	})
+
+	It("records max_output_tokens as the request's output limit", func(ctx SpecContext) {
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","max_output_tokens":4096}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Eventually(records).Should(HaveLen(1))
+		Expect(records()[0].MaxTokens).To(Equal(int64(4096)))
+	})
+
+	// usage is the record's view of responsesUsage: disjoint buckets, so input excludes the cached
+	// tokens and output excludes the reasoning tokens.
+	expectUsage := func(r gateway.UsageRecord) {
+		Expect(r.Format).To(Equal(modelformat.Responses))
+		Expect(r.InputKnown).To(BeTrue())
+		Expect(r.InputTokens).To(Equal(int64(90)))
+		Expect(r.CacheReadTokens).To(Equal(int64(30)))
+		Expect(r.CacheWriteTokens).To(BeZero())
+		Expect(r.OutputKnown).To(BeTrue())
+		Expect(r.OutputTokens).To(Equal(int64(30)))
+		Expect(r.ReasoningKnown).To(BeTrue())
+		Expect(r.ReasoningTokens).To(Equal(int64(20)))
+	}
+
+	It("records the usage of a JSON answer", func(ctx SpecContext) {
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi"}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Eventually(records).Should(HaveLen(1))
+		r := records()[0]
+		expectUsage(r)
+		Expect(r.Stream).To(BeFalse())
+		Expect(r.Error).To(BeEmpty())
+	})
+
+	DescribeTable("records the usage of a stream's terminal event",
+		func(ctx SpecContext, stream string, failed bool) {
+			answer, contentType = stream, "text/event-stream"
+			url, material := serve(ctx)
+			status, out := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","stream":true}`)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(out).To(Equal(stream))
+			Eventually(records).Should(HaveLen(1))
+			r := records()[0]
+			expectUsage(r)
+			Expect(r.Stream).To(BeTrue())
+			if failed {
+				Expect(r.Error).To(Equal("Upstream"))
+			} else {
+				Expect(r.Error).To(BeEmpty())
+			}
+		},
+		Entry("response.completed, no [DONE]", responsesHead+responsesCompleted, false),
+		Entry("response.completed, then [DONE]", responsesHead+responsesCompleted+"data: [DONE]\n\n", false),
+		// An incomplete response ended as the API ends it (max_output_tokens, a content filter), as a
+		// chat completion with finish_reason "length" does: its usage is the bill, and it is not failed.
+		Entry("response.incomplete", responsesHead+responsesIncomplete, false),
+		Entry("response.failed: failed, with the usage it carries", responsesHead+responsesFailed, true),
+	)
+
+	It("marks a stream cut before its terminal event failed", func(ctx SpecContext) {
+		answer, contentType = responsesHead, "text/event-stream"
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","stream":true}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Eventually(records).Should(HaveLen(1))
+		r := records()[0]
+		Expect(r.Error).To(Equal("Upstream"))
+		Expect(r.InputKnown).To(BeFalse(), "a text delta's \"usage\" is not the usage")
+		Expect(r.OutputKnown).To(BeFalse())
+	})
+
+	It("marks a stream with an error event failed", func(ctx SpecContext) {
+		answer, contentType = responsesHead+"event: error\n"+
+			`data: {"type":"error","code":"server_error","message":"x","sequence_number":4}`+"\n\n", "text/event-stream"
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","stream":true}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Eventually(records).Should(HaveLen(1))
+		Expect(records()[0].Error).To(Equal("Upstream"))
+	})
+})

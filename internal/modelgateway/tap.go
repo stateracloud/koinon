@@ -49,12 +49,18 @@ type wireUsage struct {
 		ReasoningTokens *int64 `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 	// Messages: input excludes the cache, output includes the thinking.
+	// Responses: the same names, but input includes the cache read (input_tokens_details), and
+	// output includes the reasoning (output_tokens_details.reasoning_tokens).
 	InputTokens   *int64 `json:"input_tokens"`
 	OutputTokens  *int64 `json:"output_tokens"`
 	CacheCreation *int64 `json:"cache_creation_input_tokens"`
 	CacheRead     *int64 `json:"cache_read_input_tokens"`
+	InputDetails  *struct {
+		CachedTokens *int64 `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
 	OutputDetails *struct {
-		ThinkingTokens *int64 `json:"thinking_tokens"`
+		ThinkingTokens  *int64 `json:"thinking_tokens"`
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
 }
 
@@ -80,6 +86,21 @@ func (c *counts) merge(f modelformat.Format, w *wireUsage) {
 			if w.OutputDetails != nil && w.OutputDetails.ThinkingTokens != nil {
 				c.reasoning, c.reasoningKnown = nonNeg(*w.OutputDetails.ThinkingTokens), true
 			}
+		}
+	case modelformat.Responses:
+		if w.InputTokens != nil {
+			total := nonNeg(*w.InputTokens)
+			if w.InputDetails != nil && w.InputDetails.CachedTokens != nil {
+				c.cacheRead = min(nonNeg(*w.InputDetails.CachedTokens), total)
+			}
+			c.in, c.inKnown = total-c.cacheRead, true
+		}
+		if w.OutputTokens != nil {
+			total := nonNeg(*w.OutputTokens)
+			if w.OutputDetails != nil && w.OutputDetails.ReasoningTokens != nil {
+				c.reasoning, c.reasoningKnown = min(nonNeg(*w.OutputDetails.ReasoningTokens), total), true
+			}
+			c.rawOut, c.outKnown = total, true
 		}
 	default:
 		if w.PromptTokens != nil {
@@ -187,16 +208,28 @@ type streamEvent struct {
 	Message *struct{ Usage *wireUsage } `json:"message"`
 	Usage   *wireUsage                  `json:"usage"`
 	Error   json.RawMessage             `json:"error"`
+	// Response is the response object of a Responses event; its usage is read on a terminal event.
+	Response *struct{ Usage *wireUsage } `json:"response"`
 }
+
+// The terminal events of a Responses stream (OpenAI's streaming reference). Each carries the
+// response with its usage; a stream need not send [DONE] after it.
+const (
+	responseCompleted  = "response.completed"
+	responseIncomplete = "response.incomplete"
+	responseFailed     = "response.failed"
+)
 
 func (t *sseTap) data(v []byte) {
 	if string(v) == "[DONE]" {
 		t.done = true
 		return
 	}
-	// Most events are text deltas: only an event that mentions usage or an error, or Messages' last
-	// one, is parsed.
-	if !bytes.Contains(v, []byte(`"usage"`)) && !bytes.Contains(v, []byte(`"error"`)) && !bytes.Contains(v, []byte("message_stop")) {
+	// Most events are text deltas: only an event that mentions usage or an error, or Messages' or
+	// Responses' last one, is parsed.
+	if !bytes.Contains(v, []byte(`"usage"`)) && !bytes.Contains(v, []byte(`"error"`)) && !bytes.Contains(v, []byte("message_stop")) &&
+		!bytes.Contains(v, []byte(responseCompleted)) && !bytes.Contains(v, []byte(responseIncomplete)) &&
+		!bytes.Contains(v, []byte(responseFailed)) {
 		return
 	}
 	var ev streamEvent
@@ -208,6 +241,22 @@ func (t *sseTap) data(v []byte) {
 	}
 	if ev.Type == "error" {
 		t.errEvent = true
+	}
+	if t.format == modelformat.Responses {
+		// The usage is on the terminal event's response only. An incomplete response (its output
+		// limit or a content filter) ended as the API ends it, as a chat completion with
+		// finish_reason "length" does; a failed one is failed, with the usage it carries.
+		switch ev.Type {
+		case responseCompleted, responseIncomplete, responseFailed:
+			if ev.Response != nil {
+				t.c.merge(t.format, ev.Response.Usage)
+			}
+			t.done = true
+			if ev.Type == responseFailed {
+				t.errEvent = true
+			}
+		}
+		return
 	}
 	if ev.Type == "message_stop" {
 		t.done = true
