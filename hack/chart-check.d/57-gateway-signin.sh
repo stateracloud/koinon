@@ -19,9 +19,14 @@ has "the gateway reads the hash of the sign-in key" \
 has "the gateway pod names the sign-in port" '^            - name: signin$' "${si_gw[@]}"
 has "the gateway Service has the sign-in port" '^      targetPort: signin$' "${si_gw[@]}"
 has "a set sign-in port is used" '^            - --signin-addr=:9092$' --set gateway.mcp.koinon.signIn.port=9092 "${si_gw[@]}"
+# Each refusal must come from its own guard: a render that fails for another reason (a typo in a --set path, a
+# broken template) must fail this check, not pass it.
+si_err="$out/57-gateway-signin.err"
 for p in 8080 8081; do
-  if render --set gateway.mcp.koinon.signIn.port=$p "${si_gw[@]}" >/dev/null 2>&1; then
+  if render --set gateway.mcp.koinon.signIn.port=$p "${si_gw[@]}" >/dev/null 2>"$si_err"; then
     fail "the sign-in port $p must not render: it is the port of another listener"
+  elif ! grep -Fq 'gateway.mcp.koinon.signIn.port must differ' "$si_err"; then
+    fail "the sign-in port $p is refused by the port guard: $(head -c 300 "$si_err")"
   fi
 done
 
@@ -51,8 +56,10 @@ has "koinon-api mounts the named Secret" 'secretName: my-signin-key$' "${si_own[
 si_probe=gateway.mcp.koinon.egress.probeKey.existingSecret
 si_key=gateway.mcp.koinon.signIn.key.existingSecret
 for same in "$si_probe=shared-key,$si_key=shared-key" "$si_key=koinon-egress-probe-key" "$si_probe=koinon-signin-key"; do
-  if render --set "$same" "${si_gw[@]}" >/dev/null 2>&1; then
+  if render --set "$same" "${si_gw[@]}" >/dev/null 2>"$si_err"; then
     fail "the sign-in key and the egress probe key must not share a Secret ($same)"
+  elif ! grep -Fq 'signIn.key.existingSecret must name another Secret' "$si_err"; then
+    fail "a shared Secret ($same) is refused by the Secret guard: $(head -c 300 "$si_err")"
   fi
 done
 has "the sign-in key may share nothing with the probe key when the egress listener is off" '^            - --signin-addr=:8082$' \

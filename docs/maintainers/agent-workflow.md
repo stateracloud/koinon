@@ -24,9 +24,9 @@ here moved out of AGENTS.md in issue 842; they are unchanged.
   green is not merge evidence.
 - `hack/e2e-docker.sh` (the kind e2e on your local Docker) is dev feedback, not merge evidence:
   [testing layers](../dev/ci.md#testing-layers).
-- When main's kind e2e goes red, fix forward within 2 hours or revert the merge (`hack/e2e-bisect.sh`
+- When main's kind e2e goes red, fix forward within 2 hours or revert the merge (`go tool releasegate bisect`
   opens an `e2e-regression` issue). RC and release tags are cut only from a commit whose `quickstart`
-  job succeeded (`hack/release-gate.sh` checks it).
+  job succeeded (`go tool releasegate gate` checks it).
 
 ## Picking up work
 

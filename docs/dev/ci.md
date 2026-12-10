@@ -297,7 +297,7 @@ an MCP tool in tier `ask`, a question to the task's creator, `CancelRun` mid-tur
 settings), each server rule a step that fails when the rule goes. A pull request and the merge queue never run it
 (the quickstart pass filters the label out). It is advisory on the schedule event: a red pass prints a warning and sets the `quickstart` job output
 `stories_red`, but leaves the job result, and so `e2e result` and `hack/release-gate.sh`, as the other steps made it.
-`stories_red` starts the `bisect` job, and `hack/e2e-bisect.sh` finds the merge that did it (it dispatches with
+`stories_red` starts the `bisect` job, and `go tool releasegate bisect` finds the merge that did it (it dispatches with
 `stories: true`, where the suite is blocking so the candidate run reads pass or fail). The job limit is 60 minutes on
 the schedule and on that dispatch (estimate, not yet measured; 35 otherwise). It calls no paid model (ADR 0025, amended 2026-11-14).
 
@@ -313,7 +313,7 @@ seeds a source install, backs it up with the guide's commands, declares it lost,
 into its own worker namespace, holds it (ADR 0107), checks it, releases it and checks it again. One command on
 kind: `test/drill/run.sh` (`KEEP=1` leaves the cluster; `test/drill/sweep.sh <run-id> --context <ctx>` deletes by the label
 `koinon.dev/drill-run=<id>` and refuses anything without it). In CI it is the `drill` job of
-`e2e-kind.yml` (`continue-on-error: true`, its main step has its own `timeout-minutes: 55` so a hang counts as red, so a red drill never changes the run conclusion that `hack/e2e-bisect.sh`
+`e2e-kind.yml` (`continue-on-error: true`, its main step has its own `timeout-minutes: 55` so a hang counts as red, so a red drill never changes the run conclusion that `go tool releasegate bisect`
 reads; it sits in that file because GitHub starts a dispatch or a schedule only from a workflow on the default
 branch): nightly, on every release tag (rc and final) and on `hack/e2e-dispatch.sh --ref <tag> --suite drill`, which runs only the
 drill job (`decide`, `quickstart` and `result` skip on a tag push and on that dispatch); never a pull request or
@@ -882,8 +882,9 @@ skipped by #595 still writes the entry). A pull request never writes it.
 
 ## Main's e2e regressions and release tags
 
-When main's kind e2e goes from green to red, `hack/e2e-bisect.sh` opens one `e2e-regression` issue
-naming the merge (or the suspects); it dispatches every candidate with `backup_restore=true`, so a
+When main's kind e2e goes from green to red, `go tool releasegate bisect` (the Go form of `hack/e2e-bisect.sh`,
+#1694; `hack/e2e-bisect-test.sh` fails when the two differ) opens one `e2e-regression` issue naming the merge (or
+the suspects); it dispatches every candidate with `backup_restore=true`, so a
 nightly that went red in the backup-restore step reproduces: fix forward within 2 hours, otherwise revert it. RC and
 release tags are cut only from a commit whose `quickstart` job concluded success
 (`hack/release-gate.sh` checks it; dispatch e2e-kind on the commit if the batched run skipped it). The other
@@ -1257,6 +1258,9 @@ What a `merge_group` build runs (event `checks_requested`, no pull request in th
 - Owner step: the ruleset change in ADR 0105 (code-owner review for `.github/**` only; required checks on `merge_group`). PR B merges only with or after it.
 - Route guard and bypass alarm: `route-guard.yml` (push to main) opens an issue when the pushed tree has no
   successful `merge_group` `ci` run; label `break-glass` (`docs/agents/triage-labels.md`); a queue merge is recognised by the required jobs passing on the tree's `merge_group` run (not the run's conclusion), and an `--admin` merge of a `.github/**` PR with green required checks opens none.
+  It runs `go tool releasegate route-guard`, the Go form of `hack/route-guard.sh` (#1694; `hack/route-guard-test.sh`
+  fails when the two differ). The merge commit of a merged pull request counts as reached through that pull request,
+  also when GitHub does not list the pull request for the commit yet.
   The overnight report reads GitHub's rule-suites API, which records every bypass whatever tool made it.
   The last job of `ci.yml`, `ci-red` (advisory; runs only on a push to main when a job it needs failed; `issues: write` only; no checkout), opens or comments on one issue titled `ci red on main: <sha12>` when the `ci` push run on main ends red (#662).
   Log uploads (`upload-artifact` of logs and SARIF) set `continue-on-error: true`, so a failed upload never fails a job whose tests passed; an upload that later jobs or the release gate read stays strict.

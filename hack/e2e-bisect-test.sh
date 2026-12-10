@@ -1,18 +1,56 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests hack/e2e-bisect.sh --dry-run on a fixture history.
+# Tests hack/e2e-bisect.sh --dry-run on a fixture history, and a run against a stub gh.
+#
+# Parity (ADR 0118, group port; #1694): the cases run against the bash form (hack/e2e-bisect.sh) and the Go form
+# (`releasegate bisect`, hack/cmd/releasegate), one run of this script for each, side by side. Each call logs its
+# exit code, its output and the issue and dispatch calls it made (every argument); the two logs must agree.
+# E2E_BISECT_FORMS="bash" or "go" runs one form only (no parity check then).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
 
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
+
+# The parent run: builds the Go form once, runs this script once per form, then compares the logs.
+if [[ -z ${E2E_BISECT_FORM:-} ]]; then
+  read -ra forms <<<"${E2E_BISECT_FORMS:-bash go}"
+  ptmp=$(mktemp -d "${TMPDIR:-/tmp}/e2e-bisect-parity.XXXXXX") || exit 1
+  trap 'rm -rf "$ptmp"' EXIT
+  go build -C "$repo" -o "$ptmp/releasegate" ./hack/cmd/releasegate
+  declare -A pid
+  for f in "${forms[@]}"; do
+    E2E_BISECT_FORM=$f E2E_BISECT_BIN=$ptmp E2E_BISECT_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
+    pid[$f]=$!
+  done
+  rc=0
+  for f in "${forms[@]}"; do
+    frc=0
+    wait "${pid[$f]}" || frc=$?
+    sed "s/^/[$f] /" "$ptmp/log.$f"
+    ((frc == 0)) || rc=1
+  done
+  if ((${#forms[@]} == 2)); then
+    if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
+      echo "e2e-bisect-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") bisect calls agree (exit code, output, issue and dispatch calls)"
+    else
+      echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
+      diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
+      rc=1
+    fi
+  fi
+  exit "$rc"
+fi
+
+: "${E2E_BISECT_BIN:?run without E2E_BISECT_FORM}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/e2e-bisect-test.XXXXXX")
 trap 'rm -rf "$tmp" "$tmp-changes"' EXIT
 cd "$tmp"
 git init -q -b main .
-g() { git -c user.name=t -c user.email=t@example.invalid "$@"; }
+# Fixed dates, so both forms of the parity run build the same commits.
+g() { GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z git -c user.name=t -c user.email=t@example.invalid "$@"; }
 printf 'module example.invalid/m\n\ngo 1.21\n' >go.mod
 for b in koinon-api koinon-reconciler koinon-agentd koinon-gateway koinon-fakemodel koinon-fakegithub koinon-fakegitea koinon-fakepublic koinon-fakemcp koinon-faketls; do
   mkdir -p "cmd/$b"
@@ -41,7 +79,29 @@ check() { if grep -q -- "$2" <<<"$1"; then echo "ok: $3"; else echo "FAIL: $3 (m
 nocheck() { if grep -q -- "$2" <<<"$1"; then echo "FAIL: $3 (found '$2')" >&2; fail=1; else echo "ok: $3"; fi; }
 # The dispatch tool runs from the real checkout (go tool needs its module).
 export E2E_DISPATCH="$repo/hack/e2e-dispatch.sh"
-b() { hack/e2e-bisect.sh --dry-run "$@" 2>&1; }
+# bis: one run of the form under test (exit code and output logged for the parity check, with the issue and
+# dispatch calls of a stub gh); its output is the run's stdout and stderr.
+bis() {
+  local rc=0 out
+  case $E2E_BISECT_FORM in
+  bash) out=$(hack/e2e-bisect.sh "$@" 2>&1) || rc=$? ;;
+  go) out=$("$E2E_BISECT_BIN/releasegate" bisect "$@" 2>&1) || rc=$? ;;
+  *)
+    echo "E2E_BISECT_FORM '$E2E_BISECT_FORM' is not bash or go" >&2
+    exit 2
+    ;;
+  esac
+  {
+    echo "== rc=$rc $*"
+    out_log=${out//"$(pwd -P)"/<fixture>}
+    echo "${out_log//"$tmp"/<fixture>}"
+    echo "-- gh calls"
+    if [[ -n ${FX:-} && -f $FX/gh-calls ]]; then cat "$FX/gh-calls"; : >"$FX/gh-calls"; fi
+  } >>"$E2E_BISECT_PARITY"
+  echo "$out"
+  return "$rc"
+}
+b() { bis --dry-run "$@"; }
 
 # Two relevant merges; the second fails.
 out=$(b --green "$green" --head HEAD --results "${chart2:0:7}=fail")
@@ -143,6 +203,8 @@ echo '{"status":"completed","conclusion":"failure"}' >"$fx/view-222.json"
 cat >"$fx/gh" <<'SH'
 #!/usr/bin/env bash
 echo "gh $*" >>"$FX/calls"
+# the calls that act (not the reads, which the two forms filter differently), every argument
+[[ $1 == api || $1 == run || "$1 $2" == "issue list" ]] || printf -- '-- %s\n' "$@" >>"$FX/gh-calls"
 jqexpr="" ; args=("$@")
 for i in "${!args[@]}"; do [[ ${args[$i]} == --jq ]] && jqexpr=${args[$((i + 1))]}; done
 case "$1 $2" in
@@ -150,21 +212,33 @@ case "$1 $2" in
 "run list") if [[ $* == *workflow_dispatch* ]]; then f=dispatched-before.json; [[ -e $FX/dispatched-flag ]] && f=dispatched.json; else f=${RUNS:-runs.json}; fi; jq -r "${jqexpr:-.}" "$FX/$f" ;;
 "run view") jq -r "${jqexpr:-.}" "$FX/view-$3.json" ;;
 "api repos/x/y/actions/runs/60/artifacts") echo "HTTP 502" >&2; exit 1 ;; # the artifacts call fails for run 60
-"api repos/x/y/actions/runs/40/artifacts") echo 1 ;; # only run 40 left a stories-green artifact
-"api "*) echo 0 ;;
+# only run 40 left a stories-green artifact
+"api repos/x/y/actions/runs/40/artifacts") jq -r "${jqexpr:-.}" <<<'{"artifacts":[{"name":"stories-green","expired":false}]}' ;;
+"api "*) jq -r "${jqexpr:-.}" <<<'{"artifacts":[{"name":"stories-green","expired":true}]}' ;;
 "issue list") ;;
 "issue create") echo "https://example.invalid/issues/1" ;;
 esac
 SH
 chmod +x "$fx/gh"
 export FX="$fx" GH="$fx/gh" HEAD_SHA="$head"
-out=$(hack/e2e-bisect.sh --head HEAD 2>&1)
+out=$(bis --head HEAD)
 check "$out" "candidate .*: fail" "the run named for this bisect id decides (222 fail), not the other one (111 pass)"
 nocheck "$out" "candidate .*: pass" "the run of another bisect is ignored"
 check "$(cat "$fx/calls")" "issue edit https://example.invalid/issues/1" "the issue is updated"
 check "$(cat "$fx/calls")" "bisect_id=999" "the dispatch carries the bisect id"
 nocheck "$(cat "$fx/calls")" "run watch" "never gh run watch"
 nocheck "$(cat "$fx/calls")" "stories=true" "a quickstart-failure bisect does not ask for the stories"
+
+# A cancelled run is unknown, never the culprit.
+echo '{"status":"completed","conclusion":"cancelled"}' >"$fx/view-222.json"
+rm -f "$fx/dispatched-flag"
+: >"$fx/calls"
+out=$(bis --head HEAD)
+check "$out" "candidate .*: unknown" "a cancelled run is unknown"
+nocheck "$out" "candidate .*: fail" "a cancelled run is not a fail"
+check "$(cat "$fx/calls")" "Outcome unknown" "a cancelled run: the issue says the outcome is unknown"
+nocheck "$(cat "$fx/calls")" "Culprit:" "a cancelled run names no culprit"
+echo '{"status":"completed","conclusion":"failure"}' >"$fx/view-222.json"
 
 # A stories-red bisect: the baseline is the newest nightly whose stories passed (run 40), not the newer
 # push (50) or the newer nightly that was green without the stories (60).
@@ -175,7 +249,7 @@ cat >"$fx/runs2.json" <<JSON
 JSON
 : >"$fx/calls"
 rm -f "$fx/dispatched-flag"
-out=$(RUNS=runs2.json STORIES_RED=1 GH_REPO=x/y hack/e2e-bisect.sh --head HEAD 2>&1)
+out=$(RUNS=runs2.json STORIES_RED=1 GH_REPO=x/y bis --head HEAD)
 check "$out" "baseline $green" "stories-red: the baseline is the newest nightly with the stories-green artifact"
 check "$out" "cannot list the artifacts of run 60" "stories-red: an artifacts API error warns and the search moves to an older run"
 check "$(cat "$fx/calls")" "-f stories=true" "stories-red: the candidates are dispatched with stories=true"
@@ -198,7 +272,7 @@ out=$(b --green "$green" --head HEAD --open-issue 42)
 check "$out" "main is red again" "quickstart failure: the comment still says main is red"
 : >"$fx/calls"
 rm -f "$fx/dispatched-flag"
-out=$(RUNS=runs2.json GH_REPO=x/y hack/e2e-bisect.sh --head HEAD 2>&1)
+out=$(RUNS=runs2.json GH_REPO=x/y bis --head HEAD)
 check "$out" "baseline $head" "quickstart failure: the baseline is the newest green run"
 nocheck "$(cat "$fx/calls")" "stories=true" "quickstart failure: no stories input"
 
