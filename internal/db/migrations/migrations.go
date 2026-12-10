@@ -129,6 +129,14 @@ var GatewayOAuthClientUpdateColumns = []string{
 	"registration_access_token", "registration_client_uri",
 }
 
+// SignInStoreFunction is the signature of the function that stores a redeemed MCP sign-in (ADR 0096 A1.4,
+// migration 00138). Only GatewayRole may call it.
+const SignInStoreFunction = "mcp_sign_in_store(uuid, uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[])"
+
+// DCRClientStoreFunction is the signature of the function that stores a client that the gateway registered by DCR
+// (ADR 0096 A6.3, migration 00138). Only GatewayRole may call it.
+const DCRClientStoreFunction = "mcp_oauth_client_store_dcr(uuid, uuid, uuid, text, text, text, jsonb, timestamptz, jsonb, text)"
+
 // gatewayGrants are the privileges of GatewayRole. Each line names why the gateway needs it.
 var gatewayGrants = []string{
 	// The guard identifies the server and reads the code-host connection's scope (mcpguard,
@@ -154,11 +162,13 @@ var gatewayGrants = []string{
 	// pending flow. It has no INSERT and no DELETE on the sign-ins.
 	`GRANT SELECT ON mcp_sign_ins TO ` + GatewayRole,
 	`GRANT UPDATE (` + strings.Join(GatewaySignInRefreshColumns, ", ") + `) ON mcp_sign_ins TO ` + GatewayRole,
-	`GRANT EXECUTE ON FUNCTION mcp_sign_in_store(uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[]) TO ` + GatewayRole,
+	`GRANT EXECUTE ON FUNCTION ` + SignInStoreFunction + ` TO ` + GatewayRole,
 	// The inputs of the token request from the pending flow, not its PKCE verifier (A6.2).
 	`GRANT SELECT (` + strings.Join(GatewaySignInFlowColumns, ", ") + `) ON mcp_sign_in_flows TO ` + GatewayRole,
-	// The client identity of an issuer, and the registrations the gateway makes by DCR (A6.3).
-	`GRANT SELECT, INSERT ON mcp_oauth_clients TO ` + GatewayRole,
+	// The client identity of an issuer, and the registrations the gateway makes by DCR (A6.3). It adds a
+	// registration only through the store function, which writes its audit event in the same transaction.
+	`GRANT SELECT ON mcp_oauth_clients TO ` + GatewayRole,
+	`GRANT EXECUTE ON FUNCTION ` + DCRClientStoreFunction + ` TO ` + GatewayRole,
 	`GRANT UPDATE (` + strings.Join(GatewayOAuthClientUpdateColumns, ", ") + `) ON mcp_oauth_clients TO ` + GatewayRole,
 }
 
@@ -250,13 +260,14 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 var AppSignInColumns = []string{
 	"org_id", "id", "owner_kind", "owner_id", "mcp_server_id", "issuer", "resource", "signed_in_by", "signed_in_at",
 	"expires_at", "scopes", "status", "refreshed_at", "last_error", "refresh_version", "lease_holder", "lease_until",
-	"created_at", "updated_at",
+	"created_at", "updated_at", "has_refresh_token",
 }
 
 // AppSignInFlowUpdateColumns are the columns of a pending flow the shared application role may UPDATE: the
-// key commands rewrap the verifier, and keys forget expires the flow of a lost verifier. It never changes the
-// org, the server, the issuer or the resource of a flow, which the gateway uses for the token request.
-var AppSignInFlowUpdateColumns = []string{"code_verifier", "expires_at"}
+// key commands rewrap the verifier, keys forget expires the flow of a lost verifier, and the callback claims the
+// flow (claimed_at, migration 00138). It never changes the org, the server, the issuer or the resource of a flow,
+// which the gateway uses for the token request.
+var AppSignInFlowUpdateColumns = []string{"code_verifier", "expires_at", "claimed_at"}
 
 // AppOAuthClientColumns are the columns of mcp_oauth_clients the shared application role may read: never the
 // client secret or the registration access token.
@@ -296,6 +307,12 @@ var appMCPSignInGrants = []appColumnGrant{
 	{table: "mcp_oauth_clients", priv: "INSERT", cols: AppOAuthClientInsertColumns},
 	{table: "mcp_oauth_clients", priv: "UPDATE", cols: AppOAuthClientUpdateColumns},
 	{table: "mcp_oauth_clients", priv: "DELETE", all: true},
+	// The audit events of stored sign-ins and DCR clients (migration 00138): koinon-api writes each event and
+	// deletes its row. Only the store functions add a row.
+	{table: "mcp_sign_in_pending_audits", priv: "SELECT", all: true},
+	{table: "mcp_sign_in_pending_audits", priv: "DELETE", all: true},
+	{table: "mcp_sign_in_pending_audits", priv: "INSERT"},
+	{table: "mcp_sign_in_pending_audits", priv: "UPDATE"},
 }
 
 // grantAppMCPSignIns gives the shared application role its privileges on the MCP sign-in tables (ADR 0096
@@ -305,8 +322,9 @@ var appMCPSignInGrants = []appColumnGrant{
 // koinon-api must not lose them on every migrate. A column added later gets no privilege until it is named here.
 func grantAppMCPSignIns(ctx context.Context, db Execer) error {
 	stmts := []string{
-		`REVOKE TRUNCATE, REFERENCES, TRIGGER ON mcp_sign_ins, mcp_sign_in_flows, mcp_oauth_clients FROM ` + AppRole,
-		`REVOKE EXECUTE ON FUNCTION mcp_sign_in_store(uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[]) FROM ` + AppRole,
+		`REVOKE TRUNCATE, REFERENCES, TRIGGER ON mcp_sign_ins, mcp_sign_in_flows, mcp_oauth_clients, mcp_sign_in_pending_audits FROM ` + AppRole,
+		`REVOKE EXECUTE ON FUNCTION ` + SignInStoreFunction + ` FROM ` + AppRole,
+		`REVOKE EXECUTE ON FUNCTION ` + DCRClientStoreFunction + ` FROM ` + AppRole,
 	}
 	for _, stmt := range stmts {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
@@ -386,6 +404,17 @@ func GrantGateway(ctx context.Context, db Execer) (bool, error) {
 			if _, err := db.ExecContext(ctx, `REVOKE SELECT ON `+table+` FROM `+GatewayRole); err != nil {
 				return false, err
 			}
+		}
+	}
+	// An earlier version let the gateway INSERT a DCR client itself. It stores one through the store function
+	// now (migration 00138), so the INSERT goes.
+	var insert bool
+	if err := db.QueryRowContext(ctx, `SELECT has_table_privilege($1, 'mcp_oauth_clients', 'INSERT')`, GatewayRole).Scan(&insert); err != nil {
+		return false, err
+	}
+	if insert {
+		if _, err := db.ExecContext(ctx, `REVOKE INSERT ON mcp_oauth_clients FROM `+GatewayRole); err != nil {
+			return false, err
 		}
 	}
 	for _, stmt := range gatewayGrants {

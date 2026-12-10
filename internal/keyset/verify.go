@@ -122,17 +122,20 @@ func verifyHint(kind string) string {
 // signInUsage prints the MCP sign-ins by status and the sign-in flows (ADR 0096 A1.7). koinon-api cannot read a
 // sign-in token (it is sealed to the gateway key, and its role has no grant on the column), so the sign-ins are
 // counted, not opened. The PKCE verifier of a flow is under the KEK: Verify opened it above. A flow with no
-// verifier lost it to keys forget and cannot complete. A database without the tables (before migration 00135,
-// SQLSTATE 42P01) prints nothing; any other error is returned.
+// verifier lost it to keys forget and cannot complete. A pending flow waits for its callback: it has not expired
+// and no callback claimed it. A claimed flow is being redeemed now, or koinon-api stopped during its callback; it
+// is never redeemed again, and it is deleted when it expires. A database without the tables (before migration
+// 00135, SQLSTATE 42P01) prints nothing; any other error is returned.
 func (t *Tool) signInUsage(ctx context.Context) error {
-	var active, needs, lost, revoked, pending, expired, noVerifier int
+	var active, needs, lost, revoked, pending, claimed, expired, noVerifier int
 	err := t.Pool.QueryRow(ctx, `SELECT
 			count(*) FILTER (WHERE status = 'active'), count(*) FILTER (WHERE status = 'needs_sign_in'),
 			count(*) FILTER (WHERE status = 'lost'), count(*) FILTER (WHERE status = 'revoked')
 		FROM mcp_sign_ins`).Scan(&active, &needs, &lost, &revoked)
 	if err == nil {
-		err = t.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE expires_at > now()), count(*) FILTER (WHERE expires_at <= now()),
-			count(*) FILTER (WHERE code_verifier IS NULL) FROM mcp_sign_in_flows`).Scan(&pending, &expired, &noVerifier)
+		err = t.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE expires_at > now() AND claimed_at IS NULL),
+			count(*) FILTER (WHERE expires_at > now() AND claimed_at IS NOT NULL), count(*) FILTER (WHERE expires_at <= now()),
+			count(*) FILTER (WHERE code_verifier IS NULL) FROM mcp_sign_in_flows`).Scan(&pending, &claimed, &expired, &noVerifier)
 	}
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "42P01" {
@@ -143,6 +146,7 @@ func (t *Tool) signInUsage(ctx context.Context) error {
 	}
 	_, _ = fmt.Fprintf(t.Out, "MCP sign-ins: %d active, %d need a sign-in, %d lost, %d revoked (tokens sealed to the gateway key: counted, not opened here).\n",
 		active, needs, lost, revoked)
-	_, _ = fmt.Fprintf(t.Out, "MCP sign-in flows: %d pending, %d expired; %d lost its PKCE verifier (keys forget).\n", pending, expired, noVerifier)
+	_, _ = fmt.Fprintf(t.Out, "MCP sign-in flows: %d pending, %d claimed by a callback, %d expired; %d lost its PKCE verifier (keys forget).\n",
+		pending, claimed, expired, noVerifier)
 	return nil
 }
