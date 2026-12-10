@@ -8,7 +8,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09 (below)
+- Status: Accepted (2026-11-06); amended 2026-12-09 and 2026-12-10 (below)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -30,7 +30,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
-- Issue: #237; amendment 2026-12-09: #1774
+- Issue: #237; amendment 2026-12-09: #1774; amendment 2026-12-10: #1798
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -327,6 +327,9 @@ These are checked in the build stages named in the table; a failed check leads t
 
 _(Changed: the first row is closed. A1.6 replaces the row lock with a lease, and the second row is the open point
 for the lease. See the amendment of 2026-12-09 below, A1.)_
+
+_(Changed: the last row is closed. The gateway checks a sign-in key of its own on a listener of its own, and a
+NetworkPolicy admits only koinon-api pods to that listener. See the [amendment of 2026-12-10](#amendment-2026-12-10-the-caller-check-of-the-sign-in-call-1798) below.)_
 
 ## Alternatives considered
 
@@ -678,6 +681,9 @@ decisions above stays as it was decided; a marker at each changed decision point
    chooses a check that keeps it so (open point below). A redemption names a pending flow row, and the store
    function takes the org, the owner and the server from that row, so a caller cannot store a token for a sign-in
    that no person started. The revocation of A4 and the DCR registration use the same call.
+   _(Changed: slice 3a chose the check. koinon-api sends a sign-in key that only it holds; the gateway holds only
+   the hash of the key, on a sign-in listener of its own port. See the [amendment of 2026-12-10](#amendment-2026-12-10-the-caller-check-of-the-sign-in-call-1798)
+   below.)_
 5. **Why.** A1 seals every sign-in token to the gateway key. If koinon-api redeemed the code, it would hold the
    tokens in clear between the token response and the seal, and it would need the client secret in clear, so
    the secret would be stored twice (under the KEK and to the gateway key). With the gateway as the redeemer,
@@ -713,6 +719,9 @@ decisions above stays as it was decided; a marker at each changed decision point
 | Token leak into tool results | A server echoes the `Authorization` header into a result or an error, which then reaches the model. | The credential scrub removes the access and refresh tokens by value from results, errors, logs and spans of the org (A5.6); no token in audit, logs or traces (section 5). | MCP security considerations, "Token Theft" and secure token storage |
 | Token theft at rest and in koinon-api | A database dump, a backup, or a compromised koinon-api, which is the internet-facing process. | Envelope v2 to the gateway key; on a KMS backend koinon-api cannot open it (A1). The gateway redeems the code, so koinon-api never holds a token or a confidential client secret in clear; it still sees a code and verifier in progress, which a public client's AS would redeem for it (A6.6). | MCP security considerations ("MUST implement secure token storage") |
 | Scope step-up loop | A server keeps answering `403 insufficient_scope`; an unattended run cannot step up. | The union of scopes, a retry limit, step-up only by a person, and the run parks (decision 2.2). | MCP authorization, "Scope Challenge Handling" |
+
+_(Changed: in the row "Spoofed caller of the gateway's sign-in call", the authenticated caller is a caller with the
+sign-in key, and the listener has its own port. See the [amendment of 2026-12-10](#amendment-2026-12-10-the-caller-check-of-the-sign-in-call-1798) below.)_
 
 ### A8. Prior art
 
@@ -829,6 +838,7 @@ Code slices, in this order, each one lane and one PR:
 - **Slice 3a.** The internal call from koinon-api to koinon-gateway and its authentication: the listener, the
   check of the caller without Kubernetes API access (the open point above), the NetworkPolicy, and tests that
   refuse any other caller.
+  _(Changed: the check is the sign-in key; see the [amendment of 2026-12-10](#amendment-2026-12-10-the-caller-check-of-the-sign-in-call-1798) below.)_
 - **Slice 3b.** The sign-in flow: start, the pending row, the callback (`state`, session, `iss`) in koinon-api;
   the code and verifier handed to the gateway over the call of 3a; the code exchange in the gateway, with the
   inputs from the pending row and the token endpoint from the checked AS metadata of its issuer (A6.2), the seal
@@ -872,6 +882,87 @@ calls), the `403 insufficient_scope` step-up, an `iss` mismatch that is refused,
 server refuses (a token for another `resource`). It is the merge gate of decision 2.4: the slice that lifts the
 refusal and turns the feature on (slice 9) does not merge without it green.
 
+## Amendment 2026-12-10: the caller check of the sign-in call (#1798)
+
+Issue #1798, slice 3a of #237. It closes the last row of [Open, unverified points](#open-unverified-points), and
+it changes A6.4 and the row "Spoofed caller of the gateway's sign-in call" of A7 (the markers there point here).
+
+**The problem.** koinon-api calls koinon-gateway to redeem a code, to register a client and to revoke tokens (A6).
+The gateway must accept these calls only from koinon-api. koinon-api checks the gateway's own calls with
+TokenReview, but the gateway has no Kubernetes API access (ADR 0097 12.3), and this amendment keeps it so.
+
+**The decision.**
+
+1. **A sign-in key.** The ensure-secrets hook Job makes the Secret `<fullname>-signin-key` as a `hashed-token`:
+   key `token`, a random 256-bit key, and key `token.sha256`, its hash. The chart value
+   `gateway.mcp.koinon.signIn.key.existingSecret` names a Secret of the operator instead; it must have both keys.
+   koinon-api mounts only `token`. koinon-gateway mounts only `token.sha256`, so the gateway never holds the key.
+   koinon-api sends the key as `Authorization: Bearer`. The gateway compares the SHA-256 of the presented key with
+   the hash in constant time. Both sides read their file on each call, so a new key needs no restart. To rotate
+   the key, an operator writes a new `token` and its `token.sha256` together.
+2. **Its own key.** The sign-in key is not the egress probe key of ADR 0097 (amendment of 2026-12-09, #1787). Each
+   internal route of the gateway has its own key, so a key for one route opens no other route. The check is
+   shared code (package `platformkey`).
+3. **A listener of its own.** koinon-gateway serves the sign-in calls on the sign-in listener
+   (`--signin-addr`, `--signin-key-hash-file`), on its own port (`gateway.mcp.koinon.signIn.port`, 8082 by
+   default), with the Service port `signin`. The chart refuses a port that another listener of the gateway has.
+   The calls are `POST /sign-in/redeem`, `/sign-in/register` and `/sign-in/revoke`. koinon-api gets
+   `--gateway-signin-url` and `--gateway-signin-key-file`. A missing or bad key file stops the start of either side.
+4. **A NetworkPolicy rule.** The NetworkPolicy of koinon-gateway admits ingress to the `signin` port from koinon-api
+   pods only (the pod selector of the `api` component). No sandbox, no atenet-egress and no other pod of Koinon
+   reaches the port. The reconciler builds the sandboxes' network rules from the gateway URLs that the chart gives
+   it in `templates/config.yaml` (`modelUrl`, `mcpUrl` and `egressUrl`); none of them names the sign-in port. The
+   chart refuses one Secret for the sign-in key and the egress probe key.
+5. **The order of the checks.** The key check comes first, on every path and method. A caller without the key gets
+   401 and learns nothing else: not whether the install is held, not which calls exist, and its body is not read.
+   Then a held install answers 503 `held` and a draining gateway 503 `draining`, as on the other internal routes.
+   Then an unknown path gets 404, a method other than POST 405, and a body over 16 KiB 413.
+6. **This slice has no call behind the check.** The code exchange and the registration (slice 3b) and the
+   revocation (slice 7) come later. Until then a call with the key gets 501 `not_implemented`.
+
+**Why.** Every identity scheme we read that attests a pod roots its trust in the Kubernetes API: SPIRE and Vault
+call TokenReview, and the CA of Linkerd and of Istio checks the ServiceAccount token of the pod before it signs a
+certificate. The gateway cannot call that API, so it can only check a credential that something else issued.
+mTLS with a certificate from a Koinon CA would also work without the API. But the certificate and its private key
+would be a mounted Secret, the same as the key, and the CA, the certificates and their rotation are more parts
+for the same property. A short-lived certificate from a mesh would be stronger, but Koinon does not require a
+mesh. So the key, with the NetworkPolicy as the second fence, is the check for now. A later change can replace it
+with mTLS when Koinon has a workload identity that the gateway can check without the API.
+
+**What stays.** The key is static until an operator rotates it, as the egress probe key is. It travels in clear on
+the pod network, as the probe key and the gateway's State stream token do. A redemption is still bound to a
+pending flow row, and the store function takes the org, the owner and the server from that row (A6.4), so the
+key alone does not let a caller store a token for a sign-in that no person started. Many network plugins do not
+apply a NetworkPolicy to traffic from the node itself (the kubelet, pods with `hostNetwork`), so for those callers
+the key is the only fence.
+
+**Prior art.** Read on 2026-12-10 at the commits named here.
+
+- SPIRE, node attestor `k8s_psat`
+  ([`doc/plugin_server_nodeattestor_k8s_psat.md`](https://github.com/spiffe/spire/blob/08cc5fe69574c3d898b04534eb129e1c8c036389/doc/plugin_server_nodeattestor_k8s_psat.md)):
+  the server validates the projected ServiceAccount token of the agent, and "This validation is performed using
+  Kubernetes Token Review API".
+- Vault Kubernetes auth
+  ([`token_review.go`](https://github.com/hashicorp/vault-plugin-auth-kubernetes/blob/0bd08bc9632312c275ca80605da57c388a4ba7df/token_review.go)):
+  each login posts the token to `/apis/authentication.k8s.io/v1/tokenreviews`.
+- Linkerd
+  ([automatic mTLS](https://github.com/linkerd/website/blob/9fae165a6ea493b2b4378ef3cd993a70ac3d7292/linkerd.io/content/2-edge/features/automatic-mtls.md)):
+  the control plane CA "issues TLS certificates to each Linkerd data plane proxy", each "bound to the Kubernetes
+  ServiceAccount", and the CSR carries "the actual service account token, so that `identity` can validate that
+  the CSR is valid". Istio does the same: the CA in istiod "validates the credentials carried in the CSR"
+  ([security concepts](https://github.com/istio/istio.io/blob/79271d3eb31a6c11163babdc1a6a8f2e4612a56d/content/en/docs/concepts/security/index.md)).
+  That both CAs check the token with TokenReview is inferred, not read.
+- Prometheus: the client reads `credentials_file` on each request (`FileSecret` in
+  [`config/http_config.go`](https://github.com/prometheus/common/blob/ea2767a2e338ad072e3c7c5ff4b09ef39d337707/config/http_config.go)),
+  and the server side of the exporter toolkit holds only bcrypt hashes of its basic-auth passwords and reads its
+  web config "upon every http request"
+  ([`docs/web-configuration.md`](https://github.com/prometheus/exporter-toolkit/blob/6f29bfddc154eba6a124503d82525d03aaf6d7ee/docs/web-configuration.md)).
+
+What Koinon borrows: from Prometheus, the shared secret read from a file on each request, and a server that holds
+only a hash. What differs: the hash is SHA-256, not bcrypt, because the key is a random 256-bit value, not a
+password; a slow hash adds nothing to it. The pod identity of SPIRE, Vault, Linkerd and Istio needs the Kubernetes
+API or a mesh, which the gateway does not have.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -894,6 +985,10 @@ refusal and turns the feature on (slice 9) does not merge without it green.
 - 2026-12-09: LibreChat `7b580c4`, MCP TypeScript SDK `afbf9de`, Cloudflare Agents `52a0879`, Docker MCP
   Gateway `4b5180c`, agentgateway `bfcb7f6`: the files linked in A8.
 - 2026-12-09: Koinon at `24782c290`: the files and lines cited in the amendment.
+- 2026-12-10 (amendment for #1798): SPIRE `08cc5fe`, vault-plugin-auth-kubernetes `0bd08bc`, the Linkerd website
+  `9fae165`, istio.io `79271d3`, prometheus/common `ea2767a` and prometheus/exporter-toolkit `6f29bfd`: the files
+  linked in the amendment, read in their repositories. The vendor documentation sites could not be fetched
+  (network policy).
 
 ## Links
 
@@ -906,6 +1001,8 @@ refusal and turns the feature on (slice 9) does not merge without it green.
 - [0005](0005-agent-identity.md), [0057](0057-mcp-servers.md), [0073](0073-agent-passport.md),
   [0056](0056-model-providers-pricing-and-budgets-per-org.md), [0085](0085-upgrade-compatibility-and-recovery-policy.md),
   [0091](0091-leak-guard-by-destination.md), [0065](0065-work-model-tasks-inbox.md)
+- Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
+  2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),
   [0066](0066-triggers-and-scheduling.md), [0030](0030-run-state-machine.md), [0131](0131-sealed-columns-declared-by-owner.md),
   [0132](0132-remove-previous-gateway-driver.md), [0136](0136-url-policy-refuses-non-global-addresses.md)
