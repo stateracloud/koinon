@@ -4,6 +4,10 @@ package apiassembly_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +26,7 @@ import (
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1/agentv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/installbinding"
+	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/runwatch"
 )
@@ -91,6 +96,37 @@ var _ = Describe("Assemble", func() {
 		srv, err = start(ready, apiassembly.Settings{PublicURL: "http://koinon.lab.example"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(get(ctx, srv, mcpsignin.CIMDPath)).To(Equal(http.StatusNotFound))
+	})
+
+	It("serves the passport issuer documents from the key table, with no session", func(ctx SpecContext) {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		jwk, err := jws.PublicJWKOf(&k.PublicKey)
+		Expect(err).NotTo(HaveOccurred())
+		jb, err := json.Marshal(jwk)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at)
+			VALUES ('gk-00000000000000c1', 'hpke-aaaa-bbbb-cccc', 'koinon_test_not-a-real-public-key-c1-padding'::bytea, 'active', now())
+			ON CONFLICT DO NOTHING`)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `INSERT INTO passport_signing_keys (kid, public_jwk, state, envelope)
+			VALUES ($1, $2, 'next', '{"fmt":2,"recipient_key_id":"gk-00000000000000c1","note":"koinon_test_not-a-real-envelope"}')`, jwk.Kid, jb)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) {
+			_, err := pool.Exec(ctx, `DELETE FROM passport_signing_keys WHERE kid = $1`, jwk.Kid)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		srv, err := start(ready, apiassembly.Settings{PublicURL: "https://koinon.example.com"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get(ctx, srv, api.OpenIDConfigurationPath)).To(Equal(http.StatusOK))
+		res, err := srv.Client().Get(srv.URL + api.JWKSPath)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(res.Body.Close)
+		Expect(res.StatusCode).To(Equal(http.StatusOK))
+		var set struct{ Keys []jws.JWK }
+		Expect(json.NewDecoder(res.Body).Decode(&set)).To(Succeed())
+		Expect(set.Keys).To(ConsistOf(jwk))
 	})
 
 	It("registers the Connect services, which refuse a call with no session", func(ctx SpecContext) {
