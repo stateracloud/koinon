@@ -13,9 +13,8 @@ import (
 )
 
 // The usage tap reads a response as it passes and keeps no body: an SSE parser that holds one line at
-// a time, and for a response that is not a stream a scanner that holds the one top-level "usage"
-// object. Neither buffers a response, so a long stream costs the gateway the memory of its longest
-// line.
+// a time (at most maxLine), and for a response that is not a stream, or a Responses data line longer
+// than that, a scanner that holds the one "usage" object. Neither buffers a response.
 
 // Reasons a record is marked failed (UsageRecord.Error). They are fixed strings, never provider text.
 const (
@@ -23,8 +22,11 @@ const (
 	failCanceled = "Canceled" // the client left before the response ended
 )
 
-// maxLine bounds one SSE line the tap holds. A longer line is skipped, not parsed: it cannot be a
-// usage or error event, which are a few hundred bytes.
+// maxLine bounds one SSE line the tap holds. A usage or error event of the chat completions and
+// Messages formats is a few hundred bytes, so a longer line of theirs is skipped, not parsed. A
+// Responses terminal event carries the whole response (its output, the echoed instructions and tools)
+// and has no bound but the request limits: a longer data line of that format is scanned as it passes
+// for its type and response.usage (usageScan), which keeps at most maxUsageObject bytes.
 const maxLine = 1 << 20
 
 // maxUsageObject bounds the "usage" object the JSON scanner keeps.
@@ -88,8 +90,12 @@ func (c *counts) merge(f modelformat.Format, w *wireUsage) {
 			}
 		}
 	case modelformat.Responses:
+		// A Responses usage is never a delta: each is the whole object of one response, so its details
+		// replace the earlier ones, and a detail it does not carry is zero. Kept from an earlier event,
+		// a cached count larger than this input made the input negative.
 		if w.InputTokens != nil {
 			total := nonNeg(*w.InputTokens)
+			c.cacheRead = 0
 			if w.InputDetails != nil && w.InputDetails.CachedTokens != nil {
 				c.cacheRead = min(nonNeg(*w.InputDetails.CachedTokens), total)
 			}
@@ -97,6 +103,7 @@ func (c *counts) merge(f modelformat.Format, w *wireUsage) {
 		}
 		if w.OutputTokens != nil {
 			total := nonNeg(*w.OutputTokens)
+			c.reasoning, c.reasoningKnown = 0, false
 			if w.OutputDetails != nil && w.OutputDetails.ReasoningTokens != nil {
 				c.reasoning, c.reasoningKnown = min(nonNeg(*w.OutputDetails.ReasoningTokens), total), true
 			}
@@ -145,13 +152,16 @@ type sseTap struct {
 
 	line     []byte
 	overflow bool
-	event    string // the last "event:" field
+	big      *usageScan // the scan of a Responses data line longer than maxLine
+	event    string     // the last "event:" field
 	c        counts
 	done     bool // the terminator was seen: [DONE], or Messages' message_stop
 	errEvent bool // an error event was seen
 }
 
 func newSSETap(f modelformat.Format) *sseTap { return &sseTap{format: f} }
+
+var dataField = []byte("data:")
 
 func (t *sseTap) feed(p []byte) {
 	for len(p) > 0 {
@@ -167,20 +177,40 @@ func (t *sseTap) feed(p []byte) {
 }
 
 func (t *sseTap) hold(p []byte) {
+	if t.big != nil {
+		t.big.feed(p)
+		return
+	}
 	if t.overflow {
 		return
 	}
 	if len(t.line)+len(p) > maxLine {
-		t.overflow, t.line = true, t.line[:0]
+		t.overflow = true
+		// A Responses data line this long is a terminal event with a large response: its usage is read
+		// by a scan of the line as it passes, which holds the usage object only.
+		head, rest := t.line, p
+		if n := min(len(dataField)-len(head), len(rest)); n > 0 {
+			head, rest = append(head, rest[:n]...), rest[n:]
+		}
+		if v, ok := bytes.CutPrefix(head, dataField); ok && t.format == modelformat.Responses {
+			t.big = newUsageScan("response", "usage")
+			t.big.feed(v)
+			t.big.feed(rest)
+		}
+		t.line = t.line[:0]
 		return
 	}
 	t.line = append(t.line, p...)
 }
 
 func (t *sseTap) endLine() {
-	line, overflow := bytes.TrimSuffix(t.line, []byte("\r")), t.overflow
-	t.overflow = false
+	line, overflow, big := bytes.TrimSuffix(t.line, []byte("\r")), t.overflow, t.big
+	t.overflow, t.big = false, nil
 	defer func() { t.line = t.line[:0] }()
+	if big != nil {
+		t.terminal(string(big.typ), big.read())
+		return
+	}
 	if overflow {
 		return
 	}
@@ -243,19 +273,11 @@ func (t *sseTap) data(v []byte) {
 		t.errEvent = true
 	}
 	if t.format == modelformat.Responses {
-		// The usage is on the terminal event's response only. An incomplete response (its output
-		// limit or a content filter) ended as the API ends it, as a chat completion with
-		// finish_reason "length" does; a failed one is failed, with the usage it carries.
-		switch ev.Type {
-		case responseCompleted, responseIncomplete, responseFailed:
-			if ev.Response != nil {
-				t.c.merge(t.format, ev.Response.Usage)
-			}
-			t.done = true
-			if ev.Type == responseFailed {
-				t.errEvent = true
-			}
+		var u *wireUsage
+		if ev.Response != nil {
+			u = ev.Response.Usage
 		}
+		t.terminal(ev.Type, u)
 		return
 	}
 	if ev.Type == "message_stop" {
@@ -274,94 +296,173 @@ func (t *sseTap) data(v []byte) {
 	}
 }
 
+// terminal reads a Responses event of type typ whose response carries u. The usage is on the terminal
+// event's response only. An incomplete response (its output limit or a content filter) ended as the
+// API ends it, as a chat completion with finish_reason "length" does; a failed one is failed, with the
+// usage it carries.
+func (t *sseTap) terminal(typ string, u *wireUsage) {
+	switch typ {
+	case responseCompleted, responseIncomplete, responseFailed:
+		t.c.merge(t.format, u)
+		t.done = true
+		if typ == responseFailed {
+			t.errEvent = true
+		}
+	}
+}
+
 func (t *sseTap) result() (counts, bool) { return t.c, t.done && !t.errEvent }
 
-// jsonTap reads the top-level "usage" object of a JSON body.
-type jsonTap struct {
-	format modelformat.Format
+// usageScan reads a JSON value as it passes and keeps only the object at one key path (the usage) and
+// the string value of the top-level "type". It holds at most maxUsageObject bytes, whatever the size
+// of the value.
+type usageScan struct {
+	path []string // the keys from the top level to the usage object; at most maxPath
 
 	depth     int
 	inStr     bool
 	esc       bool
-	isKey     bool // the string being read is a key at depth 1
+	strKind   int // what the string being read is: strOther, strKey or strType
 	key       []byte
-	lastKey   string
-	expectKey bool
+	keys      [maxPath + 1]string // keys[d]: the last key read in the object at depth d
+	isObj     [maxPath + 1]bool   // isObj[d]: the container at depth d is an object
+	expectKey [maxPath + 1]bool   // expectKey[d]: the next string at depth d is a key
 	capturing bool
 	usage     []byte
 	tooLong   bool
-	c         counts
+	done      bool // the usage object was read whole
+	typ       []byte
 	sawStart  bool
 }
 
-func newJSONTap(f modelformat.Format) *jsonTap { return &jsonTap{format: f} }
+const (
+	maxPath = 2  // the deepest usage: response.usage of a Responses event
+	maxKey  = 64 // a longer key or type is cut; it matches none of the names read
+)
 
-func (t *jsonTap) feed(p []byte) {
+const (
+	strOther = iota
+	strKey
+	strType
+)
+
+func newUsageScan(path ...string) *usageScan { return &usageScan{path: path} }
+
+func (s *usageScan) feed(p []byte) {
 	for _, ch := range p {
-		if t.capturing {
-			if len(t.usage) < maxUsageObject {
-				t.usage = append(t.usage, ch)
+		if s.capturing {
+			if len(s.usage) < maxUsageObject {
+				s.usage = append(s.usage, ch)
 			} else {
-				t.tooLong = true
+				s.tooLong = true
 			}
 		}
-		if t.inStr {
-			switch {
-			case t.esc:
-				t.esc = false
-			case ch == '\\':
-				t.esc = true
-			case ch == '"':
-				t.inStr = false
-				if t.isKey {
-					t.lastKey, t.isKey = string(t.key), false
-				}
-			case t.isKey && len(t.key) < 64:
-				t.key = append(t.key, ch)
-			}
+		if s.inStr {
+			s.str(ch)
 			continue
 		}
 		switch ch {
 		case '"':
-			t.inStr = true
-			if t.depth == 1 && t.expectKey {
-				t.isKey, t.expectKey, t.key = true, false, t.key[:0]
+			s.inStr = true
+			switch d := s.depth; {
+			case d >= 1 && d <= maxPath && s.isObj[d] && s.expectKey[d]:
+				s.strKind, s.expectKey[d], s.key = strKey, false, s.key[:0]
+			case d == 1 && s.isObj[1] && s.keys[1] == "type" && s.typ == nil:
+				s.strKind, s.typ = strType, make([]byte, 0, 32)
+			default:
+				s.strKind = strOther
 			}
 		case '{', '[':
-			t.depth++
-			t.sawStart = true
-			switch {
-			case t.depth == 1:
-				t.expectKey = ch == '{'
-			case t.depth == 2 && ch == '{' && t.lastKey == "usage" && !t.capturing && t.usage == nil:
-				t.capturing, t.usage = true, append(make([]byte, 0, 256), '{')
+			s.depth++
+			s.sawStart = true
+			if s.depth <= maxPath {
+				s.isObj[s.depth], s.expectKey[s.depth], s.keys[s.depth] = ch == '{', ch == '{', ""
+			}
+			if ch == '{' && s.depth == len(s.path)+1 && s.onPath() && !s.capturing && s.usage == nil {
+				s.capturing, s.usage = true, append(make([]byte, 0, 256), '{')
 			}
 		case '}', ']':
-			t.depth--
-			if t.capturing && t.depth == 1 {
-				t.capturing = false
-				t.parse()
+			s.depth--
+			if s.capturing && s.depth == len(s.path) {
+				s.capturing, s.done = false, true
 			}
 		case ',':
-			if t.depth == 1 {
-				t.expectKey = true
+			if s.depth >= 1 && s.depth <= maxPath {
+				s.expectKey[s.depth] = s.isObj[s.depth]
 			}
 		}
 	}
 }
 
-func (t *jsonTap) parse() {
-	if t.tooLong {
+func (s *usageScan) str(ch byte) {
+	switch {
+	case s.esc:
+		s.esc = false
+		return
+	case ch == '\\':
+		s.esc = true
+		return
+	case ch == '"':
+		s.inStr = false
+		if s.strKind == strKey {
+			s.keys[s.depth] = string(s.key)
+		}
+		s.strKind = strOther
 		return
 	}
-	var w wireUsage
-	if json.Unmarshal(t.usage, &w) == nil {
-		t.c.merge(t.format, &w)
+	switch s.strKind {
+	case strKey:
+		if len(s.key) < maxKey {
+			s.key = append(s.key, ch)
+		}
+	case strType:
+		if len(s.typ) < maxKey {
+			s.typ = append(s.typ, ch)
+		}
 	}
 }
 
+// onPath reports whether the objects open now are those of the path.
+func (s *usageScan) onPath() bool {
+	for i, k := range s.path {
+		if !s.isObj[i+1] || s.keys[i+1] != k {
+			return false
+		}
+	}
+	return true
+}
+
+// read returns the usage object, nil when the value had none or it was too long to keep.
+func (s *usageScan) read() *wireUsage {
+	if !s.done || s.tooLong {
+		return nil
+	}
+	var w wireUsage
+	if json.Unmarshal(s.usage, &w) != nil {
+		return nil
+	}
+	return &w
+}
+
+// jsonTap reads the top-level "usage" object of a JSON body.
+type jsonTap struct {
+	format modelformat.Format
+	scan   *usageScan
+}
+
+func newJSONTap(f modelformat.Format) *jsonTap {
+	return &jsonTap{format: f, scan: newUsageScan("usage")}
+}
+
+func (t *jsonTap) feed(p []byte) { t.scan.feed(p) }
+
 // result reports a body complete when it was a whole top-level value.
-func (t *jsonTap) result() (counts, bool) { return t.c, t.sawStart && t.depth == 0 && !t.inStr }
+func (t *jsonTap) result() (counts, bool) {
+	var c counts
+	c.merge(t.format, t.scan.read())
+	s := t.scan
+	return c, s.sawStart && s.depth == 0 && !s.inStr
+}
 
 // tapBody is a response body that reports to its tap and tells finish how the response ended, once.
 type tapBody struct {
