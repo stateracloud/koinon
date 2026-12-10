@@ -439,7 +439,7 @@ func run(ctx context.Context, cfg config) error {
 		guardLoad = guard
 		gopts.Guard, gopts.Audit = guard, multiAudit{logAudit{log: log}, audit}
 		if cfg.recipientKeyDir != "" {
-			if keys, err = startKeyLoader(ctx, cfg, pool, reg, log); err != nil {
+			if keys, err = startRecipientKeys(ctx, cfg, pool, reg, log); err != nil {
 				return err
 			}
 			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted.
@@ -1029,6 +1029,17 @@ func openGuard(ctx context.Context, urlFile string, approve mcpguard.ApproveFunc
 		}
 	})
 	return ga, pgaudit.New(pool), pool, nil
+}
+
+// startRecipientKeys starts the work of the gateway's key mount: the key loader, and the first passport signing
+// key, which is sealed to the same keys (ADR 0073 P1.1).
+func startRecipientKeys(ctx context.Context, cfg config, pool *pgxpool.Pool, reg prometheus.Registerer, log *slog.Logger) (*gatewaykeys.Loader, error) {
+	keys, err := startKeyLoader(ctx, cfg, pool, reg, log)
+	if err != nil {
+		return nil, err
+	}
+	startPassportKey(ctx, pool, keys, log)
+	return keys, nil
 }
 
 // startKeyLoader builds the gateway's key loader on the guard's database login and runs it. The wrapping
