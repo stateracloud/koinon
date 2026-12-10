@@ -99,6 +99,8 @@ What the components already do (agentgateway v1.6.0, OpenCode v2.2.0, Anthropic'
    - `models.format` holds the model's wire format: `openai` (chat completions) or `anthropic`
      (Messages). The value set is open: Gemini `generateContent`, Bedrock Converse or OpenAI
      Responses would each be a new value, a gateway renderer, a harness entry and tests.
+     _(Changed: `responses` is a value from migration `00137`; see the amendment of 2026-12-10
+     below.)_
    - The harness's format is the format of the run's **effective model** (the agent's setting, then
      the version's model, then the org default; ADR 0072), looked up by name, never of the
      version's model alone. An agent set to a Messages model runs on the `koinon-anthropic` entry
@@ -114,8 +116,8 @@ What the components already do (agentgateway v1.6.0, OpenCode v2.2.0, Anthropic'
        first offered format.
      _(Changed: the table also lists the models a provider type cannot serve in any format it
      offers; see the amendment of 2026-12-09 below.)_
-     _(Changed: the `openai` type offers `openai` and `responses`; see the amendment of 2026-12-10
-     below.)_
+     _(Changed: from #1826, the `openai` type offers `openai` and `responses`; see the amendment of
+     2026-12-10 below.)_
    - An admin can override a model's format, within what its provider offers. Saving a format the
      provider does not offer is refused.
    - `models.format_overridden` records whether an admin set the format. At startup `koinon-api`
@@ -732,7 +734,7 @@ own route. Koinon does not translate between formats (decision 3).
    `openai/*` models stay on chat completions.
 4. **Family preference.** On the `openai` type, the names that start with `gpt-5.4`, `gpt-5.5` and
    `gpt-6` prefer `responses`. This includes `gpt-6-astra`, `gpt-6-luna`, `gpt-6.1-sol` and their dated
-   variants. The rows are limited to the `openai` type. The Responses API also serves the models of
+   variants. The rows apply only to the `openai` type. The Responses API also serves the models of
    these families that do not reason, so a row for the full prefix does no damage.
 5. **The order of the changes.** A format is a table row, a gateway rendering and a harness entry
    (decision 2). koinon-gateway refuses its whole state when a model has a known format without a
