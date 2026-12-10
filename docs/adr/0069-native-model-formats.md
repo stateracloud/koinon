@@ -7,7 +7,7 @@ relates: ["0041", "0045", "0048", "0056", "0058", "0068"]
 ---
 # 0069. Models speak their family's native API format
 
-- Status: Accepted. The OpenRouter live check (decision 7) passed in the rc.7 home-lab re-run on 2026-10-29 (`anthropic/claude-haiku-5.5` in the `anthropic` format, 5 requests, charged 31% of the uncached list price so cache reads were priced, no `run.uncached` events), and the OpenRouter pin rows are deleted (old issue 242): OpenRouter `anthropic/*` models default to `anthropic` like every other Claude model. Thinking: see the amendments of 2026-10-29 and 2026-10-31. OpenAI routes: amended 2026-12-09 (below).
+- Status: Accepted. The OpenRouter live check (decision 7) passed in the rc.7 home-lab re-run on 2026-10-29 (`anthropic/claude-haiku-5.5` in the `anthropic` format, 5 requests, charged 31% of the uncached list price so cache reads were priced, no `run.uncached` events), and the OpenRouter pin rows are deleted (old issue 242): OpenRouter `anthropic/*` models default to `anthropic` like every other Claude model. Thinking: see the amendments of 2026-10-29 and 2026-10-31. OpenAI routes: amended 2026-12-09 and 2026-12-10 (below).
 - Date: 2026-10-28
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 3, the rendering of a model in koinon-gateway; the cost of thinking
   and the thinking split, amendments of 2026-10-29, 2026-10-31 and 2026-11-06)
@@ -92,6 +92,8 @@ What the components already do (agentgateway v1.6.0, OpenCode v2.2.0, Anthropic'
    rollout (decision 4).
    _(Changed: the `openai` type refuses OpenAI models that call tools only on the Responses API, until
    Responses is a format; see the amendment of 2026-12-09 below.)_
+   _(Changed: OpenAI Responses is the format value `responses`, and OpenAI models from GPT-5.4 on prefer
+   it on the `openai` type; see the amendment of 2026-12-10 below.)_
 
 2. **The wire format belongs to the model, not the provider.**
    - `models.format` holds the model's wire format: `openai` (chat completions) or `anthropic`
@@ -112,6 +114,8 @@ What the components already do (agentgateway v1.6.0, OpenCode v2.2.0, Anthropic'
        first offered format.
      _(Changed: the table also lists the models a provider type cannot serve in any format it
      offers; see the amendment of 2026-12-09 below.)_
+     _(Changed: the `openai` type offers `openai` and `responses`; see the amendment of 2026-12-10
+     below.)_
    - An admin can override a model's format, within what its provider offers. Saving a format the
      provider does not offer is refused.
    - `models.format_overridden` records whether an admin set the format. At startup `koinon-api`
@@ -683,3 +687,99 @@ No route uses OpenAI's Responses API (`/v1/responses`).
 - A dated variant that OpenAI adds later is refused without a code change. A new Responses-only model
   needs a row.
 - The UI shows the message of the API as it is, so the model form needs no change.
+
+## Amendment (2026-12-10): OpenAI Responses is a format (#1767)
+
+### Context
+
+OpenAI's migration guide (read 2026-12-10) says: "Starting with GPT-5.4, Chat Completions does not
+support tool calling with `reasoning_effort` values other than `none`." Its reasoning guide says that GPT-6
+Astra and GPT-6.1 Sol do not call functions on chat completions at all. Thus every OpenAI reasoning model
+from GPT-5.4 on needs the Responses API for an agent with tools. The amendment of 2026-12-09 refuses two
+of these models on the `openai` type. The other models of these families run on chat completions without
+reasoning when they call a tool, or fail.
+
+The Responses API keeps state at OpenAI by default: `store` is true when the request does not set it, and
+OpenAI keeps the response objects for 30 days. `previous_response_id` and `conversation` use that state.
+They do not decrease the bill, because OpenAI bills every earlier input token of the chain again. A
+request with `store: false` is stateless, and the client sends the reasoning items of earlier turns again,
+encrypted. The `tools` array also accepts tools that OpenAI runs itself, for example `mcp` with a
+`server_url`, `web_search`, `code_interpreter`, `shell` and `file_search`. With these tools a request
+reaches past the sandbox, as `mcp_servers` does on the Messages API.
+
+Other gateways (Envoy AI Gateway, Portkey and LiteLLM for native providers) pass Responses through on its
+own route. Koinon does not translate between formats (decision 3).
+
+### Decision (procoduck, 2026-12-10)
+
+1. **A new format value.** `responses` is OpenAI's Responses API. It is a native pass-through on
+   `POST /v1/responses`, without translation, as the other formats are. Migration `00137` adds the value
+   to the CHECK on `models.format`.
+2. **Stateless only.** koinon-gateway keeps every Responses request stateless:
+   - It sets `store: false` on every request and replaces the value of the client. It must set the field,
+     because the API's default is `true`.
+   - It refuses a request that has `previous_response_id`, `conversation`, `background` or `prompt` (a
+     stored prompt) with 403. These fields need state at OpenAI or make OpenAI run the request
+     without the gateway.
+   - It keeps only the tools of type `function` and `custom` and removes all other tools, because OpenAI
+     runs them itself. This filter is not the filter of the `anthropic` format, which keeps untyped and
+     `custom` tools.
+   The harness sends `store: false` and asks for `include: ["reasoning.encrypted_content"]`. Thus it
+   sends the full reasoning items again on each turn and not references to stored items. A run that
+   parks and resumes has all of its state in the harness session, as on the other formats.
+3. **Offers.** The `openai` type offers `[openai, responses]`. Chat completions stays the fallback
+   default for models with no preference. `openrouter` does not offer `responses` in this change: its
+   `openai/*` models stay on chat completions.
+4. **Family preference.** On the `openai` type, the names that start with `gpt-5.4`, `gpt-5.5` and
+   `gpt-6` prefer `responses`. This includes `gpt-6-astra`, `gpt-6-luna`, `gpt-6.1-sol` and their dated
+   variants. The rows are limited to the `openai` type. The Responses API also serves the models of
+   these families that do not reason, so a row for the full prefix does no damage.
+5. **The order of the changes.** A format is a table row, a gateway rendering and a harness entry
+   (decision 2). koinon-gateway refuses its whole state when a model has a known format without a
+   rendering, and koinon-api re-derives every model that is not overridden at startup. Thus the offer
+   must not turn on before the gateway and the harness serve the format:
+   - First (#1823): the constant `modelformat.Responses`, the preference rows, the migration and this
+     amendment. `responses` has no row in the format table, so it is not known. The `openai` type offers
+     only `openai`, so `Default` does not change and an admin cannot choose `responses`.
+   - Then the gateway rendering (#1824) and the fake model server's Responses mode (#1825).
+   - Last, in one change (#1826): the row in the format table, the value in the API and the UI, the
+     offer `[openai, responses]` and the harness entry. The offer turns on with #1826. At the next
+     startup, koinon-api moves the models that match the preference and are not overridden to
+     `responses`.
+6. **The refusals of 2026-12-09 go.** #1826 removes the `unservables` rows of `gpt-6-astra` and
+   `gpt-6.1-sol`, as decision 6 of that amendment says. The `unservables` table stays for later models.
+7. **Live proof.** One run on a direct `openai` provider with `gpt-6-astra` must show: at least two tool
+   calls in one run, with the reasoning items sent again; `store: false` on every upstream request; and
+   ledger tokens and cost equal to the usage of the provider. A short probe of OpenRouter chat
+   completions with one tool call on `openai/gpt-6-astra` runs in the same session. The spend cap is
+   $5. The run happens after #1826 and closes #1767.
+
+### The OpenAI routes that Koinon serves, after #1826
+
+| Provider type | Model names | Format | The agent posts to the gateway | The gateway posts to the upstream |
+| --- | --- | --- | --- | --- |
+| `openai` | `gpt-5.4*`, `gpt-5.5*`, `gpt-6*` | `responses` by default; an admin can override to `openai` | `POST /v1/responses` | `<provider URL>/responses`, for example `https://api.openai.com/v1/responses` |
+| `openai` | other OpenAI names, for example `gpt-5` | `openai` (chat completions) by default; an admin can override to `responses` | `POST /v1/chat/completions` | `<provider URL>/chat/completions` |
+| `openrouter` | `openai/*` | `openai` (chat completions); an admin can override to `anthropic` | `POST /v1/chat/completions` | `<provider URL>/chat/completions` |
+
+Until #1826, the table of the amendment of 2026-12-09 applies.
+
+### Tests
+
+- `internal/modelformat`: the preference rows on `openai` and their names on other types, which keep
+  `openai`; until #1826, `responses` is not known, `Default` does not change and `Validate` refuses it.
+- `internal/db/migrations`: the CHECK lists the known formats and the values that are not known yet.
+  That list holds `responses` until #1826 and is then empty.
+- The gateway rendering, the usage tap, the fake model server's strict Responses mode and the harness
+  entry have their own specs in #1824, #1825 and #1826.
+
+### Consequences
+
+- An agent with tools on an OpenAI reasoning model from GPT-5.4 on works through a direct `openai`
+  provider, with its reasoning kept across tool calls.
+- OpenAI keeps no conversation state for Koinon runs. Each request sends the full context again, which
+  costs the same as a chain, because OpenAI bills the earlier tokens of a chain again.
+- The tools that OpenAI runs itself are not available. An agent gets such capabilities through Koinon's
+  MCP gateway, where egress rules apply.
+- A new OpenAI family needs a preference row to prefer `responses`. Until it has one, it gets chat
+  completions.
