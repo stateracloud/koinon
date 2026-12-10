@@ -28,7 +28,7 @@ MCP path (fake MCP server `cmd/koinon-fakemcp`):
 |---|---|
 | `direct` (no gateway) | The fake MCP server alone. A gateway's overhead is its numbers minus these. |
 | `tools/call` | N sessions each call one tool in a loop (closed loop). N is 1, 16, 64 and 256. |
-| `stream 20x500ms` | 64 calls at once, each held open for 10 s with 20 progress notifications. |
+| `stream 20x500ms` | 64 calls at once, each held open for 10 s with 20 progress notifications. Through `koinon-gateway` the spec asserts no failed call and every notification forwarded (#1744). |
 | `drain after SIGTERM` | Calls of 1 s run while the process gets SIGTERM. The gateway must serve for `--shutdown-delay`, then refuse. No call that started before the delay ends may fail, so `firstError` must come after the delay. |
 | `restart under load` (previous driver, frozen) | Calls of 1 s ran while the container was stopped (SIGTERM) and started again. `stall` (the longest time with no successful call) is the outage. |
 
@@ -198,7 +198,8 @@ Latency is for successful calls. Throughput is successful calls per second.
 
 Long streams (64 calls, 10 s, 20 progress notifications each): direct 3840 of 3840 notifications
 arrive; previous driver 3840 of 3840; `koinon-gateway` 0 of 3840. `koinon-gateway` does not forward MCP
-progress notifications yet. The calls themselves finish with no error.
+progress notifications yet. The calls themselves finish with no error. (Changed by #1744: see
+[Progress through koinon-gateway](#progress-through-koinon-gateway-2026-12-10).)
 
 Disturbance runs (32 workers, calls of 1 s):
 
@@ -230,3 +231,29 @@ The 2026-12 run (same machine, same load as the model path above) measured the M
 
 The streams still get 0 of 3840 progress notifications through `koinon-gateway`, and the drain is still
 correct (the first failed call starts at 6.0 s).
+
+## Progress through koinon-gateway (2026-12-10)
+
+Since #1744 (ADR 0097, amendment of 2026-12-10), a `tools/call` with a progress token gets an event stream with
+the progress of its upstream call. A reduced run measured the MCP specs of `koinon-gateway` only: 15 s per level,
+no direct run, no new baseline. Machine: cloud VM, Linux 6.18, 4 vCPU (Intel Xeon 2.30 GHz), 15.7 GiB, Go 1.27.4,
+Docker 29.9.3. Load average (1 min) 6.5 at the start (other work ran on the machine) and 3.7 at the end.
+
+| driver | scenario | conc. | calls | errors | calls/s | p50 | p95 | p99 |
+|---|---|--:|--:|--:|--:|--:|--:|--:|
+| koinon-gateway | stream 20x500ms | 64 | 192 | 0 | 6 | 10027.19 ms | 10044.89 ms | 10046.66 ms |
+
+The streams get 3840 of 3840 progress notifications through `koinon-gateway` (before: 0 of 3840). No call failed.
+The stream length (10 s) is the same as direct. The drain spec, whose calls now also stream, still passed: the
+first failed call started at 6.0 s.
+
+The run is reduced for one more reason: on main, the MCP specs of this suite fail every call. The suite gives the
+fake target a plain credential file, and since ADR 0097 decision 12.5 step 3 the gateway opens only credentials
+sealed to its key. The `tools/call` spec does not check errors, so it passes with all calls failed. For this run
+the target had no credential (the fake server ran with an empty `-value`), as a local change that is not
+committed. The stream spec now checks errors, so it fails until the suite seals the credential to the replica's
+key.
+
+This is a gap of the load suite: a full run of its MCP specs needs the fake MCP credential sealed first. That fix
+is part 3 of [#1828](https://github.com/stateracloud/koinon/issues/1828). Until then, the numbers above are from
+the reduced run only.
