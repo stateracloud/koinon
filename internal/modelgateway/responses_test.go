@@ -218,13 +218,13 @@ var _ = Describe("the responses format (#1824)", func() {
 	)
 
 	// A stateless request carries its items in full: a reference names an item stored at the provider.
-	DescribeTable("refuses an item reference in input with 403 and sends nothing upstream",
+	DescribeTable("refuses an input item of a type the input list does not keep with 403 and sends nothing upstream",
 		func(ctx SpecContext, input string) {
 			url, material := serve(ctx)
 			status, out := post(ctx, url, material, "/v1/responses",
 				`{"model":"gpt-6-astra","input":`+input+`}`)
 			Expect(status).To(Equal(http.StatusForbidden))
-			Expect(out).To(ContainSubstring("refused: an input item of type item_reference is not allowed"))
+			Expect(out).To(ContainSubstring("refused: an input item of this type is not allowed"))
 			Expect(upstreamCalls()).To(BeEmpty())
 			Expect(records()).To(BeEmpty())
 		},
@@ -234,7 +234,40 @@ var _ = Describe("the responses format (#1824)", func() {
 		Entry("no type and no role: the API reads it as a reference", `[{"id":"msg_0"}]`),
 		Entry("type null and no role", `[{"type":null,"id":"rs_0"}]`),
 		Entry("the type key twice, the reference first", `[{"type":"item_reference","type":"message","role":"user","content":"hi","id":"msg_0"}]`),
+		Entry("the type key twice, both kept types", `[{"type":"message","type":"message","role":"user","content":"hi"}]`),
+		Entry("a role key in other casing", `[{"id":"rs_1","Role":"user"}]`),
+		Entry("role null", `[{"id":"rs_1","role":null}]`),
+		Entry("a role that is not a string", `[{"id":"rs_1","role":1}]`),
+		Entry("a type that is not a string", `[{"type":1,"role":"user","content":"hi"}]`),
+		Entry("a message with only an ID", `[{"type":"message","id":"msg_1"}]`),
+		Entry("an item with its own tools list", `[{"type":"additional_tools","role":"developer","tools":[{"type":"function","name":"x"}]}]`),
+		Entry("a tool search output", `[{"type":"tool_search_output","tools":[]}]`),
+		Entry("a provider tool call", `[{"type":"web_search_call","id":"ws_0","status":"completed"}]`),
+		Entry("an item that is not an object", `["hi"]`),
 	)
+
+	DescribeTable("refuses a reasoning input item without its encrypted_content with 403",
+		func(ctx SpecContext, item string) {
+			url, material := serve(ctx)
+			status, out := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":[`+item+`]}`)
+			Expect(status).To(Equal(http.StatusForbidden))
+			Expect(out).To(ContainSubstring("refused: a reasoning input item needs its encrypted_content"))
+			Expect(upstreamCalls()).To(BeEmpty())
+		},
+		Entry("no encrypted_content", `{"type":"reasoning","id":"rs_0","summary":[]}`),
+		Entry("encrypted_content null", `{"type":"reasoning","id":"rs_0","summary":[],"encrypted_content":null}`),
+		Entry("encrypted_content empty", `{"type":"reasoning","id":"rs_0","summary":[],"encrypted_content":""}`),
+		Entry("encrypted_content in other casing", `{"type":"reasoning","id":"rs_0","summary":[],"Encrypted_Content":"enc"}`),
+		Entry("encrypted_content twice", `{"type":"reasoning","id":"rs_0","summary":[],"encrypted_content":"enc","encrypted_content":""}`),
+	)
+
+	It("refuses the tools field in another casing, which the tools filter would not read", func(ctx SpecContext) {
+		url, material := serve(ctx)
+		status, out := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","Tools":[{"type":"web_search"}]}`)
+		Expect(status).To(Equal(http.StatusForbidden))
+		Expect(out).To(ContainSubstring("refused: the field tools is allowed only in this casing"))
+		Expect(upstreamCalls()).To(BeEmpty())
+	})
 
 	DescribeTable("passes the input items a stateless client sends",
 		func(ctx SpecContext, input string) {
@@ -245,6 +278,7 @@ var _ = Describe("the responses format (#1824)", func() {
 		},
 		Entry("a string", `"hi"`),
 		Entry("a message without a type", `[{"role":"user","content":"hi"}]`),
+		Entry("custom tool calls and outputs", `[{"type":"custom_tool_call","call_id":"c1","name":"grep","input":"x"},{"type":"custom_tool_call_output","call_id":"c1","output":"y"}]`),
 		Entry("a full turn with reasoning and a tool call", `[
 			{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},
 			{"type":"reasoning","id":"rs_0","encrypted_content":"enc","summary":[]},
@@ -292,7 +326,8 @@ var _ = Describe("the responses format (#1824)", func() {
 		for _, f := range []modelformat.Format{modelformat.OpenAI, modelformat.Anthropic} {
 			r, err := gateway.RenderingOf(gateway.Model{Format: f})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(r.RefuseItemReferences).To(BeFalse(), "%s", f)
+			Expect(r.InputItems).To(BeNil(), "%s", f)
+			Expect(r.FullReasoning).To(BeFalse(), "%s", f)
 			Expect(r.ToolChoice).To(BeNil(), "%s", f)
 		}
 	})

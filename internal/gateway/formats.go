@@ -69,10 +69,14 @@ type Rendering struct {
 	Reject []string
 	// Tools is the keep-list of the tools body field, when Body has it.
 	Tools ToolKeep
-	// RefuseItemReferences refuses (403) a request whose input list holds an item reference: an item
-	// of type item_reference, or an item without a type and without a role, which the Responses API
-	// reads as a reference. A type is read in any casing of its key and its value.
-	RefuseItemReferences bool
+	// InputItems, when set, is the keep-list of the items of the input list: a request with another
+	// item is refused (403). The type key must be spelt "type", once, with a string value; Untyped
+	// keeps an item without a type key only when it has a string "role" (a message). The Responses
+	// API reads an item without a type and without a role as a reference to a stored item.
+	InputItems *ToolKeep
+	// FullReasoning refuses (403) a reasoning input item without a string encrypted_content: the
+	// provider looks such an item up by its ID.
+	FullReasoning bool
 	// ToolChoice, when set, is the keep-list of a tool_choice object's type: a tool_choice object of
 	// another type is refused (403). A string or null tool_choice ("auto", "none", "required") passes.
 	ToolChoice *ToolKeep
@@ -142,16 +146,21 @@ var renderings = map[modelformat.Format]Rendering{
 	// Messages. The gateway sets store to false, refuses the stateful fields and keeps only the
 	// function and custom tools, which the harness runs.
 	//
-	// A stateless request carries every input item in full, so an item reference is refused. A
-	// tool_choice may name only a tool the harness runs, as the tools list keeps only those.
+	// A stateless request carries every input item in full: the input list keeps the items of a
+	// conversation with function and custom tools (messages, the calls, their outputs and reasoning
+	// with its encrypted content) and nothing else. A tool_choice may name only a tool the harness
+	// runs, as the tools list keeps only those.
 	modelformat.Responses: {
-		Path:                 "/v1/responses",
-		Body:                 []BodyField{{Field: "store"}, {Field: "tools"}},
-		Reject:               []string{"previous_response_id", "conversation", "background", "prompt"},
-		Tools:                ToolKeep{Types: []string{"function", "custom"}, StrictType: true},
-		RefuseItemReferences: true,
-		ToolChoice:           &ToolKeep{Types: []string{"function", "custom"}},
-		OutputLimit:          []string{"max_output_tokens"},
+		Path:   "/v1/responses",
+		Body:   []BodyField{{Field: "store"}, {Field: "tools"}},
+		Reject: []string{"previous_response_id", "conversation", "background", "prompt"},
+		Tools:  ToolKeep{Types: []string{"function", "custom"}, StrictType: true},
+		InputItems: &ToolKeep{Untyped: true, Types: []string{
+			"message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "reasoning",
+		}},
+		FullReasoning: true,
+		ToolChoice:    &ToolKeep{Types: []string{"function", "custom"}},
+		OutputLimit:   []string{"max_output_tokens"},
 	},
 }
 
