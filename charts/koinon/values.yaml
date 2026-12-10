@@ -356,6 +356,13 @@ gateway:
         # host must also be in egress.allowedInternalHosts and networkPolicy.gatewayEgressTo. Empty: the
         # system roots only.
         caBundle: ""
+        # The platform probe key of the egress probe route on the main listener (issue #1787). koinon-api's
+        # connection test sends it to ask the gateway to test a code host as agents reach it. Empty: the
+        # ensure-secrets hook Job makes <fullname>-egress-probe-key, with key "token" and key "token.sha256"
+        # ("sha256:" and the hex SHA-256 of the token). A Secret you name must have both keys. koinon-api
+        # mounts only "token", and koinon-gateway only "token.sha256".
+        probeKey:
+          existingSecret: ""
       # The gateway's recipient key (ADR 0097 decision 12, issue #1151): koinon-api seals each stored MCP
       # credential to the public key, and only koinon-gateway holds the private key. The private key is
       # wrapped by a KMS key of its own, never the KEK's: the gateway identity may decrypt with it, only the

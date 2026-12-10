@@ -392,7 +392,11 @@ type CheckResult struct {
 	Step string `protobuf:"bytes,2,opt,name=step,proto3" json:"step,omitempty"`
 	Ok   bool   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
 	// What went wrong, or what was found. Never contains secrets.
-	Message       string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	Message string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	// The check did not fail, but message warns of a probable problem: for example, Koinon could not ask
+	// koinon-gateway to test the host as agents reach it. ok is true when warning is set, so a warning
+	// never makes the connection failing.
+	Warning       bool `protobuf:"varint,5,opt,name=warning,proto3" json:"warning,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -453,6 +457,13 @@ func (x *CheckResult) GetMessage() string {
 		return x.Message
 	}
 	return ""
+}
+
+func (x *CheckResult) GetWarning() bool {
+	if x != nil {
+		return x.Warning
+	}
+	return false
 }
 
 // GitHubConnection is the non-secret part of a GitHub App connection.
@@ -3289,12 +3300,13 @@ const file_koinon_connection_v1alpha1_connection_proto_rawDesc = "" +
 	"\bdocument\x18\a \x01(\v2\x17.google.protobuf.StructR\bdocument\"\x1b\n" +
 	"\x19ListConnectorTypesRequest\"p\n" +
 	"\x1aListConnectorTypesResponse\x12R\n" +
-	"\x0fconnector_types\x18\x01 \x03(\v2).koinon.connection.v1alpha1.ConnectorTypeR\x0econnectorTypes\"a\n" +
+	"\x0fconnector_types\x18\x01 \x03(\v2).koinon.connection.v1alpha1.ConnectorTypeR\x0econnectorTypes\"{\n" +
 	"\vCheckResult\x12\x14\n" +
 	"\x05check\x18\x01 \x01(\tR\x05check\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\x12\x0e\n" +
 	"\x02ok\x18\x03 \x01(\bR\x02ok\x12\x18\n" +
-	"\amessage\x18\x04 \x01(\tR\amessage\"\xe9\x01\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x12\x18\n" +
+	"\awarning\x18\x05 \x01(\bR\awarning\"\xe9\x01\n" +
 	"\x10GitHubConnection\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\x03R\x05appId\x12'\n" +
 	"\x0finstallation_id\x18\x02 \x01(\x03R\x0einstallationId\x12'\n" +

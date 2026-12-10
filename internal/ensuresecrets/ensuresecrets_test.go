@@ -18,6 +18,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/stateracloud/koinon/internal/ensuresecrets"
+	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/guestauth"
 )
 
@@ -208,6 +209,52 @@ var _ = Describe("Ensure with a bearer token", func() {
 		badPrev.Data["previous"] = []byte("\n")
 		_, err = ensuresecrets.Ensure(ctx, fake.NewClientset(badPrev), "koinon", spec, &out)
 		Expect(err).NotTo(HaveOccurred())
+	})
+})
+
+var _ = Describe("Ensure with a hashed token (issue #1787)", func() {
+	spec := []ensuresecrets.Spec{{Name: "probe", Type: corev1.SecretTypeOpaque, Kind: ensuresecrets.KindHashedToken}}
+
+	It("creates a 64-hex-character token and its hash, which koinon-gateway takes, and never logs the token", func(ctx SpecContext) {
+		var out bytes.Buffer
+		client := fake.NewClientset()
+		_, err := ensuresecrets.Ensure(ctx, client, "koinon", spec, &out)
+		Expect(err).NotTo(HaveOccurred())
+		got, err := client.CoreV1().Secrets("koinon").Get(ctx, "probe", metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		token := string(got.Data["token"])
+		Expect(token).To(MatchRegexp(`^[0-9a-f]{64}$`))
+		Expect(string(got.Data["token.sha256"])).To(Equal(gateway.HashKey(token)), "the form that the gateway compares")
+		Expect(got.Data).To(HaveLen(2))
+		Expect(out.String()).NotTo(ContainSubstring(token))
+	})
+
+	It("keeps a rotated token with its hash, and rejects a short token or a wrong hash unchanged", func(ctx SpecContext) {
+		const rotated = "koinon_test_not-a-real-token-rotated-0001"
+		kept := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "probe", Namespace: "koinon"},
+			Data:       map[string][]byte{"token": []byte(rotated + "\n"), "token.sha256": []byte(gateway.HashKey(rotated))},
+		}
+		client := fake.NewClientset(kept)
+		var out bytes.Buffer
+		_, err := ensuresecrets.Ensure(ctx, client, "koinon", spec, &out)
+		Expect(err).NotTo(HaveOccurred())
+		got, _ := client.CoreV1().Secrets("koinon").Get(ctx, "probe", metav1.GetOptions{})
+		Expect(got).To(Equal(kept))
+
+		for _, data := range []map[string][]byte{
+			{"token": []byte("short"), "token.sha256": []byte(gateway.HashKey("short"))},
+			{"token": []byte(rotated)},
+			{"token": []byte(rotated), "token.sha256": []byte(gateway.HashKey("koinon_test_not-a-real-token-other-00002"))},
+		} {
+			bad := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "probe", Namespace: "koinon"}, Data: data}
+			client := fake.NewClientset(bad)
+			_, err = ensuresecrets.Ensure(ctx, client, "koinon", spec, &out)
+			Expect(err).To(MatchError(ContainSubstring("fix or delete it")))
+			Expect(err.Error()).NotTo(ContainSubstring(rotated), "an error never quotes the token")
+			got, _ := client.CoreV1().Secrets("koinon").Get(ctx, "probe", metav1.GetOptions{})
+			Expect(got).To(Equal(bad))
+		}
 	})
 })
 

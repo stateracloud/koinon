@@ -258,6 +258,23 @@ true
 {{- end -}}
 {{- end }}
 
+{{/*
+The Secret with the platform probe key of the egress probe route of koinon-gateway (issue #1787). The
+ensure-secrets hook Job makes it: key "token", a random key, and key "token.sha256", its hash. Only koinon-api
+mounts "token"; only koinon-gateway mounts "token.sha256", so the gateway never holds the key. To rotate it, write
+a new "token" and its "token.sha256" together. Both read the file on each probe, so no restart is needed.
+*/}}
+{{- define "koinon.egressProbeKeyName" -}}
+{{- ((.Values.gateway.mcp.koinon.egress).probeKey).existingSecret | default (include "koinon.componentName" (list . "egress-probe-key")) }}
+{{- end }}
+
+{{- define "koinon.egressProbeKeyDir" -}}/etc/koinon/egress-probe{{- end }}
+
+{{/* The egress probe route on the main listener of koinon-gateway, as koinon-api calls it. */}}
+{{- define "koinon.egressProbeURL" -}}
+{{- printf "http://%s:%d/internal/egress-probe" (include "koinon.mcpGatewayHost" .) (int .Values.gateway.mcp.koinon.port) -}}
+{{- end }}
+
 {{/* The base URL of the egress listener, as sandboxes and koinon-agentd name it. */}}
 {{- define "koinon.egressURL" -}}
 {{- printf "http://%s:%d" (include "koinon.mcpGatewayHost" .) (int .Values.gateway.mcp.koinon.egress.port) -}}
@@ -461,6 +478,14 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 # The provider echo check (rc.6) sends one request through the gateway's model listener.
 - name: KOINON_GATEWAY_URL
   value: {{ include "koinon.modelGatewayURL" . | quote }}
+{{- if include "koinon.egressListener" . }}
+# The connection test asks koinon-gateway to test the code host as agents reach it (issue #1787). The route
+# takes the platform probe key; the gateway holds only its hash.
+- name: KOINON_GATEWAY_EGRESS_PROBE_URL
+  value: {{ include "koinon.egressProbeURL" . | quote }}
+- name: KOINON_GATEWAY_EGRESS_PROBE_KEY_FILE
+  value: {{ printf "%s/token" (include "koinon.egressProbeKeyDir" .) | quote }}
+{{- end }}
 # Every request to the internal OTLP listener needs a bearer token. The gateway paths (State service, usage, approvals,
 # environment routes) take the projected ServiceAccount token of a gateway pod: TokenReview checks it for this audience,
 # the token must be bound to the pod, and only the gateway ServiceAccounts pass (issue 1623). /v1/traces takes the token
@@ -528,6 +553,11 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 
 {{- define "koinon.apiSecretVolumeMounts" -}}
 {{ include "koinon.otlpTracesTokenVolumeMount" . }}
+{{- if include "koinon.egressListener" . }}
+- name: egress-probe-key
+  mountPath: {{ include "koinon.egressProbeKeyDir" . }}
+  readOnly: true
+{{- end }}
 {{- if .Values.bootstrapAdmin.enabled }}
 - name: bootstrap-admin
   mountPath: /etc/koinon/bootstrap-admin
@@ -542,6 +572,16 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 
 {{- define "koinon.apiSecretVolumes" -}}
 {{ include "koinon.otlpTracesTokenVolume" . }}
+{{- if include "koinon.egressListener" . }}
+# The platform probe key only, never its hash file (issue #1787).
+- name: egress-probe-key
+  secret:
+    secretName: {{ include "koinon.egressProbeKeyName" . }}
+    defaultMode: 0440
+    items:
+      - key: token
+        path: token
+{{- end }}
 {{- if .Values.bootstrapAdmin.enabled }}
 - name: bootstrap-admin
   secret:
@@ -962,6 +1002,9 @@ koinon.ensureSecrets. Roles and the bootstrap admin that come from an existing S
 {{- end -}}
 {{- if and .Values.execution.substrate.guestKey.next.enabled (not .Values.execution.substrate.guestKey.next.existingSecret) -}}
 {{- $specs = append $specs (dict "name" (include "koinon.substrateGuestNextKeyName" .) "type" "Opaque" "kind" "ed25519-key" "labels" (fromYaml (include "koinon.generatedLabels" (list . "reconciler")))) -}}
+{{- end -}}
+{{- if and (include "koinon.egressListener" .) (not ((.Values.gateway.mcp.koinon.egress).probeKey).existingSecret) -}}
+{{- $specs = append $specs (dict "name" (include "koinon.egressProbeKeyName" .) "type" "Opaque" "kind" "hashed-token" "labels" (fromYaml (include "koinon.generatedLabels" (list . "mcp-gateway")))) -}}
 {{- end -}}
 {{- if not .Values.installMark.existingSecret -}}
 {{- $specs = append $specs (dict "name" (include "koinon.installMarkName" .) "type" "Opaque" "kind" "bearer-token" "labels" (fromYaml (include "koinon.generatedLabels" (list . "reconciler")))) -}}

@@ -126,10 +126,11 @@ var _ = Describe("ConnectionService", func() {
 		Expect(conn.GetGithub().GetAppId()).To(Equal(gh.AppID))
 		Expect(conn.GetGithub().GetKeyFingerprint()).To(HavePrefix("SHA256:"))
 		Expect(conn.GetStatus()).To(Equal(connectionv1alpha1.ConnectionStatus_CONNECTION_STATUS_OK))
-		Expect(res.GetResults()).To(HaveLen(3))
+		Expect(res.GetResults()).To(HaveLen(4), "the provider's checks, then the gateway check")
 		for _, r := range res.GetResults() {
 			Expect(r.GetOk()).To(BeTrue(), "%s: %s", r.GetCheck(), r.GetMessage())
 		}
+		Expect(res.GetResults()[3]).To(SatisfyAll(HaveField("Check", "gateway"), HaveField("Warning", true)), "this koinon-api has no probe URL")
 
 		By("the row holds the key as an envelope that opens only with the keyring, and no Kubernetes Secret is made")
 		secrets, err := kube.CoreV1().Secrets("koinon").List(ctx, metav1.ListOptions{})
@@ -286,6 +287,7 @@ var _ = Describe("ConnectionService", func() {
 			SatisfyAll(HaveField("Check", "github.installation"), HaveField("Step", "install-app"), HaveField("Ok", false),
 				HaveField("Message", ContainSubstring("remove the workflows permission"))),
 			SatisfyAll(HaveField("Check", "github.token"), HaveField("Ok", false), HaveField("Message", ContainSubstring("skipped"))),
+			HaveField("Check", "gateway"),
 		))
 		Expect(count(ctx, e, `SELECT count(*) FROM connections WHERE status = 'failing'`)).To(Equal(1))
 	})
@@ -710,7 +712,7 @@ var _ = Describe("ConnectionService", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.GetConnection().GetCredentialLostAt()).To(BeNil())
 			Expect(res.GetConnection().GetStatus()).To(Equal(connectionv1alpha1.ConnectionStatus_CONNECTION_STATUS_OK))
-			Expect(res.GetResults()).To(HaveLen(3))
+			Expect(res.GetResults()).To(HaveLen(4), "the provider's checks, then the gateway check")
 			for _, r := range res.GetResults() {
 				Expect(r.GetOk()).To(BeTrue(), "%s: %s", r.GetCheck(), r.GetMessage())
 			}
@@ -880,7 +882,7 @@ var _ = Describe("ConnectionService for Gitea", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.GetConnection().GetConnector()).To(Equal("gitea"))
 		Expect(res.GetConnection().GetStatus()).To(Equal(connectionv1alpha1.ConnectionStatus_CONNECTION_STATUS_OK))
-		Expect(res.GetResults()).To(HaveLen(4))
+		Expect(res.GetResults()).To(HaveLen(5), "the provider's checks, then the gateway check")
 		for _, r := range res.GetResults() {
 			Expect(r.GetOk()).To(BeTrue(), "%s: %s", r.GetCheck(), r.GetMessage())
 		}

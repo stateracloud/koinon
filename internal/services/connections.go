@@ -127,7 +127,7 @@ func (s *Server) connectionProto(c store.Connection) *connectionv1alpha1.Connect
 func checksProto(rs []connections.CheckResult) []*connectionv1alpha1.CheckResult {
 	out := make([]*connectionv1alpha1.CheckResult, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, &connectionv1alpha1.CheckResult{Check: r.Check, Step: r.Step, Ok: r.OK, Message: r.Message})
+		out = append(out, &connectionv1alpha1.CheckResult{Check: r.Check, Step: r.Step, Ok: r.OK, Message: r.Message, Warning: r.Warning})
 	}
 	return out
 }
@@ -912,6 +912,10 @@ func (s *Server) testConnection(ctx context.Context, row store.Connection, actor
 		results = []connections.CheckResult{res}
 	} else {
 		results = p.Checks(ctx, conn, t)
+		// After the provider's checks: the code host as agents reach it, through koinon-gateway (issue #1787).
+		if r, ok := s.gatewayCheck(ctx, p, t, row); ok {
+			results = append(results, r)
+		}
 	}
 	status := store.ConnectionStatusOk
 	for _, r := range results {

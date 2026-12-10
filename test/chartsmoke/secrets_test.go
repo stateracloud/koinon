@@ -24,6 +24,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
+
+	"github.com/stateracloud/koinon/internal/ensuresecrets"
 )
 
 // dbSecretPassword is obviously fake, like every secret in the tests.
@@ -192,7 +194,12 @@ func provisionOperatorSecrets(ctx context.Context, cl *cluster, r *rendered) []s
 				if k == "token" {
 					// A bearer token differs per Secret: koinon-api refuses the same token for
 					// /v1/logs and /v1/traces (issue 55).
-					v = "koinon_test_not-a-real-" + s.SecretName + "-token-0123456789"
+					v = operatorToken(s.SecretName)
+				}
+				if k == ensuresecrets.TokenHashKey {
+					// The hash of the token of the same Secret: koinon-gateway mounts only the hash of the
+					// egress probe key, and koinon-api only the key (issue #1787).
+					v = ensuresecrets.TokenHash(operatorToken(s.SecretName))
 				}
 				want(s.SecretName, k, v)
 			}
@@ -224,6 +231,11 @@ func provisionOperatorSecrets(ctx context.Context, cl *cluster, r *rendered) []s
 	}
 	sort.Strings(names)
 	return names
+}
+
+// operatorToken is the obviously fake "token" of an operator Secret: one value per Secret.
+func operatorToken(secret string) string {
+	return "koinon_test_not-a-real-" + secret + "-token-0123456789"
 }
 
 func secretRef(e corev1.EnvVar) *corev1.SecretKeySelector {

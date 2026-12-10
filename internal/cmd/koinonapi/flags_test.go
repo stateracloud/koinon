@@ -78,6 +78,11 @@ var _ = Describe("koinon-api's startup", func() {
 		Expect(start(env, "migrate")).To(MatchError(ContainSubstring("koinon-api migrate reads no environment variable KOINON_DEFAULT_ORG_GROUP_MAPPINGS")))
 		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_OIDC_PLATFORM_ADMIN_GROUPS": "ops"})).
 			To(MatchError(ContainSubstring("--oidc-platform-admin-groups needs --oidc-issuer-url")))
+		By("the egress probe URL of koinon-gateway and its key file go together (issue #1787)")
+		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_GATEWAY_EGRESS_PROBE_URL": "http://gw:8080/internal/egress-probe"})).
+			To(MatchError(ContainSubstring("--gateway-egress-probe-url and --gateway-egress-probe-key-file go together")))
+		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_GATEWAY_EGRESS_PROBE_KEY_FILE": "/probe/token"})).
+			To(MatchError(ContainSubstring("--gateway-egress-probe-url and --gateway-egress-probe-key-file go together")))
 	})
 
 	It("names the variable whose value does not parse", func() {

@@ -225,6 +225,9 @@ type CheckResult struct {
 	Step    string `json:"step"`
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
+	// Warning says that the check did not fail but Message warns of a probable problem. OK is true when
+	// Warning is set, so a warning never makes the connection failing.
+	Warning bool `json:"warning,omitempty"`
 }
 
 // Description is the non-secret part of a connection's stored config, for the connection page.

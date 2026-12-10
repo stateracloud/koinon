@@ -254,6 +254,12 @@ const localAddress = "a loopback, link-local, private, shared or metadata addres
 
 func deniedAddr(a netip.Addr) bool { return deniedReason(a) != "" }
 
+// InternalAddrClass names the class of a when the policy denies it unless the platform allows it (the
+// ranges of DialError.Internal), as the policy's own messages name it, for example "a loopback,
+// link-local, private, shared or metadata address". It is "" for an address that the policy allows. The
+// class never holds the address.
+func InternalAddrClass(a netip.Addr) string { return deniedReason(a) }
+
 // deniedReason returns what a denied address is, and "" for an address the policy allows. The older
 // rules come first, so they keep their message; the registry table then refuses the rest.
 func deniedReason(a netip.Addr) string {

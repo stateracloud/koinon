@@ -76,6 +76,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/credentialroute"
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
+	"github.com/stateracloud/koinon/internal/gateway/proberoute"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
@@ -223,8 +224,13 @@ type config struct {
 	// URL the agent uses (koinon-agentd's KOINON_AGENT_MCP_URL). Empty: the check uses gatewayMCPURL.
 	gatewayMCPCheckURL string
 	// gatewayURL is koinon-gateway's model listener, for the provider echo check.
-	gatewayURL         string
-	egressAllowedHosts string
+	gatewayURL string
+	// gatewayEgressProbeURL and gatewayEgressProbeKeyFile are the egress probe route of koinon-gateway and the
+	// platform key it takes (issue #1787): the connection test asks the gateway to test the code host as
+	// agents reach it. Empty: the test says that it could not test that path.
+	gatewayEgressProbeURL     string
+	gatewayEgressProbeKeyFile string
+	egressAllowedHosts        string
 	// agentEnvAllowed, agentEnvBlocked and agentEnvUnrestricted are the platform ceiling of the agent
 	// environment requests (ADR 0129 decision 5).
 	agentEnvAllowed, agentEnvBlocked string
@@ -357,6 +363,11 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.gatewayURL, "gateway-url", "", "koinon-gateway's model listener as koinon-api reaches it (for example http://koinon-gateway.koinon.svc:8080), for the provider echo check; empty disables the check")
 	fs.StringVar(&c.gatewayMCPURL, "gateway-mcp-url", "", "the MCP endpoint of koinon-gateway, for the calls humans approved on remote MCP servers; empty disables them")
 	fs.StringVar(&c.gatewayMCPCheckURL, "gateway-mcp-check-url", "", "the MCP endpoint agents use, for the live check of an agent's MCP tools; empty: --gateway-mcp-url")
+	fs.StringVar(&c.gatewayEgressProbeURL, "gateway-egress-probe-url", "",
+		"the egress probe route of koinon-gateway's main listener (for example http://koinon-mcp-gateway.koinon.svc.cluster.local:8080"+proberoute.Path+
+			"): the connection test asks it to test the code host as agents reach it; needs --gateway-egress-probe-key-file; empty: the test gives a warning that it could not test that path")
+	fs.StringVar(&c.gatewayEgressProbeKeyFile, "gateway-egress-probe-key-file", "",
+		"file with the platform key of the egress probe route; the gateway holds only its hash. Read at start and on each probe")
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
 		"comma-separated hosts (optionally host:port) that providers and MCP servers may name although they are internal "+
 			"(loopback, link-local, metadata and Koinon's own namespace are denied otherwise); platform-level")
@@ -753,6 +764,15 @@ func serve(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
+	// The egress probe route of koinon-gateway (issue #1787). A missing or bad key file stops the start.
+	var gatewayProbe services.GatewayProber
+	if cfg.gatewayEgressProbeURL != "" {
+		probe, err := proberoute.NewClient(proberoute.ClientConfig{URL: cfg.gatewayEgressProbeURL, KeyFile: cfg.gatewayEgressProbeKeyFile})
+		if err != nil {
+			return fmt.Errorf("--gateway-egress-probe-url: %w", err)
+		}
+		gatewayProbe = probe
+	}
 	asm, err := apiassembly.Assemble(ctx, apiassembly.Outside{
 		Pool: pool, Kube: kube, Keyring: keyring, Binding: binding, BindingOwner: bindingOwner, Ready: gate.ReadyHandler(),
 	}, apiassembly.Settings{
@@ -763,6 +783,7 @@ func serve(ctx context.Context, cfg config) error {
 		GuardByteCap: cfg.guardByteCap, PublicURL: cfg.publicURL, OIDCIssuer: cfg.oidcIssuer, OIDCRedirectURL: cfg.oidcRedirectURL,
 		AcceptImporterDeletions: cfg.restoreAcceptImporterDeletions,
 		MCPRecipient:            gatewayKeys,
+		GatewayProbe:            gatewayProbe,
 	}, apiassembly.Prebuilt{
 		Auth: authSvc, Hub: hub, Metrics: apiMetrics, Notifier: notifier, DirectMessages: directMessages, RunNow: runNow,
 	})

@@ -8,7 +8,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (three amendments, below)
+- Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (five amendments, below)
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
@@ -596,6 +596,10 @@ Prior art: SPIFFE JWT-SVIDs (a short-lived identity, not a credential), git's
 _(Changed: `--egress-ca-file` holds the platform-wide roots. A forge route also carries the CA bundle of its
 connection, and the gateway verifies the route with both; see the
 [amendment of 2026-12-09 (#1786)](#amendment-2026-12-09-the-ca-bundle-of-a-connection-on-the-egress-routes-1786) below.)_
+
+_(Changed: koinon-gateway also tests the upstream leg of a code host for the connection test of koinon-api, on
+its main listener, with the platform probe key; see the
+[amendment of 2026-12-09 (#1787)](#amendment-2026-12-09-the-connection-test-on-the-egress-upstream-leg-1787) below.)_
 
 **The fallback.** agentgateway stays selectable for v0.2 only, for an install that hits a Koinon
 gateway bug. It is the v0.1 setup (agentgateway on both paths), so MCP sign-in and the passport need
@@ -1795,6 +1799,75 @@ the OpenShell driver only (ADR 0062, amendment of 2026-12-09).
 What differs: in Envoy, Istio and the MCP gateway the bundle replaces the system roots. Here it adds to them, as
 koinon-api does with the same bundle (`codehost.CertPool`), so a forge behind a public CA keeps working when a
 bundle is set.
+
+## Amendment 2026-12-09: the connection test on the egress upstream leg (#1787)
+
+#1787, a slice of #1589. It changes the #1086 part C2 record of the egress listener, in [Decision](#decision)
+(the marker there points here). It uses the reasons of the amendment of 2026-12-09 (#1785) and the CA bundle of
+the amendment of 2026-12-09 (#1786).
+
+**The problem.** The connection test ran only from koinon-api. The network of koinon-api can differ from the
+network of the gateway pod: the gateway has its own NetworkPolicy (`networkPolicy.gatewayEgressTo`) and its own
+URL policy (`egress.allowedInternalHosts`). So a test could pass while git failed for every agent.
+
+**The decision.**
+
+- `egress.Gateway.Probe` tests one code host on the upstream leg of the egress routes, as an agent reaches it. It
+  uses the transport of an exact route, the same dialer, the same URL policy and the same roots, plus the CA
+  bundle of the connection. It sends one `GET /` to the host, with no credential and no guest header. It does
+  not follow a redirect. It reads the status line only and never reads the body. The probe takes at most 20 s.
+- The probe takes an exact host only. A host pattern, an IP literal, or a host with a port, a path or userinfo
+  is refused (400 `bad_request`). A held or a draining gateway refuses the probe (503 `held` or `draining`), as it refuses an
+  agent's request.
+- The probe returns a fixed reason: `reached` with the HTTP status of the host, or one reason of the amendment of
+  2026-12-09 (#1785), or `ca_bundle_unavailable`. It also returns whether the dialer refused or could not reach
+  an internal address. The probe returns no host text, no header and no body of the upstream.
+- koinon-gateway serves the probe as `POST /internal/egress-probe` on its main listener, only with the egress
+  listener. The egress port keeps one caller, atenet-egress (ADR 0120 item 8). The body is JSON (`host`, `port`
+  and `caBundle`), at most 260 KiB. The answer is JSON (`reason`, `status` and `internal`).
+- The route takes the platform probe key, as `Authorization: Bearer`. The ensure-secrets hook Job makes the key
+  (a `hashed-token` Secret): key `token`, and key `token.sha256`, its hash. koinon-api mounts only `token`.
+  koinon-gateway mounts only `token.sha256`, so the gateway never holds the key. The gateway compares the hash of
+  the presented key in constant time, before it reads the body. The key has no org scope: koinon-api logs the
+  org and the connection of each probe.
+- The NetworkPolicy does not change. The main listener admits Koinon's own pods, koinon-api among them, and, on
+  Substrate, atenet-egress, which sends the agents' MCP calls. The probe key is the fence between them: a request
+  from atenet-egress carries an actor JWT, never the probe key, so the route answers it 401. The route checks the
+  key before the method and before the body, so a caller without the key learns nothing.
+- koinon-api adds a `gateway` check after the provider's checks (`--gateway-egress-probe-url` and
+  `--gateway-egress-probe-key-file`). A failure on the gateway path fails the check, so the connection is
+  `failing`, as git fails for an agent. Each failure names what to change: a URL policy refusal names
+  `egress.allowedInternalHosts`; a connect timeout to an internal address names `networkPolicy.gatewayEgressTo`
+  as the likely cause; a refused connection to an internal address says that the host refused it and also names
+  `networkPolicy.gatewayEgressTo`; a TLS failure names the CA bundle of the connection.
+- When koinon-api has a probe URL, a connection whose base URL names an IP address fails the `gateway` check,
+  and koinon-api does not ask the gateway. The egress routes of agents take a host name only, so git fails for
+  every agent of that connection that goes through the gateway. The message says to set a host name. Without a
+  probe URL the install may have no gateway path, so the check gives the warning below.
+- A gateway that does not run the probe (no probe URL, no answer, or a 5xx answer) gives a warning, not a
+  failure. When the host resolves, from koinon-api, to an internal address, the warning names both settings. It
+  names the class of the address, as the URL policy does, never the address.
+  `CheckResult` gets an add-only `warning` field. A warning check has `ok` set, so a warning never makes a
+  connection failing.
+
+**What stays.** The agent's egress path, its routes and its reasons do not change. A probe never sends a
+credential: the provider's checks still test the credential and the repositories.
+
+**Prior art.** The test runs in the component that does the real transfer:
+
+- Argo CD: the API server does not test a repository itself. It calls `TestRepository` of the repo-server, which
+  also fetches for real, with the proxy of the repository
+  ([`repository.go`](https://github.com/argoproj/argo-cd/blob/09e82c707728c46aa87191713a6051a0c44ec7b9/server/repository/repository.go#L779-L786)).
+- Flux: the source-controller, which fetches, also reports the result (`Ready=False`)
+  ([`gitrepositories.md`](https://github.com/fluxcd/source-controller/blob/bfa6875df592772c9033d73d2233cd807ad11e47/docs/spec/v1/gitrepositories.md#L160-L205)).
+- Istio: the egress gateway task checks the route with one real request through the egress gateway. A
+  NetworkPolicy that blocks the path shows as a connect timeout
+  ([egress gateway task](https://github.com/istio/istio.io/blob/449d05a7ba4f933ada6ba2a90a4dae78268adc07/content/en/docs/tasks/traffic-management/egress/egress-gateway/index.md#L845-L870)).
+
+What differs: in Koinon the gateway holds the credential and koinon-api must never get it. So the gateway sends no
+credential on the probe and returns a fixed reason only. The Kubernetes documentation does not say whether a
+NetworkPolicy drops or refuses a packet, so the check says "likely" for a timeout and names the setting for a
+refusal too.
 
 ## Links
 

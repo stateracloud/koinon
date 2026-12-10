@@ -11,7 +11,7 @@ import { ConnectionMcpHosts } from '@/components/connection-mcp-hosts'
 import { ConnectionSecretForm } from '@/components/connection-secret-form'
 import { LinkGitHubLoginButton } from '@/components/github-links'
 import { InstallationRepos } from '@/components/installation-repos'
-import { SetupGuideSteps } from '@/components/setup-guide'
+import { CheckResultItem, SetupGuideSteps } from '@/components/setup-guide'
 import { OutwardSwitch } from '@/components/outward-switch'
 import { OutwardTargetKind } from '@/gen/koinon/outward/v1alpha1/outward_pb'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { TokenAge } from '@/components/token-age'
 import { BoundAgentsSchema, ConnectionService, ConnectionStatus, type SetConnectionSecretResponse } from '@/gen/koinon/connection/v1alpha1/connection_pb'
 import { describeError } from '@/lib/api-error'
+import { checksStatus } from '@/lib/check-result'
 import { isApprover } from '@/lib/approvals'
 import { setSecretRequest } from '@/lib/connection-secret'
 import { codeHostInfo, setupGuide } from '@/lib/connector'
@@ -203,7 +204,7 @@ export function ConnectionPage() {
       )}
       {setSecret.data && !test.data && (
         <p role="status" className="text-sm">
-          {setSecret.data.results.every((r) => r.ok) ? 'Stored. All checks passed.' : 'Stored, but some checks failed; see the steps below.'}
+          {setSecret.data.results.every((r) => r.ok) ? checksStatus(setSecret.data.results, 'Stored. ') : 'Stored, but some checks failed; see the steps below.'}
         </p>
       )}
       {test.error && (
@@ -213,15 +214,13 @@ export function ConnectionPage() {
       )}
       {test.isSuccess && (
         <p role="status" className="text-sm">
-          {test.data.results.every((r) => r.ok) ? 'All checks passed.' : 'Some checks failed; see the steps below.'}
+          {checksStatus(test.data.results)}
         </p>
       )}
       {loose.length > 0 && (
-        <ul className="grid gap-1 text-sm">
+        <ul className="grid gap-1 text-sm" aria-label="Other checks">
           {loose.map((r) => (
-            <li key={r.check}>
-              {r.ok ? 'Passed' : 'Failed'}: {r.message} ({r.check})
-            </li>
+            <CheckResultItem key={r.check} result={r} />
           ))}
         </ul>
       )}
