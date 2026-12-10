@@ -11,6 +11,57 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimMCPSignInFlow = `-- name: ClaimMCPSignInFlow :one
+UPDATE mcp_sign_in_flows SET claimed_at = now()
+WHERE org_id = $1 AND state = $2 AND started_by = $3 AND claimed_at IS NULL
+RETURNING org_id, id, state, started_by, mcp_server_id, issuer, resource, redirect_uri, scopes, code_verifier,
+          iss_required, expires_at
+`
+
+type ClaimMCPSignInFlowParams struct {
+	OrgID     pgtype.UUID
+	State     string
+	StartedBy pgtype.UUID
+}
+
+type ClaimMCPSignInFlowRow struct {
+	OrgID        pgtype.UUID
+	ID           pgtype.UUID
+	State        string
+	StartedBy    pgtype.UUID
+	McpServerID  pgtype.UUID
+	Issuer       string
+	Resource     string
+	RedirectUri  string
+	Scopes       []string
+	CodeVerifier []byte
+	IssRequired  bool
+	ExpiresAt    pgtype.Timestamptz
+}
+
+// ClaimMCPSignInFlow claims the unclaimed flow of a state for the person who started it, in one statement: of
+// two callbacks with the same state, one gets the row and the other gets no row. So a code goes to the token
+// endpoint at most once.
+func (q *Queries) ClaimMCPSignInFlow(ctx context.Context, arg ClaimMCPSignInFlowParams) (ClaimMCPSignInFlowRow, error) {
+	row := q.db.QueryRow(ctx, claimMCPSignInFlow, arg.OrgID, arg.State, arg.StartedBy)
+	var i ClaimMCPSignInFlowRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.State,
+		&i.StartedBy,
+		&i.McpServerID,
+		&i.Issuer,
+		&i.Resource,
+		&i.RedirectUri,
+		&i.Scopes,
+		&i.CodeVerifier,
+		&i.IssRequired,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const createAdminMCPOAuthClient = `-- name: CreateAdminMCPOAuthClient :one
 
 INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret,
@@ -80,6 +131,59 @@ func (q *Queries) CreateAdminMCPOAuthClient(ctx context.Context, arg CreateAdmin
 	return i, err
 }
 
+const createMCPSignInFlow = `-- name: CreateMCPSignInFlow :exec
+
+INSERT INTO mcp_sign_in_flows (org_id, id, state, started_by, owner_kind, owner_id, mcp_server_id, issuer, resource,
+                               redirect_uri, scopes, code_verifier, iss_required, expires_at)
+VALUES ($1, $2, $3, $4, 'org', $1, $5, $6, $7, $8, $9,
+        $10, $11, $12)
+`
+
+type CreateMCPSignInFlowParams struct {
+	OrgID        pgtype.UUID
+	ID           pgtype.UUID
+	State        string
+	StartedBy    pgtype.UUID
+	McpServerID  pgtype.UUID
+	Issuer       string
+	Resource     string
+	RedirectUri  string
+	Scopes       []string
+	CodeVerifier []byte
+	IssRequired  bool
+	ExpiresAt    pgtype.Timestamptz
+}
+
+// The sign-in flow (issue #1799, slice 3b of #237). koinon-api writes the pending flow and checks the callback; it
+// reads a sign-in by the columns of migrations.AppSignInColumns only, never a token envelope.
+func (q *Queries) CreateMCPSignInFlow(ctx context.Context, arg CreateMCPSignInFlowParams) error {
+	_, err := q.db.Exec(ctx, createMCPSignInFlow,
+		arg.OrgID,
+		arg.ID,
+		arg.State,
+		arg.StartedBy,
+		arg.McpServerID,
+		arg.Issuer,
+		arg.Resource,
+		arg.RedirectUri,
+		arg.Scopes,
+		arg.CodeVerifier,
+		arg.IssRequired,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const deleteExpiredMCPSignInFlows = `-- name: DeleteExpiredMCPSignInFlows :exec
+DELETE FROM mcp_sign_in_flows
+WHERE org_id = $1 AND expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredMCPSignInFlows(ctx context.Context, orgID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteExpiredMCPSignInFlows, orgID)
+	return err
+}
+
 const deleteMCPOAuthClient = `-- name: DeleteMCPOAuthClient :one
 DELETE FROM mcp_oauth_clients
 WHERE org_id = $1 AND id = $2
@@ -123,6 +227,21 @@ func (q *Queries) DeleteMCPOAuthClient(ctx context.Context, arg DeleteMCPOAuthCl
 	return i, err
 }
 
+const deleteMCPSignInFlow = `-- name: DeleteMCPSignInFlow :exec
+DELETE FROM mcp_sign_in_flows
+WHERE org_id = $1 AND id = $2
+`
+
+type DeleteMCPSignInFlowParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) DeleteMCPSignInFlow(ctx context.Context, arg DeleteMCPSignInFlowParams) error {
+	_, err := q.db.Exec(ctx, deleteMCPSignInFlow, arg.OrgID, arg.ID)
+	return err
+}
+
 const getMCPOAuthClientByIssuer = `-- name: GetMCPOAuthClientByIssuer :one
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
        created_at, updated_at
@@ -162,6 +281,42 @@ func (q *Queries) GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuth
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getMCPOAuthClientForGateway = `-- name: GetMCPOAuthClientForGateway :one
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret
+FROM mcp_oauth_clients
+WHERE org_id = $1 AND issuer = $2
+`
+
+type GetMCPOAuthClientForGatewayParams struct {
+	OrgID  pgtype.UUID
+	Issuer string
+}
+
+type GetMCPOAuthClientForGatewayRow struct {
+	OrgID                   pgtype.UUID
+	ID                      pgtype.UUID
+	Issuer                  string
+	Source                  string
+	ClientID                string
+	TokenEndpointAuthMethod string
+	ClientSecret            []byte
+}
+
+func (q *Queries) GetMCPOAuthClientForGateway(ctx context.Context, arg GetMCPOAuthClientForGatewayParams) (GetMCPOAuthClientForGatewayRow, error) {
+	row := q.db.QueryRow(ctx, getMCPOAuthClientForGateway, arg.OrgID, arg.Issuer)
+	var i GetMCPOAuthClientForGatewayRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.Issuer,
+		&i.Source,
+		&i.ClientID,
+		&i.TokenEndpointAuthMethod,
+		&i.ClientSecret,
 	)
 	return i, err
 }
@@ -211,6 +366,63 @@ func (q *Queries) GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAut
 	return i, err
 }
 
+const getMCPSignInFlowForGateway = `-- name: GetMCPSignInFlowForGateway :one
+
+SELECT org_id, id, mcp_server_id, issuer, resource, redirect_uri, scopes, expires_at
+FROM mcp_sign_in_flows
+WHERE id = $1
+`
+
+type GetMCPSignInFlowForGatewayRow struct {
+	OrgID       pgtype.UUID
+	ID          pgtype.UUID
+	McpServerID pgtype.UUID
+	Issuer      string
+	Resource    string
+	RedirectUri string
+	Scopes      []string
+	ExpiresAt   pgtype.Timestamptz
+}
+
+// The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
+// of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
+// through the store functions.
+// The gateway names a flow by its ID alone (A6.2): the ID is unique across orgs, and the store function checks the
+// org, the server, the issuer and the resource again.
+func (q *Queries) GetMCPSignInFlowForGateway(ctx context.Context, id pgtype.UUID) (GetMCPSignInFlowForGatewayRow, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInFlowForGateway, id)
+	var i GetMCPSignInFlowForGatewayRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.McpServerID,
+		&i.Issuer,
+		&i.Resource,
+		&i.RedirectUri,
+		&i.Scopes,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const getMCPSignInIDOfServer = `-- name: GetMCPSignInIDOfServer :one
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND mcp_server_id = $2 AND owner_kind = 'org' AND owner_id = $1
+`
+
+type GetMCPSignInIDOfServerParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+}
+
+func (q *Queries) GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInIDOfServer, arg.OrgID, arg.McpServerID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const listMCPOAuthClients = `-- name: ListMCPOAuthClients :many
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
        created_at, updated_at
@@ -252,6 +464,62 @@ func (q *Queries) ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMCPSignIns = `-- name: ListMCPSignIns :many
+SELECT s.id, s.mcp_server_id, s.issuer, s.signed_in_by, s.signed_in_at, s.expires_at, s.scopes, s.status,
+       s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email
+FROM mcp_sign_ins s
+LEFT JOIN users u ON u.id = s.signed_in_by
+WHERE s.org_id = $1
+ORDER BY s.signed_in_at DESC
+`
+
+type ListMCPSignInsRow struct {
+	ID              pgtype.UUID
+	McpServerID     pgtype.UUID
+	Issuer          string
+	SignedInBy      pgtype.UUID
+	SignedInAt      pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+	Scopes          []string
+	Status          string
+	HasRefreshToken pgtype.Bool
+	SignerName      string
+	SignerEmail     string
+}
+
+// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens.
+func (q *Queries) ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]ListMCPSignInsRow, error) {
+	rows, err := q.db.Query(ctx, listMCPSignIns, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMCPSignInsRow
+	for rows.Next() {
+		var i ListMCPSignInsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.McpServerID,
+			&i.Issuer,
+			&i.SignedInBy,
+			&i.SignedInAt,
+			&i.ExpiresAt,
+			&i.Scopes,
+			&i.Status,
+			&i.HasRefreshToken,
+			&i.SignerName,
+			&i.SignerEmail,
 		); err != nil {
 			return nil, err
 		}
@@ -370,4 +638,168 @@ func (q *Queries) ReplaceAdminMCPOAuthClientKeepSecret(ctx context.Context, arg 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const storeDCRMCPOAuthClient = `-- name: StoreDCRMCPOAuthClient :exec
+SELECT mcp_oauth_client_store_dcr($1::uuid, $2::uuid, $3::uuid,
+                                  $4::text, $5::text,
+                                  $6::text, $7::jsonb,
+                                  $8::timestamptz,
+                                  $9::jsonb,
+                                  $10::text)
+`
+
+type StoreDCRMCPOAuthClientParams struct {
+	FlowID                  pgtype.UUID
+	OrgID                   pgtype.UUID
+	ID                      pgtype.UUID
+	Issuer                  string
+	ClientID                string
+	TokenEndpointAuthMethod string
+	ClientSecret            []byte
+	ClientSecretExpiresAt   pgtype.Timestamptz
+	RegistrationAccessToken []byte
+	RegistrationClientUri   pgtype.Text
+}
+
+func (q *Queries) StoreDCRMCPOAuthClient(ctx context.Context, arg StoreDCRMCPOAuthClientParams) error {
+	_, err := q.db.Exec(ctx, storeDCRMCPOAuthClient,
+		arg.FlowID,
+		arg.OrgID,
+		arg.ID,
+		arg.Issuer,
+		arg.ClientID,
+		arg.TokenEndpointAuthMethod,
+		arg.ClientSecret,
+		arg.ClientSecretExpiresAt,
+		arg.RegistrationAccessToken,
+		arg.RegistrationClientUri,
+	)
+	return err
+}
+
+const storeMCPSignIn = `-- name: StoreMCPSignIn :one
+SELECT mcp_sign_in_store($1::uuid, $2::uuid, $3::uuid,
+                         $4::uuid, $5::text, $6::text,
+                         $7::jsonb, $8::jsonb,
+                         $9::timestamptz, $10::text[])::uuid AS id
+`
+
+type StoreMCPSignInParams struct {
+	ID           pgtype.UUID
+	FlowID       pgtype.UUID
+	OrgID        pgtype.UUID
+	McpServerID  pgtype.UUID
+	Issuer       string
+	Resource     string
+	AccessToken  []byte
+	RefreshToken []byte
+	ExpiresAt    pgtype.Timestamptz
+	Scopes       []string
+}
+
+func (q *Queries) StoreMCPSignIn(ctx context.Context, arg StoreMCPSignInParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, storeMCPSignIn,
+		arg.ID,
+		arg.FlowID,
+		arg.OrgID,
+		arg.McpServerID,
+		arg.Issuer,
+		arg.Resource,
+		arg.AccessToken,
+		arg.RefreshToken,
+		arg.ExpiresAt,
+		arg.Scopes,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const takeMCPSignInPendingAuditsOfFlow = `-- name: TakeMCPSignInPendingAuditsOfFlow :many
+
+DELETE FROM mcp_sign_in_pending_audits
+WHERE org_id = $1 AND flow_id = $2
+RETURNING org_id, id, flow_id, target_kind, target_id, action, actor_id, before, after, created_at
+`
+
+type TakeMCPSignInPendingAuditsOfFlowParams struct {
+	OrgID  pgtype.UUID
+	FlowID pgtype.UUID
+}
+
+// The audit events that the store functions left for koinon-api (migration 00138). koinon-api deletes a row in the
+// transaction that writes its event, so each event is written once.
+func (q *Queries) TakeMCPSignInPendingAuditsOfFlow(ctx context.Context, arg TakeMCPSignInPendingAuditsOfFlowParams) ([]McpSignInPendingAudit, error) {
+	rows, err := q.db.Query(ctx, takeMCPSignInPendingAuditsOfFlow, arg.OrgID, arg.FlowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []McpSignInPendingAudit
+	for rows.Next() {
+		var i McpSignInPendingAudit
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.ID,
+			&i.FlowID,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.Action,
+			&i.ActorID,
+			&i.Before,
+			&i.After,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const takeStaleMCPSignInPendingAudits = `-- name: TakeStaleMCPSignInPendingAudits :many
+DELETE FROM mcp_sign_in_pending_audits
+WHERE org_id = $1 AND created_at <= $2
+RETURNING org_id, id, flow_id, target_kind, target_id, action, actor_id, before, after, created_at
+`
+
+type TakeStaleMCPSignInPendingAuditsParams struct {
+	OrgID        pgtype.UUID
+	StoredBefore pgtype.Timestamptz
+}
+
+// The events that the start or the callback of their flow did not write (koinon-api stopped).
+func (q *Queries) TakeStaleMCPSignInPendingAudits(ctx context.Context, arg TakeStaleMCPSignInPendingAuditsParams) ([]McpSignInPendingAudit, error) {
+	rows, err := q.db.Query(ctx, takeStaleMCPSignInPendingAudits, arg.OrgID, arg.StoredBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []McpSignInPendingAudit
+	for rows.Next() {
+		var i McpSignInPendingAudit
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.ID,
+			&i.FlowID,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.Action,
+			&i.ActorID,
+			&i.Before,
+			&i.After,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

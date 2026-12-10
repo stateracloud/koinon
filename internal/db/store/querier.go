@@ -149,6 +149,10 @@ type Querier interface {
 	// after the lease. A superseded epoch (retired: a later one started) is not seeded; the later
 	// one is. No row: nothing to do.
 	ClaimHomeRepositorySeed(ctx context.Context, arg ClaimHomeRepositorySeedParams) (HomeRepositoryEpoch, error)
+	// ClaimMCPSignInFlow claims the unclaimed flow of a state for the person who started it, in one statement: of
+	// two callbacks with the same state, one gets the row and the other gets no row. So a code goes to the token
+	// endpoint at most once.
+	ClaimMCPSignInFlow(ctx context.Context, arg ClaimMCPSignInFlowParams) (ClaimMCPSignInFlowRow, error)
 	// queued -> starting, or a resolved parked -> starting. Takes the oldest
 	// claimable run (by ready_at) of an active agent that has no active run and
 	// whose task has no other owned or parked run, and
@@ -324,6 +328,9 @@ type Querier interface {
 	// (TestQueriesAreOrgScoped).
 	// A NULL kind or leg is the column default (kind other, both legs: not yet classified).
 	CreateMCPServer(ctx context.Context, arg CreateMCPServerParams) (McpServer, error)
+	// The sign-in flow (issue #1799, slice 3b of #237). koinon-api writes the pending flow and checks the callback; it
+	// reads a sign-in by the columns of migrations.AppSignInColumns only, never a token envelope.
+	CreateMCPSignInFlow(ctx context.Context, arg CreateMCPSignInFlowParams) error
 	CreateModel(ctx context.Context, arg CreateModelParams) (Model, error)
 	CreateOIDCLoginFlow(ctx context.Context, arg CreateOIDCLoginFlowParams) error
 	CreateOrg(ctx context.Context, arg CreateOrgParams) (Org, error)
@@ -414,6 +421,7 @@ type Querier interface {
 	DeleteDedupeRecordsBefore(ctx context.Context, arg DeleteDedupeRecordsBeforeParams) (int64, error)
 	DeleteExpiredGitHubAppSetups(ctx context.Context, arg DeleteExpiredGitHubAppSetupsParams) error
 	DeleteExpiredGitHubLinkFlows(ctx context.Context, arg DeleteExpiredGitHubLinkFlowsParams) error
+	DeleteExpiredMCPSignInFlows(ctx context.Context, orgID pgtype.UUID) error
 	DeleteExpiredOIDCLoginFlows(ctx context.Context, before pgtype.Timestamptz) (int64, error)
 	DeleteExpiredSessions(ctx context.Context, before pgtype.Timestamptz) (int64, error)
 	// The agents of the org that no longer expect a forge credential.
@@ -429,6 +437,7 @@ type Querier interface {
 	DeleteLeakGuardSession(ctx context.Context, arg DeleteLeakGuardSessionParams) error
 	DeleteMCPOAuthClient(ctx context.Context, arg DeleteMCPOAuthClientParams) (DeleteMCPOAuthClientRow, error)
 	DeleteMCPServer(ctx context.Context, arg DeleteMCPServerParams) (int64, error)
+	DeleteMCPSignInFlow(ctx context.Context, arg DeleteMCPSignInFlowParams) error
 	DeleteModel(ctx context.Context, arg DeleteModelParams) (int64, error)
 	// The rows nobody reads any more: expired ones (the command gave up or died), whether answered or not.
 	DeleteOldHomeRepositoryProbes(ctx context.Context, arg DeleteOldHomeRepositoryProbesParams) (int64, error)
@@ -676,9 +685,17 @@ type Querier interface {
 	GetLocalCredential(ctx context.Context, userID pgtype.UUID) (LocalCredential, error)
 	GetLocalCredentialByUsername(ctx context.Context, username string) (LocalCredential, error)
 	GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuthClientByIssuerParams) (GetMCPOAuthClientByIssuerRow, error)
+	GetMCPOAuthClientForGateway(ctx context.Context, arg GetMCPOAuthClientForGatewayParams) (GetMCPOAuthClientForGatewayRow, error)
 	// The client that a replace changes, locked until the change commits (#1827).
 	GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAuthClientForUpdateParams) (GetMCPOAuthClientForUpdateRow, error)
 	GetMCPServer(ctx context.Context, arg GetMCPServerParams) (McpServer, error)
+	// The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
+	// of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
+	// through the store functions.
+	// The gateway names a flow by its ID alone (A6.2): the ID is unique across orgs, and the store function checks the
+	// org, the server, the issuer and the resource again.
+	GetMCPSignInFlowForGateway(ctx context.Context, id pgtype.UUID) (GetMCPSignInFlowForGatewayRow, error)
+	GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error)
 	GetMCPTool(ctx context.Context, arg GetMCPToolParams) (McpTool, error)
 	// Locks the tool row until the transaction ends: a sync that republishes the tool waits, so what an
 	// admin declared is what was read (ADR 0091, the ADR 0057 rule).
@@ -1160,6 +1177,8 @@ type Querier interface {
 	// its tools. A server with no present, permitted tool (never probed, or all in the never tier) is
 	// returned with empty lists and not expected to list anything.
 	ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error)
+	// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens.
+	ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]ListMCPSignInsRow, error)
 	ListMCPTools(ctx context.Context, orgID pgtype.UUID) ([]McpTool, error)
 	ListMCPToolsOfServer(ctx context.Context, arg ListMCPToolsOfServerParams) ([]McpTool, error)
 	// The servers an agent may use that Koinon has found not serving tools right now, and has not
@@ -1984,6 +2003,8 @@ type Querier interface {
 	StartLegacyAtespaceHold(ctx context.Context, arg StartLegacyAtespaceHoldParams) (pgtype.Timestamptz, error)
 	// The questions became visible: their recipients start waiting now.
 	StartQuestionRecipientsWaiting(ctx context.Context, arg StartQuestionRecipientsWaitingParams) error
+	StoreDCRMCPOAuthClient(ctx context.Context, arg StoreDCRMCPOAuthClientParams) error
+	StoreMCPSignIn(ctx context.Context, arg StoreMCPSignInParams) (pgtype.UUID, error)
 	// The same sums for one home generation of an agent, over every run that was in it.
 	SumGenerationEvidenceOutbound(ctx context.Context, arg SumGenerationEvidenceOutboundParams) ([]SumGenerationEvidenceOutboundRow, error)
 	// The CA bundle bytes of every server of every org that is not removed, except one server (the one
@@ -2013,10 +2034,15 @@ type Querier interface {
 	// the provider and key file each is served with. Rows of models it does not serve are removed; a
 	// row whose key file is unchanged is left alone, so served_since stays.
 	SyncGatewayServedModels(ctx context.Context, arg SyncGatewayServedModelsParams) error
+	// The audit events that the store functions left for koinon-api (migration 00138). koinon-api deletes a row in the
+	// transaction that writes its event, so each event is written once.
+	TakeMCPSignInPendingAuditsOfFlow(ctx context.Context, arg TakeMCPSignInPendingAuditsOfFlowParams) ([]McpSignInPendingAudit, error)
 	// Takes ownership of a starting or running run whose owner's lease expired
 	// (for example a killed agentd). The state is unchanged; the new epoch makes
 	// every later write of the old owner match no rows.
 	TakeOverExpiredRun(ctx context.Context, arg TakeOverExpiredRunParams) (Run, error)
+	// The events that the start or the callback of their flow did not write (koinon-api stopped).
+	TakeStaleMCPSignInPendingAudits(ctx context.Context, arg TakeStaleMCPSignInPendingAuditsParams) ([]McpSignInPendingAudit, error)
 	// Whether the caller is in a transaction that holds a row lock (a locked row gives the
 	// transaction an id; outside a transaction the lock ended with the statement). The scheduler
 	// asserts it after GetTaskForUpdate. Org-scoped through the task it names.

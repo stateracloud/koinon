@@ -2533,27 +2533,28 @@ type McpServer struct {
 }
 
 type McpSignIn struct {
-	OrgID          pgtype.UUID
-	ID             pgtype.UUID
-	OwnerKind      string
-	OwnerID        pgtype.UUID
-	McpServerID    pgtype.UUID
-	Issuer         string
-	Resource       string
-	SignedInBy     pgtype.UUID
-	SignedInAt     pgtype.Timestamptz
-	AccessToken    []byte
-	RefreshToken   []byte
-	ExpiresAt      pgtype.Timestamptz
-	Scopes         []string
-	Status         string
-	RefreshedAt    pgtype.Timestamptz
-	LastError      pgtype.Text
-	RefreshVersion int64
-	LeaseHolder    pgtype.Text
-	LeaseUntil     pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	OrgID           pgtype.UUID
+	ID              pgtype.UUID
+	OwnerKind       string
+	OwnerID         pgtype.UUID
+	McpServerID     pgtype.UUID
+	Issuer          string
+	Resource        string
+	SignedInBy      pgtype.UUID
+	SignedInAt      pgtype.Timestamptz
+	AccessToken     []byte
+	RefreshToken    []byte
+	ExpiresAt       pgtype.Timestamptz
+	Scopes          []string
+	Status          string
+	RefreshedAt     pgtype.Timestamptz
+	LastError       pgtype.Text
+	RefreshVersion  int64
+	LeaseHolder     pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	HasRefreshToken pgtype.Bool
 }
 
 type McpSignInFlow struct {
@@ -2571,6 +2572,21 @@ type McpSignInFlow struct {
 	CodeVerifier []byte
 	CreatedAt    pgtype.Timestamptz
 	ExpiresAt    pgtype.Timestamptz
+	IssRequired  bool
+	ClaimedAt    pgtype.Timestamptz
+}
+
+type McpSignInPendingAudit struct {
+	OrgID      pgtype.UUID
+	ID         pgtype.UUID
+	FlowID     pgtype.UUID
+	TargetKind string
+	TargetID   pgtype.UUID
+	Action     string
+	ActorID    pgtype.UUID
+	Before     []byte
+	After      []byte
+	CreatedAt  pgtype.Timestamptz
 }
 
 type McpTool struct {

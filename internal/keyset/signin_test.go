@@ -192,8 +192,12 @@ var _ = Describe("koinon-api keys and MCP sign-ins", func() {
 	})
 
 	It("verify counts the sign-ins by status and the pending flows, and opens no token", func(ctx SpecContext) {
-		flow(ctx, ring(ctx))
-		_, err := pool.Exec(ctx, `INSERT INTO mcp_sign_in_flows (org_id, state, started_by, owner_kind, owner_id, mcp_server_id, issuer,
+		r := ring(ctx)
+		flow(ctx, r)
+		claimed := flow(ctx, r)
+		_, err := pool.Exec(ctx, `UPDATE mcp_sign_in_flows SET claimed_at = now() WHERE org_id = $1 AND id = $2`, org, claimed)
+		Expect(err).NotTo(HaveOccurred(), "a flow that a callback claimed is not pending: it is never redeemed again")
+		_, err = pool.Exec(ctx, `INSERT INTO mcp_sign_in_flows (org_id, state, started_by, owner_kind, owner_id, mcp_server_id, issuer,
 			resource, redirect_uri, expires_at) VALUES ($1, md5(random()::text), $2, 'org', $1, $3, 'https://as.example.com',
 			'https://mcp.example.com/mcp', 'https://koinon.example.com/oauth/callback', now())`, org, user, server)
 		Expect(err).NotTo(HaveOccurred(), "a flow whose verifier keys forget cleared")
@@ -204,7 +208,7 @@ var _ = Describe("koinon-api keys and MCP sign-ins", func() {
 		Expect(tool.Verify(ctx)).To(Succeed())
 		Expect(out.String()).To(And(
 			ContainSubstring("MCP sign-ins: 2 active, 1 need a sign-in, 1 lost, 1 revoked (tokens sealed to the gateway key: counted, not opened here)."),
-			ContainSubstring("MCP sign-in flows: 1 pending, 1 expired; 1 lost its PKCE verifier (keys forget)."),
+			ContainSubstring("MCP sign-in flows: 1 pending, 1 claimed by a callback, 1 expired; 1 lost its PKCE verifier (keys forget)."),
 		))
 	})
 

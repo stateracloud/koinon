@@ -29,7 +29,9 @@ type flowRef struct {
 	issuer, resource string
 }
 
-const storeSQL = `SELECT mcp_sign_in_store($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, now() + interval '1 hour', '{read}')`
+// storeSQL calls the store function with the sign-in ID that the gateway sealed the tokens for ($1), then the flow and
+// what the gateway read from it.
+const storeSQL = `SELECT mcp_sign_in_store($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, now() + interval '1 hour', '{read}')`
 
 // The storage of MCP sign-ins (ADR 0096, amendment of 2026-12-09, A1.4; issue #1796). Each spec acts as the
 // login of a component: a member of the chart's group role, as the chart makes it (koinon_app for koinon-api,
@@ -75,9 +77,20 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			return err
 		})
 	}
-	// store calls the store function as role, with what the gateway read from the flow, and returns the
-	// sign-in ID.
-	store := func(ctx context.Context, role string, f flowRef, access, refresh string) (pgtype.UUID, error) {
+	// sealedFor is the sign-in ID that the gateway seals the tokens of f for: the ID of the server's sign-in when
+	// there is one, else a new one (the flow's ID will do).
+	sealedFor := func(ctx context.Context, f flowRef) pgtype.UUID {
+		GinkgoHelper()
+		id := f.id
+		err := pool.QueryRow(ctx, `SELECT id FROM mcp_sign_ins WHERE org_id = $1 AND mcp_server_id = $2`, f.org, f.server).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		return id
+	}
+	// storeAs calls the store function as role, with the sign-in ID the tokens were sealed for and what the gateway
+	// read from the flow, and returns the sign-in ID.
+	storeAs := func(ctx context.Context, role string, signIn pgtype.UUID, f flowRef, access, refresh string) (pgtype.UUID, error) {
 		GinkgoHelper()
 		var id pgtype.UUID
 		err := as(ctx, role, func(c *pgxpool.Conn) error {
@@ -85,9 +98,14 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			if refresh != "" {
 				r = &refresh
 			}
-			return c.QueryRow(ctx, storeSQL, f.id, f.org, f.server, f.issuer, f.resource, access, r).Scan(&id)
+			return c.QueryRow(ctx, storeSQL, signIn, f.id, f.org, f.server, f.issuer, f.resource, access, r).Scan(&id)
 		})
 		return id, err
+	}
+	// store is storeAs with the ID that the gateway seals for.
+	store := func(ctx context.Context, role string, f flowRef, access, refresh string) (pgtype.UUID, error) {
+		GinkgoHelper()
+		return storeAs(ctx, role, sealedFor(ctx, f), f, access, refresh)
 	}
 	code := func(err error) string {
 		var pg *pgconn.PgError
@@ -113,7 +131,8 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 		GinkgoHelper()
 		var id pgtype.UUID
 		f := newFlow(ctx, srv, "https://mcp.example.com/mcp")
-		Expect(pool.QueryRow(ctx, storeSQL, f.id, f.org, f.server, f.issuer, f.resource, v2(liveKey, "a"), v2(liveKey, "r")).Scan(&id)).To(Succeed())
+		Expect(pool.QueryRow(ctx, storeSQL, sealedFor(ctx, f), f.id, f.org, f.server, f.issuer, f.resource, v2(liveKey, "a"), v2(liveKey, "r")).
+			Scan(&id)).To(Succeed())
 		return id
 	}
 
@@ -171,7 +190,7 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 	}, NodeTimeout(5*time.Minute))
 
 	BeforeEach(func(ctx SpecContext) {
-		for _, t := range []string{"mcp_sign_ins", "mcp_sign_in_flows", "mcp_oauth_clients"} {
+		for _, t := range []string{"mcp_sign_ins", "mcp_sign_in_flows", "mcp_oauth_clients", "mcp_sign_in_pending_audits"} {
 			Expect(owner(ctx, `DELETE FROM `+t)).To(Succeed())
 		}
 	})
@@ -241,6 +260,134 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			Expect(execAs(ctx, api, `DELETE FROM mcp_sign_ins WHERE org_id = $1 AND id = $2`, org, id)).To(Succeed())
 			_, err = store(ctx, gateway, flow, v2(liveKey, "new"), "")
 			Expect(err).NotTo(HaveOccurred())
+		})
+
+		// The gateway stores and koinon-api audits (A6.3). The event is stored with the sign-in, so an answer that
+		// koinon-api did not get loses no event (issue #1799).
+		It("leaves the audit event of each store, by the person of the flow, in the transaction of the store", func(ctx SpecContext) {
+			first := newFlow(ctx, server, "https://mcp.example.com/mcp")
+			id, err := store(ctx, gateway, first, v2(liveKey, "a"), v2(liveKey, "r"))
+			Expect(err).NotTo(HaveOccurred())
+			again := newFlow(ctx, server, "https://mcp.example.com/v2/mcp")
+			_, err = store(ctx, gateway, again, v2(liveKey, "a2"), "")
+			Expect(err).NotTo(HaveOccurred())
+
+			rows, err := pool.Query(ctx, `SELECT flow_id, target_id, action, actor_id, coalesce(before::text, ''), after::text
+				FROM mcp_sign_in_pending_audits WHERE org_id = $1 AND target_kind = 'mcp_sign_in' ORDER BY id`, org)
+			Expect(err).NotTo(HaveOccurred())
+			type event struct {
+				flow, target, actor   pgtype.UUID
+				action, before, after string
+			}
+			events, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (event, error) {
+				var e event
+				return e, r.Scan(&e.flow, &e.target, &e.action, &e.actor, &e.before, &e.after)
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(events).To(HaveLen(2))
+			Expect([]any{events[0].flow, events[0].target, events[0].action, events[0].actor, events[0].before}).To(
+				Equal([]any{first.id, id, "mcp_sign_in.create", signerID, ""}))
+			Expect(events[0].after).To(And(ContainSubstring(`"renewable": true`), ContainSubstring(`"resource": "https://mcp.example.com/mcp"`)))
+			Expect([]any{events[1].flow, events[1].target, events[1].action, events[1].actor}).To(
+				Equal([]any{again.id, id, "mcp_sign_in.replace", signerID}))
+			Expect(events[1].before).To(ContainSubstring(`"resource": "https://mcp.example.com/mcp"`), "the summary before the store")
+			Expect(events[1].after).To(And(ContainSubstring(`"renewable": false`), ContainSubstring(`"resource": "https://mcp.example.com/v2/mcp"`)))
+			for _, e := range events {
+				Expect(e.before+e.after).NotTo(ContainSubstring("koinon_test_not-a-real"), "a summary names no token")
+			}
+
+			By("a refused store leaves no event")
+			Expect(execAs(ctx, api, `UPDATE mcp_sign_ins SET status = 'revoked' WHERE org_id = $1 AND id = $2`, org, id)).To(Succeed())
+			_, err = store(ctx, gateway, newFlow(ctx, server, "https://mcp.example.com/mcp"), v2(liveKey, "a3"), "")
+			Expect(code(err)).To(Equal("55000"))
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE org_id = $1`, org).Scan(&n)).To(Succeed())
+			Expect(n).To(Equal(2))
+		})
+
+		// The function lists pg_temp last in its search_path, as 00019 does.
+		It("writes its audit event to the real table while the session has a temp table of the same name", func(ctx SpecContext) {
+			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
+			signIn := sealedFor(ctx, flow)
+			var inTemp int
+			Expect(as(ctx, gateway, func(c *pgxpool.Conn) error {
+				defer func() { _, _ = c.Exec(context.Background(), `DROP TABLE IF EXISTS pg_temp.mcp_sign_in_pending_audits`) }()
+				if _, err := c.Exec(ctx, `CREATE TEMP TABLE mcp_sign_in_pending_audits (org_id uuid, id uuid DEFAULT uuidv7(),
+					flow_id uuid, target_kind text, target_id uuid, action text, actor_id uuid, before jsonb, after jsonb)`); err != nil {
+					return err
+				}
+				var id pgtype.UUID
+				if err := c.QueryRow(ctx, storeSQL, signIn, flow.id, flow.org, flow.server, flow.issuer, flow.resource,
+					v2(liveKey, "a"), nil).Scan(&id); err != nil {
+					return err
+				}
+				return c.QueryRow(ctx, `SELECT count(*) FROM pg_temp.mcp_sign_in_pending_audits`).Scan(&inTemp)
+			})).To(Succeed())
+			Expect(inTemp).To(BeZero(), "the temp table stays empty")
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM public.mcp_sign_in_pending_audits WHERE flow_id = $1`, flow.id).Scan(&n)).To(Succeed())
+			Expect(n).To(Equal(1), "the event lands in the real table")
+		})
+
+		// koinon-api deletes the flow when it gets no answer from the gateway (issue #1799). The delete and the store
+		// take the same row lock: after the delete, the event of a store of the flow is there, or the store fails.
+		It("orders a store and a delete of its flow: a delete waits for the store, and a store after a delete finds no flow", func(ctx SpecContext) {
+			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
+			c, err := pool.Acquire(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			defer c.Release()
+			_, err = c.Exec(ctx, `SET ROLE `+gateway)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _, _ = c.Exec(context.Background(), `RESET ROLE`) }()
+			tx, err := c.Begin(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			var id pgtype.UUID
+			Expect(tx.QueryRow(ctx, storeSQL, flow.id, flow.id, flow.org, flow.server, flow.issuer, flow.resource, v2(liveKey, "a"), nil).
+				Scan(&id)).To(Succeed())
+			deleted := make(chan error, 1)
+			go func() {
+				defer GinkgoRecover()
+				deleted <- execAs(context.WithoutCancel(ctx), api, `DELETE FROM mcp_sign_in_flows WHERE org_id = $1 AND id = $2`, org, flow.id)
+			}()
+			Consistently(deleted, 300*time.Millisecond).ShouldNot(Receive(), "the delete waits for the store")
+			Expect(tx.Commit(ctx)).To(Succeed())
+			Eventually(deleted).Should(Receive(BeNil()))
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE flow_id = $1`, flow.id).Scan(&n)).To(Succeed())
+			Expect(n).To(Equal(1), "the event of the store is there once the delete returns")
+
+			late := newFlow(ctx, otherServer, "https://mcp.example.com/mcp")
+			Expect(execAs(ctx, api, `DELETE FROM mcp_sign_in_flows WHERE org_id = $1 AND id = $2`, org, late.id)).To(Succeed())
+			_, err = store(ctx, gateway, late, v2(liveKey, "a"), "")
+			Expect(code(err)).To(Equal("P0002"), "a store after the delete finds no flow")
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE flow_id = $1`, late.id).Scan(&n)).To(Succeed())
+			Expect(n).To(BeZero())
+		})
+
+		// The binding of a sealed token names the row (A1.1), so the gateway seals for the ID that the row gets
+		// (issue #1799).
+		It("stores a new sign-in under the ID that the gateway sealed its tokens for", func(ctx SpecContext) {
+			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
+			want := pgtype.UUID{Bytes: [16]byte{0x01, 0x8f, 0, 0, 0, 0, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 0x99}, Valid: true}
+			id, err := storeAs(ctx, gateway, want, flow, v2(liveKey, "a"), "")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(id).To(Equal(want))
+		})
+
+		It("refuses another ID than the one of the server's sign-in with 40001, and keeps the flow and the sign-in", func(ctx SpecContext) {
+			id := newSignIn(ctx, server)
+			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
+			_, err := storeAs(ctx, gateway, flow.id, flow, v2(liveKey, "other"), "")
+			Expect(code(err)).To(Equal("40001"), "a concurrent sign-in added the row: the gateway seals again for its ID")
+			var flows int
+			var access []byte
+			Expect(pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM mcp_sign_in_flows WHERE id = $1),
+				(SELECT access_token FROM mcp_sign_ins WHERE id = $2)`, flow.id, id).Scan(&flows, &access)).To(Succeed())
+			Expect(flows).To(Equal(1))
+			Expect(string(access)).To(ContainSubstring("envelope-a\""))
+			again, err := storeAs(ctx, gateway, id, flow, v2(liveKey, "other"), "")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again).To(Equal(id))
 		})
 
 		It("refuses an expired flow, a flow that does not exist and a token under a KEK", func(ctx SpecContext) {
@@ -313,19 +460,34 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			Expect(execAs(ctx, gateway, `DELETE FROM mcp_sign_in_flows`)).To(denied)
 		})
 
-		It("lets it add and update its DCR registrations only", func(ctx SpecContext) {
-			Expect(execAs(ctx, gateway, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method,
-				client_secret, registration_access_token, registration_client_uri)
-				VALUES ($1, 'https://as.example.com', 'dcr', 'dcr-client', 'client_secret_basic', $2::jsonb, $3::jsonb,
-					'https://as.example.com/register/dcr-client')`, org, v2(liveKey, "cs"), v2(liveKey, "rat"))).To(Succeed())
+		It("lets it add its DCR registrations through the store function only, and update them", func(ctx SpecContext) {
+			Expect(execAs(ctx, gateway, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
+				VALUES ($1, 'https://as.example.com', 'dcr', 'dcr-client', 'none')`, org)).To(denied, "it stores a client with its audit event")
+			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
+			const dcrSQL = `SELECT mcp_oauth_client_store_dcr($1, $2, uuidv7(), $3, 'dcr-client', 'client_secret_basic', $4::jsonb, NULL,
+				$5::jsonb, 'https://as.example.com/register/dcr-client')`
+			Expect(execAs(ctx, gateway, dcrSQL, flow.id, otherOrg, flow.issuer, v2(liveKey, "cs"), v2(liveKey, "rat"))).
+				To(MatchError(ContainSubstring("another org or issuer")), "the flow of another org")
+			Expect(execAs(ctx, gateway, dcrSQL, flow.id, org, "https://other.example.com", v2(liveKey, "cs"), v2(liveKey, "rat"))).
+				To(MatchError(ContainSubstring("another org or issuer")), "another issuer than the flow's")
+			Expect(execAs(ctx, gateway, dcrSQL, flow.id, org, flow.issuer, v2(liveKey, "cs"), v2(liveKey, "rat"))).To(Succeed())
+			var action, after string
+			var actor pgtype.UUID
+			Expect(pool.QueryRow(ctx, `SELECT action, actor_id, after::text FROM mcp_sign_in_pending_audits WHERE flow_id = $1`, flow.id).
+				Scan(&action, &actor, &after)).To(Succeed())
+			Expect([]any{action, actor}).To(Equal([]any{"mcp_oauth_client.register", signerID}))
+			Expect(after).To(And(ContainSubstring(`"clientId": "dcr-client"`), Not(ContainSubstring("koinon_test_not-a-real"))))
+			Expect(owner(ctx, `DELETE FROM mcp_sign_in_flows WHERE id = $1`, flow.id)).To(Succeed())
+			err := execAs(ctx, gateway, dcrSQL, flow.id, org, "https://as4.example.com", v2(liveKey, "cs"), v2(liveKey, "rat"))
+			Expect(code(err)).To(Equal("P0002"), "no client without the flow of its start")
+			Expect(execAs(ctx, api, `SELECT mcp_oauth_client_store_dcr(uuidv7(), $1, uuidv7(), 'https://as.example.com', 'c', 'none', NULL,
+				NULL, NULL, NULL)`, org)).To(denied, "the store function is the gateway's")
+
 			Expect(execAs(ctx, gateway, `UPDATE mcp_oauth_clients SET client_secret = $2::jsonb WHERE org_id = $1 AND issuer = 'https://as.example.com'`,
 				org, v2(liveKey, "cs2"))).To(Succeed())
 			Expect(execAs(ctx, gateway, `UPDATE mcp_oauth_clients SET issuer = 'https://other.example.com'`)).To(denied)
 			Expect(execAs(ctx, gateway, `UPDATE mcp_oauth_clients SET source = 'admin'`)).To(denied)
 			Expect(execAs(ctx, gateway, `DELETE FROM mcp_oauth_clients`)).To(denied)
-			Expect(execAs(ctx, gateway, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
-				VALUES ($1, 'https://as2.example.com', 'admin', 'admin-client', 'none')`, org)).
-				To(MatchError(ContainSubstring("only the clients it registers")))
 
 			Expect(owner(ctx, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
 				VALUES ($1, 'https://as3.example.com', 'admin', 'admin-client', 'none')`, org)).To(Succeed())
@@ -354,8 +516,50 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			_, err := store(ctx, api, newFlow(ctx, otherServer, "https://mcp.example.com/mcp"), v2(liveKey, "a"), "")
 			Expect(err).To(denied, "the store function is the gateway's")
 
+			By("it writes the pending audit events and deletes them, and adds or changes none")
+			Expect(execAs(ctx, api, `SELECT org_id, id, flow_id, target_kind, target_id, action, actor_id, before, after, created_at
+				FROM mcp_sign_in_pending_audits`)).To(Succeed())
+			Expect(execAs(ctx, api, `DELETE FROM mcp_sign_in_pending_audits WHERE org_id = $1`, org)).To(Succeed())
+			Expect(execAs(ctx, api, `INSERT INTO mcp_sign_in_pending_audits (org_id, flow_id, target_kind, target_id, action, actor_id, after)
+				VALUES ($1, uuidv7(), 'mcp_sign_in', uuidv7(), 'mcp_sign_in.create', $2, '{}')`, org, signerID)).To(denied)
+			Expect(execAs(ctx, api, `UPDATE mcp_sign_in_pending_audits SET actor_id = $1`, signerID)).To(denied)
+
 			Expect(execAs(ctx, api, `UPDATE mcp_sign_ins SET status = 'revoked' WHERE org_id = $1 AND id = $2`, org, id)).To(Succeed())
 			Expect(execAs(ctx, api, `DELETE FROM mcp_sign_ins WHERE org_id = $1 AND id = $2`, org, id)).To(Succeed())
+		})
+
+		// The A2 text says when runs will park because the AS gave no refresh token (issue #1799).
+		It("tells it whether a sign-in holds a refresh token, without the token", func(ctx SpecContext) {
+			withRefresh := newSignIn(ctx, server)
+			without, err := store(ctx, gateway, newFlow(ctx, otherServer, "https://mcp.example.com/mcp"), v2(liveKey, "a"), "")
+			Expect(err).NotTo(HaveOccurred())
+			got := map[pgtype.UUID]bool{}
+			Expect(as(ctx, api, func(c *pgxpool.Conn) error {
+				rows, err := c.Query(ctx, `SELECT id, has_refresh_token FROM mcp_sign_ins`)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id pgtype.UUID
+					var has bool
+					if err := rows.Scan(&id, &has); err != nil {
+						return err
+					}
+					got[id] = has
+				}
+				return rows.Err()
+			})).To(Succeed())
+			Expect(got).To(Equal(map[pgtype.UUID]bool{withRefresh: true, without: false}))
+		})
+
+		// RFC 9207 section 2.4: the callback refuses a response without iss when the AS said that it sends one.
+		It("records whether the callback needs iss", func(ctx SpecContext) {
+			Expect(execAs(ctx, api, `INSERT INTO mcp_sign_in_flows (org_id, state, started_by, owner_kind, owner_id,
+				mcp_server_id, issuer, resource, redirect_uri, code_verifier, iss_required)
+				VALUES ($1, 'koinon_test_state_0002', $2, 'org', $1, $3, 'https://as.example.com', 'https://mcp.example.com/mcp',
+					'https://koinon.example.com/oauth/callback', $4::jsonb, true)`, org, signerID, server, v1)).To(Succeed())
+			Expect(execAs(ctx, api, `UPDATE mcp_sign_in_flows SET iss_required = false WHERE state = 'koinon_test_state_0002'`)).To(denied)
 		})
 
 		It("lets it write the pending flows", func(ctx SpecContext) {
@@ -537,7 +741,7 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 	It("narrows koinon_app again on each migrate, after default privileges widened it", func(ctx SpecContext) {
 		for _, stmt := range []string{
 			`GRANT ALL ON mcp_sign_ins, mcp_sign_in_flows, mcp_oauth_clients TO koinon_app`,
-			`GRANT EXECUTE ON FUNCTION mcp_sign_in_store(uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[]) TO koinon_app`,
+			`GRANT EXECUTE ON FUNCTION ` + migrations.SignInStoreFunction + ` TO koinon_app`,
 		} {
 			Expect(owner(ctx, stmt)).To(Succeed(), stmt)
 		}
