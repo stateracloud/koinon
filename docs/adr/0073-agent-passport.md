@@ -3,18 +3,22 @@ status: accepted
 date: 2026-10-28
 area: tenancy-identity
 tags: [identity, mcp, gateway, audit]
-amends: ["0006", "0043"]
-relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065"]
+amends: ["0006", "0043", "0097"]
+relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065", "0096"]
 ---
 # 0073. Agent passport: a verifiable identity for every agent call
 
-- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below)
+- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 proposed (below, #1746)
 - Date: 2026-10-28
 - Area: tenancy-identity
 - Tags: identity, mcp, gateway, audit
 - Amended by: [0097](0097-koinon-owned-gateway.md) (decision 6 delivery and the decision 12 delivery spike, in step 2; decision 1 subject and decision 13, #1235), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
-- Amends: [0006](0006-identity-layers.md), [0043](0043-workload-identity-adapters-and-koinon-issuer.md)
-- Relates to: [0005](0005-agent-identity.md), [0019](0019-personal-agents-and-teams.md), [0023](0023-observability-and-audit.md), [0042](0042-ask-tier-park-and-execute.md), [0057](0057-mcp-servers.md), [0058](0058-gateway-modes.md), [0065](0065-work-model-tasks-inbox.md), [#28](https://github.com/stateracloud/koinon/issues/28)
+- Amends: [0006](0006-identity-layers.md), [0043](0043-workload-identity-adapters-and-koinon-issuer.md),
+  [0097](0097-koinon-owned-gateway.md) (amendment 2026-12-10, proposed: decision 12 covers the passport signing
+  keys, and in step 2 the gateway signs the claims that the token service builds)
+- Relates to: [0005](0005-agent-identity.md), [0019](0019-personal-agents-and-teams.md), [0023](0023-observability-and-audit.md), [0042](0042-ask-tier-park-and-execute.md), [0057](0057-mcp-servers.md), [0058](0058-gateway-modes.md), [0065](0065-work-model-tasks-inbox.md),
+  [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-10, proposed: a marker at A6.5, because the issuer key is no
+  longer planned in koinon-api), [#28](https://github.com/stateracloud/koinon/issues/28)
 - Pending verification: the gateway delivery spike (decision 6)
 
 ## Context
@@ -104,7 +108,10 @@ procoduck decided the open points on 2026-10-28.
      org registered gets a pairwise subject (decision 13). The SPIFFE form of
      [0006](0006-identity-layers.md) stays an alias for a later SPIRE issuer.
 
-2. **Signing keys and rotation.**
+2. **Signing keys and rotation.** _(Changed, proposed: koinon-gateway makes, holds and uses the private keys, sealed
+   to the gateway key and never in Vault, OpenBao or the KEK store; ES256 only, RS256 not built; a key signs for 30
+   days; the first key and the key of an emergency rotation sign at once – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746)
+   below, P1 and P3.)_
    - Tokens are signed ES256, with a `kid`. RS256 is available for receivers that need it (AWS STS).
    - The private key lives in Vault or OpenBao, or in the secret store as the fallback
      ([0056](0056-model-providers-pricing-and-budgets-per-org.md)). It is never in the chart values.
@@ -112,7 +119,8 @@ procoduck decided the open points on 2026-10-28.
      published for the longest token lifetime plus leeway after its last use.
    - Each rotation is audited. An emergency rotation invalidates every token at once.
 
-3. **The passport's claims.**
+3. **The passport's claims.** _(Changed, proposed: the Koinon claims are one object named by the project domain,
+   `koinon.dev`, and `agent_version` is the version number – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746) below, P5.)_
    - The token type is `typ: koinon-passport+jwt`.
    - Standard claims: `iss`, `sub`, `aud`, `iat`, `exp` and `jti`.
    - Koinon's own claims, prefixed with the project domain from `internal/project`:
@@ -138,7 +146,10 @@ procoduck decided the open points on 2026-10-28.
    - Receivers allow 60 seconds of clock skew.
    - Tokens are cached per (run, audience, scope) and replaced at 75 % of their lifetime.
 
-6. **A Koinon token service mints it, and the gateway attaches it.**
+6. **A Koinon token service mints it, and the gateway attaches it.** _(Changed, proposed: the token service in
+   koinon-api checks the request and builds the claims; koinon-gateway checks them and signs them with a key that
+   only it makes and opens, so the passport never exists in koinon-api – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746)
+   below, P2.)_
    - **Minting.** The service runs in koinon-api and reads the run, task and approval from Postgres.
      It refuses to mint for an archived, paused or over-budget agent, a finished run, or a revoked scope.
    - **Delivery.** The gateway calls the service through ext_authz on the MCP route. A per-target
@@ -213,7 +224,8 @@ procoduck decided the open points on 2026-10-28.
 
 13. **A server an org registered gets no agent header, and a pairwise subject** (amendment 2026-11-24,
     [#1235](https://github.com/stateracloud/koinon/issues/1235); [0097](0097-koinon-owned-gateway.md)
-    decision 5).
+    decision 5). _(Changed, proposed: how the pairwise values are made, and which claims are pairwise or absent, is
+    decided – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746) below, P4.)_
     - On Koinon's MCP path, the unsigned agent header goes only to Koinon's own tool servers. A server an
       org registered (org-run or third-party) never gets it there, and no setting turns it on. The
       agentgateway fallback still sends it (0097 decision 5, the fallback gateway).
@@ -347,3 +359,369 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    stays for these records. #1758 decides when and how it goes.
 6. **Unchanged.** Budgets stay keyed by agent. The passport's `run` claim (decision 3) is not built
    yet; when it is, it reads the run of the key.
+
+## Amendment 2026-12-10: the issuer, the signing keys and the token service (#1746)
+
+- Status: **Proposed.** P1 to P5 are proposed decisions. The maintainer accepts them in the review of this change.
+  The code of #1746 waits for that.
+- Issue #1746, part of #1354. It decides the five open points of step 1 of decision 12, and the matching
+  points of [0097](0097-koinon-owned-gateway.md) step 2 and decision 12
+  ([the amendment of 2026-12-10 there](0097-koinon-owned-gateway.md#amendment-2026-12-10-the-passport-signing-keys-1746)).
+- The markers at decisions 2, 3, 6 and 13 point here. Decisions 4, 5, 8, 9 and 11 do not change. A marker at
+  [0096](0096-mcp-oauth-sign-in.md) A6.5 also points here: its reason to wait for `private_key_jwt` (the issuer key
+  in koinon-api) no longer holds.
+
+**What exists on main** (read at `2b85d6682`).
+
+- No issuer, no discovery or JWK set endpoint, no signing key and no token service.
+- The passport `typ` and its scrub by shape: `credkind.PassportType` (`internal/gateway/credkind/passport.go`).
+- `internal/jws` is the one compact-JWS code. It signs and accepts EdDSA only, with `typ: JWT` or no `typ`.
+- koinon-gateway already verifies ES256 tokens of another issuer: the Substrate actor token. It reads the
+  discovery document and the JWK set, accepts ES256 on P-256 keys only, and fetches again for an unknown `kid` at
+  most once a minute (`internal/gateway/actortoken/substrate.go`).
+- koinon-gateway calls koinon-api on the internal listener of the State stream. koinon-api checks the projected
+  ServiceAccount token of the gateway pod with TokenReview (`internal/gateway/podauth`). The credential route
+  delivers envelopes that only the gateway key opens (`internal/gateway/credentialroute`).
+- Only koinon-gateway opens an envelope v2 (0097 decision 12). koinon-api seals v2 with the public key only.
+- koinon-api and koinon-reconciler both mount the KEK. koinon-api, koinon-reconciler and koinon-agentd share the
+  database role `koinon_app` (`internal/db/migrations/migrations.go`, `AppRole`). So a value under the KEK is open
+  to koinon-api and the reconciler, and a table that `koinon_app` can write is open to all three.
+
+### P1. Key custody, the signer and rotation (Proposed)
+
+1. **koinon-gateway makes, holds and uses the private signing keys.** It makes each key pair (P-256) itself and
+   seals the private key to its own `active` gateway key (envelope v2, 0097 12.2), as it seals the sign-in tokens
+   that it redeems (ADR 0096 A6). No other process of Koinon ever holds a private passport key. On a KMS backend no
+   other process can open a stored one (item 4).
+2. **Storage.** A new table `passport_signing_keys` holds one row for each key: `kid`, `alg`, the public key (JWK),
+   the state, the times, and the private key envelope. The binding of the envelope names the org `platform`
+   (`sealed.PlatformName`), the table, the row (the `kid`) and the column. The envelope column is a `GatewayOnly`
+   column of the sealed-column registry (ADR 0131). The key is never in the chart values, a ConfigMap, a
+   Kubernetes Secret or a log.
+3. **Grants.** The gateway role adds a key and changes the states only through two `SECURITY DEFINER` functions,
+   a store function and a rotate function, and it has SELECT on the table. koinon-api's role (`koinon_app`) has
+   SELECT on the public columns only, and UPDATE of the state column only. A trigger lets that role set one
+   state only, `revoked`. Default privileges give that role DML on each new table, so a grant function revokes
+   INSERT, DELETE, TRUNCATE and every other UPDATE from `koinon_app` and grants the columns again. It runs on every
+   migrate, as `grantAppMCPSignIns` does for the sign-in tables (`internal/db/migrations/migrations.go:293-356`).
+   The migration also revokes EXECUTE on the store and rotate functions from PUBLIC, as migration 00135 does for
+   `mcp_sign_in_store` (`internal/db/migrations/00135_mcp_sign_ins.sql:369`), and the grant function revokes it
+   from `koinon_app`. Only the gateway role gets EXECUTE. So koinon-api, the reconciler and koinon-agentd (they
+   share `koinon_app`) cannot add or change a key. With one shared database role (external mode), the grants do
+   not hold, as in 0097 12.3.
+4. **Custody level.** It is the custody level of the gateway key (0097 12.3): gateway-only on `openbao` and
+   `awskms`, and **none on `local`**. On `local` the Done when item "only the process that the ADR amendment names
+   can read it" does not hold, as for the MCP credentials. The custody report of 0097 12.3 covers the passport
+   keys too.
+5. **The gateway reads its keys** from the table with its own role, at start and then every 10 seconds. It
+   opens the envelope, derives the `kid` from the opened key (RFC 7638) and refuses the key when that `kid` is not
+   the `kid` of the row. It signs only with the key in state `current`. It drops a key from memory when the key is
+   no longer `current` or `previous`.
+6. **The states.** `next` (published, signs nothing), `current` (published, signs), `previous` (published, signs
+   nothing), `retired` and `revoked` (not published, envelope deleted). The JWK set holds the keys in `next`,
+   `current` and `previous`. `koinon_app` may update only the state column, so it cannot delete an envelope
+   itself. A trigger sets the envelope to NULL when the state becomes `revoked` or `retired`, whichever role
+   writes the row. It is the trigger of item 3, which also limits a `koinon_app` write to `revoked`. It finds the
+   role that writes as `mcp_sign_in_writer` does (`internal/db/migrations/00135_mcp_sign_ins.sql:47-62`).
+7. **Rotation.** The gateway runs it through the rotate function, which locks the key rows, so two gateway copies
+   cannot rotate at the same time. All times are database times.
+   - A `current` key signs for 30 days. Then the `next` key becomes `current`, but only when it has been in the
+     JWK set for at least 24 hours. The gateway adds a new `next` key at once.
+   - The old key becomes `previous`. It stays in the JWK set for the longest passport lifetime (900 s) plus the
+     clock skew (60 s) after it stopped signing. Then it becomes `retired`, and its envelope is deleted.
+   - **A gateway key rotation rotates the passport key; it does not re-seal it.** The re-seal of 0097 12.4 covers
+     only `mcp_servers` today (`internal/gatewaykeys/reseal.go`). When the `active` gateway key changes, the gateway
+     replaces the `next` key with one sealed to the new gateway key, and makes it `current` after its 24 hours,
+     before the 30 days end. `gateway_recipient_key_in_use` counts the passport envelopes, so the old gateway key
+     cannot retire while a passport key sealed to it is still published.
+   - **A leaked gateway key also needs an emergency passport rotation.** The scheduled rotation above keeps the
+     old passport key: it signs for up to 24 hours more and then stays published for 960 s. A person who has the
+     leaked gateway key and the envelope can open that passport key and sign with it in that time. So after a
+     leak of a gateway key, the operator also runs `koinon-api keys passport-rotate --emergency` (item 9). The
+     operator docs say this where they describe the gateway key rotation.
+8. **Exception to the 24-hour rule (for the maintainer).** The Done when of #1746 says that a new key is in the JWK
+   set at least 24 hours before it signs. Two keys sign at once: the first key of an install, because no receiver
+   trusts the issuer before it, and the key after an emergency rotation, because otherwise no passport could be
+   made for 24 hours.
+9. **Emergency rotation.** `koinon-api keys passport-rotate --emergency` sets every published key to `revoked`
+   and writes one install audit event. It writes nothing else: no State field and no message to the gateway.
+   Each gateway copy reads the key table every 10 seconds (item 5). When a copy finds that its `current` key
+   changed (the key is now in another state, or another key is `current`), it drops every cached passport
+   (P2.5), and it drops every revoked key from memory. With no `current` key, the gateway makes a new key that
+   signs at once (item 8), and a new `next` key. The JWK set then holds only the new keys. A scheduled rotation
+   also changes the `current` key, so it also clears the cache; this costs one new mint for each cached entry,
+   once in 30 days.
+   - **The window.** New passports use the new key within about 10 seconds (one read interval), plus the time to
+     make the key. A receiver accepts an old passport until it reads the new JWK set: up to 300 s more (the
+     `max-age` of P3.5), or at once for a receiver that reads again on each unknown `kid`.
+10. **Audit.** The store and rotate functions write one install audit event for the first key and for each
+    rotation (`passport.key.create`, `passport.key.rotate`), in the same transaction. The emergency command writes
+    `passport.key.rotate_emergency`. An event holds `kid` values, never key material.
+
+**Why.** The passport is a credential for each receiver that trusts it. ADR 0097 moves such credentials out of the
+internet-facing koinon-api, and decision 12 already gives koinon-gateway a key that no other process opens. A key
+that koinon-api makes, or that a role of `koinon_app` can write, would let koinon-api, the reconciler or koinon-agentd
+put their own public key in the JWK set. A key under the KEK would be open to all three. A KMS that signs each
+passport would need a new sign call in each KMS backend and has no form on `local`.
+
+**What we borrow.** From Kubernetes' `ExternalJWTSigner`: the signer holds the key and is also the source of the
+public keys (`FetchKeys`); the API server builds the claims and asks it to sign. From Vault and SPIRE: a next key
+that is published before it signs, and an old key that stays published for a verification time. From ADR 0096 A6:
+the gateway seals what it makes, and writes it only through a store function.
+
+**What differs.** Vault rotates every 24 hours by default, and SPIRE prepares the next key at half of the key's
+life. Koinon rotates every 30 days, because a passport lives 15 minutes at most and the emergency rotation covers a
+leak.
+
+**Residual risks.**
+
+- **koinon-api stays trusted for the claims (for the maintainer to decide).** A compromised koinon-api can still
+  make outside receivers accept a forged passport, in two ways. It builds the claims and answers the gateway's
+  mint calls (P2), so it can give the gateway false claims, and the gateway signs them. It also serves the
+  discovery document (`jwks_uri`) and the JWK set (P3.4, P3.5), so it can publish a key of its own with no write
+  to the table. Kubernetes' `ExternalJWTSigner` has the same limit: the signer protects the key, not the claims.
+  - What the gateway custody gives is protection from key theft. A compromised koinon-api never holds a private
+    passport key, so it cannot take one away. When the compromise ends, the forgery stops, and no key must be
+    replaced because of it.
+  - Koinon's own verifier reads the key table, not the JWK set of koinon-api (P3.6). So a key that only
+    koinon-api publishes fools only outside receivers, not Koinon's own verifier.
+  - A JWK set that the gateway serves or signs gives little. The Ingress sends every path to koinon-api only
+    (`charts/koinon/templates/ingress.yaml:31`), so koinon-api would still serve the discovery document that
+    names the JWK set. Standard receivers do not check a signed key set.
+- A database role that owns the table, or a superuser, can add a key. The triggers stop mistakes, not the owner.
+- On `local`, and with one shared database role, the custody of item 4 and the grants of item 3 do not hold.
+
+### P2. How the gateway gets a passport (Proposed)
+
+1. **A call to koinon-api, then a signature in the gateway.** koinon-gateway calls `GatewayPassportService.Mint`
+   on koinon-api's internal listener, with the projected token of its pod (`podauth`), as the credential route does.
+   The request names the org, the agent and the run of the actor (from the State), one audience and one scope.
+2. **koinon-api** (the token service) checks the request, writes the mint row and returns the payload of the
+   passport (its claims, as bytes) and nothing else. It refuses with a fixed reason: `agent_archived`,
+   `agent_paused`, `over_budget`, `run_ended`, `scope_revoked`, `audience_refused`. A refusal gives no payload.
+3. **The audience.** koinon-api decides from its own records, not from the gateway's word, which kind of audience it
+   is. An audience is an org's server only when it equals the canonical URL of an MCP server of that org. It is
+   Koinon's own only when it is in the fixed list of Koinon's own tool server audiences. Any other audience, no
+   audience, more than one audience and a wildcard are refused. These audiences use the subject
+   `koinon:<org>:<agent>` (P4.3). The list is the URLs that koinon-reconciler gives koinon-gateway for these
+   servers, from its settings (`internal/cmd/koinonreconciler/commands.go:270-272`):
+   - the GitHub tools server, `github-tools-url` (target `github`, `internal/githubtools`);
+   - Koinon's agent tools in koinon-api, `koinon-tools-url` (target `koinon`, the `ask_user` tool,
+     `internal/askuser`);
+   - the approval-gated proxy of an org's server, `<mcp-ask-url>/<server name>` (`internal/mcpask`). It is
+     Koinon's own only for the org of that server.
+
+   koinon-api gets the same three settings. The built-in targets `a2a` and `environment` run in koinon-gateway
+   itself, so they get no passport. #1747 delivers the passport to these servers and makes them check it.
+4. **koinon-gateway checks the payload, then signs it unchanged** with its `current` key (P1.5). It refuses a
+   payload when `iss` is not the install's issuer, `aud` is not the audience it asked for, `exp - iat` is more than
+   900 s, or `iat` is more than 60 s from its own clock. With no `current` key it refuses with `no_signing_key`. The
+   passport exists only in koinon-gateway and at the receiver. koinon-api never sees it.
+5. **The cache** (decision 5). koinon-gateway keeps a passport for each (run, audience, scope) in memory and asks
+   again at 75 % of its lifetime. A refusal removes the entry at once. A change of the gateway's `current` key,
+   which the gateway finds in its read of the key table every 10 seconds, removes every entry (P1.9). When
+   koinon-api does not answer, the gateway uses the cached passport until its `exp`, and no longer.
+6. **The mint row.** Each mint writes one row of `passport_mints`: `jti`, org, agent, run, audience, `iat` and
+   `exp`. No row, log line or span holds a payload or a passport. Rows are kept as `mcp_call_log` rows are
+   (0097 step 2, ADR 0100).
+
+**Why.** ADR 0097 refuses a koinon-api call for each message, and the cache makes it one call for each
+(run, audience, scope) and lifetime. The checks of decision 6 need the runs, the tasks, the budgets and the
+approvals, which koinon-api reads and the gateway's database role cannot. The listener and the pod check exist.
+
+**What we borrow.** The Kubernetes kubelet asks for a new projected token when 80 % of its life has passed. The
+SPIRE agent keeps a JWT-SVID for each subject and audience, gets a new one when it expires soon, and returns the
+cached one while it is valid when the server does not answer. Kubernetes' `ExternalJWTSigner` signs a payload that
+another process built.
+
+**What differs.** The signer is in the process that sends the passport, not beside the process that builds the
+claims, so the passport never travels between Koinon's processes. The signer checks the payload before it signs:
+`ExternalJWTSigner` signs what it gets.
+
+### P3. The algorithm, the code and the documents (Proposed)
+
+1. **ES256 only.** Every passport key is a P-256 key with `alg: ES256`. The JWK set publishes ES256 keys only, and
+   the verifier accepts ES256 only. RS256 is not built. When the cloud adapters of ADR 0043 need RS256, they add a
+   key of their own, with its own `kid`, that never signs a passport.
+2. **`internal/jws` stays the one JWS code.** It gets a profile: the algorithm and the `typ` of one token type. The
+   profile of today (EdDSA, `typ: JWT` or no `typ`) does not change for the guest API token and the actor token.
+   The passport profile is ES256 with `typ: koinon-passport+jwt`, and its verifier requires that exact `typ`. So
+   one verifier never accepts a token of the other profile. The passport profile accepts tokens of at most 8 KiB.
+3. **The `kid`** is the RFC 7638 JWK thumbprint (SHA-256, base64url) of the public key.
+4. **Discovery.** `GET /.well-known/openid-configuration` answers without a session with `issuer` (the origin of
+   `--public-url`), `jwks_uri` (`<issuer>/.well-known/jwks.json`), `response_types_supported: ["id_token"]`,
+   `subject_types_supported: ["public", "pairwise"]` and `id_token_signing_alg_values_supported: ["ES256"]`.
+5. **The JWK set.** `GET /.well-known/jwks.json` answers without a session with the public keys only (`kty`,
+   `crv`, `x`, `y`, `kid`, `alg`, `use: sig`) and `Cache-Control: public, max-age=300`.
+6. **The verifier** (a package linked into koinon-gateway and koinon-api) accepts a passport only with ES256, the
+   passport `typ`, the install's `iss`, exactly the one expected `aud`, a `kid` in the key set, and `exp` and `iat`
+   within 60 s of skew. It takes a key only from its key set: it ignores the `jku`, `x5u` and `jwk` header
+   parameters, and it uses a JWK only when its `alg` is `ES256` and its `crv` is `P-256`. It reads the keys from
+   the key table, with the database role of its process (koinon-api and koinon-gateway both have SELECT on the
+   public columns), not from the JWK set that koinon-api serves. For an unknown `kid` it reads again at most once
+   a minute, as the actor token verifier does.
+
+**Why.** ADR 0073 chose ES256, and every verifier we read accepts it: Google's ID token validator accepts RS256
+and ES256 only, and the SPIFFE JWT-SVID specification and the Kubernetes external signer list both. EdDSA, the
+algorithm of `internal/jws` today, is in none of the three lists. One algorithm for each token type follows RFC
+8725. A profile in `internal/jws` keeps one place for the format rules, which was the reason for that package
+(#1362). A second, narrow signer would make two.
+
+**What we borrow.** From RFC 8725 and RFC 9068, explicit typing, one algorithm, and keys only from a trusted key
+set (never from a header of the token). From Kubernetes, the minimal
+discovery document (no `authorization_endpoint`) and an algorithm list made from the published keys. From Vault, a
+`Cache-Control` header on the key set.
+
+**What differs.** OpenID Connect Discovery asks that `id_token_signing_alg_values_supported` include RS256.
+Koinon issues no ID token, and lists only the algorithm that it signs with, as Kubernetes does for an ES256 key.
+Kubernetes derives its `kid` from the DER form of the key; Koinon uses the RFC 7638 thumbprint, which a receiver
+can compute from the JWK.
+
+### P4. The pairwise subject and the pairwise claim IDs (Proposed)
+
+1. **For an audience of an org's server** (decision 13), each pairwise value is
+   `base64url(HMAC-SHA256(secret, lengthPrefixed("koinon/passport/pairwise/v1", claim, audience, org, value)))`.
+   `claim` names the claim (`sub`, `org`, `run`, `task`, `requested_by`), so two kinds of ID never give the same
+   value. `audience` is the exact `aud`. `lengthPrefixed` is the encoding of `secretstore.Binding`.
+2. **In such a passport:** `sub` is the pairwise value of the agent ID. `org`, `run`, `task` and the ID of
+   `requested_by` are pairwise. The kind of `requested_by` stays clear. `agent` is absent, because `sub` stands for
+   it. `agent_version` is the version number, which is not an internal ID, and stays clear. The `approval` claim
+   and the `act` chain follow the same rule when the delivery amendment (#1747) adds them.
+3. **For Koinon's own tool servers** (the audiences of P2.3) the claims hold the internal IDs, and `sub` is
+   `koinon:<org>:<agent>`.
+4. **The secret** is 32 random bytes, one for each install. koinon-api makes it at the first mint, stores it in
+   Postgres as an envelope under the KEK (a KEK column of the registry, ADR 0131), and derives the values. It goes
+   with the database in a backup and a restore, so subjects stay the same after a restore.
+5. **No scheduled rotation (for the maintainer).** The secret does not rotate on a schedule, so subjects do not
+   change. What rotates is the KEK that protects it: `keys rewrap` wraps its data key again and does not change the
+   value. The label `koinon/passport/pairwise/v1` is the hook for a new secret: a new secret uses the label `v2`.
+6. **What a leak gives.** With the secret, anyone can turn back each pairwise value whose input they can guess or
+   list: they compute the HMAC for each candidate ID and audience and compare. So a reader who can list agent, org,
+   run or task IDs (an org member, a copy of the database) can link and name every pairwise value that they hold.
+   The secret does not let anyone sign a passport.
+7. **After a leak.** The operator runs `koinon-api keys passport-pairwise-rotate`. It makes a new secret with the
+   label `v2`, and writes one install audit event. From the next mint, every pairwise value at every receiver
+   changes. The operator docs say that receivers then see new subjects, and that they must map them again.
+8. **Other changes of a value.** The exact `aud` is an input, so an edit of a server's canonical URL changes all
+   the pairwise values of that server. If an install loses its KEK (`keys forget`), the next mint makes a new
+   secret, and every pairwise value changes as after a leak.
+
+**Why.** An HMAC needs no row for each (agent, audience) or for each run, and it gives the same value on each
+mint. A leak of its secret undoes the pairing (item 6), but it does not let anyone sign a passport. So the KEK
+custody is enough for it, and the token service in koinon-api can derive the values in one place. A stored random
+ID for each pair would not turn back after a leak, but it needs a row for each (agent, audience) and each (run,
+audience).
+
+**What we borrow.** OpenID Connect Core section 8.1 makes a pairwise subject from the sector identifier, the local
+account ID and a salt. Keycloak's pairwise mapper is close: it hashes the sector identifier, the local subject
+and a salt with SHA-256, with no length prefix, and returns a UUID made from the hash. Its salt is random, made
+once for each client's mapper, and never changes. GitHub Actions moved its default `sub` to immutable IDs, because a subject must never be
+reassigned.
+
+**What differs.** Koinon pairs on the exact audience, not on a host (the sector identifier). One audience is one
+server (decision 4), and two servers on one host must not correlate an agent. Koinon uses an HMAC under a secret
+key, not a hash with a salt, and also makes the claim IDs pairwise, not only `sub`.
+
+### P5. The claim names (Proposed)
+
+1. All Koinon claims are in one JSON object claim. Its name is the project domain, `project.Domain`
+   (`koinon.dev`). Inside it the names are `org`, `agent`, `agent_version`, `run`, `task`,
+   `requested_by` (an object with `kind` and `id`) and `scope`. The delivery amendment (#1747) adds `approval`
+   in the same object. `on_behalf_of` comes with decision 11 (v0.2). `act` is the RFC 8693 claim at the top
+   level.
+2. The registered claims stay at the top level: `iss`, `sub`, `aud` (one string), `iat`, `exp` and `jti` (128
+   random bits, base64url). There is no `nbf`.
+3. A claim with no value is left out, never sent as `null` or an empty string.
+4. The value of `scope` is a string of at most 1 KiB. What it holds for a tool call is a point of the delivery
+   amendment (#1747).
+
+An example for an org's server (values shortened):
+
+```json
+{
+  "iss": "https://koinon.example.com",
+  "sub": "Zb4c…",
+  "aud": "https://mcp.example.com/mcp",
+  "iat": 1765360800,
+  "exp": 1765361100,
+  "jti": "qH3w…",
+  "koinon.dev": {
+    "org": "u7Kd…",
+    "agent_version": 7,
+    "run": "c0Pz…",
+    "task": "Lm2e…",
+    "requested_by": { "kind": "user", "id": "8fTq…" },
+    "scope": "…"
+  }
+}
+```
+
+**Why.** One object keeps every Koinon name under the one prefix that `internal/project` defines, as decision 3
+asks. A receiver reads one claim to find everything that is Koinon's.
+
+**What we borrow.** Kubernetes puts its private claims in one object named `kubernetes.io`. GitHub Actions and
+Vault use flat names with no prefix, and GitHub prefixes a group of claims (`repo_property_`).
+
+**What differs.** A flat name with a domain prefix (`koinon.dev/org`) would also meet decision 3. It gives seven
+top-level names in place of one, and no tool we read needs flat names for a passport.
+
+### What stays
+
+- Decision 4 (one audience), decision 5 (300 s by default, 900 s at most, 60 s of skew, the cache), decision 8
+  (opt-in), decision 9 (revocation) and decision 11 (v0.2) do not change.
+- The scrub by shape of 0097 12.5 matches the `typ` of P3 and needs no change.
+- Not in #1746: the delivery on the MCP path, the header, the setting per server, `approval` and `act` (#1747);
+  the introspection endpoint, the `jti` deny list and the bucket mirror; the cloud adapters of ADR 0043.
+
+### Prior art
+
+Read on 2026-12-10 at the commits named in the links.
+
+- **Kubernetes ServiceAccount issuer**
+  ([`pkg/serviceaccount/openidmetadata.go`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/pkg/serviceaccount/openidmetadata.go#L204-L265),
+  [`jwt.go`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/pkg/serviceaccount/jwt.go#L159-L172),
+  [`claims.go`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/pkg/serviceaccount/claims.go#L55-L70),
+  [`externaljwt/apis/v1/api.proto`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/staging/src/k8s.io/externaljwt/apis/v1/api.proto#L28-L112),
+  [`pkg/kubelet/token/token_manager.go`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/pkg/kubelet/token/token_manager.go#L172-L195)).
+  The discovery document has `issuer`, `jwks_uri`, `response_types_supported: ["id_token"]`,
+  `subject_types_supported: ["public"]` and the algorithms of the published keys, with no
+  `authorization_endpoint`. The `kid` is the base64url SHA-256 of the DER public key. Private claims are one object,
+  `kubernetes.io`. An external signer gets the payload from the API server and returns the header and the
+  signature. It is also the source of the public keys: the API server calls `FetchKeys` and publishes what it
+  returns. The kubelet renews a token after 80 % of its life.
+- **Vault identity tokens**
+  ([`vault/identity_store_oidc.go`](https://github.com/hashicorp/vault/blob/1dbd3f21bceca24be1b451bdc071e2d8711686a3/vault/identity_store_oidc.go#L213-L224)).
+  A named key has `rotation_period` and `verification_ttl`, both 24 hours by default. It makes the next key and
+  publishes its public key before it signs (`generateAndSetNextKey`, L1243-L1255). On rotation the old key stays
+  for `verification_ttl` (`rotate`, L1745-L1790). The key set has a `Cache-Control` max-age (L1540-L1575).
+- **SPIRE**
+  ([server `pkg/server/ca/manager/manager.go`](https://github.com/spiffe/spire/blob/08cc5fe69574c3d898b04534eb129e1c8c036389/pkg/server/ca/manager/manager.go#L400-L460),
+  [agent `pkg/agent/manager/manager.go`](https://github.com/spiffe/spire/blob/08cc5fe69574c3d898b04534eb129e1c8c036389/pkg/agent/manager/manager.go#L348-L386)).
+  The server prepares a JWT key, publishes it in the bundle, and activates it later. The agent caches a JWT-SVID
+  for each SPIFFE ID and audience, renews it when it expires soon, and returns the cached one when the renewal
+  fails and it is still valid.
+- **SPIFFE JWT-SVID**
+  ([`standards/JWT-SVID.md`](https://github.com/spiffe/spiffe/blob/14c9d4ff5094a8a6bd1613136bba3d4e46a799f7/standards/JWT-SVID.md)).
+  The `alg` must be one of a fixed list (RS256 and ES256 among them), and a validator rejects any other. `typ` is
+  `JWT` or `JOSE`. One audience is "strongly recommended", because a token for two audiences can be replayed from
+  one to the other.
+- **GitHub Actions OIDC**
+  ([`content/actions/reference/security/oidc.md`](https://github.com/github/docs/blob/4a89dab00fc8bd801f1bf08fda8dc19756159248/content/actions/reference/security/oidc.md)).
+  The token has `iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `nbf` and flat custom claims, and the example lives 300 s.
+  For repositories made after 2026-07-15, or that opted in, the default `sub` holds immutable owner and repository
+  IDs, because a name can be reused.
+- **Keycloak pairwise subject**
+  ([`SHA256PairwiseSubMapper.java`](https://github.com/keycloak/keycloak/blob/a29cc9040a923687d4a160cf5d73b79972642222/services/src/main/java/org/keycloak/protocol/oidc/mappers/SHA256PairwiseSubMapper.java#L50-L97)).
+  The subject is a UUID made from the SHA-256 of the sector identifier, the local subject and a salt, with no
+  length prefix. The salt is made at random once for each client's mapper and stored in it.
+- **Google ID tokens**
+  ([`idtoken/validate.go`](https://github.com/googleapis/google-api-go-client/blob/110a6572bab74e993dec9ce0958f49219aee49ac/idtoken/validate.go#L142-L178)).
+  The validator compares `aud` with one expected value, refuses an expired token, and accepts RS256 and ES256 only,
+  each against its own key set.
+- **Specifications**, cited from their published text. The sites were not reachable from this session on
+  2026-12-10, so they were not read again:
+  [OpenID Connect Core 1.0 section 8.1](https://openid.net/specs/openid-connect-core-1_0.html#PairwiseAlg)
+  (pairwise identifiers), [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html)
+  (provider metadata), [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) (JWK thumbprint),
+  [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725) sections 3.1 and 3.11 (one algorithm, explicit typing) and
+  [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) section 2.1 (`typ: at+jwt`).
