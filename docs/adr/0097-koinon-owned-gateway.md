@@ -10,7 +10,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 
 - Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09 and 2026-12-10 (seven amendments, below; one of
   2026-12-10 for #1746)
-- Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
+- Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (amendment of 2026-12-10: the ledger's fallback price for unpriced models); [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
   the gateway role gets a narrow UPDATE grant on that table for refresh and one store function)
@@ -694,7 +694,11 @@ Koinon-only prices. Then agentgateway, its drivers and Kubernetes mode are delet
   decision 7). It is never zero and must include `max_output`, so a call reservation is possible; a
   zero or missing rate is rejected when saved. Every call charged at the fallback is flagged on its
   ledger row and shown on the spend page. Charging $0, as LiteLLM and Portkey do, is rejected: a $0
-  call does not count against any budget.
+  call does not count against any budget. _(The ledger part is built: a usage record with no price is
+  charged the fallback, which koinon-api's `--unpriced-fallback-price` sets and which defaults to the
+  highest rates of the default list, and flagged `unpriced_fallback`; see
+  [0056](0056-model-providers-pricing-and-budgets-per-org.md#amendment-2026-12-10-a-request-without-a-koinon-price-is-charged-and-flagged-1755),
+  amendment of 2026-12-10. The gateway still refuses unpriced models.)_
 - To fill the default price list, a reviewed import tool may propose entries from LiteLLM's MIT price
   JSON for a person to approve; nothing is downloaded at runtime (ADR 0098,
   [0098-price-catalogue-updates-from-public-sources.md](0098-price-catalogue-updates-from-public-sources.md)).
