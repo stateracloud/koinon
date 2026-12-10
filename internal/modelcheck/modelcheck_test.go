@@ -139,17 +139,56 @@ var _ = Describe("GatewayChat", func() {
 		Expect(got).To(Equal("hello"))
 		Expect(gotPath).To(Equal("/v1/responses"))
 		Expect(body).To(Equal(map[string]any{
-			"model": "m", "input": "hi", "max_output_tokens": float64(200), "store": false, "stream": false,
+			"model": "m", "input": "hi", "max_output_tokens": float64(4096), "store": false, "stream": false,
 		}))
 	})
 
-	It("reports a response with no output text", func(ctx SpecContext) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte(`{"object":"response","status":"incomplete","output":[{"type":"reasoning","summary":[]}]}`))
+	// The reasoning tokens of a model that always reasons count against max_output_tokens. The probe
+	// sends no reasoning setting (a model that does not reason refuses one, and the efforts accepted
+	// differ by model), so its limit leaves room for the reasoning before the line.
+	It("leaves room for the reasoning of a model that always reasons", func(ctx SpecContext) {
+		var body map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_, _ = w.Write([]byte(`{"object":"response","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"x"}]}]}`))
 		}))
 		DeferCleanup(srv.Close)
-		_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
-		Expect(err).To(MatchError(ContainSubstring("no text")))
+		_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "gpt-6-astra", modelformat.Responses, "hi")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(body).NotTo(HaveKey("reasoning"))
+		Expect(body["max_output_tokens"]).To(BeNumerically(">=", 4096))
+	})
+
+	DescribeTable("reports a response with no output text",
+		func(ctx SpecContext, reply string, want []string) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(reply))
+			}))
+			DeferCleanup(srv.Close)
+			_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
+			for _, w := range want {
+				Expect(err).To(MatchError(ContainSubstring(w)))
+			}
+		},
+		Entry("completed", `{"object":"response","status":"completed","output":[{"type":"reasoning","summary":[]}]}`,
+			[]string{"no text"}),
+		Entry("incomplete at the output limit: says the reasoning used it",
+			`{"object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"reasoning","summary":[]}]}`,
+			[]string{"incomplete", "max_output_tokens", "reasoning", "before any text"}),
+		Entry("incomplete for another reason: names it",
+			`{"object":"response","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}`,
+			[]string{"incomplete", "content_filter", "no text"}),
+	)
+
+	It("returns the text of an incomplete response, so the comparison shows the cut", func(ctx SpecContext) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},` +
+				`"output":[{"type":"message","content":[{"type":"output_text","text":"hel"}]}]}`))
+		}))
+		DeferCleanup(srv.Close)
+		got, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal("hel"))
 	})
 
 	// koinon-reconciler writes the org's check key into a Secret on a pass; until then the Secret is
