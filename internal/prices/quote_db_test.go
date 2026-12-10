@@ -4,6 +4,7 @@ package prices_test
 
 import (
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -60,5 +61,41 @@ var _ = Describe("Service.ModelWarnings", func() {
 		Expect(db.QueryRow(ctx, `INSERT INTO providers (org_id, name, type, url) VALUES ($1, 'ollama-cloud-warn', 'ollama', 'https://ollama.com/v1') RETURNING id`, adminOrg).Scan(&providerID)).To(Succeed())
 		svc := prices.New(db, slog.Default(), pricing.Embedded())
 		Expect(svc.ModelWarnings(ctx, adminOrg, providerID, "gpt-oss:120b", modelformat.Default("ollama", "gpt-oss:120b"))).To(BeEmpty())
+	})
+})
+
+var _ = Describe("LookupServed", func() {
+	BeforeEach(func() { needDocker() })
+
+	// A request already served may name a model that is disabled now (#1755). When the org has an
+	// enabled model and a disabled one of that name, the enabled one served the request.
+	It("takes the enabled model of a name first, else the one that changed last", func(ctx SpecContext) {
+		org, _, _ := pgtest.NewOrg(ctx, db)
+		name := uniq()
+		provider := func(typ string) pgtype.UUID {
+			GinkgoHelper()
+			var pid pgtype.UUID
+			Expect(db.QueryRow(ctx, `INSERT INTO providers (org_id, name, type, url) VALUES ($1, $2, $3, 'https://example.com/v1') RETURNING id`, org, strings.ReplaceAll(uniq(), "/", "-"), typ).Scan(&pid)).To(Succeed())
+			return pid
+		}
+		enabled, disabled := provider("openrouter"), provider("openai")
+		_, err := db.Exec(ctx, `INSERT INTO models (org_id, provider_id, name) VALUES ($1, $2, $3)`, org, enabled, name)
+		Expect(err).NotTo(HaveOccurred())
+		// The disabled one changed last; a declared model may share the name of the enabled UI one.
+		_, err = db.Exec(ctx, `INSERT INTO models (org_id, provider_id, name, source, managed_by_secret, disabled_reason, updated_at)
+			VALUES ($1, $2, $3, 'secret', 'ns/s', 'shadowed', now() + interval '1 minute')`, org, disabled, name)
+		Expect(err).NotTo(HaveOccurred())
+
+		m, err := prices.LookupServed(ctx, store.New(db), org, name, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(m.ProviderID).To(Equal(enabled))
+
+		By("both disabled: the one that changed last")
+		_, err = db.Exec(ctx, `UPDATE models SET disabled_reason = 'admin' WHERE org_id = $1 AND provider_id = $2`, org, enabled)
+		Expect(err).NotTo(HaveOccurred())
+		m, err = prices.LookupServed(ctx, store.New(db), org, name, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(m.ProviderID).To(Equal(disabled))
+		Expect(m.ProviderType).To(Equal("openai"))
 	})
 })
