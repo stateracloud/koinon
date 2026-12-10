@@ -265,9 +265,13 @@ func (a Admin) retireRow(ctx context.Context, keyID string) (string, error) {
 	}
 	if n > 0 {
 		// The re-seal moves the MCP credentials, the State envelopes, the sign-in tokens and the client secrets.
-		// A published passport key is never re-sealed: it waits for a passport key rotation (ADR 0073 P1.7, #1845).
+		// A published passport key is never re-sealed: the gateway replaces it with a new key sealed to the active
+		// gateway key, which signs after its 24 hours in the JWK set; the old one leaves the set 960 s later
+		// (ADR 0073 P1.7).
 		return fmt.Sprintf("%d stored value(s) are still sealed to it; \"koinon-gateway keys status\" counts them by kind: "+
-			"re-seal moves the MCP credentials, State envelopes, sign-ins and OAuth clients, and passport keys wait for a passport key rotation", n), nil
+			"re-seal moves the MCP credentials, State envelopes, sign-ins and OAuth clients, and the gateway replaces a passport key "+
+			"sealed to it with a new one about 24 hours after the new gateway key became active, and the old passport key "+
+			"leaves the key set 960 s later", n), nil
 	}
 	if ok, err := Move(ctx, tx, keyID, Retiring, Retired); err != nil {
 		return "", err
