@@ -13,9 +13,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
-  the gateway role gets a narrow UPDATE grant on that table for refresh and one store function);
-  [0073](0073-agent-passport.md) (amendment 2026-12-10: decision 12 covers the passport signing keys, which
-  only the gateway opens; in step 2 the gateway signs the claims that the token service in koinon-api builds)
+  the gateway role gets a narrow UPDATE grant on that table for refresh and one store function)
 - Date: 2026-11-06
 - Area: models-spend
 - Tags: gateway, mcp, models, spend-ledger, leak-guard
