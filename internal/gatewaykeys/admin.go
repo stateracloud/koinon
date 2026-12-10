@@ -264,7 +264,10 @@ func (a Admin) retireRow(ctx context.Context, keyID string) (string, error) {
 		return "", err
 	}
 	if n > 0 {
-		return fmt.Sprintf("%d stored credentials are still sealed to it (re-seal first)", n), nil
+		// The re-seal moves the MCP credentials, the State envelopes, the sign-in tokens and the client secrets.
+		// A published passport key is never re-sealed: it waits for a passport key rotation (ADR 0073 P1.7, #1845).
+		return fmt.Sprintf("%d stored value(s) are still sealed to it; \"koinon-gateway keys status\" counts them by kind: "+
+			"re-seal moves the MCP credentials, State envelopes, sign-ins and OAuth clients, and passport keys wait for a passport key rotation", n), nil
 	}
 	if ok, err := Move(ctx, tx, keyID, Retiring, Retired); err != nil {
 		return "", err
