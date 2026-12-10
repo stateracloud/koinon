@@ -15,6 +15,7 @@ tool (
 	github.com/stateracloud/koinon/hack/cmd/drillwebrun
 	github.com/stateracloud/koinon/hack/cmd/e2edispatch
 	github.com/stateracloud/koinon/hack/cmd/gates
+	github.com/stateracloud/koinon/hack/cmd/releasegate
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc
 	google.golang.org/protobuf/cmd/protoc-gen-go
 	gotest.tools/gotestsum

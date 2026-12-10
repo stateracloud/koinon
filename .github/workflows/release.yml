@@ -51,8 +51,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          persist-credentials: false # hack/release-gate.sh fetches main anonymously (public repository)
-      # hack/release-gate.sh builds and runs the change detection (hack/cmd/changes) when main skipped go-test.
+          persist-credentials: false # the gate fetches main anonymously (public repository)
+      # The gate (`go tool releasegate gate`, hack/cmd/releasegate) is built from this checkout, and it builds and
+      # runs the change detection (hack/cmd/changes) when main skipped go-test.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -72,7 +73,7 @@ jobs:
           DRILL_RESULT_OUT: ${{ runner.temp }}/drill-result/drill-result.json # the green kind result the gate judged
         run: |
           mkdir -p "$RUNNER_TEMP/drill-result"
-          hack/release-gate.sh
+          go tool releasegate gate
       # The gate passed, so this file exists and is green; the release job attaches it to the release.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
