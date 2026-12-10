@@ -7,7 +7,8 @@
 - Tags: secrets
 
 koinon-gateway holds the private half of a key pair. koinon-api seals each stored MCP credential to the
-public half (envelope v2), and only the gateway can open it. This page says how an operator runs the
+public half (envelope v2), and only the gateway can open it. The tokens of an MCP sign-in, and the client secret
+and registration access token of an OAuth client, are sealed to the same key (ADR 0096 A1). This page says how an operator runs the
 key and what the install reports. It covers issue #1151: the key lifecycle, the move of stored credentials,
 and the contract of slice 5 (no component serves a v1 MCP credential or reads a plaintext credential file; only
 `koinon-api keys seal-mcp` and the scrub of the trace router still open a v1 credential, with the KEK).
@@ -47,9 +48,12 @@ After the upgrade:
   ready.
 - `rotate` adds a pending key. The gateway pods load it and report. The Job then makes it active and
   the old key `retiring`. Credentials sealed to the old key stay readable.
-- `retire` retires a `retiring` key after a grace wait, and only when no stored credential names it.
-  It then deletes the wrapped private key.
-- `koinon-gateway keys status` prints every key and which gateway pods loaded it.
+- `retire` retires a `retiring` key after a grace wait, and only when no stored value names it: no MCP
+  credential, State envelope, sign-in token, client secret or registration access token. It then deletes the
+  wrapped private key.
+- `koinon-gateway keys status` prints every key, which gateway pods loaded it, and what still names it:
+  `mcp-credentials`, `state-envelopes`, `sign-ins` (a sign-in counts once for its two tokens), `revoked-sign-ins`
+  (of those, the revoked ones) and `oauth-clients`. It prints counts only, never a value.
 
 ## Where the keys are
 
@@ -120,19 +124,57 @@ in Secrets is in [the Secret read set](secret-read-set.md).
 
 ## Re-seal after a rotation
 
-After a rotation the new key is active. Credentials sealed to the old key stay readable, but the old key
-cannot retire while one names it. To move them, set
+After a rotation the new key is active. Values sealed to the old key stay readable, but the old key
+cannot retire while one names it. The re-seal moves the MCP credentials, the access and refresh tokens of the
+MCP sign-ins, and the client secrets and registration access tokens of the OAuth clients. To move them, set
 `gateway.mcp.koinon.recipientKey.reseal.enabled=true` and a new `reseal.rotationId`. The chart then runs the
 Job `<release>-reseal-<hash>`: `koinon-gateway keys reseal`. It runs as the gateway service account, because
 the gateway identity holds the right to unwrap the old private key. (On `local`, koinon-api can read the key Secret too.) Its database login is `koinon_reseal`, which can read the key
-table and write only the credential column of `mcp_servers`. It writes with a compare-and-swap, so a row that
-changed meanwhile is skipped and the next run takes it. Use `reseal.dryRun=true` to count first, and
-`reseal.org` to limit it to one org. When the Job reports no credential left on the old key, run the
-`retire` key action.
+table and write only the sealed columns: `mcp_servers.credential`, the two token columns of `mcp_sign_ins`, and
+`client_secret` and `registration_access_token` of `mcp_oauth_clients`. It writes each value with a
+compare-and-swap, so a value that changed meanwhile (a new credential, or new tokens from a refresh) is skipped
+and the next run takes it. The report gives the counts by column. Use `reseal.dryRun=true` to count first, and
+`reseal.org` to limit it to one org. When `koinon-gateway keys status` shows nothing left on the old key, run
+the `retire` key action.
+
+A revoked sign-in does not change: no role but the table owner writes it, and koinon-api deletes it. The Job
+skips its tokens and reports them as tokens of revoked MCP sign-ins. They keep the old key in use until
+koinon-api deletes the sign-in; `revoked-sign-ins` in `keys status` counts them. A dry run cannot read the status
+of a sign-in, so it counts such tokens as values that would move.
+
+The re-seal does not change the refresh version of a sign-in: the token in it is the same, so a gateway copy keeps
+the token that it opened.
 
 Run the re-seal in a later upgrade than the rotation. The Job must see the new key as active. If both Jobs
 run in one upgrade, the re-seal can find the old key still active, move nothing and end. Then change
 `rotationId` to run it again. The Job has no egress except DNS, the database and the KMS.
+
+## A lost gateway key and MCP sign-ins
+
+There is no `keys forget` for a gateway key. A value whose key is gone does not open, and the gateway fails
+closed (ADR 0097 12.6). If the private key of an `active` or `retiring` key is gone (its Secret entry or its KMS
+key), the gateway pods are not ready. No command gives up such a key, and no command retires a key while a sealed
+row names it. So the MCP credentials and the sign-ins under it stay as they are; see "Backup and restore".
+Issue #1829 plans a command that gives up a lost key. Until it lands, a lost gateway key needs a manual fix in the
+database.
+
+Each gateway pod checks the key table on each key load (every 30 seconds). A sign-in whose access token or refresh
+token names a key that the table lists as `retired`, or does not list at all, becomes `lost`: the gateway clears
+both tokens and the refresh lease, and increases the refresh version. A run that needs the sign-in parks and asks
+a person to sign in again (ADR 0096 A1.7). A sign-in becomes `lost` only in that case. A key retires only when no
+value names it, so no command of this release makes such a row: the check is a guard for a row that only the
+table owner can write. A revoked sign-in stays as it is until koinon-api deletes it. The test is on the table, not
+on the keys that one pod holds, so a pod that has not loaded a new key yet does not mark a good sign-in lost.
+
+An OAuth client under a lost key does not change. The gateway cannot open its client secret, so it cannot
+authenticate as that client, and it sends no token request without it. An org admin enters the client secret
+again, or deletes the client (koinon-api may delete either kind).
+
+A lost KEK does not touch a sign-in token: the tokens are not under a KEK. The PKCE verifier of a pending sign-in
+flow is under the KEK. `koinon-api keys rewrap` and `keys reencrypt` move it with the other KEK values. `keys
+forget` of a lost KEK clears it and expires the flow at once: the person starts the sign-in again.
+`koinon-api keys verify` opens each verifier and counts the sign-ins by status and the flows (pending, expired,
+and those that lost the verifier). It does not open a sign-in token.
 
 ## Backup and restore
 
@@ -196,7 +238,8 @@ Use a symmetric key `gateway.mcp.koinon.recipientKey.kms.awskms.keyId` that diff
 ## Database logins
 
 `koinon-api migrate` (and `--grants-only`) grants two group roles: `koinon_gateway_key_admin` and
-`koinon_gateway_reseal`. In cnpg mode the chart creates them and the logins `koinon_gwkeyadmin` and
+`koinon_gateway_reseal`. The key-admin role reads no sealed column: it gets counts from the functions
+`gateway_recipient_key_in_use` and `gateway_recipient_key_usage`. In cnpg mode the chart creates them and the logins `koinon_gwkeyadmin` and
 `koinon_reseal`, each a member of its own group role only.
 
 With `postgres.mode=external`, create the same group roles and logins and put each URI in the Secret under

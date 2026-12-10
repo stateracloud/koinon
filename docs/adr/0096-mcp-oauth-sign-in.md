@@ -30,7 +30,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
-- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797
+- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -243,6 +243,9 @@ A6.)_
   _(Changed: sign-in tokens and confidential client secrets are sealed to the gateway key, so `keys forget` of a
   KEK does not touch them; a sign-in is `lost` when the gateway key of its envelope is lost. See the amendment
   of 2026-12-09 below, A1 and A6.)_
+  _(Changed: no command makes a sign-in `lost` today. A key retires only when no value names it, and a key whose
+  private key is gone stays `active` or `retiring`. See the
+  [amendment of 2026-12-10 for #1804](#amendment-2026-12-10-the-keys-of-the-sign-in-rows-1804) below, item 4.)_
 - **Deleting a server or removing a user revokes at the provider.** Deleting a server, removing a user
   from the org (their per-user sign-ins, later) or an admin's "Revoke" calls RFC 7009 revocation at
   the AS when it advertises an endpoint, then deletes the envelopes. An org sign-in whose signer leaves
@@ -512,6 +515,9 @@ decisions above stays as it was decided; a marker at each changed decision point
    - A compromise: on a KMS backend a KEK leak no longer exposes sign-in tokens. A leak of the gateway or of its
      key does. Then the operator rotates the gateway key and runs "revoke all sign-ins" (section 4): a rotation
      reseals, it does not revoke.
+
+   _(Changed: the keys slice settles the points that this item left open; see the
+   [amendment of 2026-12-10 for #1804](#amendment-2026-12-10-the-keys-of-the-sign-in-rows-1804) below.)_
 
 ### A2. Ownership: one org sign-in per server first
 
@@ -1085,6 +1091,55 @@ What Koinon does differently: the issuer match has no tolerance, because Koinon 
 the order of the client identity is the order of the specification; and the client authentication follows
 A6.5.
 
+## Amendment 2026-12-10: the keys of the sign-in rows (#1804)
+
+Slice 8 (issue #1804) settles these points that A1.7 left open. None changes a decision of the amendment of
+2026-12-09 or of the amendment for #1796.
+
+1. **The re-seal.** The re-seal Job (`koinon-gateway keys reseal`, ADR 0097 12.4) walks `mcp_servers.credential`
+   and then each `GatewayOnly` column of the registry (ADR 0131): the two tokens of `mcp_sign_ins`, and the client
+   secret and registration access token of `mcp_oauth_clients`. Each value is one compare-and-swap on the bytes
+   that it read, as for a static credential. The binding is the one that the column declares (the org, the table,
+   the row and the column). The report counts the values by column.
+2. **The re-seal and the refresh version.** The re-seal writes the same token under another key. It does not
+   change the refresh version, so a gateway copy keeps the token that it opened (A1.5). A refresh between the read
+   and the write changes the bytes, the compare-and-swap matches no row, and the next run takes the new value.
+3. **A revoked sign-in.** The status trigger refuses any write to a `revoked` row by the re-seal role (the
+   amendment for #1796, item 7), and that role has no read of the status. So the Job tries the write, takes the
+   refusal of that trigger as "revoked", skips the value and counts it apart. It is not a failure. Such a token
+   keeps the old key in use until koinon-api deletes the row (A4). A dry run writes nothing, so it counts such a
+   token as a value that would move.
+4. **Who marks a sign-in `lost`, and when.** Each gateway copy does it in its key loop, after each load of its
+   keys (every 30 seconds), as its own role, in one UPDATE. The re-seal Job does not: its role may not write a
+   status. The test is on the table only, as A1.7 says: a token that names a key that is `retired` or not listed.
+   **Limit:** no command makes that state today. A key retires only when no value names it (ADR 0097 12.4, the
+   in-use count and the key-check trigger), and a key row is never deleted. So a sign-in becomes `lost` only when
+   its key is retired, and no command retires a key while a sealed row names it. A key whose private key is really
+   gone (its Secret entry or its KMS key) stays `active` or `retiring`: the gateway copies are not ready (ADR 0097
+   12.6), and its sign-ins stay as they are, as the static MCP credentials do. A command that gives up a lost
+   gateway key (as `keys forget` does for a KEK) must also say what happens to the static credentials and the
+   State envelopes under that key. That is a decision beyond ADR 0097. Issue #1829 plans that command and its ADR
+   0097 rule; until it lands, a lost gateway key needs a manual fix in the database. The sweep is the guard for the
+   day such a command exists, and for a row that only the table owner can write. The update changes only a sign-in
+   in status `active` or `needs_sign_in`: a `revoked` row takes no gateway write, and a `lost` row is done. It clears both tokens and the
+   refresh lease, increases the refresh version and sets the last error. A token that can never open again has no
+   use, and a copy that opened a token of the row drops it at once (A1.5). An error of this update is logged. It
+   does not change the readiness of the copy, which depends on its keys only.
+5. **An OAuth client under a lost key.** A1.7 does not say. The smaller safe option: nothing writes the client.
+   The gateway cannot open its secret, so it cannot authenticate as that client and sends no token request (fail
+   closed). An org admin enters the secret again or deletes the client. A write would need a new rule for
+   admin-entered clients, which the gateway may not change (the amendment for #1796, item 6).
+6. **Counts.** `koinon-gateway keys status` runs as the key-admin role, which reads no sealed column and no
+   sign-in table. A new function `gateway_recipient_key_usage(key)` (migration 00136, `SECURITY DEFINER`, EXECUTE
+   for the key-admin role only) returns, for one key, the counts of MCP credentials, State envelopes, sign-ins
+   (once for the two tokens), revoked sign-ins among them, and OAuth clients. It returns counts only.
+   `koinon-api keys verify` counts the sign-ins by status, and the flows: pending, expired, and those whose PKCE
+   verifier `keys forget` cleared. It opens each verifier with the KEK, and no sign-in token. A database error of
+   these counts is a failure of the kind `database`; a database without the tables prints no counts.
+7. **The KEK commands.** The registry entry of the PKCE verifier (amendment for #1796) already gives `keys
+   rewrap`, `keys reencrypt` and `keys forget` the flows: forget clears the verifier and sets the expiry of the flow
+   to now. Slice 8 adds a spec for each of the three and changes no code there.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1117,6 +1172,12 @@ A6.5.
   `auth/authorization_code.go`); MCP TypeScript SDK `afbf9de` (`packages/client/src/client/auth.ts`); LibreChat
   `7b580c4` (`packages/api/src/mcp/oauth/hardenedFetch.ts`). The CIMD draft and the RFCs could not be fetched
   (network policy); they are cited through the MCP specification.
+- 2026-12-10 (amendment for #1804): the prior art of the re-seal, read in the source repositories, because the
+  documentation sites could not be fetched (network policy): kubernetes/website `c0990f45`
+  (`content/en/docs/tasks/administer-cluster/encrypt-data.md`), openbao/openbao `46655ee5`
+  (`website/content/docs/api/secret/transit.mdx`, "Rewrap data"), rails/rails `6063a32c`
+  (`guides/source/active_record_encryption.md`, "Rotating Keys") and aws/aws-sdk-go-v2 `d1ff4f4e`
+  (`service/kms/api_op_ReEncrypt.go`).
 
 ## Links
 
@@ -1130,6 +1191,8 @@ A6.5.
   [0056](0056-model-providers-pricing-and-budgets-per-org.md), [0085](0085-upgrade-compatibility-and-recovery-policy.md),
   [0091](0091-leak-guard-by-destination.md), [0065](0065-work-model-tasks-inbox.md)
 - Amendment 2026-12-10 (discovery and client identity): issue #1797
+- Amendment 2026-12-10 (keys): issue #1804; [0097](0097-koinon-owned-gateway.md) (decision 12.4 and 12.6),
+  [0131](0131-sealed-columns-declared-by-owner.md)
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),
