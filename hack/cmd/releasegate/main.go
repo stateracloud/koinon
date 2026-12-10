@@ -3,13 +3,24 @@
 // Command releasegate holds the release checks of Koinon (ADR 0118, group port). One subcommand each:
 //
 //	releasegate gate
+//	releasegate route-guard
+//	releasegate bisect [--dry-run] [--green SHA] [--head SHA] [--results SHA=pass|fail|unknown,...]
+//	                   [--prev success|failure] [--open-issue N]
 //
 // gate: the release gate, the Go form of hack/release-gate.sh (#1693). Same environment, output and exit
 // codes: 0 the release may go on, 1 it may not (or an answer could not be read). The comment of gate.go
 // holds the rules. The release workflow runs `go tool releasegate gate` from the checkout's root; the
 // change tool (hack/cmd/changes) is built from the module of the working directory.
 //
-// #1694 adds route-guard and e2e-bisect here; they share the gh reader (github.go).
+// route-guard: the route guard (ADR 0105), the Go form of hack/route-guard.sh (#1694). Same environment and
+// output; exit 0 always. route-guard.yml runs `go tool releasegate route-guard`. The comment of
+// routeguard.go holds the rules.
+//
+// bisect: finds the merge that turned main's kind e2e red, the Go form of hack/e2e-bisect.sh (#1694). Same
+// arguments, environment, output, issue text and exit codes. The bisect job of e2e-kind.yml runs `go tool
+// releasegate bisect`. The comment of bisect.go holds the rules.
+//
+// The three share the gh reader (github.go).
 //
 // Signals (SIGINT, SIGTERM, SIGHUP; not one that was ignored at start): one goroutine owns the run, the
 // signal only cancels its context. The running child (gh, git, go) is killed, no later step starts, the
@@ -41,7 +52,7 @@ func main() {
 }
 
 func usage(w io.Writer) int {
-	_, _ = fmt.Fprintln(w, "usage: releasegate gate")
+	_, _ = fmt.Fprintln(w, "usage: releasegate gate | route-guard | bisect [--dry-run] [--green SHA] [--head SHA] [--results SHA=pass|fail|unknown,...] [--prev success|failure] [--open-issue N]")
 	return 2
 }
 
@@ -57,6 +68,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return withStopSignals(func(ctx context.Context) int {
 			g := &gate{ctx: ctx, getenv: os.Getenv, run: execRun, stdout: stdout, stderr: stderr, root: findRoot}
 			return g.main()
+		})
+	case "route-guard":
+		if len(args) != 1 {
+			return usage(stderr) // its settings come from the environment
+		}
+		return withStopSignals(func(ctx context.Context) int {
+			r := &routeGuard{
+				ctx: ctx, getenv: os.Getenv, run: execRun, sleep: sleepCtx, readFile: os.ReadFile, root: findRoot,
+				stdout: stdout, stderr: stderr,
+			}
+			return r.main()
+		})
+	case "bisect":
+		return withStopSignals(func(ctx context.Context) int {
+			b := &bisect{ctx: ctx, getenv: os.Getenv, run: execRun, sleep: sleepCtx, root: findRoot, stdout: stdout, stderr: stderr}
+			return b.main(args[1:])
 		})
 	}
 	return usage(stderr)

@@ -297,7 +297,7 @@ steps wait for the project lead. Adding one is the fix and is tracked in #853. T
 | `RELEASE_SIGNING` variable | repository admin | Repository admin only; steps above |
 | Docs deploy | write access to `stateracloud/koinon-docs` | Any maintainer: the docs repository's README says how its CI deploys; the page checks run against the release tag you name |
 | Mirror dispatch (release) | none beyond registry login | Any maintainer: "Mirror a release to a registry" (`hack/mirror-release.sh`); run it from your own machine |
-| Red `main` | repository write | Fix forward within 2 hours or revert the merge (`hack/e2e-bisect.sh` opens the issue); a maintainer other than the author may revert. Do not cut a tag from a red commit (`hack/release-gate.sh`) |
+| Red `main` | repository write | Fix forward within 2 hours or revert the merge (`go tool releasegate bisect` opens the issue); a maintainer other than the author may revert. Do not cut a tag from a red commit (`hack/release-gate.sh`) |
 | Conduct and security reports | none | Security: GitHub private vulnerability reporting (`SECURITY.md`). Conduct: `CODE_OF_CONDUCT.md`, a private report to the maintainers, not to one login. A report about a maintainer must not use the advisory (every admin sees it): send a private GitHub message to another maintainer |
 
 ## What protects release tags

@@ -20,6 +20,7 @@ import (
 type cmdSpec struct {
 	name  string
 	args  []string
+	dir   string    // the working directory; empty: this process's
 	env   []string  // added to the environment of this process (later entries win)
 	stdin string    // the whole standard input; empty: none
 	out   io.Writer // nil: stdout is returned
@@ -34,6 +35,7 @@ type runFunc func(ctx context.Context, spec cmdSpec) ([]byte, error)
 // stop signal (main.go).
 func execRun(ctx context.Context, spec cmdSpec) ([]byte, error) {
 	c := exec.CommandContext(ctx, spec.name, spec.args...) //nolint:gosec // gh, git, go and the change tool; arguments are built here
+	c.Dir = spec.dir
 	if len(spec.env) > 0 {
 		c.Env = append(os.Environ(), spec.env...)
 	}
@@ -50,10 +52,10 @@ func execRun(ctx context.Context, spec cmdSpec) ([]byte, error) {
 	return buf.Bytes(), err
 }
 
-// exitCode is the exit code of a finished child, or 127 when it could not start (as a shell says for a
-// command it cannot run).
+// exitCode is the exit code of a finished child (an *exec.ExitError, or a test's error with an ExitCode
+// method), or 127 when it could not start (as a shell says for a command it cannot run).
 func exitCode(err error) int {
-	var ee *exec.ExitError
+	var ee interface{ ExitCode() int }
 	if errors.As(err, &ee) {
 		return ee.ExitCode()
 	}
@@ -63,24 +65,42 @@ func exitCode(err error) int {
 	return 127
 }
 
-// ghJSON runs `gh api [--paginate] <path>` and decodes its output: one JSON document per page (gh
-// writes the pages one after the other), as jq reads its input stream. The bash form filtered each
-// page with `--jq`; here the filters are Go code.
-func (g *gate) ghJSON(paginate bool, path string) ([]any, error) {
-	args := []string{"api"}
-	if paginate {
-		args = append(args, "--paginate")
+// ghReader runs gh and decodes its JSON. The gate, the route guard and the bisect share it.
+type ghReader struct {
+	ctx    context.Context
+	run    runFunc
+	bin    string    // the gh command; empty: gh
+	env    []string  // added to gh's environment
+	stderr io.Writer // gh's stderr; nil: dropped (the bash form's 2>/dev/null)
+}
+
+// docs runs `gh <args>` and decodes its output: one JSON document per page (gh writes the pages one
+// after the other), as jq reads its input stream. The bash forms filtered each page with `--jq`; here
+// the filters are Go code.
+func (r ghReader) docs(args ...string) ([]any, error) {
+	bin := r.bin
+	if bin == "" {
+		bin = "gh"
 	}
-	out, err := g.run(g.ctx, cmdSpec{name: "gh", args: append(args, path), err: g.stderr})
+	out, err := r.run(r.ctx, cmdSpec{name: bin, args: args, env: r.env, err: r.stderr})
 	if err != nil {
 		return nil, err
 	}
 	return decodeStream(out)
 }
 
-// ghOne is ghJSON for an endpoint that is not paginated: exactly one document.
-func (g *gate) ghOne(path string) (any, error) {
-	docs, err := g.ghJSON(false, path)
+// api runs `gh api [--paginate] <path>` (docs).
+func (r ghReader) api(paginate bool, path string) ([]any, error) {
+	args := []string{"api"}
+	if paginate {
+		args = append(args, "--paginate")
+	}
+	return r.docs(append(args, path)...)
+}
+
+// one is api for an endpoint that is not paginated: exactly one document.
+func (r ghReader) one(path string) (any, error) {
+	docs, err := r.api(false, path)
 	if err != nil {
 		return nil, err
 	}
@@ -89,6 +109,14 @@ func (g *gate) ghOne(path string) (any, error) {
 	}
 	return docs[0], nil
 }
+
+func (g *gate) gh() ghReader { return ghReader{ctx: g.ctx, run: g.run, stderr: g.stderr} }
+
+// ghJSON is api of the gate's reader (gh's stderr goes to the gate's).
+func (g *gate) ghJSON(paginate bool, path string) ([]any, error) { return g.gh().api(paginate, path) }
+
+// ghOne is one of the gate's reader.
+func (g *gate) ghOne(path string) (any, error) { return g.gh().one(path) }
 
 // decodeStream reads every JSON value of b. Numbers stay as their literal (json.Number), as jq prints them.
 func decodeStream(b []byte) ([]any, error) {

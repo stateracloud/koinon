@@ -2,15 +2,53 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Offline tests of hack/route-guard.sh (ADR 0105): `gh` is a stub that answers from fixture files (jq applies the
-# script's --jq expression, as gh does) and records every call. The script must always exit 0.
+# script's --jq expression, as gh does, or `.` when there is none) and records every call. The script must always
+# exit 0.
+#
+# Parity (ADR 0118, group port; #1694): the cases run against the bash form (hack/route-guard.sh) and the Go form
+# (`releasegate route-guard`, hack/cmd/releasegate), one run of this script for each, side by side. Each call
+# logs its exit code, its output and the issue calls it made (every argument); the two logs must agree.
+# ROUTE_GUARD_FORMS="bash" or "go" runs one form only (no parity check then).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
 
 set -euo pipefail
 
-script=$(cd "$(dirname "$0")" && pwd)/route-guard.sh
+here=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null || { echo "SKIPPED: jq is missing"; exit 0; }
+
+# The parent run: builds the Go form once, runs this script once per form, then compares the logs.
+if [[ -z ${ROUTE_GUARD_FORM:-} ]]; then
+	read -ra forms <<<"${ROUTE_GUARD_FORMS:-bash go}"
+	ptmp=$(mktemp -d "${TMPDIR:-/tmp}/route-guard-parity.XXXXXX") || exit 1
+	trap 'rm -rf "$ptmp"' EXIT
+	go build -C "$here/.." -o "$ptmp/releasegate" ./hack/cmd/releasegate
+	declare -A pid
+	for f in "${forms[@]}"; do
+		ROUTE_GUARD_FORM=$f ROUTE_GUARD_BIN=$ptmp ROUTE_GUARD_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
+		pid[$f]=$!
+	done
+	rc=0
+	for f in "${forms[@]}"; do
+		frc=0
+		wait "${pid[$f]}" || frc=$?
+		sed "s/^/[$f] /" "$ptmp/log.$f"
+		((frc == 0)) || rc=1
+	done
+	if ((${#forms[@]} == 2)); then
+		if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
+			echo "route-guard-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") route guard calls agree (exit code, output, issue calls)"
+		else
+			echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
+			diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
+			rc=1
+		fi
+	fi
+	exit "$rc"
+fi
+
+: "${ROUTE_GUARD_BIN:?run without ROUTE_GUARD_FORM}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/route-guard-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
@@ -19,21 +57,25 @@ cat >"$tmp/bin/gh" <<'EOF2'
 #!/usr/bin/env bash
 # fake gh: api <path> [--paginate] [--jq EXPR] | issue list/create/comment. Fixtures in $FAKE_DIR.
 echo "gh $*" >>"$FAKE_DIR/calls"
+jq_expr="."
+args=("$@")
+for i in "${!args[@]}"; do [[ ${args[$i]} != --jq ]] || jq_expr=${args[$((i + 1))]}; done
 if [[ $1 == issue ]]; then
+	if [[ $2 != list ]]; then printf -- '-- %s\n' "$@" >>"$FAKE_DIR/issues"; fi
 	case $2 in
-	list) [[ -f $FAKE_DIR/open-issue ]] && cat "$FAKE_DIR/open-issue" || true ;;
+	list) [[ ! -f $FAKE_DIR/open-issue ]] || jq -r "$jq_expr" "$FAKE_DIR/open-issue" ;;
 	create) [[ -z ${FAKE_LABEL_FAILS:-} || $* != *--label* ]] || exit 1; [[ -z ${FAKE_ISSUE_FAILS:-} ]] || exit 1 ;;
 	comment) ;;
 	esac
 	exit 0
 fi
 [[ ${FAKE_FAIL:-0} == 0 ]] || { echo "gh: HTTP 500" >&2; exit 1; }
-path="" jq_expr="."
+path=""
 shift
 while (($#)); do
 	case $1 in
 	--paginate) ;;
-	--jq) jq_expr=$2; shift ;;
+	--jq) shift ;;
 	*) path=$1 ;;
 	esac
 	shift
@@ -46,6 +88,7 @@ repos/o/r/actions/runs/*/jobs*)
 	f=$FAKE_DIR/jobs.json
 	[[ $n -lt 3 || ! -f $FAKE_DIR/jobs-later.json ]] || f=$FAKE_DIR/jobs-later.json ;;
 repos/o/r/commits/*/pulls*) [[ ${FAKE_FAIL_PULLS:-0} == 0 ]] || { echo "gh: HTTP 500" >&2; exit 1; }; f=$FAKE_DIR/pulls.json ;;
+repos/o/r/pulls/*[0-9]) [[ ${FAKE_FAIL_PULL:-0} == 0 ]] || { echo "gh: HTTP 500" >&2; exit 1; }; f=$FAKE_DIR/pull.json ;;
 repos/o/r/commits/*/check-runs*) f=$FAKE_DIR/checks.json ;;
 repos/o/r/pulls/*/files*) f=$FAKE_DIR/files.json ;;
 repos/o/r/pulls/*) f=$FAKE_DIR/pull.json ;;
@@ -65,10 +108,11 @@ chk() { printf '{"id":%s,"name":"%s","status":"completed","conclusion":"%s","app
 checks_file() { local IFS=,; printf '{"check_runs":[%s]}' "$*" >"$tmp/checks.json"; }
 green_checks() { checks_file "$(chk 1 go success)" "$(chk 2 'quick checks' success)" "$(chk 3 chart skipped)" "$(chk 4 dco success)" "$(chk 5 'e2e result' success)" "$(chk 6 review success)"; }
 reset() {
-	rm -f "$tmp"/calls "$tmp"/open-issue "$tmp"/jobs-later.json "$tmp"/jobs-n
-	unset FAKE_FAIL FAKE_FAIL_RUNS FAKE_FAIL_PULLS FAKE_LABEL_FAILS FAKE_ISSUE_FAILS
+	rm -f "$tmp"/calls "$tmp"/issues "$tmp"/open-issue "$tmp"/jobs-later.json "$tmp"/jobs-n
+	unset FAKE_FAIL FAKE_FAIL_RUNS FAKE_FAIL_PULLS FAKE_FAIL_PULL FAKE_LABEL_FAILS FAKE_ISSUE_FAILS
 	: >"$tmp/calls"
-	echo '{"tree":{"sha":"tree1"}}' >"$tmp/commit.json"
+	: >"$tmp/issues"
+	echo '{"tree":{"sha":"tree1"},"message":"fix: a change"}' >"$tmp/commit.json"
 	echo '{"workflow_runs":[]}' >"$tmp/mq-runs.json"
 	echo '[{"number":42}]' >"$tmp/pulls.json"
 	echo '{"head":{"sha":"headsha"}}' >"$tmp/pull.json"
@@ -79,10 +123,26 @@ reset() {
 mq_run_on() { # <tree> [status]: a merge_group ci run on that tree
 	jq -n --arg t "$1" --arg s "${2:-completed}" '{workflow_runs:[{id:9, status:$s, head_sha:"bbbb", head_commit:{tree_id:$t}}]}' >"$tmp/mq-runs.json"
 }
-run() { # sets rc; the output is in $tmp/out
+n=0
+run() { # sets rc; the output is in $tmp/out; logged for the parity check
 	rc=0
-	"$script" >"$tmp/out" 2>&1 || rc=$?
+	case $ROUTE_GUARD_FORM in
+	bash) bash "$here/route-guard.sh" >"$tmp/out" 2>&1 || rc=$? ;;
+	go) "$ROUTE_GUARD_BIN/releasegate" route-guard >"$tmp/out" 2>&1 || rc=$? ;;
+	*)
+		echo "ROUTE_GUARD_FORM '$ROUTE_GUARD_FORM' is not bash or go" >&2
+		exit 2
+		;;
+	esac
+	n=$((n + 1))
+	{
+		echo "== rc=$rc call=$n"
+		cat "$tmp/out"
+		echo "-- issue calls"
+		cat "$tmp/issues" 2>/dev/null || true
+	} >>"$ROUTE_GUARD_PARITY"
 }
+issue_has() { if grep -q -- "$2" "$tmp/issues"; then ok "$1"; else bad "$1 (no /$2/ in the issue calls)"; fi; }
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1" >&2; fails=1; }
 has() { if grep -q -- "$2" "$tmp/calls"; then ok "$1"; else bad "$1 (no /$2/ in calls)"; fi; }
@@ -212,9 +272,53 @@ exit0 "pull request unreadable"
 has "pull request unreadable: break-glass (the safe class)" '--label break-glass'
 has "pull request unreadable: says could not verify" 'could not verify'
 
+# 4c. the merge commit of a merged pull request that GitHub does not list for the commit (#1641): through a pull
+# request, not a direct push
+reset
+echo '[]' >"$tmp/pulls.json"
+printf '%s\n' '{"tree":{"sha":"tree1"},"message":"Merge pull request #1640 from o/fix/1639-x\n\nfix: the title"}' >"$tmp/commit.json"
+echo '{"merged_at":"2026-12-02T18:32:58Z","merge_commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":{"sha":"headsha"}}' >"$tmp/pull.json"
+run
+exit0 "merge commit of a pull request"
+has "merge commit of a pull request: issue" 'issue create'
+has "merge commit of a pull request: not called a direct push" 'reached main without a merge queue build'
+issue_has "merge commit of a pull request: names the pull request" '^- Pull request: #1640$'
+hasnt "merge commit of a pull request: not a real hit" 'a real hit, not a false alarm'
+# ... and a .github/ change with green checks is the expected admin route
+echo '[{"filename":".github/workflows/ci.yml"}]' >"$tmp/files.json"
+: >"$tmp/issues"; : >"$tmp/calls"
+run
+hasnt "merge commit of a .github pull request, green: no issue" 'issue create\|issue comment'
+
+# 4d. the merge message alone is not enough: the pull request's merge commit must be this commit
+reset
+echo '[]' >"$tmp/pulls.json"
+echo '{"tree":{"sha":"tree1"},"message":"Merge pull request #7 from o/b"}' >"$tmp/commit.json"
+echo '{"merged_at":"2026-12-02T18:32:58Z","merge_commit_sha":"bbbb"}' >"$tmp/pull.json"
+run
+has "merge message, other merge commit: a direct push" 'reached main by a direct push'
+reset
+echo '[]' >"$tmp/pulls.json"
+echo '{"tree":{"sha":"tree1"},"message":"Merge pull request #7 from o/b"}' >"$tmp/commit.json"
+FAKE_FAIL_PULL=1 run
+has "merge message, pull request unreadable: could not verify" 'could not verify'
+
+# 4f. the merge subject counts only on the first line of the message
+reset
+echo '[]' >"$tmp/pulls.json"
+printf '%s\n' '{"tree":{"sha":"tree1"},"message":"fix: x\n\nMerge pull request #7 from o/b"}' >"$tmp/commit.json"
+echo '{"merged_at":"2026-12-02T18:32:58Z","merge_commit_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":{"sha":"headsha"}}' >"$tmp/pull.json"
+run
+has "merge subject on a later line: a direct push" 'reached main by a direct push'
+
+# 4e. the pull request is named once (#1676 said "#16751675")
+reset
+run
+issue_has "the pull request is named once" '^- Pull request: #42$'
+
 # 6. the same sha twice: a comment on the open issue, one issue
 reset
-echo 77 >"$tmp/open-issue"
+echo '[{"number":77}]' >"$tmp/open-issue"
 run
 exit0 "same sha twice"
 has "same sha twice: comments on the open issue" 'issue comment 77'
@@ -232,9 +336,11 @@ FAKE_ISSUE_FAILS=1 run
 exit0 "issue creation fails"
 
 # 9. no SHA: a usage problem, still exit 0 (the job never goes red)
-rc=0
-env -u SHA "$script" >/dev/null 2>&1 || rc=$?
+reset
+(unset SHA; run; echo "$rc" >"$tmp/rc")
+rc=$(cat "$tmp/rc")
 exit0 "no SHA"
+if grep -q 'SHA and REPO are required' "$tmp/out"; then ok "no SHA: says so"; else bad "no SHA: says so"; fi
 
 [[ $fails == 0 ]] && echo "route-guard tests passed"
 exit "$fails"
