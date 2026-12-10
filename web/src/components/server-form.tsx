@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, type FormEvent } from 'react'
+import { SignInClientNotice } from '@/components/sign-in-client-notice'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -9,6 +10,7 @@ import { NativeSelect } from '@/components/ui/native-select'
 import type { Server } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import type { McpActions } from '@/hooks/use-mcp-actions'
 import { describeError } from '@/lib/api-error'
+import { oauthRefusalMessage } from '@/lib/oauth-clients'
 import { buildCreateRequest, buildUpdateRequest, dataLegs, formErrors, initialForm, initialMode, maxServerNameLength, serverErrorField, serverKinds, toggleLeg, transports, type CredentialMode } from '@/lib/mcp-servers'
 
 export type ServerFormProps = {
@@ -30,7 +32,8 @@ export function ServerForm({ server, actions, onDone, onSaved }: ServerFormProps
   const [f, setF] = useState(() => initialForm(server))
   const [touched, setTouched] = useState(false)
   const [pending, setPending] = useState(false)
-  const [refusal, setRefusal] = useState<{ message: string; field?: 'name' | 'url' | 'credential' | 'ca' }>()
+  // oauthUrl is the URL of a server that was refused because it asks each user to sign in with OAuth.
+  const [refusal, setRefusal] = useState<{ message: string; field?: 'name' | 'url' | 'credential' | 'ca'; oauthUrl?: string }>()
   const set = (p: Partial<typeof f>) => setF((cur) => ({ ...cur, ...p }))
 
   const errors = formErrors(f, server)
@@ -54,7 +57,7 @@ export function ServerForm({ server, actions, onDone, onSaved }: ServerFormProps
       onDone()
     } catch (e2) {
       const message = describeError(e2).message
-      setRefusal({ message: typed ? `${message} The secret was cleared from this page. Type it again.` : message, field: serverErrorField(message) })
+      setRefusal({ message: typed ? `${message} The secret was cleared from this page. Type it again.` : message, field: serverErrorField(message), oauthUrl: message === oauthRefusalMessage ? f.url : undefined })
     } finally {
       setPending(false)
     }
@@ -118,6 +121,8 @@ export function ServerForm({ server, actions, onDone, onSaved }: ServerFormProps
             {refused('url')}
           </p>
         )}
+        {/* A server that asks each user to sign in: say whether its authorization server needs a client that an admin enters (#1827). */}
+        {refusal?.oauthUrl && <SignInClientNotice url={refusal.oauthUrl} />}
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="server-ca">CA certificate (optional)</Label>

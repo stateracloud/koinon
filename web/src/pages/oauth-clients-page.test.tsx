@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect'
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { AuthService } from '@/gen/koinon/auth/v1alpha1/auth_pb'
+import { McpServerService } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
+import {
+  ClientAuthMethod,
+  McpOAuthClientService,
+  OAuthClientSchema,
+  SignInClientIdentity,
+  type CreateOAuthClientRequest,
+  type DeleteOAuthClientRequest,
+  type OAuthClient,
+  type ReplaceOAuthClientRequest,
+} from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
+import { oauthRefusalMessage } from '@/lib/oauth-clients'
+import { renderApp, whoAmI } from '@/test-utils'
+
+// The OAuth clients that an org admin enters for MCP sign-in (#1827). The secret is write-only: the page never
+// shows it, a replace keeps it unless a new one is typed, and the typed value leaves the page with the request.
+
+const secret = 'koinon_test_not-a-real-client-secret'
+const entered = create(OAuthClientSchema, {
+  id: 'oc-1',
+  issuer: 'https://as.example.com',
+  source: 'admin',
+  clientId: 'koinon',
+  auth: ClientAuthMethod.CLIENT_SECRET_BASIC,
+  secretSet: true,
+})
+const registered = create(OAuthClientSchema, { id: 'oc-2', issuer: 'https://dcr.example.com', source: 'dcr', clientId: 'reg-1', auth: ClientAuthMethod.NONE })
+
+/** itemOf is the list item of the OAuth client whose issuer is shown in el. */
+const itemOf = (el: HTMLElement) => el.closest('li') as HTMLElement
+
+function setup(path: string, opts: { clients?: OAuthClient[]; failCreate?: string; serverRefusal?: string } = {}) {
+  const calls = { creates: [] as CreateOAuthClientRequest[], replaces: [] as ReplaceOAuthClientRequest[], deletes: [] as DeleteOAuthClientRequest[], discovered: [] as string[] }
+  let clients = opts.clients ?? [entered, registered]
+  const transport = createRouterTransport(({ service }) => {
+    service(AuthService, { whoAmI: () => whoAmI() })
+    service(McpServerService, {
+      listServers: () => ({ servers: [] }),
+      listTools: () => ({ tools: [] }),
+      createServer: () => {
+        throw new ConnectError(opts.serverRefusal ?? oauthRefusalMessage, Code.InvalidArgument)
+      },
+    })
+    service(McpOAuthClientService, {
+      listOAuthClients: () => ({ clients }),
+      createOAuthClient: (req) => {
+        calls.creates.push(req)
+        if (opts.failCreate) throw new ConnectError(opts.failCreate, Code.AlreadyExists)
+        const c = create(OAuthClientSchema, { id: 'oc-new', issuer: req.issuer, source: 'admin', clientId: req.clientId, auth: req.auth, secretSet: !!req.clientSecret })
+        clients = [...clients, c]
+        return { client: c }
+      },
+      replaceOAuthClient: (req) => {
+        calls.replaces.push(req)
+        return { client: create(OAuthClientSchema, { ...entered, clientId: req.clientId, auth: req.auth }) }
+      },
+      deleteOAuthClient: (req) => {
+        calls.deletes.push(req)
+        clients = clients.filter((c) => c.id !== req.id)
+        return {}
+      },
+      discoverOAuthClient: (req) => {
+        calls.discovered.push(req.serverUrl)
+        return { issuer: 'https://login.example.com', identity: SignInClientIdentity.NEEDS_CLIENT, reason: 'enter a client for its issuer' }
+      },
+    })
+  })
+  renderApp(transport, path)
+  return calls
+}
+
+describe('OAuth clients page (#1827)', () => {
+  it('lists the clients and says only that a secret is set', async () => {
+    setup('/mcp-servers/oauth-clients')
+    const item = itemOf(await screen.findByText('https://as.example.com'))
+    expect(within(item).getByText('koinon')).toBeInTheDocument()
+    expect(within(item).getByText('client_secret_basic')).toBeInTheDocument()
+    expect(within(item).getByText('Set')).toBeInTheDocument()
+    const dcr = itemOf(screen.getByText('https://dcr.example.com'))
+    expect(within(dcr).getByText('Registered by the gateway')).toBeInTheDocument()
+    expect(within(dcr).queryByRole('button', { name: /Replace/ })).toBeNull()
+  })
+
+  it('enters a client with its secret, and clears the secret from the page', async () => {
+    const calls = setup('/mcp-servers/oauth-clients')
+    await userEvent.click(await screen.findByRole('button', { name: 'Enter a client' }))
+    const form = screen.getByRole('form', { name: 'Enter an OAuth client' })
+    await userEvent.type(within(form).getByLabelText('Issuer'), 'https://new.example.com')
+    await userEvent.type(within(form).getByLabelText('Client ID'), 'koinon-new')
+    await userEvent.selectOptions(within(form).getByLabelText('Client authentication'), String(ClientAuthMethod.CLIENT_SECRET_POST))
+    await userEvent.type(within(form).getByLabelText('Client secret'), secret)
+    await userEvent.click(within(form).getByRole('button', { name: 'Save client' }))
+    await waitFor(() => expect(calls.creates).toHaveLength(1))
+    expect(calls.creates[0]).toMatchObject({ issuer: 'https://new.example.com', clientId: 'koinon-new', auth: ClientAuthMethod.CLIENT_SECRET_POST, clientSecret: secret })
+    expect(await screen.findByText('https://new.example.com')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain(secret)
+  })
+
+  it('asks for the secret of a client secret method, and refuses a secret for a public client, before sending', async () => {
+    const calls = setup('/mcp-servers/oauth-clients')
+    await userEvent.click(await screen.findByRole('button', { name: 'Enter a client' }))
+    const form = screen.getByRole('form', { name: 'Enter an OAuth client' })
+    await userEvent.type(within(form).getByLabelText('Issuer'), 'https://new.example.com/?tenant=a')
+    await userEvent.type(within(form).getByLabelText('Client ID'), 'koinon-new')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save client' }))
+    expect(within(form).getByText(/with no query or fragment/)).toBeInTheDocument()
+    expect(within(form).getByText('Enter the client secret.')).toBeInTheDocument()
+    await userEvent.selectOptions(within(form).getByLabelText('Client authentication'), String(ClientAuthMethod.NONE))
+    expect(within(form).queryByLabelText('Client secret')).toBeNull()
+    expect(calls.creates).toHaveLength(0)
+  })
+
+  it('replaces a client and keeps the stored secret when none is typed', async () => {
+    const calls = setup('/mcp-servers/oauth-clients')
+    await userEvent.click(await screen.findByRole('button', { name: 'Replace the client of https://as.example.com' }))
+    const form = screen.getByRole('form', { name: 'Replace the OAuth client of https://as.example.com' })
+    expect(within(form).getByLabelText('Issuer')).toBeDisabled()
+    expect(within(form).getByLabelText('Client secret')).toHaveValue('')
+    expect(within(form).getByLabelText('Client secret')).toHaveAccessibleDescription(/A secret is set. Leave empty to keep it./)
+    await userEvent.clear(within(form).getByLabelText('Client ID'))
+    await userEvent.type(within(form).getByLabelText('Client ID'), 'koinon-2')
+    await userEvent.click(within(form).getByRole('button', { name: 'Replace client' }))
+    await waitFor(() => expect(calls.replaces).toHaveLength(1))
+    expect(calls.replaces[0]).toMatchObject({ id: 'oc-1', clientId: 'koinon-2', auth: ClientAuthMethod.CLIENT_SECRET_BASIC, clientSecret: '' })
+  })
+
+  it('shows a refusal, and the secret must be typed again', async () => {
+    setup('/mcp-servers/oauth-clients', { failCreate: 'the org already has an OAuth client for this issuer: replace it or delete it' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Enter a client' }))
+    const form = screen.getByRole('form', { name: 'Enter an OAuth client' })
+    await userEvent.type(within(form).getByLabelText('Issuer'), 'https://other.example.com')
+    await userEvent.type(within(form).getByLabelText('Client ID'), 'x')
+    await userEvent.type(within(form).getByLabelText('Client secret'), secret)
+    await userEvent.click(within(form).getByRole('button', { name: 'Save client' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent(/already has an OAuth client.*Type it again/)
+    expect(within(form).getByLabelText('Client secret')).toHaveValue('')
+  })
+
+  it('confirms before deleting a client', async () => {
+    const calls = setup('/mcp-servers/oauth-clients')
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete the client of https://as.example.com' }))
+    expect(calls.deletes).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete client' }))
+    await waitFor(() => expect(calls.deletes).toEqual([expect.objectContaining({ id: 'oc-1' })]))
+  })
+
+  it('says on the Servers page when a server needs an admin-entered client, and links to the form with the issuer', async () => {
+    const calls = setup('/mcp-servers/new', { clients: [] })
+    const form = await screen.findByRole('form', { name: 'Connect a remote server' })
+    await userEvent.type(within(form).getByLabelText('Name'), 'oauthy')
+    await userEvent.type(within(form).getByLabelText('URL'), 'https://oauth.example.com/mcp')
+    await userEvent.click(within(form).getByRole('button', { name: 'Connect server' }))
+    const link = await within(form).findByRole('link', { name: 'Enter an OAuth client for https://login.example.com' })
+    expect(calls.discovered).toEqual(['https://oauth.example.com/mcp'])
+    expect(within(form).getByText(/supports neither a client ID metadata document nor dynamic client registration/)).toBeInTheDocument()
+    await userEvent.click(link)
+    const entry = await screen.findByRole('form', { name: 'Enter an OAuth client' })
+    expect(within(entry).getByLabelText('Issuer')).toHaveValue('https://login.example.com')
+  })
+
+  it('asks discovery only for the exact OAuth refusal, not for another refusal that names OAuth', async () => {
+    const calls = setup('/mcp-servers/new', { clients: [], serverRefusal: 'the OAuth metadata URL is not allowed by the egress policy' })
+    const form = await screen.findByRole('form', { name: 'Connect a remote server' })
+    await userEvent.type(within(form).getByLabelText('Name'), 'oauthy')
+    await userEvent.type(within(form).getByLabelText('URL'), 'https://oauth.example.com/mcp')
+    await userEvent.click(within(form).getByRole('button', { name: 'Connect server' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent('egress policy')
+    expect(within(form).queryByRole('link', { name: /Enter an OAuth client/ })).toBeNull()
+    expect(calls.discovered).toEqual([])
+  })
+})

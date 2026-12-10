@@ -26,6 +26,7 @@ import { PlatformBudgetsPage } from '@/pages/platform-budgets-page'
 import { PricesPage } from '@/pages/prices-page'
 import { ProvidersPage } from '@/pages/providers-page'
 import { NewServerPage } from '@/pages/new-server-page'
+import { OAuthClientsPage } from '@/pages/oauth-clients-page'
 import { ServerPage } from '@/pages/server-page'
 import { ServersPage } from '@/pages/servers-page'
 import { SkillsPage } from '@/pages/skills-page'
@@ -173,6 +174,13 @@ export const orgSettingsRoute = createRoute({ getParentRoute: () => orgRoute, pa
 export const mcpServersRoute = createRoute({ getParentRoute: () => orgRoute, path: '/mcp-servers', component: ServersPage })
 export const newMcpServerRoute = createRoute({ getParentRoute: () => orgRoute, path: '/mcp-servers/new', component: NewServerPage })
 export const mcpServerRoute = createRoute({ getParentRoute: () => orgRoute, path: '/mcp-servers/$serverId', component: ServerPage })
+/** The OAuth clients that admins enter for MCP sign-in (#1827); issuer fills in the form for a new client. */
+export const mcpOAuthClientsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: '/mcp-servers/oauth-clients',
+  validateSearch: (s: Record<string, unknown>): { issuer?: string } => ({ issuer: searchString(s.issuer) }),
+  component: OAuthClientsPage,
+})
 // The org MCP servers page moved under Settings (ADR 0126 section 6).
 export const serversRedirectRoute = createRoute({
   getParentRoute: () => orgRoute,
@@ -250,6 +258,7 @@ const routeTree = rootRoute.addChildren([
       mcpServersRoute,
       newMcpServerRoute,
       mcpServerRoute,
+      mcpOAuthClientsRoute,
       serversRedirectRoute,
       pricesRoute,
       budgetsRoute,
