@@ -72,11 +72,28 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	if d.scope != nil {
 		scopeSync = d.scope
 	}
+	// koinon-api's side of an MCP sign-in (issue #1799). It keeps the PKCE verifier under the KEK, so without a
+	// keyring it refuses to start one (mcpsignin.ErrNoKEK); the callback is mounted in any case.
+	signInCfg := mcpsignin.FlowConfig{
+		DB: out.Pool, Policy: d.urlPolicy, PublicURL: set.PublicURL, Log: out.Logger, Gateway: set.GatewaySignIn,
+		Enabled: set.MCPSignIn,
+	}
+	if pre.Auth != nil {
+		signInCfg.Auth = pre.Auth
+	}
+	if out.Keyring != nil {
+		signInCfg.KEK = out.Keyring
+	}
+	// The gateway key that the tokens of a sign-in are sealed to: Start refuses when none is active (A1.1).
+	if set.MCPRecipient != nil {
+		signInCfg.Recipient = set.MCPRecipient
+	}
+	signIns := mcpsignin.NewFlows(signInCfg)
 	links := githublink.New(out.Pool, githublink.Options{Keys: d.opener, Hosts: d.hosts, PublicURL: set.PublicURL, Auth: pre.Auth, Logger: out.Logger})
 	svc := services.New(out.Pool, services.Options{
 		SandboxResources: &set.SandboxResources, ScopeSync: scopeSync, ModelCheck: d.echo, Traces: d.traces, RestoreHold: d.hold, Environment: &d.env,
 		Hub: pre.Hub, WatchPollInterval: set.WatchPoll, WatchHeartbeatInterval: set.WatchHeartbeat, WatchCancelGrace: set.WatchCancelGrace, Keys: d.keys, Tokens: d.tokens, Hosts: d.hosts, Approvals: d.approvals, GitHubLinks: links, Catalog: d.catalog, MCP: d.mcp, RemoteAgents: d.remoteAgents, Notifier: pre.Notifier, DirectMessages: pre.DirectMessages, RunNow: pre.RunNow, URLPolicy: d.urlPolicy, Prices: pricing.Embedded(), Logger: out.Logger,
-		GatewayProbe: set.GatewayProbe,
+		GatewayProbe: set.GatewayProbe, SignIns: signIns,
 		// The OAuth clients that admins enter for MCP sign-in (#1827): a secret is sealed to the same gateway key as
 		// an MCP credential. Discovery uses the URL policy client of mcpsignin (no proxy, no redirect).
 		OAuthClients: mcpsignin.NewClients(out.Pool, set.MCPRecipient), SignInDiscovery: mcpsignin.NewDiscoverer(d.urlPolicy, nil),
@@ -112,7 +129,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		TrustedOrigins: set.TrustedOrigins,
 		Services:       append(append([]func(*connect.Server){}, out.Services...), svc.Register),
 		UI:             ui,
-		Mounts:         []func(*http.ServeMux){admin.Mount, edge.Mount, links.Mount, func(m *http.ServeMux) { svc.MountGitHubAppPost(m, pre.Auth) }, cimd},
+		Mounts:         []func(*http.ServeMux){admin.Mount, edge.Mount, links.Mount, func(m *http.ServeMux) { svc.MountGitHubAppPost(m, pre.Auth) }, cimd, signIns.Mount},
 		Ready:          out.Ready,
 	})
 	if err != nil {

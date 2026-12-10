@@ -194,6 +194,9 @@ type Options struct {
 	// GatewayProbe tests a connection's code host through koinon-gateway, as agents reach it (issue
 	// #1787). Nil: the connection test gives a warning that it could not test that path.
 	GatewayProbe GatewayProber
+	// SignIns runs the browser part of an MCP sign-in (ADR 0096; issue #1799). Nil: StartMcpSignIn answers
+	// Unimplemented and ListMcpSignIns an empty list.
+	SignIns *mcpsignin.Flows
 	// HostResolver looks a code host up for the text of a gateway warning. Nil is URLPolicy.Resolver, and
 	// then the system resolver.
 	HostResolver func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -249,6 +252,8 @@ type Server struct {
 	environment *agentenv.Service
 	// gatewayProbe tests a code host through koinon-gateway (issue #1787); nil when not configured.
 	gatewayProbe GatewayProber
+	// signIns runs the browser part of an MCP sign-in; nil when not configured.
+	signIns *mcpsignin.Flows
 	// resolveHost looks a code host up for the text of a gateway warning; nil is the system resolver.
 	resolveHost func(ctx context.Context, host string) ([]netip.Addr, error)
 }
@@ -285,7 +290,7 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		budgets: budget.New(pool), prices: prices.New(pool, opts.Logger, opts.Prices),
 		agentModels: agentmodel.New(pool, prices.NewResolver(opts.Prices)), agentResources: agentresources.New(pool, sandboxPolicy(opts)), modelCheck: opts.ModelCheck, runNow: opts.RunNow, traces: opts.Traces, leakGuard: orgsettings.NewService(pool),
 		environment: opts.Environment, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
-		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver,
+		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver, signIns: opts.SignIns,
 		oauthClients: opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
 	}
 	if s.resolveHost == nil {

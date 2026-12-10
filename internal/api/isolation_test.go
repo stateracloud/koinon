@@ -980,6 +980,17 @@ var isolationCases = map[string]isolationCase{
 			return c.mcps.ReviewAllTools(ctx, &mcpserverv1alpha1.ReviewAllToolsRequest{OrgId: org, ServerId: f.mcpServer, Tools: []*mcpserverv1alpha1.ToolReview{{Tool: f.mcpTool}}})
 		},
 	},
+	mcpserverv1alpha1connect.McpServerServiceStartSignInProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.StartSignIn(ctx, &mcpserverv1alpha1.StartSignInRequest{OrgId: org, ServerId: f.mcpServer})
+		},
+	},
+	mcpserverv1alpha1connect.McpServerServiceListSignInsProcedure: {
+		ownOrgOK: true,
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.mcps.ListSignIns(ctx, &mcpserverv1alpha1.ListSignInsRequest{OrgId: org})
+		},
+	},
 	remoteagentv1alpha1connect.RemoteAgentServiceCreateRemoteAgentProcedure: {
 		ownOrgOK: true,
 		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {

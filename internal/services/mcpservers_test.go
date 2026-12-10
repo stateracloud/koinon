@@ -5,15 +5,19 @@ package services
 import (
 	"context"
 
+	connect "connectrpc.com/connect/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/auth"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
@@ -58,3 +62,36 @@ var _ = Describe("McpServerService show_unreviewed_tools", func() {
 		Expect(shown).To(Equal(map[string]bool{"plain": true, "trusted": false}))
 	})
 })
+
+// StartSignIn stays off until slice 9 of #237 (issue #1799): it is refused as an OAuth MCP server is refused at
+// add, and it stores no flow.
+var _ = Describe("McpServerService StartSignIn", func() {
+	It("is refused while MCP sign-in is off, as an OAuth server is refused at add", func(ctx SpecContext) {
+		testenv.Require(testenv.Docker)
+		pool := pgtest.StartTemplate(ctx).NewDB(ctx)
+		org, user, _ := pgtest.NewOrg(ctx, pool)
+		s := &Server{pool: pool, q: store.New(pool), mcp: mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).WithRecipient(mcpserverstest.NewRecipient(ctx, pool))}
+		s.signIns = mcpsignin.NewFlows(mcpsignin.FlowConfig{DB: pool, Gateway: noGateway{}, KEK: secretstoretest.Keyring(), Recipient: mcpserverstest.NewRecipient(ctx, pool)})
+		rctx := auth.WithPrincipal(context.Context(ctx), &auth.Principal{UserID: user, Memberships: []auth.Membership{{OrgID: org, Role: store.OrgRoleOwner}}})
+		created, err := s.CreateServer(rctx, &mcpserverv1alpha1.CreateServerRequest{OrgId: org.String(), Name: "files", Url: "https://files.example.com/mcp"})
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = s.StartSignIn(rctx, &mcpserverv1alpha1.StartSignInRequest{OrgId: org.String(), ServerId: created.GetServer().GetId()})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		Expect(err).To(MatchError(ContainSubstring(mcpservers.OAuthMessage)))
+		var flows int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_sign_in_flows`).Scan(&flows)).To(Succeed())
+		Expect(flows).To(BeZero())
+	})
+})
+
+// noGateway is a sign-in listener that must not be called.
+type noGateway struct{}
+
+func (noGateway) Redeem(context.Context, signinroute.RedeemRequest) (signinroute.RedeemResponse, error) {
+	panic("the gateway is called while MCP sign-in is off")
+}
+
+func (noGateway) Register(context.Context, signinroute.RegisterRequest) (signinroute.RegisterResponse, error) {
+	panic("the gateway is called while MCP sign-in is off")
+}
