@@ -79,9 +79,15 @@ type Loader struct {
 	Metrics *Metrics
 	Keyring *secretstore.RecipientKeyring
 	Logf    func(format string, args ...any)
-	// NoReport makes Load skip the load report. The re-seal Job loads the keys to open credentials: it is
-	// not a gateway process, and its login may not write the reports (ADR 0097 12.4).
+	// NoReport makes Load skip the load report and the sign-in sweep. The re-seal Job loads the keys to open
+	// credentials: it is not a gateway process, and its login may not write the reports or a sign-in status
+	// (ADR 0097 12.4).
 	NoReport bool
+	// MarkLost is the sign-in sweep: it marks lost each MCP sign-in whose token names a gateway key that is
+	// retired or unknown, and returns how many (mcpsignin.MarkLost, ADR 0096 A1.7). Load runs it after each
+	// load report. koinon-gateway passes it in, because mcpsignin imports this package. A loader that reports
+	// (NoReport false) must have it: Load fails without it, so a gateway that is not wired never turns ready.
+	MarkLost func(ctx context.Context, db store.DBTX) (int64, error)
 
 	mu    sync.Mutex
 	ready bool
@@ -162,7 +168,13 @@ func isTransient(err error) bool {
 	return errors.As(err, &d) && !errors.Is(err, ErrNotMigrated)
 }
 
+// errNoMarkLost is the error of a reporting loader without its sign-in sweep: a wiring error.
+var errNoMarkLost = errors.New("gatewaykeys: the loader has no MarkLost sweep: koinon-gateway must pass mcpsignin.MarkLost")
+
 func (l *Loader) load(ctx context.Context) error {
+	if !l.NoReport && l.MarkLost == nil {
+		return errNoMarkLost
+	}
 	rows, err := List(ctx, l.DB)
 	if err != nil {
 		return dbError{err}
@@ -261,14 +273,22 @@ func (l *Loader) load(ctx context.Context) error {
 			l.Metrics.Custody.WithLabelValues(c).Set(v)
 		}
 	}
+	if l.NoReport {
+		return errors.Join(errs...)
+	}
 	// Report the keys held, also when another key failed: a loaded key stays loaded.
 	for _, r := range loaded {
-		if l.NoReport {
-			break
-		}
 		if err := ReportLoaded(ctx, l.DB, r.KeyID, l.CopyID); err != nil {
 			errs = append(errs, dbError{err})
 		}
+	}
+	// A sign-in whose token names a retired or unknown key never opens again: mark it lost, so a run parks
+	// with "Sign in again" instead of failing on each call (ADR 0096 A1.7). The test is on the table, so it
+	// does not depend on what this pass held, and an error of it does not change the readiness of the keys.
+	if n, err := l.MarkLost(ctx, l.DB); err != nil {
+		l.logf("MCP sign-ins under a lost gateway key: %v", err)
+	} else if n > 0 {
+		l.logf("marked %d MCP sign-in(s) lost: their tokens name a gateway key that is retired or unknown", n)
 	}
 	return errors.Join(errs...)
 }
