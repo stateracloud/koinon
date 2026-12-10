@@ -297,7 +297,7 @@ an MCP tool in tier `ask`, a question to the task's creator, `CancelRun` mid-tur
 settings), each server rule a step that fails when the rule goes. A pull request and the merge queue never run it
 (the quickstart pass filters the label out). It is advisory on the schedule event: a red pass prints a warning and sets the `quickstart` job output
 `stories_red`, but leaves the job result, and so `e2e result` and `hack/release-gate.sh`, as the other steps made it.
-`stories_red` starts the `bisect` job, and `hack/e2e-bisect.sh` finds the merge that did it (it dispatches with
+`stories_red` starts the `bisect` job, and `go tool releasegate bisect` finds the merge that did it (it dispatches with
 `stories: true`, where the suite is blocking so the candidate run reads pass or fail). The job limit is 60 minutes on
 the schedule and on that dispatch (estimate, not yet measured; 35 otherwise). It calls no paid model (ADR 0025, amended 2026-11-14).
 
@@ -313,7 +313,7 @@ seeds a source install, backs it up with the guide's commands, declares it lost,
 into its own worker namespace, holds it (ADR 0107), checks it, releases it and checks it again. One command on
 kind: `test/drill/run.sh` (`KEEP=1` leaves the cluster; `test/drill/sweep.sh <run-id> --context <ctx>` deletes by the label
 `koinon.dev/drill-run=<id>` and refuses anything without it). In CI it is the `drill` job of
-`e2e-kind.yml` (`continue-on-error: true`, its main step has its own `timeout-minutes: 55` so a hang counts as red, so a red drill never changes the run conclusion that `hack/e2e-bisect.sh`
+`e2e-kind.yml` (`continue-on-error: true`, its main step has its own `timeout-minutes: 55` so a hang counts as red, so a red drill never changes the run conclusion that `go tool releasegate bisect`
 reads; it sits in that file because GitHub starts a dispatch or a schedule only from a workflow on the default
 branch): nightly, on every release tag (rc and final) and on `hack/e2e-dispatch.sh --ref <tag> --suite drill`, which runs only the
 drill job (`decide`, `quickstart` and `result` skip on a tag push and on that dispatch); never a pull request or
