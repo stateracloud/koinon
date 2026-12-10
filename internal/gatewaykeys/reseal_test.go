@@ -18,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
@@ -28,14 +29,20 @@ type fixedSource struct {
 
 func (f fixedSource) Current() (secretstore.RecipientPublicKey, error) { return f.pub, nil }
 
-// raceDB runs a hook before the first UPDATE of mcp_servers, as a concurrent API write would.
+// raceDB runs a hook before the first UPDATE whose text starts with prefix (default: of mcp_servers), as a
+// concurrent write would.
 type raceDB struct {
 	store.DBTX
+	prefix string
 	before func()
 }
 
 func (d *raceDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if d.before != nil && strings.HasPrefix(sql, "UPDATE mcp_servers") {
+	prefix := d.prefix
+	if prefix == "" {
+		prefix = "UPDATE mcp_servers"
+	}
+	if d.before != nil && strings.HasPrefix(sql, prefix) {
 		f := d.before
 		d.before = nil
 		f()
@@ -97,18 +104,18 @@ var _ = Describe("re-sealing MCP credentials after a rotation (ADR 0097 12.4, sp
 
 		keyring := secretstore.NewRecipientKeyring(oldK, new)
 		By("a dry run writes nothing")
-		rep, err := gatewaykeys.Resealer{DB: pool, Keyring: keyring, DryRun: true}.Run(ctx)
+		rep, err := gatewaykeys.Resealer{DB: pool, Keyring: keyring, Declared: registry.Columns(), DryRun: true}.Run(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rep.WouldMove).To(Equal(1))
 		Expect(keyOf(ctx, id)).To(Equal(oldK.ID()))
 
 		By("a run moves it and a rerun moves nothing")
-		rep, err = gatewaykeys.Resealer{DB: pool, Keyring: keyring}.Run(ctx)
+		rep, err = gatewaykeys.Resealer{DB: pool, Keyring: keyring, Declared: registry.Columns()}.Run(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rep.Moved).To(Equal(1))
 		Expect(rep.From).To(Equal(map[string]int{oldK.ID(): 1}))
 		Expect(keyOf(ctx, id)).To(Equal(new.ID()))
-		rep, err = gatewaykeys.Resealer{DB: pool, Keyring: keyring}.Run(ctx)
+		rep, err = gatewaykeys.Resealer{DB: pool, Keyring: keyring, Declared: registry.Columns()}.Run(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rep.Moved + rep.WouldMove + rep.Skipped + rep.Failed).To(BeZero())
 
@@ -139,7 +146,7 @@ var _ = Describe("re-sealing MCP credentials after a rotation (ADR 0097 12.4, sp
 			_, err := pool.Exec(ctx, `UPDATE mcp_servers SET credential = $3 WHERE org_id = $1 AND id = $2`, org, id, newerJSON)
 			Expect(err).NotTo(HaveOccurred())
 		}
-		rep, err := gatewaykeys.Resealer{DB: db, Keyring: secretstore.NewRecipientKeyring(oldK, new)}.Run(ctx)
+		rep, err := gatewaykeys.Resealer{DB: db, Keyring: secretstore.NewRecipientKeyring(oldK, new), Declared: registry.Columns()}.Run(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rep.Skipped).To(Equal(1))
 		Expect(rep.Moved).To(BeZero())
@@ -148,7 +155,7 @@ var _ = Describe("re-sealing MCP credentials after a rotation (ADR 0097 12.4, sp
 		Expect(string(raw)).To(MatchJSON(newerJSON))
 
 		By("a rerun moves the newer value")
-		rep, err = gatewaykeys.Resealer{DB: pool, Keyring: secretstore.NewRecipientKeyring(oldK, new)}.Run(ctx)
+		rep, err = gatewaykeys.Resealer{DB: pool, Keyring: secretstore.NewRecipientKeyring(oldK, new), Declared: registry.Columns()}.Run(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rep.Moved).To(Equal(1))
 	})
@@ -156,7 +163,7 @@ var _ = Describe("re-sealing MCP credentials after a rotation (ADR 0097 12.4, sp
 	It("fails a credential whose key this process does not hold, and moves the rest", func(ctx SpecContext) {
 		id := seed(ctx)
 		rotate(ctx)
-		rep, err := gatewaykeys.Resealer{DB: pool, Keyring: secretstore.NewRecipientKeyring(new)}.Run(ctx)
+		rep, err := gatewaykeys.Resealer{DB: pool, Keyring: secretstore.NewRecipientKeyring(new), Declared: registry.Columns()}.Run(ctx)
 		Expect(err).To(HaveOccurred())
 		Expect(rep.Failures).To(Equal(map[string]int{gatewaykeys.ReasonUnknownKey: 1}))
 		Expect(keyOf(ctx, id)).To(Equal(oldK.ID()))
@@ -165,8 +172,16 @@ var _ = Describe("re-sealing MCP credentials after a rotation (ADR 0097 12.4, sp
 
 	It("refuses while the process does not hold the active key", func(ctx SpecContext) {
 		rotate(ctx)
-		_, err := gatewaykeys.Resealer{DB: pool, Keyring: secretstore.NewRecipientKeyring(oldK)}.Run(ctx)
+		_, err := gatewaykeys.Resealer{DB: pool, Keyring: secretstore.NewRecipientKeyring(oldK), Declared: registry.Columns()}.Run(ctx)
 		Expect(err).To(MatchError(ContainSubstring("does not hold the private key of the active key")))
+	})
+
+	It("refuses to run without the declared columns, so the sign-in tokens are never skipped unseen", func(ctx SpecContext) {
+		id := seed(ctx)
+		rotate(ctx)
+		_, err := gatewaykeys.Resealer{DB: pool, Keyring: secretstore.NewRecipientKeyring(oldK, new)}.Run(ctx)
+		Expect(err).To(MatchError(ContainSubstring("no GatewayOnly column")))
+		Expect(keyOf(ctx, id)).To(Equal(oldK.ID()))
 	})
 })
 

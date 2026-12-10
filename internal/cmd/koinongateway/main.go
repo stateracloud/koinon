@@ -58,6 +58,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcpgateway/pgaudit"
 	"github.com/stateracloud/koinon/internal/mcpguard"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/memlimit"
 	"github.com/stateracloud/koinon/internal/metrics"
 	"github.com/stateracloud/koinon/internal/modelgateway"
@@ -1012,6 +1013,7 @@ func startKeyLoader(ctx context.Context, cfg config, pool *pgxpool.Pool, reg pro
 	}
 	l := gatewaykeys.NewLoader(cfg.recipientKeyDir, pool, ws.WithInstallID(installid.Source(pool)), copyID, gatewaykeys.NewMetrics(reg))
 	l.Logf = func(f string, a ...any) { log.Warn(fmt.Sprintf(f, a...)) }
+	l.MarkLost = mcpsignin.MarkLost // the sign-in sweep after each load (ADR 0096 A1.7)
 	safego.Go(ctx, log, "recipient-keys", l.Run)
 	return l, nil
 }

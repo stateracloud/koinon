@@ -56,9 +56,9 @@ type Column struct {
 	// decision 12), and that koinon-api's database role cannot read (the MCP sign-in tokens and
 	// client secrets, ADR 0096 A1.4). No verb of a Set reads it: it holds no KEK value to count,
 	// rewrite or forget, and koinon-api, which runs the verbs, has no grant to read it. The gateway
-	// scrubs its values. It has no Lost and no Secrets. Slice 8 of #237 adds the re-seal of these
-	// columns after a gateway key rotation; until then a gateway key that one of their envelopes names
-	// cannot retire, because gateway_recipient_key_in_use counts them.
+	// scrubs its values. It has no Lost and no Secrets. The re-seal Job of a gateway key rotation
+	// moves them (gatewaykeys.ResealColumns lists them), and a gateway key that one of their envelopes
+	// names cannot retire, because gateway_recipient_key_in_use counts them.
 	GatewayOnly bool
 }
 

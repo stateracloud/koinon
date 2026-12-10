@@ -19,6 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/installid"
+	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 )
@@ -79,12 +80,12 @@ func newKeysCommand() *cobra.Command {
 		},
 		{
 			Use:   "retire",
-			Short: "Retire each retiring key whose wait is over and that no stored credential names; delete its wrapped private key",
+			Short: "Retire each retiring key whose wait is over and that no stored value names; delete its wrapped private key",
 			RunE:  func(cmd *cobra.Command, _ []string) error { return o.run(cmd, "retire") },
 		},
 		{
 			Use:   "status",
-			Short: "List the keys, their states and which gateway processes loaded them",
+			Short: "List the keys, their states, which gateway processes loaded them, and what each key seals: MCP credentials, State envelopes, MCP sign-ins and OAuth clients",
 			RunE:  func(cmd *cobra.Command, _ []string) error { return o.run(cmd, "status") },
 		},
 	}
@@ -104,26 +105,29 @@ func newKeysCommand() *cobra.Command {
 	return root
 }
 
-// resealCommand is "keys reseal": the re-seal Job of a rotation (ADR 0097 12.4). It runs under the gateway's
-// identity (only the gateway unwraps its keys) and the re-seal database login, which may read and write only
-// the credential column.
+// resealCommand is "keys reseal": the re-seal Job of a rotation (ADR 0097 12.4, ADR 0096 A1.7). It runs under the
+// gateway's identity (only the gateway unwraps its keys) and the re-seal database login, which may read and write
+// only the columns sealed to the gateway key: the MCP credential, the two sign-in tokens, and the client secret and
+// registration access token of an OAuth client.
 func (o *keysOptions) resealCommand() *cobra.Command {
 	var keyDir, org string
 	var dryRun bool
 	c := &cobra.Command{
 		Use:   "reseal",
-		Short: "Seal every stored MCP credential that names an older gateway key to the active key",
-		Long: "Idempotent and resumable: a credential already sealed to the active key is left alone. Each credential is one write that " +
-			"changes the row only if it is still the envelope that was read, so a credential the API writes meanwhile is not lost; a rerun moves it. " +
-			"When the report shows no credential on the old key, \"keys retire\" retires that key. The report holds counts and key IDs, never a value.",
+		Short: "Seal every stored value that names an older gateway key to the active key: MCP credentials, MCP sign-in tokens, OAuth client secrets",
+		Long: "It moves the MCP credentials, the access and refresh tokens of the MCP sign-ins, and the client secrets and registration access tokens of the OAuth clients. " +
+			"Idempotent and resumable: a value already sealed to the active key is left alone. Each value is one write that " +
+			"changes the row only if it is still the envelope that was read, so a value that the API or a gateway refresh writes meanwhile is not lost; a rerun moves it. " +
+			"A revoked sign-in does not change: its tokens are skipped and counted, and the old key retires after koinon-api deletes it. " +
+			"When \"keys status\" shows nothing on the old key, \"keys retire\" retires that key. The report holds counts and key IDs, never a value.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return o.reseal(cmd, keyDir, org, dryRun)
 		},
 	}
 	c.Flags().StringVar(&keyDir, "recipient-key-dir", "", "the mounted Secret with the wrapped gateway recipient keys")
-	c.Flags().StringVar(&org, "org", "", "re-seal only the credentials of this org (a UUID)")
-	c.Flags().BoolVar(&dryRun, "dry-run", false, "open every credential that would move and report the counts; write nothing")
+	c.Flags().StringVar(&org, "org", "", "re-seal only the values of this org (a UUID)")
+	c.Flags().BoolVar(&dryRun, "dry-run", false, "open every value that would move and report the counts; write nothing (a revoked sign-in counts as a value that would move)")
 	return c
 }
 
@@ -155,17 +159,28 @@ func (o *keysOptions) reseal(cmd *cobra.Command, keyDir, org string, dryRun bool
 	if err := l.Load(ctx); err != nil {
 		return fmt.Errorf("load the gateway keys: %w", err)
 	}
-	rep, err := gatewaykeys.Resealer{DB: pool, Keyring: l.Keyring, Org: org, DryRun: dryRun}.Run(ctx)
+	rep, err := gatewaykeys.Resealer{DB: pool, Keyring: l.Keyring, Declared: registry.Columns(), Org: org, DryRun: dryRun}.Run(ctx)
 	printReseal(out, rep, dryRun)
 	return err
 }
 
 func printReseal(out io.Writer, rep gatewaykeys.ResealReport, dryRun bool) {
 	if dryRun {
-		_, _ = fmt.Fprintf(out, "Dry run: %d MCP credential(s) would move to gateway key %s. Nothing was written.\n", rep.WouldMove, rep.KeyID)
+		_, _ = fmt.Fprintf(out, "Dry run: %d sealed value(s) would move to gateway key %s. Nothing was written.\n", rep.WouldMove, rep.KeyID)
 	} else {
-		_, _ = fmt.Fprintf(out, "%d MCP credential(s) moved to gateway key %s; %d skipped (changed during the run, run it again); %d failed.\n",
+		_, _ = fmt.Fprintf(out, "%d sealed value(s) moved to gateway key %s; %d skipped (changed during the run, run it again); %d failed.\n",
 			rep.Moved, rep.KeyID, rep.Skipped, rep.Failed)
+	}
+	if rep.Revoked > 0 {
+		_, _ = fmt.Fprintf(out, "%d token(s) of revoked MCP sign-ins skipped: a revoked sign-in does not change. The old key retires after koinon-api deletes it.\n", rep.Revoked)
+	}
+	cols := make([]string, 0, len(rep.Columns))
+	for c := range rep.Columns {
+		cols = append(cols, c)
+	}
+	sort.Strings(cols)
+	for _, c := range cols {
+		_, _ = fmt.Fprintf(out, "  %s: %d\n", c, rep.Columns[c])
 	}
 	from := make([]string, 0, len(rep.From))
 	for id := range rep.From {
@@ -313,7 +328,12 @@ func status(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d\n", r.KeyID, r.Recipient, r.State, len(by))
+		u, err := gatewaykeys.UsageOf(ctx, pool, r.KeyID)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d\n",
+			r.KeyID, r.Recipient, r.State, len(by), u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients)
 	}
 	return nil
 }

@@ -12,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
@@ -167,7 +170,7 @@ var _ = Describe("the gateway key lifecycle", func() {
 			Expect(os.WriteFile(filepath.Join(dir, id), enc, 0o600)).To(Succeed())
 
 			reg := prometheus.NewRegistry()
-			l := gatewaykeys.NewLoader(dir, pool, ws, "gw-a", gatewaykeys.NewMetrics(reg))
+			l := gatewayLoader(dir, pool, ws, "gw-a", gatewaykeys.NewMetrics(reg))
 			Expect(l.Load(ctx)).To(Succeed())
 			Expect(l.Keyring.Has(id)).To(BeTrue())
 			ok, _ := l.Ready()
@@ -185,7 +188,7 @@ var _ = Describe("the gateway key lifecycle", func() {
 			Expect(gatewaykeys.ReportLoaded(ctx, pool, id, "gw-b")).To(Succeed())
 			_, err = admin.Activate(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			l := gatewaykeys.NewLoader(GinkgoT().TempDir(), pool, ws, "gw-a", nil)
+			l := gatewayLoader(GinkgoT().TempDir(), pool, ws, "gw-a", nil)
 			Expect(l.Load(ctx)).NotTo(Succeed())
 			ok, why := l.Ready()
 			Expect(ok).To(BeFalse())
@@ -209,7 +212,7 @@ var _ = Describe("the gateway key lifecycle", func() {
 			By("a rotation that wrote its row and not yet its Secret entry")
 			second, err := admin.Add(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			l := gatewaykeys.NewLoader(dir, pool, ws, "gw-a", nil)
+			l := gatewayLoader(dir, pool, ws, "gw-a", nil)
 			Expect(l.Load(ctx)).To(Succeed())
 			Expect(l.Keyring.Has(first)).To(BeTrue())
 			Expect(l.Keyring.Has(second)).To(BeFalse())
@@ -229,7 +232,7 @@ var _ = Describe("the gateway key lifecycle", func() {
 			Expect(os.WriteFile(filepath.Join(dir, id), enc, 0o600)).To(Succeed())
 
 			db := &flakyDB{DBTX: pool}
-			l := gatewaykeys.NewLoader(dir, db, ws, "gw-a", nil)
+			l := gatewayLoader(dir, db, ws, "gw-a", nil)
 			db.fail.Store(true)
 			Expect(l.Load(ctx)).NotTo(Succeed())
 			ok, _ := l.Ready()
@@ -270,7 +273,7 @@ var _ = Describe("the gateway key lifecycle", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			db := &flakyDB{DBTX: pool}
-			l := gatewaykeys.NewLoader(dir, db, ws, "gw-a", nil)
+			l := gatewayLoader(dir, db, ws, "gw-a", nil)
 			Expect(l.Load(ctx)).To(Succeed())
 			Expect(os.Remove(file)).To(Succeed())
 			Expect(l.Load(ctx)).NotTo(Succeed())
@@ -283,8 +286,60 @@ var _ = Describe("the gateway key lifecycle", func() {
 			Expect(ok).To(BeFalse(), "a database error is not a verdict on the keys")
 		})
 
-		It("is ready with no key rows yet", func(ctx SpecContext) {
+		// plantSignIn stores an active sign-in whose token names a key that the table does not list. No supported
+		// command leaves such a row: the key-check trigger refuses the token, and a key retires only when nothing
+		// names it. Only the table owner can write it, so the spec plants it with the triggers off.
+		plantSignIn := func(ctx SpecContext) (org, signIn pgtype.UUID) {
+			GinkgoHelper()
+			org, _, _ = pgtest.NewOrg(ctx, pool.(*pgxpool.Pool))
+			var server pgtype.UUID
+			Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, $2, 'https://mcp.example.com/mcp') RETURNING id`,
+				org, pgtest.Uniq("m")).Scan(&server)).To(Succeed())
+			tx, err := pool.Begin(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tx.QueryRow(ctx, `INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, access_token, status)
+				VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp',
+					'{"fmt":2,"recipient_key_id":"gk-00000000000000c1","note":"koinon_test_not-a-real-envelope"}', 'active') RETURNING id`,
+				org, server).Scan(&signIn)).To(Succeed())
+			Expect(tx.Commit(ctx)).To(Succeed())
+			return org, signIn
+		}
+		statusOf := func(ctx SpecContext, org, signIn pgtype.UUID) string {
+			GinkgoHelper()
+			var status string
+			Expect(pool.QueryRow(ctx, `SELECT status FROM mcp_sign_ins WHERE org_id = $1 AND id = $2`, org, signIn).Scan(&status)).To(Succeed())
+			return status
+		}
+
+		It("marks a sign-in under a key that the table does not list lost on each pass (ADR 0096 A1.7)", func(ctx SpecContext) {
+			org, signIn := plantSignIn(ctx)
+			l := gatewayLoader(GinkgoT().TempDir(), pool, ws, "gw-a", nil)
+			Expect(l.Load(ctx)).To(Succeed())
+			Expect(statusOf(ctx, org, signIn)).To(Equal("lost"))
+		})
+
+		It("does not mark a sign-in lost in the re-seal Job's load (NoReport): its login may not write a status", func(ctx SpecContext) {
+			org, signIn := plantSignIn(ctx)
+			l := gatewaykeys.NewLoader(GinkgoT().TempDir(), pool, ws, "reseal", nil)
+			l.NoReport = true
+			Expect(l.Load(ctx)).To(Succeed())
+			Expect(statusOf(ctx, org, signIn)).To(Equal("active"))
+		})
+
+		It("is not ready without its sign-in sweep: a gateway that is not wired fails loudly", func(ctx SpecContext) {
+			org, signIn := plantSignIn(ctx)
 			l := gatewaykeys.NewLoader(GinkgoT().TempDir(), pool, ws, "gw-a", nil)
+			Expect(l.Load(ctx)).To(MatchError(ContainSubstring("no MarkLost sweep")))
+			ok, err := l.Ready()
+			Expect(ok).To(BeFalse())
+			Expect(err).To(HaveOccurred())
+			Expect(statusOf(ctx, org, signIn)).To(Equal("active"))
+		})
+
+		It("is ready with no key rows yet", func(ctx SpecContext) {
+			l := gatewayLoader(GinkgoT().TempDir(), pool, ws, "gw-a", nil)
 			Expect(l.Load(ctx)).To(Succeed())
 		})
 	})
@@ -311,3 +366,10 @@ var _ = Describe("the gateway key lifecycle", func() {
 		})
 	})
 })
+
+// gatewayLoader is a loader as koinon-gateway wires it: with the sign-in sweep (mcpsignin.MarkLost).
+func gatewayLoader(dir string, db store.DBTX, ws secretstore.Wrappers, copyID string, m *gatewaykeys.Metrics) *gatewaykeys.Loader {
+	l := gatewaykeys.NewLoader(dir, db, ws, copyID, m)
+	l.MarkLost = mcpsignin.MarkLost
+	return l
+}
