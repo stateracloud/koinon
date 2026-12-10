@@ -139,8 +139,10 @@ func parseUUID(s string) (pgtype.UUID, error) {
 // secretColumns are the org-owned envelopes whose values must never appear in a trace: the columns of
 // the sealed registry (ADR 0131) that declare how to read their secrets. They are provider API keys,
 // connection fields, remote MCP server and A2A agent credentials, agent home repository passwords (every
-// repository epoch) and the org's own trace destination credentials. Saved work is files, not
-// credentials, and declares none. The platform's trace destination belongs to no org and is left out.
+// repository epoch), the PKCE verifiers of pending MCP sign-ins and the org's own trace destination
+// credentials. Saved work is files, not credentials, and declares none. The platform's trace destination
+// belongs to no org and is left out. A column sealed to the gateway key (GatewayOnly) declares none: only
+// the gateway opens it, and the gateway scrubs it.
 // A new column that holds an org credential joins the registry with a Secrets function; nothing here changes.
 func secretColumns() []sealed.Column {
 	var out []sealed.Column
