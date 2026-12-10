@@ -676,6 +676,8 @@ type Querier interface {
 	GetLocalCredential(ctx context.Context, userID pgtype.UUID) (LocalCredential, error)
 	GetLocalCredentialByUsername(ctx context.Context, username string) (LocalCredential, error)
 	GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuthClientByIssuerParams) (GetMCPOAuthClientByIssuerRow, error)
+	// The client that a replace changes, locked until the change commits (#1827).
+	GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAuthClientForUpdateParams) (GetMCPOAuthClientForUpdateRow, error)
 	GetMCPServer(ctx context.Context, arg GetMCPServerParams) (McpServer, error)
 	GetMCPTool(ctx context.Context, arg GetMCPToolParams) (McpTool, error)
 	// Locks the tool row until the transaction ends: a sync that republishes the tool waits, so what an
@@ -1692,6 +1694,12 @@ type Querier interface {
 	// the org's healthy ones.
 	ReleaseSandboxCreation(ctx context.Context, arg ReleaseSandboxCreationParams) error
 	ReleaseSandboxRestore(ctx context.Context, arg ReleaseSandboxRestoreParams) error
+	// Replaces the client ID, the client authentication and the sealed secret of a client that an admin entered
+	// (#1827). A NULL client_secret makes a public client. The issuer does not change.
+	ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdminMCPOAuthClientParams) (ReplaceAdminMCPOAuthClientRow, error)
+	// Replaces the client ID and the client authentication of a confidential client that an admin entered, and keeps
+	// its sealed secret (#1827): koinon-api cannot read the secret, so it does not write the column.
+	ReplaceAdminMCPOAuthClientKeepSecret(ctx context.Context, arg ReplaceAdminMCPOAuthClientKeepSecretParams) (ReplaceAdminMCPOAuthClientKeepSecretRow, error)
 	// No row: the agent already has an open request (home_checkpoints_open); read it with
 	// GetOpenHomeCheckpoint.
 	RequestHomeCheckpoint(ctx context.Context, arg RequestHomeCheckpointParams) (HomeCheckpoint, error)

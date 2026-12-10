@@ -5,6 +5,7 @@ package mcpsignin_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -150,6 +151,95 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred(), "a deleted client frees its issuer")
 	})
 
+	It("keeps the client authentication that the admin chose (#1827)", func(ctx SpecContext) {
+		c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{
+			Issuer: "https://as.example.com", ClientID: "post", AuthMethod: mcpsignin.AuthClientSecretPost, ClientSecret: secret,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.AuthMethod).To(Equal(mcpsignin.AuthClientSecretPost))
+		Expect(c.SecretSet).To(BeTrue())
+	})
+
+	Describe("a replaced client (#1827)", func() {
+		// sealed reads the stored envelope as the owner: koinon-api's role cannot.
+		sealed := func(ctx SpecContext, id string) []byte {
+			GinkgoHelper()
+			var raw []byte
+			Expect(owner.QueryRow(ctx, `SELECT client_secret FROM mcp_oauth_clients WHERE org_id = $1 AND id = $2`, org, id).Scan(&raw)).To(Succeed())
+			return raw
+		}
+		open := func(id string, raw []byte) string {
+			GinkgoHelper()
+			var env secretstore.EnvelopeV2
+			Expect(json.Unmarshal(raw, &env)).To(Succeed())
+			got, err := gk.Open(mcpsignin.ClientSecretBinding(org.String(), id), env)
+			Expect(err).NotTo(HaveOccurred())
+			return string(got)
+		}
+		auditOf := func(ctx SpecContext) []string {
+			GinkgoHelper()
+			rows, err := owner.Query(ctx, `SELECT action || ' ' || summary::text FROM audit_events
+				WHERE org_id = $1 AND action LIKE 'mcp_oauth_client.%' ORDER BY chain_seq`, org)
+			Expect(err).NotTo(HaveOccurred())
+			out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			Expect(err).NotTo(HaveOccurred())
+			return out
+		}
+
+		It("changes the client ID and the authentication, keeps the secret when none is typed, and seals a new one", func(ctx SpecContext) {
+			c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "first", ClientSecret: secret})
+			Expect(err).NotTo(HaveOccurred())
+			before := sealed(ctx, c.ID)
+
+			got, err := clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "second", AuthMethod: mcpsignin.AuthClientSecretPost})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.ClientID).To(Equal("second"))
+			Expect(got.AuthMethod).To(Equal(mcpsignin.AuthClientSecretPost))
+			Expect(got.Issuer).To(Equal("https://as.example.com"), "the issuer of a client does not change")
+			Expect(sealed(ctx, c.ID)).To(Equal(before), "no secret typed: the stored one stays")
+
+			const rotated = "koinon_test_not-a-real-rotated-secret"
+			_, err = clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "second", AuthMethod: mcpsignin.AuthClientSecretBasic, ClientSecret: rotated})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(open(c.ID, sealed(ctx, c.ID))).To(Equal(rotated))
+
+			public, err := clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "second", AuthMethod: mcpsignin.AuthNone})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(public.SecretSet).To(BeFalse())
+			Expect(sealed(ctx, c.ID)).To(BeNil(), "a public client keeps no secret")
+
+			events := auditOf(ctx)
+			Expect(events).To(HaveLen(4))
+			Expect(events[1]).To(HavePrefix("mcp_oauth_client.replace "))
+			Expect(events[1]).To(ContainSubstring(`"clientId": "second"`))
+			Expect(events[2]).To(ContainSubstring(`"credentialChanged": true`))
+			for _, e := range events {
+				Expect(e).NotTo(ContainSubstring(secret))
+				Expect(e).NotTo(ContainSubstring(rotated))
+			}
+		})
+
+		It("asks for a secret when a public client becomes confidential", func(ctx SpecContext) {
+			c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "public"})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "public", AuthMethod: mcpsignin.AuthClientSecretBasic})
+			var invalid *mcpsignin.InvalidError
+			Expect(errors.As(err, &invalid)).To(BeTrue(), "%v", err)
+		})
+
+		It("does not replace a client that the gateway registered by DCR, or one of another org", func(ctx SpecContext) {
+			var id string
+			Expect(owner.QueryRow(ctx, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
+				VALUES ($1, 'https://as.example.com', 'dcr', 'registered', 'none') RETURNING id`, org).Scan(&id)).To(Succeed())
+			_, err := clients().Replace(ctx, org, actor, id, mcpsignin.Replacement{ClientID: "x", AuthMethod: mcpsignin.AuthNone})
+			Expect(err).To(MatchError(mcpsignin.ErrRegisteredClient))
+
+			other, _, _ := pgtest.NewOrg(ctx, owner)
+			_, err = clients().Replace(ctx, other, actor, id, mcpsignin.Replacement{ClientID: "x", AuthMethod: mcpsignin.AuthNone})
+			Expect(err).To(MatchError(mcpsignin.ErrNotFound))
+		})
+	})
+
 	DescribeTable("refuses an entry that no sign-in could use",
 		func(ctx SpecContext, in mcpsignin.ClientInput) {
 			_, err := clients().Enter(ctx, org, actor, user, in)
@@ -160,5 +250,8 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		Entry("an issuer that is not an https URL", mcpsignin.ClientInput{Issuer: "http://as.example.com", ClientID: "c"}),
 		Entry("an issuer with a query", mcpsignin.ClientInput{Issuer: "https://as.example.com/?tenant=a", ClientID: "c"}),
 		Entry("no client ID", mcpsignin.ClientInput{Issuer: "https://as.example.com"}),
+		Entry("a secret for a public client", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: mcpsignin.AuthNone, ClientSecret: secret}),
+		Entry("a client secret method without a secret", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: mcpsignin.AuthClientSecretPost}),
+		Entry("a method that Koinon does not use", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: "private_key_jwt"}),
 	)
 })

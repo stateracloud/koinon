@@ -32,7 +32,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
-- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804
+- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -1071,6 +1071,8 @@ added (`internal/mcpservers/diagnose.go`), until slice 9.
     `client_secret_basic`, or `client_secret_post` when the AS lists only that. An AS that lists none of these
     methods, for example only `private_key_jwt`, is refused. An AS that lists no methods limits nothing: its token
     endpoint refuses a method that it does not take.
+    _(Changed: a confidential client first uses the method that the admin chose, when the AS accepts it; see the
+    [amendment of 2026-12-10 for #1827](#amendment-2026-12-10-the-oauth-client-api-1827) below.)_
 11. **Admin-entered clients.** `mcpsignin.Clients` stores them with source `admin`: the issuer, the client ID and
     an optional client secret. The issuer must be an `https` URL with no query and no fragment, written exactly as
     the AS metadata names it. koinon-api seals the secret to the active gateway key at entry. The binding names
@@ -1079,8 +1081,12 @@ added (`internal/mcpservers/diagnose.go`), until slice 9.
     store reads only the columns that the role of koinon-api may read, so it never reads a secret back. A second
     client for the same org and issuer is a conflict. The audit events are `mcp_oauth_client.create` and
     `mcp_oauth_client.delete`; they name no secret.
+    _(Changed: the admin chooses the method, and a replace is audited too; see the [amendment of 2026-12-10 for
+    #1827](#amendment-2026-12-10-the-oauth-client-api-1827) below.)_
 12. **No API yet.** This slice adds no Connect call, admin REST route or UI for admin-entered clients. A later
     change adds them.
+    _(Changed: #1827 adds the Connect calls and the UI; see the [amendment of 2026-12-10 for
+    #1827](#amendment-2026-12-10-the-oauth-client-api-1827) below.)_
 
 **Prior art.** Read on 2026-12-10 at the commits named in "Upstream verification".
 
@@ -1146,6 +1152,53 @@ Slice 8 (issue #1804) settles these points that A1.7 left open. None changes a d
    rewrap`, `keys reencrypt` and `keys forget` the flows: forget clears the verifier and sets the expiry of the flow
    to now. Slice 8 adds a spec for each of the three and changes no code there.
 
+## Amendment 2026-12-10: the OAuth client API (#1827)
+
+Issue #1827 adds the API and the form for the OAuth clients that an org admin enters (item 11 of the amendment
+for #1797). It settles these points. None changes a decision of A6. An OAuth MCP server is still refused when
+it is added, until slice 9.
+
+1. **The calls.** `McpOAuthClientService` (`api/proto/koinon/mcpserver/v1alpha1/oauth_client.proto`) has
+   `ListOAuthClients`, `CreateOAuthClient`, `ReplaceOAuthClient`, `DeleteOAuthClient` and
+   `DiscoverOAuthClient`. Each call needs the org admin role; a member gets `PERMISSION_DENIED`. There is no
+   admin REST route.
+2. **The client authentication.** The admin chooses `none`, `client_secret_basic` or `client_secret_post`
+   (A6.5), and the store keeps that method. `none` takes no secret, and a client secret method needs one. A
+   create without a method gets `client_secret_basic` with a secret and `none` without one, as before. A
+   confidential client uses its stored method when the authorization server accepts it. Else item 10 of the
+   amendment for #1797 applies. Why: an authorization server that lists no methods limits nothing (item 10), so
+   only the admin can say that its token endpoint takes only `client_secret_post`.
+3. **Replace.** A replace changes the client ID, the method and the secret. The issuer stays: a client of
+   another issuer is a new client. A new secret is sealed to the active gateway key at entry, as in item 11. An
+   empty secret keeps the stored envelope of a confidential client; koinon-api cannot read the column, so it does
+   not write it. `none` removes the secret. A client that the gateway registered by DCR cannot be replaced, only
+   deleted. The audit event is `mcp_oauth_client.replace`, with the summary before and after and
+   `credentialChanged`; it names no secret.
+4. **What a client shows.** A client shows `secret_set`, never the secret or a part of it. koinon-api reads it
+   from the method: the column check keeps a `none` client without a secret, and a confidential client always has
+   one.
+5. **When an admin must enter a client.** `DiscoverOAuthClient` first sends the server one anonymous MCP
+   initialize request, with no credential, through the same client as discovery (the URL policy dialer, no proxy,
+   no redirect, the same limits). It passes the `WWW-Authenticate` headers of a 401 answer to the discovery of
+   item 4 of the amendment for #1797, so a resource metadata URL that the server names only in its 401 is read.
+   Without a 401, discovery reads the well-known URLs. It then applies `mcpsignin.ChooseClient` to the org's
+   client of that issuer. It answers
+   `ENTERED`, `CIMD`, `DCR`, `NEEDS_CLIENT` (no CIMD that the install can use and no DCR) or `NO_CLIENT_AUTH`, and
+   `UNKNOWN` with the fixed reason of a failed discovery. It changes nothing, and a restore hold refuses it. When
+   the Servers page refuses a server that asks each user to sign in, it calls it, says when an admin must enter
+   a client, and links to the form with the issuer filled in.
+
+**Prior art.** Read on 2026-12-10 at the commits named in "Upstream verification".
+
+- LibreChat: the MCP server config takes `client_id` and `client_secret`. The admin config API stores the secret
+  encrypted with a masked `client_secretPreview`, and the server view removes both before it sends the config.
+- Grafana: the SSO settings API returns a stored `client_secret` as a fixed placeholder and keeps the stored
+  value when the placeholder comes back. Its `SecretInput` shows "configured" with a "Reset" button in place of
+  the value.
+
+What Koinon does differently: it shows no preview and no placeholder, only that a secret is set; an empty field
+keeps the secret; and the secret is sealed to the gateway key, so koinon-api cannot read it back at all.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1184,6 +1237,9 @@ Slice 8 (issue #1804) settles these points that A1.7 left open. None changes a d
   (`website/content/docs/api/secret/transit.mdx`, "Rewrap data"), rails/rails `6063a32c`
   (`guides/source/active_record_encryption.md`, "Rotating Keys") and aws/aws-sdk-go-v2 `d1ff4f4e`
   (`service/kms/api_op_ReEncrypt.go`).
+- 2026-12-10 (amendment for #1827): LibreChat `01941b5` (`packages/data-provider/src/mcp.ts`,
+  `packages/api/src/mcp/utils.ts`); Grafana `23b1c82` (`pkg/services/ssosettings/ssosettingsimpl/service.go`,
+  `packages/grafana-ui/src/components/SecretInput/SecretInput.tsx`).
 
 ## Links
 
@@ -1199,6 +1255,7 @@ Slice 8 (issue #1804) settles these points that A1.7 left open. None changes a d
 - Amendment 2026-12-10 (discovery and client identity): issue #1797
 - Amendment 2026-12-10 (keys): issue #1804; [0097](0097-koinon-owned-gateway.md) (decision 12.4 and 12.6),
   [0131](0131-sealed-columns-declared-by-owner.md)
+- Amendment 2026-12-10 (the OAuth client API): issue #1827
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),

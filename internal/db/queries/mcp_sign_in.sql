@@ -33,3 +33,30 @@ DELETE FROM mcp_oauth_clients
 WHERE org_id = @org_id AND id = @id
 RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
           created_at, updated_at;
+
+-- name: GetMCPOAuthClientForUpdate :one
+-- The client that a replace changes, locked until the change commits (#1827).
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
+       created_at, updated_at
+FROM mcp_oauth_clients
+WHERE org_id = @org_id AND id = @id
+FOR UPDATE;
+
+-- name: ReplaceAdminMCPOAuthClient :one
+-- Replaces the client ID, the client authentication and the sealed secret of a client that an admin entered
+-- (#1827). A NULL client_secret makes a public client. The issuer does not change.
+UPDATE mcp_oauth_clients
+SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_method,
+    client_secret = sqlc.narg(client_secret), client_secret_expires_at = NULL
+WHERE org_id = @org_id AND id = @id AND source = 'admin'
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
+          created_at, updated_at;
+
+-- name: ReplaceAdminMCPOAuthClientKeepSecret :one
+-- Replaces the client ID and the client authentication of a confidential client that an admin entered, and keeps
+-- its sealed secret (#1827): koinon-api cannot read the secret, so it does not write the column.
+UPDATE mcp_oauth_clients
+SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_method
+WHERE org_id = @org_id AND id = @id AND source = 'admin'
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
+          created_at, updated_at;

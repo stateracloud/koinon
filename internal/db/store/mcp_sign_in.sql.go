@@ -166,6 +166,51 @@ func (q *Queries) GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuth
 	return i, err
 }
 
+const getMCPOAuthClientForUpdate = `-- name: GetMCPOAuthClientForUpdate :one
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
+       created_at, updated_at
+FROM mcp_oauth_clients
+WHERE org_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type GetMCPOAuthClientForUpdateParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+type GetMCPOAuthClientForUpdateRow struct {
+	OrgID                   pgtype.UUID
+	ID                      pgtype.UUID
+	Issuer                  string
+	Source                  string
+	ClientID                string
+	TokenEndpointAuthMethod string
+	ClientSecretExpiresAt   pgtype.Timestamptz
+	CreatedBy               pgtype.UUID
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+}
+
+// The client that a replace changes, locked until the change commits (#1827).
+func (q *Queries) GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAuthClientForUpdateParams) (GetMCPOAuthClientForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getMCPOAuthClientForUpdate, arg.OrgID, arg.ID)
+	var i GetMCPOAuthClientForUpdateRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.Issuer,
+		&i.Source,
+		&i.ClientID,
+		&i.TokenEndpointAuthMethod,
+		&i.ClientSecretExpiresAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listMCPOAuthClients = `-- name: ListMCPOAuthClients :many
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
        created_at, updated_at
@@ -216,4 +261,113 @@ func (q *Queries) ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const replaceAdminMCPOAuthClient = `-- name: ReplaceAdminMCPOAuthClient :one
+UPDATE mcp_oauth_clients
+SET client_id = $1, token_endpoint_auth_method = $2,
+    client_secret = $3, client_secret_expires_at = NULL
+WHERE org_id = $4 AND id = $5 AND source = 'admin'
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
+          created_at, updated_at
+`
+
+type ReplaceAdminMCPOAuthClientParams struct {
+	ClientID                string
+	TokenEndpointAuthMethod string
+	ClientSecret            []byte
+	OrgID                   pgtype.UUID
+	ID                      pgtype.UUID
+}
+
+type ReplaceAdminMCPOAuthClientRow struct {
+	OrgID                   pgtype.UUID
+	ID                      pgtype.UUID
+	Issuer                  string
+	Source                  string
+	ClientID                string
+	TokenEndpointAuthMethod string
+	ClientSecretExpiresAt   pgtype.Timestamptz
+	CreatedBy               pgtype.UUID
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+}
+
+// Replaces the client ID, the client authentication and the sealed secret of a client that an admin entered
+// (#1827). A NULL client_secret makes a public client. The issuer does not change.
+func (q *Queries) ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdminMCPOAuthClientParams) (ReplaceAdminMCPOAuthClientRow, error) {
+	row := q.db.QueryRow(ctx, replaceAdminMCPOAuthClient,
+		arg.ClientID,
+		arg.TokenEndpointAuthMethod,
+		arg.ClientSecret,
+		arg.OrgID,
+		arg.ID,
+	)
+	var i ReplaceAdminMCPOAuthClientRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.Issuer,
+		&i.Source,
+		&i.ClientID,
+		&i.TokenEndpointAuthMethod,
+		&i.ClientSecretExpiresAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const replaceAdminMCPOAuthClientKeepSecret = `-- name: ReplaceAdminMCPOAuthClientKeepSecret :one
+UPDATE mcp_oauth_clients
+SET client_id = $1, token_endpoint_auth_method = $2
+WHERE org_id = $3 AND id = $4 AND source = 'admin'
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
+          created_at, updated_at
+`
+
+type ReplaceAdminMCPOAuthClientKeepSecretParams struct {
+	ClientID                string
+	TokenEndpointAuthMethod string
+	OrgID                   pgtype.UUID
+	ID                      pgtype.UUID
+}
+
+type ReplaceAdminMCPOAuthClientKeepSecretRow struct {
+	OrgID                   pgtype.UUID
+	ID                      pgtype.UUID
+	Issuer                  string
+	Source                  string
+	ClientID                string
+	TokenEndpointAuthMethod string
+	ClientSecretExpiresAt   pgtype.Timestamptz
+	CreatedBy               pgtype.UUID
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+}
+
+// Replaces the client ID and the client authentication of a confidential client that an admin entered, and keeps
+// its sealed secret (#1827): koinon-api cannot read the secret, so it does not write the column.
+func (q *Queries) ReplaceAdminMCPOAuthClientKeepSecret(ctx context.Context, arg ReplaceAdminMCPOAuthClientKeepSecretParams) (ReplaceAdminMCPOAuthClientKeepSecretRow, error) {
+	row := q.db.QueryRow(ctx, replaceAdminMCPOAuthClientKeepSecret,
+		arg.ClientID,
+		arg.TokenEndpointAuthMethod,
+		arg.OrgID,
+		arg.ID,
+	)
+	var i ReplaceAdminMCPOAuthClientKeepSecretRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.Issuer,
+		&i.Source,
+		&i.ClientID,
+		&i.TokenEndpointAuthMethod,
+		&i.ClientSecretExpiresAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

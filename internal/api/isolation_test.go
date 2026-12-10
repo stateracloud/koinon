@@ -807,6 +807,39 @@ var isolationCases = map[string]isolationCase{
 			return last, lastErr
 		},
 	},
+	mcpserverv1alpha1connect.McpOAuthClientServiceListOAuthClientsProcedure: {
+		ownOrgOK: true,
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.oauthClients.ListOAuthClients(ctx, &mcpserverv1alpha1.ListOAuthClientsRequest{OrgId: org})
+		},
+	},
+	mcpserverv1alpha1connect.McpOAuthClientServiceCreateOAuthClientProcedure: {
+		ownOrgOK: true,
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+				OrgId: org, Issuer: fmt.Sprintf("https://intruder-%d.example.com", dbSeq.Add(1)), ClientId: "intruder",
+			})
+		},
+	},
+	mcpserverv1alpha1connect.McpOAuthClientServiceReplaceOAuthClientProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+				OrgId: org, Id: f.oauthClient, ClientId: "intruder", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_NONE,
+			})
+		},
+	},
+	mcpserverv1alpha1connect.McpOAuthClientServiceDeleteOAuthClientProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: org, Id: f.oauthClient})
+		},
+	},
+	mcpserverv1alpha1connect.McpOAuthClientServiceDiscoverOAuthClientProcedure: {
+		ownOrgOK: true,
+		// An http URL fails discovery at once, without a request: the case checks the org, not the network.
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.oauthClients.DiscoverOAuthClient(ctx, &mcpserverv1alpha1.DiscoverOAuthClientRequest{OrgId: org, ServerUrl: "http://mcp.example.com/mcp"})
+		},
+	},
 	mcpserverv1alpha1connect.McpServerServiceListServersProcedure: {
 		ownOrgOK: true,
 		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
@@ -1272,6 +1305,12 @@ func (e *env) newIsolationFixture(ctx context.Context, appKey []byte) orgFixture
 	Expect(orgID.Scan(f.org)).To(Succeed())
 	_, err = mcpservers.New(e.pool, nil).SyncTools(ctx, orgID, sid, []mcpservers.ListedTool{{Name: f.mcpTool, Description: "Search"}})
 	Expect(err).NotTo(HaveOccurred())
+	// An OAuth client for MCP sign-in (#1827), public, so it needs no gateway key.
+	oc, err := f.owner.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+		OrgId: f.org, Issuer: "https://as.example.com", ClientId: "isolated",
+	})
+	Expect(err).NotTo(HaveOccurred())
+	f.oauthClient = oc.GetClient().GetId()
 	// The leak-guard settings: a trusted host and a threshold of the org's own.
 	f.trustedHost = fmt.Sprintf("trusted-%d.example.com", dbSeq.Add(1))
 	lg := orgsettings.NewService(e.pool)

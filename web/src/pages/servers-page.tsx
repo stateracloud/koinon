@@ -143,6 +143,9 @@ function ServersContent() {
       <p className="text-muted-foreground text-sm">
         The leak guard, the fetch-trusted hosts and the code-host scope are on the <Link to="/settings/data-safety" className="underline">Data safety</Link> page.
       </p>
+      <p className="text-muted-foreground text-sm">
+        A server that asks each user to sign in with OAuth needs a client at its authorization server. Enter one on the <Link to="/mcp-servers/oauth-clients" className="underline">OAuth clients</Link> page when that server supports neither a client ID metadata document nor dynamic client registration.
+      </p>
     </>
   )
 }

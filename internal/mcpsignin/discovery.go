@@ -117,6 +117,55 @@ func (d Discoverer) Discover(ctx context.Context, serverURL string, wwwAuthentic
 	return out, nil
 }
 
+// ProbeUserAgent is the User-Agent of the anonymous request of DiscoverServer.
+const ProbeUserAgent = "koinon-sign-in-discovery"
+
+// maxProbeBody is the most of a probe answer that is read; the rest is dropped.
+const maxProbeBody = 64 << 10
+
+// DiscoverServer discovers the authorization server of the MCP server at serverURL as a client does: it first
+// sends one anonymous MCP initialize request, and passes the WWW-Authenticate headers of a 401 answer to
+// Discover, so the resource metadata URL that the server names only in its 401 is read (RFC 9728 section 5.1;
+// the MCP specification, "Protected Resource Metadata Discovery Requirements"). The request goes through the
+// client of the Discoverer (the URL policy dialer, no proxy, no redirect), carries no credential and calls no
+// tool. A probe that fails or gets no 401 leaves Discover to the well-known URLs. The whole call takes at most
+// DiscoveryTimeout.
+func (d Discoverer) DiscoverServer(ctx context.Context, serverURL string) (Discovery, error) {
+	if d.client == nil {
+		return Discovery{}, errors.New("mcpsignin: a Discoverer is made with NewDiscoverer")
+	}
+	ctx, cancel := context.WithTimeout(ctx, DiscoveryTimeout)
+	defer cancel()
+	if !httpsURL(serverURL) {
+		return Discovery{}, ErrNotHTTPS
+	}
+	return d.Discover(ctx, serverURL, d.challenge(ctx, serverURL))
+}
+
+// challenge sends the anonymous initialize request of DiscoverServer and returns the WWW-Authenticate headers
+// of a 401 answer, or nil.
+func (d Discoverer) challenge(ctx context.Context, serverURL string) []string {
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},` +
+		`"clientInfo":{"name":"` + ProbeUserAgent + `","version":"0"}}}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL, strings.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("User-Agent", ProbeUserAgent)
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.CopyN(io.Discard, resp.Body, maxProbeBody)
+	if resp.StatusCode != http.StatusUnauthorized {
+		return nil
+	}
+	return resp.Header.Values("WWW-Authenticate")
+}
+
 // metadataURL is a URL to read metadata from, and the identifier that the metadata must name.
 type metadataURL struct{ url, want string }
 

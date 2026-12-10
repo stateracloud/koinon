@@ -59,6 +59,7 @@ type client struct {
 	tokens            tokenv1alpha1connect.TokenServiceClient
 	providers         providerv1alpha1connect.ProviderServiceClient
 	mcps              mcpserverv1alpha1connect.McpServerServiceClient
+	oauthClients      mcpserverv1alpha1connect.McpOAuthClientServiceClient
 	remoteAgents      remoteagentv1alpha1connect.RemoteAgentServiceClient
 	questions         questionv1alpha1connect.QuestionServiceClient
 	leakguard         leakguardv1alpha1connect.LeakGuardServiceClient
@@ -82,6 +83,7 @@ func newClient(b *browser) *client {
 		tokens:            tokenv1alpha1connect.NewTokenServiceClient(cc),
 		providers:         providerv1alpha1connect.NewProviderServiceClient(cc),
 		mcps:              mcpserverv1alpha1connect.NewMcpServerServiceClient(cc),
+		oauthClients:      mcpserverv1alpha1connect.NewMcpOAuthClientServiceClient(cc),
 		remoteAgents:      remoteagentv1alpha1connect.NewRemoteAgentServiceClient(cc),
 		questions:         questionv1alpha1connect.NewQuestionServiceClient(cc),
 		leakguard:         leakguardv1alpha1connect.NewLeakGuardServiceClient(cc),
@@ -287,6 +289,8 @@ type orgFixture struct {
 	provider, model, modelName string
 	// mcpServer is a remote MCP server of the org, with the tool "search"; mcpTool is its name.
 	mcpServer, mcpTool string
+	// oauthClient is an OAuth client of the org for MCP sign-in, entered by its owner.
+	oauthClient string
 	// remoteAgent is a remote agent of the org, with a pinned card and an observed one.
 	remoteAgent, remoteAgentCardHash string
 	// traceDest is a trace destination of the org.
