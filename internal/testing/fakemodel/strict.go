@@ -123,6 +123,24 @@ func (s *Server) strict() bool {
 	return s.strictMessages
 }
 
+// SetStrictResponses turns strict Responses mode on or off: the checks for requests to
+// /v1/responses (checkStrictResponses).
+func (s *Server) SetStrictResponses(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strictResponses = on
+}
+
+// strictResponsesCheck checks a Responses body when strict mode is on.
+func (s *Server) strictResponsesCheck(body []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.strictResponses {
+		return nil
+	}
+	return checkStrictResponses(body, s.reasoningFor)
+}
+
 // record keeps a request that is refused before a script is selected, so a test can see what was
 // sent.
 func (s *Server) record(path string, header http.Header, model string, body []byte) {
@@ -257,6 +275,54 @@ func checkStrictReasoning(body []byte) error {
 	name := strings.ToLower(top.Model)
 	if off && slices.ContainsFunc(mandatoryReasoning, func(p string) bool { return strings.HasPrefix(name, p) }) {
 		return errors.New("reasoning is mandatory for this endpoint and cannot be disabled")
+	}
+	return nil
+}
+
+// Strict Responses mode (koinon#1825, ADR 0069 amendment 2026-12-10).
+//
+// Koinon runs the Responses API stateless. OpenAI keeps a response for 30 days when store is true,
+// which is its default, and a chain through previous_response_id reads that state; OpenRouter's
+// Responses endpoint refuses both. The checks, in this order:
+//
+//   - store must be exactly false (absent counts as true),
+//   - previous_response_id must not be set (a null is the same as absent), and
+//   - a function_call_output needs the reasoning item that came with its call: OpenAI says that
+//     reasoning items returned with tool calls must be passed back with the tool outputs. The
+//     server remembers the reasoning item it returned with each call_id; a call it never
+//     returned is not checked.
+
+// checkStrictResponses validates a Responses body. reasoningFor maps the call_id of the calls the
+// server returned to the ID of their reasoning item. It returns the message of the 400.
+func checkStrictResponses(body []byte, reasoningFor map[string]string) error {
+	var top struct {
+		Store  json.RawMessage `json:"store"`
+		PrevID json.RawMessage `json:"previous_response_id"`
+		Input  json.RawMessage `json:"input"`
+	}
+	if err := json.Unmarshal(body, &top); err != nil {
+		return fmt.Errorf("invalid JSON body: %w", err)
+	}
+	if string(bytes.TrimSpace(top.Store)) != "false" {
+		return errors.New("store: must be false; Koinon keeps no state at the provider (an absent store counts as true)")
+	}
+	if p := string(bytes.TrimSpace(top.PrevID)); p != "" && p != "null" {
+		return errors.New("previous_response_id: not allowed; send the whole input again")
+	}
+	have := map[string]bool{}
+	items := responsesItems(top.Input)
+	for _, it := range items {
+		if it.Type == "reasoning" {
+			have[it.ID] = true
+		}
+	}
+	for _, it := range items {
+		if it.Type != "function_call_output" {
+			continue
+		}
+		if id, ok := reasoningFor[it.CallID]; ok && !have[id] {
+			return fmt.Errorf("input: function_call_output %q needs its reasoning item %q in input", it.CallID, id)
+		}
 	}
 	return nil
 }
