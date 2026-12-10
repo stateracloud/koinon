@@ -4,6 +4,9 @@ package modelgateway
 
 import "io"
 
+// FailUpstream is the error reason that transportError writes on a request the upstream never answered.
+const FailUpstream = failUpstream
+
 // EchoSeen feeds the chunks to a new echo watch for key and reports whether it found the key.
 func EchoSeen(key string, chunks ...[]byte) bool {
 	w := newEchoWatch(key)

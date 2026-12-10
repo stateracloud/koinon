@@ -37,6 +37,14 @@ func (s *sink) put(r gateway.UsageRecord) {
 	// The suite judges the record the ledger reads: it goes through the wire encoding and the
 	// receiver's decoder, as it does between koinon-gateway and koinon-api.
 	out, rejected, _ := usagewire.Decode(usagewire.Encode([]gateway.UsageRecord{r}))
+	// The receiver skips a record without usage of a request that never reached the provider (a dial
+	// failure, a redirect the gateway did not follow): the ledger never reads it, so the suite does not
+	// either. Only the shape that the gateway's transport error writes is skipped: a 502 with its error
+	// reason and no response bytes. A provider's own 502 has no error reason. Any other record must arrive.
+	if rejected == 0 && len(out) == 0 && r.Status == http.StatusBadGateway && r.Error == modelgateway.FailUpstream && r.ResponseBytes < 0 &&
+		!r.Upstream && !r.InputKnown && !r.OutputKnown {
+		return
+	}
 	if rejected != 0 || len(out) != 1 {
 		panic("modelgateway test: the usage record does not survive the wire")
 	}
