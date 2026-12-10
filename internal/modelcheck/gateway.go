@@ -73,10 +73,14 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 		path = "/v1/messages"
 	case modelformat.Responses:
 		// Stateless, as a run is (ADR 0069, amendment of 2026-12-10); the gateway sets store too.
+		// The reasoning of a model that always reasons (gpt-6-astra) counts against max_output_tokens,
+		// so the limit leaves room for it before the line. No reasoning setting: a model that does not
+		// reason refuses one, and the efforts a reasoning model accepts differ by model. The limit is
+		// a cap, not a charge: the ledger counts the tokens used.
 		path, payload = "/v1/responses", map[string]any{
 			"model":             model,
 			"input":             prompt,
-			"max_output_tokens": 200,
+			"max_output_tokens": responsesCheckLimit,
 			"store":             false,
 			"stream":            false,
 		}
@@ -119,9 +123,19 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 	return completionText(raw)
 }
 
-// responsesText joins the output_text parts of the message items of a Responses reply.
+// responsesCheckLimit is the check's max_output_tokens on the Responses route: the line is short, the
+// rest is room for reasoning.
+const responsesCheckLimit = 4096
+
+// responsesText joins the output_text parts of the message items of a Responses reply. An incomplete
+// reply with text returns the text, so the comparison shows where it was cut; one with no text says
+// why it ended.
 func responsesText(raw []byte) (string, error) {
 	var out struct {
+		Status            string `json:"status"`
+		IncompleteDetails *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
 		Output []struct {
 			Type    string `json:"type"`
 			Content []struct {
@@ -145,6 +159,17 @@ func responsesText(raw []byte) (string, error) {
 				n++
 			}
 		}
+	}
+	if n == 0 && out.Status == "incomplete" {
+		reason := "unknown"
+		if out.IncompleteDetails != nil && out.IncompleteDetails.Reason != "" {
+			reason = out.IncompleteDetails.Reason
+		}
+		if reason == "max_output_tokens" {
+			return "", fmt.Errorf("the reply ended incomplete (max_output_tokens) before any text: "+
+				"the model used the check's limit of %d output tokens on reasoning", responsesCheckLimit)
+		}
+		return "", fmt.Errorf("the reply ended incomplete (%s) with no text content", snippet([]byte(reason)))
 	}
 	if n == 0 {
 		return "", errors.New("the reply has no text content")
