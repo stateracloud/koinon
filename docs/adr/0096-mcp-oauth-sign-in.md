@@ -30,7 +30,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
-- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796
+- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -842,6 +842,8 @@ Code slices, in this order, each one lane and one PR:
   redirects, the issuer match, the CIMD document at `publicUrl` (HTTPS only), and admin-entered clients kept per
   issuer with the secret sealed to the gateway key at entry. Client authentication `none` and the client secret
   only (A6.5). The refusal in `diagnose.go` stays.
+  _(Changed: the points that this slice left open are settled in the [amendment of 2026-12-10 for #1797](#amendment-2026-12-10-discovery-and-client-identity-1797)
+  below.)_
 - **Slice 3a.** The internal call from koinon-api to koinon-gateway and its authentication: the listener, the
   check of the caller without Kubernetes API access (the open point above), the NetworkPolicy, and tests that
   refuse any other caller.
@@ -1014,6 +1016,75 @@ the amendment of 2026-12-09.
 9. **The registry.** A column sealed to the gateway key that koinon-api cannot read is a `GatewayOnly` column of
    the registry (ADR 0131, amendment of 2026-12-10).
 
+## Amendment 2026-12-10: discovery and client identity (#1797)
+
+Slice 2 (issue #1797) builds discovery and the client identity in koinon-api. It settles these points that
+section 3, A5 and A6 left open. None changes a decision above. An OAuth MCP server is still refused when it is
+added (`internal/mcpservers/diagnose.go`), until slice 9.
+
+1. **The package.** The code and its specs are in `internal/mcpsignin`, the owner package of the sign-in tables
+   (amendment for #1796, item 1), not in `internal/mcpservers`.
+2. **One HTTP client.** `mcpsignin.NewHTTPClient` builds the client of every OAuth request (A5.3): the dialer of
+   the URL policy, no proxy, and a `CheckRedirect` that refuses every redirect. The same
+   constructor must be used for the OAuth requests of the gateway.
+3. **HTTPS only.** Discovery reads metadata only from `https` URLs. The server URL, the issuer, the authorization
+   endpoint, the token endpoint, and a registration or revocation endpoint that the metadata names must be
+   `https` URLs. So an MCP server at an `http` URL cannot be signed in to. RFC 8414 section 2 requires an `https`
+   issuer.
+4. **Protected resource metadata.** When the 401 names a `resource_metadata` URL, discovery reads only that URL,
+   and the `resource` of the document must equal the server URL. Without it, discovery reads the URL at the path
+   of the server, then the URL at the root. The first must name the server URL, the second the origin of the
+   server URL (RFC 9728 section 3.3). A failed read of one URL moves on to the next. A document that names
+   another resource stops discovery: no other URL is read. Discovery uses the first
+   issuer of `authorization_servers`; RFC 9728 section 7.6 leaves the choice to the client.
+5. **The issuer match.** The `issuer` of the AS metadata must be identical to the issuer that discovery read it
+   for, with no normalisation, also not of a trailing slash. The well-known URLs are tried in the order of the
+   MCP specification. On a mismatch, discovery stops and reads no other URL.
+6. **What the metadata must offer.** `code_challenge_methods_supported` must list `S256` (A7, row "Redirect and
+   callback attacks"). Discovery checks it, so a later slice gets only metadata that a sign-in can use.
+7. **Error texts.** A failed discovery gives a fixed reason. It does not quote what a server sent.
+8. **CIMD.** koinon-api serves the document on `GET /oauth/client-metadata.json` under the origin of `publicUrl`,
+   outside the session. It holds no secret, and it is cached for 5 minutes. The `client_id` is the URL of the
+   document. The only redirect URI is `/oauth/callback` under the same origin; slice 3b serves it. The client is
+   public (`token_endpoint_auth_method` `none`), with the grant types `authorization_code` and `refresh_token`.
+   When `publicUrl` is not an `https` URL, the path answers 404, not the web UI, and the install has no CIMD
+   client. This slice does not add the public document URL of section 3 (a chart value for an install that the
+   AS cannot reach).
+9. **The choice of the client identity** (`mcpsignin.ChooseClient`), in the order of the MCP specification: an
+   admin-entered client of the issuer; then CIMD, when the AS sets `client_id_metadata_document_supported` and
+   the install has a CIMD client; then a client that the gateway registered by DCR; then a new DCR registration
+   by the gateway, when the AS has a `registration_endpoint`. Else the sign-in is refused, and an admin can enter
+   a client. A stored client of another issuer is refused.
+10. **Client authentication** (A6.5). A public client uses `none`. A confidential client uses
+    `client_secret_basic`, or `client_secret_post` when the AS lists only that. An AS that lists none of these
+    methods, for example only `private_key_jwt`, is refused. An AS that lists no methods limits nothing: its token
+    endpoint refuses a method that it does not take.
+11. **Admin-entered clients.** `mcpsignin.Clients` stores them with source `admin`: the issuer, the client ID and
+    an optional client secret. The issuer must be an `https` URL with no query and no fragment, written exactly as
+    the AS metadata names it. koinon-api seals the secret to the active gateway key at entry. The binding names
+    the org, the table, the row and the column. With no active key, nothing is stored. The stored method is
+    `none` without a secret and `client_secret_basic` with one; item 10 decides the method of each request. The
+    store reads only the columns that the role of koinon-api may read, so it never reads a secret back. A second
+    client for the same org and issuer is a conflict. The audit events are `mcp_oauth_client.create` and
+    `mcp_oauth_client.delete`; they name no secret.
+12. **No API yet.** This slice adds no Connect call, admin REST route or UI for admin-entered clients. A later
+    change adds them.
+
+**Prior art.** Read on 2026-12-10 at the commits named in "Upstream verification".
+
+- go-sdk v1.9.0: `oauthex.GetAuthServerMeta` compares the issuer with a trailing `/` removed from both sides
+  (`internal/authutil.IssuersEqual`), and `GetProtectedResourceMetadata` requires `resource` to equal the URL it
+  was given. Its `auth` package tries the root resource metadata with the origin as the resource. Its handler
+  prefers CIMD to a pre-registered client, and `client_secret_post` to `client_secret_basic`.
+- MCP TypeScript SDK: it compares the issuer exactly, with one tolerance for a trailing `/` that the SDK adds
+  itself. It moves on to the next well-known URL on a 4xx, a 502 or a redirect that it did not follow. It uses
+  CIMD only for an HTTPS client metadata URL with a path.
+- LibreChat: every OAuth fetch goes through an SSRF-safe dialer with `redirect: 'error'`.
+
+What Koinon does differently: the issuer match has no tolerance, because Koinon never builds an issuer itself;
+the order of the client identity is the order of the specification; and the client authentication follows
+A6.5.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1040,6 +1111,12 @@ the amendment of 2026-12-09.
   `9fae165`, istio.io `79271d3`, prometheus/common `ea2767a` and prometheus/exporter-toolkit `6f29bfd`: the files
   linked in the amendment, read in their repositories. The vendor documentation sites could not be fetched
   (network policy).
+- 2026-12-10 (amendment for #1797): the MCP specification repository at `8ac6f19d`
+  (`authorization-server-discovery.mdx`, `client-registration.mdx`); go-sdk v1.9.0 module cache
+  (`oauthex/auth_meta.go`, `oauthex/resource_meta.go`, `oauthex/oauth2.go`, `auth/shared.go`,
+  `auth/authorization_code.go`); MCP TypeScript SDK `afbf9de` (`packages/client/src/client/auth.ts`); LibreChat
+  `7b580c4` (`packages/api/src/mcp/oauth/hardenedFetch.ts`). The CIMD draft and the RFCs could not be fetched
+  (network policy); they are cited through the MCP specification.
 
 ## Links
 
@@ -1052,6 +1129,7 @@ the amendment of 2026-12-09.
 - [0005](0005-agent-identity.md), [0057](0057-mcp-servers.md), [0073](0073-agent-passport.md),
   [0056](0056-model-providers-pricing-and-budgets-per-org.md), [0085](0085-upgrade-compatibility-and-recovery-policy.md),
   [0091](0091-leak-guard-by-destination.md), [0065](0065-work-model-tasks-inbox.md)
+- Amendment 2026-12-10 (discovery and client identity): issue #1797
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),
