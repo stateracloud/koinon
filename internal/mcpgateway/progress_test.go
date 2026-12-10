@@ -255,12 +255,12 @@ var _ = Describe("progress notifications of a tool call", func() {
 		scrub *mcpgateway.CredentialScrub
 		guard *recordingGuard
 		gw    *mcpgateway.Gateway
+		stall *stallListener
 	}
 
-	// setup serves targets "t" and "u" (the tools of progressUpstream, on two upstream connections) to acme. o sets the bounds of the gateway. A small
-	// send buffer of the gateway's listener (sndbuf, 0 for the system's) lets a stream that the agent does not read
-	// fill it soon.
-	setup := func(ctx context.Context, o mcpgateway.Options, sndbuf int) env {
+	// setup serves targets "t" and "u" (the tools of progressUpstream, on two upstream connections) to acme. o sets the bounds of the gateway. The front
+	// listener takes no write for a client that e.stall names, so a spec has an agent that stops reading.
+	setup := func(ctx context.Context, o mcpgateway.Options) env {
 		GinkgoHelper()
 		e := env{key: mustKey(acme), up: newProgressUpstream(), reg: prometheus.NewRegistry(), scrub: mcpgateway.NewCredentialScrub()}
 		e.guard = &recordingGuard{refuse: map[string]string{}}
@@ -277,11 +277,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
 		e.front = httptest.NewUnstartedServer(mux)
-		e.front.Config.ConnState = func(c net.Conn, s http.ConnState) {
-			if tc, ok := c.(*net.TCPConn); ok && s == http.StateNew && sndbuf > 0 {
-				_ = tc.SetWriteBuffer(sndbuf) // the listener's goroutine: no Expect here
-			}
-		}
+		e.stall = listenStalling(e.front)
 		e.front.Start()
 		DeferCleanup(func() { e.front.CloseClientConnections(); e.front.Close() })
 		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{Keys: []gateway.Key{e.key.Key}, MCPState: gateway.MCPState{
@@ -304,7 +300,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}
 
 	It("forwards the upstream progress to the agent with the agent's own token, and sends its own token upstream", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		res := call(ctx, s, "progress", "agent-token-1", progressArgs{Steps: 3, IntervalMS: 10, Text: "step"})
@@ -317,7 +313,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(20*time.Second))
 
 	It("gives an integer token back as an integer", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		call(ctx, s, "progress", 42, progressArgs{Steps: 1, Text: "n"})
@@ -327,7 +323,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(20*time.Second))
 
 	It("gives two calls on one shared upstream session only their own progress, also with the same token", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		var gotA, gotB progressLog
 		a := connectProgress(ctx, e.front.URL, e.key.Material, &gotA)
 		b := connectProgress(ctx, e.front.URL, e.key.Material, &gotB)
@@ -350,7 +346,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(20*time.Second))
 
 	It("answers a call without a token with one JSON reply, as before, and sends no token upstream", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		typ, body := rawCall(ctx, e.front.URL, e.key.Material, "t_progress", "")
 		Expect(typ).To(Equal("application/json"))
 		Expect(body).To(HavePrefix(`{"jsonrpc":"2.0","id":7,"result":`))
@@ -365,7 +361,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(20*time.Second))
 
 	It("answers a call with a token with an event stream", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		typ, body := rawCall(ctx, e.front.URL, e.key.Material, "t_progress", `{"progressToken":"raw-1"}`)
 		Expect(typ).To(Equal("text/event-stream"))
 		Expect(body).To(ContainSubstring(`"method":"notifications/progress"`))
@@ -376,7 +372,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(20*time.Second))
 
 	It("puts each progress message through the leak guard: a refused one is withheld and counted, a credential and a credential shape are masked", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		e.guard.refuse["withhold-me"] = "refused: the progress leaks"
 		// A passport (ADR 0073) is scrubbed by its shape: another passport than the one recorded is masked too.
 		e.scrub.Record(credkind.Passport, "acme", fakePassport(1))
@@ -394,7 +390,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(20*time.Second))
 
 	It("limits the progress of one call to a burst of 10, then 10 a second, and counts what it drops", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		start := time.Now()
@@ -409,7 +405,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 
 	It("does not cut a streamed call that runs longer than the reply write bound while it still writes", func(ctx SpecContext) {
 		// The bound stands for the 30 s default: the call runs for three bounds and writes every 200 ms.
-		e := setup(ctx, mcpgateway.Options{ReplyWriteTimeout: time.Second}, 0)
+		e := setup(ctx, mcpgateway.Options{ReplyWriteTimeout: time.Second})
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		res := call(ctx, s, "progress", "p", progressArgs{Steps: 15, IntervalMS: 200, Text: "long"})
@@ -419,12 +415,11 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(30*time.Second))
 
 	It("cuts a streamed reply that the agent stops reading while the call still runs, and frees the call's slot", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{ReplyWriteTimeout: time.Second, MaxCallsPerOrg: 1}, 4<<10)
-		c, err := net.Dial("tcp", e.front.Listener.Addr().String())
+		e := setup(ctx, mcpgateway.Options{ReplyWriteTimeout: time.Second, MaxCallsPerOrg: 1})
+		tc, err := net.Dial("tcp", e.front.Listener.Addr().String())
 		Expect(err).NotTo(HaveOccurred())
-		tc := c.(*net.TCPConn)
 		DeferCleanup(func() { _ = tc.Close() })
-		Expect(tc.SetReadBuffer(4 << 10)).To(Succeed())
+		e.stall.stall(tc) // the agent reads nothing of the stream
 		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t_flood","arguments":{},"_meta":{"progressToken":"stall"}}}`
 		_, err = fmt.Fprintf(tc, "POST /mcp HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n"+
 			"Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"+
@@ -439,7 +434,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(40*time.Second))
 
 	It("keeps the call caps for a streamed reply: the slot is held until the stream ends", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{MaxCallsPerOrg: 1}, 0)
+		e := setup(ctx, mcpgateway.Options{MaxCallsPerOrg: 1})
 		var got progressLog
 		first := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		done := make(chan string, 1)
@@ -467,7 +462,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}
 
 	It("drops a notification whose token names a call on another upstream connection, or no call, and counts it", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		done := make(chan string, 1)
@@ -495,7 +490,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(racescale.D(20*time.Second)))
 
 	It("removes the route of a call that the agent cancels", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		cctx, cancel := context.WithCancel(ctx)
@@ -515,7 +510,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(racescale.D(20*time.Second)))
 
 	It("removes the route of a call that times out", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{CallTimeout: racescale.D(2 * time.Second)}, 0)
+		e := setup(ctx, mcpgateway.Options{CallTimeout: racescale.D(2 * time.Second)})
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		ended := make(chan struct{})
@@ -532,7 +527,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(racescale.D(30*time.Second)))
 
 	It("writes every notification of a call before its reply, also when the result follows them at once", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		for run := range 20 {
 			typ, body := rawCallArgs(ctx, e.front.URL, e.key.Material, "t_burst", `{"steps":5,"text":"b"}`, fmt.Sprintf(`{"progressToken":"b-%d"}`, run))
 			Expect(typ).To(Equal("text/event-stream"))
@@ -547,7 +542,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(60*time.Second))
 
 	It("cuts a long message to 1 KiB on a rune boundary, with and without recorded values", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
 		long := strings.Repeat("ab€", 400) // 2000 bytes
@@ -566,7 +561,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(racescale.D(20*time.Second)))
 
 	It("leaves no part of a recorded value that the cut before the scrub split", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		secret := "koinon_test_not-a-real-token-long-" + strings.Repeat("v", 270)
 		e.scrub.AddFor("acme", secret)
 		var got progressLog
@@ -583,7 +578,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 	}, SpecTimeout(racescale.D(20*time.Second)))
 
 	It("leaves no part of a passport that the cut before the scrub split, wherever the cut falls", func(ctx SpecContext) {
-		e := setup(ctx, mcpgateway.Options{}, 0)
+		e := setup(ctx, mcpgateway.Options{})
 		// A passport is scrubbed by its shape, so the scrub reads only the first 1 KiB: the cut falls in the passport.
 		e.scrub.Record(credkind.Passport, "acme", fakePassport(1))
 		var got progressLog
