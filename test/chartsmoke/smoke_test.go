@@ -879,7 +879,7 @@ func describeMode(name, valuesFile string) {
 				if slices.Contains(c.Args, "--restore-hold") {
 					Expect(st).To(Equal(http.StatusServiceUnavailable), "a held gateway refuses the sign-in call: %s", body)
 				} else {
-					Expect(st).To(Equal(http.StatusNotImplemented), "the key from the Secret matches the hash that the pod holds: %s", body)
+					Expect(st).To(Equal(http.StatusBadRequest), "the key from the Secret matches the hash that the pod holds, so the call reaches the redeem handler, which refuses an empty body: %s", body)
 				}
 			}
 			Expect(c.ReadinessProbe).NotTo(BeNil())
