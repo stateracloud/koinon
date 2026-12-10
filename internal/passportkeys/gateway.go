@@ -19,15 +19,15 @@ import (
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
-// The errors of [Gateway.Ensure]. None of them holds key material.
+// The errors of [Gateway.Rotate] and [Keeper.Refresh]. None of them holds key material.
 var (
 	// ErrNoGatewayKey means no gateway key is active, or this process does not hold the private key of the
 	// active one yet (the key-admin Job activates a key only after every gateway copy loaded it). The caller
 	// tries again later.
 	ErrNoGatewayKey = errors.New("passportkeys: no active gateway key that this process holds to seal a passport key to")
-	// ErrNoCurrentKey means a key is published but none is current. Only the rotate function (#1845) can
-	// change that.
-	ErrNoCurrentKey = errors.New("passportkeys: a passport key is published, but none is current")
+	// ErrNoCurrentKey means no key is current. [Gateway.Rotate] changes that: it makes a published next key current,
+	// or adds a key that is current at once.
+	ErrNoCurrentKey = errors.New("passportkeys: no passport key is current")
 	// ErrKeyMismatch means the opened private key is not the key of its row: its RFC 7638 kid is not the kid
 	// of the row, or the row's public key does not have that kid (P1.5).
 	ErrKeyMismatch = errors.New("passportkeys: the stored private key is not the key of its row")
@@ -40,7 +40,7 @@ type Keyring interface {
 }
 
 // Gateway is koinon-gateway's side of the passport signing keys (P1.1, P1.5). DB is the gateway's database
-// role: it reads the table and adds a key only through the store function.
+// role: it reads the table and adds a key only through the rotate function.
 type Gateway struct {
 	DB store.DBTX
 	// Keyring holds the gateway's private keys (gatewaykeys.Loader.Keyring).
@@ -49,64 +49,113 @@ type Gateway struct {
 	Version string
 }
 
-// Ensure returns a signer for the current key. When no key is published (the first key of an install), it makes
-// a P-256 key pair, seals the private key to the active gateway key, and stores it through the store function,
-// which makes it current at once (P1.8). When two gateway copies do this at the same time, the store function
-// keeps the key of the first and each copy gets that key. The returned key is checked against its row (P1.5).
-func (g Gateway) Ensure(ctx context.Context) (*jws.PassportSigner, error) {
-	s, err := g.current(ctx)
-	if !errors.Is(err, errNoCurrent) {
-		return s, err
-	}
-	to, err := g.activeGatewayKey(ctx)
-	if err != nil {
-		return nil, err
-	}
+// madeKey is a key pair that this gateway made: its public key and its private key sealed to a gateway key. The
+// gateway keeps no other copy of the private key; it opens the envelope when the key becomes current.
+type madeKey struct {
+	kid           string
+	jwk, envelope []byte
+}
+
+// makeKey makes a P-256 key pair and seals the private key to the gateway key to, bound to its own row (P1.1, P1.2).
+func makeKey(to secretstore.RecipientPublicKey) (madeKey, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, fmt.Errorf("passportkeys: make a key: %w", err)
+		return madeKey{}, fmt.Errorf("passportkeys: make a key: %w", err)
 	}
 	jwk, err := jws.PublicJWKOf(&key.PublicKey)
 	if err != nil {
-		return nil, err
+		return madeKey{}, err
 	}
 	plain, err := key.Bytes()
 	if err != nil {
-		return nil, fmt.Errorf("passportkeys: encode the key: %w", err)
+		return madeKey{}, fmt.Errorf("passportkeys: encode the key: %w", err)
 	}
 	env, err := secretstore.SealV2(to, Binding(jwk.Kid), plain)
 	clear(plain)
 	if err != nil {
-		return nil, fmt.Errorf("passportkeys: seal the key %s: %w", jwk.Kid, err)
+		return madeKey{}, fmt.Errorf("passportkeys: seal the key %s: %w", jwk.Kid, err)
 	}
 	jwkJSON, err := json.Marshal(jwk)
 	if err != nil {
-		return nil, err
+		return madeKey{}, err
 	}
 	envJSON, err := json.Marshal(env)
 	if err != nil {
-		return nil, err
+		return madeKey{}, err
 	}
-	var stored *string
-	if err := g.DB.QueryRow(ctx, `SELECT `+storeCall, jwk.Kid, jwkJSON, envJSON, g.Version).Scan(&stored); err != nil {
-		return nil, fmt.Errorf("passportkeys: store the key %s: %w", jwk.Kid, err)
-	}
-	switch {
-	case stored == nil:
-		return nil, ErrNoCurrentKey
-	case *stored == jwk.Kid:
-		return jws.NewPassportSigner(key)
-	}
-	// Another gateway copy stored its key first.
-	s, err = g.current(ctx)
-	if errors.Is(err, errNoCurrent) {
-		return nil, ErrNoCurrentKey
-	}
-	return s, err
+	return madeKey{kid: jwk.Kid, jwk: jwkJSON, envelope: envJSON}, nil
 }
 
-// storeCall is the call of the store function (migration 00139, migrations.PassportKeyStoreFunction).
-const storeCall = `passport_signing_key_store($1, $2::jsonb, $3::jsonb, $4)`
+// rotateCall is the call of the rotate function (migration 00140, migrations.PassportKeyRotateFunction).
+const rotateCall = `passport_signing_key_rotate($1::text, $2::jsonb, $3::jsonb, $4)`
+
+// Rotate runs one step of the rotation through the rotate function (P1.7), with database times: a previous key
+// retires 960 s after it stopped signing, a next key sealed to an older gateway key retires, and the next key
+// becomes current after its 24 hours in the JWK set, when the current key has signed for 30 days or is sealed to
+// an older gateway key. When no key is next, Rotate makes one sealed to the active gateway key and offers it; when
+// no key is current either (the first key, after an emergency rotation, or only previous keys), the function makes
+// the offered key current at once (P1.8), and Rotate offers a next key too. When gateway copies offer keys at the
+// same time, the function keeps the key of the first. It returns the kid of the current key, or "" when none is
+// current. A copy that does not hold the active gateway key yet makes no key: another copy, or its next read,
+// does. With no current key, it then returns ErrNoGatewayKey, as it does when no gateway key is active.
+//
+// When a call of the function succeeded and a later step fails, Rotate returns the current kid of that call with
+// the error. An error of an offer wraps errOffer: the table was read, and its result holds.
+func (g Gateway) Rotate(ctx context.Context) (string, error) {
+	cur, needs, err := g.rotate(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	for offers := 0; needs && offers < 2; offers++ {
+		to, kerr := g.activeGatewayKey(ctx)
+		if errors.Is(kerr, ErrNoGatewayKey) && cur != "" {
+			return cur, nil
+		}
+		if kerr != nil {
+			return cur, fmt.Errorf("%w: %w", errOffer, kerr)
+		}
+		nk, kerr := makeKey(to)
+		if kerr != nil {
+			return cur, fmt.Errorf("%w: %w", errOffer, kerr)
+		}
+		next, more, rerr := g.rotate(ctx, &nk)
+		if rerr != nil {
+			return cur, fmt.Errorf("%w: %w", errOffer, rerr)
+		}
+		cur, needs = next, more
+	}
+	if cur == "" && !needs {
+		// The function asks for no key only when a key is next, which it makes current, or when no gateway key is
+		// active.
+		return "", ErrNoGatewayKey
+	}
+	return cur, nil
+}
+
+// errOffer marks an error of the offer of a next key, after a call of the rotate function succeeded.
+var errOffer = errors.New("passportkeys: offer a next key")
+
+// rotate calls the rotate function, with the key nk to add as next, or with none.
+func (g Gateway) rotate(ctx context.Context, nk *madeKey) (string, bool, error) {
+	var kid, jwk, env any
+	if nk != nil {
+		kid, jwk, env = nk.kid, nk.jwk, nk.envelope
+	}
+	var (
+		cur   *string
+		needs bool
+	)
+	if err := g.DB.QueryRow(ctx, `SELECT current_kid, needs_next FROM `+rotateCall, kid, jwk, env, g.Version).Scan(&cur, &needs); err != nil {
+		if nk != nil {
+			return "", false, fmt.Errorf("passportkeys: add the next key %s: %w", nk.kid, err)
+		}
+		return "", false, fmt.Errorf("passportkeys: rotate the keys: %w", err)
+	}
+	if cur == nil {
+		return "", needs, nil
+	}
+	return *cur, needs, nil
+}
 
 var errNoCurrent = errors.New("passportkeys: no current key")
 

@@ -62,6 +62,7 @@ import (
 	"github.com/stateracloud/koinon/internal/memlimit"
 	"github.com/stateracloud/koinon/internal/metrics"
 	"github.com/stateracloud/koinon/internal/modelgateway"
+	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/safego"
@@ -439,7 +440,8 @@ func run(ctx context.Context, cfg config) error {
 		guardLoad = guard
 		gopts.Guard, gopts.Audit = guard, multiAudit{logAudit{log: log}, audit}
 		if cfg.recipientKeyDir != "" {
-			if keys, err = startRecipientKeys(ctx, cfg, pool, reg, log); err != nil {
+			// The passport mint of a later slice of #1746 signs with the current key of the keeper.
+			if keys, _, err = startRecipientKeys(ctx, cfg, pool, reg, log); err != nil {
 				return err
 			}
 			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted.
@@ -1031,15 +1033,14 @@ func openGuard(ctx context.Context, urlFile string, approve mcpguard.ApproveFunc
 	return ga, pgaudit.New(pool), pool, nil
 }
 
-// startRecipientKeys starts the work of the gateway's key mount: the key loader, and the first passport signing
-// key, which is sealed to the same keys (ADR 0073 P1.1).
-func startRecipientKeys(ctx context.Context, cfg config, pool *pgxpool.Pool, reg prometheus.Registerer, log *slog.Logger) (*gatewaykeys.Loader, error) {
+// startRecipientKeys starts the work of the gateway's key mount: the key loader, and the passport signing keys,
+// which are sealed to the same keys (ADR 0073 P1.1, P1.5).
+func startRecipientKeys(ctx context.Context, cfg config, pool *pgxpool.Pool, reg prometheus.Registerer, log *slog.Logger) (*gatewaykeys.Loader, *passportkeys.Keeper, error) {
 	keys, err := startKeyLoader(ctx, cfg, pool, reg, log)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	startPassportKey(ctx, pool, keys, log)
-	return keys, nil
+	return keys, startPassportKeys(ctx, pool, keys, log), nil
 }
 
 // startKeyLoader builds the gateway's key loader on the guard's database login and runs it. The wrapping

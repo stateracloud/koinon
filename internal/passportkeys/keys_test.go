@@ -26,9 +26,9 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
 
-// The first passport signing key (ADR 0073, amendment of 2026-12-10, P1.1, P1.2, P1.5, P1.8; issue #1844), and the
-// key table as the key source of koinon-api (P3.5, P3.6). The gateway and koinon-api each act as their own
-// database role.
+// The first passport signing key (ADR 0073, amendment of 2026-12-10, P1.1, P1.2, P1.5, P1.8; issues #1844 and
+// #1845), and the key table as the key source of koinon-api (P3.5, P3.6). The gateway and koinon-api each act as
+// their own database role.
 var _ = Describe("passport signing keys", func() {
 	var (
 		pool, gateway, api *pgxpool.Pool
@@ -54,8 +54,14 @@ var _ = Describe("passport signing keys", func() {
 			VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'active' THEN now() END)`, k.ID(), k.Suite(), k.Public().Bytes(), state)
 		Expect(err).NotTo(HaveOccurred())
 	}
-	signer := func(keyring *secretstore.RecipientKeyring) passportkeys.Gateway {
+	gw := func(keyring *secretstore.RecipientKeyring) passportkeys.Gateway {
 		return passportkeys.Gateway{DB: gateway, Keyring: keyring, Version: "v0.0.0-test"}
+	}
+	// signer reads the key table once as a gateway copy, and returns the signer of the current key.
+	signer := func(ctx context.Context, keyring *secretstore.RecipientKeyring) (*jws.PassportSigner, error) {
+		k := passportkeys.NewKeeper(gw(keyring), nil)
+		err := k.Refresh(ctx)
+		return k.Current(), err
 	}
 	envelopeOf := func(ctx context.Context, kid string) secretstore.EnvelopeV2 {
 		GinkgoHelper()
@@ -88,7 +94,7 @@ var _ = Describe("passport signing keys", func() {
 
 	It("makes the first key once and seals it to the active gateway key, bound to the platform and its kid", func(ctx SpecContext) {
 		keyring := secretstore.NewRecipientKeyring(gk)
-		// Gateway copies start together: one key is made, and each copy gets it.
+		// Gateway copies start together: one key is made current, and each copy gets it.
 		var (
 			wg   sync.WaitGroup
 			mu   sync.Mutex
@@ -97,10 +103,10 @@ var _ = Describe("passport signing keys", func() {
 		for range 4 {
 			wg.Go(func() {
 				defer GinkgoRecover()
-				s, err := signer(keyring).Ensure(ctx)
+				kid, err := gw(keyring).Rotate(ctx)
 				Expect(err).NotTo(HaveOccurred())
 				mu.Lock()
-				kids = append(kids, s.KeyID())
+				kids = append(kids, kid)
 				mu.Unlock()
 			})
 		}
@@ -108,12 +114,14 @@ var _ = Describe("passport signing keys", func() {
 		Expect(kids).To(HaveLen(4))
 		kid := kids[0]
 		Expect(kids).To(HaveEach(kid))
-		again, err := signer(keyring).Ensure(ctx)
+		again, err := gw(keyring).Rotate(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(again.KeyID()).To(Equal(kid))
+		Expect(again).To(Equal(kid))
 		var n int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys WHERE state = 'current'`).Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(1), "the first key is made once")
 		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys`).Scan(&n)).To(Succeed())
-		Expect(n).To(Equal(1), "the key is made once")
+		Expect(n).To(Equal(2), "and one next key")
 		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM install_audit_events WHERE action = 'passport.key.create' AND target_id = $1`, kid).Scan(&n)).To(Succeed())
 		Expect(n).To(Equal(1))
 
@@ -137,7 +145,7 @@ var _ = Describe("passport signing keys", func() {
 	})
 
 	It("signs at once with the first key, and the key table verifies it as koinon-api", func(ctx SpecContext) {
-		s, err := signer(secretstore.NewRecipientKeyring(gk)).Ensure(ctx)
+		s, err := signer(ctx, secretstore.NewRecipientKeyring(gk))
 		Expect(err).NotTo(HaveOccurred())
 		var state string
 		Expect(pool.QueryRow(ctx, `SELECT state FROM passport_signing_keys WHERE kid = $1`, s.KeyID()).Scan(&state)).To(Succeed())
@@ -161,11 +169,11 @@ var _ = Describe("passport signing keys", func() {
 	})
 
 	It("waits for an active gateway key that it holds", func(ctx SpecContext) {
-		_, err := signer(secretstore.NewRecipientKeyring()).Ensure(ctx)
+		_, err := gw(secretstore.NewRecipientKeyring()).Rotate(ctx)
 		Expect(err).To(MatchError(passportkeys.ErrNoGatewayKey), "the gateway does not hold the active key yet")
 		_, err = pool.Exec(ctx, `UPDATE gateway_recipient_keys SET state = 'retiring', retiring_at = now() WHERE key_id = $1`, gk.ID())
 		Expect(err).NotTo(HaveOccurred())
-		_, err = signer(secretstore.NewRecipientKeyring(gk)).Ensure(ctx)
+		_, err = gw(secretstore.NewRecipientKeyring(gk)).Rotate(ctx)
 		Expect(err).To(MatchError(passportkeys.ErrNoGatewayKey), "no gateway key is active")
 		var n int
 		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys`).Scan(&n)).To(Succeed())
@@ -188,15 +196,25 @@ var _ = Describe("passport signing keys", func() {
 		_, err = pool.Exec(ctx, `INSERT INTO passport_signing_keys (kid, public_jwk, state, envelope, current_at) VALUES ($1, $2, 'current', $3, now())`,
 			jwk.Kid, jb, eb)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = signer(secretstore.NewRecipientKeyring(gk)).Ensure(ctx)
+		s, err := signer(ctx, secretstore.NewRecipientKeyring(gk))
 		Expect(err).To(MatchError(passportkeys.ErrKeyMismatch))
+		Expect(s).To(BeNil(), "the gateway holds no key")
 	})
 
 	It("gives koinon-api the public keys of the published keys only, with no private member", func(ctx SpecContext) {
-		s, err := signer(secretstore.NewRecipientKeyring(gk)).Ensure(ctx)
+		_, err := gw(secretstore.NewRecipientKeyring(gk)).Rotate(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		kids := map[string]string{s.KeyID(): "current"}
-		for _, state := range []string{"next", "previous", "retired", "revoked"} {
+		rows, err := pool.Query(ctx, `SELECT kid, state FROM passport_signing_keys`)
+		Expect(err).NotTo(HaveOccurred())
+		kids := map[string]string{}
+		for rows.Next() {
+			var kid, state string
+			Expect(rows.Scan(&kid, &state)).To(Succeed())
+			kids[kid] = state
+		}
+		Expect(rows.Err()).To(Succeed())
+		Expect(kids).To(HaveLen(2), "a current key and a next key")
+		for _, state := range []string{"previous", "retired", "revoked"} {
 			k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 			Expect(err).NotTo(HaveOccurred())
 			jwk, err := jws.PublicJWKOf(&k.PublicKey)
