@@ -37,6 +37,10 @@ var _ = Describe("Of", func() {
 		Entry("OpenRouter GPT-6 Astra", "openrouter", "openai/gpt-6-astra", modelformat.OpenAI, thinking.Always, thinking.Default, thinking.Mode("")),
 		Entry("OpenAI GPT-6 Astra", "openai", "gpt-6-astra", modelformat.OpenAI, thinking.Always, thinking.Default, thinking.Mode("")),
 		Entry("OpenAI GPT-6 Luna: no verified off form", "openai", "gpt-6-luna", modelformat.OpenAI, thinking.Always, thinking.Default, thinking.Mode("")),
+		Entry("OpenAI GPT-6 Astra on Responses", "openai", "gpt-6-astra", modelformat.Responses, thinking.Always, thinking.Default, thinking.Mode("")),
+		Entry("OpenAI GPT-6.1 Sol on Responses, dotted", "openai", "gpt-6.1-sol", modelformat.Responses, thinking.Always, thinking.Default, thinking.Mode("")),
+		Entry("OpenAI GPT-6 Luna on Responses: no verified off form", "openai", "gpt-6-luna", modelformat.Responses, thinking.Always, thinking.Default, thinking.Mode("")),
+		Entry("a Responses row is for the openai type only", "openrouter", "openai/gpt-6-astra", modelformat.Responses, thinking.Never, thinking.None, thinking.Mode("")),
 		Entry("a local model", "ollama", "llama3", modelformat.OpenAI, thinking.Never, thinking.None, thinking.Mode("")),
 		Entry("an older Claude", "anthropic", "claude-sonnet-4-5", modelformat.Anthropic, thinking.Never, thinking.None, thinking.Mode("")),
 		Entry("a Claude name on a type that does not serve Claude", "ollama", "claude-haiku-5-5", modelformat.Anthropic, thinking.Never, thinking.None, thinking.Mode("")),
@@ -50,11 +54,15 @@ var _ = Describe("Of", func() {
 		luna := thinking.Of("openrouter", "openai/gpt-6-luna", modelformat.OpenAI)
 		Expect(luna.UsageSplit).To(Equal(thinking.SplitCompletions))
 		Expect(luna.Display).To(Equal(thinking.DisplayVisible))
+		astra := thinking.Of("openai", "gpt-6-astra", modelformat.Responses)
+		Expect(astra.UsageSplit).To(Equal(thinking.SplitResponses))
+		Expect(astra.Display).To(Equal(thinking.DisplayHidden))
 	})
 
 	It("lists only known modes, and each mode on the format it belongs to", func() {
-		for _, format := range modelformat.All() {
-			for _, m := range []string{"claude-haiku-5-5", "claude-opus-5-5", "openai/gpt-6-luna", "gpt", ""} {
+		// responses is not in All until #1826 makes it known; its rows are checked here already.
+		for _, format := range append(modelformat.All(), modelformat.Responses) {
+			for _, m := range []string{"claude-haiku-5-5", "claude-opus-5-5", "openai/gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt", ""} {
 				for _, p := range []string{"anthropic", "openrouter", "openai"} {
 					c := thinking.Of(p, m, format)
 					for _, mode := range []thinking.Mode{c.On, c.Off} {

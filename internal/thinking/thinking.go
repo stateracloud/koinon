@@ -113,6 +113,9 @@ const (
 	// SplitCompletions is usage.completion_tokens_details.reasoning_tokens of chat completions, which
 	// the gateway reads into the ledger.
 	SplitCompletions UsageSplit = "completions-reasoning-tokens"
+	// SplitResponses is usage.output_tokens_details.reasoning_tokens of OpenAI's Responses API (on the
+	// response of the terminal event when streaming), which the gateway reads into the ledger.
+	SplitResponses UsageSplit = "responses-reasoning-tokens"
 )
 
 // AlwaysThinksMsg is the refusal of "off" for a model that always thinks, and what a UI shows in
@@ -267,7 +270,10 @@ var (
 	orAlways = Capability{Thinks: Always, On: Default, Display: DisplayVisible, UsageSplit: SplitCompletions}
 	// openaiAlways: OpenAI's own chat completions think by default and return no reasoning text.
 	openaiAlways = Capability{Thinks: Always, On: Default, Display: DisplayHidden, UsageSplit: SplitCompletions}
-	never        = Capability{Thinks: Never, On: None}
+	// responsesAlways: the same models on OpenAI's Responses API. The reasoning comes back as
+	// encrypted items the harness sends again, with no text (ADR 0069, amendment of 2026-12-10).
+	responsesAlways = Capability{Thinks: Always, On: Default, Display: DisplayHidden, UsageSplit: SplitResponses}
+	never           = Capability{Thinks: Never, On: None}
 )
 
 // claudeFamilies are the Claude families of the price list, as normalized prefixes, with whether
@@ -303,6 +309,13 @@ var rows = func() []row {
 		// Luna on OpenAI's own API documents reasoning_effort "none", but no live check has covered
 		// it and no harness sends that field: until one does, Koinon offers no off here.
 		row{Provider: "openai", Format: modelformat.OpenAI, Prefix: "gpt-6-luna", Capability: openaiAlways},
+		// The Responses rows mirror the chat-completions rows above, with Responses' split. Luna's
+		// off form ("none") is not verified here either. The other gpt-5.4, gpt-5.5 and gpt-6 names
+		// that prefer responses (modelformat) have no row: no check has said whether they think by
+		// default.
+		row{Provider: "openai", Format: modelformat.Responses, Prefix: "gpt-6-astra", Capability: responsesAlways},
+		row{Provider: "openai", Format: modelformat.Responses, Prefix: "gpt-6-1-sol", Capability: responsesAlways},
+		row{Provider: "openai", Format: modelformat.Responses, Prefix: "gpt-6-luna", Capability: responsesAlways},
 		// Local models: thinking depends on the model and is not wired.
 		row{Provider: "ollama", Capability: never},
 	)
