@@ -30,7 +30,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
-- Issue: #237; amendment 2026-12-09: #1774; amendment 2026-12-10: #1798
+- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -406,6 +406,8 @@ decisions above stays as it was decided; a marker at each changed decision point
    `(org_id, id)`, with the columns of section 3 ("Storage"). They are not a column of `mcp_servers`: there the
    gateway keeps no UPDATE on the sealed column. The token columns are declared by their owner in the sealed
    column registry (ADR 0131).
+   _(Changed: the tables are `mcp_sign_ins`, `mcp_sign_in_flows` and `mcp_oauth_clients`; see the
+   [amendment of 2026-12-10 for #1796](#amendment-2026-12-10-the-schema-of-slice-1-1796) below.)_
 4. **Grants.** Today the gateway's database role `koinon_gateway` reads `mcp_servers` by a column list that leaves
    out the sealed `credential`, and it has no UPDATE on any sealed column (`internal/db/migrations/migrations.go`:
    `GatewayRole`, `GatewayMCPServerColumns`, `gatewayGrants`, lines 79-130). Only the re-seal role
@@ -444,6 +446,8 @@ decisions above stays as it was decided; a marker at each changed decision point
      the registration access tokens, so a key is not retired while one of them names it.
 
    This changes ADR 0097 12.4 and 12.7 spec 8 (markers there).
+   _(Changed: the schema settles the points that this item left open; see the
+   [amendment of 2026-12-10 for #1796](#amendment-2026-12-10-the-schema-of-slice-1-1796) below.)_
 5. **How the gateway reads a sign-in.** The gateway reads the row from Postgres for the upstream call. The row has a
    refresh version that each write of new tokens increases. A copy keeps the opened access token in memory only
    while the row's version is the one it opened. On each upstream call it reads the version and the status (a
@@ -698,7 +702,10 @@ decisions above stays as it was decided; a marker at each changed decision point
    accepts none of these methods cannot be signed in to until then, and the Servers page says why.
 6. **What stays.** A compromised koinon-api sees the codes and verifiers of sign-ins in progress. For a public
    client (`none`, CIMD with PKCE) it could redeem such a code itself within its short life. It cannot read a
-   stored token or a confidential client's secret (on a KMS backend).
+   stored token or a confidential client's secret (on a KMS backend). By design, koinon-api chooses the resource
+   and the server URL of a new sign-in, and for a confidential client the gateway then redeems the code and sends
+   the token to that host; the store check of the slice 1 amendment (item 4) protects only a sign-in that is
+   already stored.
 
 ### A7. Threat model
 
@@ -962,6 +969,50 @@ What Koinon borrows: from Prometheus, the shared secret read from a file on each
 only a hash. What differs: the hash is SHA-256, not bcrypt, because the key is a random 256-bit value, not a
 password; a slow hash adds nothing to it. The pod identity of SPIRE, Vault, Linkerd and Istio needs the Kubernetes
 API or a mesh, which the gateway does not have.
+
+## Amendment 2026-12-10: the schema of slice 1 (#1796)
+
+Slice 1 (migrations 00134 and 00135) settles these points that A1 and A6 left open. None changes a decision of
+the amendment of 2026-12-09.
+
+1. **Names.** The sign-in table is `mcp_sign_ins`, the pending flow table is `mcp_sign_in_flows`, and the client
+   registration table is `mcp_oauth_clients`. The owner package of their sealed columns is `internal/mcpsignin`.
+2. **The owner of an org sign-in.** The owner ID of an `org` sign-in is the org ID. A unique constraint on the org,
+   the server, the owner kind and the owner ID keeps one sign-in per owner and server.
+3. **Tokens.** The two token columns can be NULL, so a row that is not `active` can hold no token. A row in status
+   `active` always holds an access token.
+4. **The store function** is `mcp_sign_in_store(flow, org, server, issuer, resource, access token, refresh token,
+   expiry, scopes)`. It finds the pending flow by its ID alone, so a flow ID is unique across orgs. The gateway
+   passes the org, the server, the issuer and the resource that it read from the flow and used for the token
+   request. The function refuses a flow row that does not have these values (SQLSTATE `22023`). It also refuses a
+   flow that does not exist or has expired (SQLSTATE `P0002`), and a sign-in in status `revoked` (SQLSTATE
+   `55000`). On a refusal the flow stays.
+   **Design rule:** the stored `resource` of a sign-in is the resource that the gateway sent to the AS. A1.5 relies
+   on this check: koinon-api writes the flow rows, so the store function does not trust a flow row that changed
+   after the gateway read it. The check does not cover the signer, or the scopes when the gateway passes NULL (the
+   AS named none): the function takes them from the flow row, as koinon-api wrote it. The gateway does not use
+   them to choose where a token goes.
+5. **The pending flow.** koinon-api adds, reads and deletes a flow. Of a flow it updates only the PKCE verifier and
+   the expiry (the key commands rewrap a verifier, and `keys forget` expires the flow of a lost verifier). It
+   cannot change the org, the server, the issuer or the resource of a flow. The gateway reads the org, ID, server,
+   issuer, resource, redirect URI, scopes and expiry of a flow. It does not read the PKCE verifier, the `state` or
+   the person.
+6. **The client registration table** has one client for each org and issuer, and a source column: `admin` (written
+   by koinon-api) or `dcr` (written by the gateway). A trigger refuses a gateway write to an `admin` row and a
+   koinon-api write to a `dcr` row. koinon-api can delete either kind. The gateway cannot delete a client.
+7. **The status trigger** does more than limit the status. No role but the table owner changes a `revoked` row:
+   not the gateway and not the re-seal Job. koinon-api can only set `revoked` again. So a revoked sign-in takes no
+   new tokens. A gateway write of new tokens must increase the refresh version, and no
+   gateway write lowers it (A1.5).
+8. **Which role writes.** The triggers tell the roles apart by membership of `koinon_gateway` and `koinon_app`. The
+   table owner (the migrations and the store function) is not limited by the triggers. Another role (the re-seal
+   role) is limited only on a `revoked` row. A role in both groups counts as the gateway. With one shared database
+   role, the grants and the triggers do not hold, as for the gateway keys (ADR 0097 12.3).
+   Only `koinon-api migrate` sets the grants of `koinon_app` (`migrations.GrantGatewayKeyRoles`), after the
+   migrations and on each run, because default privileges give that role DML on each new table. Migration 00135
+   grants that role nothing, so the grants have one source.
+9. **The registry.** A column sealed to the gateway key that koinon-api cannot read is a `GatewayOnly` column of
+   the registry (ADR 0131, amendment of 2026-12-10).
 
 ## Upstream verification
 
