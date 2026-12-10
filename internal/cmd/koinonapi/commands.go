@@ -86,6 +86,9 @@ func newServeCommand(v *viper.Viper) *cobra.Command {
 			if (c.gatewaySignInURL == "") != (c.gatewaySignInKeyFile == "") {
 				return errors.New("--gateway-signin-url and --gateway-signin-key-file go together: the sign-in listener of koinon-gateway takes the sign-in key")
 			}
+			if _, err := ledgerResolver(c.unpricedFallback); err != nil {
+				return err
+			}
 			if c.otlpAddr != "" && c.otlpTracesTokenDir == "" {
 				return errors.New("--otlp-traces-token-dir is required with --otlp-addr: /v1/traces has its own bearer token, held only by koinon-agentd (pass --otlp-addr= to turn the receiver off)")
 			}
