@@ -88,7 +88,11 @@ on the machine: say which one you used, and give the load average with the numbe
 How it is built:
 
 - `koinon-fakemcp -load-tools` (one process, built by the test) is the MCP server. It has the extra tool
-  `stream_progress`. The gateway injects its credential (`X-Api-Key`) on every call.
+  `stream_progress`. The gateway injects its credential (`X-Api-Key`) on every call. The test seals this
+  credential to a recipient key of its own and writes it as an `mcpv2-` file, as koinon-api does (ADR 0097
+  decision 12.5). The replica gets that key in process, because it runs no database for the key loader.
+  The gateway reads no plaintext credential file. The `tools/call` spec fails when a call fails below 256
+  sessions, so a gateway that refuses the credential cannot pass.
 - `koinon-fakemodel -scripts <dir>` (one process, built by the test) is the model server, with the load
   scripts of `internal/gateway/loadtest/fakemodel.go`. A stream's events are spaced by the script fault
   `eventInterval`.

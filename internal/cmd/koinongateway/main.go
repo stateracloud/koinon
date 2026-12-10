@@ -64,6 +64,7 @@ import (
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/safego"
+	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 )
 
@@ -95,6 +96,10 @@ type config struct {
 	// Empty: the gateway loads no key. wrapping is the gateway's own wrapping key (never the KEK's).
 	recipientKeyDir string
 	wrapping        wrapping.Config
+	// recipientKeys are recipient keys given in process, in place of the loaded ones: the load suite sets
+	// them, as it runs no database for the key loader. No flag sets them. They open sealed MCP credentials
+	// only (an mcpv2- file); a plaintext credential file is refused as it is with loaded keys.
+	recipientKeys *secretstore.RecipientKeyring
 
 	// egressAddr serves the forge and registry routes (#1086, package egress) on a listener of their
 	// own. Empty: no egress listener.
@@ -460,6 +465,9 @@ func run(ctx context.Context, cfg config) error {
 				eg.SetCredentials(egress.SealedCredentials{Keys: keys.Keyring, Envelopes: fetched, OnOpenFailure: keys.CountFailure})
 			}
 		}
+	}
+	if cfg.mcpPath && keys == nil && cfg.recipientKeys != nil {
+		gopts.Credentials = mcpgateway.StaticCredentials{Keys: cfg.recipientKeys}
 	}
 	gw := mcpgateway.New(gopts)
 	var (

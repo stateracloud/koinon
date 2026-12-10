@@ -12,6 +12,7 @@ package koinongateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -27,6 +30,8 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
+	"github.com/stateracloud/koinon/internal/mcpcredfile"
+	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
@@ -37,6 +42,7 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 		store   *memStore
 		api     *httptest.Server
 		tokenFn string
+		keys    *secretstore.RecipientKeyring
 		results []loadtest.Result
 	)
 	agent := gateway.AgentRef{Org: "acme", Name: "repo-helper"}
@@ -50,6 +56,7 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 	// replica starts one koinon-gateway process of this run. Cancelling its context is SIGTERM.
 	replica := func(shutdownDelay time.Duration) (addr string, term func(), done <-chan error) {
 		cfg := loadConfig(api.URL, tokenFn)
+		cfg.recipientKeys = keys
 		cfg.mcpPath, cfg.drain, cfg.shutdownDelay = true, 20*time.Second, shutdownDelay
 		term, done = startReplica(cfg)
 		return cfg.listenAddr, term, done
@@ -61,8 +68,10 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(fake.Stop)
 
-		keyFile := filepath.Join(GinkgoT().TempDir(), "mcp_key")
-		Expect(os.WriteFile(keyFile, []byte(loadtest.FakeMCPToken), 0o600)).To(Succeed())
+		// The fake target's credential is sealed to the replica's recipient key, as koinon-api seals an MCP
+		// credential (ADR 0097 decision 12.5): the gateway reads no plaintext credential file.
+		var keyFile string
+		keys, keyFile = sealMCPCredential(GinkgoT().TempDir(), loadtest.FakeMCPToken)
 		u := staterev.Snapshot(gateway.State{
 			Keys: []gateway.Key{{ID: "k1", Agent: agent, Hash: gateway.HashKey(fakeKey)}},
 			MCPState: gateway.MCPState{
@@ -88,6 +97,10 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 			res, err := ep.ToolCalls(ctx, conc, 2*time.Second, loadtest.Duration())
 			Expect(err).NotTo(HaveOccurred())
 			results = append(results, res)
+			// Below 256 callers every call succeeds: a run where the gateway refuses the calls does not pass.
+			if conc < 256 {
+				Expect(res.Errors).To(BeZero(), "tool calls failed at %d callers", conc)
+			}
 		}
 	}, SpecTimeout(30*time.Minute))
 
@@ -120,6 +133,22 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 		Expect(res.FirstError).To(BeNumerically(">=", termAt+shutdownDelay-500*time.Millisecond))
 	}, SpecTimeout(10*time.Minute))
 })
+
+// sealMCPCredential seals value to a new recipient key, writes it in dir under the name koinon-api gives a
+// sealed MCP credential (mcpcredfile.SealedName), and returns the keyring with that key and the file.
+func sealMCPCredential(dir, value string) (*secretstore.RecipientKeyring, string) {
+	key, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+	Expect(err).NotTo(HaveOccurred())
+	org := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	server := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	env, err := secretstore.SealV2(key.Public(), mcpcredfile.Binding(org.String(), server.String()), []byte(value))
+	Expect(err).NotTo(HaveOccurred())
+	raw, err := json.Marshal(env)
+	Expect(err).NotTo(HaveOccurred())
+	f := filepath.Join(dir, mcpcredfile.SealedName(org, server, raw))
+	Expect(os.WriteFile(f, raw, 0o600)).To(Succeed())
+	return secretstore.NewRecipientKeyring(key), f
+}
 
 // loadConfig is the config of a replica of the load suite. The caps on tool calls in flight (#1359) are
 // off: the suite measures the gateway, not the cap (the 2026-11 baseline had none). The actor JWT check is
