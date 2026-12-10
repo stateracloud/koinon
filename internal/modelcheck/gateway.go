@@ -127,12 +127,16 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 // rest is room for reasoning.
 const responsesCheckLimit = 4096
 
-// responsesText joins the output_text parts of the message items of a Responses reply. An incomplete
-// reply with text returns the text, so the comparison shows where it was cut; one with no text says
-// why it ended.
+// responsesText joins the output_text parts of the message items of a Responses reply. A failed reply
+// is an error with its code and message. An incomplete reply with text returns the text, so the
+// comparison shows where it was cut; one with no text says why it ended.
 func responsesText(raw []byte) (string, error) {
 	var out struct {
-		Status            string `json:"status"`
+		Status string `json:"status"`
+		Error  *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
 		IncompleteDetails *struct {
 			Reason string `json:"reason"`
 		} `json:"incomplete_details"`
@@ -146,6 +150,21 @@ func responsesText(raw []byte) (string, error) {
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return "", fmt.Errorf("the reply is not a Responses reply: %w", err)
+	}
+	// A failed reply is a failure whatever text it holds: the check names the provider's code and a
+	// cut of its message.
+	if out.Status == "failed" {
+		code, msg := "unknown", ""
+		if out.Error != nil {
+			if out.Error.Code != "" {
+				code = snippet([]byte(out.Error.Code))
+			}
+			msg = snippet([]byte(out.Error.Message))
+		}
+		if msg == "" {
+			return "", fmt.Errorf("the reply failed (%s)", code)
+		}
+		return "", fmt.Errorf("the reply failed (%s): %s", code, msg)
 	}
 	var sb strings.Builder
 	n := 0

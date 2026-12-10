@@ -282,6 +282,13 @@ func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, m gateway.Mo
 				delete(out, bf.Field)
 			}
 		case "tools":
+			// The filter reads the key "tools"; a key that differs only in casing goes, as for store,
+			// so the upstream finds one tools list, the filtered one.
+			for k := range out {
+				if k != bf.Field && strings.EqualFold(k, bf.Field) {
+					delete(out, k)
+				}
+			}
 			if raw, ok := out[bf.Field]; ok {
 				kept, err := keepClientTools(raw, r.Tools)
 				if err != nil {
@@ -332,9 +339,13 @@ func keepClientTools(raw json.RawMessage, keep gateway.ToolKeep) (json.RawMessag
 		}
 		var typ *string
 		if raw, ok := m["type"]; ok {
-			// A null type is no type.
+			// A null type is no type. A type that is not a string refuses the request where the
+			// keep-list says so, and drops the tool otherwise.
 			if err := json.Unmarshal(raw, &typ); err != nil {
-				return nil, errors.New("modelgateway: a tool type is not a string")
+				if keep.StrictType {
+					return nil, errors.New("modelgateway: a tool type is not a string")
+				}
+				continue
 			}
 		}
 		if !keep.Keeps(typ) || hasCaseVariant(m, "type") {
