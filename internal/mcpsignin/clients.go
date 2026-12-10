@@ -33,6 +33,10 @@ var (
 	// stored in another form.
 	ErrNoGatewayKey = errors.New("no gateway recipient key is active, so a client secret cannot be stored; " +
 		"after an install, the gateway recipient key Job activates one within minutes: try again then")
+	// ErrRegisteredClient: the client was registered by the gateway (DCR), so an admin cannot replace it. It
+	// wraps catalog.ErrReadOnly.
+	ErrRegisteredClient = fmt.Errorf("the gateway registered this client by dynamic client registration, so it cannot be replaced here; "+
+		"delete it, and the next sign-in registers a new one (%w)", catalog.ErrReadOnly)
 )
 
 // InvalidError is a validation failure. Its message is safe to show.
@@ -52,7 +56,10 @@ type Client struct {
 	Source     string
 	ClientID   string
 	AuthMethod string
-	CreatedAt  time.Time
+	// SecretSet says the client has a client secret. The secret itself never leaves the database to koinon-api.
+	SecretSet bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Confidential says the client has a client secret.
@@ -65,7 +72,22 @@ type ClientInput struct {
 	Issuer string
 	// ClientID is the client ID that the authorization server issued.
 	ClientID string
+	// AuthMethod is the client authentication: AuthNone, AuthClientSecretBasic or AuthClientSecretPost (ADR 0096
+	// A6.5). Empty is AuthClientSecretBasic with a secret and AuthNone without one.
+	AuthMethod string
 	// ClientSecret is the client secret of a confidential client; empty for a public client.
+	ClientSecret string
+}
+
+// Replacement is what an admin changes of a client: everything but the issuer. A client of another issuer is a
+// new client.
+type Replacement struct {
+	// ClientID is the client ID that the authorization server issued.
+	ClientID string
+	// AuthMethod is the client authentication: AuthNone, AuthClientSecretBasic or AuthClientSecretPost.
+	AuthMethod string
+	// ClientSecret is a new client secret. Empty keeps the stored secret of a confidential client; a public
+	// client keeps none.
 	ClientSecret string
 }
 
@@ -94,10 +116,9 @@ func (c *Clients) Enter(ctx context.Context, org pgtype.UUID, actor audit.Actor,
 		return Client{}, err
 	}
 	id := pgtype.UUID{Bytes: uid, Valid: true}
-	method := AuthNone
+	method := entryMethod(in.AuthMethod, in.ClientSecret)
 	var sealedSecret []byte
 	if in.ClientSecret != "" {
-		method = AuthClientSecretBasic
 		if sealedSecret, err = c.seal(org, id, in.ClientSecret); err != nil {
 			return Client{}, err
 		}
@@ -122,6 +143,73 @@ func (c *Clients) Enter(ctx context.Context, org pgtype.UUID, actor audit.Actor,
 		return Client{}, mapErr(err)
 	}
 	return toClient(clientRow(row)), nil
+}
+
+// Replace changes the client ID, the client authentication and the secret of a client that an admin entered
+// (#1827). The issuer stays: a client of another issuer is a new client. A new secret is sealed to the gateway
+// key here, as in Enter. With no new secret, a confidential client keeps its stored one, and a public client
+// keeps none. A client that the gateway registered by DCR is ErrRegisteredClient.
+func (c *Clients) Replace(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string, in Replacement) (Client, error) {
+	var cid pgtype.UUID
+	if err := cid.Scan(id); err != nil || !cid.Valid {
+		return Client{}, ErrNotFound
+	}
+	if err := validateMethod(in.AuthMethod, in.ClientSecret, true); err != nil {
+		return Client{}, err
+	}
+	if err := validateClientFields(in.ClientID, in.ClientSecret); err != nil {
+		return Client{}, err
+	}
+	var sealedSecret []byte
+	if in.ClientSecret != "" {
+		var err error
+		if sealedSecret, err = c.seal(org, cid, in.ClientSecret); err != nil {
+			return Client{}, err
+		}
+	}
+	var out clientRow
+	_, err := audit.InTx(ctx, c.pool, func(q *store.Queries, b audit.Batch) error {
+		cur, err := q.GetMCPOAuthClientForUpdate(ctx, store.GetMCPOAuthClientForUpdateParams{OrgID: org, ID: cid})
+		if err != nil {
+			return err
+		}
+		if cur.Source != SourceAdmin {
+			return ErrRegisteredClient
+		}
+		keep := in.AuthMethod != AuthNone && in.ClientSecret == ""
+		switch {
+		case keep && cur.TokenEndpointAuthMethod == AuthNone:
+			return &InvalidError{Msg: "the client has no client secret yet: enter one, or choose the client authentication none"}
+		case keep:
+			row, err := q.ReplaceAdminMCPOAuthClientKeepSecret(ctx, store.ReplaceAdminMCPOAuthClientKeepSecretParams{
+				OrgID: org, ID: cid, ClientID: in.ClientID, TokenEndpointAuthMethod: in.AuthMethod,
+			})
+			if err != nil {
+				return err
+			}
+			out = clientRow(row)
+		default:
+			row, err := q.ReplaceAdminMCPOAuthClient(ctx, store.ReplaceAdminMCPOAuthClientParams{
+				OrgID: org, ID: cid, ClientID: in.ClientID, TokenEndpointAuthMethod: in.AuthMethod, ClientSecret: sealedSecret,
+			})
+			if err != nil {
+				return err
+			}
+			out = clientRow(row)
+		}
+		after := summary(out)
+		// credentialChanged says the secret changed: a new one, or none for a public client. It names no value.
+		after["credentialChanged"] = in.ClientSecret != "" || (cur.TokenEndpointAuthMethod != AuthNone && in.AuthMethod == AuthNone)
+		b.Org(audit.Event{
+			Org: org, Actor: actor, Action: "mcp_oauth_client.replace", TargetKind: "mcp_oauth_client", TargetID: id,
+			Before: summary(clientRow(cur)), After: after,
+		})
+		return nil
+	})
+	if err != nil {
+		return Client{}, mapErr(err)
+	}
+	return toClient(out), nil
 }
 
 // List returns the org's clients of every source.
@@ -194,16 +282,55 @@ func ClientSecretBinding(org, client string) secretstore.Binding {
 // maxClientField is the longest client ID, issuer or client secret (the column checks of migration 00135).
 const maxClientField = 2048
 
+// entryMethod is the client authentication of a new client: the one the admin chose, or else the one its secret
+// implies.
+func entryMethod(method, secret string) string {
+	switch {
+	case method != "":
+		return method
+	case secret != "":
+		return AuthClientSecretBasic
+	}
+	return AuthNone
+}
+
+// validateMethod checks the client authentication against the secret. With keep, an empty secret of a client
+// secret method keeps the stored one (Replace); otherwise such a method needs a secret.
+func validateMethod(method, secret string, keep bool) error {
+	switch method {
+	case AuthNone:
+		if secret != "" {
+			return &InvalidError{Msg: "a public client (client authentication none) has no client secret: leave the secret empty, or choose client_secret_basic or client_secret_post"}
+		}
+	case AuthClientSecretBasic, AuthClientSecretPost:
+		if secret == "" && !keep {
+			return &InvalidError{Msg: "the client authentication " + method + " needs the client secret"}
+		}
+	default:
+		return &InvalidError{Msg: "the client authentication must be none, client_secret_basic or client_secret_post (ADR 0096 A6.5)"}
+	}
+	return nil
+}
+
 func validateClient(in ClientInput) error {
+	if err := validateMethod(entryMethod(in.AuthMethod, in.ClientSecret), in.ClientSecret, false); err != nil {
+		return err
+	}
 	u, err := url.Parse(in.Issuer)
 	switch {
 	case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		strings.ContainsAny(in.Issuer, " \t\r\n#") || len(in.Issuer) > maxClientField:
 		// RFC 8414 section 2: an https URL with no query and no fragment.
 		return &InvalidError{Msg: "the issuer must be the https URL of the authorization server, with no query or fragment, exactly as its metadata names it"}
-	case in.ClientID == "" || len(in.ClientID) > maxClientField || hasControl(in.ClientID):
+	}
+	return validateClientFields(in.ClientID, in.ClientSecret)
+}
+
+func validateClientFields(clientID, secret string) error {
+	switch {
+	case clientID == "" || len(clientID) > maxClientField || hasControl(clientID):
 		return &InvalidError{Msg: fmt.Sprintf("the client ID must be 1 to %d characters, without control characters", maxClientField)}
-	case len(in.ClientSecret) > maxClientField || hasControl(in.ClientSecret):
+	case len(secret) > maxClientField || hasControl(secret):
 		return &InvalidError{Msg: fmt.Sprintf("the client secret must be at most %d characters, without control characters", maxClientField)}
 	}
 	return nil
@@ -219,7 +346,10 @@ type clientRow store.ListMCPOAuthClientsRow
 func toClient(r clientRow) Client {
 	return Client{
 		ID: r.ID.String(), Issuer: r.Issuer, Source: r.Source, ClientID: r.ClientID, AuthMethod: r.TokenEndpointAuthMethod,
-		CreatedAt: r.CreatedAt.Time,
+		// The column constraint keeps a public client without a secret; koinon-api never writes a confidential
+		// one without a secret, and the gateway stores the secret of a confidential DCR client.
+		SecretSet: r.TokenEndpointAuthMethod != AuthNone,
+		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
 	}
 }
 
