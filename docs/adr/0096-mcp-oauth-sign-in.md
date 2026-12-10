@@ -531,6 +531,9 @@ decisions above stays as it was decided; a marker at each changed decision point
    with at {issuer host}." It names the person and the time of the sign-in, and it advises a dedicated service
    account at the provider. When the AS gives no refresh token (the specification allows this), the page says
    that runs will park when the access token expires.
+   _(Changed: slice 3b shows the text in the server list of each agent; the sign-in dialog and the text on the
+   Servers page come with the start of a sign-in in the UI. See the [amendment of 2026-12-10 for #1799](#amendment-2026-12-10-the-sign-in-flow-1799)
+   below.)_
 3. **Trade-off.** One person's upstream rights are shared by every agent with a grant to the server. The
    provider's audit shows that person for every agent's call, and the person can see and revoke Koinon's access
    from their own account. Koinon accepts this for the first slice: unattended runs need a token when no person
@@ -673,6 +676,8 @@ decisions above stays as it was decided; a marker at each changed decision point
    gateway sends the token request with the code, the verifier, the redirect URI and `resource`. It seals the
    tokens to its own key and stores them through the function of A1.4. That function takes the org, the owner,
    the server and the issuer from the pending row. So the caller cannot name another org or server.
+   _(Changed: the gateway also chooses the client again, and the store function takes the ID of the sign-in
+   that the tokens are sealed for. See the [amendment of 2026-12-10 for #1799](#amendment-2026-12-10-the-sign-in-flow-1799) below.)_
 3. **koinon-api never sees a token and never opens a client secret.** A confidential client secret is sealed
    to the gateway key. An admin-entered secret passes through koinon-api only in the request that saves it, and
    koinon-api seals it there, as it does for a static MCP credential. A DCR registration runs in the gateway. The
@@ -741,6 +746,9 @@ decisions above stays as it was decided; a marker at each changed decision point
 
 _(Changed: in the row "Spoofed caller of the gateway's sign-in call", the authenticated caller is a caller with the
 sign-in key, and the listener has its own port. See the [amendment of 2026-12-10](#amendment-2026-12-10-the-caller-check-of-the-sign-in-call-1798) below.)_
+
+_(Changed: the checks of the authorization URL, of `state` and of `iss` are fixed in the [amendment of
+2026-12-10 for #1799](#amendment-2026-12-10-the-sign-in-flow-1799) below.)_
 
 ### A8. Prior art
 
@@ -866,6 +874,8 @@ Code slices, in this order, each one lane and one PR:
   to its key and the store function of A1.4; DCR in the gateway, with the client secret and the registration
   access token sealed to its key (A6.3); the authorization URL checks of A7; the A2 UI
   text; audit.
+  _(Changed: the points that this slice left open are settled in the [amendment of 2026-12-10 for #1799](#amendment-2026-12-10-the-sign-in-flow-1799)
+  below.)_
 - **Slice 4.** Delivery and refresh in koinon-gateway: read the sign-in per upstream call with the refresh version
   check of A1.5, attach it to its own target only, refresh under the lease (status `active` only), write before
   use, the revocation of new tokens by a refresher whose write matches no row (A1.6), `invalid_grant` to
@@ -1001,6 +1011,9 @@ the amendment of 2026-12-09.
    request. The function refuses a flow row that does not have these values (SQLSTATE `22023`). It also refuses a
    flow that does not exist or has expired (SQLSTATE `P0002`), and a sign-in in status `revoked` (SQLSTATE
    `55000`). On a refusal the flow stays.
+   _(Changed: migration 00138 adds the ID of the sign-in as the first argument, and refuses another ID than the
+   one of the server's sign-in with SQLSTATE `40001`. See the [amendment of 2026-12-10 for #1799](#amendment-2026-12-10-the-sign-in-flow-1799)
+   below.)_
    **Design rule:** the stored `resource` of a sign-in is the resource that the gateway sent to the AS. A1.5 relies
    on this check: koinon-api writes the flow rows, so the store function does not trust a flow row that changed
    after the gateway read it. The check does not cover the signer, or the scopes when the gateway passes NULL (the
@@ -1199,6 +1212,116 @@ it is added, until slice 9.
 What Koinon does differently: it shows no preview and no placeholder, only that a secret is set; an empty field
 keeps the secret; and the secret is sealed to the gateway key, so koinon-api cannot read it back at all.
 
+## Amendment 2026-12-10: the sign-in flow (#1799)
+
+Slice 3b (issue #1799) builds the sign-in flow in koinon-api, and the code exchange and DCR in koinon-gateway. It
+settles these points that A2, A6, A7 and the amendment for #1796 left open. None changes a decision above. An
+OAuth MCP server is still refused when it is added (`internal/mcpservers/diagnose.go`), until slice 9. So no
+person can start a sign-in from the UI yet, and no agent uses one. `StartSignIn` is refused too, with the same
+`INVALID_ARGUMENT` and text, and the callback answers `failed`. One setting of koinon-api controls the add and the
+sign-in (`apiassembly.Settings.MCPSignIn`, off); slice 9 turns it on.
+
+1. **The store function takes the ID of the sign-in.** The gateway seals each token with the binding of its row
+   (A1.1), so it must know the row ID before the store. Migration 00138 replaces the function of the amendment
+   for #1796 (item 4) with `mcp_sign_in_store(sign-in ID, flow, org, server, issuer, resource, access token,
+   refresh token, expiry, scopes)`. For a server with no sign-in, the gateway uses a new UUIDv7. For a server
+   with a sign-in, it reads the ID of that row (`GetMCPSignInIDOfServer`) and replaces its tokens. When the ID
+   is not the ID of the row of the server, the function refuses with SQLSTATE `40001`, and the flow and the
+   sign-in stay. The gateway then reads the ID again and tries once more. The other refusals are as before.
+2. **The callback knows if `iss` is required.** RFC 9207 section 2.4 needs the metadata of the AS at the
+   callback. koinon-api records `authorization_response_iss_parameter_supported` in the flow row
+   (`iss_required`) when it starts the sign-in. A callback with no `iss` is refused when the flag is set. An `iss`
+   that is present must equal the recorded issuer, also when the AS did not advertise it.
+3. **The `state` and the claim.** The `state` is the org ID, a dot and 32 random bytes in base64url. The org
+   part tells the callback where to look; the random part is the secret. The callback claims the flow in one
+   UPDATE: it sets `claimed_at` on the unclaimed flow of that `state` and of the person of the session, and
+   returns the row. Of two callbacks with the same `state`, only one gets the flow, so the gateway gets a code at
+   most once from koinon-api. The flow of another person is not claimed, and it stays theirs. After the claim,
+   every result deletes the flow: a refusal, a failure and a lost answer of the gateway (item 11). A successful
+   store deletes it in the store function. The claim is a column of its own (migration 00138), not a NULL
+   `code_verifier`: a NULL verifier means that `keys forget` cleared it, and `keys verify` counts such flows
+   (amendment for #1804, item 6). A claimed flow that is not deleted (koinon-api stopped) is never redeemed
+   again; it expires and is deleted with the other expired flows. `keys verify` counts a flow as pending only
+   when it is not expired and not claimed, and counts the claimed flows on their own.
+4. **The callback.** koinon-api serves `GET /oauth/callback` outside the session middleware. It finds the person
+   from the session cookie, checks that the person is still an admin of the org, claims the flow (item 3),
+   checks the expiry and `iss`, then opens the PKCE verifier and hands the flow ID, the code and the verifier to
+   the gateway. It
+   sends the browser to `/mcp-servers?mcp_sign_in=<result>`. The results are `signed_in`, `signin`, `expired`,
+   `denied`, `issuer_mismatch`, `revoked`, `refused` and `failed`. A result never quotes what the AS sent.
+5. **The gateway chooses the client again.** The redeem call names only the flow. The gateway reads the AS
+   metadata and its stored clients and runs `ChooseClient` itself. It takes the CIMD client ID from the redirect
+   URI of the flow, so koinon-api and the gateway choose the same client.
+6. **DCR.** The gateway sends its own RFC 7591 request, not `oauthex.RegisterClient` of go-sdk: that function
+   drops the registration access token and quotes the response body, with the secret, in its errors. The
+   request asks for `none` when the AS lists it, else `client_secret_basic`, else `client_secret_post`. The AS
+   may answer with another of these three methods (RFC 7591 section 3.2.1), and the gateway keeps it. It refuses
+   another method, and a secret that does not fit the method (a secret for `none`, no secret for the others):
+   it never changes the method of a client by itself. The gateway stores the client with source `dcr`, through
+   the function `mcp_oauth_client_store_dcr` only: koinon-api records the pending flow before it asks for a
+   client, and the function stores a client only while that flow exists. When another copy stored a client for
+   the issuer first, the gateway uses that one. koinon-api audits `mcp_oauth_client.register` (item 11).
+7. **Tokens that are not stored are revoked.** When the store refuses the tokens (for example, the sign-in was
+   revoked during the sign-in, or koinon-api deleted the flow after a lost answer), the gateway sends an RFC 7009 request for the refresh token and the access token
+   when the AS has a revocation endpoint. A failed revocation is only logged, and the refusal stays as it is.
+   Slice 7 still owns the revocation of a stored sign-in.
+8. **What koinon-api sees.** A generated column `has_refresh_token` tells koinon-api whether the gateway holds a
+   refresh token, without the token. The UI uses it for the park note of A2.2. The audit summary calls it
+   `renewable`. `ListSignIns` returns the issuer, the person, the time, the expiry, the scopes, the status and
+   this flag; never a token.
+9. **The authorization URL** (A7). koinon-api builds it from the `authorization_endpoint` of the checked metadata
+   only. It must be an `https` URL with a host, and no user information, fragment, space or backslash. The
+   endpoint must not already hold one of the parameters that Koinon sets. The AS must list `code` in
+   `response_types_supported`; a metadata document without that list is refused too, because RFC 8414 section
+   2 requires it. A refused URL stores no flow. `StartSignIn` returns the issuer host with the URL,
+   for the text "You are signing in at {issuer host}" before the redirect. The UI that starts a sign-in comes
+   with slice 9.
+10. **The UI text** (A2.2) is in the server list of each agent. The Servers page shows the result of the
+    callback.
+11. **Audit.** `mcp_sign_in.create` for a first sign-in to a server, `mcp_sign_in.replace` for a new sign-in
+    that replaces one, and `mcp_oauth_client.register` for a DCR client. No event names a token, a code, a
+    verifier, a client secret or a registration access token. The actor is the person who started the flow.
+    The gateway stores and koinon-api audits, and the answer of the gateway can be lost after a store. So each
+    store function writes the audit event of its row to `mcp_sign_in_pending_audits` (migration 00138), in the
+    transaction of the store, with the flow ID, the person and the summaries before and after. koinon-api writes
+    the event and deletes that row in one transaction, so each stored sign-in and each stored DCR client gets
+    exactly one event. It finds the event of its own call by the flow ID, never by the server or the issuer, so
+    it cannot take the sign-in of another person for its own.
+    - After a success, koinon-api writes the event of the flow.
+    - After a refusal with one of the fixed reasons of the gateway, nothing was stored, and koinon-api writes
+      nothing.
+    - After a lost answer (no answer, an answer that cannot be read, or the reason `failed`), koinon-api first
+      deletes the flow. Each store function locks the flow row to its commit, so the delete waits for a store
+      that is running, and a store after the delete finds no flow. The gateway then revokes the new tokens (item
+      7) or leaves the new client unused at the AS. After the delete, koinon-api writes the event of the flow
+      when there is one, and shows `signed_in` for a sign-in. Else it shows `failed`, and a failed start returns
+      the refusal of the gateway.
+    - An event that koinon-api did not write (it stopped, or the write failed) stays in the table. The next
+      start of a sign-in in the org writes the events that are older than two minutes.
+    From the token request (or the registration request) on, the gateway's work does not depend on the call of
+    koinon-api, and the audit write does not depend on the browser.
+12. **The token type.** The gateway takes only an answer whose `token_type` is `Bearer` (RFC 6749 section 5.1
+    requires it). A missing `token_type` is refused; it is not taken as `Bearer`.
+13. **The wiring.** koinon-gateway serves the redeem and register calls only when it has its database login
+    and its keys; else they answer 501. koinon-api refuses a start with `UNAVAILABLE` when it has no sign-in
+    call to the gateway, no KEK, or no active gateway key (A1.1: the gateway could not seal the tokens).
+
+**Prior art.** Read on 2026-12-10 at the commits named in "Upstream verification".
+
+- MCP TypeScript SDK (`packages/client/src/client/auth.ts`): `validateAuthorizationResponseIssuer` follows the
+  table of RFC 9207. `startAuthorization` builds the URL from the metadata with `resource`, and
+  `exchangeAuthorization` sends the code, the verifier, the redirect URI and `resource`. Koinon took these
+  rules. Its `registerClient` puts the response body in its error; Koinon does not.
+- go-sdk v1.9.0 (`auth/authorization_code.go`, `oauthex/dcr.go`): by default it refuses an `iss` that matches but
+  that the AS did not advertise. Koinon accepts it, as the specification table does. It keeps registrations
+  in memory and prefers `client_secret_post`. Koinon stores them, sealed, and follows A6.5.
+- LibreChat (`packages/api/src/mcp/oauth/callback.ts`, `handler.ts`): the flow is bound to the user, and the
+  callback claims it once. Koinon binds the flow to the person's session and claims it in one UPDATE.
+
+What Koinon does differently: the browser part and the token part run in two processes. koinon-api never holds
+a token, a client secret or a registration access token; the gateway gets the flow ID, the code and the
+verifier, and reads every other input itself.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1240,6 +1363,11 @@ keeps the secret; and the secret is sealed to the gateway key, so koinon-api can
 - 2026-12-10 (amendment for #1827): LibreChat `01941b5` (`packages/data-provider/src/mcp.ts`,
   `packages/api/src/mcp/utils.ts`); Grafana `23b1c82` (`pkg/services/ssosettings/ssosettingsimpl/service.go`,
   `packages/grafana-ui/src/components/SecretInput/SecretInput.tsx`).
+
+- 2026-12-10 (amendment for #1799): MCP TypeScript SDK `afbf9de` (`packages/client/src/client/auth.ts`); go-sdk
+  v1.9.0 module cache (`auth/authorization_code.go`, `oauthex/dcr.go`); LibreChat `01941b5`
+  (`packages/api/src/mcp/oauth/callback.ts`, `packages/api/src/mcp/oauth/handler.ts`). RFC 9207, RFC 7591 and
+  RFC 7009 could not be fetched (network policy); they are cited.
 
 ## Links
 
