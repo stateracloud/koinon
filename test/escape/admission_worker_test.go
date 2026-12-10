@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/stateracloud/koinon/internal/preflight"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
 
@@ -213,23 +214,56 @@ var _ = Describe("Worker pod admission policy", Label("escape", "admission", "su
 			_, err := admin.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Create(ctx, b, metav1.CreateOptions{})
 			Expect(err).NotTo(HaveOccurred())
 		}
-		By("waiting until the policies are enforced")
-		// A pod that breaks the hostNetwork and image rules, so that the wait does not depend on one of them.
-		Eventually(func() error {
-			return create(ctx, "admin", workerNamespace, worker("probe", func(p *corev1.Pod) {
-				p.Spec.HostNetwork = true
-				p.Spec.Containers[0].Image = "registry.invalid/koinon-escape/worker:latest"
-			}))
-		}).WithContext(ctx).WithTimeout(30 * time.Second).WithPolling(200 * time.Millisecond).Should(MatchError(ContainSubstring("ValidatingAdmissionPolicy")))
-		Eventually(func() error {
-			return create(ctx, "admin", controlNamespace, worker("probe-control", func(p *corev1.Pod) { p.Spec.HostNetwork = true }))
-		}).WithContext(ctx).WithTimeout(30 * time.Second).WithPolling(200 * time.Millisecond).Should(MatchError(ContainSubstring("ValidatingAdmissionPolicy")))
-		// The NetworkPolicy guard (issue 1158): an identity that may not write is denied once the guard is active.
-		Eventually(func() error {
-			_, err := as[other].NetworkingV1().NetworkPolicies(workerNamespace).Create(ctx, netpolEgress("probe-netpol", toNamespace(controlNamespace)), dryRun)
-			return err
-		}).WithContext(ctx).WithTimeout(30 * time.Second).WithPolling(200 * time.Millisecond).Should(MatchError(ContainSubstring("ValidatingAdmissionPolicy")))
-	}, NodeTimeout(3*time.Minute))
+		// Each probe is a dry-run write (exec has no dry run, but the pod has no node) that only its own policy refuses,
+		// so a wait does not end on the denial of another policy (issue #1813).
+		hostNet := func(p *corev1.Pod) { p.Spec.HostNetwork = true }
+		waitForBindings(ctx, bindings, map[string]policyProbe{
+			"-worker-pods": {
+				message: "hostNetwork is not allowed in the worker namespace",
+				write: func(Gomega) error {
+					return create(ctx, replicaSetController, workerNamespace, worker("probe", hostNet))
+				},
+			},
+			"-control-pods": {
+				message: "hostNetwork is not allowed in the Substrate namespace",
+				write: func(Gomega) error {
+					// No hostPath: the probe must break only the hostNetwork rule, whatever the order of the rules.
+					return create(ctx, replicaSetController, controlNamespace, worker("probe-control", hostNet, func(p *corev1.Pod) { p.Spec.Volumes = nil }))
+				},
+			},
+			"-worker-connect": {
+				message: "pods/exec is not allowed in the Substrate namespaces",
+				write: func(Gomega) error {
+					req := as["admin"].CoreV1().RESTClient().Post().Param("command", "id").Param("stdout", "true")
+					return req.Namespace(workerNamespace).Resource("pods").Name(existing).SubResource("exec").Do(ctx).Error()
+				},
+			},
+			"-worker-objects": {
+				message: "only the installer may write deployments in the Substrate namespace",
+				write: func(Gomega) error {
+					labels := map[string]string{"app": "probe"}
+					_, err := as[other].AppsV1().Deployments(workerNamespace).Create(ctx, &appsv1.Deployment{
+						ObjectMeta: metav1.ObjectMeta{Name: "probe"},
+						Spec: appsv1.DeploymentSpec{
+							Selector: &metav1.LabelSelector{MatchLabels: labels},
+							Template: corev1.PodTemplateSpec{
+								ObjectMeta: metav1.ObjectMeta{Labels: labels},
+								Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "worker", Image: workerDigest}}},
+							},
+						},
+					}, dryRun)
+					return err
+				},
+			},
+			"-worker-netpol": {
+				message: "only the installer and the Substrate controller may write a NetworkPolicy in the worker namespace",
+				write: func(Gomega) error {
+					_, err := as[other].NetworkingV1().NetworkPolicies(workerNamespace).Create(ctx, netpolEgress("probe-netpol", toNamespace(controlNamespace)), dryRun)
+					return err
+				},
+			},
+		})
+	}, NodeTimeout(racescale.D(3*time.Minute)))
 
 	It("admits a compliant worker pod from the ReplicaSet controller (control)", func(ctx SpecContext) {
 		Expect(create(ctx, replicaSetController, workerNamespace, worker("ok"))).To(Succeed())
