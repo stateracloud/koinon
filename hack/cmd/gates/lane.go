@@ -775,7 +775,7 @@ func (l *lane) runCmd(ctx context.Context, g string, needs, argv []string) laneR
 		}
 	}
 	start := time.Now()
-	rc := l.toLog(ctx, logPath, argv)
+	rc := l.toLog(ctx, g, logPath, argv)
 	secs := int(time.Since(start) / time.Second)
 	if rc == 0 {
 		if fp != "" {
@@ -789,14 +789,44 @@ func (l *lane) runCmd(ctx context.Context, g string, needs, argv []string) laneR
 	return l.report(g, rc, secs, "fail", "", logPath)
 }
 
-// toLog runs argv with stdout and stderr in the log and returns its exit code.
-func (l *lane) toLog(ctx context.Context, logPath string, argv []string) int {
+// toLog runs gate g's argv with stdout and stderr in the log and returns its exit code.
+func (l *lane) toLog(ctx context.Context, g, logPath string, argv []string) int {
 	f, err := os.Create(logPath) //nolint:gosec // a gate log of this run
 	if err != nil {
 		return 1
 	}
 	defer func() { _ = f.Close() }()
-	return startCmd(ctx, l.environ(), "", f, f, argv)
+	return startCmd(ctx, l.gateEnviron(g), "", f, f, argv)
+}
+
+// gateEnviron is the environment of gate g. The envtest specs are the envtest gates' alone (#1834). In
+// CI only the jobs with `envtest` in the needs of their lane line (escape, chartsmoke) get the envtest
+// binaries; the go job runs test/escape and test/chartsmoke with no KUBEBUILDER_ASSETS and no `envtest`
+// in KOINON_REQUIRE, so their envtest specs skip there. Every other gate runs without the envtest
+// binaries, as the CI go job does, whatever the caller's shell set: else a caller's KOINON_REQUIRE=envtest
+// fails the go gate ("KUBEBUILDER_ASSETS is not set"), and a caller's KUBEBUILDER_ASSETS runs the chart
+// smoke suite in the go gate a second time.
+// KOINON_REQUIRE=all is kept as it is: it makes the go gate fail (its envtest and Substrate specs).
+// Empty tokens are dropped, so docker,envtest, gives docker.
+func (l *lane) gateEnviron(g string) []string {
+	needs, _, _ := strings.Cut(l.laneLine(g), " ")
+	if slices.Contains(strings.Split(needs, ","), "envtest") {
+		return l.environ()
+	}
+	out := make([]string, 0, len(l.env))
+	for k, v := range l.env {
+		switch k {
+		case "KUBEBUILDER_ASSETS":
+			continue
+		case "KOINON_REQUIRE":
+			v = strings.Join(slices.DeleteFunc(strings.Split(v, ","), func(t string) bool {
+				t = strings.ReplaceAll(t, " ", "")
+				return t == "" || t == "envtest"
+			}), ",")
+		}
+		out = append(out, k+"="+v)
+	}
+	return out
 }
 
 // haveTool: docker means a reachable daemon. LANE_GATES_MISSING_TOOLS (test hook) hides tools.
@@ -819,7 +849,7 @@ func (l *lane) haveTool(ctx context.Context, t string) bool {
 func (l *lane) runPreGate(ctx context.Context, g string) laneResult {
 	logPath := l.logdir + "/" + g + ".log"
 	start := time.Now()
-	rc := l.toLog(ctx, logPath, append(append([]string(nil), l.pre...), "--base", l.base, "--only", g))
+	rc := l.toLog(ctx, g, logPath, append(append([]string(nil), l.pre...), "--base", l.base, "--only", g))
 	secs := int(time.Since(start) / time.Second)
 	wrapper := readLines(logPath)
 	skipWhy, inner := "", ""

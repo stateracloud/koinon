@@ -541,6 +541,11 @@ value that is already set (CI, your shell) wins:
   the directory to `make test-chart-smoke` and `make test-admission` as `KOINON_ENVTEST_ASSETS`.
   setup-envtest only reads a store that has the version, so run `make envtest-assets` once outside the
   sandbox. If the sandbox denies the download, the envtest gates are `notrun` with that reason.
+  Only the gates with `envtest` in the needs of their `lane` line get the envtest binaries (#1834). Every
+  other gate, the `go` gate too, runs without the envtest binaries, as the CI `go` job does: with no
+  `KUBEBUILDER_ASSETS` and with `envtest` removed from `KOINON_REQUIRE`. The envtest specs of
+  `test/escape` and `test/chartsmoke` then skip in the `go` gate, and the `escape` and `chartsmoke` gates
+  run them. `KOINON_REQUIRE=all` is kept as it is, and it makes the `go` gate fail.
 - The envtest port locks stay in `os.UserCacheDir()/kubebuilder-envtest` (`~/Library/Caches` on macOS),
   because all envtest processes of a machine must share them, and on macOS only `$HOME` moves them. If
   that directory exists and the sandbox denies writes to it, the envtest gates are `notrun` with
