@@ -48,6 +48,12 @@ var _ = Describe("koinon-gateway's sign-in listener (issue #1798)", func() {
 			To(MatchError(ContainSubstring("must differ")), "one port, written two ways")
 		Expect(cli.Check(NewRootCommand(), args("--signin-addr", "127.0.0.1:8090", "--egress-addr", ":8090", "--namespace", "koinon",
 			"--signin-key-hash-file", hashFile), nil)).To(MatchError(ContainSubstring("must differ")))
+		Expect(cli.Check(NewRootCommand(), args("--signin-addr", ":15021", "--signin-key-hash-file", hashFile), nil)).
+			To(MatchError(ContainSubstring("must differ")), "the health listener")
+		Expect(cli.Check(NewRootCommand(), args("--signin-addr", ":15020", "--signin-key-hash-file", hashFile), nil)).
+			To(MatchError(ContainSubstring("must differ")), "the metrics listener")
+		Expect(cli.Check(NewRootCommand(), args("--signin-addr", ":15020", "--metrics-addr", "", "--signin-key-hash-file", hashFile), nil)).
+			To(Succeed(), "a listener that is off has no port")
 		Expect(cli.Check(NewRootCommand(), args("--signin-addr", "8082", "--signin-key-hash-file", hashFile), nil)).
 			To(MatchError(ContainSubstring("not a listen address")))
 		Expect(cli.Check(NewRootCommand(), args("--signin-addr", ":8082", "--signin-key-hash-file", hashFile), nil)).To(Succeed())

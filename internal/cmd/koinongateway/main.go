@@ -271,10 +271,12 @@ func (c *config) validateSignIn() error {
 	if err != nil {
 		return fmt.Errorf("--signin-addr: %w", err)
 	}
-	for _, other := range []string{c.listenAddr, c.egressAddr} {
+	// Every listener of the process, so a shared port is refused here and not at the bind after the main
+	// listener is up. An empty address (a listener that is off) has no port and is skipped.
+	for _, other := range []string{c.listenAddr, c.egressAddr, c.healthAddr, c.metricsAddr} {
 		// ":8080" and "0.0.0.0:8080" are one port: compare the ports, not the address strings.
 		if p, err := addrPort(other); err == nil && p == port {
-			return errors.New("--signin-addr must differ from --listen-addr and --egress-addr: the sign-in listener has a port of its own")
+			return errors.New("--signin-addr must differ from --listen-addr, --egress-addr, --health-addr and --metrics-addr: the sign-in listener has a port of its own")
 		}
 	}
 	return nil
