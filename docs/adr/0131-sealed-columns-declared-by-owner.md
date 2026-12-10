@@ -8,7 +8,7 @@ relates: ["0074", "0097", "0100"]
 ---
 # 0131. Sealed columns are declared by their owner
 
-- Status: Proposed (issue #700, 3D-1; the maintainer accepts it)
+- Status: Proposed (issue #700, 3D-1; the maintainer accepts it); amended 2026-12-10 (below)
 - Date: 2026-11-30
 - Area: security-audit
 - Tags: encryption, secrets, database, credentials
@@ -47,6 +47,7 @@ a trace. Tests caught only some of these.
    (walk without a lock, for verify), `Orgs` (orgs with a value sealed under a KEK) and `Forget` (mark the values of one
    org lost). The Set never opens or seals: the caller passes the function that does. A failed row is recorded and the
    walk goes on. When the walk cannot list the rows of a column, it records one failure and stops; a row that was deleted or cleared during the walk, and a v2 envelope (ADR 0097), are skipped.
+   _(Changed: no verb reads a `GatewayOnly` column; see the amendment of 2026-12-10 below.)_
 4. **The checks move from lists to the registry.** `sealed.NewSet` refuses a name that is not a plain SQL identifier, a
    column listed twice, and a column with no `Lost` rule. The registry tests fail for a declared column that is not
    listed, for a `secretstore.Binding` in the code that names an unlisted column, and for an org-owned column other than
@@ -59,6 +60,20 @@ a trace. Tests caught only some of these.
    with rotation, `verify`, `forget` and `seal-mcp`) are in `internal/keyset`. The package `internal/keyscli` no longer
    exists (#833). One package owns the key set and its rotation. A split would need an import cycle: the key-admin Job
    calls `Tool.Add`, and the commands are methods of `Tool`, which Go cannot spread over two packages.
+
+## Amendment 2026-12-10: columns sealed to the gateway key only (#1796)
+
+The MCP sign-in tokens, the client secrets and the registration access tokens are sealed to the gateway key, and
+koinon-api's database role has no read of them (ADR 0096 A1.4). The verbs of a Set run in koinon-api and read
+every column, so such a column would make them fail.
+
+1. A `sealed.Column` with `GatewayOnly` set is listed in the registry, and no verb of a Set reads it. It holds no
+   KEK value to count, rewrite or forget. Slice 8 of #237 adds the re-seal of these columns after a gateway key
+   rotation (ADR 0097 12.4). Until then a gateway key that one of their envelopes names cannot retire, because
+   `gateway_recipient_key_in_use` counts them. This fails safe.
+2. A `GatewayOnly` column has no `Lost` rule and no `Secrets`. `sealed.NewSet` refuses one that has them, or that
+   is a platform column. The trace router leaves it out: only the gateway opens it, and the gateway scrubs its
+   values (ADR 0096 A5.6).
 
 ## Alternatives considered
 
