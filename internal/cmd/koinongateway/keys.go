@@ -85,7 +85,7 @@ func newKeysCommand() *cobra.Command {
 		},
 		{
 			Use:   "status",
-			Short: "List the keys, their states and which gateway processes loaded them",
+			Short: "List the keys, their states, which gateway processes loaded them, and what each key seals: MCP credentials, State envelopes, MCP sign-ins and OAuth clients",
 			RunE:  func(cmd *cobra.Command, _ []string) error { return o.run(cmd, "status") },
 		},
 	}
@@ -328,7 +328,12 @@ func status(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d\n", r.KeyID, r.Recipient, r.State, len(by))
+		u, err := gatewaykeys.UsageOf(ctx, pool, r.KeyID)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d\n",
+			r.KeyID, r.Recipient, r.State, len(by), u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients)
 	}
 	return nil
 }
