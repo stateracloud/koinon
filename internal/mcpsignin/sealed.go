@@ -25,8 +25,8 @@ const (
 //
 // The tokens, the client secrets and the registration access tokens are sealed to the gateway key
 // (envelope v2) and koinon-api's role cannot read them (ADR 0096 A1.1, A1.4, A6.3), so they are
-// GatewayOnly: no KEK command reads them. Slice 8 of #237 adds their re-seal after a gateway key
-// rotation; until then a gateway key that one of them names cannot retire (gateway_recipient_key_in_use
+// GatewayOnly: no KEK command reads them. The re-seal Job of a gateway key rotation moves them
+// (gatewaykeys.Resealer), and a gateway key that one of them names cannot retire (gateway_recipient_key_in_use
 // counts them). The PKCE verifier of a pending flow is sealed under the KEK (A6.1). When keys forget loses its KEK, the flow expires at
 // once and the person starts the sign-in again (A1.7).
 func SealedColumns() []sealed.Column {
