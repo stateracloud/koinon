@@ -2807,6 +2807,20 @@ type OrgWorkspace struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type PassportSigningKey struct {
+	Kid        string
+	Alg        string
+	PublicJwk  []byte
+	State      string
+	Envelope   []byte
+	CreatedAt  pgtype.Timestamptz
+	CurrentAt  pgtype.Timestamptz
+	PreviousAt pgtype.Timestamptz
+	RetiredAt  pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type PlatformAdmin struct {
 	UserID    pgtype.UUID
 	GrantedBy pgtype.UUID

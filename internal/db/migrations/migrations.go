@@ -170,7 +170,15 @@ var gatewayGrants = []string{
 	`GRANT SELECT ON mcp_oauth_clients TO ` + GatewayRole,
 	`GRANT EXECUTE ON FUNCTION ` + DCRClientStoreFunction + ` TO ` + GatewayRole,
 	`GRANT UPDATE (` + strings.Join(GatewayOAuthClientUpdateColumns, ", ") + `) ON mcp_oauth_clients TO ` + GatewayRole,
+	// The passport signing keys (ADR 0073 P1.3, P1.5): the gateway reads its keys, the envelope too, and adds a key
+	// only through the store function. It has no INSERT, UPDATE or DELETE on the table.
+	`GRANT SELECT ON passport_signing_keys TO ` + GatewayRole,
+	`GRANT EXECUTE ON FUNCTION ` + PassportKeyStoreFunction + ` TO ` + GatewayRole,
 }
+
+// PassportKeyStoreFunction is the store function of the passport signing keys (migration 00139), with its
+// argument types: only GatewayRole may execute it (ADR 0073 P1.3).
+const PassportKeyStoreFunction = `passport_signing_key_store(text, jsonb, jsonb, text)`
 
 // GatewayKeyAdminRole is the NOLOGIN group role of the gateway key-admin Job's login (ADR 0097 12.3,
 // 12.4). It is the only role that may INSERT a public key or move its state. It has no read of the
@@ -230,6 +238,9 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 			}
 		}
 		if err := grantAppMCPSignIns(ctx, db); err != nil {
+			return granted, err
+		}
+		if err := grantAppPassportKeys(ctx, db); err != nil {
 			return granted, err
 		}
 	}
@@ -317,21 +328,52 @@ var appMCPSignInGrants = []appColumnGrant{
 
 // grantAppMCPSignIns gives the shared application role its privileges on the MCP sign-in tables (ADR 0096
 // A1.4). It is the only place that sets them: migration 00135 grants that role nothing. Default privileges give
-// the role DML on every new table, so this narrows each privilege to its columns again on every migrate. A
-// whole-table grant is revoked only when it is there: a revoke also removes the column grants, and a running
-// koinon-api must not lose them on every migrate. A column added later gets no privilege until it is named here.
+// the role DML on every new table, so this narrows each privilege to its columns again on every migrate.
 func grantAppMCPSignIns(ctx context.Context, db Execer) error {
-	stmts := []string{
+	return narrowApp(ctx, db, []string{
 		`REVOKE TRUNCATE, REFERENCES, TRIGGER ON mcp_sign_ins, mcp_sign_in_flows, mcp_oauth_clients, mcp_sign_in_pending_audits FROM ` + AppRole,
 		`REVOKE EXECUTE ON FUNCTION ` + SignInStoreFunction + ` FROM ` + AppRole,
 		`REVOKE EXECUTE ON FUNCTION ` + DCRClientStoreFunction + ` FROM ` + AppRole,
-	}
+	}, appMCPSignInGrants)
+}
+
+// AppPassportKeyColumns are the columns of passport_signing_keys the shared application role may read: every
+// column but the envelope (ADR 0073 P1.3). koinon-api serves the JWK set from them and its verifier reads them
+// (P3.5, P3.6).
+var AppPassportKeyColumns = []string{
+	"kid", "alg", "public_jwk", "state", "created_at", "current_at", "previous_at", "retired_at", "revoked_at", "updated_at",
+}
+
+var appPassportKeyGrants = []appColumnGrant{
+	{table: "passport_signing_keys", priv: "SELECT", cols: AppPassportKeyColumns},
+	{table: "passport_signing_keys", priv: "INSERT"},
+	// The emergency rotation sets keys to revoked (P1.9); a trigger refuses any other state.
+	{table: "passport_signing_keys", priv: "UPDATE", cols: []string{"state"}},
+}
+
+// grantAppPassportKeys gives the shared application role its privileges on the passport signing keys (ADR 0073
+// P1.3): SELECT of the public columns and UPDATE of the state column, and nothing else. It is the only place that
+// sets them: migration 00139 grants that role nothing, and default privileges give it DML on the table, so this
+// narrows it again on every migrate. koinon-api, the reconciler and koinon-agentd share the role, so none of them
+// can add a key, read an envelope or run the store function.
+func grantAppPassportKeys(ctx context.Context, db Execer) error {
+	return narrowApp(ctx, db, []string{
+		`REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON passport_signing_keys FROM ` + AppRole,
+		`REVOKE EXECUTE ON FUNCTION ` + PassportKeyStoreFunction + ` FROM ` + AppRole,
+	}, appPassportKeyGrants)
+}
+
+// narrowApp runs the statements stmts, then sets each privilege of grants on the shared application role. A
+// whole-table grant is revoked only when it is there: a revoke also removes the column grants, and a running
+// koinon-api must not lose them on every migrate. A column added later gets no privilege until it is named in
+// grants.
+func narrowApp(ctx context.Context, db Execer, stmts []string, grants []appColumnGrant) error {
 	for _, stmt := range stmts {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
 	}
-	for _, g := range appMCPSignInGrants {
+	for _, g := range grants {
 		if g.all {
 			if _, err := db.ExecContext(ctx, `GRANT `+g.priv+` ON `+g.table+` TO `+AppRole); err != nil {
 				return err
