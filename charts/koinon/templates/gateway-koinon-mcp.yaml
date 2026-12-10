@@ -46,6 +46,14 @@ key of the external Secret (postgres.external.keys.mcpgateway) as the URL file.
 {{- fail "gateway.mcp.koinon.egress.caBundle holds no PEM certificate (-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----): set it to the PEM bundle of the extra CA roots, or leave it empty for the system roots only" }}
 {{- end }}
 {{- end }}
+{{- $si := $m.signIn }}
+{{- if or (eq (int $si.port) (int $m.port)) (and $egress (eq (int $si.port) (int $eg.port))) }}
+{{- fail "gateway.mcp.koinon.signIn.port must differ from gateway.mcp.koinon.port and gateway.mcp.koinon.egress.port: the sign-in listener has a port of its own" }}
+{{- end }}
+{{- /* Each internal route of the gateway has its own key (ADR 0096, amendment of 2026-12-10): one Secret for both would let the egress probe key open the sign-in listener. */ -}}
+{{- if and $egress (eq (include "koinon.signInKeyName" .) (include "koinon.egressProbeKeyName" .)) }}
+{{- fail "gateway.mcp.koinon.signIn.key.existingSecret must name another Secret than the egress probe key (gateway.mcp.koinon.egress.probeKey.existingSecret): each internal route of koinon-gateway has its own key" }}
+{{- end }}
 {{- if eq .Values.postgres.mode "cnpg" }}
 ---
 # The URL of the guard's database login, without a password (the pod sets PGPASSWORD). It holds no secret.
@@ -174,6 +182,10 @@ spec:
             # host as agents reach it. The pod holds only the hash of the platform probe key.
             - --egress-probe-key-hash-file={{ include "koinon.egressProbeKeyDir" . }}/token.sha256
             {{- end }}
+            # The sign-in listener (ADR 0096, amendment of 2026-12-10, issue #1798): only koinon-api reaches it (the
+            # NetworkPolicy), and each call carries the sign-in key. The pod holds only the hash of the key.
+            - --signin-addr=:{{ int $si.port }}
+            - --signin-key-hash-file={{ include "koinon.signInKeyDir" . }}/token.sha256
           env:
             {{- if eq .Values.postgres.mode "cnpg" }}
             - name: PGPASSWORD
@@ -209,6 +221,8 @@ spec:
             - name: egress
               containerPort: {{ int $eg.port }}
             {{- end }}
+            - name: signin
+              containerPort: {{ int $si.port }}
             - name: stats
               containerPort: 15020
             - name: health
@@ -252,6 +266,9 @@ spec:
               mountPath: {{ include "koinon.egressProbeKeyDir" . }}
               readOnly: true
             {{- end }}
+            - name: signin-key-hash
+              mountPath: {{ include "koinon.signInKeyDir" . }}
+              readOnly: true
             {{- with include "koinon.substrateActorJWTCAVolumeMount" . | trim }}
             # The CA bundle of the Substrate issuer (issues #1386 and #1489): public certificates only.
             {{- . | nindent 12 }}
@@ -307,6 +324,14 @@ spec:
               - key: token.sha256
                 path: token.sha256
         {{- end }}
+        # The hash of the sign-in key only, never the key (issue #1798).
+        - name: signin-key-hash
+          secret:
+            secretName: {{ include "koinon.signInKeyName" . }}
+            defaultMode: 0444
+            items:
+              - key: token.sha256
+                path: token.sha256
         {{- with include "koinon.substrateActorJWTCAVolume" . | trim }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -361,6 +386,9 @@ spec:
       port: {{ int $eg.port }}
       targetPort: egress
     {{- end }}
+    - name: signin
+      port: {{ int $si.port }}
+      targetPort: signin
     - name: stats
       port: 15020
       targetPort: stats
