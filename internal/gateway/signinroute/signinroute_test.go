@@ -160,6 +160,67 @@ var _ = Describe("the sign-in listener (issue #1798)", func() {
 		Expect(err).To(MatchError(ContainSubstring("never served open")))
 	})
 
+	// The calls behind the check (issue #1799, slice 3b of #237): the code exchange and the registration.
+	Describe("with a backend", func() {
+		var be *fakeBackend
+		BeforeEach(func() {
+			be = &fakeBackend{}
+			var err error
+			h, err = signinroute.NewHandler(signinroute.HandlerConfig{
+				KeyHash: func() (string, error) { return signinroute.ReadKeyHash(hashFile) },
+				Backend: be,
+				Log:     slog.New(slog.NewJSONHandler(logs, nil)),
+			})
+			Expect(err).NotTo(HaveOccurred())
+			srv = httptest.NewServer(h)
+			DeferCleanup(srv.Close)
+		})
+
+		It("runs the code exchange and the registration of its backend, through the client of koinon-api", func(ctx SpecContext) {
+			c, err := signinroute.NewClient(signinroute.ClientConfig{URL: srv.URL, KeyFile: keyFile})
+			Expect(err).NotTo(HaveOccurred())
+			be.redeem = signinroute.RedeemResponse{SignInID: "018f0000-0000-7000-8000-0000000000aa"}
+			got, err := c.Redeem(ctx, signinroute.RedeemRequest{FlowID: "018f0000-0000-7000-8000-000000000001", Code: "koinon_test_code", CodeVerifier: "koinon_test_verifier"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(be.redeem))
+			Expect(be.redeemIn).To(Equal(signinroute.RedeemRequest{FlowID: "018f0000-0000-7000-8000-000000000001", Code: "koinon_test_code", CodeVerifier: "koinon_test_verifier"}))
+
+			be.register = signinroute.RegisterResponse{ClientID: "koinon-test-client", AuthMethod: "none", Created: true}
+			reg, err := c.Register(ctx, signinroute.RegisterRequest{OrgID: "018f0000-0000-7000-8000-000000000002", FlowID: "018f0000-0000-7000-8000-000000000003", Issuer: "https://as.example.test", RedirectURI: "https://koinon.example.test/oauth/callback"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reg).To(Equal(be.register))
+			Expect(be.registerIn.Issuer).To(Equal("https://as.example.test"))
+			Expect(be.registerIn.FlowID).To(Equal("018f0000-0000-7000-8000-000000000003"), "the flow of the start reaches the backend")
+		})
+
+		It("answers a refusal of the backend with its status and reason, and any other error with 500 failed, without its text", func(ctx SpecContext) {
+			be.err = &signinroute.Refusal{Status: http.StatusGone, Reason: signinroute.ReasonFlowNotFound}
+			code, out := send(ctx, http.MethodPost, signinroute.PathRedeem, withKey, `{"flowId":"f","code":"c","codeVerifier":"v"}`)
+			Expect(code).To(Equal(http.StatusGone))
+			Expect(out).To(ContainSubstring(`"reason":"flow_not_found"`))
+
+			be.err = errors.New("koinon_test_not-a-real-token leaked into an error")
+			code, out = send(ctx, http.MethodPost, signinroute.PathRedeem, withKey, `{"flowId":"f","code":"c","codeVerifier":"v"}`)
+			Expect(code).To(Equal(http.StatusInternalServerError))
+			Expect(out).To(ContainSubstring(`"reason":"failed"`))
+			Expect(out+logs.String()).NotTo(ContainSubstring("koinon_test_not-a-real-token"), "the text of an error is not sent or logged")
+		})
+
+		It("answers 400 to a body that is not the JSON of the call, and never calls the backend", func(ctx SpecContext) {
+			for _, b := range []string{``, `[]`, `{"flowId":1}`, `{"flowId":"f","extra":true}`, `{"flowId":"f"} {}`} {
+				code, out := send(ctx, http.MethodPost, signinroute.PathRedeem, withKey, b)
+				Expect(code).To(Equal(http.StatusBadRequest), b)
+				Expect(out).To(ContainSubstring(`"reason":"bad_request"`), b)
+			}
+			Expect(be.calls).To(BeZero())
+		})
+
+		It("keeps the revocation at 501 until slice 7", func(ctx SpecContext) {
+			code, _ := send(ctx, http.MethodPost, signinroute.PathRevoke, withKey, `{}`)
+			Expect(code).To(Equal(http.StatusNotImplemented))
+		})
+	})
+
 	Describe("the client of koinon-api", func() {
 		It("sends the key from its file on each call", func(ctx SpecContext) {
 			c, err := signinroute.NewClient(signinroute.ClientConfig{URL: srv.URL, KeyFile: keyFile})
@@ -241,3 +302,25 @@ var _ = Describe("the sign-in listener (issue #1798)", func() {
 		})
 	})
 })
+
+// fakeBackend records the calls of the listener.
+type fakeBackend struct {
+	calls      int
+	redeemIn   signinroute.RedeemRequest
+	registerIn signinroute.RegisterRequest
+	redeem     signinroute.RedeemResponse
+	register   signinroute.RegisterResponse
+	err        error
+}
+
+func (f *fakeBackend) Redeem(_ context.Context, in signinroute.RedeemRequest) (signinroute.RedeemResponse, error) {
+	f.calls++
+	f.redeemIn = in
+	return f.redeem, f.err
+}
+
+func (f *fakeBackend) Register(_ context.Context, in signinroute.RegisterRequest) (signinroute.RegisterResponse, error) {
+	f.calls++
+	f.registerIn = in
+	return f.register, f.err
+}
