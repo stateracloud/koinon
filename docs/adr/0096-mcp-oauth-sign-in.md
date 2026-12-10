@@ -23,7 +23,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
 - Relates to: [0005](0005-agent-identity.md) (agents act as themselves; `delegated-user`),
   [0073](0073-agent-passport.md) (the token service and its delivery spike, decisions 6, 11 and 12; the
   [amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746),
-  proposed, moves the issuer key to koinon-gateway, see A6.5),
+  moves the issuer key to koinon-gateway, see A6.5),
   [0056](0056-model-providers-pricing-and-budgets-per-org.md) (the KEK and envelopes),
   [0085](0085-upgrade-compatibility-and-recovery-policy.md) (`keys forget`, `keys reencrypt`, decisions 13 and 14),
   [0084](0084-leak-guard.md) and [0091](0091-leak-guard-by-destination.md) (the leak guard and sink classes),
@@ -702,7 +702,7 @@ decisions above stays as it was decided; a marker at each changed decision point
    lists only that). `private_key_jwt` comes later, in its own issue, which decides where the gateway gets the
    assertion signed (for example by a call to koinon-api over the existing gateway-to-api listener). An AS that
    accepts none of these methods cannot be signed in to until then, and the Servers page says why.
-   _(Changed 2026-12-10, proposed: the ADR 0073 issuer key is no longer planned in koinon-api. koinon-gateway makes,
+   _(Changed 2026-12-10: the ADR 0073 issuer key is no longer planned in koinon-api. koinon-gateway makes,
    holds and uses the passport signing keys ([ADR 0073 amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746), P1), so the reason above
    for waiting goes away. Whether a `private_key_jwt` assertion uses that key or a key of its own stays the
    decision of its own issue.)_

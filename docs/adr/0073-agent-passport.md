@@ -8,16 +8,16 @@ relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065", "0096"]
 ---
 # 0073. Agent passport: a verifiable identity for every agent call
 
-- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 proposed (below, #1746)
+- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 accepted (below, #1746)
 - Date: 2026-10-28
 - Area: tenancy-identity
 - Tags: identity, mcp, gateway, audit
 - Amended by: [0097](0097-koinon-owned-gateway.md) (decision 6 delivery and the decision 12 delivery spike, in step 2; decision 1 subject and decision 13, #1235), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Amends: [0006](0006-identity-layers.md), [0043](0043-workload-identity-adapters-and-koinon-issuer.md),
-  [0097](0097-koinon-owned-gateway.md) (amendment 2026-12-10, proposed: decision 12 covers the passport signing
+  [0097](0097-koinon-owned-gateway.md) (amendment 2026-12-10: decision 12 covers the passport signing
   keys, and in step 2 the gateway signs the claims that the token service builds)
 - Relates to: [0005](0005-agent-identity.md), [0019](0019-personal-agents-and-teams.md), [0023](0023-observability-and-audit.md), [0042](0042-ask-tier-park-and-execute.md), [0057](0057-mcp-servers.md), [0058](0058-gateway-modes.md), [0065](0065-work-model-tasks-inbox.md),
-  [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-10, proposed: a marker at A6.5, because the issuer key is no
+  [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-10: a marker at A6.5, because the issuer key is no
   longer planned in koinon-api), [#28](https://github.com/stateracloud/koinon/issues/28)
 - Pending verification: the gateway delivery spike (decision 6)
 
@@ -108,7 +108,7 @@ procoduck decided the open points on 2026-10-28.
      org registered gets a pairwise subject (decision 13). The SPIFFE form of
      [0006](0006-identity-layers.md) stays an alias for a later SPIRE issuer.
 
-2. **Signing keys and rotation.** _(Changed, proposed: koinon-gateway makes, holds and uses the private keys, sealed
+2. **Signing keys and rotation.** _(Changed 2026-12-10: koinon-gateway makes, holds and uses the private keys, sealed
    to the gateway key and never in Vault, OpenBao or the KEK store; ES256 only, RS256 not built; a key signs for 30
    days; the first key and the key of an emergency rotation sign at once – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746)
    below, P1 and P3.)_
@@ -119,7 +119,7 @@ procoduck decided the open points on 2026-10-28.
      published for the longest token lifetime plus leeway after its last use.
    - Each rotation is audited. An emergency rotation invalidates every token at once.
 
-3. **The passport's claims.** _(Changed, proposed: the Koinon claims are one object named by the project domain,
+3. **The passport's claims.** _(Changed 2026-12-10: the Koinon claims are one object named by the project domain,
    `koinon.dev`, and `agent_version` is the version number – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746) below, P5.)_
    - The token type is `typ: koinon-passport+jwt`.
    - Standard claims: `iss`, `sub`, `aud`, `iat`, `exp` and `jti`.
@@ -146,7 +146,7 @@ procoduck decided the open points on 2026-10-28.
    - Receivers allow 60 seconds of clock skew.
    - Tokens are cached per (run, audience, scope) and replaced at 75 % of their lifetime.
 
-6. **A Koinon token service mints it, and the gateway attaches it.** _(Changed, proposed: the token service in
+6. **A Koinon token service mints it, and the gateway attaches it.** _(Changed 2026-12-10: the token service in
    koinon-api checks the request and builds the claims; koinon-gateway checks them and signs them with a key that
    only it makes and opens, so the passport never exists in koinon-api – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746)
    below, P2.)_
@@ -224,7 +224,7 @@ procoduck decided the open points on 2026-10-28.
 
 13. **A server an org registered gets no agent header, and a pairwise subject** (amendment 2026-11-24,
     [#1235](https://github.com/stateracloud/koinon/issues/1235); [0097](0097-koinon-owned-gateway.md)
-    decision 5). _(Changed, proposed: how the pairwise values are made, and which claims are pairwise or absent, is
+    decision 5). _(Changed 2026-12-10: how the pairwise values are made, and which claims are pairwise or absent, is
     decided – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746) below, P4.)_
     - On Koinon's MCP path, the unsigned agent header goes only to Koinon's own tool servers. A server an
       org registered (org-run or third-party) never gets it there, and no setting turns it on. The
@@ -362,7 +362,7 @@ the JWT in the State. So the run key is delivered through the State, and nothing
 
 ## Amendment 2026-12-10: the issuer, the signing keys and the token service (#1746)
 
-- Status: **Proposed.** P1 to P5 are proposed decisions. The maintainer accepts them in the review of this change.
+- Status: **Accepted** (2026-12-10).
   The code of #1746 waits for that.
 - Issue #1746, part of #1354. It decides the five open points of step 1 of decision 12, and the matching
   points of [0097](0097-koinon-owned-gateway.md) step 2 and decision 12
@@ -387,7 +387,7 @@ the JWT in the State. So the run key is delivered through the State, and nothing
   database role `koinon_app` (`internal/db/migrations/migrations.go`, `AppRole`). So a value under the KEK is open
   to koinon-api and the reconciler, and a table that `koinon_app` can write is open to all three.
 
-### P1. Key custody, the signer and rotation (Proposed)
+### P1. Key custody, the signer and rotation
 
 1. **koinon-gateway makes, holds and uses the private signing keys.** It makes each key pair (P-256) itself and
    seals the private key to its own `active` gateway key (envelope v2, 0097 12.2), as it seals the sign-in tokens
@@ -495,7 +495,7 @@ leak.
 - A database role that owns the table, or a superuser, can add a key. The triggers stop mistakes, not the owner.
 - On `local`, and with one shared database role, the custody of item 4 and the grants of item 3 do not hold.
 
-### P2. How the gateway gets a passport (Proposed)
+### P2. How the gateway gets a passport
 
 1. **A call to koinon-api, then a signature in the gateway.** koinon-gateway calls `GatewayPassportService.Mint`
    on koinon-api's internal listener, with the projected token of its pod (`podauth`), as the credential route does.
@@ -542,7 +542,7 @@ another process built.
 claims, so the passport never travels between Koinon's processes. The signer checks the payload before it signs:
 `ExternalJWTSigner` signs what it gets.
 
-### P3. The algorithm, the code and the documents (Proposed)
+### P3. The algorithm, the code and the documents
 
 1. **ES256 only.** Every passport key is a P-256 key with `alg: ES256`. The JWK set publishes ES256 keys only, and
    the verifier accepts ES256 only. RS256 is not built. When the cloud adapters of ADR 0043 need RS256, they add a
@@ -581,7 +581,7 @@ Koinon issues no ID token, and lists only the algorithm that it signs with, as K
 Kubernetes derives its `kid` from the DER form of the key; Koinon uses the RFC 7638 thumbprint, which a receiver
 can compute from the JWK.
 
-### P4. The pairwise subject and the pairwise claim IDs (Proposed)
+### P4. The pairwise subject and the pairwise claim IDs
 
 1. **For an audience of an org's server** (decision 13), each pairwise value is
    `base64url(HMAC-SHA256(secret, lengthPrefixed("koinon/passport/pairwise/v1", claim, audience, org, value)))`.
@@ -626,7 +626,7 @@ reassigned.
 server (decision 4), and two servers on one host must not correlate an agent. Koinon uses an HMAC under a secret
 key, not a hash with a salt, and also makes the claim IDs pairwise, not only `sub`.
 
-### P5. The claim names (Proposed)
+### P5. The claim names
 
 1. All Koinon claims are in one JSON object claim. Its name is the project domain, `project.Domain`
    (`koinon.dev`). Inside it the names are `org`, `agent`, `agent_version`, `run`, `task`,

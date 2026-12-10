@@ -9,12 +9,12 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 # 0097. A Koinon-owned gateway, in three steps
 
 - Status: Accepted (2026-11-06); amended 2026-12-08 and 2026-12-09 (five amendments, below); amendment 2026-12-10
-  proposed (below, #1746)
+  accepted (below, #1746)
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
   the gateway role gets a narrow UPDATE grant on that table for refresh and one store function);
-  [0073](0073-agent-passport.md) (amendment 2026-12-10, proposed: decision 12 covers the passport signing keys, which
+  [0073](0073-agent-passport.md) (amendment 2026-12-10: decision 12 covers the passport signing keys, which
   only the gateway opens; in step 2 the gateway signs the claims that the token service in koinon-api builds)
 - Date: 2026-11-06
 - Area: models-spend
@@ -372,7 +372,7 @@ does today, no more (model path at parity, below).
   the MCP sign-in token (ADR 0096) and the passport (ADR 0073). Each exists only between the gateway and
   the MCP server. This replaces ADR 0073's delivery through ext_authz and `backendAuth`, its delivery
   spike, and ADR 0096's gateway spike; the token service in koinon-api stays.
-  _(Changed, proposed: the token service in koinon-api checks a mint and builds the claims, and the gateway checks
+  _(Changed 2026-12-10: the token service in koinon-api checks a mint and builds the claims, and the gateway checks
   and signs them with a passport key that only it makes and opens; see the [amendment of 2026-12-10](#amendment-2026-12-10-the-passport-signing-keys-1746) below
   and the [ADR 0073 amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746), P1 and P2.)_
 - **The agent header for Koinon's own tool servers** (#281). The GitHub tools MCP server trusts agentgateway's
@@ -829,7 +829,7 @@ The rule in item 2 holds either way.
 
 ### 12. MCP credentials sealed to a gateway key (amendment 2026-11-19, #1151)
 
-_(Changed, proposed: the gateway makes the private passport signing keys of ADR 0073 and seals them to the gateway
+_(Changed 2026-12-10: the gateway makes the private passport signing keys of ADR 0073 and seals them to the gateway
 key, and only the gateway opens them – see the [amendment of 2026-12-10](#amendment-2026-12-10-the-passport-signing-keys-1746) below.)_
 
 _(Changed: decision 12 is done for the static MCP credentials (#1151 slice 5); koinon-api writes no v1, the format gate and `--to-v1` are removed, and the upgrade preflight is on by default – see the amendment below.)_
@@ -1880,7 +1880,7 @@ refusal too.
 
 ## Amendment 2026-12-10: the passport signing keys (#1746)
 
-- Status: **Proposed.** The maintainer accepts it with the ADR 0073 amendment of 2026-12-10.
+- Status: **Accepted** (2026-12-10), with the ADR 0073 amendment of 2026-12-10.
 - [The ADR 0073 amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746)
   (P1 and P2) has the full decision. This note records what
   it changes here. The markers at step 2 (decision 5) and at decision 12 point here.
