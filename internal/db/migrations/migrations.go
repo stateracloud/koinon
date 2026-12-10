@@ -171,14 +171,19 @@ var gatewayGrants = []string{
 	`GRANT EXECUTE ON FUNCTION ` + DCRClientStoreFunction + ` TO ` + GatewayRole,
 	`GRANT UPDATE (` + strings.Join(GatewayOAuthClientUpdateColumns, ", ") + `) ON mcp_oauth_clients TO ` + GatewayRole,
 	// The passport signing keys (ADR 0073 P1.3, P1.5): the gateway reads its keys, the envelope too, and adds a key
-	// only through the store function. It has no INSERT, UPDATE or DELETE on the table.
+	// or changes a state only through the store and rotate functions. It has no INSERT, UPDATE or DELETE on the table.
 	`GRANT SELECT ON passport_signing_keys TO ` + GatewayRole,
 	`GRANT EXECUTE ON FUNCTION ` + PassportKeyStoreFunction + ` TO ` + GatewayRole,
+	`GRANT EXECUTE ON FUNCTION ` + PassportKeyRotateFunction + ` TO ` + GatewayRole,
 }
 
 // PassportKeyStoreFunction is the store function of the passport signing keys (migration 00139), with its
 // argument types: only GatewayRole may execute it (ADR 0073 P1.3).
 const PassportKeyStoreFunction = `passport_signing_key_store(text, jsonb, jsonb, text)`
+
+// PassportKeyRotateFunction is the rotate function of the passport signing keys (migration 00140), with its
+// argument types: only GatewayRole may execute it (ADR 0073 P1.3, P1.7).
+const PassportKeyRotateFunction = `passport_signing_key_rotate(text, jsonb, jsonb, text)`
 
 // GatewayKeyAdminRole is the NOLOGIN group role of the gateway key-admin Job's login (ADR 0097 12.3,
 // 12.4). It is the only role that may INSERT a public key or move its state. It has no read of the
@@ -355,11 +360,12 @@ var appPassportKeyGrants = []appColumnGrant{
 // P1.3): SELECT of the public columns and UPDATE of the state column, and nothing else. It is the only place that
 // sets them: migration 00139 grants that role nothing, and default privileges give it DML on the table, so this
 // narrows it again on every migrate. koinon-api, the reconciler and koinon-agentd share the role, so none of them
-// can add a key, read an envelope or run the store function.
+// can add a key, read an envelope or run the store or rotate function.
 func grantAppPassportKeys(ctx context.Context, db Execer) error {
 	return narrowApp(ctx, db, []string{
 		`REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON passport_signing_keys FROM ` + AppRole,
 		`REVOKE EXECUTE ON FUNCTION ` + PassportKeyStoreFunction + ` FROM ` + AppRole,
+		`REVOKE EXECUTE ON FUNCTION ` + PassportKeyRotateFunction + ` FROM ` + AppRole,
 	}, appPassportKeyGrants)
 }
 
