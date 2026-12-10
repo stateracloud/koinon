@@ -563,6 +563,8 @@ claims, so the passport never travels between Koinon's processes. The signer che
    the key table, with the database role of its process (koinon-api and koinon-gateway both have SELECT on the
    public columns), not from the JWK set that koinon-api serves. For an unknown `kid` it reads again at most once
    a minute, as the actor token verifier does.
+   _(Added 2026-12-10, #1843: it also reads again the keys that are older than 300 s, the `max-age` of P3.5, so
+   a revoked key stops verifying. When that read fails, it refuses every passport until a read succeeds.)_
 
 **Why.** ADR 0073 chose ES256, and every verifier we read accepts it: Google's ID token validator accepts RS256
 and ES256 only, and the SPIFFE JWT-SVID specification and the Kubernetes external signer list both. EdDSA, the

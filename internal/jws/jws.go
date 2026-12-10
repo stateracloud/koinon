@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package jws holds the one Ed25519 compact-JWS code of Koinon (issue #1362): sign, verify with a key
-// set, the header rules, the length limit, the clock rule, and the parsers for a seed and a PEM public
-// key. The guest API token (package guestauth) and the actor identity token (package
-// gateway/actortoken) keep their own claims, audiences, lifetimes and key IDs, and call this package
-// for everything about the token format. A fix of a format bug goes in one place.
+// Package jws holds the one compact-JWS code of Koinon (issue #1362): sign, verify with a key set, the
+// header rules, the length limit, the clock rule, and the parsers for keys. Each token type keeps its own
+// claims, audiences, lifetimes and key IDs, and calls this package for everything about the token
+// format. A fix of a format bug goes in one place.
 //
-// The format is fixed: a compact JWS with header {"alg":"EdDSA","typ":"JWT","kid":"<kid>"}. A verifier
-// accepts alg EdDSA only (never "none" and never an HMAC), one signature, a typ that is JWT or absent,
-// and a kid that is in its key set.
+// A profile is the algorithm and the typ of one token type (ADR 0073, amendment of 2026-12-10, P3.2).
+// There are two, and a verifier of one never accepts a token of the other:
+//
+//   - The Ed25519 profile (Signer, Verifier), for the guest API token (package guestauth) and the actor
+//     identity token (package gateway/actortoken): a compact JWS with header
+//     {"alg":"EdDSA","typ":"JWT","kid":"<kid>"}. A verifier accepts alg EdDSA only (never "none" and
+//     never an HMAC), one signature, a typ that is JWT or absent, and a kid that is in its key set.
+//   - The passport profile (PassportSigner, ParsePassport), for the agent passport: ES256 on P-256, typ
+//     koinon-passport+jwt exactly, and an RFC 7638 kid. See passport.go.
 package jws
 
 import (
