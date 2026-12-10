@@ -341,6 +341,80 @@ var _ = Describe("the responses format (#1824)", func() {
 		Entry("response.failed: failed, with the usage it carries", responsesHead+responsesFailed, true),
 	)
 
+	// A terminal event carries the whole response: every output item, the encrypted reasoning, and the
+	// echoed instructions and tools. An agent that pads its instructions, or a long answer, makes the
+	// event's one data line larger than the line the tap holds; its usage is still the bill.
+	DescribeTable("records the usage of a terminal event larger than one MiB",
+		func(ctx SpecContext, event string) {
+			stream := responsesHead + event
+			answer, contentType = stream, "text/event-stream"
+			url, material := serve(ctx)
+			status, out := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","stream":true}`)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(out).To(HaveLen(len(stream)))
+			Eventually(records).Should(HaveLen(1))
+			r := records()[0]
+			expectUsage(r)
+			Expect(r.Error).To(BeEmpty())
+		},
+		Entry("usage before a large output", "event: response.completed\n"+
+			`data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_1","status":"completed","usage":`+
+			responsesUsage+`,"output":[{"type":"message","content":[{"type":"output_text","text":"`+
+			strings.Repeat("a \\\"usage\\\": {} ", 1<<17)+`"}]}]}}`+"\n\n"),
+		Entry("usage after large instructions and output", "event: response.completed\n"+
+			`data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_1","status":"completed",`+
+			`"instructions":"`+strings.Repeat("x", 2<<20)+`","tools":[{"type":"function","name":"f","parameters":{"usage":{"input_tokens":7}}}],`+
+			`"output":[{"type":"message","content":[{"type":"output_text","text":"`+strings.Repeat("}]{[\\\"", 1<<17)+`"}]}],`+
+			`"usage":`+responsesUsage+`}}`+"\n\n"),
+		Entry("type after the response", "event: response.incomplete\n"+
+			`data: {"sequence_number":4,"response":{"id":"resp_1","status":"incomplete","instructions":"`+
+			strings.Repeat("y", 2<<20)+`","usage":`+responsesUsage+`},"type":"response.incomplete"}`+"\n\n"),
+	)
+
+	It("marks a large response.failed failed, with the usage it carries", func(ctx SpecContext) {
+		answer, contentType = responsesHead+"event: response.failed\n"+
+			`data: {"type":"response.failed","sequence_number":4,"response":{"id":"resp_1","status":"failed",`+
+			`"instructions":"`+strings.Repeat("z", 2<<20)+`","error":{"code":"server_error","message":"x"},"usage":`+
+			responsesUsage+`}}`+"\n\n", "text/event-stream"
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","stream":true}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Eventually(records).Should(HaveLen(1))
+		r := records()[0]
+		expectUsage(r)
+		Expect(r.Error).To(Equal("Upstream"))
+	})
+
+	It("does not read the usage of a large event that is not terminal", func(ctx SpecContext) {
+		answer, contentType = responsesHead+"event: response.in_progress\n"+
+			`data: {"type":"response.in_progress","sequence_number":4,"response":{"id":"resp_1","instructions":"`+
+			strings.Repeat("x", 2<<20)+`","usage":`+responsesUsage+`}}`+"\n\n", "text/event-stream"
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","stream":true}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Eventually(records).Should(HaveLen(1))
+		r := records()[0]
+		Expect(r.Error).To(Equal("Upstream"))
+		Expect(r.InputKnown).To(BeFalse())
+	})
+
+	// Each response.usage is a whole object: a detail it does not carry is zero, not the value of an
+	// earlier event. A stale cached count made the input negative.
+	It("reads each terminal event's usage whole, so a stale cached count cannot make the input negative", func(ctx SpecContext) {
+		answer, contentType = responsesHead+responsesCompleted+"event: response.failed\n"+
+			`data: {"type":"response.failed","sequence_number":5,"response":{"id":"resp_1","status":"failed",`+
+			`"usage":{"input_tokens":1,"output_tokens":2}}}`+"\n\n", "text/event-stream"
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","stream":true}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Eventually(records).Should(HaveLen(1))
+		r := records()[0]
+		Expect(r.InputTokens).To(Equal(int64(1)))
+		Expect(r.CacheReadTokens).To(BeZero())
+		Expect(r.OutputTokens).To(Equal(int64(2)))
+		Expect(r.ReasoningTokens).To(BeZero())
+	})
+
 	It("marks a stream cut before its terminal event failed", func(ctx SpecContext) {
 		answer, contentType = responsesHead, "text/event-stream"
 		url, material := serve(ctx)
