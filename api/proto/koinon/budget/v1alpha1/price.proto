@@ -260,10 +260,15 @@ message FlaggedPrice {
   int64 gateway_diff = 7 [deprecated = true];
   // Requests per reason; one request can have several. usage_missing: the provider reported no
   // usage, so the request was estimated. max_output_capped: an estimated output was capped at the
-  // price's max_output. price_error: the stored price could not be used.
+  // price's max_output. price_error: the stored price could not be used. price_at_request: the
+  // model or its provider was disabled or deleted before the ingest, so the request was charged
+  // the price valid at its time. unpriced_fallback: no price matched, so the request was charged
+  // the fallback price for unpriced models (ADR 0056, amendment of 2026-12-10).
   int64 usage_missing = 8;
   int64 max_output_capped = 9;
   int64 price_error = 10;
+  int64 price_at_request = 11;
+  int64 unpriced_fallback = 12;
 }
 
 message ListFlaggedPricesRequest {

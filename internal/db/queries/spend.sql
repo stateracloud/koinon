@@ -155,12 +155,16 @@ FROM (
 -- name: ListFlaggedPrices :many
 -- Price entries with requests Koinon flagged since @since, with how often, why and their
 -- cost: the provider reported no usage (usage_missing), an estimated output was capped at the
--- entry's max_output, or the price could not be used (price_error).
+-- entry's max_output, the price could not be used (price_error), the model or its provider was
+-- disabled or deleted before the ingest so the price of the request's time was used
+-- (price_at_request), or no price matched so the fallback price was charged (unpriced_fallback).
 SELECT coalesce(price_ref, '')::text AS price_ref, model,
        count(*)::bigint AS flagged,
        count(*) FILTER (WHERE estimate->>'usage_missing' = 'true')::bigint AS usage_missing,
        count(*) FILTER (WHERE estimate->'estimate'->>'max_output_capped' = 'true')::bigint AS max_output_capped,
        count(*) FILTER (WHERE jsonb_exists(estimate, 'price_error'))::bigint AS price_error,
+       count(*) FILTER (WHERE estimate->>'price_at_request' = 'true')::bigint AS price_at_request,
+       count(*) FILTER (WHERE estimate->>'unpriced_fallback' = 'true')::bigint AS unpriced_fallback,
        max(occurred_at)::timestamptz AS last_seen,
        sum(cost_usd)::text AS cost_usd
 FROM spend_entries

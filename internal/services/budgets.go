@@ -676,6 +676,7 @@ func (s *Server) ListFlaggedPrices(ctx context.Context, req *budgetv1alpha1.List
 			PriceRef: f.PriceRef, Model: f.Model, Requests: f.Requests, LastSeen: timestamppb.New(f.LastSeen),
 			CostUsd:      ledger.FormatUSD(f.CostUSD),
 			UsageMissing: f.UsageMissing, MaxOutputCapped: f.MaxOutputCapped, PriceError: f.PriceError,
+			PriceAtRequest: f.PriceAtRequest, UnpricedFallback: f.UnpricedFallback,
 		})
 	}
 	return res, nil

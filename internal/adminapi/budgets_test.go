@@ -79,6 +79,41 @@ var _ = Describe("prices and budgets", func() {
 		Expect(st).To(Equal(http.StatusOK), string(raw))
 	})
 
+	// ADR 0056, amendment of 2026-12-10 (#1755): a request priced at the price of its time, or at the
+	// fallback price for unpriced models, is flagged and the list says why.
+	It("counts each flag reason of the flagged prices, price_at_request and unpriced_fallback included", func(ctx SpecContext) {
+		e := newEnv(ctx)
+		agent, err := store.New(pool).CreateAgent(ctx, store.CreateAgentParams{OrgID: e.org, DisplayName: "a", Harness: harness.OpenCode, CreatedBy: e.user})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `INSERT INTO spend_entries (org_id, agent_id, request_id, key_id, model,
+			input_tokens, output_tokens, cost_usd, priced, estimated, cost_flagged, price_ref, estimate, occurred_at) VALUES
+			($1, $2, 'r1', 'k', 'gone/model', 100, 10, 0.50, true, false, true, 'org#p1', '{"price_at_request": true}', now()),
+			($1, $2, 'r2', 'k', 'gone/model', 100, 10, 0.50, true, false, true, 'org#p1', '{"price_at_request": true}', now()),
+			($1, $2, 'r3', 'k', 'new/model', 100, 10, 0.30, true, true, true, 'fallback@flag#unpriced', '{"unpriced_fallback": true, "usage_missing": true}', now())`,
+			e.org, agent.ID)
+		Expect(err).NotTo(HaveOccurred())
+		st, raw := e.call(ctx, e.token, http.MethodGet, "/prices/flagged", nil)
+		Expect(st).To(Equal(http.StatusOK), string(raw))
+		flagged := decode[struct{ Flagged []map[string]any }](raw).Flagged
+		byRef := map[string]map[string]any{}
+		for _, f := range flagged {
+			byRef[f["priceRef"].(string)] = f
+		}
+		Expect(byRef).To(HaveLen(2))
+		Expect(byRef["org#p1"]).To(And(
+			HaveKeyWithValue("requests", BeNumerically("==", 2)),
+			HaveKeyWithValue("priceAtRequest", BeNumerically("==", 2)),
+			HaveKeyWithValue("unpricedFallback", BeNumerically("==", 0)),
+			HaveKeyWithValue("usageMissing", BeNumerically("==", 0))))
+		Expect(byRef["fallback@flag#unpriced"]).To(And(
+			HaveKeyWithValue("model", "new/model"),
+			HaveKeyWithValue("unpricedFallback", BeNumerically("==", 1)),
+			HaveKeyWithValue("usageMissing", BeNumerically("==", 1)),
+			HaveKeyWithValue("priceAtRequest", BeNumerically("==", 0)),
+			HaveKeyWithValue("priceError", BeNumerically("==", 0)),
+			HaveKeyWithValue("maxOutputCapped", BeNumerically("==", 0))))
+	})
+
 	It("sets and reads the org cap and an agent's limit, and audits both", func(ctx SpecContext) {
 		e := newEnv(ctx)
 		st, raw := e.call(ctx, e.token, http.MethodGet, "/budget", nil)

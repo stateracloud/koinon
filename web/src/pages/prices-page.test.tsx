@@ -76,6 +76,8 @@ function setup(role = OrgRole.OWNER, warnings: string[] = []) {
           flagged: [
             create(FlaggedPriceSchema, { model: 'openai/gpt-6', priceRef: 'default@2026-10-24.1#openai-gpt', requests: 4n, maxOutputCapped: 4n, costUsd: '0.42', lastSeen: timestampFromMs(Date.now()) }),
             create(FlaggedPriceSchema, { model: 'local/q', requests: 1n, usageMissing: 1n, maxOutputCapped: 1n, lastSeen: timestampFromMs(Date.now()) }),
+            create(FlaggedPriceSchema, { model: 'gone/model', priceRef: 'org#p1', requests: 2n, priceAtRequest: 2n, costUsd: '1.00', lastSeen: timestampFromMs(Date.now()) }),
+            create(FlaggedPriceSchema, { model: 'new/model', priceRef: 'fallback@flag#unpriced', requests: 1n, unpricedFallback: 1n, costUsd: '0.30', lastSeen: timestampFromMs(Date.now()) }),
           ],
         }
       },
@@ -281,6 +283,24 @@ describe('Prices page', () => {
     expect(within(flagged).queryByText('local/q')).not.toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Model or price'), 'zzz')
     expect(await screen.findByText('No flagged requests match these filters.')).toBeInTheDocument()
+  })
+
+  // ADR 0056, amendment of 2026-12-10 (#1755): a request with no price is charged and flagged, and the
+  // page says why.
+  it('shows why a request was charged the price of its time or the fallback price', async () => {
+    setup()
+    await openTab(/Flagged requests/)
+    const gone = await screen.findByRole('list', { name: 'Reasons for gone/model' })
+    expect(within(gone).getByText('Price of the request’s time.')).toBeInTheDocument()
+    expect(within(gone).getByText(/disabled or deleted before Koinon recorded the request/)).toBeInTheDocument()
+    const fresh = screen.getByRole('list', { name: 'Reasons for new/model' })
+    expect(within(fresh).getByText('Fallback price.')).toBeInTheDocument()
+    expect(within(fresh).getByText(/No price matched the model/)).toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByLabelText('Reason'), 'unpriced_fallback')
+    const flagged = screen.getByRole('list', { name: 'Flagged requests' })
+    expect(within(flagged).getByText('new/model')).toBeInTheDocument()
+    expect(within(flagged).queryByText('gone/model')).not.toBeInTheDocument()
   })
 
   it('refuses a priced entry without a largest output before sending, then sends the price', async () => {

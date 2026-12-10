@@ -202,11 +202,21 @@ export function safeSource(e: PriceEntry): string | undefined {
   }
 }
 
-export type FlagReason = 'usage_missing' | 'max_output_capped' | 'price_error'
+export type FlagReason = 'usage_missing' | 'max_output_capped' | 'price_error' | 'price_at_request' | 'unpriced_fallback'
 export const flagReasons: { value: FlagReason; label: string; help: string }[] = [
   { value: 'usage_missing', label: 'Usage missing', help: 'The provider reported no usage, so Koinon charged the request at the largest output it could have had.' },
   { value: 'max_output_capped', label: 'Capped at the largest output', help: 'An estimated output was cut to this price’s largest output. Raise it if the model can write more.' },
   { value: 'price_error', label: 'Price error', help: 'The stored price could not be used, so the request was recorded without a price.' },
+  {
+    value: 'price_at_request',
+    label: 'Price of the request’s time',
+    help: 'The model or its provider was disabled or deleted before Koinon recorded the request, so Koinon charged the price that was valid at the request’s time.',
+  },
+  {
+    value: 'unpriced_fallback',
+    label: 'Fallback price',
+    help: 'No price matched the model, so Koinon charged the fallback price for unpriced models. Add a price for the model to charge its real price.',
+  },
 ]
 
 export function reasonsOf(f: FlaggedPrice): FlagReason[] {
@@ -214,6 +224,8 @@ export function reasonsOf(f: FlaggedPrice): FlagReason[] {
   if (f.usageMissing > 0n) out.push('usage_missing')
   if (f.maxOutputCapped > 0n) out.push('max_output_capped')
   if (f.priceError > 0n) out.push('price_error')
+  if (f.priceAtRequest > 0n) out.push('price_at_request')
+  if (f.unpricedFallback > 0n) out.push('unpriced_fallback')
   return out
 }
 

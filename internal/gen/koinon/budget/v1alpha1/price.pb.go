@@ -1227,12 +1227,17 @@ type FlaggedPrice struct {
 	GatewayDiff int64 `protobuf:"varint,7,opt,name=gateway_diff,json=gatewayDiff,proto3" json:"gateway_diff,omitempty"`
 	// Requests per reason; one request can have several. usage_missing: the provider reported no
 	// usage, so the request was estimated. max_output_capped: an estimated output was capped at the
-	// price's max_output. price_error: the stored price could not be used.
-	UsageMissing    int64 `protobuf:"varint,8,opt,name=usage_missing,json=usageMissing,proto3" json:"usage_missing,omitempty"`
-	MaxOutputCapped int64 `protobuf:"varint,9,opt,name=max_output_capped,json=maxOutputCapped,proto3" json:"max_output_capped,omitempty"`
-	PriceError      int64 `protobuf:"varint,10,opt,name=price_error,json=priceError,proto3" json:"price_error,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// price's max_output. price_error: the stored price could not be used. price_at_request: the
+	// model or its provider was disabled or deleted before the ingest, so the request was charged
+	// the price valid at its time. unpriced_fallback: no price matched, so the request was charged
+	// the fallback price for unpriced models (ADR 0056, amendment of 2026-12-10).
+	UsageMissing     int64 `protobuf:"varint,8,opt,name=usage_missing,json=usageMissing,proto3" json:"usage_missing,omitempty"`
+	MaxOutputCapped  int64 `protobuf:"varint,9,opt,name=max_output_capped,json=maxOutputCapped,proto3" json:"max_output_capped,omitempty"`
+	PriceError       int64 `protobuf:"varint,10,opt,name=price_error,json=priceError,proto3" json:"price_error,omitempty"`
+	PriceAtRequest   int64 `protobuf:"varint,11,opt,name=price_at_request,json=priceAtRequest,proto3" json:"price_at_request,omitempty"`
+	UnpricedFallback int64 `protobuf:"varint,12,opt,name=unpriced_fallback,json=unpricedFallback,proto3" json:"unpriced_fallback,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FlaggedPrice) Reset() {
@@ -1333,6 +1338,20 @@ func (x *FlaggedPrice) GetMaxOutputCapped() int64 {
 func (x *FlaggedPrice) GetPriceError() int64 {
 	if x != nil {
 		return x.PriceError
+	}
+	return 0
+}
+
+func (x *FlaggedPrice) GetPriceAtRequest() int64 {
+	if x != nil {
+		return x.PriceAtRequest
+	}
+	return 0
+}
+
+func (x *FlaggedPrice) GetUnpricedFallback() int64 {
+	if x != nil {
+		return x.UnpricedFallback
 	}
 	return 0
 }
@@ -3765,7 +3784,7 @@ const file_koinon_budget_v1alpha1_price_proto_rawDesc = "" +
 	"\ffrom_version\x18\x01 \x01(\tR\vfromVersion\x12\x1d\n" +
 	"\n" +
 	"to_version\x18\x02 \x01(\tR\ttoVersion\x12=\n" +
-	"\achanges\x18\x03 \x03(\v2#.koinon.budget.v1alpha1.PriceChangeR\achanges\"\xf8\x02\n" +
+	"\achanges\x18\x03 \x03(\v2#.koinon.budget.v1alpha1.PriceChangeR\achanges\"\xcf\x03\n" +
 	"\fFlaggedPrice\x12\x1b\n" +
 	"\tprice_ref\x18\x01 \x01(\tR\bpriceRef\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1a\n" +
@@ -3778,7 +3797,9 @@ const file_koinon_budget_v1alpha1_price_proto_rawDesc = "" +
 	"\x11max_output_capped\x18\t \x01(\x03R\x0fmaxOutputCapped\x12\x1f\n" +
 	"\vprice_error\x18\n" +
 	" \x01(\x03R\n" +
-	"priceError\"c\n" +
+	"priceError\x12(\n" +
+	"\x10price_at_request\x18\v \x01(\x03R\x0epriceAtRequest\x12+\n" +
+	"\x11unpriced_fallback\x18\f \x01(\x03R\x10unpricedFallback\"c\n" +
 	"\x18ListFlaggedPricesRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x120\n" +
 	"\x05since\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"[\n" +

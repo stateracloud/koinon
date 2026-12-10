@@ -6017,7 +6017,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "Requests per reason; one request can have several. usage_missing: the provider reported no\nusage, so the request was estimated. max_output_capped: an estimated output was capped at the\nprice's max_output. price_error: the stored price could not be used."
+              "description": "Requests per reason; one request can have several. usage_missing: the provider reported no\nusage, so the request was estimated. max_output_capped: an estimated output was capped at the\nprice's max_output. price_error: the stored price could not be used. price_at_request: the\nmodel or its provider was disabled or deleted before the ingest, so the request was charged\nthe price valid at its time. unpriced_fallback: no price matched, so the request was charged\nthe fallback price for unpriced models (ADR 0056, amendment of 2026-12-10)."
             },
             {
               "name": "max_output_capped",
@@ -6031,6 +6031,24 @@
             {
               "name": "price_error",
               "number": 10,
+              "type": "int64",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "price_at_request",
+              "number": 11,
+              "type": "int64",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "unpriced_fallback",
+              "number": 12,
               "type": "int64",
               "label": "singular",
               "oneof": "",
