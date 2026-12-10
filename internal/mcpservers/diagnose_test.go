@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -201,4 +204,14 @@ var _ = Describe("Diagnose trust (#278)", func() {
 		Expect(d.Reachable).To(BeTrue(), d.Reason)
 		Expect(d.BadCertificate).To(BeFalse())
 	})
+})
+
+// The Servers page matches the whole text of the OAuth refusal, as the refusal carries no structured reason
+// (#1827). This spec keeps its copy in web/src/lib/oauth-clients.ts the same as OAuthMessage.
+var _ = It("has the OAuth refusal text that the Servers page matches", func() {
+	ts, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "lib", "oauth-clients.ts"))
+	Expect(err).NotTo(HaveOccurred())
+	m := regexp.MustCompile(`(?m)^export const oauthRefusalMessage =\s*'([^'\\]*)'`).FindSubmatch(ts)
+	Expect(m).NotTo(BeNil(), "oauthRefusalMessage is a single-quoted string without escapes")
+	Expect(string(m[1])).To(Equal(mcpservers.OAuthMessage))
 })
