@@ -86,6 +86,46 @@ func Lookup(ctx context.Context, q *store.Queries, org pgtype.UUID, name string)
 	return Model{ID: row.ID.String(), Name: row.Name, ProviderType: row.ProviderType, ProviderID: row.ProviderID, ProviderURL: row.ProviderUrl, Format: modelformat.Format(row.Format)}, nil
 }
 
+// servedLookback bounds how far before a request the ledger looks for an earlier request of a
+// deleted model: the request and its ingest are seconds apart, and so is a delete in between.
+const servedLookback = 30 * 24 * time.Hour
+
+// LookupServed finds the model a request already served used, in any state: an admin may have
+// disabled or deleted the model or its provider between the request and its ingest (#1755). An
+// enabled model wins, else the one that changed last. For a deleted model it takes the latest request
+// of that name in the 30 days up to at that a matched price priced: the Model then has no ID, and it
+// has the provider of that request when the provider still exists. It returns [ErrUnpriced] when no
+// such request exists.
+func LookupServed(ctx context.Context, q *store.Queries, org pgtype.UUID, name string, at time.Time) (Model, error) {
+	m, _, err := lookupServed(ctx, q, org, name, at)
+	return m, err
+}
+
+// lookupServed is LookupServed that also returns, for a deleted model, the price ref of the earlier
+// request it found.
+func lookupServed(ctx context.Context, q *store.Queries, org pgtype.UUID, name string, at time.Time) (Model, string, error) {
+	row, err := q.GetServedModelForPricing(ctx, store.GetServedModelForPricingParams{OrgID: org, Name: name})
+	if err == nil {
+		return Model{ID: row.ID.String(), Name: row.Name, ProviderType: row.ProviderType, ProviderID: row.ProviderID, ProviderURL: row.ProviderUrl, Format: modelformat.Format(row.Format)}, "", nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Model{}, "", err
+	}
+	e, err := q.GetEarlierPricedSpend(ctx, store.GetEarlierPricedSpendParams{
+		OrgID: org, Model: name,
+		Since: pgtype.Timestamptz{Time: at.Add(-servedLookback), Valid: true}, At: pgtype.Timestamptz{Time: at, Valid: true},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Model{}, "", ErrUnpriced
+	} else if err != nil {
+		return Model{}, "", err
+	}
+	m := Model{Name: name}
+	if e.ProviderID.Valid {
+		m.ProviderType, m.ProviderID, m.ProviderURL = e.ProviderType.String, e.ProviderID, e.ProviderUrl.String
+	}
+	return m, e.PriceRef, nil
+}
+
 // BadPriceError means a stored price cannot be used (a rate that does not parse, an override
 // that no longer validates). It concerns one org's prices only: callers record the request as
 // unpriced or skip the model, and never stop work for other orgs.
@@ -97,8 +137,12 @@ func (e *BadPriceError) Unwrap() error { return e.Err }
 func bad(err error) error { return &BadPriceError{Err: err} }
 
 // Resolver finds prices: the org's entries first, then the platform list, then those of its ListSource. Build one with
-// NewResolver; the zero Resolver has no source and fails every lookup.
-type Resolver struct{ src pricing.ListSource }
+// NewResolver; the zero Resolver has no source and fails every lookup. fallback is the configured
+// fallback price for unpriced models (WithUnpricedFallback); nil takes it from the source's list.
+type Resolver struct {
+	src      pricing.ListSource
+	fallback *UnpricedFallback
+}
 
 // NewResolver returns a Resolver over src (pricing.Embedded in production). The source is
 // required: a nil one is a wiring mistake and panics here instead of pricing from a list nobody chose.
