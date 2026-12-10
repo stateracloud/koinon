@@ -71,6 +71,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gen/koinon/usage/v1alpha1/usagev1alpha1connect"
 	"github.com/stateracloud/koinon/internal/githublink"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/modelcheck"
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/outward"
@@ -155,6 +156,15 @@ type Options struct {
 	MCP *mcpservers.Service
 	// RemoteAgents manages remote A2A agents (ADR 0123). Nil means RemoteAgentService answers UNIMPLEMENTED.
 	RemoteAgents *remoteagents.Service
+	// OAuthClients keeps the OAuth clients that org admins enter for MCP sign-in (#1827). Nil means
+	// McpOAuthClientService answers UNIMPLEMENTED.
+	OAuthClients *mcpsignin.Clients
+	// SignInDiscovery reads the authorization server of a remote MCP server for DiscoverOAuthClient. Nil: that
+	// call answers UNIMPLEMENTED.
+	SignInDiscovery SignInDiscoverer
+	// CIMDClientID is the install's client ID metadata document client ID (mcpsignin.CIMDClientID), or "" when
+	// the install has none.
+	CIMDClientID string
 	// Notifier delivers the notifications that follow a commit (ADR 0066, practice B2). Nil means
 	// an inline one: best effort, no retry. koinon-api passes a DBOS-backed one with --durable.
 	Notifier *durable.Notifier
@@ -214,10 +224,14 @@ type Server struct {
 	catalog      *catalog.Service
 	mcp          *mcpservers.Service
 	remoteAgents *remoteagents.Service
-	typing       typingGate
-	notifier     *durable.Notifier
-	dm           *DirectMessageQueue
-	urlPolicy    catalog.URLPolicy
+	// oauthClients, signInDiscovery and cimdClientID serve McpOAuthClientService (#1827).
+	oauthClients    *mcpsignin.Clients
+	signInDiscovery SignInDiscoverer
+	cimdClientID    string
+	typing          typingGate
+	notifier        *durable.Notifier
+	dm              *DirectMessageQueue
+	urlPolicy       catalog.URLPolicy
 	// agentModels changes agents' model settings; modelCheck runs the provider echo check.
 	agentModels *agentmodel.Service
 	// agentResources changes agents' sandbox resource overrides (ADR 0083).
@@ -272,6 +286,7 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		agentModels: agentmodel.New(pool, prices.NewResolver(opts.Prices)), agentResources: agentresources.New(pool, sandboxPolicy(opts)), modelCheck: opts.ModelCheck, runNow: opts.RunNow, traces: opts.Traces, leakGuard: orgsettings.NewService(pool),
 		environment: opts.Environment, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
 		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver,
+		oauthClients: opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
 	}
 	if s.resolveHost == nil {
 		s.resolveHost = opts.URLPolicy.Resolver
@@ -299,6 +314,7 @@ func (s *Server) Register(server *connect.Server) {
 	approvalv1alpha1connect.RegisterApprovalServiceHandler(server, s)
 	providerv1alpha1connect.RegisterProviderServiceHandler(server, s)
 	mcpserverv1alpha1connect.RegisterMcpServerServiceHandler(server, s)
+	mcpserverv1alpha1connect.RegisterMcpOAuthClientServiceHandler(server, s)
 	remoteagentv1alpha1connect.RegisterRemoteAgentServiceHandler(server, s)
 	leakguardv1alpha1connect.RegisterLeakGuardServiceHandler(server, s)
 	outwardv1alpha1connect.RegisterOutwardServiceHandler(server, s)

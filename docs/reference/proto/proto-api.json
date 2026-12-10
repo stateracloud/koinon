@@ -13425,9 +13425,64 @@
     {
       "name": "koinon.mcpserver.v1alpha1",
       "files": [
-        "koinon/mcpserver/v1alpha1/mcpserver.proto"
+        "koinon/mcpserver/v1alpha1/mcpserver.proto",
+        "koinon/mcpserver/v1alpha1/oauth_client.proto"
       ],
       "services": [
+        {
+          "name": "McpOAuthClientService",
+          "fullName": "koinon.mcpserver.v1alpha1.McpOAuthClientService",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "McpOAuthClientService manages the OAuth clients that an org admin enters for the authorization servers of\nremote MCP servers (ADR 0096, amendment of 2026-12-09, A6.3 and A6.5; issue #1827). A sign-in needs one for\nan authorization server that supports neither a client ID metadata document (CIMD) nor dynamic client\nregistration (DCR). The org has at most one client for each issuer. Admins and owners only: a member gets\nPERMISSION_DENIED.\n\nThe client secret is write-only. koinon-api seals it to the active gateway key in the request that saves\nit and stores only the sealed envelope; only the gateway can open it. No call returns the secret: a client\nshows only that a secret is set.",
+          "deprecated": false,
+          "methods": [
+            {
+              "name": "CreateOAuthClient",
+              "description": "CreateOAuthClient enters a client for an issuer. A second client for the same issuer fails with\nALREADY_EXISTS. A secret with no active gateway key fails with UNAVAILABLE, and nothing is stored.\nAudited as mcp_oauth_client.create.",
+              "requestType": "koinon.mcpserver.v1alpha1.CreateOAuthClientRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.CreateOAuthClientResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "DeleteOAuthClient",
+              "description": "DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete.",
+              "requestType": "koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "DiscoverOAuthClient",
+              "description": "DiscoverOAuthClient reads the authorization server of a remote MCP server (RFC 9728, RFC 8414) and says\nhow a sign-in would identify Koinon to it. It first sends the server one anonymous MCP initialize request,\nso a resource metadata URL that the server names only in its 401 is found. It changes nothing. A discovery\nthat fails gives the identity UNKNOWN with a fixed reason, which quotes nothing the server sent.",
+              "requestType": "koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "ListOAuthClients",
+              "description": "ListOAuthClients returns the org's clients: those an admin entered and those the gateway registered by\nDCR.",
+              "requestType": "koinon.mcpserver.v1alpha1.ListOAuthClientsRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.ListOAuthClientsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "ReplaceOAuthClient",
+              "description": "ReplaceOAuthClient replaces the client ID, the client authentication and the secret of a client that an\nadmin entered. The issuer does not change: a client of another issuer is a new client. A client that the\ngateway registered by DCR fails with FAILED_PRECONDITION. Audited as mcp_oauth_client.replace.",
+              "requestType": "koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            }
+          ]
+        },
         {
           "name": "McpServerService",
           "fullName": "koinon.mcpserver.v1alpha1.McpServerService",
@@ -13647,6 +13702,78 @@
           ]
         },
         {
+          "name": "CreateOAuthClientRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.CreateOAuthClientRequest",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "issuer",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "issuer must be an https URL with no query and no fragment, written exactly as the metadata of the\nauthorization server names it."
+            },
+            {
+              "name": "client_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "auth",
+              "number": 4,
+              "type": "koinon.mcpserver.v1alpha1.ClientAuthMethod",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "auth defaults to CLIENT_SECRET_BASIC with a client_secret and to NONE without one."
+            },
+            {
+              "name": "client_secret",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "client_secret is the secret of a confidential client. Empty for NONE."
+            }
+          ]
+        },
+        {
+          "name": "CreateOAuthClientResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.CreateOAuthClientResponse",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "client",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.OAuthClient",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "CreateServerRequest",
           "fullName": "koinon.mcpserver.v1alpha1.CreateServerRequest",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
@@ -13773,6 +13900,41 @@
           ]
         },
         {
+          "name": "DeleteOAuthClientRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "DeleteOAuthClientResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": []
+        },
+        {
           "name": "DeleteServerRequest",
           "fullName": "koinon.mcpserver.v1alpha1.DeleteServerRequest",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
@@ -13806,6 +13968,78 @@
           "description": "",
           "deprecated": false,
           "fields": []
+        },
+        {
+          "name": "DiscoverOAuthClientRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_url",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "server_url is the URL of the remote MCP server, an https URL."
+            }
+          ]
+        },
+        {
+          "name": "DiscoverOAuthClientResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "issuer",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "issuer is the issuer of the authorization server that the server names."
+            },
+            {
+              "name": "identity",
+              "number": 2,
+              "type": "koinon.mcpserver.v1alpha1.SignInClientIdentity",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "client",
+              "number": 3,
+              "type": "koinon.mcpserver.v1alpha1.OAuthClient",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "client is the org's client for the issuer, when it has one."
+            },
+            {
+              "name": "reason",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "reason says why for NEEDS_CLIENT, NO_CLIENT_AUTH and UNKNOWN; empty otherwise."
+            }
+          ]
         },
         {
           "name": "GetAgentServersRequest",
@@ -13845,6 +14079,42 @@
               "name": "servers",
               "number": 1,
               "type": "koinon.mcpserver.v1alpha1.Allowance",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ListOAuthClientsRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.ListOAuthClientsRequest",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ListOAuthClientsResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.ListOAuthClientsResponse",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "clients",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.OAuthClient",
               "label": "repeated",
               "oneof": "",
               "deprecated": false,
@@ -13927,6 +14197,159 @@
               "number": 1,
               "type": "koinon.mcpserver.v1alpha1.Tool",
               "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "OAuthClient",
+          "fullName": "koinon.mcpserver.v1alpha1.OAuthClient",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "OAuthClient is an OAuth client of the org at one authorization server. It never holds the secret.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "issuer",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "issuer is the issuer identifier of the authorization server, exactly as its metadata names it."
+            },
+            {
+              "name": "source",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "source is \"admin\" for a client entered here and \"dcr\" for one that the gateway registered. Only an\n\"admin\" client can be replaced."
+            },
+            {
+              "name": "client_id",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "auth",
+              "number": 5,
+              "type": "koinon.mcpserver.v1alpha1.ClientAuthMethod",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "secret_set",
+              "number": 6,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "secret_set says the client has a client secret. The secret itself is never returned."
+            },
+            {
+              "name": "created_at",
+              "number": 7,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "updated_at",
+              "number": 8,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ReplaceOAuthClientRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "id is the client to replace."
+            },
+            {
+              "name": "client_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "auth",
+              "number": 4,
+              "type": "koinon.mcpserver.v1alpha1.ClientAuthMethod",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "auth is required."
+            },
+            {
+              "name": "client_secret",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client\nsecret method; NONE drops the secret."
+            }
+          ]
+        },
+        {
+          "name": "ReplaceOAuthClientResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "client",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.OAuthClient",
+              "label": "singular",
               "oneof": "",
               "deprecated": false,
               "description": ""
@@ -15016,6 +15439,39 @@
       ],
       "enums": [
         {
+          "name": "ClientAuthMethod",
+          "fullName": "koinon.mcpserver.v1alpha1.ClientAuthMethod",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "ClientAuthMethod is the client authentication of a client at the token endpoint (ADR 0096 A6.5).\nprivate_key_jwt is not supported yet (#1806).",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "CLIENT_AUTH_METHOD_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "CLIENT_AUTH_METHOD_NONE",
+              "number": 1,
+              "deprecated": false,
+              "description": "NONE: a public client. It sends no secret; PKCE protects the sign-in."
+            },
+            {
+              "name": "CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC",
+              "number": 2,
+              "deprecated": false,
+              "description": "CLIENT_SECRET_BASIC: the client ID and the secret in the Authorization header (RFC 6749 section 2.3.1)."
+            },
+            {
+              "name": "CLIENT_AUTH_METHOD_CLIENT_SECRET_POST",
+              "number": 3,
+              "deprecated": false,
+              "description": "CLIENT_SECRET_POST: the client ID and the secret in the body of the token request."
+            }
+          ]
+        },
+        {
           "name": "Health",
           "fullName": "koinon.mcpserver.v1alpha1.Health",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
@@ -15045,6 +15501,57 @@
               "number": 3,
               "deprecated": false,
               "description": "UNHEALTHY: three probes in a row failed; the server's tools are withdrawn from agents."
+            }
+          ]
+        },
+        {
+          "name": "SignInClientIdentity",
+          "fullName": "koinon.mcpserver.v1alpha1.SignInClientIdentity",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "SignInClientIdentity is how a sign-in would identify Koinon to an authorization server, in the order of the\nMCP specification (\"Client Registration\").",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "SIGN_IN_CLIENT_IDENTITY_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "SIGN_IN_CLIENT_IDENTITY_ENTERED",
+              "number": 1,
+              "deprecated": false,
+              "description": "ENTERED: the client that an admin entered for the issuer."
+            },
+            {
+              "name": "SIGN_IN_CLIENT_IDENTITY_CIMD",
+              "number": 2,
+              "deprecated": false,
+              "description": "CIMD: the install's client ID metadata document."
+            },
+            {
+              "name": "SIGN_IN_CLIENT_IDENTITY_DCR",
+              "number": 3,
+              "deprecated": false,
+              "description": "DCR: a client that the gateway registered, or registers at the first sign-in."
+            },
+            {
+              "name": "SIGN_IN_CLIENT_IDENTITY_NEEDS_CLIENT",
+              "number": 4,
+              "deprecated": false,
+              "description": "NEEDS_CLIENT: the authorization server supports neither CIMD (that this install can use) nor DCR. An\nadmin must enter a client for the issuer."
+            },
+            {
+              "name": "SIGN_IN_CLIENT_IDENTITY_NO_CLIENT_AUTH",
+              "number": 5,
+              "deprecated": false,
+              "description": "NO_CLIENT_AUTH: the authorization server accepts none of the client authentication methods that\nKoinon uses for the client it would use; reason says why."
+            },
+            {
+              "name": "SIGN_IN_CLIENT_IDENTITY_UNKNOWN",
+              "number": 6,
+              "deprecated": false,
+              "description": "UNKNOWN: discovery failed, for example because the server publishes no OAuth metadata; reason says why."
             }
           ]
         },

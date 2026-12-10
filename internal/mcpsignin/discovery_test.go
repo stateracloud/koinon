@@ -103,6 +103,48 @@ var _ = Describe("discovery of the authorization server of an MCP server", func(
 		}
 	})
 
+	It("probes the server and finds the resource metadata that it names only in its 401 (#1827)", func() {
+		issuer := as.url("/tenant")
+		var probe struct {
+			method, agent string
+			auth          bool
+		}
+		mcp.mu.Lock()
+		mcp.routes["/mcp"] = func(w http.ResponseWriter, r *http.Request) {
+			probe.method, probe.agent, probe.auth = r.Method, r.UserAgent(), r.Header.Get("Authorization") != ""
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+mcp.url("/private/prm")+`", scope="read"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		mcp.mu.Unlock()
+		mcp.serveJSON("/private/prm", map[string]any{"resource": serverURL, "authorization_servers": []string{issuer}})
+		as.serveJSON("/.well-known/oauth-authorization-server/tenant", asMeta(issuer))
+
+		roots := x509.NewCertPool()
+		roots.AddCert(mcp.srv.Certificate())
+		roots.AddCert(as.srv.Certificate())
+		d := mcpsignin.NewDiscoverer(catalog.URLPolicy{AllowedHosts: allowed}, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+		got, err := d.DiscoverServer(context.Background(), serverURL)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Issuer).To(Equal(issuer))
+		Expect(got.Scopes).To(Equal([]string{"read"}))
+		Expect(probe.method).To(Equal(http.MethodPost))
+		Expect(probe.agent).To(Equal(mcpsignin.ProbeUserAgent))
+		Expect(probe.auth).To(BeFalse(), "the probe carries no credential")
+		Expect(mcp.requested()).To(Equal([]string{"/mcp", "/private/prm"}), "no well-known URL is read")
+
+		By("a server that refuses the probe without a challenge is discovered at the well-known URLs")
+		other := newHost()
+		allowed = append(allowed, other.hostport())
+		otherURL := other.url("/mcp")
+		other.serveJSON("/.well-known/oauth-protected-resource/mcp", map[string]any{"resource": otherURL, "authorization_servers": []string{issuer}})
+		roots.AddCert(other.srv.Certificate())
+		d = mcpsignin.NewDiscoverer(catalog.URLPolicy{AllowedHosts: allowed}, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+		got, err = d.DiscoverServer(context.Background(), otherURL)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Issuer).To(Equal(issuer))
+		Expect(other.requested()).To(Equal([]string{"/mcp", "/.well-known/oauth-protected-resource/mcp"}))
+	})
+
 	It("reads the resource metadata named in the 401, then the metadata of its issuer", func() {
 		issuer := as.url("/tenant")
 		mcp.serveJSON("/prm", map[string]any{"resource": serverURL, "authorization_servers": []string{issuer}})
@@ -168,6 +210,28 @@ var _ = Describe("discovery of the authorization server of an MCP server", func(
 		_, err := discover(serverURL)
 		Expect(err).To(MatchError(mcpsignin.ErrNoAuthServerMetadata))
 		Expect(as.requested()).To(BeEmpty())
+	})
+
+	It("dials no resource metadata URL of the 401 that the URL policy refuses (#1827)", func() {
+		blocked := newHost()
+		blocked.serveJSON("/prm", map[string]any{"resource": serverURL, "authorization_servers": []string{as.url("")}})
+		as.serveJSON("/.well-known/oauth-authorization-server", asMeta(as.url("")))
+		mcp.mu.Lock()
+		mcp.routes["/mcp"] = func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+blocked.url("/prm")+`"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		mcp.mu.Unlock()
+
+		roots := x509.NewCertPool()
+		roots.AddCert(mcp.srv.Certificate())
+		roots.AddCert(as.srv.Certificate())
+		roots.AddCert(blocked.srv.Certificate())
+		d := mcpsignin.NewDiscoverer(catalog.URLPolicy{AllowedHosts: allowed}, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+		_, err := d.DiscoverServer(context.Background(), serverURL)
+		Expect(err).To(MatchError(mcpsignin.ErrNoResourceMetadata))
+		Expect(blocked.requested()).To(BeEmpty())
+		Expect(mcp.requested()).To(Equal([]string{"/mcp"}), "no well-known URL is read in its place")
 	})
 
 	It("reads no resource metadata URL of the 401 that is not an https URL", func() {

@@ -24,6 +24,7 @@ import (
 	taskv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/task/v1alpha1"
 	tracev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/trace/v1alpha1"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/modelcheck"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/restorehold"
@@ -136,6 +137,15 @@ var _ = Describe("restore hold", func() {
 			OrgId: org, Name: "docs", Url: "https://192.31.196.1/mcp", Transport: "streamable-http",
 		})
 		refused(err)
+	})
+
+	It("refuses the discovery of an OAuth client, which dials the MCP server and its authorization server (#1827)", func() {
+		var seen []string
+		held.oauthClients = mcpsignin.NewClients(nil, nil)
+		held.signInDiscovery = fakeDiscovery{err: mcpsignin.ErrNoResourceMetadata, seen: &seen}
+		_, err := held.DiscoverOAuthClient(ctx, &mcpserverv1alpha1.DiscoverOAuthClientRequest{OrgId: org, ServerUrl: "https://mcp.example.com/mcp"})
+		refused(err)
+		Expect(seen).To(BeEmpty(), "nothing is dialed")
 	})
 
 	It("refuses saving and testing a trace destination, which send a synthetic trace", func() {
