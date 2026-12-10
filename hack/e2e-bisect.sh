@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Maintainer script (hack/README.md): runs in the upstream CI (opens an issue with the workflow's token).
+# Maintainer script (hack/README.md): opens an issue with the workflow's token. The bisect job of e2e-kind.yml runs
+# its Go form, `go tool releasegate bisect` (hack/cmd/releasegate, #1694); hack/e2e-bisect-test.sh fails when the two
+# forms differ. Change both, or only the Go form once this file is deleted (ADR 0118, a later pull request).
 #
 # The kind e2e failed on main. Find which merge broke it and record it in one issue.
 #

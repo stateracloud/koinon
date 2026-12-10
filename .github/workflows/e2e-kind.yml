@@ -496,7 +496,8 @@ jobs:
           *) echo "::error::quickstart $QUICKSTART (decide: $DECIDE)"; exit 1 ;;
           esac
 
-  # A red run on main: find the merge that did it and open one issue (hack/e2e-bisect.sh).
+  # A red run on main: find the merge that did it and open one issue (`go tool releasegate bisect`, the Go form of
+  # hack/e2e-bisect.sh, #1694).
   bisect:
     needs: quickstart
     if: >-
@@ -521,7 +522,7 @@ jobs:
       # zizmor: ignore[cache-poisoning] tag trigger; job publishes nothing
         with:
           go-version-file: go.mod
-      - run: hack/e2e-bisect.sh
+      - run: go tool releasegate bisect
         env:
           # The stories were red while the quickstart passed: the baseline is the newest nightly whose stories passed.
           STORIES_RED: ${{ needs.quickstart.outputs.stories_red == 'true' && needs.quickstart.result != 'failure' && '1' || '0' }}

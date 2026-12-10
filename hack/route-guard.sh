@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# The route guard (ADR 0105): did the commit that reached main come out of a merge queue build? Run by
-# .github/workflows/route-guard.yml on every push to main, as a fast in-repo signal. The real alarm is the overnight
+# The route guard (ADR 0105): did the commit that reached main come out of a merge queue build?
+# .github/workflows/route-guard.yml runs its Go form on every push to main, `go tool releasegate route-guard`
+# (hack/cmd/releasegate, #1694), as a fast in-repo signal; hack/route-guard-test.sh fails when the two forms
+# differ. Change both, or only the Go form once this file is deleted (ADR 0118, a later pull request). The real alarm is the overnight
 # report that reads the rule-suites API (which records every bypass whatever tool made it).
 #
 # A queue merge puts on main a tree that a `merge_group` run of `ci` built, and the queue merged it because every
@@ -11,7 +13,9 @@
 # (default 600). When no such run exists for the pushed tree it opens an issue keyed by the sha, or comments on the
 # open one, labelled `break-glass`, unless the commit is the merge of a pull request that changes a path under
 # `.github/` and whose required checks were green on its head: that is the expected `--admin` route
-# (ADR 0105) and gets no issue. A push with no pull request at all is a real hit. When it cannot tell (an API read
+# (ADR 0105) and gets no issue. When GitHub lists no pull request for the commit, the merge commit of a merged pull
+# request still counts as reached through that pull request (GitHub can list none right after the merge, #1641).
+# A push with no pull request at all is a real hit. When it cannot tell (an API read
 # failed), it opens the issue anyway and says "could not verify". The comparison is by TREE, as
 # `changes skip-heavy` (hack/cmd/changes) and hack/release-gate.sh do; whether the landed sha equals merge_group.head_sha is ADR
 # 0105's open probe P3.
@@ -112,10 +116,21 @@ else
 	esac
 fi
 
+# merged_pr_of: the pull request whose merge commit SHA is: the message is GitHub's merge subject and that pull
+# request is merged with merge_commit_sha SHA. Prints nothing when SHA is not one; fails when an API read fails.
+merged_pr_of() {
+	local msg row
+	msg=$("$GH" api "repos/$REPO/git/commits/$SHA" --jq .message 2>/dev/null) || return 1
+	[[ $msg =~ ^Merge\ pull\ request\ \#([0-9]+)\ from\  ]] || return 0
+	row=$("$GH" api "repos/$REPO/pulls/${BASH_REMATCH[1]}" --jq '[.merged_at != null, .merge_commit_sha] | @tsv' 2>/dev/null) || return 1
+	[[ $row != "true"$'\t'"$SHA" ]] || echo "${BASH_REMATCH[1]}"
+}
+
 # Which pull request, and is this the expected --admin route (a .github/ PR whose required checks were green)?
 label=break-glass
 pr="" nopr=0
-if ! pr=$("$GH" api "repos/$REPO/commits/$SHA/pulls" --jq '.[0].number // empty' 2>/dev/null); then
+if ! pr=$("$GH" api "repos/$REPO/commits/$SHA/pulls" --jq '.[0].number // empty' 2>/dev/null) ||
+	{ [[ -z $pr ]] && ! pr=$(merged_pr_of); }; then
 	pr=""
 	verdict=unknown why="$why; could not look up the merged pull request"
 elif [[ -z $pr ]]; then
@@ -171,7 +186,7 @@ fi
 body="Commit \`$SHA\` is on main.
 
 - Check: $why
-- Pull request: ${pr:+#$pr}${pr:-none found}
+- Pull request: $([[ -n $pr ]] && echo "#$pr" || echo "none found")
 - $note
 - Label: \`$label\`
 

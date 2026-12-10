@@ -121,7 +121,7 @@ organization admin is available:
 
 ### Checks after the merge
 
-On each push to `main`, the route guard (`.github/workflows/route-guard.yml`, `hack/route-guard.sh`)
+On each push to `main`, the route guard (`.github/workflows/route-guard.yml`, `go tool releasegate route-guard`)
 looks for a merge queue build of the pushed tree. If there is none, and the commit is not an expected
 `.github/**` admin merge with green checks, it opens a `break-glass` issue. It never turns `main` red.
 GitHub also records each bypass of the ruleset (the rule-suites API). Read that record to find a

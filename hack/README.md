@@ -21,7 +21,7 @@ names what needs the upstream project's rights and what still works from a fork.
 | `pr-threads.sh` | nothing: it only reads |
 | `ci-fail.sh` | nothing: it only reads |
 | `ci-timing.sh` | nothing: it only reads |
-| `e2e-bisect.sh` | the upstream CI's token |
+| `e2e-bisect.sh` | the upstream CI's token (the e2e-kind workflow runs its Go form, `go tool releasegate bisect`; `e2e-bisect-test.sh` compares the two) |
 | `e2e-dispatch.sh` | write access to dispatch `e2e-kind.yml` |
 | `drill-issue.sh` | the upstream CI's token |
 | `release-gate.sh` | nothing: it only reads (the release workflow runs its Go form, `go tool releasegate gate`; `release-gate-test.sh` compares the two) |

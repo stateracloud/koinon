@@ -882,8 +882,9 @@ skipped by #595 still writes the entry). A pull request never writes it.
 
 ## Main's e2e regressions and release tags
 
-When main's kind e2e goes from green to red, `hack/e2e-bisect.sh` opens one `e2e-regression` issue
-naming the merge (or the suspects); it dispatches every candidate with `backup_restore=true`, so a
+When main's kind e2e goes from green to red, `go tool releasegate bisect` (the Go form of `hack/e2e-bisect.sh`,
+#1694; `hack/e2e-bisect-test.sh` fails when the two differ) opens one `e2e-regression` issue naming the merge (or
+the suspects); it dispatches every candidate with `backup_restore=true`, so a
 nightly that went red in the backup-restore step reproduces: fix forward within 2 hours, otherwise revert it. RC and
 release tags are cut only from a commit whose `quickstart` job concluded success
 (`hack/release-gate.sh` checks it; dispatch e2e-kind on the commit if the batched run skipped it). The other
@@ -1257,6 +1258,9 @@ What a `merge_group` build runs (event `checks_requested`, no pull request in th
 - Owner step: the ruleset change in ADR 0105 (code-owner review for `.github/**` only; required checks on `merge_group`). PR B merges only with or after it.
 - Route guard and bypass alarm: `route-guard.yml` (push to main) opens an issue when the pushed tree has no
   successful `merge_group` `ci` run; label `break-glass` (`docs/agents/triage-labels.md`); a queue merge is recognised by the required jobs passing on the tree's `merge_group` run (not the run's conclusion), and an `--admin` merge of a `.github/**` PR with green required checks opens none.
+  It runs `go tool releasegate route-guard`, the Go form of `hack/route-guard.sh` (#1694; `hack/route-guard-test.sh`
+  fails when the two differ). The merge commit of a merged pull request counts as reached through that pull request,
+  also when GitHub does not list the pull request for the commit yet.
   The overnight report reads GitHub's rule-suites API, which records every bypass whatever tool made it.
   The last job of `ci.yml`, `ci-red` (advisory; runs only on a push to main when a job it needs failed; `issues: write` only; no checkout), opens or comments on one issue titled `ci red on main: <sha12>` when the `ci` push run on main ends red (#662).
   Log uploads (`upload-artifact` of logs and SARIF) set `continue-on-error: true`, so a failed upload never fails a job whose tests passed; an upload that later jobs or the release gate read stays strict.
