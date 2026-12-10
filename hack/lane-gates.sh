@@ -437,8 +437,29 @@ flush_lines() { # print, in plan order, the lines of the finished gates
 		printed=$((printed + 1))
 	done
 }
+# The envtest specs are the envtest gates' alone (#1834). In CI only the jobs with `envtest` in the needs
+# of their lane line (escape, chartsmoke) get the envtest binaries; the go job runs test/escape and
+# test/chartsmoke with no KUBEBUILDER_ASSETS and no `envtest` in KOINON_REQUIRE, so their envtest specs
+# skip there. Every other gate runs without the envtest binaries, as the CI go job does, whatever the
+# caller's shell set: else a caller's KOINON_REQUIRE=envtest fails the go gate ("KUBEBUILDER_ASSETS is not
+# set"), and a caller's KUBEBUILDER_ASSETS runs the chart smoke suite in the go gate a second time.
+# KOINON_REQUIRE=all is kept as it is: it makes the go gate fail (its envtest and Substrate specs).
+# Empty tokens are dropped, so docker,envtest, gives docker.
+without_envtest() { # <gate>: changes the environment of the caller, the gate's own subshell
+	local lane t req keep=()
+	lane=$(paths_raw lane "$1")
+	case ",${lane%% *}," in *,envtest,*) return ;; esac
+	unset KUBEBUILDER_ASSETS
+	[[ -v KOINON_REQUIRE ]] || return
+	IFS=, read -ra req <<<"$KOINON_REQUIRE"
+	for t in "${req[@]}"; do
+		[[ -z ${t// /} || ${t// /} == envtest ]] || keep+=("$t")
+	done
+	KOINON_REQUIRE=$(IFS=,; echo "${keep[*]}")
+}
 run_item() { # <kind:name>: runs in a subshell; always leaves line.<name>
 	local item=$1 name=${1#*:}
+	without_envtest "$name"
 	REPORT_TO=$logdir/line.$name.tmp
 	if [[ ${item%%:*} == job ]]; then run_job "$name"; else run_pre_gate "$name"; fi
 	[[ -f $REPORT_TO ]] || echo "gate=$name rc=1 seconds=0 verdict=fail reason=\"the gate worker left no verdict\" log=$logdir/$name.log" >"$REPORT_TO"

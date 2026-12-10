@@ -51,6 +51,8 @@ export TMPDIR=$tmp
 # so the stubs below never see the envtest-assets call. The envtest cases further down unset them.
 mkdir -p "$tmp/assets"
 export KOINON_ENVTEST_ASSETS=$tmp/assets LANE_GATES_ENVTEST_LOCKDIR=$tmp/no-lock-dir
+# The envtest cases set these themselves; a value from the caller's shell must not leak in.
+unset KOINON_REQUIRE KUBEBUILDER_ASSETS
 
 # Stub preflight: --list prints $STUB_GATES ("name: reason" lines); --only <g> behaves as $STUB_<g>.
 cat >"$tmp/preflight" <<'EOF'
@@ -77,6 +79,7 @@ realfail) # full log: failed spec early, EPERM text in the tail, like Koinon's o
 	printf -- '--- FAIL: TestSandbox (0.1s)\nline\nline\nline\nline\nline\nopen /x: operation not permitted\ngo-test verdict: FAILED: x\n' >"$STUB_DIR/$g.inner"
 	echo "$g FAIL 1s log=$STUB_DIR/$g.inner"; tail -n 5 "$STUB_DIR/$g.inner" | sed 's/^/  | /'; exit 1 ;;
 skip) echo "$g skip (pnpm not installed)" ;;
+env) echo "$g ok 1s"; echo "require=${KOINON_REQUIRE-unset} kubebuilder=${KUBEBUILDER_ASSETS-unset}" ;;
 esac
 EOF
 # Stub ci-changes: prints $STUB_JOBS as name=true.
@@ -437,7 +440,7 @@ envtest-assets)
 	sandbox) echo "mkdir /home/x/.local/share/kubebuilder-envtest: operation not permitted" >&2; exit 1 ;;
 	broken) echo "make: *** No rule to make target" >&2; exit 2 ;;
 	esac ;;
-*) echo "target=$target buildx=${BUILDX_CONFIG:-unset} pnpm=${KOINON_PNPM_STORE:-unset} buf=${BUF_CACHE_DIR:-unset} docker=${DOCKER_CONFIG:-unset} assets=${KOINON_ENVTEST_ASSETS:-unset}" ;;
+*) echo "target=$target buildx=${BUILDX_CONFIG:-unset} pnpm=${KOINON_PNPM_STORE:-unset} buf=${BUF_CACHE_DIR:-unset} docker=${DOCKER_CONFIG:-unset} assets=${KOINON_ENVTEST_ASSETS:-unset} require=${KOINON_REQUIRE-unset}" ;;
 esac
 EOF2
 chmod +x "$tmp/make-state"
@@ -508,6 +511,24 @@ total=$((total + 1))
 staterun STUB_JOBS="escape" STUB_ASSETS_MARK="$tmp/assets-called"
 total=$((total + 1))
 [[ -e $tmp/assets-called ]] || { echo "FAIL: state: envtest-assets did not run for the escape gate"; fails=$((fails + 1)); }
+# The envtest specs are the envtest gates' alone (#1834): the CI go job has no envtest binaries and no
+# `envtest` in KOINON_REQUIRE, so its envtest specs (escape and chart smoke suites) skip. The go gate runs
+# the same way, whatever the caller set; the escape gate keeps both.
+staterun STUB_JOBS="go escape" STUB_GATES="go" STUB_go=env KOINON_REQUIRE=docker,envtest,git KUBEBUILDER_ASSETS=/shell/assets
+expect "envtest: the go gate runs without envtest, as in CI" 0 '^gate=go .*verdict=pass' '^gate=escape .*verdict=pass'
+total=$((total + 1))
+grep -qx 'require=docker,git kubebuilder=unset' "$(gate_log go)" || { echo "FAIL: envtest: the go gate got envtest: $(grep require= "$(gate_log go)")"; fails=$((fails + 1)); }
+total=$((total + 1))
+grep -q "assets=$tmp/assets require=docker,envtest,git$" "$(gate_log escape)" || { echo "FAIL: envtest: the escape gate lost envtest: $(cat "$(gate_log escape)")"; fails=$((fails + 1)); }
+# Empty tokens are dropped: both forms give docker.
+staterun STUB_JOBS="go" STUB_GATES="go" STUB_go=env KOINON_REQUIRE=docker,envtest,
+expect "envtest: empty tokens are dropped" 0 '^gate=go .*verdict=pass'
+total=$((total + 1))
+grep -qx 'require=docker kubebuilder=unset' "$(gate_log go)" || { echo "FAIL: envtest: docker,envtest, did not give docker: $(grep require= "$(gate_log go)")"; fails=$((fails + 1)); }
+# No KOINON_REQUIRE: the go gate does not get one.
+staterun STUB_JOBS="go" STUB_GATES="go" STUB_go=env
+total=$((total + 1))
+grep -qx 'require=unset kubebuilder=unset' "$(gate_log go)" || { echo "FAIL: envtest: the go gate got a KOINON_REQUIRE: $(grep require= "$(gate_log go)")"; fails=$((fails + 1)); }
 
 # Usage errors.
 out=$(cd "$repo" && "${lg[@]}" --nope 2>&1); rc=$?
