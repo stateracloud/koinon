@@ -9,12 +9,15 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
+
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // Requesting identities, as charts/koinon/values.yaml names them (the identities of the worker admission policy).
@@ -63,4 +66,41 @@ func renderAdmission(ctx context.Context, release, namespace, template string, s
 		}
 	}
 	return policies, bindings
+}
+
+// policyProbe is a dry-run write that only one policy refuses, and a part of the message of that policy.
+type policyProbe struct {
+	write   func(g Gomega) error
+	message string
+}
+
+// waitForBindings waits until the API server enforces each binding: the probe of its policy (found by the suffix of
+// the policy name) is refused with the message of that policy. A write that two policies refuse can end the wait
+// while one of the bindings is not enforced yet, so each probe is one that only its own policy refuses. Each binding
+// must match exactly one probe, and each probe exactly one binding.
+func waitForBindings(ctx context.Context, bindings []*admissionv1.ValidatingAdmissionPolicyBinding, probes map[string]policyProbe) {
+	GinkgoHelper()
+	probeOf := make([]policyProbe, len(bindings))
+	uses := make(map[string]int, len(probes))
+	for i, b := range bindings {
+		var matched []string
+		for suffix, p := range probes {
+			if strings.HasSuffix(b.Spec.PolicyName, suffix) {
+				matched = append(matched, suffix)
+				probeOf[i] = p
+				uses[suffix]++
+			}
+		}
+		Expect(matched).To(HaveLen(1), "the binding %s must match exactly one probe", b.Name)
+	}
+	for suffix := range probes {
+		Expect(uses[suffix]).To(Equal(1), "the probe %s must match exactly one binding", suffix)
+	}
+	for i, b := range bindings {
+		probe := probeOf[i]
+		By("waiting until the binding " + b.Name + " is enforced")
+		Eventually(func(g Gomega) {
+			g.Expect(probe.write(g)).To(MatchError(And(ContainSubstring("ValidatingAdmissionPolicy"), ContainSubstring(probe.message))))
+		}).WithContext(ctx).WithTimeout(racescale.D(30 * time.Second)).WithPolling(200 * time.Millisecond).Should(Succeed())
+	}
 }

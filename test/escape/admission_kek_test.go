@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
 
@@ -45,12 +46,15 @@ var _ = Describe("KEK Secret guard policies", Label("escape", "admission"), Orde
 			Data:       map[string][]byte{"active": []byte("koinon_test_not-a-real-token")},
 		}
 	}
-	update := func(ctx context.Context, user, name string) error {
+	write := func(ctx context.Context, g Gomega, user, name string, opts metav1.UpdateOptions) error {
 		s, err := as["admin"].CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
-		Expect(err).NotTo(HaveOccurred())
+		g.Expect(err).NotTo(HaveOccurred())
 		s.Annotations = map[string]string{"test": user}
-		_, err = as[user].CoreV1().Secrets(ns).Update(ctx, s, metav1.UpdateOptions{})
+		_, err = as[user].CoreV1().Secrets(ns).Update(ctx, s, opts)
 		return err
+	}
+	update := func(ctx context.Context, user, name string) error {
+		return write(ctx, Default, user, name, metav1.UpdateOptions{})
 	}
 	denied := func(err error, message string) {
 		GinkgoHelper()
@@ -118,11 +122,17 @@ var _ = Describe("KEK Secret guard policies", Label("escape", "admission"), Orde
 			_, err = admin.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Create(ctx, b, metav1.CreateOptions{})
 			Expect(err).NotTo(HaveOccurred())
 		}
-		By("waiting until the policies are enforced")
-		Eventually(func() error {
-			return update(ctx, recUser, kek)
-		}).WithContext(ctx).WithTimeout(30 * time.Second).WithPolling(200 * time.Millisecond).Should(MatchError(ContainSubstring("ValidatingAdmissionPolicy")))
-	}, NodeTimeout(3*time.Minute))
+		// Each probe is a dry-run write that only its own policy refuses. The reconciler's update of the KEK Secret
+		// is refused by both, so it can end a wait while the reconciler binding is not enforced yet (issue #1813).
+		dry := metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}}
+		probe := func(user, name, message string) policyProbe {
+			return policyProbe{message: message, write: func(g Gomega) error { return write(ctx, g, user, name, dry) }}
+		}
+		waitForBindings(ctx, bindings, map[string]policyProbe{
+			"-kek-guard":          probe("system:serviceaccount:koinon:somebody", kek, kekMessage),
+			"-reconciler-secrets": probe(recUser, "foreign", reconcilerMessage),
+		})
+	}, NodeTimeout(racescale.D(3*time.Minute)))
 
 	It("refuses DELETE of the KEK Secret to every identity, cluster-admin included", func(ctx SpecContext) {
 		dry := metav1.DeleteOptions{DryRun: []string{metav1.DryRunAll}}

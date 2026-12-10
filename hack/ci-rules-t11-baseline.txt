@@ -32,7 +32,6 @@ test/drill/drill_test.go
 test/e2e/mcp_test.go
 test/e2e/quickstart_test.go
 test/e2e/stories_test.go
-test/escape/admission_kek_test.go
 test/escape/admission_test.go
 test/escape/admission_worker_test.go
 test/escape/sandbox_test.go
