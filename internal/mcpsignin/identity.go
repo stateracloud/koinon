@@ -83,8 +83,9 @@ func ChooseClient(as *oauthex.AuthServerMeta, stored *Client, cimdClientID strin
 }
 
 // storedChoice is the stored client c with the authentication that as accepts. A public client uses none. A
-// confidential client sends its secret with client_secret_basic, or with client_secret_post when the
-// authorization server lists only that (A6.5).
+// confidential client sends its secret with the method that the admin chose, when the authorization server
+// accepts it; else with client_secret_basic, or with client_secret_post when the server lists only that (A6.5;
+// the amendment of 2026-12-10 for #1827).
 func storedChoice(as *oauthex.AuthServerMeta, c *Client) (ClientChoice, error) {
 	choice := ClientChoice{Kind: ClientStored, ClientID: c.ClientID}
 	switch {
@@ -92,6 +93,8 @@ func storedChoice(as *oauthex.AuthServerMeta, c *Client) (ClientChoice, error) {
 		choice.AuthMethod = AuthNone
 	case !c.Confidential():
 		return ClientChoice{}, ErrNoClientAuth
+	case c.AuthMethod == AuthClientSecretPost && accepts(as, AuthClientSecretPost):
+		choice.AuthMethod = AuthClientSecretPost
 	case accepts(as, AuthClientSecretBasic):
 		choice.AuthMethod = AuthClientSecretBasic
 	case accepts(as, AuthClientSecretPost):
