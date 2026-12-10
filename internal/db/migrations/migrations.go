@@ -180,6 +180,8 @@ var gatewayKeyAdminGrants = []string{
 	`GRANT UPDATE (state, activated_at, retiring_at, retired_at) ON gateway_recipient_keys TO ` + GatewayKeyAdminRole,
 	`GRANT SELECT ON gateway_recipient_key_loads, install_identity, kek_bound_only TO ` + GatewayKeyAdminRole,
 	`GRANT EXECUTE ON FUNCTION gateway_recipient_key_in_use(text) TO ` + GatewayKeyAdminRole,
+	// The counts of keys status: what names a key, by kind (migration 00136), never a value.
+	`GRANT EXECUTE ON FUNCTION gateway_recipient_key_usage(text) TO ` + GatewayKeyAdminRole,
 }
 
 var gatewayResealGrants = []string{
@@ -211,6 +213,7 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 			`REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON gateway_recipient_keys FROM koinon_app`,
 			`REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON gateway_recipient_key_loads FROM koinon_app`,
 			`REVOKE EXECUTE ON FUNCTION gateway_recipient_key_in_use(text) FROM koinon_app`,
+			`REVOKE EXECUTE ON FUNCTION gateway_recipient_key_usage(text) FROM koinon_app`,
 		} {
 			if _, err := db.ExecContext(ctx, stmt); err != nil {
 				return granted, err

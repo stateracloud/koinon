@@ -214,6 +214,27 @@ var _ = Describe("re-sealing MCP sign-ins and OAuth clients after a rotation", f
 		Expect(opened(ctx, access, id)).To(Equal("koinon_test_not-a-real-token-refreshed"))
 	})
 
+	It("counts, for keys status, the sign-ins and clients that name a key, as the key-admin role", func(ctx SpecContext) {
+		signIn(ctx)
+		revoked := signIn(ctx)
+		_, err := pool.Exec(ctx, `UPDATE mcp_sign_ins SET status = 'revoked' WHERE org_id = $1 AND id = $2`, org, revoked)
+		Expect(err).NotTo(HaveOccurred())
+		client(ctx)
+		admin := rolePool(ctx, pool, migrations.GatewayKeyAdminRole)
+
+		u, err := gatewaykeys.UsageOf(ctx, admin, oldK.ID())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(u).To(Equal(gatewaykeys.KeyUsage{SignIns: 2, RevokedSignIns: 1, OAuthClients: 1}))
+		u, err = gatewaykeys.UsageOf(ctx, admin, newK.ID())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(u).To(BeZero())
+
+		By("only the roles it is granted to may call it")
+		var public bool
+		Expect(pool.QueryRow(ctx, `SELECT has_function_privilege('public', 'gateway_recipient_key_usage(text)', 'EXECUTE')`).Scan(&public)).To(Succeed())
+		Expect(public).To(BeFalse())
+	})
+
 	It("skips a revoked sign-in, which no role but the owner changes, counts it and moves the rest", func(ctx SpecContext) {
 		revoked := signIn(ctx)
 		_, err := pool.Exec(ctx, `UPDATE mcp_sign_ins SET status = 'revoked' WHERE org_id = $1 AND id = $2`, org, revoked)
