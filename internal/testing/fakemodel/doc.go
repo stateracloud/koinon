@@ -3,7 +3,7 @@
 // Package fakemodel is a scripted, deterministic model server for tests (ADR 0025). CI never
 // calls paid models; it points harnesses, the gateway and Koinon's own code at this server.
 //
-// It speaks two wire formats:
+// It speaks three wire formats:
 //
 //   - OpenAI-compatible: POST /v1/chat/completions (JSON, or SSE when "stream": true, with a
 //     final usage chunk when "stream_options": {"include_usage": true}) and GET /v1/models.
@@ -11,6 +11,25 @@
 //     content_block_start/delta/stop, message_delta with cumulative usage, and message_stop).
 //     GET /v1/models answers in Anthropic's list shape when the request carries an
 //     anthropic-version header.
+//   - OpenAI Responses: POST /v1/responses (JSON, or SSE when "stream": true). A stream is
+//     response.created; per output item response.output_item.added, its deltas
+//     (response.output_text.delta, response.function_call_arguments.delta and .done) and
+//     response.output_item.done; and a terminal response.completed with response.usage
+//     (input_tokens, input_tokens_details.cached_tokens, output_tokens,
+//     output_tokens_details.reasoning_tokens, total_tokens). A tool call is a function_call item
+//     (call_id, name, arguments). A turn whose usage has reasoningTokens carries a reasoning item
+//     {"type":"reasoning","id","encrypted_content","summary":[]} before its text and calls. The
+//     stream ends with response.failed after about half the events when the script sets
+//     overloadedMidStream, and with response.incomplete (status incomplete, reason
+//     max_output_tokens) when the turn's output tokens exceed the request's max_output_tokens. It
+//     sends no "data: [DONE]": no official source says that a Responses stream has one (research
+//     of 2026-12-10, claim R12), and clients treat the terminal event as the end.
+//
+// Strict Messages mode ([Server.SetStrictMessages]) checks Messages bodies as Anthropic does.
+// Strict Responses mode ([Server.SetStrictResponses]) refuses with HTTP 400 a body whose store is
+// not exactly false (an absent store counts as true, the API default), any previous_response_id, and
+// a request whose input holds a function_call_output while the reasoning item the server returned
+// with that call is not in input (see strict.go).
 //
 // GET /_fake/requests lists the path and model of every request received (for tests that reach the
 // binary over the network).
@@ -47,4 +66,9 @@
 //     events, text_delta and input_json_delta): https://platform.claude.com/docs/en/build-with-claude/streaming
 //   - Anthropic errors: https://platform.claude.com/docs/en/api/errors
 //   - Anthropic models list: https://platform.claude.com/docs/en/api/models-list
+//   - OpenAI Responses (create, usage, status), checked on 2026-12-10:
+//     https://developers.openai.com/api/reference/resources/responses/methods/create
+//   - OpenAI streaming Responses events and function calling:
+//     https://developers.openai.com/api/docs/guides/streaming-responses and
+//     https://developers.openai.com/api/docs/guides/function-calling
 package fakemodel
