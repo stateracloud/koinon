@@ -90,6 +90,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpask"
 	"github.com/stateracloud/koinon/internal/mcpcheck"
 	"github.com/stateracloud/koinon/internal/mcpguard"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/memlimit"
 	"github.com/stateracloud/koinon/internal/metrics"
 	"github.com/stateracloud/koinon/internal/orcatalog"
@@ -782,12 +783,15 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		gatewayProbe = probe
 	}
-	// The sign-in listener of koinon-gateway (issue #1798). A missing or bad key file stops the start. The client
-	// has no caller yet: the code exchange (slice 3b of #237) and the revocation (slice 7) use it.
+	// The sign-in listener of koinon-gateway (issue #1798). A missing or bad key file stops the start. The code
+	// exchange and DCR of an MCP sign-in use it (issue #1799); the revocation (slice 7) will too.
+	var gatewaySignIn mcpsignin.GatewayCalls
 	if cfg.gatewaySignInURL != "" {
-		if _, err := signinroute.NewClient(signinroute.ClientConfig{URL: cfg.gatewaySignInURL, KeyFile: cfg.gatewaySignInKeyFile}); err != nil {
+		c, err := signinroute.NewClient(signinroute.ClientConfig{URL: cfg.gatewaySignInURL, KeyFile: cfg.gatewaySignInKeyFile})
+		if err != nil {
 			return fmt.Errorf("--gateway-signin-url: %w", err)
 		}
+		gatewaySignIn = c
 	}
 	asm, err := apiassembly.Assemble(ctx, apiassembly.Outside{
 		Pool: pool, Kube: kube, Keyring: keyring, Binding: binding, BindingOwner: bindingOwner, Ready: gate.ReadyHandler(),
@@ -800,6 +804,7 @@ func serve(ctx context.Context, cfg config) error {
 		AcceptImporterDeletions: cfg.restoreAcceptImporterDeletions,
 		MCPRecipient:            gatewayKeys,
 		GatewayProbe:            gatewayProbe,
+		GatewaySignIn:           gatewaySignIn,
 	}, apiassembly.Prebuilt{
 		Auth: authSvc, Hub: hub, Metrics: apiMetrics, Notifier: notifier, DirectMessages: directMessages, RunNow: runNow,
 	})

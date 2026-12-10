@@ -3265,6 +3265,7 @@ be set here. Credentials are write-only; they are never returned.
 | DeleteServer | `koinon.mcpserver.v1alpha1.DeleteServerRequest` | `koinon.mcpserver.v1alpha1.DeleteServerResponse` | - | DeleteServer deletes a server entered here, with its tools and the agents' allowances of it. A declared server can be deleted only after its Secret was deleted (removed). |
 | GetAgentServers | `koinon.mcpserver.v1alpha1.GetAgentServersRequest` | `koinon.mcpserver.v1alpha1.GetAgentServersResponse` | - | GetAgentServers returns the servers an agent may use. |
 | ListServers | `koinon.mcpserver.v1alpha1.ListServersRequest` | `koinon.mcpserver.v1alpha1.ListServersResponse` | - |  |
+| ListSignIns | `koinon.mcpserver.v1alpha1.ListSignInsRequest` | `koinon.mcpserver.v1alpha1.ListSignInsResponse` | - | ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a token. |
 | ListTools | `koinon.mcpserver.v1alpha1.ListToolsRequest` | `koinon.mcpserver.v1alpha1.ListToolsResponse` | - | ListTools returns the tools of one server, or of all the org's servers when server_id is empty. |
 | ReviewAllTools | `koinon.mcpserver.v1alpha1.ReviewAllToolsRequest` | `koinon.mcpserver.v1alpha1.ReviewAllToolsResponse` | - | ReviewAllTools reviews the waiting tools of one server in one step (#1216, ADR 0125). It approves the text of each tool in the request at the hash the admin saw, without changing its tier, as AcknowledgeToolReview does. A tool whose text changed since (another hash) or that the server no longer lists fails the call with ABORTED (HTTP 409), and nothing changes. It also deletes the rows of tools that no admin ever reviewed and that the server no longer lists: they are not served, and they count toward the limit of unreviewed tools. Audited as mcp_tool.review for each tool and mcp_server.unreviewed_tools_removed once. |
 | SetAgentServers | `koinon.mcpserver.v1alpha1.SetAgentServersRequest` | `koinon.mcpserver.v1alpha1.SetAgentServersResponse` | - | SetAgentServers replaces the servers an agent may use. |
@@ -3272,6 +3273,7 @@ be set here. Credentials are write-only; they are never returned.
 | SetToolSink | `koinon.mcpserver.v1alpha1.SetToolSinkRequest` | `koinon.mcpserver.v1alpha1.SetToolSinkResponse` | - | SetToolSink declares a tool's sink class, address arguments and result legs (ADR 0091). The request names the content hash of the tool the admin reviewed; if the server republished the tool since, the call fails with ABORTED (HTTP 409) and nothing changes. Audited as mcp_tool.declaration.set. A changed server URL or tool content hash puts the declaration back to the default, audited as mcp_tool.declaration.reset. |
 | SetToolTier | `koinon.mcpserver.v1alpha1.SetToolTierRequest` | `koinon.mcpserver.v1alpha1.SetToolTierResponse` | - | SetToolTier moves a tool to a tier and clears its review flag. |
 | SetToolTwoApprovers | `koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest` | `koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse` | - | SetToolTwoApprovers turns on or off the requirement that a call to the tool in the ask tier needs two approvers: distinct admins or owners, neither the ticket's creator. Off by default. |
+| StartSignIn | `koinon.mcpserver.v1alpha1.StartSignInRequest` | `koinon.mcpserver.v1alpha1.StartSignInResponse` | - | StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of the authorization server to send the browser to, after the checks of A7. The browser comes back to /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=&lt;result&gt;. koinon-gateway redeems the code: koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server is refused when it is added. |
 | UpdateServer | `koinon.mcpserver.v1alpha1.UpdateServerRequest` | `koinon.mcpserver.v1alpha1.UpdateServerResponse` | - |  |
 
 ### Message AcknowledgeToolReviewRequest
@@ -3410,6 +3412,18 @@ No fields.
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | servers | 1 | `koinon.mcpserver.v1alpha1.Server` | repeated |  |  |
+
+### Message ListSignInsRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+
+### Message ListSignInsResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| sign_ins | 1 | `koinon.mcpserver.v1alpha1.SignIn` | repeated |  |  |
 
 ### Message ListToolsRequest
 
@@ -3589,6 +3603,38 @@ ServerClass is what a server declares it exposes (ADR 0084 decision 8).
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | tool | 1 | `koinon.mcpserver.v1alpha1.Tool` | singular |  |  |
+
+### Message SignIn
+
+SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| id | 1 | `string` | singular |  |  |
+| server_id | 2 | `string` | singular |  |  |
+| issuer | 3 | `string` | singular |  | issuer is the authorization server the person signed in at, and issuer_host its host. |
+| issuer_host | 4 | `string` | singular |  |  |
+| signer_name | 5 | `string` | singular |  | signer_name is the person who signed in: agents call the server with that person's account. |
+| signed_in_at | 6 | `google.protobuf.Timestamp` | singular |  |  |
+| expires_at | 7 | `google.protobuf.Timestamp` | singular |  | expires_at is when the access token ends; unset when the authorization server did not say. |
+| scopes | 8 | `string` | repeated |  |  |
+| status | 9 | `string` | singular |  | status is "active", "needs_sign_in" (a person must sign in again), "lost" or "revoked". |
+| renewable | 10 | `bool` | singular |  | renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access token ends. |
+
+### Message StartSignInRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| server_id | 2 | `string` | singular |  |  |
+
+### Message StartSignInResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| authorization_url | 1 | `string` | singular |  | authorization_url is where the browser goes to sign in. |
+| issuer | 2 | `string` | singular |  | issuer is the authorization server, and issuer_host its host: the UI names it before the redirect ("You are signing in at {issuer_host}"). |
+| issuer_host | 3 | `string` | singular |  |  |
 
 ### Message Tool
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 	"github.com/stateracloud/koinon/internal/services"
 )
@@ -45,6 +46,13 @@ type Settings struct {
 	// GatewayProbe tests a connection's code host through koinon-gateway, as agents reach it (issue #1787).
 	// Nil: the connection test gives a warning that it could not test that path.
 	GatewayProbe services.GatewayProber
+	// GatewaySignIn is the sign-in listener of koinon-gateway (issue #1798): it redeems the code of an MCP sign-in
+	// and registers a client by DCR (issue #1799). Nil: an MCP sign-in cannot start (mcpsignin.ErrNoGateway).
+	GatewaySignIn mcpsignin.GatewayCalls
+	// MCPSignIn turns MCP sign-in on (ADR 0096): the add of a server that asks each user to sign in with OAuth,
+	// and the start and the callback of a sign-in (mcpsignin.FlowConfig.Enabled). It is the one switch of both.
+	// Off (the default) until slice 9 of #237.
+	MCPSignIn bool
 	// GitHubAPIURL is the base URL of the GitHub API.
 	GitHubAPIURL string
 	// WatchPoll is the backstop poll interval of WatchRun.

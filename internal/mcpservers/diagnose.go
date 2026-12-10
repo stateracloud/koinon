@@ -162,14 +162,15 @@ func networkReason(err error) string {
 // with no credential, so a server's logs (and the e2e fake) can tell it apart from the gateway's calls.
 const PreflightUserAgent = "koinon-preflight"
 
-// OAuthPreflight is a Preflight that refuses servers that need per-user OAuth, and servers whose
-// certificate does not verify. An unreachable server, or one that rejects the credential, is not refused here: it may be declared before it runs, and the
-// prober reports its health.
-func OAuthPreflight(policy catalog.URLPolicy) Preflight {
+// OAuthPreflight is a Preflight that refuses servers whose certificate does not verify, and servers that need
+// per-user OAuth while MCP sign-in is off (signIn false). koinon-api passes the setting that also turns on the start
+// of a sign-in (apiassembly.Settings.MCPSignIn), so both follow one switch. An unreachable server, or one that
+// rejects the credential, is not refused here: it may be declared before it runs, and the prober reports its health.
+func OAuthPreflight(policy catalog.URLPolicy, signIn bool) Preflight {
 	return func(ctx context.Context, p PreflightRequest) error {
 		d := Diagnose(ctx, policy, p)
 		switch {
-		case d.NeedsOAuth:
+		case d.NeedsOAuth && !signIn:
 			return &InvalidError{Msg: OAuthMessage}
 		case d.BadCertificate:
 			// A certificate that does not verify is the admin's to fix now (a missing CA), and a

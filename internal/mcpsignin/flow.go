@@ -69,6 +69,8 @@ var (
 	// ErrNoGateway: koinon-api has no sign-in call to koinon-gateway (--gateway-signin-url), so no code can be
 	// redeemed.
 	ErrNoGateway = errors.New("MCP sign-in needs the sign-in listener of koinon-gateway, which this install does not configure")
+	// ErrNoKEK: koinon-api has no key-encryption key, so it cannot keep the PKCE verifier of a pending flow.
+	ErrNoKEK = errors.New("MCP sign-in needs the key-encryption key of koinon-api, which this install does not configure")
 	// ErrCallbackURL: browsers do not reach koinon-api at an https URL or on localhost, so the callback cannot be
 	// a redirect URI (A5.4).
 	ErrCallbackURL = errors.New("MCP sign-in needs the public URL of Koinon to be https (or localhost): set publicUrl")
@@ -173,13 +175,6 @@ type Started struct {
 // register one by DCR when that is the only way), and returns the authorization URL after the checks of A7. The
 // caller has checked that the person may sign the org in (an org admin). A start that fails keeps no flow.
 func (f *Flows) Start(ctx context.Context, org pgtype.UUID, person pgtype.UUID, serverID string) (_ Started, err error) {
-	if f.cfg.Gateway == nil {
-		return Started{}, ErrNoGateway
-	}
-	redirect, err := f.redirectURI()
-	if err != nil {
-		return Started{}, err
-	}
 	var sid pgtype.UUID
 	if sid.Scan(serverID) != nil || !sid.Valid {
 		return Started{}, ErrNotFound
@@ -193,6 +188,26 @@ func (f *Flows) Start(ctx context.Context, org pgtype.UUID, person pgtype.UUID, 
 		return Started{}, err
 	case srv.RemovedAt.Valid:
 		return Started{}, ErrServerRemoved
+	}
+	// The server is looked up first: a server of another org is not found, whatever this install configures.
+	if !f.cfg.Enabled {
+		return Started{}, ErrSignInOff
+	}
+	if f.cfg.Gateway == nil {
+		return Started{}, ErrNoGateway
+	}
+	if f.cfg.KEK == nil {
+		return Started{}, ErrNoKEK
+	}
+	if f.cfg.Recipient == nil {
+		return Started{}, ErrNoGatewayKey
+	}
+	if _, err := f.cfg.Recipient.Current(); err != nil {
+		return Started{}, ErrNoGatewayKey
+	}
+	redirect, err := f.redirectURI()
+	if err != nil {
+		return Started{}, err
 	}
 	d, err := f.disc.DiscoverServer(ctx, srv.Url)
 	if err != nil {

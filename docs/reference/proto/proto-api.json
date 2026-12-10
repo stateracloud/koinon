@@ -13536,6 +13536,15 @@
               "deprecated": false
             },
             {
+              "name": "ListSignIns",
+              "description": "ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a\ntoken.",
+              "requestType": "koinon.mcpserver.v1alpha1.ListSignInsRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.ListSignInsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "ListTools",
               "description": "ListTools returns the tools of one server, or of all the org's servers when server_id is empty.",
               "requestType": "koinon.mcpserver.v1alpha1.ListToolsRequest",
@@ -13594,6 +13603,15 @@
               "description": "SetToolTwoApprovers turns on or off the requirement that a call to the tool in the ask tier needs\ntwo approvers: distinct admins or owners, neither the ticket's creator. Off by default.",
               "requestType": "koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest",
               "responseType": "koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "StartSignIn",
+              "description": "StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of\nthe authorization server to send the browser to, after the checks of A7. The browser comes back to\n/oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:\nkoinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be\nsigned in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active\ngateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server\nis refused when it is added.",
+              "requestType": "koinon.mcpserver.v1alpha1.StartSignInRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.StartSignInResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -14151,6 +14169,42 @@
               "name": "servers",
               "number": 1,
               "type": "koinon.mcpserver.v1alpha1.Server",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ListSignInsRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.ListSignInsRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ListSignInsResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.ListSignInsResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "sign_ins",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.SignIn",
               "label": "repeated",
               "oneof": "",
               "deprecated": false,
@@ -15024,6 +15078,168 @@
               "name": "tool",
               "number": 1,
               "type": "koinon.mcpserver.v1alpha1.Tool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SignIn",
+          "fullName": "koinon.mcpserver.v1alpha1.SignIn",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "issuer",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "issuer is the authorization server the person signed in at, and issuer_host its host."
+            },
+            {
+              "name": "issuer_host",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "signer_name",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "signer_name is the person who signed in: agents call the server with that person's account."
+            },
+            {
+              "name": "signed_in_at",
+              "number": 6,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "expires_at",
+              "number": 7,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "expires_at is when the access token ends; unset when the authorization server did not say."
+            },
+            {
+              "name": "scopes",
+              "number": 8,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "status",
+              "number": 9,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "status is \"active\", \"needs_sign_in\" (a person must sign in again), \"lost\" or \"revoked\"."
+            },
+            {
+              "name": "renewable",
+              "number": 10,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access\ntoken ends."
+            }
+          ]
+        },
+        {
+          "name": "StartSignInRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.StartSignInRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "StartSignInResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.StartSignInResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "authorization_url",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "authorization_url is where the browser goes to sign in."
+            },
+            {
+              "name": "issuer",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "issuer is the authorization server, and issuer_host its host: the UI names it before the redirect (\"You are\nsigning in at {issuer_host}\")."
+            },
+            {
+              "name": "issuer_host",
+              "number": 3,
+              "type": "string",
               "label": "singular",
               "oneof": "",
               "deprecated": false,

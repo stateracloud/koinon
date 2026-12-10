@@ -64,6 +64,12 @@ const (
 	// McpServerServiceSetAgentServersProcedure is the procedure name of the McpServerService's
 	// SetAgentServers RPC.
 	McpServerServiceSetAgentServersProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/SetAgentServers"
+	// McpServerServiceStartSignInProcedure is the procedure name of the McpServerService's StartSignIn
+	// RPC.
+	McpServerServiceStartSignInProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/StartSignIn"
+	// McpServerServiceListSignInsProcedure is the procedure name of the McpServerService's ListSignIns
+	// RPC.
+	McpServerServiceListSignInsProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/ListSignIns"
 )
 
 var (
@@ -161,6 +167,21 @@ var (
 			Procedure:  McpServerServiceSetAgentServersProcedure,
 		}
 	})
+	mcpServerServiceStartSignInSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("StartSignIn"),
+			Procedure:  McpServerServiceStartSignInProcedure,
+		}
+	})
+	mcpServerServiceListSignInsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("ListSignIns"),
+			Procedure:        McpServerServiceListSignInsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // McpServerServiceClient is a client for the koinon.mcpserver.v1alpha1.McpServerService service.
@@ -204,6 +225,17 @@ type McpServerServiceClient interface {
 	GetAgentServers(context.Context, *v1alpha1.GetAgentServersRequest) (*v1alpha1.GetAgentServersResponse, error)
 	// SetAgentServers replaces the servers an agent may use.
 	SetAgentServers(context.Context, *v1alpha1.SetAgentServersRequest) (*v1alpha1.SetAgentServersResponse, error)
+	// StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of
+	// the authorization server to send the browser to, after the checks of A7. The browser comes back to
+	// /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:
+	// koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be
+	// signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active
+	// gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server
+	// is refused when it is added.
+	StartSignIn(context.Context, *v1alpha1.StartSignInRequest) (*v1alpha1.StartSignInResponse, error)
+	// ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
+	// token.
+	ListSignIns(context.Context, *v1alpha1.ListSignInsRequest) (*v1alpha1.ListSignInsResponse, error)
 }
 
 // NewMcpServerServiceClient constructs a client for the koinon.mcpserver.v1alpha1.McpServerService
@@ -254,6 +286,17 @@ type McpServerServiceHandler interface {
 	GetAgentServers(context.Context, *v1alpha1.GetAgentServersRequest) (*v1alpha1.GetAgentServersResponse, error)
 	// SetAgentServers replaces the servers an agent may use.
 	SetAgentServers(context.Context, *v1alpha1.SetAgentServersRequest) (*v1alpha1.SetAgentServersResponse, error)
+	// StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of
+	// the authorization server to send the browser to, after the checks of A7. The browser comes back to
+	// /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:
+	// koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be
+	// signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active
+	// gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server
+	// is refused when it is added.
+	StartSignIn(context.Context, *v1alpha1.StartSignInRequest) (*v1alpha1.StartSignInResponse, error)
+	// ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
+	// token.
+	ListSignIns(context.Context, *v1alpha1.ListSignInsRequest) (*v1alpha1.ListSignInsResponse, error)
 }
 
 // RegisterMcpServerServiceHandler registers svc as the koinon.mcpserver.v1alpha1.McpServerService
@@ -274,6 +317,8 @@ func RegisterMcpServerServiceHandler(server *connect.Server, svc McpServerServic
 		connect.Method{Spec: mcpServerServiceReviewAllToolsSpec(), Handler: adapter.reviewAllTools},
 		connect.Method{Spec: mcpServerServiceGetAgentServersSpec(), Handler: adapter.getAgentServers},
 		connect.Method{Spec: mcpServerServiceSetAgentServersSpec(), Handler: adapter.setAgentServers},
+		connect.Method{Spec: mcpServerServiceStartSignInSpec(), Handler: adapter.startSignIn},
+		connect.Method{Spec: mcpServerServiceListSignInsSpec(), Handler: adapter.listSignIns},
 	)
 }
 
@@ -330,6 +375,14 @@ func (UnimplementedMcpServerServiceHandler) GetAgentServers(context.Context, *v1
 
 func (UnimplementedMcpServerServiceHandler) SetAgentServers(context.Context, *v1alpha1.SetAgentServersRequest) (*v1alpha1.SetAgentServersResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.SetAgentServers is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) StartSignIn(context.Context, *v1alpha1.StartSignInRequest) (*v1alpha1.StartSignInResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.StartSignIn is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) ListSignIns(context.Context, *v1alpha1.ListSignInsRequest) (*v1alpha1.ListSignInsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.ListSignIns is not implemented")
 }
 
 type mcpServerServiceClient struct {
@@ -435,6 +488,22 @@ func (c *mcpServerServiceClient) GetAgentServers(ctx context.Context, req *v1alp
 func (c *mcpServerServiceClient) SetAgentServers(ctx context.Context, req *v1alpha1.SetAgentServersRequest) (*v1alpha1.SetAgentServersResponse, error) {
 	var res v1alpha1.SetAgentServersResponse
 	if err := c.client.CallUnary(ctx, mcpServerServiceSetAgentServersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) StartSignIn(ctx context.Context, req *v1alpha1.StartSignInRequest) (*v1alpha1.StartSignInResponse, error) {
+	var res v1alpha1.StartSignInResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceStartSignInSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) ListSignIns(ctx context.Context, req *v1alpha1.ListSignInsRequest) (*v1alpha1.ListSignInsResponse, error) {
+	var res v1alpha1.ListSignInsResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceListSignInsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -592,6 +661,30 @@ func (h mcpServerServiceHandler) setAgentServers(ctx context.Context, _ connect.
 		return err
 	}
 	res, err := h.svc.SetAgentServers(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) startSignIn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.StartSignInRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.StartSignIn(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) listSignIns(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.ListSignInsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListSignIns(ctx, &req)
 	if err != nil {
 		return err
 	}

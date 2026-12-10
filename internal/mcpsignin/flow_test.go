@@ -843,6 +843,35 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE org_id = $1`, org)).To(BeZero())
 	})
 
+	It("refuses to start without an active gateway key, or while MCP sign-in is off, and keeps no flow", func(ctx SpecContext) {
+		cfg := flowCfg
+		cfg.Recipient = fixedKey{err: gatewaykeys.ErrNoActiveKey}
+		_, err := mcpsignin.NewFlows(cfg).Start(ctx, org, admin, serverID)
+		Expect(err).To(MatchError(mcpsignin.ErrNoGatewayKey))
+		cfg = flowCfg
+		cfg.Enabled = false
+		_, err = mcpsignin.NewFlows(cfg).Start(ctx, org, admin, serverID)
+		Expect(err).To(MatchError(mcpsignin.ErrSignInOff))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero())
+
+		By("a callback to an install that cannot sign in fails, and does not panic")
+		cfg = flowCfg
+		cfg.Auth = nil
+		rec := httptest.NewRecorder()
+		mcpsignin.NewFlows(cfg).Callback(rec, httptest.NewRequest(http.MethodGet, mcpsignin.CallbackPath+"?state=x&code=y", nil))
+		Expect(rec.Header().Get("Location")).To(HaveSuffix("mcp_sign_in=failed"))
+
+		By("a callback while MCP sign-in is off fails, and claims no flow")
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		cfg = flowCfg
+		cfg.Enabled = false
+		flows = mcpsignin.NewFlows(cfg)
+		Expect(callback("admin", answer(q))).To(Equal("failed"))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1 AND claimed_at IS NULL`, org)).To(Equal(1))
+		Expect(as.tokenRequests()).To(BeEmpty())
+	})
+
 	It("refuses an AS that does not list the code flow, a token with no token_type, and a DCR client with a method that Koinon does not use", func(ctx SpecContext) {
 		as.set("response_types_supported", nil)
 		_, err := start(ctx)
