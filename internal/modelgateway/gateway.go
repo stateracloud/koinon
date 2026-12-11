@@ -148,6 +148,11 @@ func (g *Gateway) ApplyModel(ctx context.Context, c gateway.ModelConfig) (gatewa
 	if err := c.Validate(); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
+	return g.apply(ctx, c)
+}
+
+// apply serves a config that passed validation.
+func (g *Gateway) apply(ctx context.Context, c gateway.ModelConfig) (gateway.Revision, error) {
 	s := &snapshot{keys: map[string]gateway.Key{}, state: c.ModelState, routes: map[string]map[string]route{}}
 	// The snapshot owns its maps: a caller that changes its config later must not change the one in force.
 	s.state.Limits = maps.Clone(c.Limits)

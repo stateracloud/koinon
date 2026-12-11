@@ -41,7 +41,8 @@ func (e *GatewayError) Error() string {
 // GatewayChat sends the check through the gateway, with the org's key, so the request is subject
 // to the gateway's model list, its pricing and the spend ledger like any other. It uses the route
 // of the model's wire format, as a run does (ADR 0069): Messages (/v1/messages) for an anthropic
-// model, chat completions (/v1/chat/completions) for the rest.
+// model, Responses (/v1/responses) for a responses model, chat completions (/v1/chat/completions)
+// for the rest.
 type GatewayChat struct {
 	// URL is the gateway's LLM listener, for example http://koinon-gateway.koinon.svc:8080.
 	URL  string
@@ -67,8 +68,22 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 		"max_tokens": 200,
 		"stream":     false,
 	}
-	if format == modelformat.Anthropic {
+	switch format {
+	case modelformat.Anthropic:
 		path = "/v1/messages"
+	case modelformat.Responses:
+		// Stateless, as a run is (ADR 0069, amendment of 2026-12-10); the gateway sets store too.
+		// The reasoning of a model that always reasons (gpt-6-astra) counts against max_output_tokens,
+		// so the limit leaves room for it before the line. No reasoning setting: a model that does not
+		// reason refuses one, and the efforts a reasoning model accepts differ by model. The limit is
+		// a cap, not a charge: the ledger counts the tokens used.
+		path, payload = "/v1/responses", map[string]any{
+			"model":             model,
+			"input":             prompt,
+			"max_output_tokens": responsesCheckLimit,
+			"store":             false,
+			"stream":            false,
+		}
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -99,10 +114,86 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 	if resp.StatusCode != http.StatusOK {
 		return "", &GatewayError{StatusCode: resp.StatusCode, Status: resp.Status, Body: snippet(raw)}
 	}
-	if format == modelformat.Anthropic {
+	switch format {
+	case modelformat.Anthropic:
 		return messagesText(raw)
+	case modelformat.Responses:
+		return responsesText(raw)
 	}
 	return completionText(raw)
+}
+
+// responsesCheckLimit is the check's max_output_tokens on the Responses route: the line is short, the
+// rest is room for reasoning.
+const responsesCheckLimit = 4096
+
+// responsesText joins the output_text parts of the message items of a Responses reply. A failed reply
+// is an error with its code and message. An incomplete reply with text returns the text, so the
+// comparison shows where it was cut; one with no text says why it ended.
+func responsesText(raw []byte) (string, error) {
+	var out struct {
+		Status string `json:"status"`
+		Error  *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+		IncompleteDetails *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
+		Output []struct {
+			Type    string `json:"type"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", fmt.Errorf("the reply is not a Responses reply: %w", err)
+	}
+	// A failed reply is a failure whatever text it holds: the check names the provider's code and a
+	// cut of its message.
+	if out.Status == "failed" {
+		code, msg := "unknown", ""
+		if out.Error != nil {
+			if out.Error.Code != "" {
+				code = snippet([]byte(out.Error.Code))
+			}
+			msg = snippet([]byte(out.Error.Message))
+		}
+		if msg == "" {
+			return "", fmt.Errorf("the reply failed (%s)", code)
+		}
+		return "", fmt.Errorf("the reply failed (%s): %s", code, msg)
+	}
+	var sb strings.Builder
+	n := 0
+	for _, item := range out.Output {
+		if item.Type != "message" {
+			continue
+		}
+		for _, c := range item.Content {
+			if c.Type == "output_text" {
+				sb.WriteString(c.Text)
+				n++
+			}
+		}
+	}
+	if n == 0 && out.Status == "incomplete" {
+		reason := "unknown"
+		if out.IncompleteDetails != nil && out.IncompleteDetails.Reason != "" {
+			reason = out.IncompleteDetails.Reason
+		}
+		if reason == "max_output_tokens" {
+			return "", fmt.Errorf("the reply ended incomplete (max_output_tokens) before any text: "+
+				"the model used the check's limit of %d output tokens on reasoning", responsesCheckLimit)
+		}
+		return "", fmt.Errorf("the reply ended incomplete (%s) with no text content", snippet([]byte(reason)))
+	}
+	if n == 0 {
+		return "", errors.New("the reply has no text content")
+	}
+	return sb.String(), nil
 }
 
 func completionText(raw []byte) (string, error) {
