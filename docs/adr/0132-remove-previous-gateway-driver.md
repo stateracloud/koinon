@@ -416,7 +416,12 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      request that it refuses itself (a bad or revoked key, a model that the key may not use, its own budget
      429). It sets `koinon.upstream` (`usagewire.LogFieldUpstream`) on every record that it writes, false only
      when it could not reach the provider (`transportError` in `internal/modelgateway`). The rules of items 2
-     and 3 hold as written.
+     and 3 hold as written. Note (2026-12-10, issue #1828): "could not reach the provider" is not exact.
+     `transportError` sets `koinon.upstream` false in two cases only: the gateway could not connect to the
+     provider (a dial error), or the provider answered with a redirect that the gateway does not follow. In
+     both cases the provider did no work for the request, and the ledger does not charge it. Any other
+     transport error (for example, a connection that fails after the request was sent) leaves the field
+     true. The behaviour does not change; only this text does.
    - **ADR 0056, the output estimate of a cut response (amendment of 2026-11-12, item 1).** koinon-gateway
      records the size of each response that it reads (`ResponseBytes`), so a cut response is estimated from
      its measured size. The rule for an unknown size holds for a record without one: koinon-gateway sends

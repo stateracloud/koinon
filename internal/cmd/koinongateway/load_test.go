@@ -12,6 +12,7 @@ package koinongateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -27,6 +29,8 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/gateway/stateserver"
+	"github.com/stateracloud/koinon/internal/mcpcredfile"
+	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
@@ -61,8 +65,11 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(fake.Stop)
 
-		keyFile := filepath.Join(GinkgoT().TempDir(), "mcp_key")
-		Expect(os.WriteFile(keyFile, []byte(loadtest.FakeMCPToken), 0o600)).To(Succeed())
+		// The gateway reads no plaintext credential (ADR 0097 12.5 step 3): the fake server's credential is
+		// sealed to a gateway key, which the replicas open it with.
+		var keyFile string
+		keyFile, loadCredentialKeys = sealCredential(GinkgoT().TempDir(), loadtest.FakeMCPToken)
+		DeferCleanup(func() { loadCredentialKeys = nil })
 		u := staterev.Snapshot(gateway.State{
 			Keys: []gateway.Key{{ID: "k1", Agent: agent, Hash: gateway.HashKey(fakeKey)}},
 			MCPState: gateway.MCPState{
@@ -88,6 +95,11 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 			res, err := ep.ToolCalls(ctx, conc, 2*time.Second, loadtest.Duration())
 			Expect(err).NotTo(HaveOccurred())
 			results = append(results, res)
+			Expect(res.Calls).To(BeNumerically(">", 0), "calls are served at %d sessions", conc)
+			// A full run fails here at 256 sessions: the gateway drops calls ("the MCP server did not answer";
+			// 4.8 % in a run of 2026-12-10, 12.8 % and 17.2 % in the baselines of docs/dev/load-tests.md). The
+			// check stays strict. #1858 tracks the fix.
+			Expect(res.Errors).To(BeZero(), "the MCP path drops no call at %d sessions: %v", conc, res.ErrorKinds)
 		}
 	}, SpecTimeout(30*time.Minute))
 
@@ -124,6 +136,31 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 		Expect(res.FirstError).To(BeNumerically(">=", termAt+shutdownDelay-500*time.Millisecond))
 	}, SpecTimeout(10*time.Minute))
 })
+
+// Fixed IDs of the fake MCP server's credential: the binding of its envelope and its file name.
+const (
+	loadCredOrg    = "11111111-1111-4111-8111-111111111111"
+	loadCredServer = "22222222-2222-4222-8222-222222222222"
+)
+
+// sealCredential seals value to a new gateway key as koinon-api seals an MCP credential (envelope v2,
+// ADR 0097 decision 12), and writes it in dir under the name the reconciler gives it
+// (mcpcredfile.SealedName). It returns the file and the keyring that opens it.
+func sealCredential(dir, value string) (string, *secretstore.RecipientKeyring) {
+	GinkgoHelper()
+	key, err := secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+	Expect(err).NotTo(HaveOccurred())
+	var org, server pgtype.UUID
+	Expect(org.Scan(loadCredOrg)).To(Succeed())
+	Expect(server.Scan(loadCredServer)).To(Succeed())
+	env, err := secretstore.SealV2(key.Public(), mcpcredfile.Binding(org.String(), server.String()), []byte(value))
+	Expect(err).NotTo(HaveOccurred())
+	raw, err := json.Marshal(env)
+	Expect(err).NotTo(HaveOccurred())
+	p := filepath.Join(dir, mcpcredfile.SealedName(org, server, raw))
+	Expect(os.WriteFile(p, raw, 0o600)).To(Succeed())
+	return p, secretstore.NewRecipientKeyring(key)
+}
 
 // loadConfig is the config of a replica of the load suite. The caps on tool calls in flight (#1359) are
 // off: the suite measures the gateway, not the cap (the 2026-11 baseline had none). The actor JWT check is

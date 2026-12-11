@@ -36,24 +36,29 @@ func mcpPathSpec(env Env) {
 			gw                                  *Gateway
 			alphaLog, betaLog                   = &headerLog{}, &headerLog{}
 			keyReader, keyBoth, keyNone, keyOld gateway.IssuedKey
+			keyTools                            gateway.IssuedKey
 			state                               gateway.State
 		)
 		agentReader := gateway.AgentRef{Org: "acme", Name: "reader"}
 		agentBoth := gateway.AgentRef{Org: "acme", Name: "both"}
 		agentNone := gateway.AgentRef{Org: "acme", Name: "no-grant"}
 		agentOld := gateway.AgentRef{Org: "globex", Name: "rotating"}
+		agentTools := gateway.AgentRef{Org: "acme", Name: "tool-user"}
 
-		connect := func(ctx context.Context, key string) *mcp.ClientSession {
+		connectAs := func(ctx context.Context, b bearer) *mcp.ClientSession {
 			client := mcp.NewClient(&mcp.Implementation{Name: "koinon-test", Version: "0.0.1"}, nil)
 			s, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 				Endpoint:             gw.URL + "/mcp",
-				HTTPClient:           &http.Client{Transport: bearer{key: key, base: http.DefaultTransport}},
+				HTTPClient:           &http.Client{Transport: b},
 				DisableStandaloneSSE: true,
 				MaxRetries:           -1,
 			}, nil)
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(func() { _ = s.Close() })
 			return s
+		}
+		connect := func(ctx context.Context, key string) *mcp.ClientSession {
+			return connectAs(ctx, bearer{key: key, base: http.DefaultTransport})
 		}
 		toolNames := func(ctx context.Context, key string) []string {
 			res, err := connect(ctx, key).ListTools(ctx, nil)
@@ -64,7 +69,8 @@ func mcpPathSpec(env Env) {
 			}
 			return out
 		}
-		status := func(ctx context.Context, key string) int {
+		// post sends tools/list with key and returns the status and the headers of the answer.
+		post := func(ctx context.Context, key string) (int, http.Header) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, gw.URL+"/mcp",
 				bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 			Expect(err).NotTo(HaveOccurred())
@@ -76,7 +82,11 @@ func mcpPathSpec(env Env) {
 			resp, err := http.DefaultClient.Do(req)
 			Expect(err).NotTo(HaveOccurred())
 			defer func() { _ = resp.Body.Close() }()
-			return resp.StatusCode
+			return resp.StatusCode, resp.Header
+		}
+		status := func(ctx context.Context, key string) int {
+			code, _ := post(ctx, key)
+			return code
 		}
 
 		BeforeAll(func(ctx SpecContext) {
@@ -84,11 +94,14 @@ func mcpPathSpec(env Env) {
 			beta := fakeRemote("beta", betaLog, "X-Api-Key")
 			DeferCleanup(func() { alpha.CloseClientConnections(); go alpha.Close() })
 			DeferCleanup(func() { beta.CloseClientConnections(); go beta.Close() })
+			// Koinon's own tool server (a platform target): it answers with the agent header it received.
+			tools := fakeTools()
+			DeferCleanup(func() { tools.CloseClientConnections(); go tools.Close() })
 			var err error
 			for _, k := range []struct {
 				dst *gateway.IssuedKey
 				a   gateway.AgentRef
-			}{{&keyReader, agentReader}, {&keyBoth, agentBoth}, {&keyNone, agentNone}, {&keyOld, agentOld}} {
+			}{{&keyReader, agentReader}, {&keyBoth, agentBoth}, {&keyNone, agentNone}, {&keyOld, agentOld}, {&keyTools, agentTools}} {
 				*k.dst, err = gateway.NewKey(k.a)
 				Expect(err).NotTo(HaveOccurred())
 			}
@@ -96,14 +109,16 @@ func mcpPathSpec(env Env) {
 			state = gateway.State{MCPState: gateway.MCPState{MCP: []gateway.MCPTarget{
 				{Name: "alpha", URL: url("", port(alpha)), CredentialHeader: "X-Api-Key", CredentialFile: env.KeyFile("mcp_key")}, //nolint:gosec // a header name and a test key file, not a credential
 				{Name: "beta", URL: url("", port(beta))},
+				{Name: "github", URL: url("", port(tools))},
 			}}}
-			for _, k := range []gateway.IssuedKey{keyReader, keyBoth, keyNone, keyOld} {
+			for _, k := range []gateway.IssuedKey{keyReader, keyBoth, keyNone, keyOld, keyTools} {
 				state.AddKey(k.Key)
 			}
 			state.GrantTools(agentReader, gateway.ToolGrant{Target: "alpha", Tools: []string{"read_item"}})
 			state.GrantTools(agentBoth, gateway.ToolGrant{Target: "alpha", All: true}, gateway.ToolGrant{Target: "beta", Tools: []string{"read_item"}})
 			state.GrantTools(agentOld, gateway.ToolGrant{Target: "beta", All: true})
-			gw, err = env.Start(ctx, []int{port(alpha), port(beta)}, map[string]string{"mcp_key": "koinon_test_not-a-real-token-alpha\n"}, Guard{})
+			state.GrantTools(agentTools, gateway.ToolGrant{Target: "github", Tools: []string{"create_pull_request"}})
+			gw, err = env.Start(ctx, []int{port(alpha), port(beta), port(tools)}, map[string]string{"mcp_key": "koinon_test_not-a-real-token-alpha\n"}, Guard{})
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(gw.Stop)
 			_, err = gw.Driver.Apply(ctx, state)
@@ -113,6 +128,12 @@ func mcpPathSpec(env Env) {
 		It("refuses a request without a key, and one with a key it does not know, with 401", func(ctx SpecContext) {
 			Expect(status(ctx, "")).To(Equal(http.StatusUnauthorized))
 			Expect(status(ctx, gateway.KeyPrefix+"koinon_test_not-a-real-key")).To(Equal(http.StatusUnauthorized))
+		})
+
+		It("marks the 401 for a key it does not know as a refusal that the client must not retry", func(ctx SpecContext) {
+			code, header := post(ctx, gateway.KeyPrefix+"koinon_test_not-a-real-key")
+			Expect(code).To(Equal(http.StatusUnauthorized))
+			Expect(gateway.DoNotRetry(header)).To(BeTrue(), "the 401 carries %s: %s", gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
 		})
 
 		It("lists the granted tools only, each named target_tool", func(ctx SpecContext) {
@@ -139,6 +160,15 @@ func mcpPathSpec(env Env) {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.Content[0].(*mcp.TextContent).Text).To(Equal("beta saw "))
 			Expect(betaLog.values("X-Api-Key")).To(BeEmpty())
+		})
+
+		It("replaces the agent header that the caller sends with the agent of the key", func(ctx SpecContext) {
+			s := connectAs(ctx, bearer{key: keyTools.Material, base: http.DefaultTransport, spoof: "globex/someone-else"})
+			res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "github_create_pull_request"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.IsError).To(BeFalse())
+			// The tool server answers with every agent header value it got: only the gateway's.
+			Expect(res.Content[0].(*mcp.TextContent).Text).To(Equal("create_pull_request reached by " + agentTools.String()))
 		})
 
 		It("refuses a tool the key has no grant for, and never contacts the target for it", func(ctx SpecContext) {
