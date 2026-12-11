@@ -290,7 +290,7 @@ var _ = Describe("agents in the admin API (rc.6)", func() {
 			}](raw).Error
 			Expect(got.Code).To(Equal("unavailable"), "a retry later succeeds")
 			Expect(got.Message).To(Equal("the provider is not served yet; try again in a few minutes"))
-			Expect(e.header.Get("Retry-After")).To(Equal("30"))
+			Expect(e.header.Load().Get("Retry-After")).To(Equal("30"))
 			Expect(e.chat.calls).To(BeEmpty())
 			var n int
 			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM provider_echo_checks WHERE org_id = $1`, e.org).Scan(&n)).To(Succeed())
