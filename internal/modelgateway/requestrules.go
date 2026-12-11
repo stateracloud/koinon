@@ -221,14 +221,19 @@ func contentRefusal(fields map[string]json.RawMessage, layout gateway.ContentLay
 				return refusedContentPart
 			}
 		case layout == gateway.ContentResponses && strings.EqualFold(k, "input"):
+			// The input is a string or a list of items. The rule refuses any other value itself: it
+			// does not count on the input rule.
+			if v = bytes.TrimSpace(v); len(v) > 0 && v[0] == '"' {
+				continue
+			}
 			var items []json.RawMessage
 			if !isList(v) || json.Unmarshal(v, &items) != nil {
-				continue // a string; another value is refused by the input rule
+				return refusedContentPart
 			}
 			for _, it := range items {
 				m, isObject := membersNamed(it, "type")
 				if !isObject {
-					continue // refused by the input rule
+					return refusedContentPart
 				}
 				typ, _ := exactString(m["type"], "type", true)
 				field := "content" // a message, typed or not
@@ -331,7 +336,7 @@ func chatPartRefusal(p json.RawMessage, typ string) string {
 		if !ok {
 			return refusedContentPart
 		}
-		return inlineFile(v)
+		return inlineFile(v, true) // chat completions documents file_data as base64
 	}
 	return refusedContentPart
 }
@@ -355,7 +360,7 @@ func responsesPartRefusal(p json.RawMessage, typ string) string {
 		}
 		return dataURL(*u)
 	case "input_file":
-		return inlineFile(p)
+		return inlineFile(p, false) // Responses documents no raw base64 for file_data
 	}
 	return refusedContentPart
 }
@@ -392,6 +397,18 @@ func messagesBlockRefusal(p json.RawMessage, typ string, depth int) string {
 	}
 	switch {
 	case *st == "base64":
+		// The Messages API documents the data of a base64 source as raw base64.
+		d, ok := oneMember(src, "data")
+		if !ok {
+			return refusedContentPart
+		}
+		var data string
+		if json.Unmarshal(d, &data) != nil {
+			return refusedContentPart
+		}
+		if !isBase64(data) {
+			return refusedInline
+		}
 		return ""
 	case *st == "url" || *st == "file":
 		return refusedInline
@@ -404,8 +421,9 @@ func messagesBlockRefusal(p json.RawMessage, typ string, depth int) string {
 }
 
 // inlineFile checks a file object: a provider file ID or a file URL, in any casing, is refused; the
-// data must be one string member file_data, spelt exactly.
-func inlineFile(v json.RawMessage) string {
+// data must be one string member file_data, spelt exactly, that is a base64 data: URL, or raw base64
+// when rawBase64 is set (only where the format documents it).
+func inlineFile(v json.RawMessage, rawBase64 bool) string {
 	m, isObject := membersNamed(v, "file_id", "file_url", "file_data")
 	if !isObject {
 		return refusedContentPart
@@ -419,11 +437,10 @@ func inlineFile(v json.RawMessage) string {
 	if !ok || d == nil || *d == "" {
 		return refusedContentPart
 	}
-	// A provider may fetch file data that is a URL: only a data: URL or base64 is inline.
-	if dataURL(*d) == "" || isBase64(*d) {
+	if rawBase64 && isBase64(*d) {
 		return ""
 	}
-	return refusedInline
+	return dataURL(*d)
 }
 
 // nullOnly checks the members named name of a field that would name content the provider holds or
@@ -488,12 +505,19 @@ func inlineURL(v json.RawMessage) string {
 	return dataURL(u)
 }
 
-// dataURL passes a data: URL, its scheme in any casing (RFC 3986), and refuses any other URL.
+// dataURL passes a data: URL of the base64 form (RFC 2397), data:[<media type>][;<parameter>];base64,
+// with a base64 payload. The scheme and the base64 token are matched in any casing. It refuses any
+// other URL, and a data: URL whose payload is not base64.
 func dataURL(u string) string {
-	if len(u) >= len("data:") && strings.EqualFold(u[:len("data:")], "data:") {
-		return ""
+	if len(u) < len("data:") || !strings.EqualFold(u[:len("data:")], "data:") {
+		return refusedInline
 	}
-	return refusedInline
+	meta, payload, ok := strings.Cut(u[len("data:"):], ",")
+	const token = ";base64"
+	if !ok || len(meta) < len(token) || !strings.EqualFold(meta[len(meta)-len(token):], token) || !isBase64(payload) {
+		return refusedInline
+	}
+	return ""
 }
 
 // oneMember returns the value of the one member named name of the object p, spelt exactly.

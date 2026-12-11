@@ -187,6 +187,34 @@ var _ = Describe("file and image content is accepted inline only", func() {
 				`{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}}]`)),
 	)
 
+	// Inline data is base64: a data: URL of the ;base64, form with a base64 payload. Raw base64 is
+	// accepted only where the format documents it: chat file_data and a Messages base64 source.
+	DescribeTable("refuses data that is not base64 with 403 and sends nothing upstream",
+		func(ctx SpecContext, path, body string) { refuses(ctx, path, body, refusedInline) },
+		Entry("chat: an image data URL that is not base64", "/v1/chat/completions",
+			chat(`[{"type":"image_url","image_url":{"url":"data:image/png,http://example.com/a.png"}}]`)),
+		Entry("chat: an image data URL that is not base64, given as a string", "/v1/chat/completions",
+			chat(`[{"type":"image_url","image_url":"data:image/png,http://example.com/a.png"}]`)),
+		Entry("chat: an image data URL whose payload is not base64", "/v1/chat/completions",
+			chat(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,http://example.com/a.png"}}]`)),
+		Entry("chat: an image data URL with no payload", "/v1/chat/completions",
+			chat(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,"}}]`)),
+		Entry("chat: an image given as raw base64", "/v1/chat/completions",
+			chat(`[{"type":"image_url","image_url":{"url":"iVBORw0KGgo="}}]`)),
+		Entry("chat: file data that is a data URL but not base64", "/v1/chat/completions",
+			chat(`[{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf,http://example.com/a.pdf"}}]`)),
+		Entry("responses: an image data URL that is not base64", "/v1/responses",
+			responsesMessage(`[{"type":"input_image","image_url":"data:image/png,http://example.com/a.png"}]`)),
+		Entry("responses: file data that is a data URL but not base64", "/v1/responses",
+			responsesMessage(`[{"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf,http://example.com/a.pdf"}]`)),
+		Entry("responses: file data whose payload is not base64", "/v1/responses",
+			responsesMessage(`[{"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,http://example.com/a.pdf"}]`)),
+		Entry("responses: file data given as raw base64", "/v1/responses",
+			responsesMessage(`[{"type":"input_file","filename":"a.pdf","file_data":"JVBERi0xLjQK"}]`)),
+		Entry("anthropic: a base64 image source whose data is not base64", "/v1/messages",
+			messages(`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"https://example.com/a.png"}}]`)),
+	)
+
 	// The keys that decide the rule are read exactly, as the provider reads them: one in another casing,
 	// or one given twice, is refused, not guessed at. So is a content part of a type the gateway does not
 	// know, which may carry content in a form it does not read.
@@ -237,6 +265,10 @@ var _ = Describe("file and image content is accepted inline only", func() {
 			chat(`[{"type":"file","file":{"file_data":`+q(png)+`,"File_ID":null}}]`)),
 		Entry("anthropic: a text source on an image", "/v1/messages",
 			messages(`[{"type":"image","source":{"type":"text","media_type":"text/plain","data":"x"}}]`)),
+		Entry("anthropic: base64 data that is not a string", "/v1/messages",
+			messages(`[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":{"url":"https://example.com/a.pdf"}}}]`)),
+		Entry("anthropic: the data key of a base64 source twice", "/v1/messages",
+			messages(`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo=","Data":"https://example.com/a.png"}}]`)),
 	)
 
 	DescribeTable("passes inline content and the content a client sends without files",
@@ -254,6 +286,8 @@ var _ = Describe("file and image content is accepted inline only", func() {
 				`{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0="}}]`)),
 		Entry("chat: a data URL with an upper-case scheme", "/v1/chat/completions",
 			chat(`[{"type":"image_url","image_url":{"url":"DATA:image/png;base64,iVBORw0KGgo="}}]`)),
+		Entry("chat: a data URL with a parameter and an upper-case encoding", "/v1/chat/completions",
+			chat(`[{"type":"image_url","image_url":{"url":"data:image/png;name=a.png;BASE64,iVBORw0KGgo="}}]`)),
 		Entry("chat: an assistant message with tool calls and no content", "/v1/chat/completions",
 			`{"model":"gpt-5","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":null,"tool_calls":[`+
 				`{"id":"c1","type":"function","function":{"name":"look","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"ok"},`+
@@ -264,7 +298,7 @@ var _ = Describe("file and image content is accepted inline only", func() {
 		Entry("responses: instructions as a string, null file IDs and URLs, and base64 file data", "/v1/responses",
 			`{"model":"gpt-6-astra","instructions":"be brief","input":[{"role":"user","content":[`+
 				`{"type":"input_image","image_url":`+q(png)+`,"file_id":null},`+
-				`{"type":"input_file","filename":"a.pdf","file_data":"JVBERi0xLjQK\nJSVFT0Y=","file_id":null,"file_url":null}]}]}`),
+				`{"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0xLjQK\nJSVFT0Y=","file_id":null,"file_url":null}]}]}`),
 		Entry("responses: text, an inline image and an inline file", "/v1/responses",
 			responsesMessage(`[{"type":"input_text","text":"see"},{"type":"input_image","image_url":`+q(png)+`,"detail":"auto"},`+
 				`{"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0="}]`)),
@@ -298,4 +332,23 @@ var _ = Describe("file and image content is accepted inline only", func() {
 				`{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":[{"type":"text","text":"ok"},`+
 				`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}]}`),
 	)
+
+	// The content rule does not count on the input rule: a rendering may have the content rule
+	// alone.
+	DescribeTable("the content rule alone refuses a Responses input it cannot read",
+		func(input string) {
+			r := gateway.Rendering{Content: gateway.ContentResponses}
+			Expect(modelgateway.RequestRuleRefusal(responses(input), r)).To(Equal(refusedPart))
+		},
+		Entry("an object", `{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}`),
+		Entry("a number", `1`),
+		Entry("null", `null`),
+		Entry("an item that is not an object", `["hi"]`),
+	)
+
+	It("the content rule alone passes a Responses input that is a string or a list of items", func() {
+		r := gateway.Rendering{Content: gateway.ContentResponses}
+		Expect(modelgateway.RequestRuleRefusal(responses(`"hi"`), r)).To(BeEmpty())
+		Expect(modelgateway.RequestRuleRefusal(responsesMessage(`[{"type":"input_text","text":"hi"}]`), r)).To(BeEmpty())
+	})
 })
