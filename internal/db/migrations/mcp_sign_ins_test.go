@@ -305,28 +305,13 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			Expect(n).To(Equal(2))
 		})
 
-		// The function lists pg_temp last in its search_path, as 00019 does.
-		It("writes its audit event to the real table while the session has a temp table of the same name", func(ctx SpecContext) {
-			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
-			signIn := sealedFor(ctx, flow)
-			var inTemp int
-			Expect(as(ctx, gateway, func(c *pgxpool.Conn) error {
-				defer func() { _, _ = c.Exec(context.Background(), `DROP TABLE IF EXISTS pg_temp.mcp_sign_in_pending_audits`) }()
-				if _, err := c.Exec(ctx, `CREATE TEMP TABLE mcp_sign_in_pending_audits (org_id uuid, id uuid DEFAULT uuidv7(),
-					flow_id uuid, target_kind text, target_id uuid, action text, actor_id uuid, before jsonb, after jsonb)`); err != nil {
-					return err
-				}
-				var id pgtype.UUID
-				if err := c.QueryRow(ctx, storeSQL, signIn, flow.id, flow.org, flow.server, flow.issuer, flow.resource,
-					v2(liveKey, "a"), nil).Scan(&id); err != nil {
-					return err
-				}
-				return c.QueryRow(ctx, `SELECT count(*) FROM pg_temp.mcp_sign_in_pending_audits`).Scan(&inTemp)
-			})).To(Succeed())
-			Expect(inTemp).To(BeZero(), "the temp table stays empty")
-			var n int
-			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM public.mcp_sign_in_pending_audits WHERE flow_id = $1`, flow.id).Scan(&n)).To(Succeed())
-			Expect(n).To(Equal(1), "the event lands in the real table")
+		It("lists pg_temp last in the search_path of each function, as 00019 does", func(ctx SpecContext) {
+			for _, fn := range []string{
+				"mcp_sign_in_store(uuid, uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[])",
+				"mcp_oauth_client_store_dcr(uuid, uuid, uuid, text, text, text, jsonb, timestamptz, jsonb, text)",
+			} {
+				Expect(searchPathOf(ctx, fn)).To(Equal("search_path=pg_catalog, public, pg_temp"), fn)
+			}
 		})
 
 		// koinon-api deletes the flow when it gets no answer from the gateway (issue #1799). The delete and the store
@@ -787,3 +772,11 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			To(MatchError(ContainSubstring("mcp_sign_ins_org_owner")))
 	})
 })
+
+// searchPathOf returns the search_path setting that the function fn (a regprocedure signature) runs with, or "".
+func searchPathOf(ctx context.Context, fn string) string {
+	var got string
+	Expect(db.QueryRowContext(ctx, `SELECT coalesce((SELECT c FROM unnest(proconfig) c WHERE c LIKE 'search_path=%'), '')
+		FROM pg_proc WHERE oid = $1::regprocedure`, fn).Scan(&got)).To(Succeed())
+	return got
+}
