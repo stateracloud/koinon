@@ -21,6 +21,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/auth/': { target: api },
+      // The callback of an MCP sign-in (internal/mcpsignin).
+      '/oauth/': { target: api },
       '/healthz': { target: api },
       // Connect RPCs: /koinon.<pkg>.v1alpha1.<Service>/<Method>
       '^/koinon\\.': { target: api },

@@ -14,6 +14,7 @@ import {
   Health,
   McpServerService,
   ServerSchema,
+  SignInSchema,
   Tier,
   ToolSchema,
   type AcknowledgeToolReviewRequest,
@@ -21,6 +22,7 @@ import {
   type DeleteServerRequest,
   type ReviewAllToolsRequest,
   type Server,
+  type SignIn,
   type Tool,
   type SetAgentServersRequest,
   type SetServerClassRequest,
@@ -106,7 +108,7 @@ const tools = [
   create(ToolSchema, { serverId: 's-sec', name: 'read', description: 'Read a page', tier: Tier.ASK, present: true }),
 ]
 
-function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[] } = {}) {
+function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[] } = {}) {
   const calls = {
     tiers: [] as SetToolTierRequest[],
     twos: [] as SetToolTwoApproversRequest[],
@@ -217,6 +219,7 @@ function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; fa
         return { tools: out, removed }
       },
       getAgentServers: () => ({ servers: opts.allowed ?? [] }),
+      listSignIns: () => ({ signIns: opts.signIns ?? [] }),
       setAgentServers: (req) => {
         calls.allowSets.push(req)
         return { servers: req.servers }
@@ -239,6 +242,18 @@ async function serverPage(name = 'docs') {
 }
 
 describe('Servers page', () => {
+  it('shows the result of an MCP sign-in that the callback sent back', async () => {
+    setup({ path: '/mcp-servers?mcp_sign_in=issuer_mismatch' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('it did not come from the authorization server that the sign-in started at')
+    cleanup()
+    setup({ path: '/mcp-servers?mcp_sign_in=signed_in' })
+    expect(await screen.findByText(/The sign-in is stored/)).toBeInTheDocument()
+    cleanup()
+    setup({ path: '/mcp-servers?mcp_sign_in=<script>' })
+    await screen.findByRole('table', { name: 'MCP servers' })
+    expect(screen.queryByText(/sign-in/)).not.toBeInTheDocument()
+  })
+
   it('lists servers in a table with state, tools waiting, source and the outward switch', async () => {
     setup({ path: '/mcp-servers' })
     const table = await screen.findByRole('table', { name: 'MCP servers' })
@@ -746,6 +761,22 @@ describe('Agent MCP allowlist', () => {
     expect(within(list).getByRole('checkbox', { name: 'Limit to some tools' })).toBeChecked()
     expect(within(list).getByRole('checkbox', { name: /search/ })).toBeChecked()
     expect(within(list).getByRole('checkbox', { name: /publish/ })).not.toBeChecked()
+  })
+
+  it('says whose account the agents use for a server with a sign-in, and that runs park without a refresh token', async () => {
+    setup({
+      path: '/agents/a-1?tab=access',
+      signIns: [
+        create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: false }),
+        create(SignInSchema, { id: 'si-2', serverId: 's-issues', issuerHost: 'id.example.org', signerName: 'Bo', signedInAt: checked, status: 'revoked', renewable: true }),
+      ],
+    })
+    const list = await screen.findByRole('list', { name: 'MCP servers of this agent' })
+    const docsSignIn = await within(list).findByRole('group', { name: 'Sign-in of docs' })
+    expect(docsSignIn).toHaveTextContent('Agents in this org call docs with the account that Ada signed in with at auth.example.com.')
+    expect(docsSignIn).toHaveTextContent('Use a dedicated service account at auth.example.com')
+    expect(within(docsSignIn).getByRole('note')).toHaveTextContent('Runs park when the access token expires')
+    expect(within(list).queryByRole('group', { name: 'Sign-in of issues' })).not.toBeInTheDocument()
   })
 
   it('is not shown to members', async () => {

@@ -107,7 +107,7 @@ var _ = Describe("koinon-gateway's sign-in listener (issue #1798)", func() {
 		Eventually(func() int { c, _ := post(addr, ""); return c }, racescale.D(10*time.Second), 50*time.Millisecond).
 			Should(Equal(http.StatusUnauthorized))
 		code, _ := post(addr, signInKey)
-		Expect(code).To(Equal(http.StatusNotImplemented), "the key passed the check; the call comes in a later slice")
+		Expect(code).To(Equal(http.StatusNotImplemented), "the key passed the check; a pod without a database login and keys has no backend for the call")
 		code, _ = post(mcp, signInKey)
 		Expect(code).To(Equal(http.StatusNotFound), "the main listener does not serve the sign-in calls")
 		stop()

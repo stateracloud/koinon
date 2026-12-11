@@ -1,0 +1,969 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpsignin_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/auth"
+	"github.com/stateracloud/koinon/internal/catalog"
+	"github.com/stateracloud/koinon/internal/db/migrations"
+	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/signinroute"
+	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/secretstore"
+	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
+	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
+)
+
+// The values that only the authorization server and the gateway may hold. koinon-api must never see one.
+const (
+	accessToken  = "koinon_test_not-a-real-access-token"
+	refreshToken = "koinon_test_not-a-real-refresh-token"
+	dcrSecret    = "koinon_test_not-a-real-dcr-client-secret"
+	dcrRAT       = "koinon_test_not-a-real-registration-access-token"
+	authCode     = "koinon_test_not-a-real-authorization-code"
+	publicURL    = "https://koinon.example.test"
+)
+
+// fakeAS is an authorization server: its metadata, a token endpoint that checks the code and the PKCE verifier,
+// a DCR endpoint and a revocation endpoint. It records what it was sent.
+type fakeAS struct {
+	h         *host
+	issuer    string
+	mu        sync.Mutex
+	meta      map[string]any
+	challenge string
+	tokens    []url.Values
+	tokenAuth []string
+	registers []map[string]any
+	revoked   []string
+	// tokenDelay holds each answer of the token endpoint and the registration endpoint, onToken and onRegister run
+	// when a token or registration request comes in, noTokenType leaves token_type out of the answer, and
+	// registerMethod is the method that a registration answer names.
+	tokenDelay     time.Duration
+	onToken        func()
+	onRegister     func()
+	noTokenType    bool
+	registerMethod string
+}
+
+func newFakeAS() *fakeAS {
+	a := &fakeAS{h: newHost()}
+	a.issuer = a.h.url("")
+	a.meta = map[string]any{
+		"issuer":                                         a.issuer,
+		"authorization_endpoint":                         a.issuer + "/authorize",
+		"token_endpoint":                                 a.issuer + "/token",
+		"revocation_endpoint":                            a.issuer + "/revoke",
+		"response_types_supported":                       []string{"code"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_basic"},
+		"client_id_metadata_document_supported":          true,
+		"scopes_supported":                               []string{"files:read", "offline_access"},
+		"authorization_response_iss_parameter_supported": true,
+	}
+	a.h.mu.Lock()
+	defer a.h.mu.Unlock()
+	a.h.routes["/.well-known/oauth-authorization-server"] = func(w http.ResponseWriter, _ *http.Request) {
+		a.mu.Lock()
+		b, _ := json.Marshal(a.meta)
+		a.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(b)
+	}
+	a.h.routes["/token"] = a.token
+	a.h.routes["/register"] = a.register
+	a.h.routes["/revoke"] = func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		a.mu.Lock()
+		a.revoked = append(a.revoked, r.PostForm.Get("token"))
+		a.mu.Unlock()
+	}
+	return a
+}
+
+func (a *fakeAS) set(k string, v any) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if v == nil {
+		delete(a.meta, k)
+		return
+	}
+	a.meta[k] = v
+}
+
+func (a *fakeAS) token(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	a.mu.Lock()
+	a.tokens = append(a.tokens, r.PostForm)
+	a.tokenAuth = append(a.tokenAuth, r.Header.Get("Authorization"))
+	challenge, delay, hook, noType := a.challenge, a.tokenDelay, a.onToken, a.noTokenType
+	a.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	time.Sleep(delay)
+	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+	w.Header().Set("Content-Type", "application/json")
+	if r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("code") != authCode ||
+		base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":"invalid_grant","error_description":"koinon_test_not-a-real-token in an error"}`)
+		return
+	}
+	answer := map[string]any{
+		"access_token": accessToken, "refresh_token": refreshToken, "token_type": "Bearer", "expires_in": 3600,
+		"scope": "files:read offline_access",
+	}
+	if noType {
+		delete(answer, "token_type")
+	}
+	_ = json.NewEncoder(w).Encode(answer)
+}
+
+func (a *fakeAS) register(w http.ResponseWriter, r *http.Request) {
+	var in map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	a.mu.Lock()
+	a.registers = append(a.registers, in)
+	method, delay, hook := a.registerMethod, a.tokenDelay, a.onRegister
+	a.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	time.Sleep(delay)
+	if method == "" {
+		method = "client_secret_basic"
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"client_id": "koinon-dcr-client", "client_secret": dcrSecret, "client_secret_expires_at": 0,
+		"registration_access_token": dcrRAT, "registration_client_uri": a.issuer + "/register/koinon-dcr-client",
+		"token_endpoint_auth_method": method, "redirect_uris": in["redirect_uris"],
+	})
+}
+
+func (a *fakeAS) tokenRequests() []url.Values {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]url.Values(nil), a.tokens...)
+}
+
+// principals authenticates a browser request by the test header X-Test-User.
+type principals map[string]*auth.Principal
+
+func (p principals) AuthenticateRequest(r *http.Request) (*auth.Principal, error) {
+	if pr, ok := p[r.Header.Get("X-Test-User")]; ok {
+		return pr, nil
+	}
+	return nil, errors.New("no session")
+}
+
+// recorder keeps every byte that koinon-api received from the gateway.
+type recorder struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	r.mu.Lock()
+	r.buf.Write(b)
+	r.mu.Unlock()
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	return resp, nil
+}
+
+// lostAnswer is koinon-api's call to the gateway when koinon-api gets no answer. With hit, koinon-api stops waiting
+// (a timeout) when hit closes, once the request reached the AS, and returns at once: the gateway goes on without
+// it. Without hit, the gateway finishes the call and its answer is lost on the way back.
+type lostAnswer struct {
+	mcpsignin.GatewayCalls
+	hit chan struct{}
+}
+
+// lose runs call and loses its answer.
+func lose[T any](ctx context.Context, hit chan struct{}, call func(ctx context.Context) (T, error)) (T, error) {
+	var zero T
+	if hit == nil {
+		if _, err := call(ctx); err != nil {
+			return zero, err
+		}
+		return zero, &signinroute.CallError{Err: errors.New("koinon_test: the answer was lost")}
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-hit:
+			cancel()
+		case <-cctx.Done():
+		}
+	}()
+	if _, err := call(cctx); err != nil {
+		return zero, err
+	}
+	return zero, errors.New("koinon_test: the answer was not cut")
+}
+
+func (l lostAnswer) Redeem(ctx context.Context, in signinroute.RedeemRequest) (signinroute.RedeemResponse, error) {
+	return lose(ctx, l.hit, func(ctx context.Context) (signinroute.RedeemResponse, error) { return l.GatewayCalls.Redeem(ctx, in) })
+}
+
+func (l lostAnswer) Register(ctx context.Context, in signinroute.RegisterRequest) (signinroute.RegisterResponse, error) {
+	return lose(ctx, l.hit, func(ctx context.Context) (signinroute.RegisterResponse, error) {
+		return l.GatewayCalls.Register(ctx, in)
+	})
+}
+
+// beforeRedeem runs hook once, before the first redemption goes to the gateway. A redemption that hook makes goes
+// to the gateway at once.
+type beforeRedeem struct {
+	mcpsignin.GatewayCalls
+	ran  *atomic.Bool
+	hook func()
+}
+
+func (b beforeRedeem) Redeem(ctx context.Context, in signinroute.RedeemRequest) (signinroute.RedeemResponse, error) {
+	if b.ran.CompareAndSwap(false, true) {
+		b.hook()
+	}
+	return b.GatewayCalls.Redeem(ctx, in)
+}
+
+// otherOrg sends each redemption under another org than the flow's.
+type otherOrg struct {
+	mcpsignin.GatewayCalls
+}
+
+func (o otherOrg) Redeem(ctx context.Context, in signinroute.RedeemRequest) (signinroute.RedeemResponse, error) {
+	in.OrgID = "018f0000-0000-7000-8000-0000000000ee"
+	return o.GatewayCalls.Redeem(ctx, in)
+}
+
+func (r *recorder) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.String()
+}
+
+// The sign-in flow (ADR 0096 A6, A7; issue #1799, slice 3b of #237). koinon-api starts the sign-in, keeps the
+// pending flow and checks the callback; the gateway redeems the code and registers a client, and seals what it
+// gets to its own key. Each side runs as the login of its database role, as the chart makes them, and koinon-api
+// reaches the gateway only over the sign-in listener.
+var _ = Describe("the MCP sign-in flow", Ordered, func() {
+	var (
+		owner, app, gw *pgxpool.Pool
+		gk             *secretstore.RecipientKey
+		kek            *secretstore.Keyring
+	)
+	BeforeAll(func(ctx SpecContext) {
+		dsn := pgtest.Run(ctx, pgtest.Durable())
+		var err error
+		owner, err = pgxpool.New(ctx, dsn)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(owner.Close)
+		for _, stmt := range []string{
+			`DO $$ BEGIN CREATE ROLE koinon_app NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+			`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO koinon_app`,
+			`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO koinon_app`,
+			`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO koinon_app`,
+			`GRANT USAGE ON SCHEMA public TO koinon_app`,
+		} {
+			_, err := owner.Exec(ctx, stmt)
+			Expect(err).NotTo(HaveOccurred(), stmt)
+		}
+		pgtest.Migrate(ctx, dsn)
+		db := stdlib.OpenDBFromPool(owner)
+		DeferCleanup(db.Close)
+		Expect(pgtest.EnsureRole(ctx, db, migrations.GatewayRole)).To(Succeed())
+		ok, err := migrations.GrantGateway(ctx, db)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		_, err = migrations.GrantGatewayKeyRoles(ctx, db)
+		Expect(err).NotTo(HaveOccurred())
+
+		n := time.Now().UnixNano()
+		login := func(group string) *pgxpool.Pool {
+			role := fmt.Sprintf("flow_%s_%d", group, n)
+			_, err := owner.Exec(ctx, `CREATE ROLE `+role+` NOLOGIN IN ROLE `+group)
+			Expect(err).NotTo(HaveOccurred())
+			cfg, err := pgxpool.ParseConfig(dsn)
+			Expect(err).NotTo(HaveOccurred())
+			cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+				_, err := c.Exec(ctx, `SET ROLE `+role)
+				return err
+			}
+			p, err := pgxpool.NewWithConfig(ctx, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(p.Close)
+			return p
+		}
+		app, gw = login("koinon_app"), login(migrations.GatewayRole)
+
+		gk, err = secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gatewaykeys.Insert(ctx, owner, gk.Public())).To(Succeed())
+		_, err = gatewaykeys.Move(ctx, owner, gk.ID(), gatewaykeys.Pending, gatewaykeys.Active)
+		Expect(err).NotTo(HaveOccurred())
+		kek = secretstoretest.Keyring()
+	}, NodeTimeout(5*time.Minute))
+
+	var (
+		org, admin, otherAdmin pgtype.UUID
+		serverID               string
+		mcp                    *host
+		as                     *fakeAS
+		serverURL              string
+		flows                  *mcpsignin.Flows
+		fromGateway            *recorder
+		flowCfg                mcpsignin.FlowConfig
+		served                 *sync.WaitGroup
+		apiLogs, gwLogs        *bytes.Buffer
+		people                 principals
+	)
+	BeforeEach(func(ctx SpecContext) {
+		org, admin, _ = pgtest.NewOrg(ctx, owner)
+		_, otherAdmin, _ = pgtest.NewOrg(ctx, owner)
+		_, err := owner.Exec(ctx, `INSERT INTO org_memberships (org_id, user_id, source, role) VALUES ($1, $2, 'manual', 'admin')`, org, otherAdmin)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = owner.Exec(ctx, `UPDATE users SET display_name = 'Ada Admin' WHERE id = $1`, admin)
+		Expect(err).NotTo(HaveOccurred())
+		people = principals{
+			"admin": {UserID: admin, Memberships: []auth.Membership{{OrgID: org, Role: store.OrgRoleOwner}}},
+			"other": {UserID: otherAdmin, Memberships: []auth.Membership{{OrgID: org, Role: store.OrgRoleAdmin}}},
+		}
+
+		mcp, as = newHost(), newFakeAS()
+		serverURL = mcp.url("/mcp")
+		mcp.mu.Lock()
+		mcp.routes["/mcp"] = func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+mcp.url("/prm")+`", scope="files:read"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		mcp.mu.Unlock()
+		mcp.serveJSON("/prm", map[string]any{"resource": serverURL, "authorization_servers": []string{as.issuer}})
+		var id pgtype.UUID
+		Expect(owner.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', $2) RETURNING id`, org, serverURL).
+			Scan(&id)).To(Succeed())
+		serverID = id.String()
+
+		roots := x509.NewCertPool()
+		roots.AddCert(mcp.srv.Certificate())
+		roots.AddCert(as.h.srv.Certificate())
+		tlsConfig := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+		policy := catalog.URLPolicy{AllowedHosts: []string{mcp.hostport(), as.h.hostport()}}
+
+		// The gateway: its backend behind the sign-in listener, with the sign-in key.
+		gwLogs, apiLogs = &bytes.Buffer{}, &bytes.Buffer{}
+		DeferCleanup(func() {
+			if CurrentSpecReport().Failed() {
+				GinkgoWriter.Printf("koinon-api log:\n%s\nkoinon-gateway log:\n%s\n", apiLogs, gwLogs)
+			}
+		})
+		backend, err := mcpsignin.NewGateway(mcpsignin.GatewayConfig{
+			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, Policy: policy, TLS: tlsConfig,
+			Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		dir := GinkgoT().TempDir()
+		const key = "koinon_test_not-a-real-signin-key-00000000"
+		keyFile, hashFile := filepath.Join(dir, "token"), filepath.Join(dir, "token.sha256")
+		Expect(os.WriteFile(keyFile, []byte(key), 0o600)).To(Succeed())
+		Expect(os.WriteFile(hashFile, []byte(gateway.HashKey(key)), 0o600)).To(Succeed())
+		h, err := signinroute.NewHandler(signinroute.HandlerConfig{
+			KeyHash: func() (string, error) { return signinroute.ReadKeyHash(hashFile) }, Backend: backend,
+			Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		served = &sync.WaitGroup{}
+		listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			served.Add(1)
+			defer served.Done()
+			h.ServeHTTP(w, r)
+		}))
+		DeferCleanup(listener.Close)
+		fromGateway = &recorder{}
+		client, err := signinroute.NewClient(signinroute.ClientConfig{URL: listener.URL, KeyFile: keyFile, HTTP: &http.Client{Transport: fromGateway}})
+		Expect(err).NotTo(HaveOccurred())
+
+		// koinon-api.
+		flowCfg = mcpsignin.FlowConfig{
+			DB: app, KEK: kek, Policy: policy, TLS: tlsConfig, Gateway: client, PublicURL: publicURL, Auth: people,
+			Recipient: fixedKey{pub: gk.Public()}, Enabled: true, Log: slog.New(slog.NewTextHandler(apiLogs, nil)),
+		}
+		flows = mcpsignin.NewFlows(flowCfg)
+	})
+
+	start := func(ctx context.Context) (url.Values, error) {
+		GinkgoHelper()
+		s, err := flows.Start(ctx, org, admin, serverID)
+		if err != nil {
+			return nil, err
+		}
+		u, err := url.Parse(s.AuthorizationURL)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(u.Scheme + "://" + u.Host + u.Path).To(Equal(as.issuer + "/authorize"))
+		as.mu.Lock()
+		as.challenge = u.Query().Get("code_challenge")
+		as.mu.Unlock()
+		return u.Query(), nil
+	}
+	// serve sends the browser of user back to koinon-api with q, and returns the result in the redirect and what
+	// the browser got. callback does the same and keeps what the browser got in lastBody.
+	serve := func(user string, q url.Values) (string, string) {
+		GinkgoHelper()
+		req := httptest.NewRequest(http.MethodGet, mcpsignin.CallbackPath+"?"+q.Encode(), nil)
+		if user != "" {
+			req.Header.Set("X-Test-User", user)
+		}
+		rec := httptest.NewRecorder()
+		flows.Callback(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusSeeOther))
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loc.Path).To(Equal("/mcp-servers"))
+		return loc.Query().Get("mcp_sign_in"), rec.Body.String() + fmt.Sprint(rec.Header())
+	}
+	var lastBody string
+	callback := func(user string, q url.Values) string {
+		GinkgoHelper()
+		res, body := serve(user, q)
+		lastBody = body
+		return res
+	}
+	answer := func(auth url.Values) url.Values {
+		return url.Values{"code": {authCode}, "state": {auth.Get("state")}, "iss": {as.issuer}}
+	}
+	count := func(ctx context.Context, q string, args ...any) int {
+		GinkgoHelper()
+		var n int
+		Expect(owner.QueryRow(ctx, q, args...).Scan(&n)).To(Succeed())
+		return n
+	}
+
+	It("signs in: koinon-api checks the callback, the gateway redeems the code and seals the tokens to its key", func(ctx SpecContext) {
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.Get("response_type")).To(Equal("code"))
+		Expect(q.Get("client_id")).To(Equal(publicURL+mcpsignin.CIMDPath), "the AS takes a client ID metadata document")
+		Expect(q.Get("redirect_uri")).To(Equal(publicURL + mcpsignin.CallbackPath))
+		Expect(q.Get("code_challenge_method")).To(Equal("S256"))
+		Expect(q.Get("resource")).To(Equal(serverURL), "RFC 8707 on the authorization request")
+		Expect(q.Get("scope")).To(Equal("files:read offline_access"), "the scope of the 401, and offline_access for unattended runs")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1 AND iss_required`, org)).To(Equal(1))
+
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"))
+
+		reqs := as.tokenRequests()
+		Expect(reqs).To(HaveLen(1))
+		Expect(reqs[0].Get("resource")).To(Equal(serverURL), "RFC 8707 on the token request")
+		Expect(reqs[0].Get("redirect_uri")).To(Equal(publicURL + mcpsignin.CallbackPath))
+		Expect(reqs[0].Get("client_id")).To(Equal(publicURL + mcpsignin.CIMDPath))
+		Expect(reqs[0].Has("client_secret")).To(BeFalse(), "a public client")
+
+		var (
+			id             pgtype.UUID
+			status         string
+			signer         pgtype.UUID
+			scopes         []string
+			access, refrsh []byte
+		)
+		Expect(owner.QueryRow(ctx, `SELECT id, status, signed_in_by, scopes, access_token, refresh_token FROM mcp_sign_ins
+			WHERE org_id = $1 AND mcp_server_id = $2`, org, serverID).Scan(&id, &status, &signer, &scopes, &access, &refrsh)).To(Succeed())
+		Expect(status).To(Equal("active"))
+		Expect(signer).To(Equal(admin))
+		Expect(scopes).To(Equal([]string{"files:read", "offline_access"}))
+		for raw, binding := range map[*[]byte]secretstore.Binding{
+			&access: mcpsignin.AccessTokenBinding(org.String(), id.String()),
+			&refrsh: mcpsignin.RefreshTokenBinding(org.String(), id.String()),
+		} {
+			var env secretstore.EnvelopeV2
+			Expect(json.Unmarshal(*raw, &env)).To(Succeed())
+			plain, err := gk.Open(binding, env)
+			Expect(err).NotTo(HaveOccurred(), "sealed to the gateway key, bound to its own row and column")
+			Expect(string(plain)).To(Or(Equal(accessToken), Equal(refreshToken)))
+		}
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero(), "the flow is spent")
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.create' AND target_id = $2`, org, id.String())).
+			To(Equal(1))
+
+		By("a sign-in again replaces the row and is audited as such")
+		q, err = start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.replace' AND target_id = $2`, org, id.String())).
+			To(Equal(1))
+
+		By("the server list names who signed in, at which issuer, and that a refresh token is held")
+		list, err := flows.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].ServerID).To(Equal(serverID))
+		Expect(list[0].SignerName).To(Equal("Ada Admin"))
+		Expect(list[0].Issuer).To(Equal(as.issuer))
+		Expect(list[0].HasRefreshToken).To(BeTrue())
+	})
+
+	// The Verify of #1799: koinon-api never holds a token. Every path by which a value reaches koinon-api is read:
+	// the answers of the gateway, the rows its database role can read, its log, and what it sends to the browser.
+	It("never lets a token, a client secret or a registration access token reach koinon-api", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("registration_endpoint", as.issuer+"/register")
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.Get("client_id")).To(Equal("koinon-dcr-client"), "the gateway registered a client by DCR")
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"))
+		Expect(as.tokenAuth).To(ContainElement(HavePrefix("Basic ")), "the DCR client's secret opens in the gateway only")
+
+		seen := []string{fromGateway.String(), apiLogs.String(), lastBody}
+		for _, table := range []string{"mcp_sign_ins", "mcp_sign_in_flows", "mcp_oauth_clients"} {
+			rows, err := app.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
+				WHERE table_name = $1 AND privilege_type = 'SELECT' AND grantee = 'koinon_app'`, table)
+			Expect(err).NotTo(HaveOccurred())
+			cols, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cols).NotTo(BeEmpty(), table)
+			var all []string
+			for _, c := range cols {
+				all = append(all, fmt.Sprintf("coalesce(%s::text, '')", pgx.Identifier{c}.Sanitize()))
+			}
+			rows, err = app.Query(ctx, `SELECT `+strings.Join(all, ` || ' ' || `)+` FROM `+table)
+			Expect(err).NotTo(HaveOccurred(), table)
+			texts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			Expect(err).NotTo(HaveOccurred())
+			seen = append(seen, texts...)
+		}
+		rows, err := app.Query(ctx, `SELECT to_jsonb(a)::text FROM audit_events a WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		events, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(events).To(ContainElement(ContainSubstring("mcp_oauth_client.register")))
+		Expect(events).To(ContainElement(ContainSubstring("mcp_sign_in.create")))
+		seen = append(seen, events...)
+		for _, col := range []string{
+			"mcp_sign_ins.access_token", "mcp_sign_ins.refresh_token", "mcp_oauth_clients.client_secret",
+			"mcp_oauth_clients.registration_access_token",
+		} {
+			t, c, _ := strings.Cut(col, ".")
+			_, err := app.Exec(ctx, `SELECT `+c+` FROM `+t)
+			Expect(err).To(MatchError(ContainSubstring("permission denied")), col)
+		}
+		for _, secret := range []string{accessToken, refreshToken, dcrSecret, dcrRAT} {
+			for _, s := range seen {
+				Expect(s).NotTo(ContainSubstring(secret))
+			}
+		}
+		Expect(gwLogs.String()).NotTo(ContainSubstring("koinon_test_not-a-real"), "the gateway logs no token either")
+	})
+
+	It("refuses a wrong state: an unknown one, and one that another person started", func(ctx SpecContext) {
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		bad := answer(q)
+		bad.Set("state", org.String()+".koinon-test-not-the-state-0000000000")
+		Expect(callback("admin", bad)).To(Equal("expired"))
+		Expect(callback("other", answer(q))).To(Equal("expired"), "the state is bound to the session of the person who started")
+		Expect(callback("", answer(q))).To(Equal("signin"))
+		Expect(as.tokenRequests()).To(BeEmpty(), "no code reached a token endpoint")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(Equal(1), "the person's flow stays")
+
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"), "the person who started still signs in")
+	})
+
+	It("refuses an iss that is not the recorded issuer, and a missing iss when the AS sends one (RFC 9207)", func(ctx SpecContext) {
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		mixed := answer(q)
+		mixed.Set("iss", "https://attacker.example.test")
+		Expect(callback("admin", mixed)).To(Equal("issuer_mismatch"))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero(), "the flow is spent")
+
+		q, err = start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		missing := answer(q)
+		missing.Del("iss")
+		Expect(callback("admin", missing)).To(Equal("issuer_mismatch"))
+		Expect(as.tokenRequests()).To(BeEmpty(), "the code went to no token endpoint")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+
+		By("an AS that does not say it sends iss may leave it out")
+		as.set("authorization_response_iss_parameter_supported", nil)
+		q, err = start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		missing = answer(q)
+		missing.Del("iss")
+		Expect(callback("admin", missing)).To(Equal("signed_in"))
+	})
+
+	DescribeTable("refuses an authorization URL that is not https (A7), and keeps no flow",
+		func(ctx SpecContext, endpoint string) {
+			as.set("authorization_endpoint", endpoint)
+			_, err := start(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero())
+		},
+		Entry("javascript:", "javascript:alert(document.cookie)"),
+		Entry("data:", "data:text/html,<script>alert(1)</script>"),
+		Entry("file:", "file:///etc/passwd"),
+		Entry("http:", "http://as.example.test/authorize"),
+	)
+
+	It("does not store a sign-in that was revoked meanwhile, and revokes the new tokens at the AS", func(ctx SpecContext) {
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"))
+		_, err = app.Exec(ctx, `UPDATE mcp_sign_ins SET status = 'revoked' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+
+		q, err = start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("revoked"))
+		as.mu.Lock()
+		revoked := append([]string(nil), as.revoked...)
+		as.mu.Unlock()
+		Expect(revoked).To(ConsistOf(refreshToken, accessToken))
+	})
+
+	It("redeems a code once when the same callback comes in many times at once", func(ctx SpecContext) {
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		as.mu.Lock()
+		as.tokenDelay = 200 * time.Millisecond
+		as.mu.Unlock()
+		const n = 6
+		results := make(chan string, n)
+		var wg sync.WaitGroup
+		for range n {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				res, _ := serve("admin", answer(q))
+				results <- res
+			})
+		}
+		wg.Wait()
+		close(results)
+		var got []string
+		for r := range results {
+			got = append(got, r)
+		}
+		Expect(got).To(ContainElement("signed_in"))
+		Expect(got).To(HaveEach(Or(Equal("signed_in"), Equal("expired"))))
+		Expect(as.tokenRequests()).To(HaveLen(1), "one claim of the flow, so one token request")
+		as.mu.Lock()
+		Expect(as.revoked).To(BeEmpty(), "no second pair of tokens to revoke")
+		as.mu.Unlock()
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action LIKE 'mcp_sign_in.%'`, org)).To(Equal(1))
+	})
+
+	// The gateway stores and koinon-api audits. Whatever koinon-api gets back, each stored sign-in and each stored
+	// DCR client has one audit event, by the person who started the flow (issue #1799).
+	signInEvents := func(ctx context.Context) int {
+		GinkgoHelper()
+		return count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action LIKE 'mcp_sign_in.%'`, org)
+	}
+	cut := func() chan struct{} {
+		hit := make(chan struct{})
+		var once sync.Once
+		as.mu.Lock()
+		as.onToken = func() { once.Do(func() { close(hit) }) }
+		as.onRegister = as.onToken
+		as.tokenDelay = 300 * time.Millisecond
+		as.mu.Unlock()
+		return hit
+	}
+
+	It("audits a sign-in that the gateway stored when its answer is lost", func(ctx SpecContext) {
+		cfg := flowCfg
+		cfg.Gateway = lostAnswer{GatewayCalls: flowCfg.Gateway}
+		flows = mcpsignin.NewFlows(cfg)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"), "the sign-in is stored although the answer was lost")
+		var id pgtype.UUID
+		Expect(owner.QueryRow(ctx, `SELECT id FROM mcp_sign_ins WHERE org_id = $1 AND status = 'active'`, org).Scan(&id)).To(Succeed())
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.create' AND target_id = $2
+			AND actor_kind = 'user' AND actor_id = $3`, org, id.String(), admin.String())).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	It("keeps no sign-in without its audit event when koinon-api stops waiting while the gateway redeems the code", func(ctx SpecContext) {
+		cfg := flowCfg
+		cfg.Gateway = lostAnswer{GatewayCalls: flowCfg.Gateway, hit: cut()}
+		flows = mcpsignin.NewFlows(cfg)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("failed"), "koinon-api got no answer, and nothing was stored yet")
+
+		By("the gateway finishes after koinon-api gave up: its store finds no flow, and it revokes the tokens")
+		Eventually(func() []string {
+			as.mu.Lock()
+			defer as.mu.Unlock()
+			return append([]string(nil), as.revoked...)
+		}).WithTimeout(racescale.D(10 * time.Second)).Should(ConsistOf(refreshToken, accessToken))
+		served.Wait()
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		Expect(signInEvents(ctx)).To(BeZero())
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero(), "the claimed flow is spent")
+	})
+
+	It("audits a sign-in that the gateway stores while koinon-api gives up", func(ctx SpecContext) {
+		// The store of the gateway waits on a lock of the test: it holds the flow when koinon-api stops waiting.
+		tx, err := owner.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		_, err = tx.Exec(ctx, `LOCK TABLE mcp_sign_ins IN SHARE MODE`)
+		Expect(err).NotTo(HaveOccurred())
+		waiting := func() int {
+			return count(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+				WHERE NOT l.granted AND a.datname = current_database()`)
+		}
+		hit := make(chan struct{})
+		cfg := flowCfg
+		cfg.Gateway = lostAnswer{GatewayCalls: flowCfg.Gateway, hit: hit}
+		flows = mcpsignin.NewFlows(cfg)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		result := make(chan string, 1)
+		go func() {
+			defer GinkgoRecover()
+			res, _ := serve("admin", answer(q))
+			result <- res
+		}()
+		Eventually(waiting).Should(Equal(1), "the store holds the flow and waits")
+		close(hit)
+		Eventually(waiting).Should(BeNumerically(">=", 2), "koinon-api, which gave up, waits for the flow")
+		Expect(tx.Commit(ctx)).To(Succeed())
+		Eventually(result).WithTimeout(racescale.D(10*time.Second)).Should(Receive(Equal("signed_in")), "the sign-in of this flow is stored")
+		served.Wait()
+		var id pgtype.UUID
+		Expect(owner.QueryRow(ctx, `SELECT id FROM mcp_sign_ins WHERE org_id = $1`, org).Scan(&id)).To(Succeed())
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.create' AND target_id = $2
+			AND actor_id = $3`, org, id.String(), admin.String())).To(Equal(1))
+	})
+
+	It("audits a DCR client that the gateway stored when its answer is lost, once", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("registration_endpoint", as.issuer+"/register")
+		cfg := flowCfg
+		cfg.Gateway = lostAnswer{GatewayCalls: flowCfg.Gateway}
+		flows = mcpsignin.NewFlows(cfg)
+		_, err := start(ctx)
+		Expect(err).To(MatchError(mcpsignin.ErrGatewayRefused))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.register'
+			AND actor_kind = 'user' AND actor_id = $2`, org, admin.String())).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero(), "a failed start keeps no flow")
+
+		By("the next start uses the client, and audits it no second time")
+		flows = mcpsignin.NewFlows(flowCfg)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.Get("client_id")).To(Equal("koinon-dcr-client"))
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"))
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.register'`, org)).To(Equal(1))
+	})
+
+	It("keeps no DCR client without its audit event when koinon-api stops waiting while the gateway registers it", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("registration_endpoint", as.issuer+"/register")
+		cfg := flowCfg
+		cfg.Gateway = lostAnswer{GatewayCalls: flowCfg.Gateway, hit: cut()}
+		flows = mcpsignin.NewFlows(cfg)
+		_, err := start(ctx)
+		Expect(err).To(MatchError(mcpsignin.ErrGatewayRefused))
+
+		By("the gateway finishes after koinon-api gave up: its store finds no flow of the start")
+		Eventually(func() int {
+			as.mu.Lock()
+			defer as.mu.Unlock()
+			return len(as.registers)
+		}).Should(Equal(1))
+		served.Wait()
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.register'`, org)).To(BeZero())
+	})
+
+	It("redeems no code of a flow that koinon-api names under another org", func(ctx SpecContext) {
+		cfg := flowCfg
+		cfg.Gateway = otherOrg{GatewayCalls: flowCfg.Gateway}
+		flows = mcpsignin.NewFlows(cfg)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("expired"), "the gateway finds no flow of that org")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		Expect(as.tokenRequests()).To(BeEmpty(), "no code reached a token endpoint")
+	})
+
+	It("registers no client for a flow that koinon-api names under another org, or for no flow, and asks no authorization server", func(ctx SpecContext) {
+		as.set("registration_endpoint", as.issuer+"/register")
+		_, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		var flowID pgtype.UUID
+		Expect(app.QueryRow(ctx, `SELECT id FROM mcp_sign_in_flows WHERE org_id = $1`, org).Scan(&flowID)).To(Succeed())
+		before := len(as.h.requested())
+		for _, in := range []signinroute.RegisterRequest{
+			{OrgID: "018f0000-0000-7000-8000-0000000000ee", FlowID: flowID.String()},
+			{OrgID: org.String(), FlowID: "018f0000-0000-7000-8000-0000000000ef"},
+		} {
+			_, err := flowCfg.Gateway.Register(ctx, in)
+			Expect(err).To(HaveOccurred(), "%+v", in)
+		}
+		Expect(as.h.requested()[before:]).To(BeEmpty(), "the gateway reads the issuer from the flow of the org")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	It("audits no sign-in of another person when the gateway refuses the code", func(ctx SpecContext) {
+		cfg := flowCfg
+		cfg.Gateway = beforeRedeem{GatewayCalls: flowCfg.Gateway, ran: &atomic.Bool{}, hook: func() {
+			// Another admin signs the server in while this person's code is on its way to the gateway. Their start
+			// sets the challenge of the fake AS, so this person's code is refused.
+			s, err := flows.Start(ctx, org, otherAdmin, serverID)
+			Expect(err).NotTo(HaveOccurred())
+			u, err := url.Parse(s.AuthorizationURL)
+			Expect(err).NotTo(HaveOccurred())
+			as.mu.Lock()
+			as.challenge = u.Query().Get("code_challenge")
+			as.mu.Unlock()
+			Expect(callback("other", answer(u.Query()))).To(Equal("signed_in"))
+		}}
+		flows = mcpsignin.NewFlows(cfg)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("refused"), "this person's code was refused")
+		Expect(signInEvents(ctx)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action LIKE 'mcp_sign_in.%' AND actor_id = $2`,
+			org, otherAdmin.String())).To(Equal(1), "the sign-in is the other admin's, and audited as theirs")
+	})
+
+	It("writes an audit event that its own start or callback left, at the next start", func(ctx SpecContext) {
+		// A store whose koinon-api stopped before it wrote the event.
+		Expect(owner.Exec(ctx, `INSERT INTO mcp_sign_in_pending_audits (org_id, flow_id, target_kind, target_id, action, actor_id, after, created_at)
+			VALUES ($1, uuidv7(), 'mcp_sign_in', uuidv7(), 'mcp_sign_in.create', $2, '{"issuer":"https://as.example.test"}', now() - interval '3 minutes')`,
+			org, otherAdmin)).Error().NotTo(HaveOccurred())
+		_, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.create' AND actor_id = $2`,
+			org, otherAdmin.String())).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	It("refuses to start without an active gateway key, or while MCP sign-in is off, and keeps no flow", func(ctx SpecContext) {
+		cfg := flowCfg
+		cfg.Recipient = fixedKey{err: gatewaykeys.ErrNoActiveKey}
+		_, err := mcpsignin.NewFlows(cfg).Start(ctx, org, admin, serverID)
+		Expect(err).To(MatchError(mcpsignin.ErrNoGatewayKey))
+		cfg = flowCfg
+		cfg.Enabled = false
+		_, err = mcpsignin.NewFlows(cfg).Start(ctx, org, admin, serverID)
+		Expect(err).To(MatchError(mcpsignin.ErrSignInOff))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero())
+
+		By("a callback to an install that cannot sign in fails, and does not panic")
+		cfg = flowCfg
+		cfg.Auth = nil
+		rec := httptest.NewRecorder()
+		mcpsignin.NewFlows(cfg).Callback(rec, httptest.NewRequest(http.MethodGet, mcpsignin.CallbackPath+"?state=x&code=y", nil))
+		Expect(rec.Header().Get("Location")).To(HaveSuffix("mcp_sign_in=failed"))
+
+		By("a callback while MCP sign-in is off fails, and claims no flow")
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		cfg = flowCfg
+		cfg.Enabled = false
+		flows = mcpsignin.NewFlows(cfg)
+		Expect(callback("admin", answer(q))).To(Equal("failed"))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1 AND claimed_at IS NULL`, org)).To(Equal(1))
+		Expect(as.tokenRequests()).To(BeEmpty())
+	})
+
+	It("refuses an AS that does not list the code flow, a token with no token_type, and a DCR client with a method that Koinon does not use", func(ctx SpecContext) {
+		as.set("response_types_supported", nil)
+		_, err := start(ctx)
+		Expect(err).To(MatchError(mcpsignin.ErrNoCodeFlow), "response_types_supported is required (RFC 8414 section 2)")
+		as.set("response_types_supported", []string{"code"})
+
+		as.mu.Lock()
+		as.noTokenType = true
+		as.mu.Unlock()
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("refused"))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("registration_endpoint", as.issuer+"/register")
+		as.mu.Lock()
+		as.registerMethod = "private_key_jwt"
+		as.mu.Unlock()
+		_, err = start(ctx)
+		Expect(err).To(MatchError(mcpsignin.ErrGatewayRefused))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	It("says when the person denied the sign-in, and spends the flow", func(ctx SpecContext) {
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", url.Values{"error": {"access_denied"}, "state": {q.Get("state")}, "iss": {as.issuer}})).To(Equal("denied"))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero())
+		Expect(as.tokenRequests()).To(BeEmpty())
+	})
+})
+
+var _ = Describe("the authorization URL checks (A7)", func() {
+	DescribeTable("refuses a dangerous or unsafe authorization endpoint",
+		func(endpoint string) {
+			Expect(mcpsignin.CheckAuthorizationURL(endpoint)).To(MatchError(mcpsignin.ErrAuthorizationURL))
+		},
+		Entry("javascript:", "javascript:alert(1)"),
+		Entry("data:", "data:text/html;base64,PHNjcmlwdD4="),
+		Entry("file:", "file:///etc/passwd"),
+		Entry("vbscript:", "vbscript:msgbox(1)"),
+		Entry("http:", "http://as.example.test/authorize"),
+		Entry("no host", "https:///authorize"),
+		Entry("user information", "https://user@as.example.test/authorize"),
+		Entry("a fragment", "https://as.example.test/authorize#x"),
+		Entry("not a URL", "https://as.example.test/%zz"),
+	)
+
+	It("takes an https endpoint, with a query that it keeps", func() {
+		Expect(mcpsignin.CheckAuthorizationURL("https://as.example.test/authorize?tenant=a")).To(Succeed())
+	})
+})

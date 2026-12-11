@@ -60,3 +60,87 @@ SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_me
 WHERE org_id = @org_id AND id = @id AND source = 'admin'
 RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
           created_at, updated_at;
+
+-- The sign-in flow (issue #1799, slice 3b of #237). koinon-api writes the pending flow and checks the callback; it
+-- reads a sign-in by the columns of migrations.AppSignInColumns only, never a token envelope.
+
+-- name: CreateMCPSignInFlow :exec
+INSERT INTO mcp_sign_in_flows (org_id, id, state, started_by, owner_kind, owner_id, mcp_server_id, issuer, resource,
+                               redirect_uri, scopes, code_verifier, iss_required, expires_at)
+VALUES (@org_id, @id, @state, @started_by, 'org', @org_id, @mcp_server_id, @issuer, @resource, @redirect_uri, @scopes,
+        @code_verifier, @iss_required, @expires_at);
+
+-- ClaimMCPSignInFlow claims the unclaimed flow of a state for the person who started it, in one statement: of
+-- two callbacks with the same state, one gets the row and the other gets no row. So a code goes to the token
+-- endpoint at most once.
+-- name: ClaimMCPSignInFlow :one
+UPDATE mcp_sign_in_flows SET claimed_at = now()
+WHERE org_id = @org_id AND state = @state AND started_by = @started_by AND claimed_at IS NULL
+RETURNING org_id, id, state, started_by, mcp_server_id, issuer, resource, redirect_uri, scopes, code_verifier,
+          iss_required, expires_at;
+
+-- name: DeleteMCPSignInFlow :exec
+DELETE FROM mcp_sign_in_flows
+WHERE org_id = @org_id AND id = @id;
+
+-- name: DeleteExpiredMCPSignInFlows :exec
+DELETE FROM mcp_sign_in_flows
+WHERE org_id = @org_id AND expires_at <= now();
+
+-- The audit events that the store functions left for koinon-api (migration 00138). koinon-api deletes a row in the
+-- transaction that writes its event, so each event is written once.
+
+-- name: TakeMCPSignInPendingAuditsOfFlow :many
+DELETE FROM mcp_sign_in_pending_audits
+WHERE org_id = @org_id AND flow_id = @flow_id
+RETURNING org_id, id, flow_id, target_kind, target_id, action, actor_id, before, after, created_at;
+
+-- name: TakeStaleMCPSignInPendingAudits :many
+-- The events that the start or the callback of their flow did not write (koinon-api stopped).
+DELETE FROM mcp_sign_in_pending_audits
+WHERE org_id = @org_id AND created_at <= @stored_before
+RETURNING org_id, id, flow_id, target_kind, target_id, action, actor_id, before, after, created_at;
+
+-- name: ListMCPSignIns :many
+-- The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens.
+SELECT s.id, s.mcp_server_id, s.issuer, s.signed_in_by, s.signed_in_at, s.expires_at, s.scopes, s.status,
+       s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email
+FROM mcp_sign_ins s
+LEFT JOIN users u ON u.id = s.signed_in_by
+WHERE s.org_id = @org_id
+ORDER BY s.signed_in_at DESC;
+
+-- The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
+-- of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
+-- through the store functions.
+
+-- name: GetMCPSignInFlowForGateway :one
+-- The gateway reads a flow by the org and the ID that koinon-api names (A6.2); the store function checks the org,
+-- the server, the issuer and the resource again.
+SELECT org_id, id, mcp_server_id, issuer, resource, redirect_uri, scopes, expires_at
+FROM mcp_sign_in_flows
+WHERE org_id = @org_id AND id = @id;
+
+-- name: GetMCPSignInIDOfServer :one
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org' AND owner_id = @org_id;
+
+-- name: GetMCPOAuthClientForGateway :one
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret
+FROM mcp_oauth_clients
+WHERE org_id = @org_id AND issuer = @issuer;
+
+-- name: StoreDCRMCPOAuthClient :exec
+SELECT mcp_oauth_client_store_dcr(sqlc.arg(flow_id)::uuid, sqlc.arg(org_id)::uuid, sqlc.arg(id)::uuid,
+                                  sqlc.arg(issuer)::text, sqlc.arg(client_id)::text,
+                                  sqlc.arg(token_endpoint_auth_method)::text, sqlc.narg(client_secret)::jsonb,
+                                  sqlc.narg(client_secret_expires_at)::timestamptz,
+                                  sqlc.narg(registration_access_token)::jsonb,
+                                  sqlc.narg(registration_client_uri)::text);
+
+-- name: StoreMCPSignIn :one
+SELECT mcp_sign_in_store(sqlc.arg(id)::uuid, sqlc.arg(flow_id)::uuid, sqlc.arg(org_id)::uuid,
+                         sqlc.arg(mcp_server_id)::uuid, sqlc.arg(issuer)::text, sqlc.arg(resource)::text,
+                         sqlc.arg(access_token)::jsonb, sqlc.narg(refresh_token)::jsonb,
+                         sqlc.narg(expires_at)::timestamptz, sqlc.narg(scopes)::text[])::uuid AS id;

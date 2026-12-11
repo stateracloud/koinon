@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useQuery } from '@connectrpc/connect-query'
-import { Link } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import { ServerIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { OutwardSwitch } from '@/components/outward-switch'
 import { RequireAdmin } from '@/components/require-admin'
 import { HealthBadge, ServerStateBadges } from '@/components/server-tools'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DataTable } from '@/components/ui/data-table'
@@ -18,9 +19,11 @@ import { McpServerService, type Server, type Tool } from '@/gen/koinon/mcpserver
 import { OutwardTargetKind } from '@/gen/koinon/outward/v1alpha1/outward_pb'
 import { dataTableColumns, type DataTableColumn } from '@/lib/data-table'
 import { sourceLabel, summarizeTools, summaryText, tierExplanation, toolsOf, waitingNotice } from '@/lib/mcp-servers'
+import { mcpSignInResultText } from '@/lib/mcp-sign-in'
 import { useOrg } from '@/lib/org-context'
 import { availabilityMinutes } from '@/lib/providers'
 
+const route = getRouteApi('/app/org/mcp-servers')
 const col = dataTableColumns<ServerRow>()
 
 /** ServerRow is one server of the list with the tools that belong to it. */
@@ -42,6 +45,8 @@ function ServersContent() {
   const orgId = org.orgId
   const servers = useQuery(McpServerService.method.listServers, { orgId })
   const tools = useQuery(McpServerService.method.listTools, { orgId, serverId: '' })
+  // The result of an MCP sign-in: the callback sends the browser back here (internal/mcpsignin).
+  const { mcp_sign_in: signInResult } = route.useSearch()
   const rows = useMemo<ServerRow[]>(() => {
     const all = tools.data?.tools
     return (servers.data?.servers ?? []).map((server) => ({ server, tools: all && toolsOf(all, server.id) }))
@@ -127,6 +132,11 @@ function ServersContent() {
           </Button>
         }
       />
+      {signInResult && (
+        <Alert variant={signInResult === 'signed_in' ? 'default' : 'destructive'} role={signInResult === 'signed_in' ? 'status' : 'alert'}>
+          <AlertDescription>{mcpSignInResultText[signInResult]}</AlertDescription>
+        </Alert>
+      )}
       <QueryError error={failed ?? undefined} />
       {servers.isPending || tools.isPending ? (
         <SkeletonRows label="Loading servers…" />

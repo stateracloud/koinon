@@ -3,7 +3,8 @@
 // Package mcpsignin owns the storage of MCP sign-ins: OAuth sign-ins to remote MCP servers (ADR 0096,
 // amendment of 2026-12-09). The tables are mcp_sign_ins, mcp_sign_in_flows and mcp_oauth_clients
 // (migration 00135). koinon-api discovers the authorization server of a server, picks the client identity and
-// keeps the clients that admins enter (slice 2 of issue #237); the sign-in flow comes in later slices.
+// keeps the clients that admins enter (slice 2 of issue #237). Flows runs the browser part of a sign-in in
+// koinon-api, and Gateway redeems the code and registers a client by DCR in koinon-gateway (slice 3b, #1799).
 package mcpsignin
 
 import "github.com/stateracloud/koinon/internal/sealed"

@@ -16,8 +16,11 @@
 //     nothing else: not whether the install is held, not which calls exist. Its body is not read.
 //   - Then a held install answers 503 held and a draining gateway 503 draining, as on the other internal
 //     routes. Then the path, the method and the body limit.
-//   - The calls behind the check come in later slices (the code exchange and registration in 3b, the
-//     revocation in 7). Until then each call answers 501.
+//   - The calls behind the check run in a Backend: the code exchange and the registration (slice 3b, issue
+//     #1799). The revocation comes in slice 7 and answers 501 until then. Without a Backend every call
+//     answers 501.
+//   - No request or answer of a call holds a token or a client secret: the gateway seals them to its own
+//     key, so koinon-api never holds one (ADR 0096 A6.3). The types below have no field for one.
 package signinroute
 
 import (
@@ -71,12 +74,79 @@ const (
 	ReasonTooLarge       = "too_large"
 	ReasonBadRequest     = "bad_request"
 	ReasonNotImplemented = "not_implemented"
+	// ReasonFailed is an error of the backend that is not a Refusal. Its text stays in the gateway.
+	ReasonFailed = "failed"
+
+	// The reasons of a Refusal of the backend.
+
+	// ReasonFlowNotFound: the pending flow does not exist or has expired. The person starts again.
+	ReasonFlowNotFound = "flow_not_found"
+	// ReasonRevoked: the sign-in of the server is revoked; it takes no new tokens until it is deleted.
+	ReasonRevoked = "revoked"
+	// ReasonAuthServer: the authorization server failed or refused the request (discovery, the token
+	// request or the registration).
+	ReasonAuthServer = "authorization_server"
+	// ReasonNoClient: Koinon has no client at the authorization server, or the server takes none of the
+	// client authentication methods that Koinon uses.
+	ReasonNoClient = "no_client"
+	// ReasonNoGatewayKey: no gateway key is active, so nothing can be sealed.
+	ReasonNoGatewayKey = "no_gateway_key"
 )
 
 // Response is the answer of a refused call.
 type Response struct {
 	Reason string `json:"reason"`
 }
+
+// RedeemRequest is the code exchange (ADR 0096 A6.2): the org and the pending flow, and the code and the PKCE
+// verifier of its callback. The gateway reads every other input of the token request from the flow row of that org.
+type RedeemRequest struct {
+	OrgID        string `json:"orgId"`
+	FlowID       string `json:"flowId"`
+	Code         string `json:"code"`
+	CodeVerifier string `json:"codeVerifier"`
+}
+
+// RedeemResponse names the stored sign-in. It never holds a token.
+type RedeemResponse struct {
+	SignInID string `json:"signInId"`
+}
+
+// RegisterRequest asks the gateway to register a client by DCR (RFC 7591, ADR 0096 A6.3) for the org and the
+// pending flow of the start that asks. The gateway reads the issuer and the redirect URI from the flow row of that
+// org, as for a redemption. It stores a new client only while that flow exists, and with the audit event of the
+// person who started it.
+type RegisterRequest struct {
+	OrgID  string `json:"orgId"`
+	FlowID string `json:"flowId"`
+}
+
+// RegisterResponse is the org's client at the issuer: the one that the gateway registered, or the one that
+// the org already had. It never holds the client secret or the registration access token.
+type RegisterResponse struct {
+	// ClientRowID is the ID of the row in mcp_oauth_clients.
+	ClientRowID string `json:"clientRowId"`
+	ClientID    string `json:"clientId"`
+	// AuthMethod is the client authentication of the token requests.
+	AuthMethod string `json:"authMethod"`
+	// Created says the gateway registered the client in this call.
+	Created bool `json:"created"`
+}
+
+// Backend runs the calls behind the check. The gateway's is mcpsignin.Gateway.
+type Backend interface {
+	Redeem(ctx context.Context, in RedeemRequest) (RedeemResponse, error)
+	Register(ctx context.Context, in RegisterRequest) (RegisterResponse, error)
+}
+
+// Refusal is an error of a Backend that the listener answers with Status and Reason, one of the fixed
+// reasons above. Every other error of a Backend is 500 failed.
+type Refusal struct {
+	Status int
+	Reason string
+}
+
+func (r *Refusal) Error() string { return fmt.Sprintf("the sign-in call was refused (%s)", r.Reason) }
 
 // key names the sign-in key in errors.
 const key platformkey.Key = "sign-in key"
@@ -95,7 +165,9 @@ type HandlerConfig struct {
 	KeyHash func() (string, error)
 	// Held refuses every call of a caller with the key (ADR 0107): a held gateway is deny-all.
 	Held bool
-	Log  *slog.Logger
+	// Backend runs the calls. Without one, every call answers 501.
+	Backend Backend
+	Log     *slog.Logger
 }
 
 // Handler is the gateway's side of the listener. Serve it as it is, never under another mux: it checks
@@ -139,7 +211,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, ReasonMethod)
 		return
 	}
-	if _, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes)); err != nil {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeJSON(w, http.StatusRequestEntityTooLarge, ReasonTooLarge)
 			return
@@ -147,8 +220,53 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, ReasonBadRequest)
 		return
 	}
-	// The calls come in slices 3b and 7 of #237.
-	writeJSON(w, http.StatusNotImplemented, ReasonNotImplemented)
+	// The revocation comes in slice 7 of #237.
+	if h.cfg.Backend == nil || r.URL.Path == PathRevoke {
+		writeJSON(w, http.StatusNotImplemented, ReasonNotImplemented)
+		return
+	}
+	var out any
+	switch r.URL.Path {
+	case PathRedeem:
+		var in RedeemRequest
+		if !decodeStrict(body, &in) {
+			writeJSON(w, http.StatusBadRequest, ReasonBadRequest)
+			return
+		}
+		out, err = h.cfg.Backend.Redeem(r.Context(), in)
+	case PathRegister:
+		var in RegisterRequest
+		if !decodeStrict(body, &in) {
+			writeJSON(w, http.StatusBadRequest, ReasonBadRequest)
+			return
+		}
+		out, err = h.cfg.Backend.Register(r.Context(), in)
+	}
+	if err != nil {
+		if ref, ok := errors.AsType[*Refusal](err); ok {
+			writeJSON(w, ref.Status, ref.Reason)
+			return
+		}
+		// The text of the error can name what an authorization server sent; it stays out of the answer and
+		// the log. The backend logs the class of a failure itself.
+		h.cfg.Log.Warn("sign-in listener: a sign-in call failed", "call", r.URL.Path)
+		writeJSON(w, http.StatusInternalServerError, ReasonFailed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// decodeStrict decodes exactly one JSON object of the call's type, with no unknown field.
+func decodeStrict(body []byte, v any) bool {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return false
+	}
+	_, err := dec.Token()
+	return errors.Is(err, io.EOF)
 }
 
 // authorized reports whether the request carries the sign-in key. The header is checked first, so a request
@@ -252,13 +370,13 @@ func (c *Client) Call(ctx context.Context, path string, in, out any) error {
 	if err != nil {
 		return &CallError{Err: errors.New("the request could not be encoded")}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(b)) //nolint:gosec // G704: the configured listener and one of Paths()
 	if err != nil {
 		return &CallError{Err: errors.New("the request could not be made")}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+k)
-	resp, err := c.hc.Do(req)
+	resp, err := c.hc.Do(req) //nolint:gosec // G704: the configured listener and one of Paths()
 	if err != nil {
 		// The error of net/http names the URL and the cause; the key is in a header, which it never quotes.
 		return &CallError{Err: err}
@@ -277,4 +395,19 @@ func (c *Client) Call(ctx context.Context, path string, in, out any) error {
 		return &CallError{Status: resp.StatusCode, Err: errors.New("the answer could not be decoded")}
 	}
 	return nil
+}
+
+// Redeem asks the gateway to exchange the code of a pending flow and to store the sign-in (ADR 0096 A6.2).
+func (c *Client) Redeem(ctx context.Context, in RedeemRequest) (RedeemResponse, error) {
+	var out RedeemResponse
+	err := c.Call(ctx, PathRedeem, in, &out)
+	return out, err
+}
+
+// Register asks the gateway for the org's client at an authorization server, registered by DCR when the org
+// has none (ADR 0096 A6.3).
+func (c *Client) Register(ctx context.Context, in RegisterRequest) (RegisterResponse, error) {
+	var out RegisterResponse
+	err := c.Call(ctx, PathRegister, in, &out)
+	return out, err
 }

@@ -29,9 +29,10 @@ import (
 var (
 	ErrNotFound = catalog.ErrNotFound
 	ErrConflict = catalog.ErrConflict
-	// ErrNoGatewayKey: no gateway recipient key is active, so a client secret cannot be sealed. It is never
-	// stored in another form.
-	ErrNoGatewayKey = errors.New("no gateway recipient key is active, so a client secret cannot be stored; " +
+	// ErrNoGatewayKey: no gateway recipient key is active, so nothing can be sealed to the gateway: not a client
+	// secret, and not the tokens of a sign-in. Neither is ever stored in another form, so a client with a secret
+	// cannot be entered and a sign-in cannot start.
+	ErrNoGatewayKey = errors.New("no gateway recipient key is active, so nothing can be sealed to koinon-gateway; " +
 		"after an install, the gateway recipient key Job activates one within minutes: try again then")
 	// ErrRegisteredClient: the client was registered by the gateway (DCR), so an admin cannot replace it. It
 	// wraps catalog.ErrReadOnly.

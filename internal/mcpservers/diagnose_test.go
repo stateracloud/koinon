@@ -52,6 +52,19 @@ var _ = Describe("Diagnose", func() {
 		Expect(d.Reason).To(ContainSubstring("OAuth"))
 	})
 
+	It("refuses to add a server that wants per-user OAuth only while MCP sign-in is off", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		DeferCleanup(srv.Close)
+		u, _ := url.Parse(srv.URL)
+		policy := catalog.URLPolicy{AllowedHosts: []string{u.Host}}
+		req := mcpservers.PreflightRequest{URL: srv.URL + "/mcp", Transport: mcpservers.TransportStreamableHTTP}
+		Expect(mcpservers.OAuthPreflight(policy, false)(context.Background(), req)).To(MatchError(mcpservers.OAuthMessage))
+		Expect(mcpservers.OAuthPreflight(policy, true)(context.Background(), req)).To(Succeed(), "the switch of the sign-in start")
+	})
+
 	It("does not mistake a server that wants a static credential for OAuth", func() {
 		d, _ := run(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="api"`)
@@ -150,7 +163,7 @@ var _ = Describe("Diagnose over TLS with a private CA", func() {
 
 	It("refuses an add with a typed certificate error, and lets an unreachable server through", func() {
 		srv, policy, bundle := tlsServer()
-		pre := mcpservers.OAuthPreflight(policy)
+		pre := mcpservers.OAuthPreflight(policy, false)
 		err := pre(context.Background(), req(srv, ""))
 		var inv *mcpservers.InvalidError
 		Expect(err).To(HaveOccurred())

@@ -69,6 +69,17 @@ func NewDiscoverer(policy catalog.URLPolicy, tlsConfig *tls.Config) Discoverer {
 	return Discoverer{client: NewHTTPClient(policy, tlsConfig)}
 }
 
+// AuthServerMetadata reads and checks the metadata of issuer, as Discover does: the issuer match, PKCE with S256
+// and https endpoints. The gateway reads the token, registration and revocation endpoints only from it (A6.2).
+func (d Discoverer) AuthServerMetadata(ctx context.Context, issuer string) (*oauthex.AuthServerMeta, error) {
+	if d.client == nil {
+		return nil, errors.New("mcpsignin: a Discoverer is made with NewDiscoverer")
+	}
+	ctx, cancel := context.WithTimeout(ctx, DiscoveryTimeout)
+	defer cancel()
+	return d.authServerMetadata(ctx, issuer)
+}
+
 // DiscoveryTimeout bounds a whole discovery: up to two resource metadata reads and three authorization server
 // metadata reads, each bounded by the client's own timeout.
 const DiscoveryTimeout = 30 * time.Second

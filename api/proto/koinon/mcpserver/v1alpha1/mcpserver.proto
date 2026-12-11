@@ -64,6 +64,20 @@ service McpServerService {
   }
   // SetAgentServers replaces the servers an agent may use.
   rpc SetAgentServers(SetAgentServersRequest) returns (SetAgentServersResponse);
+
+  // StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of
+  // the authorization server to send the browser to, after the checks of A7. The browser comes back to
+  // /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:
+  // koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be
+  // signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active
+  // gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server
+  // is refused when it is added.
+  rpc StartSignIn(StartSignInRequest) returns (StartSignInResponse);
+  // ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
+  // token.
+  rpc ListSignIns(ListSignInsRequest) returns (ListSignInsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 enum Tier {
@@ -410,4 +424,46 @@ message SetToolTwoApproversRequest {
 
 message SetToolTwoApproversResponse {
   Tool tool = 1;
+}
+
+message StartSignInRequest {
+  string org_id = 1;
+  string server_id = 2;
+}
+
+message StartSignInResponse {
+  // authorization_url is where the browser goes to sign in.
+  string authorization_url = 1;
+  // issuer is the authorization server, and issuer_host its host: the UI names it before the redirect ("You are
+  // signing in at {issuer_host}").
+  string issuer = 2;
+  string issuer_host = 3;
+}
+
+message ListSignInsRequest {
+  string org_id = 1;
+}
+
+message ListSignInsResponse {
+  repeated SignIn sign_ins = 1;
+}
+
+// SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
+message SignIn {
+  string id = 1;
+  string server_id = 2;
+  // issuer is the authorization server the person signed in at, and issuer_host its host.
+  string issuer = 3;
+  string issuer_host = 4;
+  // signer_name is the person who signed in: agents call the server with that person's account.
+  string signer_name = 5;
+  google.protobuf.Timestamp signed_in_at = 6;
+  // expires_at is when the access token ends; unset when the authorization server did not say.
+  google.protobuf.Timestamp expires_at = 7;
+  repeated string scopes = 8;
+  // status is "active", "needs_sign_in" (a person must sign in again), "lost" or "revoked".
+  string status = 9;
+  // renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access
+  // token ends.
+  bool renewable = 10;
 }

@@ -411,6 +411,9 @@ func run(ctx context.Context, cfg config) error {
 	var keys *gatewaykeys.Loader
 	// guardLoad is the guard's database check; nil when the pod runs no guard. /readyz asks it.
 	var guardLoad loadChecker
+	// signInBackend redeems the code of an MCP sign-in and registers a client by DCR (issue #1799). It needs
+	// the database login and the keys; without them the sign-in listener answers 501 to these calls.
+	var signInBackend signinroute.Backend
 	if cfg.mcpPath && cfg.databaseURLFile != "" {
 		// A call the guard holds for a person is parked through koinon-api (#1301): koinon-api records the
 		// approval, and the gateway's database login has no right on approvals.
@@ -459,6 +462,11 @@ func run(ctx context.Context, cfg config) error {
 					Log: log,
 				})
 				eg.SetCredentials(egress.SealedCredentials{Keys: keys.Keyring, Envelopes: fetched, OnOpenFailure: keys.CountFailure})
+			}
+			if cfg.signInAddr != "" {
+				if signInBackend, err = signInGateway(ctx, cfg, pool, keys, log); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -569,7 +577,7 @@ func run(ctx context.Context, cfg config) error {
 		_ = srv.Close()
 		return err
 	}
-	signIn, signInSrv, err := serveSignIn(ctx, cfg, log, served)
+	signIn, signInSrv, err := serveSignIn(ctx, cfg, signInBackend, log, served)
 	if err != nil {
 		_ = srv.Close()
 		if egSrv != nil {
@@ -833,8 +841,9 @@ func serveEgress(ctx context.Context, cfg config, eg *egress.Gateway, log *slog.
 // serveSignIn starts the sign-in listener (issue #1798) when cfg names one, and returns nils when it does not.
 // It reads the hash of the sign-in key once, so a missing or bad file stops the start; the handler reads it
 // again on each call, so a new key needs no restart. The handler is served as it is, never through a ServeMux:
-// it checks the key before it looks at the path. The listener's end is sent to served.
-func serveSignIn(ctx context.Context, cfg config, log *slog.Logger, served chan<- error) (*signinroute.Handler, *http.Server, error) {
+// it checks the key before it looks at the path. The listener's end is sent to served. backend runs the code
+// exchange and DCR; nil makes the listener answer 501 to them.
+func serveSignIn(ctx context.Context, cfg config, backend signinroute.Backend, log *slog.Logger, served chan<- error) (*signinroute.Handler, *http.Server, error) {
 	if cfg.signInAddr == "" {
 		return nil, nil, nil
 	}
@@ -844,6 +853,7 @@ func serveSignIn(ctx context.Context, cfg config, log *slog.Logger, served chan<
 	h, err := signinroute.NewHandler(signinroute.HandlerConfig{
 		KeyHash: func() (string, error) { return signinroute.ReadKeyHash(cfg.signInKeyHashFile) },
 		Held:    cfg.restoreHold,
+		Backend: backend,
 		Log:     log,
 	})
 	if err != nil {
@@ -860,6 +870,24 @@ func serveSignIn(ctx context.Context, cfg config, log *slog.Logger, served chan<
 	safego.Go(ctx, log, "signin-listener", func(context.Context) { served <- srv.Serve(ln) })
 	log.Info("sign-in listener started", "listen", ln.Addr().String())
 	return h, srv, nil
+}
+
+// signInGateway is the gateway's side of an MCP sign-in (issue #1799): it reads the flow and the client with the
+// gateway's database login, opens client secrets with the loaded keys and seals what it gets to the active gateway
+// key, which it reads again on the interval of koinon-api. Its OAuth requests go through the URL policy of the
+// egress routes.
+func signInGateway(ctx context.Context, cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, log *slog.Logger) (*mcpsignin.Gateway, error) {
+	active := &gatewaykeys.PublicKeys{}
+	safego.Go(ctx, log, "signin-public-key", func(ctx context.Context) {
+		active.Run(ctx, pool, func(format string, args ...any) { log.Warn(fmt.Sprintf(format, args...)) })
+	})
+	return mcpsignin.NewGateway(mcpsignin.GatewayConfig{
+		DB:        pool,
+		Keys:      keys.Keyring,
+		Recipient: active,
+		Policy:    catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		Log:       log,
+	})
 }
 
 // loadChecker is the guard's view of its database login (mcpguard.GatewayGuard.Loaded).
