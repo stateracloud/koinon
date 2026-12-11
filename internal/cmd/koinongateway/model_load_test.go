@@ -125,7 +125,8 @@ var _ = Describe("koinon-gateway under load, model path", Label("load"), Ordered
 	replica := func(shutdownDelay time.Duration) (base string, term func(), done <-chan error) {
 		cfg := loadConfig(apiURL, tokenFn)
 		// A model-only pod: the MCP drain minimum does not apply, and the drain is long enough for a stream.
-		cfg.modelPath, cfg.mcpPath, cfg.drain, cfg.shutdownDelay = true, false, 20*time.Second, shutdownDelay
+		// One copy at a time serves the model path, so it enforces the whole limit (#1778).
+		cfg.modelPath, cfg.mcpPath, cfg.modelCopies, cfg.drain, cfg.shutdownDelay = true, false, 1, 20*time.Second, shutdownDelay
 		term, done = startReplica(cfg)
 		return "http://" + cfg.listenAddr + "/v1", term, done
 	}

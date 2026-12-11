@@ -33,6 +33,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/modelformat"
+	"github.com/stateracloud/koinon/internal/money"
 )
 
 func TestKoinonGateway(t *testing.T) {
@@ -103,8 +104,38 @@ var _ = Describe("koinon-gateway's startup", func() {
 		Expect(err.Error()).To(ContainSubstring("call timeout twice"))
 		Expect(checkWithJWT(NewRootCommand(), append(base, "--drain-timeout", "4m"), nil)).To(Succeed())
 		Expect(checkWithJWT(NewRootCommand(), base, nil)).To(Succeed(), "the default drain covers a call")
-		model := append(base, "--mcp-path=false", "--model-path", "--drain-timeout", "30s")
+		model := append(base, "--mcp-path=false", "--model-path", "--model-copies", "2", "--budget-push-interval", "30s", "--drain-timeout", "30s")
 		Expect(checkWithJWT(NewRootCommand(), model, nil)).To(Succeed())
+	})
+
+	// #1778: each copy of the model path enforces its share of a budget limit, so it must be told how many
+	// copies there are.
+	It("needs the number of model path copies with the model path, and refuses fewer than 1", func() {
+		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--drain-timeout", "30s"}
+		for _, bad := range [][]string{{}, {"--model-copies", "0"}, {"--model-copies", "-1"}} {
+			err := checkWithJWT(NewRootCommand(), append(slices.Clone(model), bad...), nil)
+			Expect(err).To(HaveOccurred(), strings.Join(bad, " "))
+			Expect(err.Error()).To(ContainSubstring("--model-copies"))
+		}
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--model-copies", "two"), nil)).NotTo(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--model-copies", "1"), nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), slices.Clone(model), map[string]string{"KOINON_MODEL_COPIES": "3", "KOINON_BUDGET_PUSH_INTERVAL": "30s"})).To(Succeed(), "from the environment")
+		mcp := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID}
+		Expect(checkWithJWT(NewRootCommand(), mcp, nil)).To(Succeed(), "an MCP-only copy needs no count")
+	})
+
+	// #1778: a copy whose share is spent tells the caller to wait for the next push of the ledger, so with more
+	// than one copy it must know the push interval.
+	It("needs the budget push interval with more than one model path copy", func() {
+		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--drain-timeout", "30s", "--model-copies", "2"}
+		for _, bad := range [][]string{{}, {"--budget-push-interval", "0s"}, {"--budget-push-interval", "500ms"}} {
+			err := checkWithJWT(NewRootCommand(), append(slices.Clone(model), bad...), nil)
+			Expect(err).To(HaveOccurred(), strings.Join(bad, " "))
+			Expect(err.Error()).To(ContainSubstring("--budget-push-interval"))
+		}
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--budget-push-interval", "30s"), nil)).To(Succeed())
+		one := append(slices.Clone(model[:len(model)-1]), "1")
+		Expect(checkWithJWT(NewRootCommand(), one, nil)).To(Succeed(), "with one copy every refusal is final: no interval")
 	})
 
 	// Issue 1359: the caps on calls in flight and the bound on the write of a reply have no unbounded mode, and
@@ -319,20 +350,25 @@ var _ = Describe("koinon-gateway, restore hold", func() {
 })
 
 var _ = Describe("koinon-gateway, model path", func() {
-	It("serves a model call, taps its usage and exports the record to koinon-api", func(specCtx SpecContext) {
+	It("serves a model call, taps its usage, exports the record to koinon-api and enforces its copy's share of the limit", func(specCtx SpecContext) {
 		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":5}}`))
 		}))
 		DeferCleanup(up.Close)
 		agent := gateway.AgentRef{Org: "acme", Name: "repo-helper"}
-		u := staterev.Snapshot(gateway.State{
+		st := gateway.State{
 			Keys: []gateway.Key{{ID: "k1", Agent: agent, Hash: gateway.HashKey(fakeKey)}},
 			ModelState: gateway.ModelState{Providers: []gateway.Provider{{
 				Org: "acme", Name: "p", Type: "custom", BaseURL: up.URL + "/v1",
 				Models: []gateway.Model{{Name: "m", Format: modelformat.OpenAI, Price: &gateway.Price{Input: "1", Output: "1"}}},
 			}}},
-		})
+		}
+		// A call is 11 + 5 tokens at $1 per million tokens: $0.000016. The limit is worth 2 calls, so the share of
+		// each of 2 copies is worth 1 call (#1778).
+		gwLimit := gateway.USDLimit(money.MustParse("0.000032"), 24*time.Hour, "g1")
+		st.SetLimit(agent, &gwLimit)
+		u := staterev.Snapshot(st)
 		u.Revision = 3
 		store := &memStore{cur: u}
 
@@ -374,7 +410,7 @@ var _ = Describe("koinon-gateway, model path", func() {
 		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 		cfg := config{
 			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
-			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, modelPath: true, mcpPath: false,
+			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, modelPath: true, mcpPath: false, modelCopies: 2, budgetPushInterval: 30 * time.Second,
 			podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		}
 		ctx, term := context.WithCancel(context.Background())
@@ -390,13 +426,26 @@ var _ = Describe("koinon-gateway, model path", func() {
 			return resp.StatusCode
 		}, 10*time.Second, 50*time.Millisecond).Should(Equal(http.StatusOK))
 
-		req, _ := http.NewRequestWithContext(specCtx, http.MethodPost, "http://"+cfg.listenAddr+"/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[]}`))
-		req.Header.Set("Authorization", "Bearer "+fakeKey)
-		resp, err := http.DefaultClient.Do(req)
-		Expect(err).NotTo(HaveOccurred())
-		_ = resp.Body.Close()
-		Expect(resp.StatusCode).To(Equal(http.StatusOK))
+		call := func() (int, http.Header, string) {
+			req, _ := http.NewRequestWithContext(specCtx, http.MethodPost, "http://"+cfg.listenAddr+"/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[]}`))
+			req.Header.Set("Authorization", "Bearer "+fakeKey)
+			resp, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _ = resp.Body.Close() }()
+			b, err := io.ReadAll(resp.Body)
+			Expect(err).NotTo(HaveOccurred())
+			return resp.StatusCode, resp.Header, string(b)
+		}
+		code, _, _ := call()
+		Expect(code).To(Equal(http.StatusOK))
 		Eventually(got.Load, 10*time.Second, 50*time.Millisecond).Should(Equal(int64(1)), "the usage record reaches koinon-api")
+		// With the whole limit this copy would serve a second call; with its share of 2 copies it refuses it. The
+		// other copy may still have room, so the refusal waits for the next push of the ledger.
+		code, h, body := call()
+		Expect(code).To(Equal(http.StatusTooManyRequests), body)
+		Expect(body).To(ContainSubstring("budget_exceeded"))
+		Expect(gateway.DoNotRetry(h)).To(BeFalse(), "only the share is spent: %v", h)
+		Expect(h.Get("Retry-After")).To(Equal("30"), "the push interval")
 
 		term()
 		Eventually(done, 10*time.Second).Should(Receive(BeNil()))
