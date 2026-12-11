@@ -425,6 +425,9 @@ var _ = Describe("progress notifications of a tool call", func() {
 			"Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"+
 			"Mcp-Protocol-Version: 2025-06-18\r\nContent-Length: %d\r\n\r\n%s", tc.RemoteAddr(), e.key.Material, len(body), body)
 		Expect(err).NotTo(HaveOccurred())
+		// The gateway takes acme's one slot before it calls the upstream. So when the upstream has the stalled call,
+		// that call holds the slot, and the next call cannot take it first.
+		Eventually(e.up.seenTokens, racescale.D(5*time.Second)).Should(HaveLen(1), "the stalled call reached the upstream")
 		// The flood runs until the end of the spec, so only the cut can end the call and free acme's one slot.
 		s := connect(ctx, e.front.URL, e.key.Material)
 		Eventually(func() string {
