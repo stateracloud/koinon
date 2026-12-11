@@ -20,6 +20,7 @@ import (
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/modelgateway"
 	"github.com/stateracloud/koinon/internal/money"
+	"github.com/stateracloud/koinon/pricing"
 )
 
 // The service tier on the OpenAI formats (ADR 0069, amendment of 2026-12-11, #1863): the gateway
@@ -237,6 +238,25 @@ var _ = Describe("the service tier of the OpenAI formats (#1863)", func() {
 				strings.Repeat(`,"Service_Tier":"`+strings.Repeat("p", 380)+`"`, 800)+
 				`,"service_tier":"priority","usage":{"input_tokens":7,"output_tokens":3}}}`+"\n\n",
 			"text/event-stream", "priority"),
+	)
+
+	// A body whose usage object is longer than the tap keeps is unreadable, as such a stream event is:
+	// its tier is recorded as unknown, at the highest factor, wherever the body puts it.
+	DescribeTable("records an unknown tier for a body whose usage object is too long to read",
+		func(ctx SpecContext, path, body, ans string) {
+			answer, contentType = ans, "application/json"
+			r := tierOf(ctx, "openai", path, body)
+			Expect(r.ServiceTier).To(Equal(pricing.UnknownServiceTier))
+		},
+		Entry("a chat completion, the tier before the usage", "/v1/chat/completions", `{"model":"gpt-5","messages":[]}`,
+			`{"id":"x","service_tier":"priority","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"pad":"`+strings.Repeat("a", 70<<10)+`"}}`),
+		Entry("a chat completion, the tier after the usage", "/v1/chat/completions", `{"model":"gpt-5","messages":[]}`,
+			`{"id":"x","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"pad":"`+strings.Repeat("a", 70<<10)+`"},"service_tier":"priority"}`),
+		Entry("a chat completion that reports no tier", "/v1/chat/completions", `{"model":"gpt-5","messages":[]}`,
+			`{"id":"x","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"pad":"`+strings.Repeat("a", 70<<10)+`"}}`),
+		Entry("a response", "/v1/responses", `{"model":"gpt-6-astra","input":"hi"}`,
+			`{"id":"resp_1","object":"response","status":"completed","service_tier":"priority","output":[],`+
+				`"usage":{"input_tokens":7,"output_tokens":3,"pad":"`+strings.Repeat("a", 70<<10)+`"}}`),
 	)
 
 	It("does not record the tier of a provider that is not of type openai: its tier names are its own", func(ctx SpecContext) {
