@@ -466,8 +466,8 @@ export type Model = Message<"koinon.provider.v1alpha1.Model"> & {
   updatedAt?: Timestamp | undefined;
 
   /**
-   * format is the model's wire format: "openai" (chat completions) or "anthropic" (Messages)
-   * (ADR 0069).
+   * format is the model's wire format: "openai" (chat completions), "anthropic" (Messages) or
+   * "responses" (OpenAI Responses) (ADR 0069).
    *
    * @generated from field: string format = 11;
    */

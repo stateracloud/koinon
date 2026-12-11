@@ -198,8 +198,8 @@ message Model {
   string disabled_reason = 8;
   google.protobuf.Timestamp created_at = 9;
   google.protobuf.Timestamp updated_at = 10;
-  // format is the model's wire format: "openai" (chat completions) or "anthropic" (Messages)
-  // (ADR 0069).
+  // format is the model's wire format: "openai" (chat completions), "anthropic" (Messages) or
+  // "responses" (OpenAI Responses) (ADR 0069).
   string format = 11;
   // format_overridden is set when an admin chose the format; otherwise it follows the default and
   // is re-derived when the default changes.

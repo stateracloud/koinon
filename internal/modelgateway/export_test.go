@@ -3,20 +3,11 @@
 package modelgateway
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 
 	"github.com/stateracloud/koinon/internal/gateway"
 )
-
-// ApplyModelUnchecked serves c without the config check of ApplyModel. Until #1826 the responses
-// format is not known (ADR 0069, amendment of 2026-12-10, decision 5), so the check refuses a model in
-// it; the specs of its rendering apply such a model with this. Remove it when #1826 makes the format
-// known, and use ApplyModel.
-func (g *Gateway) ApplyModelUnchecked(ctx context.Context, c gateway.ModelConfig) (gateway.Revision, error) {
-	return g.apply(ctx, c)
-}
 
 // FailUpstream is the error reason that transportError writes on a request the upstream never answered.
 const FailUpstream = failUpstream

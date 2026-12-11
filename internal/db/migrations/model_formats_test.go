@@ -20,9 +20,9 @@ import (
 )
 
 // notYetKnown are the formats the CHECK allows before internal/modelformat knows them: the schema
-// lands first, and the format becomes known when the gateway and the harness serve it. responses
-// becomes known with its harness entry (#1826); the list is empty after that.
-var notYetKnown = []string{"responses"}
+// lands first, and the format becomes known when the gateway and the harness serve it. Every format
+// of the CHECK is known now.
+var notYetKnown []string
 
 var _ = Describe("the model formats migration (ADR 0069)", func() {
 	It("backfills anthropic for the models of anthropic providers and keeps the rest on openai", func(ctx SpecContext) {
