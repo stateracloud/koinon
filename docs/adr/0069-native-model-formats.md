@@ -726,6 +726,15 @@ own route. Koinon does not translate between formats (decision 3).
    - It keeps only the tools of type `function` and `custom` and removes all other tools, because OpenAI
      runs them itself. This filter is not the filter of the `anthropic` format, which keeps untyped and
      `custom` tools.
+   - It accepts an `input` that is a string or a list of items, and refuses every other `input` with 403.
+     It keeps a list of `input` item types: `message` (with a role and one `content`, typed or not),
+     `function_call`, `function_call_output`, `custom_tool_call`, `custom_tool_call_output` (each with
+     a `call_id`) and `reasoning` (with its `encrypted_content`). It refuses every other item with 403,
+     and an item whose `type`, `role`, `content` or `call_id` key is not spelt exactly or is there
+     twice. A stateless request sends each item in full.
+   - It removes a key that differs from `tools` only in casing, because the tool filter reads `tools`.
+   - It refuses a `tool_choice` object of a type other than `function` or `custom` with 403. Of the
+     `tool_choice` strings, only `auto`, `none` and `required` pass.
    The harness sends `store: false` and asks for `include: ["reasoning.encrypted_content"]`. Thus it
    sends the full reasoning items again on each turn and not references to stored items. A run that
    parks and resumes has all of its state in the harness session, as on the other formats.

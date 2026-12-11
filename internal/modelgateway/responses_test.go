@@ -217,6 +217,132 @@ var _ = Describe("the responses format (#1824)", func() {
 		Entry("previous_response_id in other casing", "Previous_Response_ID", `"resp_0"`),
 	)
 
+	// A stateless request carries its items in full: a reference names an item stored at the provider.
+	DescribeTable("refuses an input item of a type the input list does not keep with 403 and sends nothing upstream",
+		func(ctx SpecContext, input string) {
+			url, material := serve(ctx)
+			status, out := post(ctx, url, material, "/v1/responses",
+				`{"model":"gpt-6-astra","input":`+input+`}`)
+			Expect(status).To(Equal(http.StatusForbidden))
+			Expect(out).To(ContainSubstring("refused: an input item of this type is not allowed"))
+			Expect(upstreamCalls()).To(BeEmpty())
+			Expect(records()).To(BeEmpty())
+		},
+		Entry("type item_reference", `[{"role":"user","content":"hi"},{"type":"item_reference","id":"msg_0"}]`),
+		Entry("type in other casing", `[{"type":"Item_Reference","id":"msg_0"}]`),
+		Entry("a type key in other casing", `[{"TYPE":"item_reference","id":"msg_0"}]`),
+		Entry("no type and no role: the API reads it as a reference", `[{"id":"msg_0"}]`),
+		Entry("type null and no role", `[{"type":null,"id":"rs_0"}]`),
+		Entry("the type key twice, the reference first", `[{"type":"item_reference","type":"message","role":"user","content":"hi","id":"msg_0"}]`),
+		Entry("the type key twice, both kept types", `[{"type":"message","type":"message","role":"user","content":"hi"}]`),
+		Entry("a role key in other casing", `[{"id":"rs_1","Role":"user"}]`),
+		Entry("role null", `[{"id":"rs_1","role":null}]`),
+		Entry("a role that is not a string", `[{"id":"rs_1","role":1}]`),
+		Entry("a type that is not a string", `[{"type":1,"role":"user","content":"hi"}]`),
+		Entry("a message with only an ID", `[{"type":"message","id":"msg_1"}]`),
+		Entry("an item with its own tools list", `[{"type":"additional_tools","role":"developer","tools":[{"type":"function","name":"x"}]}]`),
+		Entry("a tool search output", `[{"type":"tool_search_output","tools":[]}]`),
+		Entry("a provider tool call", `[{"type":"web_search_call","id":"ws_0","status":"completed"}]`),
+		Entry("an input that is an object", `{"id":"msg_1"}`),
+		Entry("an input that is a number", `1`),
+		Entry("an input that is null", `null`),
+		Entry("an untyped message without content", `[{"role":"user","id":"msg_1"}]`),
+		Entry("a typed message without content", `[{"type":"message","role":"user","id":"msg_1"}]`),
+		Entry("a message with content null", `[{"role":"user","content":null}]`),
+		Entry("a message with a content key in other casing", `[{"role":"user","Content":"hi"}]`),
+		Entry("a message with the content key twice", `[{"role":"user","content":"hi","content":"again"}]`),
+		Entry("a function call without call_id", `[{"type":"function_call","id":"fc_0","name":"read","arguments":"{}"}]`),
+		Entry("a custom tool call without call_id", `[{"type":"custom_tool_call","id":"ctc_0","name":"grep","input":"x"}]`),
+		Entry("a function call output without call_id", `[{"type":"function_call_output","output":"ok"}]`),
+		Entry("a custom tool call output without call_id", `[{"type":"custom_tool_call_output","output":"ok"}]`),
+		Entry("a call_id that is empty", `[{"type":"function_call","call_id":"","name":"read","arguments":"{}"}]`),
+		Entry("a call_id key in other casing", `[{"type":"function_call","Call_ID":"call_0","name":"read","arguments":"{}"}]`),
+		Entry("the call_id key twice", `[{"type":"function_call","call_id":"call_0","call_id":"call_1","name":"read","arguments":"{}"}]`),
+		Entry("an item that is not an object", `["hi"]`),
+	)
+
+	DescribeTable("refuses a reasoning input item without its encrypted_content with 403",
+		func(ctx SpecContext, item string) {
+			url, material := serve(ctx)
+			status, out := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":[`+item+`]}`)
+			Expect(status).To(Equal(http.StatusForbidden))
+			Expect(out).To(ContainSubstring("refused: a reasoning input item needs its encrypted_content"))
+			Expect(upstreamCalls()).To(BeEmpty())
+		},
+		Entry("no encrypted_content", `{"type":"reasoning","id":"rs_0","summary":[]}`),
+		Entry("encrypted_content null", `{"type":"reasoning","id":"rs_0","summary":[],"encrypted_content":null}`),
+		Entry("encrypted_content empty", `{"type":"reasoning","id":"rs_0","summary":[],"encrypted_content":""}`),
+		Entry("encrypted_content in other casing", `{"type":"reasoning","id":"rs_0","summary":[],"Encrypted_Content":"enc"}`),
+		Entry("encrypted_content twice", `{"type":"reasoning","id":"rs_0","summary":[],"encrypted_content":"enc","encrypted_content":""}`),
+	)
+
+	DescribeTable("passes the input items a stateless client sends",
+		func(ctx SpecContext, input string) {
+			url, material := serve(ctx)
+			status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":`+input+`}`)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+		},
+		Entry("a string", `"hi"`),
+		Entry("a message without a type", `[{"role":"user","content":"hi"}]`),
+		Entry("custom tool calls and outputs", `[{"type":"custom_tool_call","call_id":"c1","name":"grep","input":"x"},{"type":"custom_tool_call_output","call_id":"c1","output":"y"}]`),
+		Entry("a full turn with reasoning and a tool call", `[
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},
+			{"type":"reasoning","id":"rs_0","encrypted_content":"enc","summary":[]},
+			{"type":"function_call","id":"fc_0","call_id":"call_0","name":"read","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_0","output":"ok"},
+			{"type":"message","id":"msg_0","role":"assistant","content":[{"type":"output_text","text":"done"}]}]`),
+	)
+
+	// tool_choice must not name a tool that the provider runs: the gateway removes those tools.
+	DescribeTable("refuses a tool_choice that names a tool type other than function or custom with 403",
+		func(ctx SpecContext, choice string) {
+			url, material := serve(ctx)
+			status, out := post(ctx, url, material, "/v1/responses",
+				`{"model":"gpt-6-astra","input":"hi","tool_choice":`+choice+`}`)
+			Expect(status).To(Equal(http.StatusForbidden))
+			Expect(out).To(ContainSubstring("refused: a tool_choice of this type is not allowed"))
+			Expect(upstreamCalls()).To(BeEmpty())
+		},
+		Entry("web_search_preview", `{"type":"web_search_preview"}`),
+		Entry("mcp", `{"type":"mcp","server_label":"x"}`),
+		Entry("allowed_tools", `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"read"}]}`),
+		Entry("function in other casing", `{"type":"Function","name":"read"}`),
+		Entry("a type key in other casing", `{"TYPE":"function","name":"read"}`),
+		Entry("no type", `{"name":"read"}`),
+		Entry("the type key twice", `{"type":"function","type":"file_search","name":"read"}`),
+		Entry("a string mode that is not auto, none or required", `"web_search"`),
+		Entry("a string mode in other casing", `"Auto"`),
+		Entry("an array", `[{"type":"function","name":"read"}]`),
+		Entry("a number", `1`),
+	)
+
+	DescribeTable("passes a tool_choice the harness sends",
+		func(ctx SpecContext, choice string) {
+			url, material := serve(ctx)
+			status, _ := post(ctx, url, material, "/v1/responses",
+				`{"model":"gpt-6-astra","input":"hi","tool_choice":`+choice+`}`)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+		},
+		Entry("auto", `"auto"`),
+		Entry("none", `"none"`),
+		Entry("required", `"required"`),
+		Entry("null", `null`),
+		Entry("a function", `{"type":"function","name":"read"}`),
+		Entry("a custom tool", `{"type":"custom","name":"grep"}`),
+	)
+
+	It("does not apply the responses input and tool_choice rules to the other formats", func() {
+		for _, f := range []modelformat.Format{modelformat.OpenAI, modelformat.Anthropic} {
+			r, err := gateway.RenderingOf(gateway.Model{Format: f})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(r.InputItems).To(BeNil(), "%s", f)
+			Expect(r.FullReasoning).To(BeFalse(), "%s", f)
+			Expect(r.ToolChoice).To(BeNil(), "%s", f)
+		}
+	})
+
 	It("keeps only the function and custom tools and drops every tool OpenAI runs itself", func(ctx SpecContext) {
 		url, material := serve(ctx)
 		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","tools":[

@@ -189,6 +189,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if text := requestRuleRefusal(fields, rendering); text != "" {
+		g.refuse(w, http.StatusForbidden, text)
+		return
+	}
 	var stream bool
 	_ = json.Unmarshal(fields["stream"], &stream)
 	out, err := rewriteBody(fields, rendering, rt.m, stream)
