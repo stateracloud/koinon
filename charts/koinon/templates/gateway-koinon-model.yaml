@@ -19,6 +19,23 @@ provider-keys Secret, at the path the reconciler writes them to.
 {{- $m := .Values.gateway.model.koinon }}
 {{- $drain := int $m.drainTimeoutSeconds }}
 {{- $delay := int $m.shutdownDelaySeconds }}
+{{- /*
+The wait of a retryable budget refusal (#1778, ADR 0097 amendment of 2026-12-11, rule 5): the reconciler's resync
+interval. Unset or 0 is the reconciler's default, 30s. Helm has no duration parser, so with more than one copy the
+chart takes only whole seconds (45s) or whole minutes (1m), from 1s to 1m: below 1s stops the gateway (0 is the 30s default), and a
+wait above the 1 min retry cap of koinon-agentd and the OpenCode plugin ends a run as throttled at once.
+*/ -}}
+{{- $push := toString (default "" .Values.reconciler.resyncInterval) }}
+{{- if or (eq $push "") (regexMatch "^([0.]+(ns|us|ms|s|m|h))+$" $push) }}{{- $push = "30s" }}{{- end }}
+{{- if gt (int $m.replicas) 1 }}
+{{- $pushSec := 0 }}
+{{- if regexMatch "^[1-9][0-9]{0,3}s$" $push }}{{- $pushSec = int (trimSuffix "s" $push) }}
+{{- else if regexMatch "^[1-9][0-9]{0,3}m$" $push }}{{- $pushSec = mul 60 (int (trimSuffix "m" $push)) }}
+{{- end }}
+{{- if or (lt $pushSec 1) (gt $pushSec 60) }}
+{{- fail (printf "reconciler.resyncInterval is %q: with gateway.model.koinon.replicas above 1 it must be 0 (the 30s default) or from 1s to 1m, written as whole seconds (for example 45s) or whole minutes (1m). It is the wait of a retryable budget refusal (ADR 0097 amendment of 2026-12-11, rule 5): the gateway refuses a wait below 1s, and koinon-agentd and the OpenCode plugin do not retry a wait above 1m." $push) }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -83,6 +100,13 @@ spec:
             - --listen-addr=:{{ int $m.port }}
             - --mcp-path=false
             - --model-path
+            # Each copy enforces its share of each budget limit: the limit divided by this count (#1778, ADR 0097
+            # amendment of 2026-12-11). It is the replica count of this Deployment, so the copies together stay
+            # within the limit.
+            - --model-copies={{ int $m.replicas }}
+            # The ledger pushes a new net amount on each reconciler pass. A copy whose share is spent, while the
+            # whole limit is not, answers a retryable 429 with this wait (ADR 0097 amendment of 2026-12-11).
+            - --budget-push-interval={{ $push }}
             - --health-addr=:15021
             - --metrics-addr=:15020
             - --state-url=http://{{ include "koinon.componentName" (list . "api") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.otlpPort }}

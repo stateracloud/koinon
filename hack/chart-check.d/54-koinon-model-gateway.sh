@@ -14,6 +14,23 @@ has "model gateway rollout keeps every pod until the new one is ready" 'maxUnava
 has "model gateway pods spread over nodes" 'topologyKey: kubernetes.io/hostname$' "${model[@]}" "${model_only[@]}"
 has "model gateway serves the model path only" '--mcp-path=false$' "${model[@]}" "${model_only[@]}"
 has "model gateway turns the model path on" '--model-path$' "${model[@]}" "${model_only[@]}"
+# #1778: each copy enforces its share of a budget limit, so it is told the replica count.
+has "model gateway is told its copy count" '--model-copies=2$' "${model[@]}" "${model_only[@]}"
+has "model gateway copy count follows the replicas" '--model-copies=3$' "${model[@]}" "${model_only[@]}" --set gateway.model.koinon.replicas=3
+# A copy whose share is spent waits for the next push of the ledger: the reconciler's resync interval.
+has "model gateway is told the budget push interval" '--budget-push-interval=30s$' "${model[@]}" "${model_only[@]}"
+has "model gateway push interval follows the reconciler" '--budget-push-interval=45s$' "${model[@]}" "${model_only[@]}" --set reconciler.resyncInterval=45s
+# The wait must be from 1s to 1m (ADR 0097 amendment of 2026-12-11, rule 5); unset or 0 is the reconciler's 30s default.
+has "model gateway push interval of 0 is the 30s default" '--budget-push-interval=30s$' "${model[@]}" "${model_only[@]}" --set reconciler.resyncInterval=0s
+has "model gateway push interval unset is the 30s default" '--budget-push-interval=30s$' "${model[@]}" "${model_only[@]}" --set reconciler.resyncInterval=null
+has "model gateway push interval of 1m is accepted" '--budget-push-interval=1m$' "${model[@]}" "${model_only[@]}" --set reconciler.resyncInterval=1m
+for v in 500ms 2m; do
+  if err=$(render "${model[@]}" "${model_only[@]}" --set reconciler.resyncInterval=$v 2>&1 >/dev/null); then
+    fail "model gateway accepts the push interval $v, outside 1s to 1m"
+  elif ! grep -Eq -- 'resyncInterval is "'"$v"'".* from 1s to 1m' <<<"$err"; then
+    fail "model gateway refuses the push interval $v for another reason: $err"
+  fi
+done
 if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set gateway.model.koinon.replicas=1 >/dev/null 2>&1; then
   fail "model gateway accepts one replica"
 fi

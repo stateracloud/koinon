@@ -145,7 +145,11 @@ reconciler:
   # fleet at once (ADR 0085 decision 9). 0 is the default of 4; a negative value is no cap.
   maxRecreatesPerPass: 4
   # Time between full passes. Postgres NOTIFY wakes the reconciler earlier for new runs and
-  # agent changes; the timer covers idle timeouts and drift.
+  # agent changes; the timer covers idle timeouts and drift. Each pass pushes the net budget amounts to the
+  # gateway, so the model gateway copies also take it as the wait of a retryable budget refusal (--budget-push-interval).
+  # The model gateway runs at least 2 copies, so it must be from 1s to 1m, written as whole seconds (45s) or whole
+  # minutes (1m; write 60s, not 1m0s), or the chart does not render (ADR 0097, amendment of 2026-12-11, rule 5).
+  # Unset or 0 is the 30s default. A change also rolls the model gateway copies.
   resyncInterval: 30s
   # Home volume of an archived agent: delete (with its sandbox) or retain (the stopped sandbox,
   # and so its home, is kept; its key and provider record are deleted).
@@ -458,6 +462,16 @@ gateway:
         repository: gateway
         tag: ""
         digest: ""
+      # The number of copies. Each copy enforces its share of each agent's budget limit: the limit divided by this
+      # number (ADR 0097, amendment of 2026-12-11, issue #1778). So all copies together stay within the limit. A
+      # copy that gets more of an agent's calls refuses the agent early, with a retryable 429 (no final marker) that
+      # waits for the next budget push (reconciler.resyncInterval). The final refusal comes only when the whole
+      # limit is spent. Change the number only here: the chart passes it to each copy (--model-copies). The chart
+      # has no autoscaler for these pods. Do not add one, and do not scale the Deployment by hand: with more copies
+      # than this number, the copies together can serve more than the limit. Fewer copies only refuse early. While
+      # a change of this number rolls out, old copies (told the old number) and new copies (told the new number)
+      # run together, so the copies can briefly serve more than the limit: from 2 to 3, about the limit times
+      # (1 + 2/3).
       replicas: 2
       port: 8080
       shutdownDelaySeconds: 5
