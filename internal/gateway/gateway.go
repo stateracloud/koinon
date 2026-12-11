@@ -318,6 +318,12 @@ const BudgetFractionDigits = 9
 // charged after a response completes, so a limit can be overshot by up to one
 // in-flight response per concurrent call: N calls in flight when the limit is
 // reached can each finish and be charged (ADR 0097 records this bound; ADR 0041 decision 6 says "one response").
+//
+// Every copy of the model path gets the same limit. Each copy enforces only its share of the amount
+// (Share), so the shares of all copies together never exceed the amount, and the bound holds for all
+// copies together: the amount, plus one in-flight response per concurrent call on any copy. The
+// bound counts the copies the gateway is told of (ADR 0097, amendment of 2026-12-11): more copies than
+// that each still enforce a share, and together they can serve more than the amount.
 type Limit struct {
 	Unit LimitUnit
 	// Amount is exact, in USD with at most BudgetFractionDigits fraction digits (USDLimit rounds
@@ -355,6 +361,19 @@ func (l Limit) AppliedWindow() time.Duration {
 		return 0
 	}
 	return (l.Window + time.Second - 1) / time.Second * time.Second
+}
+
+// Share is the part of the amount that one copy of the model path may serve: the amount divided by the
+// number of copies (copies), rounded down to the smallest unit of money.USD. The shares of all copies together
+// are therefore never more than the amount. copies must be at least 1.
+func (l Limit) Share(copies int) money.USD {
+	if copies < 1 {
+		panic(fmt.Sprintf("gateway: Limit.Share with %d copies", copies))
+	}
+	if l.Amount <= 0 {
+		return 0
+	}
+	return l.Amount / money.USD(copies)
 }
 
 func (l Limit) Validate() error {
