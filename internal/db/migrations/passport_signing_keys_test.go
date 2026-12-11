@@ -187,32 +187,15 @@ var _ = Describe("passport signing keys", Ordered, func() {
 			Expect(n).To(Equal(1))
 		})
 
-		// The function lists pg_temp last in its search_path, as 00019 does.
-		It("writes its audit event to the real table while the session has a temp table of the same name", func(ctx SpecContext) {
-			c, err := pool.Acquire(ctx)
-			Expect(err).NotTo(HaveOccurred())
-			defer c.Release()
-			_, err = c.Exec(ctx, `SET ROLE `+gateway)
-			Expect(err).NotTo(HaveOccurred())
-			defer func() {
-				_, _ = c.Exec(context.Background(), `DROP TABLE IF EXISTS pg_temp.install_audit_events`)
-				_, _ = c.Exec(context.Background(), `RESET ROLE`)
-			}()
-			_, err = c.Exec(ctx, `CREATE TEMP TABLE install_audit_events (actor_kind text, actor_id text, action text,
-				target_kind text, target_id text, summary jsonb)`)
-			Expect(err).NotTo(HaveOccurred())
-
-			kid, jwk := newJWK()
-			var got string
-			Expect(c.QueryRow(ctx, passportStoreSQL, kid, jwk, v2(liveKey, "temp")).Scan(&got)).To(Succeed())
-			Expect(got).To(Equal(kid))
-
-			var inTemp, inReal int
-			Expect(c.QueryRow(ctx, `SELECT count(*) FROM pg_temp.install_audit_events`).Scan(&inTemp)).To(Succeed())
-			Expect(inTemp).To(BeZero(), "the temp table stays empty")
-			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM public.install_audit_events
-				WHERE action = 'passport.key.create' AND target_id = $1`, kid).Scan(&inReal)).To(Succeed())
-			Expect(inReal).To(Equal(1), "the event lands in the real table")
+		It("lists pg_temp last in the search_path of each function, as 00019 does", func(ctx SpecContext) {
+			for _, fn := range []string{
+				"passport_signing_key_store(text, jsonb, jsonb, text)",
+				"passport_signing_keys_state_guard()",
+				"gateway_recipient_key_in_use(text)",
+				"gateway_recipient_key_usage(text)",
+			} {
+				Expect(searchPathOf(ctx, fn)).To(Equal("search_path=pg_catalog, public, pg_temp"), fn)
+			}
 		})
 
 		It("refuses an envelope that is not v2 sealed to an active gateway key", func(ctx SpecContext) {
