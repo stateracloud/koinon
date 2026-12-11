@@ -16,11 +16,11 @@ the remaining workarounds are in ADR 0052 (amendment 2026-10-28). The bundled ru
 
 | Item (ADR 0035) | OpenCode harness |
 | --- | --- |
-| ACP command | `/usr/local/bin/koinon-opencode --model-base-url URL --model NAME --mcp-url URL [--plugin-installs] [--model-format openai|anthropic] [--cache-anthropic|--cache-alibaba] [--thinking none|default|adaptive-summarized|disabled|effort-none] [--session-id RUN_ID] [--no-web-tools] [--model-tries N] [--model-retry-backoff-ms MS] [--model-max-retry-after-ms MS]`, run as UID 10001 in a session working directory under `/sandbox`. agentd always adds the three retry switches, Koinon's retry policy (see [Model retries](#model-retries)). agentd adds `--plugin-installs` only for an agent whose template sets `harness.pluginInstalls: true` (see [Plugins](#plugins)). It always adds `--model-format` (the model's wire format, ADR 0069): `openai` (chat completions, provider entry `koinon`) or `anthropic` (Messages, entry `koinon-anthropic`, which posts to `<gateway>/v1/messages` with the key as `Authorization: Bearer`); `internal/harness` holds the format-to-entry table. It adds `--cache-anthropic` or `--cache-alibaba` for a chat-completions model whose provider needs explicit prompt-cache markers (ADR 0068); the entry script then sets `providers.koinon.compatibility.cacheFormat` through `OPENCODE_CONFIG_CONTENT`. An `anthropic`-format model gets no such switch: OpenCode places up to four `cache_control` breakpoints itself. It always adds `--thinking` (the thinking form Koinon decided for the run, see [Thinking](#thinking-koinon-decides-not-the-model-id-adr-0069-amendments-2026-10-29-and-2026-10-31)). For an OpenRouter model agentd also passes `--session-id` with the run ID, sent as the request body field `session_id` on whichever entry the run uses (OpenRouter sticky routing: a run stays on one upstream, so its cache stays warm). agentd adds `--no-web-tools` for every agent without web egress (all of them today, ADR 0080): the built-in `webfetch` is then not offered to the model (see the table of switched-off features below). The config also caps every tool result at 24576 bytes / 600 lines (`tool_output`); the full text goes to the tool-output directory |
+| ACP command | `/usr/local/bin/koinon-opencode --model-base-url URL --model NAME --mcp-url URL [--plugin-installs] [--model-format openai|anthropic|responses] [--cache-anthropic|--cache-alibaba] [--thinking none|default|adaptive-summarized|disabled|effort-none] [--session-id RUN_ID] [--no-web-tools] [--model-tries N] [--model-retry-backoff-ms MS] [--model-max-retry-after-ms MS]`, run as UID 10001 in a session working directory under `/sandbox`. agentd always adds the three retry switches, Koinon's retry policy (see [Model retries](#model-retries)). agentd adds `--plugin-installs` only for an agent whose template sets `harness.pluginInstalls: true` (see [Plugins](#plugins)). It always adds `--model-format` (the model's wire format, ADR 0069): `openai` (chat completions, provider entry `koinon`), `anthropic` (Messages, entry `koinon-anthropic`, which posts to `<gateway>/v1/messages` with the key as `Authorization: Bearer`) or `responses` (OpenAI's Responses API, entry `koinon-responses`, which posts to `<gateway>/v1/responses`, see [Three provider entries](#three-provider-entries-adr-0069)); `internal/harness` holds the format-to-entry table. It adds `--cache-anthropic` or `--cache-alibaba` for a chat-completions model whose provider needs explicit prompt-cache markers (ADR 0068); the entry script then sets `providers.koinon.compatibility.cacheFormat` through `OPENCODE_CONFIG_CONTENT`. An `anthropic`-format model gets no such switch: OpenCode places up to four `cache_control` breakpoints itself. It always adds `--thinking` (the thinking form Koinon decided for the run, see [Thinking](#thinking-koinon-decides-not-the-model-id-adr-0069-amendments-2026-10-29-and-2026-10-31)). For an OpenRouter model agentd also passes `--session-id` with the run ID, sent as the request body field `session_id` on whichever entry the run uses (OpenRouter sticky routing: a run stays on one upstream, so its cache stays warm). agentd adds `--no-web-tools` for every agent without web egress (all of them today, ADR 0080): the built-in `webfetch` is then not offered to the model (see the table of switched-off features below). The config also caps every tool result at 24576 bytes / 600 lines (`tool_output`); the full text goes to the tool-output directory |
 | Instructions | `/sandbox/.koinon/AGENTS.md`, named by the `instructions` key of the read-only config, written by koinon-agentd before every harness start from the run's agent version, and checked before every prompt. The entry script refuses to start (exit 64) when it is missing, empty or a symbolic link |
-| Session start | After `session/new` or `session/load`, agentd waits for the command `koinon:github_koinon-ready`, then selects the model with `session/set_config_option` (`configId` `model`, value `<entry>/<model>`: `koinon/<model>` or `koinon-anthropic/<model>`) |
+| Session start | After `session/new` or `session/load`, agentd waits for the command `koinon:github_koinon-ready`, then selects the model with `session/set_config_option` (`configId` `model`, value `<entry>/<model>`: `koinon/<model>`, `koinon-anthropic/<model>` or `koinon-responses/<model>`) |
 | Resume mode | `session/load` (replays history). OpenCode also advertises `session/resume`; Koinon does not rely on it |
-| Model endpoint | `--model-base-url` (koinon-gateway's model base, ending in `/v1`; the `koinon` entry posts to `/chat/completions` and `koinon-anthropic` to `/messages`, ADR 0069) and `--model` (the gateway's model name); key from `$OPENAI_API_KEY` |
+| Model endpoint | `--model-base-url` (koinon-gateway's model base, ending in `/v1`; the `koinon` entry posts to `/chat/completions`, `koinon-anthropic` to `/messages` and `koinon-responses` to `/responses`, ADR 0069) and `--model` (the gateway's model name); key from `$OPENAI_API_KEY` |
 | MCP | `--mcp-url` (koinon-gateway's MCP route), server `koinon` in OpenCode's own config, `Authorization: Bearer <key>`; tools reach the model one by one as `koinon_<tool>` (`codemode: false`) |
 | Project configuration | Off (`OPENCODE_DISABLE_PROJECT_CONFIG=1`): a repository's `opencode.json(c)`, `.opencode/`, `.claude/`, `.agents/` and its top-level `AGENTS.md` have no effect |
 | State | `/sandbox/.local/share/opencode` (sessions in `opencode.db`), `/sandbox/.local/state/opencode` |
@@ -195,17 +195,38 @@ A new session reports a model OpenCode picked from its own catalog (for example
 `session/set_config_option` (`packages/cli/src/acp/config-option.ts`; OpenCode has no
 `session/set_model`) and fails the run unless the answer shows that model.
 
-### Two provider entries (ADR 0069)
+### Three provider entries (ADR 0069)
 
-`opencode.jsonc` has two static providers on the same gateway URL: `koinon`
-(`aisdk:@ai-sdk/openai-compatible`, chat completions, `apiKey`) and `koinon-anthropic`
-(`aisdk:@ai-sdk/anthropic`, Messages, `authToken`). Both send the agent's key as
+`opencode.jsonc` has three static providers on the same gateway URL: `koinon`
+(`aisdk:@ai-sdk/openai-compatible`, chat completions, `apiKey`), `koinon-anthropic`
+(`aisdk:@ai-sdk/anthropic`, Messages, `authToken`) and `koinon-responses` (`aisdk:@ai-sdk/openai`,
+OpenAI's Responses API, `apiKey`). All send the agent's key as
 `Authorization: Bearer <placeholder>`, the header the sandbox's gateway profile names
 (`internal/execution/substrate/egresspolicy.go`: the model listener reads the actor token from
 `Authorization` with the prefix `Bearer `), so the egress layer replaces the placeholder and the gateway's key policy reads the same header. Never set
 `apiKey` and `authToken` together (`packages/ai/src/providers/anthropic.ts` refuses it), and the
 Anthropic provider's default `x-api-key` is not used. `--model-format anthropic` also sets the
-config's default model to `koinon-anthropic/<model>` through `OPENCODE_CONFIG_CONTENT`.
+config's default model to `koinon-anthropic/<model>` through `OPENCODE_CONFIG_CONTENT`, and
+`--model-format responses` to `koinon-responses/<model>`.
+
+koinon-gateway serves the Responses API stateless (ADR 0069, amendment of 2026-12-10), so
+`koinon-responses` sends every request in full. OpenCode 2.2.6 serves `@ai-sdk/openai` with its own
+Responses client (`packages/core/src/aisdk-native.ts`, `packages/ai/src/providers/openai.ts`). The
+entry's settings, read from that source:
+
+- `store: false` and `include: ["reasoning.encrypted_content"]`: each reasoning item comes back with
+  its encrypted content, and OpenCode sends it again, in full, with the tool outputs of the same
+  step (`packages/ai/src/protocols/open-responses.ts`). OpenCode's defaults are the same; the config
+  states them so that a later version cannot change them.
+- `transport: "http"`: requests are HTTP with server-sent events. On a WebSocket session OpenCode
+  continues a conversation with `previous_response_id`, which the gateway refuses.
+- `compaction: {"type": "summary"}`: compaction is a plain request for a summary, not OpenAI's
+  `/responses/compact` endpoint, which the gateway does not serve.
+- The entry script sets `compatibility.supportsEffortUpdates: false` on the model: OpenCode sends a
+  change of reasoning effort as an input item of its own, which the gateway does not keep.
+
+OpenCode also sends `prompt_cache_key` (its session ID) and `max_output_tokens`; the gateway passes
+both on.
 
 ### Thinking: Koinon decides, not the model ID (ADR 0069 amendments 2026-10-29 and 2026-10-31)
 

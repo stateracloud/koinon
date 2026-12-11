@@ -137,6 +137,7 @@ var _ = Describe("prompt caching of the default price list", func() {
 		Entry("openai", modelformat.OpenAI, "koinon/m"),
 		Entry("no format is chat completions", modelformat.Format(""), "koinon/m"),
 		Entry("anthropic", modelformat.Anthropic, "koinon-anthropic/m"),
+		Entry("responses", modelformat.Responses, "koinon-responses/m"),
 		Entry("a format the harness has no entry for", modelformat.Format("gemini"), ""),
 	)
 

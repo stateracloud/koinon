@@ -463,6 +463,13 @@ var _ = Describe("koinon-opencode plugin switch", Ordered, func() {
 			`OPENCODE_CONFIG_CONTENT={"model":"koinon-anthropic/m-1","providers":{"koinon-anthropic":{"body":{"thinking":{"type":"disabled"}},` + off + `}}}` + "\n"))
 		Expect(entryEnv(ctx, "--model-format", "openai", "--thinking", "effort-none")).To(ContainSubstring(
 			`OPENCODE_CONFIG_CONTENT={"providers":{"koinon":{"body":{"reasoning":{"effort":"none"}}}}}` + "\n"))
+		// The Responses entry turns OpenCode's effort updates off: they are input items of their own
+		// (configuration_update), which a stateless request through the gateway may not carry.
+		const noUpdates = `"models":{"m-1":{"compatibility":{"supportsEffortUpdates":false}}}`
+		Expect(entryEnv(ctx, "--model-format", "responses")).To(ContainSubstring(
+			`OPENCODE_CONFIG_CONTENT={"model":"koinon-responses/m-1","providers":{"koinon-responses":{` + noUpdates + `}}}` + "\n"))
+		Expect(entryEnv(ctx, "--model-format", "responses", "--thinking", "default")).To(ContainSubstring(
+			`OPENCODE_CONFIG_CONTENT={"model":"koinon-responses/m-1","providers":{"koinon-responses":{` + noUpdates + `}}}` + "\n"))
 		Expect(entryEnv(ctx, "--model-format", "openai", "--thinking", "default")).NotTo(ContainSubstring("OPENCODE_CONFIG_CONTENT"))
 		Expect(entryEnv(ctx, "--model-format", "openai", "--cache-alibaba")).To(ContainSubstring(
 			`OPENCODE_CONFIG_CONTENT={"providers":{"koinon":{"compatibility":{"cacheFormat":"alibaba"}}}}` + "\n"))
