@@ -137,6 +137,10 @@ var _ = Describe("file and image content is accepted inline only", func() {
 			chat(`[{"type":"file","file":{"file_data":`+q(png)+`,"File_Id":"file-abc"}}]`)),
 		Entry("chat: a file URL", "/v1/chat/completions",
 			chat(`[{"type":"file","file":{"file_url":"https://example.com/a.pdf"}}]`)),
+		Entry("chat: file data that is a URL, which a provider may fetch", "/v1/chat/completions",
+			chat(`[{"type":"file","file":{"filename":"a.pdf","file_data":"https://example.com/a.pdf"}}]`)),
+		Entry("chat: a file ID that is an empty string", "/v1/chat/completions",
+			chat(`[{"type":"file","file":{"file_data":`+q(png)+`,"file_id":""}}]`)),
 		Entry("chat: in an earlier message of the conversation", "/v1/chat/completions",
 			`{"model":"gpt-5","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]},`+
 				`{"role":"assistant","content":"ok"},{"role":"user","content":"and now?"}]}`),
@@ -150,6 +154,10 @@ var _ = Describe("file and image content is accepted inline only", func() {
 		Entry("responses: a file URL", "/v1/responses",
 			responsesMessage(`[{"type":"input_file","file_url":"https://example.com/a.pdf"}]`)),
 		Entry("responses: a file ID", "/v1/responses", responsesMessage(`[{"type":"input_file","file_id":"file-abc"}]`)),
+		Entry("responses: file data that is a URL", "/v1/responses",
+			responsesMessage(`[{"type":"input_file","filename":"a.pdf","file_data":"https://example.com/a.pdf"}]`)),
+		Entry("responses: file data that is neither a data: URL nor base64", "/v1/responses",
+			responsesMessage(`[{"type":"input_file","filename":"a.pdf","file_data":"see example.com/a.pdf"}]`)),
 		Entry("responses: a file ID in another casing", "/v1/responses",
 			responsesMessage(`[{"type":"input_file","file_data":`+q(png)+`,"FILE_ID":"file-abc"}]`)),
 		Entry("responses: in a typed message", "/v1/responses",
@@ -213,6 +221,20 @@ var _ = Describe("file and image content is accepted inline only", func() {
 		Entry("anthropic: the source key twice", "/v1/messages",
 			messages(`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="},"Source":{"type":"url","url":"https://example.com/a.png"}}]`)),
 		Entry("anthropic: an image with no source", "/v1/messages", messages(`[{"type":"image"}]`)),
+		Entry("anthropic: an image URL in a system block", "/v1/messages",
+			`{"model":"claude-x","max_tokens":16,"system":[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}],"messages":[{"role":"user","content":"hi"}]}`),
+		Entry("responses: an image URL in instructions given as a list", "/v1/responses",
+			`{"model":"gpt-6-astra","instructions":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/a.png"}]}],"input":"hi"}`),
+		Entry("anthropic: a system block that is not text", "/v1/messages",
+			`{"model":"claude-x","max_tokens":16,"system":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}}],"messages":[]}`),
+		Entry("anthropic: a system prompt that is not a string or a list", "/v1/messages",
+			`{"model":"claude-x","max_tokens":16,"system":{"type":"text","text":"x"},"messages":[]}`),
+		Entry("anthropic: a search result whose content is not text", "/v1/messages",
+			messages(`[{"type":"search_result","source":"s","title":"t","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]`)),
+		Entry("responses: instructions that are not a string", "/v1/responses",
+			`{"model":"gpt-6-astra","instructions":[{"role":"developer","content":"x"}],"input":"hi"}`),
+		Entry("chat: a file ID key in another casing that is null", "/v1/chat/completions",
+			chat(`[{"type":"file","file":{"file_data":`+q(png)+`,"File_ID":null}}]`)),
 		Entry("anthropic: a text source on an image", "/v1/messages",
 			messages(`[{"type":"image","source":{"type":"text","media_type":"text/plain","data":"x"}}]`)),
 	)
@@ -224,6 +246,8 @@ var _ = Describe("file and image content is accepted inline only", func() {
 			Expect(upstreamCalls()).To(Equal(1))
 		},
 		Entry("chat: a string", "/v1/chat/completions", chat(`"hi"`)),
+		Entry("chat: a file with a null file ID and base64 data", "/v1/chat/completions",
+			chat(`[{"type":"file","file":{"filename":"a.pdf","file_data":"JVBERi0xLjQK","file_id":null}}]`)),
 		Entry("chat: text, an inline image, inline audio and an inline file", "/v1/chat/completions",
 			chat(`[{"type":"text","text":"see"},{"type":"image_url","image_url":{"url":`+q(png)+`,"detail":"low"}},`+
 				`{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}},`+
@@ -237,6 +261,10 @@ var _ = Describe("file and image content is accepted inline only", func() {
 		Entry("chat: a text part with a cache marker", "/v1/chat/completions",
 			chat(`[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]`)),
 		Entry("responses: a string", "/v1/responses", responses(`"hi"`)),
+		Entry("responses: instructions as a string, null file IDs and URLs, and base64 file data", "/v1/responses",
+			`{"model":"gpt-6-astra","instructions":"be brief","input":[{"role":"user","content":[`+
+				`{"type":"input_image","image_url":`+q(png)+`,"file_id":null},`+
+				`{"type":"input_file","filename":"a.pdf","file_data":"JVBERi0xLjQK\nJSVFT0Y=","file_id":null,"file_url":null}]}]}`),
 		Entry("responses: text, an inline image and an inline file", "/v1/responses",
 			responsesMessage(`[{"type":"input_text","text":"see"},{"type":"input_image","image_url":`+q(png)+`,"detail":"auto"},`+
 				`{"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0="}]`)),
@@ -249,6 +277,12 @@ var _ = Describe("file and image content is accepted inline only", func() {
 		Entry("responses: a reasoning item replayed with its own content", "/v1/responses",
 			responses(`[{"type":"reasoning","id":"rs_0","encrypted_content":"enc","summary":[{"type":"summary_text","text":"x"}],"content":[{"type":"reasoning_text","text":"y"}]}]`)),
 		Entry("anthropic: a string", "/v1/messages", messages(`"hi"`)),
+		Entry("anthropic: a system prompt of text blocks and a search result", "/v1/messages",
+			`{"model":"claude-x","max_tokens":16,"system":[{"type":"text","text":"be brief","cache_control":{"type":"ephemeral"}}],`+
+				`"messages":[{"role":"user","content":[{"type":"search_result","source":"https://example.com/page","title":"t",`+
+				`"content":[{"type":"text","text":"x"}]}]}]}`),
+		Entry("anthropic: a system prompt as a string", "/v1/messages",
+			`{"model":"claude-x","max_tokens":16,"system":"be brief","messages":[{"role":"user","content":"hi"}]}`),
 		Entry("anthropic: text, a base64 image and documents of each inline source", "/v1/messages",
 			messages(`[{"type":"text","text":"see","cache_control":{"type":"ephemeral"}},`+
 				`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},`+

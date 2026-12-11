@@ -210,6 +210,16 @@ func contentRefusal(fields map[string]json.RawMessage, layout gateway.ContentLay
 					return text
 				}
 			}
+		case layout == gateway.ContentMessages && strings.EqualFold(k, "system"):
+			// A system prompt holds text only.
+			if text := textOnly(v); text != "" {
+				return text
+			}
+		case layout == gateway.ContentResponses && strings.EqualFold(k, "instructions"):
+			// Instructions are a string; a list of items would be content the input rule does not read.
+			if v = bytes.TrimSpace(v); !bytes.Equal(v, []byte("null")) && (len(v) == 0 || v[0] != '"') {
+				return refusedContentPart
+			}
 		case layout == gateway.ContentResponses && strings.EqualFold(k, "input"):
 			var items []json.RawMessage
 			if !isList(v) || json.Unmarshal(v, &items) != nil {
@@ -336,8 +346,8 @@ func responsesPartRefusal(p json.RawMessage, typ string) string {
 		if !isObject {
 			return refusedContentPart
 		}
-		if len(m["file_id"]) > 0 {
-			return refusedInline
+		if text := nullOnly(m["file_id"], "file_id"); text != "" {
+			return text
 		}
 		u, ok := exactString(m["image_url"], "image_url", false)
 		if !ok || u == nil {
@@ -357,6 +367,13 @@ func messagesBlockRefusal(p json.RawMessage, typ string, depth int) string {
 		return ""
 	case "tool_result":
 		return memberContentRefusal(p, "content", gateway.ContentMessages, depth+1)
+	case "search_result":
+		// Its source is a citation label, which the provider does not fetch; its content is text.
+		v, ok := oneMember(p, "content")
+		if !ok {
+			return refusedContentPart
+		}
+		return textOnly(v)
 	case "image", "document":
 	default:
 		return refusedContentPart
@@ -393,12 +410,71 @@ func inlineFile(v json.RawMessage) string {
 	if !isObject {
 		return refusedContentPart
 	}
-	if len(m["file_id"]) > 0 || len(m["file_url"]) > 0 {
-		return refusedInline
+	for _, name := range []string{"file_id", "file_url"} {
+		if text := nullOnly(m[name], name); text != "" {
+			return text
+		}
 	}
 	d, ok := exactString(m["file_data"], "file_data", false)
 	if !ok || d == nil || *d == "" {
 		return refusedContentPart
+	}
+	// A provider may fetch file data that is a URL: only a data: URL or base64 is inline.
+	if dataURL(*d) == "" || isBase64(*d) {
+		return ""
+	}
+	return refusedInline
+}
+
+// nullOnly checks the members named name of a field that would name content the provider holds or
+// fetches: any value but null is refused as not inline. A null is no value, as clients send it for
+// an unset field, but it must be spelt exactly and be there once.
+func nullOnly(members []member, name string) string {
+	for _, mb := range members {
+		if !bytes.Equal(bytes.TrimSpace(mb.value), []byte("null")) {
+			return refusedInline
+		}
+	}
+	if len(members) > 1 || len(members) == 1 && members[0].key != name {
+		return refusedContentPart
+	}
+	return ""
+}
+
+// isBase64 reports whether d is base64 data: the letters of the standard or the URL alphabet,
+// padding, and white space between lines.
+func isBase64(d string) bool {
+	for _, c := range []byte(d) {
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == '+' || c == '/' || c == '-' || c == '_' || c == '=':
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+		default:
+			return false
+		}
+	}
+	return d != ""
+}
+
+// textOnly checks a value that may hold text only: null, a string, or a list of blocks of type
+// "text".
+func textOnly(v json.RawMessage) string {
+	v = bytes.TrimSpace(v)
+	if bytes.Equal(v, []byte("null")) || len(v) > 0 && v[0] == '"' {
+		return ""
+	}
+	var blocks []json.RawMessage
+	if !isList(v) || json.Unmarshal(v, &blocks) != nil {
+		return refusedContentPart
+	}
+	for _, b := range blocks {
+		m, isObject := membersNamed(b, "type")
+		if !isObject {
+			return refusedContentPart
+		}
+		if typ, ok := exactString(m["type"], "type", false); !ok || typ == nil || *typ != "text" {
+			return refusedContentPart
+		}
 	}
 	return ""
 }
