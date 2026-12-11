@@ -8,8 +8,8 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09 and 2026-12-10 (six amendments, below); amendment
-  2026-12-10 proposed (below, #1746)
+- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10 and 2026-12-11 (eight amendments,
+  below; one of 2026-12-10 for #1746)
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (amendment of 2026-12-10: the ledger's fallback price for unpriced models); [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
@@ -287,6 +287,8 @@ Scope:
 - **The guard scans arguments in a canonical form** (#256): keys sorted, each value scanned on its own.
 - **Fix the `gateway.Limit` comment** (`internal/gateway/gateway.go:300-302`): a limit can be overshot
   by one in-flight response per concurrent call, not by one response.
+  _(Changed: the bound holds for all copies of the model path together, because each copy enforces only its share
+  of the limit; see the [amendment of 2026-12-11 (#1778)](#amendment-2026-12-11-the-budget-share-of-each-model-path-copy-1778) below.)_
 - **Supply chain (#238).** One mirrored, digest-pinned agentgateway image for the chart, the Go tests
   and kind; no test pulls from `cr.agentgateway.dev`.
 - **Kubernetes mode is frozen, then dropped, not ported** (#274; maintainer decision 2026-11-06,
@@ -431,6 +433,9 @@ its native format (ADR 0069), so the gateway forwards bodies and does no format 
   (#112).
 - **Budget stop: charge after the call**, against the ledger, as agentgateway does today. The call
   reservation comes in step 3.
+  _(Changed: each copy of the model path enforces its share of each limit, the limit divided by the number of
+  copies, so all copies together stay within the limit. The cost is an early, retryable refusal when an agent's
+  calls go more to one copy; see the [amendment of 2026-12-11 (#1778)](#amendment-2026-12-11-the-budget-share-of-each-model-path-copy-1778) below.)_
 - **Prices and catalog as today** (ADR 0056 decision 5) until step 3.
 - Model-call spans go from the gateway to the trace router (ADR 0074).
 
@@ -792,6 +797,11 @@ or agentgateway, Agent Router (formerly Envoy AI Gateway), WSO2, Kong, Azure API
   each limits spend from the response after it, and Azure documents that concurrent calls overspend.
   None offers a hook that shows every MCP message, errors and server requests included, to an outside
   checker. So the leak guard and the budget stop cannot move into any of them.
+  _(Note 2026-12-11, #1782: the first sentence no longer holds for all products. LiteLLM 1.115.0 reserves the
+  estimated cost of a call before the call, in spend counters that its copies share in Redis. agentgateway
+  (its main branch after 1.8.1) takes the input tokens of a call from a token bucket before the call, but that is a rate limit for each
+  copy, not a budget. The conclusion holds: none shows every MCP message to an outside checker, and LiteLLM's
+  reservation needs a shared Redis store, which Koinon does not run (Alternatives). See the note on decision 10 in the [amendment of 2026-12-11 (#1778)](#amendment-2026-12-11-the-budget-share-of-each-model-path-copy-1778) below.)_
 - **A third-party gateway may only replace the model path**, as a driver that passes the behaviour
   suite. The driver contract:
   1. it checks the Koinon agent key (hash from State) and reports the key ID;
@@ -1435,13 +1445,13 @@ maintainer decided on 2026-11-27:
 | **The earlier order: MCP path in v0.2, model path in v0.3, removal later** | A smaller v0.2, but agentgateway, the kubelet config path, the 90 s key settle and two drivers would stay into v0.4, and every agentgateway minor in that window could still move ledger and guard behaviour. Removal needs parity, not the reservation (decision 1). |
 | Model path with the call reservation in v0.2 | Removes the overshoot a minor sooner, but puts a new money path and a migration into the same minor as the MCP rewrite and sign-in; slip risk on all three. |
 | Port Kubernetes mode to Koinon's gateway | Keeps writing another project's CRDs; a platform's own Kubernetes gateway works behind Koinon's as an upstream (decision 10). |
-| A platform gateway in front, or replacing the MCP path | No product researched reserves budget before the call or shows every MCP message to an outside checker (decision 10). |
+| A platform gateway in front, or replacing the MCP path | No product researched reserves budget before the call or shows every MCP message to an outside checker (decision 10). _(Note 2026-12-11, #1782: LiteLLM 1.115.0 now reserves before the call, against counters shared in Redis. The other reason still holds, so the conclusion holds; see decision 10.)_ |
 | "Bring your own gateway" that only reads its logs for spend | Loses the budget stop and the leak guard entirely. |
 | Agent identities as SPIRE workloads, or minted by an admin SVID in the platform's SPIRE | Puts a usable identity in the sandbox, or asks the platform for a privilege that can mint any ID; agent identity would then depend on the platform's SPIRE and its naming, and backing out means re-issuing every agent identity (decision 11). |
 | **Build the whole gateway in v0.1** | Delays v0.1 by ADR 0040's 4-8 weeks plus the MCP path, and builds OAuth plumbing before ADR 0096 settles. The suite would not exist yet to say when the new gateway is good enough. |
 | Embed a gateway engine (Bifrost) for the model path, as Obot (MIT) did | Less parsing code, but: a large dependency tree whose internal API is no stable contract (Obot's ADR), format translation Koinon does not want (ADR 0069), budgets that overshoot across replicas, a pricing datasheet whose terms forbid redistribution, and frequent releases against the 3-day rule (ADR 0079). Obot still had to write budgets itself, and Koinon would still write budgets, the guard and usage records. At most a source of ideas for step 3. |
 | MCP path with the guard in method middleware only (as Docker's MCP gateway does) | Errors reach middleware as Go `error` values and transport-level messages are out of reach, so the guard would again miss replies: the #254 class in Koinon's own code. |
-| Budget counters in the gateway's memory | Overshoot by up to N times with N replicas. |
+| Budget counters in the gateway's memory | Overshoot by up to N times with N replicas. _(Note 2026-12-11, #1778: the model path keeps its counters in memory until step 3, but each copy counts against its share of the limit, so the copies together no longer overshoot N times; see the [amendment of 2026-12-11 (#1778)](#amendment-2026-12-11-the-budget-share-of-each-model-path-copy-1778).)_ |
 | Redis or Valkey for budget counters | Budgets are money. Redis replication is asynchronous and can lose acknowledged writes on failover, so Postgres would still be the truth and Koinon would run two stores and a reconcile between them, the class of bug LiteLLM keeps fixing. It adds a stateful service to size, persist, fail over and back up in all three DB modes, and a fail-open or fail-closed choice when it is down (and Redis 8's licence means Valkey, one more supply-chain line). The headroom is not needed: one batched Postgres row per org covers the expected load. |
 | Envoy AI Gateway (Agent Router) as the data plane | Charges after the response and accepts overshoot, needs Redis for its limits, and brings several components plus the vendor coupling this ADR removes. |
 | Envoy in front, with a Koinon `ext_proc` server | Buys connection handling only. Koinon would still write the usage tap, reservation, guard and MCP aggregator, every stream chunk would cross gRPC, and operators would run one more component. Kept as an escape hatch if Go's connection handling ever proves to be the limit. Koinon borrows Envoy's designs instead: RLQS and Doorman lease expiry, and its timeout, stream-limit and drain defaults as a checklist. |
@@ -2020,6 +2030,122 @@ What differs: Docker and agentgateway do not share an upstream session between a
 agent's token unchanged. Koinon shares one per target and agent, so it maps the token. Koinon does not choose by
 `Accept`, as AgentCore does: the Go SDK needs every client to accept both types, so the header does not tell them
 apart. None of the three sources sets a write deadline for each event or a rate limit for progress.
+
+## Amendment 2026-12-11: the budget share of each model path copy (#1778)
+
+#1778. It changes the budget stop of step 2 (decision 5) and the bound that decision 4 states (the markers there
+point here). It also carries the note of #1782 on decision 10 and on the Alternatives table. The maintainer chose
+this design on 2026-12-10: share per copy.
+
+**The problem.** The ledger pushes one net amount for each agent to every copy of the model path. Each copy keeps
+its spend counters in memory and counted against the full net amount. Until the ledger read the spend and pushed
+a new net amount, N copies together could serve N times the net amount. The stated bound ("one in-flight
+response per concurrent call") left out the copy count. The chart runs 2 copies by default.
+
+**The rule.**
+
+1. **Each copy enforces its share.** A copy refuses a key once its counter reaches its share of the key's limit:
+   the net amount divided by the number of copies, rounded down to the smallest unit of `money.USD` (10^-12 USD)
+   (`gateway.Limit.Share`). The shares of all copies together are never more than the net amount. A zero amount
+   still refuses every call. There is no shared store and no extra call on the request path.
+2. **A copy is told the number of copies.** koinon-gateway takes it from `--model-copies`, which the model path
+   needs. A value below 1 stops the start. The chart sets it from `gateway.model.koinon.replicas`, the value that
+   also sets the Deployment's replica count.
+3. **The bound.** For all copies together, a limit is overshot by at most one in-flight response per concurrent
+   call, on any copy, while the copies that serve are at most the number the copies are told. The restart rule of
+   decision 5 is unchanged: a copy that starts counts from zero until the ledger pushes a new net amount. A new
+   copy in a rollout is such a start. The call reservation of step 3 removes that overshoot. A change of
+   `replicas` itself rolls out with `maxSurge`, so old copies (told the old number) and new copies (told the new
+   number) serve side by side for a short time. During that time the copies together can serve more than the
+   net amount: when the number goes from 2 to 3, about the net amount times (1 + 2/3).
+4. **No autoscaler.** The share uses the configured number, not the copies that run. With fewer copies than the
+   number, the copies only refuse early. With more, each still enforces its share, and the copies together can
+   serve more than the net amount: up to the real count divided by the configured number, times the net amount.
+   So the chart has no autoscaler for the model path, and its values take none. Scale the model path only with
+   `gateway.model.koinon.replicas`. Do not scale the Deployment by hand.
+5. **A spent share is not a final refusal.** A copy whose share is spent, while its counter has not reached the
+   whole net amount, answers 429 `budget_exceeded` without the do-not-retry marker (`x-should-retry: false`). Its
+   `Retry-After` is the ledger's push interval: the reconciler's resync interval (`reconciler.resyncInterval`,
+   30 s by default), which the chart passes as `--budget-push-interval`, or the time until the window ends if
+   that is shorter. The next push gives each copy its share of the new remainder. Only a copy whose counter
+   has reached the whole net amount sends the final refusal: the marker, and the wait until the window ends.
+   With one copy the share is the whole amount, so every refusal is final, as before. With more copies, the
+   final refusal comes when the ledger pushes a net amount of zero (or when the in-flight responses of one copy
+   took its counter to the whole amount). The error type and code stay `budget_exceeded`. Only the message
+   differs: it says that the share of this copy is spent, and calls it a temporary rate limit.
+   koinon-agentd reads a 429 from the gateway as a throttle, and checks the ledger before it stops the run
+   on the budget (`internal/agentd/budgetstop.go`). The ledger has not reached the limit, so the run is not
+   stopped on the budget: the refusal is retried after its `Retry-After`, which is less than the longest wait
+   that koinon-agentd accepts (one minute by default). The OpenCode retry plugin retries a 429 without the
+   marker in the same way. When the retries run out before the next push, the run fails as throttled, not as
+   stopped on the budget.
+   So the push interval must be from 1 s to 1 min. The gateway refuses a wait below 1 s and does not start, and
+   koinon-agentd (`MaxRetryAfter`) and the OpenCode plugin (`maxRetryAfterMs`) do not wait longer than 1 min, so a
+   longer wait ends the run as throttled at once. With more than one copy, the chart refuses to render with a
+   `reconciler.resyncInterval` outside this range. It takes whole seconds (`45s`) or whole minutes (`1m`) only,
+   because Helm has no duration parser. An unset value or 0 is the reconciler's default, 30 s, and the chart
+   passes that.
+
+**The cost.** A copy refuses a key once its own share is spent, also when another copy still has room. A
+Kubernetes Service balances connections, not calls, so the calls of one agent can go mostly to one copy. Such an
+agent gets about the net amount divided by the number of copies before each push of the ledger. The refusal is
+not final (rule 5): it is a 429 `budget_exceeded` without the do-not-retry marker, with a wait of the push
+interval. The next push of the ledger gives each copy its share of the new remainder, so the agent can spend
+again after it. The final refusal comes only when the whole net amount is spent.
+
+**Why not the other options.**
+
+- **One shared counter** (Redis, or a row in Postgres on every call). Every call then waits for the store, and the
+  store is one more thing that can fail. The Alternatives table already refuses Redis for budget counters. Step 3
+  moves the budget into the ledger with the call reservation.
+- **Learn the number of copies from the copies that run.** koinon-api knows the copies from their State reports.
+  A copy that starts would then change the share of the others, and a copy that has not reported yet would still
+  count the full amount. Not done now. The configured number is simple and safe while no autoscaler runs.
+- **Leave the overshoot and document it.** The issue asked for a bound that holds. With a share, it holds.
+
+**Prior art** (sources read on 2026-12-11).
+
+- LiteLLM 1.115.0 reserves the estimated cost of a call before the call and settles it after the call
+  ([`budget_reservation.py`](https://github.com/BerriAI/litellm/blob/9dd5f047025902bd414d0088869f3ef81dd8d513/litellm/proxy/spend_tracking/budget_reservation.py#L269-L290)).
+  The spend counters are in Redis, shared by every worker, with a copy in memory that answers only when Redis
+  cannot
+  ([`spend_counters/__init__.py`](https://github.com/BerriAI/litellm/blob/9dd5f047025902bd414d0088869f3ef81dd8d513/litellm/redis/stores/spend_counters/__init__.py#L70-L72)).
+- Kong 3.10's open-source rate-limiting plugin has the policies `local` (the default, one counter for each node),
+  `cluster` (the database) and `redis`
+  ([`schema.lua`](https://github.com/Kong/kong/blob/e329db8a35cce33dd88c74ca08dcd9bc8b8ed137/kong/plugins/rate-limiting/schema.lua#L49-L70)).
+  The source of Kong's AI rate-limiting plugin is not public, so it was not read.
+- agentgateway keeps its local rate limits in buckets "local to one proxy instance"
+  ([`localratelimit.rs`](https://github.com/agentgateway/agentgateway/blob/8e37da19b7fbc43d859cb226e1d6ec217b2f4eda/crates/agentgateway/src/http/localratelimit.rs#L50-L54)).
+  A token limit takes the request's input tokens before the call and adds the output tokens after it
+  ([`localratelimit.rs`](https://github.com/agentgateway/agentgateway/blob/8e37da19b7fbc43d859cb226e1d6ec217b2f4eda/crates/agentgateway/src/http/localratelimit.rs#L232-L253)).
+  Its remote rate limit counts tokens only when the request completes
+  ([`remoteratelimit.rs`](https://github.com/agentgateway/agentgateway/blob/8e37da19b7fbc43d859cb226e1d6ec217b2f4eda/crates/agentgateway/src/http/remoteratelimit.rs#L83-L87)).
+- Envoy's local rate limit is for each process by default. With `local_cluster_rate_limit`, it divides each
+  token bucket evenly across the current members of the local cluster
+  ([`local_rate_limit_filter.rst`](https://github.com/envoyproxy/envoy/blob/2b376d44895b373f86221f1b1c8943e89deb5f61/docs/root/configuration/http/http_filters/local_rate_limit_filter.rst#L54-L65)).
+  Its global rate limit calls a rate limit service for each request, or asks a quota service for a share of the
+  limit ([`global_rate_limiting.rst`](https://github.com/envoyproxy/envoy/blob/2b376d44895b373f86221f1b1c8943e89deb5f61/docs/root/intro/arch_overview/other_features/global_rate_limiting.rst#L13-L18)).
+
+What Koinon borrows: Envoy's even division of one limit across the copies. What differs: Envoy reads the members
+from its cluster, and Koinon uses the configured number (above). Koinon keeps no shared counter, unlike LiteLLM
+and Kong's `cluster` and `redis` policies: the ledger in Postgres stays the one record of spend.
+
+**Note on decision 10 (#1782).** Decision 10 says that none of the platform gateways documents a budget
+reservation before the call. That is no longer true for all of them. LiteLLM 1.115.0 reserves before the call
+(above). agentgateway takes the input tokens of a call before the call, but in a rate limit for each copy, not in a
+budget. The conclusion of decision 10 still holds. None of these products shows every MCP message to an outside
+checker, and LiteLLM's reservation needs a Redis store that its copies share, which Koinon does not run.
+
+**What changes.**
+
+- `internal/gateway`: `Limit.Share`; the `Limit` comment states the bound for all copies.
+- `internal/modelgateway`: `Options.Copies` and `Options.PushInterval`; each copy counts against its share, and a
+  spent share gets a refusal that is not final (`budget.go`, `handler.go`).
+- `internal/cmd/koinongateway`: `--model-copies`, needed with `--model-path`, at least 1;
+  `--budget-push-interval`, needed with more than one copy, at least 1 s.
+- The chart passes `--model-copies` from `gateway.model.koinon.replicas` and `--budget-push-interval` from
+  `reconciler.resyncInterval`, and refuses an interval outside 1 s to 1 min (rule 5).
+- ADR 0132 and `docs/dev/load-tests.md` state the bound with the copies.
 
 ## Links
 
