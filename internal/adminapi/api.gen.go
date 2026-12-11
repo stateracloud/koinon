@@ -1227,8 +1227,8 @@ type Model struct {
 	DisabledReason *string   `json:"disabledReason,omitempty"`
 
 	// Format A model's wire format (ADR 0069). The set is open and grows with the formats Koinon supports;
-	// today `openai` is chat completions and `anthropic` is the Messages API. A provider's `formats`
-	// lists the values it accepts.
+	// today `openai` is chat completions, `anthropic` is the Messages API and `responses` is
+	// OpenAI's Responses API. A provider's `formats` lists the values it accepts.
 	Format ModelFormat `json:"format"`
 
 	// FormatOverridden Whether an admin set the format. Otherwise it follows the default and is re-derived when the default changes.
@@ -1273,8 +1273,8 @@ type ModelCreated struct {
 	DisabledReason *string   `json:"disabledReason,omitempty"`
 
 	// Format A model's wire format (ADR 0069). The set is open and grows with the formats Koinon supports;
-	// today `openai` is chat completions and `anthropic` is the Messages API. A provider's `formats`
-	// lists the values it accepts.
+	// today `openai` is chat completions, `anthropic` is the Messages API and `responses` is
+	// OpenAI's Responses API. A provider's `formats` lists the values it accepts.
 	Format ModelFormat `json:"format"`
 
 	// FormatOverridden Whether an admin set the format. Otherwise it follows the default and is re-derived when the default changes.
@@ -1303,8 +1303,8 @@ type ModelCreated struct {
 }
 
 // ModelFormat A model's wire format (ADR 0069). The set is open and grows with the formats Koinon supports;
-// today `openai` is chat completions and `anthropic` is the Messages API. A provider's `formats`
-// lists the values it accepts.
+// today `openai` is chat completions, `anthropic` is the Messages API and `responses` is
+// OpenAI's Responses API. A provider's `formats` lists the values it accepts.
 type ModelFormat = string
 
 // ModelList defines model for ModelList.

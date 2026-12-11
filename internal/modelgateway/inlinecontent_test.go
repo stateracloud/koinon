@@ -80,7 +80,7 @@ var _ = Describe("file and image content is accepted inline only", func() {
 				{Name: "claude-x", Format: modelformat.Anthropic, Price: price},
 			},
 		}}}
-		_, err = gw.ApplyModelUnchecked(ctx, cfg)
+		_, err = gw.ApplyModel(ctx, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		return srv.URL, k.Material
 	}

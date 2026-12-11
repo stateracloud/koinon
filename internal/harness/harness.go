@@ -171,10 +171,13 @@ var table = []Descriptor{
 		EntryScript:  "/usr/local/bin/koinon-opencode",
 		ReadyCommand: "koinon:" + gateway.ReadyPromptExposed,
 		// koinon speaks chat completions (@ai-sdk/openai-compatible), koinon-anthropic the Messages
-		// API (@ai-sdk/anthropic); both are in harnesses/opencode/etc/koinon/opencode/opencode.jsonc.
+		// API (@ai-sdk/anthropic) and koinon-responses OpenAI's Responses API (@ai-sdk/openai, store
+		// false, the reasoning sent back in full); all are in
+		// harnesses/opencode/etc/koinon/opencode/opencode.jsonc.
 		ModelEntries: map[modelformat.Format]string{
 			modelformat.OpenAI:    "koinon",
 			modelformat.Anthropic: "koinon-anthropic",
+			modelformat.Responses: "koinon-responses",
 		},
 		FormatArg: "--model-format",
 		// The entry script renders the mode into the model's compatibility flags, so OpenCode's own

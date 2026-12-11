@@ -34,6 +34,11 @@ func TestParseProviderFormats(t *testing.T) {
 	if len(d.Models) != 2 || d.Models[0].Format != "anthropic" || d.Models[1].Format != "" {
 		t.Errorf("models = %+v", d.Models)
 	}
+	// The openai type offers Responses (#1826), the default of the models that prefer it.
+	d, err = declarative.ParseProvider(providerSecret("openai", "", "- name: gpt-6-astra\n- name: gpt-4o\n  format: responses\n"), "v")
+	if err != nil || len(d.Models) != 2 || d.Models[1].Format != "responses" {
+		t.Errorf("responses on openai: %+v, %v", d.Models, err)
+	}
 	d, err = declarative.ParseProvider(providerSecret("anthropic", "wrkspc_01Ab", "- name: claude-haiku-4-5\n"), "v")
 	if err != nil || d.AnthropicWorkspaceID != "wrkspc_01Ab" {
 		t.Errorf("workspace: %q, %v", d.AnthropicWorkspaceID, err)
@@ -45,7 +50,7 @@ func TestParseProviderFormats(t *testing.T) {
 	}{
 		{"a format the provider does not offer", "does not offer", providerSecret("openai", "", "- name: gpt\n  format: anthropic\n")},
 		{"an unknown format", "unknown model format", providerSecret("openrouter", "", "- name: m\n  format: gemini\n")},
-		{"a model that calls tools only on OpenAI's Responses API, on openai (#309)", `model "gpt-6-astra": it calls tools only on OpenAI's Responses API`, providerSecret("openai", "", "- name: gpt-6-astra\n")},
+		{"the Responses format on a type that does not offer it", "does not offer", providerSecret("openrouter", "", "- name: openai/gpt-6-astra\n  format: responses\n")},
 		{"a workspace ID on another type", "anthropic providers only", providerSecret("openai", "wrkspc_01", "")},
 		{"a malformed workspace ID", "wrkspc_", providerSecret("anthropic", "ws-1", "")},
 	}

@@ -128,7 +128,7 @@ var _ = Describe("the responses format (#1824)", func() {
 				{Name: "claude-x", Format: modelformat.Anthropic, Price: &gateway.Price{Input: "1", Output: "1"}},
 			},
 		}}
-		_, err = gw.ApplyModelUnchecked(ctx, cfg)
+		_, err = gw.ApplyModel(ctx, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		return srv.URL, k.Material
 	}
@@ -160,6 +160,25 @@ var _ = Describe("the responses format (#1824)", func() {
 		Expect(out).To(Equal(responsesJSON))
 		Expect(upstreamCalls()).To(HaveLen(1))
 		Expect(upstreamCalls()[0].path).To(Equal("/v1/responses"))
+	})
+
+	// testdata/opencode-responses.json is the last request of a turn with two tool calls, as OpenCode's
+	// koinon-responses entry sent it (test/harnesses, "koinon-opencode with --model-format
+	// responses"), with the instructions and the tool descriptions cut short. It sends each earlier item
+	// again with its ID, and each reasoning item with its encrypted content.
+	It("passes the body the harness's Responses entry sends after two tool calls", func(ctx SpecContext) {
+		raw, err := os.ReadFile(filepath.Join("testdata", "opencode-responses.json"))
+		Expect(err).NotTo(HaveOccurred())
+		var sent map[string]json.RawMessage
+		Expect(json.Unmarshal(raw, &sent)).To(Succeed())
+		url, material := serve(ctx)
+		status, out := post(ctx, url, material, "/v1/responses", string(raw))
+		Expect(status).To(Equal(http.StatusOK), out)
+		Expect(upstreamCalls()).To(HaveLen(1))
+		got := upstreamCalls()[0].body
+		Expect(got["input"]).To(MatchJSON(sent["input"]), "the conversation reaches the provider as the harness sent it")
+		Expect(got["tools"]).To(MatchJSON(sent["tools"]))
+		Expect(string(got["store"])).To(Equal("false"))
 	})
 
 	It("serves a model only on the route of its own format", func(ctx SpecContext) {

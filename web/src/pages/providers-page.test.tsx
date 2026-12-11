@@ -26,6 +26,7 @@ const t = timestampFromMs(Date.now())
 const uiProvider = create(ProviderSchema, { id: 'p-ui', name: 'openrouter', type: 'openrouter', url: 'https://openrouter.ai/api/v1', hasKey: true, source: 'ui', formats: [{ id: 'openai', label: 'OpenAI chat completions' }, { id: 'anthropic', label: 'Anthropic Messages' }], servingState: ServingState.SERVING, createdAt: t, updatedAt: timestampFromMs(Date.now() - 3_600_000) })
 const claude = create(ProviderSchema, { id: 'p-claude', name: 'claude', type: 'anthropic', url: 'https://api.anthropic.com/v1', source: 'ui', anthropicWorkspaceId: 'wrkspc_01Keep', formats: [{ id: 'anthropic', label: 'Anthropic Messages' }], createdAt: t, updatedAt: t })
 const single = [{ id: 'openai', label: 'OpenAI chat completions' }]
+const openaiDirect = create(ProviderSchema, { id: 'p-oai', name: 'openai', type: 'openai', url: 'https://api.openai.com/v1', hasKey: true, source: 'ui', formats: [{ id: 'openai', label: 'OpenAI chat completions' }, { id: 'responses', label: 'OpenAI Responses' }], createdAt: t, updatedAt: t })
 const secretProvider = create(ProviderSchema, { id: 'p-sec', name: 'local-ollama', type: 'ollama', url: 'http://ollama.lab.example.com:11434/v1', source: 'secret', managedBySecret: 'ollama-secret', createdAt: t })
 const removedProvider = create(ProviderSchema, {
   id: 'p-gone',
@@ -43,14 +44,14 @@ const adminOff = create(ProviderSchema, { id: 'p-off', name: 'switched-off', typ
 const model = create(ModelSchema, { id: 'm-1', providerId: 'p-ui', name: 'deepseek/deepseek-v4.1-flash', guard: true, source: 'ui', format: 'openai' })
 const secretModel = create(ModelSchema, { id: 'm-2', providerId: 'p-sec', name: 'llama3', source: 'secret', managedBySecret: 'ollama-secret' })
 
-function setup(opts: { role?: OrgRole; failCreate?: string; failDelete?: string; warnings?: string[]; overridden?: boolean; slowTypeInfo?: Promise<void>; withAnthropic?: boolean; withAdminOff?: boolean; withCostKey?: boolean; withLostCostKey?: boolean; holdModelsRefetchAfterCreate?: Promise<void> } = {}) {
+function setup(opts: { role?: OrgRole; failCreate?: string; failDelete?: string; warnings?: string[]; overridden?: boolean; slowTypeInfo?: Promise<void>; withAnthropic?: boolean; withOpenAI?: boolean; withAdminOff?: boolean; withCostKey?: boolean; withLostCostKey?: boolean; holdModelsRefetchAfterCreate?: Promise<void> } = {}) {
   const calls = { providerCreates: [] as CreateProviderRequest[], providerUpdates: [] as UpdateProviderRequest[], providerDeletes: [] as DeleteProviderRequest[], modelCreates: [] as CreateModelRequest[], modelUpdates: [] as UpdateModelRequest[], formatAsks: [] as ModelFormatsRequest[], listed: 0 }
   const transport = createRouterTransport(({ service }) => {
     service(AuthService, { whoAmI: () => whoAmI({ role: opts.role }) })
     service(ProviderService, {
       listProviders: () => {
         calls.listed++
-        return { providers: [uiProvider, secretProvider, removedProvider, shadowed, fresh, ...(opts.withAdminOff ? [adminOff] : []), ...(opts.withAnthropic ? [opts.withLostCostKey ? create(ProviderSchema, { ...claude, costKeyLostAt: timestampFromMs(Date.now()), costScope: 'wrkspc_01Cost' }) : opts.withCostKey ? create(ProviderSchema, { ...claude, hasCostKey: true, costScope: 'wrkspc_01Cost' }) : claude] : [])] }
+        return { providers: [uiProvider, secretProvider, removedProvider, shadowed, fresh, ...(opts.withOpenAI ? [openaiDirect] : []), ...(opts.withAdminOff ? [adminOff] : []), ...(opts.withAnthropic ? [opts.withLostCostKey ? create(ProviderSchema, { ...claude, costKeyLostAt: timestampFromMs(Date.now()), costScope: 'wrkspc_01Cost' }) : opts.withCostKey ? create(ProviderSchema, { ...claude, hasCostKey: true, costScope: 'wrkspc_01Cost' }) : claude] : [])] }
       },
       listModels: async () => {
         // Hold the refetch that follows a provider create, so the form's completion arrives late.
@@ -59,7 +60,7 @@ function setup(opts: { role?: OrgRole; failCreate?: string; failDelete?: string;
       },
       modelFormats: (req) => {
         calls.formatAsks.push(req)
-        return { defaultFormat: req.name.startsWith('claude') ? 'anthropic' : 'openai' }
+        return { defaultFormat: req.name.startsWith('claude') ? 'anthropic' : req.providerId === 'p-oai' && req.name.startsWith('gpt-6') ? 'responses' : 'openai' }
       },
       providerTypeInfo: async (req) => {
         if (opts.slowTypeInfo) await opts.slowTypeInfo
@@ -375,6 +376,21 @@ describe('Providers page', () => {
       await userEvent.click(within(form).getByRole('button', { name: 'Add model' }))
       await waitFor(() => expect(calls.modelCreates).toHaveLength(1))
       expect(calls.modelCreates[0].format).toBe('anthropic')
+    })
+
+    it('offers chat completions and Responses on an OpenAI provider, with Responses the default of a GPT-6 model', async () => {
+      const calls = setup({ withOpenAI: true })
+      await userEvent.click(await screen.findByRole('button', { name: 'Add model to openai' }))
+      const form = screen.getByRole('form', { name: 'Add model to openai' })
+      await userEvent.type(within(form).getByLabelText('Model name'), 'gpt-6-astra')
+      const select = within(form).getByLabelText('API format')
+      await waitFor(() => expect(within(select).getByRole('option', { name: 'Default (OpenAI Responses)' })).toBeInTheDocument())
+      expect(within(select).getByRole('option', { name: 'OpenAI chat completions' })).toBeInTheDocument()
+      expect(within(select).getByRole('option', { name: 'OpenAI Responses' })).toBeInTheDocument()
+      await userEvent.selectOptions(select, 'openai')
+      await userEvent.click(within(form).getByRole('button', { name: 'Add model' }))
+      await waitFor(() => expect(calls.modelCreates).toHaveLength(1))
+      expect(calls.modelCreates[0]).toMatchObject({ providerId: 'p-oai', name: 'gpt-6-astra', format: 'openai' })
     })
 
     it('has nothing to choose on a provider that offers one format', async () => {

@@ -6,7 +6,7 @@
 #
 # Usage:
 #   koinon-opencode --model-base-url URL --model NAME --mcp-url URL [--plugin-installs]
-#                   [--model-format openai|anthropic] [--cache-anthropic | --cache-alibaba]
+#                   [--model-format openai|anthropic|responses] [--cache-anthropic | --cache-alibaba]
 #                   [--thinking none|default|adaptive-summarized|disabled|effort-none]
 #                   [--session-id ID] [--no-web-tools]
 #                   [--model-tries N] [--model-retry-backoff-ms MS] [--model-max-retry-after-ms MS]
@@ -27,8 +27,8 @@
 #
 # --model-format is the model's wire format (ADR 0069), openai (chat completions) by default.
 # It picks the provider entry of opencode.jsonc: koinon for openai, koinon-anthropic for anthropic
-# (Messages). koinon-agentd selects the same entry for the session's model, from the harness
-# table in internal/harness.
+# (Messages), koinon-responses for responses (OpenAI's Responses API, stateless). koinon-agentd
+# selects the same entry for the session's model, from the harness table in internal/harness.
 #
 # --thinking is the thinking form koinon-agentd decided for the run from the model's catalog row
 # and the agent's setting (internal/thinking, ADR 0069 amendments 2026-10-29 and 2026-10-31). OpenCode
@@ -90,6 +90,7 @@ shift "$koinon_shift"
 case $model_format in
   openai) entry=koinon ;;
   anthropic) entry=koinon-anthropic ;;
+  responses) entry=koinon-responses ;;
   *) koinon_die "no provider entry for --model-format '$model_format'" ;;
 esac
 if [ -n "$cache_format" ] && [ "$model_format" != openai ]; then
@@ -158,10 +159,18 @@ fi
 # entry uses (opencode.jsonc), so the overlay merges into it. The thinking field itself is Koinon's
 # exact form, in the provider-level body overlay below (the same mechanism as session_id), so the
 # request carries it whatever OpenCode would have chosen.
+#
+# On Responses, OpenCode 2.2.6 sends a change of reasoning effort within a session as an input item
+# of its own (configuration_update, packages/ai/src/protocols/open-responses.ts) for a model whose ID
+# parses as GPT-6 or later. koinon-gateway keeps only the input items of a stateless conversation
+# with function and custom tools, so supportsEffortUpdates false keeps that item out.
 model_overlay=''
 case $model_format in
   anthropic)
     model_overlay="\"compatibility\":{\"supportsThinkingBlockBinding\":false,\"supportsEffortUpdates\":false}"
+    ;;
+  responses)
+    model_overlay="\"compatibility\":{\"supportsEffortUpdates\":false}"
     ;;
 esac
 # Compaction (ADR 0070 amendment 2026-11-11). Read from the 2.2.6 source (test/harnesses

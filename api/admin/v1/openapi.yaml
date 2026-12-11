@@ -1547,8 +1547,8 @@ components:
       example: anthropic
       description: |
         A model's wire format (ADR 0069). The set is open and grows with the formats Koinon supports;
-        today `openai` is chat completions and `anthropic` is the Messages API. A provider's `formats`
-        lists the values it accepts.
+        today `openai` is chat completions, `anthropic` is the Messages API and `responses` is
+        OpenAI's Responses API. A provider's `formats` lists the values it accepts.
     ProviderList:
       type: object
       required: [providers]

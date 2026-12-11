@@ -60,8 +60,7 @@ var _ = Describe("Of", func() {
 	})
 
 	It("lists only known modes, and each mode on the format it belongs to", func() {
-		// responses is not in All until #1826 makes it known; its rows are checked here already.
-		for _, format := range append(modelformat.All(), modelformat.Responses) {
+		for _, format := range modelformat.All() {
 			for _, m := range []string{"claude-haiku-5-5", "claude-opus-5-5", "openai/gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt", ""} {
 				for _, p := range []string{"anthropic", "openrouter", "openai"} {
 					c := thinking.Of(p, m, format)

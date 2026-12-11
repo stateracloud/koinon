@@ -11,3 +11,12 @@ func UnservableRows() [][2]string {
 	}
 	return out
 }
+
+// PreferenceFormats returns the format of every preference row, for the table test.
+func PreferenceFormats() []Format {
+	out := make([]Format, len(preferences))
+	for i, p := range preferences {
+		out[i] = p.Format
+	}
+	return out
+}
