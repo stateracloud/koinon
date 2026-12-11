@@ -53,8 +53,8 @@ type env struct {
 	router  routers.Router
 	// chat answers the echo check in place of the gateway.
 	chat *fakeChat
-	// header is the header of the last response of call.
-	header http.Header
+	// header is the header of the last response of call. Specs call from more than one goroutine.
+	header atomic.Pointer[http.Header]
 }
 
 func newEnv(ctx context.Context) *env {
@@ -126,7 +126,7 @@ func (e *env) call(ctx context.Context, token, method, path string, body any) (i
 		},
 		Status: resp.StatusCode, Header: resp.Header, Body: io.NopCloser(bytes.NewReader(raw)),
 	})).To(Succeed(), "response %d %s", resp.StatusCode, raw)
-	e.header = resp.Header
+	e.header.Store(&resp.Header)
 	return resp.StatusCode, raw
 }
 
