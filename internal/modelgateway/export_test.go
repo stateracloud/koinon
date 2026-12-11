@@ -4,6 +4,7 @@ package modelgateway
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 
 	"github.com/stateracloud/koinon/internal/gateway"
@@ -34,4 +35,14 @@ func EchoPass(key string, rc io.ReadCloser) ([]byte, int, error) {
 	b := &echoBody{ReadCloser: rc, watch: newEchoWatch(key), seen: func() { n++ }}
 	out, err := io.ReadAll(b)
 	return out, n, err
+}
+
+// RequestRuleRefusal checks the body against the request rules of r, as the gateway does before it
+// sends a request upstream, and returns the refusal text or "".
+func RequestRuleRefusal(body string, r gateway.Rendering) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		panic(err)
+	}
+	return requestRuleRefusal(fields, r)
 }
