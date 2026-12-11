@@ -328,7 +328,7 @@ var _ = Describe("per-run keys on the model listener (ADR 0073 decision 7)", fun
 	})
 
 	// The fallback of an actor bound to a run whose key the State does not hold: the request is served on
-	// the agent's key and its record names no run, so the ledger matches it by time. The counter and a
+	// the agent's key and its record names no run, so the ledger attributes it to no run. The counter and a
 	// warning that names the agent and the run make the fallback visible.
 	It("serves an actor bound to a run without a key in the State on the agent's key, with no run in the record, and counts and logs it", func(ctx SpecContext) {
 		close(release)

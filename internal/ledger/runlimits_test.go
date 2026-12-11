@@ -46,7 +46,7 @@ var _ = Describe("run limits", func() {
 		r := e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 100, spendUSD: "2.00"}, time.Now().Add(-time.Minute))
 		var batch []ledger.Entry
 		for range 45 {
-			batch = append(batch, cacheHeavy(e))
+			batch = append(batch, of(r, cacheHeavy(e)))
 		}
 		_, err := ing.Ingest(ctx, batch)
 		Expect(err).NotTo(HaveOccurred())
@@ -62,7 +62,7 @@ var _ = Describe("run limits", func() {
 		// A run queued before run limits carried a token cap; it is stored and no longer read.
 		_, err := db.Exec(ctx, `UPDATE runs SET max_tokens = 1000 WHERE org_id = $1 AND id = $2`, e.org, r.ID)
 		Expect(err).NotTo(HaveOccurred())
-		x := cacheHeavy(e)
+		x := of(r, cacheHeavy(e))
 		x.OutputTokens, x.ReasoningTokens = 280, 120 // 400 output in all
 		_, err = ing.Ingest(ctx, []ledger.Entry{x})
 		Expect(err).NotTo(HaveOccurred())
@@ -78,11 +78,11 @@ var _ = Describe("run limits", func() {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		r := e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 5, spendUSD: "2.00"}, time.Now().Add(-time.Minute))
 		for i := 1; i <= 4; i++ {
-			_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.001")})
+			_, err := ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.001"))})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(e.run(ctx, r.ID).State).To(Equal(store.RunStateRunning), fmt.Sprintf("after request %d of 5", i))
 		}
-		_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.001")})
+		_, err := ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.001"))})
 		Expect(err).NotTo(HaveOccurred())
 
 		run := e.run(ctx, r.ID)
@@ -98,9 +98,9 @@ var _ = Describe("run limits", func() {
 	It("counts every request through the key, estimated ones and a failed one included", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		r := e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 3}, time.Now().Add(-time.Minute))
-		failed := e.entry(time.Now(), "")
+		failed := of(r, e.entry(time.Now(), ""))
 		failed.InputKnown, failed.OutputKnown, failed.Status = false, false, 502
-		_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.001"), failed, e.entry(time.Now(), "0.001")})
+		_, err := ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.001")), failed, of(r, e.entry(time.Now(), "0.001"))})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(e.run(ctx, r.ID).State).To(Equal(store.RunStateCanceled))
 	})
@@ -113,7 +113,7 @@ var _ = Describe("run limits", func() {
 		r := e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 4}, time.Now().Add(-time.Minute))
 		failed := func() ledger.Entry {
 			return ledger.Entry{
-				RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Model: flash, Status: 502,
+				RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Run: r.ID.String(), Model: flash, Status: 502,
 				UpstreamKnown: true, Upstream: true, MaxTokens: 32_000, ResponseID: uniq("gen"),
 				RequestBytes: 3_000_000, ResponseBytes: -1, Time: time.Now(), // 1M input tokens at 3.0 bytes per token
 			}
@@ -131,7 +131,7 @@ var _ = Describe("run limits", func() {
 		Expect(ledger.FormatUSD(reserve)).To(Equal("0.00"), "no max_tokens bound is held back")
 		Expect(e.run(ctx, r.ID).State).To(Equal(store.RunStateRunning), "three requests are below the limit of four")
 
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.001")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.001"))})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(e.run(ctx, r.ID).State).To(Equal(store.RunStateCanceled), "the fourth request reaches the limit: the three failed ones counted")
 	})
@@ -139,11 +139,11 @@ var _ = Describe("run limits", func() {
 	It("cancels the run when its settled spend reaches the spend limit, and names it", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		r := e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 100, spendUSD: "0.05"}, time.Now().Add(-time.Minute))
-		_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.02"), e.entry(time.Now(), "0.02")})
+		_, err := ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.02")), of(r, e.entry(time.Now(), "0.02"))})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(e.run(ctx, r.ID).State).To(Equal(store.RunStateRunning), "$0.04 of $0.05")
 
-		_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.011")})
+		_, err = ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.011"))})
 		Expect(err).NotTo(HaveOccurred())
 		run := e.run(ctx, r.ID)
 		Expect(run.State).To(Equal(store.RunStateCanceled))
@@ -158,7 +158,7 @@ var _ = Describe("run limits", func() {
 	It("cancels the run when a settlement raises its spend to the limit", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		r := e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 100, spendUSD: "0.05"}, time.Now().Add(-time.Minute))
-		_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.03")})
+		_, err := ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.03"))})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(e.run(ctx, r.ID).State).To(Equal(store.RunStateRunning))
 		// The entry's cost is revised upwards, as a provider settlement does.
@@ -174,7 +174,7 @@ var _ = Describe("run limits", func() {
 	It("names the agent's daily limit, not the run's, when both are reached by one request", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "0.05")
 		r := e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 100, spendUSD: "0.05"}, time.Now().Add(-time.Minute))
-		_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.06")})
+		_, err := ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.06"))})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(canceledPayload(ctx, e, e.run(ctx, r.ID))).To(HaveKeyWithValue("reason", "spend_limit"))
 	})
@@ -192,7 +192,7 @@ var _ = Describe("run limits", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(l.Amount).To(Equal(money.MustParse("0.50")), "the run level is the smallest remaining")
 
-			_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(now, "0.20")})
+			_, err = ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(now, "0.20"))})
 			Expect(err).NotTo(HaveOccurred())
 			l, err = ledger.AgentLimit(ctx, q, e.agent, now)
 			Expect(err).NotTo(HaveOccurred())
@@ -236,63 +236,6 @@ var _ = Describe("run limits", func() {
 		})
 	})
 
-	Describe("attributing requests to the run that makes them", func() {
-		// parkedThenResumed builds the normal sequence of one agent: run A parks (input_required),
-		// the agent's next run B starts and ends, and A resumes right after. A keeps its first
-		// started_at, which is older than B's.
-		parkedThenResumed := func(ctx SpecContext, e *env, l runLimits) (a, b store.Run) {
-			GinkgoHelper()
-			now := time.Now()
-			a = e.startLimitedRun(ctx, e.task(ctx), l, now.Add(-10*time.Minute))
-			_, err := db.Exec(ctx, `UPDATE runs SET state = 'parked', park_reason = 'input_required', parked_at = $3,
-				owner_id = NULL, lease_expires_at = NULL, heartbeat_at = NULL WHERE org_id = $1 AND id = $2`, e.org, a.ID, now.Add(-9*time.Minute))
-			Expect(err).NotTo(HaveOccurred())
-			b = e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 100, spendUSD: "5.00"}, now.Add(-5*time.Minute))
-			e.finishRun(ctx, b.ID, now.Add(-10*time.Second))
-			_, err = db.Exec(ctx, `UPDATE runs SET state = 'starting', park_reason = NULL, parked_at = NULL, owner_id = 'test',
-				lease_expires_at = now() + interval '1 hour', claimed_at = $3 WHERE org_id = $1 AND id = $2`, e.org, a.ID, now.Add(-time.Second))
-			Expect(err).NotTo(HaveOccurred())
-			return e.run(ctx, a.ID), e.run(ctx, b.ID)
-		}
-
-		It("books a resumed parked run's requests to it, not to the run that finished just before", func(ctx SpecContext) {
-			e := newEnv(ctx, uniq("org"), "", "10.00")
-			a, b := parkedThenResumed(ctx, e, runLimits{requests: 2, spendUSD: "5.00"})
-			_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.001"), e.entry(time.Now(), "0.001")})
-			Expect(err).NotTo(HaveOccurred())
-
-			var forA, forB int
-			Expect(db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE run_id = $2), count(*) FILTER (WHERE run_id = $3)
-				FROM spend_entries WHERE org_id = $1`, e.org, a.ID, b.ID).Scan(&forA, &forB)).To(Succeed())
-			Expect([]int{forA, forB}).To(Equal([]int{2, 0}))
-			Expect(e.run(ctx, a.ID).State).To(Equal(store.RunStateCanceled), "the 2nd request reaches A's limit of 2")
-			Expect(canceledPayload(ctx, e, e.run(ctx, a.ID))).To(HaveKeyWithValue("reason", "request_cap"))
-		})
-
-		It("still books a response finishing after its run ended to that run, within the grace", func(ctx SpecContext) {
-			e := newEnv(ctx, uniq("org"), "", "10.00")
-			now := time.Now()
-			r := e.startLimitedRun(ctx, e.task(ctx), runLimits{requests: 100, spendUSD: "5.00"}, now.Add(-time.Minute))
-			e.finishRun(ctx, r.ID, now.Add(-10*time.Second))
-			_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(now, "0.001")})
-			Expect(err).NotTo(HaveOccurred())
-			var n int
-			Expect(db.QueryRow(ctx, `SELECT count(*) FROM spend_entries WHERE org_id = $1 AND run_id = $2`, e.org, r.ID).Scan(&n)).To(Succeed())
-			Expect(n).To(Equal(1))
-		})
-
-		It("books a late response of the finished run to it, after the parked run resumed", func(ctx SpecContext) {
-			e := newEnv(ctx, uniq("org"), "", "10.00")
-			a, b := parkedThenResumed(ctx, e, runLimits{requests: 100, spendUSD: "5.00"})
-			_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now().Add(-20*time.Second), "0.001")})
-			Expect(err).NotTo(HaveOccurred())
-			var forA, forB int
-			Expect(db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE run_id = $2), count(*) FILTER (WHERE run_id = $3)
-				FROM spend_entries WHERE org_id = $1`, e.org, a.ID, b.ID).Scan(&forA, &forB)).To(Succeed())
-			Expect([]int{forA, forB}).To(Equal([]int{0, 1}), "B was executing 20 s ago; A had not been claimed yet")
-		})
-	})
-
 	Describe("the stop at a run limit", func() {
 		It("carries what the agent last said when the reconciler's stop is the one that cancels", func(ctx SpecContext) {
 			e := newEnv(ctx, uniq("org"), "", "10.00")
@@ -324,7 +267,7 @@ var _ = Describe("run limits", func() {
 			r := e.startLimitedRun(ctx, task, runLimits{requests: 1, spendUSD: "5.00"}, time.Now().Add(-time.Minute))
 			_, err := db.Exec(ctx, `UPDATE tasks SET agent_summary = 'nearly there', agent_summary_at = now() WHERE org_id = $1 AND id = $2`, e.org, task.ID)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.001")})
+			_, err = ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.001"))})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(canceledPayload(ctx, e, e.run(ctx, r.ID))).To(HaveKeyWithValue("summary", "nearly there"))
 		})
@@ -338,7 +281,7 @@ var _ = Describe("run limits", func() {
 				go func() {
 					defer GinkgoRecover()
 					defer wg.Done()
-					_, err := ing.Ingest(ctx, []ledger.Entry{e.entry(time.Now(), "0.001")})
+					_, err := ing.Ingest(ctx, []ledger.Entry{of(r, e.entry(time.Now(), "0.001"))})
 					Expect(err).NotTo(HaveOccurred())
 				}()
 			}
