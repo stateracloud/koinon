@@ -180,9 +180,23 @@ func (in *Ingester) ingest(ctx context.Context, e Entry) (bool, error) {
 		if e.OutputKnown && e.Error != "" {
 			e.Cut = true
 		}
-		if e.Format == modelformat.Anthropic && e.Stream && e.OutputKnown && run.ID.Valid &&
+		streamed := e.Format == modelformat.Anthropic && e.Stream && e.OutputKnown
+		if streamed && run.ID.Valid &&
 			run.State == store.RunStateCanceled && run.FinishedAt.Valid && !run.FinishedAt.Time.After(e.Time) {
 			e.Cut = true
+		}
+		// A record that names no run has no attributed run. It is cut when its agent's latest run was
+		// canceled at or before its time, at most InFlightAfterEnd before, and no run of the agent
+		// was executing then: the last request of a canceled run uses the agent's key once the State
+		// binds the actor to no run. It keeps no run (ADR 0056, amendment 2026-12-11).
+		if streamed && !e.Cut && e.Run == "" {
+			canceled, err := q.AgentRunCanceledWithin(ctx, store.AgentRunCanceledWithinParams{
+				OrgID: org.ID, AgentID: agent.ID, At: at, WindowSeconds: int32(InFlightAfterEnd.Seconds()),
+			})
+			if err != nil {
+				return fmt.Errorf("check for a canceled run: %w", err)
+			}
+			e.Cut = canceled
 		}
 		pr, err := in.price(ctx, q, org.ID, e)
 		if err != nil {
@@ -268,29 +282,24 @@ type entryRun = store.GetAgentRunForEntryRow
 // runOf attributes an agent's entry to its run (ADR 0073 decision 7). A record of a per-run key names
 // its run, and that run is the entry's when it is a run of the record's agent, however long after the
 // run ended the request finished. A record that names a run the agent does not have gets no run: the
-// key named it, so no other run is guessed by time. Only a record with no run (a key without one,
-// such as the agent's own key during an upgrade) is matched by time, with the RunGrace window.
+// key named it, so no other run is guessed. A record with no run (an actor bound to no run, the
+// fallback to the agent's key, Koinon's own callers) gets no run too: no run is matched by time
+// (#1758). Its entry still counts against the agent's and the org's limits.
 func (in *Ingester) runOf(ctx context.Context, q *store.Queries, org, agent pgtype.UUID, e Entry) (entryRun, error) {
-	if e.Run != "" {
-		var id pgtype.UUID
-		if err := id.Scan(e.Run); err != nil {
-			in.log().Warn("a usage record names a run that is not a run ID; recorded without a run", "request", e.RequestID)
-			return entryRun{}, nil
-		}
-		run, err := q.GetAgentRunForEntry(ctx, store.GetAgentRunForEntryParams{OrgID: org, AgentID: agent, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			in.log().Warn("a usage record names a run its agent does not have; recorded without a run", "request", e.RequestID, "run", e.Run)
-			return entryRun{}, nil
-		}
-		return run, err
-	}
-	run, err := q.FindRunAt(ctx, store.FindRunAtParams{
-		OrgID: org, AgentID: agent, At: pgtype.Timestamptz{Time: e.Time, Valid: true}, GraceSeconds: int32(RunGrace.Seconds()),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
+	if e.Run == "" {
 		return entryRun{}, nil
 	}
-	return entryRun(run), err
+	var id pgtype.UUID
+	if err := id.Scan(e.Run); err != nil {
+		in.log().Warn("a usage record names a run that is not a run ID; recorded without a run", "request", e.RequestID)
+		return entryRun{}, nil
+	}
+	run, err := q.GetAgentRunForEntry(ctx, store.GetAgentRunForEntryParams{OrgID: org, AgentID: agent, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		in.log().Warn("a usage record names a run its agent does not have; recorded without a run", "request", e.RequestID, "run", e.Run)
+		return entryRun{}, nil
+	}
+	return run, err
 }
 
 // billedLater reports whether a request may carry a provider bill worth settling: anything but a

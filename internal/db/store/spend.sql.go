@@ -11,6 +11,51 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentRunCanceledWithin = `-- name: AgentRunCanceledWithin :one
+SELECT (coalesce((
+    SELECT r.state = 'canceled' AND r.finished_at <= $1::timestamptz
+    FROM runs r
+    WHERE r.org_id = $2 AND r.agent_id = $3
+      AND r.started_at IS NOT NULL AND r.started_at <= $1::timestamptz
+      AND (r.finished_at IS NULL
+           OR r.finished_at >= $1::timestamptz - make_interval(secs => $4::integer))
+    ORDER BY r.started_at DESC, r.id DESC
+    LIMIT 1
+), false) AND NOT EXISTS (
+    SELECT 1 FROM runs x
+    WHERE x.org_id = $2 AND x.agent_id = $3
+      AND x.finished_at IS NULL AND x.state IN ('starting', 'running')
+      AND coalesce(x.claimed_at, x.started_at) <= $1::timestamptz
+))::boolean AS canceled
+`
+
+type AgentRunCanceledWithinParams struct {
+	At            pgtype.Timestamptz
+	OrgID         pgtype.UUID
+	AgentID       pgtype.UUID
+	WindowSeconds int32
+}
+
+// Whether the agent's latest run was canceled at or before @at, and at most @window_seconds before it.
+// A streamed record that names no run is cut then (ADR 0056, amendment 2026-12-11). A run that was
+// executing at @at (claimed by then and still starting or running) made the request, so the record is
+// not cut: a parked run that resumes after another run was canceled keeps its first started_at
+// (claimed_at is set on every claim, resume included; ADR 0081). Otherwise the latest run is the
+// latest-started run that had started by @at and had not ended more than @window_seconds before it, so
+// a parked run that resumed and was canceled is the latest run even when a later-started run ended
+// before. The record keeps no run: this query does not attribute it.
+func (q *Queries) AgentRunCanceledWithin(ctx context.Context, arg AgentRunCanceledWithinParams) (bool, error) {
+	row := q.db.QueryRow(ctx, agentRunCanceledWithin,
+		arg.At,
+		arg.OrgID,
+		arg.AgentID,
+		arg.WindowSeconds,
+	)
+	var canceled bool
+	err := row.Scan(&canceled)
+	return canceled, err
+}
+
 const claimDueSettlements = `-- name: ClaimDueSettlements :many
 SELECT st.entry_id, st.provider_id, st.provider_type, st.response_id, st.attempts, st.deadline,
        e.agent_id, e.run_id, e.model, e.occurred_at, e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens,
@@ -135,69 +180,6 @@ func (q *Queries) DeleteSpendSettlement(ctx context.Context, arg DeleteSpendSett
 	return err
 }
 
-const findRunAt = `-- name: FindRunAt :one
-
-SELECT id, task_id, agent_version_id, state, finished_at FROM runs
-WHERE org_id = $1 AND agent_id = $2
-  AND started_at IS NOT NULL AND started_at <= $3::timestamptz
-  AND (finished_at IS NULL
-       OR finished_at >= $3::timestamptz - make_interval(secs => $4::integer))
-ORDER BY (finished_at IS NULL AND state IN ('starting', 'running')
-          AND coalesce(claimed_at, started_at) <= $3::timestamptz) DESC,
-         started_at DESC, id DESC
-LIMIT 1
-`
-
-type FindRunAtParams struct {
-	OrgID        pgtype.UUID
-	AgentID      pgtype.UUID
-	At           pgtype.Timestamptz
-	GraceSeconds int32
-}
-
-type FindRunAtRow struct {
-	ID             pgtype.UUID
-	TaskID         pgtype.UUID
-	AgentVersionID pgtype.UUID
-	State          RunState
-	FinishedAt     pgtype.Timestamptz
-}
-
-// SPDX-License-Identifier: Apache-2.0
-//
-// The spend ledger (plan item L1). USD amounts cross the Go boundary as
-// decimal text, never as floats.
-//
-// Every query on an org-owned table takes @org_id and filters on it
-// (TestQueriesAreOrgScoped).
-// The run an agent was executing at @at. A run that was claimed by then and is still executing
-// (starting or running) wins over one that finished inside the grace: a parked run that resumes
-// right after another run of the agent ended keeps its first started_at, which is older than the
-// finished run's, and its requests are its own (claimed_at is set on every claim, resume included;
-// ADR 0081). Among the rest the latest-started run that had started by then and had not finished
-// more than @grace_seconds earlier wins. One run per agent is owned at a time (ADR 0009), so the
-// latest start wins when a parked run's window overlaps a later run. The grace covers a response
-// that completes just after its run was canceled (for example by a run limit).
-// state and finished_at tell whether that run was canceled by the record's time, which marks a
-// streamed response logged then as cut (ADR 0056, amendment 2026-10-28).
-func (q *Queries) FindRunAt(ctx context.Context, arg FindRunAtParams) (FindRunAtRow, error) {
-	row := q.db.QueryRow(ctx, findRunAt,
-		arg.OrgID,
-		arg.AgentID,
-		arg.At,
-		arg.GraceSeconds,
-	)
-	var i FindRunAtRow
-	err := row.Scan(
-		&i.ID,
-		&i.TaskID,
-		&i.AgentVersionID,
-		&i.State,
-		&i.FinishedAt,
-	)
-	return i, err
-}
-
 const getAgentReserveSince = `-- name: GetAgentReserveSince :one
 SELECT coalesce(sum(reserve_usd), 0)::text AS reserve_usd
 FROM spend_entries
@@ -220,6 +202,7 @@ func (q *Queries) GetAgentReserveSince(ctx context.Context, arg GetAgentReserveS
 }
 
 const getAgentRunForEntry = `-- name: GetAgentRunForEntry :one
+
 SELECT id, task_id, agent_version_id, state, finished_at FROM runs
 WHERE org_id = $1 AND agent_id = $2 AND id = $3
 `
@@ -238,8 +221,16 @@ type GetAgentRunForEntryRow struct {
 	FinishedAt     pgtype.Timestamptz
 }
 
+// SPDX-License-Identifier: Apache-2.0
+//
+// The spend ledger (plan item L1). USD amounts cross the Go boundary as
+// decimal text, never as floats.
+//
+// Every query on an org-owned table takes @org_id and filters on it
+// (TestQueriesAreOrgScoped).
 // The run a usage record names by its per-run key (ADR 0073 decision 7), when it is a run of the
-// record's agent. The columns are FindRunAt's: the ledger treats both alike.
+// record's agent. state and finished_at tell whether that run was canceled by the record's time,
+// which marks a streamed response logged then as cut (ADR 0056, amendment 2026-10-28).
 func (q *Queries) GetAgentRunForEntry(ctx context.Context, arg GetAgentRunForEntryParams) (GetAgentRunForEntryRow, error) {
 	row := q.db.QueryRow(ctx, getAgentRunForEntry, arg.OrgID, arg.AgentID, arg.ID)
 	var i GetAgentRunForEntryRow

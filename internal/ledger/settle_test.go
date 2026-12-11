@@ -123,10 +123,10 @@ var _ = Describe("Settling responses cut short", func() {
 		run = e.startRun(ctx, e.task(ctx), clock.Add(-time.Minute))
 	})
 
-	// cut is a response canceled mid-stream: 1000 input logged, no output, max_tokens 200k.
+	// cut is a response of run canceled mid-stream: 1000 input logged, no output, max_tokens 200k.
 	cut := func(id string) ledger.Entry {
 		return ledger.Entry{
-			RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Model: flash, Status: 200, MaxTokens: 200_000,
+			RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Run: run.ID.String(), Model: flash, Status: 200, MaxTokens: 200_000,
 			InputKnown: true, InputTokens: 1000, RequestBytes: 3000, ResponseBytes: -1, ResponseID: id, Time: clock,
 		}
 	}
@@ -715,7 +715,7 @@ var _ = Describe("Settling responses cut short", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		x := cut("gen-g0")
-		x.Agent = other.ref()
+		x.Agent, x.Run = other.ref(), "" // a record of the other agent, with no run
 		_, err = in.Ingest(ctx, []ledger.Entry{x})
 		Expect(err).NotTo(HaveOccurred())
 		rec := &throttlingSource{}
@@ -790,11 +790,41 @@ var _ = Describe("Settling responses cut short", func() {
 			Expect(e.provisional(ctx)).To(Equal(2))
 		})
 
+		// A record with no run (case 1 of #1758: the State binds the actor to no run once its run ends, so
+		// the last request of a canceled run uses the agent's key). It is cut when the agent's latest run was
+		// canceled at most InFlightAfterEnd before it, but it keeps no run (maintainer, 2026-12-11).
+		It("is cut when it names no run and the agent's latest run was canceled just before, and keeps no run", func(ctx SpecContext) {
+			cancelRun(ctx, clock.Add(-time.Second))
+			x := partial("gen-nr1")
+			x.Run = ""
+			_, err := in.Ingest(ctx, []ledger.Entry{x})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(e.provisional(ctx)).To(Equal(1), "settled by generation ID")
+			s := e.lastEntry(ctx)
+			Expect(string(s.Estimate)).To(ContainSubstring(`"usage_partial": true`))
+			Expect(s.OutputTokens).To(Equal(int64(estimate.UnknownOutputMax)), "the bounded estimate, not message_start's output 1")
+			var runID pgtype.UUID
+			Expect(db.QueryRow(ctx, `SELECT run_id FROM spend_entries WHERE org_id = $1`, e.org).Scan(&runID)).To(Succeed())
+			Expect(runID.Valid).To(BeFalse(), "the cut check does not attribute it to the canceled run")
+			Expect(e.run(ctx, run.ID).TokensUsed).To(BeZero())
+		})
+
+		It("is not cut when it names no run and the agent's run was canceled more than InFlightAfterEnd before", func(ctx SpecContext) {
+			cancelRun(ctx, clock.Add(-ledger.InFlightAfterEnd-time.Second))
+			x := partial("gen-nr2")
+			x.Run = ""
+			_, err := in.Ingest(ctx, []ledger.Entry{x})
+			Expect(err).NotTo(HaveOccurred())
+			_, held, _ := spent(ctx)
+			Expect(held).To(Equal("0.00"), "a complete response: nothing held back")
+			Expect(string(e.lastEntry(ctx).Estimate)).NotTo(ContainSubstring("usage_partial"))
+		})
+
 		It("is not cut by an earlier run's cancel: only the attributed run counts", func(ctx SpecContext) {
 			t := clock
 			cancelRun(ctx, t)                                       // run A canceled at T
 			b := e.startRun(ctx, e.task(ctx), t.Add(5*time.Second)) // run B starts at T+5s
-			x := partial("gen-ab")
+			x := of(b, partial("gen-ab"))
 			x.Time = t.Add(30 * time.Second) // B's complete response, logged at T+30s
 			_, err := in.Ingest(ctx, []ledger.Entry{x})
 			Expect(err).NotTo(HaveOccurred())
@@ -805,6 +835,65 @@ var _ = Describe("Settling responses cut short", func() {
 			var runID pgtype.UUID
 			Expect(db.QueryRow(ctx, `SELECT run_id FROM spend_entries WHERE org_id = $1`, e.org).Scan(&runID)).To(Succeed())
 			Expect(runID).To(Equal(b.ID))
+		})
+
+		// A record with no run is cut only by the cancel of the agent's latest run (maintainer, 2026-12-11).
+		// A run that executes at the record's time made the request, so the record is complete.
+		noRun := func(ctx SpecContext, id string) spendRow {
+			x := partial(id)
+			x.Run = ""
+			_, err := in.Ingest(ctx, []ledger.Entry{x})
+			Expect(err).NotTo(HaveOccurred())
+			return e.lastEntry(ctx)
+		}
+		expectComplete := func(ctx SpecContext, s spendRow) {
+			_, held, _ := spent(ctx)
+			Expect(held).To(Equal("0.00"), "a complete response: nothing held back")
+			Expect(string(s.Estimate)).NotTo(ContainSubstring("usage_partial"))
+		}
+
+		It("is not cut when it names no run and a later run of the agent executes at its time", func(ctx SpecContext) {
+			cancelRun(ctx, clock.Add(-10*time.Second))              // run A canceled at T-10s
+			e.startRun(ctx, e.task(ctx), clock.Add(-5*time.Second)) // run B starts at T-5s
+			expectComplete(ctx, noRun(ctx, "gen-nr3"))              // B's complete response at T, with no run
+		})
+
+		It("is not cut when it names no run and a resumed parked run of the agent executes at its time", func(ctx SpecContext) {
+			cancelRun(ctx, clock.Add(-10*time.Second)) // run A canceled at T-10s
+			// Run P started before A, parked while A ran, and resumed at T-5s: it keeps its first started_at,
+			// so A is the latest-started run, but P executes at T.
+			p := e.startRun(ctx, e.task(ctx), clock.Add(-time.Hour))
+			_, err := db.Exec(ctx, `UPDATE runs SET claimed_at = $3 WHERE org_id = $1 AND id = $2`, e.org, p.ID, clock.Add(-5*time.Second))
+			Expect(err).NotTo(HaveOccurred())
+			expectComplete(ctx, noRun(ctx, "gen-nr4"))
+		})
+
+		It("is cut when it names no run and a resumed parked run was the agent's latest run and was canceled just before", func(ctx SpecContext) {
+			// Run A started at T-5m and succeeded at T-3m. Run P started before A, parked while A ran, resumed
+			// at T-2m and was canceled at T-10s: A is the latest-started run, but it ended long before T.
+			_, err := db.Exec(ctx, `UPDATE runs SET started_at = $3 WHERE org_id = $1 AND id = $2`, e.org, run.ID, clock.Add(-5*time.Minute))
+			Expect(err).NotTo(HaveOccurred())
+			e.finishRun(ctx, run.ID, clock.Add(-3*time.Minute))
+			p := e.startRun(ctx, e.task(ctx), clock.Add(-time.Hour))
+			_, err = db.Exec(ctx, `UPDATE runs SET claimed_at = $3, state = 'canceled', finished_at = $4, lease_expires_at = NULL WHERE org_id = $1 AND id = $2`,
+				e.org, p.ID, clock.Add(-2*time.Minute), clock.Add(-10*time.Second))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(noRun(ctx, "gen-nr7").Estimate)).To(ContainSubstring(`"usage_partial": true`))
+		})
+
+		It("is not cut when it names no run and only another agent's run was canceled just before", func(ctx SpecContext) {
+			e.finishRun(ctx, run.ID, clock.Add(-30*time.Second)) // the agent's latest run succeeded
+			o := e.sibling(ctx, "1.00")
+			orun := o.startRun(ctx, o.task(ctx), clock.Add(-20*time.Second))
+			_, err := db.Exec(ctx, `UPDATE runs SET state = 'canceled', finished_at = $3, lease_expires_at = NULL WHERE org_id = $1 AND id = $2`,
+				e.org, orun.ID, clock.Add(-5*time.Second))
+			Expect(err).NotTo(HaveOccurred())
+			expectComplete(ctx, noRun(ctx, "gen-nr5"))
+		})
+
+		It("is cut when it names no run and the agent's run was canceled exactly InFlightAfterEnd before", func(ctx SpecContext) {
+			cancelRun(ctx, clock.Add(-ledger.InFlightAfterEnd))
+			Expect(string(noRun(ctx, "gen-nr6").Estimate)).To(ContainSubstring(`"usage_partial": true`), "at most InFlightAfterEnd: the bound is inclusive")
 		})
 
 		It("keeps the cache writes the gateway logged when the provider's figure has none", func(ctx SpecContext) {
@@ -855,7 +944,7 @@ var _ = Describe("Settling responses cut short", func() {
 			drun := d.startRun(ctx, d.task(ctx), clock.Add(-time.Minute))
 			_, err = db.Exec(ctx, `UPDATE runs SET state = 'canceled', finished_at = $3, lease_expires_at = NULL WHERE org_id = $1 AND id = $2`, d.org, drun.ID, clock)
 			Expect(err).NotTo(HaveOccurred())
-			x := partial("")
+			x := of(drun, partial(""))
 			x.Agent = d.ref()
 			_, err = in.Ingest(ctx, []ledger.Entry{x})
 			Expect(err).NotTo(HaveOccurred())

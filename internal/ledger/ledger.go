@@ -7,9 +7,9 @@
 //     the gateway key, its agent and run, a per-request id, the model and token counts in disjoint
 //     buckets; it carries no cost. Package usagewire receives koinon-gateway's
 //     records over OTLP/HTTP and maps them; the ledger knows no gateway's field names.
-//     [Ingester] attributes a record to the run its per-run key names (ADR 0073 decision 7), or,
-//     for a record with no run, to the agent's run at the record's time ([RunGrace]), and writes
-//     one spend_entries row, idempotent on the request id.
+//     [Ingester] attributes a record to the run its per-run key names (ADR 0073 decision 7). A
+//     record with no run gets no run (#1758). It writes one spend_entries row, idempotent on the
+//     request id.
 //   - Run limits (ADR 0081): a recorded request adds its tokens to the run's reported total
 //     (tokens are reported, not enforced), and every recorded or settled entry of a run is
 //     followed by scheduler.CheckRunLimits, which cancels the run at its model-request or spend
@@ -48,18 +48,6 @@ const Window = budget.DayWindow
 // response in flight when a run limit or a person canceled the run. agentd closes the harness at
 // the end, so the client goes away and the gateway ends the request soon after.
 const InFlightAfterEnd = time.Minute
-
-// RunGrace is the time window of a usage record that names no run: the record is attributed to the
-// agent's run at its time, or to a run that ended at most RunGrace before. A record of a per-run key
-// names its run and uses no window (ADR 0073 decision 7).
-//
-// Records with no run stay after the upgrade to per-run keys: a request of an actor bound to no run
-// (the binding ends with the run, so the last requests of a canceled run use the agent's key, and
-// RunGrace still gives them to that run), a request that falls back to the agent's key because the
-// State holds no key of the actor's run (run_key_missing), a request of Koinon's own callers on the
-// agent's key, and, during an upgrade, a request that an older koinon-gateway copy serves. RunGrace
-// stays for these records; #1758 decides when and how it goes.
-const RunGrace = InFlightAfterEnd
 
 // IngestLag bounds how long the usage record of a request takes to reach the ledger: the gateway
 // exports in batches (koinon-gateway every second, and the receiver's own batching adds seconds). The ingest-lag histogram (koinon_api_ledger_ingest_lag_seconds) shows

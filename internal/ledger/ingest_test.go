@@ -27,48 +27,55 @@ import (
 var _ = Describe("Ingester", func() {
 	BeforeEach(needDocker)
 
-	It("attributes each request to the run the agent had at its time", func(ctx SpecContext) {
+	// A record with no run (an actor bound to no run, the run_key_missing fallback, Koinon's own callers on
+	// the agent's key) is attributed to no run, whatever its time (#1758). It still belongs to its agent, so
+	// it counts against the agent's and the org's limits, not against a run's.
+	It("records a request with no run without a run, also when its time is inside a run of the agent", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 		first := e.startRun(ctx, e.task(ctx), t0)
 		e.finishRun(ctx, first.ID, t0.Add(10*time.Minute))
 		second := e.startRun(ctx, e.task(ctx), t0.Add(20*time.Minute))
 
-		before := e.entry(t0.Add(-time.Minute), "0.001")                 // no run yet
-		during := e.entry(t0.Add(5*time.Minute), "0.002")                // first run
-		grace := e.entry(t0.Add(10*time.Minute+30*time.Second), "0.003") // just after it finished
-		idle := e.entry(t0.Add(15*time.Minute), "0.004")                 // between runs
-		later := e.tokens(t0.Add(25*time.Minute), 100, 200)              // second run
+		insideFirst := e.tokens(t0.Add(5*time.Minute), 1, 2)
+		insideSecond := e.tokens(t0.Add(25*time.Minute), 100, 200)
 
-		res, err := ing.Ingest(ctx, []ledger.Entry{before, during, grace, idle, later})
+		res, err := ing.Ingest(ctx, []ledger.Entry{insideFirst, insideSecond})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res).To(Equal(ledger.Result{Recorded: 5}))
-
-		runOf := map[string]pgtype.UUID{}
-		rows, err := db.Query(ctx, `SELECT request_id, run_id FROM spend_entries WHERE org_id = $1`, e.org)
-		Expect(err).NotTo(HaveOccurred())
-		for rows.Next() {
-			var id string
-			var run pgtype.UUID
-			Expect(rows.Scan(&id, &run)).To(Succeed())
-			runOf[id] = run
+		Expect(res).To(Equal(ledger.Result{Recorded: 2}))
+		for _, x := range []ledger.Entry{insideFirst, insideSecond} {
+			var agent, run pgtype.UUID
+			Expect(db.QueryRow(ctx, `SELECT agent_id, run_id FROM spend_entries WHERE org_id = $1 AND request_id = $2`,
+				e.org, x.RequestID).Scan(&agent, &run)).To(Succeed())
+			Expect(agent).To(Equal(e.agent.ID), "the agent's spend, for its and the org's limits")
+			Expect(run.Valid).To(BeFalse(), "request %s is matched to no run by its time", x.RequestID)
 		}
-		Expect(runOf[before.RequestID].Valid).To(BeFalse())
-		Expect(runOf[during.RequestID]).To(Equal(first.ID))
-		Expect(runOf[grace.RequestID]).To(Equal(first.ID))
-		Expect(runOf[idle.RequestID].Valid).To(BeFalse())
-		Expect(runOf[later.RequestID]).To(Equal(second.ID))
+		// The running run's token total does not count it.
+		Expect(e.run(ctx, second.ID).TokensUsed).To(BeZero())
+	})
 
-		// Tokens of the running run feed its token cap; the finished run's are dropped there
-		// (the ledger keeps them).
-		Expect(e.run(ctx, second.ID).TokensUsed).To(Equal(int64(300)))
+	It("records a request with no run without a run, also when it starts just after a run of the agent ended", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "10.00")
+		t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+		run := e.startRun(ctx, e.task(ctx), t0)
+		e.finishRun(ctx, run.ID, t0.Add(10*time.Minute))
+
+		// Less than one minute after the end: the old time window (RunGrace) gave it to the run.
+		late := e.tokens(t0.Add(10*time.Minute+30*time.Second), 1, 2)
+		res, err := ing.Ingest(ctx, []ledger.Entry{late})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res).To(Equal(ledger.Result{Recorded: 1}))
+		var got pgtype.UUID
+		Expect(db.QueryRow(ctx, `SELECT run_id FROM spend_entries WHERE org_id = $1 AND request_id = $2`,
+			e.org, late.RequestID).Scan(&got)).To(Succeed())
+		Expect(got.Valid).To(BeFalse(), "matched by time to run %s", run.ID)
 	})
 
 	// A record's time is the start of its request, as koinon-gateway sees it. A request of the first run's
 	// key can start after that run ended in the database: the harness sent it before agentd stopped it, or
 	// the run was canceled while the harness worked. Until every gateway copy serves the State that binds
-	// the actor to the next run, the actor's requests use the first run's key. Matched by time, such a
-	// request goes to the run that holds its time: the second run.
+	// the actor to the next run, the actor's requests use the first run's key. Matched by time (before
+	// #1737), such a request went to the run that holds its time: the second run.
 	It("attributes a request with a per-run key to that run, also when it starts after the run ended and another run started", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		t0 := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
@@ -132,7 +139,7 @@ var _ = Describe("Ingester", func() {
 	It("records a replayed export once and charges its tokens once", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "10.00")
 		r := e.startRun(ctx, e.task(ctx), time.Now().Add(-time.Minute))
-		batch := []ledger.Entry{e.tokens(time.Now(), 100, 50), e.tokens(time.Now(), 200, 100)}
+		batch := []ledger.Entry{of(r, e.tokens(time.Now(), 100, 50)), of(r, e.tokens(time.Now(), 200, 100))}
 
 		res, err := ing.Ingest(ctx, batch)
 		Expect(err).NotTo(HaveOccurred())
@@ -358,9 +365,9 @@ var _ = Describe("Totals", func() {
 		other := e.task(ctx)
 
 		_, err := ing.Ingest(ctx, []ledger.Entry{
-			e.tokens(t0.Add(time.Minute), 10, 20),        // 0.00003
-			e.tokens(t0.Add(2*time.Minute), 30, 40),      // 0.00007
-			e.tokens(t0.Add(21*time.Minute), 1000, 1000), // 0.002
+			of(r1, e.tokens(t0.Add(time.Minute), 10, 20)),        // 0.00003
+			of(r1, e.tokens(t0.Add(2*time.Minute), 30, 40)),      // 0.00007
+			of(r2, e.tokens(t0.Add(21*time.Minute), 1000, 1000)), // 0.002
 		})
 		Expect(err).NotTo(HaveOccurred())
 

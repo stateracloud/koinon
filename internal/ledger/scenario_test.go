@@ -90,7 +90,7 @@ var _ = Describe("the repo-helper scenario's ledger", func() {
 		t0 := time.Now().Add(-30 * time.Second)
 
 		By("the refused entry reaches the ledger first (the gateway exports in batches, old issue 291)")
-		_, err := ing.Ingest(ctx, []ledger.Entry{refusedTitle(e, t0.Add(time.Second))})
+		_, err := ing.Ingest(ctx, []ledger.Entry{of(run, refusedTitle(e, t0.Add(time.Second)))})
 		Expect(err).NotTo(HaveOccurred())
 		first := totals(ctx, e, run.ID)
 		Expect(first.Requests).To(BeNumerically(">", 0), "the run has a request: this is what a careless wait stops at")
@@ -99,8 +99,8 @@ var _ = Describe("the repo-helper scenario's ledger", func() {
 		By("then the streamed requests, the script's two first turns, the second one reading the cache")
 		// 1200 in / 60 out at 0.20 and 2 per million; then 1350 in of which 1200 cached, 24 out.
 		_, err = ing.Ingest(ctx, []ledger.Entry{
-			streamed(e, t0, 1200, 0, 60),
-			streamed(e, t0.Add(2*time.Second), 1350, 1200, 24),
+			of(run, streamed(e, t0, 1200, 0, 60)),
+			of(run, streamed(e, t0.Add(2*time.Second), 1350, 1200, 24)),
 		})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -121,8 +121,8 @@ var _ = Describe("the repo-helper scenario's ledger", func() {
 		e, run := scenarioEnv(ctx)
 		t0 := time.Now().Add(-30 * time.Second)
 		_, err := ing.Ingest(ctx, []ledger.Entry{
-			streamed(e, t0, 1200, 0, 60),
-			refusedTitle(e, t0.Add(time.Second)),
+			of(run, streamed(e, t0, 1200, 0, 60)),
+			of(run, refusedTitle(e, t0.Add(time.Second))),
 		})
 		Expect(err).NotTo(HaveOccurred())
 		got := totals(ctx, e, run.ID)
