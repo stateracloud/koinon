@@ -735,6 +735,9 @@ own route. Koinon does not translate between formats (decision 3).
    - It removes a key that differs from `tools` only in casing, because the tool filter reads `tools`.
    - It refuses a `tool_choice` object of a type other than `function` or `custom` with 403. Of the
      `tool_choice` strings, only `auto`, `none` and `required` pass.
+   - On all three formats, it accepts file and image content inline only (data: URL or base64). It
+     refuses a remote URL or a provider file ID with 403, as it refuses stored item references, and a
+     content part of a type that it does not know.
    The harness sends `store: false` and asks for `include: ["reasoning.encrypted_content"]`. Thus it
    sends the full reasoning items again on each turn and not references to stored items. A run that
    parks and resumes has all of its state in the harness session, as on the other formats.

@@ -18,8 +18,8 @@ const (
 	refusedToolChoice = "refused: a tool_choice of this type is not allowed"
 )
 
-// requestRuleRefusal returns the refusal text (403) for a body that breaks the rendering's input or
-// tool_choice rule, or "" when it keeps them. A field name is matched in any casing, as a
+// requestRuleRefusal returns the refusal text (403) for a body that breaks the rendering's input,
+// tool_choice or content rule, or "" when it keeps them. A field name is matched in any casing, as a
 // provider may read it. Inside a value, the keys that decide a rule must be spelt exactly and be
 // there once: an item whose type key is in another casing or twice is refused, not guessed at.
 func requestRuleRefusal(fields map[string]json.RawMessage, r gateway.Rendering) string {
@@ -32,6 +32,10 @@ func requestRuleRefusal(fields map[string]json.RawMessage, r gateway.Rendering) 
 		case r.ToolChoice != nil && strings.EqualFold(k, "tool_choice") && !toolChoiceKept(v, *r.ToolChoice):
 			return refusedToolChoice
 		}
+	}
+	// The content rule reads the items the input rule has kept.
+	if r.Content != gateway.ContentNone {
+		return contentRefusal(fields, r.Content)
 	}
 	return ""
 }
@@ -177,4 +181,255 @@ func membersNamed(raw json.RawMessage, names ...string) (members map[string][]me
 		return nil, false
 	}
 	return members, true
+}
+
+// The refusals of the inline content rule (gateway.Rendering.Content).
+const (
+	refusedInline      = "refused: file and image content is accepted inline only (data: URL or base64)"
+	refusedContentPart = "refused: a content part of this type is not allowed"
+)
+
+// maxContentDepth bounds the nesting of content the walk reads: a Messages tool_result that holds a
+// document made of blocks is three levels deep. Deeper content is refused.
+const maxContentDepth = 4
+
+// contentRefusal returns the refusal text (403) of a body whose messages carry file or image content
+// that is not inline, or a content part the gateway cannot read exactly, and "" when it has none. A
+// field name is matched in any casing, as a provider may read it; the keys inside a message or a part
+// must be spelt exactly and be there once.
+func contentRefusal(fields map[string]json.RawMessage, layout gateway.ContentLayout) string {
+	for k, v := range fields {
+		switch {
+		case (layout == gateway.ContentChat || layout == gateway.ContentMessages) && strings.EqualFold(k, "messages"):
+			var msgs []json.RawMessage
+			if !isList(v) || json.Unmarshal(v, &msgs) != nil {
+				return refusedContentPart
+			}
+			for _, msg := range msgs {
+				if text := memberContentRefusal(msg, "content", layout, 0); text != "" {
+					return text
+				}
+			}
+		case layout == gateway.ContentResponses && strings.EqualFold(k, "input"):
+			var items []json.RawMessage
+			if !isList(v) || json.Unmarshal(v, &items) != nil {
+				continue // a string; another value is refused by the input rule
+			}
+			for _, it := range items {
+				m, isObject := membersNamed(it, "type")
+				if !isObject {
+					continue // refused by the input rule
+				}
+				typ, _ := exactString(m["type"], "type", true)
+				field := "content" // a message, typed or not
+				switch {
+				case typ == nil || *typ == "message":
+				case *typ == "function_call_output" || *typ == "custom_tool_call_output":
+					field = "output"
+				default:
+					continue
+				}
+				if text := memberContentRefusal(it, field, layout, 0); text != "" {
+					return text
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// memberContentRefusal checks the member named field of the object raw: absent, null or a string
+// passes; a list is checked part by part; any other value, or a key in another casing or twice, is
+// refused.
+func memberContentRefusal(raw json.RawMessage, field string, layout gateway.ContentLayout, depth int) string {
+	m, isObject := membersNamed(raw, field)
+	if !isObject {
+		return refusedContentPart
+	}
+	c := m[field]
+	switch {
+	case len(c) == 0:
+		return ""
+	case len(c) > 1 || c[0].key != field:
+		return refusedContentPart
+	}
+	return partsRefusal(c[0].value, layout, depth)
+}
+
+// partsRefusal checks a content value: null or a string passes, a list is checked part by part.
+func partsRefusal(v json.RawMessage, layout gateway.ContentLayout, depth int) string {
+	v = bytes.TrimSpace(v)
+	switch {
+	case bytes.Equal(v, []byte("null")) || len(v) > 0 && v[0] == '"':
+		return ""
+	case !isList(v) || depth >= maxContentDepth:
+		return refusedContentPart
+	}
+	var parts []json.RawMessage
+	if json.Unmarshal(v, &parts) != nil {
+		return refusedContentPart
+	}
+	for _, p := range parts {
+		m, isObject := membersNamed(p, "type")
+		if !isObject {
+			return refusedContentPart
+		}
+		typ, ok := exactString(m["type"], "type", false)
+		if !ok || typ == nil {
+			return refusedContentPart
+		}
+		var text string
+		switch layout {
+		case gateway.ContentChat:
+			text = chatPartRefusal(p, *typ)
+		case gateway.ContentResponses:
+			text = responsesPartRefusal(p, *typ)
+		default:
+			text = messagesBlockRefusal(p, *typ, depth)
+		}
+		if text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// chatPartRefusal checks a chat completions content part of type typ.
+func chatPartRefusal(p json.RawMessage, typ string) string {
+	switch typ {
+	case "text", "refusal", "input_audio": // input_audio holds its data inline
+		return ""
+	case "image_url":
+		v, ok := oneMember(p, "image_url")
+		if !ok {
+			return refusedContentPart
+		}
+		if v = bytes.TrimSpace(v); len(v) > 0 && v[0] == '"' {
+			return inlineURL(v) // a URL given as a string, as some providers read it
+		}
+		m, isObject := membersNamed(v, "url")
+		if !isObject {
+			return refusedContentPart
+		}
+		u, ok := exactString(m["url"], "url", false)
+		if !ok || u == nil {
+			return refusedContentPart
+		}
+		return dataURL(*u)
+	case "file":
+		v, ok := oneMember(p, "file")
+		if !ok {
+			return refusedContentPart
+		}
+		return inlineFile(v)
+	}
+	return refusedContentPart
+}
+
+// responsesPartRefusal checks a Responses content part of type typ.
+func responsesPartRefusal(p json.RawMessage, typ string) string {
+	switch typ {
+	case "input_text", "output_text", "refusal":
+		return ""
+	case "input_image":
+		m, isObject := membersNamed(p, "image_url", "file_id")
+		if !isObject {
+			return refusedContentPart
+		}
+		if len(m["file_id"]) > 0 {
+			return refusedInline
+		}
+		u, ok := exactString(m["image_url"], "image_url", false)
+		if !ok || u == nil {
+			return refusedContentPart
+		}
+		return dataURL(*u)
+	case "input_file":
+		return inlineFile(p)
+	}
+	return refusedContentPart
+}
+
+// messagesBlockRefusal checks a Messages content block of type typ at nesting depth.
+func messagesBlockRefusal(p json.RawMessage, typ string, depth int) string {
+	switch typ {
+	case "text", "thinking", "redacted_thinking", "tool_use":
+		return ""
+	case "tool_result":
+		return memberContentRefusal(p, "content", gateway.ContentMessages, depth+1)
+	case "image", "document":
+	default:
+		return refusedContentPart
+	}
+	src, ok := oneMember(p, "source")
+	if !ok {
+		return refusedContentPart
+	}
+	m, isObject := membersNamed(src, "type")
+	if !isObject {
+		return refusedContentPart
+	}
+	st, ok := exactString(m["type"], "type", false)
+	if !ok || st == nil {
+		return refusedContentPart
+	}
+	switch {
+	case *st == "base64":
+		return ""
+	case *st == "url" || *st == "file":
+		return refusedInline
+	case typ == "document" && *st == "text":
+		return ""
+	case typ == "document" && *st == "content":
+		return memberContentRefusal(src, "content", gateway.ContentMessages, depth+1)
+	}
+	return refusedContentPart
+}
+
+// inlineFile checks a file object: a provider file ID or a file URL, in any casing, is refused; the
+// data must be one string member file_data, spelt exactly.
+func inlineFile(v json.RawMessage) string {
+	m, isObject := membersNamed(v, "file_id", "file_url", "file_data")
+	if !isObject {
+		return refusedContentPart
+	}
+	if len(m["file_id"]) > 0 || len(m["file_url"]) > 0 {
+		return refusedInline
+	}
+	d, ok := exactString(m["file_data"], "file_data", false)
+	if !ok || d == nil || *d == "" {
+		return refusedContentPart
+	}
+	return ""
+}
+
+// inlineURL checks a URL given as a JSON string.
+func inlineURL(v json.RawMessage) string {
+	var u string
+	if json.Unmarshal(v, &u) != nil {
+		return refusedContentPart
+	}
+	return dataURL(u)
+}
+
+// dataURL passes a data: URL, its scheme in any casing (RFC 3986), and refuses any other URL.
+func dataURL(u string) string {
+	if len(u) >= len("data:") && strings.EqualFold(u[:len("data:")], "data:") {
+		return ""
+	}
+	return refusedInline
+}
+
+// oneMember returns the value of the one member named name of the object p, spelt exactly.
+func oneMember(p json.RawMessage, name string) (json.RawMessage, bool) {
+	m, isObject := membersNamed(p, name)
+	if !isObject || len(m[name]) != 1 || m[name][0].key != name {
+		return nil, false
+	}
+	return m[name][0].value, true
+}
+
+func isList(v json.RawMessage) bool {
+	v = bytes.TrimSpace(v)
+	return len(v) > 0 && v[0] == '['
 }

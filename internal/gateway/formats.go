@@ -84,7 +84,27 @@ type Rendering struct {
 	// OutputLimit are the body fields that carry the request's output token limit, in order: the
 	// first that holds a number other than 0 is the record's MaxTokens.
 	OutputLimit []string
+	// Content is how the format lays out the content of its messages. The gateway accepts file and
+	// image content inline only (a data: URL or base64): it refuses (403) a remote URL or a provider
+	// file ID, as it refuses stored item references, and a content part of a type it does not know.
+	Content ContentLayout
 }
+
+// ContentLayout names where a format keeps message content, and which content parts it has.
+type ContentLayout uint8
+
+const (
+	// ContentNone checks no content.
+	ContentNone ContentLayout = iota
+	// ContentChat is chat completions: the content of each item of messages.
+	ContentChat
+	// ContentResponses is OpenAI Responses: the content of each message of input, and the output of
+	// each tool call output.
+	ContentResponses
+	// ContentMessages is the Messages API: the content of each item of messages, and the content of a
+	// tool_result block in it.
+	ContentMessages
+)
 
 // renderings is the one table: a new format is one row.
 var renderings = map[modelformat.Format]Rendering{
@@ -92,6 +112,7 @@ var renderings = map[modelformat.Format]Rendering{
 		Path:        "/v1/chat/completions",
 		Body:        []BodyField{{Field: "stream_options"}, {Field: "service_tier"}},
 		OutputLimit: []string{"max_tokens", "max_completion_tokens"},
+		Content:     ContentChat,
 	},
 	// Messages streams carry usage in message_start and message_delta, so there is no stream_options.
 	//
@@ -134,6 +155,7 @@ var renderings = map[modelformat.Format]Rendering{
 		Body:        []BodyField{{Field: "tools"}},
 		Reject:      []string{"mcp_servers"},
 		Tools:       ToolKeep{Untyped: true, Types: []string{"custom"}},
+		Content:     ContentMessages,
 		OutputLimit: []string{"max_tokens", "max_completion_tokens"},
 	},
 	// OpenAI's Responses API, kept stateless (ADR 0069, amendment of 2026-12-10, decision 2). Its
@@ -162,6 +184,7 @@ var renderings = map[modelformat.Format]Rendering{
 		FullReasoning: true,
 		ToolChoice:    &ToolKeep{Types: []string{"function", "custom"}},
 		OutputLimit:   []string{"max_output_tokens"},
+		Content:       ContentResponses,
 	},
 }
 
