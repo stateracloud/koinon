@@ -8,7 +8,7 @@ relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065", "0096", "0097"
 ---
 # 0073. Agent passport: a verifiable identity for every agent call
 
-- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 accepted (below, #1746)
+- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 accepted (below, #1746); amended 2026-12-11 (below, #1758)
 - Date: 2026-10-28
 - Area: tenancy-identity
 - Tags: identity, mcp, gateway, audit
@@ -355,7 +355,8 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    records stay: a request of an actor bound to no run (also the last requests of a canceled run, which
    the window still gives to that run), the fallback of item 2, a request of Koinon's own callers on
    the agent's key, and, during an upgrade, a request that an older gateway copy serves. `RunGrace`
-   stays for these records. #1758 decides when and how it goes.
+   stays for these records. #1758 decides when and how it goes. _(Changed: the window is gone, and a
+   record with no run gets no run – see the [amendment of 2026-12-11](#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758).)_
 6. **Unchanged.** Budgets stay keyed by agent. The passport's `run` claim (decision 3) is not built
    yet; when it is, it reads the run of the key.
 
@@ -770,3 +771,27 @@ Read on 2026-12-10 at the commits named in the links.
   (provider metadata), [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) (JWK thumbprint),
   [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725) sections 3.1 and 3.11 (one algorithm, explicit typing) and
   [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) section 2.1 (`typ: at+jwt`).
+
+## Amendment 2026-12-11: a record with no run gets no run (#1758)
+
+This changes item 5 of the amendment of 2026-12-08. The `RunGrace` window is gone. The maintainer
+accepted this on 2026-12-10 (#1758). The full rule is in
+[0050, amendment of 2026-12-11](0050-spend-ledger-ingestion-and-net-limits.md#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758).
+
+- A usage record that names a run is attributed to that run when the run belongs to the record's agent,
+  and to no run when it does not. This does not change.
+- A usage record that names no run is attributed to no run. The ledger does not match it to a run by
+  time. It counts against the agent's and the org's limits, not against the limits or the cost of a run.
+  So a run loses the cost of the last requests that its actor makes after the binding ends, for example
+  when the run is canceled.
+- The fallback of item 2 stays: the request is served on the agent's key, and the counter
+  `run_key_missing` and the warning stay. Its record has no run.
+- No supported install runs a koinon-gateway older than #1737 next to this koinon-api.
+  [0099](0099-no-schema-or-upgrade-promise-before-v0-3.md) gives no N-1 or rolling-upgrade guarantee
+  before v0.3, so no supported install depends on an older koinon-gateway next to this koinon-api. The
+  latest release, `v0.1.0-rc.41`, does not have #1737 or this change.
+- A streamed record with no run is still marked cut when the agent's latest run was canceled at or
+  before it, and at most `ledger.InFlightAfterEnd` before it. It keeps no run (the maintainer's decision of 2026-12-11,
+  [0056, amendment of 2026-12-11](0056-model-providers-pricing-and-budgets-per-org.md#amendment-2026-12-11-a-streamed-record-with-no-run-is-cut-by-its-agents-cancel-1758)).
+- The binding of the actor to its run (decision 7 and item 2), the passport's `run` claim (decision 3)
+  and the budgets by agent do not change.

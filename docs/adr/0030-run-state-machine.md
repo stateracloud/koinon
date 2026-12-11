@@ -258,7 +258,8 @@ _(Changed: the reason of a provider `403` names no harness text; see the amendme
   recognisable text. The lookup needs the run to be attributed (the key's agent, the record's time
   inside the run, `ledger.RunGrace`), which holds for every request an agent's key makes.
   _(Changed: a request of a per-run key is attributed by its run, with no time window – see the
-  amendment of 2026-12-08 below.)_
+  amendment of 2026-12-08 below. A request with no run is attributed to no run, so the lookup does not
+  find it – see [0050, amendment of 2026-12-11](0050-spend-ledger-ingestion-and-net-limits.md#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758).)_
 
 ## Amendment 2026-11-11 (#21)
 
@@ -374,7 +375,9 @@ A request of a per-run key ([0073](0073-agent-passport.md) decision 7) is attrib
 run ID of the key, not by the record's time ([0050](0050-spend-ledger-ingestion-and-net-limits.md),
 amendment of 2026-12-08). So the lookup finds the refusal of the run also when the record arrives after
 the run ended, and never finds a refusal of another run of the agent. A request of a key with no run is
-attributed by time with `ledger.RunGrace`, as before.
+attributed by time with `ledger.RunGrace`, as before. _(Changed: the window is gone. A request of a key
+with no run is attributed to no run, so the lookup does not find its refusal – see
+[0050, amendment of 2026-12-11](0050-spend-ledger-ingestion-and-net-limits.md#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758).)_
 
 ## Amendment 2026-12-09 (#1055): the reason of a provider 403 quotes no harness text
 
