@@ -159,8 +159,11 @@ var _ = Describe("ProviderService", func() {
 			return out
 		}
 		Expect(ids(or.GetProvider().GetFormats())).To(Equal([]string{"openai", "anthropic"}))
-		Expect(ids(oa.GetProvider().GetFormats())).To(Equal([]string{"openai"}))
+		// The openai type offers chat completions first and Responses second (ADR 0069, amendment of
+		// 2026-12-10).
+		Expect(ids(oa.GetProvider().GetFormats())).To(Equal([]string{"openai", "responses"}))
 		Expect(or.GetProvider().GetFormats()[1].GetLabel()).To(Equal("Anthropic Messages"))
+		Expect(oa.GetProvider().GetFormats()[1].GetLabel()).To(Equal("OpenAI Responses"))
 		orID, oaID := or.GetProvider().GetId(), oa.GetProvider().GetId()
 
 		// The default follows the table: OpenRouter's Claude models speak Messages (old issue 242).
@@ -172,6 +175,14 @@ var _ = Describe("ProviderService", func() {
 		fm, err := owner.providers.ModelFormats(ctx, &providerv1alpha1.ModelFormatsRequest{OrgId: org, ProviderId: orID, Name: "claude-haiku"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fm.GetDefaultFormat()).To(Equal("anthropic"), "OpenRouter claude-* follows the family preference")
+		// On the openai type, a model from GPT-5.4 on prefers Responses; any other model keeps chat
+		// completions, the type's first format.
+		fm, err = owner.providers.ModelFormats(ctx, &providerv1alpha1.ModelFormatsRequest{OrgId: org, ProviderId: oaID, Name: "gpt-6-astra"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fm.GetDefaultFormat()).To(Equal("responses"))
+		fm, err = owner.providers.ModelFormats(ctx, &providerv1alpha1.ModelFormatsRequest{OrgId: org, ProviderId: oaID, Name: "gpt-4.1"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fm.GetDefaultFormat()).To(Equal("openai"))
 		ti, err := owner.providers.ProviderTypeInfo(ctx, &providerv1alpha1.ProviderTypeInfoRequest{OrgId: org, Type: "anthropic"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ti.GetTakesWorkspaceId()).To(BeTrue())
@@ -182,6 +193,9 @@ var _ = Describe("ProviderService", func() {
 		Expect(ti.GetTakesWorkspaceId()).To(BeFalse())
 		Expect(ti.GetTakesCostKey()).To(BeFalse(), "OpenRouter's bill comes per request")
 		Expect(ti.GetFormats()).To(HaveLen(2))
+		ti, err = owner.providers.ProviderTypeInfo(ctx, &providerv1alpha1.ProviderTypeInfoRequest{OrgId: org, Type: "openai"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ids(ti.GetFormats())).To(Equal([]string{"openai", "responses"}))
 
 		// An override within what the provider offers is stored and marked.
 		upd, err := owner.providers.UpdateModel(ctx, &providerv1alpha1.UpdateModelRequest{OrgId: org, ModelId: m.GetModel().GetId(), Format: new("openai")})
@@ -230,8 +244,11 @@ var _ = Describe("ProviderService", func() {
 		// With it gone the type may change, and the model follows the new type's default.
 		upd, err = owner.providers.UpdateProvider(ctx, &providerv1alpha1.UpdateProviderRequest{OrgId: org, ProviderId: res.GetProvider().GetId(), Type: new("openai")})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(upd.GetProvider().GetFormats()).To(HaveLen(1))
+		Expect(upd.GetProvider().GetFormats()).To(HaveLen(2))
 		Expect(upd.GetProvider().GetFormats()[0].GetId()).To(Equal("openai"))
+		Expect(upd.GetProvider().GetFormats()[1].GetId()).To(Equal("responses"))
+		// claude-haiku-4-5 prefers Messages, which the openai type does not offer: it falls back to
+		// the type's first format.
 		list, err := owner.providers.ListModels(ctx, &providerv1alpha1.ListModelsRequest{OrgId: org})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(list.GetModels()[0].GetFormat()).To(Equal("openai"))
