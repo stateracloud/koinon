@@ -97,6 +97,54 @@ var _ = Describe("Cost truth", func() {
 		Expect(s.InputTokens).To(Equal(int64(1_000_000)), "the entry stores the provider's total: input plus cache")
 	})
 
+	// ADR 0069, amendment of 2026-12-11 (#1863): the gateway records the tier an openai provider served,
+	// and the ledger prices it as a safety net. A tier it does not know is priced at the highest factor.
+	It("prices the service tier the provider reported, and records it", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		// The gateway records a tier for an openai provider only, so the model is the fixture's openai one.
+		e.model(ctx, "openai", unit)
+		tierCost := func(tier string) spendRow {
+			u := e.usage(time.Now(), unit, 1_000_000, 1_000_000, 0)
+			u.ServiceTier = tier
+			_, err := ing.Ingest(ctx, []ledger.Entry{u})
+			Expect(err).NotTo(HaveOccurred())
+			return e.lastEntry(ctx)
+		}
+		// 1M input at 1 plus 1M output at 1.
+		s := tierCost("default")
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("2.00"))
+		Expect(string(s.Estimate)).NotTo(ContainSubstring("service_tier"))
+
+		s = tierCost("priority")
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("4.00"))
+		var meta map[string]any
+		Expect(json.Unmarshal(s.Estimate, &meta)).To(Succeed())
+		Expect(meta).To(HaveKeyWithValue("service_tier", "priority"))
+		Expect(meta).To(HaveKeyWithValue("service_tier_factor", BeNumerically("==", 2)))
+		Expect(s.Estimated).To(BeFalse(), "the usage is the provider's own, not an estimate")
+
+		s = tierCost("a-new-tier")
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("12.00"), "an unknown tier is priced at the highest factor, 6")
+	})
+
+	It("holds back the max_tokens bound at the reported service tier too", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		e.model(ctx, "openrouter", flash)
+		settling := &ledger.Ingester{DB: db, Log: ing.Log, Prices: ing.Prices, Sources: providerusage.Registry{"openrouter": &fakeSource{}}}
+		_, err := settling.Ingest(ctx, []ledger.Entry{{
+			RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Model: flash, Status: 200, MaxTokens: 2000,
+			InputKnown: true, InputTokens: 1000, RequestBytes: 3000, ResponseBytes: -1, ResponseID: "gen-tier",
+			ServiceTier: "priority", Time: time.Now(),
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		s := e.lastEntry(ctx)
+		// At the default tier: a charge of 0.0012 and a bound of 0.0042 (see the reserve spec below).
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.0024"))
+		var reserve string
+		Expect(db.QueryRow(ctx, `SELECT reserve_usd::text FROM spend_entries WHERE org_id = $1 AND provisional`, e.org).Scan(&reserve)).To(Succeed())
+		Expect(ledger.FormatUSD(reserve)).To(Equal("0.006"), "the bound 0.0084 less the charge 0.0024")
+	})
+
 	// Thinking is on by default (ADR 0069 amendment 2026-10-29), and a provider bills thinking tokens as
 	// output. The usage wire puts them inside output (the output total includes reasoning),
 	// with the reasoning part reported beside it when the provider splits it out.

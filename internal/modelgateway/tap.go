@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/stateracloud/koinon/internal/modelformat"
+	"github.com/stateracloud/koinon/pricing"
 )
 
 // The usage tap reads a response as it passes and keeps no body: an SSE parser that holds one line at
@@ -39,6 +40,25 @@ type counts struct {
 	in, out, cacheRead, cacheWrite, reasoning int64
 	rawOut                                    int64 // the output as reported, thinking included
 	inKnown, outKnown, reasoningKnown         bool
+	// tier is the service tier the response reported, on the OpenAI formats only.
+	tier string
+}
+
+// tierName is a service tier as a response reports it. A value that is not a string reads as no tier;
+// a name longer than pricing.MaxServiceTierLen reads as pricing.UnknownServiceTier, which is priced
+// at the highest factor.
+type tierName string
+
+func (t *tierName) UnmarshalJSON(b []byte) error {
+	var v string
+	if json.Unmarshal(b, &v) != nil {
+		v = ""
+	}
+	if len(v) > pricing.MaxServiceTierLen {
+		v = pricing.UnknownServiceTier
+	}
+	*t = tierName(v)
+	return nil
 }
 
 // wireUsage is the union of the two formats' usage objects. A nil field was not reported.
@@ -125,6 +145,9 @@ func (c *counts) merge(f modelformat.Format, w *wireUsage) {
 		}
 		if w.CompletionTokens != nil {
 			total := nonNeg(*w.CompletionTokens)
+			// As the cached count above: a usage that reports the completion tokens is the whole state,
+			// so a reasoning count of an earlier usage does not hold for it.
+			c.reasoning, c.reasoningKnown = 0, false
 			if w.CompletionDetails != nil && w.CompletionDetails.ReasoningTokens != nil {
 				c.reasoning, c.reasoningKnown = min(nonNeg(*w.CompletionDetails.ReasoningTokens), total), true
 			}
@@ -256,8 +279,14 @@ type streamEvent struct {
 	Message json.RawMessage `json:"message"`
 	Usage   *wireUsage      `json:"usage"`
 	Error   json.RawMessage `json:"error"`
-	// Response is the response object of a Responses event; its usage is read on a terminal event.
-	Response *struct{ Usage *wireUsage } `json:"response"`
+	// Response is the response object of a Responses event; its usage and its service tier are read on
+	// a terminal event.
+	Response *struct {
+		Usage       *wireUsage
+		ServiceTier tierName `json:"service_tier"`
+	} `json:"response"`
+	// ServiceTier is the service tier of a chat completions chunk.
+	ServiceTier tierName `json:"service_tier"`
 }
 
 // The terminal events of a Responses stream (OpenAI's streaming reference). Each carries the
@@ -336,11 +365,17 @@ func (t *sseTap) handle(ev *streamEvent) {
 	}
 	if t.format == modelformat.Responses {
 		var u *wireUsage
+		var tier tierName
 		if ev.Response != nil {
-			u = ev.Response.Usage
+			u, tier = ev.Response.Usage, ev.Response.ServiceTier
 		}
-		t.terminal(ev.Type, u)
+		t.terminal(ev.Type, u, string(tier))
 		return
+	}
+	// Only a parsed chunk is read (eventWords). The gateway asks a stream for its usage (stream_options),
+	// so the usage chunk is parsed, and it carries the tier as every chunk does.
+	if t.format == modelformat.OpenAI && ev.ServiceTier != "" {
+		t.c.tier = string(ev.ServiceTier)
 	}
 	if ev.Type == "message_stop" {
 		t.done = true
@@ -365,10 +400,13 @@ func (t *sseTap) handle(ev *streamEvent) {
 // event's response only. An incomplete response (its output limit or a content filter) ended as the
 // API ends it, as a chat completion with finish_reason "length" does; a failed one is failed, with the
 // usage it carries.
-func (t *sseTap) terminal(typ string, u *wireUsage) {
+func (t *sseTap) terminal(typ string, u *wireUsage, tier string) {
 	switch typ {
 	case responseCompleted, responseIncomplete, responseFailed:
 		t.c.merge(t.format, u)
+		if tier != "" {
+			t.c.tier = tier
+		}
 		t.done = true
 		if typ == responseFailed {
 			t.errEvent = true
@@ -385,7 +423,8 @@ func (t *sseTap) result() (counts, bool) { return t.c, t.done && !t.errEvent }
 //
 // scanEvent keeps the members of streamEvent (a Responses event): the keys match as encoding/json
 // matches them (case folded), and of two equal keys the last wins. scanBody keeps the first top-level
-// "usage" object of a body that is not a stream, as the tap read it before the scan was shared.
+// "usage" object of a body that is not a stream, as the tap read it before the scan was shared, and
+// its last top-level "service_tier". The last service tier is kept in the response of an event too.
 type jsonScan struct {
 	mode uint8 // scanEvent or scanBody
 
@@ -425,6 +464,12 @@ type projection struct {
 	set   uint8 // the members it keeps: setEvent, setUsage or setBody
 	wrote bool  // a member was written
 	field uint8 // the field of the member being read
+	// tier is the value of the last service tier member read, written once when the object closes: of
+	// two equal keys the last wins, so the copy keeps one tier however many the object repeats.
+	tier []byte
+	// tierAt is where the tier member being read starts in out, and tierWrote is wrote before it.
+	tierAt    int
+	tierWrote bool
 }
 
 const (
@@ -450,11 +495,17 @@ const (
 	kNull
 )
 
-// What a copied value longer than its limit becomes: an empty string (a type), or tooLong (a usage).
+// What a copied value longer than its limit becomes: an empty string (a type), tooLong (a usage), or
+// pricing.UnknownServiceTier (a service tier, which tierName reads the same way).
 const (
 	longEmpty = iota + 1
 	longUsage
+	longTier
 )
+
+// maxTierRaw is the longest service tier string copied as it is. A JSON string of more bytes holds more
+// than pricing.MaxServiceTierLen bytes, as an escape of 6 bytes is at least 1 byte.
+const maxTierRaw = 2 + 6*pricing.MaxServiceTierLen
 
 // The members a projection keeps: those of streamEvent that a Responses event is read for, the usage
 // of a response, or the first top-level usage object of a body.
@@ -472,6 +523,7 @@ const (
 	fError
 	fUsage
 	fResponse
+	fTier
 )
 
 // The grammar states of jsonScan. The zero value expects the top-level value.
@@ -499,7 +551,7 @@ const (
 	numExp
 )
 
-var fieldNames = [...]string{fType: "type", fError: "error", fUsage: "usage", fResponse: "response"}
+var fieldNames = [...]string{fType: "type", fError: "error", fUsage: "usage", fResponse: "response", fTier: "service_tier"}
 
 func newJSONScan(mode uint8) *jsonScan { return &jsonScan{mode: mode} }
 
@@ -759,6 +811,11 @@ func (s *jsonScan) close(ch byte) {
 	}
 	s.put(ch)
 	if d := s.depth; d <= maxProj && s.proj[d].on && !s.copying && !s.skipping {
+		if p := &s.proj[d]; p.tier != nil {
+			p.field = fTier
+			s.member(p)
+			s.write(string(p.tier))
+		}
 		s.write("}")
 		s.proj[d] = projection{}
 	}
@@ -774,6 +831,12 @@ func (s *jsonScan) valueEnd() {
 	}
 	if (s.copying || s.skipping) && s.depth == s.at {
 		s.copying, s.skipping = false, false
+		if p := &s.proj[s.at]; s.at <= maxProj && p.on && p.field == fTier && p.tierAt >= 0 {
+			// The tier member leaves the copy; its value is kept apart, and written when the object closes.
+			start := min(p.tierAt+len(`"service_tier":`), len(s.out))
+			p.tier = append(p.tier[:0], s.out[start:]...)
+			s.out, p.wrote, p.tierAt = s.out[:p.tierAt], p.tierWrote, -1
+		}
 	}
 }
 
@@ -801,6 +864,8 @@ func (s *jsonScan) keyEnd() {
 	switch {
 	case match("usage"):
 		p.field = fUsage
+	case p.set != setEvent && match("service_tier"):
+		p.field = fTier
 	case p.set != setEvent:
 	case match("type"):
 		p.field = fType
@@ -835,6 +900,17 @@ func (s *jsonScan) begin(k uint8) {
 	}
 	p := &s.proj[d]
 	switch {
+	case p.field == fTier:
+		// The member is written as any other and taken out again when its value ends (valueEnd).
+		p.tierAt, p.tierWrote = len(s.out), p.wrote
+		p.wrote = false // no comma: the member is cut at tierAt
+		s.member(p)
+		if k == kStr {
+			s.copying, s.at, s.start, s.limit, s.onLong = true, d, len(s.out), maxTierRaw, longTier
+		} else {
+			// A tier that is not a string reads as no tier, as the whole value reads it.
+			s.standIn(k)
+		}
 	case p.set == setBody && (k != kObj || s.gotUsage):
 		s.skipping, s.at = true, d
 	case p.field == fUsage && k == kObj:
@@ -893,9 +969,12 @@ func (s *jsonScan) put(ch byte) {
 	}
 	if len(s.out)-s.start >= s.limit {
 		s.out = s.out[:s.start]
-		if s.onLong == longEmpty {
+		switch s.onLong {
+		case longEmpty:
 			s.write(`""`)
-		} else {
+		case longTier:
+			s.write(`"` + pricing.UnknownServiceTier + `"`)
+		default:
 			s.tooLong = true
 			s.write("null")
 		}
@@ -930,22 +1009,33 @@ func (s *jsonScan) event() (*streamEvent, bool) {
 	return &ev, true
 }
 
-// usage returns the first top-level usage object of a body (scanBody), nil when the body is not one
-// JSON value, has none, or it is longer than maxUsageObject.
-func (s *jsonScan) usage() *wireUsage {
-	if !s.valid() || s.full || s.tooLong {
-		return nil
+// body returns the first top-level usage object of a body (scanBody) and its last top-level service
+// tier. The usage is nil when the body is not one JSON value or has none. A body whose usage object
+// is longer than maxUsageObject is unreadable, as such an event is (event): it has no usage, and its
+// tier is pricing.UnknownServiceTier, priced at the highest factor, never below the tier it reported.
+func (s *jsonScan) body() (*wireUsage, string) {
+	if !s.valid() || s.full {
+		return nil, ""
+	}
+	if s.tooLong {
+		return nil, pricing.UnknownServiceTier
 	}
 	var v struct {
-		Usage *wireUsage `json:"usage"`
+		Usage       json.RawMessage `json:"usage"`
+		ServiceTier tierName        `json:"service_tier"`
 	}
 	if json.Unmarshal(s.out, &v) != nil {
-		return nil
+		return nil, ""
 	}
-	return v.Usage
+	var u *wireUsage
+	if len(v.Usage) > 0 && json.Unmarshal(v.Usage, &u) != nil {
+		u = nil
+	}
+	return u, string(v.ServiceTier)
 }
 
-// jsonTap reads the first top-level "usage" object of a JSON body.
+// jsonTap reads the first top-level "usage" object of a JSON body, and on the OpenAI formats its
+// service tier.
 type jsonTap struct {
 	format modelformat.Format
 	scan   *jsonScan
@@ -960,7 +1050,11 @@ func (t *jsonTap) feed(p []byte) { t.scan.feed(p) }
 // result reports a body complete when it was one whole JSON value; a malformed body has no usage.
 func (t *jsonTap) result() (counts, bool) {
 	var c counts
-	c.merge(t.format, t.scan.usage())
+	u, tier := t.scan.body()
+	c.merge(t.format, u)
+	if t.format != modelformat.Anthropic {
+		c.tier = tier
+	}
 	return c, t.scan.valid()
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/safego"
+	"github.com/stateracloud/koinon/pricing"
 )
 
 // Attributes of an LLM request's record, in the OpenTelemetry GenAI names where there is one. The
@@ -151,6 +152,11 @@ func decode(req *collogspb.ExportLogsServiceRequest, onReject func(kind string))
 				}
 				if id := stringValue(attrs[LogFieldResponseID]); len(id) <= 256 {
 					e.ResponseID = id
+				}
+				// A tier is never dropped: one too long to be a name is priced as a tier the table does not know.
+				e.ServiceTier = stringValue(attrs[LogFieldServiceTier])
+				if len(e.ServiceTier) > pricing.MaxServiceTierLen {
+					e.ServiceTier = pricing.UnknownServiceTier
 				}
 				e.Format = modelformat.OpenAI
 				if f := stringValue(attrs[LogFieldFormat]); f != "" {
