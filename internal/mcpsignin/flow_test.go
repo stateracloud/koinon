@@ -267,6 +267,16 @@ func (b beforeRedeem) Redeem(ctx context.Context, in signinroute.RedeemRequest) 
 	return b.GatewayCalls.Redeem(ctx, in)
 }
 
+// otherOrg sends each redemption under another org than the flow's.
+type otherOrg struct {
+	mcpsignin.GatewayCalls
+}
+
+func (o otherOrg) Redeem(ctx context.Context, in signinroute.RedeemRequest) (signinroute.RedeemResponse, error) {
+	in.OrgID = "018f0000-0000-7000-8000-0000000000ee"
+	return o.GatewayCalls.Redeem(ctx, in)
+}
+
 func (r *recorder) String() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -500,10 +510,13 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(status).To(Equal("active"))
 		Expect(signer).To(Equal(admin))
 		Expect(scopes).To(Equal([]string{"files:read", "offline_access"}))
-		for col, raw := range map[string][]byte{mcpsignin.AccessTokenColumn: access, mcpsignin.RefreshTokenColumn: refrsh} {
+		for raw, binding := range map[*[]byte]secretstore.Binding{
+			&access: mcpsignin.AccessTokenBinding(org.String(), id.String()),
+			&refrsh: mcpsignin.RefreshTokenBinding(org.String(), id.String()),
+		} {
 			var env secretstore.EnvelopeV2
-			Expect(json.Unmarshal(raw, &env)).To(Succeed())
-			plain, err := gk.Open(mcpsignin.SignInTokenBinding(org.String(), id.String(), col), env)
+			Expect(json.Unmarshal(*raw, &env)).To(Succeed())
+			plain, err := gk.Open(binding, env)
 			Expect(err).NotTo(HaveOccurred(), "sealed to the gateway key, bound to its own row and column")
 			Expect(string(plain)).To(Or(Equal(accessToken), Equal(refreshToken)))
 		}
@@ -806,6 +819,17 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		served.Wait()
 		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
 		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.register'`, org)).To(BeZero())
+	})
+
+	It("redeems no code of a flow that koinon-api names under another org", func(ctx SpecContext) {
+		cfg := flowCfg
+		cfg.Gateway = otherOrg{GatewayCalls: flowCfg.Gateway}
+		flows = mcpsignin.NewFlows(cfg)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("expired"), "the gateway finds no flow of that org")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		Expect(as.tokenRequests()).To(BeEmpty(), "no code reached a token endpoint")
 	})
 
 	It("audits no sign-in of another person when the gateway refuses the code", func(ctx SpecContext) {

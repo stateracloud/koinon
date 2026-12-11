@@ -692,9 +692,9 @@ type Querier interface {
 	// The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
 	// of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
 	// through the store functions.
-	// The gateway names a flow by its ID alone (A6.2): the ID is unique across orgs, and the store function checks the
-	// org, the server, the issuer and the resource again.
-	GetMCPSignInFlowForGateway(ctx context.Context, id pgtype.UUID) (GetMCPSignInFlowForGatewayRow, error)
+	// The gateway reads a flow by the org and the ID that koinon-api names (A6.2); the store function checks the org,
+	// the server, the issuer and the resource again.
+	GetMCPSignInFlowForGateway(ctx context.Context, arg GetMCPSignInFlowForGatewayParams) (GetMCPSignInFlowForGatewayRow, error)
 	GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error)
 	GetMCPTool(ctx context.Context, arg GetMCPToolParams) (McpTool, error)
 	// Locks the tool row until the transaction ends: a sync that republishes the tool waits, so what an

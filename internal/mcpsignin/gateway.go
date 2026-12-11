@@ -79,10 +79,15 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 	return &Gateway{db: cfg.DB, keys: cfg.Keys, recipient: cfg.Recipient, client: c, disc: Discoverer{client: c}, log: cfg.Log}, nil
 }
 
-// SignInTokenBinding is the AAD binding of a token of a sign-in: the org, the table, the row and the column (A1.1).
-// An envelope copied into another row, column or org does not open.
-func SignInTokenBinding(org, signIn, column string) secretstore.Binding {
-	return secretstore.Binding{OrgID: org, Table: SignInsTable, RowID: signIn, Column: column}
+// AccessTokenBinding is the AAD binding of the access token of a sign-in: the org, the table, the row and the
+// column (A1.1). An envelope copied into another row, column or org does not open.
+func AccessTokenBinding(org, signIn string) secretstore.Binding {
+	return secretstore.Binding{OrgID: org, Table: SignInsTable, RowID: signIn, Column: AccessTokenColumn}
+}
+
+// RefreshTokenBinding is the AAD binding of the refresh token of a sign-in, as AccessTokenBinding.
+func RefreshTokenBinding(org, signIn string) secretstore.Binding {
+	return secretstore.Binding{OrgID: org, Table: SignInsTable, RowID: signIn, Column: RefreshTokenColumn}
 }
 
 // RegistrationAccessTokenBinding is the AAD binding of the registration access token of a DCR client.
@@ -111,13 +116,13 @@ var (
 // The client is the org's client of the issuer, chosen as koinon-api chose it when the sign-in started. The tokens
 // are sealed to the gateway key and stored through mcp_sign_in_store, which checks the flow again.
 func (g *Gateway) Redeem(ctx context.Context, in signinroute.RedeemRequest) (signinroute.RedeemResponse, error) {
-	var flowID pgtype.UUID
-	if flowID.Scan(in.FlowID) != nil || !flowID.Valid || in.Code == "" || len(in.Code) > maxCode || hasControl(in.Code) ||
+	var org, flowID pgtype.UUID
+	if org.Scan(in.OrgID) != nil || !org.Valid || flowID.Scan(in.FlowID) != nil || !flowID.Valid || in.Code == "" || len(in.Code) > maxCode || hasControl(in.Code) ||
 		!verifierPattern.MatchString(in.CodeVerifier) {
 		return signinroute.RedeemResponse{}, refuseBadRequest
 	}
 	q := store.New(g.db)
-	flow, err := q.GetMCPSignInFlowForGateway(ctx, flowID)
+	flow, err := q.GetMCPSignInFlowForGateway(ctx, store.GetMCPSignInFlowForGatewayParams{OrgID: org, ID: flowID})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return signinroute.RedeemResponse{}, refuseFlow
@@ -293,13 +298,13 @@ func (g *Gateway) store(ctx context.Context, q *store.Queries, flow store.GetMCP
 		if err != nil {
 			return "", fmt.Errorf("mcpsignin: read the sign-in of the server: %w", err)
 		}
-		access, err := sealJSON(pub, SignInTokenBinding(flow.OrgID.String(), id.String(), AccessTokenColumn), tok.access)
+		access, err := sealJSON(pub, AccessTokenBinding(flow.OrgID.String(), id.String()), tok.access)
 		if err != nil {
 			return "", err
 		}
 		var refresh []byte
 		if tok.refresh != "" {
-			if refresh, err = sealJSON(pub, SignInTokenBinding(flow.OrgID.String(), id.String(), RefreshTokenColumn), tok.refresh); err != nil {
+			if refresh, err = sealJSON(pub, RefreshTokenBinding(flow.OrgID.String(), id.String()), tok.refresh); err != nil {
 				return "", err
 			}
 		}
