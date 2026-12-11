@@ -316,8 +316,9 @@ step "quickstart: namespace, model provider"
 e1 namespace
 if [[ $SUITE == go ]]; then
   e1 model-provider
-  # A second, direct Anthropic provider on the same fake server (ADR 0069): not part of the quickstart.
+  # Direct Anthropic and OpenAI providers on the same fake server (ADR 0069): not part of the quickstart.
   "${K[@]}" apply -f "$here/kind/model-provider-anthropic.yaml"
+  "${K[@]}" apply -f "$here/kind/model-provider-openai.yaml"
 fi
 done_step "Namespace and model provider (quickstart blocks)"
 

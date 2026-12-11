@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# An OpenAI reasoning model for the e2e path of the responses format (ADR 0069, amendment of
+# 2026-12-10): a direct openai provider (test/e2e/kind/model-provider-openai.yaml), the koinon-responses
+# entry in the agent's harness, and koinon-gateway's /v1/responses route. The fake runs with
+# -strict-responses (test/e2e/kind/fakes.yaml): it refuses a request that is not stateless, or a tool
+# output sent without the reasoning item of its call. The task makes two tool calls in a row, each with
+# reasoning: OpenCode's patch tool adds a file, its read tool reads it back, and the answer comes after
+# the read's result holds what the patch wrote. OpenCode offers a GPT model its patch tool, not write.
+model: gpt-6-e2e
+turns:
+  # agentd's end-of-turn note comes first: its prompt is the latest user text of a conversation that
+  # also holds the task's earlier messages.
+  - when:
+      userContains: "Your turn is over"
+    text: "Notes: the responses probe added notes.txt and read it back."
+    usage:
+      inputTokens: 1700
+      outputTokens: 14
+      reasoningTokens: 4
+  - when:
+      toolResult: "*"
+      toolResultContains: "koinon-responses-two"
+    text: "The responses probe is done: notes.txt holds koinon-responses-two."
+    usage:
+      inputTokens: 1500
+      outputTokens: 16
+      reasoningTokens: 6
+  - when:
+      toolResult: "*"
+      userContains: "responses probe"
+    toolCalls:
+      - name: read
+        arguments:
+          path: /sandbox/work/notes.txt
+    usage:
+      inputTokens: 1400
+      outputTokens: 20
+      reasoningTokens: 8
+  - when:
+      userContains: "responses probe"
+    toolCalls:
+      - name: patch
+        arguments:
+          patchText: "*** Begin Patch\n*** Add File: /sandbox/work/notes.txt\n+koinon-responses-two\n*** End Patch"
+    usage:
+      inputTokens: 1300
+      outputTokens: 30
+      reasoningTokens: 8
+  # Any other request, such as OpenCode's title request, gets a short answer.
+  - text: "Responses probe"
+    usage:
+      inputTokens: 100
+      outputTokens: 5
