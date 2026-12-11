@@ -21,7 +21,8 @@ type Header struct{ Name, Value string }
 // BodyField is one request body field the gateway sets, replacing the client's value. The model gateway
 // rewrites it natively (modelgateway rewriteBody): stream_options asks the upstream for usage on a
 // streamed request and drops it otherwise; tools keeps the tools the agent's harness runs itself
-// (Rendering.Tools); store is set to false, whatever the client sent in any casing.
+// (Rendering.Tools); store is set to false, whatever the client sent in any casing; service_tier is
+// removed in any casing, so the provider serves its default tier (ADR 0069, amendment of 2026-12-11).
 type BodyField struct{ Field string }
 
 // ToolKeep is which entries of a request's tools list the gateway keeps: the tools the agent's
@@ -89,7 +90,7 @@ type Rendering struct {
 var renderings = map[modelformat.Format]Rendering{
 	modelformat.OpenAI: {
 		Path:        "/v1/chat/completions",
-		Body:        []BodyField{{Field: "stream_options"}},
+		Body:        []BodyField{{Field: "stream_options"}, {Field: "service_tier"}},
 		OutputLimit: []string{"max_tokens", "max_completion_tokens"},
 	},
 	// Messages streams carry usage in message_start and message_delta, so there is no stream_options.
@@ -152,7 +153,7 @@ var renderings = map[modelformat.Format]Rendering{
 	// runs, as the tools list keeps only those.
 	modelformat.Responses: {
 		Path:   "/v1/responses",
-		Body:   []BodyField{{Field: "store"}, {Field: "tools"}},
+		Body:   []BodyField{{Field: "store"}, {Field: "tools"}, {Field: "service_tier"}},
 		Reject: []string{"previous_response_id", "conversation", "background", "prompt"},
 		Tools:  ToolKeep{Types: []string{"function", "custom"}, StrictType: true},
 		InputItems: &ToolKeep{Untyped: true, Types: []string{

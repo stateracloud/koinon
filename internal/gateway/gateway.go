@@ -1102,6 +1102,10 @@ type UsageRecord struct {
 	// split was reported; without it the 0 means "not reported", not "no thinking".
 	ReasoningTokens int64
 	ReasoningKnown  bool
+	// ServiceTier is the service tier an openai provider reported for the response (ADR 0069,
+	// amendment of 2026-12-11): empty when it reported none or the provider is of another type. The
+	// gateway's charge and the ledger price it with pricing.ServiceTierFactor.
+	ServiceTier string
 
 	// MaxTokens is the request's max_tokens (0 when not recorded). RequestBytes and ResponseBytes
 	// are -1 when not recorded. They feed the estimate and the reserve (ADR 0056).

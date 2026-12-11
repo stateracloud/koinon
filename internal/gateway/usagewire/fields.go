@@ -53,4 +53,7 @@ const (
 	// provider answered with a redirect that the gateway does not follow. Any other transport error leaves it
 	// true (ADR 0132, note of 2026-12-10). A record without the field is one of an older gateway.
 	LogFieldUpstream = "koinon.upstream"
+	// LogFieldServiceTier is the service tier an openai provider reported for the response (ADR 0069,
+	// amendment of 2026-12-11), absent when there is none. The ledger prices it.
+	LogFieldServiceTier = "koinon.service_tier"
 )

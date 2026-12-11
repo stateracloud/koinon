@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/usagewire"
 	"github.com/stateracloud/koinon/internal/modelformat"
+	"github.com/stateracloud/koinon/pricing"
 )
 
 func TestUsageWire(t *testing.T) {
@@ -44,6 +46,23 @@ var _ = Describe("the usage record on the wire", func() {
 		out, rejected, _ := usagewire.Decode(usagewire.Encode(in))
 		Expect(rejected).To(BeZero())
 		Expect(out).To(Equal(in))
+	})
+
+	It("carries the service tier the provider reported", func() {
+		in := record("r3")
+		in.Format, in.ServiceTier = modelformat.Responses, "priority"
+		out, rejected, _ := usagewire.Decode(usagewire.Encode([]gateway.UsageRecord{in}))
+		Expect(rejected).To(BeZero())
+		Expect(out).To(Equal([]gateway.UsageRecord{in}))
+	})
+
+	It("reads a service tier longer than any tier name as a tier the price table does not know", func() {
+		in := record("r4")
+		in.ServiceTier = strings.Repeat("t", 65)
+		out, rejected, _ := usagewire.Decode(usagewire.Encode([]gateway.UsageRecord{in}))
+		Expect(rejected).To(BeZero())
+		Expect(out).To(HaveLen(1))
+		Expect(out[0].ServiceTier).To(Equal(pricing.UnknownServiceTier))
 	})
 
 	It("keeps a failed record without usage, so the ledger estimates it", func() {
