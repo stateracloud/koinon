@@ -154,8 +154,9 @@ var _ = Describe("the gateway key lifecycle", func() {
 		Expect(entries).To(HaveKey(second))
 	})
 
-	// Until the rotation of #1845, a gateway key that seals the current passport key cannot retire, and the
-	// re-seal does not move it (ADR 0073 P1.7): the reason says where the counts by kind are.
+	// A gateway key that seals a published passport key cannot retire, and the re-seal does not move it (ADR 0073
+	// P1.7): the gateway replaces that passport key with one sealed to the new gateway key, and the old one leaves the
+	// JWK set about 24 hours later. The reason says where the counts by kind are, and when the key can retire.
 	It("keeps a key that seals a published passport key, and points to keys status", func(ctx SpecContext) {
 		first, err := admin.Add(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -184,7 +185,7 @@ var _ = Describe("the gateway key lifecycle", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(retired).To(BeEmpty())
 		Expect(kept).To(HaveKeyWithValue(first, SatisfyAll(
-			ContainSubstring("1 stored value"), ContainSubstring("keys status"), ContainSubstring("passport keys wait for a passport key rotation"))))
+			ContainSubstring("1 stored value"), ContainSubstring("keys status"), ContainSubstring("the gateway replaces a passport key sealed to it with a new one about 24 hours after the new gateway key became active"))))
 		Expect(kept[first]).NotTo(ContainSubstring("(re-seal first)"))
 	})
 

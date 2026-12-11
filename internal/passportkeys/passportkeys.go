@@ -7,8 +7,8 @@
 // other process of Koinon ever holds a private passport key (P1.1). koinon-api reads the public keys of the
 // published keys ([Table]): it serves them as the JWK set (P3.5), and its verifier reads them (P3.6).
 //
-// This package has the first key only (#1844). Rotation, the emergency rotation and the gateway's read of the
-// table every 10 seconds come with #1845; the gateway signs passports in a later slice of #1746.
+// koinon-gateway reads the table every 10 seconds and runs the rotation ([Keeper], P1.5, P1.7); koinon-api runs the
+// emergency rotation ([RevokeAll], P1.9). The gateway signs passports in a later slice of #1746.
 package passportkeys
 
 import (
@@ -40,8 +40,8 @@ var envelopeColumn = sealed.Column{Table: KeysTable, Column: EnvelopeColumn, Key
 // The private key is sealed to the gateway key (envelope v2), and koinon-api's role cannot read it (P1.3), so the
 // column is GatewayOnly: no KEK command reads it. A key belongs to the install, not to an org, so it is an
 // Install column: its binding names the org sealed.PlatformName and the row by its kid (P1.2). A gateway key
-// rotation does not re-seal it: the gateway makes a new key (P1.7). A gateway key that one of them names cannot
-// retire, because gateway_recipient_key_in_use counts them.
+// rotation does not re-seal it: the gateway makes a new key sealed to the new gateway key ([Gateway.Rotate],
+// P1.7). A gateway key that one of them names cannot retire, because gateway_recipient_key_in_use counts them.
 func SealedColumns() []sealed.Column {
 	return []sealed.Column{envelopeColumn}
 }

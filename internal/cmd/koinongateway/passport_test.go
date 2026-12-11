@@ -3,12 +3,7 @@
 package koinongateway
 
 import (
-	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -24,7 +19,6 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/migrations"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
-	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
@@ -32,53 +26,11 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
-// The gateway makes the first passport key once its gateway key is active (ADR 0073 P1.1, P1.8).
-var _ = Describe("ensurePassportKey", func() {
-	var (
-		buf bytes.Buffer
-		log *slog.Logger
-	)
-	BeforeEach(func() {
-		buf.Reset()
-		log = slog.New(slog.NewTextHandler(&buf, nil))
-	})
-
-	It("tries again until the gateway key is active, then reports the current key", func(ctx SpecContext) {
-		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		want, err := jws.NewPassportSigner(k)
-		Expect(err).NotTo(HaveOccurred())
-		calls := 0
-		got := ensurePassportKey(ctx, func(context.Context) (*jws.PassportSigner, error) {
-			calls++
-			switch calls {
-			case 1:
-				return nil, passportkeys.ErrNoGatewayKey
-			case 2:
-				return nil, errors.New("koinon_test_database_down")
-			}
-			return want, nil
-		}, time.Millisecond, log)
-		Expect(got).To(BeIdenticalTo(want))
-		Expect(calls).To(Equal(3))
-		Expect(buf.String()).To(ContainSubstring("koinon_test_database_down"))
-		Expect(buf.String()).To(ContainSubstring(want.KeyID()))
-	})
-
-	It("stops when the gateway stops", func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		got := ensurePassportKey(ctx, func(context.Context) (*jws.PassportSigner, error) {
-			return nil, passportkeys.ErrNoGatewayKey
-		}, time.Hour, log)
-		Expect(got).To(BeNil())
-	})
-})
-
-// The gateway's start-up path with its key mount (ADR 0073 P1.1): the copy loads its gateway keys and makes the
-// first passport key with them, as its own database role.
+// The gateway's start-up path with its key mount (ADR 0073 P1.1, P1.5, P1.9): the copy loads its gateway keys,
+// makes the first passport key and its next key with them, as its own database role, and reads the key table every
+// 10 s. A change of the current key raises the "current key changed" signal.
 var _ = Describe("startRecipientKeys", func() {
-	It("loads the active gateway key and makes the current passport key", func(ctx SpecContext) {
+	It("loads the active gateway key, makes the current passport key and signals a change of it", func(ctx SpecContext) {
 		owner := pgtest.Start(ctx)
 		db := stdlib.OpenDBFromPool(owner)
 		DeferCleanup(func() { _ = db.Close() })
@@ -120,14 +72,28 @@ var _ = Describe("startRecipientKeys", func() {
 		DeferCleanup(stop)
 		cfg := config{recipientKeyDir: dir, podUID: "gw-a", wrapping: wrapping.Config{Backend: wrapping.BackendLocal}}
 		log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
-		keys, err := startRecipientKeys(run, cfg, pool, prometheus.NewRegistry(), log)
+		keys, passports, err := startRecipientKeys(run, cfg, pool, prometheus.NewRegistry(), log)
 		Expect(err).NotTo(HaveOccurred())
 		Eventually(func() bool { return keys.Keyring.Has(id) }).WithTimeout(racescale.D(10 * time.Second)).Should(BeTrue())
 
-		current := func() (n int) {
-			Expect(owner.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys WHERE state = 'current'`).Scan(&n)).To(Succeed())
+		published := func() (n int) {
+			Expect(owner.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys WHERE state IN ('current', 'next')`).Scan(&n)).To(Succeed())
 			return n
 		}
-		Eventually(current).WithTimeout(racescale.D(2 * passportKeyInterval)).WithPolling(100 * time.Millisecond).Should(Equal(1))
+		Eventually(published).WithTimeout(racescale.D(2 * passportkeys.Interval)).WithPolling(100 * time.Millisecond).Should(Equal(2))
+		Eventually(passports.Current).WithTimeout(racescale.D(2 * passportkeys.Interval)).ShouldNot(BeNil())
+		first := passports.Current().KeyID()
+
+		By("an emergency rotation revokes every published key; the next read signals it and signs with a new key")
+		_, _, changed := passports.Watch()
+		_, err = owner.Exec(ctx, `UPDATE passport_signing_keys SET state = 'revoked'`)
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(changed).WithTimeout(racescale.D(2 * passportkeys.Interval)).Should(BeClosed())
+		Eventually(func() string {
+			if s := passports.Current(); s != nil {
+				return s.KeyID()
+			}
+			return first
+		}).WithTimeout(racescale.D(2 * passportkeys.Interval)).ShouldNot(Equal(first))
 	})
 })
