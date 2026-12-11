@@ -391,16 +391,27 @@ func (g *Gateway) revoke(ctx context.Context, meta *oauthex.AuthServerMeta, cl g
 // stored in mcp_oauth_clients with source dcr, through mcp_oauth_client_store_dcr; the answer holds neither.
 func (g *Gateway) Register(ctx context.Context, in signinroute.RegisterRequest) (signinroute.RegisterResponse, error) {
 	var org, flowID pgtype.UUID
-	if org.Scan(in.OrgID) != nil || !org.Valid || flowID.Scan(in.FlowID) != nil || !flowID.Valid || !httpsURL(in.Issuer) ||
-		!CallbackURL(in.RedirectURI) {
+	if org.Scan(in.OrgID) != nil || !org.Valid || flowID.Scan(in.FlowID) != nil || !flowID.Valid {
 		return signinroute.RegisterResponse{}, refuseBadRequest
 	}
-	log := g.log.With("org", in.OrgID)
 	q := store.New(g.db)
-	if out, ok, err := g.storedClient(ctx, q, org, in.Issuer); err != nil || ok {
+	// The issuer and the redirect URI come from the flow row of the org, as for a redemption.
+	flow, err := q.GetMCPSignInFlowForGateway(ctx, store.GetMCPSignInFlowForGatewayParams{OrgID: org, ID: flowID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return signinroute.RegisterResponse{}, refuseFlow
+	case err != nil:
+		return signinroute.RegisterResponse{}, fmt.Errorf("mcpsignin: read the pending flow: %w", err)
+	case !flow.ExpiresAt.Valid || !flow.ExpiresAt.Time.After(time.Now()):
+		return signinroute.RegisterResponse{}, refuseFlow
+	case !httpsURL(flow.Issuer) || !CallbackURL(flow.RedirectUri):
+		return signinroute.RegisterResponse{}, refuseBadRequest
+	}
+	log := g.log.With("org", in.OrgID, "flow", in.FlowID)
+	if out, ok, err := g.storedClient(ctx, q, org, flow.Issuer); err != nil || ok {
 		return out, err
 	}
-	meta, err := g.disc.AuthServerMetadata(ctx, in.Issuer)
+	meta, err := g.disc.AuthServerMetadata(ctx, flow.Issuer)
 	if err != nil {
 		log.Warn("mcp sign-in: the metadata of the authorization server cannot be used", "reason", err.Error())
 		return signinroute.RegisterResponse{}, refuseAuthServer
@@ -423,7 +434,7 @@ func (g *Gateway) Register(ctx context.Context, in signinroute.RegisterRequest) 
 	// koinon-api gets no answer, it deletes that flow: a store after that finds no flow. A store before that left
 	// its audit event, which koinon-api writes.
 	ctx = context.WithoutCancel(ctx)
-	reg, err := g.registerAt(ctx, meta.RegistrationEndpoint, in.RedirectURI, method)
+	reg, err := g.registerAt(ctx, meta.RegistrationEndpoint, flow.RedirectUri, method)
 	if err != nil {
 		log.Warn("mcp sign-in: the registration failed", "reason", err.Error())
 		return signinroute.RegisterResponse{}, refuseAuthServer
@@ -440,7 +451,7 @@ func (g *Gateway) Register(ctx context.Context, in signinroute.RegisterRequest) 
 	}
 	id := pgtype.UUID{Bytes: u, Valid: true}
 	p := store.StoreDCRMCPOAuthClientParams{
-		FlowID: flowID, OrgID: org, ID: id, Issuer: in.Issuer, ClientID: reg.ClientID, TokenEndpointAuthMethod: reg.method,
+		FlowID: flowID, OrgID: org, ID: id, Issuer: flow.Issuer, ClientID: reg.ClientID, TokenEndpointAuthMethod: reg.method,
 	}
 	if reg.ClientSecret != "" {
 		if p.ClientSecret, err = sealJSON(pub, ClientSecretBinding(org.String(), id.String()), reg.ClientSecret); err != nil {
@@ -465,7 +476,7 @@ func (g *Gateway) Register(ctx context.Context, in signinroute.RegisterRequest) 
 		switch {
 		case errors.As(err, &pg) && pg.Code == "23505":
 			// Another registration of the org at the issuer won; its client is the org's.
-			out, _, err := g.storedClient(sctx, q, org, in.Issuer)
+			out, _, err := g.storedClient(sctx, q, org, flow.Issuer)
 			return out, err
 		case errors.As(err, &pg) && (pg.Code == "P0002" || pg.Code == "22023"):
 			// The start ended (koinon-api gave up and deleted its flow): the client at the AS stays unused.

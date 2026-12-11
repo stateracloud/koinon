@@ -832,6 +832,24 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(as.tokenRequests()).To(BeEmpty(), "no code reached a token endpoint")
 	})
 
+	It("registers no client for a flow that koinon-api names under another org, or for no flow, and asks no authorization server", func(ctx SpecContext) {
+		as.set("registration_endpoint", as.issuer+"/register")
+		_, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		var flowID pgtype.UUID
+		Expect(app.QueryRow(ctx, `SELECT id FROM mcp_sign_in_flows WHERE org_id = $1`, org).Scan(&flowID)).To(Succeed())
+		before := len(as.h.requested())
+		for _, in := range []signinroute.RegisterRequest{
+			{OrgID: "018f0000-0000-7000-8000-0000000000ee", FlowID: flowID.String()},
+			{OrgID: org.String(), FlowID: "018f0000-0000-7000-8000-0000000000ef"},
+		} {
+			_, err := flowCfg.Gateway.Register(ctx, in)
+			Expect(err).To(HaveOccurred(), "%+v", in)
+		}
+		Expect(as.h.requested()[before:]).To(BeEmpty(), "the gateway reads the issuer from the flow of the org")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+	})
+
 	It("audits no sign-in of another person when the gateway refuses the code", func(ctx SpecContext) {
 		cfg := flowCfg
 		cfg.Gateway = beforeRedeem{GatewayCalls: flowCfg.Gateway, ran: &atomic.Bool{}, hook: func() {

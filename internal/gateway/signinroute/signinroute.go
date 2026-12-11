@@ -112,15 +112,13 @@ type RedeemResponse struct {
 	SignInID string `json:"signInId"`
 }
 
-// RegisterRequest asks the gateway to register a client at the authorization server of issuer by DCR (RFC
-// 7591, ADR 0096 A6.3), for the org and with the redirect URI of the install. FlowID is the pending flow of the
-// start that asks: the gateway stores a new client only while that flow exists, and with the audit event of the
+// RegisterRequest asks the gateway to register a client by DCR (RFC 7591, ADR 0096 A6.3) for the org and the
+// pending flow of the start that asks. The gateway reads the issuer and the redirect URI from the flow row of that
+// org, as for a redemption. It stores a new client only while that flow exists, and with the audit event of the
 // person who started it.
 type RegisterRequest struct {
-	OrgID       string `json:"orgId"`
-	FlowID      string `json:"flowId"`
-	Issuer      string `json:"issuer"`
-	RedirectURI string `json:"redirectUri"`
+	OrgID  string `json:"orgId"`
+	FlowID string `json:"flowId"`
 }
 
 // RegisterResponse is the org's client at the issuer: the one that the gateway registered, or the one that
