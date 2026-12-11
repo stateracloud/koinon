@@ -131,6 +131,30 @@
       "models": {
         "{env:KOINON_MODEL}": {}
       }
+    },
+    // The same gateway, for a model whose format is OpenAI's Responses API (ADR 0069, amendment of
+    // 2026-12-10). OpenCode 2.2.6 serves @ai-sdk/openai with its own Responses client
+    // (packages/core/src/aisdk-native.ts), which posts to <baseURL>/responses. koinon-gateway keeps
+    // the API stateless, so every request carries the whole conversation: store false, and the
+    // reasoning items with their encrypted content (include), which OpenCode sends back with the tool
+    // outputs. The settings say so even where OpenCode's defaults agree, so a later version cannot
+    // change them: transport http keeps the request off a WebSocket session (which continues with
+    // previous_response_id), and compaction summary keeps compaction a plain request (not OpenAI's
+    // /responses/compact). apiKey makes the provider send "Authorization: Bearer".
+    "koinon-responses": {
+      "name": "Koinon gateway (OpenAI Responses)",
+      "package": "aisdk:@ai-sdk/openai",
+      "settings": {
+        "baseURL": "{env:KOINON_MODEL_BASE_URL}",
+        "apiKey": "{env:KOINON_MODEL_KEY}",
+        "store": false,
+        "include": ["reasoning.encrypted_content"],
+        "transport": "http",
+        "compaction": { "type": "summary" }
+      },
+      "models": {
+        "{env:KOINON_MODEL}": {}
+      }
     }
   },
   "mcp": {
