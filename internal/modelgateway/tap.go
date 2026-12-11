@@ -82,8 +82,12 @@ func (c *counts) merge(f modelformat.Format, w *wireUsage) {
 			}
 		}
 	default:
+		// The cached count is a part of the prompt tokens, so it follows them: a usage that reports the
+		// prompt tokens without details has no cached tokens. Kept from an earlier usage, a cached count
+		// larger than this input made the input negative (#1862).
 		if w.PromptTokens != nil {
 			total := nonNeg(*w.PromptTokens)
+			c.cacheRead = 0
 			if w.PromptDetails != nil && w.PromptDetails.CachedTokens != nil {
 				c.cacheRead = min(nonNeg(*w.PromptDetails.CachedTokens), total)
 			}
