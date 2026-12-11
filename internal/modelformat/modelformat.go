@@ -33,10 +33,7 @@ const (
 	OpenAI Format = "openai"
 	// Anthropic is the Messages API.
 	Anthropic Format = "anthropic"
-	// Responses is OpenAI's Responses API, served stateless (ADR 0069, amendment of 2026-12-10). It
-	// has no row in formats yet: it becomes known, and the openai type offers it, when the gateway
-	// and the harness serve it (#1826). Until then only the preferences name it, and Default falls
-	// back to what the provider offers.
+	// Responses is OpenAI's Responses API, served stateless (ADR 0069, amendment of 2026-12-10).
 	Responses Format = "responses"
 )
 
@@ -51,6 +48,7 @@ type row struct {
 var formats = []row{
 	{OpenAI, "OpenAI chat completions"},
 	{Anthropic, "Anthropic Messages"},
+	{Responses, "OpenAI Responses"},
 }
 
 // Provider types.
@@ -66,7 +64,9 @@ var defaultOffer = []Format{OpenAI}
 // offers lists the formats a provider type serves, preferred first: the first is the fallback
 // default when a model's family preference is not offered.
 var offers = map[string][]Format{
-	ProviderAnthropic:  {Anthropic},
+	ProviderAnthropic: {Anthropic},
+	// Chat completions first: a model whose family prefers nothing keeps it.
+	ProviderOpenAI:     {OpenAI, Responses},
 	ProviderOpenRouter: {OpenAI, Anthropic},
 }
 
@@ -80,18 +80,11 @@ type unservable struct {
 	Reason string
 }
 
-// responsesOnly is the reason for a model that calls tools only on OpenAI's Responses API.
-const responsesOnly = "it calls tools only on OpenAI's Responses API, and Koinon serves a provider of type openai only as chat completions"
-
-// unservables lists the models a provider type cannot serve (#309). OpenAI's reasoning guide (read
-// 2026-11-07): "Chat Completions does not support function calling with GPT-6 Astra or GPT-6.1 Sol".
-// The openai type offers only chat completions (offers), and every Koinon agent has tools, so these
-// models are refused on it. OpenRouter serves them through its own API and is not listed. The rows
-// go when the openai type offers a Responses format.
-var unservables = []unservable{
-	{Provider: ProviderOpenAI, Model: "gpt-6-astra", Reason: responsesOnly},
-	{Provider: ProviderOpenAI, Model: "gpt-6.1-sol", Reason: responsesOnly},
-}
+// unservables lists the models a provider type cannot serve in any format it offers. It is empty:
+// the rows of GPT-6 Astra and GPT-6.1 Sol on the openai type (#309) went when that type began to
+// offer the Responses format (ADR 0069, amendment of 2026-12-10, decision 6). The table stays for
+// later models.
+var unservables []unservable
 
 // datedSuffix is the date OpenAI appends to a model name to pin a snapshot.
 var datedSuffix = regexp.MustCompile(`^-\d{4}-\d{2}-\d{2}$`)

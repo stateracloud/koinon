@@ -760,8 +760,8 @@ type Model struct {
 	DisabledReason  string                 `protobuf:"bytes,8,opt,name=disabled_reason,json=disabledReason,proto3" json:"disabled_reason,omitempty"`
 	CreatedAt       *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt       *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	// format is the model's wire format: "openai" (chat completions) or "anthropic" (Messages)
-	// (ADR 0069).
+	// format is the model's wire format: "openai" (chat completions), "anthropic" (Messages) or
+	// "responses" (OpenAI Responses) (ADR 0069).
 	Format string `protobuf:"bytes,11,opt,name=format,proto3" json:"format,omitempty"`
 	// format_overridden is set when an admin chose the format; otherwise it follows the default and
 	// is re-derived when the default changes.

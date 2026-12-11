@@ -17,6 +17,8 @@ func TestDefault(t *testing.T) {
 		want            modelformat.Format
 	}{
 		{"openai", "gpt-5", modelformat.OpenAI},
+		{"openai", "gpt-6-astra", modelformat.Responses}, // the family's preference, now offered
+		{"openai", "gpt-5.4-mini", modelformat.Responses},
 		{"openai", "claude-sonnet-4", modelformat.OpenAI}, // not offered: the provider's first format
 		{"ollama", "qwen3:8b", modelformat.OpenAI},
 		{"anthropic", "claude-haiku-4-5", modelformat.Anthropic},
@@ -76,24 +78,32 @@ func TestPreferredResponsesOnOpenAI(t *testing.T) {
 	}
 }
 
-// The openai type does not offer responses until the gateway and the harness serve it (#1826), so the
-// preference changes no default and no admin can choose the format yet.
-func TestResponsesIsNotOfferedYet(t *testing.T) {
-	if modelformat.Known(modelformat.Responses) {
-		t.Fatal("responses is known; this spec and the pending list of the migration spec go with #1826")
+// The openai type offers chat completions first and Responses second (#1826): a model whose family
+// prefers Responses gets it by default, every other model keeps chat completions, and an admin may
+// choose either. No other type offers Responses.
+func TestOpenAIOffersResponses(t *testing.T) {
+	if !modelformat.Known(modelformat.Responses) || modelformat.Label(modelformat.Responses) != "OpenAI Responses" {
+		t.Fatalf("responses is not known with its label: %q", modelformat.Label(modelformat.Responses))
 	}
-	for _, m := range []string{"gpt-6-luna", "gpt-5.4", "gpt-6-astra"} {
-		if got := modelformat.Default("openai", m); got != modelformat.OpenAI {
-			t.Errorf("Default(openai, %s) = %s, want openai", m, got)
+	if got := modelformat.Offered("openai"); len(got) != 2 || got[0] != modelformat.OpenAI || got[1] != modelformat.Responses {
+		t.Errorf("Offered(openai) = %v, want [openai responses]", got)
+	}
+	if err := modelformat.Validate("openai", modelformat.Responses); err != nil {
+		t.Errorf("Validate(openai, responses) = %v", err)
+	}
+	for _, p := range []string{"anthropic", "openrouter", "ollama", "custom-vendor"} {
+		if err := modelformat.Validate(p, modelformat.Responses); err == nil || !strings.Contains(err.Error(), "does not offer") {
+			t.Errorf("Validate(%s, responses) = %v, want a refusal", p, err)
 		}
 	}
-	if err := modelformat.Validate("openai", modelformat.Responses); err == nil {
-		t.Error("Validate(openai, responses) = nil, want a refusal")
+	f, over, err := modelformat.Resolve("openai", "gpt-6.1-sol", "openai")
+	if err != nil || !over || f != modelformat.OpenAI {
+		t.Errorf("an override to chat completions: %s %v %v", f, over, err)
 	}
 }
 
 func TestValidate(t *testing.T) {
-	ok := [][2]string{{"anthropic", "anthropic"}, {"openrouter", "openai"}, {"openrouter", "anthropic"}, {"openai", "openai"}}
+	ok := [][2]string{{"anthropic", "anthropic"}, {"openrouter", "openai"}, {"openrouter", "anthropic"}, {"openai", "openai"}, {"openai", "responses"}}
 	for _, c := range ok {
 		if err := modelformat.Validate(c[0], modelformat.Format(c[1])); err != nil {
 			t.Errorf("Validate(%s, %s): %v", c[0], c[1], err)
@@ -129,47 +139,8 @@ func TestResolve(t *testing.T) {
 	}
 }
 
-// OpenAI: "Chat Completions does not support function calling with GPT-6 Astra or GPT-6.1 Sol" (#309).
-// Every Koinon agent has tools, so the openai type, which Koinon serves only as chat completions,
-// refuses them. OpenRouter and other types reach the model through their own API and are not refused.
-func TestValidateModelRefusesResponsesOnlyModelsOnOpenAI(t *testing.T) {
-	refused := []string{
-		"gpt-6-astra", "gpt-6.1-sol", "gpt-6-astra-2026-08-01", "gpt-6.1-sol-2026-11-20", "GPT-6-Astra",
-	}
-	for _, m := range refused {
-		err := modelformat.ValidateModel("openai", m)
-		if err == nil {
-			t.Errorf("ValidateModel(openai, %s) = nil, want a refusal", m)
-			continue
-		}
-		for _, want := range []string{"calls tools only on OpenAI's Responses API", "serves a provider of type openai only as chat completions"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("ValidateModel(openai, %s) = %q, want it to contain %q", m, err, want)
-			}
-		}
-	}
-	allowed := [][2]string{
-		{"openai", "gpt-6-luna"},
-		{"openai", "gpt-6-astra-mini"},     // not a dated variant: another model
-		{"openai", "gpt-6-astra-20260801"}, // not the dated form OpenAI uses
-		{"openai", "gpt-5"},
-		{"openrouter", "openai/gpt-6-astra"},
-		{"openrouter", "openai/gpt-6.1-sol"},
-		{"openrouter", "gpt-6-astra"},
-		{"ollama", "gpt-6-astra"},
-		{"anthropic", "gpt-6-astra"},
-		{"custom-vendor", "gpt-6.1-sol"},
-	}
-	for _, c := range allowed {
-		if err := modelformat.ValidateModel(c[0], c[1]); err != nil {
-			t.Errorf("ValidateModel(%s, %s) = %v, want nil", c[0], c[1], err)
-		}
-	}
-}
-
-// Every provider type's offered formats must be known, so a format cannot be offered half way. A
-// preference may name a format that is not known yet (responses until #1826): Default falls back to
-// what the provider offers.
+// Every provider type's offered formats must be known, so a format cannot be offered half way, and
+// every format a preference names must be known.
 func TestTableIsConsistent(t *testing.T) {
 	for _, f := range modelformat.All() {
 		if !modelformat.Known(f) || modelformat.Label(f) == string(f) {
@@ -192,8 +163,12 @@ func TestTableIsConsistent(t *testing.T) {
 			t.Errorf("Offered(%s) leaks its table", p)
 		}
 	}
-	// ValidateModel lowercases the name, not the row, so a row must be lowercase to match. A row stands
-	// only while its provider type offers no Responses format: once one is offered, the row must go.
+	for _, f := range modelformat.PreferenceFormats() {
+		if !modelformat.Known(f) {
+			t.Errorf("a preference names the unknown format %s", f)
+		}
+	}
+	// ValidateModel lowercases the name, not the row, so a row must be lowercase to match.
 	for _, r := range modelformat.UnservableRows() {
 		if r[1] != strings.ToLower(r[1]) {
 			t.Errorf("unservables row %s %s is not lowercase", r[0], r[1])
@@ -201,10 +176,15 @@ func TestTableIsConsistent(t *testing.T) {
 		if modelformat.ValidateModel(r[0], r[1]) == nil {
 			t.Errorf("unservables row %s %s refuses nothing", r[0], r[1])
 		}
-		for _, f := range modelformat.Offered(r[0]) {
-			if strings.Contains(strings.ToLower(string(f)+" "+modelformat.Label(f)), "responses") {
-				t.Errorf("unservables row %s %s: the type offers the Responses format %s; remove the row", r[0], r[1], f)
-			}
+	}
+}
+
+// The models that call tools only on OpenAI's Responses API were refused on the openai type while it
+// offered only chat completions (#309). It offers Responses now, so the type serves them.
+func TestValidateModelServesResponsesModelsOnOpenAI(t *testing.T) {
+	for _, m := range []string{"gpt-6-astra", "gpt-6.1-sol", "gpt-6-astra-2026-08-01", "GPT-6-Astra"} {
+		if err := modelformat.ValidateModel("openai", m); err != nil {
+			t.Errorf("ValidateModel(openai, %s) = %v, want nil", m, err)
 		}
 	}
 }

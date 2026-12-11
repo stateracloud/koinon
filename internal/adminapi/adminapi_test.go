@@ -546,16 +546,18 @@ var _ = Describe("the admin API", func() {
 			Expect(code).To(Equal(400))
 		})
 
-		It("refuses a model that calls tools only on OpenAI's Responses API on an openai provider (#309)", func(ctx SpecContext) {
+		It("offers the Responses format on an openai provider, the default of the models that prefer it", func(ctx SpecContext) {
 			code, body := e.call(ctx, e.token, "POST", "/providers", map[string]any{"name": "oa", "type": "openai", "url": "https://api.openai.com/v1"})
 			Expect(code).To(Equal(201), string(body))
 			p := decode[providerJSON](body)
+			Expect(p.Formats).To(Equal([]string{"openai", "responses"}))
 
 			code, body = e.call(ctx, e.token, "POST", "/models", map[string]any{"providerId": p.ID, "name": "gpt-6.1-sol"})
-			Expect(code).To(Equal(400), string(body))
-			Expect(string(body)).To(ContainSubstring("calls tools only on OpenAI's Responses API, and Koinon serves a provider of type openai only as chat completions"))
-			models := decode[struct{ Models []modelJSON }](mustBody(e.call(ctx, e.token, "GET", "/models", nil)))
-			Expect(models.Models).To(BeEmpty())
+			Expect(code).To(Equal(201), string(body))
+			Expect(decode[modelJSON](body)).To(And(HaveField("Format", "responses"), HaveField("FormatOverridden", false)))
+			code, body = e.call(ctx, e.token, "POST", "/models", map[string]any{"providerId": p.ID, "name": "gpt-4o", "format": "responses"})
+			Expect(code).To(Equal(201), string(body))
+			Expect(decode[modelJSON](body)).To(And(HaveField("Format", "responses"), HaveField("FormatOverridden", true)))
 		})
 
 		It("sets, replaces and removes a provider's cost API key on create and update, never returning it", func(ctx SpecContext) {

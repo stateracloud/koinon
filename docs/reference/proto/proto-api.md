@@ -4226,7 +4226,7 @@ EchoDiffSegment is a run of characters in the sent line, the reply or both.
 | disabled_reason | 8 | `string` | singular |  |  |
 | created_at | 9 | `google.protobuf.Timestamp` | singular |  |  |
 | updated_at | 10 | `google.protobuf.Timestamp` | singular |  |  |
-| format | 11 | `string` | singular |  | format is the model's wire format: "openai" (chat completions) or "anthropic" (Messages) (ADR 0069). |
+| format | 11 | `string` | singular |  | format is the model's wire format: "openai" (chat completions), "anthropic" (Messages) or "responses" (OpenAI Responses) (ADR 0069). |
 | format_overridden | 12 | `bool` | singular |  | format_overridden is set when an admin chose the format; otherwise it follows the default and is re-derived when the default changes. |
 
 ### Message ModelFormat

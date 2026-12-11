@@ -98,7 +98,7 @@ var _ = Describe("the service tier of the OpenAI formats (#1863)", func() {
 		if l != nil {
 			cfg.SetLimit(agent, l)
 		}
-		_, err = gw.ApplyModelUnchecked(ctx, cfg)
+		_, err = gw.ApplyModel(ctx, cfg)
 		Expect(err).NotTo(HaveOccurred())
 		return srv.URL, k.Material
 	}
