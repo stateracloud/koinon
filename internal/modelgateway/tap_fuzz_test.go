@@ -5,6 +5,7 @@ package modelgateway
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stateracloud/koinon/internal/modelformat"
@@ -31,6 +32,14 @@ func FuzzJSONScan(f *testing.F) {
 		`{"a":tru}`,
 		`-01`,
 		` {"usage":{"input_tokens":1}} `,
+		`{"service_tier":"priority","usage":{"prompt_tokens":2}}`,
+		`{"usage":{"prompt_tokens":2},"service_tier":"a","service_tier":7}`,
+		`{"usage":{"prompt_tokens":2},"Service_Tier":"priority"}`,
+		`{"service_tier":"` + strings.Repeat(`\u0041`, 70) + `","usage":{}}`,
+		`{"service_tier":"` + strings.Repeat("t", 400) + `"}`,
+		`{"type":"response.completed","response":{"service_tier":"priority","SERVICE_TIER":null,"usage":{"input_tokens":1}}}`,
+		`{"type":"response.completed","response":{"usage":{"input_tokens":1},"service_tier":{"a":1}}}`,
+		`{"type":"response.completed","service_tier":"x","response":{"service_tier":"` + strings.Repeat(`\u00e9`, 66) + `"}}`,
 	} {
 		f.Add([]byte(s), uint16(len(s)/2))
 	}
@@ -69,7 +78,8 @@ func FuzzJSONScan(f *testing.F) {
 
 // bodyUsage is the usage of a body as encoding/json reads it, by the semantics the tap kept from before
 // it scanned: the first top-level member named exactly "usage" whose value is an object, and none when
-// that object is not a usage or the body is not one JSON value.
+// that object is not a usage or the body is not one JSON value. On the OpenAI formats its tier is the
+// last top-level member named exactly "service_tier", read as a tierName.
 func bodyUsage(format modelformat.Format, data []byte) counts {
 	var c counts
 	if !json.Valid(data) {
@@ -79,23 +89,30 @@ func bodyUsage(format modelformat.Format, data []byte) counts {
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return c
 	}
+	gotUsage := false
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
-			return c
+			return counts{}
 		}
 		var raw json.RawMessage
 		if dec.Decode(&raw) != nil {
-			return c
+			return counts{}
 		}
-		if key != "usage" || !bytes.HasPrefix(bytes.TrimLeft(raw, " \t\r\n"), []byte("{")) {
+		if key == "service_tier" && format != modelformat.Anthropic {
+			var t tierName
+			_ = json.Unmarshal(raw, &t)
+			c.tier = string(t)
 			continue
 		}
+		if gotUsage || key != "usage" || !bytes.HasPrefix(bytes.TrimLeft(raw, " \t\r\n"), []byte("{")) {
+			continue
+		}
+		gotUsage = true
 		var w wireUsage
 		if json.Unmarshal(raw, &w) == nil {
 			c.merge(format, &w)
 		}
-		return c
 	}
 	return c
 }

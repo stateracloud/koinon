@@ -95,6 +95,28 @@ var _ = Describe("the usage of a chat-completions stream with more than one usag
 		Expect(r.OutputTokens).To(Equal(int64(5)))
 	})
 
+	// A later usage that reports the completion tokens without their details is the whole state: the
+	// reasoning count of an earlier usage does not hold for it (the review of #1862).
+	It("does not keep the reasoning count of an earlier usage when a later one has no details", func(ctx SpecContext) {
+		r := stream(ctx,
+			chunk+`,"usage":{"prompt_tokens":10,"completion_tokens":50,"completion_tokens_details":{"reasoning_tokens":40}}}`,
+			chunk+`,"usage":{"prompt_tokens":10,"completion_tokens":60}}`,
+		)
+		Expect(r.OutputTokens).To(Equal(int64(60)))
+		Expect(r.ReasoningKnown).To(BeFalse())
+		Expect(r.ReasoningTokens).To(BeZero())
+	})
+
+	It("keeps the reasoning count of the last usage that reports it with the completion tokens", func(ctx SpecContext) {
+		r := stream(ctx,
+			chunk+`,"usage":{"prompt_tokens":10,"completion_tokens":50}}`,
+			chunk+`,"usage":{"prompt_tokens":10,"completion_tokens":60,"completion_tokens_details":{"reasoning_tokens":45}}}`,
+		)
+		Expect(r.OutputTokens).To(Equal(int64(15)))
+		Expect(r.ReasoningKnown).To(BeTrue())
+		Expect(r.ReasoningTokens).To(Equal(int64(45)))
+	})
+
 	It("keeps the counts when a later usage reports only the completion tokens", func(ctx SpecContext) {
 		r := stream(ctx,
 			chunk+`,"usage":{"prompt_tokens":100,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":30}}}`,

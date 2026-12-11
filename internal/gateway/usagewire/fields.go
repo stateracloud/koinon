@@ -51,4 +51,7 @@ const (
 	// may not use, its own budget): the ledger charges and attributes the first and ignores the second
 	// (ADR 0056, amendment 2026-10-29). A record without the field is one of an older gateway.
 	LogFieldUpstream = "koinon.upstream"
+	// LogFieldServiceTier is the service tier an openai provider reported for the response (ADR 0069,
+	// amendment of 2026-12-11), absent when there is none. The ledger prices it.
+	LogFieldServiceTier = "koinon.service_tier"
 )

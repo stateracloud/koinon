@@ -130,6 +130,23 @@ func (in *Ingester) priceWith(ctx context.Context, q *store.Queries, org pgtype.
 	p.ref = pgtype.Text{String: res.Ref, Valid: true}
 	p.priced = true
 	meta := map[string]any{"price_ref": res.Ref}
+	// A price is the default tier's. The tier an openai provider reported is priced on top, as a safety
+	// net (ADR 0069, amendment of 2026-12-11): the gateway asks for the default tier.
+	tierFactor := pricing.ServiceTierFactor(e.ServiceTier)
+	if tierFactor != 1 {
+		meta["service_tier"], meta["service_tier_factor"] = e.ServiceTier, tierFactor
+	}
+	price := func(u pricing.Usage) (money.USD, error) {
+		pr, err := qt.Price(u)
+		if err != nil {
+			return 0, err
+		}
+		c, err := pricing.ServiceTierCost(pr.Cost, e.ServiceTier)
+		if err != nil {
+			return 0, &prices.BadPriceError{Err: err}
+		}
+		return c, nil
+	}
 	if res.Fallback {
 		meta["price_fallback"] = "no price was valid at the request time; the current one was used"
 	}
@@ -203,11 +220,11 @@ func (in *Ingester) priceWith(ctx context.Context, q *store.Queries, org pgtype.
 		meta["estimate"] = est
 		if p.aborted && r.ReserveOutputTokens > p.totalOut() {
 			// The bound the gateway key holds back while the provider's figure is pending; never charged.
-			bound, err := qt.Price(p.usage(max(r.ReserveOutputTokens-p.reasoning, 0)))
+			bound, err := price(p.usage(max(r.ReserveOutputTokens-p.reasoning, 0)))
 			if err != nil {
 				return p, withRequest(e.RequestID, err)
 			}
-			p.reserve = bound.Cost // the charge is subtracted below, once it is known
+			p.reserve = bound // the charge is subtracted below, once it is known
 		}
 	}
 	if e.Cut && e.InputKnown && e.OutputKnown {
@@ -236,25 +253,25 @@ func (in *Ingester) priceWith(ctx context.Context, q *store.Queries, org pgtype.
 			"output_basis": basis, "output_logged_tokens": e.OutputTokens + e.ReasoningTokens, "output_estimated": p.estimated,
 		}
 		if bound > p.totalOut() {
-			b, err := qt.Price(p.usage(max(bound-p.reasoning, 0)))
+			b, err := price(p.usage(max(bound-p.reasoning, 0)))
 			if err != nil {
 				return p, withRequest(e.RequestID, err)
 			}
-			p.reserve = b.Cost
+			p.reserve = b
 		}
 	}
 	u := p.usage(p.output)
-	charged, err := qt.Price(u)
+	charged, err := price(u)
 	if err != nil {
 		return p, withRequest(e.RequestID, err)
 	}
-	p.cost = charged.Cost
+	p.cost = charged
 	p.reserve = p.reserve.SubFloor(p.cost)
 	raw, err := json.Marshal(meta)
 	if err != nil {
 		return p, err
 	}
-	if p.estimated || p.flagged || res.Fallback || p.aborted || p.waived {
+	if p.estimated || p.flagged || res.Fallback || p.aborted || p.waived || tierFactor != 1 {
 		p.estimate = raw
 	}
 	return p, nil

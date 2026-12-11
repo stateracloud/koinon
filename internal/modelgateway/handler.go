@@ -309,6 +309,14 @@ func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, m gateway.Mo
 				}
 			}
 			out[bf.Field] = json.RawMessage(`false`)
+		case "service_tier":
+			// A tier above the default costs more than the model's price. Without the field the provider
+			// serves its default tier; "default" is not a value every chat-completions provider accepts.
+			for k := range out {
+				if strings.EqualFold(k, bf.Field) {
+					delete(out, k)
+				}
+			}
 		}
 	}
 	if m.Guard {
@@ -444,8 +452,9 @@ func (g *Gateway) overBudget(a gateway.AgentRef) (bool, time.Duration) {
 // charged a bound for what is missing: the request bytes at 4 bytes a token as input, and the
 // request's max_tokens as output (0 when the request sets none: a gap, see the PR). A cut stream
 // is charged at least that output bound. The next generation replaces the bound with the ledger's
-// own figure. A non-2xx answer is not charged here (a gap, see the PR). A price that cannot be
-// computed stops the key (fail closed).
+// own figure. A non-2xx answer is not charged here (a gap, see the PR). The cost is priced at the
+// service tier the provider reported (pricing.ServiceTierCost). A price that cannot be computed stops
+// the key (fail closed).
 func (c *call) charge() {
 	cur, ok := c.g.snap.Load().state.Limits[c.agent]
 	if !ok {
@@ -466,6 +475,9 @@ func (c *call) charge() {
 		return // an error answer or a refusal: nothing was generated
 	}
 	_, cost, err := c.price.Cost(u)
+	if err == nil {
+		cost, err = pricing.ServiceTierCost(cost, c.rec.ServiceTier)
+	}
 	if err != nil {
 		c.g.o.Logger.Error("model call cannot be priced", "reason", "cost")
 		cost = money.USD(math.MaxInt64)
@@ -522,6 +534,11 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 		t = newJSONTap(format)
 	}
 	resp.Body = &tapBody{rc: resp.Body, tap: t, finish: func(cn counts, complete bool, readErr error, n int64) {
+		// Only an openai provider reports the tiers that pricing.ServiceTierFactor knows. Another type,
+		// such as an OpenAI-compatible service, names its own tiers, which have no factor here.
+		if rt.p.Type != modelformat.ProviderOpenAI {
+			cn.tier = ""
+		}
 		c.finishBody(resp.Request.Context(), cn, complete, readErr, n)
 	}}
 	return nil
@@ -563,6 +580,7 @@ func (c *call) finishBody(ctx context.Context, cn counts, complete bool, readErr
 	result := resOK
 	edit := func(r *gateway.UsageRecord) {
 		r.ResponseBytes = n
+		r.ServiceTier = cn.tier
 		if cn.inKnown {
 			r.InputTokens, r.InputKnown = cn.in, true
 			r.CacheReadTokens, r.CacheWriteTokens = cn.cacheRead, cn.cacheWrite

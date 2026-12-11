@@ -7,7 +7,7 @@ relates: ["0041", "0045", "0048", "0056", "0058", "0068"]
 ---
 # 0069. Models speak their family's native API format
 
-- Status: Accepted. The OpenRouter live check (decision 7) passed in the rc.7 home-lab re-run on 2026-10-29 (`anthropic/claude-haiku-5.5` in the `anthropic` format, 5 requests, charged 31% of the uncached list price so cache reads were priced, no `run.uncached` events), and the OpenRouter pin rows are deleted (old issue 242): OpenRouter `anthropic/*` models default to `anthropic` like every other Claude model. Thinking: see the amendments of 2026-10-29 and 2026-10-31. OpenAI routes: amended 2026-12-09 and 2026-12-10 (below).
+- Status: Accepted. The OpenRouter live check (decision 7) passed in the rc.7 home-lab re-run on 2026-10-29 (`anthropic/claude-haiku-5.5` in the `anthropic` format, 5 requests, charged 31% of the uncached list price so cache reads were priced, no `run.uncached` events), and the OpenRouter pin rows are deleted (old issue 242): OpenRouter `anthropic/*` models default to `anthropic` like every other Claude model. Thinking: see the amendments of 2026-10-29 and 2026-10-31. OpenAI routes: amended 2026-12-09, 2026-12-10 and 2026-12-11 (below).
 - Date: 2026-10-28
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 3, the rendering of a model in koinon-gateway; the cost of thinking
   and the thinking split, amendments of 2026-10-29, 2026-10-31 and 2026-11-06)
@@ -794,3 +794,60 @@ Until #1826, the table of the amendment of 2026-12-09 applies.
   MCP gateway, where egress rules apply.
 - A new OpenAI family needs a preference row to prefer `responses`. Until it has one, it gets chat
   completions.
+
+## Amendment (2026-12-11): the service tier on the OpenAI formats (#1863)
+
+### Context
+
+A request on the OpenAI formats (`openai`, chat completions, and `responses`) can set `service_tier`. A
+tier above the default costs more than the default tier: on OpenAI, `priority` costs about twice the
+default price, and `ultrafast` costs 3 to 6 times the default price. A price list holds the default
+tier's prices only. Thus the ledger and the gateway's budget counter counted a request at a higher tier
+too low, and the spend cap did not hold. The response reports the tier that the provider served, in
+its `service_tier` field. OpenRouter and LiteLLM also price the tier that the response reports.
+
+### Decision (procoduck, 2026-12-11)
+
+1. **The gateway removes `service_tier`.** On the `openai` and `responses` formats, koinon-gateway
+   removes `service_tier` from the request body, in any casing, as it removes the other spellings of
+   `store`. The provider then serves its default tier, and the client gets no error. The gateway does
+   not set the value `default`, because some providers of the chat completions format do not accept
+   that value. The `anthropic` format does not change.
+2. **The reported tier is priced, as a safety net.** The usage tap reads the tier that the response
+   reports: the top-level `service_tier` of a chat completion and of its stream chunks, and the
+   `service_tier` of the response of a terminal Responses event or a Responses body. The usage record
+   carries it (`ServiceTier`, wire attribute `koinon.service_tier`) for a provider of type `openai`
+   only. Other provider types name their own tiers, which the table below does not know.
+3. **The factors.** The gateway's budget counter and the ledger multiply the cost at the default
+   price by the factor of the reported tier (`pricing.ServiceTierFactor`):
+
+   | Reported tier | Factor |
+   | --- | --- |
+   | none, `default`, `auto`, `scale`, `flex` | 1 |
+   | `priority`, `fast` | 2 |
+   | `ultrafast` | 6 |
+   | any other tier | 6, the highest known factor |
+
+   The safety net never lowers a price: `flex` costs half the default price, and `scale` is paid in
+   prepaid units, but both are priced at factor 1. A tier name is matched exactly. A tier name longer
+   than 64 bytes is recorded as `unknown`, which gets factor 6. A ledger entry with a factor other than
+   1 records `service_tier` and `service_tier_factor` in its estimate notes. Settlement does not
+   change: it counts the provider's bill, which includes the tier.
+
+### Tests
+
+- `pricing`: the factor table and the overflow of a cost at a tier.
+- `internal/modelgateway`: the removal of `service_tier` on both formats in any casing, the tier read
+  from each kind of response (a body, a stream, a terminal event longer than a line the tap keeps),
+  no tier for a provider of another type, and the budget counter at the reported tier. The scan fuzz
+  test reads the tier of a body and of a Responses event as `encoding/json` reads it.
+- `internal/gateway/usagewire`: the tier on the wire.
+- `internal/ledger`: the cost of an entry at `priority` and at a tier that is not known.
+
+### Consequences
+
+- An agent cannot choose a higher tier, so it cannot spend faster than its price list says.
+- A provider that serves a higher tier anyway is still counted at that tier's price, or at the highest
+  known factor for a tier that is new.
+- A lower tier (`flex`) is not available to an agent. It can become a policy option later, with its own
+  prices in the price list.

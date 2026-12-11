@@ -97,6 +97,35 @@ var _ = Describe("Cost truth", func() {
 		Expect(s.InputTokens).To(Equal(int64(1_000_000)), "the entry stores the provider's total: input plus cache")
 	})
 
+	// ADR 0069, amendment of 2026-12-11 (#1863): the gateway records the tier an openai provider served,
+	// and the ledger prices it as a safety net. A tier it does not know is priced at the highest factor.
+	It("prices the service tier the provider reported, and records it", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		e.model(ctx, "openai", flash)
+		tierCost := func(tier string) spendRow {
+			u := e.usage(time.Now(), flash, 1_000_000, 1_000_000, 0)
+			u.ServiceTier = tier
+			_, err := ing.Ingest(ctx, []ledger.Entry{u})
+			Expect(err).NotTo(HaveOccurred())
+			return e.lastEntry(ctx)
+		}
+		// 1M input at 0.20 plus 1M output at 2.
+		s := tierCost("default")
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("2.20"))
+		Expect(string(s.Estimate)).NotTo(ContainSubstring("service_tier"))
+
+		s = tierCost("priority")
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("4.40"))
+		var meta map[string]any
+		Expect(json.Unmarshal(s.Estimate, &meta)).To(Succeed())
+		Expect(meta).To(HaveKeyWithValue("service_tier", "priority"))
+		Expect(meta).To(HaveKeyWithValue("service_tier_factor", BeNumerically("==", 2)))
+		Expect(s.Estimated).To(BeFalse(), "the usage is the provider's own, not an estimate")
+
+		s = tierCost("a-new-tier")
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("13.20"), "an unknown tier is priced at the highest factor, 6")
+	})
+
 	// Thinking is on by default (ADR 0069 amendment 2026-10-29), and a provider bills thinking tokens as
 	// output. The usage wire puts them inside output (the output total includes reasoning),
 	// with the reasoning part reported beside it when the provider splits it out.
