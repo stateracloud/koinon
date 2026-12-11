@@ -1010,11 +1010,15 @@ func (s *jsonScan) event() (*streamEvent, bool) {
 }
 
 // body returns the first top-level usage object of a body (scanBody) and its last top-level service
-// tier. The usage is nil when the body is not one JSON value, has none, or it is longer than
-// maxUsageObject; the tier is read apart from it.
+// tier. The usage is nil when the body is not one JSON value or has none. A body whose usage object
+// is longer than maxUsageObject is unreadable, as such an event is (event): it has no usage, and its
+// tier is pricing.UnknownServiceTier, priced at the highest factor, never below the tier it reported.
 func (s *jsonScan) body() (*wireUsage, string) {
 	if !s.valid() || s.full {
 		return nil, ""
+	}
+	if s.tooLong {
+		return nil, pricing.UnknownServiceTier
 	}
 	var v struct {
 		Usage       json.RawMessage `json:"usage"`
@@ -1024,7 +1028,7 @@ func (s *jsonScan) body() (*wireUsage, string) {
 		return nil, ""
 	}
 	var u *wireUsage
-	if !s.tooLong && len(v.Usage) > 0 && json.Unmarshal(v.Usage, &u) != nil {
+	if len(v.Usage) > 0 && json.Unmarshal(v.Usage, &u) != nil {
 		u = nil
 	}
 	return u, string(v.ServiceTier)
