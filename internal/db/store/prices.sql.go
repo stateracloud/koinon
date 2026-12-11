@@ -48,6 +48,51 @@ func (q *Queries) GetDefaultPriceList(ctx context.Context, version string) (Defa
 	return i, err
 }
 
+const getEarlierPricedSpend = `-- name: GetEarlierPricedSpend :one
+SELECT s.price_ref::text AS price_ref, p.type AS provider_type, p.id AS provider_id, p.url AS provider_url
+FROM spend_entries s
+LEFT JOIN providers p ON p.org_id = s.org_id AND p.id = s.provider_id
+WHERE s.org_id = $1 AND s.model = $2 AND s.occurred_at > $3 AND s.occurred_at <= $4
+  AND s.price_ref IS NOT NULL AND s.price_ref NOT LIKE 'fallback@%'
+ORDER BY s.occurred_at DESC, s.id DESC
+LIMIT 1
+`
+
+type GetEarlierPricedSpendParams struct {
+	OrgID pgtype.UUID
+	Model string
+	Since pgtype.Timestamptz
+	At    pgtype.Timestamptz
+}
+
+type GetEarlierPricedSpendRow struct {
+	PriceRef     string
+	ProviderType pgtype.Text
+	ProviderID   pgtype.UUID
+	ProviderUrl  pgtype.Text
+}
+
+// The latest request of a model name in the window (@since, @at] that a matched price priced (its
+// price_ref names an org, platform or default entry, not the fallback), with its provider when that
+// still exists. It prices a request of a model the org deleted since (#1755). The predicate on
+// price_ref is the one of the partial index spend_entries_model_priced (migration 00141).
+func (q *Queries) GetEarlierPricedSpend(ctx context.Context, arg GetEarlierPricedSpendParams) (GetEarlierPricedSpendRow, error) {
+	row := q.db.QueryRow(ctx, getEarlierPricedSpend,
+		arg.OrgID,
+		arg.Model,
+		arg.Since,
+		arg.At,
+	)
+	var i GetEarlierPricedSpendRow
+	err := row.Scan(
+		&i.PriceRef,
+		&i.ProviderType,
+		&i.ProviderID,
+		&i.ProviderUrl,
+	)
+	return i, err
+}
+
 const getModelForPricing = `-- name: GetModelForPricing :one
 SELECT m.id, m.name, p.type AS provider_type, p.id AS provider_id, p.url AS provider_url, m.format
 FROM models m
@@ -108,6 +153,46 @@ func (q *Queries) GetPriceOverride(ctx context.Context, arg GetPriceOverridePara
 		&i.RetiredAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getServedModelForPricing = `-- name: GetServedModelForPricing :one
+SELECT m.id, m.name, p.type AS provider_type, p.id AS provider_id, p.url AS provider_url, m.format
+FROM models m
+JOIN providers p ON p.org_id = m.org_id AND p.id = m.provider_id
+WHERE m.org_id = $1 AND m.name = $2
+ORDER BY (m.disabled_reason IS NULL AND p.disabled_reason IS NULL) DESC, m.updated_at DESC, m.id
+LIMIT 1
+`
+
+type GetServedModelForPricingParams struct {
+	OrgID pgtype.UUID
+	Name  string
+}
+
+type GetServedModelForPricingRow struct {
+	ID           pgtype.UUID
+	Name         string
+	ProviderType string
+	ProviderID   pgtype.UUID
+	ProviderUrl  string
+	Format       string
+}
+
+// The model a request already served used, in any state: the ledger prices a usage record after the
+// response ended, and an admin may have disabled the model or its provider since (#1755). An enabled
+// model wins; else the one that changed last.
+func (q *Queries) GetServedModelForPricing(ctx context.Context, arg GetServedModelForPricingParams) (GetServedModelForPricingRow, error) {
+	row := q.db.QueryRow(ctx, getServedModelForPricing, arg.OrgID, arg.Name)
+	var i GetServedModelForPricingRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ProviderType,
+		&i.ProviderID,
+		&i.ProviderUrl,
+		&i.Format,
 	)
 	return i, err
 }

@@ -2275,7 +2275,7 @@ components:
           items: {$ref: "#/components/schemas/PriceChange"}
     FlaggedPrice:
       type: object
-      required: [priceRef, model, requests, lastSeen, costUsd]
+      required: [priceRef, model, requests, lastSeen, costUsd, usageMissing, maxOutputCapped, priceError, priceAtRequest, unpricedFallback]
       properties:
         priceRef: {type: string}
         model: {type: string}
@@ -2286,6 +2286,11 @@ components:
           type: string
           deprecated: true
           description: Deprecated and never returned. The ledger keeps no gateway cost, as koinon-gateway sends none; costUsd is the only cost.
+        usageMissing: {type: integer, format: int64, description: "Requests whose provider reported no usage, so Koinon estimated it."}
+        maxOutputCapped: {type: integer, format: int64, description: "Requests whose estimated output was capped at the price's maxOutput."}
+        priceError: {type: integer, format: int64, description: "Requests whose stored price could not be used; they have no cost."}
+        priceAtRequest: {type: integer, format: int64, description: "Requests whose model or provider was disabled or deleted before Koinon recorded them; charged the price valid at the request's time."}
+        unpricedFallback: {type: integer, format: int64, description: "Requests that no price matched; charged the fallback price for unpriced models (koinon-api --unpriced-fallback-price)."}
     FlaggedPriceList:
       type: object
       required: [flagged]

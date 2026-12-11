@@ -135,6 +135,9 @@ var recordedSettings = []platformSetting{
 	{Flag: "audit-signing-secret", Key: "audit-signing-object", Kind: kindRef},
 	setting("saved-work-addr", kindValue),
 
+	// prices
+	setting("unpriced-fallback-price", kindValue),
+
 	// telemetry and scheduling
 	setting("otlp-addr", kindValue),
 	{Flag: "gateway-token-audience", Key: "gateway-audience", Kind: kindValue},

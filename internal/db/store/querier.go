@@ -614,6 +614,11 @@ type Querier interface {
 	GetConnectionForUpdate(ctx context.Context, arg GetConnectionForUpdateParams) (Connection, error)
 	GetDedupeRecord(ctx context.Context, arg GetDedupeRecordParams) (DedupeRecord, error)
 	GetDefaultPriceList(ctx context.Context, version string) (DefaultPriceList, error)
+	// The latest request of a model name in the window (@since, @at] that a matched price priced (its
+	// price_ref names an org, platform or default entry, not the fallback), with its provider when that
+	// still exists. It prices a request of a model the org deleted since (#1755). The predicate on
+	// price_ref is the one of the partial index spend_entries_model_priced (migration 00141).
+	GetEarlierPricedSpend(ctx context.Context, arg GetEarlierPricedSpendParams) (GetEarlierPricedSpendRow, error)
 	// The task an ephemeral agent's sandbox belongs to (ADR 0065 decision 13c): the task of the run
 	// that holds the agent (starting or running), else of the run that would be claimed next (the
 	// claim's own order: interactive before scheduled, then FIFO), else of a parked run, else (a task
@@ -799,6 +804,10 @@ type Querier interface {
 	// database role, which has a column-level grant on mcp_servers that leaves out `credential` (ADR 0097
 	// decision 5, #278): a SELECT * would be refused. Keep this list equal to migrations.GatewayMCPServerColumns.
 	GetServedMCPServerForGuard(ctx context.Context, arg GetServedMCPServerForGuardParams) (GetServedMCPServerForGuardRow, error)
+	// The model a request already served used, in any state: the ledger prices a usage record after the
+	// response ended, and an admin may have disabled the model or its provider since (#1755). An enabled
+	// model wins; else the one that changed last.
+	GetServedModelForPricing(ctx context.Context, arg GetServedModelForPricingParams) (GetServedModelForPricingRow, error)
 	// An org's recorded USD spend of its system key since @since, for the key's daily budget.
 	GetSystemSpendSince(ctx context.Context, arg GetSystemSpendSinceParams) (string, error)
 	GetTask(ctx context.Context, arg GetTaskParams) (Task, error)
@@ -1109,7 +1118,9 @@ type Querier interface {
 	ListExternalActors(ctx context.Context, arg ListExternalActorsParams) ([]ExternalActor, error)
 	// Price entries with requests Koinon flagged since @since, with how often, why and their
 	// cost: the provider reported no usage (usage_missing), an estimated output was capped at the
-	// entry's max_output, or the price could not be used (price_error).
+	// entry's max_output, the price could not be used (price_error), the model or its provider was
+	// disabled or deleted before the ingest so the price of the request's time was used
+	// (price_at_request), or no price matched so the fallback price was charged (unpriced_fallback).
 	ListFlaggedPrices(ctx context.Context, arg ListFlaggedPricesParams) ([]ListFlaggedPricesRow, error)
 	// The newest fault list of each of the given copies for @half (rows with an empty list included).
 	ListGatewayStateFaults(ctx context.Context, arg ListGatewayStateFaultsParams) ([]ListGatewayStateFaultsRow, error)

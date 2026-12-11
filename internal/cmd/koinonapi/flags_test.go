@@ -42,6 +42,18 @@ var _ = Describe("koinon-api's startup", func() {
 		Expect(validateAnchorInterval(time.Minute)).To(MatchError(ContainSubstring("--audit-anchor-interval 1m0s")))
 	})
 
+	// ADR 0097 and ADR 0056, amendment of 2026-12-10: the fallback price for unpriced models is never
+	// zero and has a max_output.
+	It("refuses to start with an --unpriced-fallback-price of zero or without a max_output", func() {
+		env := map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": ""}
+		Expect(start(env, "serve", "--unpriced-fallback-price", "input=3,output=15,max_output=64000")).To(Succeed())
+		Expect(start(env, "serve")).To(Succeed(), "empty takes the highest rates of the default list")
+		Expect(start(env, "serve", "--unpriced-fallback-price", "input=0,output=15,max_output=64000")).
+			To(MatchError(ContainSubstring("input must be above zero")))
+		Expect(start(env, "serve", "--unpriced-fallback-price", "input=3,output=15")).
+			To(MatchError(ContainSubstring("max_output is required")))
+	})
+
 	It("takes the chart version the chart passes, as the first flag of serve", func() {
 		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": ""}, "serve", "--chart-version", "0.3.1", "--addr", ":8080")).To(Succeed())
 		Expect(start(nil, "migrate", "--database-url="+db, "--chart-version=0.3.1")).To(MatchError(ContainSubstring("unknown flag")))

@@ -292,3 +292,22 @@ func minModels(a pricefetch.Adapter) int {
 	}
 	return 1
 }
+
+// ledgerResolver returns the spend ledger's prices: the embedded default list, with the fallback price
+// for unpriced models of --unpriced-fallback-price (ADR 0056, amendment of 2026-12-10). Empty keeps
+// the highest rates of the default list. Either way the price is checked here, at start, so
+// koinon-api does not start with a fallback of zero or without a max_output (ADR 0097).
+func ledgerResolver(value string) (prices.Resolver, error) {
+	rv := prices.NewResolver(pricing.Embedded())
+	if value != "" {
+		f, err := prices.ParseUnpricedFallback(value)
+		if err != nil {
+			return rv, fmt.Errorf("--unpriced-fallback-price: %w", err)
+		}
+		rv = rv.WithUnpricedFallback(f)
+	}
+	if _, err := rv.UnpricedFallback(); err != nil {
+		return rv, fmt.Errorf("--unpriced-fallback-price: %w", err)
+	}
+	return rv, nil
+}

@@ -126,6 +126,9 @@ type config struct {
 	pricesRefreshInterval time.Duration
 	pricesMaxChange       int
 	pricesMaxAutoPerDay   int
+	// unpricedFallback is the fallback price for unpriced models (ADR 0056, amendment of 2026-12-10);
+	// empty takes the highest rates of the default list.
+	unpricedFallback string
 
 	addr        string
 	databaseURL string
@@ -270,6 +273,10 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 		"largest change, in percent of the last reviewed rate, that applies without a person; it can only be lowered")
 	fs.IntVar(&c.pricesMaxAutoPerDay, "prices-refresh-max-auto-per-day", pricefetch.DefaultBounds.MaxAutoPerDay,
 		"most automatic price changes in 24 hours; it can only be lowered")
+	fs.StringVar(&c.unpricedFallback, "unpriced-fallback-price", "",
+		"the price the spend ledger charges a request that no Koinon price matched, flagged unpriced_fallback (ADR 0056, amendment of 2026-12-10): "+
+			"input=<USD per million tokens>,output=<USD>,max_output=<tokens>, optionally cache_read, cache_write and reasoning; every rate above zero. "+
+			"Empty is the highest rate of each bucket in the default price list, with the max_output of the entry with the highest output rate. koinon-gateway still serves no unpriced model")
 	fs.StringVar(&c.trustedOrigins, "trusted-origins", "",
 		"comma-separated extra origins allowed to make state-changing requests (CSRF)")
 
@@ -891,6 +898,10 @@ func serve(ctx context.Context, cfg config) error {
 	// The price refresh (ADR 0098, amended 2026-11-07). Off, koinon-api makes no request to any price
 	// source; auto fetches a source only while a provider of a type it prices exists.
 	priceMetrics := prices.NewMetrics(reg)
+	ledgerPrices, err := ledgerResolver(cfg.unpricedFallback)
+	if err != nil {
+		return err
+	}
 	refreshMode, err := prices.ParseRefreshMode(cfg.pricesRefresh)
 	if err != nil {
 		return fmt.Errorf("--prices-refresh: %w", err)
@@ -1017,7 +1028,7 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		safego.GoOrStop(ctx, slog.Default(), "ledger-otlp", stop, func(context.Context) {
 			slog.Info("starting the internal OTLP receiver", "addr", cfg.otlpAddr)
-			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: prices.NewResolver(pricing.Embedded())}, slog.Default(), gwAuth, stateSrv.Mount(), credSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()); err != nil {
+			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: ledgerPrices}, slog.Default(), gwAuth, stateSrv.Mount(), credSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()); err != nil {
 				slog.Error("spend ledger OTLP receiver failed", "err", err)
 				stop()
 			}

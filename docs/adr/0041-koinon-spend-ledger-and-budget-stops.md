@@ -12,7 +12,7 @@ amends: ["0013"]
 - Area: models-spend
 - Tags: spend-ledger, budgets, pricing, gateway
 - Amends: ADR 0013 (model access)
-- Amended by: [0050](0050-spend-ledger-ingestion-and-net-limits.md), [0056](0056-model-providers-pricing-and-budgets-per-org.md), 2026-10-28 (below), [0081](0081-run-limits.md) (2026-10-29, the run level), [0097](0097-koinon-owned-gateway.md) (decisions 4 to 6 in step 3: the budget stop moves in front of the call), [0132](0132-remove-previous-gateway-driver.md) (decisions 2, 4 and 5, and the amendments of 2026-10-28: the cut response, the spend report and budgets without a window)
+- Amended by: [0050](0050-spend-ledger-ingestion-and-net-limits.md), [0056](0056-model-providers-pricing-and-budgets-per-org.md) (and its amendment of 2026-12-10: decision 7 in the ledger), 2026-10-28 (below), [0081](0081-run-limits.md) (2026-10-29, the run level), [0097](0097-koinon-owned-gateway.md) (decisions 4 to 6 in step 3: the budget stop moves in front of the call), [0132](0132-remove-previous-gateway-driver.md) (decisions 2, 4 and 5, and the amendments of 2026-10-28: the cut response, the spend report and budgets without a window)
 
 ## Context
 
@@ -45,7 +45,11 @@ not depend on one gateway's deployment mode.
 6. The documented overshoot bound is **at most one in-flight response per agent** (one run per
    agent at a time, decision 9).
 7. Requests for unpriced models are flagged and, by platform policy, either blocked or charged at a
-   configured fallback price. _(inferred; default to be decided in the v0.1 plan)_
+   configured fallback price. _(inferred; default to be decided in the v0.1 plan)_ _(Decided:
+   koinon-gateway refuses them ([0097](0097-koinon-owned-gateway.md)); a usage record that still has
+   no price is charged the price of its time or the fallback price, and flagged:
+   [0056](0056-model-providers-pricing-and-budgets-per-org.md#amendment-2026-12-10-a-request-without-a-koinon-price-is-charged-and-flagged-1755),
+   amendment of 2026-12-10.)_
 8. OpenShell supervisor request middleware may later be added as a fail-closed backstop that denies
    model requests for runs the ledger has parked.
 9. All of this sits behind the `ModelGateway` interface from ADR 0040.
