@@ -178,7 +178,28 @@ var _ = Describe("GatewayChat", func() {
 		Entry("incomplete for another reason: names it",
 			`{"object":"response","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}`,
 			[]string{"incomplete", "content_filter", "no text"}),
+		Entry("failed: names the code and the message",
+			`{"object":"response","status":"failed","error":{"code":"server_error","message":"The model failed."},"output":[]}`,
+			[]string{"the reply failed (server_error)", "The model failed."}),
+		Entry("failed with text: still a failure",
+			`{"object":"response","status":"failed","error":{"code":"rate_limit_exceeded","message":"slow down"},`+
+				`"output":[{"type":"message","content":[{"type":"output_text","text":"part"}]}]}`,
+			[]string{"the reply failed (rate_limit_exceeded)", "slow down"}),
+		Entry("failed without an error object",
+			`{"object":"response","status":"failed","output":[]}`,
+			[]string{"the reply failed (unknown)"}),
 	)
+
+	It("cuts a long failure message", func(ctx SpecContext) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"object":"response","status":"failed","error":{"code":"server_error","message":"` +
+				strings.Repeat("x", 1000) + `"},"output":[]}`))
+		}))
+		DeferCleanup(srv.Close)
+		_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
+		Expect(err).To(MatchError(ContainSubstring("...")))
+		Expect(len(err.Error())).To(BeNumerically("<", 400))
+	})
 
 	It("returns the text of an incomplete response, so the comparison shows the cut", func(ctx SpecContext) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

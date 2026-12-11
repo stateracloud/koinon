@@ -283,6 +283,63 @@ var _ = Describe("the responses format (#1824)", func() {
 		Expect(upstreamCalls()).To(HaveLen(1))
 	})
 
+	// The tools filter reads the key "tools". A key that differs only in casing is removed, as for
+	// store: the upstream finds one tools list, and it is the filtered one.
+	DescribeTable("removes a tools key in another casing",
+		func(ctx SpecContext, path, body string, want []string) {
+			if path == "/v1/messages" {
+				answer = `{"type":"message","content":[],"usage":{"input_tokens":1,"output_tokens":1}}`
+			}
+			url, material := serve(ctx)
+			status, _ := post(ctx, url, material, path, body)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+			up := upstreamCalls()[0].body
+			for k := range up {
+				Expect(k == "tools" || !strings.EqualFold(k, "tools")).To(BeTrue(), "the key %s reached the upstream", k)
+			}
+			var tools []struct{ Name string }
+			if raw, ok := up["tools"]; ok {
+				Expect(json.Unmarshal(raw, &tools)).To(Succeed())
+			}
+			var names []string
+			for _, t := range tools {
+				names = append(names, t.Name)
+			}
+			Expect(names).To(Equal(want))
+		},
+		Entry("responses, Tools only", "/v1/responses",
+			`{"model":"gpt-6-astra","input":"hi","Tools":[{"type":"mcp","name":"m","server_label":"x"}]}`, []string(nil)),
+		Entry("responses, TOOLS only", "/v1/responses",
+			`{"model":"gpt-6-astra","input":"hi","TOOLS":[{"type":"web_search","name":"w"}]}`, []string(nil)),
+		Entry("responses, tools and Tools", "/v1/responses",
+			`{"model":"gpt-6-astra","input":"hi","tools":[{"type":"function","name":"f"}],"Tools":[{"type":"mcp","name":"m","server_label":"x"}]}`,
+			[]string{"f"}),
+		Entry("messages, Tools only", "/v1/messages",
+			`{"model":"claude-x","max_tokens":8,"messages":[],"Tools":[{"type":"web_search_20250305","name":"w"}]}`, []string(nil)),
+		Entry("messages, tools and tOOls", "/v1/messages",
+			`{"model":"claude-x","max_tokens":8,"messages":[],"tools":[{"name":"u"}],"tOOls":[{"type":"web_search_20250305","name":"w"}]}`,
+			[]string{"u"}),
+	)
+
+	// On the anthropic row a tool whose type is not a string is dropped, and the rest of the request
+	// goes on; the responses row refuses the request (above).
+	It("drops an anthropic tool whose type is not a string and keeps the others", func(ctx SpecContext) {
+		answer = `{"type":"message","content":[],"usage":{"input_tokens":1,"output_tokens":1}}`
+		url, material := serve(ctx)
+		status, _ := post(ctx, url, material, "/v1/messages", `{"model":"claude-x","max_tokens":8,"messages":[],"tools":[
+			{"type":7,"name":"number_type"},
+			{"type":{"x":1},"name":"object_type"},
+			{"type":"custom","name":"custom"},
+			{"name":"untyped"}
+		]}`)
+		Expect(status).To(Equal(http.StatusOK))
+		Expect(upstreamCalls()).To(HaveLen(1))
+		var tools []struct{ Name string }
+		Expect(json.Unmarshal(upstreamCalls()[0].body["tools"], &tools)).To(Succeed())
+		Expect(tools).To(Equal([]struct{ Name string }{{"custom"}, {"untyped"}}))
+	})
+
 	It("records max_output_tokens as the request's output limit", func(ctx SpecContext) {
 		url, material := serve(ctx)
 		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","max_output_tokens":4096}`)

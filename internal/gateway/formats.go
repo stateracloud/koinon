@@ -32,6 +32,9 @@ type ToolKeep struct {
 	Untyped bool
 	// Types are the tool types kept.
 	Types []string
+	// StrictType refuses the request (400) when a tool's type is not a string or null. Without it,
+	// such a tool is dropped and the rest of the request goes on.
+	StrictType bool
 }
 
 // Keeps reports whether the tool with type typ (nil: no type field) is kept.
@@ -135,7 +138,7 @@ var renderings = map[modelformat.Format]Rendering{
 		Path:        "/v1/responses",
 		Body:        []BodyField{{Field: "store"}, {Field: "tools"}},
 		Reject:      []string{"previous_response_id", "conversation", "background", "prompt"},
-		Tools:       ToolKeep{Types: []string{"function", "custom"}},
+		Tools:       ToolKeep{Types: []string{"function", "custom"}, StrictType: true},
 		OutputLimit: []string{"max_output_tokens"},
 	},
 }
