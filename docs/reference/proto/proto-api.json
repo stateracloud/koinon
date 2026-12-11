@@ -18267,7 +18267,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "format is the model's wire format: \"openai\" (chat completions) or \"anthropic\" (Messages)\n(ADR 0069)."
+              "description": "format is the model's wire format: \"openai\" (chat completions), \"anthropic\" (Messages) or\n\"responses\" (OpenAI Responses) (ADR 0069)."
             },
             {
               "name": "format_overridden",
