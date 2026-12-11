@@ -285,9 +285,7 @@ func (f *Flows) client(ctx context.Context, org, flowID pgtype.UUID, d Discovery
 	if err != nil || choice.Kind != ClientRegister {
 		return choice, err
 	}
-	reg, err := f.cfg.Gateway.Register(ctx, signinroute.RegisterRequest{
-		OrgID: org.String(), FlowID: flowID.String(), Issuer: d.Issuer, RedirectURI: redirect,
-	})
+	reg, err := f.cfg.Gateway.Register(ctx, signinroute.RegisterRequest{OrgID: org.String(), FlowID: flowID.String()})
 	// The gateway stores a new client with its audit event (mcp_sign_in_pending_audits); koinon-api writes the
 	// event. The write does not depend on the caller.
 	actx := context.WithoutCancel(ctx)

@@ -186,10 +186,10 @@ var _ = Describe("the sign-in listener (issue #1798)", func() {
 			Expect(be.redeemIn).To(Equal(signinroute.RedeemRequest{OrgID: "018f0000-0000-7000-8000-0000000000aa", FlowID: "018f0000-0000-7000-8000-000000000001", Code: "koinon_test_code", CodeVerifier: "koinon_test_verifier"}))
 
 			be.register = signinroute.RegisterResponse{ClientID: "koinon-test-client", AuthMethod: "none", Created: true}
-			reg, err := c.Register(ctx, signinroute.RegisterRequest{OrgID: "018f0000-0000-7000-8000-000000000002", FlowID: "018f0000-0000-7000-8000-000000000003", Issuer: "https://as.example.test", RedirectURI: "https://koinon.example.test/oauth/callback"})
+			reg, err := c.Register(ctx, signinroute.RegisterRequest{OrgID: "018f0000-0000-7000-8000-000000000002", FlowID: "018f0000-0000-7000-8000-000000000003"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(reg).To(Equal(be.register))
-			Expect(be.registerIn.Issuer).To(Equal("https://as.example.test"))
+			Expect(be.registerIn.OrgID).To(Equal("018f0000-0000-7000-8000-000000000002"))
 			Expect(be.registerIn.FlowID).To(Equal("018f0000-0000-7000-8000-000000000003"), "the flow of the start reaches the backend")
 		})
 
