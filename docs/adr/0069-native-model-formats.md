@@ -808,11 +808,13 @@ its `service_tier` field. OpenRouter and LiteLLM also price the tier that the re
 
 ### Decision (procoduck, 2026-12-11)
 
-1. **The gateway removes `service_tier`.** On the `openai` and `responses` formats, koinon-gateway
+1. **The gateway asks for the default tier.** On the `openai` and `responses` formats, koinon-gateway
    removes `service_tier` from the request body, in any casing, as it removes the other spellings of
-   `store`. The provider then serves its default tier, and the client gets no error. The gateway does
-   not set the value `default`, because some providers of the chat completions format do not accept
-   that value. The `anthropic` format does not change.
+   `store`. For a provider of type `openai`, it then sets `service_tier: "default"`: OpenAI serves a
+   request without the field at the tier that its project defaults to, which can be `priority`. For a
+   provider of another type, the field stays removed, so the provider serves its default tier: some
+   providers of the chat completions format do not accept the value `default`. In both cases the
+   client gets no error. The `anthropic` format does not change.
 2. **The reported tier is priced, as a safety net.** The usage tap reads the tier that the response
    reports: the top-level `service_tier` of a chat completion and of its stream chunks, and the
    `service_tier` of the response of a terminal Responses event or a Responses body. The usage record
@@ -837,12 +839,15 @@ its `service_tier` field. OpenRouter and LiteLLM also price the tier that the re
 ### Tests
 
 - `pricing`: the factor table and the overflow of a cost at a tier.
-- `internal/modelgateway`: the removal of `service_tier` on both formats in any casing, the tier read
+- `internal/modelgateway`: `service_tier: "default"` for an `openai` provider and the removal for
+  another type, on both formats and in any casing, the tier read
   from each kind of response (a body, a stream, a terminal event longer than a line the tap keeps),
-  no tier for a provider of another type, and the budget counter at the reported tier. The scan fuzz
+  no tier for a provider of another type, a tier that a body repeats past the bound of the tap's copy,
+  and the budget counter at the reported tier. The scan fuzz
   test reads the tier of a body and of a Responses event as `encoding/json` reads it.
 - `internal/gateway/usagewire`: the tier on the wire.
-- `internal/ledger`: the cost of an entry at `priority` and at a tier that is not known.
+- `internal/ledger`: the cost of an entry at `priority` and at a tier that is not known, and the
+  `max_tokens` bound held back at the reported tier.
 
 ### Consequences
 

@@ -372,6 +372,8 @@ func (t *sseTap) handle(ev *streamEvent) {
 		t.terminal(ev.Type, u, string(tier))
 		return
 	}
+	// Only a parsed chunk is read (eventWords). The gateway asks a stream for its usage (stream_options),
+	// so the usage chunk is parsed, and it carries the tier as every chunk does.
 	if t.format == modelformat.OpenAI && ev.ServiceTier != "" {
 		t.c.tier = string(ev.ServiceTier)
 	}
@@ -422,7 +424,7 @@ func (t *sseTap) result() (counts, bool) { return t.c, t.done && !t.errEvent }
 // scanEvent keeps the members of streamEvent (a Responses event): the keys match as encoding/json
 // matches them (case folded), and of two equal keys the last wins. scanBody keeps the first top-level
 // "usage" object of a body that is not a stream, as the tap read it before the scan was shared, and
-// every top-level "service_tier". A service tier is kept in the response of an event too.
+// its last top-level "service_tier". The last service tier is kept in the response of an event too.
 type jsonScan struct {
 	mode uint8 // scanEvent or scanBody
 
@@ -462,6 +464,12 @@ type projection struct {
 	set   uint8 // the members it keeps: setEvent, setUsage or setBody
 	wrote bool  // a member was written
 	field uint8 // the field of the member being read
+	// tier is the value of the last service tier member read, written once when the object closes: of
+	// two equal keys the last wins, so the copy keeps one tier however many the object repeats.
+	tier []byte
+	// tierAt is where the tier member being read starts in out, and tierWrote is wrote before it.
+	tierAt    int
+	tierWrote bool
 }
 
 const (
@@ -803,6 +811,11 @@ func (s *jsonScan) close(ch byte) {
 	}
 	s.put(ch)
 	if d := s.depth; d <= maxProj && s.proj[d].on && !s.copying && !s.skipping {
+		if p := &s.proj[d]; p.tier != nil {
+			p.field = fTier
+			s.member(p)
+			s.write(string(p.tier))
+		}
 		s.write("}")
 		s.proj[d] = projection{}
 	}
@@ -818,6 +831,12 @@ func (s *jsonScan) valueEnd() {
 	}
 	if (s.copying || s.skipping) && s.depth == s.at {
 		s.copying, s.skipping = false, false
+		if p := &s.proj[s.at]; s.at <= maxProj && p.on && p.field == fTier && p.tierAt >= 0 {
+			// The tier member leaves the copy; its value is kept apart, and written when the object closes.
+			start := min(p.tierAt+len(`"service_tier":`), len(s.out))
+			p.tier = append(p.tier[:0], s.out[start:]...)
+			s.out, p.wrote, p.tierAt = s.out[:p.tierAt], p.tierWrote, -1
+		}
 	}
 }
 
@@ -881,13 +900,17 @@ func (s *jsonScan) begin(k uint8) {
 	}
 	p := &s.proj[d]
 	switch {
-	case p.field == fTier && k == kStr:
-		s.member(p)
-		s.copying, s.at, s.start, s.limit, s.onLong = true, d, len(s.out), maxTierRaw, longTier
 	case p.field == fTier:
-		// A tier that is not a string reads as no tier, as the whole value reads it.
+		// The member is written as any other and taken out again when its value ends (valueEnd).
+		p.tierAt, p.tierWrote = len(s.out), p.wrote
+		p.wrote = false // no comma: the member is cut at tierAt
 		s.member(p)
-		s.standIn(k)
+		if k == kStr {
+			s.copying, s.at, s.start, s.limit, s.onLong = true, d, len(s.out), maxTierRaw, longTier
+		} else {
+			// A tier that is not a string reads as no tier, as the whole value reads it.
+			s.standIn(k)
+		}
 	case p.set == setBody && (k != kObj || s.gotUsage):
 		s.skipping, s.at = true, d
 	case p.field == fUsage && k == kObj:

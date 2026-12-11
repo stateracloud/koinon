@@ -123,17 +123,32 @@ var _ = Describe("the service tier of the OpenAI formats (#1863)", func() {
 		return records()[0]
 	}
 
-	DescribeTable("removes service_tier from the request in any casing, so the provider serves its default tier",
-		func(ctx SpecContext, path, body string) {
-			url, material := serve(ctx, "openai", nil)
-			status, _ := post(ctx, url, material, path, body)
-			Expect(status).To(Equal(http.StatusOK))
-			Expect(upstreamCalls()).To(HaveLen(1))
-			for k := range upstreamCalls()[0].body {
-				Expect(strings.EqualFold(k, "service_tier")).To(BeFalse(), "the upstream body has %s", k)
+	// check sends body on path to a provider of type typ and checks the service tiers that reach it: none
+	// but want, spelt service_tier, or none at all when want is "".
+	check := func(ctx SpecContext, typ, path, body, want string) {
+		url, material := serve(ctx, typ, nil)
+		status, _ := post(ctx, url, material, path, body)
+		Expect(status).To(Equal(http.StatusOK))
+		Expect(upstreamCalls()).To(HaveLen(1))
+		got := upstreamCalls()[0].body
+		for k := range got {
+			if strings.EqualFold(k, "service_tier") {
+				Expect(k).To(Equal("service_tier"), "no other spelling reaches the upstream")
 			}
-			Expect(upstreamCalls()[0].body).To(HaveKey("model"))
-		},
+		}
+		Expect(strings.Count(strings.ToLower(upstreamCalls()[0].raw), `"service_tier"`)).To(BeNumerically("<=", 1))
+		if want == "" {
+			Expect(got).NotTo(HaveKey("service_tier"))
+		} else {
+			Expect(string(got["service_tier"])).To(Equal(want))
+		}
+		Expect(got).To(HaveKey("model"))
+	}
+
+	// On OpenAI a request without service_tier gets the tier the project defaults to, which can be
+	// priority. So an openai provider is asked for the default tier.
+	DescribeTable("sets service_tier to default for an openai provider, in any casing the client sent",
+		func(ctx SpecContext, path, body string) { check(ctx, "openai", path, body, `"default"`) },
 		Entry("chat completions, priority", "/v1/chat/completions", `{"model":"gpt-5","messages":[],"service_tier":"priority"}`),
 		Entry("chat completions, a streamed request", "/v1/chat/completions", `{"model":"gpt-5","messages":[],"stream":true,"service_tier":"flex"}`),
 		Entry("chat completions, other casings", "/v1/chat/completions", `{"model":"gpt-5","messages":[],"Service_Tier":"priority","SERVICE_TIER":"scale"}`),
@@ -142,6 +157,16 @@ var _ = Describe("the service tier of the OpenAI formats (#1863)", func() {
 		Entry("responses, ultrafast", "/v1/responses", `{"model":"gpt-6-astra","input":"hi","service_tier":"ultrafast"}`),
 		Entry("responses, auto", "/v1/responses", `{"model":"gpt-6-astra","input":"hi","service_tier":"auto"}`),
 		Entry("responses, other casings", "/v1/responses", `{"model":"gpt-6-astra","input":"hi","Service_tier":"priority"}`),
+		Entry("responses, a client that sends none", "/v1/responses", `{"model":"gpt-6-astra","input":"hi"}`),
+	)
+
+	// Another provider type may not accept the value default: without the field, it serves its own
+	// default tier.
+	DescribeTable("removes service_tier for a provider of another type",
+		func(ctx SpecContext, path, body string) { check(ctx, "custom", path, body, "") },
+		Entry("chat completions, priority", "/v1/chat/completions", `{"model":"gpt-5","messages":[],"service_tier":"priority"}`),
+		Entry("chat completions, other casings", "/v1/chat/completions", `{"model":"gpt-5","messages":[],"Service_Tier":"flex","SERVICE_TIER":"scale"}`),
+		Entry("responses, priority", "/v1/responses", `{"model":"gpt-6-astra","input":"hi","service_tier":"priority"}`),
 		Entry("responses, a client that sends none", "/v1/responses", `{"model":"gpt-6-astra","input":"hi"}`),
 	)
 
@@ -196,6 +221,21 @@ var _ = Describe("the service tier of the OpenAI formats (#1863)", func() {
 				`data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"message",`+
 				`"role":"assistant","content":[{"type":"output_text","text":"`+strings.Repeat("a", 2<<20)+`"}]}],`+
 				`"service_tier":"priority","usage":{"input_tokens":7,"output_tokens":3}}}`+"\n\n",
+			"text/event-stream", "priority"),
+		// The copy the tap keeps of a body is bounded. A tier repeated past that bound must not cost the
+		// usage: of two equal keys the last wins, so one tier is kept.
+		Entry("a chat completion that repeats its tier past the bound of the copy", "/v1/chat/completions",
+			`{"model":"gpt-5","messages":[]}`,
+			`{"id":"x","usage":{"prompt_tokens":7,"completion_tokens":3}`+
+				strings.Repeat(`,"service_tier":"`+strings.Repeat("p", 380)+`"`, 800)+`,"service_tier":"priority"}`,
+			"application/json", "priority"),
+		Entry("a responses stream whose long terminal event repeats its tier", "/v1/responses",
+			`{"model":"gpt-6-astra","input":"hi","stream":true}`,
+			"event: response.completed\n"+
+				`data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"message",`+
+				`"role":"assistant","content":[{"type":"output_text","text":"`+strings.Repeat("a", 2<<20)+`"}]}]`+
+				strings.Repeat(`,"Service_Tier":"`+strings.Repeat("p", 380)+`"`, 800)+
+				`,"service_tier":"priority","usage":{"input_tokens":7,"output_tokens":3}}}`+"\n\n",
 			"text/event-stream", "priority"),
 	)
 
