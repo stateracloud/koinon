@@ -98,9 +98,10 @@ type Response struct {
 	Reason string `json:"reason"`
 }
 
-// RedeemRequest is the code exchange (ADR 0096 A6.2): the pending flow, and the code and the PKCE verifier of
-// its callback. The gateway reads every other input of the token request from the flow row.
+// RedeemRequest is the code exchange (ADR 0096 A6.2): the org and the pending flow, and the code and the PKCE
+// verifier of its callback. The gateway reads every other input of the token request from the flow row of that org.
 type RedeemRequest struct {
+	OrgID        string `json:"orgId"`
 	FlowID       string `json:"flowId"`
 	Code         string `json:"code"`
 	CodeVerifier string `json:"codeVerifier"`

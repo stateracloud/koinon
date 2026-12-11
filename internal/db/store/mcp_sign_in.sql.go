@@ -370,8 +370,13 @@ const getMCPSignInFlowForGateway = `-- name: GetMCPSignInFlowForGateway :one
 
 SELECT org_id, id, mcp_server_id, issuer, resource, redirect_uri, scopes, expires_at
 FROM mcp_sign_in_flows
-WHERE id = $1
+WHERE org_id = $1 AND id = $2
 `
+
+type GetMCPSignInFlowForGatewayParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
 
 type GetMCPSignInFlowForGatewayRow struct {
 	OrgID       pgtype.UUID
@@ -387,10 +392,10 @@ type GetMCPSignInFlowForGatewayRow struct {
 // The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
 // of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
 // through the store functions.
-// The gateway names a flow by its ID alone (A6.2): the ID is unique across orgs, and the store function checks the
-// org, the server, the issuer and the resource again.
-func (q *Queries) GetMCPSignInFlowForGateway(ctx context.Context, id pgtype.UUID) (GetMCPSignInFlowForGatewayRow, error) {
-	row := q.db.QueryRow(ctx, getMCPSignInFlowForGateway, id)
+// The gateway reads a flow by the org and the ID that koinon-api names (A6.2); the store function checks the org,
+// the server, the issuer and the resource again.
+func (q *Queries) GetMCPSignInFlowForGateway(ctx context.Context, arg GetMCPSignInFlowForGatewayParams) (GetMCPSignInFlowForGatewayRow, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInFlowForGateway, arg.OrgID, arg.ID)
 	var i GetMCPSignInFlowForGatewayRow
 	err := row.Scan(
 		&i.OrgID,

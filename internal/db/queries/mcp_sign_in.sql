@@ -115,11 +115,11 @@ ORDER BY s.signed_in_at DESC;
 -- through the store functions.
 
 -- name: GetMCPSignInFlowForGateway :one
--- The gateway names a flow by its ID alone (A6.2): the ID is unique across orgs, and the store function checks the
--- org, the server, the issuer and the resource again.
+-- The gateway reads a flow by the org and the ID that koinon-api names (A6.2); the store function checks the org,
+-- the server, the issuer and the resource again.
 SELECT org_id, id, mcp_server_id, issuer, resource, redirect_uri, scopes, expires_at
 FROM mcp_sign_in_flows
-WHERE id = @id;
+WHERE org_id = @org_id AND id = @id;
 
 -- name: GetMCPSignInIDOfServer :one
 SELECT id
