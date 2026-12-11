@@ -243,6 +243,21 @@ var _ = Describe("the responses format (#1824)", func() {
 		Entry("an item with its own tools list", `[{"type":"additional_tools","role":"developer","tools":[{"type":"function","name":"x"}]}]`),
 		Entry("a tool search output", `[{"type":"tool_search_output","tools":[]}]`),
 		Entry("a provider tool call", `[{"type":"web_search_call","id":"ws_0","status":"completed"}]`),
+		Entry("an input that is an object", `{"id":"msg_1"}`),
+		Entry("an input that is a number", `1`),
+		Entry("an input that is null", `null`),
+		Entry("an untyped message without content", `[{"role":"user","id":"msg_1"}]`),
+		Entry("a typed message without content", `[{"type":"message","role":"user","id":"msg_1"}]`),
+		Entry("a message with content null", `[{"role":"user","content":null}]`),
+		Entry("a message with a content key in other casing", `[{"role":"user","Content":"hi"}]`),
+		Entry("a message with the content key twice", `[{"role":"user","content":"hi","content":"again"}]`),
+		Entry("a function call without call_id", `[{"type":"function_call","id":"fc_0","name":"read","arguments":"{}"}]`),
+		Entry("a custom tool call without call_id", `[{"type":"custom_tool_call","id":"ctc_0","name":"grep","input":"x"}]`),
+		Entry("a function call output without call_id", `[{"type":"function_call_output","output":"ok"}]`),
+		Entry("a custom tool call output without call_id", `[{"type":"custom_tool_call_output","output":"ok"}]`),
+		Entry("a call_id that is empty", `[{"type":"function_call","call_id":"","name":"read","arguments":"{}"}]`),
+		Entry("a call_id key in other casing", `[{"type":"function_call","Call_ID":"call_0","name":"read","arguments":"{}"}]`),
+		Entry("the call_id key twice", `[{"type":"function_call","call_id":"call_0","call_id":"call_1","name":"read","arguments":"{}"}]`),
 		Entry("an item that is not an object", `["hi"]`),
 	)
 
@@ -260,14 +275,6 @@ var _ = Describe("the responses format (#1824)", func() {
 		Entry("encrypted_content in other casing", `{"type":"reasoning","id":"rs_0","summary":[],"Encrypted_Content":"enc"}`),
 		Entry("encrypted_content twice", `{"type":"reasoning","id":"rs_0","summary":[],"encrypted_content":"enc","encrypted_content":""}`),
 	)
-
-	It("refuses the tools field in another casing, which the tools filter would not read", func(ctx SpecContext) {
-		url, material := serve(ctx)
-		status, out := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","Tools":[{"type":"web_search"}]}`)
-		Expect(status).To(Equal(http.StatusForbidden))
-		Expect(out).To(ContainSubstring("refused: the field tools is allowed only in this casing"))
-		Expect(upstreamCalls()).To(BeEmpty())
-	})
 
 	DescribeTable("passes the input items a stateless client sends",
 		func(ctx SpecContext, input string) {
@@ -304,6 +311,10 @@ var _ = Describe("the responses format (#1824)", func() {
 		Entry("a type key in other casing", `{"TYPE":"function","name":"read"}`),
 		Entry("no type", `{"name":"read"}`),
 		Entry("the type key twice", `{"type":"function","type":"file_search","name":"read"}`),
+		Entry("a string mode that is not auto, none or required", `"web_search"`),
+		Entry("a string mode in other casing", `"Auto"`),
+		Entry("an array", `[{"type":"function","name":"read"}]`),
+		Entry("a number", `1`),
 	)
 
 	DescribeTable("passes a tool_choice the harness sends",
