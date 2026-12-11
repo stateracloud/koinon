@@ -98,6 +98,18 @@ func newEnv(ctx context.Context, slug, agentID, spendUSD string) *env {
 			`INSERT INTO org_memberships (org_id, user_id, source, role) VALUES ($1, $2, 'manual', 'owner')`, e.org, e.user)
 		return err
 	})).To(Succeed())
+	e.agent = e.newAgent(ctx, agentID, spendUSD)
+	DeferCleanup(func(ctx context.Context) {
+		_, err := db.Exec(ctx, `UPDATE runs SET state = 'canceled', outcome_reason = 'spec ended',
+			finished_at = now(), ready_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL
+			WHERE org_id = $1 AND state NOT IN ('succeeded', 'failed', 'canceled')`, e.org)
+		Expect(err).NotTo(HaveOccurred())
+	})
+	return e
+}
+
+// newAgent creates an active agent in e's org. agentID may be empty for a generated ID.
+func (e *env) newAgent(ctx context.Context, agentID, spendUSD string) store.Agent {
 	var id pgtype.UUID
 	Expect(db.QueryRow(ctx,
 		`INSERT INTO agents (org_id, id, display_name, harness, created_by)
@@ -108,17 +120,16 @@ func newEnv(ctx context.Context, slug, agentID, spendUSD string) *env {
 		OrgID: e.org, AgentID: id, Config: []byte(cfg), CreatedBy: e.user,
 	})
 	Expect(err).NotTo(HaveOccurred())
-	e.agent, err = q.ActivateAgent(ctx, store.ActivateAgentParams{
+	agent, err := q.ActivateAgent(ctx, store.ActivateAgentParams{
 		OrgID: e.org, ID: id, VersionID: version.ID, ActivatedBy: e.user,
 	})
 	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func(ctx context.Context) {
-		_, err := db.Exec(ctx, `UPDATE runs SET state = 'canceled', outcome_reason = 'spec ended',
-			finished_at = now(), ready_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL
-			WHERE org_id = $1 AND state NOT IN ('succeeded', 'failed', 'canceled')`, e.org)
-		Expect(err).NotTo(HaveOccurred())
-	})
-	return e
+	return agent
+}
+
+// sibling is a second agent in e's org, with the same spend limit.
+func (e *env) sibling(ctx context.Context, spendUSD string) *env {
+	return &env{org: e.org, slug: e.slug, user: e.user, agent: e.newAgent(ctx, "", spendUSD), unitServed: e.unitServed}
 }
 
 func (e *env) ref() gateway.AgentRef {
@@ -206,6 +217,13 @@ func (e *env) entry(t time.Time, cost string) ledger.Entry {
 		in = int64(money.MustParse(cost)) / (money.PerUSD / 1_000_000)
 	}
 	return e.tokens(t, in, 0)
+}
+
+// of is x as a record of run r's per-run key: it names r (ADR 0073 decision 7). A record that names no
+// run is attributed to no run (#1758).
+func of(r store.Run, x ledger.Entry) ledger.Entry {
+	x.Run = r.ID.String()
+	return x
 }
 
 func (e *env) spendEntries(ctx context.Context) int {

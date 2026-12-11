@@ -6,32 +6,37 @@
 -- Every query on an org-owned table takes @org_id and filters on it
 -- (TestQueriesAreOrgScoped).
 
--- name: FindRunAt :one
--- The run an agent was executing at @at. A run that was claimed by then and is still executing
--- (starting or running) wins over one that finished inside the grace: a parked run that resumes
--- right after another run of the agent ended keeps its first started_at, which is older than the
--- finished run's, and its requests are its own (claimed_at is set on every claim, resume included;
--- ADR 0081). Among the rest the latest-started run that had started by then and had not finished
--- more than @grace_seconds earlier wins. One run per agent is owned at a time (ADR 0009), so the
--- latest start wins when a parked run's window overlaps a later run. The grace covers a response
--- that completes just after its run was canceled (for example by a run limit).
--- state and finished_at tell whether that run was canceled by the record's time, which marks a
--- streamed response logged then as cut (ADR 0056, amendment 2026-10-28).
-SELECT id, task_id, agent_version_id, state, finished_at FROM runs
-WHERE org_id = @org_id AND agent_id = @agent_id
-  AND started_at IS NOT NULL AND started_at <= sqlc.arg(at)::timestamptz
-  AND (finished_at IS NULL
-       OR finished_at >= sqlc.arg(at)::timestamptz - make_interval(secs => sqlc.arg(grace_seconds)::integer))
-ORDER BY (finished_at IS NULL AND state IN ('starting', 'running')
-          AND coalesce(claimed_at, started_at) <= sqlc.arg(at)::timestamptz) DESC,
-         started_at DESC, id DESC
-LIMIT 1;
-
 -- name: GetAgentRunForEntry :one
 -- The run a usage record names by its per-run key (ADR 0073 decision 7), when it is a run of the
--- record's agent. The columns are FindRunAt's: the ledger treats both alike.
+-- record's agent. state and finished_at tell whether that run was canceled by the record's time,
+-- which marks a streamed response logged then as cut (ADR 0056, amendment 2026-10-28).
 SELECT id, task_id, agent_version_id, state, finished_at FROM runs
 WHERE org_id = @org_id AND agent_id = @agent_id AND id = @id;
+
+-- name: AgentRunCanceledWithin :one
+-- Whether the agent's latest run was canceled at or before @at, and at most @window_seconds before it.
+-- A streamed record that names no run is cut then (ADR 0056, amendment 2026-12-11). A run that was
+-- executing at @at (claimed by then and still starting or running) made the request, so the record is
+-- not cut: a parked run that resumes after another run was canceled keeps its first started_at
+-- (claimed_at is set on every claim, resume included; ADR 0081). Otherwise the latest run is the
+-- latest-started run that had started by @at and had not ended more than @window_seconds before it, so
+-- a parked run that resumed and was canceled is the latest run even when a later-started run ended
+-- before. The record keeps no run: this query does not attribute it.
+SELECT (coalesce((
+    SELECT r.state = 'canceled' AND r.finished_at <= sqlc.arg(at)::timestamptz
+    FROM runs r
+    WHERE r.org_id = @org_id AND r.agent_id = @agent_id
+      AND r.started_at IS NOT NULL AND r.started_at <= sqlc.arg(at)::timestamptz
+      AND (r.finished_at IS NULL
+           OR r.finished_at >= sqlc.arg(at)::timestamptz - make_interval(secs => sqlc.arg(window_seconds)::integer))
+    ORDER BY r.started_at DESC, r.id DESC
+    LIMIT 1
+), false) AND NOT EXISTS (
+    SELECT 1 FROM runs x
+    WHERE x.org_id = @org_id AND x.agent_id = @agent_id
+      AND x.finished_at IS NULL AND x.state IN ('starting', 'running')
+      AND coalesce(x.claimed_at, x.started_at) <= sqlc.arg(at)::timestamptz
+))::boolean AS canceled;
 
 -- name: InsertSpendEntry :one
 -- Records one request of an agent (principal 'agent', agent_id set) or of a system key of the org

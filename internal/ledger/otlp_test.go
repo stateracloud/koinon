@@ -160,13 +160,13 @@ var _ = Describe("Handler", func() {
 		}))
 	})
 
-	It("charges a record of an agent to its running run", func(ctx SpecContext) {
+	It("charges a record that names a run of the agent to that run", func(ctx SpecContext) {
 		needDocker()
 		e := newEnv(ctx, uniq("run"), "", "10.00")
 		at := time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC) // llmRecord's time
 		run := e.startRun(ctx, e.task(ctx), at.Add(-time.Minute))
 
-		body, err := proto.Marshal(export(llmRecord(str(usagewire.LogFieldAgent, e.ref().String()))))
+		body, err := proto.Marshal(export(llmRecord(str(usagewire.LogFieldAgent, e.ref().String()), str(usagewire.LogFieldRun, run.ID.String()))))
 		Expect(err).NotTo(HaveOccurred())
 		resp, _ := post(ctx, body, nil)
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
