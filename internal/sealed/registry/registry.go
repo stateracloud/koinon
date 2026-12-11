@@ -18,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/remoteagents"
 	"github.com/stateracloud/koinon/internal/savedwork"
 	"github.com/stateracloud/koinon/internal/sealed"
@@ -33,6 +34,7 @@ func Columns() []sealed.Column {
 		savedwork.SealedColumns(),
 		mcpservers.SealedColumns(),
 		mcpsignin.SealedColumns(),
+		passportkeys.SealedColumns(),
 		remoteagents.SealedColumns(),
 		checkpoint.SealedColumns(),
 		tracedest.SealedColumns(),

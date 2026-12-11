@@ -26,6 +26,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/outward"
+	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/restorestatus"
 	"github.com/stateracloud/koinon/internal/services"
@@ -123,13 +124,16 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	// The client ID metadata document of MCP sign-in (ADR 0096): public, outside the session, and a 404
 	// rather than the web UI when the install has no HTTPS public URL.
 	cimd := mcpsignin.MountCIMD(set.PublicURL)
+	// The passport issuer's discovery document and JWK set (ADR 0073 P3.4, P3.5): public, outside the session, from
+	// the key table that koinon-gateway writes.
+	issuer := api.MountPassportIssuer(set.PublicURL, passportkeys.Table{DB: pool})
 	handler, err := api.NewHandler(api.Options{
 		Auth:           pre.Auth,
 		Metrics:        pre.Metrics,
 		TrustedOrigins: set.TrustedOrigins,
 		Services:       append(append([]func(*connect.Server){}, out.Services...), svc.Register),
 		UI:             ui,
-		Mounts:         []func(*http.ServeMux){admin.Mount, edge.Mount, links.Mount, func(m *http.ServeMux) { svc.MountGitHubAppPost(m, pre.Auth) }, cimd, signIns.Mount},
+		Mounts:         []func(*http.ServeMux){admin.Mount, edge.Mount, links.Mount, func(m *http.ServeMux) { svc.MountGitHubAppPost(m, pre.Auth) }, cimd, signIns.Mount, issuer},
 		Ready:          out.Ready,
 	})
 	if err != nil {

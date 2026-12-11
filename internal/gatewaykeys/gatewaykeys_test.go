@@ -4,6 +4,10 @@ package gatewaykeys_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -22,6 +26,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -147,6 +152,40 @@ var _ = Describe("the gateway key lifecycle", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entries).To(HaveLen(1))
 		Expect(entries).To(HaveKey(second))
+	})
+
+	// Until the rotation of #1845, a gateway key that seals the current passport key cannot retire, and the
+	// re-seal does not move it (ADR 0073 P1.7): the reason says where the counts by kind are.
+	It("keeps a key that seals a published passport key, and points to keys status", func(ctx SpecContext) {
+		first, err := admin.Add(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gatewaykeys.ReportLoaded(ctx, pool, first, "gw-a")).To(Succeed())
+		Expect(gatewaykeys.ReportLoaded(ctx, pool, first, "gw-b")).To(Succeed())
+		_, err = admin.Activate(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		jwk, err := jws.PublicJWKOf(&k.PublicKey)
+		Expect(err).NotTo(HaveOccurred())
+		jb, err := json.Marshal(jwk)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `INSERT INTO passport_signing_keys (kid, public_jwk, state, envelope, current_at)
+			VALUES ($1, $2, 'current', jsonb_build_object('fmt', 2, 'recipient_key_id', $3::text), now())`, jwk.Kid, jb, first)
+		Expect(err).NotTo(HaveOccurred())
+
+		second, err := admin.Add(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gatewaykeys.ReportLoaded(ctx, pool, second, "gw-a")).To(Succeed())
+		Expect(gatewaykeys.ReportLoaded(ctx, pool, second, "gw-b")).To(Succeed())
+		_, err = admin.Activate(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		now = now.Add(time.Hour)
+		retired, kept, err := admin.Retire(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(retired).To(BeEmpty())
+		Expect(kept).To(HaveKeyWithValue(first, SatisfyAll(
+			ContainSubstring("1 stored value"), ContainSubstring("keys status"), ContainSubstring("passport keys wait for a passport key rotation"))))
+		Expect(kept[first]).NotTo(ContainSubstring("(re-seal first)"))
 	})
 
 	It("never deletes or reopens a key row", func(ctx SpecContext) {

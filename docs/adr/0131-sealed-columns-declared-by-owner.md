@@ -74,6 +74,14 @@ every column, so such a column would make them fail.
 2. A `GatewayOnly` column has no `Lost` rule and no `Secrets`. `sealed.NewSet` refuses one that has them, or that
    is a platform column. The trace router leaves it out: only the gateway opens it, and the gateway scrubs its
    values (ADR 0096 A5.6).
+3. _(Added 2026-12-10, #1844.)_ **An `Install` column** is a `GatewayOnly` column of a table that belongs to the
+   install, not to an org: the passport signing keys (`passport_signing_keys.envelope`, ADR 0073 P1.2). The table has
+   no `org_id` and many rows, so it is not a platform column. Its binding names the org `platform`
+   (`sealed.PlatformName`) and the row by its `Key` (the kid), so an envelope opens only in its own row. The re-seal
+   of a gateway key rotation (ADR 0097 12.4) walks every other `GatewayOnly` column and skips an `Install` column:
+   a gateway key rotation replaces the passport key with a new one sealed to the new gateway key, and never
+   re-seals it (ADR 0073 P1.7). `sealed.NewSet` refuses an `Install` column that is not `GatewayOnly` or that has
+   an `Agent`. `sealedtest.ColumnContract` checks the row key, not `org_id`, for it.
 
 ## Alternatives considered
 
