@@ -18,8 +18,9 @@ type Json = Record<string, unknown>
 
 function api(role: string) {
   // What the server's format table says, as the real ProviderService answers it.
-  const label: Record<string, string> = { openai: 'OpenAI chat completions', anthropic: 'Anthropic Messages' }
-  const offered = (type: string) => (type === 'anthropic' ? ['anthropic'] : type === 'openrouter' ? ['openai', 'anthropic'] : ['openai']).map((id) => ({ id, label: label[id] }))
+  const label: Record<string, string> = { openai: 'OpenAI chat completions', anthropic: 'Anthropic Messages', responses: 'OpenAI Responses' }
+  const formatsOf: Record<string, string[]> = { anthropic: ['anthropic'], openrouter: ['openai', 'anthropic'], openai: ['openai', 'responses'] }
+  const offered = (type: string) => (formatsOf[type] ?? ['openai']).map((id) => ({ id, label: label[id] }))
   const providers: Json[] = [
     { id: 'p-1', name: 'openrouter', type: 'openrouter', url: 'https://openrouter.ai/api/v1', hasKey: true, source: 'ui', formats: offered('openrouter') },
     { id: 'p-2', name: 'local-ollama', type: 'ollama', url: 'http://ollama.lab.example.com:11434/v1', source: 'secret', managedBySecret: 'ollama-secret', formats: offered('ollama') },
