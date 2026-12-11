@@ -274,8 +274,9 @@ var _ = Describe("the quickstart", Ordered, func() {
 			code, body := admin(ctx, http.MethodGet, "/providers")
 			g.Expect(code).To(Equal(http.StatusOK), string(body))
 			g.Expect(json.Unmarshal(body, &providers)).To(Succeed())
-			// The quickstart's provider and the e2e's direct Anthropic one (kind/model-provider-anthropic.yaml).
-			g.Expect(providers.Providers).To(HaveLen(2))
+			// The quickstart's provider and the e2e's direct Anthropic and OpenAI ones
+			// (kind/model-provider-anthropic.yaml, kind/model-provider-openai.yaml).
+			g.Expect(providers.Providers).To(HaveLen(3))
 		}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
 		byName := map[string]int{}
 		for i, p := range providers.Providers {
@@ -287,6 +288,8 @@ var _ = Describe("the quickstart", Ordered, func() {
 		Expect(fake.ManagedBySecret).To(Equal("fake-model"))
 		Expect(byName).To(HaveKey("fake-anthropic"))
 		Expect(providers.Providers[byName["fake-anthropic"]].ManagedBySecret).To(Equal("fake-anthropic"))
+		Expect(byName).To(HaveKey("fake-openai"))
+		Expect(providers.Providers[byName["fake-openai"]].ManagedBySecret).To(Equal("fake-openai"))
 		code, body := admin(ctx, http.MethodDelete, "/providers/"+fake.ID)
 		Expect(code).To(Equal(http.StatusConflict), "declared providers are read-only: %s", body)
 		// A model has no rates of its own; its price is an org price (or a default one). The fake model
@@ -900,6 +903,53 @@ var _ = Describe("the quickstart", Ordered, func() {
 			Expect(r.Thinking).To(Equal(string(thinking.Disabled)), "%+v", r)
 		}
 		t.end("8. Adaptive thinking on and off: strict fake behind the real gateway")
+	})
+
+	It("8. (not part of the quickstart, after its time check) a direct OpenAI model runs in the Responses format through the sandbox's path allow list and the gateway, with two tool calls, to the strict fake model", func(ctx SpecContext) {
+		t.begin()
+		// gpt-6-e2e prefers the responses format (ADR 0069, amendment of 2026-12-10), so the run uses the
+		// harness's koinon-responses entry and koinon-gateway's /v1/responses route. The fake model server
+		// runs with -strict-responses (test/e2e/kind/fakes.yaml): it answers 400 to a request that is not
+		// stateless, or to a tool output sent without the reasoning item of its call. The script
+		// (test/fakemodel/scripts/gpt-6-e2e.yaml) answers only after a patch and a read, so a run that
+		// succeeds made two tool calls, each sent back in full.
+		const model = "gpt-6-e2e"
+		code, body := admin(ctx, http.MethodPost, "/prices", `{"name":"fake-gpt-6-e2e","provider":"openai","match":{"glob":"`+model+`"},`+
+			`"prices":{"input":"1.25","output":"10.00"},"maxOutput":4096}`)
+		Expect(code).To(Equal(http.StatusCreated), string(body))
+
+		modelPath := "/agents/" + agent.GetId() + "/model"
+		DeferCleanup(func(ctx context.Context) {
+			code, body := admin(ctx, http.MethodPut, modelPath, `{"model":"default"}`)
+			Expect(code).To(Equal(http.StatusOK), string(body))
+		})
+		Eventually(func(g Gomega) {
+			code, body := admin(ctx, http.MethodPut, modelPath, `{"model":"`+model+`"}`)
+			g.Expect(code).To(Equal(http.StatusOK), string(body))
+		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+
+		res, err := c.Tasks.CreateTask(ctx, &taskv1alpha1.CreateTaskRequest{
+			OrgId: org, AgentId: agent.GetId(), Title: "Responses probe", Message: "Run the responses probe and say when it is done.",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		var seq int64
+		var evKinds []string
+		cw := watchRun(context.WithoutCancel(ctx), c, org, res.GetRun().GetId(), 0)
+		done := cw.until(ctx, c, org, res.GetRun().GetId(), 8*time.Minute, &seq, &evKinds, func(r *runv1alpha1.Run) bool {
+			return terminal(r.GetState())
+		})
+		Expect(done.GetState()).To(Equal(runv1alpha1.RunState_RUN_STATE_SUCCEEDED), done.GetOutcomeReason())
+
+		By("every request of the run went to /v1/responses: the patch, the read, the answer and the end-of-turn note")
+		fakeModel := strings.TrimRight(os.Getenv("KOINON_E2E_FAKEMODEL_URL"), "/")
+		Expect(fakeModel).NotTo(BeEmpty(), "KOINON_E2E_FAKEMODEL_URL")
+		var seen []string
+		Eventually(func(g Gomega) {
+			seen = fakeModelPaths(ctx, g, fakeModel, model)
+			g.Expect(len(seen)).To(BeNumerically(">=", 4), "two tool calls, the answer and the end-of-turn note")
+		}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+		Expect(seen).To(HaveEach("/v1/responses"))
+		t.end("8. Responses format: two tool calls through the real gateway to the strict fake")
 	})
 	// Not part of the quickstart (old issue 262). An agent holds its gateway key and is untrusted, so it can put
 	// the key in a header of its own or in the URL; the upstream is a third party that logs both.
