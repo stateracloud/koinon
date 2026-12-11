@@ -7,7 +7,7 @@ amends: ["0007", "0021", "0041", "0049", "0050", "0097"]
 ---
 # 0056. Model providers, models, pricing and budgets per org
 
-- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755)
+- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 and 2026-12-11 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755)
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: models, pricing, budgets, encryption, credentials, api
@@ -454,7 +454,11 @@ replaces decision 6.3 for responses cut short.
    cancel stopping the harness) logs no error at all on the v1.7.0 container, so a streamed
    Anthropic-format record (`koinon.format` = `anthropic` and `koinon.stream`) is also cut when the
    run it is attributed to (`FindRunAt`) was canceled at or before the record's time. Only that run
-   counts, so a later run's complete response is not marked cut by an earlier run's cancel. The
+   counts, so a later run's complete response is not marked cut by an earlier run's cancel.
+   _(Changed 2026-12-11: `FindRunAt` is removed. A record that names its run uses that run. A record
+   with no run is cut when the agent's latest run was canceled at or before its time, at most
+   `ledger.InFlightAfterEnd` before, and it keeps no run – see the
+   [amendment of 2026-12-11](#amendment-2026-12-11-a-streamed-record-with-no-run-is-cut-by-its-agents-cancel-1758).)_ The
    three fields come with the Messages routes; a record without them is OpenAI, unstreamed and
    without error, which is today's behaviour. Such an entry is charged as logged and flagged `usage_partial`
    (*superseded by the 2026-11-12 amendment below: it is charged the larger of the logged output and
@@ -958,7 +962,8 @@ and absorb #1464, #1059 and #683.
 
 With per-run keys ([0073](0073-agent-passport.md) decision 7) the ledger attributes a request to its run
 by the run ID of its key, with no time window. `RunGrace` stays only for a record with no run
-([0050](0050-spend-ledger-ingestion-and-net-limits.md), amendment of 2026-12-08). The settle time of the
+([0050](0050-spend-ledger-ingestion-and-net-limits.md), amendment of 2026-12-08). _(Changed: `RunGrace` is
+removed, and a record with no run gets no run – see [0050, amendment of 2026-12-11](0050-spend-ledger-ingestion-and-net-limits.md#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758).)_ The settle time of the
 amendment of 2026-11-30 keeps its value, one minute plus the ingest lag of 30 seconds. Its first part is
 now `ledger.InFlightAfterEnd`: the time in which a request that was in flight when its run ended still
 completes. That request belongs to the run whatever its end time, so its cost can still arrive in that
@@ -1027,3 +1032,31 @@ describes for the gateway, needs an API, a page and an audit path. The flag fits
 pattern of the other price settings (`--prices-refresh-*`) and has a safe default, so no install
 charges $0. A database setting can replace the flag when koinon-gateway serves unpriced models at the
 fallback.
+
+## Amendment 2026-12-11: a streamed record with no run is cut by its agent's cancel (#1758)
+
+This changes signal (b) of item 5 of the amendment of 2026-10-28. The ledger no longer matches a record
+with no run to a run by time
+([0050, amendment of 2026-12-11](0050-spend-ledger-ingestion-and-net-limits.md#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758)).
+So signal (b) has no attributed run for such a record. The maintainer decided on 2026-12-11 to keep a cut
+check for records with no run only.
+
+1. **A record that names its run.** Signal (b) uses the run of the record's key, as before: the record is
+   cut when that run was canceled at or before the record's time.
+2. **A record with no run.** A streamed Anthropic-format record is cut when the agent's latest run was
+   canceled at or before the record's time, and at most `ledger.InFlightAfterEnd` (one minute) before
+   it. This is case 1 of #1758: when a run ends, the State binds the actor to no run, so the last
+   request that the harness sends uses the agent's key, and the stop of the run cuts its stream.
+   - When a run of the agent was executing at the record's time (claimed by then, and starting or
+     running), that run is the latest run. It is not canceled, so the record is not cut, also when an
+     earlier run was canceled just before. A parked run that resumed counts by its last claim.
+   - Otherwise the latest run is the latest-started run of the agent that had started by the record's
+     time and had not ended more than `ledger.InFlightAfterEnd` before it.
+   - The cancel of a run of another agent does not cut the record.
+   - This is the same cut as the time match of `FindRunAt` before this amendment. Only the run of the
+     entry changes.
+3. **The cut is the same.** The record gets the output estimate and the flag `usage_partial`, and it is
+   settled or held as any cut response.
+4. **No attribution.** The check does not give the record to the canceled run. The record keeps no run.
+   It counts against the agent's and the org's limits. It does not count against the limits, the cost or
+   the tokens of the run.

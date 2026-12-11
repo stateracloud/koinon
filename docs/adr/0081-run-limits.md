@@ -190,6 +190,9 @@ The reasoning:
    its limits were overshot. `claimed_at` is set on every claim, resume included. A response that
    completes after its run ended is still booked to that run when no run is executing, and a response
    logged before the resume is still booked to the run that was executing then.
+   _(Changed 2026-12-11: `FindRunAt` and its grace are removed. A request is booked to the run that its
+   per-run key names, and a request with no run is booked to no run – see
+   [0050, amendment of 2026-12-11](0050-spend-ledger-ingestion-and-net-limits.md#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758).)_
 5. **Serialisation.** Ingest locks the run's row before it writes the entry, and
    `CheckRunLimits` locks it (`FOR UPDATE`) before it reads the usage, holding the lock to the end of
    the transaction: concurrent requests of one run count each other's committed entries, so the request

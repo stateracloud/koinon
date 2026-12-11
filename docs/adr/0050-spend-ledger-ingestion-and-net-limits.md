@@ -7,7 +7,7 @@ amends: ["0041"]
 ---
 # 0050. Spend ledger ingestion and net limits
 
-- Status: Accepted (2026-10-26, accepted after implementation); amended by [0056](0056-model-providers-pricing-and-budgets-per-org.md) and 2026-10-23 (below); amended 2026-12-08 (below)
+- Status: Accepted (2026-10-26, accepted after implementation); amended by [0056](0056-model-providers-pricing-and-budgets-per-org.md) and 2026-10-23 (below); amended 2026-12-08 and 2026-12-11 (below)
 - Date: 2026-10-22
 - Area: models-spend
 - Tags: spend-ledger, budgets, gateway, pricing
@@ -50,7 +50,8 @@ Facts checked against agentgateway v1.6.0 (source tag `v1.6.0`) on 2026-10-22:
    the latest-started run of that agent that had started by the record's time and had not finished
    more than a minute before it. Requests outside any run are kept with no run and still count
    against the agent's limit. _(Changed: a record of a per-run key names its run and uses no time
-   window – see the amendment below.)_
+   window – see the amendment below. A record with no run gets no run, with no time window – see the
+   [amendment of 2026-12-11](#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758).)_
 3. **Idempotency.** `spend_entries` is unique on `(org_id, request_id)`; a replayed export changes
    nothing, including run token totals. Records of unknown agents are reported back as OTLP
    `partial_success` rejections; a database error answers `503`, which the exporter may retry.
@@ -246,7 +247,44 @@ decision 7 and its amendment of 2026-12-08) make the match exact:
    them to that run), a request that falls back to the agent's key because the State holds no key of the
    actor's run, a request of Koinon's own callers on the agent's key, and, during an upgrade, a request
    that an older koinon-gateway copy serves. `RunGrace` stays for these records. #1758 decides when and
-   how it goes.
+   how it goes. _(Changed: the window is gone, and a record with no run gets no run – see the
+   [amendment of 2026-12-11](#amendment-2026-12-11-a-record-with-no-run-gets-no-run-1758).)_
 3. The time after which a run's cost is settled (`ledger.CostSettledAfter`) does not change. It is now
    the bound on a request in flight at the end of its run (`ledger.InFlightAfterEnd`, one minute) plus
    the ingest lag, and no longer depends on the window.
+
+## Amendment 2026-12-11: a record with no run gets no run (#1758)
+
+This changes item 2 of the amendment of 2026-12-08. The time window is gone, and `ledger.RunGrace` is
+removed. The maintainer accepted this on 2026-12-10 (#1758).
+
+1. **No time match.** The ledger attributes a usage record that names no run to no run. It does not
+   match the record to a run by its time. Such records come from an actor bound to no run (also the last
+   requests of a canceled run), from the fallback to the agent's key when the State holds no key of the
+   actor's run, and from Koinon's own callers on the agent's key.
+2. **Limits.** The record still belongs to its agent. It counts against the agent's daily limit, the
+   org's monthly cap and the platform ceiling. It does not count against the limits of a run, and it is
+   not part of the cost or the tokens of a run. So a run can lose the cost of such a request, for
+   example the last requests of a canceled run. The agent and org totals stay correct.
+   The spend limit that applies is the one of the agent's active version, not the one of a run's
+   version.
+3. **Another agent's run.** A record that names a run of another agent is still kept with no run (item 1
+   of the amendment of 2026-12-08).
+4. **The fallback stays.** When the State binds the actor to a run but holds no key of that run,
+   koinon-gateway serves the request on the agent's key. It counts the request in
+   `koinon_gateway_model_actor_keys_total{key="run_key_missing"}` and logs a warning that names the agent
+   and the run. The record of that request has no run.
+5. **Older gateway copies.** Item 2 also named the records of a koinon-gateway copy of a version before
+   #1737, during an upgrade. [0099](0099-no-schema-or-upgrade-promise-before-v0-3.md) gives no N-1 or
+   rolling-upgrade guarantee before v0.3, so no supported install depends on an older koinon-gateway
+   next to this koinon-api. The latest release, `v0.1.0-rc.41`, does not have #1737 or this change. If
+   an older copy still serves during an upgrade, its records name no run, and they get no run.
+6. **The settle time.** `ledger.CostSettledAfter` keeps its value: `ledger.InFlightAfterEnd` (one
+   minute) plus `ledger.IngestLag` (30 seconds). It does not depend on the window (item 3 of the
+   amendment of 2026-12-08).
+7. **The refusal lookup.** The refusal lookup of [0030](0030-run-state-machine.md) reads the entries of
+   the run. A request with no run is not an entry of a run, so the lookup does not find it.
+8. **A cut stream with no run.** A streamed record with no run is still marked cut when the agent's
+   latest run was canceled at or before it, and at most `ledger.InFlightAfterEnd` before it. It is not
+   cut when a run of the agent was executing at its time. It keeps no run. The maintainer
+   decided this on 2026-12-11; the rule is in [0056, amendment of 2026-12-11](0056-model-providers-pricing-and-budgets-per-org.md#amendment-2026-12-11-a-streamed-record-with-no-run-is-cut-by-its-agents-cancel-1758).
