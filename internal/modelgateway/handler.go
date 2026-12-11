@@ -60,20 +60,29 @@ func (g *Gateway) refuseActor(w http.ResponseWriter, r *gateway.ActorRefusal) {
 	http.Error(w, r.Text, r.Status)
 }
 
-// refuseBudget answers a key whose spend reached its limit: 429 budget_exceeded, marked final. The
-// provider is not called. Retry-After is the time until the window ends, which a consumer with a
-// cap reads as final; a limit without a window sends none (only a new limit resets it).
-func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format, wait time.Duration) {
+// refuseBudget answers a key whose spend reached its limit: 429 budget_exceeded. The provider is not
+// called. A final refusal (the whole amount is spent) is marked final, and its Retry-After is the time
+// until the window ends, which a consumer with a cap reads as final; a limit without a window sends
+// none (only a new limit resets it). A refusal that is not final (only this copy's share is spent,
+// #1778) has no marker and waits the ledger's push interval, so the caller retries after the next push.
+func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format, wait time.Duration, final bool) {
 	g.o.Metrics.request(resBudget)
 	h := w.Header()
-	h.Set(gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
+	if final {
+		h.Set(gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
+	}
 	h.Set("Content-Type", "application/json")
 	if wait > 0 {
 		h.Set("Retry-After", strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10))
 	}
 	w.WriteHeader(http.StatusTooManyRequests)
-	// The body has the error shape of the format, so the SDKs parse it.
-	const msg = "budget_exceeded: the API key budget is exceeded"
+	// The body has the error shape of the format, so the SDKs parse it. The type and code are the same
+	// for both refusals; the marker and the wait tell them apart, and the message says which one it is
+	// (a harness that reports no status still reads "rate limit" as a retryable throttle).
+	msg := "budget_exceeded: the API key budget is exceeded"
+	if !final {
+		msg = "budget_exceeded: the share of the API key budget on this gateway copy is spent; a temporary rate limit until the next budget update"
+	}
 	if format == modelformat.Anthropic {
 		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"budget_exceeded","message":"`+msg+`"}}`)
 		return
@@ -184,8 +193,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	// The budget stop. It runs after the key and the model are known, so a key that is not loaded
 	// yet is an unknown key (401), never a budget refusal.
-	if refused, wait := g.overBudget(key.Agent); refused {
-		g.refuseBudget(w, format, wait)
+	if refused, wait, final := g.overBudget(key.Agent); refused {
+		g.refuseBudget(w, format, wait, final)
 		return
 	}
 	rendering, _ := gateway.RenderingOf(rt.m)
@@ -342,22 +351,23 @@ type call struct {
 	price pricing.Price
 }
 
-// overBudget reports whether the agent has reached the limit in force, and the wait until its
-// window ends. The limit is read from the current snapshot: a request that read its snapshot before
-// an apply must not be checked against a generation the apply retired. The apply publishes the new
-// snapshot before a check can find the old generation retired, so one more read is enough. If an
-// apply retires the generation again and again, the call is refused (fail closed) with a short wait.
-func (g *Gateway) overBudget(a gateway.AgentRef) (bool, time.Duration) {
+// overBudget reports whether the agent has reached the limit in force (or this copy's share of it),
+// the wait to send, and whether the refusal is final (budgets.check). The limit is read from the
+// current snapshot: a request that read its snapshot before an apply must not be checked against a
+// generation the apply retired. The apply publishes the new snapshot before a check can find the old
+// generation retired, so one more read is enough. If an apply retires the generation again and
+// again, the call is refused (fail closed) with a short wait, marked final as before #1778.
+func (g *Gateway) overBudget(a gateway.AgentRef) (refused bool, wait time.Duration, final bool) {
 	for range 8 {
 		l, ok := g.snap.Load().state.Limits[a]
 		if !ok {
-			return false, 0
+			return false, 0, false
 		}
-		if ok, wait, live := g.bud.check(a, l, g.o.Now()); live {
-			return !ok, wait
+		if ok, wait, final, live := g.bud.check(a, l, g.o.Now()); live {
+			return !ok, wait, final
 		}
 	}
-	return true, time.Second
+	return true, time.Second, true
 }
 
 // charge adds the cost of the call to the agent's counter, under the limit in force now: a call

@@ -66,6 +66,15 @@ type Options struct {
 	// (issue #1489, gateway.IdentifyActor). The request then counts against the agent's own gateway key
 	// (its budget and usage records). Nil: only gateway keys are accepted.
 	Actors gateway.ActorIdentifier
+	// Copies is how many copies of the model path serve the same limits. Each copy enforces only its share
+	// of each limit (gateway.Limit.Share), so all copies together stay within the amount the ledger pushed
+	// (ADR 0097, amendment of 2026-12-11). Zero means 1. New panics on a negative count.
+	Copies int
+	// PushInterval is how often the ledger pushes a new net amount: the reconciler's resync interval. A copy
+	// whose share of a limit is spent, while the whole amount is not, refuses with a 429 that is not final
+	// and asks the caller to wait this long (ADR 0097, amendment of 2026-12-11, rule 5). New panics when
+	// Copies is more than 1 and PushInterval is not positive; with one copy every refusal is final.
+	PushInterval time.Duration
 }
 
 // Gateway is the model path. It implements [gateway.ModelPathGateway].
@@ -100,7 +109,16 @@ func New(o Options) *Gateway {
 	if o.HTTPClient == nil {
 		o.HTTPClient = newHTTPClient()
 	}
-	g := &Gateway{o: o, bud: newBudgets(), keys: map[string]cachedKey{}}
+	if o.Copies < 0 {
+		panic(fmt.Sprintf("modelgateway: %d copies", o.Copies))
+	}
+	if o.Copies == 0 {
+		o.Copies = 1
+	}
+	if o.Copies > 1 && o.PushInterval <= 0 {
+		panic(fmt.Sprintf("modelgateway: %d copies need a push interval (got %s)", o.Copies, o.PushInterval))
+	}
+	g := &Gateway{o: o, bud: newBudgets(o.Copies, o.PushInterval), keys: map[string]cachedKey{}}
 	g.snap.Store(&snapshot{})
 	return g
 }
