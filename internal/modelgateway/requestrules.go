@@ -13,18 +13,30 @@ import (
 // The refusals of a format's request rules beyond Rendering.Reject. Each is final: the request is
 // not sent upstream.
 const (
-	refusedItemReference = "refused: an input item of type item_reference is not allowed"
-	refusedToolChoice    = "refused: a tool_choice of this type is not allowed"
+	refusedInputItem  = "refused: an input item of this type is not allowed"
+	refusedReasoning  = "refused: a reasoning input item needs its encrypted_content"
+	refusedToolChoice = "refused: a tool_choice of this type is not allowed"
+	refusedToolsCase  = "refused: the field tools is allowed only in this casing"
 )
 
-// requestRuleRefusal returns the refusal text (403) for a body that breaks the rendering's input or
-// tool_choice rule, or "" when it keeps them. The body is read as a provider may read it: a field
-// name in any casing, and every value of a key that is in the object more than once.
+// requestRuleRefusal returns the refusal text (403) for a body that breaks the rendering's input,
+// tool_choice or tools rule, or "" when it keeps them. A field name is matched in any casing, as a
+// provider may read it. Inside a value, the keys that decide a rule must be spelt exactly and be
+// there once: an item whose type key is in another casing or twice is refused, not guessed at.
 func requestRuleRefusal(fields map[string]json.RawMessage, r gateway.Rendering) string {
+	filtersTools := false
+	for _, bf := range r.Body {
+		filtersTools = filtersTools || bf.Field == "tools"
+	}
 	for k, v := range fields {
 		switch {
-		case r.RefuseItemReferences && strings.EqualFold(k, "input") && hasItemReference(v):
-			return refusedItemReference
+		case filtersTools && k != "tools" && strings.EqualFold(k, "tools"):
+			// The tools filter reads the key "tools"; another casing would pass unfiltered.
+			return refusedToolsCase
+		case r.InputItems != nil && strings.EqualFold(k, "input"):
+			if text := inputRefusal(v, *r.InputItems, r.FullReasoning); text != "" {
+				return text
+			}
 		case r.ToolChoice != nil && strings.EqualFold(k, "tool_choice") && !toolChoiceKept(v, *r.ToolChoice):
 			return refusedToolChoice
 		}
@@ -32,40 +44,62 @@ func requestRuleRefusal(fields map[string]json.RawMessage, r gateway.Rendering) 
 	return ""
 }
 
-// hasItemReference reports whether an input list holds an item reference: an item with the type
-// item_reference, or an item without a type and without a role, which the Responses API reads as a
-// reference to a stored item (its item_reference type is optional). An input that is not a list
-// (a string) holds none. An item that is not an object is left to the provider, which refuses it.
-func hasItemReference(input json.RawMessage) bool {
+// inputRefusal checks each item of an input list against the keep-list. An input that is not a list
+// (a string) has no items. An item is kept when its type is in the list, or when it has no type
+// (a missing or null type key) and the list keeps untyped items and the item has a string role.
+// With fullReasoning, a reasoning item needs a non-empty string encrypted_content.
+func inputRefusal(input json.RawMessage, keep gateway.ToolKeep, fullReasoning bool) string {
 	var items []json.RawMessage
 	if json.Unmarshal(input, &items) != nil {
-		return false
+		return ""
 	}
 	for _, it := range items {
-		types, isObject := membersNamed(it, "type")
+		m, isObject := membersNamed(it, "type", "role", "encrypted_content")
 		if !isObject {
+			return refusedInputItem
+		}
+		typ, ok := exactString(m["type"], "type", true)
+		if !ok {
+			return refusedInputItem
+		}
+		if typ == nil {
+			if role, ok := exactString(m["role"], "role", false); !keep.Untyped || !ok || role == nil {
+				return refusedInputItem
+			}
 			continue
 		}
-		typed := false
-		for _, t := range types {
-			var s *string
-			if json.Unmarshal(t.value, &s) != nil {
-				typed = true // a type that is not a string is not a reference; the provider refuses it
-				continue
-			}
-			if s == nil {
-				continue
-			}
-			typed = true
-			if strings.EqualFold(*s, "item_reference") {
-				return true
+		if !keep.Keeps(typ) {
+			return refusedInputItem
+		}
+		// A message is sent with its role, typed or not: one with only an ID names a stored item.
+		if *typ == "message" {
+			if role, ok := exactString(m["role"], "role", false); !ok || role == nil {
+				return refusedInputItem
 			}
 		}
-		if roles, _ := membersNamed(it, "role"); !typed && len(roles) == 0 {
-			return true
+		if fullReasoning && *typ == "reasoning" {
+			if enc, ok := exactString(m["encrypted_content"], "encrypted_content", false); !ok || enc == nil || *enc == "" {
+				return refusedReasoning
+			}
 		}
 	}
-	return false
+	return ""
+}
+
+// exactString reads the one member named name: ok is false when the key is in another casing, is
+// there more than once, or holds a value that is not a string (null passes only with nullOK). A
+// missing member, or a null one with nullOK, gives nil.
+func exactString(members []member, name string, nullOK bool) (value *string, ok bool) {
+	switch {
+	case len(members) == 0:
+		return nil, true
+	case len(members) > 1 || members[0].key != name:
+		return nil, false
+	}
+	if json.Unmarshal(members[0].value, &value) != nil || (value == nil && !nullOK) {
+		return nil, false
+	}
+	return value, true
 }
 
 // toolChoiceKept reports whether a tool_choice value passes the keep-list: null or a string mode,
@@ -75,15 +109,12 @@ func toolChoiceKept(v json.RawMessage, keep gateway.ToolKeep) bool {
 	if len(v) == 0 || bytes.Equal(v, []byte("null")) || v[0] == '"' {
 		return true
 	}
-	types, isObject := membersNamed(v, "type")
-	if !isObject || len(types) != 1 || types[0].key != "type" {
+	m, isObject := membersNamed(v, "type")
+	if !isObject {
 		return false
 	}
-	var s string
-	if json.Unmarshal(types[0].value, &s) != nil {
-		return false
-	}
-	return keep.Keeps(&s)
+	typ, ok := exactString(m["type"], "type", false)
+	return ok && typ != nil && keep.Keeps(typ)
 }
 
 // member is one key of a JSON object and its value.
@@ -92,14 +123,15 @@ type member struct {
 	value json.RawMessage
 }
 
-// membersNamed returns, in order, every top-level member of the JSON object raw whose key is name in
-// any casing, a key that is in the object more than once included. isObject is false when raw is not
-// a well-formed object.
-func membersNamed(raw json.RawMessage, name string) (members []member, isObject bool) {
+// membersNamed returns, for each name, every top-level member of the JSON object raw whose key is that
+// name in any casing, in order, a key that is in the object more than once included. The map is keyed
+// by the names as given. isObject is false when raw is not a well-formed object.
+func membersNamed(raw json.RawMessage, names ...string) (members map[string][]member, isObject bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return nil, false
 	}
+	members = map[string][]member{}
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -110,8 +142,10 @@ func membersNamed(raw json.RawMessage, name string) (members []member, isObject 
 		if err := dec.Decode(&v); err != nil {
 			return nil, false
 		}
-		if strings.EqualFold(k, name) {
-			members = append(members, member{key: k, value: v})
+		for _, n := range names {
+			if strings.EqualFold(k, n) {
+				members[n] = append(members[n], member{key: k, value: v})
+			}
 		}
 	}
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {

@@ -726,8 +726,11 @@ own route. Koinon does not translate between formats (decision 3).
    - It keeps only the tools of type `function` and `custom` and removes all other tools, because OpenAI
      runs them itself. This filter is not the filter of the `anthropic` format, which keeps untyped and
      `custom` tools.
-   - It refuses an `input` item reference with 403: an item of type `item_reference`, or an item
-     without a type and without a role. A stateless request sends each item in full.
+   - It keeps a list of `input` item types: `message` (with a role, typed or not), `function_call`,
+     `function_call_output`, `custom_tool_call`, `custom_tool_call_output` and `reasoning` (with its
+     `encrypted_content`). It refuses every other item with 403, and an item whose `type` or `role`
+     key is not spelt exactly or is there twice. A stateless request sends each item in full.
+   - It refuses a `tools` field in another casing with 403, because the tool filter reads `tools`.
    - It refuses a `tool_choice` object of a type other than `function` or `custom` with 403. A
      `tool_choice` string (`auto`, `none`, `required`) passes.
    The harness sends `store: false` and asks for `include: ["reasoning.encrypted_content"]`. Thus it
