@@ -126,6 +126,24 @@ var _ = Describe("Cost truth", func() {
 		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("13.20"), "an unknown tier is priced at the highest factor, 6")
 	})
 
+	It("holds back the max_tokens bound at the reported service tier too", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		e.model(ctx, "openrouter", flash)
+		settling := &ledger.Ingester{DB: db, Log: ing.Log, Prices: ing.Prices, Sources: providerusage.Registry{"openrouter": &fakeSource{}}}
+		_, err := settling.Ingest(ctx, []ledger.Entry{{
+			RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Model: flash, Status: 200, MaxTokens: 2000,
+			InputKnown: true, InputTokens: 1000, RequestBytes: 3000, ResponseBytes: -1, ResponseID: "gen-tier",
+			ServiceTier: "priority", Time: time.Now(),
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		s := e.lastEntry(ctx)
+		// At the default tier: a charge of 0.0012 and a bound of 0.0042 (see the reserve spec below).
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("0.0024"))
+		var reserve string
+		Expect(db.QueryRow(ctx, `SELECT reserve_usd::text FROM spend_entries WHERE org_id = $1 AND provisional`, e.org).Scan(&reserve)).To(Succeed())
+		Expect(ledger.FormatUSD(reserve)).To(Equal("0.006"), "the bound 0.0084 less the charge 0.0024")
+	})
+
 	// Thinking is on by default (ADR 0069 amendment 2026-10-29), and a provider bills thinking tokens as
 	// output. The usage wire puts them inside output (the output total includes reasoning),
 	// with the reasoning part reported beside it when the provider splits it out.

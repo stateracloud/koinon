@@ -195,7 +195,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var stream bool
 	_ = json.Unmarshal(fields["stream"], &stream)
-	out, err := rewriteBody(fields, rendering, rt.m, stream)
+	out, err := rewriteBody(fields, rendering, rt, stream)
 	if err != nil {
 		g.refuse(w, http.StatusBadRequest, "refused: the body cannot be rewritten")
 		return
@@ -272,7 +272,7 @@ func upstreamHeaders(in http.Header, rt route, rendering gateway.Rendering, secr
 }
 
 // rewriteBody applies the rendering's body rules (gateway.Rendering.Body).
-func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, m gateway.Model, stream bool) ([]byte, error) {
+func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, rt route, stream bool) ([]byte, error) {
 	out := make(map[string]json.RawMessage, len(f)+1)
 	for k, v := range f {
 		out[k] = v
@@ -310,16 +310,21 @@ func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, m gateway.Mo
 			}
 			out[bf.Field] = json.RawMessage(`false`)
 		case "service_tier":
-			// A tier above the default costs more than the model's price. Without the field the provider
-			// serves its default tier; "default" is not a value every chat-completions provider accepts.
+			// A tier above the default costs more than the model's price. OpenAI serves a request without
+			// the field at the tier its project defaults to, which can be priority, so an openai provider
+			// is asked for the default tier. Another type may not accept that value; without the field it
+			// serves its own default tier.
 			for k := range out {
 				if strings.EqualFold(k, bf.Field) {
 					delete(out, k)
 				}
 			}
+			if rt.p.Type == modelformat.ProviderOpenAI {
+				out[bf.Field] = json.RawMessage(`"default"`)
+			}
 		}
 	}
-	if m.Guard {
+	if rt.m.Guard {
 		for k, v := range gateway.GuardOverrides() {
 			b, err := json.Marshal(v)
 			if err != nil {
