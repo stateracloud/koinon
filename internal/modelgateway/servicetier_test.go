@@ -240,6 +240,35 @@ var _ = Describe("the service tier of the OpenAI formats (#1863)", func() {
 			"text/event-stream", "priority"),
 	)
 
+	// A stream whose terminal event cannot be read has no usage. Its tier is recorded as unknown, at the
+	// highest factor, not as the tier of an earlier event, as for a body whose usage cannot be read.
+	DescribeTable("records an unknown tier for a stream whose terminal event cannot be read",
+		func(ctx SpecContext, path, body, ans string) {
+			answer, contentType = ans, "text/event-stream"
+			r := tierOf(ctx, "openai", path, body)
+			Expect(r.ServiceTier).To(Equal(pricing.UnknownServiceTier))
+		},
+		Entry("a responses stream whose terminal event is too long to scan", "/v1/responses",
+			`{"model":"gpt-6-astra","input":"hi","stream":true}`,
+			"event: response.created\n"+
+				`data: {"type":"response.created","response":{"id":"resp_1","status":"in_progress","service_tier":"auto","usage":null}}`+"\n\n"+
+				"event: response.completed\n"+
+				`data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"type":"message",`+
+				`"role":"assistant","content":[{"type":"output_text","text":"`+strings.Repeat("a", 2<<20)+`"}]}],`+
+				`"service_tier":"priority","usage":{"input_tokens":7,"output_tokens":3,"pad":"`+strings.Repeat("a", 70<<10)+`"}}}`+"\n\n"),
+		Entry("a responses stream whose terminal event is not valid JSON", "/v1/responses",
+			`{"model":"gpt-6-astra","input":"hi","stream":true}`,
+			"event: response.created\n"+
+				`data: {"type":"response.created","response":{"id":"resp_1","status":"in_progress","service_tier":"auto","usage":null}}`+"\n\n"+
+				"event: response.completed\n"+
+				`data: {"type":"response.completed","response":{"id":"resp_1","service_tier":"priority","usage":{"input_tokens":7,`+"\n\n"),
+		Entry("a chat completions stream whose usage chunk is not valid JSON", "/v1/chat/completions",
+			`{"model":"gpt-5","messages":[],"stream":true}`,
+			`data: {"id":"c","service_tier":"default","choices":[{"index":0,"delta":{"content":"ok"}}],"usage":null}`+"\n\n"+
+				`data: {"id":"c","service_tier":"priority","choices":[],"usage":{"prompt_tokens":7,`+"\n\n"+
+				"data: [DONE]\n\n"),
+	)
+
 	// A body whose usage object is longer than the tap keeps is unreadable, as such a stream event is:
 	// its tier is recorded as unknown, at the highest factor, wherever the body puts it.
 	DescribeTable("records an unknown tier for a body whose usage object is too long to read",

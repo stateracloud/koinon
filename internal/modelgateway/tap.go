@@ -188,6 +188,10 @@ type sseTap struct {
 	c        counts
 	done     bool // the terminator was seen: [DONE], or Messages' message_stop
 	errEvent bool // an error event was seen
+	// unread is set when a line the tap would read could not be read: not valid JSON, or too long to
+	// keep or scan. usageRead is set when the stream's usage was read: a Responses terminal event, or
+	// a chat completions usage chunk.
+	unread, usageRead bool
 }
 
 func newSSETap(f modelformat.Format) *sseTap { return &sseTap{format: f} }
@@ -246,11 +250,14 @@ func (t *sseTap) endLine() {
 		if t.bigWords.found {
 			if ev, ok := big.event(); ok {
 				t.handle(ev)
+			} else {
+				t.unread = true
 			}
 		}
 		return
 	}
 	if overflow {
+		t.unread = true
 		return
 	}
 	if len(line) == 0 {
@@ -350,6 +357,7 @@ func (t *sseTap) data(v []byte) {
 	}
 	var ev streamEvent
 	if json.Unmarshal(v, &ev) != nil {
+		t.unread = true
 		return
 	}
 	t.handle(&ev)
@@ -388,6 +396,7 @@ func (t *sseTap) handle(ev *streamEvent) {
 	}
 	if ev.Usage != nil {
 		t.c.merge(t.format, ev.Usage)
+		t.usageRead = true
 		// A chat completions stream that carried its usage ended, whether or not the provider sent
 		// [DONE] after it.
 		if t.format != modelformat.Anthropic {
@@ -404,6 +413,7 @@ func (t *sseTap) terminal(typ string, u *wireUsage, tier string) {
 	switch typ {
 	case responseCompleted, responseIncomplete, responseFailed:
 		t.c.merge(t.format, u)
+		t.usageRead = true
 		if tier != "" {
 			t.c.tier = tier
 		}
@@ -414,7 +424,17 @@ func (t *sseTap) terminal(typ string, u *wireUsage, tier string) {
 	}
 }
 
-func (t *sseTap) result() (counts, bool) { return t.c, t.done && !t.errEvent }
+// result reports the counts, and whether the stream ended as a whole one. On the OpenAI formats, a
+// stream whose usage was not read while a line could not be read lost its terminal event: its tier is
+// pricing.UnknownServiceTier, priced at the highest factor, as for a body whose usage cannot be read,
+// and not the tier of an earlier event.
+func (t *sseTap) result() (counts, bool) {
+	c := t.c
+	if t.format != modelformat.Anthropic && t.unread && !t.usageRead {
+		c.tier = pricing.UnknownServiceTier
+	}
+	return c, t.done && !t.errEvent
+}
 
 // jsonScan reads one JSON value as it passes. It checks the value as encoding/json does, and writes a
 // short copy of it (out) with only the members the tap reads, so that json.Unmarshal of the copy gives
