@@ -837,7 +837,9 @@ its `service_tier` field. OpenRouter and LiteLLM also price the tier that the re
    prepaid units, but both are priced at factor 1. A tier name is matched exactly. A tier name longer
    than 64 bytes is recorded as `unknown`, which gets factor 6. So is the tier of a response body whose
    usage object is too long for the gateway to read: the gateway reads such a body as unreadable, as it
-   reads such a stream event, and does not read its tier apart. A ledger entry with a factor other than
+   reads such a stream event, and does not read its tier apart. So is the tier of a stream whose
+   terminal event the gateway cannot read (not valid JSON, or too long): not the tier of an earlier
+   event. A ledger entry with a factor other than
    1 records `service_tier` and `service_tier_factor` in its estimate notes. Settlement does not
    change: it counts the provider's bill, which includes the tier.
 
@@ -848,7 +850,8 @@ its `service_tier` field. OpenRouter and LiteLLM also price the tier that the re
   another type, on both formats and in any casing, the tier read
   from each kind of response (a body, a stream, a terminal event longer than a line the tap keeps),
   no tier for a provider of another type, a tier that a body repeats past the bound of the tap's copy,
-  the unknown tier of a body whose usage object is too long to read,
+  the unknown tier of a body whose usage object is too long to read and of a stream whose terminal
+  event cannot be read,
   and the budget counter at the reported tier. The scan fuzz
   test reads the tier of a body and of a Responses event as `encoding/json` reads it.
 - `internal/gateway/usagewire`: the tier on the wire.
