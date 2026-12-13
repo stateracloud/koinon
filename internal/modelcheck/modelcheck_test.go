@@ -83,7 +83,7 @@ var _ = Describe("GatewayChat", func() {
 		var auth, path string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			auth, path = r.Header.Get("Authorization"), r.URL.Path
-			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hello"}}]}`))
+			writeSSE(w, "", `{"choices":[{"delta":{"role":"assistant","content":"hel"}}]}`, "", `{"choices":[{"delta":{"content":"lo"}}]}`, "", "[DONE]")
 		}))
 		DeferCleanup(srv.Close)
 		got, err := modelcheck.GatewayChat{URL: srv.URL + "/", Keys: key("koinon_test_not-a-real-token")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.OpenAI, "hi")
@@ -102,7 +102,12 @@ var _ = Describe("GatewayChat", func() {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotPath = r.URL.Path
 				_ = json.NewDecoder(r.Body).Decode(&body)
-				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"x"}}],"content":[{"type":"text","text":"x"}]}`))
+				if gotPath == "/v1/messages" {
+					writeSSE(w, "content_block_start", `{"type":"content_block_start","content_block":{"type":"text","text":"x"}}`,
+						"message_stop", `{"type":"message_stop"}`)
+					return
+				}
+				writeSSE(w, "", `{"choices":[{"delta":{"content":"x"}}]}`, "", "[DONE]")
 			}))
 			DeferCleanup(srv.Close)
 			_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", format, "hi")
@@ -115,7 +120,7 @@ var _ = Describe("GatewayChat", func() {
 			Expect(body).To(HaveKey("model"))
 			Expect(body).To(HaveKey("messages"))
 			Expect(body).To(HaveKey("max_tokens"))
-			Expect(body).To(HaveKey("stream"))
+			Expect(body).To(HaveKeyWithValue("stream", true), "the check streams (#1889)")
 		},
 		Entry("openai: chat completions", modelformat.OpenAI, "/v1/chat/completions"),
 		Entry("anthropic: Messages", modelformat.Anthropic, "/v1/messages"),
@@ -129,9 +134,9 @@ var _ = Describe("GatewayChat", func() {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotPath = r.URL.Path
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			_, _ = w.Write([]byte(`{"object":"response","status":"completed","output":[` +
-				`{"type":"reasoning","summary":[],"encrypted_content":"opaque"},` +
-				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hel"},{"type":"refusal","refusal":"no"},{"type":"output_text","text":"lo"}]}]}`))
+			writeResponse(w, `{"object":"response","status":"completed","output":[`+
+				`{"type":"reasoning","summary":[],"encrypted_content":"opaque"},`+
+				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hel"},{"type":"refusal","refusal":"no"},{"type":"output_text","text":"lo"}]}]}`)
 		}))
 		DeferCleanup(srv.Close)
 		got, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
@@ -139,7 +144,7 @@ var _ = Describe("GatewayChat", func() {
 		Expect(got).To(Equal("hello"))
 		Expect(gotPath).To(Equal("/v1/responses"))
 		Expect(body).To(Equal(map[string]any{
-			"model": "m", "input": "hi", "max_output_tokens": float64(4096), "store": false, "stream": false,
+			"model": "m", "input": "hi", "max_output_tokens": float64(4096), "store": false, "stream": true,
 		}))
 	})
 
@@ -150,7 +155,7 @@ var _ = Describe("GatewayChat", func() {
 		var body map[string]any
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			_, _ = w.Write([]byte(`{"object":"response","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"x"}]}]}`))
+			writeResponse(w, `{"object":"response","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"x"}]}]}`)
 		}))
 		DeferCleanup(srv.Close)
 		_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "gpt-6-astra", modelformat.Responses, "hi")
@@ -162,7 +167,7 @@ var _ = Describe("GatewayChat", func() {
 	DescribeTable("reports a response with no output text",
 		func(ctx SpecContext, reply string, want []string) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(reply))
+				writeResponse(w, reply)
 			}))
 			DeferCleanup(srv.Close)
 			_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
@@ -192,8 +197,8 @@ var _ = Describe("GatewayChat", func() {
 
 	It("cuts a long failure message", func(ctx SpecContext) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte(`{"object":"response","status":"failed","error":{"code":"server_error","message":"` +
-				strings.Repeat("x", 1000) + `"},"output":[]}`))
+			writeResponse(w, `{"object":"response","status":"failed","error":{"code":"server_error","message":"`+
+				strings.Repeat("x", 1000)+`"},"output":[]}`)
 		}))
 		DeferCleanup(srv.Close)
 		_, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
@@ -203,8 +208,8 @@ var _ = Describe("GatewayChat", func() {
 
 	It("returns the text of an incomplete response, so the comparison shows the cut", func(ctx SpecContext) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte(`{"object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},` +
-				`"output":[{"type":"message","content":[{"type":"output_text","text":"hel"}]}]}`))
+			writeResponse(w, `{"object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},`+
+				`"output":[{"type":"message","content":[{"type":"output_text","text":"hel"}]}]}`)
 		}))
 		DeferCleanup(srv.Close)
 		got, err := modelcheck.GatewayChat{URL: srv.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Responses, "hi")
@@ -300,7 +305,9 @@ var _ = Describe("GatewayChat", func() {
 		)
 
 		It("reports a Messages reply with no text", func(ctx SpecContext) {
-			bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"content":[]}`)) }))
+			bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeSSE(w, "message_start", `{"type":"message_start","message":{"content":[]}}`, "message_stop", `{"type":"message_stop"}`)
+			}))
 			DeferCleanup(bad.Close)
 			_, err := modelcheck.GatewayChat{URL: bad.URL, Keys: key("k")}.Complete(ctx, pgtype.UUID{}, "m", modelformat.Anthropic, "hi")
 			Expect(err).To(MatchError(ContainSubstring("no text")))

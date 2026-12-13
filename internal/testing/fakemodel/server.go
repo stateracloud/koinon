@@ -185,12 +185,24 @@ func (s *Server) Waiting(model string) int {
 	return 0
 }
 
-// hold blocks a lockstep request until a response is released. It returns false when the
+// hold blocks a request before its response head until a response is released: every request in
+// lockstep mode, and a request that does not stream with HoldAfterHead. It returns false when the
 // client went away first.
-func (s *Server) hold(r *http.Request, rep reply) bool {
-	if !rep.faults.Lockstep {
+func (s *Server) hold(r *http.Request, rep reply, stream bool) bool {
+	if !rep.faults.Lockstep && (!rep.faults.HoldAfterHead || stream) {
 		return true
 	}
+	return s.await(r, rep)
+}
+
+// holdStream blocks a stream with HoldAfterHead after its response head until a response is
+// released. It returns false when the client went away first.
+func (s *Server) holdStream(r *http.Request, rep reply) bool {
+	return !rep.faults.HoldAfterHead || s.await(r, rep)
+}
+
+// await waits for a release of rep's model, or until the client goes away.
+func (s *Server) await(r *http.Request, rep reply) bool {
 	s.mu.Lock()
 	e := s.scripts[rep.model]
 	e.waiting++
@@ -484,11 +496,16 @@ type sseEvent struct {
 // aborts the connection, so the client sees the stream end without its terminator. With
 // StallMidStream it writes about half of them and then holds the stream open until the client
 // goes away. With SplitWrites it writes each event in small flushed pieces. With EventInterval it
-// waits that long before each event after the first.
-func writeSSE(r *http.Request, w http.ResponseWriter, events []sseEvent, f Faults) {
+// waits that long before each event after the first. afterHead runs once the head is sent; the
+// stream ends when it returns false.
+func writeSSE(r *http.Request, w http.ResponseWriter, events []sseEvent, f Faults, afterHead func() bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
+	flush(w)
+	if !afterHead() {
+		return
+	}
 	n := len(events)
 	if f.Truncate || f.StallMidStream {
 		n = max(1, n/2)

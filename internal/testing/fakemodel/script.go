@@ -80,6 +80,12 @@ type Faults struct {
 	// in-process: cmd/koinon-fakemodel has no release endpoint, so a script loaded by the binary
 	// with lockstep set holds every request until the client gives up.
 	Lockstep bool `yaml:"lockstep,omitempty"`
+	// HoldAfterHead holds each request to this model until the test releases a response with
+	// [Server.Release], as a provider does while the model writes: a stream sends its response head at
+	// once and its events after the release; a reply that does not stream sends its head only after the
+	// release. [Server.Waiting] counts the held requests. It works only in-process, as Lockstep does, and
+	// not together with Lockstep, which holds every head.
+	HoldAfterHead bool `yaml:"holdAfterHead,omitempty"`
 }
 
 // Turn is one scripted assistant reply. It has text, tool calls, or both (text first).
@@ -152,6 +158,9 @@ func (s Script) Validate() error {
 	}
 	if s.Faults.Unavailable < 0 || s.Faults.ProviderUnavailable < 0 || s.Faults.Delay < 0 || s.Faults.RateLimit < 0 || s.Faults.RetryAfter < 0 || s.Faults.EventInterval < 0 {
 		errs = append(errs, errors.New("faults must not be negative"))
+	}
+	if s.Faults.Lockstep && s.Faults.HoldAfterHead {
+		errs = append(errs, errors.New("faults: holdAfterHead does not go with lockstep"))
 	}
 	for i, t := range s.Turns {
 		if t.Text == "" && len(t.ToolCalls) == 0 {
