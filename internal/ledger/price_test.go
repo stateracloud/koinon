@@ -344,7 +344,8 @@ var _ = Describe("Cost truth", func() {
 
 	// The maintainer's decision on #1755, round 1: with the model and its provider deleted, the price
 	// ref of the latest earlier request of the model names the price; it is resolved as it was at the
-	// request's time.
+	// request's time. Since #1875, that version prices it only if the earlier request named it, or if
+	// it is for any provider type with no host exclusions.
 	It("prices a request of a deleted model and provider at the version of the earlier request's price valid at its time", func(ctx SpecContext) {
 		e := newEnv(ctx, uniq("org"), "", "100.00")
 		pid := e.model(ctx, "openrouter", flash)
@@ -379,13 +380,13 @@ var _ = Describe("Cost truth", func() {
 		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("1.00"))
 		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
 
-		By("a request after it: the earlier request names the price v1, and v2 is that price at the request's time")
+		By("a request after it: the earlier request names v1, and v2 is for one provider type, which the deleted provider may not have had (#1875): the fallback price, flagged")
 		_, err = ing.Ingest(ctx, []ledger.Entry{e.usage(time.Now().Add(-time.Minute), flash, 1_000_000, 0, 0)})
 		Expect(err).NotTo(HaveOccurred())
 		s = e.lastEntry(ctx)
-		Expect(s.PriceRef).To(Equal("org#" + v2.ID))
-		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("3.00"))
-		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
+		Expect(s.PriceRef).To(Equal("fallback@list:2000-01-01.1#unpriced"))
+		Expect(s.PriceRef).NotTo(Equal("org#" + v2.ID))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
 
 		By("the org retires the price: nothing was valid at the request's time, so the fallback price, flagged")
 		Expect(svc.RetireOverride(ctx, e.org, audit.User(e.user), "flash-contract")).To(Succeed())
@@ -394,6 +395,64 @@ var _ = Describe("Cost truth", func() {
 		s = e.lastEntry(ctx)
 		Expect(s.PriceRef).To(Equal("fallback@list:2000-01-01.1#unpriced"))
 		Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
+	})
+
+	// An org price is versioned by name, and a later version may change its model match, its provider
+	// or its hosts (#1875). For a request of a model deleted with its provider, the price ref of the
+	// earlier request names the price. The version valid at the request's time prices it only if it is
+	// the version that the earlier request named, or a version for any provider type with no host
+	// exclusions whose match takes the model: the provider is not known, so nothing else can be checked.
+	// Else the fallback price, flagged.
+	It("prices a request of a deleted model and provider at the fallback price when the version of its time may not apply to it", func(ctx SpecContext) {
+		e := newEnv(ctx, uniq("org"), "", "100.00")
+		const contract = "acme/contract-only" // no entry of the default list matches it
+		pid := e.model(ctx, "openrouter", contract)
+		svc := prices.New(db, nil, priceList)
+		set := func(entry pricing.Entry, from time.Time) prices.Override {
+			GinkgoHelper()
+			entry.ID = "contract"
+			entry.Spec = pricing.Spec{Prices: pricing.Wire{Input: "7", Output: "2"}}
+			entry.Tokenizer, entry.Ratio, entry.MaxOutput = pricing.TokenizerBytes, "3.0", 4096
+			o, err := svc.SetOverride(ctx, e.org, audit.User(e.user), prices.OverrideInput{Entry: entry, ValidFrom: from})
+			Expect(err).NotTo(HaveOccurred())
+			return o
+		}
+		ingest := func(at time.Time) spendRow {
+			GinkgoHelper()
+			_, err := ing.Ingest(ctx, []ledger.Entry{e.usage(at, contract, 1_000_000, 0, 0)})
+			Expect(err).NotTo(HaveOccurred())
+			return e.lastEntry(ctx)
+		}
+		fallback := func(s spendRow) {
+			GinkgoHelper()
+			Expect(s.PriceRef).To(Equal("fallback@list:2000-01-01.1#unpriced"))
+			Expect(s.CostFlagged).To(BeTrue())
+			Expect(flagMeta(s)).To(HaveKeyWithValue("unpriced_fallback", true))
+			Expect(flagMeta(s)).NotTo(HaveKey("price_at_request"))
+		}
+		v1 := set(pricing.Entry{Provider: "openrouter", Match: pricing.Match{Glob: contract}}, time.Now().Add(-3*time.Hour))
+		Expect(ingest(time.Now().Add(-2 * time.Hour)).PriceRef).To(Equal("org#" + v1.ID))
+		_, err := db.Exec(ctx, `DELETE FROM providers WHERE org_id = $1 AND id = $2`, e.org, pid)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("the price changes its model match: the version of the request's time does not match the model")
+		set(pricing.Entry{Provider: "*", Match: pricing.Match{Glob: "acme/other-*"}}, time.Now().Add(-100*time.Minute))
+		fallback(ingest(time.Now().Add(-90 * time.Minute)))
+
+		By("a version that matches the model for one provider type: the deleted provider may have had another")
+		set(pricing.Entry{Provider: "openrouter", Match: pricing.Match{Glob: contract}}, time.Now().Add(-80*time.Minute))
+		fallback(ingest(time.Now().Add(-70 * time.Minute)))
+
+		By("a version for any provider type with host exclusions: the deleted provider's host may be one of them")
+		set(pricing.Entry{Provider: "*", NotHosts: []string{"example.com"}, Match: pricing.Match{Glob: contract}}, time.Now().Add(-60*time.Minute))
+		fallback(ingest(time.Now().Add(-50 * time.Minute)))
+
+		By("a version for any provider type, with no host exclusions, that matches the model: that version, flagged")
+		v5 := set(pricing.Entry{Provider: "*", Match: pricing.Match{Glob: "acme/contract-*"}}, time.Now().Add(-40*time.Minute))
+		s := ingest(time.Now().Add(-30 * time.Minute))
+		Expect(s.PriceRef).To(Equal("org#" + v5.ID))
+		Expect(ledger.FormatUSD(s.CostUsd)).To(Equal("7.00"))
+		Expect(flagMeta(s)).To(HaveKeyWithValue("price_at_request", true))
 	})
 
 	It("prices a request of a deleted model and provider from the newest earlier request that a real price priced", func(ctx SpecContext) {

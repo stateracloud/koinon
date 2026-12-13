@@ -97,7 +97,7 @@ func (rv Resolver) FindServed(ctx context.Context, q *store.Queries, org pgtype.
 			return Quote{Model: m}, err
 		}
 	}
-	res, err := rv.resolveRef(ctx, q, org, ref, at)
+	res, err := rv.resolveRef(ctx, q, org, m, ref, at)
 	if err != nil {
 		return Quote{Model: m}, err
 	}
@@ -105,11 +105,14 @@ func (rv Resolver) FindServed(ctx context.Context, q *store.Queries, org pgtype.
 }
 
 // resolveRef finds the price that ref names as it was at time at: the version of the org price, or
-// the entry of that id in the platform or default list, that was valid then. It returns [ErrUnpriced]
-// when ref names no price this resolver knows or when none of its versions was valid at at: the
-// caller charges the fallback price instead. A stored price that cannot be used is a *[BadPriceError],
-// as in [Resolver.Resolve].
-func (rv Resolver) resolveRef(ctx context.Context, q *store.Queries, org pgtype.UUID, ref string, at time.Time) (Resolution, error) {
+// the entry of that id in the platform or default list, that was valid then. The version of an org
+// price must apply to m: its match takes m's name, and, when m's provider is known, its provider type
+// and NotHosts let m's provider through (#1875). When m's provider is not known, only the version that
+// ref names itself, or a version for any provider type with no NotHosts, applies. It returns
+// [ErrUnpriced] when ref names no price this resolver knows or when no version valid at at applies:
+// the caller charges the fallback price instead. A stored price that cannot be used is a
+// *[BadPriceError], as in [Resolver.Resolve].
+func (rv Resolver) resolveRef(ctx context.Context, q *store.Queries, org pgtype.UUID, m Model, ref string, at time.Time) (Resolution, error) {
 	layer, id, ok := strings.Cut(ref, "#")
 	if !ok || id == "" {
 		return Resolution{}, ErrUnpriced
@@ -161,6 +164,11 @@ func (rv Resolver) resolveRef(ctx context.Context, q *store.Queries, org pgtype.
 		r, err := e.Resolve(true)
 		if err != nil {
 			return Resolution{}, bad(err)
+		}
+		// The earlier request was priced at the version ref names, so that version applied to the model.
+		exact := best.ID == oid && m.ProviderType == ""
+		if !exact && !r.Applies(m.ProviderType, pricing.HostOf(m.ProviderURL), m.Name) {
+			break
 		}
 		return Resolution{Ref: "org#" + e.ID, Source: SourceOrg, Entry: r.Entry, Price: r.Price}, nil
 	case strings.HasPrefix(layer, SourcePlatform+"@"):

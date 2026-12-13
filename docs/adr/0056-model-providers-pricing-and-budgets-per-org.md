@@ -7,7 +7,7 @@ amends: ["0007", "0021", "0041", "0049", "0050", "0097"]
 ---
 # 0056. Model providers, models, pricing and budgets per org
 
-- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 and 2026-12-11 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755)
+- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 and 2026-12-11 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755); point 2 of that amendment refined 2026-12-13 (#1875)
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: models, pricing, budgets, encryption, credentials, api
@@ -994,7 +994,12 @@ charge an estimate and flag it. This refines decision 5 of the amendment of 2026
    entry of that ID valid then. When the provider still exists, its own prices come first, as in
    point 1, with the fallback of point 1 to the entry valid now. The entry is flagged
    `price_at_request`. For the price of the earlier request, when no version of it was valid at the
-   request's time, the ledger does not use the current version. Only when there is no such earlier
+   request's time, the ledger does not use the current version. _(2026-12-13, #1875:)_ The version of an
+   org price valid then prices the request only if it applies to the model: its match takes the model
+   name and, when the provider still exists, its provider type and its `notHosts` let that provider
+   through. When the provider is deleted, only the version that the earlier request named, or a version
+   for any provider type (`*`) with no `notHosts`, applies. Otherwise the ledger charges the fallback
+   (point 3). Only when there is no such earlier
    request, or no version of its price was valid at the request's time, does the ledger charge the
    fallback (point 3). A stored version that cannot be used is flagged `price_error` (point 5). The
    partial index `spend_entries_model_priced` on `(org_id, model, occurred_at DESC)`, for the rows priced by a

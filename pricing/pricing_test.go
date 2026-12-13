@@ -250,3 +250,41 @@ func TestNotHostsValidation(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Applies tests one entry as SelectHost does, and, with no known provider, takes only an entry for any
+// provider type with no host exclusions (#1875).
+func TestApplies(t *testing.T) {
+	mk := func(prov, glob string, notHosts ...string) pricing.Resolved {
+		r, err := pricing.Entry{
+			ID: "x", Provider: prov, NotHosts: notHosts, Match: pricing.Match{Glob: glob}, ValidFrom: "2000-01-01",
+			Spec:      pricing.Spec{Prices: pricing.Wire{Input: "1", Output: "1"}},
+			Tokenizer: "bytes", Ratio: "3.0", MaxOutput: 1000,
+		}.Resolve(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, c := range []struct {
+		name                  string
+		r                     pricing.Resolved
+		provider, host, model string
+		want                  bool
+	}{
+		{"the provider type and the match", mk("ollama", "m-*"), "ollama", "a.example", "m-1", true},
+		{"another model", mk("ollama", "m-*"), "ollama", "a.example", "n-1", false},
+		{"another provider type", mk("ollama", "m-*"), "openai", "a.example", "m-1", false},
+		{"an excluded host", mk("ollama", "m-*", "a.example"), "ollama", "a.example", "m-1", false},
+		{"a host not excluded", mk("ollama", "m-*", "b.example"), "ollama", "a.example", "m-1", true},
+		{"an excluded parent domain", mk("*", "m-*", "a.example"), "ollama", "b.a.example", "m-1", false},
+		{"any provider type", mk("*", "m-*"), "openai", "a.example", "m-1", true},
+		{"unknown provider, any provider type", mk("*", "m-*"), "", "", "m-1", true},
+		{"unknown provider, any provider type, another model", mk("*", "m-*"), "", "", "n-1", false},
+		{"unknown provider, one provider type", mk("ollama", "m-*"), "", "", "m-1", false},
+		{"unknown provider, host exclusions", mk("*", "m-*", "a.example"), "", "", "m-1", false},
+	} {
+		if got := c.r.Applies(c.provider, c.host, c.model); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
