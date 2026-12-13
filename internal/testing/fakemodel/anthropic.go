@@ -105,6 +105,8 @@ func writeAnthropicError(w http.ResponseWriter, err error) {
 		typ = "overloaded_error"
 	case errRateLimit:
 		typ = "rate_limit_error"
+	case errProviderUnavailable:
+		typ = "provider_unavailable"
 	case errContextLength:
 		e.message = "prompt is too long: 8193 tokens > 8192 maximum"
 	}

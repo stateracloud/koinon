@@ -40,10 +40,14 @@ type Faults struct {
 	// Truncate writes about half of the response (half the SSE events when streaming, half the
 	// JSON body otherwise) and then aborts the connection.
 	Truncate bool `yaml:"truncate,omitempty"`
+	// ProviderUnavailable answers the first N requests to this model (after any plain 503s) as koinon-gateway
+	// does while the circuit breaker of the provider entry is open: HTTP 503 with the error type
+	// provider_unavailable in the API's error shape, and a Retry-After of RetryAfter seconds (zero means 1).
+	ProviderUnavailable int `yaml:"providerUnavailable,omitempty"`
 	// RateLimit answers the first N requests to this model with HTTP 429 and a Retry-After
 	// header of RetryAfter seconds (after any 503s).
 	RateLimit int `yaml:"rateLimit,omitempty"`
-	// RetryAfter is the Retry-After value, in seconds, sent with a 429. Zero means 1.
+	// RetryAfter is the Retry-After value, in seconds, sent with a 429 or a provider_unavailable. Zero means 1.
 	RetryAfter int `yaml:"retryAfter,omitempty"`
 	// Refuse answers the first N requests to this model (after any 503s and 429s) with HTTP
 	// RefuseStatus, a client error such as a bad key (401) or no access (403).
@@ -146,7 +150,7 @@ func (s Script) Validate() error {
 	if len(s.Turns) == 0 {
 		errs = append(errs, errors.New("at least one turn is required"))
 	}
-	if s.Faults.Unavailable < 0 || s.Faults.Delay < 0 || s.Faults.RateLimit < 0 || s.Faults.RetryAfter < 0 || s.Faults.EventInterval < 0 {
+	if s.Faults.Unavailable < 0 || s.Faults.ProviderUnavailable < 0 || s.Faults.Delay < 0 || s.Faults.RateLimit < 0 || s.Faults.RetryAfter < 0 || s.Faults.EventInterval < 0 {
 		errs = append(errs, errors.New("faults must not be negative"))
 	}
 	for i, t := range s.Turns {

@@ -106,6 +106,12 @@ func classifyPromptError(err error) classified {
 		return classified{class: classContextOverflow, message: "The conversation no longer fits the model's context window."}
 	case has("insufficient_quota"):
 		return classified{class: classBudget, message: "A spend or token limit stopped the run."}
+	case (status == 503 || status == 0) && has("provider_unavailable"):
+		// koinon-gateway's own 503 while the circuit breaker of the provider entry is open (ADR 0097,
+		// amendment of 2026-12-13). Its Retry-After is the time until the breaker lets a probe through, so the
+		// call is waited out as throttled, not retried with backoff. Not the gateway's key or limit: no budget check.
+		// Under another status the text is the provider's own, not the breaker's.
+		return classified{class: classThrottled, retryAfter: retryAfter, message: "The model provider is unavailable: koinon-gateway paused calls to it after repeated failures."}
 	}
 	// A status the harness reported in a structured field decides the rest; the text heuristics
 	// (which can match "500 tokens" or "timeout" in a 400's explanation) only run without one.

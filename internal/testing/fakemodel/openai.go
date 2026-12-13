@@ -110,6 +110,8 @@ func writeOpenAIError(w http.ResponseWriter, err error) {
 		typ = "server_error"
 	case errRateLimit:
 		typ, code = "requests", "rate_limit_exceeded"
+	case errProviderUnavailable:
+		typ, code = "provider_unavailable", "provider_unavailable"
 	case errContextLength:
 		code = "context_length_exceeded"
 	}

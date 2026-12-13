@@ -59,6 +59,7 @@ type entry struct {
 	script  Script
 	served  int // requests seen, for Faults.Unavailable
 	limited int // 429s sent, for Faults.RateLimit
+	paused  int // provider_unavailable answers sent, for Faults.ProviderUnavailable
 	refused int // refusals sent, for Faults.Refuse
 	// gate holds one token per released response in lockstep mode.
 	gate    chan struct{}
@@ -145,7 +146,7 @@ func (s *Server) Register(sc Script) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e, ok := s.scripts[sc.Model]; ok {
-		e.script, e.served, e.limited = sc, 0, 0
+		e.script, e.served, e.limited, e.paused = sc, 0, 0, 0
 		return nil
 	}
 	s.scripts[sc.Model] = &entry{script: sc, gate: make(chan struct{}, gateCapacity)}
@@ -262,6 +263,8 @@ const (
 	errRateLimit
 	errContextLength
 	errOverloaded
+	// errProviderUnavailable is koinon-gateway's own 503 while a provider's circuit breaker is open.
+	errProviderUnavailable
 )
 
 // apiError is an error to send to the client.
@@ -285,7 +288,7 @@ func (e *apiError) status() int {
 	switch e.kind {
 	case errNotFound:
 		return http.StatusNotFound
-	case errUnavailable, errOverloaded:
+	case errUnavailable, errOverloaded, errProviderUnavailable:
 		return http.StatusServiceUnavailable
 	case errRateLimit:
 		return http.StatusTooManyRequests
@@ -333,6 +336,13 @@ func (s *Server) plan(path, query string, header http.Header, model string, body
 	f := e.script.Faults
 	if e.served <= f.Unavailable {
 		return reply{}, &apiError{kind: errUnavailable, doNotRetry: f.DoNotRetry, message: fmt.Sprintf("fakemodel: scripted outage %d of %d", e.served, f.Unavailable)}
+	}
+	if e.paused < f.ProviderUnavailable {
+		e.paused++
+		return reply{}, &apiError{
+			kind: errProviderUnavailable, retryAfter: max(1, f.RetryAfter),
+			message: "the model provider failed repeatedly, so koinon-gateway pauses calls to it; retry after the Retry-After",
+		}
 	}
 	if e.limited < f.RateLimit {
 		e.limited++

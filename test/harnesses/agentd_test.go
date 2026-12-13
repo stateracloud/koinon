@@ -23,6 +23,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/testing/fakemodel"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/internal/testing/testenv"
@@ -271,6 +272,25 @@ func describeAgentd(f definition) bool {
 					Expect(gw.modelBodies()).To(ContainElement(ContainSubstring("is outside your session directory")))
 				}
 			}
+		}, SpecTimeout(4*time.Minute))
+
+		// koinon-gateway answers 503 provider_unavailable with a Retry-After while the circuit breaker
+		// of the provider entry is open (ADR 0097, amendment of 2026-12-13). The harness's retries wait
+		// out the Retry-After; when they end, agentd fails the run as throttled with a clear reason.
+		It("fails the run as throttled, provider unavailable, while the gateway's breaker is open", func(ctx SpecContext) {
+			if f.storeHarness != opencode.storeHarness {
+				Skip(f.name + ": the breaker spec runs with OpenCode")
+			}
+			script := contractScript(f)
+			script.Faults = fakemodel.Faults{ProviderUnavailable: 1000, RetryAfter: 1}
+			Expect(gw.model.Register(script)).To(Succeed())
+			DeferCleanup(func() { Expect(gw.model.Register(contractScript(f))).To(Succeed()) })
+
+			r := runTask(ctx, helloPrompt)
+			Expect(r.State).To(Equal(store.RunStateFailed), r.OutcomeReason.String)
+			Expect(r.FailureClass.Valid).To(BeTrue())
+			Expect(r.FailureClass.RunFailureClass).To(Equal(store.RunFailureClassThrottled))
+			Expect(r.OutcomeReason.String).To(ContainSubstring("The model provider is unavailable"))
 		}, SpecTimeout(4*time.Minute))
 	})
 }
