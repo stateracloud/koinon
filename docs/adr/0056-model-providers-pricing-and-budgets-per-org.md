@@ -7,11 +7,11 @@ amends: ["0007", "0021", "0041", "0049", "0050", "0097"]
 ---
 # 0056. Model providers, models, pricing and budgets per org
 
-- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 and 2026-12-11 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755); point 2 of that amendment refined 2026-12-13 (#1875)
+- Status: Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 and 2026-12-11 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755); point 2 of that amendment refined 2026-12-13 (#1875); point 4 of the amendment of 2026-10-31 changed by [0097](0097-koinon-owned-gateway.md) (amendment of 2026-12-13)
 - Date: 2026-10-23
 - Area: models-spend
 - Tags: models, pricing, budgets, encryption, credentials, api
-- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 5 in step 3: the gateway's own cost and catalog fall away), [0136](0136-url-policy-refuses-non-global-addresses.md), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver), [0030](0030-run-state-machine.md) (amendment of 2026-12-09: point 7 of the amendment of 2026-10-29, the reason of a provider 403)
+- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 5 in step 3: the gateway's own cost and catalog fall away; amendment of 2026-12-13: the breaker's 503 carries no do-not-retry marker), [0136](0136-url-policy-refuses-non-global-addresses.md), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver), [0030](0030-run-state-machine.md) (amendment of 2026-12-09: point 7 of the amendment of 2026-10-29, the reason of a provider 403)
 - Amends: [0049](0049-v01-scope-decisions.md) (the single Helm-configured upstream, now dropped, and
   template-only budgets), [0007](0007-connector-model.md) and [0021](0021-connector-setup-guides.md)
   (connection secrets move into the encrypted store), [0041](0041-koinon-spend-ledger-and-budget-stops.md) (price versions, raw
@@ -658,6 +658,10 @@ streamed. The code lands in old issue 340 (ledger), old issue 341 (agentd) and o
    MCP route's `401`. Every other refusal and a provider's `403` are marked; a provider's other
    answers pass untouched. A consumer treats every `401` as final by status, and a `429` whose
    `Retry-After` exceeds its cap as final. Interim, with its exit condition, in #112.
+   _(Changed 2026-12-13: koinon-gateway's own 503 `provider_unavailable`, sent while the circuit breaker of a
+   provider entry is open, carries no do-not-retry marker but a `Retry-After`, because a retry after the wait is
+   useful. Point 3 stays: the gateway retries nothing. See
+   [0097, amendment of 2026-12-13 (#1780)](0097-koinon-owned-gateway.md#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780).)_
 6. **Aggregator 403s are refusals** (procoduck, 2026-11-01). A 403 from an aggregator such as OpenRouter
    is a policy refusal: it is marked do-not-retry and surfaced. Koinon sets no OpenRouter provider
    routing in v0.1 (`provider.order`, `allow_fallbacks`): the aggregator's defaults apply. Routing may
