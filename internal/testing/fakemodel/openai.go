@@ -166,7 +166,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, err)
 		return
 	}
-	if !s.hold(r, rep) || !wait(r, rep.faults.Delay) {
+	if !s.hold(r, rep, req.Stream) || !wait(r, rep.faults.Delay) {
 		return
 	}
 	if rep.faults.OverloadedMidStream && !req.Stream {
@@ -181,7 +181,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				"message": overloadedMessage, "type": "server_error", "param": nil, "code": "overloaded",
 			}})})
 		}
-		writeSSE(r, w, events, rep.faults)
+		writeSSE(r, w, events, rep.faults, func() bool { return s.holdStream(r, rep) })
 		return
 	}
 	writeBody(w, rep.openAICompletion(), rep.faults.Truncate)

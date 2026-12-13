@@ -2200,6 +2200,9 @@ checker, and LiteLLM's reservation needs a Redis store that its copies share, wh
      `"stream": false` with `max_tokens` 200 on the chat completions and messages routes, and
      `max_output_tokens` 4096 on the responses route for reasoning models, with a time limit of 60 seconds.
      A model check of a slow reasoning model can thus take more than 30 seconds and count as a failure.
+     _(Changed 2026-12-13, #1889: the model check now sends `"stream": true` on all three routes and reads the
+     reply as a stream, so the gateway sees its head at once. Every Koinon caller of the model path now
+     streams, and a slow model check does not count as a failure.)_
 4. **Open.** After 5 failures in a row the breaker opens for 30 seconds. While it is open, the gateway answers
    every call to that provider entry itself, and does not call the provider:
    - status 503, `Content-Type: application/json`, and `Retry-After` set to the time left, in whole seconds

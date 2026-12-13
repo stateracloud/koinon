@@ -3,6 +3,7 @@
 package modelcheck
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -42,7 +43,9 @@ func (e *GatewayError) Error() string {
 // to the gateway's model list, its pricing and the spend ledger like any other. It uses the route
 // of the model's wire format, as a run does (ADR 0069): Messages (/v1/messages) for an anthropic
 // model, Responses (/v1/responses) for a responses model, chat completions (/v1/chat/completions)
-// for the rest.
+// for the rest. It streams on every route, so the gateway sees the response head at once: a model
+// that writes for a long time does not count as a provider failure in the gateway's circuit breaker
+// (ADR 0097, amendment of 2026-12-13).
 type GatewayChat struct {
 	// URL is the gateway's LLM listener, for example http://koinon-gateway.koinon.svc:8080.
 	URL  string
@@ -66,7 +69,7 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 		"model":      model,
 		"messages":   []map[string]string{{"role": "user", "content": prompt}},
 		"max_tokens": 200,
-		"stream":     false,
+		"stream":     true,
 	}
 	switch format {
 	case modelformat.Anthropic:
@@ -82,7 +85,7 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 			"input":             prompt,
 			"max_output_tokens": responsesCheckLimit,
 			"store":             false,
-			"stream":            false,
+			"stream":            true,
 		}
 	}
 	body, err := json.Marshal(payload)
@@ -107,20 +110,201 @@ func (g GatewayChat) Complete(ctx context.Context, org pgtype.UUID, model string
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
+	reply := io.LimitReader(resp.Body, maxReply)
 	if resp.StatusCode != http.StatusOK {
+		raw, err := io.ReadAll(reply)
+		if err != nil {
+			return "", err
+		}
 		return "", &GatewayError{StatusCode: resp.StatusCode, Status: resp.Status, Body: snippet(raw)}
 	}
 	switch format {
 	case modelformat.Anthropic:
-		return messagesText(raw)
+		return messagesStream(reply)
 	case modelformat.Responses:
-		return responsesText(raw)
+		return responsesStream(reply)
 	}
-	return completionText(raw)
+	return completionStream(reply)
+}
+
+// maxReply is the most of a reply the check reads.
+const maxReply = 1 << 20
+
+// errCut is a stream that ended before its last event: the connection closed, or the reply was
+// longer than maxReply.
+var errCut = errors.New("the reply stream ended before it was complete")
+
+// streamError is an error event in a stream, after the 200 response head: it has no status. It
+// names the provider's error type and a cut of its message, as GatewayError cuts a body.
+func streamError(typ, msg string) error {
+	if typ == "" {
+		typ = "unknown"
+	}
+	if msg = snippet([]byte(msg)); msg == "" {
+		return fmt.Errorf("the reply stream failed (%s)", snippet([]byte(typ)))
+	}
+	return fmt.Errorf("the reply stream failed (%s): %s", snippet([]byte(typ)), msg)
+}
+
+// readEvents reads the server-sent events of r and gives each to on, with its event name and its
+// data, until on says the stream is done. It returns errCut when the stream ends first.
+func readEvents(r io.Reader, on func(name string, data []byte) (done bool, err error)) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64<<10), maxReply)
+	var name string
+	var data []byte
+	for sc.Scan() {
+		line := sc.Bytes()
+		switch {
+		case len(line) == 0:
+			if data != nil {
+				done, err := on(name, data)
+				if err != nil || done {
+					return err
+				}
+			}
+			name, data = "", nil
+		case bytes.HasPrefix(line, []byte("event:")):
+			name = strings.TrimSpace(string(line[len("event:"):]))
+		case bytes.HasPrefix(line, []byte("data:")):
+			d := bytes.TrimPrefix(line[len("data:"):], []byte(" "))
+			if data != nil {
+				data = append(data, '\n')
+			}
+			data = append(data, d...)
+		}
+	}
+	if err := sc.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
+		return fmt.Errorf("%w: %w", errCut, err)
+	}
+	return errCut
+}
+
+// completionStream joins the content deltas of the first choice of a chat completion stream.
+func completionStream(r io.Reader) (string, error) {
+	var sb strings.Builder
+	choices := false
+	err := readEvents(r, func(_ string, data []byte) (bool, error) {
+		if string(data) == "[DONE]" {
+			return true, nil
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Error *struct {
+				Type    string `json:"type"`
+				Code    any    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(data, &chunk); err != nil {
+			return false, fmt.Errorf("the reply is not a chat completion stream: %w", err)
+		}
+		if chunk.Error != nil {
+			typ := chunk.Error.Type
+			if c, ok := chunk.Error.Code.(string); ok && c != "" {
+				typ = c
+			}
+			return false, streamError(typ, chunk.Error.Message)
+		}
+		if len(chunk.Choices) > 0 {
+			choices = true
+			sb.WriteString(chunk.Choices[0].Delta.Content)
+		}
+		return false, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if !choices {
+		return "", errors.New("the reply has no choices")
+	}
+	return sb.String(), nil
+}
+
+// messagesStream joins the text blocks of a Messages stream.
+func messagesStream(r io.Reader) (string, error) {
+	var sb strings.Builder
+	n := 0
+	err := readEvents(r, func(name string, data []byte) (bool, error) {
+		var ev struct {
+			Type         string `json:"type"`
+			ContentBlock struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content_block"`
+			Delta struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"delta"`
+			Error struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(data, &ev); err != nil {
+			return false, fmt.Errorf("the reply is not a Messages stream: %w", err)
+		}
+		if name == "" {
+			name = ev.Type
+		}
+		switch name {
+		case "content_block_start":
+			if ev.ContentBlock.Type == "text" {
+				n++
+				sb.WriteString(ev.ContentBlock.Text)
+			}
+		case "content_block_delta":
+			if ev.Delta.Type == "text_delta" {
+				sb.WriteString(ev.Delta.Text)
+			}
+		case "error":
+			return false, streamError(ev.Error.Type, ev.Error.Message)
+		case "message_stop":
+			return true, nil
+		}
+		return false, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", errors.New("the reply has no text content")
+	}
+	return sb.String(), nil
+}
+
+// responsesStream reads a Responses stream to its terminal event, whose response responsesText
+// reads as a whole reply.
+func responsesStream(r io.Reader) (string, error) {
+	var text string
+	err := readEvents(r, func(name string, data []byte) (bool, error) {
+		var ev struct {
+			Type     string          `json:"type"`
+			Response json.RawMessage `json:"response"`
+			Code     string          `json:"code"`
+			Message  string          `json:"message"`
+		}
+		if err := json.Unmarshal(data, &ev); err != nil {
+			return false, fmt.Errorf("the reply is not a Responses stream: %w", err)
+		}
+		if name == "" {
+			name = ev.Type
+		}
+		switch name {
+		case "response.completed", "response.incomplete", "response.failed":
+			t, err := responsesText(ev.Response)
+			text = t
+			return true, err
+		case "error":
+			return false, streamError(ev.Code, ev.Message)
+		}
+		return false, nil
+	})
+	return text, err
 }
 
 // responsesCheckLimit is the check's max_output_tokens on the Responses route: the line is short, the
@@ -189,48 +373,6 @@ func responsesText(raw []byte) (string, error) {
 				"the model used the check's limit of %d output tokens on reasoning", responsesCheckLimit)
 		}
 		return "", fmt.Errorf("the reply ended incomplete (%s) with no text content", snippet([]byte(reason)))
-	}
-	if n == 0 {
-		return "", errors.New("the reply has no text content")
-	}
-	return sb.String(), nil
-}
-
-func completionText(raw []byte) (string, error) {
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", fmt.Errorf("the reply is not a chat completion: %w", err)
-	}
-	if len(out.Choices) == 0 {
-		return "", errors.New("the reply has no choices")
-	}
-	return out.Choices[0].Message.Content, nil
-}
-
-// messagesText joins the text blocks of a Messages reply.
-func messagesText(raw []byte) (string, error) {
-	var out struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", fmt.Errorf("the reply is not a Messages reply: %w", err)
-	}
-	var sb strings.Builder
-	n := 0
-	for _, c := range out.Content {
-		if c.Type == "text" {
-			sb.WriteString(c.Text)
-			n++
-		}
 	}
 	if n == 0 {
 		return "", errors.New("the reply has no text content")

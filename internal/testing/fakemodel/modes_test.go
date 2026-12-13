@@ -304,6 +304,77 @@ var _ = Describe("Failure modes", func() {
 		})
 	})
 
+	// A provider sends a stream's head at once and its events as the model writes them; it sends the head of a
+	// reply that does not stream only with the whole reply (#1889).
+	Describe("holdAfterHead", func() {
+		bodies := map[string]func(stream bool) map[string]any{
+			"/v1/chat/completions": func(stream bool) map[string]any {
+				return map[string]any{"model": "faulty", "stream": stream, "messages": []any{userMsg("hi")}}
+			},
+			"/v1/messages": func(stream bool) map[string]any {
+				return map[string]any{"model": "faulty", "stream": stream, "max_tokens": 10, "messages": []any{anUser("hi")}}
+			},
+			"/v1/responses": func(stream bool) map[string]any {
+				return map[string]any{"model": "faulty", "stream": stream, "input": "hi"}
+			},
+		}
+
+		DescribeTable("sends a stream's head at once and holds its events until the test releases them",
+			func(ctx SpecContext, path string) {
+				srv, ts := start(faulty(fakemodel.Faults{HoldAfterHead: true}))
+				resp := post(ctx, ts.URL+path, bodies[path](true))
+				DeferCleanup(resp.Body.Close)
+				Expect(resp.StatusCode).To(Equal(http.StatusOK))
+				Expect(resp.Header.Get("Content-Type")).To(HavePrefix("text/event-stream"))
+				Eventually(func() int { return srv.Waiting("faulty") }).Should(Equal(1))
+
+				events := make(chan []event, 1)
+				go func() {
+					defer GinkgoRecover()
+					evs, err := readSSE(resp.Body)
+					Expect(err).NotTo(HaveOccurred())
+					events <- evs
+				}()
+				Consistently(events, 150*time.Millisecond).ShouldNot(Receive())
+				Expect(srv.Release("faulty", 1)).To(Succeed())
+				Eventually(events).Should(Receive(Not(BeEmpty())))
+			},
+			Entry("chat completions", "/v1/chat/completions"),
+			Entry("Messages", "/v1/messages"),
+			Entry("Responses", "/v1/responses"),
+		)
+
+		DescribeTable("holds the head of a reply that does not stream",
+			func(ctx SpecContext, path string) {
+				srv, ts := start(faulty(fakemodel.Faults{HoldAfterHead: true}))
+				done := make(chan int, 1)
+				go func() {
+					defer GinkgoRecover()
+					resp := post(ctx, ts.URL+path, bodies[path](false))
+					_ = resp.Body.Close()
+					done <- resp.StatusCode
+				}()
+				Eventually(func() int { return srv.Waiting("faulty") }).Should(Equal(1))
+				Consistently(done, 150*time.Millisecond).ShouldNot(Receive())
+				Expect(srv.Release("faulty", 1)).To(Succeed())
+				Eventually(done).Should(Receive(Equal(http.StatusOK)))
+			},
+			Entry("chat completions", "/v1/chat/completions"),
+			Entry("Messages", "/v1/messages"),
+			Entry("Responses", "/v1/responses"),
+		)
+
+		It("is read from a script file", func() {
+			s, err := fakemodel.ParseScript([]byte("model: m\nfaults: {holdAfterHead: true}\nturns: [{text: hi}]\n"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.Faults).To(Equal(fakemodel.Faults{HoldAfterHead: true}))
+		})
+
+		It("is refused with lockstep, which holds every head", func() {
+			Expect(faulty(fakemodel.Faults{HoldAfterHead: true, Lockstep: true}).Validate()).To(MatchError(ContainSubstring("holdAfterHead")))
+		})
+	})
+
 	It("loads the modes from YAML and rejects negative values", func() {
 		s, err := fakemodel.ParseScript([]byte("model: m\nfaults: {rateLimit: 2, retryAfter: 5, contextLength: true, overloadedMidStream: true, stallMidStream: true, splitWrites: true, lockstep: true}\nturns: [{text: hi}]\n"))
 		Expect(err).NotTo(HaveOccurred())
