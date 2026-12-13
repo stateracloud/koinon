@@ -464,15 +464,29 @@ func (e Entry) excludes(host string) bool {
 	return false
 }
 
+// applies reports whether r prices model on a provider of type provider that connects to host: its
+// match takes the model, its NotHosts do not name the host, and it is for that provider type or any.
+func (r Resolved) applies(provider, host, model string) bool {
+	return r.Matcher.MatchString(model) && !r.Entry.excludes(host) &&
+		(r.Entry.Provider == providerWildcard || r.Entry.Provider == provider)
+}
+
+// Applies reports whether r prices model on a provider of type provider that connects to host, as
+// SelectHost tests an entry, the time aside. An empty provider is not known: then only an entry for
+// any provider type with no NotHosts applies, as no host can be checked against them.
+func (r Resolved) Applies(provider, host, model string) bool {
+	if provider == "" {
+		return r.Entry.Provider == providerWildcard && len(r.Entry.NotHosts) == 0 && r.Matcher.MatchString(model)
+	}
+	return r.applies(provider, host, model)
+}
+
 // SelectHost is Select for a provider that connects to host (see HostOf): an entry whose NotHosts
 // name host or a parent domain of it is skipped.
 func SelectHost(rs []Resolved, provider, host, model string, at time.Time) (Resolved, bool) {
 	best, found := -1, false
 	for i, r := range rs {
-		if r.ValidFrom.After(at) || !r.Matcher.MatchString(model) || r.Entry.excludes(host) {
-			continue
-		}
-		if r.Entry.Provider != providerWildcard && r.Entry.Provider != provider {
+		if r.ValidFrom.After(at) || !r.applies(provider, host, model) {
 			continue
 		}
 		if !found || better(r, rs[best], provider) {
