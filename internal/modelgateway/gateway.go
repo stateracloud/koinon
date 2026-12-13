@@ -6,7 +6,8 @@
 // record per request to a sink. It does no format translation (ADR 0069).
 //
 // It stops an agent whose spend reached its limit and charges each call after it ends (budget.go).
-// It does not retry or fail over: the Koinon config has no retry rule today (ADR 0097 decision 5).
+// It pauses the calls to a provider entry of an org that keeps failing (breaker.go). It does not retry or
+// fail over: agentd is the one layer that retries a model call (ADR 0097, amendment of 2026-12-13).
 package modelgateway
 
 import (
@@ -62,6 +63,10 @@ type Options struct {
 	Scrub func(kind credkind.Kind, org string, values ...string)
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
+	// AfterFunc runs f once d has passed on the clock of Now, unless the returned stop is called first; stop
+	// reports whether it stopped the call. It must not run f before it returns. The breaker's head time limit
+	// uses it. Nil means time.AfterFunc.
+	AfterFunc func(d time.Duration, f func()) (stop func() bool)
 	// Actors checks a bearer that is not a gateway key as a Substrate actor JWT for the model audience
 	// (issue #1489, gateway.IdentifyActor). The request then counts against the agent's own gateway key
 	// (its budget and usage records). Nil: only gateway keys are accepted.
@@ -82,6 +87,7 @@ type Gateway struct {
 	o    Options
 	snap atomic.Pointer[snapshot]
 	bud  *budgets
+	brk  *breakers
 
 	applyMu sync.Mutex // keeps the live counters and the snapshot in step
 
@@ -106,6 +112,9 @@ func New(o Options) *Gateway {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.AfterFunc == nil {
+		o.AfterFunc = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
+	}
 	if o.HTTPClient == nil {
 		o.HTTPClient = newHTTPClient()
 	}
@@ -118,7 +127,7 @@ func New(o Options) *Gateway {
 	if o.Copies > 1 && o.PushInterval <= 0 {
 		panic(fmt.Sprintf("modelgateway: %d copies need a push interval (got %s)", o.Copies, o.PushInterval))
 	}
-	g := &Gateway{o: o, bud: newBudgets(o.Copies, o.PushInterval), keys: map[string]cachedKey{}}
+	g := &Gateway{o: o, bud: newBudgets(o.Copies, o.PushInterval), brk: newBreakers(o.Metrics, o.Logger, o.Now, o.AfterFunc), keys: map[string]cachedKey{}}
 	g.snap.Store(&snapshot{})
 	return g
 }
@@ -222,6 +231,8 @@ func (g *Gateway) apply(ctx context.Context, c gateway.ModelConfig) (gateway.Rev
 	// finds its counters retired finds the new snapshot published.
 	g.applyMu.Lock()
 	defer g.applyMu.Unlock()
+	// The breakers first: a request that reads the new snapshot finds the breaker of each of its entries.
+	g.brk.keep(c.Providers)
 	g.bud.swap(s.state.Limits, func() { g.snap.Store(s) })
 	return s.rev, nil
 }

@@ -40,3 +40,20 @@ func RequestRuleRefusal(body string, r gateway.Rendering) string {
 	}
 	return requestRuleRefusal(fields, r)
 }
+
+// AdmitAndFail sends n calls to the provider entry p through the breakers of g, as the handler does, and ends
+// each call it lets through as a provider failure. It returns how many calls it let through.
+// It stands in for a race that HTTP reaches only rarely: a request that read a config snapshot naming an entry
+// whose breaker an apply has not made (or has dropped).
+func AdmitAndFail(g *Gateway, p gateway.Provider, n int) int {
+	through := 0
+	for range n {
+		t, wait := g.brk.admit(p)
+		if wait > 0 {
+			continue
+		}
+		through++
+		t.done(outcomeFailure)
+	}
+	return through
+}
