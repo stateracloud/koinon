@@ -173,6 +173,49 @@ var _ = Describe("State", func() {
 	})
 })
 
+// The share of each model path copy (#1778, ADR 0097 amendment of 2026-12-11).
+var _ = Describe("Limit.Share", func() {
+	usd := func(s string) gateway.Limit { return gateway.USDLimit(money.MustParse(s), 24*time.Hour, "g") }
+
+	DescribeTable("divides the amount by the copies and rounds down",
+		func(amount string, copies int, want string) {
+			Expect(usd(amount).Share(copies)).To(Equal(money.MustParse(want)))
+		},
+		Entry("one copy keeps the whole amount", "4.982724240", 1, "4.982724240"),
+		Entry("two copies get half each", "0.10", 2, "0.05"),
+		Entry("three copies: the remainder of the division is not handed out", "0.10", 3, "0.033333333333"),
+		Entry("seven copies of a 9-digit amount", "0.000000001", 7, "0.000000000142"),
+		Entry("a zero amount", "0", 3, "0"),
+	)
+
+	It("rounds an amount smaller than one unit per copy down to zero", func() {
+		l := gateway.Limit{Unit: gateway.USD, Amount: 1} // the smallest unit of money.USD
+		Expect(l.Share(2)).To(BeZero())
+		Expect(l.Share(1)).To(Equal(money.USD(1)))
+	})
+
+	It("never gives the copies together more than the amount", func() {
+		for _, s := range []string{"0.000000001", "0.01", "0.10", "1", "4.982724240", "999999.999999999"} {
+			for copies := 1; copies <= 16; copies++ {
+				l := usd(s)
+				sum := money.USD(0)
+				for range copies {
+					var err error
+					sum, err = sum.Add(l.Share(copies))
+					Expect(err).NotTo(HaveOccurred())
+				}
+				Expect(sum).To(BeNumerically("<=", l.Amount), "%s over %d copies", s, copies)
+				Expect(l.Amount-sum).To(BeNumerically("<", copies), "%s over %d copies: less than one unit per copy is left", s, copies)
+			}
+		}
+	})
+
+	It("refuses fewer than one copy", func() {
+		Expect(func() { usd("1").Share(0) }).To(Panic())
+		Expect(func() { usd("1").Share(-1) }).To(Panic())
+	})
+})
+
 var _ = Describe("AgentRef", func() {
 	It("uses the orgs.slug CHECK of the initial migration for the org", func() {
 		sql, err := os.ReadFile("../db/migrations/00001_initial.sql")

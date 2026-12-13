@@ -86,6 +86,13 @@ type config struct {
 	modelPath bool
 	// mcpPath serves the MCP path. It is on unless a deployment runs the model path in pods of its own.
 	mcpPath bool
+	// modelCopies is how many copies serve the model path. Each copy enforces only its share of each budget
+	// limit (gateway.Limit.Share; ADR 0097, amendment of 2026-12-11). Required with the model path.
+	modelCopies int
+	// budgetPushInterval is how often the ledger pushes a new net amount (the reconciler's resync interval). A
+	// copy whose share is spent asks the caller to wait this long (ADR 0097, amendment of 2026-12-11). Required
+	// with more than one model copy.
+	budgetPushInterval time.Duration
 
 	stateURL       string
 	stateTokenFile string
@@ -146,6 +153,12 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.mcpPath, "mcp-path", true, "serve the MCP path (path "+mcpPath+")")
 	fs.BoolVar(&c.modelPath, "model-path", false,
 		"also serve the model path: the chat completions and Messages routes, with the usage tap; usage records go to koinon-api over OTLP")
+	fs.IntVar(&c.modelCopies, "model-copies", 0,
+		"how many copies of koinon-gateway serve the model path (the chart sets it from gateway.model.koinon.replicas); required with --model-path. "+
+			"Each copy enforces only its share of each budget limit (the limit divided by this number), so all copies together stay within the limit. More copies than this number can overspend a limit")
+	fs.DurationVar(&c.budgetPushInterval, "budget-push-interval", 0,
+		"how often the spend ledger pushes a new net budget amount: the reconciler's resync interval (the chart sets it from reconciler.resyncInterval); required with --model-copies above 1. "+
+			"A copy whose share of a limit is spent, while the whole limit is not, answers a retryable 429 with this wait")
 	fs.StringVar(&c.stateURL, "state-url", "",
 		"base URL of koinon-api's internal listener that serves the gateway State stream (for example http://koinon-api.koinon.svc:4318)")
 	fs.StringVar(&c.stateTokenFile, "state-token-file", "",
@@ -211,6 +224,12 @@ func (c *config) validate() error {
 	}
 	if !c.mcpPath && !c.modelPath {
 		return errors.New("--mcp-path=false needs --model-path: the gateway would serve nothing")
+	}
+	if c.modelPath && c.modelCopies < 1 {
+		return fmt.Errorf("--model-copies must be at least 1 with --model-path (got %d): each copy enforces its share of a budget limit, so it must know how many copies there are", c.modelCopies)
+	}
+	if c.modelPath && c.modelCopies > 1 && c.budgetPushInterval < time.Second {
+		return fmt.Errorf("--budget-push-interval must be at least 1s with --model-copies above 1 (got %s): a copy whose budget share is spent tells the caller to wait that long", c.budgetPushInterval)
 	}
 	// The model and MCP listeners check the actor JWT too (issue #1489), so the check needs its flags also
 	// in a pod without the egress listener.
@@ -491,6 +510,10 @@ func run(ctx context.Context, cfg config) error {
 			Logger: log,
 			// Each provider key the model path reads goes into the scrub of every log line and span (#1221).
 			Scrub: credScrub.Record,
+			// Each copy enforces its share of each budget limit (#1778).
+			Copies: cfg.modelCopies,
+			// A copy whose share is spent asks the caller to wait for the next push of the ledger.
+			PushInterval: cfg.budgetPushInterval,
 		}
 		if sub != nil {
 			if mopts.Actors, err = sub.identifier(actortoken.AudienceModel); err != nil {

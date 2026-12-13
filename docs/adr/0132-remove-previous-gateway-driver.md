@@ -369,6 +369,8 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      whose limit is not valid (`State.WithoutInvalidLimits`), so only that agent fails, and it fails closed.
      Each copy of koinon-gateway counts the spend of each agent against its limit. As a backstop, koinon-gateway
      refuses a model config with a limit that is not valid and keeps the config that it had.
+     _(Changed: each copy counts against its share of the limit, the limit divided by the number of copies
+     (`--model-copies`), so all copies together stay within the limit; see the [ADR 0097, amendment of 2026-12-11](0097-koinon-owned-gateway.md#amendment-2026-12-11-the-budget-share-of-each-model-path-copy-1778).)_
    - **ADR 0050, a refused gateway reload (amendment of 2026-10-29, items 3 to 6).** Retired: there is no config
      file and no reload. A copy that cannot apply a State revision does not ack it, and the failure shows in its
      log and in `koinon_gateway_state_revisions_applied_total{result="failed"}` (decision 6).
@@ -505,6 +507,8 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      key's pushed limit is the minimum of the remaining budgets, and koinon-gateway refuses the key's next
      request once it is spent; the overshoot is at most one in-flight response per concurrent call
      (`ledger.AgentLimit`). There are no gateway modes. The request limit is not a key level: the ledger counts requests exactly.
+     _(Changed: the bound holds for all copies of koinon-gateway together, because each copy enforces only its share
+     of the limit; see the [ADR 0097, amendment of 2026-12-11](0097-koinon-owned-gateway.md#amendment-2026-12-11-the-budget-share-of-each-model-path-copy-1778).)_
    - **ADR 0084 decisions 1 and 10, and the timeout (amendment of 2026-11-03).** The guard runs in
      koinon-gateway's process (`internal/mcpguard`, with its own database login) and sees every MCP message. When
      the guard cannot decide (not loaded, an error, the 5 s backstop), koinon-gateway refuses the MCP call and

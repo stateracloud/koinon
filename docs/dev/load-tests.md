@@ -42,11 +42,13 @@ Model path (fake model server `cmd/koinon-fakemodel`, OpenAI chat completions):
 | `drain after SIGTERM (stream 12x250ms)` | 32 callers hold streams of about 2.75 s while the process gets SIGTERM at 4 s, with `--shutdown-delay` 2 s. The model path has its own drain rule (`internal/cmd/koinongateway/main.go`): after the delay it answers new calls with 503 `draining`, lets the streams in flight finish (up to `--drain-timeout`), and exports their usage records after the listener closes. The spec asserts that no call that started before the drain fails, and that koinon-api gets one usage record per served call. |
 | `budget agent-N` | N callers at once use one key. The key's limit is 3.5 calls ($0.01575 at $0.0045 a call). The calls take 100 ms, so many are in flight. The notes give the calls served, the calls past the limit, and the spend over the limit. The spec asserts the bound below. |
 | `budget org-64` | 64 callers at once use 4 keys of one org (16 each). Every key has the same limit of 3.5 calls, as `ledger.AgentLimit` pushes an org's remainder to each key of the org. |
-| `restarts` | One key with the 3.5-call limit spends it on replica A (4 calls, then refused), and A stops (SIGTERM and drain). Replica B starts on the same config. The gateway's counters are in memory, so B starts them at zero and serves the key again: the restart window of `internal/modelgateway/budget.go` (lines 22-26). While B runs, the test, as the ledger, pushes the limit net of the 4 recorded calls (0) under a new generation. Once B has applied it, B refuses the key: the spend carries over through the ledger. The spec measures no throughput. |
+| `restarts` | One key with the 3.5-call limit spends it on replica A (4 calls, then refused), and A stops (SIGTERM and drain). Replica B starts on the same config. The gateway's counters are in memory, so B starts them at zero and serves the key again: the restart window of `internal/modelgateway/budget.go` (lines 29-33). While B runs, the test, as the ledger, pushes the limit net of the 4 recorded calls (0) under a new generation. Once B has applied it, B refuses the key: the spend carries over through the ledger. The spec measures no throughput. |
 
 The budget bound. The gateway charges a call when it ends and refuses a key once its counter has
-reached the limit (`internal/modelgateway/budget.go`). So "a limit can be overshot by up to one
-in-flight response per concurrent call" (`gateway.Limit`, ADR 0097 decision 5). In calls: a key serves
+reached its share of the limit (`internal/modelgateway/budget.go`). The share is the limit divided by the number
+of model path copies (`--model-copies`; ADR 0097, amendment of 2026-12-11). The load suite runs one copy at a
+time, so its share is the whole limit. So "a limit can be overshot by up to one in-flight response per
+concurrent call", for all copies together (`gateway.Limit`, ADR 0097 decision 5). In calls: a key serves
 at most ceil(limit) calls, plus one call for each of its other callers that is in flight when the call
 that reaches the limit is charged: ceil(limit) + N - 1. In money: the spend past the limit is less than
 N calls. The spec asserts, for each key, that it serves at least ceil(limit) calls (it spends its

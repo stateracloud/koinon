@@ -38,6 +38,6 @@ sum_of() { # <component> [helm args]: the checksum/config annotation of one comp
 api0=$(sum_of api)
 rec0=$(sum_of reconciler)
 [ -n "$api0" ] && [ -n "$rec0" ] || fail "checksum/config not found on the API or the reconciler"
-[ "$(sum_of api --set reconciler.resyncInterval=7m)" = "$api0" ] || fail "a reconciler-only value changed the API checksum/config"
-[ "$(sum_of reconciler --set reconciler.resyncInterval=7m)" != "$rec0" ] || fail "a reconciler value left the reconciler checksum/config unchanged"
+[ "$(sum_of api --set reconciler.resyncInterval=45s)" = "$api0" ] || fail "a reconciler value changed the API checksum/config"
+[ "$(sum_of reconciler --set reconciler.resyncInterval=45s)" != "$rec0" ] || fail "a reconciler value left the reconciler checksum/config unchanged"
 [ "$(sum_of api --set sandbox.resources.default.cpu.limit=3)" != "$api0" ] || fail "a sandbox.resources value left the API checksum/config unchanged"
