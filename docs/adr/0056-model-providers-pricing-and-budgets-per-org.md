@@ -175,6 +175,10 @@ Research: [Claude token estimation](../research/claude-token-estimation.md).
    _Amended by [ADR 0098](0098-price-catalogue-updates-from-public-sources.md):_ the order is org
    entries, then the platform price list, then the default list, and `price_ref` gains
    `platform@<version>#<id>`.
+   _Amended 2026-12-13 (#1890):_ of each org price, only the version valid at the request's time takes
+   part: the one with the latest `valid_from` not after that time, if it is not retired then. A version
+   that a later one replaced does not price a model that the later version no longer matches; that model
+   gets the next price that matches it.
 4. **Default price list.** `pricing/default.yaml`, embedded in the binary, holds 14 entries read only
    from the providers' own pricing pages (or OpenRouter's models API for OpenRouter routes), each with
    its URL and access date; a price that could not be verified from a primary source is left out. A

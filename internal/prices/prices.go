@@ -178,10 +178,7 @@ func (rv Resolver) resolveEntries(ctx context.Context, q *store.Queries, org pgt
 			t = now
 		}
 		var rs []pricing.Resolved
-		for _, row := range rows {
-			if row.RetiredAt.Valid && !row.RetiredAt.Time.After(t) {
-				continue
-			}
+		for _, row := range validVersions(rows, t) {
 			var e pricing.Entry
 			if err := json.Unmarshal(row.Entry, &e); err != nil {
 				return Resolution{}, bad(fmt.Errorf("price override %s: %w", row.ID, err))
@@ -219,6 +216,35 @@ func (rv Resolver) resolveEntries(ctx context.Context, q *store.Queries, org pgt
 		}
 	}
 	return Resolution{}, ErrUnpriced
+}
+
+// validVersions returns, for each org price name in rows, the version valid at t: the one with the
+// latest valid_from not after t, if it is not retired at t. A version that a later one replaced does
+// not take part, so a change of an org price's match stops it from pricing the old models (#1890).
+func validVersions(rows []store.PriceOverride, t time.Time) []store.PriceOverride {
+	best := map[string]int{}
+	var names []string
+	for i, row := range rows {
+		if row.ValidFrom.Time.After(t) {
+			continue
+		}
+		j, ok := best[row.Name]
+		if !ok {
+			names = append(names, row.Name)
+		}
+		if !ok || row.ValidFrom.Time.After(rows[j].ValidFrom.Time) {
+			best[row.Name] = i
+		}
+	}
+	out := make([]store.PriceOverride, 0, len(names))
+	for _, n := range names {
+		row := rows[best[n]]
+		if row.RetiredAt.Valid && !row.RetiredAt.Time.After(t) {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 // Calibrated returns r's estimation settings with the learned p90 of the model, if enough real
