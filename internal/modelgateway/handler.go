@@ -67,27 +67,42 @@ func (g *Gateway) refuseActor(w http.ResponseWriter, r *gateway.ActorRefusal) {
 // #1778) has no marker and waits the ledger's push interval, so the caller retries after the next push.
 func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format, wait time.Duration, final bool) {
 	g.o.Metrics.request(resBudget)
-	h := w.Header()
+	// The type and code are the same for both refusals; the marker and the wait tell them apart, and the
+	// message says which one it is (a harness that reports no status still reads "rate limit" as a retryable
+	// throttle).
+	text := "the API key budget is exceeded"
 	if final {
-		h.Set(gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
+		w.Header().Set(gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
+	} else {
+		text = "the share of the API key budget on this gateway copy is spent; a temporary rate limit until the next budget update"
 	}
+	writeError(w, format, http.StatusTooManyRequests, wait, "budget_exceeded", text)
+}
+
+// refuseUnavailable answers a call to a provider entry whose breaker is open: 503 provider_unavailable, with
+// Retry-After the time until the breaker lets a probe through. It carries no do-not-retry marker: a retry after
+// the wait is useful (ADR 0097, amendment of 2026-12-13). The provider is not called.
+func (g *Gateway) refuseUnavailable(w http.ResponseWriter, format modelformat.Format, wait time.Duration) {
+	g.o.Metrics.request(resUnavailable)
+	writeError(w, format, http.StatusServiceUnavailable, max(wait, time.Second), gateway.ProviderUnavailableType,
+		gateway.ProviderUnavailableText)
+}
+
+// writeError writes one of the gateway's own error answers with the error shape of the format, so the SDKs parse
+// it. A wait above zero is sent as Retry-After, in whole seconds rounded up.
+func writeError(w http.ResponseWriter, format modelformat.Format, status int, wait time.Duration, typ, text string) {
+	h := w.Header()
 	h.Set("Content-Type", "application/json")
 	if wait > 0 {
 		h.Set("Retry-After", strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10))
 	}
-	w.WriteHeader(http.StatusTooManyRequests)
-	// The body has the error shape of the format, so the SDKs parse it. The type and code are the same
-	// for both refusals; the marker and the wait tell them apart, and the message says which one it is
-	// (a harness that reports no status still reads "rate limit" as a retryable throttle).
-	msg := "budget_exceeded: the API key budget is exceeded"
-	if !final {
-		msg = "budget_exceeded: the share of the API key budget on this gateway copy is spent; a temporary rate limit until the next budget update"
-	}
+	w.WriteHeader(status)
+	msg := typ + ": " + text
 	if format == modelformat.Anthropic {
-		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"budget_exceeded","message":"`+msg+`"}}`)
+		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"`+typ+`","message":"`+msg+`"}}`)
 		return
 	}
-	_, _ = io.WriteString(w, `{"error":{"type":"budget_exceeded","code":"budget_exceeded","message":"`+msg+`"}}`)
+	_, _ = io.WriteString(w, `{"error":{"type":"`+typ+`","code":"`+typ+`","message":"`+msg+`"}}`)
 }
 
 func keyInOtherHeader(h http.Header) bool {
@@ -224,8 +239,17 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	// The breaker of the org's provider entry is the last check: a call refused for another reason never takes
+	// the half-open probe.
+	tk, wait := g.brk.admit(rt.p)
+	if wait > 0 {
+		g.refuseUnavailable(w, format, wait)
+		return
+	}
+	// A path that reached no outcome below (a redirect, a call the proxy never sent) counts nothing.
+	defer tk.done(outcomeNone)
 	c := &call{
-		g: g, start: g.o.Now(), agent: key.Agent, price: rt.price,
+		g: g, start: g.o.Now(), agent: key.Agent, price: rt.price, breaker: tk,
 		rec: gateway.UsageRecord{
 			RequestID: uuid.NewString(), KeyID: key.ID, Agent: key.Agent, Run: key.Run, Time: g.o.Now(),
 			Model: rt.m.Name, Format: format, Stream: stream, UpstreamKnown: true, Upstream: true,
@@ -439,6 +463,9 @@ type call struct {
 	// limit in force when it ends.
 	agent gateway.AgentRef
 	price pricing.Price
+	// breaker takes the outcome of the call for the breaker of its provider entry: at the response head, or
+	// when no head came. What happens after the head (a cut stream) never counts.
+	breaker *ticket
 }
 
 // overBudget reports whether the agent has reached the limit in force (or this copy's share of it),
@@ -524,6 +551,16 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 
 // response runs on the upstream's answer, before its headers go to the client.
 func (c *call) response(resp *http.Response, rt route, format modelformat.Format, secret string) error {
+	switch {
+	case resp.StatusCode >= 500:
+		c.breaker.done(outcomeFailure)
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		c.breaker.done(outcomeSuccess)
+	default:
+		// A 4xx, a 429 or a redirect counts nothing. Its head still ends the head time and frees a probe's
+		// place now, not after a slow body.
+		c.breaker.done(outcomeNone)
+	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		// A redirect is never followed: it could lead the provider key to another host.
 		_ = resp.Body.Close()
@@ -630,6 +667,12 @@ func (c *call) transportError(w http.ResponseWriter, req *http.Request, err erro
 	canceled := req.Context().Err() != nil
 	var op *net.OpError
 	dial := errors.As(err, &op) && op.Op == "dial"
+	// The proxy calls this only before it writes a response head. Without a cancel of the client or a redirect,
+	// the provider gave no head: the connect, the TLS handshake or the wait for the head failed (a reset, an
+	// EOF, an HTTP/2 stream reset). That is a failure of the provider for its breaker.
+	if !canceled && !errors.Is(err, errRedirect) {
+		c.breaker.done(outcomeFailure)
+	}
 	c.emit(map[bool]string{true: resCanceled, false: resUpstream}[canceled], func(r *gateway.UsageRecord) {
 		r.Status = http.StatusBadGateway
 		r.Upstream = !dial && !errors.Is(err, errRedirect)

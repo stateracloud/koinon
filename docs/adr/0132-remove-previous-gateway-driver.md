@@ -554,6 +554,8 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      reservation of the worst-case cost before each model call against every budget level, the budget totals
      table, the circuit breaker and Koinon-only prices, with unpriced models refused by default. The design and
      the exit criteria of section 6 apply. The deletion of the previous gateway driver is done in v0.1 (decision 1).
+     _(Changed 2026-12-13: the circuit breaker ships in v0.2, per org and provider entry, with no retry and no
+     fallback; see [0097, amendment of 2026-12-13 (#1780)](0097-koinon-owned-gateway.md#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780).)_
    - **ADR 0097 section 7, what retires.** The drivers of the previous gateway and their config rendering, the
      ExtMcp hooks, Kubernetes mode, the image of the previous driver and its chart values are deleted in
      v0.1. Shared mode is

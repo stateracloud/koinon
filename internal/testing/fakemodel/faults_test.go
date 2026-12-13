@@ -90,6 +90,30 @@ var _ = Describe("Faults", func() {
 		Expect(body.Error.Type).To(Equal("overloaded_error"))
 	})
 
+	It("answers as koinon-gateway with an open breaker: 503 provider_unavailable with a Retry-After", func(ctx SpecContext) {
+		_, ts := start(faulty(fakemodel.Faults{ProviderUnavailable: 1, RetryAfter: 30}))
+		var body struct {
+			Error struct {
+				Type string `json:"type"`
+			} `json:"error"`
+		}
+		resp := post(ctx, ts.URL+"/v1/messages", map[string]any{"model": "faulty", "max_tokens": 1, "messages": []any{anUser("hi")}})
+		Expect(resp.StatusCode).To(Equal(http.StatusServiceUnavailable))
+		Expect(resp.Header.Get("Retry-After")).To(Equal("30"))
+		decode(resp, &body)
+		Expect(body.Error.Type).To(Equal("provider_unavailable"))
+
+		_, ts = start(faulty(fakemodel.Faults{ProviderUnavailable: 1}))
+		resp = openAI(ctx, ts.URL, true)
+		Expect(resp.StatusCode).To(Equal(http.StatusServiceUnavailable))
+		Expect(resp.Header.Get("Retry-After")).To(Equal("1"))
+		decode(resp, &body)
+		Expect(body.Error.Type).To(Equal("provider_unavailable"))
+		resp = openAI(ctx, ts.URL, false)
+		Expect(resp.StatusCode).To(Equal(http.StatusOK))
+		Expect(resp.Body.Close()).To(Succeed())
+	})
+
 	It("resets the outage counter when a script is registered again", func(ctx SpecContext) {
 		srv, ts := start(faulty(fakemodel.Faults{Unavailable: 1}))
 		Expect(openAI(ctx, ts.URL, false).Body.Close()).To(Succeed())

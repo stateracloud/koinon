@@ -3,12 +3,12 @@ status: accepted
 date: 2026-11-06
 area: models-spend
 tags: [gateway, mcp, models, spend-ledger, leak-guard]
-amends: ["0006", "0013", "0040", "0041", "0049", "0050", "0056", "0057", "0058", "0073", "0084", "0091"]
+amends: ["0006", "0013", "0030", "0040", "0041", "0049", "0050", "0056", "0057", "0058", "0073", "0084", "0091"]
 relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"]
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10 and 2026-12-11 (eight amendments,
+- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11 and 2026-12-13 (nine amendments,
   below; one of 2026-12-10 for #1746)
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (amendment of 2026-12-10: the ledger's fallback price for unpriced models); [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
@@ -23,7 +23,9 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
   (decisions 4 to 6 in step 3: the budget stop moves in front of the call),
   [0050](0050-spend-ledger-ingestion-and-net-limits.md) (the ledger reads a usage record, not access-log
   fields), [0056](0056-model-providers-pricing-and-budgets-per-org.md) (decision 5 in step 3: the
-  gateway's own cost and catalog fall away), [0057](0057-mcp-servers.md) (items 4, 5 and 7 in step 2:
+  gateway's own cost and catalog fall away; amendment of 2026-12-13: the breaker's 503 carries no do-not-retry
+  marker), [0030](0030-run-state-machine.md) (amendment of 2026-12-13: an open provider breaker is `throttled`),
+  [0057](0057-mcp-servers.md) (items 4, 5 and 7 in step 2:
   MCP targets, credential injection and the ask target move into Koinon's MCP path),
   [0058](0058-gateway-modes.md) (supersedes in part: shared mode is not built, Kubernetes mode is frozen,
   not ported, and deleted in step 3), [0049](0049-v01-scope-decisions.md) (Kubernetes-mode support ends
@@ -131,7 +133,7 @@ criteria hold.
   call, the config stream with revision confirm). Both paths are Koinon's by default. agentgateway stays
   selectable as a fallback for that one minor (decision 5).
 - **v0.3**: the improvements (call reservations, the budget totals table, the circuit breaker,
-  Koinon-only prices), then agentgateway is deleted (decision 6).
+  Koinon-only prices), then agentgateway is deleted (decision 6). _(Changed: the circuit breaker is per org and provider entry, ships in v0.2 with the model path, and comes with no retry and no fallback; see the [amendment of 2026-12-13 (#1780)](#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780) below.)_
 
 Removal needs parity, not the reservation: agentgateway also charges after the call, so a Koinon model
 path that does the same removes it. The model path does not depend on ADR 0073 or ADR 0096, so it can
@@ -163,7 +165,7 @@ Nine more jobs, each with its gap and how it is filled (own-gateway design resea
 
 | Job | Gap, and how it is filled | Today | Step 1 | Step 2 | Step 3 |
 | --- | --- | --- | --- | --- | --- |
-| Runaway calls | No per-key request rate limit; a circuit breaker per provider plus the run caps bound a runaway loop (step 3, maintainer decision 2026-11-06) | none found | none | none | **Koinon**: circuit breaker |
+| Runaway calls | No per-key request rate limit; a circuit breaker per provider plus the run caps bound a runaway loop (step 3, maintainer decision 2026-11-06). _(Changed: the circuit breaker is per org and provider entry, ships in v0.2 (step 2), and comes with no retry and no fallback; see the [amendment of 2026-12-13 (#1780)](#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780) below.)_ | none found | none | none | **Koinon**: circuit breaker |
 | Config delivery | Files, kubelet tick, 90 s settle, probe key; a revisioned State stream the gateway acks (decision 2.1) | files or CRDs | unchanged | **Koinon** (both halves) | Koinon |
 | Unknown MCP message kinds | A new method passes unguarded; refuse every method not on an allowlist | agentgateway forwards | unchanged | **Koinon refuses** | Koinon |
 | Guard argument order (#256) | Arguments are joined in call order, so a secret split across reordered keys passes; scan a canonical form | Koinon | **Koinon fix** | Koinon | Koinon |
@@ -428,7 +430,8 @@ its native format (ADR 0069), so the gateway forwards bodies and does no format 
   outbound request from the header allowlist, and an SSE usage tap per routed format that reads events
   as they pass, keeps no body and writes usage records. It retries or fails over only before the first
   response byte, for what Koinon configures in agentgateway today; do-not-retry markers are Koinon's
-  (#112).
+  (#112). _(Changed: Koinon's model path never retries and never fails over; it has a circuit breaker per org
+  and provider entry; see the [amendment of 2026-12-13 (#1780)](#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780) below.)_
 - **Budget stop: charge after the call**, against the ledger, as agentgateway does today. The call
   reservation comes in step 3.
   _(Changed: each copy of the model path enforces its share of each limit, the limit divided by the number of
@@ -646,6 +649,7 @@ Then Koinon's gateway is the default, and agentgateway is the fallback for v0.2 
 
 Scope: on Koinon's gateway, the call reservation, the budget totals table, the circuit breaker and
 Koinon-only prices. Then agentgateway, its drivers and Kubernetes mode are deleted (decision 7).
+_(Changed: the circuit breaker is per org and provider entry, ships in v0.2 (step 2), not in step 3, and comes with no retry and no fallback; see the [amendment of 2026-12-13 (#1780)](#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780) below.)_
 
 - **Call reservation.** Before forwarding a model call, the gateway reserves its worst-case cost
   (input estimated from the request, output at the request's `max_tokens`, with a gateway default
@@ -675,7 +679,7 @@ Koinon-only prices. Then agentgateway, its drivers and Kubernetes mode are delet
 - **Runaway calls: no per-key request rate limit** (maintainer decision 2026-11-06). A circuit breaker
   per provider pauses calls to that provider, for every agent, when its errors pile up. That breaker
   and the existing run caps (requests, USD, wall clock; decided 2026-10-31, ADR 0081) bound a runaway
-  loop. Errors are logged and counted with fixed metric labels (ADR 0023).
+  loop. Errors are logged and counted with fixed metric labels (ADR 0023). _(Changed: the breaker is per org and provider entry, so one org's errors do not pause another org; it ships in v0.2 and comes with no retry and no fallback; see the [amendment of 2026-12-13 (#1780)](#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780) below.)_
 - **Ledger unreachable at reserve time: allow the call, charge it afterwards** (decided by the
   maintainer, 2026-11-06). The gateway forwards the call without a reservation and charges it from its
   usage record once the ledger is back, for every call it allowed, idempotent on the request ID. The
@@ -1464,7 +1468,7 @@ maintainer decided on 2026-11-27:
 | Charge unpriced models $0 (LiteLLM, Portkey) | A $0 call counts against no budget: a silent hole in a hard stop for unattended agents. |
 | Allow MCP sampling and elicitation and taint the run | Taint covers what flows into the model, but the sampled completion and the elicitation answer flow back to the server, and the guard never checks that as an outgoing write. |
 | MCP session affinity (`sessionAffinity: ClientIP`) | Ties sessions to replicas, so a restart drops them; the go-sdk's Stateless mode needs no affinity. |
-| Per-key request rate limits | The run caps already bound one runaway agent, and a per-provider circuit breaker covers a failing provider for every agent at once; a third limit adds settings without a case it alone covers. |
+| Per-key request rate limits | The run caps already bound one runaway agent, and a per-provider circuit breaker covers a failing provider for every agent at once; a third limit adds settings without a case it alone covers. _(Changed: the breaker is per org and provider entry; see the [amendment of 2026-12-13 (#1780)](#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780).)_ |
 | Download a price list (LiteLLM's) at runtime | A supply-chain path into cost truth; LiteLLM had two compromised releases in 2026. A reviewed import is used instead. |
 
 ## Consequences
@@ -2144,6 +2148,131 @@ checker, and LiteLLM's reservation needs a Redis store that its copies share, wh
 - The chart passes `--model-copies` from `gateway.model.koinon.replicas` and `--budget-push-interval` from
   `reconciler.resyncInterval`, and refuses an interval outside 1 s to 1 min (rule 5).
 - ADR 0132 and `docs/dev/load-tests.md` state the bound with the copies.
+
+## Amendment 2026-12-13: a circuit breaker per org and provider entry, no retry, no fallback (#1780)
+
+- Status: **Accepted** (2026-12-13). Decisions of the maintainer, 2026-12-10 and 2026-12-13, on #1780.
+- It changes four places above, and their markers point here: the order of the steps (decision 1, v0.3), the
+  "Runaway calls" row of the table of jobs (decision 1), the pass-through proxy of step 2 (decision 5), and the
+  scope and the "Runaway calls" item of step 3 (decision 6). It also changes the "Per-key request rate limits"
+  row of the alternatives. It records a change in ADR 0030 and ADR 0056; their markers point here.
+
+1. **No retry and no fallback in koinon-gateway.** The model path never repeats a call, and never sends it to
+   another provider or model. ADR 0056 (amendment of 2026-10-31, point 3) stays: one layer retries a model call,
+   and that layer is agentd, or the harness on Koinon's policy. The gateway passes the provider's status and
+   `Retry-After` through. Only the gateway's own refusals carry the do-not-retry marker. The breaker's answer
+   (item 4) is not such a refusal: a retry after its `Retry-After` is useful, so it carries no marker.
+2. **One breaker for each provider entry of each org.** The key is the org and the name of the provider entry
+   (`gateway.Provider.Org` and `.Name`; the name is unique in the org). Two orgs that use the same provider have
+   two breakers: an org's key, quota or account says nothing about another org's. The breaker lives in
+   `internal/modelgateway` (`breaker.go`). Each copy of koinon-gateway keeps its breakers in memory, and each
+   copy has its own: there is no shared store (the "no Redis" rule of step 3). With N copies, a failing provider
+   gets at most 5 failed calls from each copy before that copy opens, and at most one probe from each copy in
+   each period. Only an applied config makes breakers: one for each of its provider entries, before the config
+   serves a call. A call never makes one. An applied config that removes a provider entry, or changes its base
+   URL, drops its breaker, so a fixed entry starts closed.
+3. **What counts.** The gateway decides at the response head:
+   - A failure: a head with a 5xx status (529 included), or no head at all. Go's `httputil.ReverseProxy` calls
+     its error handler only before it writes a response head. Without a cancel of the client, the transport
+     then had a connect error (connection refused, DNS), a TLS handshake error, or a connection that was reset
+     or closed before the head arrived (`ECONNRESET`, `EOF`, an HTTP/2 stream reset). That is the
+     "reset before headers" case.
+   - A failure also: no response head within 30 seconds of the call (the head time limit, decision of the
+     maintainer, 2026-12-13). The gateway records the failure at 30 seconds and does not cancel the call: the
+     request to the provider goes on, and the client gets what the provider sends. A head that comes later
+     does not undo the failure, and a later 2xx head does not set the count to zero. A timer for each call
+     (`Options.AfterFunc`, on the clock of `Options.Now`) does this. Each response head stops it, a head that
+     counts nothing too: a 4xx or a 429 with a body that takes more than 30 seconds is not a failure.
+   - A success: a 2xx head within the 30 seconds. It sets the count of failures to zero.
+   - Nothing: a 4xx, a 429, a redirect, and a call the client canceled (the request context ended). These do
+     not count, and they do not set the count to zero.
+   - What happens after the head never counts, and the gateway never repeats or changes it. A stream that
+     started and then broke reaches the client as it came, cut. An error event in a stream after a 2xx head,
+     for example an in-stream `overloaded_error`, does not count as a failure. It also sets nothing to zero
+     beyond what the 2xx head already did. A later issue may make such events count. The usage record and
+     the charge of the cut stay as before (decision 5).
+   - The head time limit and long calls that are not streamed: a provider sends the head of a streamed call
+     at once, but the head of a call that is not streamed only when the whole answer is ready. Such a call
+     that takes more than 30 seconds counts as a failure, and 5 of them in a row open the breaker, although
+     the provider is healthy. OpenCode, the harness that agentd runs, always streams its model calls (OpenCode
+     2.2.6 sets `stream: true` for the chat completions, messages and responses protocols). The one caller in
+     Koinon that does not stream is the model check (`internal/modelcheck`, `GatewayChat`): it sends
+     `"stream": false` with `max_tokens` 200 on the chat completions and messages routes, and
+     `max_output_tokens` 4096 on the responses route for reasoning models, with a time limit of 60 seconds.
+     A model check of a slow reasoning model can thus take more than 30 seconds and count as a failure.
+4. **Open.** After 5 failures in a row the breaker opens for 30 seconds. While it is open, the gateway answers
+   every call to that provider entry itself, and does not call the provider:
+   - status 503, `Content-Type: application/json`, and `Retry-After` set to the time left, in whole seconds
+     rounded up (at least 1);
+   - a body with error type `provider_unavailable`, in the error shape of the route's format, as the
+     `budget_exceeded` refusal: `{"type":"error","error":{"type":"provider_unavailable","message":"..."}}` on
+     the Anthropic route, `{"error":{"type":"provider_unavailable","code":"provider_unavailable","message":"..."}}`
+     on the OpenAI route;
+   - no usage record (the provider was not called) and no do-not-retry marker.
+5. **Half-open.** When the time is over, the next call is the probe. Exactly one probe is in flight: a lock
+   guards the state, and while the probe is in flight every other call gets the 503 of item 4. Its
+   `Retry-After` is the time left of the probe's 30 seconds of head time, in whole seconds rounded up, at
+   least 1. A probe with a 2xx head within its 30 seconds closes the breaker and sets the open time back to 30
+   seconds. A probe that fails, a probe with no head within its 30 seconds included, opens the breaker again
+   for two times the last open time, at most 5 minutes (30 s, 60 s, 120 s, 240 s, 300 s, 300 s), and frees its
+   place. A probe that counts nothing (item 3: a 4xx, a 429, a client cancel) also frees its place: the next
+   call is the probe. An outcome of a call that the breaker let through in an earlier state counts nothing, and
+   so does an outcome of a call on a breaker that an apply has dropped since: it never counts on the new
+   breaker of the entry.
+   The gateway's clock (`Options.Now`, `Options.AfterFunc`) drives the times, so the specs set the time.
+6. **A run that meets an open breaker.** agentd classifies the error type `provider_unavailable` as
+   `throttled`, before the status rule that makes a 503 `transient` (`internal/agentd/classify.go`). It waits for
+   the `Retry-After` within `ModelRetries` and `MaxRetryAfter` (ADR 0056, amendment of 2026-10-31, point 3).
+   If the breaker is still open after the last try, the run fails as `throttled` with the reason "The model
+   provider is unavailable: koinon-gateway paused calls to it after repeated failures.". A breaker answer with
+   a `Retry-After` above `MaxRetryAfter` (1 minute by default) fails the run at once, with no wait and no
+   further try. That is the case from the second failed probe on: the open time is then 120 seconds or more.
+   A harness that retries model calls itself (OpenCode) waits for the `Retry-After` of any status through
+   Koinon's `koinon.retry` plugin, up to the same limit, and agentd classifies the error that reaches it in
+   the same way.
+7. **Metrics and logs** (fixed labels, ADR 0023): `koinon_gateway_model_breaker_opens_total{after}`, where
+   `after` is `failures` (5 in a row) or `probe` (a failed probe); `koinon_gateway_model_breakers_open`, a gauge
+   of the breakers of this copy that are open or half-open; and the result `provider_unavailable` of
+   `koinon_gateway_model_requests_total`. The labels carry no org or provider, so a log line names them when a
+   breaker opens or closes.
+8. **What changes above.** The breaker is per org and provider entry, not per provider for every agent. It
+   ships in v0.2 with Koinon's model path, not in step 3. There is no retry and no fallback, so the sentence of
+   step 2 that the proxy "retries or fails over only before the first response byte" no longer applies. The
+   head time limit of 30 seconds (item 3) is the breaker's only time limit: the gateway still sets no time
+   limit on a model call.
+
+**Why.** A provider outage reached every run of every org at once, and each run spent its tries and its time on
+it. The breaker stops the calls to a failing provider entry early, tells the run why, and lets one call test the
+provider again. One layer retries (ADR 0056), so the gateway adds no retry of its own. Each org has its own
+provider entry, key and quota, so one org's failures must not pause another org. A breaker in memory for each
+copy needs no shared store, and a provider that fails for every copy opens every copy's breaker after a few
+calls.
+
+**Prior art** (source read at pinned commits, 2026-12-13):
+
+- Envoy outlier detection ejects a host after 5 consecutive 5xx by default; any other answer resets the count. It
+  ejects for `base_ejection_time` (30 s) times the number of ejections, at most `max_ejection_time` (300 s), and
+  then returns the host to full service, with no probe
+  ([`outlier_detection.proto`](https://github.com/envoyproxy/envoy/blob/aa00c7e463771ca07df22849bca8ffd72f2083be/api/envoy/config/cluster/v3/outlier_detection.proto#L30-L45),
+  [`outlier_detection_impl.cc`](https://github.com/envoyproxy/envoy/blob/aa00c7e463771ca07df22849bca8ffd72f2083be/source/common/upstream/outlier_detection_impl.cc#L389-L404)).
+  Koinon takes the count of 5, the 30 s and the 5 min, doubles instead of adding, and keeps 4xx neutral.
+- LiteLLM cools a deployment down also for a 429, 401, 404 and 408, after more than half of the calls of a minute
+  failed, for 5 s by default, and by default not when the model group has only one deployment
+  ([`cooldown_handlers.py`](https://github.com/BerriAI/litellm/blob/5ab51b19c9165af0ae7c148504ffd9186635ca50/litellm/router_utils/cooldown_handlers.py#L361-L407),
+  [L636-L648](https://github.com/BerriAI/litellm/blob/5ab51b19c9165af0ae7c148504ffd9186635ca50/litellm/router_utils/cooldown_handlers.py#L636-L648)).
+  Its cooldown serves its fallback; Koinon has no fallback, and opens to stop runs from spending their tries.
+- agentgateway evicts a backend after a number of consecutive unhealthy answers (5xx or a connection failure by
+  default), for a base time times (evictions + 1), with no cap, and checks the status of a retry at the head
+  ([`health.rs`](https://github.com/agentgateway/agentgateway/blob/4689b2f994e5e3ae3ff8e9ed5e64a6eec0a18ba5/crates/agentgateway/src/http/health.rs#L95-L131),
+  [`retry/mod.rs`](https://github.com/agentgateway/agentgateway/blob/4689b2f994e5e3ae3ff8e9ed5e64a6eec0a18ba5/crates/agentgateway/src/http/retry/mod.rs#L147-L160)).
+- The Anthropic SDKs retry a 408, 409, 429 and every 5xx, obey `x-should-retry` first, and wait for the
+  `Retry-After` when the answer has one
+  ([Python `_base_client.py`](https://github.com/anthropics/anthropic-sdk-python/blob/aa42e66e3bee28e1786f4dc652973fd5d3689765/src/anthropic/_base_client.py#L1016-L1049),
+  [Go `requestconfig.go`](https://github.com/anthropics/anthropic-sdk-go/blob/42de6854648e70dd91f0e81935bb018f9d6ee21e/internal/requestconfig/requestconfig.go#L269-L291)).
+  So a harness on an SDK waits for the breaker's `Retry-After` and is not told to stop.
+- sony/gobreaker lets one request through in half-open by default and refuses the others
+  ([`gobreaker.go`](https://github.com/sony/gobreaker/blob/fed8e9eb35f9cd3e5c2a67842c924346c3e1fbdd/gobreaker.go#L276-L287)).
+  Koinon does the same with its own small type, which also keys by org and doubles the open time.
 
 ## Links
 

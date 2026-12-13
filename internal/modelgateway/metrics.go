@@ -14,6 +14,11 @@ type Metrics struct {
 	// (ADR 0073 decision 7): the run's key, the agent's key for an actor bound to no run, or the agent's
 	// key because the State holds no key of the actor's run (a fallback: the record names no run).
 	ActorKeys *prometheus.CounterVec
+	// BreakerOpens counts the openings of the provider circuit breakers (ADR 0097, amendment of 2026-12-13),
+	// by why: 5 failures in a row while closed, or a failed half-open probe.
+	BreakerOpens *prometheus.CounterVec
+	// BreakersOpen is how many breakers of this gateway copy are open or half-open now.
+	BreakersOpen prometheus.Gauge
 }
 
 // Results of a request, the label values of Requests.
@@ -24,6 +29,14 @@ const (
 	resFailed   = "failed" // a stream cut or an error event
 	resCanceled = "canceled"
 	resBudget   = "budget_exceeded" // the key's spend reached its limit; the provider was not called
+	// resUnavailable: the breaker of the provider entry is open; the provider was not called.
+	resUnavailable = "provider_unavailable"
+)
+
+// Why a breaker opened, the label values of BreakerOpens.
+const (
+	openFailures = "failures" // 5 failures in a row while closed
+	openProbe    = "probe"    // the half-open probe failed
 )
 
 // Keys of an actor's request, the label values of ActorKeys.
@@ -58,8 +71,16 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_model_actor_keys_total",
 			Help: "Model requests of a Substrate actor by the key they are charged to: run, agent, or run_key_missing (the agent's key because the State holds no key of the actor's run).",
 		}, []string{"key"}),
+		BreakerOpens: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_model_breaker_opens_total",
+			Help: "Openings of the circuit breakers of the model providers, by why: failures (5 in a row) or probe (a failed half-open probe).",
+		}, []string{"after"}),
+		BreakersOpen: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "koinon_gateway_model_breakers_open",
+			Help: "Circuit breakers of the model providers that are open or half-open in this gateway copy.",
+		}),
 	}
-	for _, r := range []string{resOK, resRefused, resUpstream, resFailed, resCanceled, resBudget} {
+	for _, r := range []string{resOK, resRefused, resUpstream, resFailed, resCanceled, resBudget, resUnavailable} {
 		m.Requests.WithLabelValues(r)
 	}
 	for _, r := range []string{"base_url", "format", "price"} {
@@ -71,8 +92,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	for _, k := range []string{actorKeyRun, actorKeyAgent, actorKeyMissing} {
 		m.ActorKeys.WithLabelValues(k)
 	}
+	for _, a := range []string{openFailures, openProbe} {
+		m.BreakerOpens.WithLabelValues(a)
+	}
 	if reg != nil {
-		reg.MustRegister(m.Requests, m.Config, m.KeyEcho, m.ActorKeys)
+		reg.MustRegister(m.Requests, m.Config, m.KeyEcho, m.ActorKeys, m.BreakerOpens, m.BreakersOpen)
 	}
 	return m
 }
@@ -98,5 +122,25 @@ func (m *Metrics) keyEcho(answer string) {
 func (m *Metrics) actorKey(key string) {
 	if m != nil {
 		m.ActorKeys.WithLabelValues(key).Inc()
+	}
+}
+
+// breakerOpen counts an opening of a breaker, by why.
+func (m *Metrics) breakerOpen(why string) {
+	if m != nil {
+		m.BreakerOpens.WithLabelValues(why).Inc()
+	}
+}
+
+// breakerOpened and breakerClosed move the gauge of breakers that are not closed.
+func (m *Metrics) breakerOpened() {
+	if m != nil {
+		m.BreakersOpen.Inc()
+	}
+}
+
+func (m *Metrics) breakerClosed() {
+	if m != nil {
+		m.BreakersOpen.Dec()
 	}
 }

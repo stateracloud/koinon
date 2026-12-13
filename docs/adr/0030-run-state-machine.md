@@ -9,8 +9,10 @@ relates: ["0096"]
 ---
 # 0030. Postgres run state machine with an ownership epoch
 
-- Status: Accepted; amended 2026-12-08 and 2026-12-09 (below)
-- Amended by: [0065](0065-work-model-tasks-inbox.md), [0066](0066-triggers-and-scheduling.md)
+- Status: Accepted; amended 2026-12-08 and 2026-12-09 (below); the classification of the failure classes
+  amendment changed by [0097](0097-koinon-owned-gateway.md) (amendment of 2026-12-13)
+- Amended by: [0065](0065-work-model-tasks-inbox.md), [0066](0066-triggers-and-scheduling.md),
+  [0097](0097-koinon-owned-gateway.md) (amendment of 2026-12-13: an open provider breaker is `throttled`)
 - Amends: [0056](0056-model-providers-pricing-and-budgets-per-org.md) point 7 of its amendment of 2026-10-29
   (the amendment of 2026-12-09 below: the reason of a provider 403 appends no harness text)
 - Date: 2026-10-21
@@ -185,7 +187,10 @@ from the class:
 
 Status (FC1): `runs.failure_class` (migration 00021) and `Run.failure_class` on the API carry the
 class. agentd classifies an answered `session/prompt` error from the HTTP status, `Retry-After` and
-error text the harness reports (`internal/agentd/classify.go`). Exactly one layer retries a failed
+error text the harness reports (`internal/agentd/classify.go`). _(Changed 2026-12-13: a 503 with the error type
+`provider_unavailable` is `throttled`, not `transient`. koinon-gateway sends it while the circuit breaker of the
+provider entry is open, and agentd waits for its `Retry-After`; a run that still meets the open breaker fails with
+the reason "The model provider is unavailable". See [0097, amendment of 2026-12-13 (#1780)](0097-koinon-owned-gateway.md#amendment-2026-12-13-a-circuit-breaker-per-org-and-provider-entry-no-retry-no-fallback-1780).)_ Exactly one layer retries a failed
 model request (ADR 0056 amendment 2026-10-31, point 3; old issue 341). For a flavor whose harness retries model
 requests itself (`RetriesModelRequests` in `internal/flavor`, OpenCode today) that layer is the
 harness, on Koinon's policy, which agentd passes as launch switches; agentd then repeats no turn, and

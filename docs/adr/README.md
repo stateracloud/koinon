@@ -54,7 +54,7 @@ are in [0046](0046-adr-conventions.md).
 | [0027](0027-repo-and-versioning.md) | Monorepo, one version, supply-chain hygiene | Accepted; amended 2026-10-25 (below); the retention sentence of the amendment of 2026-11-05 superseded in part by [0138](0138-ghcr-retention-rule.md) |
 | [0028](0028-name-koinon.md) | Name the project Koinon | Accepted |
 | [0029](0029-run-level-resume.md) | Run-level resume through the harness session | Accepted; amended by [0051](0051-session-home-generations.md) |
-| [0030](0030-run-state-machine.md) | Postgres run state machine with an ownership epoch | Accepted; amended 2026-12-08 and 2026-12-09 (below) |
+| [0030](0030-run-state-machine.md) | Postgres run state machine with an ownership epoch | Accepted; amended 2026-12-08 and 2026-12-09 (below); the classification of the failure classes amendment changed by [0097](0097-koinon-owned-gateway.md) (amendment of 2026-12-13) |
 | [0031](0031-artifacts-in-object-storage.md) | Artifacts in S3-compatible object storage | Accepted |
 | [0032](0032-agent-home-checkpoints.md) | Agent home on a PVC, checkpointed incrementally to object storage | Accepted |
 | [0033](0033-file-based-memory.md) | File-based, scoped memory stores | Accepted |
@@ -80,7 +80,7 @@ are in [0046](0046-adr-conventions.md).
 | [0053](0053-hermes-context-file-patch.md) | Hermes context-file build patch: redo on every upgrade, with a guard test | Superseded by [0059](0059-v01-opencode-only.md) |
 | [0054](0054-unkillable-sandbox-process.md) | A sandbox with an unkillable process is recreated | Accepted; amended 2026-10-24 (below): detection, saving the work, the loop guard |
 | [0055](0055-chat-as-its-own-object.md) | Chat is its own object | Accepted |
-| [0056](0056-model-providers-pricing-and-budgets-per-org.md) | Model providers, models, pricing and budgets per org | Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 and 2026-12-11 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755); point 2 of that amendment refined 2026-12-13 (#1875) |
+| [0056](0056-model-providers-pricing-and-budgets-per-org.md) | Model providers, models, pricing and budgets per org | Accepted; amended 2026-10-23, 2026-10-24, 2026-10-28, 2026-10-29, 2026-10-31, 2026-11-06, 2026-11-11 and 2026-11-30 (below); price order amended by [0098](0098-price-catalogue-updates-from-public-sources.md); amended 2026-12-08 and 2026-12-11 (below); point 7 of the amendment of 2026-10-29 amended by [0030](0030-run-state-machine.md) (amendment of 2026-12-09); amended 2026-12-10 (below: a request without a Koinon price, #1755); point 2 of that amendment refined 2026-12-13 (#1875); point 4 of the amendment of 2026-10-31 changed by [0097](0097-koinon-owned-gateway.md) (amendment of 2026-12-13) |
 | [0057](0057-mcp-servers.md) | MCP servers: remote and container, catalog, allowlists and discovery | Accepted; amended 2026-10-24, 2026-10-30, 2026-10-31 and 2026-11-01 by [0084](0084-leak-guard.md) (below); where the MCP server screens live (the org page at `/mcp-servers`, the platform list in the console) superseded in part by [0126](0126-web-ui-v2.md) |
 | [0058](0058-gateway-modes.md) | Gateway modes: standalone, kubernetes and shared | Accepted; amended 2026-10-25 and 2026-10-26 (below) |
 | [0059](0059-v01-opencode-only.md) | v0.1 ships one harness: OpenCode v2 | Accepted; amended by [0112](0112-harness-definitions.md) |
@@ -120,7 +120,7 @@ are in [0046](0046-adr-conventions.md).
 | [0093](0093-koinon-core-opencode-plugin.md) | koinon.core: one Koinon-owned OpenCode plugin instead of a fork | Accepted in full (maintainer decision 2026-11-11, #603; every decision of this ADR, decision 2 included) |
 | [0094](0094-work-claims-on-the-public-repository.md) | Work claims on the public repository: one lock, claims by comment, a conflict check, the native merge queue | Accepted (procoduck, 2026-11-05, after the grilling session and the probes, which changed no decision) |
 | [0096](0096-mcp-oauth-sign-in.md) | MCP sign-in: OAuth-authorized remote MCP servers | Accepted (2026-11-06); amended 2026-12-09 and 2026-12-10 (below) |
-| [0097](0097-koinon-owned-gateway.md) | A Koinon-owned gateway, in three steps | Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10 and 2026-12-11 (eight amendments, below; one of 2026-12-10 for #1746) |
+| [0097](0097-koinon-owned-gateway.md) | A Koinon-owned gateway, in three steps | Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11 and 2026-12-13 (nine amendments, below; one of 2026-12-10 for #1746) |
 | [0098](0098-price-catalogue-updates-from-public-sources.md) | Update the model price catalogue from public sources | Accepted (2026-11-06) |
 | [0099](0099-no-schema-or-upgrade-promise-before-v0-3.md) | No schema or upgrade promise before v0.3 | Accepted (maintainer decision 2026-11-07) |
 | [0100](0100-install-audit-chain.md) | An install-level audit chain for platform actions | Accepted (maintainer decision 2026-11-07; anchors in v0.1, signed checkpoints after v0.1) |

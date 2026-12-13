@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	sdk "github.com/coder/acp-go-sdk"
@@ -130,6 +132,37 @@ var _ = Describe("Failure classes", func() {
 		Expect(got).To(HaveLen(2))
 		Expect(got[0]).To(HaveKeyWithValue("failureClass", "transient"))
 		Expect(got[1]["delaySeconds"]).To(BeNumerically(">", got[0]["delaySeconds"]), "the backoff grows")
+	})
+
+	// koinon-gateway answers a call to a provider entry whose circuit breaker is open itself (ADR 0097,
+	// amendment of 2026-12-13): 503, error type provider_unavailable, Retry-After the time until its probe.
+	It("waits out the Retry-After of an open breaker, then fails the run as throttled: provider unavailable", func(ctx SpecContext) {
+		e := newEnv(ctx, harness.OpenCode)
+		var calls atomic.Int32
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"provider_unavailable","message":"provider_unavailable: `+
+				`the model provider failed repeatedly, so koinon-gateway pauses calls to it; retry after the Retry-After"}}`)
+		}))
+		DeferCleanup(ts.Close)
+		e.harness.modelFault = modelCaller(ts.URL)
+		start := time.Now()
+		r := e.enqueue(ctx, e.task(ctx, "hello"))
+		e.pool("agentd-a", quick, func(c *agentd.Config) { c.ModelRetries = 1 })
+		Eventually(runState(ctx, r)).WithTimeout(racescale.D(15 * time.Second)).Should(Equal(store.RunStateFailed))
+		Expect(time.Since(start)).To(BeNumerically(">=", time.Second), "the Retry-After is honoured")
+		Expect(failedClass(ctx, r)).To(Equal(store.RunFailureClassThrottled))
+		Expect(calls.Load()).To(BeEquivalentTo(2), "the first call and one retry")
+		got := retries(ctx, r)
+		Expect(got).To(HaveLen(1))
+		Expect(got[0]).To(HaveKeyWithValue("failureClass", "throttled"))
+		Expect(got[0]).To(HaveKeyWithValue("delaySeconds", BeNumerically("==", 1)))
+		reason := getRun(ctx, r).OutcomeReason.String
+		Expect(reason).To(HavePrefix("The model provider is unavailable"))
+		Expect(reason).To(ContainSubstring("gave up after 1 retries"))
 	})
 
 	It("fails a context-length 400 as context_overflow without retrying", func(ctx SpecContext) {
