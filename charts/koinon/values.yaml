@@ -708,6 +708,15 @@ prices:
     # keeps koinon-api's defaults (25 and 10).
     maxChangePercent: null
     maxAutoPerDay: null
+  # The price the spend ledger charges a request that no Koinon price matched (ADR 0056, amendment of
+  # 2026-12-10). Such a request is flagged unpriced_fallback in the price report. koinon-gateway still
+  # serves no unpriced model: this applies when a model, its provider or its price changed between a
+  # request and its ingest. Unset (null) keeps koinon-api's default: the highest rate of each bucket
+  # in the default price list, with the max_output of the entry with the highest output rate.
+  # Rates are USD per million tokens, each above zero; maxOutput is in tokens. input, output and
+  # maxOutput are required; cacheRead, cacheWrite and reasoning are optional. Example:
+  #   unpricedFallback: {input: "3", output: "15", maxOutput: 64000}
+  unpricedFallback: null
 
 # Home checkpoints (plan item HC1, ADR 0032, practice B3). Off by default. When on, koinon-agentd saves
 # each agent's home (sessions, notes, scratch work; caches and node_modules excluded) to an

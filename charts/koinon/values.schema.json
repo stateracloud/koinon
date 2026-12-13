@@ -5,6 +5,10 @@
   "type": "object",
   "additionalProperties": false,
   "definitions": {
+    "positiveRate": {
+      "description": "A rate in USD per million tokens, above zero: a decimal string or a number.",
+      "anyOf": [{"type": "string", "pattern": "^([0-9]*[1-9][0-9]*(\\.[0-9]+)?|[0-9]+\\.[0-9]*[1-9][0-9]*)$"}, {"type": "number", "exclusiveMinimum": 0}]
+    },
     "nonEmpty": {"type": "string", "minLength": 1},
     "map": {"type": "object"},
     "pullSecrets": {
@@ -641,6 +645,20 @@
             "interval": {"type": "string", "pattern": "^[1-9][0-9]*h$"},
             "maxChangePercent": {"type": ["integer", "null"], "minimum": 1, "maximum": 25},
             "maxAutoPerDay": {"type": ["integer", "null"], "minimum": 1, "maximum": 10}
+          }
+        },
+        "unpricedFallback": {
+          "description": "The fallback price for unpriced models (koinon-api --unpriced-fallback-price). Null keeps koinon-api's default.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["input", "output", "maxOutput"],
+          "properties": {
+            "input": {"$ref": "#/definitions/positiveRate"},
+            "output": {"$ref": "#/definitions/positiveRate"},
+            "cacheRead": {"$ref": "#/definitions/positiveRate"},
+            "cacheWrite": {"$ref": "#/definitions/positiveRate"},
+            "reasoning": {"$ref": "#/definitions/positiveRate"},
+            "maxOutput": {"type": "integer", "minimum": 1}
           }
         }
       }

@@ -1869,6 +1869,23 @@ exists; the chart knows nothing about providers), false is off, true is on.
 {{- end }}
 
 {{- /*
+The value of koinon-api's --unpriced-fallback-price from prices.unpricedFallback (ADR 0056, amendment
+of 2026-12-10): key=value pairs in the order its parser documents. The schema has checked the rates
+and max_output; koinon-api checks them again at start.
+*/ -}}
+{{- define "koinon.unpricedFallbackPrice" -}}
+{{- $f := .Values.prices.unpricedFallback -}}
+{{- $parts := list (printf "input=%v" $f.input) (printf "output=%v" $f.output) -}}
+{{- range $k := list "cacheRead" "cacheWrite" "reasoning" -}}
+{{- if hasKey $f $k -}}
+{{- $parts = append $parts (printf "%s=%v" ($k | snakecase) (get $f $k)) -}}
+{{- end -}}
+{{- end -}}
+{{- $parts = append $parts (printf "max_output=%v" (int64 $f.maxOutput)) -}}
+{{- join "," $parts -}}
+{{- end }}
+
+{{- /*
 The release-scoped name of the PlatformAdminRecovery admission policy and its binding (ADR 0110
 decision 6): <namespace>-<fullname>-platform-recovery, cut to 63 characters with a hash suffix. Two
 releases on one cluster never render the same cluster-scoped name.
