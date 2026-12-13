@@ -42,8 +42,8 @@ import (
 // A generation is one home generation of one agent (the session of the legs and the taint store); a
 // run belongs to one generation. Hand-built corpora may add case and expect to a call; a recorded
 // corpus never has them. The replay drives the guard's own decision path without Postgres: SplitArgs,
-// the classification of classify.go, the legs of resultLegs, the text match on the payload, Decide,
-// and for external-low decideExternalLow (the URL rule and the byte cap).
+// the classification of classify.go, the vendor credential shapes, the legs of resultLegs, the text match
+// on the payload, Decide, and for external-low decideExternalLow (the URL rule and the byte cap).
 
 type corpusLine struct {
 	Type string `json:"type"`
@@ -292,6 +292,10 @@ func (r *replay) apply(ctx context.Context, l corpusLine) (*replayed, error) {
 	out.bytes = args.PayloadBytes()
 	if out.class == sinkclass.None || out.class == sinkclass.Internal {
 		out.verdict = Decide(Facts{Class: out.class})
+	} else if id, ok := args.SecretShape(); !ok {
+		out.verdict = Verdict{Action: Refuse, Reason: ReasonCheck, Detail: "the check for credential formats could not finish"}
+	} else if id != "" {
+		out.verdict = Decide(Facts{Class: out.class, SecretShape: id})
 	} else {
 		taint, err := leakguard.TaintChecker{Store: s.store, Limits: r.g.limits}.Check(ctx, s.scope, s.fp, args.Payload)
 		if err != nil {

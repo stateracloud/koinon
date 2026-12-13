@@ -5,10 +5,12 @@ package scrub_test
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stateracloud/koinon/internal/tracing/scrub"
+	"github.com/stateracloud/koinon/internal/tracing/scrub/gitleaksrules"
 )
 
 // chatJSON builds a gen_ai.input.messages-shaped value of about size bytes: prose with the odd
@@ -78,5 +80,46 @@ func BenchmarkTruncateJSON16KiB(b *testing.B) {
 		if _, _, err := scrub.TruncateJSON(in, 0); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// BenchmarkVendorShapes1MiB is the cost of the MCP path's vendor shape check on a 1 MiB text (ADR 0091, amendment
+// 2026-12-13): prose with no vendor keyword; prose with the keywords of a few rules; a key every 4 KiB; every
+// keyword of every rule of the check, packed; and vendor prefixes packed so that each try reads the longest match
+// of its rule, which goes over the budget: the work stops at the budget.
+func BenchmarkVendorShapes1MiB(b *testing.B) {
+	const size = 1 << 20
+	set, err := gitleaksrules.Load()
+	if err != nil {
+		b.Fatal(err)
+	}
+	var all strings.Builder
+	for _, r := range set.Rules {
+		if slices.Contains(scrub.VendorShapeRules(), r.ID) {
+			for _, k := range r.Keywords {
+				all.WriteString(k + " ")
+			}
+		}
+	}
+	prose := string(chatJSON(size))
+	keywords := strings.Repeat("ghp_ glpat- npm_ AKIA hf_ sk-ant- dop_v1_ xoxe- lin_api_ "+strings.Repeat("x", 4000), size/4060)
+	keys := strings.Repeat(strings.Repeat("y", 4000)+" ghp_"+strings.Repeat("ab", 18)+"\n", size/4042)
+	packed := strings.Repeat(all.String(), size/all.Len())
+	tries := strings.Repeat("glpat-", size/6)
+	for _, c := range []struct{ name, in string }{
+		{"prose", prose}, {"keywords", keywords}, {"keys", keys}, {"packed", packed}, {"overbudget", tries},
+	} {
+		b.Run("mask/"+c.name, func(b *testing.B) {
+			b.SetBytes(int64(len(c.in)))
+			for b.Loop() {
+				scrub.MaskVendorShapes(c.in)
+			}
+		})
+		b.Run("find/"+c.name, func(b *testing.B) {
+			b.SetBytes(int64(len(c.in)))
+			for b.Loop() {
+				scrub.FindVendorShape(c.in)
+			}
+		})
 	}
 }

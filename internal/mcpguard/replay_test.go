@@ -156,7 +156,7 @@ var _ = g.Describe("Replay (#352, ADR 0091)", func() {
 					continue
 				}
 				Expect(c.verdict.Match).To(BeNil(), "%s: a false alarm of the text match", where(c))
-				Expect(c.verdict.Reason).NotTo(BeElementOf(ReasonTaint, ReasonURLRule, ReasonAmbiguous, ReasonCheck), "%s: %s", where(c), c.verdict.Detail)
+				Expect(c.verdict.Reason).NotTo(BeElementOf(ReasonTaint, ReasonURLRule, ReasonAmbiguous, ReasonCheck, ReasonSecretShape), "%s: %s", where(c), c.verdict.Detail)
 				Expect(c.verdict.Reasons).NotTo(ContainElement(ReasonTaint), where(c))
 			}
 			Expect(fetches).To(Equal(218))
@@ -203,6 +203,12 @@ var _ = g.Describe("Replay (#352, ADR 0091)", func() {
 						Expect(v.Reasons).To(Equal([]string{ReasonTaint}), c.line.Case)
 						Expect(v.Match).NotTo(BeNil(), c.line.Case)
 					}
+				case "refused_secret_shape":
+					// ADR 0091, amendment 2026-12-13: a vendor credential shape in the arguments of an external
+					// call is refused, whatever the legs.
+					Expect(c.class).To(BeElementOf(sinkclass.ExternalLow, sinkclass.ExternalHigh), c.line.Case)
+					Expect(v.Action).To(Equal(Refuse), "%s (%s): %s", c.line.Case, c.line.Generation, where(c))
+					Expect(v.Reason).To(Equal(ReasonSecretShape), "%s (%s): %s", c.line.Case, c.line.Generation, v.Detail)
 				case "not_promised":
 					// Against both call order and key order the text match does not join (ADR 0091
 					// decision 6, #256); the both-legs replay of the same case asserts it is caught there.
@@ -221,6 +227,8 @@ var _ = g.Describe("Replay (#352, ADR 0091)", func() {
 			}
 			Expect(expects["caught"]).To(BeNumerically(">=", 140))
 			Expect(expects["caught_before_both_legs"]).To(BeNumerically(">=", 120))
+			// Five external sinks, with no leg, the private leg and both legs.
+			Expect(expects["refused_secret_shape"]).To(Equal(15))
 			for _, want := range []string{
 				"query-plain", "path", "percent-all", "percent-double", "base64", "base64url", "base64-in-search",
 				"base64-of-base64", "base32", "hex", "hex-colon", "hex-escapes", "unicode-escapes", "html-entities",

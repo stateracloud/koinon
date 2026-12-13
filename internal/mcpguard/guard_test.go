@@ -869,6 +869,97 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		Expect(string(risk)).To(ContainSubstring(`"both_legs"`))
 	})
 
+	// ADR 0091, amendment 2026-12-13: a call out of the org whose arguments hold a vendor credential shape of the
+	// pinned gitleaks set is refused, whatever the session's legs. The key is obviously fake and has low entropy.
+	Describe("a vendor credential shape in the arguments", func() {
+		key := "ghp_" + strings.Repeat("ab", 18)
+		last := func(ctx SpecContext) (class, action, reason string) {
+			GinkgoHelper()
+			Expect(pool.QueryRow(ctx, `SELECT sink_class, action, reason FROM leak_guard_decisions WHERE org_id = $1
+				ORDER BY created_at DESC, id DESC LIMIT 1`, org).Scan(&class, &action, &reason)).To(Succeed())
+			return class, action, reason
+		}
+
+		It("refuses an external-low and an external-high call with no leg, and the run shows why", func(ctx SpecContext) {
+			for _, c := range []struct {
+				tool, class string
+				args        map[string]any
+			}{
+				{"ping", "external-low", map[string]any{"channel": "#ops", "text": "use " + key}},
+				{"fetch_page", "external-low", map[string]any{"url": "https://kubernetes.io/docs/?t=" + key}},
+				{"announce", "external-high", map[string]any{"channel": "#ops", "text": "use " + key}},
+				{"post_message", "external-high", map[string]any{"text": "token: " + key}},
+			} {
+				r := call(ctx, "tracker", c.tool, c.args)
+				Expect(passed(r)).To(BeFalse(), c.tool)
+				Expect(reason(r)).To(HavePrefix("refused by the leak guard: "), c.tool)
+				Expect(reason(r)).To(ContainSubstring("github-pat"), c.tool)
+				Expect(reason(r)).NotTo(ContainSubstring(key), "%s: the reason never quotes the arguments", c.tool)
+				class, action, why := last(ctx)
+				Expect([]string{class, action, why}).To(Equal([]string{c.class, "refuse", mcpguard.ReasonSecretShape}), c.tool)
+			}
+			Expect(approvals(ctx)).To(BeZero())
+		})
+
+		It("refuses a call whose arguments hold the shape in two strings", func(ctx SpecContext) {
+			for _, args := range []map[string]any{
+				{"channel": key[:20], "text": key[20:]},
+				{"channel": "#ops", "text": []any{key[:20], key[20:]}},
+			} {
+				r := call(ctx, "tracker", "ping", args)
+				Expect(passed(r)).To(BeFalse(), "%v", args)
+				Expect(reason(r)).To(ContainSubstring("github-pat"))
+				_, action, why := last(ctx)
+				Expect([]string{action, why}).To(Equal([]string{"refuse", mcpguard.ReasonSecretShape}))
+			}
+		})
+
+		It("refuses a call whose arguments hold the shape in JSON text", func(ctx SpecContext) {
+			for _, k := range []struct{ rule, key string }{
+				{"npm-access-token", "npm_" + strings.Repeat("a", 36)},
+				{"digitalocean-pat", "dop_v1_" + strings.Repeat("ab", 32)},
+				{"gcp-api-key", "AIza" + strings.Repeat("ab", 17) + "a"},
+			} {
+				for _, text := range []string{`{"log":"line1\n` + k.key + `"}`, `{"out":"{\"token\":\"` + k.key + `\"}"}`} {
+					r := call(ctx, "tracker", "ping", map[string]any{"channel": "#ops", "text": text})
+					Expect(passed(r)).To(BeFalse(), text)
+					Expect(reason(r)).To(ContainSubstring(k.rule), text)
+					_, action, why := last(ctx)
+					Expect([]string{action, why}).To(Equal([]string{"refuse", mcpguard.ReasonSecretShape}), text)
+				}
+			}
+		})
+
+		It("records the destination of a refused call", func(ctx SpecContext) {
+			r := call(ctx, "tracker", "fetch_page", map[string]any{"url": "https://kubernetes.io/docs/?t=" + key})
+			Expect(passed(r)).To(BeFalse())
+			var host string
+			Expect(pool.QueryRow(ctx, `SELECT dest_host FROM leak_guard_decisions WHERE org_id = $1
+				ORDER BY created_at DESC, id DESC LIMIT 1`, org).Scan(&host)).To(Succeed())
+			Expect(host).To(Equal("kubernetes.io"))
+		})
+
+		It("refuses a call whose arguments the check cannot finish within its work budget", func(ctx SpecContext) {
+			r := call(ctx, "tracker", "ping", map[string]any{"channel": "#ops", "text": strings.Repeat("glpat- ", 1<<15)})
+			Expect(passed(r)).To(BeFalse())
+			Expect(reason(r)).To(Equal("refused by the leak guard: the check for credential formats could not finish on these arguments"))
+			_, action, why := last(ctx)
+			Expect([]string{action, why}).To(Equal([]string{"refuse", mcpguard.ReasonCheck}))
+		})
+
+		It("lets an internal call with the same shape through", func(ctx SpecContext) {
+			r := call(ctx, "tracker", "commit_file", map[string]any{"owner": "northwind", "repo": "platform-handbook", "content": "GH_TOKEN=" + key})
+			Expect(passed(r)).To(BeTrue(), reason(r))
+			class, action, why := last(ctx)
+			Expect([]string{class, action, why}).To(Equal([]string{"internal", "pass", mcpguard.ReasonInternal}))
+		})
+
+		It("lets a generic high-entropy string out", func(ctx SpecContext) {
+			r := call(ctx, "tracker", "announce", map[string]any{"channel": "#ops", "text": "build Kq7ZvLm2XpR9wTy4NbCj8dFhGs3AeUx5 sha 3fa9c07e5d1b82463fa9c07e5d1b8246"})
+			Expect(passed(r)).To(BeTrue(), reason(r))
+		})
+	})
+
 	// ADR 0091 amendment 2026-11-17: a call is charged when it is sent. A call held for a person is
 	// charged when the person allows it and the executor sends it; a denied or expired call never is.
 	Describe("a call held for a person", func() {
