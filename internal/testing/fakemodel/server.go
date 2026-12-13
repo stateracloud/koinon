@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/stateracloud/koinon/internal/gateway"
 )
 
 // overloadedMessage is the text of scripted overload errors.
@@ -341,7 +343,7 @@ func (s *Server) plan(path, query string, header http.Header, model string, body
 		e.paused++
 		return reply{}, &apiError{
 			kind: errProviderUnavailable, retryAfter: max(1, f.RetryAfter),
-			message: "the model provider failed repeatedly, so koinon-gateway pauses calls to it; retry after the Retry-After",
+			message: gateway.ProviderUnavailableType + ": " + gateway.ProviderUnavailableText, // as koinon-gateway writes it
 		}
 	}
 	if e.limited < f.RateLimit {

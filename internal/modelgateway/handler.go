@@ -84,8 +84,8 @@ func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format,
 // the wait is useful (ADR 0097, amendment of 2026-12-13). The provider is not called.
 func (g *Gateway) refuseUnavailable(w http.ResponseWriter, format modelformat.Format, wait time.Duration) {
 	g.o.Metrics.request(resUnavailable)
-	writeError(w, format, http.StatusServiceUnavailable, max(wait, time.Second), "provider_unavailable",
-		"the model provider failed repeatedly, so koinon-gateway pauses calls to it; retry after the Retry-After")
+	writeError(w, format, http.StatusServiceUnavailable, max(wait, time.Second), gateway.ProviderUnavailableType,
+		gateway.ProviderUnavailableText)
 }
 
 // writeError writes one of the gateway's own error answers with the error shape of the format, so the SDKs parse

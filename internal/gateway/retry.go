@@ -30,6 +30,16 @@ const (
 	DoNotRetryValue = "false"
 )
 
+// The answer of an open circuit breaker of a provider entry (ADR 0097, amendment of 2026-12-13): a 503 with
+// this error type and code and the message ProviderUnavailableType + ": " + ProviderUnavailableText.
+const (
+	// ProviderUnavailableType is the error type and code of the breaker's answer.
+	ProviderUnavailableType = "provider_unavailable"
+	// ProviderUnavailableText is the message after the type. A harness may pass on only the message text, without
+	// the type, the code or the status, so koinon-agentd also matches this text.
+	ProviderUnavailableText = "the model provider failed repeatedly, so koinon-gateway pauses calls to it; retry after the Retry-After"
+)
+
 // DoNotRetry reports whether h marks its response as a refusal that must not be retried.
 func DoNotRetry(h http.Header) bool {
 	return strings.EqualFold(strings.TrimSpace(h.Get(DoNotRetryHeader)), DoNotRetryValue)
