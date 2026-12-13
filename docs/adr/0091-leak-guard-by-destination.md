@@ -8,7 +8,7 @@ relates: ["0042", "0051", "0057", "0062", "0080", "0096"]
 ---
 # 0091. Leak guard by destination: sink classes, session legs and a byte cap
 
-- Status: Accepted (decisions by procoduck, 2026-11-03); amended by [0092](0092-leak-guard-judge-model.md) (2026-11-03: the both-legs `external-high` approval becomes rules, a judge model, then a person)
+- Status: Accepted (decisions by procoduck, 2026-11-03); amended by [0092](0092-leak-guard-judge-model.md) (2026-11-03: the both-legs `external-high` approval becomes rules, a judge model, then a person); amended 2026-12-13 (#1779: with both legs, `external-low` is bounded by destination and by count; [below](0091-leak-guard-by-destination.md#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count))
 - Date: 2026-11-03
 - Area: security-audit
 - Tags: leak-guard, egress, mcp, github
@@ -225,6 +225,10 @@ the legs, whether a run was found and whether the feed stalled; never an argumen
 | Not both legs | pass | today's limits | pass |
 | Both legs | pass | byte count (alert) | ADR 0042 approval |
 
+*(Changed 2026-12-13, #1779: with both legs, an `external-low` call addressed to a URL outside the
+trusted set takes the approval path of `external-high`, and a search past the run's ceiling is refused. The byte
+count stays an alert. See [the amendment of 2026-12-13](#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count).)*
+
 - **`none` and `internal` always pass.** They carry nothing out. The ADR 0057 tool tiers still
   govern writes, and integrity of what is written is not this guard's job.
 - **Before both legs**, today's limits apply: ADR 0084 decision 5's URL shape rule and its per-host
@@ -247,7 +251,10 @@ the legs, whether a run was found and whether the feed stalled; never an argumen
   since no byte sent before that can carry private data under injected instructions. The **starting
   value is about 2 KB**, set from real traffic measurements (open questions). *Amended
   2026-11-17 (#1058): the threshold is 16 KiB and a call over it is not refused: the guard records one
-  event for the run (see the amendment at the end).* The URL shape rule keeps applying.
+  event for the run (see the amendment at the end).* The URL shape rule keeps applying. *(Changed
+  2026-12-13, #1779: a call addressed to a URL outside the trusted set needs a person's decision, and
+  searches have a ceiling per run; see [the amendment
+  of 2026-12-13](#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count).)*
 - **Shipped templates reach the approval branch only through undeclared tools.** No shipped template
   combines a leg-setting read of untrusted input, private data and an auto-tier `external-high` tool
   among the tools it names; the templates test reads the sink classes and fails if one does. A tool
@@ -328,7 +335,9 @@ inside a list is refused, whatever its class would be.
 
 - **Leaks under the byte cap.** *(Amended 2026-11-17, #1058: the cap alerts and never refuses, so
   there is no bound; the run's one over-threshold event is the signal.)* Any volume per run leaves
-  through `external-low` sinks. A secret of 40 bytes fits under any threshold, so keys belong in the
+  through `external-low` sinks. *(Changed 2026-12-13, #1779: with both legs, no `external-low` call
+  addressed to an http or https URL outside the trusted set is sent without a decision (today a
+  person's), and no `external-low` search is sent past the search ceiling; see [the amendment of 2026-12-13](#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count).)* A secret of 40 bytes fits under any threshold, so keys belong in the
   secret store, not in the context.
 - **A split, separator-padded base64 secret.** A secret split across two arguments and encoded as
   separator-padded base64, with each half longer than the join ends, passes the text match. The same
@@ -593,6 +602,10 @@ legs of that reply. The guard cannot close this from the database alone.
 
 ## Amendment (2026-11-17, #1058): the byte cap alerts and never refuses
 
+*(Changed 2026-12-13, #1779: the cap still only alerts. With both legs, an `external-low` call
+addressed to a URL outside the trusted set needs a person's decision, and searches have a ceiling per
+run; see [the amendment of 2026-12-13](#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count).)*
+
 The maintainer decided that the byte cap of decision 5 no longer refuses a call. The cap detects
 bulk leaks. It does not stop them.
 
@@ -657,3 +670,62 @@ text is a prompt, so a new tool or a changed description is a new instruction to
   reply the guard never saw).
 - The guard does not fingerprint tool text (2026-11-23). The text is reviewed configuration, not
   session data. A fingerprint of it gives false refusals and does not stop an injection; the pin does.
+
+## Amendment (2026-12-13, #1779): both legs bound external-low by destination and by count
+
+Maintainer decisions of 2026-12-10 and 2026-12-13. This hardens decision 5 and its amendment of
+2026-11-17, under which the byte cap only alerts: it adds two rules for the `external-low` calls of a
+session that holds both legs. Comparable agent products bound the destination instead of the
+volume: the Codex network proxy asks or refuses for a host that is not on its allowlist, the Copilot coding agent
+firewall refuses a host that is not on its allowlist, and Docker MCP Gateway limits a server's hosts
+to the list the operator gives.
+
+**The trusted set.** The trusted set is the org's fetch-trusted host list (ADR 0084 decision 5). A
+fetch to a host on the list is already `internal` (decision 3) and passes. The maintainer also named
+"the hosts the agent declares". Koinon has no place where a person declares the fetch hosts of an
+agent, so today the trusted set is the org's list only. The guard reads the trusted set in one place
+(`orgPolicy.trusted` in `internal/mcpguard`), where declared hosts would join. A follow-up issue
+designs how a person declares an agent's fetch hosts in its template or configuration. Add only
+hosts the org trusts with its data.
+
+**What changes, with both legs.**
+
+- **A call addressed to a URL outside the trusted set takes the approval path of `external-high`.** This is
+  an `external-low` call with an address argument that is an http or https URL to a host outside the
+  trusted set: a fetch tool (derivation `fetch`) or a fixed `external-low` tool whose address is a
+  URL. The rules hold the call with the reason `both_legs`. No judge (ADR 0092) is wired in
+  production today, so every such call asks a person, and the run pauses until someone decides.
+  Admins should add the hosts their agents fetch to the org's fetch-trusted list before they
+  upgrade. The card shows the destination and the payload, as for `external-high`. When the text
+  match also fires, the card carries both reasons and a person decides, as before. The URL shape rule
+  still applies first: a URL it refuses is refused, not held. A held call is charged to the byte count
+  when a person allows it and it is sent (amendment of 2026-11-17).
+- **Search has a hard ceiling per run.** A search is an `external-low` call to a server of kind
+  `search`. The ceiling
+  is 200 searches per run (`mcpguard.DefaultSearchCeiling`, maintainer decision of 2026-12-13). The
+  count is every such search of the run that the guard did not refuse, kept in the run's guard state
+  (`leak_guard_runs.url_state`; no migration). It includes the searches made before the session held
+  both legs, and a search held for a decision, whatever the decision. Once the session holds both
+  legs and the run has made 200 searches, the next search is refused with the reason
+  `search_ceiling`. The agent reads why, and the decision record and the
+  metric `koinon_api_mcp_guard_decisions_total` carry the reason. The value is far above normal runs:
+  the full lcm-upgrader run of the amendment of 2026-11-16 made 30 calls out in all, search and fetch
+  together, and the longest research run of the hand-built replay corpus makes 60 searches. It is a
+  constant; an org setting can come in a later issue.
+- **The byte cap stays an alarm.** It counts the bytes that are sent and records one event per run
+  over the threshold. It refuses nothing.
+
+**What does not change.** A session with one leg or none keeps today's limits. `none`, `internal` and
+`external-high` are unchanged. The text match and the URL shape rule are unchanged.
+
+**The table of decision 5**, for both legs and `external-low`, now reads: a call addressed to a URL
+outside the trusted set, an approval as for `external-high`; a search, pass up to the search ceiling, then refuse; other
+calls are decided as before. The byte count alerts in every case.
+
+**Guarantees (decision 8).** Once a session holds both legs, no `external-low` call addressed to an
+http or https URL outside the trusted set is sent without a decision (today a person's), and once
+the run has also made the search ceiling of searches, no further `external-low` search is sent.
+
+**Replay corpus.** In the hand-built benign corpus, the fetches made with both legs now go to a
+decision (211 calls). A new leak case (`below-threshold-fetch`) checks that a fetch made
+with both legs is held for a decision with `both_legs` only.

@@ -11,7 +11,10 @@
 // the session holds both legs the guard counts raw payload bytes per run (DefaultByteCap) when a call
 // is sent (a call held for a person is charged when a person allows it and it is sent; a denied or
 // expired call never is); over that threshold it records one event for the run and refuses nothing
-// (ADR 0091 amendment 2026-11-17). external-high with both legs is an
+// (ADR 0091 amendment 2026-11-17). With both legs, an external-low call whose address names an http
+// or https host outside the trusted set (the org's fetch-trusted list) takes the approval path of
+// external-high, and a run may make at most DefaultSearchCeiling searches; the search past it is
+// refused (ADR 0091 amendment 2026-12-13). external-high with both legs is an
 // ADR 0042 approval of that exact call. The text match (internal/leakguard) runs on the payload of
 // external calls only, each string on its own and joined in call order and in three key orders
 // (#256: Args.Canonical, members sorted by key, each key next to its value; Args.Values, the

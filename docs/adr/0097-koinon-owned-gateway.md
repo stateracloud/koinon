@@ -74,7 +74,7 @@ Since then, later ADRs put more on agentgateway because it was already in the pa
 | USD budgets | 0041, 0050, 0056 | in-path stop on pushed per-key limits; charges after the response | ledger, budget levels, cost truth from its own price list |
 | Usage for the ledger | 0041, 0050 | parses streaming usage, logs `koinon.*` attributes over OTLP | decodes the log (`internal/ledger/otlp.go`) |
 | MCP proxying and tool rules | 0014, 0040 decision 2, 0057 | MCP targets, CEL tool allowlist, `<org>-<server>` prefixing, credential files | renders targets and rules; serves the ask target (0057 item 7) |
-| Leak guard | 0084 decision 1, 0091 decision 4 | calls the guard through ExtMcp `mcpGuardrails`, failClosed; its response hook sets the session legs | every decision (`internal/mcpguard`) |
+| Leak guard | 0084 decision 1, 0091 decision 4 | calls the guard through ExtMcp `mcpGuardrails`, failClosed; its response hook sets the session legs | every decision (`internal/mcpguard`); with both legs it also bounds `external-low` by destination and by count ([0091 amendment of 2026-12-13](0091-leak-guard-by-destination.md#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count)) |
 | Header allowlist, `kgw_` refusal | 0058 amendment 2026-10-30 | CEL `filterKeys` in standalone; Kubernetes mode cannot, interim 403 guard | the allowlist (`internal/gateway/headers.go`) |
 | Model-call spans | 0074 | sends spans to the trace router | the trace router |
 

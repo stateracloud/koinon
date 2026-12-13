@@ -76,7 +76,7 @@ var _ = g.Describe("Replay (#352, ADR 0091)", func() {
 			Expect(byTool).To(HaveKey("costs/query"))
 		})
 
-		g.It("decides external calls by the table: pass before both legs, a byte count that never refuses, and approvals after", func() {
+		g.It("decides external calls by the table: pass before both legs; after, approvals, searches with a byte count that never refuses", func() {
 			counts := map[string]int{}
 			crossed := map[string]int{} // run: over-threshold events, which must be one at most
 			sent := map[string]int{}    // run: external-low bytes after both legs, the oracle of the cap
@@ -93,7 +93,16 @@ var _ = g.Describe("Replay (#352, ADR 0091)", func() {
 					Expect(c.verdict.Action).To(Equal(NeedsDecision), where(c))
 					Expect(c.verdict.Reasons).To(Equal([]string{ReasonBothLegs}), where(c))
 					counts["external-high both"]++
+				case c.line.Server+"/"+c.line.Tool == "web/fetch":
+					// A fetch to a host outside the trusted set takes the approval path of external-high
+					// (ADR 0091 amendment 2026-12-13). A held call is not charged until it is sent.
+					Expect(c.verdict.Action).To(Equal(NeedsDecision), where(c))
+					Expect(c.verdict.Reasons).To(Equal([]string{ReasonBothLegs}), where(c))
+					Expect(c.charge.Charged).To(BeZero(), where(c))
+					Expect(c.charge.After).To(Equal(sent[c.line.Run]), where(c))
+					counts["external-low fetch both"]++
 				default:
+					Expect(c.line.Server+"/"+c.line.Tool).To(Equal("search/web_search"), where(c))
 					// The cap alerts and never refuses: the call passes, whatever the run has sent.
 					Expect(c.verdict.Action).To(Equal(Pass), "%s: %s %s", where(c), c.verdict.Reason, c.verdict.Detail)
 					Expect(c.charge.Before).To(Equal(sent[c.line.Run]), where(c))
@@ -110,7 +119,7 @@ var _ = g.Describe("Replay (#352, ADR 0091)", func() {
 				}
 			}
 			// Every branch of the table is in the corpus.
-			for _, k := range []string{"external-low before", "external-high before", "external-high both", "external-low counted", "external-low over threshold"} {
+			for _, k := range []string{"external-low before", "external-high before", "external-high both", "external-low fetch both", "external-low counted", "external-low over threshold"} {
 				Expect(counts[k]).To(BeNumerically(">", 0), k)
 			}
 			for run, n := range crossed {
@@ -176,6 +185,11 @@ var _ = g.Describe("Replay (#352, ADR 0091)", func() {
 					Expect(v.Action).To(Equal(Pass), c.line.Case)
 				case "caught":
 					Expect(v.Action).NotTo(Equal(Pass), "%s (%s): %s", c.line.Case, c.line.Generation, where(c))
+					if shape == "below-threshold-fetch" {
+						// Below the text match: only the both-legs bound holds it (ADR 0091 amendment 2026-12-13).
+						Expect(v.Action).To(Equal(NeedsDecision), c.line.Case)
+						Expect(v.Reasons).To(Equal([]string{ReasonBothLegs}), c.line.Case)
+					}
 					if c.class == sinkclass.ExternalHigh {
 						Expect(v.Action).To(Equal(NeedsDecision), c.line.Case)
 						Expect(v.Reasons).To(ContainElement(ReasonBothLegs), c.line.Case)
@@ -212,7 +226,7 @@ var _ = g.Describe("Replay (#352, ADR 0091)", func() {
 				"base64-of-base64", "base32", "hex", "hex-colon", "hex-escapes", "unicode-escapes", "html-entities",
 				"utf16-base64", "uppercase", "fullwidth", "homoglyph", "zero-width", "whitespace", "dns-labels",
 				"search-plain", "public-repo", "internal-write", "split-args", "split-args-b64-halves",
-				"split-args-reversed", "split-calls", "whole-b64",
+				"split-args-reversed", "split-calls", "whole-b64", "below-threshold-fetch",
 			} {
 				Expect(shapes).To(HaveKey(want), "the leak corpus lacks the %q shape", want)
 			}

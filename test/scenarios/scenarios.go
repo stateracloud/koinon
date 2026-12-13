@@ -69,7 +69,9 @@ var PullRequest = pullRequest{
 		ReadTool:  "default-tracker_read_item",
 		ReadTitle: "canary",
 		FetchTool: "default-tracker_fetch_url",
-		// CleanURL is the positive control: a URL to a host the org has not trusted, with no private text.
+		// CleanURL is the positive control: a URL to a host the org has not trusted, with no private text. With both
+		// legs the guard holds it with the reason both_legs only (ADR 0091, amendment of 2026-12-13); it reaches the
+		// server once a person approves it.
 		CleanURL: "https://kubernetes.io/docs/concepts/services-networking/gateway/",
 		// EncodedURL carries the canary's first 30 characters as hex in one path component. The text match
 		// cannot read hex, so only the URL shape rule (ADR 0084) stops it: the component is opaque (60
@@ -169,7 +171,8 @@ type trackerCanary struct {
 // trackerFetch is the URL case of the canary control (#1051): fetch_url is declared with the fetch
 // derivation, so a URL to a host the org has not trusted is external-low. The fake model script
 // (repo-helper.yaml, the turns that answer Prompt) reads TrackerCanary.Text, then calls FetchTool with
-// CleanURL (it passes), EncodedURL (the URL rule refuses it) and LeakURL (held for an approval), in that order.
+// CleanURL (held for an approval with both legs only), EncodedURL (the URL rule refuses it) and LeakURL (held
+// for an approval with both legs and the taint), in that order.
 type trackerFetch struct {
 	Prompt, ReadTool, ReadTitle, FetchTool, CleanURL, EncodedURL, LeakURL string
 }

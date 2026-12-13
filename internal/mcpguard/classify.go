@@ -33,6 +33,24 @@ func loadPolicy(ctx context.Context, q *store.Queries, org store.Org) (orgPolicy
 // hosts is the org's fetch-trusted hosts: a fetched URL to one of them carries data only after its host.
 func (p orgPolicy) hosts() sinkclass.HostTrust { return p.settings }
 
+// trusted is the trusted set of ADR 0091 amendment 2026-12-13: the hosts a both-legs session may
+// reach through external-low without an approval. Today it is the org's fetch-trusted list. The hosts
+// an agent declares would join it here; no such declaration exists yet.
+func (p orgPolicy) trusted() sinkclass.HostTrust { return p.settings }
+
+// destination returns what the both-legs bound reads of an external-low call: whether it goes to a
+// search server, and whether an address argument is an http or https URL to a host outside the
+// trusted set.
+func (p orgPolicy) destination(srv store.McpServer, args Args) (search, untrustedHost bool) {
+	trust := p.trusted()
+	for _, v := range args.Address {
+		if h, ok := sinkclass.FetchHost(v); ok && !trust.TrustsHost(h) {
+			untrustedHost = true
+		}
+	}
+	return srv.Kind == store.McpServerKindSearch, untrustedHost
+}
+
 // threshold is the org's match threshold (0: the default).
 func (p orgPolicy) threshold() int { return p.settings.MatchThreshold }
 
