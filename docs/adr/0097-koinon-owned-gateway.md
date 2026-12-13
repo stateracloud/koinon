@@ -1031,6 +1031,8 @@ move, once.
      records each value when the gateway opens it, and removes it by exact value (and its encoded forms, and the
      token after the auth scheme) from every log line, span and audit row the gateway writes and from every tool
      list and tool result it gives to an agent. Built-in targets open their credentials through the same scrub.
+     _(Changed: the same pass also masks the key formats of known vendors in a tool result; see the
+     [amendment of 2026-12-13 of ADR 0091](0091-leak-guard-by-destination.md#amendment-2026-12-13-vendor-credential-shapes-on-the-mcp-path-1779).)_
      - **Scope.** An org chooses its own credential bytes. So each text that belongs to one org uses only that org's
        values: the tool lists and tool results an agent gets, and the log lines, spans and audit rows of an agent's
        request (the org travels in the request context). One org's credential cannot change or hide the text of

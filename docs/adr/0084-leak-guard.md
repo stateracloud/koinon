@@ -73,6 +73,8 @@ while the synthetic encoded and split leaks were caught.
    would leave (the matched text in the arguments). A call that does not match passes with no
    approval and no delay a person would notice. Forcing the ask tier on every outbound call of an
    agent with all three legs is rejected. _(Changed by [0091](0091-leak-guard-by-destination.md): the main protection is where a call sends data (sink classes and session legs); the text check is a frozen second layer.)_
+   _(Changed: a call out of the org whose arguments hold the key format of a known vendor is refused,
+   with no approval; see the [amendment of 2026-12-13 of ADR 0091](0091-leak-guard-by-destination.md#amendment-2026-12-13-vendor-credential-shapes-on-the-mcp-path-1779).)_
 8. **MCP servers declare their data class and kind** (old issue 350). A server record says which legs it
    carries (untrusted input, private data, outbound tool) and its kind (for example fetch or
    search), so the guard and the template test read a declaration instead of guessing from names.
