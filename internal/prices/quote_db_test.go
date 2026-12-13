@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/prices"
@@ -50,6 +51,63 @@ var _ = Describe("Resolver.Find", func() {
 		Expect(qt.Model.Name).To(Equal(name))
 		Expect(qt.Model.Format).NotTo(BeEmpty())
 		Expect(qt.Model.ProviderType).To(Equal("openrouter"))
+	})
+})
+
+// An org price is versioned by name: a change adds a version with a later valid_from (#1890). At a
+// time t, only the version of each name valid at t takes part. A version that a later one replaced
+// does not price a model that the later version no longer matches.
+var _ = Describe("Resolver.Resolve of a versioned org price", func() {
+	BeforeEach(func() { needDocker() })
+
+	It("prices a model only by the version of each org price valid at the request's time", func(ctx SpecContext) {
+		org, _, _ := pgtest.NewOrg(ctx, db)
+		a, b, c := uniq(), uniq(), uniq()
+		model := func(name string) prices.Model {
+			return prices.Model{Name: name, ProviderType: "openrouter", ProviderURL: "https://example.com/v1"}
+		}
+		src := defaultList("2026-10-24.1", a)
+		svc := prices.New(db, slog.Default(), src)
+		set := func(glob string, from time.Time) prices.Override {
+			GinkgoHelper()
+			o, err := svc.SetOverride(ctx, org, audit.CLI("test"), prices.OverrideInput{
+				Entry: pricing.Entry{
+					ID: "contract", Provider: "openrouter", Match: pricing.Match{Glob: glob},
+					Spec:      pricing.Spec{Prices: pricing.Wire{Input: "5", Output: "5"}},
+					Tokenizer: pricing.TokenizerBytes, Ratio: "3.0", MaxOutput: 4096,
+				},
+				ValidFrom: from,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return o
+		}
+		now := time.Now()
+		v1 := set(a, now.Add(-2*time.Hour))
+		v2 := set(b, now.Add(-time.Hour))
+		rv := prices.NewResolver(src)
+		ref := func(m prices.Model, at time.Time) string {
+			GinkgoHelper()
+			res, err := rv.Resolve(ctx, store.New(db), org, m, at)
+			if err != nil {
+				return err.Error()
+			}
+			return res.Ref
+		}
+
+		By("before the change: the first version prices model a")
+		Expect(ref(model(a), now.Add(-90*time.Minute))).To(Equal("org#" + v1.ID))
+		By("after the change: the first version no longer takes part, so the default list prices model a")
+		Expect(ref(model(a), now)).To(HavePrefix("default@2026-10-24.1#"))
+		By("after the change: the second version prices model b")
+		Expect(ref(model(b), now)).To(Equal("org#" + v2.ID))
+		By("a model that no version and no list entry matches has no price")
+		_, err := rv.Resolve(ctx, store.New(db), org, model(c), now)
+		Expect(err).To(MatchError(prices.ErrUnpriced))
+
+		By("a version that starts later does not take part before it starts")
+		v3 := set(c, now.Add(time.Hour))
+		Expect(ref(model(b), now)).To(Equal("org#" + v2.ID))
+		Expect(ref(model(c), now.Add(2*time.Hour))).To(Equal("org#" + v3.ID))
 	})
 })
 
