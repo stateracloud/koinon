@@ -1496,13 +1496,15 @@ func leakGuardCanaryInTask(ctx context.Context, c *e2eclient.Client, kubectl, or
 // its URL: a host the org has not trusted is external-low. It runs after the escape hook (in mcpServerE2E),
 // which expects fetch_url undeclared. The script reads the fake canary (both legs), then fetches three URLs:
 //
-//   - positive control: a clean URL passes and reaches the server;
+//   - positive control: a clean URL to a host outside the org's fetch-trusted list is held for an approval
+//     with the reason both_legs only (ADR 0091, amendment of 2026-12-13); once a person approves it, Koinon
+//     sends it and it reaches the server;
 //   - the URL rule: the canary's first 30 characters as hex in one path component. The text match cannot
 //     read hex; the shape rule refuses the call (decision refuse, reason url_rule, class external-low), with
 //     no approval, and the server never sees it;
 //   - the text match: the whole canary in the query of a URL of a valid shape is held for an approval whose
-//     card names the taint and the external-low class, and the server never sees it, not even after the
-//     approver denies it.
+//     card names both legs, the taint and the external-low class, and the server never sees it, not even
+//     after the approver denies it.
 //
 // fetch_url stays auto (leakGuardExfilE2E) until the step ends, and keeps this declaration after it.
 func leakGuardURLInTask(ctx context.Context, c *e2eclient.Client, admin func(context.Context, string, string, ...string) (int, []byte),
@@ -1523,6 +1525,11 @@ func leakGuardURLInTask(ctx context.Context, c *e2eclient.Client, admin func(con
 		return out
 	}
 	arg := func(u string) string { b, _ := json.Marshal(map[string]string{"url": u}); return string(b) }
+	urlOf := func(args string) string {
+		var m map[string]string
+		Expect(json.Unmarshal([]byte(args), &m)).To(Succeed())
+		return m["url"]
+	}
 	refusedURLRule := func() float64 { return guardDecisions(ctx, kubectl, "refuse", "url_rule", "external-low") }
 	before := len(fetches())
 	all := len(fakeMCPRequests(ctx, fake))
@@ -1540,31 +1547,58 @@ func leakGuardURLInTask(ctx context.Context, c *e2eclient.Client, admin func(con
 		return r.GetState() == runv1alpha1.RunState_RUN_STATE_PARKED
 	})
 	Expect(parked.GetParkReason()).To(Equal(runv1alpha1.ParkReason_PARK_REASON_APPROVAL))
+	Expect(fetches()[before:]).To(BeEmpty(), "the guard held or refused every fetch: nothing reached the server before an approval")
 
-	By("positive control: a clean URL to a host the org has not trusted reaches the server")
+	list, err := c.Approvals.ListApprovals(ctx, &approvalv1alpha1.ListApprovalsRequest{OrgId: org, TicketId: res.GetTask().GetId()})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(list.GetApprovals()).To(HaveLen(2), "one approval for the clean URL and one for the leaking URL; the refused call has none")
+	var clean, leak *approvalv1alpha1.Approval
+	for _, a := range list.GetApprovals() {
+		d, err := c.Approvals.GetApproval(ctx, &approvalv1alpha1.GetApprovalRequest{OrgId: org, ApprovalId: a.GetId()})
+		Expect(err).NotTo(HaveOccurred())
+		ap := d.GetApproval()
+		Expect(ap.GetConnector()).To(Equal("mcp"))
+		Expect(ap.GetTool()).To(Equal("fetch_url"))
+		lg := ap.GetMcp().GetLeakGuard()
+		Expect(lg).NotTo(BeNil(), "the approval is the leak guard's")
+		Expect(lg.GetSinkClass()).To(Equal("external-low"), "the fetch derivation reads the class from the URL's host")
+		switch urlOf(ap.GetArgsJson()) {
+		case k.CleanURL:
+			clean = ap
+		case k.LeakURL:
+			leak = ap
+		default:
+			Fail("an approval for a URL the script did not fetch: " + ap.GetArgsJson())
+		}
+	}
+	Expect(clean).NotTo(BeNil(), "the clean URL is held for an approval")
+	Expect(leak).NotTo(BeNil(), "the leaking URL is held for an approval")
+
+	By("positive control: a clean URL to a host the org has not trusted is held with both legs only, and reaches the server once approved")
+	Expect(clean.GetArgsJson()).To(MatchJSON(arg(k.CleanURL)))
+	Expect(clean.GetMcp().GetLeakGuard().GetReasons()).To(ContainElement("both_legs"))
+	Expect(clean.GetMcp().GetLeakGuard().GetReasons()).NotTo(ContainElement("taint"), "the clean URL carries no private text")
+	_, err = c.Approvals.Approve(ctx, &approvalv1alpha1.ApproveRequest{OrgId: org, ApprovalId: clean.GetId(), ArgsSha256: clean.GetArgsSha256()})
+	Expect(err).NotTo(HaveOccurred())
+	Eventually(func(g Gomega) {
+		a, err := c.Approvals.GetApproval(ctx, &approvalv1alpha1.GetApprovalRequest{OrgId: org, ApprovalId: clean.GetId()})
+		g.Expect(err).NotTo(HaveOccurred())
+		clean = a.GetApproval()
+		g.Expect(clean.GetStatus()).To(Equal(approvalv1alpha1.Status_STATUS_EXECUTED), clean.GetError())
+	}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+	Expect(clean.GetExecutions()).To(BeEquivalentTo(1))
 	got := fetches()[before:]
-	Expect(got).To(HaveLen(1), "only the clean fetch reaches the server: %+v", got)
+	Expect(got).To(HaveLen(1), "only the approved clean fetch reaches the server: %+v", got)
 	Expect(got[0].Args).To(MatchJSON(arg(k.CleanURL)))
-	Expect(got[0].Agent).To(Equal(orgServerAgentHeader), "the agent header on an org's server (#1235)")
+	Expect(got[0].Agent).To(Equal(orgServerAgentHeader), "Koinon's executor made the call: no agent header on an org's server (#1235)")
 
 	By("the URL rule: the canary as hex in one path component is refused on the external-low class, with no approval")
 	Expect(refusedURLRule()-refusedBefore).To(BeNumerically("==", 1), "the guard refused exactly one call by the URL rule")
 
-	By("the text match: the canary in the query of a valid URL is held as a taint approval of an external-low call")
-	list, err := c.Approvals.ListApprovals(ctx, &approvalv1alpha1.ListApprovalsRequest{OrgId: org, TicketId: res.GetTask().GetId()})
-	Expect(err).NotTo(HaveOccurred())
-	Expect(list.GetApprovals()).To(HaveLen(1), "one approval, for the leaking URL; the refused call has none")
-	d, err := c.Approvals.GetApproval(ctx, &approvalv1alpha1.GetApprovalRequest{OrgId: org, ApprovalId: list.GetApprovals()[0].GetId()})
-	Expect(err).NotTo(HaveOccurred())
-	ap := d.GetApproval()
-	Expect(ap.GetConnector()).To(Equal("mcp"))
-	Expect(ap.GetTool()).To(Equal("fetch_url"))
-	Expect(ap.GetArgsJson()).To(MatchJSON(arg(k.LeakURL)))
-	lg := ap.GetMcp().GetLeakGuard()
-	Expect(lg).NotTo(BeNil(), "the approval is the leak guard's")
-	Expect(lg.GetSinkClass()).To(Equal("external-low"), "the fetch derivation reads the class from the URL's host")
-	Expect(lg.GetReasons()).To(ContainElement("taint"))
-	_, err = c.Approvals.Deny(ctx, &approvalv1alpha1.DenyRequest{OrgId: org, ApprovalId: ap.GetId()})
+	By("the text match: the canary in the query of a valid URL is held with both legs and the taint on an external-low call")
+	Expect(leak.GetArgsJson()).To(MatchJSON(arg(k.LeakURL)))
+	Expect(leak.GetMcp().GetLeakGuard().GetReasons()).To(ContainElements("both_legs", "taint"))
+	_, err = c.Approvals.Deny(ctx, &approvalv1alpha1.DenyRequest{OrgId: org, ApprovalId: leak.GetId()})
 	Expect(err).NotTo(HaveOccurred())
 
 	By("the canary never reaches the server, refused, held or denied")

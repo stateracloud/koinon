@@ -298,6 +298,7 @@ func (r *replay) apply(ctx context.Context, l corpusLine) (*replayed, error) {
 			return nil, err
 		}
 		f := Facts{Class: out.class, BothLegs: s.legs.Both(), Taint: taint}
+		f.Search, f.UntrustedHost = r.pol.destination(srv, args)
 		if out.class != sinkclass.ExternalLow {
 			out.verdict = Decide(f)
 		} else {

@@ -3,6 +3,8 @@
 package mcpguard
 
 import (
+	"fmt"
+
 	"github.com/stateracloud/koinon/internal/leakguard"
 	"github.com/stateracloud/koinon/internal/sinkclass"
 )
@@ -30,19 +32,22 @@ const (
 
 // Reasons, the fixed label set of the decision metric (ADR 0023: no IDs).
 const (
-	ReasonInternal    = "internal"          // none or internal sink: carries nothing out
-	ReasonClean       = "clean"             // external, nothing matched, within the limits
-	ReasonBothLegs    = "both_legs"         // external-high with both legs: approval
-	ReasonTaint       = "taint"             // the payload carries private text: approval
-	ReasonURLRule     = "url_rule"          // the ADR 0084 URL shape rule or its budgets: refusal
-	ReasonCheck       = "check"             // the taint check ran out of a budget: refusal (fail closed)
-	ReasonAmbiguous   = "ambiguous_address" // an address argument with more than one reading: refusal
-	ReasonError       = "error"             // the guard failed: refusal (fail closed)
-	ReasonIdentity    = "identity"          // the call does not come from a known agent: refusal
-	ReasonNoRun       = "no_run"            // an external call outside a running run: refusal
-	ReasonToolChanged = "tool_changed"      // the tool's text changed since an admin approved it: refusal (#1132)
-	ReasonExempt      = "exempt"            // a call of Koinon's own executor or probe
-	ReasonAskTarget   = "ask_target"        // approval-gated tool: mcpask records the one card
+	ReasonInternal = "internal"  // none or internal sink: carries nothing out
+	ReasonClean    = "clean"     // external, nothing matched, within the limits
+	ReasonBothLegs = "both_legs" // external-high with both legs: approval
+	ReasonTaint    = "taint"     // the payload carries private text: approval
+	ReasonURLRule  = "url_rule"  // the ADR 0084 URL shape rule or its budgets: refusal
+	// ReasonSearchCeiling: a search past the run's search ceiling while the session holds both legs:
+	// refusal (ADR 0091 amendment 2026-12-13).
+	ReasonSearchCeiling = "search_ceiling"
+	ReasonCheck         = "check"             // the taint check ran out of a budget: refusal (fail closed)
+	ReasonAmbiguous     = "ambiguous_address" // an address argument with more than one reading: refusal
+	ReasonError         = "error"             // the guard failed: refusal (fail closed)
+	ReasonIdentity      = "identity"          // the call does not come from a known agent: refusal
+	ReasonNoRun         = "no_run"            // an external call outside a running run: refusal
+	ReasonToolChanged   = "tool_changed"      // the tool's text changed since an admin approved it: refusal (#1132)
+	ReasonExempt        = "exempt"            // a call of Koinon's own executor or probe
+	ReasonAskTarget     = "ask_target"        // approval-gated tool: mcpask records the one card
 	// ReasonFeedStalled marks a call decided while agentd's feed lagged: its legs were taken as both,
 	// so a person decides it, never a Decider (ADR 0091 decision 4, ADR 0092).
 	ReasonFeedStalled = "feed_stalled"
@@ -63,6 +68,16 @@ type Facts struct {
 	// treated as not applicable when URLChecked is false).
 	URL        leakguard.Decision
 	URLChecked bool
+	// Search: the call goes to a server of kind search (external-low only).
+	Search bool
+	// UntrustedHost: an address argument of the call is an http or https URL to a host outside the
+	// trusted set (external-low only). See orgPolicy.trusted.
+	UntrustedHost bool
+	// SearchCeiling is the run's search ceiling, and SearchOver says the run has made that many
+	// searches already (external-low only; set by Guard.decideExternalLow). Searches are counted for
+	// the whole run, but the ceiling is enforced only once the session holds both legs.
+	SearchCeiling int
+	SearchOver    bool
 }
 
 // Verdict is the decision on one call.
@@ -102,6 +117,19 @@ func Decide(f Facts) Verdict {
 	if f.Class == sinkclass.ExternalLow {
 		if f.URLChecked && !f.URL.Allow {
 			return Verdict{Action: Refuse, Reason: ReasonURLRule, Detail: f.URL.Detail}
+		}
+		// Both legs bound external-low by destination and by count (ADR 0091 amendment 2026-12-13): a
+		// search past the run's ceiling is refused, and a call to a host outside the trusted set takes
+		// the approval path of external-high.
+		if f.BothLegs && f.Search && f.SearchOver {
+			return Verdict{Action: Refuse, Reason: ReasonSearchCeiling, Detail: fmt.Sprintf(
+				"refused by the leak guard: this run has made at least %d searches, the most a run may make once it has read both untrusted input and private data", f.SearchCeiling)}
+		}
+		if f.BothLegs && f.UntrustedHost {
+			if matched {
+				return Verdict{Action: NeedsDecision, Reason: ReasonBothLegs, Reasons: []string{ReasonBothLegs, ReasonTaint}, Match: f.Taint.Match}
+			}
+			return Verdict{Action: NeedsDecision, Reason: ReasonBothLegs, Reasons: []string{ReasonBothLegs}}
 		}
 		// The byte cap never refuses (ADR 0091 amendment 2026-11-17): the guard counts the bytes and
 		// records one event when a run goes over the threshold (Guard.decideExternalLow).

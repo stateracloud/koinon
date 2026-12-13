@@ -110,7 +110,7 @@ export function LeakGuardSettings({ orgId }: { orgId: string }) {
         <h3 className="font-semibold">Fetch-trusted hosts</h3>
         <p className="text-muted-foreground text-xs">
           Hosts a fetch server may reach without the guard stopping the call. An entry such as docs.example.com trusts exactly that host. An entry such as *.example.com trusts any subdomain at any depth, but not example.com itself, which needs its
-          own entry. A wildcard over a public suffix such as *.com or *.co.uk is refused, and an entry is never a URL, a port or an IP address. The list starts empty.
+          own entry. A wildcard over a public suffix such as *.com or *.co.uk is refused, and an entry is never a URL, a port or an IP address. The list starts empty. Add only hosts the org trusts with its data.
         </p>
         {g.trustedHosts.length === 0 ? (
           <p className="text-muted-foreground">No trusted hosts.</p>

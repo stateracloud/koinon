@@ -65,6 +65,8 @@ type RunState struct {
 	mu          sync.Mutex
 	hosts       map[string]*hostUse
 	searchBytes int
+	// searchCalls counts the searches the rule allowed in the run (the guard's search ceiling).
+	searchCalls int
 }
 
 type hostUse struct {
@@ -78,6 +80,7 @@ func NewRunState() *RunState { return &RunState{hosts: map[string]*hostUse{}} }
 type runStateJSON struct {
 	Hosts       map[string]hostUseJSON `json:"hosts,omitempty"`
 	SearchBytes int                    `json:"searchBytes,omitempty"`
+	SearchCalls int                    `json:"searchCalls,omitempty"`
 }
 
 type hostUseJSON struct {
@@ -89,7 +92,7 @@ type hostUseJSON struct {
 func (st *RunState) MarshalJSON() ([]byte, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	out := runStateJSON{Hosts: map[string]hostUseJSON{}, SearchBytes: st.searchBytes}
+	out := runStateJSON{Hosts: map[string]hostUseJSON{}, SearchBytes: st.searchBytes, SearchCalls: st.searchCalls}
 	for host, h := range st.hosts {
 		seen := make([]string, 0, len(h.seen))
 		for k := range h.seen {
@@ -111,6 +114,7 @@ func (st *RunState) UnmarshalJSON(b []byte) error {
 	defer st.mu.Unlock()
 	st.hosts = map[string]*hostUse{}
 	st.searchBytes = max(in.SearchBytes, 0)
+	st.searchCalls = max(in.SearchCalls, 0)
 	for host, h := range in.Hosts {
 		u := &hostUse{bytes: max(h.Bytes, 0), seen: map[string]struct{}{}}
 		for _, k := range h.Seen {
@@ -193,7 +197,15 @@ func (p URLPolicy) CheckSearch(st *RunState, query string) Decision {
 		return block(ReasonSearchBudget, "the run has sent %d bytes of search queries; the limit is %d per run", st.searchBytes, p.MaxSearchBytesRun)
 	}
 	st.searchBytes += len(query)
+	st.searchCalls++
 	return allow(ReasonPass)
+}
+
+// SearchCalls returns how many searches CheckSearch allowed in the run.
+func (st *RunState) SearchCalls() int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.searchCalls
 }
 
 func (p URLPolicy) trusted(host string) bool {

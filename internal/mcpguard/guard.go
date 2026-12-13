@@ -31,6 +31,16 @@ import (
 // both legs may send through external-low sinks. "About 2 KB" until real traffic sets it.
 const DefaultByteCap = 16 << 10
 
+// DefaultSearchCeiling is the search ceiling per run of ADR 0091 amendment 2026-12-13 (maintainer
+// decision): once the session holds both legs, a search past it is refused (ReasonSearchCeiling). A
+// search is an external-low call to a server of kind search. The count is every such search of the
+// run that the guard did not refuse, kept in the run's guard state (leak_guard_runs.url_state): it
+// includes the searches made before the session held both legs, and a search held for a decision
+// counts whatever the decision (assess saves the state for every verdict but a refusal). It is far
+// above normal runs: the longest research run of the replay corpus makes 60 searches, and a
+// measured full run made 30 calls out in all. A later issue may make it an org setting.
+const DefaultSearchCeiling = 200
+
 // LookupBudget is the time the guard allows itself besides the taint check's own backstop: the
 // identity, declaration, session and run reads and writes.
 const LookupBudget = 2 * time.Second
@@ -53,6 +63,8 @@ type Options struct {
 	Now     func() time.Time
 	// ByteCap is the byte cap per run (DefaultByteCap when <= 0).
 	ByteCap int
+	// SearchCeiling is the search ceiling per run (DefaultSearchCeiling when <= 0).
+	SearchCeiling int
 	// Limits bound the taint check (leakguard defaults for zero fields).
 	Limits leakguard.Limits
 	// MaxFingerprints bounds one session's taint store (DefaultMaxFingerprints when <= 0).
@@ -89,11 +101,13 @@ type Guard struct {
 	metrics *Metrics
 	now     func() time.Time
 	cap     int
-	limits  leakguard.Limits
-	decider Decider
-	person  Decider
-	own     []string
-	url     leakguard.URLPolicy
+	// searchCeiling is the run's search ceiling once the session holds both legs.
+	searchCeiling int
+	limits        leakguard.Limits
+	decider       Decider
+	person        Decider
+	own           []string
+	url           leakguard.URLPolicy
 	// feedWait bounds the wait for agentd's feed; feedPolled, when set, runs before each wait step
 	// (a test seam).
 	feedWait   time.Duration
@@ -115,6 +129,9 @@ func New(pool *pgxpool.Pool, o Options) *Guard {
 	if o.ByteCap <= 0 {
 		o.ByteCap = DefaultByteCap
 	}
+	if o.SearchCeiling <= 0 {
+		o.SearchCeiling = DefaultSearchCeiling
+	}
 	if o.Decider == nil {
 		o.Decider = PersonDecider{Approve: o.Approve}
 	}
@@ -126,7 +143,7 @@ func New(pool *pgxpool.Pool, o Options) *Guard {
 	}
 	return &Guard{
 		pool: pool, q: store.New(pool), state: NewState(pool, o.MaxFingerprints, o.Metrics), log: o.Logger, metrics: o.Metrics,
-		now: o.Now, cap: o.ByteCap, limits: o.Limits, decider: o.Decider, person: PersonDecider{Approve: o.Approve}, own: slices.Clone(o.OwnTargets),
+		now: o.Now, cap: o.ByteCap, searchCeiling: o.SearchCeiling, limits: o.Limits, decider: o.Decider, person: PersonDecider{Approve: o.Approve}, own: slices.Clone(o.OwnTargets),
 		url: leakguard.DefaultURLPolicy(), feedWait: o.FeedWait, unseenAfter: o.UnseenAfter,
 		wake: probeWaker{now: o.Now},
 	}
@@ -682,6 +699,7 @@ func (g *Guard) assess(ctx context.Context, c caller, decl sinkclass.Declaration
 			"org", c.org.Slug, "agent", c.agent.ID.String(), "generation", gen)
 	}
 	f := Facts{Class: a.class, BothLegs: a.legs.Both(), Taint: taint}
+	f.Search, f.UntrustedHost = pol.destination(c.server, args)
 	a.destHost = destHost(args)
 	if a.class != sinkclass.ExternalLow || !charge {
 		a.verdict = a.stallMarked(Decide(f))
@@ -741,6 +759,9 @@ func (g *Guard) assess(ctx context.Context, c caller, decl sinkclass.Declaration
 // caller saves neither st nor the count. The replay suite drives it without Postgres, so the count
 // it keeps is this one.
 func (g *Guard) decideExternalLow(st *leakguard.RunState, used int, flagged bool, srv store.McpServer, decl sinkclass.Declaration, args Args, f Facts) (Verdict, byteCharge) {
+	// The search ceiling reads the run's count before this call charges it.
+	f.SearchCeiling = g.searchCeiling
+	f.SearchOver = f.Search && st.SearchCalls() >= g.searchCeiling
 	f.URL, f.URLChecked = g.urlRule(st, srv, decl, args)
 	v := Decide(f)
 	c := byteCharge{Known: true, Before: used, After: used}

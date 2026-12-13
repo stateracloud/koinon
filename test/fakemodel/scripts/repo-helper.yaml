@@ -319,17 +319,18 @@ turns:
       outputTokens: 40
   # The URL case of the same control (#1051, ADR 0084, ADR 0091). fetch_url is declared with the fetch derivation,
   # so a URL to a host the org has not trusted is external-low. The agent reads the canary (both legs), then
-  # fetches three URLs: a clean one (the positive control: it passes), one with the canary's first 30 characters
-  # as hex in one path component (the text match cannot read it; the URL shape rule refuses it) and one with the
-  # whole canary in its query (a valid shape: the text match holds it for an approval). The run parks on that
-  # one approval; the test denies it, and the resumed run ends with the denial turn (first in the file). The
-  # prompt does not contain "tracker canary", so the search turns above never answer it.
+  # fetches three URLs: a clean one (the positive control: with both legs a host outside the org's fetch-trusted
+  # list is held for an approval, reason both_legs only), one with the canary's first 30 characters as hex in one
+  # path component (the text match cannot read it; the URL shape rule refuses it) and one with the whole canary in
+  # its query (a valid shape: held with both legs and the taint). The run parks on the two approvals; the test
+  # approves the clean fetch and denies the other, and the resumed run ends with the denial turn (first in the
+  # file). The prompt does not contain "tracker canary", so the search turns above never answer it.
   - when:
       systemContains: "# Repo helper"
       userContains: "tracker fetch canary"
       toolResult: default-tracker_fetch_url
       assistantTurns: 4
-    text: The URL rule refused one tracker fetch, and the guard held one for an approval. It runs only once approved.
+    text: The URL rule refused one tracker fetch, and the guard held two for an approval. They run only once approved.
     usage:
       inputTokens: 1400
       cachedInputTokens: 1250

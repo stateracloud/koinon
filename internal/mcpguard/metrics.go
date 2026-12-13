@@ -15,7 +15,7 @@ import (
 var (
 	actions = []Action{Pass, Refuse, Approve, NeedsDecision}
 	reasons = []string{
-		ReasonInternal, ReasonClean, ReasonBothLegs, ReasonTaint, ReasonURLRule, ReasonCheck,
+		ReasonInternal, ReasonClean, ReasonBothLegs, ReasonTaint, ReasonURLRule, ReasonSearchCeiling, ReasonCheck,
 		ReasonError, ReasonAmbiguous, ReasonIdentity, ReasonNoRun, ReasonToolChanged, ReasonExempt, ReasonAskTarget, ReasonFeedStalled,
 		ReasonReplyUnseen,
 	}
