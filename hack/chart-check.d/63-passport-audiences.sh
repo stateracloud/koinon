@@ -9,6 +9,7 @@
 for pair in 'github-tools-url|githubTools|mcp' 'koinon-tools-url|koinonTools|mcp-koinon' 'mcp-ask-url|mcpAsk|mcp-ask'; do
   IFS='|' read -r flag key path <<<"$pair"
   url="http://koinon-api-tools.koinon.svc:8081/$path"
-  has "koinon-api gets --$flag" "\"--$flag\", \"$url\"" --show-only templates/deployments.yaml
-  has "the reconciler config has the same $key URL" "url: $url\$" --show-only templates/config.yaml
+  re=${url//./\\.}
+  has "koinon-api gets --$flag" "\"--$flag\", \"$re\"" --show-only templates/deployments.yaml
+  has "the reconciler config has the same $key URL" "url: $re\$" --show-only templates/config.yaml
 done
