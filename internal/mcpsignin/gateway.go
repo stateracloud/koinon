@@ -31,6 +31,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -45,6 +46,9 @@ type GatewayConfig struct {
 	// Recipient is the active gateway key that the tokens, a DCR client secret and a registration access token
 	// are sealed to.
 	Recipient RecipientSource
+	// AssertionKeys holds the current client-assertion key of a private_key_jwt client (#1806). With nil, the
+	// requests of such a client fail, and DCR does not ask for private_key_jwt.
+	AssertionKeys AssertionKeys
 	// Policy and TLS make the client of every OAuth request (NewHTTPClient): the URL policy, no proxy and no
 	// redirect.
 	Policy catalog.URLPolicy
@@ -63,6 +67,7 @@ type Gateway struct {
 	db        *pgxpool.Pool
 	keys      *secretstore.RecipientKeyring
 	recipient RecipientSource
+	assertion AssertionKeys
 	client    *http.Client
 	// revokeLimit bounds a revocation whose call has no deadline.
 	revokeLimit time.Duration
@@ -85,8 +90,8 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 		cfg.RevokeLimit = signinroute.DefaultRevokeTimeout
 	}
 	return &Gateway{
-		db: cfg.DB, keys: cfg.Keys, recipient: cfg.Recipient, client: c, disc: Discoverer{client: c}, log: cfg.Log,
-		revokeLimit: cfg.RevokeLimit,
+		db: cfg.DB, keys: cfg.Keys, recipient: cfg.Recipient, assertion: cfg.AssertionKeys, client: c, disc: Discoverer{client: c},
+		log: cfg.Log, revokeLimit: cfg.RevokeLimit,
 	}, nil
 }
 
@@ -180,10 +185,57 @@ func (g *Gateway) Redeem(ctx context.Context, in signinroute.RedeemRequest) (sig
 	return signinroute.RedeemResponse{SignInID: id}, nil
 }
 
-// gatewayClient is the org's client of an issuer, with the client secret opened.
+// gatewayClient is the org's client of an issuer, with the client secret opened, or with the client-assertion keys
+// of a private_key_jwt client.
 type gatewayClient struct {
 	ClientChoice
 	secret string
+	keys   AssertionKeys
+	// audience is the audience mode of the client assertions (AudienceIssuer or AudienceTokenEndpoint).
+	audience string
+}
+
+// AssertionKeys holds the current client-assertion key: a *passportkeys.Keeper of the purpose client_assertion.
+type AssertionKeys interface {
+	// Current is the current key, or nil.
+	Current() *jws.PassportSigner
+}
+
+// authenticate adds the client authentication of cl to the form of a request to an endpoint of the authorization
+// server meta (A6.5): the client ID for none, the client ID and the secret for client_secret_post, and the client
+// ID with a new client assertion for private_key_jwt (RFC 7523 section 2.2; ClientAssertionFor). It returns true
+// for client_secret_basic: the caller then sends the secret in the Authorization header (basicAuth).
+func (cl gatewayClient) authenticate(form url.Values, meta *oauthex.AuthServerMeta) (bool, error) {
+	switch cl.AuthMethod {
+	case AuthClientSecretBasic:
+		return true, nil
+	case AuthClientSecretPost:
+		form.Set("client_id", cl.ClientID)
+		form.Set("client_secret", cl.secret)
+	case AuthPrivateKeyJWT:
+		var signer *jws.PassportSigner
+		if cl.keys != nil {
+			signer = cl.keys.Current()
+		}
+		if signer == nil {
+			return false, ErrNoAssertionKey
+		}
+		a, err := ClientAssertionFor(signer, cl.ClientID, cl.audience, meta, time.Now())
+		if err != nil {
+			return false, err
+		}
+		form.Set("client_id", cl.ClientID)
+		form.Set("client_assertion_type", ClientAssertionType)
+		form.Set("client_assertion", a)
+	default:
+		form.Set("client_id", cl.ClientID)
+	}
+	return false, nil
+}
+
+// basicAuth sets the client_secret_basic header of cl (RFC 6749 section 2.3.1: each part form-encoded).
+func (cl gatewayClient) basicAuth(req *http.Request) {
+	req.SetBasicAuth(url.QueryEscape(cl.ClientID), url.QueryEscape(cl.secret))
 }
 
 // chooseClient chooses the client of a token request as koinon-api chose it at the start (ChooseClient), and opens a
@@ -196,7 +248,10 @@ func (g *Gateway) chooseClient(ctx context.Context, q *store.Queries, org pgtype
 	case err != nil:
 		return gatewayClient{}, err
 	default:
-		stored = &Client{ID: row.ID.String(), Issuer: row.Issuer, Source: row.Source, ClientID: row.ClientID, AuthMethod: row.TokenEndpointAuthMethod}
+		stored = &Client{
+			ID: row.ID.String(), Issuer: row.Issuer, Source: row.Source, ClientID: row.ClientID, AuthMethod: row.TokenEndpointAuthMethod,
+			AssertionAudience: row.AssertionAudience,
+		}
 	}
 	choice, err := ChooseClient(meta, stored, cimdClientID)
 	if err != nil {
@@ -205,8 +260,11 @@ func (g *Gateway) chooseClient(ctx context.Context, q *store.Queries, org pgtype
 	if choice.Kind == ClientRegister {
 		return gatewayClient{}, ErrNoClientIdentity
 	}
-	out := gatewayClient{ClientChoice: choice}
-	if choice.Kind == ClientStored && stored.Confidential() {
+	out := gatewayClient{ClientChoice: choice, keys: g.assertion}
+	if choice.Kind == ClientStored {
+		out.audience = stored.AssertionAudience
+	}
+	if choice.Kind == ClientStored && stored.HasSecret() {
 		plain, err := g.open(ClientSecretBinding(org.String(), stored.ID), row.ClientSecret)
 		if err != nil {
 			return gatewayClient{}, err
@@ -252,14 +310,26 @@ type token struct {
 // exchange sends the token request (RFC 6749 section 4.1.3) with the PKCE verifier (RFC 7636) and the resource
 // (RFC 8707). An error never quotes the answer of the AS: the error of x/oauth2 can hold its body.
 func (g *Gateway) exchange(ctx context.Context, meta *oauthex.AuthServerMeta, cl gatewayClient, redirectURI, resource, code, verifier string) (token, error) {
-	cfg := oauth2.Config{
-		ClientID: cl.ClientID, ClientSecret: cl.secret, RedirectURL: redirectURI,
-		Endpoint: oauth2.Endpoint{TokenURL: meta.TokenEndpoint, AuthStyle: authStyle(cl.AuthMethod)},
+	auth := url.Values{}
+	basic, err := cl.authenticate(auth, meta)
+	if err != nil {
+		return token{}, fmt.Errorf("the client authentication cannot be made: %w", err)
+	}
+	cfg := oauth2.Config{ClientID: cl.ClientID, RedirectURL: redirectURI, Endpoint: oauth2.Endpoint{TokenURL: meta.TokenEndpoint, AuthStyle: oauth2.AuthStyleInParams}}
+	if basic {
+		cfg.ClientSecret, cfg.Endpoint.AuthStyle = cl.secret, oauth2.AuthStyleInHeader
+	}
+	opts := []oauth2.AuthCodeOption{oauth2.VerifierOption(verifier), oauth2.SetAuthURLParam("resource", resource)}
+	for k := range auth {
+		// x/oauth2 sets client_id itself.
+		if k != "client_id" {
+			opts = append(opts, oauth2.SetAuthURLParam(k, auth.Get(k)))
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, tokenRequestLimit)
 	defer cancel()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, g.client)
-	t, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier), oauth2.SetAuthURLParam("resource", resource))
+	t, err := cfg.Exchange(ctx, code, opts...)
 	if err != nil {
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) && re.Response != nil {
@@ -276,15 +346,6 @@ func (g *Gateway) exchange(ctx context.Context, meta *oauthex.AuthServerMeta, cl
 		out.scopes = strings.Fields(s)
 	}
 	return out, nil
-}
-
-// authStyle is how x/oauth2 sends the client authentication method (A6.5). none sends the client ID in the body and
-// no secret.
-func authStyle(method string) oauth2.AuthStyle {
-	if method == AuthClientSecretBasic {
-		return oauth2.AuthStyleInHeader
-	}
-	return oauth2.AuthStyleInParams
 }
 
 // store seals the tokens to the gateway key for the row they go to and stores them with mcp_sign_in_store, with the
@@ -393,11 +454,11 @@ func revokeAt(ctx context.Context, client *http.Client, meta *oauthex.AuthServer
 			continue
 		}
 		form := url.Values{"token": {t.value}, "token_type_hint": {t.hint}}
-		if cl.AuthMethod != AuthClientSecretBasic {
-			form.Set("client_id", cl.ClientID)
-			if cl.AuthMethod == AuthClientSecretPost {
-				form.Set("client_secret", cl.secret)
-			}
+		// A new assertion for each request: an AS may refuse a jti that it has seen (RFC 7523 section 3).
+		basic, err := cl.authenticate(form, meta)
+		if err != nil {
+			fail(signinroute.RevokeUnreachable)
+			continue
 		}
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenRequestLimit)
 		// The endpoint is from the checked metadata of the issuer, and the client dials through the URL policy.
@@ -408,8 +469,8 @@ func revokeAt(ctx context.Context, client *http.Client, meta *oauthex.AuthServer
 			continue
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		if cl.AuthMethod == AuthClientSecretBasic {
-			req.SetBasicAuth(url.QueryEscape(cl.ClientID), url.QueryEscape(cl.secret))
+		if basic {
+			cl.basicAuth(req)
 		}
 		resp, err := client.Do(req) //nolint:gosec // G704: see above
 		if err != nil {
@@ -460,13 +521,11 @@ func (g *Gateway) Register(ctx context.Context, in signinroute.RegisterRequest) 
 	if meta.RegistrationEndpoint == "" {
 		return signinroute.RegisterResponse{}, refuseNoClient
 	}
-	method := ""
-	for _, m := range []string{AuthNone, AuthClientSecretBasic, AuthClientSecretPost} {
-		if accepts(meta, m) {
-			method = m
-			break
-		}
+	jwksURI := ""
+	if g.assertion != nil {
+		jwksURI = clientJWKSURLForRedirect(flow.RedirectUri)
 	}
+	method := dcrMethod(meta, jwksURI)
 	if method == "" {
 		return signinroute.RegisterResponse{}, refuseNoClient
 	}
@@ -475,7 +534,7 @@ func (g *Gateway) Register(ctx context.Context, in signinroute.RegisterRequest) 
 	// koinon-api gets no answer, it deletes that flow: a store after that finds no flow. A store before that left
 	// its audit event, which koinon-api writes.
 	ctx = context.WithoutCancel(ctx)
-	reg, err := g.registerAt(ctx, meta.RegistrationEndpoint, flow.RedirectUri, method)
+	reg, err := g.registerAt(ctx, meta.RegistrationEndpoint, flow.RedirectUri, method, jwksURI)
 	if err != nil {
 		log.Warn("mcp sign-in: the registration failed", "reason", err.Error())
 		return signinroute.RegisterResponse{}, refuseAuthServer
@@ -530,6 +589,34 @@ func (g *Gateway) Register(ctx context.Context, in signinroute.RegisterRequest) 
 	return signinroute.RegisterResponse{ClientRowID: id.String(), ClientID: reg.ClientID, AuthMethod: reg.method, Created: true}, nil
 }
 
+// dcrMethod is the client authentication that a DCR registration asks for (ADR 0096, amendment of 2026-12-14 for
+// #1806, item 5): none when the AS accepts it; else private_key_jwt when the AS accepts it with AssertionAlg and the
+// install has a jwks_uri; else client_secret_basic; else client_secret_post. A key-based method comes before a
+// shared secret, so no secret is stored. It is "" when the AS accepts none of them.
+func dcrMethod(meta *oauthex.AuthServerMeta, jwksURI string) string {
+	switch {
+	case accepts(meta, AuthNone):
+		return AuthNone
+	case jwksURI != "" && acceptsAssertion(meta):
+		return AuthPrivateKeyJWT
+	case accepts(meta, AuthClientSecretBasic):
+		return AuthClientSecretBasic
+	case accepts(meta, AuthClientSecretPost):
+		return AuthClientSecretPost
+	}
+	return ""
+}
+
+// clientJWKSURLForRedirect is the jwks_uri of the install whose callback is redirectURI (ClientJWKSURL), or "" when
+// the redirect URI is not the https callback of an install.
+func clientJWKSURLForRedirect(redirectURI string) string {
+	u, err := url.Parse(redirectURI)
+	if err != nil || u.Path != CallbackPath || u.RawQuery != "" {
+		return ""
+	}
+	return ClientJWKSURL(u.Scheme + "://" + u.Host)
+}
+
 // storedClient is the org's client of the issuer, when it has one.
 func (g *Gateway) storedClient(ctx context.Context, q *store.Queries, org pgtype.UUID, issuer string) (signinroute.RegisterResponse, bool, error) {
 	row, err := q.GetMCPOAuthClientForGateway(ctx, store.GetMCPOAuthClientForGatewayParams{OrgID: org, Issuer: issuer})
@@ -559,11 +646,16 @@ const maxRegistration = 64 << 10
 // registerAt sends the registration request. Koinon sends it itself, not with oauthex.RegisterClient: that
 // function drops the registration access token and the configuration URI of RFC 7592, and quotes the answer, with
 // the client secret in it, in its errors. No error here quotes the answer.
-func (g *Gateway) registerAt(ctx context.Context, endpoint, redirectURI, method string) (registration, error) {
-	body, _ := json.Marshal(map[string]any{
+func (g *Gateway) registerAt(ctx context.Context, endpoint, redirectURI, method, jwksURI string) (registration, error) {
+	meta := map[string]any{
 		"redirect_uris": []string{redirectURI}, "client_name": ClientName, "token_endpoint_auth_method": method,
 		"grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"},
-	})
+	}
+	if method == AuthPrivateKeyJWT {
+		// RFC 7591 section 2: the keys by reference, and the algorithm of the assertions.
+		meta["jwks_uri"], meta["token_endpoint_auth_signing_alg"] = jwksURI, AssertionAlg
+	}
+	body, _ := json.Marshal(meta)
 	ctx, cancel := context.WithTimeout(ctx, tokenRequestLimit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
@@ -599,19 +691,22 @@ func (g *Gateway) registerAt(ctx context.Context, endpoint, redirectURI, method 
 		return registration{}, errors.New("the registration answer has an unusable client_secret")
 	}
 	// The AS may change the method (RFC 7591 section 3.2.1). Koinon keeps a method of A6.5 that the AS returns, and
-	// the method it asked for when the AS returns none. It refuses another method, and an answer whose secret does
-	// not fit its method: it does not change the method of a client by itself.
+	// the method it asked for when the AS returns none. It refuses another method, private_key_jwt when it did not
+	// send its keys, and an answer whose secret does not fit its method: it does not change the method of a client
+	// by itself.
 	r.method = r.TokenEndpointAuthMethod
 	if r.method == "" {
 		r.method = method
 	}
 	switch {
-	case !slices.Contains([]string{AuthNone, AuthClientSecretBasic, AuthClientSecretPost}, r.method):
+	case !slices.Contains([]string{AuthNone, AuthClientSecretBasic, AuthClientSecretPost, AuthPrivateKeyJWT}, r.method):
 		return registration{}, errors.New("the registration answer has a client authentication method that Koinon does not use")
-	case r.ClientSecret == "" && r.method != AuthNone:
-		return registration{}, errors.New("the registration answer has no client_secret for a confidential client")
-	case r.ClientSecret != "" && r.method == AuthNone:
-		return registration{}, errors.New("the registration answer has a client_secret for a public client")
+	case r.method == AuthPrivateKeyJWT && method != AuthPrivateKeyJWT:
+		return registration{}, errors.New("the registration answer has private_key_jwt, which Koinon did not ask for")
+	case r.ClientSecret == "" && secretMethod(r.method):
+		return registration{}, errors.New("the registration answer has no client_secret for a client of a secret method")
+	case r.ClientSecret != "" && !secretMethod(r.method):
+		return registration{}, errors.New("the registration answer has a client_secret for a client of no secret method")
 	}
 	return r, nil
 }

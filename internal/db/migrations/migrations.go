@@ -291,18 +291,20 @@ var AppSignInFlowUpdateColumns = []string{"code_verifier", "expires_at", "claime
 // AppOAuthClientColumns are the columns of mcp_oauth_clients the shared application role may read: never the
 // client secret or the registration access token.
 var AppOAuthClientColumns = []string{
-	"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "client_secret_expires_at",
-	"registration_client_uri", "created_by", "created_at", "updated_at",
+	"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "assertion_audience",
+	"client_secret_expires_at", "registration_client_uri", "created_by", "created_at", "updated_at",
 }
 
 // AppOAuthClientInsertColumns and AppOAuthClientUpdateColumns are what koinon-api writes of an admin-entered
 // client (a trigger refuses its write to a DCR row). The secret is sealed to the gateway key.
 var (
 	AppOAuthClientInsertColumns = []string{
-		"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "client_secret",
+		"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "assertion_audience", "client_secret",
 		"client_secret_expires_at", "created_by",
 	}
-	AppOAuthClientUpdateColumns = []string{"client_id", "token_endpoint_auth_method", "client_secret", "client_secret_expires_at"}
+	AppOAuthClientUpdateColumns = []string{
+		"client_id", "token_endpoint_auth_method", "assertion_audience", "client_secret", "client_secret_expires_at",
+	}
 )
 
 // appColumnGrant is one privilege of the shared application role on one table. all grants it on the whole

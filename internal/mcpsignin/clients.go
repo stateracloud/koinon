@@ -57,14 +57,19 @@ type Client struct {
 	Source     string
 	ClientID   string
 	AuthMethod string
+	// AssertionAudience is the audience mode of a private_key_jwt client: AudienceIssuer or AudienceTokenEndpoint.
+	AssertionAudience string
 	// SecretSet says the client has a client secret. The secret itself never leaves the database to koinon-api.
 	SecretSet bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
-// Confidential says the client has a client secret.
+// Confidential says the client is not a public client: it has a client secret, or it signs client assertions.
 func (c Client) Confidential() bool { return c.AuthMethod != AuthNone }
+
+// HasSecret says the client authenticates with a client secret.
+func (c Client) HasSecret() bool { return secretMethod(c.AuthMethod) }
 
 // ClientInput is a client that an org admin entered for an authorization server that offers neither CIMD nor
 // DCR, or whose client the admin registered by hand.
@@ -73,11 +78,15 @@ type ClientInput struct {
 	Issuer string
 	// ClientID is the client ID that the authorization server issued.
 	ClientID string
-	// AuthMethod is the client authentication: AuthNone, AuthClientSecretBasic or AuthClientSecretPost (ADR 0096
-	// A6.5). Empty is AuthClientSecretBasic with a secret and AuthNone without one.
+	// AuthMethod is the client authentication: AuthNone, AuthClientSecretBasic, AuthClientSecretPost (ADR 0096
+	// A6.5) or AuthPrivateKeyJWT (#1806). Empty is AuthClientSecretBasic with a secret and AuthNone without one.
 	AuthMethod string
-	// ClientSecret is the client secret of a confidential client; empty for a public client.
+	// ClientSecret is the client secret of a client_secret_basic or client_secret_post client; empty for the
+	// others.
 	ClientSecret string
+	// AssertionAudience is the audience mode of a private_key_jwt client: AudienceIssuer (also when empty) or
+	// AudienceTokenEndpoint.
+	AssertionAudience string
 }
 
 // Replacement is what an admin changes of a client: everything but the issuer. A client of another issuer is a
@@ -85,11 +94,14 @@ type ClientInput struct {
 type Replacement struct {
 	// ClientID is the client ID that the authorization server issued.
 	ClientID string
-	// AuthMethod is the client authentication: AuthNone, AuthClientSecretBasic or AuthClientSecretPost.
+	// AuthMethod is the client authentication: AuthNone, AuthClientSecretBasic, AuthClientSecretPost or
+	// AuthPrivateKeyJWT.
 	AuthMethod string
-	// ClientSecret is a new client secret. Empty keeps the stored secret of a confidential client; a public
-	// client keeps none.
+	// ClientSecret is a new client secret. Empty keeps the stored secret of a client that has one; a client of
+	// the other methods keeps none.
 	ClientSecret string
+	// AssertionAudience is the audience mode of a private_key_jwt client, as in ClientInput.
+	AssertionAudience string
 }
 
 // Clients keeps the OAuth clients that org admins enter (mcp_oauth_clients, source `admin`).
@@ -129,7 +141,7 @@ func (c *Clients) Enter(ctx context.Context, org pgtype.UUID, actor audit.Actor,
 		var err error
 		row, err = q.CreateAdminMCPOAuthClient(ctx, store.CreateAdminMCPOAuthClientParams{
 			OrgID: org, ID: id, Issuer: in.Issuer, ClientID: in.ClientID, TokenEndpointAuthMethod: method,
-			ClientSecret: sealedSecret, CreatedBy: creator,
+			AssertionAudience: audienceOf(in.AssertionAudience), ClientSecret: sealedSecret, CreatedBy: creator,
 		})
 		if err != nil {
 			return err
@@ -158,6 +170,9 @@ func (c *Clients) Replace(ctx context.Context, org pgtype.UUID, actor audit.Acto
 	if err := validateMethod(in.AuthMethod, in.ClientSecret, true); err != nil {
 		return Client{}, err
 	}
+	if err := validateAudience(in.AuthMethod, in.AssertionAudience); err != nil {
+		return Client{}, err
+	}
 	if err := validateClientFields(in.ClientID, in.ClientSecret); err != nil {
 		return Client{}, err
 	}
@@ -177,13 +192,14 @@ func (c *Clients) Replace(ctx context.Context, org pgtype.UUID, actor audit.Acto
 		if cur.Source != SourceAdmin {
 			return ErrRegisteredClient
 		}
-		keep := in.AuthMethod != AuthNone && in.ClientSecret == ""
+		keep := secretMethod(in.AuthMethod) && in.ClientSecret == ""
 		switch {
-		case keep && cur.TokenEndpointAuthMethod == AuthNone:
-			return &InvalidError{Msg: "the client has no client secret yet: enter one, or choose the client authentication none"}
+		case keep && !secretMethod(cur.TokenEndpointAuthMethod):
+			return &InvalidError{Msg: "the client has no client secret yet: enter one, or choose the client authentication none or private_key_jwt"}
 		case keep:
 			row, err := q.ReplaceAdminMCPOAuthClientKeepSecret(ctx, store.ReplaceAdminMCPOAuthClientKeepSecretParams{
 				OrgID: org, ID: cid, ClientID: in.ClientID, TokenEndpointAuthMethod: in.AuthMethod,
+				AssertionAudience: audienceOf(in.AssertionAudience),
 			})
 			if err != nil {
 				return err
@@ -192,6 +208,7 @@ func (c *Clients) Replace(ctx context.Context, org pgtype.UUID, actor audit.Acto
 		default:
 			row, err := q.ReplaceAdminMCPOAuthClient(ctx, store.ReplaceAdminMCPOAuthClientParams{
 				OrgID: org, ID: cid, ClientID: in.ClientID, TokenEndpointAuthMethod: in.AuthMethod, ClientSecret: sealedSecret,
+				AssertionAudience: audienceOf(in.AssertionAudience),
 			})
 			if err != nil {
 				return err
@@ -199,8 +216,8 @@ func (c *Clients) Replace(ctx context.Context, org pgtype.UUID, actor audit.Acto
 			out = clientRow(row)
 		}
 		after := summary(out)
-		// credentialChanged says the secret changed: a new one, or none for a public client. It names no value.
-		after["credentialChanged"] = in.ClientSecret != "" || (cur.TokenEndpointAuthMethod != AuthNone && in.AuthMethod == AuthNone)
+		// credentialChanged says the secret changed: a new one, or none any more. It names no value.
+		after["credentialChanged"] = in.ClientSecret != "" || (secretMethod(cur.TokenEndpointAuthMethod) && !secretMethod(in.AuthMethod))
 		b.Org(audit.Event{
 			Org: org, Actor: actor, Action: "mcp_oauth_client.replace", TargetKind: "mcp_oauth_client", TargetID: id,
 			Before: summary(clientRow(cur)), After: after,
@@ -307,14 +324,21 @@ func validateMethod(method, secret string, keep bool) error {
 		if secret == "" && !keep {
 			return &InvalidError{Msg: "the client authentication " + method + " needs the client secret"}
 		}
+	case AuthPrivateKeyJWT:
+		if secret != "" {
+			return &InvalidError{Msg: "a private_key_jwt client signs with a key of Koinon and has no client secret: leave the secret empty"}
+		}
 	default:
-		return &InvalidError{Msg: "the client authentication must be none, client_secret_basic or client_secret_post (ADR 0096 A6.5)"}
+		return &InvalidError{Msg: "the client authentication must be none, client_secret_basic, client_secret_post or private_key_jwt (ADR 0096 A6.5)"}
 	}
 	return nil
 }
 
 func validateClient(in ClientInput) error {
 	if err := validateMethod(entryMethod(in.AuthMethod, in.ClientSecret), in.ClientSecret, false); err != nil {
+		return err
+	}
+	if err := validateAudience(entryMethod(in.AuthMethod, in.ClientSecret), in.AssertionAudience); err != nil {
 		return err
 	}
 	u, err := url.Parse(in.Issuer)
@@ -347,16 +371,43 @@ type clientRow store.ListMCPOAuthClientsRow
 func toClient(r clientRow) Client {
 	return Client{
 		ID: r.ID.String(), Issuer: r.Issuer, Source: r.Source, ClientID: r.ClientID, AuthMethod: r.TokenEndpointAuthMethod,
-		// The column constraint keeps a public client without a secret; koinon-api never writes a confidential
-		// one without a secret, and the gateway stores the secret of a confidential DCR client.
-		SecretSet: r.TokenEndpointAuthMethod != AuthNone,
+		AssertionAudience: r.AssertionAudience,
+		// The column constraints keep a client of none or private_key_jwt without a secret; koinon-api never writes
+		// a client of a secret method without a secret, and the gateway stores the secret of such a DCR client.
+		SecretSet: secretMethod(r.TokenEndpointAuthMethod),
 		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
 	}
 }
 
 // summary is the audit view of a client. It names no secret.
 func summary(r clientRow) map[string]any {
-	return map[string]any{"issuer": r.Issuer, "source": r.Source, "clientId": r.ClientID, "authMethod": r.TokenEndpointAuthMethod}
+	return map[string]any{
+		"issuer": r.Issuer, "source": r.Source, "clientId": r.ClientID, "authMethod": r.TokenEndpointAuthMethod,
+		"assertionAudience": r.AssertionAudience,
+	}
+}
+
+// audienceOf is the stored audience mode: AudienceIssuer when none is given.
+func audienceOf(a string) string {
+	if a == "" {
+		return AudienceIssuer
+	}
+	return a
+}
+
+// validateAudience checks the audience mode of a client of the method: AudienceTokenEndpoint only for
+// private_key_jwt (ADR 0096, amendment of 2026-12-14, item 4).
+func validateAudience(method, audience string) error {
+	switch audienceOf(audience) {
+	case AudienceIssuer:
+		return nil
+	case AudienceTokenEndpoint:
+		if method != AuthPrivateKeyJWT {
+			return &InvalidError{Msg: "the audience token_endpoint is for a private_key_jwt client only"}
+		}
+		return nil
+	}
+	return &InvalidError{Msg: "the audience of the client assertions must be issuer or token_endpoint"}
 }
 
 // mapErr maps a store error to an error of this package. Any other database error gets a fixed text, so the

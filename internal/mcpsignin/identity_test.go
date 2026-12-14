@@ -50,6 +50,15 @@ var _ = Describe("the client identity of a sign-in", func() {
 		Entry("a new DCR registration when there is nothing else",
 			oauthex.AuthServerMeta{RegistrationEndpoint: issuer + "/register"}, nil,
 			mcpsignin.ClientChoice{Kind: mcpsignin.ClientRegister}),
+		Entry("private_key_jwt for a client that the admin entered with it (#1806)",
+			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic", "private_key_jwt"}}, admin(mcpsignin.AuthPrivateKeyJWT),
+			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthPrivateKeyJWT}),
+		Entry("private_key_jwt when the server lists ES256 among its signing algorithms (#1806)",
+			oauthex.AuthServerMeta{
+				TokenEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
+				TokenEndpointAuthSigningAlgValuesSupported: []string{"RS256", "ES256"},
+			}, admin(mcpsignin.AuthPrivateKeyJWT),
+			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthPrivateKeyJWT}),
 	)
 
 	DescribeTable("refuses",
@@ -60,6 +69,13 @@ var _ = Describe("the client identity of a sign-in", func() {
 		},
 		Entry("a server that accepts only private_key_jwt for a confidential client",
 			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"private_key_jwt"}}, admin(mcpsignin.AuthClientSecretBasic), mcpsignin.ErrNoClientAuth),
+		Entry("a server that does not accept private_key_jwt for a private_key_jwt client (#1806)",
+			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic"}}, admin(mcpsignin.AuthPrivateKeyJWT), mcpsignin.ErrNoClientAuth),
+		Entry("a server whose signing algorithms do not include ES256 (#1806)",
+			oauthex.AuthServerMeta{
+				TokenEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
+				TokenEndpointAuthSigningAlgValuesSupported: []string{"RS256"},
+			}, admin(mcpsignin.AuthPrivateKeyJWT), mcpsignin.ErrNoClientAuth),
 		Entry("a server that does not accept a public client",
 			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic"}}, admin(mcpsignin.AuthNone), mcpsignin.ErrNoClientAuth),
 		Entry("a stored client of another issuer",

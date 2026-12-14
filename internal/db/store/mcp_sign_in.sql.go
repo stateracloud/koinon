@@ -64,12 +64,12 @@ func (q *Queries) ClaimMCPSignInFlow(ctx context.Context, arg ClaimMCPSignInFlow
 
 const createAdminMCPOAuthClient = `-- name: CreateAdminMCPOAuthClient :one
 
-INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret,
-                               client_secret_expires_at, created_by)
+INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience,
+                               client_secret, client_secret_expires_at, created_by)
 VALUES ($1, $2, $3, 'admin', $4, $5, $6,
-        $7, $8)
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at
+        $7, $8, $9)
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at
 `
 
 type CreateAdminMCPOAuthClientParams struct {
@@ -78,6 +78,7 @@ type CreateAdminMCPOAuthClientParams struct {
 	Issuer                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecret            []byte
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
@@ -90,6 +91,7 @@ type CreateAdminMCPOAuthClientRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -111,6 +113,7 @@ func (q *Queries) CreateAdminMCPOAuthClient(ctx context.Context, arg CreateAdmin
 		arg.Issuer,
 		arg.ClientID,
 		arg.TokenEndpointAuthMethod,
+		arg.AssertionAudience,
 		arg.ClientSecret,
 		arg.ClientSecretExpiresAt,
 		arg.CreatedBy,
@@ -123,6 +126,7 @@ func (q *Queries) CreateAdminMCPOAuthClient(ctx context.Context, arg CreateAdmin
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -225,8 +229,8 @@ func (q *Queries) DeleteExpiredMCPSignInFlows(ctx context.Context, orgID pgtype.
 const deleteMCPOAuthClient = `-- name: DeleteMCPOAuthClient :one
 DELETE FROM mcp_oauth_clients
 WHERE org_id = $1 AND id = $2
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at
 `
 
 type DeleteMCPOAuthClientParams struct {
@@ -241,6 +245,7 @@ type DeleteMCPOAuthClientRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -257,6 +262,7 @@ func (q *Queries) DeleteMCPOAuthClient(ctx context.Context, arg DeleteMCPOAuthCl
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -326,8 +332,8 @@ func (q *Queries) DeleteMCPSignInRevocationWarning(ctx context.Context, arg Dele
 }
 
 const getMCPOAuthClientByIssuer = `-- name: GetMCPOAuthClientByIssuer :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = $1 AND issuer = $2
 `
@@ -344,6 +350,7 @@ type GetMCPOAuthClientByIssuerRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -360,6 +367,7 @@ func (q *Queries) GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuth
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -369,7 +377,7 @@ func (q *Queries) GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuth
 }
 
 const getMCPOAuthClientForGateway = `-- name: GetMCPOAuthClientForGateway :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret
 FROM mcp_oauth_clients
 WHERE org_id = $1 AND issuer = $2
 `
@@ -386,6 +394,7 @@ type GetMCPOAuthClientForGatewayRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecret            []byte
 }
 
@@ -399,14 +408,15 @@ func (q *Queries) GetMCPOAuthClientForGateway(ctx context.Context, arg GetMCPOAu
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecret,
 	)
 	return i, err
 }
 
 const getMCPOAuthClientForUpdate = `-- name: GetMCPOAuthClientForUpdate :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = $1 AND id = $2
 FOR UPDATE
@@ -424,6 +434,7 @@ type GetMCPOAuthClientForUpdateRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -441,6 +452,7 @@ func (q *Queries) GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAut
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -670,8 +682,8 @@ func (q *Queries) GetMCPSignInTokensForGateway(ctx context.Context, arg GetMCPSi
 }
 
 const listMCPOAuthClients = `-- name: ListMCPOAuthClients :many
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = $1
 ORDER BY issuer
@@ -684,6 +696,7 @@ type ListMCPOAuthClientsRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -706,6 +719,7 @@ func (q *Queries) ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([
 			&i.Source,
 			&i.ClientID,
 			&i.TokenEndpointAuthMethod,
+			&i.AssertionAudience,
 			&i.ClientSecretExpiresAt,
 			&i.CreatedBy,
 			&i.CreatedAt,
@@ -927,15 +941,16 @@ func (q *Queries) ReleaseMCPSignInLease(ctx context.Context, arg ReleaseMCPSignI
 const replaceAdminMCPOAuthClient = `-- name: ReplaceAdminMCPOAuthClient :one
 UPDATE mcp_oauth_clients
 SET client_id = $1, token_endpoint_auth_method = $2,
-    client_secret = $3, client_secret_expires_at = NULL
-WHERE org_id = $4 AND id = $5 AND source = 'admin'
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at
+    assertion_audience = $3, client_secret = $4, client_secret_expires_at = NULL
+WHERE org_id = $5 AND id = $6 AND source = 'admin'
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at
 `
 
 type ReplaceAdminMCPOAuthClientParams struct {
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecret            []byte
 	OrgID                   pgtype.UUID
 	ID                      pgtype.UUID
@@ -948,6 +963,7 @@ type ReplaceAdminMCPOAuthClientRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -960,6 +976,7 @@ func (q *Queries) ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdm
 	row := q.db.QueryRow(ctx, replaceAdminMCPOAuthClient,
 		arg.ClientID,
 		arg.TokenEndpointAuthMethod,
+		arg.AssertionAudience,
 		arg.ClientSecret,
 		arg.OrgID,
 		arg.ID,
@@ -972,6 +989,7 @@ func (q *Queries) ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdm
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -982,15 +1000,17 @@ func (q *Queries) ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdm
 
 const replaceAdminMCPOAuthClientKeepSecret = `-- name: ReplaceAdminMCPOAuthClientKeepSecret :one
 UPDATE mcp_oauth_clients
-SET client_id = $1, token_endpoint_auth_method = $2
-WHERE org_id = $3 AND id = $4 AND source = 'admin'
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at
+SET client_id = $1, token_endpoint_auth_method = $2,
+    assertion_audience = $3
+WHERE org_id = $4 AND id = $5 AND source = 'admin'
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at
 `
 
 type ReplaceAdminMCPOAuthClientKeepSecretParams struct {
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	OrgID                   pgtype.UUID
 	ID                      pgtype.UUID
 }
@@ -1002,6 +1022,7 @@ type ReplaceAdminMCPOAuthClientKeepSecretRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -1014,6 +1035,7 @@ func (q *Queries) ReplaceAdminMCPOAuthClientKeepSecret(ctx context.Context, arg 
 	row := q.db.QueryRow(ctx, replaceAdminMCPOAuthClientKeepSecret,
 		arg.ClientID,
 		arg.TokenEndpointAuthMethod,
+		arg.AssertionAudience,
 		arg.OrgID,
 		arg.ID,
 	)
@@ -1025,6 +1047,7 @@ func (q *Queries) ReplaceAdminMCPOAuthClientKeepSecret(ctx context.Context, arg 
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,

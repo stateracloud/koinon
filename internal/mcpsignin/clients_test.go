@@ -252,6 +252,12 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		Entry("no client ID", mcpsignin.ClientInput{Issuer: "https://as.example.com"}),
 		Entry("a secret for a public client", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: mcpsignin.AuthNone, ClientSecret: secret}),
 		Entry("a client secret method without a secret", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: mcpsignin.AuthClientSecretPost}),
-		Entry("a method that Koinon does not use", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: "private_key_jwt"}),
+		Entry("a method that Koinon does not use", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: "tls_client_auth"}),
+		Entry("a secret for a private_key_jwt client (#1806)",
+			mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: mcpsignin.AuthPrivateKeyJWT, ClientSecret: secret}),
+		Entry("the token endpoint audience for a client that is not private_key_jwt (#1806)",
+			mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", ClientSecret: secret, AssertionAudience: mcpsignin.AudienceTokenEndpoint}),
+		Entry("an unknown audience (#1806)",
+			mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionAudience: "both"}),
 	)
 })
