@@ -103,17 +103,28 @@ type leftOutSet struct {
 	mu sync.Mutex
 	m  map[poolKey]map[string]string
 	at map[poolKey]time.Time
+	// served are the tools the last checked list of each (target, agent) served: the names the gateway knows
+	// from the target, not from a caller. Only these name a span (#1838).
+	served map[poolKey]map[string]bool
 }
 
-// set records the tools one list left out: changed names the tools whose text is not the approved
-// text (or that the gateway could not check), waiting the tools no admin reviewed yet.
-func (s *leftOutSet) set(k poolKey, changed, waiting []string) {
+// set records one checked list: served names the tools it served, changed the tools whose text is not the
+// approved text (or that the gateway could not check), waiting the tools no admin reviewed yet.
+func (s *leftOutSet) set(k poolKey, served []*mcp.Tool, changed, waiting []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.at == nil {
 		s.at = map[poolKey]time.Time{}
 	}
 	s.at[k] = time.Now()
+	if s.served == nil {
+		s.served = map[poolKey]map[string]bool{}
+	}
+	names := make(map[string]bool, len(served))
+	for _, t := range served {
+		names[t.Name] = true
+	}
+	s.served[k] = names
 	if len(changed)+len(waiting) == 0 {
 		delete(s.m, k)
 		return
@@ -131,6 +142,13 @@ func (s *leftOutSet) set(k poolKey, changed, waiting []string) {
 		set[n] = reasonToolChanged
 	}
 	s.m[k] = set
+}
+
+// listed reports whether the last checked list of k served tool.
+func (s *leftOutSet) listed(k poolKey, tool string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.served[k][tool]
 }
 
 // fresh reports whether a list check of k finished within ttl.
@@ -161,6 +179,11 @@ func (s *leftOutSet) forget(target string) {
 	for k := range s.at {
 		if k.target == target {
 			delete(s.at, k)
+		}
+	}
+	for k := range s.served {
+		if k.target == target {
+			delete(s.served, k)
 		}
 	}
 }
@@ -239,11 +262,11 @@ func (g *Gateway) vetted(ctx context.Context, t gateway.MCPTarget, agent gateway
 		// The tools an earlier list left out stay out, and the check is no longer fresh: a call checks again.
 		return nil, nil, false
 	case v.Passthrough:
-		g.left.set(key, left, nil)
 		out := make([]*mcp.Tool, 0, len(l.Tools))
 		for _, p := range l.Tools {
 			out = append(out, byName[p.Name])
 		}
+		g.left.set(key, out, left, nil)
 		return out, left, true
 	}
 	out := make([]*mcp.Tool, 0, len(v.Serve))
@@ -266,7 +289,7 @@ func (g *Gateway) vetted(ctx context.Context, t gateway.MCPTarget, agent gateway
 		g.o.Metrics.toolLeft(leftUnreviewed)
 	}
 	left = append(left, v.Left...)
-	g.left.set(key, left, v.Waiting)
+	g.left.set(key, out, left, v.Waiting)
 	return out, append(left, v.Waiting...), true
 }
 

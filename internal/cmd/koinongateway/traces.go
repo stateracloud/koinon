@@ -61,9 +61,10 @@ func newTracer(ctx context.Context, c config) (trace.Tracer, func(context.Contex
 	if exp == nil {
 		var err error
 		// The exporter appends /v1/traces to the base URL. It sends no header of its own: the platform's
-		// collector is reached on the cluster network, and the gateway holds no credential for it.
+		// collector is reached on the cluster network, and the gateway holds no credential for it. The empty
+		// header set replaces the headers of the OTEL_EXPORTER_OTLP_*HEADERS variables.
 		exp, err = otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(joinTracesPath(c.traceEndpoint)),
-			otlptracehttp.WithTimeout(traceExportTimeout))
+			otlptracehttp.WithHeaders(map[string]string{}), otlptracehttp.WithTimeout(traceExportTimeout))
 		if err != nil {
 			return nil, nil, fmt.Errorf("trace exporter: %w", err)
 		}

@@ -729,6 +729,8 @@ var _ = Describe("the gateway scrubs a call's telemetry only with the caller's o
 		Expect(sc.Text("tools/call read_item "+orgB)).To(Equal("[redacted:secret] [redacted:secret]"), "org A opened both values")
 
 		sB := connect(ctx, front.URL, keyB.Material)
+		// The span names a tool that the target's checked list served (#1838): org B lists the tools first.
+		Expect(toolNames(ctx, sB)).To(ContainElement("bravo_read_item"))
 		res, err := sB.CallTool(ctx, &mcp.CallToolParams{Name: "bravo_read_item", Arguments: map[string]any{"text": orgB}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(text(res)).To(Equal("b read "+orgB), "org B's result is not scrubbed with org A's values")

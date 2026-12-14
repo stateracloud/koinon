@@ -175,6 +175,10 @@ var _ = Describe("koinon-gateway, trace export", func() {
 		}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { _ = sess.Close() })
+		// The span names a tool that the target's checked list served: the agent lists the tools first.
+		listed, err := sess.ListTools(ctx, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed.Tools).To(HaveLen(1))
 		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: traceTarget + "_" + traceTool})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.IsError).To(BeFalse())
@@ -202,6 +206,29 @@ var _ = Describe("koinon-gateway, trace export", func() {
 		}
 		Expect(shutdown(context.Background())).To(Succeed())
 		Expect(len(exp.GetSpans())).To(BeNumerically("~", 200, 60))
+	})
+
+	It("sends no header from the OTLP environment variables", func() {
+		got := make(chan http.Header, 4)
+		collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/traces" {
+				got <- r.Header.Clone()
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		DeferCleanup(collector.Close)
+		for _, name := range []string{"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"} {
+			Expect(os.Setenv(name, "x-koinon-test-header=not-a-real-value")).To(Succeed())
+			DeferCleanup(os.Unsetenv, name)
+		}
+		tr, shutdown, err := newTracer(context.Background(), config{traceEndpoint: collector.URL, traceSampleRatio: 1})
+		Expect(err).NotTo(HaveOccurred())
+		_, s := tr.Start(context.Background(), "chat x")
+		s.End()
+		Expect(shutdown(context.Background())).To(Succeed())
+		var h http.Header
+		Eventually(got).Should(Receive(&h))
+		Expect(h).NotTo(HaveKey("X-Koinon-Test-Header"))
 	})
 
 	It("is off by default: no tracer and no exporter", func() {

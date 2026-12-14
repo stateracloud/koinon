@@ -853,7 +853,8 @@ and MCP calls are not in them (ADR 0074, option C).
    `gateway.traces.enabled` and `gateway.traces.endpoint`). Without it, the gateway makes no span at all.
 2. **The platform's endpoint only.** The endpoint is the base URL of the OTLP/HTTP receiver of the platform's own
    collector; the gateway sends to `<endpoint>/v1/traces`. Only the operator's flag names it, never a setting of an
-   org, and the gateway never exports to an org's destination. The gateway sends no header of its own. The chart
+   org, and the gateway never exports to an org's destination. The gateway sends no header of its own, also when
+   an `OTEL_EXPORTER_OTLP_*HEADERS` environment variable is set. The chart
    adds a NetworkPolicy route of both gateways to the collector pods (`gateway.traces.collector`).
 3. **Sampled.** The gateway traces a share of the calls, `--trace-sample-ratio` (default 0.1). It reads no trace
    context from a caller, so each call is the root of its own trace. Export never blocks a call: the batch
@@ -866,10 +867,14 @@ and MCP calls are not in them (ADR 0074, option C).
    conventions that `internal/tracing/semconv` pins.
 5. **IDs, never names.** A span names the agent (`gen_ai.agent.id`), the run (`koinon.run`, for an actor token
    bound to a run) and the request (`koinon.request`) by their IDs. It never carries the org slug, the MCP target
-   name or the provider entry name. It keeps the model name and the tool name, as the conventions ask; the tool is
-   the target's own name of it, without the target prefix, and only after the grant check. `gen_ai.provider.name`
-   is the type of the provider entry (`anthropic`, `openai`, `openrouter`, or `other`). A span carries no body,
-   no prompt, no argument and no result.
+   name or the provider entry name. It keeps the model name and the tool name, as the conventions ask. The tool is
+   the target's own name of it, without the target prefix. A span names a tool only after the grant check, and
+   only when the last checked list of the target for the agent served that tool. Any other call, also under an
+   "all" grant, has the span name `tools/call` and no `gen_ai.tool.name`. A span of one of Koinon's own MCP agents
+   (the probe and the executor) has no `gen_ai.agent.id`: their names are not agent IDs. `gen_ai.response.id` is
+   set only to a value of at most 128 bytes of letters, digits and `._:-`. `gen_ai.provider.name` is the type of
+   the provider entry (`anthropic`, `openai`, `openrouter`, or `other`). A span carries no body, no prompt, no
+   argument and no result.
 6. **The credential scrub.** Each span of both paths passes the credential scrub of the gateway (`CredentialScrub`),
    which masks every credential the gateway opened, scoped to the org of the call.
 

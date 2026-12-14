@@ -584,6 +584,25 @@ func (c *call) spanStart(rt route) []attribute.KeyValue {
 	return kv
 }
 
+// spanResponseIDMax is the most bytes of a response ID that a span carries.
+const spanResponseIDMax = 128
+
+// spanResponseID reports whether a response ID from the upstream may go on a span: at most spanResponseIDMax
+// bytes of letters, digits and ._:- (#1838). Any other value is the upstream's text, not an ID.
+func spanResponseID(id string) bool {
+	if id == "" || len(id) > spanResponseIDMax {
+		return false
+	}
+	for i := range len(id) {
+		switch b := id[i]; {
+		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9', b == '.', b == '_', b == ':', b == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // spanEnd is the attributes of the span that the end of the call gives: the status, the usage that the gateway
 // read, and error.type, the result, on a failure.
 func (c *call) spanEnd(result string) []attribute.KeyValue {
@@ -591,7 +610,7 @@ func (c *call) spanEnd(result string) []attribute.KeyValue {
 	if c.rec.Status > 0 {
 		kv = append(kv, attribute.Int64(semconv.HTTPResponseStatusCode, c.rec.Status))
 	}
-	if c.rec.ResponseID != "" {
+	if spanResponseID(c.rec.ResponseID) {
 		kv = append(kv, attribute.String(semconv.GenAIResponseID, c.rec.ResponseID))
 	}
 	if c.rec.InputKnown {

@@ -28,12 +28,16 @@ var _ = Describe("the span of a model call", func() {
 		rec    *tracetest.SpanRecorder
 		srv    *httptest.Server
 		status int
+		genID  string
 	)
 
 	BeforeEach(func(ctx SpecContext) {
-		status = http.StatusOK
+		status, genID = http.StatusOK, ""
 		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			if genID != "" {
+				w.Header().Set("X-Generation-Id", genID)
+			}
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{"id":"x","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`))
 		}))
@@ -111,4 +115,23 @@ var _ = Describe("the span of a model call", func() {
 		))
 		Expect(s.Status().Code.String()).To(Equal("Error"))
 	})
+
+	DescribeTable("sets gen_ai.response.id only to a short ID of plain characters",
+		func(id string, set bool) {
+			genID = id
+			call()
+			s := span()
+			if set {
+				Expect(s.Attributes()).To(ContainElement(attribute.String("gen_ai.response.id", id)))
+				return
+			}
+			Expect(s.Attributes()).NotTo(ContainElement(HaveField("Key", attribute.Key("gen_ai.response.id"))))
+		},
+		Entry("a generation ID", "gen-1838-abc.DEF_9:x", true),
+		Entry("an ID of 128 bytes", strings.Repeat("a", 128), true),
+		Entry("an ID of 129 bytes", strings.Repeat("a", 129), false),
+		Entry("an ID with a space", "gen 1838", false),
+		Entry("an ID with a slash", "gen/1838", false),
+		Entry("an ID with other text", "gen-1838é", false),
+	)
 })

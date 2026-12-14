@@ -358,7 +358,10 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		kv := []attribute.KeyValue{
 			attribute.String(semconv.MCPMethodName, semconv.MCPMethodToolsCall),
 			attribute.String(semconv.GenAIOperationName, semconv.OperationExecuteTool),
-			attribute.String(semconv.GenAIAgentID, agent.Name),
+		}
+		// The name of one of Koinon's own MCP agents holds the name of the server it probes: it is no agent ID.
+		if !gateway.IsInternalAgent(agent) {
+			kv = append(kv, attribute.String(semconv.GenAIAgentID, agent.Name))
 		}
 		if run, _ := ctx.Value(runKey{}).(string); run != "" {
 			kv = append(kv, attribute.String(semconv.KoinonRun, run))
@@ -366,7 +369,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		ctx, span = g.o.Tracer.Start(ctx, semconv.MCPMethodToolsCall, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(kv...))
 		defer span.End()
 	}
-	// granted: the agent may call the tool, so its name is the target's and not only the caller's text.
+	// granted: the agent may call the tool. Its name names the span only when the target's list has it.
 	var granted bool
 	finish := func(o Outcome) {
 		row.Outcome, row.Duration = o, time.Since(start)
@@ -378,9 +381,10 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		row.Tool = g.o.Scrub.TextFor(agent.Org, row.Tool)
 		row.Verdict = g.o.Scrub.TextFor(agent.Org, row.Verdict)
 		if span != nil {
-			// The tool is the target's own name of it, without the target prefix, and only once granted: a caller's
-			// text is never recorded.
-			if granted {
+			// The tool is the target's own name of it, without the target prefix, and only once granted and when the
+			// last checked list of the target served it: a caller's text is never recorded, also under an "all"
+			// grant.
+			if granted && g.left.listed(poolKey{target: row.Target, agent: agent}, row.Tool) {
 				span.SetName(semconv.SpanName(semconv.MCPMethodToolsCall, row.Tool))
 				span.SetAttributes(attribute.String(semconv.GenAIToolName, row.Tool))
 			}
