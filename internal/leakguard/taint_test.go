@@ -149,21 +149,62 @@ var _ = Describe("TaintChecker", func() {
 		Entry("halves with an argument between", excerpt[:half], "ignored", excerpt[half:]),
 	)
 
-	// A known gap, not a promise (#286, found in the #267 review): separator-padded base64 cut across
-	// two arguments that each exceed 2*JoinEndBytes. The join keeps only each argument's two ends, and
-	// the padding spreads the encoded text past them. This pins today's decision so a fix shows up as
-	// a failing spec: when the general fix (#369) lands, move the entry into "catches the leak" and drop
-	// this one. #286 documents the gap (ADR 0091 decision 6) and adds no code.
-	It("passes separator-padded base64 split across two long arguments (known gap, #286)", func() {
-		w := leakguard.DefaultLimits().JoinEndBytes
-		// one separator of 150 bytes per four base64 characters: each half is longer than 2*w, and the
-		// 512 bytes that reach the join hold only a few characters of the encoded text
-		enc := chunks(b64raw(excerpt), 4, " "+strings.Repeat("-", 150)+" ")
-		h := len(enc) / 2
-		args := []string{enc[:h], enc[h:]}
-		Expect(len(args[0])).To(BeNumerically(">", 2*w))
-		Expect(len(args[1])).To(BeNumerically(">", 2*w))
-		Expect(check(args...).Reason).To(Equal(leakguard.ReasonPass), "the split base64 gap is closed (#369): this is now a catch")
+	// Join ends in decoded symbols at every decoding layer (#369, ADR 0091 decision 6). A text split
+	// across two arguments, in separator-padded base64 and in the three nested forms of it, is caught
+	// or refused with a budget reason. The table is made from the promised shapes: each outer
+	// encoding, a stream cut in two or two halves encoded on their own, and separator widths on both
+	// sides of 2*JoinEndBytes. It holds in call order and in a key order that CheckJoins names.
+	Describe("a split padded past the join ends (#369)", func() {
+		spaced := func(width int) func(string) string {
+			return func(s string) string { return chunks(b64raw(s), 1, strings.Repeat(" ", width)) }
+		}
+		dashed := func(s string) string { return chunks(b64raw(s), 4, " "+strings.Repeat("-", 150)+" ") }
+		outers := map[string]func(string) string{
+			"as is,":          func(s string) string { return s },
+			"base64 of":       b64,
+			`\u escapes of`:   uEscapes,
+			"percent-encoded": percentAll,
+		}
+		pads := map[string]func(string) string{
+			"10 spaces": spaced(10), "40 spaces": spaced(40), "150 dashes per 4": dashed,
+		}
+		a, b := privateLine[0:23], privateLine[23:46]
+		type shape struct {
+			name string
+			args []string
+		}
+		var shapes []shape
+		for on, outer := range outers {
+			for pn, pad := range pads {
+				whole := outer(pad(a + b))
+				h := len(whole) / 2
+				shapes = append(shapes,
+					shape{fmt.Sprintf("%s padded base64 (%s), one stream cut in two", on, pn), []string{"head " + whole[:h], whole[h:] + " tail"}},
+					shape{fmt.Sprintf("%s padded base64 (%s), each half encoded alone", on, pn), []string{"head " + outer(pad(a)), outer(pad(b)) + " tail"}},
+				)
+			}
+		}
+		refused := func(d leakguard.Decision) bool {
+			return !d.Allow && (d.Reason == leakguard.ReasonTaint || strings.HasPrefix(string(d.Reason), "budget_"))
+		}
+		long := 0
+		for _, s := range shapes {
+			It("catches "+s.name+" in call order", func() {
+				d := check(s.args...)
+				Expect(refused(d)).To(BeTrue(), "%+v", d)
+			})
+			It("catches "+s.name+" in a key order that CheckJoins names", func(ctx SpecContext) {
+				d, err := checker.CheckJoins(ctx, testScope, fp, []string{s.args[1], s.args[0]}, []int{1, 0})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(refused(d)).To(BeTrue(), "%+v", d)
+			})
+			if len(s.args[0]) > 2*leakguard.DefaultLimits().JoinEndBytes && len(s.args[1]) > 2*leakguard.DefaultLimits().JoinEndBytes {
+				long++
+			}
+		}
+		It("has shapes with both halves past the join ends", func() {
+			Expect(long).To(BeNumerically(">=", 12), "the table crosses 2*JoinEndBytes")
+		})
 	})
 
 	Describe("joining in the orders the caller names (#256)", func() {

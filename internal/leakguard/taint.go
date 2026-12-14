@@ -149,9 +149,17 @@ type candidate struct {
 	first int
 }
 
+// rawText is one text to decode: an argument, or arguments joined. A layer join (see layerJoins)
+// also has the chain of the decodings it starts after, the depth that chain uses up, and soft set.
 type rawText struct {
-	text string
-	args []int
+	text  string
+	args  []int
+	chain string
+	depth int
+	// soft: decoding stops quietly at MaxDepth and MaxVariants instead of failing the call. The
+	// arguments and the joins of the arguments as sent keep the fail-closed rule; a layer join is an
+	// added reading of the same arguments.
+	soft bool
 }
 
 // candidates decodes and fingerprints each argument, the arguments joined in call order, and the
@@ -162,9 +170,10 @@ func candidates(args []string, orders [][]int, lim Limits, fp *Fingerprinter, m 
 	raws := make([]rawText, 0, len(args)+1)
 	for i, a := range args {
 		if a != "" {
-			raws = append(raws, rawText{a, []int{i}})
+			raws = append(raws, rawText{text: a, args: []int{i}})
 		}
 	}
+	nArgs := len(raws)
 	callOrder := make([]int, 0, len(raws))
 	for _, r := range raws {
 		callOrder = append(callOrder, r.args[0])
@@ -189,6 +198,34 @@ func candidates(args []string, orders [][]int, lim Limits, fp *Fingerprinter, m 
 			}
 		}
 		more, err := decodeRaws(jr, lim, fp, m)
+		if err != nil {
+			return nil, err
+		}
+		res = append(res, more...)
+	}
+	// The ends of a join are measured again in the symbols of each decoding layer (#369): the
+	// decodings of each argument, joined in each order, with ends cut from what the layer holds.
+	argVars := make(map[int][]Variant, nArgs)
+	for i := range nArgs {
+		argVars[raws[i].args[0]] = res[i].vars
+	}
+	var lj []rawText
+	ends := map[string]*symbolEnds{}
+	seenJoin := map[string]bool{}
+	for _, idx := range append([][]int{callOrder}, extra...) {
+		more, err := layerJoins(args, argVars, idx, lim.JoinEndBytes, ends, m)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range more {
+			if !seenJoin[r.text] {
+				seenJoin[r.text] = true
+				lj = append(lj, r)
+			}
+		}
+	}
+	if len(lj) > 0 {
+		more, err := decodeRaws(lj, lim, fp, m)
 		if err != nil {
 			return nil, err
 		}
@@ -257,7 +294,184 @@ func join(args []string, idx []int, ends int) (rawText, bool) {
 			b.WriteString(t)
 		}
 	}
-	return rawText{b.String(), slices.Clone(idx)}, true
+	return rawText{text: b.String(), args: slices.Clone(idx)}, true
+}
+
+// layerJoins are the joins of one order at each decoding layer (#369, ADR 0091 decision 6). The
+// join of the arguments as sent cuts a long argument to raw ends (join). A separator that a
+// projected decoder reads through, at any layer, can push the encoded text of a split out of those
+// ends. So when an argument of the order is longer than 2*ends, these joins are added:
+//
+//   - For each projection alphabet, and each layer (the arguments as sent, and the k-th decoding of
+//     one chain of decoders of each argument, as the k-th reading makes the k-th child in
+//     decodeProjected): the projections of the texts, each cut to ends symbols at each end. It is
+//     made when a long text of the layer has a raw end that is sparse in the alphabet (sparseEnd).
+//     So the ends are measured in the symbols that the next decoder reads.
+//   - For each chain of decoders: the texts of the layer, joined with raw ends of the layer, when an
+//     argument was cut in the join as sent and its text in the layer is less than 1/sparseEnd of its
+//     length (the raw ends then hold too little of the layer).
+//
+// A layer join is decoded from the depth that its chain used up, and soft (see rawText). The ends
+// of a text are worked out once for a call (cache), whatever the number of orders.
+func layerJoins(args []string, argVars map[int][]Variant, idx []int, ends int, cache map[string]*symbolEnds, m *meter) ([]rawText, error) {
+	if len(idx) < 2 || !slices.ContainsFunc(idx, func(i int) bool { return len(args[i]) > 2*ends }) {
+		return nil, nil
+	}
+	var chains []string
+	texts := map[string]map[int][]string{}
+	for _, i := range idx {
+		for _, v := range argVars[i] {
+			byArg, ok := texts[v.Chain]
+			if !ok {
+				byArg = map[int][]string{}
+				texts[v.Chain] = byArg
+				chains = append(chains, v.Chain)
+			}
+			byArg[i] = append(byArg[i], v.Text)
+		}
+	}
+	var out []rawText
+	for _, chain := range chains {
+		byArg := texts[chain]
+		if len(byArg) < 2 {
+			continue
+		}
+		depth := 0
+		if chain != "" {
+			depth = strings.Count(chain, ">") + 1
+		}
+		for k := 0; ; k++ {
+			var layer []string
+			var at []int
+			for _, i := range idx {
+				if ts := byArg[i]; k < len(ts) {
+					layer = append(layer, ts[k])
+					at = append(at, i)
+				}
+			}
+			if len(layer) < 2 {
+				break
+			}
+			if chain != "" && slices.ContainsFunc(allIndexes(len(at)), func(n int) bool {
+				a := args[at[n]]
+				return len(a) > 2*ends && len(layer[n])*sparseEnd < len(a)
+			}) {
+				j, _ := join(layer, allIndexes(len(layer)), ends)
+				out = append(out, rawText{text: j.text, args: at, chain: chain, depth: depth, soft: true})
+			}
+			se := make([]*symbolEnds, len(layer))
+			for n, t := range layer {
+				key := fmt.Sprintf("%d\x00%s\x00%d", at[n], chain, k)
+				if se[n] = cache[key]; se[n] == nil {
+					e, err := symbolEndsOf(t, ends, m)
+					if err != nil {
+						return nil, err
+					}
+					cache[key], se[n] = e, e
+				}
+			}
+			for pi := range projections {
+				if !slices.ContainsFunc(se, func(e *symbolEnds) bool { return e.sparse[pi] }) {
+					continue
+				}
+				var b strings.Builder
+				for _, e := range se {
+					b.WriteString(e.ends[pi])
+				}
+				if b.Len() >= minRun {
+					out = append(out, rawText{text: b.String(), args: at, chain: joinChain(chain, "projected"), depth: depth, soft: true})
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func allIndexes(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
+
+func joinChain(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + ">" + b
+}
+
+// keepAt reports whether the projection p keeps the byte at s[i]. For hex, the 0 of a 0x prefix is
+// dropped as decodeProjected drops it.
+func (p *projection) keepAt(s string, i int) bool {
+	c := s[i]
+	if p.name == "hex" && c == '0' && i+1 < len(s) && (s[i+1] == 'x' || s[i+1] == 'X') {
+		return false
+	}
+	return p.keep[c]
+}
+
+// sparseEnd: a raw end of ends bytes that holds fewer than ends/sparseEnd symbols of an alphabet is
+// sparse in it. A denser end holds enough symbols in the raw join: at 4 bytes a symbol, 128 base64
+// symbols (96 decoded bytes) on each side of a boundary, against a match window of 24 characters.
+const sparseEnd = 4
+
+// symbolEnds is what layerJoins needs of one text, for each projection alphabet (in the order of
+// projections): the projection, cut to its first and last ends symbols when it holds more than
+// 2*ends, and whether the text is longer than 2*ends with a raw end that is sparse in the alphabet.
+type symbolEnds struct {
+	ends   []string
+	sparse []bool
+}
+
+// symbolEndsOf works out the symbolEnds of s. It reads only as far into s as it needs. A scan is
+// charged a quarter of the bytes it reads, as decodeAll charges a pass of one of its decoders.
+func symbolEndsOf(s string, ends int, m *meter) (*symbolEnds, error) {
+	e := &symbolEnds{ends: make([]string, len(projections)), sparse: make([]bool, len(projections))}
+	scanned := 0
+	for pi, p := range projections {
+		head := make([]byte, 0, ends)
+		i := 0
+		for ; i < len(s) && len(head) < ends; i++ {
+			if p.keepAt(s, i) {
+				head = append(head, s[i])
+			}
+		}
+		tail := make([]byte, 0, ends)
+		j := len(s) - 1
+		for ; j >= i && len(tail) < ends; j-- {
+			if p.keepAt(s, j) {
+				tail = append(tail, s[j])
+			}
+		}
+		slices.Reverse(tail)
+		e.ends[pi] = string(head) + string(tail)
+		scanned += i + len(s) - 1 - j
+		if len(s) > 2*ends {
+			// i and j stop where the projection holds ends symbols: past ends*sparseEnd bytes, the
+			// raw end of ends bytes holds fewer than ends/sparseEnd of them.
+			e.sparse[pi] = countKept(p, s, 0, ends) < ends/sparseEnd || countKept(p, s, len(s)-ends, len(s)) < ends/sparseEnd
+			scanned += 2 * ends
+		}
+	}
+	if err := m.add((scanned + 3) / 4); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+func countKept(p *projection, s string, from, to int) int {
+	n := 0
+	for i := from; i < to; i++ {
+		if p.keepAt(s, i) {
+			n++
+		}
+	}
+	return n
 }
 
 type keyedCandidate struct {
@@ -279,9 +493,14 @@ var canonPool = sync.Pool{New: func() any { return new(Canonical) }}
 
 func decodeRaws(raws []rawText, lim Limits, fp *Fingerprinter, m *meter) ([]decoded, error) {
 	one := func(r rawText) (decoded, error) {
-		vs, err := decodeAll(r.text, lim, m)
+		vs, err := decodeFrom(r.text, r.depth, r.soft, lim, m)
 		if err != nil {
 			return decoded{}, err
+		}
+		if r.chain != "" {
+			for i := range vs {
+				vs[i].Chain = joinChain(r.chain, vs[i].Chain)
+			}
 		}
 		out := decoded{vars: vs}
 		// one buffer for the variants of every text; a match recomputes its own canonical form

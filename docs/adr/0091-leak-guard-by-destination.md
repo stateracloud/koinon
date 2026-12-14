@@ -8,7 +8,7 @@ relates: ["0042", "0051", "0057", "0062", "0080", "0096"]
 ---
 # 0091. Leak guard by destination: sink classes, session legs and a byte cap
 
-- Status: Accepted (decisions by procoduck, 2026-11-03); amended by [0092](0092-leak-guard-judge-model.md) (2026-11-03: the both-legs `external-high` approval becomes rules, a judge model, then a person); amended 2026-12-13 (#1779: with both legs, `external-low` is bounded by destination and by count; [below](0091-leak-guard-by-destination.md#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count)); amended 2026-12-14 (#1894: the fetch hosts that a person declares for an agent join the trusted set of its sessions; [below](0091-leak-guard-by-destination.md#amendment-2026-12-14-1894-fetch-hosts-that-a-person-declares-for-an-agent))
+- Status: Accepted (decisions by procoduck, 2026-11-03); amended by [0092](0092-leak-guard-judge-model.md) (2026-11-03: the both-legs `external-high` approval becomes rules, a judge model, then a person); amended 2026-12-13 (#1779: with both legs, `external-low` is bounded by destination and by count; [below](0091-leak-guard-by-destination.md#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count)); amended 2026-12-14 (#1894: the fetch hosts that a person declares for an agent join the trusted set of its sessions; [below](0091-leak-guard-by-destination.md#amendment-2026-12-14-1894-fetch-hosts-that-a-person-declares-for-an-agent)); amended 2026-12-14 (#369: join ends are measured in decoded symbols at every decoding layer; [below](0091-leak-guard-by-destination.md#amendment-2026-12-14-369-join-ends-in-decoded-symbols-at-every-layer))
 - Date: 2026-11-03
 - Area: security-audit
 - Tags: leak-guard, egress, mcp, github
@@ -290,24 +290,14 @@ Their role changes:
 - A match becomes an ADR 0042 approval showing the matched text (ADR 0084 decision 7 stays), on an
   `external-low` call that would otherwise pass, and on an `external-high` call before both legs.
   On an `external-high` call that is already an approval, the match is marked on the card.
-- **Ends and separators (#286).** An argument longer than `2*JoinEndBytes` (default 512, so 1024
-  bytes) contributes its two ends to a join, and the ends are measured in **raw bytes**, before any
-  decoding. The projected decoders read through a separator of any length, so a sender can pad a
-  half past the ends and the join then holds too few encoded symbols to match. **Known limit:** a
-  secret split across two arguments and encoded as separator-padded base64, with each half longer
-  than the join ends, passes the text match. The same holds for three nested variants, where the
-  padding sits one decoding layer down: base64 of padded base64, `\u` escapes of padded base64 and
-  percent-encoding of padded base64. The same text in one argument is still caught, and the byte
-  cap and the session legs bound the damage (decision 8). The text match stays a secondary alarm
-  (this decision's first bullets), so the gap is accepted, not hidden.
-  - **No separator cap.** Bounding the separator a projected decoder accepts would let a padded
-    secret in a single argument pass, which is caught today. It would also need its own bound per
-    decoder and per nesting depth.
-  - **The general fix is a later option, not a promise:** measure the join ends in decoded symbols
-    at every decoding layer. It is gated on a benchmark of CPU, memory and the benign work caps
-    (`MaxWorkBytes`, 32 MiB) and tracked in #369. Until it lands, the doc.go promise of a separator
-    "of any length" holds for one argument, and for a split only while each raw end still holds a
-    whole match window.
+- **Ends and separators (#286, #369).** An argument longer than `2*JoinEndBytes` (default 512, so
+  1024 bytes) contributes its two ends to the join of the arguments as sent, measured in raw bytes.
+  _(Changed 2026-12-14, #369: the ends are also measured in decoded symbols at every decoding
+  layer; see the [amendment of 2026-12-14](#amendment-2026-12-14-369-join-ends-in-decoded-symbols-at-every-layer).
+  A split in separator-padded base64, and in base64, `\u` escapes or percent-encoding of it, is
+  caught whatever the width of the separators.)_
+  - **No separator cap.** A projected decoder reads through a separator of any length, in one
+    argument and in a join.
   - Halves encoded in different chains (one percent-padded, one `\u`-padded) and arguments that are
     not adjacent in a join order are not paired; that cost class was removed with the any-pair joins.
 - **failClosed stays**, with the work budget and the 5 s backstop. A check that cannot finish
@@ -907,3 +897,50 @@ the request inspection of its MITM hooks
 - This adds two columns: `agent_versions.fetch_hosts` (generated) and
   `org_settings.forbid_agent_fetch_hosts` (migration `00142`).
 
+
+## Amendment (2026-12-14, #369): join ends in decoded symbols at every layer
+
+Scope set by procoduck on #1065 (2026-11-30), which absorbed #369. This amendment changes the
+"Ends and separators" bullet of decision 6.
+
+### Decision
+
+1. **Layer joins.** When an argument of a join order is longer than `2*JoinEndBytes`, the guard adds
+   joins of that order at each decoding layer. A layer is the arguments as sent, or the k-th decoding
+   of one chain of decoders of each argument (the k-th reading makes the k-th join).
+2. **Ends in symbols.** For each projection alphabet (base64, base64 URL-safe, base32, hex), the
+   guard joins the projections of the texts of a layer. Each projection is cut to `JoinEndBytes`
+   symbols at each end. The guard does this when a long text of the layer has a raw end of
+   `JoinEndBytes` bytes with fewer than `JoinEndBytes/4` symbols of the alphabet. A denser end holds
+   enough symbols in the raw join: 128 base64 symbols are 96 decoded bytes on each side of a
+   boundary, against a match window of 24 characters.
+3. **Ends of a layer.** For each chain, the guard also joins the texts of a layer with raw ends of
+   that layer, when an argument was cut and its text in the layer is less than a quarter of its
+   length.
+4. **Budgets.** A layer join is decoded from the depth that its chain used. It does not fail the
+   call at `MaxDepth` or `MaxVariants`: the arguments and the joins of the arguments as sent keep that
+   rule. The work budget (`MaxWorkBytes`) and the clock apply to it, and a call over them fails
+   closed.
+
+### Measurements
+
+On one core of a development machine (`go test -bench`, 20 runs, 5 counts):
+
+| Shape | Before | After |
+|---|---|---|
+| A benign call of 3 arguments (`BenchmarkTaintCheck`) | 0.94 to 0.97 ms | 0.95 to 1.08 ms |
+| 128 arguments of 3 KiB, base64 of UTF-16 of Russian, 3 key orders (`BenchmarkTaintCheckHeavy`) | 519 to 540 ms | 581 to 598 ms |
+
+The work caps of the benign specs (`internal/leakguard/evasion_test.go`) were measured again. The
+largest is 24.1 million bytes (128 arguments of 3 KiB, base64 of UTF-16 of Russian, through the three
+key orders), against a budget of 33.5 million (32 MiB). The table spec "a split padded past the join
+ends" (`internal/leakguard/taint_test.go`) covers the four shapes of #286 (padded base64, and base64,
+`\u` escapes and percent-encoding of it), a stream cut in two and halves encoded alone, three
+separator widths and two join orders.
+
+### Consequences
+
+- A split in separator-padded base64, at any of the promised nesting levels, is caught whatever the
+  width of the separators.
+- A call with long arguments costs more work: up to 52% more for UTF-8 Russian in base64 through the
+  three key orders, and about 11% more time for the heaviest shape.
