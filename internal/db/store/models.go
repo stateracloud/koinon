@@ -2853,6 +2853,7 @@ type PassportSigningKey struct {
 	RetiredAt  pgtype.Timestamptz
 	RevokedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	Purpose    string
 }
 
 type PlatformAdmin struct {

@@ -86,6 +86,18 @@ var _ = Describe("the passport profile", func() {
 		Expect(hdr).To(MatchJSON(`{"alg":"ES256","typ":"koinon-passport+jwt","kid":"` + s.KeyID() + `"}`))
 	})
 
+	It("signs a client assertion with its own typ, which the passport parser refuses (ADR 0096, #1806)", func() {
+		a, err := jws.NewClientAssertionSigner(k)
+		Expect(err).NotTo(HaveOccurred())
+		tok, err := a.Sign(pay)
+		Expect(err).NotTo(HaveOccurred())
+		hdr, _ := base64.RawURLEncoding.DecodeString(strings.Split(tok, ".")[0])
+		Expect(hdr).To(MatchJSON(`{"alg":"ES256","typ":"client-authentication+jwt","kid":"` + a.KeyID() + `"}`))
+		_, err = jws.ParsePassport(tok)
+		Expect(err).To(MatchError(jws.ErrType))
+		Expect(credkind.IsPassport(tok)).To(BeFalse())
+	})
+
 	It("uses the typ that the scrub by shape finds", func() {
 		Expect(jws.TypePassport).To(Equal(credkind.PassportType))
 		tok, _ := s.Sign(pay)

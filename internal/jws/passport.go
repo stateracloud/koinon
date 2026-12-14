@@ -30,6 +30,9 @@ const (
 	AlgES256 = "ES256"
 	// TypePassport is the typ header of every passport. A parser requires it exactly.
 	TypePassport = "koinon-passport+jwt"
+	// TypeClientAssertion is the typ header of a client assertion of private_key_jwt (RFC 7523, and the update of
+	// its audience rules): the client-assertion profile signs with it, and the passport parser refuses it.
+	TypeClientAssertion = "client-authentication+jwt"
 	// MaxPassportLen is the longest passport that a parser reads, and that a signer makes (8 KiB).
 	MaxPassportLen = 8 << 10
 )
@@ -187,6 +190,16 @@ type PassportSigner struct {
 // NewPassportSigner returns a PassportSigner for key. The kid of its passports is the RFC 7638 thumbprint
 // of the public key. It fails for a key that is not on P-256.
 func NewPassportSigner(key *ecdsa.PrivateKey) (*PassportSigner, error) {
+	return newSigner(key, TypePassport)
+}
+
+// NewClientAssertionSigner returns a signer of client assertions (ADR 0096, amendment of 2026-12-14 for #1806): the
+// same ES256 form on a P-256 key, with the typ TypeClientAssertion. A passport parser refuses what it signs.
+func NewClientAssertionSigner(key *ecdsa.PrivateKey) (*PassportSigner, error) {
+	return newSigner(key, TypeClientAssertion)
+}
+
+func newSigner(key *ecdsa.PrivateKey, typ string) (*PassportSigner, error) {
 	if key == nil {
 		return nil, ErrKey
 	}
@@ -198,7 +211,7 @@ func NewPassportSigner(key *ecdsa.PrivateKey) (*PassportSigner, error) {
 		Alg string `json:"alg"`
 		Typ string `json:"typ"`
 		Kid string `json:"kid"`
-	}{AlgES256, TypePassport, jwk.Kid})
+	}{AlgES256, typ, jwk.Kid})
 	if err != nil {
 		return nil, fmt.Errorf("jws: %w", err)
 	}

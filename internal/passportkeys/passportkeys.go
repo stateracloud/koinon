@@ -32,6 +32,18 @@ const (
 	Revoked  = "revoked"
 )
 
+// Purpose is what the keys of a row sign (ADR 0096, amendment of 2026-12-14 for #1806). Each purpose has its own
+// current and next key; a key never changes its purpose.
+type Purpose string
+
+const (
+	// PurposePassport keys sign passports (ADR 0073). The JWK set at /.well-known/jwks.json holds only them.
+	PurposePassport Purpose = "passport"
+	// PurposeClientAssertion keys sign the client assertions of private_key_jwt (RFC 7523). They are published
+	// only for the OAuth clients that use them.
+	PurposeClientAssertion Purpose = "client_assertion"
+)
+
 // envelopeColumn is the declaration of the private key envelope.
 var envelopeColumn = sealed.Column{Table: KeysTable, Column: EnvelopeColumn, Key: KidColumn, GatewayOnly: true, Install: true}
 

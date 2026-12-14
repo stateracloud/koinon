@@ -184,9 +184,9 @@ var gatewayGrants = []string{
 // argument types: only GatewayRole may execute it (ADR 0073 P1.3).
 const PassportKeyStoreFunction = `passport_signing_key_store(text, jsonb, jsonb, text)`
 
-// PassportKeyRotateFunction is the rotate function of the passport signing keys (migration 00140), with its
-// argument types: only GatewayRole may execute it (ADR 0073 P1.3, P1.7).
-const PassportKeyRotateFunction = `passport_signing_key_rotate(text, jsonb, jsonb, text)`
+// PassportKeyRotateFunction is the rotate function of the signing keys of one purpose (ADR 0096, amendment for
+// #1806), with its argument types: only GatewayRole may execute it (ADR 0073 P1.3, P1.7).
+const PassportKeyRotateFunction = `passport_signing_key_rotate(text, text, jsonb, jsonb, text)`
 
 // GatewayKeyAdminRole is the NOLOGIN group role of the gateway key-admin Job's login (ADR 0097 12.3,
 // 12.4). It is the only role that may INSERT a public key or move its state. It has no read of the
@@ -350,6 +350,7 @@ func grantAppMCPSignIns(ctx context.Context, db Execer) error {
 // (P3.5, P3.6).
 var AppPassportKeyColumns = []string{
 	"kid", "alg", "public_jwk", "state", "created_at", "current_at", "previous_at", "retired_at", "revoked_at", "updated_at",
+	"purpose",
 }
 
 var appPassportKeyGrants = []appColumnGrant{

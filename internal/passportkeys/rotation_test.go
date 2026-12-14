@@ -399,7 +399,7 @@ type offerFailing struct {
 }
 
 func (f *offerFailing) QueryRow(ctx context.Context, q string, args ...any) pgx.Row {
-	if f.fail.Load() && strings.Contains(q, "passport_signing_key_rotate(") && len(args) > 0 && args[0] != nil {
+	if f.fail.Load() && strings.Contains(q, "passport_signing_key_rotate(") && len(args) > 1 && args[1] != nil {
 		return errRow{}
 	}
 	return f.DBTX.QueryRow(ctx, q, args...)
