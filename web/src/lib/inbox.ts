@@ -56,14 +56,17 @@ export type AgentHealthItem = Common & {
 }
 
 /**
- * An MCP server whose sign-in cannot be used while runs wait for it (ADR 0096 A3.1): an admin signs in again on the
- * server's page, and the runs resume. Derived from the waits of ListSignIns, so it goes away when no run waits.
+ * An MCP server whose sign-in cannot be used while runs or held triggers wait for it (ADR 0096 A3.1, A3.2): an admin
+ * signs in again on the server's page, the runs resume and the holds end. Derived from the waits of ListSignIns, so it
+ * goes away when nothing waits.
  */
 export type SignInItem = Common & {
   kind: 'sign-in-required'
   serverId: string
   serverName: string
   waitingRuns: number
+  /** The triggers held until the sign-in, with the due times each skipped. */
+  heldTriggers: readonly { agentId: string; agentName: string; triggerId: string; skipped: number }[]
 }
 
 export type InboxItem = ApprovalItem | QuestionItem | TaskInputItem | AgentHealthItem | SignInItem
@@ -160,7 +163,7 @@ export function buildInbox({
       })
     }
     for (const w of signInWaits) {
-      if (w.runs <= 0) continue
+      if (w.runs <= 0 && w.heldTriggers.length === 0) continue
       items.push({
         kind: 'sign-in-required',
         key: `sign-in-required:${w.serverId}`,
@@ -171,6 +174,7 @@ export function buildInbox({
         serverId: w.serverId,
         serverName: serverNames.get(w.serverId) ?? 'an MCP server',
         waitingRuns: w.runs,
+        heldTriggers: w.heldTriggers.map((h) => ({ agentId: h.agentId, agentName: h.agentName, triggerId: h.triggerId, skipped: h.skipped })),
       })
     }
   }

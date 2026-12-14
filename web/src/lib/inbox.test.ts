@@ -129,6 +129,23 @@ describe('sign-in items (ADR 0096 A3.1)', () => {
     ])
   })
 
+  it('names the triggers held until the sign-in, also when no run waits (A3.2)', () => {
+    const held = create(SignInWaitSchema, {
+      serverId: 'srv-1',
+      runs: 0,
+      since: timestampFromMs(500),
+      heldTriggers: [{ agentId: 'a-1', agentName: 'Ops', triggerId: 'daily-check', skipped: 3 }],
+    })
+    const items = buildInbox({ tasks: [], approvals: [], signInWaits: [held], serverNames, isAdmin: true, agentNames: names, userId: 'u-1' })
+    expect(items).toEqual([
+      expect.objectContaining({
+        kind: 'sign-in-required',
+        waitingRuns: 0,
+        heldTriggers: [{ agentId: 'a-1', agentName: 'Ops', triggerId: 'daily-check', skipped: 3 }],
+      }),
+    ])
+  })
+
   it('shows nothing to a member, nor for a server whose runs do not wait', () => {
     expect(buildInbox({ tasks: [], approvals: [], signInWaits: [dead], serverNames, isAdmin: false, agentNames: names, userId: 'u-1' })).toEqual([])
     const quiet = create(SignInWaitSchema, { serverId: 'srv-2', runs: 0 })

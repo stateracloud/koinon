@@ -11,11 +11,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
-import { AgentService, AgentStatus, type Agent } from '@/gen/koinon/agent/v1alpha1/agent_pb'
+import { AgentService, AgentStatus, type Agent, type TriggerHold } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { QuestionService, type AskableMember } from '@/gen/koinon/question/v1alpha1/question_pb'
 import { NotifyTargetKind, NotifyTargetSchema, TriggerSchema, TriggerType, type Trigger } from '@/gen/koinon/template/v1alpha1/template_pb'
-import { describeError } from '@/lib/api-error'
+import { describeError, errorResource } from '@/lib/api-error'
 import { triggerProblem } from '@/lib/triggers'
 
 /** triggerTypeLabel names the trigger types that can be set in v0.1. */
@@ -79,6 +79,13 @@ export function AgentTriggers({ agent, canEdit }: { agent: Agent; canEdit: boole
       await queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema: AgentService, cardinality: undefined }) })
     },
   })
+  // The triggers held until a sign-in to an MCP server (ADR 0096 A3.2): their due times start no tasks.
+  const holds = useQuery(AgentService.method.listAgentTriggerHolds, { orgId: agent.orgId, agentId: agent.id }, { enabled: canEdit })
+  const holdOf = (id: string) => holds.data?.holds.find((h) => h.triggerId === id)
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema: AgentService, cardinality: undefined }) })
+  const release = useMutation(AgentService.method.releaseAgentTriggerHold, { onSuccess: invalidate })
+  // Run now on a held trigger whose sign-in still cannot be used is refused with the server to sign in to (A3.6).
+  const signInFirst = run.error && describeError(run.error).reason === 'AUTHORIZATION_REQUIRED' ? errorResource(run.error) : undefined
   // Run now fires the active version's schedule triggers; a proposed trigger does nothing yet.
   const runnable = (t: Trigger) =>
     canEdit && agent.status === AgentStatus.ACTIVE && t.type === TriggerType.SCHEDULE && agent.approvedTriggers.some((a) => a.id === t.id && a.type === TriggerType.SCHEDULE)
@@ -96,7 +103,21 @@ export function AgentTriggers({ agent, canEdit }: { agent: Agent; canEdit: boole
       </div>
       {run.error && (
         <Alert variant="destructive" role="alert">
-          <AlertDescription>Could not run the trigger: {describeError(run.error).message}</AlertDescription>
+          {signInFirst ? (
+            <AlertDescription>
+              Could not run the trigger: it is held until a sign-in to the MCP server {signInFirst.name}, and that sign-in cannot be used.{' '}
+              <Link to="/mcp-servers/$serverId" params={{ serverId: signInFirst.id }} className="underline">
+                Sign in again
+              </Link>
+            </AlertDescription>
+          ) : (
+            <AlertDescription>Could not run the trigger: {describeError(run.error).message}</AlertDescription>
+          )}
+        </Alert>
+      )}
+      {release.error && (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>Could not release the hold: {describeError(release.error).message}</AlertDescription>
         </Alert>
       )}
       {pending && <p className="text-muted-foreground">These take effect when version {agent.latestVersion} is activated.</p>}
@@ -113,6 +134,7 @@ export function AgentTriggers({ agent, canEdit }: { agent: Agent; canEdit: boole
               </p>
               <p className="text-muted-foreground">{describe(t, members.data?.members)}</p>
               <p className="break-words whitespace-pre-wrap">{t.instruction}</p>
+              {!pending && <HoldNote agentOrg={agent.orgId} agentId={agent.id} triggerId={t.id} hold={holdOf(t.id)} release={release} />}
               {runnable(t) && (
                 <div className="mt-2">
                   <Button
@@ -142,6 +164,49 @@ export function AgentTriggers({ agent, canEdit }: { agent: Agent; canEdit: boole
         </ul>
       )}
     </section>
+  )
+}
+
+/**
+ * HoldNote says that a trigger is held until a sign-in to an MCP server, and what it skipped. An admin can release the
+ * hold by hand: the next due time fires, and its run checks the sign-in again (ADR 0096 A3.3).
+ */
+function HoldNote({
+  agentOrg,
+  agentId,
+  triggerId,
+  hold,
+  release,
+}: {
+  agentOrg: string
+  agentId: string
+  triggerId: string
+  hold: TriggerHold | undefined
+  release: { mutate: (req: { orgId: string; agentId: string; triggerId: string }) => void; isPending: boolean }
+}) {
+  if (!hold) return null
+  const skipped = hold.skipped === 1 ? '1 due time skipped' : `${hold.skipped} due times skipped`
+  return (
+    <div role="status" className="mt-2 grid gap-1 rounded-md border border-warning p-2">
+      <p>
+        Held until a sign-in to{' '}
+        <Link to="/mcp-servers/$serverId" params={{ serverId: hold.mcpServerId }} className="underline">
+          {hold.mcpServerName}
+        </Link>
+        : {skipped}. A sign-in ends the hold; skipped due times do not run.
+      </p>
+      <div>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Release hold: ${triggerId}`}
+          disabled={release.isPending}
+          onClick={() => release.mutate({ orgId: agentOrg, agentId, triggerId })}
+        >
+          Release hold
+        </Button>
+      </div>
+    </div>
   )
 }
 
