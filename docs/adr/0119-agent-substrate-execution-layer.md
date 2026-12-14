@@ -200,7 +200,7 @@ The text of an older ADR is not rewritten: it stays as the record of its time.
 | 0006, 0040, 0097 | Amended: actor token identity; forge and registry L7 routes join the gateway (D1, D11) |
 | 0009 | Amended: `keep_warm` maps to resumed actors and pool sizing |
 | 0015, 0016 | Amended: flavor images carry the guest server and launcher, not OpenShell base images |
-| 0029 | Amended: idempotency records live only in the gateway |
+| 0029 | Amended: idempotency records belong in the gateway (not built; see the amendment of 2026-12-14) |
 | 0032, 0051, 0112 | Amended: home is a Substrate durable volume; Koinon tar checkpoints with digest; upload over `FileSystemService`; snapshots per D5 |
 | 0080, 0113 | Amended: egress hosts and registry rules are gateway routes |
 | 0083 | Amended: resources map to actor template and worker pool sizes |
@@ -369,3 +369,21 @@ change of the model. The phase plan and the `amends` list above are not changed.
 
 Phase 5 removes the OpenShell driver and everything that only served it. Substrate is the only driver. See the amendment
 of 2026-11-30 in [0120](0120-execution-hardening-defaults.md) for the list. The phase plan above is history.
+
+## Amendment (2026-12-14, issue #1842): external writes are deduplicated only on the approval path
+
+The clause "Repeating turns must be safe" of [0029](0029-run-level-resume.md) said that every external write passes
+the gateway with a per-run idempotency key. It also said that the records live only there. The gateway has no such
+record today. This is the rule that holds now:
+
+- A resumed run may repeat the turns after the last saved turn ([0029](0029-run-level-resume.md)).
+- An approved (ask-tier) call runs once per approval. koinon-api claims the approval row before it runs the call
+  (`internal/approvals`). The approval ID goes to the gateway (`internal/mcpservers/call.go`). The gateway does not
+  send it to the server ([0073](0073-agent-passport.md) decision 13).
+- The gateway keeps no per-run idempotency record, on the MCP path (`internal/mcpgateway`) or on the egress path
+  (`internal/gateway/egress`).
+- So a write tool that is not ask-tier can run again when a run resumes. An example is a tool under the Trusted preset
+  ([0049](0049-v01-scope-decisions.md)). An egress write can run again too.
+- The maintainer accepts this repeat risk for v0.1.
+- The target rule stays: the gateway holds the per-run records, and only the gateway. They are built in
+  [#1899](https://github.com/stateracloud/koinon/issues/1899).

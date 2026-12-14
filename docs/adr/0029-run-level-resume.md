@@ -41,7 +41,7 @@ scope for its beta. The home volume is therefore the only state that survives
 
 ## Decision
 
-_(Changed by [0119](0119-agent-substrate-execution-layer.md): idempotency records live only in the gateway; phase 2.)_
+_(Changed by [0119](0119-agent-substrate-execution-layer.md): the per-run idempotency records of "Repeating turns must be safe" are not built yet. Only approved calls run once, and the repeat risk is accepted for v0.1. See the amendment of 2026-12-14 in 0119 and [#1899](https://github.com/stateracloud/koinon/issues/1899).)_
 
 - **Resume from the last saved session turn.** When a run continues after a park, a suspend or a
   crash, `agentd` reconnects to the harness and continues from the last turn the harness saved:
@@ -83,6 +83,7 @@ _(Changed by [0119](0119-agent-substrate-execution-layer.md): idempotency record
     last turn index, stored with the run in Postgres and mirrored on the home volume _(inferred)_.
   - The MCP gateway and the supervisor path record idempotency keys per run: `run_id` plus a call
     hash, or a key from the tool.
+    _(Changed by [0119](0119-agent-substrate-execution-layer.md): not built; see [#1899](https://github.com/stateracloud/koinon/issues/1899).)_
   - Flavor contract test: kill the harness mid-run, resume, assert that no duplicate external write
     happens and that the session continues.
 
