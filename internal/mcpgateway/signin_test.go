@@ -56,6 +56,8 @@ type signInAS struct {
 	// onRefresh runs when a refresh request comes in, before the answer; rotate false keeps the refresh token.
 	onRefresh func()
 	keep      bool
+	// noExpiry leaves expires_in out of the refresh answer (RFC 6749 section 5.1 only recommends it).
+	noExpiry bool
 }
 
 func newSignInAS() *signInAS {
@@ -123,6 +125,9 @@ func (a *signInAS) token(w http.ResponseWriter, r *http.Request) {
 	access := fmt.Sprintf("koinon_test_access-%02d-not-a-real-token", a.n)
 	a.valid[access] = true
 	answer := map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 3600}
+	if a.noExpiry {
+		delete(answer, "expires_in")
+	}
 	if !a.keep {
 		delete(a.refresh, old)
 		next := fmt.Sprintf("koinon_test_refresh-%02d-not-a-real-token", a.n)
@@ -485,6 +490,21 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		Expect((<-waiting).IsError).To(BeFalse())
 		Expect(as.refreshCount()).To(Equal(1), "the waiting copy does not refresh again")
 		Expect(files.auths()).NotTo(ContainElement("Bearer " + old))
+	})
+
+	It("stores no expiry when the refresh answer has no expires_in, and does not refresh that token again before a 401", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), -time.Second)
+		as.mu.Lock()
+		as.noExpiry = true
+		as.mu.Unlock()
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		for range 3 {
+			Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		}
+		Expect(as.refreshCount()).To(Equal(1), "a token with no known expiry is not due")
+		var expires pgtype.Timestamptz
+		Expect(owner.QueryRow(ctx, `SELECT expires_at FROM mcp_sign_ins WHERE org_id = $1`, org).Scan(&expires)).To(Succeed())
+		Expect(expires.Valid).To(BeFalse(), "the expiry of the old token is not kept for the new one")
 	})
 
 	It("serves the current token while another copy holds the lease, as long as that token is valid", func(ctx SpecContext) {

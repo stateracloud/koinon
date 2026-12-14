@@ -1361,7 +1361,9 @@ point here. It changes no other decision above. An OAuth MCP server is still ref
    opened, so a copy never sends the refresh token of a newer sign-in.
 4. **The refresh request** goes through the client of `mcpsignin.NewHTTPClient` (the URL policy, no proxy, no
    redirect), to the token endpoint of the checked metadata of the stored issuer, with `resource` (RFC 8707). A new
-   refresh token replaces the stored one; an answer without one keeps it. Only a `Bearer` answer is taken. No error
+   refresh token replaces the stored one; an answer without one keeps it. An answer without `expires_in` stores no
+   expiry: the expiry of the old token is not kept, and the new token is renewed on a 401 (item 7), as golang/oauth2
+   and Spring Security treat a token with no expiry. Only a `Bearer` answer is taken. No error
    or log line quotes the answer.
 5. **What ends a sign-in.** `invalid_grant`, a changed server URL, a changed client, and an expired access token
    with no refresh token set the sign-in `needs_sign_in`, with a fixed last error. The tokens stay in the row until a
