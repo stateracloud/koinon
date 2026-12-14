@@ -582,7 +582,7 @@ sysctl -w user.max_user_namespaces=11255
 echo 'user.max_user_namespaces = 11255' > /etc/sysctl.d/99-gvisor.conf
 ```
 
-The value 11255 is the one that a Talos cluster confirmed (Kubernetes 1.37.1: with 0, every first resume failed;
+The value 11255 is the one that a test on a real cluster confirmed (Kubernetes 1.37.1: with 0, every first resume failed;
 with 11255 on the workers and no other change, an agent started, suspended and resumed with its state). Any
 value above 0 lets the sentry start.
 
@@ -901,7 +901,7 @@ that `internal/version` takes its version and commit from `-ldflags -X`, and tha
 
 ### Unverified
 
-On a Talos install whose issuer is an IPv6 address pods cannot reach, the issuer probe failed with the message
+On an install whose issuer is an IPv6 address pods cannot reach, the issuer probe failed with the message
 above and the installer installed nothing. Everything after that check is not verified on a cluster; the names
 above come from the source:
 

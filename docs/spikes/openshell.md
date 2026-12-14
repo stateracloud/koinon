@@ -34,8 +34,8 @@ approval for risky actions.** Each step below has pass/fail criteria. A result i
 - A criterion that fails and passes on re-run after a platform fix is recorded as **pass after
   platform fix**, keeps its fail history, and the fix becomes a Koinon install requirement.
 - Claude asks procoduck before any cluster-level change not listed here, including temporary ones.
-- The spike starts once procoduck reports that the spike registry and **OpenBao** are
-  installed (both running since 2026-10-21) and gives the go-ahead. Nothing cluster-wide changes
+- The spike starts once procoduck reports that a container registry and **OpenBao** are
+  installed and gives the go-ahead. Nothing cluster-wide changes
   beyond the CRDs and namespaces listed below.
 - No paid model calls. Models come from a local Ollama.
 - Throwaway spike code lives in `hack/spike/`; nothing there is product code.
@@ -44,15 +44,15 @@ approval for risky actions.** Each step below has pass/fail criteria. A result i
 
 | Item | Value |
 | --- | --- |
-| Cluster | a Talos+Kata cluster with 2 workers, the spike cluster context |
+| Cluster | a Talos+Kata cluster with 2 workers |
 | Runtime classes | `kata` (Cloud Hypervisor, default), `kata-qemu` (fallback if nested virtualization misbehaves) |
 | CNI | Cilium (Koinon must not depend on it; only standard NetworkPolicy is used) |
 | Storage | the default storage class |
 | Platform | Managed by a maintainer's GitOps setup; the spike does not modify it |
-| Registry | A registry at `registry.example.invalid` |
+| Registry | A container registry reachable from the cluster (a placeholder here) |
 | Secret store | OpenBao (raft); OpenShell `vault` credential driver |
-| Models | Ollama at `http://ollama.example.invalid:11434`, model `qwen3.5:4b`, OpenAI-compatible `/v1` |
-| Git target | The platform's Gitea (in-cluster, also at `git.example.invalid`). The spike works only inside a Gitea org `koinon-spike` |
+| Models | a local Ollama (address not recorded here), model `qwen3.5:4b`, OpenAI-compatible `/v1` |
+| Git target | The platform's Gitea (in-cluster). The spike works only inside a Gitea org `koinon-spike` |
 
 ### Components installed by the spike
 
@@ -85,8 +85,8 @@ org and the spike's OpenBao paths.
 
 ### Gitea setup
 
-- An admin token (procoduck's) is read from the a local keychain entry by the setup and
-  teardown scripts on the Mac; it never enters a sandbox or the approval stub. (A copy in secret
+- An admin token (procoduck's) is read from a local secret store of the machine that runs the setup and
+  teardown scripts; it never enters a sandbox or the approval stub. (A copy in secret
   `koinon-spike/gitea-token` was created early on and is unused.)
 - Setup creates org `koinon-spike`, repo `koinon-spike/hello` with a protected `main`, and a
   non-admin user `koinon-spike-bot` with write access to that repo only.
@@ -112,11 +112,11 @@ Created by procoduck on 2026-10-21; the spike changes nothing else in OpenBao.
   platform's secret store. A dedicated policy (create, read, update on
   `<mount>/data/openshell/provider-credentials/*`, delete on the matching metadata path) is
   bound through a dedicated Kubernetes auth role to service account `openshell/openshell`.
-  The driver requires HTTPS, so it uses `https://secrets.example.invalid`. (Revised during
+  The driver requires HTTPS, so it uses an HTTPS address. (Revised during
   step 1; see `hack/spike/results/1-install.md`.)
 - A dedicated admin policy (create, read, update, delete on that path only) backs an orphan token
-  with a 7-day TTL in a local keychain entry. Setup, rotation (2.7) and teardown
-  scripts on the Mac use it; it never enters the cluster.
+  with a 7-day TTL in a local secret store. Setup, rotation (2.7) and teardown
+  scripts use it; it never enters the cluster.
 - Teardown deletes `secret/koinon-spike/`; the dedicated mount, policies and role are
   procoduck's to remove.
 - The platform's secret store has no namespace conditions, so step 8 also checks that

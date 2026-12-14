@@ -98,3 +98,7 @@ says about the lab's scripts, `--argo`, `--gate` or `hack/lab/` describes the hi
 still reads two commit statuses, `e2e-lab` and `go-test-lab`, as evidence that an external run passed
 on a commit. _(Changed by [0105](0105-merge-queue-route.md): `e2e-lab` is information only and no longer counts toward a merge; the queue's `quickstart` is the only e2e proof. Changed by #682: `go-test-lab` is no longer read.)_ Private infrastructure detail was removed in the same change (maintainer decision
 2026-11-07). The domain lint that guarded this left the repository too.
+
+## Correction (2026-12-14, #1902): what "home lab" means
+
+In this record and in the ADRs, plans and release notes that follow it, "home lab" means the project's reference lab cluster: the maintainer's Talos+Kata cluster described in the Decision above. The decision text does not change.

@@ -172,7 +172,7 @@ head. Its verdict lives only in a session log; GitHub cannot see it or require i
    diff, never from a pull request):
    - Before it: every open pull request needs a `review` run on its head (a push, or "Re-run" of the
      review workflow), or the merge box shows `review` as "Expected" and blocks it.
-   - One `PUT repos/stateracloud/koinon/rulesets/26610739` that, in the same body, adds the context
+   - One `PUT repos/stateracloud/koinon/rulesets/<ruleset-id>` that, in the same body, adds the context
      `review` (the name stays `review`), pinned to the GitHub Actions app (`integration_id: 15368`), to
      `required_status_checks` and changes the `pull_request`
      rule's `required_reviewers` entry to the one pattern `.github/**` (same reviewer team, 1 approval).
@@ -245,7 +245,7 @@ conditions docs, GitHub's ruleset docs.
 
 ## Upstream verification
 
-- 2026-11-09, `gh api repos/stateracloud/koinon/rulesets/26610739`: the `pull_request` rule has
+- 2026-11-09, `gh api repos/stateracloud/koinon/rulesets/<ruleset-id>`: the `pull_request` rule has
   `required_approving_review_count: 0`, one `required_reviewers` entry (15 patterns, a team reviewer,
   1 approval), `dismiss_stale_reviews_on_push: true`; `merge_queue` is live (ALLGREEN, group size 1,
   60 minutes); `required_status_checks` has 14 contexts, none pinned.
@@ -324,3 +324,7 @@ requests are the owner's habit, not a check.
 - GitHub, available rules for rulesets: https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets
 - GitHub Enterprise Server, troubleshooting rules: https://docs.github.com/en/enterprise-server@3.19/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules
 - GitHub changelog, required workflows move to rulesets: https://github.blog/changelog/2023-08-02-github-actions-required-workflows-will-move-to-repository-rules/
+
+## Correction (2026-12-14, #1902): a ruleset ID removed
+
+The ID of the repository ruleset that this ADR named is replaced by a placeholder. It is a lab detail that a reader does not need. No decision changes.
