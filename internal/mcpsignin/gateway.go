@@ -350,11 +350,32 @@ func (g *Gateway) revoke(ctx context.Context, meta *oauthex.AuthServerMeta, cl g
 	revokeTokens(ctx, g.client, g.log, meta, cl, tok)
 }
 
-// revokeTokens is the RFC 7009 request of revoke, with the OAuth client of client and the log of log.
+// revokeTokens is the RFC 7009 request of revoke, with the OAuth client of client and the log of log. It is best
+// effort for tokens that were not stored: a failure is logged by class and nothing else happens.
 func revokeTokens(ctx context.Context, client *http.Client, log *slog.Logger, meta *oauthex.AuthServerMeta, cl gatewayClient, tok token) {
-	if meta.RevocationEndpoint == "" {
+	switch revokeAt(ctx, client, meta, cl, tok) {
+	case signinroute.RevokeNoEndpoint:
 		log.Warn("mcp sign-in: tokens that were not stored cannot be revoked: the authorization server has no revocation endpoint")
-		return
+	case signinroute.RevokeUnreachable:
+		log.Warn("mcp sign-in: the revocation of tokens that were not stored did not reach the authorization server")
+	case signinroute.RevokeErrorResponse:
+		log.Warn("mcp sign-in: the authorization server refused the revocation of tokens that were not stored")
+	}
+}
+
+// revokeAt sends an RFC 7009 request for the refresh token and then for the access token of tok (a revoked refresh
+// token can end the grant), with token_type_hint, and gives the result class of signinroute: RevokeConfirmed when
+// the AS answered 200 to each request, else the class of the first failure. It sends both requests also after a
+// failure: Koinon does not try again. No result quotes the answer.
+func revokeAt(ctx context.Context, client *http.Client, meta *oauthex.AuthServerMeta, cl gatewayClient, tok token) string {
+	if meta.RevocationEndpoint == "" {
+		return signinroute.RevokeNoEndpoint
+	}
+	result := signinroute.RevokeConfirmed
+	fail := func(class string) {
+		if result == signinroute.RevokeConfirmed {
+			result = class
+		}
 	}
 	for _, t := range []struct{ value, hint string }{{tok.refresh, "refresh_token"}, {tok.access, "access_token"}} {
 		if t.value == "" {
@@ -372,6 +393,7 @@ func revokeTokens(ctx context.Context, client *http.Client, log *slog.Logger, me
 		req, err := http.NewRequestWithContext(rctx, http.MethodPost, meta.RevocationEndpoint, strings.NewReader(form.Encode())) //nolint:gosec // G704: see above
 		if err != nil {
 			cancel()
+			fail(signinroute.RevokeUnreachable)
 			continue
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -379,17 +401,19 @@ func revokeTokens(ctx context.Context, client *http.Client, log *slog.Logger, me
 			req.SetBasicAuth(url.QueryEscape(cl.ClientID), url.QueryEscape(cl.secret))
 		}
 		resp, err := client.Do(req) //nolint:gosec // G704: see above
-		cancel()
 		if err != nil {
-			log.Warn("mcp sign-in: the revocation of a token that was not stored did not reach the authorization server")
+			cancel()
+			fail(signinroute.RevokeUnreachable)
 			continue
 		}
 		_, _ = io.CopyN(io.Discard, resp.Body, 1<<16)
 		_ = resp.Body.Close()
+		cancel()
 		if resp.StatusCode != http.StatusOK {
-			log.Warn("mcp sign-in: the authorization server refused the revocation of a token that was not stored", "status", resp.StatusCode)
+			fail(signinroute.RevokeErrorResponse)
 		}
 	}
+	return result
 }
 
 // Register gives the org's client at the issuer, and registers one by DCR when the org has none (RFC 7591, A6.3).

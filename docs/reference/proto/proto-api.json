@@ -13581,6 +13581,15 @@
               "deprecated": false
             },
             {
+              "name": "DismissRevocationWarning",
+              "description": "DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at\nthe provider by hand. NOT_FOUND when the org has no such warning.",
+              "requestType": "koinon.mcpserver.v1alpha1.DismissRevocationWarningRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "GetAgentServers",
               "description": "GetAgentServers returns the servers an agent may use.",
               "requestType": "koinon.mcpserver.v1alpha1.GetAgentServersRequest",
@@ -13621,6 +13630,15 @@
               "description": "ReviewAllTools reviews the waiting tools of one server in one step (#1216, ADR 0125). It approves the\ntext of each tool in the request at the hash the admin saw, without changing its tier, as\nAcknowledgeToolReview does. A tool whose text changed since (another hash) or that the server no\nlonger lists fails the call with ABORTED (HTTP 409), and nothing changes. It also deletes the rows of\ntools that no admin ever reviewed and that the server no longer lists: they are not served, and they\ncount toward the limit of unreviewed tools. Audited as mcp_tool.review for each tool and\nmcp_server.unreviewed_tools_removed once.",
               "requestType": "koinon.mcpserver.v1alpha1.ReviewAllToolsRequest",
               "responseType": "koinon.mcpserver.v1alpha1.ReviewAllToolsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "RevokeSignIn",
+              "description": "RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its\ntokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the\nauthorization server did not confirm the revocation, the answer holds a warning that names the provider, and\nListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in.",
+              "requestType": "koinon.mcpserver.v1alpha1.RevokeSignInRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.RevokeSignInResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -14048,7 +14066,17 @@
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
           "description": "",
           "deprecated": false,
-          "fields": []
+          "fields": [
+            {
+              "name": "revocation_warning",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.RevocationWarning",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "revocation_warning is set when the server had a sign-in and its authorization server did not confirm the\nrevocation of its tokens (ADR 0096 A4.3). Koinon deleted its copy."
+            }
+          ]
         },
         {
           "name": "DiscoverOAuthClientRequest",
@@ -14121,6 +14149,41 @@
               "description": "reason says why for NEEDS_CLIENT, NO_CLIENT_AUTH and UNKNOWN; empty otherwise."
             }
           ]
+        },
+        {
+          "name": "DismissRevocationWarningRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.DismissRevocationWarningRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "warning_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "DismissRevocationWarningResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": []
         },
         {
           "name": "GetAgentServersRequest",
@@ -14272,6 +14335,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "revocation_warnings",
+              "number": 2,
+              "type": "koinon.mcpserver.v1alpha1.RevocationWarning",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "revocation_warnings are the failed revocations that no admin dismissed yet, newest first."
             }
           ]
         },
@@ -14533,6 +14605,132 @@
               "oneof": "",
               "deprecated": false,
               "description": "removed is how many absent rows that no admin reviewed the call deleted."
+            }
+          ]
+        },
+        {
+          "name": "RevocationWarning",
+          "fullName": "koinon.mcpserver.v1alpha1.RevocationWarning",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "RevocationWarning is a sign-in that Koinon deleted while its authorization server did not confirm the revocation\nof its tokens (ADR 0096 A4.3). It names no token.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_name",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "server_name is the name of the server when the sign-in was removed; the server can be deleted since."
+            },
+            {
+              "name": "issuer",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "issuer_host",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "reason",
+              "number": 6,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "reason is \"no_endpoint\", \"unreachable\", \"error_response\" or \"gateway_unavailable\"."
+            },
+            {
+              "name": "created_at",
+              "number": 7,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "text",
+              "number": 8,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "text is the warning for the operator: Koinon deleted its copy, and the operator revokes Koinon's access at the\nprovider by hand."
+            }
+          ]
+        },
+        {
+          "name": "RevokeSignInRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.RevokeSignInRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "sign_in_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "RevokeSignInResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.RevokeSignInResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "revocation_warning",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.RevocationWarning",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "revocation_warning is set when the authorization server did not confirm the revocation. Koinon deleted its\ncopy in every case."
             }
           ]
         },
@@ -15244,6 +15442,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access\ntoken ends."
+            },
+            {
+              "name": "signer_left",
+              "number": 11,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "signer_left is true when the person who signed in is no longer a member of the org. Agents still call the\nserver with that person's account until an admin revokes the sign-in."
             }
           ]
         },

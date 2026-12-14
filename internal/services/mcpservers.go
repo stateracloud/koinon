@@ -199,10 +199,26 @@ func (s *Server) DeleteServer(ctx context.Context, req *mcpserverv1alpha1.Delete
 	if err != nil {
 		return nil, err
 	}
+	res := &mcpserverv1alpha1.DeleteServerResponse{}
+	// A deleted server revokes its sign-in at the provider first (ADR 0096 A4.1): the delete of the server would
+	// remove the sign-in row with it, and its tokens with no revocation.
+	if s.signIns != nil {
+		// A refused delete must not cost the server its sign-in: check first.
+		if err := s.mcp.CheckDelete(ctx, c.org, req.GetServerId()); err != nil {
+			return nil, s.mcpError(err)
+		}
+		r, ok, err := s.signIns.RevokeServer(requestCtx(ctx), c.org, c.auditActor(), req.GetServerId())
+		if err != nil {
+			return nil, s.signInError(err)
+		}
+		if ok && r.Warning != nil {
+			res.RevocationWarning = revocationWarningProto(*r.Warning)
+		}
+	}
 	if err := s.mcp.Delete(requestCtx(ctx), c.org, c.auditActor(), req.GetServerId()); err != nil {
 		return nil, s.mcpError(err)
 	}
-	return &mcpserverv1alpha1.DeleteServerResponse{}, nil
+	return res, nil
 }
 
 // ListTools implements McpServerService. Admins and owners.

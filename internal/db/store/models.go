@@ -2591,6 +2591,17 @@ type McpSignInPendingAudit struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type McpSignInRevocationWarning struct {
+	OrgID       pgtype.UUID
+	ID          pgtype.UUID
+	McpServerID pgtype.UUID
+	ServerName  string
+	Issuer      string
+	Reason      string
+	RemovedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+}
+
 type McpTool struct {
 	OrgID                     pgtype.UUID
 	ServerID                  pgtype.UUID

@@ -78,6 +78,14 @@ service McpServerService {
   rpc ListSignIns(ListSignInsRequest) returns (ListSignInsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its
+  // tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the
+  // authorization server did not confirm the revocation, the answer holds a warning that names the provider, and
+  // ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in.
+  rpc RevokeSignIn(RevokeSignInRequest) returns (RevokeSignInResponse);
+  // DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at
+  // the provider by hand. NOT_FOUND when the org has no such warning.
+  rpc DismissRevocationWarning(DismissRevocationWarningRequest) returns (DismissRevocationWarningResponse);
 }
 
 enum Tier {
@@ -323,7 +331,11 @@ message DeleteServerRequest {
   string server_id = 2;
 }
 
-message DeleteServerResponse {}
+message DeleteServerResponse {
+  // revocation_warning is set when the server had a sign-in and its authorization server did not confirm the
+  // revocation of its tokens (ADR 0096 A4.3). Koinon deleted its copy.
+  RevocationWarning revocation_warning = 1;
+}
 
 message ListToolsRequest {
   string org_id = 1;
@@ -446,6 +458,43 @@ message ListSignInsRequest {
 
 message ListSignInsResponse {
   repeated SignIn sign_ins = 1;
+  // revocation_warnings are the failed revocations that no admin dismissed yet, newest first.
+  repeated RevocationWarning revocation_warnings = 2;
+}
+
+message RevokeSignInRequest {
+  string org_id = 1;
+  string sign_in_id = 2;
+}
+
+message RevokeSignInResponse {
+  // revocation_warning is set when the authorization server did not confirm the revocation. Koinon deleted its
+  // copy in every case.
+  RevocationWarning revocation_warning = 1;
+}
+
+message DismissRevocationWarningRequest {
+  string org_id = 1;
+  string warning_id = 2;
+}
+
+message DismissRevocationWarningResponse {}
+
+// RevocationWarning is a sign-in that Koinon deleted while its authorization server did not confirm the revocation
+// of its tokens (ADR 0096 A4.3). It names no token.
+message RevocationWarning {
+  string id = 1;
+  string server_id = 2;
+  // server_name is the name of the server when the sign-in was removed; the server can be deleted since.
+  string server_name = 3;
+  string issuer = 4;
+  string issuer_host = 5;
+  // reason is "no_endpoint", "unreachable", "error_response" or "gateway_unavailable".
+  string reason = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // text is the warning for the operator: Koinon deleted its copy, and the operator revokes Koinon's access at the
+  // provider by hand.
+  string text = 8;
 }
 
 // SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
@@ -466,4 +515,7 @@ message SignIn {
   // renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access
   // token ends.
   bool renewable = 10;
+  // signer_left is true when the person who signed in is no longer a member of the org. Agents still call the
+  // server with that person's account until an admin revokes the sign-in.
+  bool signer_left = 11;
 }

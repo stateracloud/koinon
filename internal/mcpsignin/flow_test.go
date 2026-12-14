@@ -31,6 +31,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/auth"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/migrations"
@@ -38,6 +39,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
@@ -75,6 +77,11 @@ type fakeAS struct {
 	onRegister     func()
 	noTokenType    bool
 	registerMethod string
+	// suffix is added to the tokens that the token endpoint gives, so a spec can tell two sign-ins apart.
+	// revokeStatus is the status of the revocation endpoint (0 is 200), and onRevoke runs on each revocation request.
+	suffix       string
+	revokeStatus int
+	onRevoke     func()
 }
 
 func newFakeAS() *fakeAS {
@@ -107,7 +114,14 @@ func newFakeAS() *fakeAS {
 		_ = r.ParseForm()
 		a.mu.Lock()
 		a.revoked = append(a.revoked, r.PostForm.Get("token"))
+		status, hook := a.revokeStatus, a.onRevoke
 		a.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+		}
 	}
 	return a
 }
@@ -127,7 +141,7 @@ func (a *fakeAS) token(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.tokens = append(a.tokens, r.PostForm)
 	a.tokenAuth = append(a.tokenAuth, r.Header.Get("Authorization"))
-	challenge, delay, hook, noType := a.challenge, a.tokenDelay, a.onToken, a.noTokenType
+	challenge, delay, hook, noType, suffix := a.challenge, a.tokenDelay, a.onToken, a.noTokenType, a.suffix
 	a.mu.Unlock()
 	if hook != nil {
 		hook()
@@ -135,6 +149,12 @@ func (a *fakeAS) token(w http.ResponseWriter, r *http.Request) {
 	time.Sleep(delay)
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 	w.Header().Set("Content-Type", "application/json")
+	if r.PostForm.Get("grant_type") == "refresh_token" && strings.HasPrefix(r.PostForm.Get("refresh_token"), refreshToken) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": accessToken + "-refreshed", "refresh_token": refreshToken + "-refreshed", "token_type": "Bearer", "expires_in": 3600,
+		})
+		return
+	}
 	if r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("code") != authCode ||
 		base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
 		w.WriteHeader(http.StatusBadRequest)
@@ -142,7 +162,7 @@ func (a *fakeAS) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer := map[string]any{
-		"access_token": accessToken, "refresh_token": refreshToken, "token_type": "Bearer", "expires_in": 3600,
+		"access_token": accessToken + suffix, "refresh_token": refreshToken + suffix, "token_type": "Bearer", "expires_in": 3600,
 		"scope": "files:read offline_access",
 	}
 	if noType {
@@ -947,6 +967,229 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero())
 		Expect(as.tokenRequests()).To(BeEmpty())
 	})
+	// Revocation and delete (ADR 0096 A4; issue #1803).
+	signedIn := func(ctx context.Context) pgtype.UUID {
+		GinkgoHelper()
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"))
+		var id pgtype.UUID
+		Expect(owner.QueryRow(ctx, `SELECT id FROM mcp_sign_ins WHERE org_id = $1`, org).Scan(&id)).To(Succeed())
+		return id
+	}
+	revokedTokens := func() []string {
+		as.mu.Lock()
+		defer as.mu.Unlock()
+		return append([]string(nil), as.revoked...)
+	}
+
+	It("revokes the tokens at the AS, the refresh token first, deletes the sign-in and audits it", func(ctx SpecContext) {
+		id := signedIn(ctx)
+		r, err := flows.Revoke(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Confirmed()).To(BeTrue())
+		Expect(r.Warning).To(BeNil())
+		Expect(revokedTokens()).To(Equal([]string{refreshToken, accessToken}))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.revoke' AND target_id = $2`, org, id.String())).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.revocation_failed'`, org)).To(BeZero())
+		warnings, err := flows.Warnings(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warnings).To(BeEmpty())
+		_, err = flows.Revoke(ctx, org, audit.User(admin), id.String())
+		Expect(err).To(MatchError(mcpsignin.ErrNotFound))
+	})
+
+	It("revokes the sign-in of a server that is deleted, and finds none for a server without one", func(ctx SpecContext) {
+		signedIn(ctx)
+		r, ok, err := flows.RevokeServer(ctx, org, audit.User(admin), serverID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(r.ServerID).To(Equal(serverID))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		_, ok, err = flows.RevokeServer(ctx, org, audit.User(admin), serverID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+	})
+
+	DescribeTable("deletes the sign-in also when the revocation fails, audits the reason and keeps a warning that names the provider",
+		func(ctx SpecContext, reason string, fail func()) {
+			id := signedIn(ctx)
+			fail()
+			r, err := mcpsignin.NewFlows(flowCfg).Revoke(ctx, org, audit.User(admin), id.String())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(r.Confirmed()).To(BeFalse())
+			Expect(r.Result).To(Equal(reason))
+			Expect(r.Warning).NotTo(BeNil())
+			Expect(r.Warning.Text).To(Equal("Koinon deleted its copy of this sign-in, but " + as.issuer +
+				" did not confirm the revocation. Revoke Koinon's access at " + as.issuer + " by hand."))
+			Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero(), "Koinon's copy is deleted in every case")
+			Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.revocation_failed'
+				AND target_id = $2 AND summary->'after'->>'reason' = $3 AND summary->'after'->>'issuer' = $4`, org, id.String(), reason, as.issuer)).To(Equal(1))
+			warnings, err := flows.Warnings(ctx, org)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(warnings).To(HaveLen(1))
+			Expect(warnings[0].ServerName).To(Equal("files"))
+			Expect(warnings[0].Reason).To(Equal(reason))
+
+			Expect(flows.DismissWarning(ctx, org, audit.User(admin), warnings[0].ID)).To(Succeed())
+			warnings, err = flows.Warnings(ctx, org)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(warnings).To(BeEmpty())
+			Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.revocation_warning.dismiss'`, org)).To(Equal(1))
+			Expect(flows.DismissWarning(ctx, org, audit.User(admin), r.Warning.ID)).To(MatchError(mcpsignin.ErrNotFound))
+			Expect(apiLogs.String()+gwLogs.String()).NotTo(ContainSubstring(accessToken), "no token in a log")
+			Expect(apiLogs.String()+gwLogs.String()).NotTo(ContainSubstring(refreshToken), "no token in a log")
+		},
+		Entry("no revocation endpoint", signinroute.RevokeNoEndpoint, func() { as.set("revocation_endpoint", nil) }),
+		Entry("an error answer", signinroute.RevokeErrorResponse, func() {
+			as.mu.Lock()
+			defer as.mu.Unlock()
+			as.revokeStatus = http.StatusServiceUnavailable
+		}),
+		Entry("an endpoint that cannot be reached", signinroute.RevokeUnreachable, func() {
+			as.set("revocation_endpoint", "https://koinon-test-not-a-real-host.invalid/revoke")
+		}),
+		Entry("no answer of the gateway", mcpsignin.RevokeGatewayUnavailable, func() { flowCfg.Gateway = failingGateway{flowCfg.Gateway} }),
+	)
+
+	It("lets a refresh in flight revoke its own tokens: the row is revoked, not yet deleted, when the refresh writes", func(ctx SpecContext) {
+		id := signedIn(ctx)
+		_, err := owner.Exec(ctx, `UPDATE mcp_sign_ins SET expires_at = now() - interval '1 minute' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		roots := x509.NewCertPool()
+		roots.AddCert(as.h.srv.Certificate())
+		d, err := mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
+			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()},
+			Policy: catalog.URLPolicy{AllowedHosts: []string{as.h.hostport()}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			Holder: "copy-a", Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		// The token answer waits until the gateway revokes the stored tokens (the row is `revoked`), and the
+		// revocation waits until the refresh tried to store: so the refresh writes to a revoked row that still exists.
+		atAS, releaseRefresh, atRevoke, refreshed := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var tokenOnce, revokeOnce atomic.Bool
+		var releaseOnce, refreshedOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseRefresh) }) }
+		done := func() { refreshedOnce.Do(func() { close(refreshed) }) }
+		// A failed spec must not leave a handler of the fake AS waiting.
+		DeferCleanup(func() { release(); done() })
+		as.mu.Lock()
+		as.onToken = func() {
+			if tokenOnce.CompareAndSwap(false, true) {
+				close(atAS)
+				<-releaseRefresh
+			}
+		}
+		as.onRevoke = func() {
+			if revokeOnce.CompareAndSwap(false, true) {
+				close(atRevoke)
+				<-refreshed
+			}
+		}
+		as.mu.Unlock()
+		tokenErr := make(chan error, 1)
+		go func() {
+			_, err := d.Token(context.Background(), org.String(), serverID, serverURL)
+			tokenErr <- err
+		}()
+		Eventually(atAS).Should(BeClosed())
+		revoked := make(chan mcpsignin.Revocation, 1)
+		go func() {
+			r, _ := flows.Revoke(context.Background(), org, audit.User(admin), id.String())
+			revoked <- r
+		}()
+		Eventually(atRevoke).Should(BeClosed())
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1 AND status = 'revoked'`, org)).To(Equal(1), "revoked, not deleted")
+		release()
+		var se *mcpgateway.SignInError
+		Eventually(tokenErr).Should(Receive(BeAssignableToTypeOf(se)), "the copy uses no token of a revoked sign-in")
+		done()
+		Eventually(revoked).Should(Receive(Satisfy(mcpsignin.Revocation.Confirmed)))
+		Expect(revokedTokens()).To(ConsistOf(refreshToken, accessToken, refreshToken+"-refreshed", accessToken+"-refreshed"),
+			"the stored tokens by the revocation, and the new tokens by the refresh that could not store them")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	It("revokes only a revoked sign-in at the gateway, and refuses a call that names none", func(ctx SpecContext) {
+		id := signedIn(ctx)
+		var ce *signinroute.CallError
+		_, err := flowCfg.Gateway.Revoke(ctx, signinroute.RevokeRequest{OrgID: org.String(), SignInID: id.String()})
+		Expect(errors.As(err, &ce)).To(BeTrue())
+		Expect(ce.Status).To(Equal(http.StatusConflict), "an active sign-in is not revoked: koinon-api sets it revoked first")
+		_, err = flowCfg.Gateway.Revoke(ctx, signinroute.RevokeRequest{OrgID: org.String(), SignInID: "018f0000-0000-7000-8000-0000000000ee"})
+		Expect(errors.As(err, &ce)).To(BeTrue())
+		Expect(ce.Status).To(Equal(http.StatusNotFound))
+		_, err = flowCfg.Gateway.Revoke(ctx, signinroute.RevokeRequest{})
+		Expect(errors.As(err, &ce)).To(BeTrue())
+		Expect([]any{ce.Status, ce.Reason}).To(Equal([]any{http.StatusBadRequest, signinroute.ReasonBadRequest}),
+			"the answer that keys revoke-sign-ins checks before it changes a sign-in")
+		Expect(revokedTokens()).To(BeEmpty())
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1 AND status = 'active'`, org)).To(Equal(1))
+	})
+
+	It("lets a sign-in that completes during the revocation fail and leave no stored token", func(ctx SpecContext) {
+		id := signedIn(ctx)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		var second string
+		var first atomic.Bool
+		as.mu.Lock()
+		as.suffix = "-second"
+		as.onRevoke = func() {
+			// The person finishes a new sign-in while the gateway revokes the stored tokens.
+			if first.CompareAndSwap(false, true) {
+				second, _ = serve("admin", answer(q))
+			}
+		}
+		as.mu.Unlock()
+		r, err := flows.Revoke(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Confirmed()).To(BeTrue())
+		Expect(second).To(Equal("revoked"), "the store refuses a revoked sign-in")
+		Expect(revokedTokens()).To(ConsistOf(refreshToken, accessToken, refreshToken+"-second", accessToken+"-second"),
+			"the gateway revokes the tokens of the new sign-in that it could not store")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero(), "no token is stored")
+	})
+
+	It("flags a sign-in whose signer is no longer a member of the org", func(ctx SpecContext) {
+		signedIn(ctx)
+		list, err := flows.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].SignerLeft).To(BeFalse())
+		// The second admin signed in, then left the org.
+		_, err = owner.Exec(ctx, `UPDATE mcp_sign_ins SET signed_in_by = $2 WHERE org_id = $1`, org, otherAdmin)
+		Expect(err).NotTo(HaveOccurred())
+		list, err = flows.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list[0].SignerLeft).To(BeFalse())
+		_, err = owner.Exec(ctx, `DELETE FROM org_memberships WHERE org_id = $1 AND user_id = $2`, org, otherAdmin)
+		Expect(err).NotTo(HaveOccurred())
+		list, err = flows.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list[0].SignerLeft).To(BeTrue())
+	})
+
+	It("revokes every sign-in of the org with revoke all, and goes on after a failed revocation", func(ctx SpecContext) {
+		as.mu.Lock()
+		as.revokeStatus = http.StatusServiceUnavailable
+		as.mu.Unlock()
+		signedIn(ctx)
+		var other pgtype.UUID
+		Expect(owner.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'docs', $2) RETURNING id`, org, mcp.url("/docs")).Scan(&other)).To(Succeed())
+		_, err := owner.Exec(ctx, `INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, status, client_id)
+			VALUES ($1, 'org', $1, $2, $3, $4, 'needs_sign_in', 'koinon-test-client')`, org, other, as.issuer, mcp.url("/docs"))
+		Expect(err).NotTo(HaveOccurred())
+		revs, err := flows.RevokeAll(ctx, org, audit.CLI("keys revoke-sign-ins"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(revs).To(HaveLen(2))
+		results := []string{revs[0].Result, revs[1].Result}
+		Expect(results).To(ConsistOf(signinroute.RevokeErrorResponse, signinroute.RevokeConfirmed),
+			"the sign-in with tokens failed at the AS, and the one without a token went on")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.revoke'`, org)).To(Equal(2))
+	})
 })
 
 var _ = Describe("the authorization URL checks (A7)", func() {
@@ -969,3 +1212,12 @@ var _ = Describe("the authorization URL checks (A7)", func() {
 		Expect(mcpsignin.CheckAuthorizationURL("https://as.example.test/authorize?tenant=a")).To(Succeed())
 	})
 })
+
+// failingGateway answers no revocation, as a gateway that cannot be reached.
+type failingGateway struct {
+	mcpsignin.GatewayCalls
+}
+
+func (failingGateway) Revoke(context.Context, signinroute.RevokeRequest) (signinroute.RevokeResponse, error) {
+	return signinroute.RevokeResponse{}, errors.New("koinon_test: the gateway cannot be reached")
+}

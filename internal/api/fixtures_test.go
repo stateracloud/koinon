@@ -291,6 +291,9 @@ type orgFixture struct {
 	mcpServer, mcpTool string
 	// oauthClient is an OAuth client of the org for MCP sign-in, entered by its owner.
 	oauthClient string
+	// signIn is a sign-in of the org to mcpServer (with no token), and revocationWarning a warning of a failed
+	// revocation of the org (#1803).
+	signIn, revocationWarning string
 	// remoteAgent is a remote agent of the org, with a pinned card and an observed one.
 	remoteAgent, remoteAgentCardHash string
 	// traceDest is a trace destination of the org.

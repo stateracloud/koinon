@@ -997,6 +997,16 @@ var isolationCases = map[string]isolationCase{
 			return c.mcps.StartSignIn(ctx, &mcpserverv1alpha1.StartSignInRequest{OrgId: org, ServerId: f.mcpServer})
 		},
 	},
+	mcpserverv1alpha1connect.McpServerServiceRevokeSignInProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.RevokeSignIn(ctx, &mcpserverv1alpha1.RevokeSignInRequest{OrgId: org, SignInId: f.signIn})
+		},
+	},
+	mcpserverv1alpha1connect.McpServerServiceDismissRevocationWarningProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.DismissRevocationWarning(ctx, &mcpserverv1alpha1.DismissRevocationWarningRequest{OrgId: org, WarningId: f.revocationWarning})
+		},
+	},
 	mcpserverv1alpha1connect.McpServerServiceListSignInsProcedure: {
 		ownOrgOK: true,
 		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
@@ -1334,6 +1344,15 @@ func (e *env) newIsolationFixture(ctx context.Context, appKey []byte) orgFixture
 	})
 	Expect(err).NotTo(HaveOccurred())
 	f.oauthClient = oc.GetClient().GetId()
+	// A sign-in and a warning of a failed revocation, inserted directly: the isolation cases only name them.
+	Expect(e.pool.QueryRow(ctx,
+		`INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, status, client_id)
+		 VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp', 'needs_sign_in', 'isolated') RETURNING id`,
+		f.org, f.mcpServer).Scan(&f.signIn)).To(Succeed())
+	Expect(e.pool.QueryRow(ctx,
+		`INSERT INTO mcp_sign_in_revocation_warnings (org_id, mcp_server_id, server_name, issuer, reason)
+		 VALUES ($1, $2, 'isolated', 'https://as.example.com', 'no_endpoint') RETURNING id`,
+		f.org, f.mcpServer).Scan(&f.revocationWarning)).To(Succeed())
 	// The leak-guard settings: a trusted host and a threshold of the org's own.
 	f.trustedHost = fmt.Sprintf("trusted-%d.example.com", dbSeq.Add(1))
 	lg := orgsettings.NewService(e.pool)
