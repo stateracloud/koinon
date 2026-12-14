@@ -8,7 +8,7 @@ relates: ["0042", "0051", "0057", "0062", "0080", "0096"]
 ---
 # 0091. Leak guard by destination: sink classes, session legs and a byte cap
 
-- Status: Accepted (decisions by procoduck, 2026-11-03); amended by [0092](0092-leak-guard-judge-model.md) (2026-11-03: the both-legs `external-high` approval becomes rules, a judge model, then a person); amended 2026-12-13 (#1779: with both legs, `external-low` is bounded by destination and by count; [below](0091-leak-guard-by-destination.md#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count))
+- Status: Accepted (decisions by procoduck, 2026-11-03); amended by [0092](0092-leak-guard-judge-model.md) (2026-11-03: the both-legs `external-high` approval becomes rules, a judge model, then a person); amended 2026-12-13 (#1779: with both legs, `external-low` is bounded by destination and by count; [below](0091-leak-guard-by-destination.md#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count)); amended 2026-12-14 (#1894: the fetch hosts that a person declares for an agent join the trusted set of its sessions; [below](0091-leak-guard-by-destination.md#amendment-2026-12-14-1894-fetch-hosts-that-a-person-declares-for-an-agent))
 - Date: 2026-11-03
 - Area: security-audit
 - Tags: leak-guard, egress, mcp, github
@@ -710,6 +710,10 @@ agent, so today the trusted set is the org's list only. The guard reads the trus
 designs how a person declares an agent's fetch hosts in its template or configuration. Add only
 hosts the org trusts with its data.
 
+*(Changed 2026-12-14, #1894: the trusted set of a session is the org's fetch-trusted list and the fetch
+hosts that the agent's active version declares. A declared host skips only the both-legs approval:
+the text match and the byte count still apply. See [the amendment of 2026-12-14](#amendment-2026-12-14-1894-fetch-hosts-that-a-person-declares-for-an-agent).)*
+
 **What changes, with both legs.**
 
 - **A call addressed to a URL outside the trusted set takes the approval path of `external-high`.** This is
@@ -823,3 +827,83 @@ decision 6, and decision 6 stays frozen.
 
 This changes the table of decision 5: an `external-low` or `external-high` call whose arguments hold
 a vendor key format is refused, in each session state.
+
+## Amendment (2026-12-14, #1894): fetch hosts that a person declares for an agent
+
+Maintainer decisions of 2026-12-14. This amendment defines where the hosts that the agent declares, part of
+the trusted set of the amendment of 2026-12-13, are declared and who may change them.
+
+### Decision
+
+1. **Where.** The declared fetch hosts of an agent are a field of its versioned config
+   (`fetchHosts` in `agent_versions.config`). A template sets them with the field `spec.fetchHosts`,
+   which the first version of an agent made from it copies. `UpdateAgent` and `CreateAgent` set them
+   with `AgentDefinition.fetch_hosts`. A change adds a version. The hosts take effect only when an
+   admin or owner activates that version, as grants do (ADR 0020). The audit records the edit
+   (`agent.update`, before and after) and the activation (`agent.activate`, before and after). The
+   environment entries of ADR 0129 are not used for this.
+2. **Effect.** The trusted set of a session is the org's fetch-trusted list and the fetch hosts of the
+   active version of the session's agent. In a session that holds both legs, an `external-low` call
+   addressed to a URL whose host is in the trusted set does not take the approval path of
+   `external-high`. A declared host gets less trust than a host on the org's list:
+   - a fetch to a host on the org's list is `internal` (decision 3): it carries data only after its
+     host, and the text match does not apply;
+   - a fetch to a declared host stays `external-low`: the text match (decision 6), the URL shape rule,
+     the vendor key check and the byte count (amendment of 2026-11-17) still apply. Only the both-legs
+     approval is skipped.
+   The hosts of one agent never apply to another agent of the org.
+3. **Who.** Anyone who may edit the agent may put hosts in a version: an admin or owner, or the
+   member who made a draft that was never activated (ADR 0126 section 5). Only an admin or owner puts
+   them in effect, by activating the version. The agent itself can never change them. An agent can
+   ask for environment hosts (ADR 0129 decision 4), but it can never ask for declared fetch hosts:
+   no agent tool, agent request or agent principal writes the field, and an environment entry that an
+   agent asked for does not join the trusted set.
+4. **Org switch.** An org setting forbids per-agent fetch hosts (`forbid_agent_fetch_hosts`, off by
+   default; `OrgSettingsService.SetForbidAgentFetchHosts`, audited as
+   `org.forbid_agent_fetch_hosts.set`). While it is on, the guard does not add declared hosts to the
+   trusted set, and `UpdateAgent` and `CreateAgent` refuse a list with hosts. A list without hosts,
+   which removes them, is accepted. The org's list still applies.
+5. **Hosts.** The entries follow the rules of the org's fetch-trusted list
+   (`orgsettings.NormalizeTrustedEntry`): an exact host, or `*.` and a host, which matches the
+   subdomains of that host only. No IP address, port, path, single label or public suffix. They are
+   stored in the list's form, sorted and without repeats. One version declares at most 32 hosts
+   (`orgsettings.MaxAgentFetchHosts`, a constant).
+6. **How the guard reads them.** The guard reads the hosts of the agent's active version at each call,
+   in `loadPolicy` in `internal/mcpguard`. It reads the column `agent_versions.fetch_hosts`, which
+   Postgres computes from the version's config. The gateway's database role may read that column,
+   `org_id` and `id`, and no other column of `agent_versions`. A version that is only proposed has no
+   effect.
+
+### Alternatives considered
+
+- **A table of hosts per agent that an admin changes at once**, as the org list and the agent's MCP
+  servers are. Rejected: a template could not carry the hosts, and a change would not get the review
+  that activating a version gives.
+- **The environment entries of ADR 0129.** Rejected: an agent can ask for them and some are applied
+  without a person (ADR 0129 decisions 4 and 5), and a route for the sandbox is not a statement that
+  the org trusts a host with its data.
+- **Declared hosts that make a fetch `internal`**, as the org list does. Rejected: that also turns off
+  the text match on what the agent sends, which is wider than the approval step.
+
+### Prior art
+
+The Copilot coding agent firewall combines organization rules with repository rules, and an
+organization owner can turn off repository custom rules ("Allow repository custom rules";
+[customize-the-firewall.md](https://github.com/github/docs/blob/651167213261267bbf4c66af2c9833ceacd86a67/content/copilot/how-tos/copilot-on-github/customize-copilot/customize-the-firewall.md)).
+Docker MCP Gateway declares the hosts of a server in its catalog entry (`allowHosts`,
+[server-entry-spec.md](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/docs/server-entry-spec.md))
+and keeps its secret check apart from it (`--block-secrets`,
+[mcp_gateway_run.md](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/docs/generator/reference/mcp_gateway_run.md)).
+The Codex network proxy keeps a host allow list (`*.example.com` matches subdomains only) apart from
+the request inspection of its MITM hooks
+([network-proxy README](https://github.com/openai/codex/blob/4c7187ed9a402e1fa20b8833552154d6c04d877c/codex-rs/network-proxy/README.md)).
+
+### Consequences
+
+- An admin can let one agent fetch the hosts it needs with both legs, without a card for each fetch,
+  and without trusting the host for every agent or for every payload.
+- A person reviews the hosts as part of the version they activate. The agent page shows the proposed
+  hosts before activation and the hosts in effect after it.
+- This adds two columns: `agent_versions.fetch_hosts` (generated) and
+  `org_settings.forbid_agent_fetch_hosts` (migration `00142`).
+
