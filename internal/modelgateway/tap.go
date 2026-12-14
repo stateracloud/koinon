@@ -23,6 +23,12 @@ import (
 const (
 	failUpstream = "Upstream" // the upstream cut the stream, or ended it with an error event
 	failCanceled = "Canceled" // the client left before the response ended
+	// failMaxStream: the call reached the maximum stream length (#1835). Like a cut stream it is charged at
+	// least the output bound.
+	failMaxStream = "MaxStream"
+	// failMaxEvent: one event of a stream was longer than MaxEventSize, so the gateway ended the stream. It is
+	// charged as a cut stream.
+	failMaxEvent = "MaxEvent"
 )
 
 // maxLine bounds one SSE line the tap holds. A usage or error event of the chat completions and
@@ -1086,9 +1092,36 @@ type tapBody struct {
 
 	once sync.Once
 	n    int64
+	// bound, for a stream, ends it at the maximum stream length with an error event (#1835).
+	bound *sseBound
 }
 
 func (b *tapBody) Read(p []byte) (int, error) {
+	if b.bound != nil {
+		return b.boundedRead(p)
+	}
+	return b.read(p)
+}
+
+// boundedRead is the read of a stream with a bound: it sends only whole events, and the error event at the bound.
+func (b *tapBody) boundedRead(p []byte) (int, error) {
+	for {
+		if n, ok, err := b.bound.pending(p); ok {
+			return n, err
+		}
+		// A read that ends inside an event gives nothing to send yet: read on.
+		n, err := b.read(p)
+		n, err = b.bound.after(p, n, err)
+		if b.bound.tooLarge {
+			b.end(errMaxEvent) // the record says why the stream ended; a later Close changes nothing
+		}
+		if n > 0 || err != nil {
+			return n, err
+		}
+	}
+}
+
+func (b *tapBody) read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
 	if n > 0 {
 		b.n += int64(n)
@@ -1108,6 +1141,9 @@ func (b *tapBody) Close() error {
 }
 
 var errClosedEarly = errors.New("modelgateway: response closed before its end")
+
+// errMaxEvent ends the record of a stream whose open event grew past MaxEventSize.
+var errMaxEvent = errors.New("modelgateway: a stream event is longer than the maximum event size")
 
 func (b *tapBody) end(err error) {
 	b.once.Do(func() {

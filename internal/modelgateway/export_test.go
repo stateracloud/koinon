@@ -3,10 +3,12 @@
 package modelgateway
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/modelformat"
 )
 
 // FailUpstream is the error reason that transportError writes on a request the upstream never answered.
@@ -56,4 +58,15 @@ func AdmitAndFail(g *Gateway, p gateway.Provider, n int) int {
 		t.done(outcomeFailure)
 	}
 	return through
+}
+
+// BoundedStream reads src as the body of a stream answer of the format, through the tap and the stream bound, and
+// returns the body and a func that reports how many bytes of an open event the bound holds now. finish gets the
+// read error that the tap records.
+func BoundedStream(src io.Reader, format modelformat.Format, finish func(readErr error)) (io.ReadCloser, func() int) {
+	b := &tapBody{rc: io.NopCloser(src), tap: newSSETap(format), finish: func(_ counts, _ bool, err error, _ int64) {
+		finish(err)
+	}}
+	b.bound = &sseBound{ctx: context.Background(), format: format, max: MaxStream}
+	return b, func() int { return len(b.bound.held) }
 }
