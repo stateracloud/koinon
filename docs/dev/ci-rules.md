@@ -56,7 +56,7 @@ Run `hack/ci-rules-check.sh` to check the rules that a text scan can decide. It 
 **S1. MUST** run a check at the cheapest stage that can prove its promise, and one time per change (L3).
 Why: the same proof twice costs minutes and queue time. GitHub has no "already tested, skip" feature, so the
 rule is carried out by trigger design.
-Check: review of the stage table below; `hack/paths-test.sh` and `hack/changes-skip-heavy-test.sh` test the triggers.
+Check: review of the stage table below; `hack/internal/pathrules/repo_test.go` and `hack/changes-skip-heavy-test.sh` test the triggers.
 Source: [Google, Software Engineering at Google, ch. 23](https://abseil.io/resources/swe-book/html/ch23.html) (presubmit
 runs fast, reliable tests; slow ones run after submit); [Rust compiler guide, CI](https://rustc-dev-guide.rust-lang.org/tests/ci.html)
 (the full suite runs on the merge candidate before main moves). Scope: general pattern. In force: now.
@@ -194,7 +194,7 @@ Source: Koinon decision (the expiry date has no primary source). Kubernetes quar
 Scope: Koinon only. In force: now.
 
 **T3. MUST** keep tests hermetic: no fixed port, path or database shared between processes; random ports; one
-container per suite. A new suite joins the parallel list of `go tool gates go-test --list` (and of `hack/go-test.sh` while it exists) only when it shares none of these.
+container per suite. A new suite joins the parallel list of `go tool gates go-test --list` only when it shares none of these.
 Why: many agents run tests at the same time (L4).
 Check: `hack/go-test-test.sh` (the parallel list); review for the rest.
 Source: [Bazel, hermeticity](https://bazel.build/basics/hermeticity); Testcontainers maps random ports
@@ -209,7 +209,7 @@ Source: Koinon decision (old issue 507). Scope: Koinon only. In force: now.
 **T5. MUST** give every CI gate one local command (`go tool gates lane`, `go tool gates preflight`). A new job adds its
 gate there (L6). What cannot be equal: runner OS, CPU count, secrets, the clock.
 Why: an agent must be able to check before it pushes.
-Check: `hack/lane-gates-test.sh`, `hack/preflight-test.sh`, `hack/paths-test.sh`.
+Check: `hack/lane-gates-test.sh`, `hack/preflight-test.sh`, `hack/internal/pathrules/repo_test.go`.
 Source: Koinon decision, [docs/dev/ci.md](ci.md#the-local-gate-command). Scope: general pattern. In force: now.
 
 **T6. MUST NOT** call a paid model in CI. Tests use the fake model server (L2).

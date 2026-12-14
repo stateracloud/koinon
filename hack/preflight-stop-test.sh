@@ -1,14 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Offline tests for hack/preflight.sh (old issue 391): per-worktree log directories, the pid file and --stop
+# Offline tests for `gates preflight` (old issue 391): per-worktree log directories, the pid file and --stop
 # stopping only its own worktree's run. Each fixture repo carries stub hack/adr-lint.sh and hack/adr-lint-test.sh.
-#
-# Parity (ADR 0118, group port #1688): the cases run against the bash form (hack/preflight.sh with
-# hack/gate-reuse-lib.sh) and the Go form (`gates preflight`, `gates gate-reuse`), one run of this script
-# each; both runs must pass the same checks. In the Go run every fingerprint is also computed by the bash
-# function on the same tree, and the two must be equal, so a verdict one form stores is reused by the
-# other. PREFLIGHT_FORMS="bash" or "go" runs one form only.
+# Runs the Go tool only (hack/cmd/gates, built once; the bash form is gone, #1690).
 # shellcheck disable=SC2015,SC2329 # "A && ok || bad" is the test idiom; cleanup runs from a trap
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -17,37 +12,14 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-# The parent run: one child run per form, then the parity check.
-if [[ -z ${PREFLIGHT_FORM:-} ]]; then
-	read -ra forms <<<"${PREFLIGHT_FORMS:-bash go}"
-	par=$(mktemp -d "${TMPDIR:-/tmp}/preflight-stop-parity.XXXXXX") || exit 1
-	trap 'rm -rf "$par"' EXIT
-	(cd "$here/.." && go build -o "$par/gates" ./hack/cmd/gates) || { echo "FAIL: cannot build hack/cmd/gates"; exit 1; }
-	rc=0
-	for f in "${forms[@]}"; do
-		echo "--- form $f"
-		PREFLIGHT_FORM=$f PREFLIGHT_GATES=$par/gates PREFLIGHT_PARITY=$par/parity.$f "$0" || rc=1
-	done
-	if [[ -e $par/parity.bash && -e $par/parity.go ]]; then
-		if diff "$par/parity.bash" "$par/parity.go"; then
-			echo "ok: bash and Go pass the same $(wc -l <"$par/parity.go" | tr -d ' ') checks"
-		else
-			echo "FAIL: the bash and the Go form differ (< bash, > go)"
-			rc=1
-		fi
-	fi
-	exit "$rc"
-fi
-case $PREFLIGHT_FORM in
-bash) pre=("$here/preflight.sh") ;;
-go) pre=("$PREFLIGHT_GATES" preflight) ;;
-*) echo "PREFLIGHT_FORM must be bash or go" >&2; exit 2 ;;
-esac
-export HACK_PATHS_RULES=$here/paths.rules # the rules of this checkout (the bash form's default; the fixtures have none)
+par=$(mktemp -d "${TMPDIR:-/tmp}/preflight-stop-gates.XXXXXX") || exit 1
+(cd "$here/.." && go build -o "$par/gates" ./hack/cmd/gates) || { echo "FAIL: cannot build hack/cmd/gates"; rm -rf "$par"; exit 1; }
+PREFLIGHT_GATES=$par/gates
+pre=("$PREFLIGHT_GATES" preflight)
+export HACK_PATHS_RULES=$here/paths.rules # the rules of this checkout (the fixtures have none)
 fail=0
-parity() { [[ -z ${PREFLIGHT_PARITY:-} ]] || echo "$1" >>"$PREFLIGHT_PARITY"; }
-ok() { echo "ok: $1"; parity "ok: $1"; }
-bad() { echo "FAIL: $1"; parity "FAIL: $1"; fail=1; }
+ok() { echo "ok: $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
 eq() { if [[ $2 == "$3" ]]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/preflight-stop-test.XXXXXX")
@@ -55,7 +27,7 @@ pids=""
 cleanup() {
 	local p
 	for p in $pids; do kill "$p" 2>/dev/null || true; done
-	rm -rf "$tmp"
+	rm -rf "$tmp" "$par"
 }
 trap cleanup EXIT
 export KUBECONFIG=/dev/null TMPDIR=$tmp/tmp GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -163,20 +135,8 @@ rc=0
 eq "a failure is not reused" "$rc" "1"
 
 # reuse fingerprints (#990, review): a gate's fingerprint covers what it reads, not only what selects it
-fp_bash() { # <dir> <kind> <name>: the fingerprint of the bash function (the real libs and rules) in the fixture dir
-	# shellcheck disable=SC1091 # sourced by a path computed at run time
-	(cd "$1" && . "$here/paths-lib.sh" && paths_load && . "$here/gate-reuse-lib.sh" && gate_fingerprint "$2" "$3" base)
-}
-fp_at() { # <dir> <kind> <name>: the fingerprint of the form under test; in the Go run, a Go fingerprint that is not the bash one is noted
-	local b g
-	b=$(fp_bash "$@")
-	if [[ $PREFLIGHT_FORM != go ]]; then
-		echo "$b"
-		return
-	fi
-	g=$(cd "$1" && "$PREFLIGHT_GATES" gate-reuse fingerprint "$2" "$3" base)
-	[[ -n $g && $g == "$b" ]] || echo "$2 $3 in ${1##*/}: go '$g', bash '$b'" >>"$tmp/fp-mismatch"
-	echo "$g"
+fp_at() { # <dir> <kind> <name>: the fingerprint `gates gate-reuse fingerprint` gives in the fixture dir
+	(cd "$1" && "$PREFLIGHT_GATES" gate-reuse fingerprint "$2" "$3" base)
 }
 fp_in() { fp_at "$tmp/a" "$@"; } # <kind> <name>: in the fixture repo `a`
 mkdir -p "$tmp/a/internal/db/migrations"
@@ -240,7 +200,7 @@ git -C "$tmp/a" checkout -q -- hack/modeprobe.sh
 prop_fixture() { # <name> <dirty yes|no>: tracked files, a file symlink and a directory symlink
 	local r=$tmp/$1
 	mkdir -p "$r/hack" "$r/d1" "$r/d2" "$r/src"
-	cp "$here/paths-lib.sh" "$here/gate-reuse-lib.sh" "$here/paths.rules" "$r/hack/"
+	cp "$here/paths.rules" "$r/hack/"
 	echo "package a" >"$r/src/a.go"
 	echo "package b" >"$r/src/b.go"
 	printf '#!/bin/sh\n' >"$r/src/run.sh"
@@ -300,35 +260,12 @@ done
 sleep 0 & dead=$!
 wait "$dead"
 mkdir -p "$TMPDIR/koinon-preflight"
-# shellcheck disable=SC1091 # sourced by a path computed at run time
-key=$(cd "$tmp/a" && . "$here/gate-reuse-lib.sh" && basename "$(gate_logdir)")
+key=$(cd "$tmp/a" && "$PREFLIGHT_GATES" gate-reuse logdir | xargs basename)
 mkdir -p "$TMPDIR/koinon-preflight/$key"
 echo "$dead" >"$TMPDIR/koinon-preflight/$key/preflight.adr.pid"
 (cd "$tmp/a" && "${pre[@]}" --only adr --no-reuse >"$tmp/r8.out" 2>&1) || true # the adr-lint stub fails by now; only the claim matters
 grep -q 'already in progress' "$tmp/r8.out" && bad "a stale pid file refused the run" || ok "a stale pid file is taken over"
 eq "no takeover lock is left" "$(find "$TMPDIR/koinon-preflight" -name "*.lock" | wc -l | tr -d ' ')" "0"
-
-# The Go run only (not in the parity log): both forms share the log directory and the verdict files.
-if [[ $PREFLIGHT_FORM == go ]]; then
-	cross() { if "$@"; then echo "ok: $label"; else echo "FAIL: $label"; fail=1; fi; }
-	if [[ -s $tmp/fp-mismatch ]]; then
-		echo "FAIL: the Go fingerprint differs from the bash one:"
-		sed 's/^/  | /' "$tmp/fp-mismatch"
-		fail=1
-	else
-		echo "ok: every Go fingerprint above equals the bash one on the same tree"
-	fi
-	# shellcheck disable=SC1091 # sourced by a path computed at run time
-	label="both forms use one log directory" cross test "$(cd "$tmp/a" && "$PREFLIGHT_GATES" gate-reuse logdir)" = "$(cd "$tmp/a" && . "$here/gate-reuse-lib.sh" && gate_logdir)"
-	mkrepo x 'exit 0'
-	(cd "$tmp/x" && "$here/preflight.sh" --only adr >"$tmp/x1.out")
-	(cd "$tmp/x" && "${pre[@]}" --only adr >"$tmp/x2.out")
-	label="the Go form reuses a verdict the bash form stored" cross grep -q '^adr ok 0s (reused' "$tmp/x2.out"
-	echo more >>"$tmp/x/docs/adr/0001-x.md"
-	(cd "$tmp/x" && "${pre[@]}" --only adr >"$tmp/x3.out")
-	(cd "$tmp/x" && "$here/preflight.sh" --only adr >"$tmp/x4.out")
-	label="the bash form reuses a verdict the Go form stored" cross grep -q '^adr ok 0s (reused' "$tmp/x4.out"
-fi
 
 [[ $fail -eq 0 ]] && echo "all ok"
 exit "$fail"

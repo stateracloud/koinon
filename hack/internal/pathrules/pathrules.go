@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package pathrules reads hack/paths.rules, the one source of the path rules of Koinon's CI and local
-// gates, and decides which jobs a change turns on. It is the Go form of hack/paths-lib.sh; the tool
+// gates, and decides which jobs a change turns on. It replaced the bash reader (deleted in #1690); the tool
 // hack/cmd/changes runs its decisions. The header of hack/paths.rules says what each kind of rule means.
 //
 // The interface is small on purpose: rules in (Load or Parse), changed paths in, decisions out
 // (CIJobs, E2E). The matchers (Match, Triggers, InputsHit, InGraph) and the raw lines (Raw,
-// ScriptChecks) are there for the local gates (hack/preflight.sh, hack/lane-gates.sh).
+// ScriptChecks) are there for the local gates (`go tool gates preflight` and `lane`).
 //
-// Fail closed, as the bash reader: a rules file that cannot be read or has a bad line is an error,
+// Fail closed: a rules file that cannot be read or has a bad line is an error,
 // never "no rule"; an empty change list runs every job; a build graph that cannot be read runs its job.
 package pathrules
 
@@ -126,8 +126,8 @@ func Parse(r io.Reader, name string) (*Rules, error) {
 	return rules, nil
 }
 
-// portable reports whether a pattern means the same in POSIX ERE (bash `[[ =~ ]]`, the reader of
-// hack/paths-lib.sh) and in Go's RE2: outside a bracket expression the only escape is `\.` and there is
+// portable reports whether a pattern means the same in POSIX ERE (bash `[[ =~ ]]`, the reader of the
+// deleted bash form, which hack/paths.rules was written for) and in Go's RE2: outside a bracket expression the only escape is `\.` and there is
 // no `(?` (Perl syntax) and no non-greedy quantifier; inside one there is no backslash (literal in
 // POSIX, an escape in RE2).
 func portable(re string) bool {
@@ -282,7 +282,7 @@ var refToken = regexp.MustCompile(`[A-Za-z0-9_.@+/-]+`)
 
 // ScriptRefs returns the existing repository paths a script names (its direct inputs; a directory
 // ends in `/`), sorted. Paths are relative to the working directory, which must be the repository
-// root; a name is also tried relative to the script's own directory. hack/paths-test.sh checks each
+// root; a name is also tried relative to the script's own directory. repo_test.go checks each
 // against the inputs of the script's script-check line.
 func ScriptRefs(file string) ([]string, error) {
 	b, err := os.ReadFile(file) //nolint:gosec // a script of the checkout, named by the rules

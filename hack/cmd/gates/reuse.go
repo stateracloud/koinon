@@ -19,11 +19,10 @@ import (
 	"github.com/stateracloud/koinon/hack/internal/pathrules"
 )
 
-// Verdict reuse of the local gates (#990), the Go form of hack/gate-reuse-lib.sh (#1688). A green verdict
+// Verdict reuse of the local gates (#990; the bash form is gone, #1690). A green verdict
 // is stored under the worktree's preflight log directory with a fingerprint of the gate's inputs; the
 // next run of the same gate with the same fingerprint reports it from the store instead of running it
-// again. The fingerprint is the same string as the bash form's, so the two forms read each other's
-// verdicts (`gates gate-reuse` prints it; hack/preflight-stop-test.sh compares both).
+// again (`gates gate-reuse` prints the fingerprint; hack/preflight-stop-test.sh tests it).
 //
 // A job or gate that runs Go code (and the `tree` kind) uses the tree kind: git's own snapshot of the
 // whole working tree. The inputs of any other gate are what its rule in hack/paths.rules says can affect
@@ -36,16 +35,15 @@ import (
 // KOINON_GATE_REUSE=0 turns reuse off by hand (preflight --no-reuse).
 
 // reuseSources are the gate programs a fingerprint hashes (git hash-object, which stops at the first
-// file it cannot read, as in the bash form). A change to how a gate runs is a new input.
+// file it cannot read). A change to how a gate runs is a new input.
 var reuseSources = []string{
-	"hack/preflight.sh", "hack/lane-gates.sh", "hack/paths-lib.sh", "hack/gate-reuse-lib.sh", "hack/paths.rules",
-	"hack/versions.env", "hack/ci-changes.sh", "hack/cmd/gates/preflight.go", "hack/cmd/gates/reuse.go",
-	"hack/cmd/gates/lane.go",
+	"hack/paths.rules", "hack/versions.env", "hack/internal/pathrules/pathrules.go", "hack/cmd/gates/preflight.go",
+	"hack/cmd/gates/reuse.go", "hack/cmd/gates/lane.go",
 }
 
 // treeJobs are the CI jobs that compile or run Go code. RULE (#990, three review rounds of false greens):
 // they fingerprint the WHOLE tree. A narrow per-job path list only guesses what the Go build reads
-// (imports, embeds, testdata, go.mod, the computed package graph of hack/ci-changes.sh). Only a non-Go
+// (imports, embeds, testdata, go.mod, the computed package graph of `changes ci`). Only a non-Go
 // script or lint gate whose inputs are declared in hack/paths.rules and tripwire-tested may keep a
 // narrower fingerprint.
 var treeJobs = map[string]bool{
@@ -216,8 +214,7 @@ func record(getenv func(string) string, logdir, key, fp string) {
 	}
 }
 
-// gateReuse is `gates gate-reuse`, for hack/preflight-stop-test.sh, which runs the same checks against
-// the bash functions and this form: `logdir`, and `fingerprint <job|gate|tree> <name> <merge-base>`.
+// gateReuse is `gates gate-reuse`, for hack/preflight-stop-test.sh: `logdir`, and `fingerprint <job|gate|tree> <name> <merge-base>`.
 // It runs in the working directory, which must be the repository root, as the bash functions do.
 func gateReuse(args []string, stdout, stderr io.Writer) int {
 	dir, err := os.Getwd()

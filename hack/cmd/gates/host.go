@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// The host guards of a go-test run (issue 551), the Go form of hack/go-test-host.sh. A Mac that sleeps
+// The host guards of a go-test run (issue 551), it replaced the bash host guards (deleted in #1690). A Mac that sleeps
 // in the middle of a run stalls Docker and its port forwards, and every suite that shares the run's
 // Postgres times out together; the run then reports dozens of product failures. These guards keep the
 // host awake for the run, refuse a start when Docker or its clock is wrong, say after the run that the

@@ -13,7 +13,7 @@
 # run holds it. That keeps two runs in one checkout apart, which is right, but a shared TMPDIR (one
 # per sandbox, not per worktree) makes it machine-wide. This keys TMPDIR and GOLANGCI_LINT_CACHE by
 # a hash of the worktree root (resolved with pwd -P), under ${TMPDIR:-/tmp}/koinon-lint/<hash>/, like
-# hack/preflight.sh keys its logs. #236 asks for the cache per worktree too: a lane's first lint
+# `gates preflight` keys its logs. #236 asks for the cache per worktree too: a lane's first lint
 # then runs cold, and --clean removes the directory with the worktree. Two runs in the same worktree still exclude each other. The Go build
 # cache (GOCACHE) stays shared: go itself makes it safe for concurrent use.
 # KOINON_LINT_DIR=<dir> puts both directories under <dir> instead.

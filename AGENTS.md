@@ -30,7 +30,7 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
 ## Commands
 
 - Build: `make build` · Test: `make test` · Lint: `make lint` · Codegen: `make generate`
-- Go only: `go tool gates go-test` (what `make test` runs; `hack/go-test.sh` is its bash form until #1690). Postgres
+- Go only: `go tool gates go-test` (what `make test` runs). Postgres
   tests need Docker and skip without it. One package, the
   `testing` tag and the parallel list: `docs/dev/ci.md#go-test-suites`.
 - Web only: `pnpm --dir web lint`, `pnpm --dir web typecheck`, `pnpm --dir web test` (one command per call, no `cd web
@@ -43,7 +43,7 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
   `docs/dev/loop.md` and `docs/dev/real-model-tests.md`.
 - Before you hand over or push: `go tool gates lane` (blocks; one `gate=… verdict=pass|fail|notrun` line per gate your
   change touches, `docs/dev/ci.md#the-local-gate-command`; a long run: `--start`, then `--wait <file> --max 540` again
-  after each exit 75; `hack/lane-gates.sh` is its bash form until #1690) or `go tool gates preflight` (the diff-selected gates without the heavy jobs). Maintainers ship and merge with [their own scripts](docs/maintainers/agent-workflow.md#commands).
+  after each exit 75) or `go tool gates preflight` (the diff-selected gates without the heavy jobs). Maintainers ship and merge with [their own scripts](docs/maintainers/agent-workflow.md#commands).
 - `go mod tidy` must leave `go.mod` and `go.sum` unchanged; CI checks it.
 - A draft PR runs nothing in CI (its `go` and `web` report "draft: not run") and its green is not merge evidence; mark
   it ready (`gh pr ready`) for CI, and get WIP feedback from `go tool gates preflight`.

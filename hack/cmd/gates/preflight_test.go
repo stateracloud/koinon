@@ -21,8 +21,8 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
-// The cases of hack/preflight-test.sh and hack/preflight-stop-test.sh run against this form in the parity
-// test. These specs hold what is hard to write in shell: the pid-file claim under each answer of kill -0,
+// The cases of hack/preflight-test.sh and hack/preflight-stop-test.sh run against this form.
+// These specs hold what is hard to write in shell: the pid-file claim under each answer of kill -0,
 // a run stopped by a signal, and the selection and reuse of the script checks.
 
 var _ = Describe("claimGate", func() {

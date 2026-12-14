@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # zizmor, the workflow security lint (docs/dev/ci-rules.md, ADR 0111, #579). Run by the `lint-shell` CI
-# job and by `hack/preflight.sh` (gate `zizmor`), offline, default persona, over `.github/`. The version
+# job and by `go tool gates preflight` (gate `zizmor`), offline, default persona, over `.github/`. The version
 # and checksums are in hack/versions.env. Format: https://docs.zizmor.sh/configuration/
 #
 # Every entry has a reason. An ignore that is a deferred fix names its exit condition. A composite

@@ -9,12 +9,12 @@
 // TEMPLATE` copy of it, so a suite or a spec never re-runs the migrations.
 //
 // The default server can also be shared by every process of a test run: when ServerVar holds the
-// superuser DSN of a server (hack/go-test.sh starts one with hack/pgserver), the fast databases are
+// superuser DSN of a server (`gates go-test` starts one with hack/pgserver), the fast databases are
 // created there instead of in a container of the process's own. Without it (`go test ./internal/x`)
 // the process starts its own container, so a package runs stand-alone as before. Durable always
 // uses the process's own container.
 //
-// Isolation under parallel Ginkgo (-p, hack/go-test.sh): every database has a name unique on the
+// Isolation under parallel Ginkgo (-p, `gates go-test`): every database has a name unique on the
 // server (a per-process random part), the template is built under an advisory lock and only read
 // afterwards, so processes share no database and no row. They do share the server's cluster-wide
 // objects: a suite on the default server changes no server setting and creates a role only under a
@@ -69,7 +69,7 @@ const Image = "postgres:18-alpine"
 const Database = "koinon"
 
 // ServerVar names the environment variable with the superuser DSN of a running Postgres that the
-// default (non-Durable) databases of every process of a run are created on. hack/go-test.sh sets
+// default (non-Durable) databases of every process of a run are created on. `gates go-test` sets
 // it; when it is empty each process starts its own container.
 const ServerVar = "KOINON_PGTEST_DSN"
 

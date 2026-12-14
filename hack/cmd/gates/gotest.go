@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// go-test: the Go test run of CI (`make test-go`), the Go form of hack/go-test.sh. The suites listed in
+// go-test: the Go test run of CI (`make test-go`), it replaced the bash test wrapper (deleted in #1690). The suites listed in
 // parallelSuites run with Ginkgo's parallel mode (-p, one OS process per core), every other package
 // with plain `go test` (old issue 222).
 //

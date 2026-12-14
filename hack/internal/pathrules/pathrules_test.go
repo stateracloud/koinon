@@ -27,7 +27,7 @@ func mustParse(s string) *Rules {
 }
 
 var _ = Describe("Parse", func() {
-	// The cases of hack/paths-test.sh section 1: a bad rules file is an error, never "no rule".
+	// The cases of the deleted hack/paths-test.sh section 1: a bad rules file is an error, never "no rule".
 	DescribeTable("rejects a bad file",
 		func(content, msg string) {
 			_, err := Parse(strings.NewReader(content), "x.rules")

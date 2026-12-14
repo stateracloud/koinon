@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Offline tests of hack/preflight.sh: a temp git repository with a bare "origin", and every tool the
+# Offline tests of `gates preflight`: a temp git repository with a bare "origin", and every tool the
 # gates call (go, make, golangci-lint, pnpm, shellcheck, gitleaks, the hack/ checkers) as a stub that
 # logs its call. Nothing is built or linted for real, and no cluster is touched.
 #
-# Parity (ADR 0118, group port #1688): the cases run against the bash form (hack/preflight.sh) and the Go
-# form (`gates preflight`, hack/cmd/gates), one run of this script each. Every preflight call logs its exit
-# code and its output (times, temporary paths and the --stop hint made neutral); the two logs must agree.
-# PREFLIGHT_FORMS="bash" or "go" runs one form only (no parity check then).
+# Runs `gates preflight` (hack/cmd/gates, built once; the bash form is gone, #1690).
 # shellcheck disable=SC2016 # the stubs are written with single quotes on purpose
 # shellcheck disable=SC2317 # has/hasnt/eq are called indirectly, through check
 
@@ -18,30 +15,13 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-# The parent run: one child run per form, then the parity check.
-if [[ -z ${PREFLIGHT_FORM:-} ]]; then
-	read -ra forms <<<"${PREFLIGHT_FORMS:-bash go}"
-	par=$(mktemp -d "${TMPDIR:-/tmp}/preflight-parity.XXXXXX") || exit 1
-	trap 'rm -rf "$par"' EXIT
-	(cd "$repo" && go build -o "$par/gates" ./hack/cmd/gates) || { echo "FAIL: cannot build hack/cmd/gates"; exit 1; }
-	rc=0
-	for f in "${forms[@]}"; do
-		echo "--- form $f"
-		PREFLIGHT_FORM=$f PREFLIGHT_GATES=$par/gates PREFLIGHT_PARITY=$par/parity.$f "$0" || rc=1
-	done
-	if [[ -e $par/parity.bash && -e $par/parity.go ]]; then
-		if diff "$par/parity.bash" "$par/parity.go"; then
-			echo "ok: bash and Go agree on $(grep -c ' rc=' "$par/parity.go") calls"
-		else
-			echo "FAIL: the bash and the Go form differ (< bash, > go)"
-			rc=1
-		fi
-	fi
-	exit "$rc"
-fi
-[[ $PREFLIGHT_FORM == go ]] && export KOINON_GO_TEST=hack/go-test.sh # the fixture's go-test stub, in place of `gates go-test`
+par=$(mktemp -d "${TMPDIR:-/tmp}/preflight-gates.XXXXXX") || exit 1
+trap 'rm -rf "$par"' EXIT
+(cd "$repo" && go build -o "$par/gates" ./hack/cmd/gates) || { echo "FAIL: cannot build hack/cmd/gates"; exit 1; }
+PREFLIGHT_GATES=$par/gates
+export KOINON_GO_TEST=hack/fake-gotest.sh # the fixture's go-test stub, in place of `gates go-test`
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/koinon-test.XXXXXX") || exit 1 # explicit template: macOS mktemp -d ignores TMPDIR (old issue 466)
-trap '[[ -n ${KEEP_TMP:-} ]] || rm -rf "$tmp"' EXIT
+trap '[[ -n ${KEEP_TMP:-} ]] || rm -rf "$tmp" "$par"' EXIT
 export KOINON_GATE_REUSE=0 # these cases flip fake tools between runs on an unchanged tree; hack/preflight-stop-test.sh tests reuse
 export FAKE_LOG="$tmp/calls.log" TMPDIR="$tmp/tmpdir" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 mkdir -p "$tmp/bin" "$tmp/tmpdir" "$tmp/limited"
@@ -93,8 +73,8 @@ mkdir -p "$seed/hack" "$seed/internal/foo" "$seed/charts/koinon" "$seed/web" "$s
 for s in migrate-lint adr-lint adr-lint-test doc-meta-lint doc-meta-lint-test chart-check dep-age-check script-check-fake mktemp-lint mktemp-lint-test runner-lint runner-lint-test fetch-pinned-test pinned-download-lint bash5-lint bash5-lint-test audit-batch-lint audit-batch-lint-test versions-check versions-check-test dockerfile-lint dockerfile-lint-test govulncheck govulncheck-test go-fuzz; do
 	printf '#!/usr/bin/env bash\necho "%s $* [KUBECONFIG=${KUBECONFIG:-}]" >>"$FAKE_LOG"\nexit "${FAKE_%s_RC:-0}"\n' "$s.sh" "$(tr a-z- A-Z_ <<<"$s")" >"$seed/hack/$s.sh"
 done
-# The Go gate runs hack/go-test.sh (and its verdict, old issue 507), not bare go test.
-printf '#!/usr/bin/env bash\necho "go-test.sh $* [KUBECONFIG=${KUBECONFIG:-}]" >>"$FAKE_LOG"\ncase ${FAKE_GO_TEST_RC:-0} in 0) ;; 3) echo "go-test verdict: INCOMPLETE (missing docker): 1 passed, 0 partly skipped, 0 failed, 0 not run, 1 skipped (of 2 suites)" ;; *) echo "--- FAIL: TestX" ;; esac\nexit "${FAKE_GO_TEST_RC:-0}"\n' >"$seed/hack/go-test.sh"
+# The Go gate runs hack/fake-gotest.sh (and its verdict, old issue 507), not bare go test.
+printf '#!/usr/bin/env bash\necho "fake-go-test $* [KUBECONFIG=${KUBECONFIG:-}]" >>"$FAKE_LOG"\ncase ${FAKE_GO_TEST_RC:-0} in 0) ;; 3) echo "go-test verdict: INCOMPLETE (missing docker): 1 passed, 0 partly skipped, 0 failed, 0 not run, 1 skipped (of 2 suites)" ;; *) echo "--- FAIL: TestX" ;; esac\nexit "${FAKE_GO_TEST_RC:-0}"\n' >"$seed/hack/fake-gotest.sh"
 cp "$repo/hack/golangci-lint.sh" "$seed/hack/golangci-lint.sh" # the real wrapper; it execs the golangci-lint stub
 cp "$repo/hack/buf-breaking-against.sh" "$seed/hack/buf-breaking-against.sh" # real helper (#542); needs only git
 # The gate `proto` runs hack/buf.sh (#1198); in the fixture it forwards to the logging `buf` stub, as the real one forwards to the pinned tool.
@@ -145,22 +125,10 @@ has() { grep -q -- "$1" "$2"; }
 hasnt() { ! grep -q -- "$1" "$2"; }
 # shellcheck disable=SC2329
 eq() { [[ $1 == "$2" ]]; }
-pre() { # <args...>: preflight in the form under test
-	case $PREFLIGHT_FORM in
-	bash) "$repo/hack/preflight.sh" "$@" ;;
-	go) "$PREFLIGHT_GATES" preflight "$@" ;;
-	esac
-}
-pf() { # <outfile> <args...>: runs preflight in the cwd; echoes the exit code and logs the call for the parity check
+pf() { # <outfile> <args...>: runs preflight in the cwd; echoes the exit code
 	local out=$1 rc=0
 	shift
-	pre "$@" >"$out" 2>&1 || rc=$?
-	if [[ -n ${PREFLIGHT_PARITY:-} ]]; then
-		{
-			echo "${out##*/} $* rc=$rc"
-			sed -E -e "s#${tmp}[^ )]*#TMP#g" -e 's/ [0-9]+s( |$)/ Ns\1/' -e 's/[0-9a-f]{40}/HASH/g' -e 's#hack/preflight.sh --stop|go tool gates preflight --stop#STOP#' "$out"
-		} >>"$PREFLIGHT_PARITY"
-	fi
+	"$PREFLIGHT_GATES" preflight "$@" >"$out" 2>&1 || rc=$?
 	echo "$rc"
 }
 commit_all() { git add -A && git commit -q -m change; }
@@ -280,7 +248,7 @@ check "gitleaks ok line" has '^gitleaks ok [0-9]*s$' "$tmp/r1"
 check "e2e verdict printed, not failing" has '^e2e info not needed' "$tmp/r1"
 check "summary line" has '^preflight ok (' "$tmp/r1"
 check "golangci-lint on the changed package" has '^golangci-lint run ./internal/foo ' "$FAKE_LOG"
-check "go-test.sh (with its verdict, old issue 507) on the changed package" has '^go-test.sh ./internal/foo ' "$FAKE_LOG"
+check "fake-go-test (with its verdict, old issue 507) on the changed package" has '^fake-go-test ./internal/foo ' "$FAKE_LOG"
 check "every gate ran with KUBECONFIG=/dev/null" hasnt 'KUBECONFIG=\]' "$FAKE_LOG"
 check "gitleaks scans base..HEAD" has 'gitleaks git --redact --no-banner --log-opts=origin/main..HEAD' "$FAKE_LOG"
 check "chart gate did not run" hasnt 'chart-check' "$FAKE_LOG"
@@ -312,7 +280,7 @@ check "falls back to gofumpt" has '^go run mvdan.cc/gofumpt@v0.12.0 -l internal/
 check "falls back to go vet" has '^go vet ./internal/foo ' "$FAKE_LOG"
 check "no golangci-lint call" hasnt '^golangci-lint' "$FAKE_LOG"
 
-# 3b. no Go file changed (--only go): golangci-lint and go-test.sh get ./-relative directories, never
+# 3b. no Go file changed (--only go): golangci-lint and fake-go-test get ./-relative directories, never
 # import paths (golangci-lint reads each as a directory: "directory not found"), and not test/harnesses
 reset_state
 w=$(fresh); cd "$w"
@@ -322,7 +290,7 @@ check "no Go file: go gate exit 0" eq "$(pf "$tmp/r3b" --only go)" 0
 check "no Go file: lint gets directories" has '^golangci-lint run [.] [.]/internal/foo ' "$FAKE_LOG"
 check "no Go file: no import path" hasnt 'example[.]com/m' "$FAKE_LOG"
 check "no Go file: no test/harnesses" hasnt 'test/harnesses' "$FAKE_LOG"
-check "no Go file: go-test.sh gets the same directories" has '^go-test.sh [.] [.]/internal/foo ' "$FAKE_LOG"
+check "no Go file: fake-go-test gets the same directories" has '^fake-go-test [.] [.]/internal/foo ' "$FAKE_LOG"
 
 # 4. failures: exit 1, the gate is named, the log path is shown, at most 5 error lines, other gates still run
 reset_state
@@ -337,7 +305,7 @@ check "excerpt at most 5 lines" test "$(grep -c '^  | ' "$tmp/f1")" -le 5
 check "later gates still run" has '^gitleaks ok' "$tmp/f1"
 check "summary names the failed gate" has '^preflight FAIL (go)' "$tmp/f1"
 unset FAKE_GO_TEST_RC
-# 4b. incomplete (go-test.sh exit 3, an expected requirement missing): exit 3, never "ok"
+# 4b. incomplete (fake-go-test exit 3, an expected requirement missing): exit 3, never "ok"
 export FAKE_GO_TEST_RC=3
 rc=$(pf "$tmp/f1b" --only go)
 check "go incomplete: exit 3" eq "$rc" 3
@@ -451,7 +419,7 @@ check "audit-batch-lint ran" has '^audit-batch-lint.sh' "$FAKE_LOG"
 check "audit-batch-lint-test ran" has '^audit-batch-lint-test.sh' "$FAKE_LOG"
 check "versions-check ran" has '^versions-check.sh' "$FAKE_LOG"
 check "versions-check-test ran" has '^versions-check-test.sh' "$FAKE_LOG"
-check "no Go change: no go test" hasnt '^go-test.sh' "$FAKE_LOG"
+check "no Go change: no go test" hasnt '^fake-go-test' "$FAKE_LOG"
 export FAKE_MKTEMP_LINT_RC=1
 rc=$(pf "$tmp/c3")
 check "a failing mktemp lint fails preflight" eq "$rc" 1

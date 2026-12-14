@@ -75,7 +75,7 @@ goreleaser, cosign, kubeconform and golangci-lint, with the sha256 of each relea
 or a workflow downloads (Go stays in `go.mod`). Scripts source the file and workflows load it into the
 job environment; the copies that cannot (the `hack/e2e-toolchain/Dockerfile` ARGs, the `version:` input
 of `setup-helm` and `golangci-lint-action`, the table above) are compared by `hack/versions-check.sh`,
-which runs in `hack/preflight.sh` and in CI. To bump a tool: edit the file (version and checksums, a
+which runs in `go tool gates preflight` and in CI. To bump a tool: edit the file (version and checksums, a
 release at least 3 days old, ADR 0079), run `hack/versions-check.sh`, and update the copies it names.
 `hack/dep-age-check.sh` dates the new release.
 
