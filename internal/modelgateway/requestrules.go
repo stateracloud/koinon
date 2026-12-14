@@ -154,8 +154,10 @@ type member struct {
 // by the names as given. isObject is false when raw is not a well-formed object.
 //
 // It keeps at most two members for each name (#1836): a rule reads one member, and refuses a name that
-// is there more than once. A later member that is not null takes the place of a second one that is null,
-// so nullOnly still finds a value that is not null.
+// is there more than once, however many times. Two members kept mean "more than once": a third and later
+// member never removes one, so a name there three or more times is refused as a name there twice. A later
+// member that is not null takes the place of a second one that is null, so nullOnly still finds a value
+// that is not null.
 func membersNamed(raw json.RawMessage, names ...string) (members map[string][]member, isObject bool) {
 	// A key matches a name only with as many characters, and a character is written in at most 12 bytes
 	// (an escaped surrogate pair): a longer key is not decoded.
