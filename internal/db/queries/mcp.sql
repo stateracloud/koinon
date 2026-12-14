@@ -258,9 +258,12 @@ SET description = @description, input_schema = @input_schema, content_hash = @co
     -- The declaration described the old tool: it goes back to the default, external-high with the
     -- server's legs (ADR 0091 decision 2, the ADR 0057 rule). The caller audits the reset.
     sink_class = 'external-high', sink_derivation = 'fixed', address_args = '{}',
-    result_untrusted_input = NULL, result_private_data = NULL,
+    result_untrusted_input = NULL, result_private_data = NULL, declaration_source = NULL,
     tier = CASE WHEN tier = 'auto' THEN 'ask'::mcp_tier ELSE tier END,
-    tier_set_by = CASE WHEN tier = 'auto' THEN 'koinon (the tool changed)' ELSE tier_set_by END,
+    -- A tier the sink catalog set keeps its mark, so the catalog sets it again when it reviewed the
+    -- new text (mcpservers.CatalogTierSetBy).
+    tier_set_by = CASE WHEN tier = 'auto' AND tier_set_by IS DISTINCT FROM 'koinon (sink catalog)'
+                       THEN 'koinon (the tool changed)' ELSE tier_set_by END,
     tier_set_at = CASE WHEN tier = 'auto' THEN now() ELSE tier_set_at END
 WHERE org_id = @org_id AND server_id = @server_id AND name = @name
 RETURNING *;
@@ -301,11 +304,75 @@ WHERE org_id = @org_id AND server_id = @server_id AND name = @name
 RETURNING *;
 
 -- name: SetMCPToolDeclaration :one
--- What a tool's calls send and where (ADR 0091 decision 2). Allowed for every source.
+-- What a tool's calls send and where (ADR 0091 decision 2), as an admin declared it. Allowed for
+-- every source. The sink catalog does not write over it.
 UPDATE mcp_tools
 SET sink_class = @sink_class, sink_derivation = @sink_derivation, address_args = @address_args::text[],
-    result_untrusted_input = sqlc.narg(result_untrusted_input), result_private_data = sqlc.narg(result_private_data)
+    result_untrusted_input = sqlc.narg(result_untrusted_input), result_private_data = sqlc.narg(result_private_data),
+    declaration_source = 'admin'
 WHERE org_id = @org_id AND server_id = @server_id AND name = @name
+RETURNING *;
+
+-- name: SetMCPToolCatalogDeclaration :one
+-- The declaration of a linked sink catalog entry (ADR 0092 amendment 2026-12-14). No row when an
+-- admin declared the tool: the admin's declaration wins.
+UPDATE mcp_tools
+SET sink_class = @sink_class, sink_derivation = @sink_derivation, address_args = @address_args::text[],
+    result_untrusted_input = sqlc.narg(result_untrusted_input), result_private_data = sqlc.narg(result_private_data),
+    declaration_source = 'catalog'
+WHERE org_id = @org_id AND server_id = @server_id AND name = @name
+  AND declaration_source IS DISTINCT FROM 'admin'
+RETURNING *;
+
+-- name: ResetMCPToolCatalogDeclaration :one
+-- A tool whose declaration came from the catalog and that no longer matches the entry (or whose
+-- server was unlinked) goes back to the default. No row when the catalog did not set it.
+UPDATE mcp_tools
+SET sink_class = 'external-high', sink_derivation = 'fixed', address_args = '{}',
+    result_untrusted_input = NULL, result_private_data = NULL, declaration_source = NULL
+WHERE org_id = @org_id AND server_id = @server_id AND name = @name AND declaration_source = 'catalog'
+RETURNING *;
+
+-- name: ResetMCPToolCatalogTier :one
+-- A tool whose tier the catalog set goes to the ask tier. By default it goes back to what it was
+-- before the link: no tier mark and no approved text, so it is unreviewed again. With keep_changed,
+-- a tool whose text changed since the catalog approved it keeps the approved text and the mark: it
+-- waits for a new review, as a changed tool an admin approved does (mcpservers.PendingChange), and an
+-- unlink still takes the approval back. A tier an admin set is not touched: no row.
+UPDATE mcp_tools
+SET tier = 'ask',
+    tier_set_by = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+                       THEN tier_set_by END,
+    tier_set_at = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+                       THEN tier_set_at END,
+    approved_json = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+                         THEN approved_json END,
+    approved_hash = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+                         THEN approved_hash END,
+    approved_at = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+                       THEN approved_at END
+WHERE org_id = @org_id AND server_id = @server_id AND name = @name
+  AND tier_set_by = 'koinon (sink catalog)'
+RETURNING *;
+
+-- name: GetMCPServerSinkCatalog :one
+SELECT * FROM mcp_server_sink_catalog
+WHERE org_id = @org_id AND server_id = @server_id;
+
+-- name: ListMCPServerSinkCatalogs :many
+SELECT * FROM mcp_server_sink_catalog
+WHERE org_id = @org_id
+ORDER BY server_id;
+
+-- name: UpsertMCPServerSinkCatalog :one
+INSERT INTO mcp_server_sink_catalog (org_id, server_id, entry, linked_by)
+VALUES (@org_id, @server_id, @entry, @linked_by)
+ON CONFLICT (org_id, server_id) DO UPDATE SET entry = EXCLUDED.entry, linked_by = EXCLUDED.linked_by, linked_at = now()
+RETURNING *;
+
+-- name: DeleteMCPServerSinkCatalog :one
+DELETE FROM mcp_server_sink_catalog
+WHERE org_id = @org_id AND server_id = @server_id
 RETURNING *;
 
 -- name: ResetMCPToolDeclarations :many
@@ -313,7 +380,7 @@ RETURNING *;
 -- whose declaration was not the default already, with what they had, so the caller can audit each.
 UPDATE mcp_tools t
 SET sink_class = 'external-high', sink_derivation = 'fixed', address_args = '{}',
-    result_untrusted_input = NULL, result_private_data = NULL
+    result_untrusted_input = NULL, result_private_data = NULL, declaration_source = NULL
 FROM (SELECT name, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data
       FROM mcp_tools
       WHERE org_id = @org_id AND server_id = @server_id
@@ -329,7 +396,11 @@ RETURNING o.name, o.sink_class AS old_sink_class, o.sink_derivation AS old_sink_
 UPDATE mcp_tools
 SET review_reason = NULL,
     approved_json = COALESCE(tool_json, approved_json), approved_hash = COALESCE(tool_hash, approved_hash),
-    approved_at = CASE WHEN tool_hash IS NULL THEN approved_at ELSE now() END
+    approved_at = CASE WHEN tool_hash IS NULL THEN approved_at ELSE now() END,
+    -- An admin approved the text of an ask tool that the sink catalog approved before: the approval
+    -- is the admin's now, and the catalog does not take it back (mcpservers.CatalogTierSetBy).
+    tier_set_by = CASE WHEN tier = 'ask' AND tier_set_by = 'koinon (sink catalog)' THEN NULL ELSE tier_set_by END,
+    tier_set_at = CASE WHEN tier = 'ask' AND tier_set_by = 'koinon (sink catalog)' THEN NULL ELSE tier_set_at END
 WHERE org_id = @org_id AND server_id = @server_id AND name = @name
 RETURNING *;
 

@@ -15,9 +15,13 @@ const acknowledgeMCPToolReview = `-- name: AcknowledgeMCPToolReview :one
 UPDATE mcp_tools
 SET review_reason = NULL,
     approved_json = COALESCE(tool_json, approved_json), approved_hash = COALESCE(tool_hash, approved_hash),
-    approved_at = CASE WHEN tool_hash IS NULL THEN approved_at ELSE now() END
+    approved_at = CASE WHEN tool_hash IS NULL THEN approved_at ELSE now() END,
+    -- An admin approved the text of an ask tool that the sink catalog approved before: the approval
+    -- is the admin's now, and the catalog does not take it back (mcpservers.CatalogTierSetBy).
+    tier_set_by = CASE WHEN tier = 'ask' AND tier_set_by = 'koinon (sink catalog)' THEN NULL ELSE tier_set_by END,
+    tier_set_at = CASE WHEN tier = 'ask' AND tier_set_by = 'koinon (sink catalog)' THEN NULL ELSE tier_set_at END
 WHERE org_id = $1 AND server_id = $2 AND name = $3
-RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
 `
 
 type AcknowledgeMCPToolReviewParams struct {
@@ -58,6 +62,7 @@ func (q *Queries) AcknowledgeMCPToolReview(ctx context.Context, arg AcknowledgeM
 		&i.ApprovedJson,
 		&i.ApprovedHash,
 		&i.ApprovedAt,
+		&i.DeclarationSource,
 	)
 	return i, err
 }
@@ -278,6 +283,30 @@ func (q *Queries) DeleteMCPServer(ctx context.Context, arg DeleteMCPServerParams
 	return result.RowsAffected(), nil
 }
 
+const deleteMCPServerSinkCatalog = `-- name: DeleteMCPServerSinkCatalog :one
+DELETE FROM mcp_server_sink_catalog
+WHERE org_id = $1 AND server_id = $2
+RETURNING org_id, server_id, entry, linked_by, linked_at
+`
+
+type DeleteMCPServerSinkCatalogParams struct {
+	OrgID    pgtype.UUID
+	ServerID pgtype.UUID
+}
+
+func (q *Queries) DeleteMCPServerSinkCatalog(ctx context.Context, arg DeleteMCPServerSinkCatalogParams) (McpServerSinkCatalog, error) {
+	row := q.db.QueryRow(ctx, deleteMCPServerSinkCatalog, arg.OrgID, arg.ServerID)
+	var i McpServerSinkCatalog
+	err := row.Scan(
+		&i.OrgID,
+		&i.ServerID,
+		&i.Entry,
+		&i.LinkedBy,
+		&i.LinkedAt,
+	)
+	return i, err
+}
+
 const getAgentMCPServer = `-- name: GetAgentMCPServer :one
 SELECT org_id, agent_id, server_id, tools FROM agent_mcp_servers
 WHERE org_id = $1 AND agent_id = $2 AND server_id = $3
@@ -401,8 +430,31 @@ func (q *Queries) GetMCPServer(ctx context.Context, arg GetMCPServerParams) (Mcp
 	return i, err
 }
 
+const getMCPServerSinkCatalog = `-- name: GetMCPServerSinkCatalog :one
+SELECT org_id, server_id, entry, linked_by, linked_at FROM mcp_server_sink_catalog
+WHERE org_id = $1 AND server_id = $2
+`
+
+type GetMCPServerSinkCatalogParams struct {
+	OrgID    pgtype.UUID
+	ServerID pgtype.UUID
+}
+
+func (q *Queries) GetMCPServerSinkCatalog(ctx context.Context, arg GetMCPServerSinkCatalogParams) (McpServerSinkCatalog, error) {
+	row := q.db.QueryRow(ctx, getMCPServerSinkCatalog, arg.OrgID, arg.ServerID)
+	var i McpServerSinkCatalog
+	err := row.Scan(
+		&i.OrgID,
+		&i.ServerID,
+		&i.Entry,
+		&i.LinkedBy,
+		&i.LinkedAt,
+	)
+	return i, err
+}
+
 const getMCPTool = `-- name: GetMCPTool :one
-SELECT org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at FROM mcp_tools
+SELECT org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source FROM mcp_tools
 WHERE org_id = $1 AND server_id = $2 AND name = $3
 `
 
@@ -444,12 +496,13 @@ func (q *Queries) GetMCPTool(ctx context.Context, arg GetMCPToolParams) (McpTool
 		&i.ApprovedJson,
 		&i.ApprovedHash,
 		&i.ApprovedAt,
+		&i.DeclarationSource,
 	)
 	return i, err
 }
 
 const getMCPToolForUpdate = `-- name: GetMCPToolForUpdate :one
-SELECT org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at FROM mcp_tools
+SELECT org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source FROM mcp_tools
 WHERE org_id = $1 AND server_id = $2 AND name = $3
 FOR UPDATE
 `
@@ -494,6 +547,7 @@ func (q *Queries) GetMCPToolForUpdate(ctx context.Context, arg GetMCPToolForUpda
 		&i.ApprovedJson,
 		&i.ApprovedHash,
 		&i.ApprovedAt,
+		&i.DeclarationSource,
 	)
 	return i, err
 }
@@ -679,7 +733,7 @@ INSERT INTO mcp_tools (org_id, server_id, name, description, input_schema, conte
                        description_original_length, description_capped, description_cleaned, tool_json, tool_hash)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
         $8, $9, $10, $11, $12)
-RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
 `
 
 type InsertMCPToolParams struct {
@@ -742,6 +796,7 @@ func (q *Queries) InsertMCPTool(ctx context.Context, arg InsertMCPToolParams) (M
 		&i.ApprovedJson,
 		&i.ApprovedHash,
 		&i.ApprovedAt,
+		&i.DeclarationSource,
 	)
 	return i, err
 }
@@ -836,6 +891,38 @@ func (q *Queries) ListAgentsAllowingMCPServer(ctx context.Context, arg ListAgent
 			return nil, err
 		}
 		items = append(items, agent_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMCPServerSinkCatalogs = `-- name: ListMCPServerSinkCatalogs :many
+SELECT org_id, server_id, entry, linked_by, linked_at FROM mcp_server_sink_catalog
+WHERE org_id = $1
+ORDER BY server_id
+`
+
+func (q *Queries) ListMCPServerSinkCatalogs(ctx context.Context, orgID pgtype.UUID) ([]McpServerSinkCatalog, error) {
+	rows, err := q.db.Query(ctx, listMCPServerSinkCatalogs, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []McpServerSinkCatalog
+	for rows.Next() {
+		var i McpServerSinkCatalog
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.ServerID,
+			&i.Entry,
+			&i.LinkedBy,
+			&i.LinkedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1035,7 +1122,7 @@ func (q *Queries) ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServ
 }
 
 const listMCPTools = `-- name: ListMCPTools :many
-SELECT org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at FROM mcp_tools
+SELECT org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source FROM mcp_tools
 WHERE org_id = $1
 ORDER BY server_id, name
 `
@@ -1078,6 +1165,7 @@ func (q *Queries) ListMCPTools(ctx context.Context, orgID pgtype.UUID) ([]McpToo
 			&i.ApprovedJson,
 			&i.ApprovedHash,
 			&i.ApprovedAt,
+			&i.DeclarationSource,
 		); err != nil {
 			return nil, err
 		}
@@ -1090,7 +1178,7 @@ func (q *Queries) ListMCPTools(ctx context.Context, orgID pgtype.UUID) ([]McpToo
 }
 
 const listMCPToolsOfServer = `-- name: ListMCPToolsOfServer :many
-SELECT org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at FROM mcp_tools
+SELECT org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source FROM mcp_tools
 WHERE org_id = $1 AND server_id = $2
 ORDER BY name
 `
@@ -1138,6 +1226,7 @@ func (q *Queries) ListMCPToolsOfServer(ctx context.Context, arg ListMCPToolsOfSe
 			&i.ApprovedJson,
 			&i.ApprovedHash,
 			&i.ApprovedAt,
+			&i.DeclarationSource,
 		); err != nil {
 			return nil, err
 		}
@@ -1586,10 +1675,135 @@ func (q *Queries) ReenableUIMCPServers(ctx context.Context, orgID pgtype.UUID) e
 	return err
 }
 
+const resetMCPToolCatalogDeclaration = `-- name: ResetMCPToolCatalogDeclaration :one
+UPDATE mcp_tools
+SET sink_class = 'external-high', sink_derivation = 'fixed', address_args = '{}',
+    result_untrusted_input = NULL, result_private_data = NULL, declaration_source = NULL
+WHERE org_id = $1 AND server_id = $2 AND name = $3 AND declaration_source = 'catalog'
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
+`
+
+type ResetMCPToolCatalogDeclarationParams struct {
+	OrgID    pgtype.UUID
+	ServerID pgtype.UUID
+	Name     string
+}
+
+// A tool whose declaration came from the catalog and that no longer matches the entry (or whose
+// server was unlinked) goes back to the default. No row when the catalog did not set it.
+func (q *Queries) ResetMCPToolCatalogDeclaration(ctx context.Context, arg ResetMCPToolCatalogDeclarationParams) (McpTool, error) {
+	row := q.db.QueryRow(ctx, resetMCPToolCatalogDeclaration, arg.OrgID, arg.ServerID, arg.Name)
+	var i McpTool
+	err := row.Scan(
+		&i.OrgID,
+		&i.ServerID,
+		&i.Name,
+		&i.Description,
+		&i.InputSchema,
+		&i.ContentHash,
+		&i.ReadOnlyHint,
+		&i.Tier,
+		&i.ReviewReason,
+		&i.Present,
+		&i.FirstSeenAt,
+		&i.LastSeenAt,
+		&i.RequiresTwoApprovers,
+		&i.TierSetBy,
+		&i.TierSetAt,
+		&i.DescriptionOriginalLength,
+		&i.DescriptionCapped,
+		&i.DescriptionCleaned,
+		&i.SinkClass,
+		&i.SinkDerivation,
+		&i.AddressArgs,
+		&i.ResultUntrustedInput,
+		&i.ResultPrivateData,
+		&i.ToolJson,
+		&i.ToolHash,
+		&i.ApprovedJson,
+		&i.ApprovedHash,
+		&i.ApprovedAt,
+		&i.DeclarationSource,
+	)
+	return i, err
+}
+
+const resetMCPToolCatalogTier = `-- name: ResetMCPToolCatalogTier :one
+UPDATE mcp_tools
+SET tier = 'ask',
+    tier_set_by = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+                       THEN tier_set_by END,
+    tier_set_at = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+                       THEN tier_set_at END,
+    approved_json = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+                         THEN approved_json END,
+    approved_hash = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+                         THEN approved_hash END,
+    approved_at = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+                       THEN approved_at END
+WHERE org_id = $2 AND server_id = $3 AND name = $4
+  AND tier_set_by = 'koinon (sink catalog)'
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
+`
+
+type ResetMCPToolCatalogTierParams struct {
+	KeepChanged bool
+	OrgID       pgtype.UUID
+	ServerID    pgtype.UUID
+	Name        string
+}
+
+// A tool whose tier the catalog set goes to the ask tier. By default it goes back to what it was
+// before the link: no tier mark and no approved text, so it is unreviewed again. With keep_changed,
+// a tool whose text changed since the catalog approved it keeps the approved text and the mark: it
+// waits for a new review, as a changed tool an admin approved does (mcpservers.PendingChange), and an
+// unlink still takes the approval back. A tier an admin set is not touched: no row.
+func (q *Queries) ResetMCPToolCatalogTier(ctx context.Context, arg ResetMCPToolCatalogTierParams) (McpTool, error) {
+	row := q.db.QueryRow(ctx, resetMCPToolCatalogTier,
+		arg.KeepChanged,
+		arg.OrgID,
+		arg.ServerID,
+		arg.Name,
+	)
+	var i McpTool
+	err := row.Scan(
+		&i.OrgID,
+		&i.ServerID,
+		&i.Name,
+		&i.Description,
+		&i.InputSchema,
+		&i.ContentHash,
+		&i.ReadOnlyHint,
+		&i.Tier,
+		&i.ReviewReason,
+		&i.Present,
+		&i.FirstSeenAt,
+		&i.LastSeenAt,
+		&i.RequiresTwoApprovers,
+		&i.TierSetBy,
+		&i.TierSetAt,
+		&i.DescriptionOriginalLength,
+		&i.DescriptionCapped,
+		&i.DescriptionCleaned,
+		&i.SinkClass,
+		&i.SinkDerivation,
+		&i.AddressArgs,
+		&i.ResultUntrustedInput,
+		&i.ResultPrivateData,
+		&i.ToolJson,
+		&i.ToolHash,
+		&i.ApprovedJson,
+		&i.ApprovedHash,
+		&i.ApprovedAt,
+		&i.DeclarationSource,
+	)
+	return i, err
+}
+
 const resetMCPToolDeclarations = `-- name: ResetMCPToolDeclarations :many
 UPDATE mcp_tools t
 SET sink_class = 'external-high', sink_derivation = 'fixed', address_args = '{}',
-    result_untrusted_input = NULL, result_private_data = NULL
+    result_untrusted_input = NULL, result_private_data = NULL, declaration_source = NULL
 FROM (SELECT name, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data
       FROM mcp_tools
       WHERE org_id = $1 AND server_id = $2
@@ -1716,12 +1930,82 @@ func (q *Queries) SetMCPServerDataClass(ctx context.Context, arg SetMCPServerDat
 	return i, err
 }
 
+const setMCPToolCatalogDeclaration = `-- name: SetMCPToolCatalogDeclaration :one
+UPDATE mcp_tools
+SET sink_class = $1, sink_derivation = $2, address_args = $3::text[],
+    result_untrusted_input = $4, result_private_data = $5,
+    declaration_source = 'catalog'
+WHERE org_id = $6 AND server_id = $7 AND name = $8
+  AND declaration_source IS DISTINCT FROM 'admin'
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
+`
+
+type SetMCPToolCatalogDeclarationParams struct {
+	SinkClass            McpSinkClass
+	SinkDerivation       McpSinkDerivation
+	AddressArgs          []string
+	ResultUntrustedInput pgtype.Bool
+	ResultPrivateData    pgtype.Bool
+	OrgID                pgtype.UUID
+	ServerID             pgtype.UUID
+	Name                 string
+}
+
+// The declaration of a linked sink catalog entry (ADR 0092 amendment 2026-12-14). No row when an
+// admin declared the tool: the admin's declaration wins.
+func (q *Queries) SetMCPToolCatalogDeclaration(ctx context.Context, arg SetMCPToolCatalogDeclarationParams) (McpTool, error) {
+	row := q.db.QueryRow(ctx, setMCPToolCatalogDeclaration,
+		arg.SinkClass,
+		arg.SinkDerivation,
+		arg.AddressArgs,
+		arg.ResultUntrustedInput,
+		arg.ResultPrivateData,
+		arg.OrgID,
+		arg.ServerID,
+		arg.Name,
+	)
+	var i McpTool
+	err := row.Scan(
+		&i.OrgID,
+		&i.ServerID,
+		&i.Name,
+		&i.Description,
+		&i.InputSchema,
+		&i.ContentHash,
+		&i.ReadOnlyHint,
+		&i.Tier,
+		&i.ReviewReason,
+		&i.Present,
+		&i.FirstSeenAt,
+		&i.LastSeenAt,
+		&i.RequiresTwoApprovers,
+		&i.TierSetBy,
+		&i.TierSetAt,
+		&i.DescriptionOriginalLength,
+		&i.DescriptionCapped,
+		&i.DescriptionCleaned,
+		&i.SinkClass,
+		&i.SinkDerivation,
+		&i.AddressArgs,
+		&i.ResultUntrustedInput,
+		&i.ResultPrivateData,
+		&i.ToolJson,
+		&i.ToolHash,
+		&i.ApprovedJson,
+		&i.ApprovedHash,
+		&i.ApprovedAt,
+		&i.DeclarationSource,
+	)
+	return i, err
+}
+
 const setMCPToolDeclaration = `-- name: SetMCPToolDeclaration :one
 UPDATE mcp_tools
 SET sink_class = $1, sink_derivation = $2, address_args = $3::text[],
-    result_untrusted_input = $4, result_private_data = $5
+    result_untrusted_input = $4, result_private_data = $5,
+    declaration_source = 'admin'
 WHERE org_id = $6 AND server_id = $7 AND name = $8
-RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
 `
 
 type SetMCPToolDeclarationParams struct {
@@ -1735,7 +2019,8 @@ type SetMCPToolDeclarationParams struct {
 	Name                 string
 }
 
-// What a tool's calls send and where (ADR 0091 decision 2). Allowed for every source.
+// What a tool's calls send and where (ADR 0091 decision 2), as an admin declared it. Allowed for
+// every source. The sink catalog does not write over it.
 func (q *Queries) SetMCPToolDeclaration(ctx context.Context, arg SetMCPToolDeclarationParams) (McpTool, error) {
 	row := q.db.QueryRow(ctx, setMCPToolDeclaration,
 		arg.SinkClass,
@@ -1777,6 +2062,7 @@ func (q *Queries) SetMCPToolDeclaration(ctx context.Context, arg SetMCPToolDecla
 		&i.ApprovedJson,
 		&i.ApprovedHash,
 		&i.ApprovedAt,
+		&i.DeclarationSource,
 	)
 	return i, err
 }
@@ -1788,7 +2074,7 @@ SET tier = $1, review_reason = NULL, tier_set_by = $2, tier_set_at = now(),
     approved_json = COALESCE(tool_json, approved_json), approved_hash = COALESCE(tool_hash, approved_hash),
     approved_at = CASE WHEN tool_hash IS NULL THEN approved_at ELSE now() END
 WHERE org_id = $3 AND server_id = $4 AND name = $5
-RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
 `
 
 type SetMCPToolTierParams struct {
@@ -1837,6 +2123,7 @@ func (q *Queries) SetMCPToolTier(ctx context.Context, arg SetMCPToolTierParams) 
 		&i.ApprovedJson,
 		&i.ApprovedHash,
 		&i.ApprovedAt,
+		&i.DeclarationSource,
 	)
 	return i, err
 }
@@ -1845,7 +2132,7 @@ const setMCPToolTwoApprovers = `-- name: SetMCPToolTwoApprovers :one
 UPDATE mcp_tools
 SET requires_two_approvers = $1
 WHERE org_id = $2 AND server_id = $3 AND name = $4
-RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
 `
 
 type SetMCPToolTwoApproversParams struct {
@@ -1892,6 +2179,7 @@ func (q *Queries) SetMCPToolTwoApprovers(ctx context.Context, arg SetMCPToolTwoA
 		&i.ApprovedJson,
 		&i.ApprovedHash,
 		&i.ApprovedAt,
+		&i.DeclarationSource,
 	)
 	return i, err
 }
@@ -2186,12 +2474,15 @@ SET description = $1, input_schema = $2, content_hash = $3,
     -- The declaration described the old tool: it goes back to the default, external-high with the
     -- server's legs (ADR 0091 decision 2, the ADR 0057 rule). The caller audits the reset.
     sink_class = 'external-high', sink_derivation = 'fixed', address_args = '{}',
-    result_untrusted_input = NULL, result_private_data = NULL,
+    result_untrusted_input = NULL, result_private_data = NULL, declaration_source = NULL,
     tier = CASE WHEN tier = 'auto' THEN 'ask'::mcp_tier ELSE tier END,
-    tier_set_by = CASE WHEN tier = 'auto' THEN 'koinon (the tool changed)' ELSE tier_set_by END,
+    -- A tier the sink catalog set keeps its mark, so the catalog sets it again when it reviewed the
+    -- new text (mcpservers.CatalogTierSetBy).
+    tier_set_by = CASE WHEN tier = 'auto' AND tier_set_by IS DISTINCT FROM 'koinon (sink catalog)'
+                       THEN 'koinon (the tool changed)' ELSE tier_set_by END,
     tier_set_at = CASE WHEN tier = 'auto' THEN now() ELSE tier_set_at END
 WHERE org_id = $11 AND server_id = $12 AND name = $13
-RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at
+RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
 `
 
 type UpdateMCPToolContentParams struct {
@@ -2258,6 +2549,39 @@ func (q *Queries) UpdateMCPToolContent(ctx context.Context, arg UpdateMCPToolCon
 		&i.ApprovedJson,
 		&i.ApprovedHash,
 		&i.ApprovedAt,
+		&i.DeclarationSource,
+	)
+	return i, err
+}
+
+const upsertMCPServerSinkCatalog = `-- name: UpsertMCPServerSinkCatalog :one
+INSERT INTO mcp_server_sink_catalog (org_id, server_id, entry, linked_by)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (org_id, server_id) DO UPDATE SET entry = EXCLUDED.entry, linked_by = EXCLUDED.linked_by, linked_at = now()
+RETURNING org_id, server_id, entry, linked_by, linked_at
+`
+
+type UpsertMCPServerSinkCatalogParams struct {
+	OrgID    pgtype.UUID
+	ServerID pgtype.UUID
+	Entry    string
+	LinkedBy string
+}
+
+func (q *Queries) UpsertMCPServerSinkCatalog(ctx context.Context, arg UpsertMCPServerSinkCatalogParams) (McpServerSinkCatalog, error) {
+	row := q.db.QueryRow(ctx, upsertMCPServerSinkCatalog,
+		arg.OrgID,
+		arg.ServerID,
+		arg.Entry,
+		arg.LinkedBy,
+	)
+	var i McpServerSinkCatalog
+	err := row.Scan(
+		&i.OrgID,
+		&i.ServerID,
+		&i.Entry,
+		&i.LinkedBy,
+		&i.LinkedAt,
 	)
 	return i, err
 }

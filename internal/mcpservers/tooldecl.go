@@ -137,7 +137,7 @@ func recordToolDeclarationReset(ctx context.Context, q *store.Queries, b audit.B
 }
 
 // resetOnURLChange is what a changed URL does besides the update itself: the server's data class and
-// every tool's declaration go back to the default, each audited. It does nothing when the URL is the same.
+// every tool's declaration go back to the default, and its sink catalog link goes, each audited. It does nothing when the URL is the same.
 func resetOnURLChange(ctx context.Context, q *store.Queries, b audit.Batch, org pgtype.UUID, actor audit.Actor, cur, out store.McpServer) error {
 	if cur.Url == out.Url {
 		return nil
@@ -163,5 +163,6 @@ func resetOnURLChange(ctx context.Context, q *store.Queries, b audit.Batch, org 
 			Before: sinkSummary(cur.Name, r.Name, before), After: after,
 		})
 	}
-	return nil
+	// A sink catalog link was made for the server at the old URL (ADR 0092 amendment 2026-12-14).
+	return unlinkOnURLChange(ctx, q, b, org, actor, out)
 }
