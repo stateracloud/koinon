@@ -8,7 +8,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below, twice)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below, three times)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -33,7 +33,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
 - Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendments
-  2026-12-14: #1800, #1803
+  2026-12-14: #1800, #1803, #1806
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -172,6 +172,10 @@ A6.)_
      0073 issuer key is in koinon-api. See the amendment of 2026-12-09 below, A6.5.)_
      _(Changed: the public UI URL is the chart value `publicUrl`; CIMD is offered only when the document URL
      is HTTPS, and every callback must be HTTPS or `localhost`. See the amendment of 2026-12-09 below, A5.)_
+     _(Changed: the client metadata document stays a public client (`none`). `private_key_jwt` is for admin-entered
+     and DCR clients that ask for it, with keys of their own purpose, not the install's passport JWK set. See the
+     [amendment of 2026-12-14 for #1806](#amendment-2026-12-14-client-authentication-with-private_key_jwt-1806)
+     below.)_
   3. DCR, when the AS has no CIMD or the install cannot publish a document. The registration is kept
      per issuer and sealed.
      _(Changed: the gateway runs the registration and seals a returned client secret and registration access token
@@ -726,6 +730,9 @@ _(Changed: the call, the result classes, the warning table and the "revoke all s
    holds and uses the passport signing keys ([ADR 0073 amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746), P1), so the reason above
    for waiting goes away. Whether a `private_key_jwt` assertion uses that key or a key of its own stays the
    decision of its own issue.)_
+   _(Changed 2026-12-14: `private_key_jwt` is a fourth method, with client-assertion keys of their own purpose in the
+   passport key machinery. See the [amendment of 2026-12-14 for #1806](#amendment-2026-12-14-client-authentication-with-private_key_jwt-1806)
+   below.)_
 6. **What stays.** A compromised koinon-api sees the codes and verifiers of sign-ins in progress. For a public
    client (`none`, CIMD with PKCE) it could redeem such a code itself within its short life. It cannot read a
    stored token or a confidential client's secret (on a KMS backend). By design, koinon-api chooses the resource
@@ -1468,6 +1475,41 @@ What Koinon does differently: the local copy is always deleted, as LibreChat and
 is a durable audit event and a warning that stays on the Servers page until an admin dismisses it, where the other
 products write only a log line.
 
+## Amendment 2026-12-14: client authentication with private_key_jwt (#1806)
+
+Issue #1806 adds `private_key_jwt` (RFC 7523, OpenID Connect Core section 9) as a client authentication method of
+the token, refresh and revocation requests of the gateway. The maintainer decided items 1 and 2 on 2026-12-14. It
+changes section 3 ("Client identity", item 2: the install's JWKS) and A6.5 (markers there). An OAuth MCP server is
+still refused when it is added, until slice 9.
+
+1. **Which clients.** An admin-entered client whose method is `private_key_jwt`, and a client that the gateway
+   registers by DCR when it asks for `private_key_jwt` (item 5). The client metadata document stays a public client
+   (`token_endpoint_auth_method: none`): a CIMD sign-in does not change.
+2. **The keys.** The client assertions are signed with keys of the passport key machinery of ADR 0073 P1: the same
+   table, the sealing to the gateway key, the states and the rotation, with a `purpose` column (`passport` or
+   `client_assertion`). Each purpose has its own `current` and `next` key and its own rotation; a key never changes
+   its purpose and never signs a token of the other purpose (RFC 8725 section 3.12). The passport key source and the
+   JWK set at `/.well-known/jwks.json` read only `passport` keys. The emergency rotation (ADR 0073 P1.9) revokes the
+   published keys of both purposes, because a leaked gateway key opens both.
+3. **Where the public keys are.** Not in `/.well-known/jwks.json`. koinon-api serves the published client-assertion
+   keys (`next`, `current` and `previous`) at `/oauth/client-jwks.json` under the origin of `publicUrl`, without a
+   session, only when that origin is `https`. A DCR registration names that URL as its `jwks_uri`. The OAuth clients
+   page shows it for an admin-entered client, with the JWK set itself for an AS that takes only an inline `jwks`; an
+   inline set must be entered again after a rotation.
+4. **The assertion.** A compact JWS with the header `typ: client-authentication+jwt` and the claims `iss` and `sub`
+   (the client ID), `aud`, `jti` (128 random bits), `iat` and `exp` (60 s after `iat`). The builder takes the
+   audience and the algorithm as inputs. Which audience (the issuer, as the update of RFC 7523 asks, or the token
+   endpoint URL that some servers want) and which algorithms (ES256 only, or also an RSA algorithm for servers that
+   take no EC key) wait for the maintainer's decision; until then the gateway sends the issuer and signs with ES256,
+   and the algorithm check of the key table stays ES256 only.
+5. **DCR.** The gateway asks for `none` when the AS lists it, else `private_key_jwt` when the AS lists it and the
+   install has an `https` `publicUrl` (the `jwks_uri` of item 3), else `client_secret_basic`, else
+   `client_secret_post`. A key-based method comes before a shared secret: no secret is stored.
+6. **The requests.** The token request, the refresh and the RFC 7009 revocation send `client_id`,
+   `client_assertion_type` (`urn:ietf:params:oauth:client-assertion-type:jwt-bearer`) and a new assertion for each
+   request. With no `current` client-assertion key, the gateway sends no request for such a client and the sign-in
+   step fails with a fixed reason.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1539,6 +1581,7 @@ products write only a log line.
 - Amendment 2026-12-10 (the OAuth client API): issue #1827
 - Amendment 2026-12-14 (delivery and refresh): issue #1800
 - Amendment 2026-12-14 (revocation and delete): issue #1803
+- Amendment 2026-12-14 (private_key_jwt): issue #1806; RFC 7523, RFC 8725 section 3.12
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),
