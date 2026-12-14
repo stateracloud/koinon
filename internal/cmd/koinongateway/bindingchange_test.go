@@ -464,7 +464,7 @@ var _ = Describe("koinon-gateway's egress routes when an agent's code-host bindi
 			forgeBinding{host: bindingHost1, repos: []string{"app"}}, forgeBinding{host: bindingHost2, repos: []string{"app"}}),
 	)
 
-	It("refuses the routes of the new binding with 503 credential_unavailable while the fetch of the new seal fails (the limit of ADR 0097, #1775)", func(specCtx SpecContext) {
+	It("refuses the routes of the new binding with 503 credential_unavailable while the fetch of the new seal keeps failing past the fetches again of Sync (the limit of ADR 0097, #1775)", func(specCtx SpecContext) {
 		w := newBindingChange(forgeBinding{host: bindingHost1, repos: []string{"app"}}, forgeBinding{host: bindingHost1, repos: []string{"app", "lib"}})
 		copy1, copy2 := w.copies[0], w.copies[1]
 		app, lib := gitTarget{bindingHost1, "app"}, gitTarget{bindingHost1, "lib"}
@@ -477,7 +477,8 @@ var _ = Describe("koinon-gateway's egress routes when an agent's code-host bindi
 		copy1.fetch.fail.Store(true)
 		w.publish(2, w.stateB)
 		Eventually(w.served(specCtx, copy2, lib), racescale.D(10*time.Second), 10*time.Millisecond).Should(gitOK, "copy 2 serves the new binding")
-		// Copy 1 applies the revision also when the fetch failed: the repository of both bindings is refused.
+		// Copy 1 fetches again within Sync, a bounded number of times, and then applies the revision also when the
+		// fetch failed: the repository of both bindings is refused.
 		Eventually(w.served(specCtx, copy1, app), racescale.D(10*time.Second), 10*time.Millisecond).Should(gitNoCredential)
 		Expect(w.git(specCtx, copy1, lib, "")).To(gitNoCredential)
 		Expect(w.git(specCtx, copy2, app, "")).To(gitOK, "copy 2 is not affected")

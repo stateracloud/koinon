@@ -151,7 +151,8 @@ const unusableCABundle = "koinon: the CA bundle of the code-host connection does
 
 // agentEgress returns the org egress routes of the active agent w, and the sealed code-host credential
 // its forge routes name (#1086 part C). A fault leaves the agent with no route, which closes its gateway
-// egress and opens nothing; it is logged. A credential that cannot be sealed leaves the routes without it: they fail closed.
+// egress and opens nothing; it is logged. A credential that cannot be minted or sealed leaves the routes without it:
+// they fail closed, except the routes on which the previous seal of the agent stays (keptForge, #1775).
 // forgeErr is set only for an agent that expects a forge credential (codehost.Registry.ReadGrant, the
 // rule koinon-agentd also reads): it says why that agent has no credential, and its run start fails with
 // it (recordForge). So every agent that expects a credential gets a row, served or with its cause.
@@ -218,6 +219,13 @@ func (r *Reconciler) agentEgress(ctx context.Context, w *work) (routes []route.R
 	}
 	if err != nil {
 		r.m.PassErrors.WithLabelValues(errKindAgentPrepare).Inc()
+		// The previous seal stays on the routes that both bindings allow (#1775); the cause still reaches the
+		// run start of the agent (forgeWant).
+		if kept, cred, env, ok := r.keptForge(w, read, routes); ok {
+			r.log.Error("the agent's forge credential cannot be made; the previous one stays on the routes it was made for, the other forge routes fail closed",
+				"org", w.org.Slug, "agent", ref.Name, "err", err)
+			return kept, cred, env, err
+		}
 		r.log.Error("the agent's forge routes have no credential; they fail closed", "org", w.org.Slug, "agent", ref.Name, "err", err)
 		return routes, nil, nil, err
 	}

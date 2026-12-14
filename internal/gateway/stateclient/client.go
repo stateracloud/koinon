@@ -284,11 +284,22 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // jitter) after any failure; on each connect the server sends the newest revision as a full snapshot, so a
 // reconnect needs no state of its own. When ctx ends it sends the last Report (leaving set, at most
 // LeaveTimeout) so the copy leaves the live set at once. It returns ctx's error.
+//
+// The first Report ends (it succeeds, fails or times out after ReportTimeout) before the stream opens (#1775):
+// koinon-api gives a sealed credential only to a copy whose Report row says which halves it serves, so the first
+// fetch of a new copy finds its row. A first Report that fails delays the stream by ReportTimeout at most, and
+// the fetch again within credfetch.Store.Sync covers a fetch that comes before the row all the same.
 func (c *Client) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
+	reported := make(chan struct{})
 	wg.Add(1)
-	go func() { defer wg.Done(); c.reportLoop(ctx) }()
+	go func() { defer wg.Done(); c.reportLoop(ctx, reported) }()
 	defer wg.Wait()
+	select {
+	case <-reported:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	backoff := c.cfg.MinBackoff
 	for ctx.Err() == nil {
 		n, handled, err := c.session(ctx)
@@ -312,11 +323,17 @@ func (c *Client) Run(ctx context.Context) error {
 
 // reportLoop calls Report every ReportInterval. It never waits for an apply: a hung apply only means that
 // no Report confirms, so the copy goes unready when the lease runs out. When ctx ends it makes the last
-// Report (leave); a Report in flight is cancelled first, so no Report touches the row after it.
-func (c *Client) reportLoop(ctx context.Context) {
+// Report (leave); a Report in flight is cancelled first, so no Report touches the row after it. It closes
+// reported when the first Report ended.
+func (c *Client) reportLoop(ctx context.Context, reported chan<- struct{}) {
 	defer c.leave(ctx)
+	first := true
 	for ctx.Err() == nil {
 		c.Report(ctx)
+		if first {
+			close(reported)
+			first = false
+		}
 		wait := c.cfg.ReportInterval
 		select {
 		case <-ctx.Done():

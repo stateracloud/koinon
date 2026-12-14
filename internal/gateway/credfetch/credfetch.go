@@ -39,6 +39,17 @@ const DefaultRetry = 2 * time.Second
 // DefaultRetryTimeout bounds one retry pass (the apply timeout of the State client, DefaultApplyTimeout).
 const DefaultRetryTimeout = 2 * time.Minute
 
+// The fetch again within Sync (#1775): a fetch call that fails (koinon-api answers with an error, or does not
+// answer) is made again before Sync returns, so the State client installs the routes of a revision with the
+// envelopes they name. DefaultSyncAttempts is the most fetch calls of one batch in one Sync, DefaultSyncBackoff
+// the wait before the second call (it doubles for each later call), and DefaultSyncRetryWindow bounds the fetches
+// again of one Sync together, counted from the start of the Sync: never longer than one tick of Run.
+const (
+	DefaultSyncAttempts    = 3
+	DefaultSyncBackoff     = 100 * time.Millisecond
+	DefaultSyncRetryWindow = DefaultRetry
+)
+
 // Fetcher asks koinon-api for envelopes (credentialroute.Client).
 type Fetcher interface {
 	Fetch(ctx context.Context, refs []gateway.SealedRef) (map[gateway.SealedRef]credentialroute.FetchResult, error)
@@ -62,7 +73,12 @@ type Config struct {
 	// RetryTimeout bounds one retry pass, all its fetches together (DefaultRetryTimeout). Pass the apply
 	// timeout of the State client, so a retry never holds a revision apply longer than an apply may take.
 	RetryTimeout time.Duration
-	Log          *slog.Logger
+	// SyncAttempts, SyncBackoff and SyncRetryWindow bound the fetch again within Sync (DefaultSyncAttempts,
+	// DefaultSyncBackoff, DefaultSyncRetryWindow). SyncAttempts 1 makes one fetch call for each batch.
+	SyncAttempts    int
+	SyncBackoff     time.Duration
+	SyncRetryWindow time.Duration
+	Log             *slog.Logger
 }
 
 // Store holds the fetched envelopes and the faults of the credentials that the newest State names and of the
@@ -94,6 +110,15 @@ func New(cfg Config) *Store {
 	}
 	if cfg.RetryTimeout <= 0 {
 		cfg.RetryTimeout = DefaultRetryTimeout
+	}
+	if cfg.SyncAttempts <= 0 {
+		cfg.SyncAttempts = DefaultSyncAttempts
+	}
+	if cfg.SyncBackoff <= 0 {
+		cfg.SyncBackoff = DefaultSyncBackoff
+	}
+	if cfg.SyncRetryWindow <= 0 {
+		cfg.SyncRetryWindow = DefaultSyncRetryWindow
 	}
 	log := cfg.Log
 	if log == nil {
@@ -162,7 +187,8 @@ func (s *Store) dropUnkept() {
 
 // Sync fetches refs, the credentials that the newest State names: each one that is not held is fetched,
 // checked and opened. The envelopes of the applied revision stay until Activate names a newer one, so the
-// routes that are still active keep working. It blocks until the fetch is done and never fails: a credential
+// routes that are still active keep working. A fetch call that fails is made again within Sync, a bounded
+// number of times (syncFetch). It blocks until the fetch is done and never fails: a credential
 // that cannot be had becomes a fault, and the rest is served. It returns when ctx ends, with the credentials
 // not fetched yet as transient faults.
 func (s *Store) Sync(ctx context.Context, refs []gateway.SealedRef) {
@@ -179,7 +205,7 @@ func (s *Store) Sync(ctx context.Context, refs []gateway.SealedRef) {
 	}
 	s.dropUnkept()
 	s.mu.Unlock()
-	s.fetchMissing(ctx, refs, nil)
+	s.syncFetch(ctx, refs)
 	changed := s.visibleChanged(before)
 	s.syncMu.Unlock()
 	if changed && s.cfg.OnChange != nil {
@@ -262,6 +288,50 @@ func (s *Store) fetchMissing(ctx context.Context, refs []gateway.SealedRef, yiel
 		}
 		s.fetch(ctx, need[i:min(i+gateway.MaxFetchRefs, len(need))])
 	}
+}
+
+// syncFetch is the fetch of Sync (#1775): it fetches refs, and then fetches again each ref whose fetch call
+// failed (fetch_unavailable), so a fault of one call does not reach the routes of the revision. It makes at most
+// SyncAttempts calls for a ref, waits SyncBackoff before the second call and twice as long before each later one,
+// and starts no wait that would end after SyncRetryWindow from the start; a fetch again ends at that time too.
+// It stops when ctx ends or another Sync waits. An answer for a ref (not_found) or a check that fails is not
+// fetched again here: the retry of Run takes those, and the refs that still fail.
+func (s *Store) syncFetch(ctx context.Context, refs []gateway.SealedRef) {
+	deadline := time.Now().Add(s.cfg.SyncRetryWindow)
+	s.fetchMissing(ctx, refs, nil)
+	wait := s.cfg.SyncBackoff
+	for attempt := 1; attempt < s.cfg.SyncAttempts; attempt, wait = attempt+1, wait*2 {
+		again := s.unavailable(refs)
+		if len(again) == 0 || time.Until(deadline) <= wait {
+			return
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		if s.waiting.Load() > 0 {
+			return
+		}
+		rctx, cancel := context.WithDeadline(ctx, deadline)
+		s.fetchMissing(rctx, again, nil)
+		cancel()
+	}
+}
+
+// unavailable returns the refs that hold no envelope because their last fetch call failed.
+func (s *Store) unavailable(refs []gateway.SealedRef) []gateway.SealedRef {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []gateway.SealedRef
+	for _, r := range refs {
+		if _, held := s.envs[r]; !held && s.faults[r] == gateway.FaultFetchUnavailable {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // notFetched records refs that a retry gave up on: one with neither an envelope nor a fault becomes a transient

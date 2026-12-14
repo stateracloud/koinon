@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	connect "connectrpc.com/connect/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -29,6 +30,9 @@ type fakeFetcher struct {
 	hold    string
 	entered chan struct{}
 	release chan struct{}
+	// failNext makes the next calls fail with failWith while > 0, counting down.
+	failNext int
+	failWith error
 }
 
 func (f *fakeFetcher) Fetch(_ context.Context, refs []gateway.SealedRef) (map[gateway.SealedRef]credentialroute.FetchResult, error) {
@@ -48,6 +52,10 @@ func (f *fakeFetcher) Fetch(_ context.Context, refs []gateway.SealedRef) (map[ga
 	f.calls = append(f.calls, append([]gateway.SealedRef(nil), refs...))
 	if f.down {
 		return nil, errors.New("koinon-api is away")
+	}
+	if f.failNext > 0 {
+		f.failNext--
+		return nil, f.failWith
 	}
 	out := map[gateway.SealedRef]credentialroute.FetchResult{}
 	for _, r := range refs {
@@ -212,6 +220,35 @@ var _ = Describe("Store", func() {
 		}
 	})
 
+	It("fetches again within Sync when a fetch fails for a moment, so Sync returns with the envelope held (#1775)", func(ctx SpecContext) {
+		// koinon-api answers FailedPrecondition, as it does to a new copy before its first Report row exists.
+		f.set(func() {
+			f.failNext, f.failWith = 1, connect.NewError(connect.CodeFailedPrecondition, "the copy has not reported yet; ask again")
+		})
+		apply(ctx, a, b)
+		for _, r := range []gateway.SealedRef{a, b} {
+			_, ok := s.Envelope(r)
+			Expect(ok).To(BeTrue(), "%s is held when Sync returns", r.ID)
+		}
+		Expect(s.Faults()).To(BeEmpty())
+		Expect(changes.Load()).To(BeZero(), "the fault list never changed")
+		Expect(f.n()).To(Equal(2), "one failed fetch and one fetch that worked")
+	})
+
+	It("fetches again within Sync a bounded number of times, and then reports fetch_unavailable (#1775)", func(ctx SpecContext) {
+		f.set(func() { f.down = true })
+		apply(ctx, a)
+		Expect(f.n()).To(Equal(3), "Sync stops after its 3 attempts (DefaultSyncAttempts); the retry of Run takes over")
+		Expect(s.Faults()).To(Equal([]gateway.CredentialFault{{ID: a.ID, Hash: a.Hash, Reason: gateway.FaultFetchUnavailable}}))
+	})
+
+	It("does not fetch again within Sync a credential that koinon-api does not give", func(ctx SpecContext) {
+		f.set(func() { delete(f.envs, a) })
+		apply(ctx, a)
+		Expect(f.n()).To(Equal(1), "an answer for the credential is not a fault of the call")
+		Expect(s.Faults()).To(Equal([]gateway.CredentialFault{{ID: a.ID, Hash: a.Hash, Reason: gateway.FaultNotFound}}))
+	})
+
 	It("reports a permanent fault once and never fetches that ref again", func(ctx SpecContext) {
 		verdict["ea"] = gateway.FaultHashMismatch
 		apply(ctx, a)
@@ -269,8 +306,9 @@ var _ = Describe("Store", func() {
 		close(f.release)
 		Eventually(retried).Should(BeClosed())
 		Eventually(done).Should(BeClosed())
-		// The held fetch of the retry, then the three of the Sync: the retry did not do its other two.
-		Expect(f.n() - before).To(Equal(1 + 3))
+		// The held fetch of the retry, then the three of the Sync, each made DefaultSyncAttempts times: the retry did
+		// not do its other two.
+		Expect(f.n() - before).To(Equal(1 + 3*credfetch.DefaultSyncAttempts))
 		Expect(s.Faults()).To(HaveLen(130))
 	})
 })
