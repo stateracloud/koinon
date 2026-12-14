@@ -479,7 +479,7 @@ func (q *Queries) GetMCPSignInStateForGateway(ctx context.Context, arg GetMCPSig
 }
 
 const getMCPSignInTokensForGateway = `-- name: GetMCPSignInTokensForGateway :one
-SELECT id, refresh_version, status, access_token, refresh_token, expires_at
+SELECT id, refresh_version, status, resource, access_token, refresh_token, expires_at
 FROM mcp_sign_ins
 WHERE org_id = $1 AND id = $2
 `
@@ -493,6 +493,7 @@ type GetMCPSignInTokensForGatewayRow struct {
 	ID             pgtype.UUID
 	RefreshVersion int64
 	Status         string
+	Resource       string
 	AccessToken    []byte
 	RefreshToken   []byte
 	ExpiresAt      pgtype.Timestamptz
@@ -505,6 +506,7 @@ func (q *Queries) GetMCPSignInTokensForGateway(ctx context.Context, arg GetMCPSi
 		&i.ID,
 		&i.RefreshVersion,
 		&i.Status,
+		&i.Resource,
 		&i.AccessToken,
 		&i.RefreshToken,
 		&i.ExpiresAt,

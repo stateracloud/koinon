@@ -640,6 +640,35 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		Expect(status(ctx, filesID)).To(Equal("needs_sign_in"))
 	})
 
+	It("gives no token to a call for the old URL when a URL change and a new sign-in land while it waits for the lease", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), -time.Second) // expired: the call cannot serve it and waits for the lease
+		exec(ctx, `UPDATE mcp_sign_ins SET lease_holder = 'copy-x', lease_until = now() + interval '1 hour' WHERE org_id = $1`, org)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"}) // this copy still has the old URL of the files target
+		done := make(chan *mcp.CallToolResult, 1)
+		go func() { defer GinkgoRecover(); done <- call(ctx, s, "files_read_item", nil) }()
+		Consistently(done, 300*time.Millisecond).ShouldNot(Receive(), "the call waits for the lease of copy-x")
+
+		// The server moves, and a person signs in for the new URL: the store replaces the tokens of the same row.
+		moved := newOAuthServer("moved", as)
+		DeferCleanup(moved.srv.Close)
+		newAccess, _ := as.grant()
+		var id pgtype.UUID
+		Expect(owner.QueryRow(ctx, `SELECT id FROM mcp_sign_ins WHERE org_id = $1 AND mcp_server_id = $2`, org, filesID).Scan(&id)).To(Succeed())
+		env, err := secretstore.SealV2(gk.Public(), mcpsignin.AccessTokenBinding(org.String(), id.String()), []byte(newAccess))
+		Expect(err).NotTo(HaveOccurred())
+		raw, err := json.Marshal(env)
+		Expect(err).NotTo(HaveOccurred())
+		exec(ctx, `UPDATE mcp_sign_ins SET resource = $3, access_token = $4, refresh_token = NULL, expires_at = now() + interval '1 hour',
+			refresh_version = refresh_version + 1, lease_holder = NULL, lease_until = NULL WHERE org_id = $1 AND id = $2`,
+			org, id, moved.url(), raw)
+
+		var res *mcp.CallToolResult
+		Eventually(done, 15*time.Second).Should(Receive(&res))
+		expectRefused(res)
+		Expect(files.auths()).NotTo(ContainElement("Bearer "+newAccess), "the token of the new URL never goes to the old URL")
+		Expect(status(ctx, filesID)).To(Equal("active"), "the new sign-in stays usable for its own URL")
+	})
+
 	It("removes the access token and the refresh token from what the agent gets", func(ctx SpecContext) {
 		access, refresh := signIn(ctx, filesID, files.url(), time.Hour)
 		s := copyOf(ctx, copyOpts{holder: "copy-a"})

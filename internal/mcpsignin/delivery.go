@@ -106,8 +106,10 @@ type signInKey struct{ org, server pgtype.UUID }
 
 // flightKey names one kind of refresh of a sign-in in this copy: a refresh that may serve the current token while
 // another copy holds the lease, and one that must wait (after a 401, or for an expired token), do not share a flight.
+// The resource is part of the key: a refresh serves only calls for the URL that its row was read for.
 type flightKey struct {
 	signInKey
+	resource string
 	canServe bool
 }
 
@@ -116,6 +118,7 @@ type flightKey struct {
 type opened struct {
 	id              pgtype.UUID
 	version         int64
+	resource        string // the resource of the row that the tokens were opened from
 	access, refresh string
 	keyID           string
 }
@@ -237,13 +240,15 @@ func (d *Delivery) open(ctx context.Context, st store.GetMCPSignInStateForGatewa
 }
 
 // openRow gives the opened tokens of the sign-in row of st at version, and reads and opens the row when this copy
-// has not opened that version. The row can hold a newer version than asked for: the caller compares.
+// has not opened that version. The row can hold a newer version than asked for: the caller compares. Every token
+// that it gives is of a row whose resource is the resource of st, which usable matched to the URL of the call
+// (A1.5): a row that names another resource gives the clean error and no token.
 func (d *Delivery) openRow(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, version int64) (opened, error) {
 	org, id, k := st.OrgID, st.ID, keyOf(st)
 	d.mu.Lock()
 	o, ok := d.opened[k]
 	d.mu.Unlock()
-	if ok && o.id == id && o.version == version {
+	if ok && o.id == id && o.version == version && o.resource == st.Resource {
 		return o, nil
 	}
 	row, err := store.New(d.db).GetMCPSignInTokensForGateway(ctx, store.GetMCPSignInTokensForGatewayParams{OrgID: org, ID: id})
@@ -254,13 +259,15 @@ func (d *Delivery) openRow(ctx context.Context, st store.GetMCPSignInStateForGat
 		return opened{}, fmt.Errorf("mcpsignin: read the tokens of the sign-in: %w", err)
 	case row.Status != "active":
 		return opened{}, refused(mcpgateway.SignInNotActive)
+	case row.Resource != st.Resource:
+		return opened{}, refused(mcpgateway.SignInURLChanged)
 	}
 	access, keyID, err := d.openToken(AccessTokenBinding(org.String(), id.String()), row.AccessToken)
 	if err != nil {
 		d.log.Warn("mcp sign-in: the access token does not open with the gateway keys", "org", org.String(), "sign_in", id.String())
 		return opened{}, refused(mcpgateway.SignInUnreadable)
 	}
-	o = opened{id: id, version: row.RefreshVersion, access: access, keyID: keyID}
+	o = opened{id: id, version: row.RefreshVersion, resource: row.Resource, access: access, keyID: keyID}
 	if len(row.RefreshToken) > 0 {
 		if o.refresh, _, err = d.openToken(RefreshTokenBinding(org.String(), id.String()), row.RefreshToken); err != nil {
 			d.log.Warn("mcp sign-in: the refresh token does not open with the gateway keys", "org", org.String(), "sign_in", id.String())
@@ -336,7 +343,7 @@ var errLeaseBusy = errors.New("another copy holds the refresh lease")
 // single runs one refresh of the sign-in in this copy: a request that comes while it runs waits for it and takes
 // its result.
 func (d *Delivery) single(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, canServe bool) (mcpgateway.SignInToken, error) {
-	k := flightKey{signInKey: keyOf(st), canServe: canServe}
+	k := flightKey{signInKey: keyOf(st), resource: st.Resource, canServe: canServe}
 	d.mu.Lock()
 	f, running := d.flights[k]
 	if !running {
@@ -419,6 +426,9 @@ func (d *Delivery) refresh(ctx context.Context, st store.GetMCPSignInStateForGat
 			return mcpgateway.SignInToken{}, fmt.Errorf("read the sign-in again: %w", err)
 		case cur.Status != "active" || cur.ID != st.ID:
 			return mcpgateway.SignInToken{}, refused(mcpgateway.SignInNotActive)
+		case cur.Resource != st.Resource:
+			// A sign-in for another URL: its tokens go only to that URL (A1.5).
+			return mcpgateway.SignInToken{}, refused(mcpgateway.SignInURLChanged)
 		case cur.RefreshVersion != st.RefreshVersion:
 			// Another copy stored new tokens, or a person signed in again: use them.
 			o, err := d.openRow(ctx, cur, cur.RefreshVersion)
@@ -495,7 +505,7 @@ func (d *Delivery) refreshHeld(ctx context.Context, st store.GetMCPSignInStateFo
 	}
 	held = false
 	d.onRefresh(RefreshOK)
-	n := opened{id: st.ID, version: version, access: got.access, refresh: got.refresh, keyID: o.keyID}
+	n := opened{id: st.ID, version: version, resource: st.Resource, access: got.access, refresh: got.refresh, keyID: o.keyID}
 	if n.refresh == "" {
 		n.refresh = o.refresh // the AS did not rotate it, and the row keeps it
 	}
@@ -510,8 +520,11 @@ func (d *Delivery) refreshHeld(ctx context.Context, st store.GetMCPSignInStateFo
 // sign-in again stored, or the clean error.
 func (d *Delivery) after(ctx context.Context, st store.GetMCPSignInStateForGatewayRow) (mcpgateway.SignInToken, error) {
 	cur, err := store.New(d.db).GetMCPSignInStateForGateway(ctx, store.GetMCPSignInStateForGatewayParams{OrgID: st.OrgID, McpServerID: st.McpServerID})
-	if err != nil || cur.Status != "active" || cur.ID != st.ID || cur.RefreshVersion == st.RefreshVersion {
+	switch {
+	case err != nil || cur.Status != "active" || cur.ID != st.ID || cur.RefreshVersion == st.RefreshVersion:
 		return mcpgateway.SignInToken{}, refused(mcpgateway.SignInNotActive)
+	case cur.Resource != st.Resource:
+		return mcpgateway.SignInToken{}, refused(mcpgateway.SignInURLChanged)
 	}
 	o, err := d.openRow(ctx, cur, cur.RefreshVersion)
 	if err != nil {

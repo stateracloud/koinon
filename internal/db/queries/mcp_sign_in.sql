@@ -156,7 +156,7 @@ FROM mcp_sign_ins
 WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org' AND owner_id = @org_id;
 
 -- name: GetMCPSignInTokensForGateway :one
-SELECT id, refresh_version, status, access_token, refresh_token, expires_at
+SELECT id, refresh_version, status, resource, access_token, refresh_token, expires_at
 FROM mcp_sign_ins
 WHERE org_id = @org_id AND id = @id;
 

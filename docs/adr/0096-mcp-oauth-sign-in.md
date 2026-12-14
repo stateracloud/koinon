@@ -1359,6 +1359,11 @@ point here. It changes no other decision above. An OAuth MCP server is still ref
    lease covers only the token request and the write. The token request has a time limit of 10 s and less than
    three quarters of the lease. The lease UPDATE matches only the refresh version whose refresh token the copy
    opened, so a copy never sends the refresh token of a newer sign-in.
+   **The resource of each row.** Every token that the delivery gives comes from a row whose stored `resource` is
+   the URL of the target of the call. The check runs on each row that the delivery reads: the first read, the
+   tokens that it opens, the rows that it reads again after the metadata, the client and the lease wait, and the
+   row after a refresh that was not stored. A row with another `resource` gives the clean error and no token. A
+   refresh in this copy serves only the calls for the URL that its row was read for.
 4. **The refresh request** goes through the client of `mcpsignin.NewHTTPClient` (the URL policy, no proxy, no
    redirect), to the token endpoint of the checked metadata of the stored issuer, with `resource` (RFC 8707). A new
    refresh token replaces the stored one; an answer without one keeps it. An answer without `expires_in` stores no
