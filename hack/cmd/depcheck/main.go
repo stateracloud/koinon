@@ -20,6 +20,11 @@
 //
 // A usage error exits 2. Both run from the root of the checkout: `go tool depcheck`, as the CI steps do.
 //
+// Deliberate differences from the bash forms: a MIN_AGE_DAYS that is no finite number is a usage error (age.go);
+// file names are sorted by bytes, not by locale (versions.go); ko-config.sh is taken from the checkout of the
+// working directory, and the bash form uses its own copy (a `go tool` binary lives in the build cache, so the
+// tool has no file of its own to look beside).
+//
 // Test hook (env): DEPCHECK_FETCH_STUB names an executable that answers every HTTP request in place of the
 // network (fetch.go); the parity test gives the stub that the bash form finds as `curl`.
 package main

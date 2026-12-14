@@ -351,8 +351,16 @@ run_lock "an exemption of another version does not pass" "\n  young@1.0.0:\n" "m
 
 # Offline cases (no network): the same fixture for both forms, so they must agree on every line, the banner,
 # the WARN lines, the fail-closed lines and the summary included.
-offline() { # offline <name> <expected rc> <expected pattern> <waiver> <path=content>...: files added on top of a base commit
-	local name=$1 want=$2 pat=$3 waiver=$4 d rc=0 kv
+# The only request an offline case may make: the release of the mise version (an old one). Any other request fails.
+mkdir -p "$tmp/offline-stub"
+cat >"$tmp/offline-stub/curl" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == *"repos/jdx/mise/releases/tags/v2026.12.13"* ]] || exit 22
+printf '{"published_at":"2020-01-01T00:00:00Z"}'
+STUB
+chmod +x "$tmp/offline-stub/curl"
+offline() { # offline <name> <expected rc> <expected patterns, one per line, all must match> <waiver> <path=content>...: files added on top of a base commit
+	local name=$1 want=$2 pat=$3 waiver=$4 d rc=0 kv p ok=1
 	shift 4
 	d=$(mktemp -d "$tmp/off.XXXXXX") || exit 1
 	mkdir -p "$d/hack"
@@ -367,9 +375,10 @@ offline() { # offline <name> <expected rc> <expected pattern> <waiver> <path=con
 		done
 		git add -A && git commit -q --allow-empty -m change
 	)
-	(cd "$d" && DEP_AGE_WAIVER=$waiver dep_age HEAD~1 >"$d/out" 2>"$d/err") || rc=$?
+	(cd "$d" && DEP_AGE_WAIVER=$waiver PATH="$tmp/offline-stub:$PATH" DEPCHECK_FETCH_STUB="$tmp/offline-stub/curl" dep_age HEAD~1 >"$d/out" 2>"$d/err") || rc=$?
 	log_call "$rc" "$d/out" "$d/err"
-	if [[ $rc -eq $want ]] && grep -q -- "$pat" "$d/out"; then echo "ok   dep-age-check: $name"; else echo "FAIL dep-age-check: $name (rc $rc, want $want)"; cat "$d/out"; fail=1; fi
+	while IFS= read -r p; do grep -q -- "$p" "$d/out" || ok=0; done <<<"$pat"
+	if [[ $rc -eq $want && $ok -eq 1 ]]; then echo "ok   dep-age-check: $name"; else echo "FAIL dep-age-check: $name (rc $rc, want $want)"; cat "$d/out"; fail=1; fi
 }
 marker="dep-age"": github="
 offline "a change with nothing to date passes" 0 "0 versions checked; none younger than 3 days" "" "README.txt=more\n"
@@ -378,7 +387,8 @@ offline "the waiver turns the unknown tool into WAIVED" 0 "WAIVED  NEWTOOL 1.0.0
 offline "a snapshot from the future fails, an old one passes" 1 "OK      ubuntu snapshot 20200101T000000Z" "" "hack/x/Dockerfile=ARG UBUNTU_SNAPSHOT=20200101T000000Z\nARG UBUNTU_SNAPSHOT=20991231T000000Z\n"
 # The Verify case of #1696 without the network: a pin one day old fails with the same line in both forms.
 yesterday=$(date -u -d '1 day ago' +%Y%m%dT000000Z 2>/dev/null || date -u -v-1d +%Y%m%dT000000Z)
-offline "a tab-indented pin and mise version are read as bash does" 0 "WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry" "" "test/e2e/kind/up.sh=\tOTHER_VERSION=1.0.0\n"
+offline "a tab-indented pin and mise version are read as bash does" 0 "WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry
+OK      github jdx/mise v2026.12.13" "" "test/e2e/kind/up.sh=\tOTHER_VERSION=1.0.0\n" "mise.toml=\tmin_version = \"2026.12.13\"\t\n"
 offline "a snapshot pinned one day ago is too young" 1 "FAIL    ubuntu snapshot $yesterday" "" "hack/y/Dockerfile=ARG UBUNTU_SNAPSHOT=$yesterday\\n"
 offline "a platform pin without an entry warns" 0 "WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry in pin_repo" "" "test/e2e/kind/up.sh=OTHER_VERSION=1.0.0\n"
 offline "a marker without a version warns" 0 "WARN    release/v.yaml: dep-age marker without a version on the line: foo: none # ${marker}o/foo" "" "release/v.yaml=foo: none # ${marker}o/foo\n"

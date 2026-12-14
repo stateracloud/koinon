@@ -145,6 +145,22 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 		v := t.check()
 		Expect(v.rc).To(Equal(0), v.err)
 	})
+	It("names the cause when hack/ko-config.sh cannot start (empty output)", func() {
+		// The checkout of the working directory has no hack/ko-config.sh: the exec fails and prints nothing.
+		var out, errb bytes.Buffer
+		rc := run(context.Background(), []string{"versions"}, deps{
+			dir: GinkgoT().TempDir(), getenv: func(k string) string {
+				if k == "VERSIONS_CHECK_ROOT" {
+					return t.root
+				}
+				return ""
+			},
+			stdout: &out, stderr: &errb,
+		})
+		Expect(rc).To(Equal(1))
+		Expect(errb.String()).To(ContainSubstring("hack/ko-config.sh: no such file or directory"))
+		Expect(errb.String()).NotTo(ContainSubstring("hack/base-images/Dockerfile:  ("))
+	})
 	It("fails with a message of its own when hack/versions.env is missing", func() {
 		Expect(os.Remove(filepath.Join(t.root, "hack/versions.env"))).To(Succeed())
 		v := t.check()

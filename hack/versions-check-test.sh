@@ -79,7 +79,6 @@ fresh() { # a copy of the inputs, echoes its path
 	cp "$repo/CONTRIBUTING.md" "$repo/.goreleaser.yaml" "$w/"
 	mkdir -p "$w/hack/base-images"
 	cp "$repo/hack/base-images/Dockerfile" "$w/hack/base-images/"
-	cp "$repo/hack/ko-config.sh" "$w/hack/"
 	mkdir -p "$w/hack/sub"
 	printf '#!/usr/bin/env bash\nko_base_setup\nko build --bare ./cmd/x\n' >"$w/hack/sub/build.sh"
 	echo "$w"
@@ -88,7 +87,7 @@ run() { # run <dir>: the form under test on that tree; its output is in <dir>/ou
 	local rc=0
 	case $VERSIONS_CHECK_FORM in
 	bash) VERSIONS_CHECK_ROOT=$1 "$repo/hack/versions-check.sh" >"$1/out" 2>"$1/err" || rc=$? ;;
-	go) VERSIONS_CHECK_ROOT=$1 "$VERSIONS_CHECK_BIN/depcheck" versions >"$1/out" 2>"$1/err" || rc=$? ;;
+	go) (cd "$repo" && VERSIONS_CHECK_ROOT=$1 "$VERSIONS_CHECK_BIN/depcheck" versions) >"$1/out" 2>"$1/err" || rc=$? ;; # from the repo: the tool finds ko-config.sh in the working directory's checkout
 	*)
 		echo "VERSIONS_CHECK_FORM '$VERSIONS_CHECK_FORM' is not bash or go" >&2
 		exit 2

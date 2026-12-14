@@ -154,7 +154,8 @@ func (v *versionsCheck) grep(files []string, re *regexp.Regexp) []string {
 }
 
 func runVersions(ctx context.Context, d deps) int {
-	// The checkout the tool runs in: bash runs the ko-config.sh next to its own copy, not the one of the tree it checks.
+	// The checkout of the working directory: its ko-config.sh runs, not the one of the tree it checks. A deliberate
+	// difference: the bash form uses the copy next to its own file (a `go tool` binary has no such place).
 	self := d.dir
 	if out, err := gitRunner(d.dir)(ctx, "git", "rev-parse", "--show-toplevel"); err == nil {
 		self = strings.TrimSpace(string(out))
@@ -173,7 +174,11 @@ func runVersions(ctx context.Context, d deps) int {
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "KO_BASE_IMAGES_FILE="+filepath.Join(root, mirror))
 		out, err := cmd.CombinedOutput()
-		return strings.TrimRight(string(out), "\n"), err
+		text := strings.TrimRight(string(out), "\n")
+		if err != nil && text == "" {
+			text = err.Error() // the script did not start: the error is the only cause there is
+		}
+		return text, err
 	}
 	names, ok := v.loadEnv()
 	if !ok {
