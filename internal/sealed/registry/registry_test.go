@@ -83,7 +83,7 @@ func TestRegistryIsAValidSet(t *testing.T) {
 	g := NewWithT(t)
 	g.Expect(func() { registry.Set() }).NotTo(Panic())
 	g.Expect(registry.Set().Columns()).To(HaveLen(len(registry.Columns())))
-	g.Expect(registry.Columns()).To(HaveLen(16))
+	g.Expect(registry.Columns()).To(HaveLen(17))
 }
 
 // A credential of an org is scrubbed from the org's traces: every org-owned column has Secrets, except

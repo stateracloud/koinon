@@ -75,6 +75,9 @@ type Lost struct {
 	Mark string
 	// Summary is the key under which the audit event of keys forget lists the row.
 	Summary string
+	// Notice, for a platform column, is the line keys forget prints when it marks the row lost: what the
+	// operator does next.
+	Notice string
 }
 
 // RowKey is the column that names a row of c in its binding.
