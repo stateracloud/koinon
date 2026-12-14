@@ -1215,6 +1215,10 @@ var isolationExempt = map[string]string{
 		"served by internal/gateway/credentialroute on the internal listener, not on this API: only a gateway copy with " +
 		"a pod-bound token reaches it. Every ref carries an org_id and the server checks that a stored revision names " +
 		"that ref before it returns a credential",
+	gatewayv1alpha1connect.GatewayPassportServiceMintProcedure: "the passport token service (ADR 0073 P2, #1847); " +
+		"served by internal/gateway/passportroute on the internal listener, not on this API: only a gateway copy with " +
+		"a pod-bound token reaches it. The request names an org, an agent and a run, and koinon-api reads each inside " +
+		"that org itself (passportmint.Mint) and refuses a run of another agent",
 }
 
 var _ = Describe("org isolation", func() {
