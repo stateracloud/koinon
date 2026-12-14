@@ -207,6 +207,16 @@ var _ = Describe("the token service claims", func() {
 			Expect(err).NotTo(HaveOccurred(), "Koinon's own audiences need no pairwise secret")
 		})
 
+		It("makes v2 on an install with no secret, and its audit event names no version before", func(ctx SpecContext) {
+			version, err := passportmint.RotatePairwise(ctx, pool, keys, audit.CLI("keys passport-pairwise-rotate"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(version).To(Equal(2))
+			var summary map[string]any
+			Expect(pool.QueryRow(ctx, `SELECT summary FROM install_audit_events WHERE action = 'passport.pairwise.rotate'`).Scan(&summary)).To(Succeed())
+			Expect(summary["before"]).NotTo(HaveKey("version"), "no secret existed")
+			Expect(summary).To(HaveKeyWithValue("after", HaveKeyWithValue("version", BeNumerically("==", 2))))
+		})
+
 		It("makes a new secret with a new label when the stored one was lost", func(ctx SpecContext) {
 			first, err := service().Claims(ctx, request(serverURL))
 			Expect(err).NotTo(HaveOccurred())

@@ -147,12 +147,17 @@ func RotatePairwise(ctx context.Context, db audit.Beginner, keys Keys, actor aud
 	}
 	var next int
 	_, err := audit.InPgTx(ctx, db, func(tx pgx.Tx, b audit.Batch) error {
-		prev := 1
+		prev := 0
 		err := tx.QueryRow(ctx, `SELECT version FROM `+PairwiseTable+` WHERE singleton FOR UPDATE`).Scan(&prev)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		next = prev + 1
+		// The audit event names the version it replaces, and no version when the install had no secret.
+		before := map[string]any{}
+		if prev > 0 {
+			before["version"] = prev
+		}
+		next = max(prev, 1) + 1
 		env, err := seal(keys, next)
 		if err != nil {
 			return err
@@ -164,7 +169,7 @@ func RotatePairwise(ctx context.Context, db audit.Beginner, keys Keys, actor aud
 		}
 		b.Install(audit.InstallEvent{
 			Actor: actor, Action: ActionPairwiseRotate, TargetKind: "passport_pairwise_secret", TargetID: PairwiseTable,
-			Before: map[string]any{"version": prev},
+			Before: before,
 			After:  map[string]any{"version": next},
 		})
 		return nil
