@@ -964,6 +964,16 @@ and the install binding (ADR 0110) of local and test installs.
 - On one `tools/list` that fans out to several targets, each target gets only its own passport, and a target that
   wants none gets none.
 - A refusal of the token service or of the signer refuses the call; nothing goes upstream.
+- The gateway gets the passport of a call before its other checks that can wait or go upstream (the tool list
+  check, the call check that may ask a person), so no person approves a call that cannot run. It asks the cache
+  again just before the call, because a wait for a person can outlast a passport.
+- A relist that a target asks for (`notifications/tools/list_changed`) has no caller of its own. It gets its
+  passport for the last caller of the pooled session.
+- When koinon-api does not answer, the cache serves the passport it holds until its `exp`, and asks again at most
+  every 10 seconds.
+- The executor's call learns a refusal on the passport step as a JSON-RPC error: `-32600` (Invalid Request) for a
+  refusal with a fixed reason, which is final, and the gateway code `-32003` (not sent) when koinon-api or the signer
+  did not answer, so koinon-api tries the call again (D3.5).
 - No log line, span, audit row or `mcp_call_log` row holds a passport. They may hold its `jti`.
 - Koinon's own tool servers accept a `tools/call` or `tools/list` only with a valid passport for their audience whose
   `agent` is the agent of the agent header.
