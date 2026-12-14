@@ -7,7 +7,7 @@
 
 import type { Page, Route } from '@playwright/test'
 
-type Json = Record<string, unknown>
+export type Json = Record<string, unknown>
 export type Stream = { messages: Json[]; error?: { code: string; message: string } }
 
 export type Handlers = {
@@ -95,7 +95,7 @@ const mcp = 'koinon.mcpserver.v1alpha1.McpServerService/'
  * that waits for review. It also answers OutwardService.SetOutwardTargetDisabled for the servers.
  * `seen` records the writes so a spec can assert on them. Credentials are never returned.
  */
-export function mcpServerHandlers() {
+export function mcpServerHandlers(opts: { revocationWarnings?: Json[] } = {}) {
   const at = new Date(Date.now() - 120_000).toISOString()
   const servers: Json[] = [
     { id: 's-docs', name: 'docs', url: 'https://mcp.example.com/mcp', transport: 'streamable-http', hasCredential: true, credentialHeader: 'Authorization', credentialPrefix: 'Bearer ', source: 'ui', health: 'HEALTH_HEALTHY', healthCheckedAt: at, gatewayTarget: 'default-docs' },
@@ -124,7 +124,8 @@ export function mcpServerHandlers() {
     { serverId: 's-wiki', name: 'write_item', description: 'Write an item', tier: 'TIER_ASK', present: true, toolHash: 'hash-write-item', toolJson: '{"name":"write_item","description":"Write an item"}' },
   ]
   let allowed: Json[] = []
-  const seen: { create?: Json; tier?: Json; two?: Json; ack?: Json; allow?: Json; outward?: Json } = {}
+  const seen: { create?: Json; tier?: Json; two?: Json; ack?: Json; allow?: Json; outward?: Json; dismiss?: Json } = {}
+  let warnings: Json[] = opts.revocationWarnings ?? []
   const find = (req: Json) => tools.find((t) => t.serverId === req.serverId && t.name === req.tool)!
   const unary: Handlers['unary'] = {
     [mcp + 'ListServers']: () => ({ servers }),
@@ -166,6 +167,12 @@ export function mcpServerHandlers() {
       if (req.disabled) s.adminDisabled = { at: new Date().toISOString(), by: 'user u-1', note: req.note }
       else delete s.adminDisabled
       return { state: { kind: req.kind, targetId: req.targetId, name: s.name, disabled: !!req.disabled } }
+    },
+    [mcp + 'ListSignIns']: () => ({ signIns: [], revocationWarnings: warnings }),
+    [mcp + 'DismissRevocationWarning']: (req) => {
+      seen.dismiss = req
+      warnings = warnings.filter((w) => w.id !== req.warningId)
+      return {}
     },
     [mcp + 'GetAgentServers']: () => ({ servers: allowed }),
     [mcp + 'SetAgentServers']: (req) => {

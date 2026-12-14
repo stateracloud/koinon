@@ -8,6 +8,7 @@ import { OutwardSwitch } from '@/components/outward-switch'
 import { RequireAdmin } from '@/components/require-admin'
 import { ServerClass } from '@/components/server-class'
 import { ServerForm } from '@/components/server-form'
+import { ServerSignIn } from '@/components/server-sign-in'
 import { HealthBadge, isNotServed, ServerStateBadges, ToolRow, ToolsWaiting } from '@/components/server-tools'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
@@ -145,6 +146,7 @@ function ServerContent() {
         />
       )}
       <ServerFacts server={s} />
+      <ServerSignIn orgId={orgId} server={s} />
       <ProbeStatus server={s} />
       <ServerNotices server={s} editable={editable} />
       <Section title="Outward calls">

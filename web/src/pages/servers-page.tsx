@@ -5,6 +5,8 @@ import { getRouteApi, Link } from '@tanstack/react-router'
 import { ServerIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { OutwardSwitch } from '@/components/outward-switch'
+import { RevocationWarnings } from '@/components/revocation-warnings'
+import { SignerLeftBadge } from '@/components/server-sign-in'
 import { RequireAdmin } from '@/components/require-admin'
 import { HealthBadge, ServerStateBadges } from '@/components/server-tools'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -72,6 +74,7 @@ function ServersContent() {
           <div className="flex flex-wrap gap-1">
             <HealthBadge health={c.row.original.server.health} reason={c.row.original.server.healthReason} />
             <ServerStateBadges server={c.row.original.server} />
+            <SignerLeftBadge server={c.row.original.server} />
           </div>
         ),
       }),
@@ -137,6 +140,7 @@ function ServersContent() {
           <AlertDescription>{mcpSignInResultText[signInResult]}</AlertDescription>
         </Alert>
       )}
+      <RevocationWarnings orgId={orgId} />
       <QueryError error={failed ?? undefined} />
       {servers.isPending || tools.isPending ? (
         <SkeletonRows label="Loading servers…" />
