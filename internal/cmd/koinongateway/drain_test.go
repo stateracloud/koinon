@@ -118,9 +118,15 @@ var _ = Describe("koinon-gateway, model path drain", func() {
 		cfg.maxStream, cfg.drain, cfg.shutdownDelay = bound, bound, 200*time.Millisecond
 		term, done := startReplica(cfg)
 
-		// stream starts one stream and sends its whole body, once read, on the channel. The first event is read
-		// before stream returns, so the call is in flight.
-		stream := func(model string) <-chan string {
+		// streamEnd is the whole body of a stream and the error that ended the read, nil when it ended cleanly.
+		type streamEnd struct {
+			body string
+			err  error
+		}
+		// stream starts one stream and sends its end, once read, on the channel. The first event is read before
+		// stream returns, so the call is in flight. The reader sends a cut on the channel, so the spec fails at
+		// once, in its own goroutine.
+		stream := func(model string) <-chan streamEnd {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+cfg.listenAddr+"/v1/chat/completions",
 				strings.NewReader(`{"model":"`+model+`","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 			Expect(err).NotTo(HaveOccurred())
@@ -131,26 +137,26 @@ var _ = Describe("koinon-gateway, model path drain", func() {
 			br := bufio.NewReader(resp.Body)
 			first, err := br.ReadString('\n')
 			Expect(err).NotTo(HaveOccurred())
-			out := make(chan string, 1)
+			out := make(chan streamEnd, 1)
 			go func() {
-				defer GinkgoRecover()
 				defer func() { _ = resp.Body.Close() }()
 				rest, err := io.ReadAll(br)
-				Expect(err).NotTo(HaveOccurred(), "%s: the stream ends cleanly, not with a cut connection", model)
-				out <- first + string(rest)
+				out <- streamEnd{body: first + string(rest), err: err}
 			}()
 			return out
 		}
 		short, long := stream("short"), stream("long")
 		term() // SIGTERM while both streams are in flight
 
-		var body string
-		Eventually(short, racescale.D(10*time.Second)).Should(Receive(&body))
-		Expect(body).To(ContainSubstring("eight"), "the short stream finishes")
-		Expect(body).To(ContainSubstring("[DONE]"))
-		Eventually(long, racescale.D(10*time.Second)).Should(Receive(&body))
-		Expect(body).NotTo(ContainSubstring("eight"))
-		Expect(body).To(ContainSubstring(modelgateway.MaxStreamType), "the long stream ends at the bound with a clear error")
+		var end streamEnd
+		Eventually(short, racescale.D(10*time.Second)).Should(Receive(&end))
+		Expect(end.err).NotTo(HaveOccurred(), "short: the stream ends cleanly, not with a cut connection")
+		Expect(end.body).To(ContainSubstring("eight"), "the short stream finishes")
+		Expect(end.body).To(ContainSubstring("[DONE]"))
+		Eventually(long, racescale.D(10*time.Second)).Should(Receive(&end))
+		Expect(end.err).NotTo(HaveOccurred(), "long: the stream ends cleanly, not with a cut connection")
+		Expect(end.body).NotTo(ContainSubstring("eight"))
+		Expect(end.body).To(ContainSubstring(modelgateway.MaxStreamType), "the long stream ends at the bound with a clear error")
 
 		Eventually(done, racescale.D(15*time.Second)).Should(Receive(BeNil()), "the gateway drains and stops")
 		recs := usage.byModel()
