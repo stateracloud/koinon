@@ -505,6 +505,8 @@ func run(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
+	// The passport signer's gauge, in every setup; the keyed MCP setup below gives it the keeper.
+	signer := newSignerReady(cfg.passportIssuer, reg)
 	// The sealed credentials of the State (slice 1d of #1610) come from koinon-api, under this copy's id.
 	credClient, err := credentialroute.NewClient(credentialroute.ClientConfig{
 		URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) }, CopyID: copyID,
@@ -553,7 +555,8 @@ func run(ctx context.Context, cfg config) error {
 			if keys, keeper, err = startRecipientKeys(ctx, cfg, pool, reg, log); err != nil {
 				return err
 			}
-			if _, err := newPassportMinter(cfg, copyID, pool, keeper, reg, log); err != nil {
+			signer.keeper.Store(keeper)
+			if _, err := newPassportMinter(cfg, copyID, pool, keeper, log); err != nil {
 				return err
 			}
 			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted. An org's server

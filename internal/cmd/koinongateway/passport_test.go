@@ -60,12 +60,21 @@ func gaugeValue(reg *prometheus.Registry, name string) float64 {
 }
 
 var _ = Describe("the passport signer without an issuer", func() {
-	It("builds no client and reports not ready", func() {
-		reg := prometheus.NewRegistry()
-		c, err := newPassportMinter(config{}, "gw-a-0123456789abcdef", nil, nil, reg, slog.New(slog.NewTextHandler(GinkgoWriter, nil)))
+	It("builds no client", func() {
+		c, err := newPassportMinter(config{}, "gw-a-0123456789abcdef", nil, nil, slog.New(slog.NewTextHandler(GinkgoWriter, nil)))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c).To(BeNil())
-		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0))
+	})
+
+	It("reports not ready with no issuer, with no keeper, and with a keeper that holds no current key", func() {
+		reg := prometheus.NewRegistry()
+		newSignerReady("", reg)
+		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "no issuer")
+		reg = prometheus.NewRegistry()
+		r := newSignerReady("https://koinon.example.com", reg)
+		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "no keeper")
+		r.keeper.Store(passportkeys.NewKeeper(passportkeys.Gateway{}, slog.New(slog.NewTextHandler(GinkgoWriter, nil))))
+		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "a keeper with no current key")
 	})
 
 	It("refuses a --passport-issuer that is not an origin", func() {
@@ -150,7 +159,9 @@ var _ = Describe("startRecipientKeys", func() {
 		reg := prometheus.NewRegistry()
 		mcfg := cfg
 		mcfg.passportIssuer, mcfg.stateURL, mcfg.stateTokenFile = issuer, api.URL, tokenFile
-		minter, err := newPassportMinter(mcfg, copyID, pool, passports, reg, log)
+		ready := newSignerReady(issuer, reg)
+		ready.keeper.Store(passports)
+		minter, err := newPassportMinter(mcfg, copyID, pool, passports, log)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(minter).NotTo(BeNil())
 		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 1))

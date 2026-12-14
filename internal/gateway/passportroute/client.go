@@ -23,15 +23,34 @@ import (
 // DefaultTimeout bounds one request of the Client.
 const DefaultTimeout = 10 * time.Second
 
-// NoSigningKey is the reason of ErrNoSigningKey (P2.4).
-const NoSigningKey = "no_signing_key"
+// The fixed reasons of the errors of Client.Mint that the gateway decides itself.
+const (
+	// NoSigningKey is the reason of ErrNoSigningKey (P2.4).
+	NoSigningKey = "no_signing_key"
+	// ReasonIssuer: iss is not the install's issuer.
+	ReasonIssuer = "issuer"
+	// ReasonAudience: aud is not exactly the audience asked for.
+	ReasonAudience = "audience"
+	// ReasonLifetime: exp or iat is absent or not a time, or exp - iat is not above zero and at most 900 s.
+	ReasonLifetime = "lifetime"
+	// ReasonIssuedAt: iat is more than 60 s from the gateway's clock.
+	ReasonIssuedAt = "issued_at"
+	// ReasonKeyExpiring: exp is after the time until which the current key may sign (P1.5).
+	ReasonKeyExpiring = "key_expiring"
+	// ReasonMalformed: the payload is not one JSON object with unique member names.
+	ReasonMalformed = "malformed"
+	// ReasonTooLong: the passport would be longer than the passport profile allows.
+	ReasonTooLong = "too_long"
+	// ReasonUnknown: koinon-api refused with a code that this build does not know.
+	ReasonUnknown = "unknown"
+)
 
 // The errors of Client.Mint. Reason gives the fixed reason of each.
 var (
 	// ErrRefused means koinon-api refused the mint. Its reason is one of the refusal reasons of P2.2.
 	ErrRefused = errors.New("passportroute: koinon-api refused the passport")
 	// ErrPayload means the payload of koinon-api failed a check of the gateway, which signs nothing then. Its
-	// reason is issuer, audience, lifetime, issued_at, malformed or too_long.
+	// reason is one of the Reason constants above.
 	ErrPayload = errors.New("passportroute: the passport payload failed a check")
 	// ErrNoSigningKey means this copy holds no current passport signing key.
 	ErrNoSigningKey = errors.New("passportroute: no current passport signing key")
@@ -63,8 +82,9 @@ func payloadError(reason string) error { return &reasoned{ErrPayload, reason} }
 
 // Signer holds the current passport signing key. *passportkeys.Keeper is one.
 type Signer interface {
-	// Current is the key that signs now, or nil.
-	Current() *jws.PassportSigner
+	// Watch returns the key that signs now (nil when there is none), the time until which it may sign, and a
+	// channel that closes at the next change of the key.
+	Watch() (*jws.PassportSigner, time.Time, <-chan struct{})
 }
 
 // Verifier gives a passport verifier for one audience, on the key table of the gateway (P3.6). *passport.Verifier
@@ -185,12 +205,13 @@ type Passport struct {
 
 // Mint asks koinon-api for the payload of a passport for r, checks it and signs it unchanged with the current key
 // (P2.4). It refuses a payload whose iss is not the install's issuer, whose aud is not exactly r.Audience, whose
-// exp - iat is not above zero and at most 900 s, or whose iat is more than 60 s from its own clock. Without a
-// current key it asks koinon-api for nothing and returns ErrNoSigningKey. It gives a passport out only when the
-// verifier on the key table accepts it.
+// exp - iat is not above zero and at most 900 s, whose iat is more than 60 s from its own clock, or whose exp is
+// after the time until which the current key may sign (P1.5). It takes the key after koinon-api answers, so a key
+// change during the call is seen. Without a current key it returns ErrNoSigningKey, and asks koinon-api for
+// nothing when it held none at the start. It gives a passport out only when the verifier on the key table accepts
+// it.
 func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
-	signer := c.keys.Current()
-	if signer == nil {
+	if s, _, _ := c.keys.Watch(); s == nil {
 		return Passport{}, &reasoned{ErrNoSigningKey, NoSigningKey}
 	}
 	cctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -205,7 +226,7 @@ func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
 	if code := res.GetRefusal(); code != gwv1.MintRefusal_MINT_REFUSAL_UNSPECIFIED {
 		reason, ok := reasons[code]
 		if !ok {
-			reason = "unknown"
+			reason = ReasonUnknown
 		}
 		return Passport{}, &reasoned{ErrRefused, reason}
 	}
@@ -213,18 +234,26 @@ func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
 	if err != nil {
 		return Passport{}, err
 	}
+	signer, until, _ := c.keys.Watch()
+	if signer == nil {
+		return Passport{}, &reasoned{ErrNoSigningKey, NoSigningKey}
+	}
+	// The payload is signed unchanged, so a passport that would outlive the key is refused, not shortened.
+	if p.Expiry.After(until) {
+		return Passport{}, payloadError(ReasonKeyExpiring)
+	}
 	p.Token, err = signer.Sign(res.GetPayload())
 	switch {
 	case errors.Is(err, jws.ErrTooLong):
-		return Passport{}, payloadError("too_long")
+		return Passport{}, payloadError(ReasonTooLong)
 	case err != nil:
-		return Passport{}, payloadError("malformed")
+		return Passport{}, payloadError(ReasonMalformed)
 	}
 	v, err := c.verifier.WithAudience(r.Audience)
 	if err != nil {
 		return Passport{}, err
 	}
-	if _, err := v.Verify(ctx, p.Token); err != nil {
+	if _, err := v.Verify(cctx, p.Token); err != nil {
 		return Passport{}, err
 	}
 	return p, nil
@@ -234,26 +263,26 @@ func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
 func (c *Client) check(payload []byte, audience string) (Passport, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &m); err != nil {
-		return Passport{}, payloadError("malformed")
+		return Passport{}, payloadError(ReasonMalformed)
 	}
 	var iss, aud, jti string
 	if !str(m["iss"], &iss) || iss != c.issuer {
-		return Passport{}, payloadError("issuer")
+		return Passport{}, payloadError(ReasonIssuer)
 	}
 	if !str(m["aud"], &aud) || aud != audience {
-		return Passport{}, payloadError("audience")
+		return Passport{}, payloadError(ReasonAudience)
 	}
 	_ = str(m["jti"], &jti)
 	iat, okIat := numericDate(m["iat"])
 	exp, okExp := numericDate(m["exp"])
 	if !okIat || !okExp {
-		return Passport{}, payloadError("lifetime")
+		return Passport{}, payloadError(ReasonLifetime)
 	}
 	if life := exp.Sub(iat); life <= 0 || life > passport.MaxLifetime {
-		return Passport{}, payloadError("lifetime")
+		return Passport{}, payloadError(ReasonLifetime)
 	}
 	if d := c.now().Sub(iat); d > passport.Skew || d < -passport.Skew {
-		return Passport{}, payloadError("issued_at")
+		return Passport{}, payloadError(ReasonIssuedAt)
 	}
 	return Passport{ID: jti, IssuedAt: iat, Expiry: exp}, nil
 }
