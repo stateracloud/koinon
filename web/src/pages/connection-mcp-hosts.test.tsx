@@ -10,11 +10,11 @@ import { ConnectionSchema, ConnectionService, ConnectionStatus, GitHubConnection
 import { githubConnectorType } from '@/test-fixtures'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(opts: { role?: OrgRole; hosts?: string[]; removed?: boolean; linked?: { name: string; url: string }[] } = {}) {
+function setup(opts: { role?: OrgRole; hosts?: string[]; removed?: boolean; declared?: boolean; linked?: { name: string; url: string }[] } = {}) {
   let hosts = opts.hosts ?? []
   const added: string[] = []
   const removed: string[] = []
-  const conn = () => create(ConnectionSchema, { id: 'c-1', orgId, connector: 'github', displayName: 'Acme GitHub', status: ConnectionStatus.OK, source: 'ui', removed: opts.removed ?? false, mcpHosts: hosts, settings: { case: 'github', value: create(GitHubConnectionSchema, { appId: 12n, installationId: 34n }) } })
+  const conn = () => create(ConnectionSchema, { id: 'c-1', orgId, connector: 'github', displayName: 'Acme GitHub', status: ConnectionStatus.OK, source: opts.declared ? 'secret' : 'ui', managedBySecret: opts.declared ? 'gt' : '', removed: opts.removed ?? false, mcpHosts: hosts, settings: { case: 'github', value: create(GitHubConnectionSchema, { appId: 12n, installationId: 34n }) } })
   const transport = createRouterTransport(({ service }) => {
     service(AuthService, { whoAmI: () => whoAmI({ role: opts.role }) })
     service(ConnectionService, {
@@ -75,6 +75,21 @@ describe('A connection’s extra MCP hosts', () => {
     expect(await screen.findByText('gitea-mcp')).toBeInTheDocument()
     expect(screen.queryByLabelText('MCP host name')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Remove MCP host/ })).not.toBeInTheDocument()
+  })
+
+  it('shows the hosts of a declared connection read-only to an admin, and names the Secret that sets them', async () => {
+    setup({ hosts: ['gitea-mcp'], declared: true })
+    expect(await screen.findByText('gitea-mcp')).toBeInTheDocument()
+    expect(screen.getByText(/Set by the mcpHosts key of the Secret gt/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('MCP host name')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Remove MCP host/ })).not.toBeInTheDocument()
+  })
+
+  it('does not name the Secret of a removed declared connection as the source of its hosts', async () => {
+    setup({ hosts: ['gitea-mcp'], declared: true, removed: true })
+    expect(await screen.findByText('gitea-mcp')).toBeInTheDocument()
+    expect(screen.queryByText(/Set by the mcpHosts key/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('MCP host name')).not.toBeInTheDocument()
   })
 
   it('shows the list to a member and offers no add or remove', async () => {

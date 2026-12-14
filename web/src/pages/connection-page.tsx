@@ -246,7 +246,15 @@ export function ConnectionPage() {
           </AlertDescription>
         </Alert>
       )}
-      {(gh || gt) && <ConnectionMcpHosts orgId={orgId} connectionId={connectionId} hosts={c.mcpHosts} canEdit={isApprover(org.role) && !c.removed} />}
+      {(gh || gt) && (
+        <ConnectionMcpHosts
+          orgId={orgId}
+          connectionId={connectionId}
+          hosts={c.mcpHosts}
+          canEdit={isApprover(org.role) && !c.removed}
+          declaredBy={c.source === 'secret' && !c.removed ? c.managedBySecret : undefined}
+        />
+      )}
       {(gh || gt) && isApprover(org.role) && (
         <InstallationRepos orgId={orgId} connectionId={connectionId} noun={gt ? 'the bot can see' : 'the installation can access'} />
       )}
