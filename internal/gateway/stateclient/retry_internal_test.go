@@ -144,19 +144,25 @@ var _ = Describe("the wait after a failed Report and the dial of a new connectio
 	}
 	failedCalls := func(m *Metrics) float64 { return testutil.ToFloat64(m.Reports.WithLabelValues(resultFailed)) }
 
-	It("waits ReportRetry, then twice as long up to the interval, each with a jitter of ±20%, and starts again after a success", func() {
+	It("waits ReportRetry, then twice as long up to the interval, each with a jitter of ±20% but never longer than the interval, and starts again after a success", func() {
 		p := retryPolicy{first: DefaultReportRetry, interval: DefaultReportInterval}
 		within := func(d, want time.Duration) {
 			GinkgoHelper()
 			Expect(d).To(BeNumerically(">=", want-want/5))
 			Expect(d).To(BeNumerically("<=", want+want/5))
 		}
+		// A wait that reached the interval is never longer than the interval: the jitter only shortens it.
+		atInterval := func(d time.Duration) {
+			GinkgoHelper()
+			Expect(d).To(BeNumerically(">=", DefaultReportInterval-DefaultReportInterval/5))
+			Expect(d).To(BeNumerically("<=", DefaultReportInterval))
+		}
 		for range 200 {
 			p = retryPolicy{first: DefaultReportRetry, interval: DefaultReportInterval}
 			within(p.next(reportAnswered, true), 500*time.Millisecond)
 			within(p.next(reportAnswered, true), time.Second)
-			within(p.next(reportAnswered, true), 2*time.Second)
-			within(p.next(reportAnswered, true), 2*time.Second)
+			atInterval(p.next(reportAnswered, true))
+			atInterval(p.next(reportAnswered, true))
 			Expect(p.next(reportOK, true)).To(Equal(DefaultReportInterval), "the cadence of a healthy copy has no jitter")
 			within(p.next(reportAnswered, true), 500*time.Millisecond)
 			// No answer while the lease is live: a new connection soon, every time.
@@ -165,13 +171,54 @@ var _ = Describe("the wait after a failed Report and the dial of a new connectio
 				within(p.next(reportNoAnswer, true), 500*time.Millisecond)
 			}
 			// Once the lease ended, a call that got no answer backs off too.
-			within(p.next(reportNoAnswer, false), 2*time.Second)
+			p.next(reportNoAnswer, false)
+			p.next(reportNoAnswer, false)
+			atInterval(p.next(reportNoAnswer, false))
 		}
 		seen := map[time.Duration]bool{}
 		for range 50 {
 			seen[jitter(DefaultReportRetry)] = true
 		}
 		Expect(len(seen)).To(BeNumerically(">", 1), "the waits of two copies differ")
+	})
+
+	It("counts a call as answered only when koinon-api sent the whole response, not when the connection broke after the head", func() {
+		// cut answers with the head of a response and part of its body, then closes the connection.
+		cut := func(status int) *httptest.Server {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ct := "application/json" // the type of a Connect error body
+				if status == http.StatusOK {
+					ct = r.Header.Get("Content-Type") // a Connect answer has the type of its request
+				}
+				w.Header().Set("Content-Type", ct)
+				w.Header().Set("Content-Length", "64")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"code":`))
+				w.(http.Flusher).Flush()
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+			}))
+			DeferCleanup(ts.Close)
+			return ts
+		}
+		result := func(apiURL string) reportResult {
+			GinkgoHelper()
+			c, err := New(Config{
+				URL: apiURL, CopyID: "copy-retry-cut", Model: noopHalf{}, MCP: noopHalf{}, Metrics: NewMetrics(nil),
+				Token: func() (string, error) { return "koinon_test_not-a-real-token", nil },
+			})
+			Expect(err).NotTo(HaveOccurred())
+			res, err := c.report(context.Background())
+			Expect(err).To(HaveOccurred())
+			return res
+		}
+		Expect(result(cut(http.StatusServiceUnavailable).URL)).To(Equal(reportNoAnswer), "an error head with a cut body")
+		Expect(result(cut(http.StatusOK).URL)).To(Equal(reportNoAnswer), "a success head with a cut body")
+		whole := newFakeReplica()
+		whole.mode.Store(fakeRefuses)
+		Expect(result(whole.ts.URL)).To(Equal(reportAnswered), "a whole error response")
 	})
 
 	It("makes at most 5 calls in 5 s, and logs one warning, while koinon-api answers every Report with an error", func() {

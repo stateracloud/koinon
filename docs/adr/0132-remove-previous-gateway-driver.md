@@ -713,19 +713,24 @@ outage longer than `S`, and every copy of every path turned unready.
    its streams. A copy needs no affinity to a replica; it reaches the Service of koinon-api, and the Service picks a
    replica for each new connection.
 3. **A failed `Report` is tried again soon, with a backoff and jitter** (`stateclient.DefaultReportRetry`, 500 ms).
-   The client uses HTTP/1.1 only, so the stream and each `Report` have connections of their own. The call after a
+   The client that the State client builds (the gateway passes none) uses HTTP/1.1 only, so the stream and each
+   `Report` have connections of their own. A client that the caller gives keeps its own dial timeout and idle
+   connections. The call after a
    failed one goes on a new connection, so the Service can send it to the other replica. A call that
    times out or loses its connection closes that connection (Go's HTTP client closes the connection of a cancelled
    request). A replica that answers with an error status keeps the connection open, so before the next call the State
    client closes the idle connections of the client that it built (the gateway passes none). The connection of the
    State stream is in use, not idle, so it stays open. The wait after a failed call depends on the failure:
-   - The call got no answer (the dial or the connection failed, or the call timed out) and the lease is live: 500 ms.
+   - The call got no whole answer (the dial or the connection failed, or the call timed out, also after the head of
+     the response) and the lease is live: 500 ms.
      Such a call got no answer, and the copy needs a new connection before its lease ends.
-   - koinon-api answered with an error status (for example 503 `review_error`, or 401), or the lease ended: 500 ms,
+   - koinon-api sent a whole response with an error status (for example 503 `review_error`, or 401), or the lease
+     ended: 500 ms,
      then 1 s, then the interval (2 s) for each further failure in a row. Each such call costs koinon-api a request
      and a TokenReview, and a fast retry no longer saves a lease.
-   - Each wait after a failure has a jitter of ±20%, so the copies that one fault hits do not call in step. A success
-     starts again from 500 ms. The copy logs one warning for each run of failed calls.
+   - Each wait after a failure has a jitter of ±20%, so the copies that one fault hits do not call in step. No wait
+     is longer than the interval: at the interval the jitter only shortens the wait. A success starts again from
+     500 ms. The copy logs one warning for each run of failed calls.
    With the interval alone, a copy whose connection was on a pod that went silent sent its next call 4 s after the
    start of the failed one, and had one new connection before the lease ended. With the retry it has several. The
    cost: while koinon-api answers every call with an error, each copy calls `Report` about once in 2 s after the first

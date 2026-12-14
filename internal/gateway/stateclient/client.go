@@ -120,7 +120,9 @@ type Config struct {
 	// is picked up without a restart.
 	Token func() (string, error)
 	// HTTP is the client to use; it must have no overall timeout (the stream is long-lived). Nil: a client of its
-	// own, whose dial of a new connection stops after DefaultDialTimeout.
+	// own, whose dial of a new connection stops after DefaultDialTimeout, and whose idle connections the report
+	// loop closes after a failed Report. A client given here keeps its own dial timeout and its idle connections:
+	// other users can share it, so the Client does not change it.
 	HTTP *http.Client
 	// CopyID is this process incarnation's id (NewCopyID).
 	CopyID string
@@ -329,14 +331,30 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err == nil {
 		if answered, ok := r.Context().Value(answeredKey{}).(*atomic.Bool); ok {
 			answered.Store(true)
+			resp.Body = &answerBody{ReadCloser: resp.Body, answered: answered}
 		}
 	}
 	return resp, err
 }
 
-// answeredKey holds the *atomic.Bool that a Report call sets when an HTTP response came back: koinon-api
-// answered it, so a failure is an answer of the server and not a lost connection.
+// answeredKey holds the *atomic.Bool that a Report call sets when koinon-api sent a whole HTTP response: the
+// failure is an answer of the server and not a lost connection.
 type answeredKey struct{}
+
+// answerBody clears the answered flag when the body of the response does not arrive whole: the connection broke
+// or the call timed out after the head, so the call counts as one that got no answer.
+type answerBody struct {
+	io.ReadCloser
+	answered *atomic.Bool
+}
+
+func (a *answerBody) Read(p []byte) (int, error) {
+	n, err := a.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		a.answered.Store(false)
+	}
+	return n, err
+}
 
 // dialTCP opens a new connection to koinon-api. A test replaces it to stand for a pod that never answers a SYN.
 var dialTCP = (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext
@@ -585,8 +603,8 @@ type reportResult int
 
 const (
 	reportOK       reportResult = iota // the call succeeded
-	reportNoAnswer                     // no response came back: the dial or the connection failed, or the call timed out
-	reportAnswered                     // koinon-api answered with an error status
+	reportNoAnswer                     // no whole response came back: the dial or the connection failed, or the call timed out
+	reportAnswered                     // koinon-api sent a whole response with an error status
 )
 
 // report is Report. It returns the result and the error of a failed call; the caller logs it.
@@ -664,7 +682,8 @@ func (c *Client) leaseLive() bool {
 // connection before its lease ends. After an answer of koinon-api (an error status), and after any failure once
 // the lease ended, it doubles with each failure in a row, from the first wait up to the interval: each such call
 // costs koinon-api a request and a TokenReview, and a fast retry no longer saves a lease. Each wait after a
-// failure has a jitter of ±20%, so the copies that one fault hits do not call in step. The wait after a success
+// failure has a jitter of ±20%, so the copies that one fault hits do not call in step; a wait never becomes longer
+// than the interval. The wait after a success
 // has no jitter: the cadence of ADR 0132 decision 6 stays as it is.
 type retryPolicy struct {
 	first, interval time.Duration
@@ -682,9 +701,9 @@ func (p *retryPolicy) next(res reportResult, leaseLive bool) time.Duration {
 		for i := 1; i < p.failures && d < p.interval; i++ {
 			d *= 2
 		}
-		d = min(d, p.interval)
 	}
-	return jitter(d)
+	// The jitter comes before the bound, so no wait after a failure is longer than the interval.
+	return min(jitter(d), p.interval)
 }
 
 // jitter returns d with a random change of up to ±20%.
