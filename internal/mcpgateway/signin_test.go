@@ -36,6 +36,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // signInAS is a fake authorization server for the refresh of a sign-in. It rotates the refresh token on each refresh
@@ -663,7 +664,7 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 			org, id, moved.url(), raw)
 
 		var res *mcp.CallToolResult
-		Eventually(done, 15*time.Second).Should(Receive(&res))
+		Eventually(done, racescale.D(15*time.Second)).Should(Receive(&res))
 		expectRefused(res)
 		Expect(files.auths()).NotTo(ContainElement("Bearer "+newAccess), "the token of the new URL never goes to the old URL")
 		Expect(status(ctx, filesID)).To(Equal("active"), "the new sign-in stays usable for its own URL")
