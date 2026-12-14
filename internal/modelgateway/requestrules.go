@@ -164,18 +164,21 @@ func membersNamed(raw json.RawMessage, names ...string) (members map[string][]me
 		longest = max(longest, len(n))
 	}
 	members = map[string][]member{}
+	// An escaped key is decoded into one buffer, used again for each key: the walk of an object with many
+	// escaped keys allocates no memory for each key (#1836).
+	var buf []byte
 	isObject = eachMember(raw, func(rawKey, value []byte) bool {
-		plain := plainKey(rawKey)
-		var k string
-		if !plain {
+		// A plain key is compared as written, with no copy; only a member that is kept needs its key.
+		k := rawKey[1 : len(rawKey)-1]
+		if !plainKey(rawKey) {
 			if len(rawKey) > 2+12*longest {
 				return true
 			}
-			k = decodeKey(rawKey)
+			buf = appendKey(buf[:0], rawKey)
+			k = buf
 		}
 		for _, n := range names {
-			// A plain key is compared as written, with no copy; only a member that is kept needs its key.
-			if plain && bytes.EqualFold(rawKey[1:len(rawKey)-1], []byte(n)) || !plain && strings.EqualFold(k, n) {
+			if bytes.EqualFold(k, []byte(n)) {
 				ms := members[n]
 				i := len(ms)
 				switch {
@@ -186,10 +189,7 @@ func membersNamed(raw json.RawMessage, names ...string) (members map[string][]me
 				default:
 					continue
 				}
-				if plain {
-					k = string(rawKey[1 : len(rawKey)-1])
-				}
-				ms[i] = member{key: k, value: value}
+				ms[i] = member{key: string(k), value: value}
 				members[n] = ms
 			}
 		}

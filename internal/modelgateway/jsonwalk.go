@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // The walk reads JSON that json.Valid accepted (the handler checks the whole request body once) and returns parts of
@@ -177,9 +180,94 @@ func decodeKey(rawKey []byte) string {
 	if plainKey(rawKey) {
 		return string(rawKey[1 : len(rawKey)-1])
 	}
-	var k string
-	_ = json.Unmarshal(rawKey, &k)
-	return k
+	return string(appendKey(nil, rawKey))
+}
+
+// appendKey appends to dst the key as written (with the quotes) as JSON decodes it, as decodeKey does, and returns
+// the result. A caller that decodes many keys gives it the same buffer each time, so the walk of an object with many
+// escaped keys allocates no memory for each key (#1836). It decodes as encoding/json does: an escaped surrogate pair
+// is one character, and a lone surrogate or an invalid UTF-8 byte is U+FFFD. On a key that is not a valid JSON string
+// it returns dst with nothing appended, as json.Unmarshal leaves the key empty.
+func appendKey(dst, rawKey []byte) []byte {
+	start := len(dst)
+	s := rawKey[1 : len(rawKey)-1]
+	for i := 0; i < len(s); {
+		switch c := s[i]; {
+		case c == '\\':
+			if i+1 >= len(s) {
+				return dst[:start]
+			}
+			switch e := s[i+1]; e {
+			case '"', '\\', '/':
+				dst = append(dst, e)
+			case 'b':
+				dst = append(dst, '\b')
+			case 'f':
+				dst = append(dst, '\f')
+			case 'n':
+				dst = append(dst, '\n')
+			case 'r':
+				dst = append(dst, '\r')
+			case 't':
+				dst = append(dst, '\t')
+			case 'u':
+				r := hex4(s[i:])
+				if r < 0 {
+					return dst[:start]
+				}
+				i += 6
+				if utf16.IsSurrogate(r) {
+					if d := utf16.DecodeRune(r, hex4(s[i:])); d != unicode.ReplacementChar {
+						r = d
+						i += 6
+					} else {
+						r = unicode.ReplacementChar
+					}
+				}
+				dst = utf8.AppendRune(dst, r)
+				continue
+			default:
+				return dst[:start]
+			}
+			i += 2
+		case c == '"' || c < ' ':
+			return dst[:start]
+		case c < utf8.RuneSelf:
+			dst = append(dst, c)
+			i++
+		default:
+			r, size := utf8.DecodeRune(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				dst = utf8.AppendRune(dst, unicode.ReplacementChar)
+			} else {
+				dst = append(dst, s[i:i+size]...)
+			}
+			i += size
+		}
+	}
+	return dst
+}
+
+// hex4 is the character of the escape \uXXXX at the start of s, and -1 when s does not start with one.
+func hex4(s []byte) rune {
+	if len(s) < 6 || s[0] != '\\' || s[1] != 'u' {
+		return -1
+	}
+	var r rune
+	for _, c := range s[2:6] {
+		switch {
+		case '0' <= c && c <= '9':
+			c -= '0'
+		case 'a' <= c && c <= 'f':
+			c = c - 'a' + 10
+		case 'A' <= c && c <= 'F':
+			c = c - 'A' + 10
+		default:
+			return -1
+		}
+		r = r*16 + rune(c)
+	}
+	return r
 }
 
 func skipSpace(b []byte, i int) int {

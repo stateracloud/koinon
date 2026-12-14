@@ -177,3 +177,29 @@ func checkToolsFilter(t *testing.T, b []byte, items []json.RawMessage) {
 		return true
 	})
 }
+
+// FuzzDecodeKey checks the key decoder of the walk (#1836) against encoding/json: on any bytes between the quotes it
+// never panics, and on a valid JSON string it decodes the same key as json.Unmarshal, also into a buffer that holds
+// bytes already.
+func FuzzDecodeKey(f *testing.F) {
+	bs := string(rune(92)) // a backslash
+	for _, s := range []string{
+		`content`, `cont` + bs + `u0065nt`, bs + `"` + bs + bs + bs + `/` + bs + `b` + bs + `f` + bs + `n` + bs + `r` + bs + `t`,
+		bs + `ud83d` + bs + `ude00`, bs + `ud800`, bs + `ud800x`, bs + `ude00` + bs + `ud800`, bs + `uD83D` + bs + `uDE00`,
+		"\xff", "a\xe2\x82", "é", bs, bs + `u12`, bs + `x`, `"`, "\x01",
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		raw := append(append([]byte{'"'}, b...), '"')
+		got := appendKey(nil, raw)
+		prefixed := appendKey([]byte("pre"), raw)
+		var want string
+		if json.Unmarshal(raw, &want) != nil {
+			return // only no panic
+		}
+		if string(got) != want || string(prefixed) != "pre"+want || decodeKey(raw) != want {
+			t.Fatalf("key %q: got %q (into a buffer %q, decodeKey %q), want %q", raw, got, prefixed, decodeKey(raw), want)
+		}
+	})
+}
