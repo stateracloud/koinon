@@ -19,6 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // The claims of a passport as the token service builds them (ADR 0073, amendment of 2026-12-10, P2.3, P4, P5;
@@ -235,8 +236,8 @@ var _ = Describe("the token service claims", func() {
 				}()
 			}
 			var r1, r2 result
-			Eventually(done).WithTimeout(30 * time.Second).Should(Receive(&r1))
-			Eventually(done).WithTimeout(30 * time.Second).Should(Receive(&r2))
+			Eventually(done, racescale.D(30*time.Second)).Should(Receive(&r1))
+			Eventually(done, racescale.D(30*time.Second)).Should(Receive(&r2))
 			Expect(r1.err).NotTo(HaveOccurred())
 			Expect(r2.err).NotTo(HaveOccurred())
 			t1, _ := decode(r1.m)
