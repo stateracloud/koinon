@@ -194,9 +194,9 @@ var _ = Describe("the token service claims", func() {
 			_, err = pool.Exec(ctx, `UPDATE passport_pairwise_secret SET secret = $1`, v1)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = passportmint.CurrentPairwise(ctx, pool, keys)
-			Expect(err).To(MatchError(ContainSubstring("version 1, its row says 2")))
+			Expect(err).To(MatchError(passportmint.ErrPairwiseVersion))
 			_, err = service().Claims(ctx, request(serverURL))
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(passportmint.ErrPairwiseVersion))
 		})
 
 		It("refuses an org's server without KEKs, also with a nil keyring", func(ctx SpecContext) {

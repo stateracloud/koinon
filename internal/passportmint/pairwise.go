@@ -30,6 +30,9 @@ const (
 // ActionPairwiseRotate is the install audit action of keys passport-pairwise-rotate (P4.7).
 const ActionPairwiseRotate = "passport.pairwise.rotate"
 
+// ErrPairwiseVersion means the stored pairwise secret holds another version than its row.
+var ErrPairwiseVersion = errors.New("passportmint: the stored pairwise secret has another version than its row")
+
 // SecretLen is the length of a pairwise secret in bytes (P4.4).
 const SecretLen = 32
 
@@ -234,7 +237,7 @@ func open(keys Keys, version int, raw []byte) (Secret, error) {
 	}
 	defer clear(s.Secret)
 	if s.Version != version {
-		return Secret{}, fmt.Errorf("passportmint: the stored pairwise secret is version %d, its row says %d", s.Version, version)
+		return Secret{}, fmt.Errorf("%w: version %d, its row says %d", ErrPairwiseVersion, s.Version, version)
 	}
 	return NewSecret(s.Version, s.Secret)
 }
