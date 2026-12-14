@@ -180,13 +180,19 @@ func New(pool *pgxpool.Pool, opts Options) (*Server, error) {
 	return s, nil
 }
 
-// Handler serves MCP over Streamable HTTP. Mount it on a listener only
-// the gateway can reach (see the package documentation).
+// Handler serves MCP over Streamable HTTP, statelessly, as package mcpask does. Mount it on a
+// listener only the gateway can reach (see the package documentation).
+//
+// The server keeps nothing between requests: the caller is the gateway's agent header of each
+// request, an approval request and its decision are rows in the database, and no tool sends a
+// request, a notification or a tool list change to the client. So any koinon-api replica can serve
+// any request of a session, and a session does not end when the Service sends a request to another
+// replica (#1951).
 func (s *Server) Handler() http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp },
 		// The gateway connects by Service name, not localhost; the listener's
 		// NetworkPolicy is the access control.
-		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true})
+		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true, Stateless: true})
 }
 
 // Result is the structured result of every tool.
