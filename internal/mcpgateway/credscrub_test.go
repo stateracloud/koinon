@@ -35,6 +35,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcptoolpin"
 	"github.com/stateracloud/koinon/internal/secretstore"
+	"github.com/stateracloud/koinon/internal/tracing/semconv"
 )
 
 // syncBuffer is a log sink that many goroutines write to.
@@ -693,8 +694,8 @@ var _ = Describe("the gateway scrubs a call's telemetry only with the caller's o
 		gw := mcpgateway.New(mcpgateway.Options{
 			Guard: &recordingGuard{}, Audit: audit, Logger: log, Scrub: sc,
 			Tracer: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)).Tracer("koinon-gateway"),
-			// Org A's two credentials are the span name of every call and the slug of org B.
-			Credentials: mapCredentials{"alpha": "Bearer mcp.tools/call", "alpha2": "Bearer " + orgB},
+			// Org A's two credentials are the MCP method in the span name of every call and the slug of org B.
+			Credentials: mapCredentials{"alpha": "Bearer tools/call", "alpha2": "Bearer " + orgB},
 		})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
@@ -726,7 +727,7 @@ var _ = Describe("the gateway scrubs a call's telemetry only with the caller's o
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.IsError).To(BeFalse(), text(res))
 		}
-		Expect(sc.Text("mcp.tools/call "+orgB)).To(Equal("[redacted:secret] [redacted:secret]"), "org A opened both values")
+		Expect(sc.Text("tools/call "+orgB)).To(Equal("[redacted:secret] [redacted:secret]"), "org A opened both values")
 
 		sB := connect(ctx, front.URL, keyB.Material)
 		res, err := sB.CallTool(ctx, &mcp.CallToolParams{Name: "bravo_read_item", Arguments: map[string]any{"text": orgB}})
@@ -743,13 +744,13 @@ var _ = Describe("the gateway scrubs a call's telemetry only with the caller's o
 		var spanB sdktrace.ReadOnlySpan
 		for _, sp := range rec.Ended() {
 			for _, kv := range sp.Attributes() {
-				if kv.Key == "mcp.target" && kv.Value.AsString() == "bravo" {
+				if kv.Key == semconv.GenAIAgentID && kv.Value.AsString() == agentB.Name {
 					spanB = sp
 				}
 			}
 		}
-		Expect(spanB).NotTo(BeNil(), "org B's call wrote a span with its target")
-		Expect(spanB.Name()).To(Equal("mcp.tools/call"))
+		Expect(spanB).NotTo(BeNil(), "org B's call wrote a span with its agent")
+		Expect(spanB.Name()).To(Equal("tools/call read_item"))
 	})
 })
 

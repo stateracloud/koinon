@@ -11,7 +11,8 @@ relates: ["0119", "0120"]
 - Status: Accepted (procoduck, 2026-12-09; issue #1334; the maintainer decided on 2026-12-01 to remove the
   previous gateway driver in v0.1); amendment of 2026-12-14 accepted (procoduck, 2026-12-14, #1837, below: two
   koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client); amendment of
-  2026-12-14 proposed (#1918, below: a per-agent tool surface, `full` or `progressive`)
+  2026-12-14 proposed (#1918, below: a per-agent tool surface, `full` or `progressive`); note of 2026-12-14 (#1838,
+  below: koinon-gateway exports its own traces when an operator turns it on)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
@@ -295,6 +296,8 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      model-call spans from the ledger (ADR 0074, amendment of 2026-10-30, item 3). The gateway never exports to a
      third party. The spike on the old driver's tracing policy (ADR 0074 decision 11, the delivery plan) is
      retired, and the gateway of the ADR 0074 diagram is koinon-gateway.
+     _(Changed: when an operator turns it on, koinon-gateway exports its own sampled spans to the operator's own
+     receiver in the cluster, and still never to a third party; see the note of 2026-12-14 below.)_
    - **ADR 0024, the v0.1 row of the roadmap.** v0.1 uses koinon-gateway for models and for the GitHub MCP tool.
    - **ADR 0025, the fake model server in the e2e.** The fake model server (`test/fakemodel`) is a provider
      upstream of koinon-gateway in the e2e, so the model path in CI matches production.
@@ -833,6 +836,56 @@ amendment; a later decision can add it from the numbers of an evaluation.
   context.
 
 The links are in the pull request of #1918.
+
+## Note (2026-12-14, issue #1838): koinon-gateway exports its own traces when an operator turns it on
+
+This note replaces the sentence "koinon-gateway exports no spans" of decision 7 (the item on ADR 0023 and ADR 0074
+decision 1). The maintainer chose option 1 of #1838 on 2026-12-14: an opt-in OTLP trace export.
+
+1. **Off by default.** Without `--trace-endpoint` the gateway makes no span. It sets no tracer provider. The chart
+   value `gateway.tracing.enabled` is `false`.
+2. **One destination: the operator's own receiver in the cluster.** With `--trace-endpoint` the gateway sends its
+   spans over OTLP/HTTP to `<endpoint>/v1/traces`. The exporter takes the endpoint from the flag only. The only
+   permitted target is the operator's own trace receiver inside the cluster. That receiver is not a third party. A
+   public or SaaS receiver is not permitted: the gateway still never exports to a third party. The gateway never sends
+   a span to the destination of an org.
+   - The binary and the chart both enforce this. The binary refuses an endpoint that is not plain `http` or whose
+     host is not a Service name (`<service>.<namespace>.svc`, or the same name followed by the cluster domain of
+     `--trace-cluster-domain`, which the chart sets from `clusterDomain`). The chart
+     also requires the Service to be in `gateway.tracing.receiver.namespace`, and the
+     endpoint's port to be `gateway.tracing.receiver.port`, the one port of the egress rule.
+   - The endpoint is plain `http`. The gateway has no CA option, so it does not send to `https`: the in-cluster
+     receiver takes plain http, as the OTLP exporter of Kubernetes components does.
+   - This receiver is not the "platform destination" of ADR 0074 decision 8. A platform admin sets that destination,
+     and ADR 0100 audits the change. The operator sets this receiver with a flag (a chart value) at install time. No
+     audit row records it.
+3. **Sampled.** A parent-based ratio sampler keeps `--trace-sample-rate` of the calls. The default is 0.1. The value
+   must be above 0 and at most 1.
+4. **Two spans.** One span for each model call: `chat {model}`, kind `CLIENT` (the `gen_ai.client.inference` span).
+   One span for each MCP tool call: `tools/call {tool}`, kind `SERVER` (the MCP server span). The names and the
+   attributes follow the conventions at the commit that `internal/tracing/semconv` pins (`semconv.Commit`).
+5. **IDs and no names.** A span names the agent (`gen_ai.agent.id`), the run (`koinon.run`) and the request of a model
+   call (`koinon.request`) by ID. It carries the model name and the tool name. It never carries the org slug, the
+   name of an MCP server or the name of a provider entry. The provider is its type (`gen_ai.provider.name`). The
+   resource has `service.name` `koinon-gateway` and `service.version` only.
+6. **The scrub.** Every span passes the credential scrub of the process (`CredentialScrub.Tracer`).
+7. **No propagator.** The gateway sets no propagator. It reads no trace context from an agent's request and writes
+   none to a provider or an MCP server. Passing `traceparent` through the gateway is a separate decision.
+8. **Export never holds a call.** A batch span processor drops spans when its queue is full. At shutdown the gateway
+   sends the queued spans for at most 5 seconds, after the usage records.
+9. **The chart.** `gateway.tracing` sets both flags on both gateway Deployments, and adds one egress rule to both
+   gateway NetworkPolicies: to the receiver's pods (`gateway.tracing.receiver`) on its port, in its namespace only.
+   With export on, the chart needs the receiver's namespace, and the endpoint must name a Service in that namespace
+   (`<service>.<namespace>.svc`) on the receiver's port. The schema and the templates refuse other values.
+10. **The tool name comes from the gateway's vetted list, never from the caller.** The MCP span gets its tool name
+    (`tools/call {tool}` and `gen_ai.tool.name`) only when the gateway knows the tool: for a grant that names the
+    tool, after the tool-list checks; for a grant of all the target's tools, after the tool is in the target's vetted
+    tool list (the list the gateway checked for that target and agent within the tool-list check period). The
+    target's answer to the call never names a span: a lenient target or a proxy accepts any name. Otherwise the span
+    is the plain `tools/call`, with no tool name. The audit row does not change.
+
+The run traces of an org do not change. agentd emits them, and the trace router makes the model-call spans from the
+ledger (ADR 0074). The gateway's spans are for the platform operator.
 
 ## Prior art
 

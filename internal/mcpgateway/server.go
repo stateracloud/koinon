@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/tracing/semconv"
 )
 
 var (
@@ -30,6 +31,15 @@ type agentKey struct{}
 // reqKey carries the snapshot that authenticated a request, so the grants of one request come from
 // the same configuration as its key.
 type reqKey struct{}
+
+// runKey carries the run ID of a request's key or actor, "" for none. Only the span of a tool call reads it.
+type runKey struct{}
+
+// runOf is the run ID of the request in ctx, "" for none.
+func runOf(ctx context.Context) string {
+	run, _ := ctx.Value(runKey{}).(string)
+	return run
+}
 
 func (g *Gateway) snapOf(ctx context.Context) *snapshot {
 	if s, ok := ctx.Value(reqKey{}).(*snapshot); ok && s != nil {
@@ -92,27 +102,33 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		token = strings.TrimSpace(token)
 		snap := g.snap.Load()
-		var agent gateway.AgentRef
+		var (
+			agent gateway.AgentRef
+			run   string
+		)
 		if g.o.Actors != nil && !gateway.IsGatewayKey(token) {
 			// A Substrate guest: atenet-egress put the actor JWT here (issue #1489). No fallback to a key.
-			a, refusal := gateway.IdentifyActor(g.o.Actors, token)
+			a, actorRun, refusal := gateway.IdentifyActorRun(g.o.Actors, token)
 			if refusal != nil {
 				g.o.Logger.Info("refused an MCP request: actor token", "reason", refusal.Reason, "status", refusal.Status)
 				refuseActor(w, refusal)
 				return
 			}
-			agent = a
+			agent, run = a, actorRun
 		} else {
 			key, ok := snap.authenticate(token)
 			if !ok {
 				refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
 				return
 			}
-			agent = key.Agent
+			agent, run = key.Agent, key.Run
 		}
 		// The agent's request headers stop here: the upstream requests are built by the SDK client, so the
-		// actor JWT never goes upstream.
+		// actor JWT never goes upstream. The run ID is only for the span of each tool call.
 		rctx := context.WithValue(context.WithValue(r.Context(), agentKey{}, agent), reqKey{}, snap)
+		if run != "" {
+			rctx = context.WithValue(rctx, runKey{}, run)
+		}
 		// The logs, spans and audit rows of the request belong to the agent's org: they are scrubbed with the
 		// credential values of that org only (#1174).
 		rctx = WithScrubOrg(rctx, agent.Org)
@@ -362,11 +378,26 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	start := time.Now()
 	row := AuditRow{Agent: agent}
 	ctx = scrubCtx(ctx, agent)
+	// The span is the MCP server span of the conventions (semconv.Commit): "tools/call {gen_ai.tool.name}", of
+	// kind SERVER. It names the agent and the run by ID only: never the org slug and never the target's name.
 	var span trace.Span
 	if g.o.Tracer != nil {
-		ctx, span = g.o.Tracer.Start(ctx, "mcp.tools/call")
+		attrs := []attribute.KeyValue{
+			attribute.String(semconv.MCPMethodName, semconv.MethodToolsCall),
+			attribute.String(semconv.GenAIOperationName, semconv.OperationExecuteTool),
+			attribute.String(semconv.GenAIAgentID, agent.Name),
+		}
+		if run := runOf(ctx); run != "" {
+			attrs = append(attrs, attribute.String(semconv.KoinonRun, run))
+		}
+		ctx, span = g.o.Tracer.Start(ctx, semconv.MethodToolsCall, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attrs...))
 		defer span.End()
 	}
+	// spanTool is the tool's name for the span, set only once the gateway knows the tool: a named grant's tool
+	// after the tool-list checks, an "all" grant's tool when it is in the target's fresh vetted tool list. Until
+	// then the span is the plain "tools/call": an agent's text never names a span (no caller text, bounded
+	// cardinality).
+	spanTool := ""
 	finish := func(o Outcome) {
 		row.Outcome, row.Duration = o, time.Since(start)
 		// A guard reason may quote the text it refused, and the tool name of an "all" grant is the
@@ -377,9 +408,19 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		row.Tool = g.o.Scrub.TextFor(agent.Org, row.Tool)
 		row.Verdict = g.o.Scrub.TextFor(agent.Org, row.Verdict)
 		if span != nil {
-			span.SetAttributes(attribute.String("mcp.target", row.Target), attribute.String("mcp.tool", row.Tool),
-				attribute.String("mcp.outcome", string(o)), attribute.String("mcp.credential", row.CredKind))
+			if spanTool != "" {
+				spanTool = g.o.Scrub.TextFor(agent.Org, spanTool)
+				span.SetName(semconv.SpanName(semconv.MethodToolsCall, spanTool))
+				span.SetAttributes(attribute.String(semconv.GenAIToolName, spanTool))
+			}
+			span.SetAttributes(attribute.String(semconv.KoinonOutcome, string(o)), attribute.String(semconv.KoinonMCPCredential, row.CredKind))
 			if o != OutcomeOK {
+				// A tool result marked isError is _OTHER in the conventions; a gateway refusal or fault is its outcome.
+				errType := string(o)
+				if o == OutcomeToolError {
+					errType = semconv.ErrorTypeOther
+				}
+				span.SetAttributes(attribute.String(semconv.ErrorType, errType))
 				span.SetStatus(codes.Error, string(o))
 			}
 		}
@@ -425,6 +466,12 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		row.Verdict = reason
 		finish(OutcomeRefusedGuard)
 		return refusedResult(reason)
+	}
+	if !all || g.left.serves(poolKey{target: target, agent: agent}, tool, toolPinTTL) {
+		// The grant names the tool, and the tool-list checks passed; or the tool is in the target's list that the
+		// gateway vetted for this agent within toolPinTTL. The target's own answer to the call never names a span:
+		// a lenient target, or a proxy, accepts any name.
+		spanTool = tool
 	}
 	if c, err := g.creds.Credential(ctx, t, agent); err == nil {
 		row.CredKind, row.RecipientKeyID = c.Kind.String(), c.RecipientKeyID

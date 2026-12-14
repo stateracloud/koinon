@@ -126,6 +126,11 @@ spec:
             # that atenet-egress adds, for the model audience; the guest sends only a public placeholder.
             {{- . | nindent 12 }}
             {{- end }}
+            {{- with include "koinon.gatewayTraceArgs" . | trim }}
+            # The opt-in trace export (gateway.tracing, issue #1838): sampled spans of the model calls, to the platform's
+            # OTLP receiver only.
+            {{- . | nindent 12 }}
+            {{- end }}
           env:
             # The pod UID is the base of the copy id: koinon-api binds each copy id to the pod of the token (issue 1623).
             - name: POD_UID

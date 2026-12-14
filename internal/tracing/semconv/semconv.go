@@ -26,6 +26,10 @@ const ScopeName = "github.com/stateracloud/koinon/tracing"
 // ServiceName is the service.name resource attribute of Koinon's traces.
 const ServiceName = "koinon"
 
+// GatewayServiceName is the service.name resource attribute of koinon-gateway's own traces, which go
+// to the operator's OTLP endpoint and not to the run-trace router (ADR 0132 note of 2026-12-14).
+const GatewayServiceName = "koinon-gateway"
+
 // GenAI attributes at the pinned commit. The names say "tokens" and "cache", not credentials.
 //
 //nolint:gosec // G101 matches "token" in attribute names
@@ -61,6 +65,21 @@ const (
 
 	// SessionID groups a run's turns in Langfuse and others (decision 2).
 	SessionID = "session.id"
+
+	// The gateway's model-call span (gen_ai.client.inference at the pinned commit, ADR 0132 note of
+	// 2026-12-14).
+	GenAIRequestStream    = "gen_ai.request.stream"
+	GenAIRequestMaxTokens = "gen_ai.request.max_tokens"
+	GenAIResponseID       = "gen_ai.response.id"
+
+	// MCPMethodName is the MCP method of an MCP span (mcp.md at the pinned commit).
+	MCPMethodName = "mcp.method.name"
+	// ErrorType is the class of the error an operation ended with (general conventions). ErrorTypeOther
+	// is its value for a tool result marked isError.
+	ErrorType      = "error.type"
+	ErrorTypeOther = "_OTHER"
+	// HTTPResponseStatusCode is the HTTP status of a response (general conventions).
+	HTTPResponseStatusCode = "http.response.status_code"
 )
 
 // Operation names (gen_ai.operation.name) and the span-name prefixes built from them.
@@ -69,6 +88,12 @@ const (
 	OperationInvokeAgent = "invoke_agent"
 	OperationExecuteTool = "execute_tool"
 )
+
+// MethodToolsCall is the MCP method of a tool call; its span is "tools/call {gen_ai.tool.name}".
+const MethodToolsCall = "tools/call"
+
+// ProviderOther is gen_ai.provider.name for a provider the gateway knows no type of.
+const ProviderOther = "_OTHER"
 
 // Koinon's own attributes, events and span links (decisions 2, 3, 5, 7, 9).
 const (
@@ -104,6 +129,9 @@ const (
 	KoinonMCPMissingAttempts = "koinon.mcp.missing_attempts"
 	// KoinonWaitSeconds is the attribute of the koinon.wait event.
 	KoinonWaitSeconds = "koinon.wait.seconds"
+	// KoinonMCPCredential is the kind of credential the gateway sent with an MCP tool call (none, static,
+	// signin), never the credential.
+	KoinonMCPCredential = "koinon.mcp.credential" //nolint:gosec // an attribute name, not a credential
 
 	// KoinonContentAttributes lists, on a span, the names of its attributes that carry content (prompts,
 	// completions, thinking, tool arguments and results). agentd sets it on every span that has any,
