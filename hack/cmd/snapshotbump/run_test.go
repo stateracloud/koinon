@@ -404,6 +404,24 @@ var _ = Describe("snapshotbump", func() {
 			Expect(report).To(ContainSubstring("USN-9004-1"))
 		})
 
+		// libprov has a Provides line (virt-x, which git depends on) and no Depends line. The bash form never
+		// resolved such a provider (its `IFS=$'\t' read` collapsed the empty deps field); the Go form does, on purpose.
+		It("counts a newer provider that has no Depends line as a dependency change", func() {
+			h := newHarness()
+			text := fixture("repo/noble.main.Packages")
+			Expect(text).To(ContainSubstring("Package: libprov\nVersion: 2.0-1"))
+			older := strings.Replace(text, "Package: libprov\nVersion: 2.0-1", "Package: libprov\nVersion: 1.0-1", 1)
+			h.repo.addSnapshot("20261022T000000Z", "repo")
+			for _, arch := range arches {
+				h.repo.setIndex("20261022T000000Z", "noble", "main", arch, older)
+			}
+			Expect(os.WriteFile(h.dockerfile, []byte(strings.ReplaceAll(fixture("expected/Dockerfile"), newSnap, "20261022T000000Z")), 0o600)).To(Succeed())
+			Expect(os.WriteFile(h.readme, []byte(strings.ReplaceAll(fixture("expected/README.md"), newSnap, "20261022T000000Z")), 0o600)).To(Succeed())
+			Expect(h.runNoGPG("--check")).To(Equal(10))
+			Expect(h.out.String()).To(MatchRegexp(`libprov\s+1\.0-1\s+2\.0-1`))
+			Expect(h.out.String()).To(ContainSubstring("0 pin(s) and 1 dependenc"))
+		})
+
 		It("exits 0 when the current snapshot has the same indexes as the new one", func() {
 			h := newHarness()
 			h.repo.addSnapshot("20261021T000000Z", "repo")

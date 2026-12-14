@@ -31,7 +31,13 @@
 // Packages index against the SHA256 the verified InRelease lists. Not verified: the .deb files (apt does
 // that at build time) and a USN's claim of which version fixes what.
 //
-// Differences from the script, all on error paths: a Packages index that passes its hash but cannot be
+// Difference from the script that is a bug of the script, not an error path: a provider with a Provides line but no
+// Depends or Pre-Depends line (a virtual package's only provider, say) is resolved here and was not there. The
+// script reads its records with `IFS=$'\t' read`, which collapses the empty deps field, so the Provides land in
+// the deps column and the provider never joins the closure. The tool keeps the intent: such a provider counts, so
+// a newer one is a dependency change (exit 10 where the script says 0).
+//
+// Differences from the script on error paths: a Packages index that passes its hash but cannot be
 // decompressed fails the run (the script went on with an empty index); the usage text is complete (the
 // script cuts it at line 60); a USN record the parser cannot read says "FAILED: jq over DIR: " and then
 // the Go parser's own text. The tool needs gpgv and xz on the PATH, not dpkg, gzip, sha256sum or jq.
@@ -61,9 +67,9 @@ import (
 )
 
 const usageText = `Usage
-  hack/ubuntu-snapshot-bump.sh --check [options]     exit 0: nothing changes, 10: a pin or a dependency would change
-  hack/ubuntu-snapshot-bump.sh --write [options]     edit the files; exit 10 when it changed them, 0 when not
-  hack/ubuntu-snapshot-bump.sh --print-snapshot [--snapshot ID] [--today D]   print the ID that would be used
+  go tool snapshotbump --check [options]     exit 0: nothing changes, 10: a pin or a dependency would change
+  go tool snapshotbump --write [options]     edit the files; exit 10 when it changed them, 0 when not
+  go tool snapshotbump --print-snapshot [--snapshot ID] [--today D]   print the ID that would be used
 Options
   --snapshot ID        use this snapshot instead of today-3d (refused when younger than 3 days)
   --today YYYY-MM-DD   treat this day (00:00 UTC) as now (tests)

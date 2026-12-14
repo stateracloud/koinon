@@ -93,6 +93,7 @@ run() {
 		;;
 	esac
 	local a prev=''
+	[[ -z ${KNOWN_DIFF:-} ]] || return 0 # a case whose answer differs on purpose is not compared
 	{
 		echo "== rc=$rc args=$*" | mask
 		# The usage text of the bash form stops at line 60 of the script; the Go form prints all of it.
@@ -332,6 +333,33 @@ sed -i.bak "s/^ARG UBUNTU_SNAPSHOT=.*/ARG UBUNTU_SNAPSHOT=$SAME/" "$tmp/o/Docker
 run --check "${base[@]}" --dockerfile "$tmp/o/Dockerfile" --readme "$tmp/o/README.md"
 eq "same indexes: --check exits 0" "$rc" 0
 has "and says nothing is newer" "$out" "no pin changes and no newer dependency"
+
+# A provider with no Depends line (libprov provides virt-x, which git depends on) that is newer in the new
+# snapshot. The Go form resolves it (the dependency list gets libprov: exit 10). The bash form does not: its
+# `IFS=$'\t' read` collapses the empty deps field of such a record, so the Provides land in the deps column and
+# the provider is never found (exit 0). That is a bash bug; the Go form keeps the intent (#1697). The case is
+# not compared between the forms; each form must give its own answer, and the log says so.
+PROV=20261022T000000Z
+mkdir -p "$tmp/src-prov"
+cp "$data"/repo/*.Packages "$tmp/src-prov/"
+sed -i.bak '/^Package: libprov$/{n;s/^Version: .*/Version: 1.0-1/;}' "$tmp/src-prov/noble.main.Packages"
+mkrepo "$repo" "$PROV" "$tmp/src-prov"
+mkdir -p "$tmp/p"
+cp "$data/expected/Dockerfile" "$data/expected/README.md" "$tmp/p/"
+sed -i.bak "s/20261108T000000Z/$PROV/" "$tmp/p/Dockerfile" "$tmp/p/README.md"
+KNOWN_DIFF=1 run --check "${base[@]}" --dockerfile "$tmp/p/Dockerfile" --readme "$tmp/p/README.md"
+echo "== known difference: a provider with no Depends line, newer in the new snapshot (bash misses it, Go lists it)" >>"$SNAPSHOT_BUMP_PARITY"
+case $SNAPSHOT_BUMP_FORM in
+bash)
+	eq "bash form: a provider with no Depends line is not resolved (known bug): exit 0" "$rc" 0
+	lacks "bash form: and libprov is not listed" "$out" "libprov "
+	;;
+go)
+	eq "Go form: a newer provider with no Depends line is a dependency change: exit 10" "$rc" 10
+	has "Go form: and libprov is listed with both versions" "$out" "libprov"
+	has "Go form: 1.0-1 -> 2.0-1" "$out" "2.0-1"
+	;;
+esac
 
 # A current snapshot that cannot be fetched fails the run (the comparison needs it).
 cp "$tmp/o/Dockerfile.orig" "$tmp/o/Dockerfile"
