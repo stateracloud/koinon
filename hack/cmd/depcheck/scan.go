@@ -51,7 +51,8 @@ func parseAdded(diff string) []addedLine {
 			file = l[6:]
 		case strings.HasPrefix(l, "+++ "):
 		case strings.HasPrefix(l, "+"):
-			res = append(res, addedLine{file, l[1:]})
+			// bash `IFS=$'\t' read -r file line` strips the tabs at both ends of the line
+			res = append(res, addedLine{file, strings.Trim(l[1:], "\t")})
 		}
 	}
 	return res

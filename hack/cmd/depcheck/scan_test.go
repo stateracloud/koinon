@@ -83,9 +83,8 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 	It("fails for an unknown base ref, with git's exit code and its message", func() {
 		r := change(nil, func(r *gitRepo) {})
 		s := scan(r, f, nil, "age", "no-such-ref")
-		Expect(s.rc).NotTo(Equal(0))
-		Expect(s.rc).NotTo(Equal(1)) // 1 means "versions too young"
-		Expect(s.err).NotTo(BeEmpty())
+		Expect(s.rc).To(Equal(128)) // git's own code; 1 means "versions too young"
+		Expect(s.err).To(ContainSubstring("fatal: Not a valid object name no-such-ref"))
 	})
 
 	Describe("section 1: go.mod", func() {
@@ -265,6 +264,19 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 	})
 
 	Describe("section 5: platform pins and markers", func() {
+		It("reads a tab-indented added line as bash does, tabs stripped at both ends", func() {
+			r := change(nil, func(r *gitRepo) {
+				r.write("test/e2e/kind/up.sh", "\tKNP_VERSION=0.7.0\n\tOTHER_VERSION=1.0.0\n")
+				r.write("mise.toml", "\tmin_version = \"2026.12.13\"\t\n")
+			})
+			ghRelease(f, "kubernetes-sigs/kube-network-policies", "v0.7.0", 0.5)
+			ghRelease(f, "jdx/mise", "v2026.12.13", 0.5)
+			s := scan(r, f, nil)
+			Expect(s.rc).To(Equal(1))
+			Expect(s.out).To(ContainSubstring("FAIL    github kubernetes-sigs/kube-network-policies v0.7.0"))
+			Expect(s.out).To(ContainSubstring("FAIL    github jdx/mise v2026.12.13"))
+			Expect(s.out).To(ContainSubstring("WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry"))
+		})
 		It("dates the pins of test/e2e/kind/up.sh and warns for a name without an entry", func() {
 			r := change(nil, func(r *gitRepo) {
 				r.write("test/e2e/kind/up.sh", "KNP_VERSION=0.7.0\nCNPG_VERSION=v1.30.0\nOTHER_VERSION=1.0.0\n")
@@ -356,6 +368,14 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 			Expect(s.out).To(ContainSubstring("WAIVED  go example.com/y v1.0.0"))
 			Expect(s.out).To(ContainSubstring("::warning::dependency age waived for go example.com/y v1.0.0 (age 1d, minimum 3d) by someone"))
 			Expect(s.lines()[len(s.lines())-1]).To(Equal("1 versions checked; young versions are WAIVED by someone (label dependency-age-waiver)."))
+		})
+		It("refuses a MIN_AGE_DAYS that is no number, as a usage error", func() {
+			for _, bad := range []string{"soon", "NaN", "Inf"} {
+				s := scan(young(), f, map[string]string{"MIN_AGE_DAYS": bad})
+				Expect(s.rc).To(Equal(2), bad)
+				Expect(s.out).To(BeEmpty())
+				Expect(s.err).To(ContainSubstring("MIN_AGE_DAYS must be a number of days"))
+			}
 		})
 		It("takes the minimum from MIN_AGE_DAYS and prints it as given", func() {
 			s := scan(young(), f, map[string]string{"MIN_AGE_DAYS": "0.5"})

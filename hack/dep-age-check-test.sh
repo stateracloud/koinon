@@ -59,12 +59,15 @@ dep_age() {
 	esac
 }
 calls=0
-log_call() { # log_call <rc> <output file>: one entry of the parity log; dates, ages and commit ids are neutral
+log_call() { # log_call <rc> <stdout file> <stderr file>: one entry of the parity log, the streams apart; dates, ages and commit ids are neutral
 	calls=$((calls + 1))
 	{
 		echo "== rc=$1 call=$calls"
 		sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TIME/g' -e 's/age=-?[0-9.]+d/age=Nd/g' -e 's/changes since [0-9a-f]+/changes since HASH/' -e 's/age [0-9.-]+, minimum/age N, minimum/' "$2"
+		echo "-- stderr"
+		sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TIME/g' -e 's/changes since [0-9a-f]+/changes since HASH/' "$3"
 	} >>"$DEP_AGE_PARITY"
+	cat "$3" >>"$2" # the cases below look for their text in both streams
 }
 
 if [[ $DEP_AGE_FORM == bash ]]; then
@@ -283,8 +286,8 @@ cp "$repo/hack/dep-age-check.sh" "$w/hack/"
 	printf '[tools]\nshellcheck = "0.11.0"\n' >mise.toml && git add -A && git commit -q -m add
 )
 rc=0
-(cd "$w" && dep_age HEAD~1 >"$w/out" 2>&1) || rc=$?
-log_call "$rc" "$w/out"
+(cd "$w" && dep_age HEAD~1 >"$w/out" 2>"$w/err") || rc=$?
+log_call "$rc" "$w/out" "$w/err"
 if [[ $rc -eq 1 ]] && grep -q 'mise.toml shellcheck' "$w/out"; then
 	echo "ok   dep-age-check: a mise.toml tool without aqua: or github: fails"
 else
@@ -335,9 +338,9 @@ run_lock() { # run_lock <name> <lock lines to add> <workspace yaml or empty> <ex
 		if [[ -n $3 ]]; then printf '%b' "$3" >plugins/sub/pnpm-workspace.yaml; fi
 		git add -A && git commit -q --allow-empty -m "case"
 		# the stub answers for the bash form as curl on the PATH, and for the Go form as its fetch hook
-		DEP_AGE_WAIVER="${6:-}" PATH="$w/stub:$PATH" DEPCHECK_FETCH_STUB="$w/stub/curl" dep_age HEAD~1 >"$w/out" 2>&1
+		DEP_AGE_WAIVER="${6:-}" PATH="$w/stub:$PATH" DEPCHECK_FETCH_STUB="$w/stub/curl" dep_age HEAD~1 >"$w/out" 2>"$w/err"
 	) || rc=$?
-	log_call "$rc" "$w/out"
+	log_call "$rc" "$w/out" "$w/err"
 	if [[ $rc -eq $4 ]] && grep -q -- "$5" "$w/out"; then echo "ok   dep-age-check lockfile: $1"; else echo "FAIL dep-age-check lockfile: $1 (rc $rc, want $4)"; cat "$w/out"; fail=1; fi
 }
 run_lock "an old version in a nested lockfile passes" "\n  older@2.0.0:\n" "" 0 "npm older 2.0.0"
@@ -364,8 +367,8 @@ offline() { # offline <name> <expected rc> <expected pattern> <waiver> <path=con
 		done
 		git add -A && git commit -q --allow-empty -m change
 	)
-	(cd "$d" && DEP_AGE_WAIVER=$waiver dep_age HEAD~1 >"$d/out" 2>&1) || rc=$?
-	log_call "$rc" "$d/out"
+	(cd "$d" && DEP_AGE_WAIVER=$waiver dep_age HEAD~1 >"$d/out" 2>"$d/err") || rc=$?
+	log_call "$rc" "$d/out" "$d/err"
 	if [[ $rc -eq $want ]] && grep -q -- "$pat" "$d/out"; then echo "ok   dep-age-check: $name"; else echo "FAIL dep-age-check: $name (rc $rc, want $want)"; cat "$d/out"; fail=1; fi
 }
 marker="dep-age"": github="
@@ -375,6 +378,7 @@ offline "the waiver turns the unknown tool into WAIVED" 0 "WAIVED  NEWTOOL 1.0.0
 offline "a snapshot from the future fails, an old one passes" 1 "OK      ubuntu snapshot 20200101T000000Z" "" "hack/x/Dockerfile=ARG UBUNTU_SNAPSHOT=20200101T000000Z\nARG UBUNTU_SNAPSHOT=20991231T000000Z\n"
 # The Verify case of #1696 without the network: a pin one day old fails with the same line in both forms.
 yesterday=$(date -u -d '1 day ago' +%Y%m%dT000000Z 2>/dev/null || date -u -v-1d +%Y%m%dT000000Z)
+offline "a tab-indented pin and mise version are read as bash does" 0 "WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry" "" "test/e2e/kind/up.sh=\tOTHER_VERSION=1.0.0\n"
 offline "a snapshot pinned one day ago is too young" 1 "FAIL    ubuntu snapshot $yesterday" "" "hack/y/Dockerfile=ARG UBUNTU_SNAPSHOT=$yesterday\\n"
 offline "a platform pin without an entry warns" 0 "WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry in pin_repo" "" "test/e2e/kind/up.sh=OTHER_VERSION=1.0.0\n"
 offline "a marker without a version warns" 0 "WARN    release/v.yaml: dep-age marker without a version on the line: foo: none # ${marker}o/foo" "" "release/v.yaml=foo: none # ${marker}o/foo\n"

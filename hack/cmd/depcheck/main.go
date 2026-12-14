@@ -98,6 +98,10 @@ func runAge(ctx context.Context, args []string, d deps) int {
 	if out, err := gitRunner(d.dir)(ctx, "git", "rev-parse", "--show-toplevel"); err == nil {
 		root = strings.TrimSpace(string(out))
 	}
+	if _, err := parseMinAge(orDefault(d.getenv("MIN_AGE_DAYS"), "3")); err != nil {
+		_, _ = fmt.Fprintf(d.stderr, "depcheck: MIN_AGE_DAYS must be a number of days, got %q\n", d.getenv("MIN_AGE_DAYS"))
+		return 2
+	}
 	c := newChecker(ctx, options{
 		minAge: orDefault(d.getenv("MIN_AGE_DAYS"), "3"),
 		waiver: d.getenv("DEP_AGE_WAIVER"),

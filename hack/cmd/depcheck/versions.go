@@ -154,17 +154,19 @@ func (v *versionsCheck) grep(files []string, re *regexp.Regexp) []string {
 }
 
 func runVersions(ctx context.Context, d deps) int {
+	// The checkout the tool runs in: bash runs the ko-config.sh next to its own copy, not the one of the tree it checks.
+	self := d.dir
+	if out, err := gitRunner(d.dir)(ctx, "git", "rev-parse", "--show-toplevel"); err == nil {
+		self = strings.TrimSpace(string(out))
+	}
 	root := d.getenv("VERSIONS_CHECK_ROOT")
 	if root == "" {
-		root = d.dir
-		if out, err := gitRunner(d.dir)(ctx, "git", "rev-parse", "--show-toplevel"); err == nil {
-			root = strings.TrimSpace(string(out))
-		}
+		root = self
 	}
 	v := &versionsCheck{
 		root: root, ctx: ctx, cache: map[string][]string{},
 		stderr: func(format string, a ...any) { _, _ = fmt.Fprintf(d.stderr, format, a...) },
-		koconf: filepath.Join(root, "hack", "ko-config.sh"),
+		koconf: filepath.Join(self, "hack", "ko-config.sh"),
 	}
 	v.runKoconf = func(ctx context.Context, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, v.koconf, args...) //nolint:gosec // the repository's own script

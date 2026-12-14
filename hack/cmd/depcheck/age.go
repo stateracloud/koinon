@@ -76,11 +76,17 @@ type checker struct {
 	npmTimes       map[string]map[string]string // package -> publish time of each version
 }
 
-func newChecker(ctx context.Context, o options) *checker {
-	m, err := strconv.ParseFloat(strings.TrimSpace(o.minAge), 64)
-	if err != nil {
-		m = 0 // awk reads text that is no number as 0
+// parseMinAge reads MIN_AGE_DAYS; text that is no finite number is a usage error (the bash form lets awk read it as 0).
+func parseMinAge(s string) (float64, error) {
+	m, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err == nil && (math.IsNaN(m) || math.IsInf(m, 0)) {
+		err = fmt.Errorf("not finite")
 	}
+	return m, err
+}
+
+func newChecker(ctx context.Context, o options) *checker {
+	m, _ := parseMinAge(o.minAge) // runAge has refused a bad value
 	return &checker{ctx: ctx, o: o, min: m, seen: map[string]bool{}, npmTimes: map[string]map[string]string{}}
 }
 

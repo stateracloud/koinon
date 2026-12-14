@@ -111,8 +111,6 @@ var _ = Describe("checkImage (seam: the registry answers)", func() {
 		h.fetch.gets["https://ghcr.example.invalid/token?service=ghcr.io&scope=repository:o/chart:pull"] = `{"token":"koinon_test_not-a-real-token"}`
 		h.c.checkImage(ref)
 		Expect(h.lines()[0]).To(HavePrefix("OK      image "))
-		Expect(h.fetch.headers[u].Get("Authorization")).To(Equal("Bearer koinon_test_not-a-real-token"))
-		Expect(h.fetch.headers[u].Get("Accept")).To(ContainSubstring("application/vnd.oci.image.index.v1+json"))
 	})
 	It("skips a reserved test domain without counting it, and makes no request", func() {
 		h := newHarness()

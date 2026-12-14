@@ -62,10 +62,6 @@ func newVTree() *vtree {
 		"FROM gcr.io/distroless/static:nonroot@sha256:"+hex64("3")+" AS goreleaser-kos\n")
 	t.write(".goreleaser.yaml", "kos:\n  - id: x\n    base_image: \"{{ .Env.KOINON_KOS_BASE_IMAGE }}\" # the pin is in hack/base-images\n")
 	t.write("hack/sub/build.sh", "#!/usr/bin/env bash\nko_base_setup\nko build --bare ./cmd/x\n")
-	real, err := os.ReadFile(filepath.Join(repoRoot(), "hack", "ko-config.sh"))
-	Expect(err).NotTo(HaveOccurred())
-	t.write("hack/ko-config.sh", string(real))
-	Expect(os.Chmod(filepath.Join(t.root, "hack/ko-config.sh"), 0o755)).To(Succeed())
 	return t
 }
 
@@ -116,7 +112,7 @@ type vrun struct {
 func (t *vtree) check() vrun {
 	var out, errb bytes.Buffer
 	rc := run(context.Background(), []string{"versions"}, deps{
-		dir: t.root, getenv: func(k string) string {
+		dir: repoRoot(), getenv: func(k string) string {
 			if k == "VERSIONS_CHECK_ROOT" {
 				return t.root
 			}
@@ -142,6 +138,12 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 		Expect(v.rc).To(Equal(0), v.err)
 		Expect(v.out).To(Equal("versions-check: ok (23 names)\n"))
 		Expect(v.err).To(BeEmpty())
+	})
+	It("runs the ko-config.sh of its own checkout, not the one of the tree it checks", func() {
+		t.write("hack/ko-config.sh", "#!/usr/bin/env bash\necho 'ko-config: a copy of the checked tree' >&2\nexit 1\n")
+		Expect(os.Chmod(filepath.Join(t.root, "hack/ko-config.sh"), 0o755)).To(Succeed())
+		v := t.check()
+		Expect(v.rc).To(Equal(0), v.err)
 	})
 	It("fails with a message of its own when hack/versions.env is missing", func() {
 		Expect(os.Remove(filepath.Join(t.root, "hack/versions.env"))).To(Succeed())

@@ -50,14 +50,18 @@ fi
 : "${VERSIONS_CHECK_BIN:?run without VERSIONS_CHECK_FORM}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/versions-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
+# ko-config.sh names the fixture's path in its messages; the Go form cleans a doubled slash of TMPDIR
+norm="s#$tmp/w\\.[A-Za-z0-9]+#W#g;s#${tmp//\/\//\/}/w\\.[A-Za-z0-9]+#W#g"
 calls=0
-log_call() { # log_call <rc> <output file>: one entry of the parity log
+log_call() { # log_call <rc> <stdout file> <stderr file>: one entry of the parity log, the streams apart
 	calls=$((calls + 1))
 	{
 		echo "== rc=$1 call=$calls"
-		# ko-config.sh names the fixture's path in its messages; the Go form cleans a doubled slash of TMPDIR
-		sed -E -e "s#$tmp/w\.[A-Za-z0-9]+#W#g" -e "s#${tmp//\/\//\/}/w\.[A-Za-z0-9]+#W#g" "$2"
+		sed -E "$norm" "$2"
+		echo "-- stderr"
+		sed -E "$norm" "$3"
 	} >>"$VERSIONS_CHECK_PARITY"
+	cat "$3" >>"$2" # the cases below look for their text in both streams
 }
 
 fail=0
@@ -83,14 +87,14 @@ fresh() { # a copy of the inputs, echoes its path
 run() { # run <dir>: the form under test on that tree; its output is in <dir>/out
 	local rc=0
 	case $VERSIONS_CHECK_FORM in
-	bash) VERSIONS_CHECK_ROOT=$1 "$repo/hack/versions-check.sh" >"$1/out" 2>&1 || rc=$? ;;
-	go) VERSIONS_CHECK_ROOT=$1 "$VERSIONS_CHECK_BIN/depcheck" versions >"$1/out" 2>&1 || rc=$? ;;
+	bash) VERSIONS_CHECK_ROOT=$1 "$repo/hack/versions-check.sh" >"$1/out" 2>"$1/err" || rc=$? ;;
+	go) VERSIONS_CHECK_ROOT=$1 "$VERSIONS_CHECK_BIN/depcheck" versions >"$1/out" 2>"$1/err" || rc=$? ;;
 	*)
 		echo "VERSIONS_CHECK_FORM '$VERSIONS_CHECK_FORM' is not bash or go" >&2
 		exit 2
 		;;
 	esac
-	log_call "$rc" "$1/out"
+	log_call "$rc" "$1/out" "$1/err"
 	return "$rc"
 }
 subst() { # subst <file> <from> <to>: first occurrence, portable (no sed -i)
