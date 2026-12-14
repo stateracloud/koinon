@@ -73,10 +73,11 @@ CLUSTER=${CLUSTER:-koinon-e1}
 CTX="kind-${CLUSTER}"
 NS=koinon
 FAKES=koinon-e2e-fakes
-# The fake public host of the agent environment stories (kind/fakes.yaml): a TEST-NET-3 address (RFC 5737) and a
-# name under the reserved .example domain. environment_story_test.go names the same host.
+# The fake public host of the agent environment stories (kind/fakes.yaml): an address that the URL policy of a "*"
+# route allows (the PCP anycast address, see fakes.yaml) and a name under the reserved .example domain.
+# environment_story_test.go names the same host.
 FAKE_PUBLIC_HOST=public.koinon-e2e.example
-FAKE_PUBLIC_IP=203.0.113.10
+FAKE_PUBLIC_IP=192.0.0.9
 KEEP=${KEEP:-0}
 SUITE=${SUITE:-go}
 case "$SUITE" in go | web) ;; *) echo "SUITE must be go or web" >&2; exit 2 ;; esac
