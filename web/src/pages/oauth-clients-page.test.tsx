@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { AuthService } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { McpServerService } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import {
+  AssertionAudience,
   ClientAuthMethod,
   McpOAuthClientService,
   OAuthClientSchema,
@@ -50,11 +51,19 @@ function setup(path: string, opts: { clients?: OAuthClient[]; failCreate?: strin
       },
     })
     service(McpOAuthClientService, {
-      listOAuthClients: () => ({ clients }),
+      listOAuthClients: () => ({ clients, clientJwksUrl: 'https://koinon.example.com/oauth/client-jwks.json' }),
       createOAuthClient: (req) => {
         calls.creates.push(req)
         if (opts.failCreate) throw new ConnectError(opts.failCreate, Code.AlreadyExists)
-        const c = create(OAuthClientSchema, { id: 'oc-new', issuer: req.issuer, source: 'admin', clientId: req.clientId, auth: req.auth, secretSet: !!req.clientSecret })
+        const c = create(OAuthClientSchema, {
+          id: 'oc-new',
+          issuer: req.issuer,
+          source: 'admin',
+          clientId: req.clientId,
+          auth: req.auth,
+          secretSet: !!req.clientSecret,
+          assertionAudience: req.assertionAudience,
+        })
         clients = [...clients, c]
         return { client: c }
       },
@@ -102,6 +111,30 @@ describe('OAuth clients page (#1827)', () => {
     expect(calls.creates[0]).toMatchObject({ issuer: 'https://new.example.com', clientId: 'koinon-new', auth: ClientAuthMethod.CLIENT_SECRET_POST, clientSecret: secret })
     expect(await screen.findByText('https://new.example.com')).toBeInTheDocument()
     expect(document.body.textContent).not.toContain(secret)
+  })
+
+  it('enters a private_key_jwt client with no secret field, its audience, and names the URL of its public keys (#1806)', async () => {
+    const calls = setup('/mcp-servers/oauth-clients')
+    await userEvent.click(await screen.findByRole('button', { name: 'Enter a client' }))
+    const form = screen.getByRole('form', { name: 'Enter an OAuth client' })
+    await userEvent.type(within(form).getByLabelText('Issuer'), 'https://okta.example.com')
+    await userEvent.type(within(form).getByLabelText('Client ID'), 'koinon-key')
+    await userEvent.selectOptions(within(form).getByLabelText('Client authentication'), String(ClientAuthMethod.PRIVATE_KEY_JWT))
+    expect(within(form).queryByLabelText('Client secret')).toBeNull()
+    expect(within(form).getByText('https://koinon.example.com/oauth/client-jwks.json')).toBeInTheDocument()
+    await userEvent.selectOptions(within(form).getByLabelText('Audience of the client assertion'), String(AssertionAudience.TOKEN_ENDPOINT))
+    await userEvent.click(within(form).getByRole('button', { name: 'Save client' }))
+    await waitFor(() => expect(calls.creates).toHaveLength(1))
+    expect(calls.creates[0]).toMatchObject({
+      issuer: 'https://okta.example.com',
+      clientId: 'koinon-key',
+      auth: ClientAuthMethod.PRIVATE_KEY_JWT,
+      clientSecret: '',
+      assertionAudience: AssertionAudience.TOKEN_ENDPOINT,
+    })
+    const item = itemOf(await screen.findByText('https://okta.example.com'))
+    expect(within(item).getByText('private_key_jwt')).toBeInTheDocument()
+    expect(within(item).getByText('The token endpoint')).toBeInTheDocument()
   })
 
   it('asks for the secret of a client secret method, and refuses a secret for a public client, before sending', async () => {

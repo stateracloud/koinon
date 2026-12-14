@@ -15,9 +15,9 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { QueryError } from '@/components/ui/inline-error'
 import { PageHeader } from '@/components/ui/page-header'
 import { SkeletonRows } from '@/components/ui/skeleton'
-import { McpOAuthClientService, type OAuthClient } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
+import { ClientAuthMethod, McpOAuthClientService, type OAuthClient } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
 import { useOAuthClientActions } from '@/hooks/use-oauth-client-actions'
-import { clientAuthLabel } from '@/lib/oauth-clients'
+import { assertionAudienceLabel, clientAuthLabel } from '@/lib/oauth-clients'
 import { useOrg } from '@/lib/org-context'
 
 /**
@@ -95,6 +95,7 @@ function OAuthClientsContent() {
           key={editing.kind === 'replace' ? editing.client.id : `new-${editing.issuer}`}
           client={editing.kind === 'replace' ? editing.client : undefined}
           issuer={editing.kind === 'new' ? editing.issuer : undefined}
+          jwksUrl={list.data?.clientJwksUrl ?? ''}
           actions={actions}
           onDone={() => setEditing(undefined)}
           onSaved={(c) => setNotice(`Saved the client of ${c?.issuer ?? 'the issuer'}.`)}
@@ -125,6 +126,14 @@ function OAuthClientsContent() {
                 <dd className="font-mono">{clientAuthLabel(c.auth)}</dd>
                 <dt className="text-muted-foreground">Client secret</dt>
                 <dd>{c.secretSet ? 'Set' : 'None'}</dd>
+                {c.auth === ClientAuthMethod.PRIVATE_KEY_JWT && (
+                  <>
+                    <dt className="text-muted-foreground">Audience</dt>
+                    <dd>{assertionAudienceLabel(c.assertionAudience)}</dd>
+                    <dt className="text-muted-foreground">Public keys</dt>
+                    <dd className="font-mono break-all">{list.data?.clientJwksUrl || 'None: this install has no https public URL'}</dd>
+                  </>
+                )}
               </dl>
               <div className="flex flex-wrap gap-2">
                 {c.source === 'admin' && (
