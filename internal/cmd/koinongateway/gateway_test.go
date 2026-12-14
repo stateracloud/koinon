@@ -104,14 +104,30 @@ var _ = Describe("koinon-gateway's startup", func() {
 		Expect(err.Error()).To(ContainSubstring("call timeout twice"))
 		Expect(checkWithJWT(NewRootCommand(), append(base, "--drain-timeout", "4m"), nil)).To(Succeed())
 		Expect(checkWithJWT(NewRootCommand(), base, nil)).To(Succeed(), "the default drain covers a call")
-		model := append(base, "--mcp-path=false", "--model-path", "--model-copies", "2", "--budget-push-interval", "30s", "--drain-timeout", "30s")
+		model := append(base, "--mcp-path=false", "--model-path", "--model-copies", "2", "--budget-push-interval", "30s", "--drain-timeout", "630s")
 		Expect(checkWithJWT(NewRootCommand(), model, nil)).To(Succeed())
+	})
+
+	// #1835: the drain of a pod with the model path lets every call in flight end, so it is at least the maximum
+	// stream length; at the bound the gateway ends the call itself.
+	It("refuses a model path drain shorter than the maximum stream length", func() {
+		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--model-copies", "1"}
+		err := checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--drain-timeout", "599s"), nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("maximum stream length"))
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--drain-timeout", "600s"), nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), slices.Clone(model), nil)).To(Succeed(), "the default drain covers the default bound")
+		short := append(slices.Clone(model), "--max-stream", "20s", "--drain-timeout", "20s")
+		Expect(checkWithJWT(NewRootCommand(), short, nil)).To(Succeed(), "a shorter bound allows a shorter drain")
+		for _, bad := range []string{"0s", "-1s"} {
+			Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--max-stream", bad), nil)).NotTo(Succeed(), bad)
+		}
 	})
 
 	// #1778: each copy of the model path enforces its share of a budget limit, so it must be told how many
 	// copies there are.
 	It("needs the number of model path copies with the model path, and refuses fewer than 1", func() {
-		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--drain-timeout", "30s"}
+		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--drain-timeout", "630s"}
 		for _, bad := range [][]string{{}, {"--model-copies", "0"}, {"--model-copies", "-1"}} {
 			err := checkWithJWT(NewRootCommand(), append(slices.Clone(model), bad...), nil)
 			Expect(err).To(HaveOccurred(), strings.Join(bad, " "))
@@ -127,7 +143,7 @@ var _ = Describe("koinon-gateway's startup", func() {
 	// #1778: a copy whose share is spent tells the caller to wait for the next push of the ledger, so with more
 	// than one copy it must know the push interval.
 	It("needs the budget push interval with more than one model path copy", func() {
-		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--drain-timeout", "30s", "--model-copies", "2"}
+		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--drain-timeout", "630s", "--model-copies", "2"}
 		for _, bad := range [][]string{{}, {"--budget-push-interval", "0s"}, {"--budget-push-interval", "500ms"}} {
 			err := checkWithJWT(NewRootCommand(), append(slices.Clone(model), bad...), nil)
 			Expect(err).To(HaveOccurred(), strings.Join(bad, " "))

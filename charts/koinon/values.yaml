@@ -483,8 +483,12 @@ gateway:
       # (1 + 2/3).
       replicas: 2
       port: 8080
+      # On SIGTERM the model gateway leaves the Service, serves for the shutdown delay, then lets calls in flight
+      # finish for up to the drain timeout. terminationGracePeriodSeconds is both plus 30. A model call ends at the
+      # maximum stream length (600 s): the gateway then ends it with an error in the API's shape. So the chart
+      # refuses a drain timeout below 600, and a rollout never cuts a call (#1835).
       shutdownDelaySeconds: 5
-      drainTimeoutSeconds: 30
+      drainTimeoutSeconds: 630
       podDisruptionBudget:
         maxUnavailable: 1
       resources:
