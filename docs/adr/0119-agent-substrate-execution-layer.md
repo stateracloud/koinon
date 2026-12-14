@@ -372,18 +372,18 @@ of 2026-11-30 in [0120](0120-execution-hardening-defaults.md) for the list. The 
 
 ## Amendment (2026-12-14, issue #1842): external writes are deduplicated only on the approval path
 
-The clause "Repeating turns must be safe" of [0029](0029-run-level-resume.md), as this ADR changed it, said that every
-external write passes the gateway with a per-run idempotency key and that the records live only there. The gateway
-has no such record today. This is the rule that holds now:
+The clause "Repeating turns must be safe" of [0029](0029-run-level-resume.md) said that every external write passes
+the gateway with a per-run idempotency key. It also said that the records live only there. The gateway has no such
+record today. This is the rule that holds now:
 
 - A resumed run may repeat the turns after the last saved turn ([0029](0029-run-level-resume.md)).
-- Deduplication of external writes lives only on the approval path. An approved (ask-tier) call carries an
-  idempotency value (`internal/approvals/mcp.go`, `Idempotency`), and `internal/mcpservers/call.go` sends it to the
-  upstream server.
+- An approved (ask-tier) call runs once per approval. koinon-api claims the approval row before it runs the call
+  (`internal/approvals`). The approval ID goes to the gateway (`internal/mcpservers/call.go`). The gateway does not
+  send it to the server ([0073](0073-agent-passport.md) decision 13).
 - The gateway keeps no per-run idempotency record, on the MCP path (`internal/mcpgateway`) or on the egress path
   (`internal/gateway/egress`).
-- So a write tool that is not ask-tier (for example under the Trusted preset, [0049](0049-v01-scope-decisions.md)) and an
-  egress write can run again when a run resumes.
+- So a write tool that is not ask-tier can run again when a run resumes. An example is a tool under the Trusted preset
+  ([0049](0049-v01-scope-decisions.md)). An egress write can run again too.
 - The maintainer accepts this repeat risk for v0.1.
 - The target rule stays: the gateway holds the per-run records, and only the gateway. They are built in
   [#1899](https://github.com/stateracloud/koinon/issues/1899).
