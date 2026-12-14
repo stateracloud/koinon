@@ -816,8 +816,8 @@ accepted this on 2026-12-10 (#1758). The full rule is in
 
 ## Amendment 2026-12-14: the passport on the MCP path (#1747)
 
-- Status: **Accepted** (2026-12-14). The maintainer decided D1 to D4 on #1747 after a research run. D5.2 (the
-  prober) is a point for the maintainer.
+- Status: **Accepted** (2026-12-14). The maintainer decided D1 to D4 on #1747 after a research run, and D5.2
+  and D6 after the review of this amendment.
 - Issue #1747, part of #1354. It decides the four open points of #1747 and how koinon-gateway delivers the passport
   that the token service (P2) and the signer (#1848) make. Markers at decisions 3, 5, 6, 8, 12 and 13, and at P2.1,
   P2.2, P2.5, P4.1 and P5, point here.
@@ -929,12 +929,22 @@ it records a decision that was made, not a request for one.
 1. **The executor** has no run of its own. Its call gets an approval passport (D3), with the run of the approval row.
    A call with the executor key that names no approval gets no passport, and a target that wants one refuses it.
 2. **The prober** (`<org>/mcp-probe-<server>`, `gatewayplan`) lists the tools of a server for discovery, with no agent
-   and no run. _(For the maintainer.)_ The proposal: it gets a discovery passport with the fixed subject
-   `koinon:<org>:mcp-probe` (pairwise for an org's server), no `run`, `agent` or `task`, `scope` `tools/list`
-   only, and the token service mints it only for a server of the prober's org. The other option is no
-   passport: a server that requires one then refuses the list, and the Servers page shows a discovery error.
+   and no run. It gets a discovery passport with the fixed subject `koinon:<org>:mcp-probe` (pairwise for an org's
+   server), no `run`, `agent` or `task`, and `scope` `tools/list` only. The token service mints it only for a server
+   of the prober's org. A receiver reads a passport with no `run` as discovery.
 3. Any other request with no run gets no passport. A call to a target that wants one is refused with a fixed reason,
    and nothing goes upstream.
+
+### D6. An install that cannot sign passports
+
+1. koinon-gateway signs a passport only with an issuer (`--passport-issuer`, from `publicUrl`, an ingress or an
+   httpRoute) and a gateway key. The chart refuses to render the MCP path without both, so such an install fails
+   when it is rendered, not at the first call.
+2. Koinon's own tool servers never fall back to the agent header alone. A target that wants a passport and gets
+   none refuses the call (`passport_unavailable`).
+
+**Why.** One rule for every install: a passport is either sent or the call stops. A fallback would make the
+unsigned header enough again.
 
 ### What the delivery does
 
