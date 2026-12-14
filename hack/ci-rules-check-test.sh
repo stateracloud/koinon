@@ -3,6 +3,12 @@
 #
 # Tests hack/ci-rules-check.sh offline with small fixture trees in a temp dir: one passing tree, and one
 # negative case per rule. Also runs the script on the real tree, which must not fail.
+#
+# Parity (ADR 0118, group port; #1691): the cases run against the bash form (hack/ci-rules-check.sh) and the
+# Go form (`cirules ci-rules-check`, hack/cmd/cirules), one run of this script for each (hack/cirules-parity-lib.sh).
+# The two must print the same lines and exit with the same codes. CIRULES_FORMS="bash" or "go" runs one form.
+# Deliberate difference: the Go form decides T7 itself, always (no `report`, and a stub hack/runner-lint.sh is
+# not read); the cases that need the stub or the fallback run for the bash form only.
 # shellcheck disable=SC2015  # ok and bad never fail, so A && ok || bad is an if-else here
 # shellcheck disable=SC2016  # fixtures are written with single quotes on purpose
 
@@ -12,19 +18,25 @@
 set -uo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-script="$repo/hack/ci-rules-check.sh"
+# shellcheck source=hack/cirules-parity-lib.sh
+. "$repo/hack/cirules-parity-lib.sh"
+cirules_parity_parent "$0"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/ci-rules-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
+export CIRULES_TMP=$tmp
 fail=0
 ok() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; fail=1; }
 
 sha=0123456789abcdef0123456789abcdef01234567
 n=0
+m=0
 
 # A passing tree: one workflow with a required job, permissions, a pinned action and a timeout.
 good_tree() { # DIR
 	mkdir -p "$1/.github/workflows" "$1/hack" "$1/web"
+	# T7 runs hack/runner-lint.sh of the tree (bash form) or the check of the tool itself (Go form): the same one
+	cp "$repo/hack/runner-lint.sh" "$1/hack/runner-lint.sh"
 	printf '%s\n' '# SPDX-License-Identifier: Apache-2.0' 'aggregator go' 'quick checks' 'advisory harnesses' >"$1/hack/ci-required.txt"
 	cat >"$1/.github/workflows/ci.yml" <<EOF
 name: ci
@@ -58,12 +70,19 @@ EOF
 
 # case_ NAME WANT_RC WANT_LINE MUTATION: build a good tree, apply MUTATION (a shell snippet using $r), run.
 case_() {
-	n=$((n + 1))
-	local r=$tmp/r$n out rc
+	local r out rc
+	if [[ -n ${CIRULES_NOLOG:-} ]]; then # a case of one form only keeps its own numbers: the others agree between forms
+		m=$((m + 1))
+		r=$tmp/one$m
+	else
+		n=$((n + 1))
+		r=$tmp/r$n
+	fi
 	good_tree "$r"
 	eval "$4"
-	out=$("$script" "$r" 2>&1)
-	rc=$?
+	cirules_run ci-rules-check "$r"
+	out=$(<"$CR_ALL")
+	rc=$CR_RC
 	if [[ $rc -ne $2 ]]; then bad "$1: exit $rc, want $2 ($out)"; return; fi
 	if grep -q -F "$3" <<<"$out"; then ok "$1"; else bad "$1: no line '$3' in: $out"; fi
 }
@@ -74,11 +93,11 @@ case_ "a good tree: T7 passes" 0 'rule=T7 verdict=pass' ':'
 
 # W1
 case_ "W1: a workflow without top-level permissions fails" 1 'rule=W1 verdict=fail' \
-	'printf "name: x\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n" >"$r/.github/workflows/other.yml"'
+	'printf "name: x\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: true\n" >"$r/.github/workflows/other.yml"'
 case_ "W1: a job-level permissions key is not top-level" 1 'rule=W1 verdict=fail' \
-	'printf "name: x\non: push\njobs:\n  a:\n    permissions:\n      contents: read\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n" >"$r/.github/workflows/other.yml"'
+	'printf "name: x\non: push\njobs:\n  a:\n    permissions:\n      contents: read\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: true\n" >"$r/.github/workflows/other.yml"'
 case_ "W1: permissions: {} counts" 0 'rule=W1 verdict=pass' \
-	'printf "name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n" >"$r/.github/workflows/other.yml"'
+	'printf "name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: true\n" >"$r/.github/workflows/other.yml"'
 
 # W2
 case_ "W2: an action pinned by a tag fails" 1 'rule=W2 verdict=fail' \
@@ -158,7 +177,7 @@ case_ "Q6: a pull_request not-equal expression fails" 1 'rule=Q6 verdict=fail' \
 case_ "Q6: pull_request inside a longer expression passes" 0 'rule=Q6 verdict=pass' \
 	'sed -i.bak "s|cancel-in-progress: false|cancel-in-progress: \${{ github.event_name == '"'"'pull_request'"'"' \&\& github.ref != '"'"'refs/heads/main'"'"' }}|" "$r/.github/workflows/ci.yml"'
 case_ "Q6: cancel-in-progress true on a workflow without a required check passes" 0 'rule=Q6 verdict=pass' \
-	'printf "name: o\non: push\npermissions:\n  contents: read\nconcurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  o:\n    name: optional thing\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n" >"$r/.github/workflows/o.yml"'
+	'printf "name: o\non: push\npermissions:\n  contents: read\nconcurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  o:\n    name: optional thing\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: true\n" >"$r/.github/workflows/o.yml"'
 
 case_ "Q6: cancel-in-progress true on a double-quoted required name fails" 1 'rule=Q6 verdict=fail' \
 	'printf "escape (admission)\n" >>"$r/hack/ci-required.txt"; printf "name: e\non: push\npermissions:\n  contents: read\nconcurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  e:\n    name: \"escape (admission)\"\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: true\n" >"$r/.github/workflows/e.yml"'
@@ -273,6 +292,10 @@ case_ "T1: --flake-attempts=1 passes" 0 'rule=T1 verdict=pass' \
 	'printf "go tool ginkgo --flake-attempts=1 ./...\n" >"$r/hack/go-test.sh"'
 case_ "T1: a # inside a quoted string does not hide a retry" 1 'rule=T1 verdict=fail' \
 	'printf "      - run: echo \"step #1\" && npx playwright test --retries 2\n" >>"$r/.github/workflows/ci.yml"'
+case_ "T1: the source of the port holds the patterns as text and is not scanned" 0 'rule=T1 verdict=pass' \
+	'mkdir -p "$r/hack/cmd/cirules"; printf "var s = FlakeAttempts(3)\n" >"$r/hack/cmd/cirules/x.go"'
+case_ "T1: the source of the port is not scanned by T2 and T11 either" 0 'rule=T2 verdict=pass' \
+	'mkdir -p "$r/hack/cmd/cirules"; printf "// flaky-waiver: #1\nEventually(f).WithTimeout(10 * time.Second)\n" >"$r/hack/cmd/cirules/x_test.go"'
 case_ "T1: the word in docs is ignored" 0 'rule=T1 verdict=pass' \
 	'mkdir -p "$r/docs"; printf "no flake-attempts please\n" >"$r/docs/x.md"'
 
@@ -286,15 +309,26 @@ case_ "T2: a waiver without a date fails" 1 'rule=T2 verdict=fail' \
 case_ "T2: a waiver without an issue fails" 1 'rule=T2 verdict=fail' \
 	'mkdir -p "$r/internal/x"; printf "// flaky-waiver: until 2999-01-01\n" >"$r/internal/x/x_test.go"'
 
-# T7
-case_ "T7: without runner-lint.sh a missing timeout is only reported" 0 'rule=T7 verdict=report' \
-	'rm -f "$r/hack/runner-lint.sh"; sed -i.bak "/timeout-minutes: 5/{x;s/^/x/;/^x\{1\}$/{x;d;};x;}" "$r/.github/workflows/ci.yml"'
-case_ "T7: the lint listing a job without timeout-minutes fails" 1 'rule=T7 verdict=fail' \
-	'printf "echo \"x.yml:3: job a has no timeout-minutes\"; exit 1\n" >"$r/hack/runner-lint.sh"'
-case_ "T7: a lint that fails for another reason does not fail T7" 0 'rule=T7 verdict=pass' \
-	'printf "echo \"x.yml:3: self-hosted\"; exit 1\n" >"$r/hack/runner-lint.sh"'
-case_ "T7: a lint with no timeout finding passes" 0 'rule=T7 verdict=pass' \
-	'printf "exit 0\n" >"$r/hack/runner-lint.sh"'
+# T7: the lint is hack/runner-lint.sh of the tree (bash form; good_tree copies it) or the check of the tool itself (Go form)
+case_ "T7: a job without timeout-minutes fails" 1 'rule=T7 verdict=fail' \
+	'printf "name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n" >"$r/.github/workflows/other.yml"'
+case_ "T7: a reusable-workflow job needs none" 0 'rule=T7 verdict=pass' \
+	'printf "name: x\non: push\npermissions: {}\njobs:\n  a:\n    uses: ./.github/workflows/y.yml\n" >"$r/.github/workflows/other.yml"'
+case_ "T7: a runner-lint finding of another rule does not fail T7" 0 'rule=T7 verdict=pass' \
+	'printf "name: x\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: self-hosted\n    timeout-minutes: 5\n" >"$r/.github/workflows/other.yml"'
+# The stub lint and the fallback of the bash form (a tree without hack/runner-lint.sh): bash form only.
+if [[ $CIRULES_FORM == bash ]]; then
+	CIRULES_NOLOG=1
+	case_ "T7: without runner-lint.sh a missing timeout is only reported" 0 'rule=T7 verdict=report' \
+		'rm -f "$r/hack/runner-lint.sh"; sed -i.bak "/timeout-minutes: 5/{x;s/^/x/;/^x\{1\}$/{x;d;};x;}" "$r/.github/workflows/ci.yml"'
+	case_ "T7: the lint listing a job without timeout-minutes fails" 1 'rule=T7 verdict=fail' \
+		'printf "echo \"x.yml:3: job a has no timeout-minutes\"; exit 1\n" >"$r/hack/runner-lint.sh"'
+	case_ "T7: a lint that fails for another reason does not fail T7" 0 'rule=T7 verdict=pass' \
+		'printf "echo \"x.yml:3: self-hosted\"; exit 1\n" >"$r/hack/runner-lint.sh"'
+	case_ "T7: a lint with no timeout finding passes" 0 'rule=T7 verdict=pass' \
+		'printf "exit 0\n" >"$r/hack/runner-lint.sh"'
+	unset CIRULES_NOLOG
+fi
 
 # T11
 case_ "a good tree: T11 passes" 0 'rule=T11 verdict=pass' ':'
@@ -322,8 +356,8 @@ case_ "T11: a context deadline is not an Eventually window" 0 'rule=T11 verdict=
 	'mkdir -p "$r/internal/x"; printf "ctx, cancel := context.WithTimeout(ctx, 10*time.Second)\n" >"$r/internal/x/x_test.go"'
 
 # The real tree must not fail.
-out=$("$script" "$repo" 2>&1)
-rc=$?
-if [[ $rc -eq 0 ]]; then ok "the repository itself passes ($(grep -c '^rule=' <<<"$out") rules)"; else bad "the repository fails: $out"; fi
+cirules_run ci-rules-check "$repo"
+out=$(<"$CR_ALL")
+if [[ $CR_RC -eq 0 ]]; then ok "the repository itself passes ($(grep -c '^rule=' <<<"$out") rules)"; else bad "the repository fails: $out"; fi
 
 exit "$fail"

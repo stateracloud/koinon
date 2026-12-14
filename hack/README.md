@@ -24,6 +24,7 @@ names what needs the upstream project's rights and what still works from a fork.
 | `e2e-bisect.sh` | the upstream CI's token (the e2e-kind workflow runs its Go form, `go tool releasegate bisect`; `e2e-bisect-test.sh` compares the two) |
 | `e2e-dispatch.sh` | write access to dispatch `e2e-kind.yml` |
 | `drill-issue.sh` | the upstream CI's token |
+| `ci-rules-check.sh`, `runner-lint.sh`, `dockerfile-lint.sh` | nothing: they only read (CI and preflight run their Go form, `go tool cirules <name>`; the three `-test.sh` scripts compare the two) |
 | `release-gate.sh` | nothing: it only reads (the release workflow runs its Go form, `go tool releasegate gate`; `release-gate-test.sh` compares the two) |
 | `ko-config.sh`, `ko-base-lib.sh` | nothing: they write ko's config from `hack/base-images/Dockerfile`, the one source of the Go base images (#1579); every script that runs `ko build` sources the lib |
 | `harness-apt-base.sh`, `harness-apt-base-test.sh` | nothing: the hermetic apt base of the harness image (#1578): `check [--strict]`, `publish`, `pin`, `verify` (cosign); the first publish needs the registry and OIDC of CI |

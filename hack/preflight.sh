@@ -333,11 +333,11 @@ g_zizmor() { # workflow security lint, offline and default persona as in CI (.gi
 }
 g_runnerlint() { # GitHub-hosted runners only (#58); needs no actionlint, so it runs where that is missing
 	hack/runner-lint-test.sh
-	hack/runner-lint.sh
+	go tool cirules runner-lint # the Go form of hack/runner-lint.sh (#1691); the test compares the two
 }
 g_dockerfile() { # hadolint (pinned in hack/versions.env) and the digest and secret rules; exit 3 when hadolint is missing (#175)
 	hack/dockerfile-lint-test.sh
-	hack/dockerfile-lint.sh
+	go tool cirules dockerfile-lint # the Go form of hack/dockerfile-lint.sh (#1691); the test compares the two
 }
 g_mktemp() { # independent of shellcheck, so it runs where shellcheck is missing (old issue 535)
 	hack/mktemp-lint-test.sh

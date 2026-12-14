@@ -927,9 +927,9 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "zizmor": // workflow security lint, offline and default persona as in CI (.github/zizmor.yml)
 		return p.exec(ctx, log, cmd("zizmor", "--offline", "--no-progress", ".github"))
 	case "runnerlint": // GitHub-hosted runners only (#58)
-		return pair("hack/runner-lint-test.sh", "hack/runner-lint.sh")
+		return p.seq(ctx, log, cmd("hack/runner-lint-test.sh"), cmd("go", "tool", "cirules", "runner-lint")) // the Go form of hack/runner-lint.sh (#1691)
 	case "dockerfile": // hadolint and the digest and secret rules; exit 3 when hadolint is missing (#175)
-		return pair("hack/dockerfile-lint-test.sh", "hack/dockerfile-lint.sh")
+		return p.seq(ctx, log, cmd("hack/dockerfile-lint-test.sh"), cmd("go", "tool", "cirules", "dockerfile-lint")) // the Go form of hack/dockerfile-lint.sh (#1691)
 	case "mktemp":
 		return pair("hack/mktemp-lint-test.sh", "hack/mktemp-lint.sh")
 	case "pinned": // pinned release downloads retry and check sha256 (#431)
