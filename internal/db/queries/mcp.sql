@@ -431,6 +431,16 @@ SELECT * FROM agent_mcp_servers
 WHERE org_id = @org_id AND agent_id = @agent_id
 ORDER BY server_id;
 
+-- name: ListUnusableSignInsOfAgent :many
+-- The org sign-ins of the servers that the agent may use whose status is not `active` (ADR 0096 A3.1): a run of
+-- the agent parks on the first. A server that an admin disabled is left out: the gateway does not serve it.
+SELECT s.id AS mcp_server_id, s.name AS server_name, si.id AS sign_in_id, si.status, si.refresh_version
+FROM agent_mcp_servers a
+JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
+JOIN mcp_sign_ins si ON si.org_id = a.org_id AND si.mcp_server_id = a.server_id AND si.owner_kind = 'org' AND si.owner_id = a.org_id
+WHERE a.org_id = @org_id AND a.agent_id = @agent_id AND si.status <> 'active' AND s.admin_disabled_at IS NULL
+ORDER BY s.name, s.id;
+
 -- name: ListAgentsAllowingMCPServer :many
 SELECT agent_id FROM agent_mcp_servers
 WHERE org_id = @org_id AND server_id = @server_id;

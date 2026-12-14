@@ -1407,6 +1407,56 @@ func (q *Queries) ListUnavailableMCPServersOfAgent(ctx context.Context, arg List
 	return items, nil
 }
 
+const listUnusableSignInsOfAgent = `-- name: ListUnusableSignInsOfAgent :many
+SELECT s.id AS mcp_server_id, s.name AS server_name, si.id AS sign_in_id, si.status, si.refresh_version
+FROM agent_mcp_servers a
+JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
+JOIN mcp_sign_ins si ON si.org_id = a.org_id AND si.mcp_server_id = a.server_id AND si.owner_kind = 'org' AND si.owner_id = a.org_id
+WHERE a.org_id = $1 AND a.agent_id = $2 AND si.status <> 'active' AND s.admin_disabled_at IS NULL
+ORDER BY s.name, s.id
+`
+
+type ListUnusableSignInsOfAgentParams struct {
+	OrgID   pgtype.UUID
+	AgentID pgtype.UUID
+}
+
+type ListUnusableSignInsOfAgentRow struct {
+	McpServerID    pgtype.UUID
+	ServerName     string
+	SignInID       pgtype.UUID
+	Status         string
+	RefreshVersion int64
+}
+
+// The org sign-ins of the servers that the agent may use whose status is not `active` (ADR 0096 A3.1): a run of
+// the agent parks on the first. A server that an admin disabled is left out: the gateway does not serve it.
+func (q *Queries) ListUnusableSignInsOfAgent(ctx context.Context, arg ListUnusableSignInsOfAgentParams) ([]ListUnusableSignInsOfAgentRow, error) {
+	rows, err := q.db.Query(ctx, listUnusableSignInsOfAgent, arg.OrgID, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnusableSignInsOfAgentRow
+	for rows.Next() {
+		var i ListUnusableSignInsOfAgentRow
+		if err := rows.Scan(
+			&i.McpServerID,
+			&i.ServerName,
+			&i.SignInID,
+			&i.Status,
+			&i.RefreshVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockMCPCABudget = `-- name: LockMCPCABudget :exec
 SELECT pg_advisory_xact_lock(hashtextextended('koinon.mcp_ca_budget', 0))
 `

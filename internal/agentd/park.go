@@ -172,7 +172,9 @@ func (r *runner) endTurn(ctx context.Context) error {
 	if id, ok := r.tr.openRow(); ok {
 		turn.ID = id
 	}
-	end, err := r.own.EndTurn(ctx, runoutcome.Delivered{Approvals: r.delivered, Questions: r.deliveredQ}, turn)
+	end, err := r.own.EndTurn(ctx, runoutcome.Delivered{
+		Approvals: r.delivered, Questions: r.deliveredQ, SignInRefused: r.signInRefused.Swap(false),
+	}, turn)
 	if err != nil {
 		return err
 	}

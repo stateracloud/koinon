@@ -29,6 +29,7 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
+	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -379,6 +380,20 @@ func (f *Flows) audit(ctx context.Context, take func(q *store.Queries) ([]store.
 			}
 			ev.After = m
 			b.Org(ev)
+			if r.TargetKind != "mcp_sign_in" {
+				continue
+			}
+			// A stored sign-in resumes the runs that wait for its server, in the transaction of its audit event
+			// (ADR 0096 A3.3). A sign-in that is not active any more resumes nothing.
+			server, err := q.GetActiveMCPSignInServer(ctx, store.GetActiveMCPSignInServerParams{OrgID: r.OrgID, ID: r.TargetID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			if _, err := runpark.ResolveServer(ctx, q, r.OrgID, server); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -538,6 +553,8 @@ type SignIn struct {
 	// SignerLeft says the person who signed in is no longer a member of the org (section 4): the sign-in is
 	// flagged, and an admin decides whether to revoke it.
 	SignerLeft bool
+	// WaitingRuns is the number of runs that are parked on the sign-in of the server (ADR 0096 A3.1).
+	WaitingRuns int32
 }
 
 // List returns the org's sign-ins with the name of the person who signed in (A2.2).
@@ -551,7 +568,7 @@ func (f *Flows) List(ctx context.Context, org pgtype.UUID) ([]SignIn, error) {
 		s := SignIn{
 			ID: r.ID.String(), ServerID: r.McpServerID.String(), Issuer: r.Issuer, SignerName: r.SignerName,
 			SignedInAt: r.SignedInAt.Time, Scopes: r.Scopes, Status: r.Status, HasRefreshToken: r.HasRefreshToken.Bool,
-			SignerLeft: r.SignerLeft,
+			SignerLeft: r.SignerLeft, WaitingRuns: r.WaitingRuns,
 		}
 		if s.SignerName == "" {
 			s.SignerName = r.SignerEmail

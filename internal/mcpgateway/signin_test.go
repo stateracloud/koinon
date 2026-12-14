@@ -180,6 +180,8 @@ type oauthServer struct {
 	seen []seen
 	// rejectAll makes the server answer 401 to every request.
 	rejectAll atomic.Bool
+	// needScope makes the server answer 403 insufficient_scope to every request (RFC 6750 section 3.1).
+	needScope atomic.Bool
 	// gate, when set, runs before the token check of a tools/call request; it can hold the request.
 	gate func(auth string)
 }
@@ -214,6 +216,11 @@ func newOAuthServer(name string, as *signInAS) *oauthServer {
 		o.mu.Unlock()
 		if gate != nil && msg.Method == "tools/call" {
 			gate(auth)
+		}
+		if o.needScope.Load() {
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="files:write"`)
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
 		if o.rejectAll.Load() || (as != nil && !as.accepts(strings.TrimPrefix(auth, "Bearer "))) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
@@ -629,6 +636,39 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		expectRefused(call(ctx, s, "files_read_item", nil))
 		Expect(as.refreshCount()).To(Equal(1))
 		Expect(len(files.requests())-before).To(Equal(2), "the request, and one retry with the refreshed token")
+		Expect(status(ctx, filesID)).To(Equal("needs_sign_in"), "a person must sign in again, and the runs that need it park (A3.1)")
+	})
+
+	It("gives a clean error on a 403 insufficient_scope, with no retry, and makes the sign-in needs_sign_in (decision 2.2)", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), time.Hour)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		files.needScope.Store(true)
+		before := len(files.requests())
+		res := call(ctx, s, "files_read_item", nil)
+		expectRefused(res)
+		Expect(text(res)).To(ContainSubstring(mcpgateway.SignInScope))
+		Expect(len(files.requests())-before).To(Equal(1), "no retry: only a new sign-in with more scope helps")
+		Expect(as.refreshCount()).To(BeZero())
+		Expect(status(ctx, filesID)).To(Equal("needs_sign_in"))
+	})
+
+	It("keeps a newer sign-in active when the server refuses the token of an older one", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), time.Hour)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		// While the call waits for the server, a person signs in again: the row has a newer version.
+		files.needScope.Store(true)
+		var once sync.Once
+		files.mu.Lock()
+		files.gate = func(string) {
+			once.Do(func() {
+				exec(context.Background(), `UPDATE mcp_sign_ins SET refresh_version = refresh_version + 1 WHERE org_id = $1`, org)
+			})
+		}
+		files.mu.Unlock()
+		expectRefused(call(ctx, s, "files_read_item", nil))
+		Expect(status(ctx, filesID)).To(Equal("active"), "the refusal was of the older version")
 	})
 
 	It("sends no token after the server URL changed, and makes the sign-in needs_sign_in (A1.5)", func(ctx SpecContext) {

@@ -45,6 +45,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
+	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
@@ -1428,6 +1429,80 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(revokedTokens()).To(ConsistOf(refreshToken, accessToken, refreshToken+"-second", accessToken+"-second"),
 			"the gateway revokes the tokens of the new sign-in that it could not store")
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero(), "no token is stored")
+	})
+
+	// parkedOnServer makes a run of a new agent that is parked on the sign-in of the server (ADR 0096 A3.1), as agentd
+	// parks it before the sandbox.
+	parkedOnServer := func(ctx context.Context) (store.Run, store.Task) {
+		GinkgoHelper()
+		q := store.New(owner)
+		agent, err := q.CreateAgent(ctx, store.CreateAgentParams{OrgID: org, DisplayName: "files agent", Harness: "opencode", CreatedBy: admin})
+		Expect(err).NotTo(HaveOccurred())
+		version, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{OrgID: org, AgentID: agent.ID, Config: []byte(`{"instructions":"help"}`), CreatedBy: admin})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: agent.ID, VersionID: version.ID, ActivatedBy: admin})
+		Expect(err).NotTo(HaveOccurred())
+		task, err := q.CreateTask(ctx, store.CreateTaskParams{
+			OrgID: org, Title: "read the files", AgentID: agent.ID, CreatedByKind: store.TaskCreatorKindUser, CreatedByUserID: admin,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.CreateRun(ctx, store.CreateRunParams{OrgID: org, AgentID: agent.ID, TaskID: task.ID, MaxWallClockSeconds: 1800})
+		Expect(err).NotTo(HaveOccurred())
+		claimed, err := q.ClaimNextRun(ctx, store.ClaimNextRunParams{OrgID: org, OwnerID: "agentd-a", LeaseSeconds: 60})
+		Expect(err).NotTo(HaveOccurred())
+		var server pgtype.UUID
+		Expect(server.Scan(serverID)).To(Succeed())
+		parked, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: org, ID: claimed.ID, Epoch: claimed.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.SetTaskStateFrom(ctx, store.SetTaskStateFromParams{
+			OrgID: org, ID: task.ID, ToState: store.TaskStateInputRequired, FromStates: []string{string(store.TaskStateSubmitted)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return parked, task
+	}
+	runOf := func(ctx context.Context, r store.Run) store.Run {
+		GinkgoHelper()
+		got, err := store.New(owner).GetRun(ctx, store.GetRunParams{OrgID: org, ID: r.ID})
+		Expect(err).NotTo(HaveOccurred())
+		return got
+	}
+
+	It("resumes the runs parked on the server when a person signs in, and their tasks wait no more (A3.3)", func(ctx SpecContext) {
+		r, task := parkedOnServer(ctx)
+		Expect(runOf(ctx, r).ReadyAt.Valid).To(BeFalse())
+		list, err := flows.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(BeEmpty(), "no sign-in yet")
+
+		signedIn(ctx)
+		resumed := runOf(ctx, r)
+		Expect(resumed.State).To(Equal(store.RunStateParked), "an owner claims it")
+		Expect(resumed.ReadyAt.Valid).To(BeTrue(), "claimable")
+		got, err := store.New(owner).GetTask(ctx, store.GetTaskParams{OrgID: org, ID: task.ID})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.State).To(Equal(store.TaskStateWorking))
+	})
+
+	It("resumes the runs parked on the server when the server is deleted: nothing they wait for comes back (A3.3)", func(ctx SpecContext) {
+		r, _ := parkedOnServer(ctx)
+		Expect(mcpservers.New(app, nil).Delete(ctx, org, audit.User(admin), serverID)).To(Succeed())
+		resumed := runOf(ctx, r)
+		Expect(resumed.ReadyAt.Valid).To(BeTrue())
+		Expect(resumed.ParkMcpServerID.Valid).To(BeFalse(), "the delete cleared the server of the park")
+	})
+
+	It("counts the runs that wait for a sign-in of the server, for the admins' Sign in again item", func(ctx SpecContext) {
+		signedIn(ctx)
+		_, err := owner.Exec(ctx, `UPDATE mcp_sign_ins SET status = 'needs_sign_in' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		parkedOnServer(ctx)
+		list, err := flows.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].WaitingRuns).To(Equal(int32(1)))
 	})
 
 	It("flags a sign-in whose signer is no longer a member of the org", func(ctx SpecContext) {

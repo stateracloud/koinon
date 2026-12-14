@@ -79,6 +79,7 @@ func (s *Server) ListSignIns(ctx context.Context, req *mcpserverv1alpha1.ListSig
 			Id: si.ID, ServerId: si.ServerID, Issuer: si.Issuer, IssuerHost: si.IssuerHost, SignerName: si.SignerName,
 			SignedInAt: timestamppb.New(si.SignedInAt), ExpiresAt: optTime(si.ExpiresAt), Scopes: si.Scopes,
 			Status: si.Status, Renewable: si.HasRefreshToken, SignerLeft: si.SignerLeft,
+			WaitingRuns: si.WaitingRuns,
 		})
 	}
 	warnings, err := s.signIns.Warnings(ctx, c.org)

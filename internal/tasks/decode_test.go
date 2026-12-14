@@ -230,6 +230,16 @@ var _ = Describe("Decode", func() {
 		Expect(tasks.Kinds()).To(HaveLen(fields.Len()), "the catalog names a member that the oneof does not have")
 	})
 
+	It("reads the server of a park on an MCP sign-in (ADR 0096 A3.1)", func() {
+		got, err := tasks.Decode("run.parked", tasks.VersionLegacy,
+			[]byte(`{"reason":"authorization_required","mcpServerId":"s1","mcpServerName":"files","signInStatus":"needs_sign_in"}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.GetRunParked()).To(Satisfy(func(p *taskv1alpha1.RunParked) bool {
+			return p.GetReason() == "authorization_required" && p.GetMcpServerId() == "s1" && p.GetMcpServerName() == "files" &&
+				p.GetSignInStatus() == "needs_sign_in"
+		}))
+	})
+
 	It("reads an empty version 0 payload as an empty member", func() {
 		got, err := tasks.Decode("sandbox.recreated", tasks.VersionLegacy, nil)
 		Expect(err).NotTo(HaveOccurred())

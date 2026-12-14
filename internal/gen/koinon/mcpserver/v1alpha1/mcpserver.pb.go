@@ -2973,7 +2973,10 @@ type SignIn struct {
 	Renewable bool `protobuf:"varint,10,opt,name=renewable,proto3" json:"renewable,omitempty"`
 	// signer_left is true when the person who signed in is no longer a member of the org. Agents still call the
 	// server with that person's account until an admin revokes the sign-in.
-	SignerLeft    bool `protobuf:"varint,11,opt,name=signer_left,json=signerLeft,proto3" json:"signer_left,omitempty"`
+	SignerLeft bool `protobuf:"varint,11,opt,name=signer_left,json=signerLeft,proto3" json:"signer_left,omitempty"`
+	// waiting_runs is the number of runs that are parked until a person signs in to the server again (reason
+	// authorization_required).
+	WaitingRuns   int32 `protobuf:"varint,12,opt,name=waiting_runs,json=waitingRuns,proto3" json:"waiting_runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3083,6 +3086,13 @@ func (x *SignIn) GetSignerLeft() bool {
 		return x.SignerLeft
 	}
 	return false
+}
+
+func (x *SignIn) GetWaitingRuns() int32 {
+	if x != nil {
+		return x.WaitingRuns
+	}
+	return 0
 }
 
 // SinkCatalog is the sink catalog built into this release.
@@ -3986,7 +3996,7 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x06reason\x18\x06 \x01(\tR\x06reason\x129\n" +
 	"\n" +
 	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x12\n" +
-	"\x04text\x18\b \x01(\tR\x04text\"\xf7\x02\n" +
+	"\x04text\x18\b \x01(\tR\x04text\"\x9a\x03\n" +
 	"\x06SignIn\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x16\n" +
@@ -4004,7 +4014,8 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\trenewable\x18\n" +
 	" \x01(\bR\trenewable\x12\x1f\n" +
 	"\vsigner_left\x18\v \x01(\bR\n" +
-	"signerLeft\"n\n" +
+	"signerLeft\x12!\n" +
+	"\fwaiting_runs\x18\f \x01(\x05R\vwaitingRuns\"n\n" +
 	"\vSinkCatalog\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12E\n" +
 	"\aentries\x18\x02 \x03(\v2+.koinon.mcpserver.v1alpha1.SinkCatalogEntryR\aentries\"\xd3\x01\n" +

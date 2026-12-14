@@ -15,11 +15,9 @@ import (
 // token of the same sign-in.
 var CredentialSignIn = credkind.MCPSignIn
 
-// ReasonAuthorizationRequired is the fixed reason of a call whose target needs a sign-in that cannot be used: the
-// sign-in is not `active`, the server URL changed, the token expired and cannot be refreshed, or the server refused
-// the token after a refresh. A person must sign in again (ADR 0096 decision 2.2, check 3). The run parks on it in a
-// later slice. It is the start of the text that the agent gets, and the verdict of the audit row.
-const ReasonAuthorizationRequired = "authorization_required"
+// ReasonAuthorizationRequired is gateway.ReasonAuthorizationRequired: the start of the text that the agent gets for a
+// sign-in that cannot be used, and the verdict of the audit row.
+const ReasonAuthorizationRequired = gateway.ReasonAuthorizationRequired
 
 // SignInError is a sign-in that the gateway cannot use for a call. No upstream request is sent with it. Detail is
 // one of the fixed details below: it names no token, no org and no server.
@@ -43,12 +41,13 @@ const (
 	SignInNoToken       = "the sign-in holds no access token"
 	SignInRefused       = "the MCP server refused the token after a refresh"
 	SignInNoOther       = "the MCP server refused the token, and the sign-in gives no other"
+	SignInScope         = "the MCP server asked for more scope than the sign-in has"
 )
 
 // signInDetails are the fixed details, which [signInErrorOf] finds in a text.
 var signInDetails = []string{
 	SignInNotActive, SignInURLChanged, SignInExpired, SignInGrantEnded, SignInRefreshFailed, SignInClientChanged,
-	SignInUnreadable, SignInNoToken, SignInRefused, SignInNoOther,
+	SignInUnreadable, SignInNoToken, SignInRefused, SignInNoOther, SignInScope,
 }
 
 // ErrNoSignIn means the server has no sign-in: the target gets no credential, as a server that needs none.
@@ -68,10 +67,13 @@ type SignInToken struct {
 // a sign-in whose stored resource differs gives no token. Token reads the sign-in for each upstream request and
 // refreshes it when due. Unauthorized runs after the server answered 401 to rejected: it gives a newer token that
 // another copy stored, or refreshes once. Both return [ErrNoSignIn] when the server has no sign-in, and a
-// [*SignInError] when it has one that cannot be used.
+// [*SignInError] when it has one that cannot be used. Refused runs after the server refused rejected for good (a 401
+// after the refresh, or a 403 insufficient_scope): the sign-in becomes `needs_sign_in` with the fixed detail, only
+// while it is still the version and the resource of rejected (ADR 0096 A3.1).
 type SignInTokens interface {
 	Token(ctx context.Context, org, server, resource string) (SignInToken, error)
 	Unauthorized(ctx context.Context, org, server, resource string, rejected SignInToken) (SignInToken, error)
+	Refused(ctx context.Context, org, server, resource string, rejected SignInToken, detail string)
 }
 
 // SignInCredentials is the CredentialSource of koinon-gateway: a target with a static credential gets it from
@@ -106,6 +108,13 @@ func (c SignInCredentials) unauthorized(ctx context.Context, t gateway.MCPTarget
 	return signInCredential(tok, err)
 }
 
+// refused implements [unauthorizedSource].
+func (c SignInCredentials) refused(ctx context.Context, t gateway.MCPTarget, used Credential, detail string) {
+	if c.signInTarget(t) && used.Kind == CredentialSignIn {
+		c.SignIns.Refused(ctx, t.OrgID, t.ServerID, t.URL, used.signIn, detail)
+	}
+}
+
 // signInTarget says t is an org's server that may have a sign-in: it has the IDs of the server and no static
 // credential. A platform, ask or built-in target has no IDs.
 func (c SignInCredentials) signInTarget(t gateway.MCPTarget) bool {
@@ -132,9 +141,11 @@ func signInCredential(tok SignInToken, err error) (Credential, error) {
 }
 
 // unauthorizedSource is a source that can give a new credential after the target answered 401 to used. A source
-// that cannot returns errNoRetry, and the 401 goes to the caller.
+// that cannot returns errNoRetry, and the 401 goes to the caller. refused tells the source that the target refused
+// used for good, with a fixed detail.
 type unauthorizedSource interface {
 	unauthorized(ctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, used Credential) (Credential, error)
+	refused(ctx context.Context, t gateway.MCPTarget, used Credential, detail string)
 }
 
 var errNoRetry = errors.New("mcpgateway: no new credential after a 401")

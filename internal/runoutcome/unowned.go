@@ -47,6 +47,9 @@ const (
 	// ReasonApprovalExpired: the run was parked on an approval nobody decided in time
 	// (ADR 0049: 7 days).
 	ReasonApprovalExpired CancelReason = "approval_expired"
+	// ReasonSignInExpired: the run was parked on an MCP sign-in that nobody renewed in time (ADR 0096 A3.1, the
+	// park expiry of 7 days).
+	ReasonSignInExpired CancelReason = "sign_in_expired"
 	// ReasonRequeueSuperseded: the run went back to the queue (Owner.Requeue) while another run of
 	// the task was queued already; that run sees every message, so this one ends. It is not the
 	// "superseded" end of Owner.Supersede, which ends a run as succeeded.

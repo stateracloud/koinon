@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package runoutcome
+
+// A run parks on an MCP sign-in that cannot be used (ADR 0096, amendment of 2026-12-09, A3.1; issue #1801): at the
+// check before the sandbox, and at the end of a turn in which a tool call got the clean sign-in error of the
+// gateway. The park is decided from the stored state of the sign-in, under the run's row lock, never from the text
+// of a tool result: a server cannot park a run by sending that text. A sign-in to the server resolves the park
+// (mcpsignin, Flows), and the park expiry cancels the run.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/stateracloud/koinon/internal/audit"
+	"github.com/stateracloud/koinon/internal/db/store"
+)
+
+// NotificationSignInRequired is the in-app notification kind for the org's owners and admins: an MCP server's
+// sign-in cannot be used and runs wait for it.
+const NotificationSignInRequired = "mcp.sign_in_required"
+
+// SignInWait is the sign-in of a server that a run parks on.
+type SignInWait struct {
+	ServerID   pgtype.UUID
+	ServerName string
+	SignInID   pgtype.UUID
+	// Status is the status of the sign-in: needs_sign_in, lost or revoked.
+	Status string
+	// Version is the refresh version of the sign-in: a new sign-in changes it, so the notification of a later
+	// failure is sent again.
+	Version int64
+}
+
+// UnusableSignIns gives the org sign-ins of the servers that the agent may use that cannot be used, by server
+// name. A server without a sign-in is not in it (the "needs a sign-in" mark comes with slice 9 of #237).
+func UnusableSignIns(ctx context.Context, q *store.Queries, org, agent pgtype.UUID) ([]SignInWait, error) {
+	rows, err := q.ListUnusableSignInsOfAgent(ctx, store.ListUnusableSignInsOfAgentParams{OrgID: org, AgentID: agent})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SignInWait, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SignInWait{ServerID: r.McpServerID, ServerName: r.ServerName, SignInID: r.SignInID, Status: r.Status, Version: r.RefreshVersion})
+	}
+	return out, nil
+}
+
+// SignInMessage is the text of the task note and the notification of a run that waits for the sign-in of w.
+func SignInMessage(w SignInWait) string {
+	return fmt.Sprintf("The run waits for a sign-in to the MCP server %s: its sign-in cannot be used (%s). "+
+		"An org admin signs in again on the server's page, and the run resumes.", w.ServerName, w.Status)
+}
+
+// ParkOnSignIn parks the run on the sign-in of w, from starting (the check before the sandbox) or from running.
+// It returns pgx.ErrNoRows when the run is fenced.
+func (o *Owner) ParkOnSignIn(ctx context.Context, turn Turn, w SignInWait) error {
+	err := o.begin(ctx, func(q *store.Queries, _ audit.Batch, src int64) error {
+		run, err := q.LockRun(ctx, store.LockRunParams{OrgID: o.run.OrgID, ID: o.run.ID})
+		if err != nil {
+			return err
+		}
+		if run.Epoch != o.run.Epoch || (run.State != store.RunStateStarting && run.State != store.RunStateRunning) {
+			return pgx.ErrNoRows // fenced
+		}
+		if err := o.endRow(ctx, q, turn, "park:"+string(store.RunParkReasonAuthorizationRequired)); err != nil {
+			return err
+		}
+		if run.State == store.RunStateRunning {
+			if err := o.postReply(ctx, q); err != nil {
+				return err
+			}
+		}
+		return o.parkOnSignInIn(ctx, q, src, w)
+	})
+	if err != nil {
+		return o.Err(ctx, "park the run on a sign-in", err)
+	}
+	o.finished(store.RunStateParked)
+	o.cfg.Log.Info("run parked on an MCP sign-in", "server", w.ServerID.String(), "status", w.Status)
+	return nil
+}
+
+// parkOnSignInIn writes the park on the sign-in of w in the caller's transaction, under the run's row lock: the run
+// event, the park, the task event and its move to input-required, and the notification of the org's owners and
+// admins, once for each failure of the sign-in.
+func (o *Owner) parkOnSignInIn(ctx context.Context, q *store.Queries, src int64, w SignInWait) error {
+	org := o.run.OrgID
+	reason := store.RunParkReasonAuthorizationRequired
+	payload, _ := json.Marshal(map[string]any{
+		"reason": string(reason), "mcpServerId": w.ServerID.String(), "mcpServerName": w.ServerName, "signInStatus": w.Status,
+	})
+	if _, err := q.AppendRunEventOnce(ctx, store.AppendRunEventOnceParams{
+		OrgID: org, RunID: o.run.ID, Epoch: o.run.Epoch, Kind: KindParked, Payload: payload, SourceSeq: src,
+	}); err != nil {
+		return err
+	}
+	if _, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+		OrgID: org, ID: o.run.ID, Epoch: o.run.Epoch, McpServerID: w.ServerID,
+		ParkExpiresAt: pgtype.Timestamptz{Time: o.cfg.Now().Add(defaultParkTTL), Valid: true},
+	}); err != nil {
+		return err
+	}
+	if _, err := q.AppendTaskEvent(ctx, store.AppendTaskEventParams{
+		OrgID: org, TaskID: o.run.TaskID, RunID: o.run.ID, Kind: KindParked, ActorKind: store.TaskActorKindSystem, Payload: payload,
+	}); err != nil {
+		return err
+	}
+	if _, err := q.SetTaskStateFrom(ctx, store.SetTaskStateFromParams{
+		OrgID: org, ID: o.run.TaskID, ToState: store.TaskStateInputRequired,
+		FromStates: []string{string(store.TaskStateSubmitted), string(store.TaskStateWorking)},
+	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	users, err := q.ListOrgBudgetRecipients(ctx, org)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(map[string]string{
+		"mcp_server_id": w.ServerID.String(), "mcp_server_name": w.ServerName, "run_id": o.run.ID.String(),
+		"agent_id": o.run.AgentID.String(), "message": SignInMessage(w),
+	})
+	if err != nil {
+		return err
+	}
+	dedupe := fmt.Sprintf("%s:%s:%d", NotificationSignInRequired, w.SignInID.String(), w.Version)
+	for _, u := range users {
+		if _, err := q.InsertNotification(ctx, store.InsertNotificationParams{
+			OrgID: org, UserID: u, Kind: NotificationSignInRequired, DedupeKey: dedupe, Payload: raw,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

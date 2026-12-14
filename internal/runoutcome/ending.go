@@ -56,6 +56,9 @@ func (o *Owner) beginTx(ctx context.Context, fn func(tx pgx.Tx, q *store.Queries
 type Delivered struct {
 	Approvals []pgtype.UUID
 	Questions []pgtype.UUID
+	// SignInRefused: a tool call of the turn got the clean sign-in error of the gateway (ADR 0096 A3.1). The run
+	// parks only when a sign-in of a server that the agent may use is not active (signin.go).
+	SignInRefused bool
 }
 
 // TurnEnd is what EndTurn decided.
@@ -92,7 +95,7 @@ func (o *Owner) EndTurn(ctx context.Context, d Delivered, turn Turn) (TurnEnd, e
 	}
 	if end.Parked {
 		o.finished(store.RunStateParked)
-		o.cfg.Log.Info("run parked on approvals", "waiting_on_human", end.Waiting)
+		o.cfg.Log.Info("run parked", "reason", end.ParkReason, "waiting_on_human", end.Waiting)
 	} else {
 		o.finished(store.RunStateSucceeded)
 		o.cfg.Log.Info("run finished", "outcome", store.RunStateSucceeded)
@@ -145,6 +148,24 @@ func (o *Owner) endTurnIn(ctx context.Context, q *store.Queries, src int64, d De
 		return end, err
 	}
 	if len(reqs) == 0 && len(qs) == 0 {
+		if d.SignInRefused {
+			// The gateway refused a call for a sign-in: the run waits for a person when the stored sign-in cannot
+			// be used, under this lock. An approval or a question parks the run first; it meets the sign-in again.
+			waits, err := UnusableSignIns(ctx, q, org, o.run.AgentID)
+			if err != nil {
+				return end, err
+			}
+			if len(waits) > 0 {
+				end.Parked, end.Waiting, end.ParkReason = true, true, store.RunParkReasonAuthorizationRequired
+				if err := o.endRow(ctx, q, turn, "park:"+string(end.ParkReason)); err != nil {
+					return end, err
+				}
+				if err := o.postReply(ctx, q); err != nil {
+					return end, err
+				}
+				return end, o.parkOnSignInIn(ctx, q, src, waits[0])
+			}
+		}
 		if err := o.endRow(ctx, q, turn, "end_turn"); err != nil {
 			return end, err
 		}

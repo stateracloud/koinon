@@ -3171,6 +3171,7 @@ type Run struct {
 	Traced               pgtype.Bool
 	LastTurnSeq          int32
 	ContentPurgedAt      pgtype.Timestamptz
+	ParkMcpServerID      pgtype.UUID
 }
 
 type RunArtifact struct {

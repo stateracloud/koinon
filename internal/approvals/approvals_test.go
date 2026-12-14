@@ -508,6 +508,39 @@ var _ = Describe("Service", func() {
 		})
 	})
 
+	It("cancels a run whose park on an MCP sign-in expired, and moves its task back to To do (ADR 0096 A3.1)", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.SetTaskStateFrom(ctx, store.SetTaskStateFromParams{
+			OrgID: f.org, ID: f.task.ID, ToState: store.TaskStateInputRequired,
+			FromStates: []string{string(store.TaskStateSubmitted), string(store.TaskStateWorking)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.getRun(ctx).State).To(Equal(store.RunStateParked), "before the expiry nothing happens")
+
+		_, err = pool.Exec(ctx, `UPDATE runs SET park_expires_at = now() - interval '1 minute' WHERE org_id = $1 AND id = $2`, f.org, f.run.ID)
+		Expect(err).NotTo(HaveOccurred())
+		res, err := f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RunsCanceled).To(Equal(1))
+		run := f.getRun(ctx)
+		Expect(run.State).To(Equal(store.RunStateCanceled))
+		Expect(run.OutcomeReason.String).To(ContainSubstring("sign-in"))
+		Expect(f.getTask(ctx).State).To(Equal(store.TaskStateSubmitted))
+		evs := f.taskEvents(ctx)
+		Expect(string(evs[len(evs)-1].Payload)).To(ContainSubstring(`sign_in_expired`))
+	})
+
 	It("expires a request nobody decided and cancels its parked run with a task event", func(ctx SpecContext) {
 		f := newFixture(ctx, "standard")
 		req := f.call(ctx, githubtools.ToolCreatePullRequest, prArgs())

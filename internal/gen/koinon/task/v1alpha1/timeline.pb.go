@@ -887,11 +887,15 @@ func (x *RunQueued) GetMaxSpendUsd() string {
 // RunParked records a run that waits for a person.
 type RunParked struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// "approval" or "input_required".
+	// "approval", "input_required" or "authorization_required" (an MCP sign-in cannot be used).
 	Reason string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
 	// The approvals and the questions that the run waits for.
-	ApprovalIds   []string `protobuf:"bytes,2,rep,name=approval_ids,json=approvalIds,proto3" json:"approval_ids,omitempty"`
-	QuestionIds   []string `protobuf:"bytes,3,rep,name=question_ids,json=questionIds,proto3" json:"question_ids,omitempty"`
+	ApprovalIds []string `protobuf:"bytes,2,rep,name=approval_ids,json=approvalIds,proto3" json:"approval_ids,omitempty"`
+	QuestionIds []string `protobuf:"bytes,3,rep,name=question_ids,json=questionIds,proto3" json:"question_ids,omitempty"`
+	// For authorization_required: the MCP server whose sign-in the run waits for, and the status of that sign-in.
+	McpServerId   string `protobuf:"bytes,4,opt,name=mcp_server_id,json=mcpServerId,proto3" json:"mcp_server_id,omitempty"`
+	McpServerName string `protobuf:"bytes,5,opt,name=mcp_server_name,json=mcpServerName,proto3" json:"mcp_server_name,omitempty"`
+	SignInStatus  string `protobuf:"bytes,6,opt,name=sign_in_status,json=signInStatus,proto3" json:"sign_in_status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -945,6 +949,27 @@ func (x *RunParked) GetQuestionIds() []string {
 		return x.QuestionIds
 	}
 	return nil
+}
+
+func (x *RunParked) GetMcpServerId() string {
+	if x != nil {
+		return x.McpServerId
+	}
+	return ""
+}
+
+func (x *RunParked) GetMcpServerName() string {
+	if x != nil {
+		return x.McpServerName
+	}
+	return ""
+}
+
+func (x *RunParked) GetSignInStatus() string {
+	if x != nil {
+		return x.SignInStatus
+	}
+	return ""
 }
 
 // RunEnded records a run that failed or was canceled.
@@ -2006,11 +2031,14 @@ const file_koinon_task_v1alpha1_timeline_proto_rawDesc = "" +
 	"\tRunQueued\x123\n" +
 	"\x16max_wall_clock_seconds\x18\x01 \x01(\x05R\x13maxWallClockSeconds\x12,\n" +
 	"\x12max_model_requests\x18\x02 \x01(\x03R\x10maxModelRequests\x12\"\n" +
-	"\rmax_spend_usd\x18\x03 \x01(\tR\vmaxSpendUsd\"i\n" +
+	"\rmax_spend_usd\x18\x03 \x01(\tR\vmaxSpendUsd\"\xdb\x01\n" +
 	"\tRunParked\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12!\n" +
 	"\fapproval_ids\x18\x02 \x03(\tR\vapprovalIds\x12!\n" +
-	"\fquestion_ids\x18\x03 \x03(\tR\vquestionIds\"\xd9\x04\n" +
+	"\fquestion_ids\x18\x03 \x03(\tR\vquestionIds\x12\"\n" +
+	"\rmcp_server_id\x18\x04 \x01(\tR\vmcpServerId\x12&\n" +
+	"\x0fmcp_server_name\x18\x05 \x01(\tR\rmcpServerName\x12$\n" +
+	"\x0esign_in_status\x18\x06 \x01(\tR\fsignInStatus\"\xd9\x04\n" +
 	"\bRunEnded\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12#\n" +
 	"\rfailure_class\x18\x02 \x01(\tR\ffailureClass\x12\x18\n" +

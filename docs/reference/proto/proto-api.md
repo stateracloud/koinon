@@ -3741,6 +3741,7 @@ SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
 | status | 9 | `string` | singular |  | status is "active", "needs_sign_in" (a person must sign in again), "lost" or "revoked". |
 | renewable | 10 | `bool` | singular |  | renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access token ends. |
 | signer_left | 11 | `bool` | singular |  | signer_left is true when the person who signed in is no longer a member of the org. Agents still call the server with that person's account until an admin revokes the sign-in. |
+| waiting_runs | 12 | `int32` | singular |  | waiting_runs is the number of runs that are parked until a person signs in to the server again (reason authorization_required). |
 
 ### Message SinkCatalog
 
@@ -5634,9 +5635,12 @@ RunParked records a run that waits for a person.
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
-| reason | 1 | `string` | singular |  | "approval" or "input_required". |
+| reason | 1 | `string` | singular |  | "approval", "input_required" or "authorization_required" (an MCP sign-in cannot be used). |
 | approval_ids | 2 | `string` | repeated |  | The approvals and the questions that the run waits for. |
 | question_ids | 3 | `string` | repeated |  |  |
+| mcp_server_id | 4 | `string` | singular |  | For authorization_required: the MCP server whose sign-in the run waits for, and the status of that sign-in. |
+| mcp_server_name | 5 | `string` | singular |  |  |
+| sign_in_status | 6 | `string` | singular |  |  |
 
 ### Message RunQueued
 

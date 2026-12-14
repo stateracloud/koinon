@@ -85,6 +85,7 @@ SET state = 'starting',
     park_reason = NULL,
     parked_at = NULL,
     park_expires_at = NULL,
+    park_mcp_server_id = NULL,
     started_at = coalesce(runs.started_at, now()),
     claimed_at = now()
 FROM next
@@ -235,6 +236,30 @@ SET state = 'parked',
     heartbeat_at = NULL
 WHERE org_id = @org_id AND id = @id AND epoch = @epoch AND state = 'running'
 RETURNING *;
+
+-- name: ParkRunOnSignIn :one
+-- starting | running -> parked, on the MCP sign-in of a server that cannot be used (ADR 0096 A3.1): the check
+-- before the sandbox parks a starting run, the end of a turn a running one. The owner releases the run; a sign-in
+-- to the server resolves the park (ResolveRunsParkedOnMCPServer).
+UPDATE runs
+SET state = 'parked',
+    park_reason = 'authorization_required',
+    park_mcp_server_id = @mcp_server_id,
+    parked_at = now(),
+    park_expires_at = @park_expires_at,
+    lease_expires_at = NULL,
+    heartbeat_at = NULL
+WHERE org_id = @org_id AND id = @id AND epoch = @epoch AND state IN ('starting', 'running')
+RETURNING *;
+
+-- name: ResolveRunsParkedOnMCPServer :many
+-- Makes every run that waits for the sign-in of the server claimable again: a person signed in, or the server is
+-- gone (ADR 0096 A3.3). They stay parked until an owner claims them.
+UPDATE runs
+SET ready_at = now()
+WHERE org_id = @org_id AND park_mcp_server_id = @mcp_server_id AND state = 'parked'
+  AND park_reason = 'authorization_required' AND ready_at IS NULL
+RETURNING id, task_id;
 
 -- name: ResolveRunPark :one
 -- Makes a parked run claimable again (approval decided, input given). It

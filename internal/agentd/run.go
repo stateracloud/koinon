@@ -143,6 +143,8 @@ type runner struct {
 	turnState atomic.Int32
 
 	replaying atomic.Bool
+	// signInRefused: a tool call of this turn got the clean sign-in error of the gateway (signin.go).
+	signInRefused atomic.Bool
 
 	// loop reads the harness's stream for a stuck agent (internal/agentd/loopguard); the turn driver
 	// acts on what it finds.
@@ -535,6 +537,11 @@ func (r *runner) execute(ctx context.Context) error {
 	// the model and the sandbox: nothing it would wait for can bring the credential back.
 	if err := r.checkCodeHostCredential(fctx); err != nil {
 		return r.execErr(ctx, "code-host connection", err)
+	}
+	// An MCP sign-in of the agent's servers that cannot be used parks the run before the waits: a person must sign
+	// in, and the run resumes then (ADR 0096 A3.1).
+	if err := r.checkSignIns(fctx); err != nil {
+		return err
 	}
 	// The gateway may not serve the model yet: a new provider's key file is still reaching the
 	// gateway pod (old issue 174). The reconciler starts the sandbox meanwhile, because this run is
@@ -1087,7 +1094,17 @@ func (r *runner) prompt(ctx context.Context, task store.Task, loaded, reset, res
 	// A reset reads from the start; the seq it covers never goes back.
 	through = max(through, r.run.PromptThroughSeq.Int64)
 	r.guardInputs(texts, seqs, max(after, r.run.PromptThroughSeq.Int64))
-	return assemblePrompt(mode, task.Title, notice, texts, outcomes), through, nil
+	note := parkResumeNote
+	if (mode == promptParkResume || mode == promptParkResumeFresh) && outcomes == "" {
+		n, err := r.signInResumeNote(ctx)
+		if err != nil {
+			return "", 0, err
+		}
+		if n != "" {
+			note = n
+		}
+	}
+	return assemblePrompt(mode, task.Title, notice, texts, note, outcomes), through, nil
 }
 
 // supersededReason is the outcome reason of a run that ended without a turn because the task's
@@ -1164,7 +1181,8 @@ const (
 // assemblePrompt joins the parts of a turn's prompt: the task header and MCP notice (new and
 // reset sessions), the resume note with the outcomes, the task messages, and for a reset the
 // outcomes after the messages. With nothing to say it falls back to a nudge.
-func assemblePrompt(mode promptMode, title, notice string, msgs []string, outcomes string) string {
+// note opens the outcomes of a resumed park: parkResumeNote, or the note of a park on a sign-in.
+func assemblePrompt(mode promptMode, title, notice string, msgs []string, note, outcomes string) string {
 	var parts []string
 	header := func() {
 		parts = append(parts, "Task: "+title)
@@ -1176,10 +1194,10 @@ func assemblePrompt(mode promptMode, title, notice string, msgs []string, outcom
 	case promptReset, promptNew:
 		header()
 	case promptParkResume:
-		parts = append(parts, parkResumeNote+outcomes)
+		parts = append(parts, note+outcomes)
 	case promptParkResumeFresh:
 		header()
-		parts = append(parts, parkResumeNote+outcomes)
+		parts = append(parts, note+outcomes)
 	case promptTakeover:
 		parts = append(parts, resumeNote+outcomes)
 	case promptContinue:
@@ -1228,8 +1246,15 @@ func (r *runner) conclude(ctx context.Context, e ending, turn runoutcome.Turn) {
 	var c *canceled
 	var rq *requeued
 	var sr *supersededRun
+	var ps *parkedOnSignIn
 	switch {
 	case err == nil:
+	case errors.As(err, &ps):
+		if perr := r.own.ParkOnSignIn(ctx, turn, ps.w); errors.Is(perr, errFenced) {
+			r.concludeFenced(ctx, turn)
+		} else if perr != nil {
+			r.log.Warn("parking the run on a sign-in failed; its lease expires and a worker takes it over", "err", perr)
+		}
 	case errors.As(err, &sr):
 		if serr := r.own.Supersede(ctx, turn, sr.reason); serr != nil && !errors.Is(serr, errFenced) {
 			r.log.Warn("ending the superseded run failed", "reason", sr.reason, "err", serr)
@@ -1336,6 +1361,7 @@ func (h handler) SessionUpdate(ctx context.Context, n acp.SessionNotification) e
 		if err := h.r.feedTaint(ctx, b); err != nil {
 			return err
 		}
+		h.r.noteSignInRefusal(b)
 		// The leak guard waits for this count: it is added only once the update has been fed.
 		if c := h.r.feedCounts.Load(); c != nil && finishesTool(b) {
 			c.add(0, 1)

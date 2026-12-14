@@ -554,6 +554,8 @@ type Querier interface {
 	// Authentication: the org is not known before the token is. Looked up by the unique prefix
 	// and then compared by hash in constant time.
 	GetAPITokenByPrefix(ctx context.Context, prefix string) (GetAPITokenByPrefixRow, error)
+	// The server of a sign-in that is `active`: the runs parked on it resume after a sign-in (ADR 0096 A3.3).
+	GetActiveMCPSignInServer(ctx context.Context, arg GetActiveMCPSignInServerParams) (pgtype.UUID, error)
 	GetActiveUser(ctx context.Context, id pgtype.UUID) (User, error)
 	GetAgent(ctx context.Context, arg GetAgentParams) (Agent, error)
 	GetAgentBudget(ctx context.Context, arg GetAgentBudgetParams) (GetAgentBudgetRow, error)
@@ -687,6 +689,8 @@ type Querier interface {
 	// A separate statement after the writes of Report: at READ COMMITTED it sees every revision that
 	// committed before it started, which is after the copy sent its request.
 	GetLatestGatewayStateRevisionNumber(ctx context.Context) (int64, error)
+	// The newest event of a kind of the run: the last run.parked, for the note of a resumed run.
+	GetLatestRunEventOfKind(ctx context.Context, arg GetLatestRunEventOfKindParams) (RunEvent, error)
 	GetLeakGuardFeed(ctx context.Context, arg GetLeakGuardFeedParams) (GetLeakGuardFeedRow, error)
 	GetLeakGuardSession(ctx context.Context, arg GetLeakGuardSessionParams) (LeakGuardSession, error)
 	// The agent's running run, during its end-of-turn summary too: its harness runs until the run ends,
@@ -1466,6 +1470,9 @@ type Querier interface {
 	ListUndeliveredApprovalRequestsForRun(ctx context.Context, arg ListUndeliveredApprovalRequestsForRunParams) ([]ApprovalRequest, error)
 	// A run's questions whose outcome the agent has not been sent yet (asked, open or resolved).
 	ListUndeliveredQuestionsForRun(ctx context.Context, arg ListUndeliveredQuestionsForRunParams) ([]Question, error)
+	// The org sign-ins of the servers that the agent may use whose status is not `active` (ADR 0096 A3.1): a run of
+	// the agent parks on the first. A server that an admin disabled is left out: the gateway does not serve it.
+	ListUnusableSignInsOfAgent(ctx context.Context, arg ListUnusableSignInsOfAgentParams) ([]ListUnusableSignInsOfAgentRow, error)
 	// Users by ID, deleted ones included, to name who created something.
 	ListUsersByIDs(ctx context.Context, ids []pgtype.UUID) ([]ListUsersByIDsRow, error)
 	// A token being used to create a child holds a share lock on itself until the child is committed,
@@ -1577,6 +1584,10 @@ type Querier interface {
 	// an expired token with no refresh token. A person must sign in again. The lease is cleared; the tokens stay until
 	// a sign-in again replaces them or koinon-api deletes the row.
 	MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignInNeedsSignInParams) (int64, error)
+	// The MCP server refused the token of a sign-in after a refresh, or asked for more scope (ADR 0096 decision 2.2,
+	// A3.1): a person must sign in again, and the runs that need it park. Only the version and the resource that the
+	// refused token came from change: a newer sign-in, or a sign-in for another URL, stays `active`.
+	MarkMCPSignInRefused(ctx context.Context, arg MarkMCPSignInRefusedParams) (int64, error)
 	// Revocation and delete (ADR 0096 A4; issue #1803). koinon-api sets the status `revoked` before it asks the gateway
 	// to revoke, so no refresh starts and a refresh in flight cannot store its tokens (A1.6). It deletes the row in
 	// every case.
@@ -1648,6 +1659,10 @@ type Querier interface {
 	// running -> parked. The owner releases the run; a later claim resumes it
 	// after ResolveRunPark.
 	ParkRun(ctx context.Context, arg ParkRunParams) (Run, error)
+	// starting | running -> parked, on the MCP sign-in of a server that cannot be used (ADR 0096 A3.1): the check
+	// before the sandbox parks a starting run, the end of a turn a running one. The owner releases the run; a sign-in
+	// to the server resolves the park (ResolveRunsParkedOnMCPServer).
+	ParkRunOnSignIn(ctx context.Context, arg ParkRunOnSignInParams) (Run, error)
 	// The ledger of every org in [@from_at, @to_at) by UTC day, org and model. Platform admins only.
 	// It reads each org through the (org_id, occurred_at) index.
 	PlatformUsageByDay(ctx context.Context, arg PlatformUsageByDayParams) ([]PlatformUsageByDayRow, error)
@@ -1823,6 +1838,9 @@ type Querier interface {
 	// Makes a parked run claimable again (approval decided, input given). It
 	// stays parked until an owner claims it: parked -> starting.
 	ResolveRunPark(ctx context.Context, arg ResolveRunParkParams) (Run, error)
+	// Makes every run that waits for the sign-in of the server claimable again: a person signed in, or the server is
+	// gone (ADR 0096 A3.3). They stay parked until an owner claims them.
+	ResolveRunsParkedOnMCPServer(ctx context.Context, arg ResolveRunsParkedOnMCPServerParams) ([]ResolveRunsParkedOnMCPServerRow, error)
 	// A crash may revert the sandbox to a snapshot that lacks the restored home. This points the next run
 	// at the restore again. It is written BEFORE the revert, in one statement that reads the row itself
 	// (not a cached copy): a leader change or a failed write after the revert then cannot leave a mark

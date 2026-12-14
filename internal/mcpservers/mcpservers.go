@@ -56,6 +56,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpcredfile"
 	"github.com/stateracloud/koinon/internal/mcpsanitize"
 	"github.com/stateracloud/koinon/internal/outward"
+	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/sinkcatalog"
 	"github.com/stateracloud/koinon/internal/sinkclass"
@@ -1089,6 +1090,11 @@ func (s *Service) Delete(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		// in its Secret.
 		if cur.Source != store.ConfigSourceUi && !cur.RemovedAt.Valid {
 			return readOnly(cur.ManagedBySecret.String)
+		}
+		// The runs that wait for a sign-in to the server resume with the delete (ADR 0096 A3.3): nothing they wait
+		// for comes back.
+		if _, err := runpark.ResolveServer(ctx, q, org, sid); err != nil {
+			return err
 		}
 		if _, err := q.DeleteMCPServer(ctx, store.DeleteMCPServerParams{OrgID: org, ID: sid}); err != nil {
 			return err

@@ -331,6 +331,25 @@ func (q *Queries) DeleteMCPSignInRevocationWarning(ctx context.Context, arg Dele
 	return i, err
 }
 
+const getActiveMCPSignInServer = `-- name: GetActiveMCPSignInServer :one
+SELECT mcp_server_id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND id = $2 AND status = 'active'
+`
+
+type GetActiveMCPSignInServerParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+// The server of a sign-in that is `active`: the runs parked on it resume after a sign-in (ADR 0096 A3.3).
+func (q *Queries) GetActiveMCPSignInServer(ctx context.Context, arg GetActiveMCPSignInServerParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getActiveMCPSignInServer, arg.OrgID, arg.ID)
+	var mcp_server_id pgtype.UUID
+	err := row.Scan(&mcp_server_id)
+	return mcp_server_id, err
+}
+
 const getMCPOAuthClientByIssuer = `-- name: GetMCPOAuthClientByIssuer :one
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
        created_by, created_at, updated_at
@@ -802,7 +821,9 @@ const listMCPSignIns = `-- name: ListMCPSignIns :many
 SELECT s.id, s.mcp_server_id, s.issuer, s.signed_in_by, s.signed_in_at, s.expires_at, s.scopes, s.status,
        s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email,
        (s.signed_in_by IS NULL OR NOT EXISTS (
-           SELECT 1 FROM org_memberships m WHERE m.org_id = s.org_id AND m.user_id = s.signed_in_by))::boolean AS signer_left
+           SELECT 1 FROM org_memberships m WHERE m.org_id = s.org_id AND m.user_id = s.signed_in_by))::boolean AS signer_left,
+       (SELECT count(*) FROM runs r WHERE r.org_id = s.org_id AND r.park_mcp_server_id = s.mcp_server_id
+           AND r.state = 'parked' AND r.ready_at IS NULL)::integer AS waiting_runs
 FROM mcp_sign_ins s
 LEFT JOIN users u ON u.id = s.signed_in_by
 WHERE s.org_id = $1
@@ -822,6 +843,7 @@ type ListMCPSignInsRow struct {
 	SignerName      string
 	SignerEmail     string
 	SignerLeft      bool
+	WaitingRuns     int32
 }
 
 // The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens. signer_left says
@@ -849,6 +871,7 @@ func (q *Queries) ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]List
 			&i.SignerName,
 			&i.SignerEmail,
 			&i.SignerLeft,
+			&i.WaitingRuns,
 		); err != nil {
 			return nil, err
 		}
@@ -876,6 +899,37 @@ type MarkMCPSignInNeedsSignInParams struct {
 // a sign-in again replaces them or koinon-api deletes the row.
 func (q *Queries) MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignInNeedsSignInParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markMCPSignInNeedsSignIn, arg.LastError, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markMCPSignInRefused = `-- name: MarkMCPSignInRefused :execrows
+UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = $1, lease_holder = NULL, lease_until = NULL
+WHERE org_id = $2 AND mcp_server_id = $3 AND owner_kind = 'org' AND owner_id = $2
+  AND status = 'active' AND refresh_version = $4 AND resource = $5
+`
+
+type MarkMCPSignInRefusedParams struct {
+	LastError      pgtype.Text
+	OrgID          pgtype.UUID
+	McpServerID    pgtype.UUID
+	RefreshVersion int64
+	Resource       string
+}
+
+// The MCP server refused the token of a sign-in after a refresh, or asked for more scope (ADR 0096 decision 2.2,
+// A3.1): a person must sign in again, and the runs that need it park. Only the version and the resource that the
+// refused token came from change: a newer sign-in, or a sign-in for another URL, stays `active`.
+func (q *Queries) MarkMCPSignInRefused(ctx context.Context, arg MarkMCPSignInRefusedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markMCPSignInRefused,
+		arg.LastError,
+		arg.OrgID,
+		arg.McpServerID,
+		arg.RefreshVersion,
+		arg.Resource,
+	)
 	if err != nil {
 		return 0, err
 	}

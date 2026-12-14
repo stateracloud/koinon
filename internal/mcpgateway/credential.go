@@ -201,10 +201,40 @@ func (t *credentialTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	}
 	req.Header.Set(cred.Header, cred.Value)
 	resp, err := t.base.RoundTrip(req)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized || cred.Kind != CredentialSignIn {
+	if err != nil || cred.Kind != CredentialSignIn {
 		return resp, err
 	}
+	if insufficientScope(resp) {
+		return nil, t.refuse(req.Context(), resp, cred, SignInScope)
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		return resp, nil
+	}
 	return t.afterUnauthorized(req, resp, cred)
+}
+
+// insufficientScope says the target answered 403 with the bearer error insufficient_scope (RFC 6750 section 3.1): the
+// token is good, but the sign-in does not grant what the call needs. Only a new sign-in with more scope helps.
+func insufficientScope(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+	for _, h := range resp.Header.Values("WWW-Authenticate") {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(h)), "bearer") && strings.Contains(h, "insufficient_scope") {
+			return true
+		}
+	}
+	return false
+}
+
+// refuse ends a call whose target refused the sign-in token of used for good: the source sets the sign-in
+// needs_sign_in, and the caller gets the clean error of check 3 with detail. No other request is sent.
+func (t *credentialTransport) refuse(ctx context.Context, resp *http.Response, used Credential, detail string) error {
+	drain(resp)
+	if src, ok := t.src.(unauthorizedSource); ok {
+		src.refused(ctx, t.target, used, detail)
+	}
+	return &SignInError{Detail: detail}
 }
 
 // afterUnauthorized handles a 401 of the target to a sign-in token (ADR 0096 A1.5): the source reads the sign-in
@@ -235,11 +265,16 @@ func (t *credentialTransport) afterUnauthorized(req *http.Request, resp *http.Re
 	}
 	again.Header.Set(cred.Header, cred.Value)
 	resp, err = t.base.RoundTrip(again)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+	switch {
+	case err != nil:
 		return resp, err
+	case insufficientScope(resp):
+		return nil, t.refuse(req.Context(), resp, cred, SignInScope)
+	case resp.StatusCode == http.StatusUnauthorized:
+		// A 401 to the token after the re-read and a refresh: a person must sign in again (decision 2.2).
+		return nil, t.refuse(req.Context(), resp, cred, SignInRefused)
 	}
-	drain(resp)
-	return nil, &SignInError{Detail: SignInRefused}
+	return resp, nil
 }
 
 // drain reads a little of a response that is not used and closes it, so its connection can be used again.

@@ -15739,6 +15739,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "signer_left is true when the person who signed in is no longer a member of the org. Agents still call the\nserver with that person's account until an admin revokes the sign-in."
+            },
+            {
+              "name": "waiting_runs",
+              "number": 12,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "waiting_runs is the number of runs that are parked until a person signs in to the server again (reason\nauthorization_required)."
             }
           ]
         },
@@ -23418,7 +23427,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "\"approval\" or \"input_required\"."
+              "description": "\"approval\", \"input_required\" or \"authorization_required\" (an MCP sign-in cannot be used)."
             },
             {
               "name": "approval_ids",
@@ -23434,6 +23443,33 @@
               "number": 3,
               "type": "string",
               "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "mcp_server_id",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "For authorization_required: the MCP server whose sign-in the run waits for, and the status of that sign-in."
+            },
+            {
+              "name": "mcp_server_name",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "sign_in_status",
+              "number": 6,
+              "type": "string",
+              "label": "singular",
               "oneof": "",
               "deprecated": false,
               "description": ""

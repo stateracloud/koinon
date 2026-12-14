@@ -550,6 +550,9 @@ message SignIn {
   // signer_left is true when the person who signed in is no longer a member of the org. Agents still call the
   // server with that person's account until an admin revokes the sign-in.
   bool signer_left = 11;
+  // waiting_runs is the number of runs that are parked until a person signs in to the server again (reason
+  // authorization_required).
+  int32 waiting_runs = 12;
 }
 
 // SinkCatalog is the sink catalog built into this release.
