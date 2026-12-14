@@ -7,6 +7,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"math"
 	"slices"
 	"strings"
@@ -177,7 +179,9 @@ func fold(w string) string {
 }
 
 // schemaArgs gives the name and the description of each argument of an input schema, nested arguments to
-// schemaDepth included. The SDK gives a schema as a map, raw JSON or a schema type, so it is read as JSON.
+// schemaDepth included. The SDK gives a schema as a map, raw JSON or a schema type, so it is read as JSON. A part
+// of the schema that is not an object (a boolean schema, a description that is not text) gives only what it can:
+// the other arguments are still indexed.
 func schemaArgs(schema any) []string {
 	if schema == nil {
 		return nil
@@ -189,36 +193,49 @@ func schemaArgs(schema any) []string {
 			return nil
 		}
 	}
-	var s argSchema
-	if json.Unmarshal(b, &s) != nil {
+	var root any
+	if json.Unmarshal(b, &root) != nil {
 		return nil
 	}
 	var out []string
-	var walk func(s *argSchema, depth int)
-	walk = func(s *argSchema, depth int) {
-		if s == nil || depth > schemaDepth {
+	var walk func(s any, depth int)
+	walk = func(s any, depth int) {
+		m, ok := s.(map[string]any)
+		if !ok || depth > schemaDepth {
 			return
 		}
-		names := make([]string, 0, len(s.Properties))
-		for n := range s.Properties {
-			names = append(names, n)
+		if props, ok := m["properties"].(map[string]any); ok {
+			names := make([]string, 0, len(props))
+			for n := range props {
+				names = append(names, n)
+			}
+			slices.Sort(names)
+			for _, n := range names {
+				out = append(out, n)
+				if p, ok := props[n].(map[string]any); ok {
+					if d, ok := p["description"].(string); ok {
+						out = append(out, d)
+					}
+				}
+				walk(props[n], depth+1)
+			}
 		}
-		slices.Sort(names)
-		for _, n := range names {
-			p := s.Properties[n]
-			out = append(out, n, p.Description)
-			walk(&p, depth+1)
+		switch items := m["items"].(type) {
+		case map[string]any:
+			walk(items, depth+1)
+		case []any:
+			for _, it := range items {
+				if im, ok := it.(map[string]any); ok {
+					if d, ok := im["description"].(string); ok {
+						out = append(out, d)
+					}
+				}
+				walk(it, depth+1)
+			}
 		}
-		walk(s.Items, depth+1)
 	}
-	walk(&s, 1)
+	walk(root, 1)
 	return out
-}
-
-type argSchema struct {
-	Description string               `json:"description"`
-	Properties  map[string]argSchema `json:"properties"`
-	Items       *argSchema           `json:"items"`
 }
 
 // searchArgs are the arguments of search_tools.
@@ -268,7 +285,11 @@ func parseSearchArgs(raw json.RawMessage) (query string, limit int, refusal stri
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if len(bytes.TrimSpace(raw)) > 0 {
+		// One object and nothing after it: a second object or other text is not part of the arguments.
 		if err := dec.Decode(&a); err != nil {
+			return "", 0, "refused: the arguments must be an object with query and an optional limit"
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			return "", 0, "refused: the arguments must be an object with query and an optional limit"
 		}
 	}

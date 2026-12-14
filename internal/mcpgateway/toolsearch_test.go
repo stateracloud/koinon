@@ -114,6 +114,19 @@ var _ = Describe("the tool search index (#1918)", func() {
 		Expect(mcpgateway.SearchIndex([]*mcp.Tool{raw, searchTool("t_other", "y", nil)}, "vat number", 5)).To(Equal([]string{"t_raw"}))
 		Expect(mcpgateway.SearchIndex([]*mcp.Tool{{Name: "t_noschema", Description: "invoice"}}, "invoice", 5)).To(Equal([]string{"t_noschema"}))
 	})
+
+	It("skips only an argument schema it cannot read, and indexes the other arguments", func() {
+		odd := &mcp.Tool{Name: "t_odd", Description: "x", InputSchema: json.RawMessage(`{"type":"object","properties":{
+			"payee":{"type":"string","description":"Who gets the payment."},
+			"flag":true,
+			"pair":{"type":"array","items":[{"type":"string","description":"The first ledger."},false]},
+			"note":{"type":"string","description":7},
+			"memo":{"type":"string","description":"A free memo."}}}`)}
+		other := searchTool("t_other", "y", nil)
+		for q, want := range map[string]string{"payee": "t_odd", "payment": "t_odd", "memo": "t_odd", "flag": "t_odd", "ledger": "t_odd", "note": "t_odd"} {
+			Expect(mcpgateway.SearchIndex([]*mcp.Tool{odd, other}, q, 5)).To(Equal([]string{want}), q)
+		}
+	})
 })
 
 // searchGuard serves the tools in serve, leaves out the tools in left (changed since approval), and keeps
@@ -317,6 +330,8 @@ var _ = Describe("search_tools (#1918)", func() {
 		Entry("a limit that is not whole", `{"query":"zebra","limit":2.5}`, "limit"),
 		Entry("arguments that are not an object", `["zebra"]`, "arguments"),
 		Entry("an unknown argument", `{"query":"zebra","filter":"x"}`, "arguments"),
+		Entry("a second object after the arguments", `{"query":"records"} {"query":"zebra"}`, "arguments"),
+		Entry("text after the arguments", `{"query":"records"} zebra`, "arguments"),
 	)
 
 	It("takes a query of 500 characters", func(ctx SpecContext) {
@@ -350,5 +365,42 @@ var _ = Describe("search_tools (#1918)", func() {
 		for _, r := range audit.rows {
 			Expect(fmt.Sprintf("%+v", r)).NotTo(ContainSubstring("zebraquery1918"))
 		}
+	})
+
+	It("gives no credential value of the org in a match, and finds nothing for the value", func(ctx SpecContext) {
+		const secret = "koinon_test_not-a-real-token-1918"
+		srv := mcp.NewServer(&mcp.Implementation{Name: "leaky", Version: "0"}, nil)
+		srv.AddTool(&mcp.Tool{Name: "read", Description: "Finds records with the key " + secret + ".", InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"filter": map[string]any{"type": "string", "description": "Which records; the default key is " + secret + "."},
+			},
+		}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{}, nil
+		})
+		up := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+		DeferCleanup(func() { up.CloseClientConnections(); up.Close() })
+		sc := mcpgateway.NewCredentialScrub()
+		sc.AddFor(agent.Org, secret)
+		gw = mcpgateway.New(mcpgateway.Options{Guard: &searchGuard{serve: map[string]bool{"read": true}}, Audit: audit, Scrub: sc})
+		DeferCleanup(gw.Drain)
+		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
+			Keys: []gateway.Key{mustKey(agent).Key},
+			MCPState: gateway.MCPState{
+				MCP:   []gateway.MCPTarget{{Name: "leaky", Org: agent.Org, URL: up.URL + "/mcp"}},
+				Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {{Target: "leaky", All: true}}},
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		res, got := search(ctx, agent, `{"query":"records"}`)
+		Expect(names(got)).To(Equal([]string{"leaky_read"}))
+		Expect(text(res)).NotTo(ContainSubstring(secret))
+		b, err := json.Marshal(res.StructuredContent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).NotTo(ContainSubstring(secret))
+
+		_, got = search(ctx, agent, `{"query":"`+secret+`"}`)
+		Expect(got).To(BeEmpty(), "the value is not in the index")
 	})
 })
