@@ -65,6 +65,7 @@ import (
 	"github.com/stateracloud/koinon/internal/memlimit"
 	"github.com/stateracloud/koinon/internal/metrics"
 	"github.com/stateracloud/koinon/internal/modelgateway"
+	"github.com/stateracloud/koinon/internal/passport"
 	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/restorehold"
@@ -100,6 +101,8 @@ type config struct {
 
 	stateURL       string
 	stateTokenFile string
+	// passportIssuer is the install's passport issuer (ADR 0073 P2.4): the origin of koinon-api's --public-url.
+	passportIssuer string
 	podUID         string
 	// databaseURLFile holds the connection string of the gateway's own database login (role
 	// migrations.GatewayRole). Empty: no guard, so org targets are not served (fail closed).
@@ -203,6 +206,9 @@ func (c *config) flags(fs *pflag.FlagSet) {
 		"base URL of koinon-api's internal listener that serves the gateway State stream (for example http://koinon-api.koinon.svc:4318)")
 	fs.StringVar(&c.stateTokenFile, "state-token-file", "",
 		"file with the projected ServiceAccount token of this pod for that listener (audience of koinon-api; the kubelet refreshes it in place); read on every request, so a refreshed token needs no restart")
+	fs.StringVar(&c.passportIssuer, "passport-issuer", "",
+		"the install's passport issuer: the origin (scheme and host) of koinon-api's --public-url, for example https://koinon.example.com; "+
+			"the gateway signs only a passport payload with this iss; empty signs no passport")
 	fs.StringVar(&c.databaseURLFile, "database-url-file", "",
 		"file with the Postgres connection string of the gateway's own login (a member of the role "+migrations.GatewayRole+"). "+
 			"With it the leak guard runs in the process and org MCP targets are served; without it the gateway serves platform targets only")
@@ -262,6 +268,9 @@ const defaultDrain = max(mcpgateway.MinDrain, modelgateway.MaxStream) + 30*time.
 func (c *config) validate() error {
 	if c.stateURL == "" || c.stateTokenFile == "" {
 		return errors.New("--state-url and --state-token-file are required: the gateway has no config without the State stream")
+	}
+	if c.passportIssuer != "" && passport.IssuerOf(c.passportIssuer) != c.passportIssuer {
+		return fmt.Errorf("--passport-issuer %q must be an origin: an http or https URL with a host and nothing after it", c.passportIssuer)
 	}
 	if c.podUID == "" {
 		return errors.New("--pod-uid is required (the chart passes the pod UID from the downward API as POD_UID): koinon-api binds each copy id to the UID of the pod whose token calls it")
@@ -539,8 +548,12 @@ func run(ctx context.Context, cfg config) error {
 		guardLoad = guard
 		gopts.Guard, gopts.Audit = guard, multiAudit{logAudit{log: log}, audit}
 		if cfg.recipientKeyDir != "" {
-			// The passport mint of a later slice of #1746 signs with the current key of the keeper.
-			if keys, _, err = startRecipientKeys(ctx, cfg, pool, reg, log); err != nil {
+			// The passport mint signs with the current key of the keeper (ADR 0073 P2.4).
+			var keeper *passportkeys.Keeper
+			if keys, keeper, err = startRecipientKeys(ctx, cfg, pool, reg, log); err != nil {
+				return err
+			}
+			if _, err := newPassportMinter(cfg, copyID, pool, keeper, reg, log); err != nil {
 				return err
 			}
 			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted. An org's server

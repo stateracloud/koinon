@@ -7,8 +7,11 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/passport"
 	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/safego"
@@ -39,4 +42,43 @@ func startAssertionKeys(ctx context.Context, pool *pgxpool.Pool, keys *gatewayke
 		k.Run(ctx, passportkeys.Interval)
 	})
 	return k
+}
+
+// newPassportMinter builds the passport mint client of this copy (ADR 0073, amendment of 2026-12-10, P2.4): it asks
+// koinon-api for each payload on the internal listener, checks it, signs it with the keeper's current key, and
+// gives the passport out only when the verifier on the key table accepts it. The verifier reads the published keys
+// with the gateway's own database role (P3.6). The gauge koinon_gateway_passport_signer_ready is 1 while the copy
+// has an issuer and a current key. Without --passport-issuer it builds no client and the gauge stays 0. The MCP
+// path calls the client (#1747).
+func newPassportMinter(cfg config, copyID string, pool *pgxpool.Pool, keeper *passportkeys.Keeper, reg prometheus.Registerer, log *slog.Logger) (*passportroute.Client, error) {
+	ready := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "koinon_gateway_passport_signer_ready",
+		Help: "1 while this copy can sign passports: it has a passport issuer and a current passport signing key.",
+	}, func() float64 {
+		if cfg.passportIssuer != "" && keeper != nil && keeper.Current() != nil {
+			return 1
+		}
+		return 0
+	})
+	if reg != nil {
+		reg.MustRegister(ready)
+	}
+	if cfg.passportIssuer == "" || keeper == nil {
+		log.Info("the passport signer is off: no --passport-issuer or no passport signing keys")
+		return nil, nil
+	}
+	// The base verifier's audience is never used: each check names its audience (Verifier.WithAudience).
+	verifier, err := passport.NewVerifier(passport.Config{Issuer: cfg.passportIssuer, Audience: cfg.passportIssuer, Keys: passportkeys.Table{DB: pool}})
+	if err != nil {
+		return nil, err
+	}
+	c, err := passportroute.NewClient(passportroute.ClientConfig{
+		URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) }, CopyID: copyID,
+		Issuer: cfg.passportIssuer, Keys: keeper, Verifier: verifier,
+	})
+	if err != nil {
+		return nil, err
+	}
+	log.Info("the passport signer is ready; it signs once a current passport signing key exists", "issuer", cfg.passportIssuer)
+	return c, nil
 }
