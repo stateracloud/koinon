@@ -347,8 +347,13 @@ func sealJSON(pub secretstore.RecipientPublicKey, b secretstore.Binding, value s
 // revoke revokes tokens that were not stored at the AS (RFC 7009), the refresh token first: a revoked refresh
 // token can end the grant. It is best effort: a failure is logged by class and nothing else happens.
 func (g *Gateway) revoke(ctx context.Context, meta *oauthex.AuthServerMeta, cl gatewayClient, tok token) {
+	revokeTokens(ctx, g.client, g.log, meta, cl, tok)
+}
+
+// revokeTokens is the RFC 7009 request of revoke, with the OAuth client of client and the log of log.
+func revokeTokens(ctx context.Context, client *http.Client, log *slog.Logger, meta *oauthex.AuthServerMeta, cl gatewayClient, tok token) {
 	if meta.RevocationEndpoint == "" {
-		g.log.Warn("mcp sign-in: tokens that were not stored cannot be revoked: the authorization server has no revocation endpoint")
+		log.Warn("mcp sign-in: tokens that were not stored cannot be revoked: the authorization server has no revocation endpoint")
 		return
 	}
 	for _, t := range []struct{ value, hint string }{{tok.refresh, "refresh_token"}, {tok.access, "access_token"}} {
@@ -373,16 +378,16 @@ func (g *Gateway) revoke(ctx context.Context, meta *oauthex.AuthServerMeta, cl g
 		if cl.AuthMethod == AuthClientSecretBasic {
 			req.SetBasicAuth(url.QueryEscape(cl.ClientID), url.QueryEscape(cl.secret))
 		}
-		resp, err := g.client.Do(req) //nolint:gosec // G704: see above
+		resp, err := client.Do(req) //nolint:gosec // G704: see above
 		cancel()
 		if err != nil {
-			g.log.Warn("mcp sign-in: the revocation of a token that was not stored did not reach the authorization server")
+			log.Warn("mcp sign-in: the revocation of a token that was not stored did not reach the authorization server")
 			continue
 		}
 		_, _ = io.CopyN(io.Discard, resp.Body, 1<<16)
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			g.log.Warn("mcp sign-in: the authorization server refused the revocation of a token that was not stored", "status", resp.StatusCode)
+			log.Warn("mcp sign-in: the authorization server refused the revocation of a token that was not stored", "status", resp.StatusCode)
 		}
 	}
 }

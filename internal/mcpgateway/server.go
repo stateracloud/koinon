@@ -333,6 +333,35 @@ func errKind(err error) string {
 	return "error"
 }
 
+// signInRefused is the clean error of a call whose sign-in cannot be used (ADR 0096 check 3). The text starts with
+// [ReasonAuthorizationRequired]; it names no token. The outcome is upstream_error, with the reason as the verdict.
+func (g *Gateway) signInRefused(se *SignInError, row *AuditRow, finish func(Outcome)) *mcp.CallToolResult {
+	row.Verdict = ReasonAuthorizationRequired
+	finish(OutcomeUpstreamError)
+	return refusedResult(se.Error() + ". An org admin must sign in to this MCP server again.")
+}
+
+// signInErrorOf finds a [*SignInError] in err. The SDK can wrap a transport error in its own text, so the text is
+// read too: the fixed reason and a fixed detail, never a token.
+func signInErrorOf(err error) *SignInError {
+	if err == nil {
+		return nil
+	}
+	var se *SignInError
+	if errors.As(err, &se) {
+		return se
+	}
+	msg := err.Error()
+	if i := strings.Index(msg, ReasonAuthorizationRequired+": "); i >= 0 {
+		for _, d := range signInDetails {
+			if strings.HasPrefix(msg[i+len(ReasonAuthorizationRequired)+2:], d) {
+				return &SignInError{Detail: d}
+			}
+		}
+	}
+	return nil
+}
+
 func refusedResult(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
 }
@@ -417,6 +446,12 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		if errors.As(err, &oe) {
 			row.RecipientKeyID = oe.KeyID
 		}
+		// A sign-in that cannot be used: a clean error, and nothing goes upstream (ADR 0096 check 3).
+		var se *SignInError
+		if errors.As(err, &se) {
+			row.CredKind = CredentialSignIn.String()
+			return g.signInRefused(se, &row, finish)
+		}
 	}
 
 	// The call check is the ask tier and the request-side checks (ADR 0097 decision 5). It runs after
@@ -478,9 +513,15 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 			res = g.o.Scrub.Result(agent.Org, res)
 		}
 		var je *jsonrpc.Error
-		if err != nil && !errors.As(err, &je) && cctx.Err() == nil {
+		var se *SignInError
+		if err != nil && !errors.As(err, &je) && !errors.As(err, &se) && cctx.Err() == nil {
 			g.evict(u) // a lost connection: the next call connects again
 		}
+	}
+	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
+	// check 3, not "the MCP server did not answer".
+	if se := signInErrorOf(err); se != nil {
+		return g.signInRefused(se, &row, finish)
 	}
 	switch {
 	case err == nil && res.IsError:

@@ -150,7 +150,8 @@ SELECT mcp_sign_in_store(sqlc.arg(id)::uuid, sqlc.arg(flow_id)::uuid, sqlc.arg(o
 -- sign-in of a server on each upstream call, and its token envelopes only when the refresh version changed.
 
 -- name: GetMCPSignInStateForGateway :one
-SELECT id, issuer, resource, status, refresh_version, expires_at, lease_holder, lease_until, has_refresh_token, client_id
+SELECT org_id, id, mcp_server_id, issuer, resource, status, refresh_version, expires_at, lease_holder, lease_until,
+       has_refresh_token, client_id
 FROM mcp_sign_ins
 WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org' AND owner_id = @org_id;
 

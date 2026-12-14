@@ -430,7 +430,8 @@ func (q *Queries) GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInID
 
 const getMCPSignInStateForGateway = `-- name: GetMCPSignInStateForGateway :one
 
-SELECT id, issuer, resource, status, refresh_version, expires_at, lease_holder, lease_until, has_refresh_token, client_id
+SELECT org_id, id, mcp_server_id, issuer, resource, status, refresh_version, expires_at, lease_holder, lease_until,
+       has_refresh_token, client_id
 FROM mcp_sign_ins
 WHERE org_id = $1 AND mcp_server_id = $2 AND owner_kind = 'org' AND owner_id = $1
 `
@@ -441,7 +442,9 @@ type GetMCPSignInStateForGatewayParams struct {
 }
 
 type GetMCPSignInStateForGatewayRow struct {
+	OrgID           pgtype.UUID
 	ID              pgtype.UUID
+	McpServerID     pgtype.UUID
 	Issuer          string
 	Resource        string
 	Status          string
@@ -459,7 +462,9 @@ func (q *Queries) GetMCPSignInStateForGateway(ctx context.Context, arg GetMCPSig
 	row := q.db.QueryRow(ctx, getMCPSignInStateForGateway, arg.OrgID, arg.McpServerID)
 	var i GetMCPSignInStateForGatewayRow
 	err := row.Scan(
+		&i.OrgID,
 		&i.ID,
+		&i.McpServerID,
 		&i.Issuer,
 		&i.Resource,
 		&i.Status,
