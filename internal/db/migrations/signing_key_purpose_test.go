@@ -110,6 +110,14 @@ var _ = Describe("the signing key purpose and private_key_jwt migrations", func(
 			Scan(&ok)).To(Succeed())
 		Expect(ok).To(BeFalse(), "only the gateway rotates a key")
 
+		var stored *string
+		kid, jwk := newPurposeJWK()
+		Expect(pool.QueryRow(ctx, `SELECT passport_signing_key_store($1, $2::jsonb, $3::jsonb, 'v0.0.0-test')::text`, kid, jwk, sealed).
+			Scan(&stored)).To(Succeed(), "the store function of the older table works")
+		Expect(pool.QueryRow(ctx, `SELECT has_function_privilege('public', 'passport_signing_key_rotate(text, jsonb, jsonb, text)', 'EXECUTE')`).
+			Scan(&ok)).To(Succeed())
+		Expect(ok).To(BeFalse())
+
 		By("and up again")
 		_, err = provider.Up(ctx)
 		Expect(err).NotTo(HaveOccurred())

@@ -1310,6 +1310,8 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(callback("admin", answer(q))).To(Equal("refused"))
 		Expect(as.tokenRequests()).To(BeEmpty())
+		Expect(apiLogs.String()).To(ContainSubstring("reason=no_client"), "the cause is Koinon's key, not the AS")
+		Expect(apiLogs.String()).NotTo(ContainSubstring("reason=authorization_server"))
 
 		assertion.s.Store(saved)
 		as.set("token_endpoint", "https://koinon-test-other.invalid/token")
@@ -1318,6 +1320,31 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(callback("admin", answer(q))).To(Equal("refused"))
 		Expect(as.tokenRequests()).To(BeEmpty())
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		Expect(apiLogs.String()).NotTo(ContainSubstring("reason=authorization_server"), "the cause is the client setting, not the AS")
+	})
+
+	It("sends no refresh or revocation assertion to a server that does not list private_key_jwt any more", func(ctx SpecContext) {
+		enterKeyClient(ctx, "")
+		id := signedIn(ctx)
+		as.set("token_endpoint_auth_methods_supported", []string{"client_secret_basic"})
+		_, err := owner.Exec(ctx, `UPDATE mcp_sign_ins SET expires_at = now() - interval '1 minute' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		roots := x509.NewCertPool()
+		roots.AddCert(as.h.srv.Certificate())
+		d, err := mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
+			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, AssertionKeys: assertion,
+			Policy: catalog.URLPolicy{AllowedHosts: []string{as.h.hostport()}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			Holder: "copy-a", Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = d.Token(ctx, org.String(), serverID, serverURL)
+		Expect(err).To(HaveOccurred())
+		Expect(as.tokenRequests()).To(HaveLen(1), "only the token request of the sign-in")
+
+		r, err := flows.Revoke(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Result).To(Equal(signinroute.RevokeUnreachable))
+		Expect(revokedTokens()).To(BeEmpty())
 	})
 
 	It("does not start a private_key_jwt sign-in at a server whose signing algorithms do not include ES256", func(ctx SpecContext) {
