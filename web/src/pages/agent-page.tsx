@@ -19,7 +19,7 @@ import { AgentRunLimits } from '@/components/agent-run-limits'
 import { AgentSandboxResources } from '@/components/agent-sandbox-resources'
 import { AgentTriggers } from '@/components/agent-triggers'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { AgentActivityBadge, AgentStatusBadge } from '@/components/status-badge'
+import { AgentActivityBadge, AgentStatusBadge, UnrestrictedNetworkBadge } from '@/components/status-badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -174,6 +174,7 @@ export function AgentPage() {
         ) : (
           <AgentStatusBadge status={a.status} />
         )}
+        {a.unrestrictedNetwork && <UnrestrictedNetworkBadge />}
       </div>
       {a.unhealthyAt && (
         <section aria-label="Agent health" className="grid gap-2">

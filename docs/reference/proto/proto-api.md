@@ -97,6 +97,7 @@ Agent is an agent and the definition it runs.
 | sandbox_wait_cause | 32 | `string` | singular |  | Why the agent's sandbox does not run yet, from the fixed set of sandbox wait causes (ADR 0020 amendment 2026-11-30): "no_nodes" while no worker has room for it ("waiting for a free worker"). Empty when nothing waits. It is not a lifecycle state: `status` never changes for it. The reconciler writes the reason on the sandbox row and the API only reads it. |
 | proposed_fetch_hosts | 33 | `string` | repeated |  | The fetch hosts the latest version declares (AgentDefinition.fetch_hosts); they have no effect until it is activated. |
 | approved_fetch_hosts | 34 | `string` | repeated |  | The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent fetch hosts (OrgSettingsService.GetForbidAgentFetchHosts). |
+| unrestricted_network | 35 | `bool` | singular |  | Whether Koinon's egress controls do not protect the agent (ADR 0113 decision 6, ADR 0129 decision 9): its effective level is unrestricted (the level is "unrestricted" and the platform enabled it), or an active "*" entry of its environment is in effect. The agent can then send data to any host. Output only: the server computes it on each read. |
 
 ### Message AgentDefinition
 
@@ -158,6 +159,7 @@ AgentSummary is what an agent card shows (ADR 0126 section 4).
 | cache_read_tokens_today | 16 | `int64` | singular |  |  |
 | next_scheduled_at | 17 | `google.protobuf.Timestamp` | singular |  | The next due time of the active version's schedule triggers (ADR 0066); unset when none. The run starts up to 30 seconds after it (the scheduler's jitter). |
 | waiting_on_you | 18 | `int32` | singular |  | The inbox items of the caller for this agent: approvals the caller may decide, questions the caller may answer, the caller's tasks that wait on input, and an unhealthy agent for an admin. |
+| unrestricted_network | 19 | `bool` | singular |  | Whether Koinon's egress controls do not protect the agent: Agent.unrestricted_network. |
 
 ### Message ArchiveAgentRequest
 

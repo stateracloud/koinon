@@ -79,3 +79,32 @@ var _ = Describe("the effective spec", func() {
 		Entry("an unknown kind", "credential_route", `{}`),
 	)
 })
+
+// ADR 0113 decision 6 and ADR 0129 decision 9: the badge of an agent that Koinon's egress controls do not protect.
+var _ = Describe("an agent outside the egress controls", func() {
+	row := func(state, host string) store.AgentEnvironmentEntry {
+		return store.AgentEnvironmentEntry{Kind: "network", State: state, Value: []byte(`{"host":"` + host + `"}`)}
+	}
+	enabled := agentenv.Ceiling{UnrestrictedEnabled: true}
+	none := []store.AgentEnvironmentEntry{}
+
+	DescribeTable("is marked when its effective level is unrestricted or an active * is in effect",
+		func(level agentenv.Level, c agentenv.Ceiling, rows []store.AgentEnvironmentEntry, want bool) {
+			Expect(agentenv.UnrestrictedNetwork(level, c, rows)).To(Equal(want))
+		},
+		Entry("the unrestricted level that the platform enabled", agentenv.LevelUnrestricted, enabled, none, true),
+		Entry("the unrestricted level that the platform did not enable counts as custom", agentenv.LevelUnrestricted, agentenv.Ceiling{}, none, false),
+		Entry("an active * at the custom level", agentenv.LevelCustom, enabled, []store.AgentEnvironmentEntry{row("active", "pypi.org"), row("active", "*")}, true),
+		Entry("an active * at the default level", agentenv.LevelDefault, enabled, []store.AgentEnvironmentEntry{row("active", "*")}, true),
+		Entry("a custom agent with no *", agentenv.LevelCustom, enabled, []store.AgentEnvironmentEntry{row("active", "*.example.org"), row("active", "pypi.org")}, false),
+		Entry("a * that waits for a person", agentenv.LevelCustom, enabled, []store.AgentEnvironmentEntry{row("pending", "*")}, false),
+		Entry("a revoked *", agentenv.LevelCustom, enabled, []store.AgentEnvironmentEntry{row("revoked", "*")}, false),
+		Entry("an active * that the platform does not allow now: the gateway gets no route for it", agentenv.LevelCustom, agentenv.Ceiling{}, []store.AgentEnvironmentEntry{row("active", "*")}, false),
+		Entry("an active * at the off level, which reaches no host", agentenv.LevelOff, enabled, []store.AgentEnvironmentEntry{row("active", "*")}, false),
+		// The badge follows the agent's configuration, not the install's state (ADR 0113 decision 6).
+		Entry("the unrestricted level that the platform enabled, also on an install with no egress listener", agentenv.LevelUnrestricted,
+			agentenv.Ceiling{UnrestrictedEnabled: true, NoEgressListener: true}, none, true),
+		Entry("an active * that the platform enabled, also on an install with no egress listener", agentenv.LevelCustom,
+			agentenv.Ceiling{UnrestrictedEnabled: true, NoEgressListener: true}, []store.AgentEnvironmentEntry{row("active", "*")}, true),
+	)
+})

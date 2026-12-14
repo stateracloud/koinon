@@ -43,6 +43,28 @@ describe('AgentsPage', () => {
     expect(within(table).getByRole('rowheader', { name: /Docs writer/ }).closest('tr')).toHaveTextContent('Org default model')
   })
 
+  // The page shows the server's flag unrestrictedNetwork as it comes. Which agents the server marks (the unrestricted
+  // level that the platform enabled, or an active * in effect) is specified in internal/agentenv/spec_test.go ("an
+  // agent outside the egress controls") and internal/api/agent_environment_test.go ("an agent marked as outside the
+  // egress controls").
+  it('shows the Unrestricted network badge with its warning for an agent that the server flags as unrestrictedNetwork, and none for one it does not flag', async () => {
+    const name = 'Wide researcher'
+    const transport = createRouterTransport(({ service }) => {
+      service(AuthService, { whoAmI: () => whoAmI({ role: OrgRole.ADMIN }) })
+      service(AgentService, {
+        listAgentSummaries: () => ({ agents: [summary('a-1', name, { unrestrictedNetwork: true }), summary('a-2', 'Docs writer', { unrestrictedNetwork: false })] }),
+      })
+    })
+    renderApp(transport, '/agents')
+    const table = await screen.findByRole('table', { name: 'Agents' })
+    const row = within(table).getByRole('rowheader', { name: new RegExp(name) }).closest('tr')!
+    const badge = within(row).getByText('Unrestricted network')
+    expect(badge.closest('[data-tone]')).toHaveAttribute('data-tone', 'attention')
+    await userEvent.hover(badge)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent("Koinon's egress controls do not protect this agent")
+    expect(within(within(table).getByRole('rowheader', { name: /Docs writer/ }).closest('tr')!).queryByText('Unrestricted network')).not.toBeInTheDocument()
+  })
+
   it('searches by name', async () => {
     setup()
     await screen.findByRole('table', { name: 'Agents' })
