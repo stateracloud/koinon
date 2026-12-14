@@ -588,7 +588,7 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		Expect(as.refreshCount()).To(Equal(1), "copy a does not refresh again")
 	})
 
-	It("waits for the lease of another copy after a 401, and then refreshes", func(ctx SpecContext) {
+	It("waits for the lease of another copy after a 401, and does not give the clean error while it waits", func(ctx SpecContext) {
 		old, _ := signIn(ctx, filesID, files.url(), time.Minute)
 		exec(ctx, `UPDATE mcp_sign_ins SET lease_holder = 'copy-x', lease_until = now() + interval '1 second' WHERE org_id = $1`, org)
 		as.reject(old)

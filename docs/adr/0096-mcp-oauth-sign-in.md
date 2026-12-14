@@ -1352,8 +1352,9 @@ point here. It changes no other decision above. An OAuth MCP server is still ref
 3. **When the gateway refreshes.** When less than 5 minutes remain before `expires_at` (section 3). A sign-in with
    no expiry is not refreshed before a 401. While another copy holds the lease, a copy serves its current token if
    that token has not expired, and else waits for the lease: it reads the row every 250 ms, at most for the lease
-   and the token request (30 s and 10 s). Inside one copy, one refresh runs for each sign-in, and the other requests
-   wait for it; a refresh after a 401 does not share a refresh that may serve the current token.
+   and the token request (30 s and 10 s). The lease keeps the refresh to one across all copies. Inside one copy, the
+   requests of a sign-in also share one refresh, which saves reads of the row; a refresh after a 401 does not share a
+   refresh that may serve the current token.
    **What the lease covers.** The copy reads the metadata of the AS and the client before it takes the lease, so the
    lease covers only the token request and the write. The token request has a time limit of 10 s and less than
    three quarters of the lease. The lease UPDATE matches only the refresh version whose refresh token the copy
