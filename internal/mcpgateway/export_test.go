@@ -3,10 +3,16 @@
 package mcpgateway
 
 import (
+	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/stateracloud/koinon/internal/gateway"
 )
 
 // SetScrubClock sets the clock of s, for specs of Retain.
@@ -49,4 +55,15 @@ func NewStreamWriter(w http.ResponseWriter, bound, total time.Duration, m *Metri
 	rw := newReplyWriter(w, bound, m, slog.New(slog.DiscardHandler))
 	rw.stream(total, onCut)
 	return rw
+}
+
+// CallNamedTool runs the call_tool handler for agent as the served tool runs it (#1919): the result is scrubbed
+// like a tools/call result, and the slot of the cap on calls in flight is freed once the result is back.
+func CallNamedTool(ctx context.Context, g *Gateway, agent gateway.AgentRef, args json.RawMessage) *mcp.CallToolResult {
+	var slot func()
+	res := g.o.Scrub.Result(agent.Org, g.callNamedTool(ctx, agent, args, &slot))
+	if slot != nil {
+		slot()
+	}
+	return res
 }
