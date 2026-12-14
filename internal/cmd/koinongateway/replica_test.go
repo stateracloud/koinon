@@ -44,7 +44,17 @@ func startReplica(cfg config) (term func(), done <-chan error) {
 		cancel()
 		Eventually(fin, racescale.D(60*time.Second)).Should(BeClosed(), "the replica stops before the next spec")
 	})
+	// run can return before the replica is ready, for example when a port that freeAddr picked is taken
+	// again before run listens on it. The spec then fails at once with what run returned.
+	var early error
+	returned := false
 	Eventually(func() bool {
+		select {
+		case early = <-ch:
+			returned = true
+			return true
+		default:
+		}
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+cfg.healthAddr+"/readyz", nil)
 		if err != nil {
 			return false
@@ -56,6 +66,7 @@ func startReplica(cfg config) (term func(), done <-chan error) {
 		_ = resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
 	}, racescale.D(15*time.Second), 50*time.Millisecond).Should(BeTrue(), "the replica becomes ready")
+	Expect(returned).To(BeFalse(), "run returned before the replica became ready: %v", early)
 	return cancel, ch
 }
 
