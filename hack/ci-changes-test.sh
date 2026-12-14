@@ -101,7 +101,7 @@ expect "" docs/adr/0001-x.md
 expect "" hack/board.sh
 expect "" hack/ci-changes-test.sh # a change detection test: the `scripts` job runs it
 expect "" .github/workflows/e2e-kind.yml
-expect "" .github/actions/fetch-pinned/action.yml
+expect "chart" .github/actions/fetch-pinned/action.yml # the chart job fetches promtool with it
 # ...but the scripts the Go jobs run, a non-script file of hack/ and an unknown path do.
 expect "go" hack/go-test.sh
 expect "go" hack/golangci-lint.sh
