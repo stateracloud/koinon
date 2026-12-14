@@ -939,6 +939,19 @@ func signInGateway(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, act
 	})
 }
 
+// maxLeaseHolder is the longest lease holder name that mcp_sign_ins takes.
+const maxLeaseHolder = 253
+
+// leaseHolder names this copy in the refresh lease: the host name, a slash and the boot nonce in hex. The nonce is
+// always whole; a long host name is cut to fit the 253 bytes of the column.
+func leaseHolder(host string, nonce []byte) string {
+	suffix := "/" + hex.EncodeToString(nonce)
+	if room := maxLeaseHolder - len(suffix); len(host) > room {
+		host = host[:max(room, 0)]
+	}
+	return host + suffix
+}
+
 // signInDelivery gives the token of a server's sign-in on each upstream request of the MCP path, and refreshes it
 // under the lease of the row (ADR 0096 A1.5, A1.6; issue #1800). The lease names this copy: the pod name and a
 // boot nonce, so a restarted pod does not take the lease of its earlier run for its own. Each refresh is counted by
@@ -952,10 +965,7 @@ func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, ac
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	holder := host + "/" + hex.EncodeToString(nonce)
-	if len(holder) > 253 {
-		holder = holder[len(holder)-253:]
-	}
+	holder := leaseHolder(host, nonce)
 	refreshes := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "koinon_gateway_mcp_sign_in_refreshes_total",
 		Help: "Refreshes of MCP sign-in tokens that this copy ran, by outcome (ADR 0096 A1.6).",
@@ -963,10 +973,9 @@ func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, ac
 	for _, o := range []string{mcpsignin.RefreshOK, mcpsignin.RefreshInvalidGrant, mcpsignin.RefreshError, mcpsignin.RefreshNotStored, mcpsignin.RefreshClientChanged} {
 		refreshes.WithLabelValues(o)
 	}
+	// Registered once, at the start of the process, as every other metric of koinon-gateway.
 	if reg != nil {
-		if err := reg.Register(refreshes); err != nil {
-			return nil, err
-		}
+		reg.MustRegister(refreshes)
 	}
 	return mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
 		DB:        pool,
