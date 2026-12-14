@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file koinon/orgsettings/v1alpha1/orgsettings.proto.
  */
 export const file_koinon_orgsettings_v1alpha1_orgsettings: GenFile = /*@__PURE__*/
-  fileDesc("Ci1rb2lub24vb3Jnc2V0dGluZ3MvdjFhbHBoYTEvb3Jnc2V0dGluZ3MucHJvdG8SG2tvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMSJdChNSdW5Db250ZW50UmV0ZW50aW9uEgwKBGRheXMYASABKAUSFAoMZGVmYXVsdF9kYXlzGAIgASgFEhAKCG1pbl9kYXlzGAMgASgFEhAKCG1heF9kYXlzGAQgASgFIi8KHUdldFJ1bkNvbnRlbnRSZXRlbnRpb25SZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSJlCh5HZXRSdW5Db250ZW50UmV0ZW50aW9uUmVzcG9uc2USQwoJcmV0ZW50aW9uGAEgASgLMjAua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlJ1bkNvbnRlbnRSZXRlbnRpb24iPQodU2V0UnVuQ29udGVudFJldGVudGlvblJlcXVlc3QSDgoGb3JnX2lkGAEgASgJEgwKBGRheXMYAiABKAUiZQoeU2V0UnVuQ29udGVudFJldGVudGlvblJlc3BvbnNlEkMKCXJldGVudGlvbhgBIAEoCzIwLmtvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMS5SdW5Db250ZW50UmV0ZW50aW9uIl0KE0hvbWVCYWNrdXBSZXRlbnRpb24SDAoEZGF5cxgBIAEoBRIUCgxkZWZhdWx0X2RheXMYAiABKAUSEAoIbWluX2RheXMYAyABKAUSEAoIbWF4X2RheXMYBCABKAUiLwodR2V0SG9tZUJhY2t1cFJldGVudGlvblJlcXVlc3QSDgoGb3JnX2lkGAEgASgJImUKHkdldEhvbWVCYWNrdXBSZXRlbnRpb25SZXNwb25zZRJDCglyZXRlbnRpb24YASABKAsyMC5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuSG9tZUJhY2t1cFJldGVudGlvbiI9Ch1TZXRIb21lQmFja3VwUmV0ZW50aW9uUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSDAoEZGF5cxgCIAEoBSJlCh5TZXRIb21lQmFja3VwUmV0ZW50aW9uUmVzcG9uc2USQwoJcmV0ZW50aW9uGAEgASgLMjAua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkhvbWVCYWNrdXBSZXRlbnRpb24iMAoeR2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXJSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSItCh9HZXRBcHByb3Zlck5vdFJlcXVlc3RlclJlc3BvbnNlEgoKAm9uGAEgASgIIjwKHlNldEFwcHJvdmVyTm90UmVxdWVzdGVyUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSCgoCb24YAiABKAgiLQofU2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXJSZXNwb25zZRIKCgJvbhgBIAEoCCJKCghSdW5MaW1pdBINCgV2YWx1ZRgBIAEoBRIVCg1kZWZhdWx0X3ZhbHVlGAIgASgFEgsKA21pbhgDIAEoBRILCgNtYXgYBCABKAUiqAIKCVJ1bkxpbWl0cxJCChNtYXhfY29uY3VycmVudF9ydW5zGAEgASgLMiUua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlJ1bkxpbWl0EkIKE3RyaWdnZXJfY29uY3VycmVuY3kYAiABKAsyJS5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuUnVuTGltaXQSRgoXdHJpZ2dlcl9yYXRlX3Blcl9taW51dGUYAyABKAsyJS5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuUnVuTGltaXQSSwocc2FuZGJveF9jcmVhdGlvbnNfcGVyX21pbnV0ZRgEIAEoCzIlLmtvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMS5SdW5MaW1pdCIlChNHZXRSdW5MaW1pdHNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSJOChRHZXRSdW5MaW1pdHNSZXNwb25zZRI2CgZsaW1pdHMYASABKAsyJi5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuUnVuTGltaXRzIqcCChNTZXRSdW5MaW1pdHNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIgChNtYXhfY29uY3VycmVudF9ydW5zGAIgASgFSACIAQESIAoTdHJpZ2dlcl9jb25jdXJyZW5jeRgDIAEoBUgBiAEBEiQKF3RyaWdnZXJfcmF0ZV9wZXJfbWludXRlGAQgASgFSAKIAQESKQocc2FuZGJveF9jcmVhdGlvbnNfcGVyX21pbnV0ZRgFIAEoBUgDiAEBQhYKFF9tYXhfY29uY3VycmVudF9ydW5zQhYKFF90cmlnZ2VyX2NvbmN1cnJlbmN5QhoKGF90cmlnZ2VyX3JhdGVfcGVyX21pbnV0ZUIfCh1fc2FuZGJveF9jcmVhdGlvbnNfcGVyX21pbnV0ZSJOChRTZXRSdW5MaW1pdHNSZXNwb25zZRI2CgZsaW1pdHMYASABKAsyJi5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuUnVuTGltaXRzMpAJChJPcmdTZXR0aW5nc1NlcnZpY2USlgEKFkdldFJ1bkNvbnRlbnRSZXRlbnRpb24SOi5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuR2V0UnVuQ29udGVudFJldGVudGlvblJlcXVlc3QaOy5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuR2V0UnVuQ29udGVudFJldGVudGlvblJlc3BvbnNlIgOQAgESkQEKFlNldFJ1bkNvbnRlbnRSZXRlbnRpb24SOi5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuU2V0UnVuQ29udGVudFJldGVudGlvblJlcXVlc3QaOy5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuU2V0UnVuQ29udGVudFJldGVudGlvblJlc3BvbnNlEpYBChZHZXRIb21lQmFja3VwUmV0ZW50aW9uEjoua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldEhvbWVCYWNrdXBSZXRlbnRpb25SZXF1ZXN0Gjsua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldEhvbWVCYWNrdXBSZXRlbnRpb25SZXNwb25zZSIDkAIBEpEBChZTZXRIb21lQmFja3VwUmV0ZW50aW9uEjoua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlNldEhvbWVCYWNrdXBSZXRlbnRpb25SZXF1ZXN0Gjsua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlNldEhvbWVCYWNrdXBSZXRlbnRpb25SZXNwb25zZRKZAQoXR2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXISOy5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuR2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXJSZXF1ZXN0Gjwua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldEFwcHJvdmVyTm90UmVxdWVzdGVyUmVzcG9uc2UiA5ACARKUAQoXU2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXISOy5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuU2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXJSZXF1ZXN0Gjwua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlNldEFwcHJvdmVyTm90UmVxdWVzdGVyUmVzcG9uc2USeAoMR2V0UnVuTGltaXRzEjAua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldFJ1bkxpbWl0c1JlcXVlc3QaMS5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuR2V0UnVuTGltaXRzUmVzcG9uc2UiA5ACARJzCgxTZXRSdW5MaW1pdHMSMC5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuU2V0UnVuTGltaXRzUmVxdWVzdBoxLmtvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMS5TZXRSdW5MaW1pdHNSZXNwb25zZUJdWltnaXRodWIuY29tL3N0YXRlcmFjbG91ZC9rb2lub24vaW50ZXJuYWwvZ2VuL2tvaW5vbi9vcmdzZXR0aW5ncy92MWFscGhhMTtvcmdzZXR0aW5nc3YxYWxwaGExYgZwcm90bzM");
+  fileDesc("Ci1rb2lub24vb3Jnc2V0dGluZ3MvdjFhbHBoYTEvb3Jnc2V0dGluZ3MucHJvdG8SG2tvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMSJdChNSdW5Db250ZW50UmV0ZW50aW9uEgwKBGRheXMYASABKAUSFAoMZGVmYXVsdF9kYXlzGAIgASgFEhAKCG1pbl9kYXlzGAMgASgFEhAKCG1heF9kYXlzGAQgASgFIi8KHUdldFJ1bkNvbnRlbnRSZXRlbnRpb25SZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSJlCh5HZXRSdW5Db250ZW50UmV0ZW50aW9uUmVzcG9uc2USQwoJcmV0ZW50aW9uGAEgASgLMjAua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlJ1bkNvbnRlbnRSZXRlbnRpb24iPQodU2V0UnVuQ29udGVudFJldGVudGlvblJlcXVlc3QSDgoGb3JnX2lkGAEgASgJEgwKBGRheXMYAiABKAUiZQoeU2V0UnVuQ29udGVudFJldGVudGlvblJlc3BvbnNlEkMKCXJldGVudGlvbhgBIAEoCzIwLmtvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMS5SdW5Db250ZW50UmV0ZW50aW9uIl0KE0hvbWVCYWNrdXBSZXRlbnRpb24SDAoEZGF5cxgBIAEoBRIUCgxkZWZhdWx0X2RheXMYAiABKAUSEAoIbWluX2RheXMYAyABKAUSEAoIbWF4X2RheXMYBCABKAUiLwodR2V0SG9tZUJhY2t1cFJldGVudGlvblJlcXVlc3QSDgoGb3JnX2lkGAEgASgJImUKHkdldEhvbWVCYWNrdXBSZXRlbnRpb25SZXNwb25zZRJDCglyZXRlbnRpb24YASABKAsyMC5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuSG9tZUJhY2t1cFJldGVudGlvbiI9Ch1TZXRIb21lQmFja3VwUmV0ZW50aW9uUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSDAoEZGF5cxgCIAEoBSJlCh5TZXRIb21lQmFja3VwUmV0ZW50aW9uUmVzcG9uc2USQwoJcmV0ZW50aW9uGAEgASgLMjAua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkhvbWVCYWNrdXBSZXRlbnRpb24iMAoeR2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXJSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSItCh9HZXRBcHByb3Zlck5vdFJlcXVlc3RlclJlc3BvbnNlEgoKAm9uGAEgASgIIjwKHlNldEFwcHJvdmVyTm90UmVxdWVzdGVyUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSCgoCb24YAiABKAgiLQofU2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXJSZXNwb25zZRIKCgJvbhgBIAEoCCIxCh9HZXRGb3JiaWRBZ2VudEZldGNoSG9zdHNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSIuCiBHZXRGb3JiaWRBZ2VudEZldGNoSG9zdHNSZXNwb25zZRIKCgJvbhgBIAEoCCI9Ch9TZXRGb3JiaWRBZ2VudEZldGNoSG9zdHNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIKCgJvbhgCIAEoCCIuCiBTZXRGb3JiaWRBZ2VudEZldGNoSG9zdHNSZXNwb25zZRIKCgJvbhgBIAEoCCJKCghSdW5MaW1pdBINCgV2YWx1ZRgBIAEoBRIVCg1kZWZhdWx0X3ZhbHVlGAIgASgFEgsKA21pbhgDIAEoBRILCgNtYXgYBCABKAUiqAIKCVJ1bkxpbWl0cxJCChNtYXhfY29uY3VycmVudF9ydW5zGAEgASgLMiUua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlJ1bkxpbWl0EkIKE3RyaWdnZXJfY29uY3VycmVuY3kYAiABKAsyJS5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuUnVuTGltaXQSRgoXdHJpZ2dlcl9yYXRlX3Blcl9taW51dGUYAyABKAsyJS5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuUnVuTGltaXQSSwocc2FuZGJveF9jcmVhdGlvbnNfcGVyX21pbnV0ZRgEIAEoCzIlLmtvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMS5SdW5MaW1pdCIlChNHZXRSdW5MaW1pdHNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSJOChRHZXRSdW5MaW1pdHNSZXNwb25zZRI2CgZsaW1pdHMYASABKAsyJi5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuUnVuTGltaXRzIqcCChNTZXRSdW5MaW1pdHNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIgChNtYXhfY29uY3VycmVudF9ydW5zGAIgASgFSACIAQESIAoTdHJpZ2dlcl9jb25jdXJyZW5jeRgDIAEoBUgBiAEBEiQKF3RyaWdnZXJfcmF0ZV9wZXJfbWludXRlGAQgASgFSAKIAQESKQocc2FuZGJveF9jcmVhdGlvbnNfcGVyX21pbnV0ZRgFIAEoBUgDiAEBQhYKFF9tYXhfY29uY3VycmVudF9ydW5zQhYKFF90cmlnZ2VyX2NvbmN1cnJlbmN5QhoKGF90cmlnZ2VyX3JhdGVfcGVyX21pbnV0ZUIfCh1fc2FuZGJveF9jcmVhdGlvbnNfcGVyX21pbnV0ZSJOChRTZXRSdW5MaW1pdHNSZXNwb25zZRI2CgZsaW1pdHMYASABKAsyJi5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuUnVuTGltaXRzMskLChJPcmdTZXR0aW5nc1NlcnZpY2USlgEKFkdldFJ1bkNvbnRlbnRSZXRlbnRpb24SOi5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuR2V0UnVuQ29udGVudFJldGVudGlvblJlcXVlc3QaOy5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuR2V0UnVuQ29udGVudFJldGVudGlvblJlc3BvbnNlIgOQAgESkQEKFlNldFJ1bkNvbnRlbnRSZXRlbnRpb24SOi5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuU2V0UnVuQ29udGVudFJldGVudGlvblJlcXVlc3QaOy5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuU2V0UnVuQ29udGVudFJldGVudGlvblJlc3BvbnNlEpYBChZHZXRIb21lQmFja3VwUmV0ZW50aW9uEjoua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldEhvbWVCYWNrdXBSZXRlbnRpb25SZXF1ZXN0Gjsua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldEhvbWVCYWNrdXBSZXRlbnRpb25SZXNwb25zZSIDkAIBEpEBChZTZXRIb21lQmFja3VwUmV0ZW50aW9uEjoua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlNldEhvbWVCYWNrdXBSZXRlbnRpb25SZXF1ZXN0Gjsua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlNldEhvbWVCYWNrdXBSZXRlbnRpb25SZXNwb25zZRKZAQoXR2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXISOy5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuR2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXJSZXF1ZXN0Gjwua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldEFwcHJvdmVyTm90UmVxdWVzdGVyUmVzcG9uc2UiA5ACARKUAQoXU2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXISOy5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuU2V0QXBwcm92ZXJOb3RSZXF1ZXN0ZXJSZXF1ZXN0Gjwua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlNldEFwcHJvdmVyTm90UmVxdWVzdGVyUmVzcG9uc2USnAEKGEdldEZvcmJpZEFnZW50RmV0Y2hIb3N0cxI8LmtvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMS5HZXRGb3JiaWRBZ2VudEZldGNoSG9zdHNSZXF1ZXN0Gj0ua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldEZvcmJpZEFnZW50RmV0Y2hIb3N0c1Jlc3BvbnNlIgOQAgESlwEKGFNldEZvcmJpZEFnZW50RmV0Y2hIb3N0cxI8LmtvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMS5TZXRGb3JiaWRBZ2VudEZldGNoSG9zdHNSZXF1ZXN0Gj0ua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlNldEZvcmJpZEFnZW50RmV0Y2hIb3N0c1Jlc3BvbnNlEngKDEdldFJ1bkxpbWl0cxIwLmtvaW5vbi5vcmdzZXR0aW5ncy52MWFscGhhMS5HZXRSdW5MaW1pdHNSZXF1ZXN0GjEua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLkdldFJ1bkxpbWl0c1Jlc3BvbnNlIgOQAgEScwoMU2V0UnVuTGltaXRzEjAua29pbm9uLm9yZ3NldHRpbmdzLnYxYWxwaGExLlNldFJ1bkxpbWl0c1JlcXVlc3QaMS5rb2lub24ub3Jnc2V0dGluZ3MudjFhbHBoYTEuU2V0UnVuTGltaXRzUmVzcG9uc2VCXVpbZ2l0aHViLmNvbS9zdGF0ZXJhY2xvdWQva29pbm9uL2ludGVybmFsL2dlbi9rb2lub24vb3Jnc2V0dGluZ3MvdjFhbHBoYTE7b3Jnc2V0dGluZ3N2MWFscGhhMWIGcHJvdG8z");
 
 /**
  * RunContentRetention is the org's effective retention of stored run content. Once a finished run is
@@ -318,6 +318,84 @@ export const SetApproverNotRequesterResponseSchema: GenMessage<SetApproverNotReq
   messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 13);
 
 /**
+ * The org setting that forbids per-agent fetch hosts (issue #1894, ADR 0091 amendment 2026-12-14). It
+ * is off by default. When it is on, the leak guard ignores the fetch hosts that an agent's version
+ * declares (AgentDefinition.fetch_hosts), and UpdateAgent and CreateAgent refuse to propose such
+ * hosts. The org's fetch-trusted list still applies.
+ *
+ * @generated from message koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest
+ */
+export type GetForbidAgentFetchHostsRequest = Message<"koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest"> & {
+  /**
+   * @generated from field: string org_id = 1;
+   */
+  orgId: string;
+};
+
+/**
+ * Describes the message koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest.
+ * Use `create(GetForbidAgentFetchHostsRequestSchema)` to create a new message.
+ */
+export const GetForbidAgentFetchHostsRequestSchema: GenMessage<GetForbidAgentFetchHostsRequest> = /*@__PURE__*/
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 14);
+
+/**
+ * @generated from message koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse
+ */
+export type GetForbidAgentFetchHostsResponse = Message<"koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse"> & {
+  /**
+   * @generated from field: bool on = 1;
+   */
+  on: boolean;
+};
+
+/**
+ * Describes the message koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse.
+ * Use `create(GetForbidAgentFetchHostsResponseSchema)` to create a new message.
+ */
+export const GetForbidAgentFetchHostsResponseSchema: GenMessage<GetForbidAgentFetchHostsResponse> = /*@__PURE__*/
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 15);
+
+/**
+ * @generated from message koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest
+ */
+export type SetForbidAgentFetchHostsRequest = Message<"koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest"> & {
+  /**
+   * @generated from field: string org_id = 1;
+   */
+  orgId: string;
+
+  /**
+   * @generated from field: bool on = 2;
+   */
+  on: boolean;
+};
+
+/**
+ * Describes the message koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest.
+ * Use `create(SetForbidAgentFetchHostsRequestSchema)` to create a new message.
+ */
+export const SetForbidAgentFetchHostsRequestSchema: GenMessage<SetForbidAgentFetchHostsRequest> = /*@__PURE__*/
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 16);
+
+/**
+ * @generated from message koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse
+ */
+export type SetForbidAgentFetchHostsResponse = Message<"koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse"> & {
+  /**
+   * @generated from field: bool on = 1;
+   */
+  on: boolean;
+};
+
+/**
+ * Describes the message koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse.
+ * Use `create(SetForbidAgentFetchHostsResponseSchema)` to create a new message.
+ */
+export const SetForbidAgentFetchHostsResponseSchema: GenMessage<SetForbidAgentFetchHostsResponse> = /*@__PURE__*/
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 17);
+
+/**
  * RunLimit is one run limit of the org. value is the limit in force; it is default_value when the
  * org set none.
  *
@@ -350,7 +428,7 @@ export type RunLimit = Message<"koinon.orgsettings.v1alpha1.RunLimit"> & {
  * Use `create(RunLimitSchema)` to create a new message.
  */
 export const RunLimitSchema: GenMessage<RunLimit> = /*@__PURE__*/
-  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 14);
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 18);
 
 /**
  * RunLimits are the org's run limits (DB2, ADR 0066).
@@ -395,7 +473,7 @@ export type RunLimits = Message<"koinon.orgsettings.v1alpha1.RunLimits"> & {
  * Use `create(RunLimitsSchema)` to create a new message.
  */
 export const RunLimitsSchema: GenMessage<RunLimits> = /*@__PURE__*/
-  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 15);
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 19);
 
 /**
  * @generated from message koinon.orgsettings.v1alpha1.GetRunLimitsRequest
@@ -412,7 +490,7 @@ export type GetRunLimitsRequest = Message<"koinon.orgsettings.v1alpha1.GetRunLim
  * Use `create(GetRunLimitsRequestSchema)` to create a new message.
  */
 export const GetRunLimitsRequestSchema: GenMessage<GetRunLimitsRequest> = /*@__PURE__*/
-  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 16);
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 20);
 
 /**
  * @generated from message koinon.orgsettings.v1alpha1.GetRunLimitsResponse
@@ -429,7 +507,7 @@ export type GetRunLimitsResponse = Message<"koinon.orgsettings.v1alpha1.GetRunLi
  * Use `create(GetRunLimitsResponseSchema)` to create a new message.
  */
 export const GetRunLimitsResponseSchema: GenMessage<GetRunLimitsResponse> = /*@__PURE__*/
-  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 17);
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 21);
 
 /**
  * SetRunLimitsRequest changes the limits that are set. A limit that is not set stays as it is; 0
@@ -469,7 +547,7 @@ export type SetRunLimitsRequest = Message<"koinon.orgsettings.v1alpha1.SetRunLim
  * Use `create(SetRunLimitsRequestSchema)` to create a new message.
  */
 export const SetRunLimitsRequestSchema: GenMessage<SetRunLimitsRequest> = /*@__PURE__*/
-  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 18);
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 22);
 
 /**
  * @generated from message koinon.orgsettings.v1alpha1.SetRunLimitsResponse
@@ -486,7 +564,7 @@ export type SetRunLimitsResponse = Message<"koinon.orgsettings.v1alpha1.SetRunLi
  * Use `create(SetRunLimitsResponseSchema)` to create a new message.
  */
 export const SetRunLimitsResponseSchema: GenMessage<SetRunLimitsResponse> = /*@__PURE__*/
-  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 19);
+  messageDesc(file_koinon_orgsettings_v1alpha1_orgsettings, 23);
 
 /**
  * OrgSettingsService is the UI's face of the org's settings that are not owned by another service
@@ -552,6 +630,25 @@ export const OrgSettingsService: GenService<{
     methodKind: "unary";
     input: typeof SetApproverNotRequesterRequestSchema;
     output: typeof SetApproverNotRequesterResponseSchema;
+  },
+  /**
+   * @generated from rpc koinon.orgsettings.v1alpha1.OrgSettingsService.GetForbidAgentFetchHosts
+   */
+  getForbidAgentFetchHosts: {
+    methodKind: "unary";
+    input: typeof GetForbidAgentFetchHostsRequestSchema;
+    output: typeof GetForbidAgentFetchHostsResponseSchema;
+  },
+  /**
+   * SetForbidAgentFetchHosts turns on or off the setting that forbids per-agent fetch hosts (issue
+   * #1894, ADR 0091 amendment 2026-12-14). Audited as org.forbid_agent_fetch_hosts.set.
+   *
+   * @generated from rpc koinon.orgsettings.v1alpha1.OrgSettingsService.SetForbidAgentFetchHosts
+   */
+  setForbidAgentFetchHosts: {
+    methodKind: "unary";
+    input: typeof SetForbidAgentFetchHostsRequestSchema;
+    output: typeof SetForbidAgentFetchHostsResponseSchema;
   },
   /**
    * @generated from rpc koinon.orgsettings.v1alpha1.OrgSettingsService.GetRunLimits

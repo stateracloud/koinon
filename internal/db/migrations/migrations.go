@@ -147,6 +147,9 @@ var gatewayGrants = []string{
 	// code-host scope (mcpguard, orgsettings.LeakGuardOf).
 	`GRANT SELECT ON orgs, agents, mcp_tools, runs, agent_sandboxes,
 		org_settings, org_fetch_trusted_hosts, org_code_host_repos, org_code_host_readings TO ` + GatewayRole,
+	// The guard reads the fetch hosts that an agent's active version declares (#1894), and no other
+	// column of the version.
+	`GRANT SELECT (org_id, id, fetch_hosts) ON agent_versions TO ` + GatewayRole,
 	// The guard's own state: sessions, fingerprints, open calls, the feed, the decision record.
 	`GRANT SELECT, INSERT, UPDATE, DELETE ON leak_guard_sessions, leak_guard_fingerprints, leak_guard_runs, leak_guard_open_calls, leak_guard_decisions TO ` + GatewayRole,
 	// The call log: insert only.

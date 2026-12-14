@@ -44,6 +44,12 @@ const (
 	// OrgSettingsServiceSetApproverNotRequesterProcedure is the procedure name of the
 	// OrgSettingsService's SetApproverNotRequester RPC.
 	OrgSettingsServiceSetApproverNotRequesterProcedure = "/koinon.orgsettings.v1alpha1.OrgSettingsService/SetApproverNotRequester"
+	// OrgSettingsServiceGetForbidAgentFetchHostsProcedure is the procedure name of the
+	// OrgSettingsService's GetForbidAgentFetchHosts RPC.
+	OrgSettingsServiceGetForbidAgentFetchHostsProcedure = "/koinon.orgsettings.v1alpha1.OrgSettingsService/GetForbidAgentFetchHosts"
+	// OrgSettingsServiceSetForbidAgentFetchHostsProcedure is the procedure name of the
+	// OrgSettingsService's SetForbidAgentFetchHosts RPC.
+	OrgSettingsServiceSetForbidAgentFetchHostsProcedure = "/koinon.orgsettings.v1alpha1.OrgSettingsService/SetForbidAgentFetchHosts"
 	// OrgSettingsServiceGetRunLimitsProcedure is the procedure name of the OrgSettingsService's
 	// GetRunLimits RPC.
 	OrgSettingsServiceGetRunLimitsProcedure = "/koinon.orgsettings.v1alpha1.OrgSettingsService/GetRunLimits"
@@ -98,6 +104,21 @@ var (
 			Procedure:  OrgSettingsServiceSetApproverNotRequesterProcedure,
 		}
 	})
+	orgSettingsServiceGetForbidAgentFetchHostsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_koinon_orgsettings_v1alpha1_orgsettings_proto.Services().ByName("OrgSettingsService").Methods().ByName("GetForbidAgentFetchHosts"),
+			Procedure:        OrgSettingsServiceGetForbidAgentFetchHostsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	orgSettingsServiceSetForbidAgentFetchHostsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_orgsettings_v1alpha1_orgsettings_proto.Services().ByName("OrgSettingsService").Methods().ByName("SetForbidAgentFetchHosts"),
+			Procedure:  OrgSettingsServiceSetForbidAgentFetchHostsProcedure,
+		}
+	})
 	orgSettingsServiceGetRunLimitsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
@@ -130,6 +151,10 @@ type OrgSettingsServiceClient interface {
 	// SetApproverNotRequester turns the optional rule "the approver must not be the requester" on or
 	// off (issue #1175, ADR 0005). Audited as org.approver_not_requester.set.
 	SetApproverNotRequester(context.Context, *v1alpha1.SetApproverNotRequesterRequest) (*v1alpha1.SetApproverNotRequesterResponse, error)
+	GetForbidAgentFetchHosts(context.Context, *v1alpha1.GetForbidAgentFetchHostsRequest) (*v1alpha1.GetForbidAgentFetchHostsResponse, error)
+	// SetForbidAgentFetchHosts turns on or off the setting that forbids per-agent fetch hosts (issue
+	// #1894, ADR 0091 amendment 2026-12-14). Audited as org.forbid_agent_fetch_hosts.set.
+	SetForbidAgentFetchHosts(context.Context, *v1alpha1.SetForbidAgentFetchHostsRequest) (*v1alpha1.SetForbidAgentFetchHostsResponse, error)
 	GetRunLimits(context.Context, *v1alpha1.GetRunLimitsRequest) (*v1alpha1.GetRunLimitsResponse, error)
 	// SetRunLimits changes some of the org's run limits (issue #492, ADR 0066). A limit that is not set
 	// stays as it is; 0 returns it to the default. Runs that are queued but not started get the new
@@ -159,6 +184,10 @@ type OrgSettingsServiceHandler interface {
 	// SetApproverNotRequester turns the optional rule "the approver must not be the requester" on or
 	// off (issue #1175, ADR 0005). Audited as org.approver_not_requester.set.
 	SetApproverNotRequester(context.Context, *v1alpha1.SetApproverNotRequesterRequest) (*v1alpha1.SetApproverNotRequesterResponse, error)
+	GetForbidAgentFetchHosts(context.Context, *v1alpha1.GetForbidAgentFetchHostsRequest) (*v1alpha1.GetForbidAgentFetchHostsResponse, error)
+	// SetForbidAgentFetchHosts turns on or off the setting that forbids per-agent fetch hosts (issue
+	// #1894, ADR 0091 amendment 2026-12-14). Audited as org.forbid_agent_fetch_hosts.set.
+	SetForbidAgentFetchHosts(context.Context, *v1alpha1.SetForbidAgentFetchHostsRequest) (*v1alpha1.SetForbidAgentFetchHostsResponse, error)
 	GetRunLimits(context.Context, *v1alpha1.GetRunLimitsRequest) (*v1alpha1.GetRunLimitsResponse, error)
 	// SetRunLimits changes some of the org's run limits (issue #492, ADR 0066). A limit that is not set
 	// stays as it is; 0 returns it to the default. Runs that are queued but not started get the new
@@ -177,6 +206,8 @@ func RegisterOrgSettingsServiceHandler(server *connect.Server, svc OrgSettingsSe
 		connect.Method{Spec: orgSettingsServiceSetHomeBackupRetentionSpec(), Handler: adapter.setHomeBackupRetention},
 		connect.Method{Spec: orgSettingsServiceGetApproverNotRequesterSpec(), Handler: adapter.getApproverNotRequester},
 		connect.Method{Spec: orgSettingsServiceSetApproverNotRequesterSpec(), Handler: adapter.setApproverNotRequester},
+		connect.Method{Spec: orgSettingsServiceGetForbidAgentFetchHostsSpec(), Handler: adapter.getForbidAgentFetchHosts},
+		connect.Method{Spec: orgSettingsServiceSetForbidAgentFetchHostsSpec(), Handler: adapter.setForbidAgentFetchHosts},
 		connect.Method{Spec: orgSettingsServiceGetRunLimitsSpec(), Handler: adapter.getRunLimits},
 		connect.Method{Spec: orgSettingsServiceSetRunLimitsSpec(), Handler: adapter.setRunLimits},
 	)
@@ -207,6 +238,14 @@ func (UnimplementedOrgSettingsServiceHandler) GetApproverNotRequester(context.Co
 
 func (UnimplementedOrgSettingsServiceHandler) SetApproverNotRequester(context.Context, *v1alpha1.SetApproverNotRequesterRequest) (*v1alpha1.SetApproverNotRequesterResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.orgsettings.v1alpha1.OrgSettingsService.SetApproverNotRequester is not implemented")
+}
+
+func (UnimplementedOrgSettingsServiceHandler) GetForbidAgentFetchHosts(context.Context, *v1alpha1.GetForbidAgentFetchHostsRequest) (*v1alpha1.GetForbidAgentFetchHostsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.orgsettings.v1alpha1.OrgSettingsService.GetForbidAgentFetchHosts is not implemented")
+}
+
+func (UnimplementedOrgSettingsServiceHandler) SetForbidAgentFetchHosts(context.Context, *v1alpha1.SetForbidAgentFetchHostsRequest) (*v1alpha1.SetForbidAgentFetchHostsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.orgsettings.v1alpha1.OrgSettingsService.SetForbidAgentFetchHosts is not implemented")
 }
 
 func (UnimplementedOrgSettingsServiceHandler) GetRunLimits(context.Context, *v1alpha1.GetRunLimitsRequest) (*v1alpha1.GetRunLimitsResponse, error) {
@@ -264,6 +303,22 @@ func (c *orgSettingsServiceClient) GetApproverNotRequester(ctx context.Context, 
 func (c *orgSettingsServiceClient) SetApproverNotRequester(ctx context.Context, req *v1alpha1.SetApproverNotRequesterRequest) (*v1alpha1.SetApproverNotRequesterResponse, error) {
 	var res v1alpha1.SetApproverNotRequesterResponse
 	if err := c.client.CallUnary(ctx, orgSettingsServiceSetApproverNotRequesterSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *orgSettingsServiceClient) GetForbidAgentFetchHosts(ctx context.Context, req *v1alpha1.GetForbidAgentFetchHostsRequest) (*v1alpha1.GetForbidAgentFetchHostsResponse, error) {
+	var res v1alpha1.GetForbidAgentFetchHostsResponse
+	if err := c.client.CallUnary(ctx, orgSettingsServiceGetForbidAgentFetchHostsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *orgSettingsServiceClient) SetForbidAgentFetchHosts(ctx context.Context, req *v1alpha1.SetForbidAgentFetchHostsRequest) (*v1alpha1.SetForbidAgentFetchHostsResponse, error) {
+	var res v1alpha1.SetForbidAgentFetchHostsResponse
+	if err := c.client.CallUnary(ctx, orgSettingsServiceSetForbidAgentFetchHostsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -353,6 +408,30 @@ func (h orgSettingsServiceHandler) setApproverNotRequester(ctx context.Context, 
 		return err
 	}
 	res, err := h.svc.SetApproverNotRequester(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h orgSettingsServiceHandler) getForbidAgentFetchHosts(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.GetForbidAgentFetchHostsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetForbidAgentFetchHosts(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h orgSettingsServiceHandler) setForbidAgentFetchHosts(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.SetForbidAgentFetchHostsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetForbidAgentFetchHosts(ctx, &req)
 	if err != nil {
 		return err
 	}

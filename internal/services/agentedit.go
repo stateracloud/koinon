@@ -26,6 +26,7 @@ import (
 	templatev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/template/v1alpha1"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/money"
+	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/templates"
 )
 
@@ -59,10 +60,11 @@ const (
 	fieldGrants       = "grants"
 	fieldTriggers     = "triggers"
 	fieldRunLimits    = "run_limits"
+	fieldFetchHosts   = "fetch_hosts"
 )
 
 // versionFields change the agent's definition: a change adds a version.
-var versionFields = []string{fieldInstructions, fieldModel, fieldGrants, fieldTriggers, fieldRunLimits}
+var versionFields = []string{fieldInstructions, fieldModel, fieldGrants, fieldTriggers, fieldRunLimits, fieldFetchHosts}
 
 var definitionFields = append([]string{fieldDisplayName, fieldHarness}, versionFields...)
 
@@ -201,6 +203,35 @@ func (s *Server) grantsFromProto(ctx context.Context, org pgtype.UUID, in []*tem
 	return grants, bound, nil
 }
 
+// fetchHostsFromProto checks the fetch hosts of a definition with the validator of the org's
+// fetch-trusted list and returns them in its stored form (issue #1894). A list with hosts is refused
+// while the org forbids per-agent fetch hosts; an empty list, which removes them, is not.
+func (s *Server) fetchHostsFromProto(ctx context.Context, org pgtype.UUID, in []string) ([]string, error) {
+	hosts, err := orgsettings.NormalizeAgentFetchHosts(in)
+	if err != nil {
+		return nil, invalidArg("fetch_hosts: %v", err)
+	}
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	forbidden, err := orgsettings.ForbidAgentFetchHosts(ctx, s.q, org)
+	if err != nil {
+		return nil, s.dbError(err, "org settings")
+	}
+	if forbidden {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "the org forbids per-agent fetch hosts; an admin can turn this off in the org settings")
+	}
+	return hosts, nil
+}
+
+// fetchHostsAudit renders fetch hosts for an audit event: an empty list, not null, when there is none.
+func fetchHostsAudit(hosts []string) []string {
+	if hosts == nil {
+		return []string{}
+	}
+	return hosts
+}
+
 // checkNotifyMembers checks that every person a trigger asks is a member of the org who can answer
 // (member or higher).
 func checkNotifyMembers(ctx context.Context, q *store.Queries, org pgtype.UUID, triggers []templates.Trigger) error {
@@ -259,6 +290,8 @@ func versionAudit(cfg agentconfig.Config, fields []string) map[string]any {
 			out["triggers"] = triggerAudit(cfg.Triggers, true)
 		case fieldRunLimits:
 			out["runLimits"] = runLimitsAudit(cfg.Limits.Run)
+		case fieldFetchHosts:
+			out["fetchHosts"] = fetchHostsAudit(cfg.FetchHosts)
 		}
 	}
 	return out
@@ -305,13 +338,17 @@ func (s *Server) CreateAgent(ctx context.Context, req *agentv1alpha1.CreateAgent
 	if err != nil {
 		return nil, s.agentModelError(err)
 	}
+	fetchHosts, err := s.fetchHostsFromProto(ctx, c.org, d.GetFetchHosts())
+	if err != nil {
+		return nil, err
+	}
 	grants, bindings, err := s.grantsFromProto(ctx, c.org, d.GetGrants(), nil)
 	if err != nil {
 		return nil, err
 	}
 	cfg := agentconfig.Config{
 		Instructions: instructions, Model: model, Grants: grants, Bindings: bindings, Triggers: triggers,
-		Limits: templates.Limits{Run: run, SpendUSD: templates.USD(blankDailySpendCents)},
+		Limits: templates.Limits{Run: run, SpendUSD: templates.USD(blankDailySpendCents)}, FetchHosts: fetchHosts,
 	}
 	config, err := cfg.Marshal()
 	if err != nil {
@@ -450,6 +487,11 @@ func (s *Server) UpdateAgent(ctx context.Context, req *agentv1alpha1.UpdateAgent
 	}
 	if mask[fieldRunLimits] {
 		if next.Limits.Run, err = runLimitsFromProto(d.GetRunLimits(), base.Limits.Run); err != nil {
+			return nil, err
+		}
+	}
+	if mask[fieldFetchHosts] {
+		if next.FetchHosts, err = s.fetchHostsFromProto(ctx, c.org, d.GetFetchHosts()); err != nil {
 			return nil, err
 		}
 	}

@@ -3,6 +3,8 @@
 package api_test
 
 import (
+	"fmt"
+
 	connect "connectrpc.com/connect/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/store"
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
+	orgsettingsv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/orgsettings/v1alpha1"
 	templatev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/template/v1alpha1"
 )
 
@@ -274,6 +277,120 @@ var _ = Describe("agent editor", func() {
 			notifyStranger(d)
 			_, err := update(ctx, owner, a, d, "triggers")
 			Expect(codeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		})
+	})
+
+	// #1894: a person declares the fetch hosts of an agent in its version. Anyone who may edit the
+	// agent proposes them; an admin or owner puts them in effect by activating the version. Both steps
+	// are audited. An org can forbid them.
+	Describe("declared fetch hosts", func() {
+		hostsOf := func(ctx SpecContext, action, agent string) (before, after string) {
+			GinkgoHelper()
+			Expect(e.pool.QueryRow(ctx, `SELECT coalesce(summary->'before'->>'fetchHosts', ''), coalesce(summary->'after'->>'fetchHosts', '')
+				FROM audit_events WHERE org_id = $1 AND action = $2 AND target_id = $3 ORDER BY chain_seq DESC LIMIT 1`,
+				org, action, agent).Scan(&before, &after)).To(Succeed())
+			return before, after
+		}
+
+		It("lets a member propose hosts on their draft, stores them as the org list does, and only an admin's activation puts them in effect", func(ctx SpecContext) {
+			member := e.userIn(ctx, org, store.OrgRoleMember)
+			d := definition(ctx)
+			d.FetchHosts = []string{"Docs.Partner.Example", "*.api.partner.example"}
+			a, err := blank(ctx, member, d)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(a.GetProposedFetchHosts()).To(Equal([]string{"*.api.partner.example", "docs.partner.example"}))
+			Expect(a.GetApprovedFetchHosts()).To(BeEmpty())
+
+			got, err := update(ctx, member, a, &agentv1alpha1.AgentDefinition{FetchHosts: []string{"docs.partner.example"}}, "fetch_hosts")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.GetLatestVersion()).To(Equal(a.GetLatestVersion()+1), "a host change is a new version")
+			Expect(got.GetProposedFetchHosts()).To(Equal([]string{"docs.partner.example"}))
+			before, after := hostsOf(ctx, "agent.update", a.GetId())
+			Expect(before).To(MatchJSON(`["*.api.partner.example","docs.partner.example"]`))
+			Expect(after).To(MatchJSON(`["docs.partner.example"]`))
+
+			_, err = activate(ctx, member, got)
+			Expect(codeOf(err)).To(Equal(connect.CodePermissionDenied), "a member cannot put hosts in effect")
+			act, err := activate(ctx, owner, got)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(act.GetApprovedFetchHosts()).To(Equal([]string{"docs.partner.example"}))
+			before, after = hostsOf(ctx, "agent.activate", a.GetId())
+			Expect(before).To(MatchJSON(`[]`))
+			Expect(after).To(MatchJSON(`["docs.partner.example"]`))
+		})
+
+		It("proposes a change on an active agent and keeps the hosts in effect until an admin activates it", func(ctx SpecContext) {
+			a := owner.activeAgent(ctx, org)
+			admin := e.userIn(ctx, org, store.OrgRoleAdmin)
+			got, err := update(ctx, admin, a, &agentv1alpha1.AgentDefinition{FetchHosts: []string{"docs.partner.example"}}, "fetch_hosts")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.GetProposedFetchHosts()).To(Equal([]string{"docs.partner.example"}))
+			Expect(got.GetApprovedFetchHosts()).To(BeEmpty())
+			Expect(got.GetActiveVersion()).To(Equal(a.GetActiveVersion()))
+
+			// Another field's edit keeps the proposed hosts.
+			got, err = update(ctx, admin, got, &agentv1alpha1.AgentDefinition{Instructions: "New instructions."}, "instructions")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.GetProposedFetchHosts()).To(Equal([]string{"docs.partner.example"}))
+		})
+
+		It("refuses a host the org list refuses, and more than 32 hosts", func(ctx SpecContext) {
+			a := owner.activeAgent(ctx, org)
+			many := make([]string, 33)
+			for i := range many {
+				many[i] = fmt.Sprintf("h%d.partner.example", i)
+			}
+			for name, hosts := range map[string][]string{
+				"an IP address":   {"10.0.0.1"},
+				"a URL":           {"https://docs.partner.example/"},
+				"a public suffix": {"*.co.uk"},
+				"33 hosts":        many,
+			} {
+				_, err := update(ctx, owner, a, &agentv1alpha1.AgentDefinition{FetchHosts: hosts}, "fetch_hosts")
+				Expect(codeOf(err)).To(Equal(connect.CodeInvalidArgument), name)
+				d := definition(ctx)
+				d.FetchHosts = hosts
+				_, err = blank(ctx, owner, d)
+				Expect(codeOf(err)).To(Equal(connect.CodeInvalidArgument), name)
+			}
+		})
+
+		It("refuses to propose hosts while the org forbids them, and still lets a person remove them", func(ctx SpecContext) {
+			a := owner.activeAgent(ctx, org)
+			got, err := update(ctx, owner, a, &agentv1alpha1.AgentDefinition{FetchHosts: []string{"docs.partner.example"}}, "fetch_hosts")
+			Expect(err).NotTo(HaveOccurred())
+			_, err = owner.orgsettings.SetForbidAgentFetchHosts(ctx, &orgsettingsv1alpha1.SetForbidAgentFetchHostsRequest{OrgId: org, On: true})
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = update(ctx, owner, got, &agentv1alpha1.AgentDefinition{FetchHosts: []string{"other.partner.example"}}, "fetch_hosts")
+			Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+			d := definition(ctx)
+			d.FetchHosts = []string{"docs.partner.example"}
+			_, err = blank(ctx, owner, d)
+			Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+
+			got, err = update(ctx, owner, got, &agentv1alpha1.AgentDefinition{}, "fetch_hosts")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.GetProposedFetchHosts()).To(BeEmpty())
+		})
+
+		It("carries the hosts into a template made from the agent and into an agent made from that template", func(ctx SpecContext) {
+			a := owner.activeAgent(ctx, org)
+			got, err := update(ctx, owner, a, &agentv1alpha1.AgentDefinition{FetchHosts: []string{"docs.partner.example"}}, "fetch_hosts")
+			Expect(err).NotTo(HaveOccurred())
+			tpl, err := owner.templates.CreateTemplateFromAgent(ctx, &templatev1alpha1.CreateTemplateFromAgentRequest{
+				OrgId: org, AgentId: got.GetId(), DisplayName: "Partner reader", Description: "Reads the partner docs.", Slug: "partner-reader",
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tpl.GetTemplate().GetFetchHosts()).To(Equal([]string{"docs.partner.example"}))
+			made, err := owner.agents.CreateAgentFromTemplate(ctx, &agentv1alpha1.CreateAgentFromTemplateRequest{
+				OrgId: org, TemplateId: tpl.GetTemplate().GetId(), Grants: []*agentv1alpha1.GrantBinding{{
+					Connector: "github", ConnectionId: e.githubConnection(ctx, org), Repositories: []string{"acme/widgets"},
+				}},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(made.GetAgent().GetProposedFetchHosts()).To(Equal([]string{"docs.partner.example"}))
+			Expect(made.GetAgent().GetApprovedFetchHosts()).To(BeEmpty())
 		})
 	})
 })

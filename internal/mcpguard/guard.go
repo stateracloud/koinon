@@ -620,7 +620,7 @@ func (a assessment) risk() map[string]any {
 // (the gateway's check); without, nothing is written (mcpask's card).
 func (g *Guard) assess(ctx context.Context, c caller, decl sinkclass.Declaration, raw json.RawMessage, charge bool) (assessment, error) {
 	var a assessment
-	pol, err := loadPolicy(ctx, g.q, c.org)
+	pol, err := loadPolicy(ctx, g.q, c.org, &c.agent)
 	if err != nil {
 		return a, err
 	}

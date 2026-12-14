@@ -78,6 +78,12 @@ type Config struct {
 	// values, and every value of a version stored before this field existed, take the platform
 	// default in the reconciler (internal/sandboxres).
 	Resources templates.Resources `json:"resources,omitzero"`
+	// FetchHosts are the hosts a person declares that the agent may fetch in a session that holds
+	// both legs without the both-legs approval (issue #1894, ADR 0091 amendment 2026-12-14). They
+	// take effect when the version that holds them is the agent's active version; the text match
+	// and the byte count still apply to them. Stored as orgsettings.NormalizeAgentFetchHosts gives
+	// them. No agent principal or agent tool writes them.
+	FetchHosts []string `json:"fetchHosts,omitempty"`
 }
 
 // Defaults for the questions an agent asks (ADR 0065 decision 10).
@@ -171,6 +177,7 @@ func FromTemplate(t *templates.Template, contentHash string) Config {
 		Ephemeral:    t.Spec.Ephemeral,
 		Questions:    t.Spec.Questions,
 		Resources:    t.Spec.Resources,
+		FetchHosts:   t.Spec.FetchHosts,
 	}
 }
 

@@ -277,3 +277,9 @@ UPDATE agents
 SET archive_forced_at = now()
 WHERE org_id = @org_id AND id = @id AND status = 'archived' AND archive_forced_at IS NULL
 RETURNING *;
+
+-- name: GetAgentVersionFetchHosts :one
+-- The fetch hosts one version declares (#1894): the leak guard reads them for the agent's active
+-- version. It selects only the columns the gateway's role may read (migrations.go, gatewayGrants).
+SELECT fetch_hosts FROM agent_versions
+WHERE org_id = @org_id AND id = @id;

@@ -17,7 +17,7 @@ import { describeError } from '@/lib/api-error'
  * AgentDraftEdit lets an admin or owner, or the member who created a never-activated draft, change
  * the draft's name and instructions before activation (UpdateAgent). The change is based on the
  * latest version, so an edit made at the same time in another tab is refused, not overwritten. The
- * model, triggers and limits have their own sections.
+ * form also holds the declared fetch hosts (#1894). The model, triggers and limits have their own sections.
  */
 export function AgentDraftEdit({ agent, canEdit = true }: { agent: Agent; canEdit?: boolean }) {
   const [editing, setEditing] = useState(false)
@@ -45,6 +45,14 @@ export function AgentDraftEdit({ agent, canEdit = true }: { agent: Agent; canEdi
   )
 }
 
+/** hostLines is the hosts of the text, one per line, without blank lines. The server checks each. */
+function hostLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '')
+}
+
 function EditForm({ agent, onDone }: { agent: Agent; onDone: () => void }) {
   const id = useId()
   const queryClient = useQueryClient()
@@ -53,6 +61,7 @@ function EditForm({ agent, onDone }: { agent: Agent; onDone: () => void }) {
   const [base] = useState(agent)
   const [name, setName] = useState(base.displayName)
   const [instructions, setInstructions] = useState(base.instructions)
+  const [hosts, setHosts] = useState(base.proposedFetchHosts.join('\n'))
   const [touched, setTouched] = useState(false)
   const update = useMutation(AgentService.method.updateAgent, {
     onSuccess: async () => {
@@ -69,12 +78,14 @@ function EditForm({ agent, onDone }: { agent: Agent; onDone: () => void }) {
     const paths: string[] = []
     if (name.trim() !== base.displayName) paths.push('display_name')
     if (instructions.trim() !== base.instructions) paths.push('instructions')
+    const fetchHosts = hostLines(hosts)
+    if (fetchHosts.join('\n') !== base.proposedFetchHosts.join('\n')) paths.push('fetch_hosts')
     if (paths.length === 0) return onDone()
     update.mutate({
       orgId: base.orgId,
       agentId: base.id,
       baseVersion: base.latestVersion,
-      definition: { displayName: name.trim(), instructions: instructions.trim() },
+      definition: { displayName: name.trim(), instructions: instructions.trim(), fetchHosts },
       updateMask: { paths },
     })
   }
@@ -85,6 +96,12 @@ function EditForm({ agent, onDone }: { agent: Agent; onDone: () => void }) {
       <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
       <Label htmlFor={`${id}-instructions`}>Instructions</Label>
       <Textarea id={`${id}-instructions`} rows={8} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+      <Label htmlFor={`${id}-hosts`}>Fetch hosts (one per line)</Label>
+      <Textarea id={`${id}-hosts`} rows={3} value={hosts} onChange={(e) => setHosts(e.target.value)} aria-describedby={`${id}-hosts-help`} className="font-mono" />
+      <p id={`${id}-hosts-help`} className="text-muted-foreground text-xs">
+        Hosts such as docs.example.com, or *.example.com for its subdomains, that the agent may fetch without the both-legs approval of the leak guard. The text match and the byte
+        count still apply. An admin or owner makes them take effect by activating the version. The agent cannot change them.
+      </p>
       {touched && problem && (
         <p className="text-destructive text-sm" role="alert">
           {problem}

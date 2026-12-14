@@ -80,6 +80,7 @@ var Rules = []Rule{
 	{"trigger-id-slug", StageSchema, "A trigger ID is a lowercase slug."},
 	{"triggers-over-cap", StageSchema, "A template has at most 16 triggers."},
 	{"tool-name-bad", StageSchema, "A spec.tools entry is a snake_case tool name."},
+	{"fetch-hosts-over-cap", StageSchema, "spec.fetchHosts holds at most 32 hosts."},
 
 	{"duration-over-cap", StageCheck, "limits.run.maxDuration is at most 24h."},
 	{"spend-zero", StageCheck, "limits.spendUSD is above zero."},
@@ -93,6 +94,7 @@ var Rules = []Rule{
 	{"trigger-duplicate-id", StageCheck, "Trigger IDs are unique in a template."},
 	{"trigger-cron-five-fields", StageCheck, "A schedule's cron has five fields and no timezone prefix."},
 	{"trigger-timezone-unknown", StageCheck, "A schedule's timezone is an IANA zone."},
+	{"fetch-hosts-invalid", StageCheck, "A spec.fetchHosts entry is a host or a *. entry that the org's fetch-trusted list accepts."},
 	{"trigger-direct-filter", StageCheck, "A direct_message trigger has no filter."},
 	{"trigger-two-direct", StageCheck, "A template has one direct_message trigger."},
 	{"trigger-reserved-type", StageCheck, "A trigger type reserved for v0.2 is refused."},

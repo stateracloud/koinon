@@ -50,6 +50,9 @@ type LeakGuard struct {
 	// decision 3). Empty for an org whose connectors have not reported one: then no code-host write
 	// is internal.
 	CodeHostRepos []sinkclass.Repo
+	// ForbidAgentFetchHosts is the org setting that forbids per-agent fetch hosts (agentfetchhosts.go):
+	// the guard then ignores the fetch hosts that an agent's version declares.
+	ForbidAgentFetchHosts bool
 }
 
 // TrustsHost reports whether the URL rule exempts host. host is a URL's host name; case and a
@@ -62,24 +65,7 @@ type LeakGuard struct {
 //
 // A host that is not a DNS name (an IP address, a port, empty) is never trusted.
 func (l LeakGuard) TrustsHost(host string) bool {
-	h, err := NormalizeHost(host)
-	if err != nil {
-		return false
-	}
-	for _, t := range l.TrustedHosts {
-		if rest, ok := strings.CutPrefix(t, "*"); ok {
-			// rest is ".example.com": the dot keeps the match to whole labels, and the length test
-			// keeps the apex out.
-			if len(h) > len(rest) && strings.HasSuffix(h, rest) {
-				return true
-			}
-			continue
-		}
-		if t == h {
-			return true
-		}
-	}
-	return false
+	return FetchHostList(l.TrustedHosts).TrustsHost(host)
 }
 
 // IsWildcard reports whether a stored entry is a "*.example.com" entry.
@@ -181,8 +167,11 @@ func LeakGuardOf(ctx context.Context, q *store.Queries, org pgtype.UUID) (LeakGu
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
 		return LeakGuard{}, err
-	case row.LeakMatchThreshold.Valid:
-		out.MatchThreshold = int(row.LeakMatchThreshold.Int32)
+	default:
+		out.ForbidAgentFetchHosts = row.ForbidAgentFetchHosts
+		if row.LeakMatchThreshold.Valid {
+			out.MatchThreshold = int(row.LeakMatchThreshold.Int32)
+		}
 	}
 	hosts, err := q.ListOrgFetchTrustedHosts(ctx, org)
 	if err != nil {

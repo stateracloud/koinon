@@ -725,6 +725,194 @@ func (x *SetApproverNotRequesterResponse) GetOn() bool {
 	return false
 }
 
+// The org setting that forbids per-agent fetch hosts (issue #1894, ADR 0091 amendment 2026-12-14). It
+// is off by default. When it is on, the leak guard ignores the fetch hosts that an agent's version
+// declares (AgentDefinition.fetch_hosts), and UpdateAgent and CreateAgent refuse to propose such
+// hosts. The org's fetch-trusted list still applies.
+type GetForbidAgentFetchHostsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrgId         string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetForbidAgentFetchHostsRequest) Reset() {
+	*x = GetForbidAgentFetchHostsRequest{}
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetForbidAgentFetchHostsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetForbidAgentFetchHostsRequest) ProtoMessage() {}
+
+func (x *GetForbidAgentFetchHostsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetForbidAgentFetchHostsRequest.ProtoReflect.Descriptor instead.
+func (*GetForbidAgentFetchHostsRequest) Descriptor() ([]byte, []int) {
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *GetForbidAgentFetchHostsRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+type GetForbidAgentFetchHostsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	On            bool                   `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetForbidAgentFetchHostsResponse) Reset() {
+	*x = GetForbidAgentFetchHostsResponse{}
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetForbidAgentFetchHostsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetForbidAgentFetchHostsResponse) ProtoMessage() {}
+
+func (x *GetForbidAgentFetchHostsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetForbidAgentFetchHostsResponse.ProtoReflect.Descriptor instead.
+func (*GetForbidAgentFetchHostsResponse) Descriptor() ([]byte, []int) {
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GetForbidAgentFetchHostsResponse) GetOn() bool {
+	if x != nil {
+		return x.On
+	}
+	return false
+}
+
+type SetForbidAgentFetchHostsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrgId         string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	On            bool                   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetForbidAgentFetchHostsRequest) Reset() {
+	*x = SetForbidAgentFetchHostsRequest{}
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetForbidAgentFetchHostsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetForbidAgentFetchHostsRequest) ProtoMessage() {}
+
+func (x *SetForbidAgentFetchHostsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetForbidAgentFetchHostsRequest.ProtoReflect.Descriptor instead.
+func (*SetForbidAgentFetchHostsRequest) Descriptor() ([]byte, []int) {
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SetForbidAgentFetchHostsRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *SetForbidAgentFetchHostsRequest) GetOn() bool {
+	if x != nil {
+		return x.On
+	}
+	return false
+}
+
+type SetForbidAgentFetchHostsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	On            bool                   `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetForbidAgentFetchHostsResponse) Reset() {
+	*x = SetForbidAgentFetchHostsResponse{}
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetForbidAgentFetchHostsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetForbidAgentFetchHostsResponse) ProtoMessage() {}
+
+func (x *SetForbidAgentFetchHostsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetForbidAgentFetchHostsResponse.ProtoReflect.Descriptor instead.
+func (*SetForbidAgentFetchHostsResponse) Descriptor() ([]byte, []int) {
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *SetForbidAgentFetchHostsResponse) GetOn() bool {
+	if x != nil {
+		return x.On
+	}
+	return false
+}
+
 // RunLimit is one run limit of the org. value is the limit in force; it is default_value when the
 // org set none.
 type RunLimit struct {
@@ -739,7 +927,7 @@ type RunLimit struct {
 
 func (x *RunLimit) Reset() {
 	*x = RunLimit{}
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[14]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -751,7 +939,7 @@ func (x *RunLimit) String() string {
 func (*RunLimit) ProtoMessage() {}
 
 func (x *RunLimit) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[14]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -764,7 +952,7 @@ func (x *RunLimit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunLimit.ProtoReflect.Descriptor instead.
 func (*RunLimit) Descriptor() ([]byte, []int) {
-	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{14}
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RunLimit) GetValue() int32 {
@@ -815,7 +1003,7 @@ type RunLimits struct {
 
 func (x *RunLimits) Reset() {
 	*x = RunLimits{}
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[15]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -827,7 +1015,7 @@ func (x *RunLimits) String() string {
 func (*RunLimits) ProtoMessage() {}
 
 func (x *RunLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[15]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -840,7 +1028,7 @@ func (x *RunLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunLimits.ProtoReflect.Descriptor instead.
 func (*RunLimits) Descriptor() ([]byte, []int) {
-	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{15}
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RunLimits) GetMaxConcurrentRuns() *RunLimit {
@@ -880,7 +1068,7 @@ type GetRunLimitsRequest struct {
 
 func (x *GetRunLimitsRequest) Reset() {
 	*x = GetRunLimitsRequest{}
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[16]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -892,7 +1080,7 @@ func (x *GetRunLimitsRequest) String() string {
 func (*GetRunLimitsRequest) ProtoMessage() {}
 
 func (x *GetRunLimitsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[16]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -905,7 +1093,7 @@ func (x *GetRunLimitsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunLimitsRequest.ProtoReflect.Descriptor instead.
 func (*GetRunLimitsRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{16}
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetRunLimitsRequest) GetOrgId() string {
@@ -924,7 +1112,7 @@ type GetRunLimitsResponse struct {
 
 func (x *GetRunLimitsResponse) Reset() {
 	*x = GetRunLimitsResponse{}
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[17]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -936,7 +1124,7 @@ func (x *GetRunLimitsResponse) String() string {
 func (*GetRunLimitsResponse) ProtoMessage() {}
 
 func (x *GetRunLimitsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[17]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -949,7 +1137,7 @@ func (x *GetRunLimitsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunLimitsResponse.ProtoReflect.Descriptor instead.
 func (*GetRunLimitsResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{17}
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetRunLimitsResponse) GetLimits() *RunLimits {
@@ -974,7 +1162,7 @@ type SetRunLimitsRequest struct {
 
 func (x *SetRunLimitsRequest) Reset() {
 	*x = SetRunLimitsRequest{}
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[18]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -986,7 +1174,7 @@ func (x *SetRunLimitsRequest) String() string {
 func (*SetRunLimitsRequest) ProtoMessage() {}
 
 func (x *SetRunLimitsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[18]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -999,7 +1187,7 @@ func (x *SetRunLimitsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetRunLimitsRequest.ProtoReflect.Descriptor instead.
 func (*SetRunLimitsRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{18}
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SetRunLimitsRequest) GetOrgId() string {
@@ -1046,7 +1234,7 @@ type SetRunLimitsResponse struct {
 
 func (x *SetRunLimitsResponse) Reset() {
 	*x = SetRunLimitsResponse{}
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[19]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1058,7 +1246,7 @@ func (x *SetRunLimitsResponse) String() string {
 func (*SetRunLimitsResponse) ProtoMessage() {}
 
 func (x *SetRunLimitsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[19]
+	mi := &file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1071,7 +1259,7 @@ func (x *SetRunLimitsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetRunLimitsResponse.ProtoReflect.Descriptor instead.
 func (*SetRunLimitsResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{19}
+	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SetRunLimitsResponse) GetLimits() *RunLimits {
@@ -1122,6 +1310,15 @@ const file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDesc = "" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\"1\n" +
 	"\x1fSetApproverNotRequesterResponse\x12\x0e\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\"8\n" +
+	"\x1fGetForbidAgentFetchHostsRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\"2\n" +
+	" GetForbidAgentFetchHostsResponse\x12\x0e\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\"H\n" +
+	"\x1fSetForbidAgentFetchHostsRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x0e\n" +
+	"\x02on\x18\x02 \x01(\bR\x02on\"2\n" +
+	" SetForbidAgentFetchHostsResponse\x12\x0e\n" +
 	"\x02on\x18\x01 \x01(\bR\x02on\"i\n" +
 	"\bRunLimit\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\x05R\x05value\x12#\n" +
@@ -1148,14 +1345,16 @@ const file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDesc = "" +
 	"\x18_trigger_rate_per_minuteB\x1f\n" +
 	"\x1d_sandbox_creations_per_minute\"V\n" +
 	"\x14SetRunLimitsResponse\x12>\n" +
-	"\x06limits\x18\x01 \x01(\v2&.koinon.orgsettings.v1alpha1.RunLimitsR\x06limits2\x90\t\n" +
+	"\x06limits\x18\x01 \x01(\v2&.koinon.orgsettings.v1alpha1.RunLimitsR\x06limits2\xc9\v\n" +
 	"\x12OrgSettingsService\x12\x96\x01\n" +
 	"\x16GetRunContentRetention\x12:.koinon.orgsettings.v1alpha1.GetRunContentRetentionRequest\x1a;.koinon.orgsettings.v1alpha1.GetRunContentRetentionResponse\"\x03\x90\x02\x01\x12\x91\x01\n" +
 	"\x16SetRunContentRetention\x12:.koinon.orgsettings.v1alpha1.SetRunContentRetentionRequest\x1a;.koinon.orgsettings.v1alpha1.SetRunContentRetentionResponse\x12\x96\x01\n" +
 	"\x16GetHomeBackupRetention\x12:.koinon.orgsettings.v1alpha1.GetHomeBackupRetentionRequest\x1a;.koinon.orgsettings.v1alpha1.GetHomeBackupRetentionResponse\"\x03\x90\x02\x01\x12\x91\x01\n" +
 	"\x16SetHomeBackupRetention\x12:.koinon.orgsettings.v1alpha1.SetHomeBackupRetentionRequest\x1a;.koinon.orgsettings.v1alpha1.SetHomeBackupRetentionResponse\x12\x99\x01\n" +
 	"\x17GetApproverNotRequester\x12;.koinon.orgsettings.v1alpha1.GetApproverNotRequesterRequest\x1a<.koinon.orgsettings.v1alpha1.GetApproverNotRequesterResponse\"\x03\x90\x02\x01\x12\x94\x01\n" +
-	"\x17SetApproverNotRequester\x12;.koinon.orgsettings.v1alpha1.SetApproverNotRequesterRequest\x1a<.koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse\x12x\n" +
+	"\x17SetApproverNotRequester\x12;.koinon.orgsettings.v1alpha1.SetApproverNotRequesterRequest\x1a<.koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse\x12\x9c\x01\n" +
+	"\x18GetForbidAgentFetchHosts\x12<.koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest\x1a=.koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse\"\x03\x90\x02\x01\x12\x97\x01\n" +
+	"\x18SetForbidAgentFetchHosts\x12<.koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest\x1a=.koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse\x12x\n" +
 	"\fGetRunLimits\x120.koinon.orgsettings.v1alpha1.GetRunLimitsRequest\x1a1.koinon.orgsettings.v1alpha1.GetRunLimitsResponse\"\x03\x90\x02\x01\x12s\n" +
 	"\fSetRunLimits\x120.koinon.orgsettings.v1alpha1.SetRunLimitsRequest\x1a1.koinon.orgsettings.v1alpha1.SetRunLimitsResponseB]Z[github.com/stateracloud/koinon/internal/gen/koinon/orgsettings/v1alpha1;orgsettingsv1alpha1b\x06proto3"
 
@@ -1171,58 +1370,66 @@ func file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescGZIP() []byte {
 	return file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDescData
 }
 
-var file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_koinon_orgsettings_v1alpha1_orgsettings_proto_goTypes = []any{
-	(*RunContentRetention)(nil),             // 0: koinon.orgsettings.v1alpha1.RunContentRetention
-	(*GetRunContentRetentionRequest)(nil),   // 1: koinon.orgsettings.v1alpha1.GetRunContentRetentionRequest
-	(*GetRunContentRetentionResponse)(nil),  // 2: koinon.orgsettings.v1alpha1.GetRunContentRetentionResponse
-	(*SetRunContentRetentionRequest)(nil),   // 3: koinon.orgsettings.v1alpha1.SetRunContentRetentionRequest
-	(*SetRunContentRetentionResponse)(nil),  // 4: koinon.orgsettings.v1alpha1.SetRunContentRetentionResponse
-	(*HomeBackupRetention)(nil),             // 5: koinon.orgsettings.v1alpha1.HomeBackupRetention
-	(*GetHomeBackupRetentionRequest)(nil),   // 6: koinon.orgsettings.v1alpha1.GetHomeBackupRetentionRequest
-	(*GetHomeBackupRetentionResponse)(nil),  // 7: koinon.orgsettings.v1alpha1.GetHomeBackupRetentionResponse
-	(*SetHomeBackupRetentionRequest)(nil),   // 8: koinon.orgsettings.v1alpha1.SetHomeBackupRetentionRequest
-	(*SetHomeBackupRetentionResponse)(nil),  // 9: koinon.orgsettings.v1alpha1.SetHomeBackupRetentionResponse
-	(*GetApproverNotRequesterRequest)(nil),  // 10: koinon.orgsettings.v1alpha1.GetApproverNotRequesterRequest
-	(*GetApproverNotRequesterResponse)(nil), // 11: koinon.orgsettings.v1alpha1.GetApproverNotRequesterResponse
-	(*SetApproverNotRequesterRequest)(nil),  // 12: koinon.orgsettings.v1alpha1.SetApproverNotRequesterRequest
-	(*SetApproverNotRequesterResponse)(nil), // 13: koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse
-	(*RunLimit)(nil),                        // 14: koinon.orgsettings.v1alpha1.RunLimit
-	(*RunLimits)(nil),                       // 15: koinon.orgsettings.v1alpha1.RunLimits
-	(*GetRunLimitsRequest)(nil),             // 16: koinon.orgsettings.v1alpha1.GetRunLimitsRequest
-	(*GetRunLimitsResponse)(nil),            // 17: koinon.orgsettings.v1alpha1.GetRunLimitsResponse
-	(*SetRunLimitsRequest)(nil),             // 18: koinon.orgsettings.v1alpha1.SetRunLimitsRequest
-	(*SetRunLimitsResponse)(nil),            // 19: koinon.orgsettings.v1alpha1.SetRunLimitsResponse
+	(*RunContentRetention)(nil),              // 0: koinon.orgsettings.v1alpha1.RunContentRetention
+	(*GetRunContentRetentionRequest)(nil),    // 1: koinon.orgsettings.v1alpha1.GetRunContentRetentionRequest
+	(*GetRunContentRetentionResponse)(nil),   // 2: koinon.orgsettings.v1alpha1.GetRunContentRetentionResponse
+	(*SetRunContentRetentionRequest)(nil),    // 3: koinon.orgsettings.v1alpha1.SetRunContentRetentionRequest
+	(*SetRunContentRetentionResponse)(nil),   // 4: koinon.orgsettings.v1alpha1.SetRunContentRetentionResponse
+	(*HomeBackupRetention)(nil),              // 5: koinon.orgsettings.v1alpha1.HomeBackupRetention
+	(*GetHomeBackupRetentionRequest)(nil),    // 6: koinon.orgsettings.v1alpha1.GetHomeBackupRetentionRequest
+	(*GetHomeBackupRetentionResponse)(nil),   // 7: koinon.orgsettings.v1alpha1.GetHomeBackupRetentionResponse
+	(*SetHomeBackupRetentionRequest)(nil),    // 8: koinon.orgsettings.v1alpha1.SetHomeBackupRetentionRequest
+	(*SetHomeBackupRetentionResponse)(nil),   // 9: koinon.orgsettings.v1alpha1.SetHomeBackupRetentionResponse
+	(*GetApproverNotRequesterRequest)(nil),   // 10: koinon.orgsettings.v1alpha1.GetApproverNotRequesterRequest
+	(*GetApproverNotRequesterResponse)(nil),  // 11: koinon.orgsettings.v1alpha1.GetApproverNotRequesterResponse
+	(*SetApproverNotRequesterRequest)(nil),   // 12: koinon.orgsettings.v1alpha1.SetApproverNotRequesterRequest
+	(*SetApproverNotRequesterResponse)(nil),  // 13: koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse
+	(*GetForbidAgentFetchHostsRequest)(nil),  // 14: koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest
+	(*GetForbidAgentFetchHostsResponse)(nil), // 15: koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse
+	(*SetForbidAgentFetchHostsRequest)(nil),  // 16: koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest
+	(*SetForbidAgentFetchHostsResponse)(nil), // 17: koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse
+	(*RunLimit)(nil),                         // 18: koinon.orgsettings.v1alpha1.RunLimit
+	(*RunLimits)(nil),                        // 19: koinon.orgsettings.v1alpha1.RunLimits
+	(*GetRunLimitsRequest)(nil),              // 20: koinon.orgsettings.v1alpha1.GetRunLimitsRequest
+	(*GetRunLimitsResponse)(nil),             // 21: koinon.orgsettings.v1alpha1.GetRunLimitsResponse
+	(*SetRunLimitsRequest)(nil),              // 22: koinon.orgsettings.v1alpha1.SetRunLimitsRequest
+	(*SetRunLimitsResponse)(nil),             // 23: koinon.orgsettings.v1alpha1.SetRunLimitsResponse
 }
 var file_koinon_orgsettings_v1alpha1_orgsettings_proto_depIdxs = []int32{
 	0,  // 0: koinon.orgsettings.v1alpha1.GetRunContentRetentionResponse.retention:type_name -> koinon.orgsettings.v1alpha1.RunContentRetention
 	0,  // 1: koinon.orgsettings.v1alpha1.SetRunContentRetentionResponse.retention:type_name -> koinon.orgsettings.v1alpha1.RunContentRetention
 	5,  // 2: koinon.orgsettings.v1alpha1.GetHomeBackupRetentionResponse.retention:type_name -> koinon.orgsettings.v1alpha1.HomeBackupRetention
 	5,  // 3: koinon.orgsettings.v1alpha1.SetHomeBackupRetentionResponse.retention:type_name -> koinon.orgsettings.v1alpha1.HomeBackupRetention
-	14, // 4: koinon.orgsettings.v1alpha1.RunLimits.max_concurrent_runs:type_name -> koinon.orgsettings.v1alpha1.RunLimit
-	14, // 5: koinon.orgsettings.v1alpha1.RunLimits.trigger_concurrency:type_name -> koinon.orgsettings.v1alpha1.RunLimit
-	14, // 6: koinon.orgsettings.v1alpha1.RunLimits.trigger_rate_per_minute:type_name -> koinon.orgsettings.v1alpha1.RunLimit
-	14, // 7: koinon.orgsettings.v1alpha1.RunLimits.sandbox_creations_per_minute:type_name -> koinon.orgsettings.v1alpha1.RunLimit
-	15, // 8: koinon.orgsettings.v1alpha1.GetRunLimitsResponse.limits:type_name -> koinon.orgsettings.v1alpha1.RunLimits
-	15, // 9: koinon.orgsettings.v1alpha1.SetRunLimitsResponse.limits:type_name -> koinon.orgsettings.v1alpha1.RunLimits
+	18, // 4: koinon.orgsettings.v1alpha1.RunLimits.max_concurrent_runs:type_name -> koinon.orgsettings.v1alpha1.RunLimit
+	18, // 5: koinon.orgsettings.v1alpha1.RunLimits.trigger_concurrency:type_name -> koinon.orgsettings.v1alpha1.RunLimit
+	18, // 6: koinon.orgsettings.v1alpha1.RunLimits.trigger_rate_per_minute:type_name -> koinon.orgsettings.v1alpha1.RunLimit
+	18, // 7: koinon.orgsettings.v1alpha1.RunLimits.sandbox_creations_per_minute:type_name -> koinon.orgsettings.v1alpha1.RunLimit
+	19, // 8: koinon.orgsettings.v1alpha1.GetRunLimitsResponse.limits:type_name -> koinon.orgsettings.v1alpha1.RunLimits
+	19, // 9: koinon.orgsettings.v1alpha1.SetRunLimitsResponse.limits:type_name -> koinon.orgsettings.v1alpha1.RunLimits
 	1,  // 10: koinon.orgsettings.v1alpha1.OrgSettingsService.GetRunContentRetention:input_type -> koinon.orgsettings.v1alpha1.GetRunContentRetentionRequest
 	3,  // 11: koinon.orgsettings.v1alpha1.OrgSettingsService.SetRunContentRetention:input_type -> koinon.orgsettings.v1alpha1.SetRunContentRetentionRequest
 	6,  // 12: koinon.orgsettings.v1alpha1.OrgSettingsService.GetHomeBackupRetention:input_type -> koinon.orgsettings.v1alpha1.GetHomeBackupRetentionRequest
 	8,  // 13: koinon.orgsettings.v1alpha1.OrgSettingsService.SetHomeBackupRetention:input_type -> koinon.orgsettings.v1alpha1.SetHomeBackupRetentionRequest
 	10, // 14: koinon.orgsettings.v1alpha1.OrgSettingsService.GetApproverNotRequester:input_type -> koinon.orgsettings.v1alpha1.GetApproverNotRequesterRequest
 	12, // 15: koinon.orgsettings.v1alpha1.OrgSettingsService.SetApproverNotRequester:input_type -> koinon.orgsettings.v1alpha1.SetApproverNotRequesterRequest
-	16, // 16: koinon.orgsettings.v1alpha1.OrgSettingsService.GetRunLimits:input_type -> koinon.orgsettings.v1alpha1.GetRunLimitsRequest
-	18, // 17: koinon.orgsettings.v1alpha1.OrgSettingsService.SetRunLimits:input_type -> koinon.orgsettings.v1alpha1.SetRunLimitsRequest
-	2,  // 18: koinon.orgsettings.v1alpha1.OrgSettingsService.GetRunContentRetention:output_type -> koinon.orgsettings.v1alpha1.GetRunContentRetentionResponse
-	4,  // 19: koinon.orgsettings.v1alpha1.OrgSettingsService.SetRunContentRetention:output_type -> koinon.orgsettings.v1alpha1.SetRunContentRetentionResponse
-	7,  // 20: koinon.orgsettings.v1alpha1.OrgSettingsService.GetHomeBackupRetention:output_type -> koinon.orgsettings.v1alpha1.GetHomeBackupRetentionResponse
-	9,  // 21: koinon.orgsettings.v1alpha1.OrgSettingsService.SetHomeBackupRetention:output_type -> koinon.orgsettings.v1alpha1.SetHomeBackupRetentionResponse
-	11, // 22: koinon.orgsettings.v1alpha1.OrgSettingsService.GetApproverNotRequester:output_type -> koinon.orgsettings.v1alpha1.GetApproverNotRequesterResponse
-	13, // 23: koinon.orgsettings.v1alpha1.OrgSettingsService.SetApproverNotRequester:output_type -> koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse
-	17, // 24: koinon.orgsettings.v1alpha1.OrgSettingsService.GetRunLimits:output_type -> koinon.orgsettings.v1alpha1.GetRunLimitsResponse
-	19, // 25: koinon.orgsettings.v1alpha1.OrgSettingsService.SetRunLimits:output_type -> koinon.orgsettings.v1alpha1.SetRunLimitsResponse
-	18, // [18:26] is the sub-list for method output_type
-	10, // [10:18] is the sub-list for method input_type
+	14, // 16: koinon.orgsettings.v1alpha1.OrgSettingsService.GetForbidAgentFetchHosts:input_type -> koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest
+	16, // 17: koinon.orgsettings.v1alpha1.OrgSettingsService.SetForbidAgentFetchHosts:input_type -> koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest
+	20, // 18: koinon.orgsettings.v1alpha1.OrgSettingsService.GetRunLimits:input_type -> koinon.orgsettings.v1alpha1.GetRunLimitsRequest
+	22, // 19: koinon.orgsettings.v1alpha1.OrgSettingsService.SetRunLimits:input_type -> koinon.orgsettings.v1alpha1.SetRunLimitsRequest
+	2,  // 20: koinon.orgsettings.v1alpha1.OrgSettingsService.GetRunContentRetention:output_type -> koinon.orgsettings.v1alpha1.GetRunContentRetentionResponse
+	4,  // 21: koinon.orgsettings.v1alpha1.OrgSettingsService.SetRunContentRetention:output_type -> koinon.orgsettings.v1alpha1.SetRunContentRetentionResponse
+	7,  // 22: koinon.orgsettings.v1alpha1.OrgSettingsService.GetHomeBackupRetention:output_type -> koinon.orgsettings.v1alpha1.GetHomeBackupRetentionResponse
+	9,  // 23: koinon.orgsettings.v1alpha1.OrgSettingsService.SetHomeBackupRetention:output_type -> koinon.orgsettings.v1alpha1.SetHomeBackupRetentionResponse
+	11, // 24: koinon.orgsettings.v1alpha1.OrgSettingsService.GetApproverNotRequester:output_type -> koinon.orgsettings.v1alpha1.GetApproverNotRequesterResponse
+	13, // 25: koinon.orgsettings.v1alpha1.OrgSettingsService.SetApproverNotRequester:output_type -> koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse
+	15, // 26: koinon.orgsettings.v1alpha1.OrgSettingsService.GetForbidAgentFetchHosts:output_type -> koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse
+	17, // 27: koinon.orgsettings.v1alpha1.OrgSettingsService.SetForbidAgentFetchHosts:output_type -> koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse
+	21, // 28: koinon.orgsettings.v1alpha1.OrgSettingsService.GetRunLimits:output_type -> koinon.orgsettings.v1alpha1.GetRunLimitsResponse
+	23, // 29: koinon.orgsettings.v1alpha1.OrgSettingsService.SetRunLimits:output_type -> koinon.orgsettings.v1alpha1.SetRunLimitsResponse
+	20, // [20:30] is the sub-list for method output_type
+	10, // [10:20] is the sub-list for method input_type
 	10, // [10:10] is the sub-list for extension type_name
 	10, // [10:10] is the sub-list for extension extendee
 	0,  // [0:10] is the sub-list for field type_name
@@ -1233,14 +1440,14 @@ func file_koinon_orgsettings_v1alpha1_orgsettings_proto_init() {
 	if File_koinon_orgsettings_v1alpha1_orgsettings_proto != nil {
 		return
 	}
-	file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[18].OneofWrappers = []any{}
+	file_koinon_orgsettings_v1alpha1_orgsettings_proto_msgTypes[22].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDesc), len(file_koinon_orgsettings_v1alpha1_orgsettings_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

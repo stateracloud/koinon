@@ -49,6 +49,10 @@ function setup(opts: { role?: OrgRole; limits?: Partial<Limits>; memberPages?: {
         calls.settingGets++
         return { on: false }
       },
+      getForbidAgentFetchHosts: () => {
+        calls.settingGets++
+        return { on: false }
+      },
       getRunLimits: () => {
         calls.settingGets++
         return view()
@@ -81,7 +85,7 @@ describe('OrgSettingsPage', () => {
   it('shows every org setting section in one page', async () => {
     setup()
     expect(await screen.findByRole('heading', { name: 'Org settings', level: 1 })).toBeInTheDocument()
-    for (const name of ['Org default model', 'Approvals', 'Task spend cap for continuations', 'Run limits', 'Members']) {
+    for (const name of ['Org default model', 'Approvals', 'Fetch hosts of agents', 'Task spend cap for continuations', 'Run limits', 'Members']) {
       expect(await screen.findByRole('region', { name })).toBeInTheDocument()
     }
     expect(await screen.findByLabelText('Keep run content for (days)')).toHaveValue(30)

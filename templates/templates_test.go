@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/templates"
 )
 
@@ -425,5 +426,44 @@ var _ = Describe("Resources", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(b.Spec.Resources.CPU.Limit).To(Equal("1"))
 		Expect(b.Hash).NotTo(Equal(a.Hash))
+	})
+})
+
+// #1894: a template may propose the fetch hosts of its agents. They are checked as the org's
+// fetch-trusted list is, and stored in that form.
+var _ = Describe("spec.fetchHosts", func() {
+	It("accepts exact hosts and *. entries and stores them as the org list does", func() {
+		data := strings.Replace(string(readFile("testdata/valid.yaml")), "  instructions: |",
+			"  fetchHosts: [Docs.Partner.Example, \"*.api.partner.example\", docs.partner.example]\n  instructions: |", 1)
+		t, err := templates.Parse([]byte(data))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(t.Spec.FetchHosts).To(Equal([]string{"*.api.partner.example", "docs.partner.example"}))
+	})
+
+	It("holds as many hosts in the schema as orgsettings.MaxAgentFetchHosts", func() {
+		var schema struct {
+			Properties struct {
+				Spec struct {
+					Properties struct {
+						FetchHosts struct {
+							MaxItems int `json:"maxItems"`
+						} `json:"fetchHosts"`
+					} `json:"properties"`
+				} `json:"spec"`
+			} `json:"properties"`
+		}
+		Expect(json.Unmarshal(templates.Schema(), &schema)).To(Succeed())
+		Expect(schema.Properties.Spec.Properties.FetchHosts.MaxItems).To(Equal(orgsettings.MaxAgentFetchHosts))
+	})
+
+	It("is optional, and no shipped template declares a fetch host: what a host is trusted with is the org's call", func() {
+		t, err := templates.Parse(readFile("testdata/valid.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(t.Spec.FetchHosts).To(BeEmpty())
+		ts, err := templates.All()
+		Expect(err).NotTo(HaveOccurred())
+		for _, s := range ts {
+			Expect(s.Spec.FetchHosts).To(BeEmpty(), s.Metadata.ID)
+		}
 	})
 })

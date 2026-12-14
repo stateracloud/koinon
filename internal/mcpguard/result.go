@@ -150,7 +150,7 @@ func (g *Guard) record(ctx context.Context, c caller, legs Legs, result json.Raw
 		// is refused for the same reason, so nothing leaks through the gap.
 		return nil, refusedError{text: "refused by the leak guard: this agent has no sandbox session yet"}
 	}
-	pol, err := loadPolicy(ctx, g.q, c.org)
+	pol, err := loadPolicy(ctx, g.q, c.org, nil) // reads the threshold and the org list only
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func (g *Guard) RecordSent(ctx context.Context, row store.ApprovalRequest, srv s
 	if err != nil {
 		return err
 	}
-	pol, err := loadPolicy(ctx, g.q, c.org)
+	pol, err := loadPolicy(ctx, g.q, c.org, nil) // reads the threshold and the org list only
 	if err != nil {
 		return err
 	}

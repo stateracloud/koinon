@@ -113,6 +113,7 @@ func (s *Server) agentView(ctx context.Context, q *store.Queries, a store.Agent,
 		if v.Version == a.LatestVersion {
 			out.ProposedGrants = agentGrantsProto(cfg)
 			out.ProposedTriggers = triggersProto(cfg.Triggers)
+			out.ProposedFetchHosts = cfg.FetchHosts
 			out.Instructions = cfg.Instructions
 			out.Model = cfg.Model
 			out.Ephemeral = agentconfig.IsEphemeral(cfg)
@@ -127,6 +128,7 @@ func (s *Server) agentView(ctx context.Context, q *store.Queries, a store.Agent,
 			out.ActiveVersion = v.Version
 			out.ApprovedGrants = agentGrantsProto(cfg)
 			out.ApprovedTriggers = triggersProto(cfg.Triggers)
+			out.ApprovedFetchHosts = cfg.FetchHosts
 		}
 	}
 	return out, nil
@@ -330,9 +332,10 @@ func (s *Server) ActivateAgent(ctx context.Context, req *agentv1alpha1.ActivateA
 			Org: c.org, Actor: c.auditActor(), Action: "agent.activate", TargetKind: "agent", TargetID: a.ID.String(),
 			After: map[string]any{
 				"version": versions[i].Version, "triggers": triggerAudit(newCfg.Triggers, false),
+				"fetchHosts":         fetchHostsAudit(newCfg.FetchHosts),
 				"applyToOpenTickets": req.GetApplyToOpenTickets(), "ticketsRestarting": restarting,
 			},
-			Before: map[string]any{"triggers": triggerAudit(oldCfg.Triggers, false)},
+			Before: map[string]any{"triggers": triggerAudit(oldCfg.Triggers, false), "fetchHosts": fetchHostsAudit(oldCfg.FetchHosts)},
 		})
 		return nil
 	})

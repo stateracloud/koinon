@@ -51,6 +51,7 @@ func FullConfig(noTemplate bool) agentconfig.Config {
 			CPU:    templates.Quantities{Request: "250m", Limit: "1"},
 			Memory: templates.Quantities{Request: "512Mi", Limit: "1Gi"},
 		},
+		FetchHosts: []string{"docs.partner.example"},
 	}
 	if noTemplate {
 		c.Template = nil

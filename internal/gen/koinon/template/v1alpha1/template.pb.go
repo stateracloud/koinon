@@ -695,7 +695,10 @@ type Template struct {
 	// Who owns the template.
 	Scope TemplateScope `protobuf:"varint,19,opt,name=scope,proto3,enum=koinon.template.v1alpha1.TemplateScope" json:"scope,omitempty"`
 	// The owning org of an org template; empty on a platform template.
-	OrgId         string `protobuf:"bytes,20,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	OrgId string `protobuf:"bytes,20,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// The fetch hosts the template proposes for its agents (spec.fetchHosts; ADR 0091 amendment
+	// 2026-12-14). Like grants, they take effect when an admin or owner activates the agent's version.
+	FetchHosts    []string `protobuf:"bytes,21,rep,name=fetch_hosts,json=fetchHosts,proto3" json:"fetch_hosts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -870,6 +873,13 @@ func (x *Template) GetOrgId() string {
 		return x.OrgId
 	}
 	return ""
+}
+
+func (x *Template) GetFetchHosts() []string {
+	if x != nil {
+		return x.FetchHosts
+	}
+	return nil
 }
 
 // ListTemplatesRequest names the org whose templates to list with the platform ones.
@@ -1123,7 +1133,7 @@ const file_koinon_template_v1alpha1_template_proto_rawDesc = "" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x121\n" +
 	"\x04role\x18\x03 \x01(\x0e2\x1d.koinon.auth.v1alpha1.OrgRoleR\x04role\x12\x1d\n" +
 	"\n" +
-	"channel_id\x18\x04 \x01(\tR\tchannelId\"\xd0\x06\n" +
+	"channel_id\x18\x04 \x01(\tR\tchannelId\"\xf1\x06\n" +
 	"\bTemplate\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12!\n" +
@@ -1146,7 +1156,9 @@ const file_koinon_template_v1alpha1_template_proto_rawDesc = "" +
 	"\x11allowed_harnesses\x18\x11 \x03(\tR\x10allowedHarnesses\x12'\n" +
 	"\x0fdefault_harness\x18\x12 \x01(\tR\x0edefaultHarness\x12=\n" +
 	"\x05scope\x18\x13 \x01(\x0e2'.koinon.template.v1alpha1.TemplateScopeR\x05scope\x12\x15\n" +
-	"\x06org_id\x18\x14 \x01(\tR\x05orgId\"-\n" +
+	"\x06org_id\x18\x14 \x01(\tR\x05orgId\x12\x1f\n" +
+	"\vfetch_hosts\x18\x15 \x03(\tR\n" +
+	"fetchHosts\"-\n" +
 	"\x14ListTemplatesRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\"Y\n" +
 	"\x15ListTemplatesResponse\x12@\n" +

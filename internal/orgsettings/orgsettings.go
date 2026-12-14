@@ -74,6 +74,8 @@ type Settings struct {
 	ContinuationTaskSpend money.USD
 	// ApproverNotRequester is the setting "the approver must not be the requester" (approver.go).
 	ApproverNotRequester bool
+	// ForbidAgentFetchHosts is the setting that forbids per-agent fetch hosts (agentfetchhosts.go).
+	ForbidAgentFetchHosts bool
 }
 
 // Defaults are the platform defaults a Settings falls back to.
@@ -140,6 +142,7 @@ func apply(def Settings, row store.OrgSetting) Settings {
 		}
 	}
 	def.ApproverNotRequester = row.ApproverNotRequester
+	def.ForbidAgentFetchHosts = row.ForbidAgentFetchHosts
 	return def
 }
 

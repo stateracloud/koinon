@@ -591,6 +591,24 @@
               "oneof": "",
               "deprecated": false,
               "description": "Why the agent's sandbox does not run yet, from the fixed set of sandbox wait causes (ADR 0020\namendment 2026-11-30): \"no_nodes\" while no worker has room for it (\"waiting for a free worker\").\nEmpty when nothing waits. It is not a lifecycle state: `status` never changes for it. The\nreconciler writes the reason on the sandbox row and the API only reads it."
+            },
+            {
+              "name": "proposed_fetch_hosts",
+              "number": 33,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The fetch hosts the latest version declares (AgentDefinition.fetch_hosts); they have no effect\nuntil it is activated."
+            },
+            {
+              "name": "approved_fetch_hosts",
+              "number": 34,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent\nfetch hosts (OrgSettingsService.GetForbidAgentFetchHosts)."
             }
           ]
         },
@@ -663,6 +681,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "The limits of one run; a zero or empty value takes the platform default."
+            },
+            {
+              "name": "fetch_hosts",
+              "number": 8,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The complete list of hosts that the agent may fetch, in a session that holds both legs, without\nthe both-legs approval of the leak guard (ADR 0091 amendment 2026-12-14). Each entry is a host\nname or \"*.\" and a host name, checked as the org's fetch-trusted list is; at most 32. The text\nmatch and the byte count still apply to them. They take effect when ActivateAgent activates the\nversion. Refused with FailedPrecondition while the org forbids per-agent fetch hosts."
             }
           ]
         },
@@ -16003,6 +16030,15 @@
               "deprecated": false
             },
             {
+              "name": "GetForbidAgentFetchHosts",
+              "description": "",
+              "requestType": "koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest",
+              "responseType": "koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "GetHomeBackupRetention",
               "description": "",
               "requestType": "koinon.orgsettings.v1alpha1.GetHomeBackupRetentionRequest",
@@ -16034,6 +16070,15 @@
               "description": "SetApproverNotRequester turns the optional rule \"the approver must not be the requester\" on or\noff (issue #1175, ADR 0005). Audited as org.approver_not_requester.set.",
               "requestType": "koinon.orgsettings.v1alpha1.SetApproverNotRequesterRequest",
               "responseType": "koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "SetForbidAgentFetchHosts",
+              "description": "SetForbidAgentFetchHosts turns on or off the setting that forbids per-agent fetch hosts (issue\n#1894, ADR 0091 amendment 2026-12-14). Audited as org.forbid_agent_fetch_hosts.set.",
+              "requestType": "koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest",
+              "responseType": "koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -16090,6 +16135,42 @@
         {
           "name": "GetApproverNotRequesterResponse",
           "fullName": "koinon.orgsettings.v1alpha1.GetApproverNotRequesterResponse",
+          "file": "koinon/orgsettings/v1alpha1/orgsettings.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "on",
+              "number": 1,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetForbidAgentFetchHostsRequest",
+          "fullName": "koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest",
+          "file": "koinon/orgsettings/v1alpha1/orgsettings.proto",
+          "description": "The org setting that forbids per-agent fetch hosts (issue #1894, ADR 0091 amendment 2026-12-14). It\nis off by default. When it is on, the leak guard ignores the fetch hosts that an agent's version\ndeclares (AgentDefinition.fetch_hosts), and UpdateAgent and CreateAgent refuse to propose such\nhosts. The org's fetch-trusted list still applies.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetForbidAgentFetchHostsResponse",
+          "fullName": "koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse",
           "file": "koinon/orgsettings/v1alpha1/orgsettings.proto",
           "description": "",
           "deprecated": false,
@@ -16423,6 +16504,51 @@
         {
           "name": "SetApproverNotRequesterResponse",
           "fullName": "koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse",
+          "file": "koinon/orgsettings/v1alpha1/orgsettings.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "on",
+              "number": 1,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetForbidAgentFetchHostsRequest",
+          "fullName": "koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest",
+          "file": "koinon/orgsettings/v1alpha1/orgsettings.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "on",
+              "number": 2,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetForbidAgentFetchHostsResponse",
+          "fullName": "koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse",
           "file": "koinon/orgsettings/v1alpha1/orgsettings.proto",
           "description": "",
           "deprecated": false,
@@ -24080,6 +24206,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "The owning org of an org template; empty on a platform template."
+            },
+            {
+              "name": "fetch_hosts",
+              "number": 21,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The fetch hosts the template proposes for its agents (spec.fetchHosts; ADR 0091 amendment\n2026-12-14). Like grants, they take effect when an admin or owner activates the agent's version."
             }
           ]
         },

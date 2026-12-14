@@ -59,6 +59,14 @@ var _ = Describe("org settings: retention", func() {
 				_, err := c.orgsettings.SetApproverNotRequester(ctx, &orgsettingsv1alpha1.SetApproverNotRequesterRequest{OrgId: org, On: true})
 				return err
 			},
+			"GetForbidAgentFetchHosts": func(c *client) error {
+				_, err := c.orgsettings.GetForbidAgentFetchHosts(ctx, &orgsettingsv1alpha1.GetForbidAgentFetchHostsRequest{OrgId: org})
+				return err
+			},
+			"SetForbidAgentFetchHosts": func(c *client) error {
+				_, err := c.orgsettings.SetForbidAgentFetchHosts(ctx, &orgsettingsv1alpha1.SetForbidAgentFetchHostsRequest{OrgId: org, On: true})
+				return err
+			},
 		}
 		for name, call := range calls {
 			Expect(codeOf(call(member))).To(Equal(connect.CodePermissionDenied), name+" refuses a member")
@@ -83,6 +91,9 @@ var _ = Describe("org settings: retention", func() {
 		an, err = owner.orgsettings.GetApproverNotRequester(ctx, &orgsettingsv1alpha1.GetApproverNotRequesterRequest{OrgId: org})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(an.GetOn()).To(BeTrue(), "an admin's Set turned the rule on")
+		fh, err := owner.orgsettings.GetForbidAgentFetchHosts(ctx, &orgsettingsv1alpha1.GetForbidAgentFetchHostsRequest{OrgId: org})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fh.GetOn()).To(BeTrue(), "an admin's Set turned the setting on")
 	})
 })
 

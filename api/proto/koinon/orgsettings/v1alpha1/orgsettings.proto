@@ -28,6 +28,12 @@ service OrgSettingsService {
   // SetApproverNotRequester turns the optional rule "the approver must not be the requester" on or
   // off (issue #1175, ADR 0005). Audited as org.approver_not_requester.set.
   rpc SetApproverNotRequester(SetApproverNotRequesterRequest) returns (SetApproverNotRequesterResponse);
+  rpc GetForbidAgentFetchHosts(GetForbidAgentFetchHostsRequest) returns (GetForbidAgentFetchHostsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // SetForbidAgentFetchHosts turns on or off the setting that forbids per-agent fetch hosts (issue
+  // #1894, ADR 0091 amendment 2026-12-14). Audited as org.forbid_agent_fetch_hosts.set.
+  rpc SetForbidAgentFetchHosts(SetForbidAgentFetchHostsRequest) returns (SetForbidAgentFetchHostsResponse);
   rpc GetRunLimits(GetRunLimitsRequest) returns (GetRunLimitsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -113,6 +119,27 @@ message SetApproverNotRequesterRequest {
 }
 
 message SetApproverNotRequesterResponse {
+  bool on = 1;
+}
+
+// The org setting that forbids per-agent fetch hosts (issue #1894, ADR 0091 amendment 2026-12-14). It
+// is off by default. When it is on, the leak guard ignores the fetch hosts that an agent's version
+// declares (AgentDefinition.fetch_hosts), and UpdateAgent and CreateAgent refuse to propose such
+// hosts. The org's fetch-trusted list still applies.
+message GetForbidAgentFetchHostsRequest {
+  string org_id = 1;
+}
+
+message GetForbidAgentFetchHostsResponse {
+  bool on = 1;
+}
+
+message SetForbidAgentFetchHostsRequest {
+  string org_id = 1;
+  bool on = 2;
+}
+
+message SetForbidAgentFetchHostsResponse {
   bool on = 1;
 }
 

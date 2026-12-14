@@ -213,8 +213,14 @@ type Agent struct {
 	// Empty when nothing waits. It is not a lifecycle state: `status` never changes for it. The
 	// reconciler writes the reason on the sandbox row and the API only reads it.
 	SandboxWaitCause string `protobuf:"bytes,32,opt,name=sandbox_wait_cause,json=sandboxWaitCause,proto3" json:"sandbox_wait_cause,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The fetch hosts the latest version declares (AgentDefinition.fetch_hosts); they have no effect
+	// until it is activated.
+	ProposedFetchHosts []string `protobuf:"bytes,33,rep,name=proposed_fetch_hosts,json=proposedFetchHosts,proto3" json:"proposed_fetch_hosts,omitempty"`
+	// The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent
+	// fetch hosts (OrgSettingsService.GetForbidAgentFetchHosts).
+	ApprovedFetchHosts []string `protobuf:"bytes,34,rep,name=approved_fetch_hosts,json=approvedFetchHosts,proto3" json:"approved_fetch_hosts,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Agent) Reset() {
@@ -470,6 +476,20 @@ func (x *Agent) GetSandboxWaitCause() string {
 		return x.SandboxWaitCause
 	}
 	return ""
+}
+
+func (x *Agent) GetProposedFetchHosts() []string {
+	if x != nil {
+		return x.ProposedFetchHosts
+	}
+	return nil
+}
+
+func (x *Agent) GetApprovedFetchHosts() []string {
+	if x != nil {
+		return x.ApprovedFetchHosts
+	}
+	return nil
 }
 
 // AgentReportsTo is whom an agent reports to: one agent of the same org or one org member.
@@ -3219,7 +3239,13 @@ type AgentDefinition struct {
 	// The complete list of triggers. They fire nothing until ActivateAgent activates the version.
 	Triggers []*v1alpha1.Trigger `protobuf:"bytes,6,rep,name=triggers,proto3" json:"triggers,omitempty"`
 	// The limits of one run; a zero or empty value takes the platform default.
-	RunLimits     *v1alpha1.RunLimits `protobuf:"bytes,7,opt,name=run_limits,json=runLimits,proto3" json:"run_limits,omitempty"`
+	RunLimits *v1alpha1.RunLimits `protobuf:"bytes,7,opt,name=run_limits,json=runLimits,proto3" json:"run_limits,omitempty"`
+	// The complete list of hosts that the agent may fetch, in a session that holds both legs, without
+	// the both-legs approval of the leak guard (ADR 0091 amendment 2026-12-14). Each entry is a host
+	// name or "*." and a host name, checked as the org's fetch-trusted list is; at most 32. The text
+	// match and the byte count still apply to them. They take effect when ActivateAgent activates the
+	// version. Refused with FailedPrecondition while the org forbids per-agent fetch hosts.
+	FetchHosts    []string `protobuf:"bytes,8,rep,name=fetch_hosts,json=fetchHosts,proto3" json:"fetch_hosts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3299,6 +3325,13 @@ func (x *AgentDefinition) GetTriggers() []*v1alpha1.Trigger {
 func (x *AgentDefinition) GetRunLimits() *v1alpha1.RunLimits {
 	if x != nil {
 		return x.RunLimits
+	}
+	return nil
+}
+
+func (x *AgentDefinition) GetFetchHosts() []string {
+	if x != nil {
+		return x.FetchHosts
 	}
 	return nil
 }
@@ -4388,7 +4421,7 @@ var File_koinon_agent_v1alpha1_agent_proto protoreflect.FileDescriptor
 
 const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\n" +
-	"!koinon/agent/v1alpha1/agent.proto\x12\x15koinon.agent.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dkoinon/run/v1alpha1/run.proto\x1a'koinon/template/v1alpha1/template.proto\"\xa1\f\n" +
+	"!koinon/agent/v1alpha1/agent.proto\x12\x15koinon.agent.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dkoinon/run/v1alpha1/run.proto\x1a'koinon/template/v1alpha1/template.proto\"\x85\r\n" +
 	"\x05Agent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12!\n" +
@@ -4428,7 +4461,9 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"reports_to\x18\x1e \x01(\v2%.koinon.agent.v1alpha1.AgentReportsToR\treportsTo\x12\x1d\n" +
 	"\n" +
 	"created_by\x18\x1f \x01(\tR\tcreatedBy\x12,\n" +
-	"\x12sandbox_wait_cause\x18  \x01(\tR\x10sandboxWaitCause\"u\n" +
+	"\x12sandbox_wait_cause\x18  \x01(\tR\x10sandboxWaitCause\x120\n" +
+	"\x14proposed_fetch_hosts\x18! \x03(\tR\x12proposedFetchHosts\x120\n" +
+	"\x14approved_fetch_hosts\x18\" \x03(\tR\x12approvedFetchHosts\"u\n" +
 	"\x0eAgentReportsTo\x12\x1b\n" +
 	"\bagent_id\x18\x01 \x01(\tH\x00R\aagentId\x12\x19\n" +
 	"\auser_id\x18\x02 \x01(\tH\x00R\x06userId\x12!\n" +
@@ -4612,7 +4647,7 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\n" +
 	"reports_to\x18\x04 \x01(\v2%.koinon.agent.v1alpha1.AgentReportsToR\treportsTo\"O\n" +
 	"\x19SetAgentPlacementResponse\x122\n" +
-	"\x05agent\x18\x01 \x01(\v2\x1c.koinon.agent.v1alpha1.AgentR\x05agent\"\xc4\x02\n" +
+	"\x05agent\x18\x01 \x01(\v2\x1c.koinon.agent.v1alpha1.AgentR\x05agent\"\xe5\x02\n" +
 	"\x0fAgentDefinition\x12!\n" +
 	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12\"\n" +
 	"\finstructions\x18\x02 \x01(\tR\finstructions\x12\x14\n" +
@@ -4621,7 +4656,9 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\x06grants\x18\x05 \x03(\v2\x1f.koinon.template.v1alpha1.GrantR\x06grants\x12=\n" +
 	"\btriggers\x18\x06 \x03(\v2!.koinon.template.v1alpha1.TriggerR\btriggers\x12B\n" +
 	"\n" +
-	"run_limits\x18\a \x01(\v2#.koinon.template.v1alpha1.RunLimitsR\trunLimits\"s\n" +
+	"run_limits\x18\a \x01(\v2#.koinon.template.v1alpha1.RunLimitsR\trunLimits\x12\x1f\n" +
+	"\vfetch_hosts\x18\b \x03(\tR\n" +
+	"fetchHosts\"s\n" +
 	"\x12CreateAgentRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12F\n" +
 	"\n" +

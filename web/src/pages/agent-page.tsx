@@ -100,6 +100,8 @@ export function AgentPage() {
   // change, ADR 0020) can have open tasks, so it gets "Apply to open tasks".
   const wasActive = a.activeVersion > 0
   const grants = draft || pendingVersion ? a.proposedGrants : a.approvedGrants
+  // The fetch hosts of ADR 0091 amendment 2026-12-14 (#1894): proposed while a version is reviewed, else in effect.
+  const fetchHosts = draft || pendingVersion ? a.proposedFetchHosts : a.approvedFetchHosts
   // The server's rule (UpdateAgent): an admin or owner edits any draft; a member edits only a draft
   // they created that was never activated. After activation the agent is an admin's to change.
   const ownDraft = draft && !wasActive && org.role >= OrgRole.MEMBER && a.createdBy !== '' && a.createdBy === who.data?.user?.id
@@ -115,7 +117,8 @@ export function AgentPage() {
   )
   const summary = (
     <section aria-label="Agent summary" className="bg-card grid gap-2 rounded-lg border p-4 text-sm">
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+      {/* One column below sm, so a long term such as the fetch hosts one wraps at 320px; term and value side by side from sm. */}
+      <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 sm:grid-cols-[max-content_minmax(0,1fr)]">
         <dt className="text-muted-foreground">Template</dt>
         <dd>{a.templateSlug || 'none'}</dd>
         <dt className="text-muted-foreground">Harness</dt>
@@ -131,6 +134,15 @@ export function AgentPage() {
         <dd>
           {a.latestVersion}
           {a.activeVersion > 0 && a.activeVersion !== a.latestVersion && ` (active: ${a.activeVersion})`}
+        </dd>
+        <dt className="text-muted-foreground">Fetch hosts without the both-legs approval</dt>
+        <dd className="break-words">
+          {fetchHosts.length === 0 ? 'None' : fetchHosts.join(', ')}
+          {fetchHosts.length > 0 && (
+            <span className="text-muted-foreground block text-xs">
+              {reviewing ? 'Proposed: they take effect when this version is activated. ' : ''}The text match and the byte count still apply to them.
+            </span>
+          )}
         </dd>
         {a.runLimits && (
           <>

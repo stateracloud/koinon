@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/stateracloud/koinon/internal/harness"
+	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/project"
 )
 
@@ -129,6 +130,11 @@ type Spec struct {
 	// value is optional: an unset one takes the platform default, and the platform bounds clamp
 	// all of them.
 	Resources Resources `json:"resources,omitzero"`
+	// FetchHosts are the hosts the template proposes that its agents may fetch in a session that
+	// holds both legs without the both-legs approval (ADR 0091 amendment 2026-12-14): exact hosts
+	// and "*." entries, checked as the org's fetch-trusted list is. Optional. Like grants, they are
+	// a proposal: they take effect when an admin or owner activates the agent's version.
+	FetchHosts []string `json:"fetchHosts,omitempty"`
 }
 
 // Resources are Kubernetes resource quantities for the agent container of a sandbox (ADR 0083).
@@ -475,6 +481,11 @@ func (t *Template) check() error {
 	if err := ValidateTriggers(t.Spec.Triggers); err != nil {
 		return fmt.Errorf("spec.%w", err)
 	}
+	hosts, err := orgsettings.NormalizeAgentFetchHosts(t.Spec.FetchHosts)
+	if err != nil {
+		return fmt.Errorf("spec.fetchHosts: %w", err)
+	}
+	t.Spec.FetchHosts = hosts
 	for i, tr := range t.Spec.Triggers {
 		// A person and a channel both belong to one org. From v0.2 a template reaches the org's
 		// channel through the default, so templates never take a channel, now or later.
