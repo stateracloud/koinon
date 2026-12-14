@@ -61,6 +61,21 @@ const (
 
 	// SessionID groups a run's turns in Langfuse and others (decision 2).
 	SessionID = "session.id"
+
+	// The request attributes of an inference span (docs/gen-ai/client-inference.md at the pinned commit), which
+	// the model path of koinon-gateway sets (issue #1838).
+	GenAIRequestStream    = "gen_ai.request.stream"
+	GenAIRequestMaxTokens = "gen_ai.request.max_tokens"
+	GenAIResponseID       = "gen_ai.response.id"
+
+	// MCPMethodName is the method of an MCP span (docs/gen-ai/mcp.md at the pinned commit), and
+	// MCPMethodToolsCall its value for a tool call.
+	MCPMethodName      = "mcp.method.name"
+	MCPMethodToolsCall = "tools/call"
+
+	// Stable attributes of the general conventions that the GenAI and MCP spans use.
+	ErrorType              = "error.type"
+	HTTPResponseStatusCode = "http.response.status_code"
 )
 
 // Operation names (gen_ai.operation.name) and the span-name prefixes built from them.

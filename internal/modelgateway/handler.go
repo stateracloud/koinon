@@ -28,6 +28,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/money"
+	"github.com/stateracloud/koinon/internal/tracing/semconv"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -261,7 +262,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	ctx, stop := context.WithTimeoutCause(r.Context(), g.o.MaxStream, errMaxStream)
 	defer stop()
 	if g.o.Tracer != nil {
-		ctx, c.span = g.o.Tracer.Start(ctx, "model.call", trace.WithSpanKind(trace.SpanKindClient))
+		// An inference span of the GenAI conventions (issue #1838). It names the agent, the run and the request
+		// by their IDs, never the org slug or the provider entry's name.
+		ctx, c.span = g.o.Tracer.Start(ctx, semconv.SpanName(semconv.OperationChat, rt.m.Name),
+			trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(c.spanStart(rt)...))
 		defer c.span.End()
 	}
 	base, _ := url.Parse(rt.p.BaseURL)
@@ -539,9 +543,7 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 		c.g.o.Metrics.request(result)
 		c.charge() // before the record leaves, so the agent's next call already sees the spend
 		if c.span != nil {
-			c.span.SetAttributes(attribute.String("gen_ai.request.model", c.rec.Model),
-				attribute.String("koinon.format", string(c.rec.Format)), attribute.Bool("koinon.stream", c.rec.Stream),
-				attribute.Int64("http.response.status_code", c.rec.Status), attribute.String("koinon.result", result))
+			c.span.SetAttributes(c.spanEnd(result)...)
 			if result != resOK {
 				c.span.SetStatus(codes.Error, result)
 			}
@@ -550,6 +552,60 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 			c.g.o.Sink(c.rec)
 		}
 	})
+}
+
+// spanProvider is gen_ai.provider.name of a provider entry: its type when the conventions know it, else "other".
+// The type is never the entry's name.
+func spanProvider(t string) string {
+	switch t {
+	case modelformat.ProviderAnthropic, modelformat.ProviderOpenAI, modelformat.ProviderOpenRouter:
+		return t
+	}
+	return "other"
+}
+
+// spanStart is the attributes of the span that are known when the call starts.
+func (c *call) spanStart(rt route) []attribute.KeyValue {
+	kv := []attribute.KeyValue{
+		attribute.String(semconv.GenAIOperationName, semconv.OperationChat),
+		attribute.String(semconv.GenAIProviderName, spanProvider(rt.p.Type)),
+		attribute.String(semconv.GenAIRequestModel, rt.m.Name),
+		attribute.Bool(semconv.GenAIRequestStream, c.rec.Stream),
+		attribute.String(semconv.GenAIAgentID, c.rec.Agent.Name),
+		attribute.String(semconv.KoinonRequest, c.rec.RequestID),
+		attribute.String("koinon.format", string(c.rec.Format)),
+	}
+	if c.rec.MaxTokens > 0 {
+		kv = append(kv, attribute.Int64(semconv.GenAIRequestMaxTokens, c.rec.MaxTokens))
+	}
+	if c.rec.Run != "" {
+		kv = append(kv, attribute.String(semconv.KoinonRun, c.rec.Run))
+	}
+	return kv
+}
+
+// spanEnd is the attributes of the span that the end of the call gives: the status, the usage that the gateway
+// read, and error.type, the result, on a failure.
+func (c *call) spanEnd(result string) []attribute.KeyValue {
+	var kv []attribute.KeyValue
+	if c.rec.Status > 0 {
+		kv = append(kv, attribute.Int64(semconv.HTTPResponseStatusCode, c.rec.Status))
+	}
+	if c.rec.ResponseID != "" {
+		kv = append(kv, attribute.String(semconv.GenAIResponseID, c.rec.ResponseID))
+	}
+	if c.rec.InputKnown {
+		kv = append(kv, attribute.Int64(semconv.GenAIUsageInputTokens, c.rec.InputTokens),
+			attribute.Int64(semconv.GenAIUsageCacheReadTokens, c.rec.CacheReadTokens),
+			attribute.Int64(semconv.GenAIUsageCacheWriteTokens, c.rec.CacheWriteTokens))
+	}
+	if c.rec.OutputKnown {
+		kv = append(kv, attribute.Int64(semconv.GenAIUsageOutputTokens, c.rec.OutputTokens))
+	}
+	if result != resOK {
+		kv = append(kv, attribute.String(semconv.ErrorType, result))
+	}
+	return kv
 }
 
 // response runs on the upstream's answer, before its headers go to the client.

@@ -97,6 +97,24 @@ var _ = Describe("koinon-gateway's startup", func() {
 		Expect(checkWithJWT(NewRootCommand(), []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--shutdown-delay", "-1s"}, nil)).NotTo(Succeed())
 	})
 
+	// issue #1838: trace export is off unless the operator names an OTLP/HTTP endpoint; the ratio is a fraction.
+	It("takes a trace endpoint and a sample ratio, and refuses a bad one", func() {
+		base := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID}
+		Expect(checkWithJWT(NewRootCommand(), append(base, "--trace-endpoint", "http://otel-collector.otel-system.svc:4318"), nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), append(base, "--trace-endpoint", "https://collector.example:4318", "--trace-sample-ratio", "1"), nil)).To(Succeed())
+		for _, bad := range [][]string{
+			{"--trace-endpoint", "otel-collector:4318"},
+			{"--trace-endpoint", "grpc://otel-collector:4317"},
+			{"--trace-endpoint", "http://"},
+			{"--trace-endpoint", "http://u:p@otel-collector:4318"},
+			{"--trace-endpoint", "http://otel-collector:4318?token=x"},
+			{"--trace-endpoint", "http://otel-collector:4318", "--trace-sample-ratio", "0"},
+			{"--trace-endpoint", "http://otel-collector:4318", "--trace-sample-ratio", "1.5"},
+		} {
+			Expect(checkWithJWT(NewRootCommand(), append(base, bad...), nil)).NotTo(Succeed(), "%v", bad)
+		}
+	})
+
 	It("refuses a drain shorter than twice the MCP call timeout, and accepts it on a model-only pod", func() {
 		base := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID}
 		err := checkWithJWT(NewRootCommand(), append(base, "--drain-timeout", "3m"), nil)

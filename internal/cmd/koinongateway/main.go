@@ -33,7 +33,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/cli"
@@ -146,6 +146,13 @@ type config struct {
 	maxStream time.Duration
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
+
+	// traceEndpoint is the base URL of the platform's OTLP/HTTP receiver for the gateway's spans (issue #1838).
+	// Empty: no trace export, and no span is made. traceSampleRatio is the share of calls traced.
+	traceEndpoint    string
+	traceSampleRatio float64
+	// traceExporter replaces the OTLP/HTTP exporter (tests only).
+	traceExporter sdktrace.SpanExporter
 }
 
 func (c *config) flags(fs *pflag.FlagSet) {
@@ -204,6 +211,11 @@ func (c *config) flags(fs *pflag.FlagSet) {
 		"the longest time the gateway takes to write one MCP reply to the agent, from its first byte; at the bound it closes the connection and the call's slot frees")
 	fs.DurationVar(&c.drain, "drain-timeout", defaultDrain,
 		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice), with the model path at least --max-stream")
+	fs.StringVar(&c.traceEndpoint, "trace-endpoint", "",
+		"base URL of the platform's OTLP/HTTP receiver (for example http://otel-collector.otel-system.svc:4318); the gateway sends its spans to <URL>/v1/traces. "+
+			"Spans carry the IDs of the agent, the run and the request, never an org slug, a target or provider entry name, a body or a key. Empty: no trace export")
+	fs.Float64Var(&c.traceSampleRatio, "trace-sample-ratio", defaultTraceSampleRatio,
+		"the share of model calls and MCP tool calls that the gateway traces when --trace-endpoint is set, above 0 and at most 1")
 	fs.DurationVar(&c.maxStream, "max-stream", modelgateway.MaxStream,
 		"the longest a model call may take, from its arrival to the end of its answer; at the bound the gateway ends it with an error in the API's shape")
 }
@@ -256,6 +268,9 @@ func (c *config) validate() error {
 		return errors.New("--egress-probe-key-hash-file needs --egress-addr: the probe tests the upstream leg of the egress routes")
 	}
 	if err := c.validateSignIn(); err != nil {
+		return err
+	}
+	if err := c.validateTraces(); err != nil {
 		return err
 	}
 	if c.shutdownDelay < 0 {
@@ -406,9 +421,24 @@ func run(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
+	// The spans of the MCP and model paths, when the operator turns the export on (issue #1838). The scrub of
+	// each path masks every credential the gateway opened in each span.
+	tracer, shutdownTraces, err := newTracer(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		// The spans still queued go out after the drain; a collector that does not answer delays the exit by
+		// the export timeout at most.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), traceExportTimeout)
+		defer cancel()
+		if err := shutdownTraces(sctx); err != nil {
+			log.Warn("trace export at shutdown failed", "error_kind", "export")
+		}
+	}()
 	gopts := mcpgateway.Options{
 		Metrics: mcpgateway.NewMetrics(reg),
-		Tracer:  otel.Tracer("koinon-gateway"),
+		Tracer:  tracer,
 		Audit:   logAudit{log: log},
 		Logger:  log,
 		Scrub:   credScrub,
@@ -518,7 +548,7 @@ func run(ctx context.Context, cfg config) error {
 			URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) }, Logger: log,
 		})
 		mopts := modelgateway.Options{
-			Sink: exp.Record, Metrics: modelgateway.NewMetrics(reg), Tracer: credScrub.Tracer(otel.Tracer("koinon-gateway")),
+			Sink: exp.Record, Metrics: modelgateway.NewMetrics(reg), Tracer: credScrub.Tracer(tracer),
 			Logger: log,
 			// Each provider key the model path reads goes into the scrub of every log line and span (#1221).
 			Scrub: credScrub.Record,

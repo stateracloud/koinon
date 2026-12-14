@@ -343,6 +343,39 @@ which adds the actor JWT. A pod that skips that hop, a sandbox pod included, get
     - {port: {{ int $aj.idpPort }}, protocol: TCP}
 {{- end }}
 
+{{/*
+The trace flags of a koinon-gateway pod (issue #1838): off unless gateway.traces.enabled, and then to the platform
+collector only. The render fails when the export is on with no endpoint.
+*/}}
+{{- define "koinon.gatewayTraceArgs" -}}
+{{- $t := .Values.gateway.traces }}
+{{- if $t.enabled }}
+{{- if not $t.endpoint }}{{- fail "gateway.traces.enabled needs gateway.traces.endpoint: the base URL of the platform collector's OTLP/HTTP receiver" }}{{- end }}
+- {{ printf "--trace-endpoint=%s" $t.endpoint | quote }}
+- {{ printf "--trace-sample-ratio=%v" $t.sampleRatio | quote }}
+{{- end }}
+{{- end }}
+
+{{/* The egress rule of a koinon-gateway pod to the platform collector, when the trace export is on (issue #1838). */}}
+{{- define "koinon.gatewayTraceEgress" -}}
+{{- $t := .Values.gateway.traces }}
+{{- if $t.enabled }}
+{{- $sel := $t.collector.podSelector | default dict }}
+{{- if not (or $sel.matchLabels $sel.matchExpressions) }}
+{{- fail "gateway.traces.collector.podSelector needs matchLabels or matchExpressions: an empty selector would let the gateways reach every pod of the namespace" }}
+{{- end -}}
+# The platform collector for the gateway's spans (issue #1838): its OTLP/HTTP port only.
+- to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ $t.collector.namespace | quote }}
+      podSelector:
+        {{- toYaml $sel | nindent 8 }}
+  ports:
+    - {port: {{ int $t.collector.port }}, protocol: TCP}
+{{- end }}
+{{- end }}
+
 {{/* The model gateway's Service, fully qualified like koinon.mcpGatewayHost. */}}
 {{- define "koinon.modelGatewayHost" -}}
 {{- printf "%s.%s.svc.%s" (include "koinon.componentName" (list . "model-gateway")) .Release.Namespace (.Values.clusterDomain | default "cluster.local") -}}

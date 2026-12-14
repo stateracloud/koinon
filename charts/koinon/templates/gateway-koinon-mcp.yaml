@@ -163,6 +163,10 @@ spec:
             # reconciler publishes none) and deny-all.
             - --restore-hold
             {{- end }}
+            {{- with include "koinon.gatewayTraceArgs" . | trim }}
+            # The opt-in trace export to the platform collector (issue #1838).
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with include "koinon.substrateActorJWTArgs" . | trim }}
             # Substrate (ADR 0120, amendments of issues #1386 and #1489): atenet-egress adds the actor JWT that ateapi
             # mints, with one audience for each listener (MCP and egress). The gateway trusts one issuer, from these

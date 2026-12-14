@@ -11,7 +11,8 @@ relates: ["0119", "0120"]
 - Status: Accepted (procoduck, 2026-12-09; issue #1334; the maintainer decided on 2026-12-01 to remove the
   previous gateway driver in v0.1); amendment of 2026-12-14 accepted (procoduck, 2026-12-14, #1837, below: two
   koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client); amendment of
-  2026-12-14 proposed (#1918, below: a per-agent tool surface, `full` or `progressive`)
+  2026-12-14 proposed (#1918, below: a per-agent tool surface, `full` or `progressive`); amendment of 2026-12-14 for
+  #1838 accepted (the maintainer's decision on #1838, 2026-12-14, below: an opt-in trace export of koinon-gateway)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
@@ -293,7 +294,9 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
    - **ADR 0023, the route of run traces (amendment of 2026-10-28), and ADR 0074 decision 1, model-call spans.**
      agentd emits the run's spans. koinon-gateway exports no spans: the trace router in koinon-api makes the
      model-call spans from the ledger (ADR 0074, amendment of 2026-10-30, item 3). The gateway never exports to a
-     third party. The spike on the old driver's tracing policy (ADR 0074 decision 11, the delivery plan) is
+     third party. _(Changed by the [amendment of 2026-12-14 for #1838](#amendment-2026-12-14-issue-1838-an-opt-in-trace-export-of-koinon-gateway):
+     an operator can turn on a trace export of the gateway to the platform's own collector. It is off by default,
+     and the route of run traces does not change.)_ The spike on the old driver's tracing policy (ADR 0074 decision 11, the delivery plan) is
      retired, and the gateway of the ADR 0074 diagram is koinon-gateway.
    - **ADR 0024, the v0.1 row of the roadmap.** v0.1 uses koinon-gateway for models and for the GitHub MCP tool.
    - **ADR 0025, the fake model server in the e2e.** The fake model server (`test/fakemodel`) is a provider
@@ -833,6 +836,51 @@ amendment; a later decision can add it from the numbers of an evaluation.
   context.
 
 The links are in the pull request of #1918.
+
+## Amendment (2026-12-14, issue #1838): an opt-in trace export of koinon-gateway
+
+- Status: Accepted (the maintainer's decision on #1838, 2026-12-14). It changes the record of ADR 0023 and ADR 0074
+  decision 1 in decision 7 above ("koinon-gateway exports no spans").
+
+**Problem.** koinon-gateway made spans (`model.call`, `mcp.tools/call`) on the global OpenTelemetry provider, but the
+binary set no provider and linked no exporter, so each span was a no-op. An operator had no gateway trace to find a
+slow or failed model call or MCP tool call. The model-call spans of the trace router give only an approximate time,
+and MCP calls are not in them (ADR 0074, option C).
+
+**Decision.**
+
+1. **Off by default.** The gateway exports spans only when an operator sets `--trace-endpoint` (the chart's
+   `gateway.traces.enabled` and `gateway.traces.endpoint`). Without it, the gateway makes no span at all.
+2. **The platform's endpoint only.** The endpoint is the base URL of the OTLP/HTTP receiver of the platform's own
+   collector; the gateway sends to `<endpoint>/v1/traces`. Only the operator's flag names it, never a setting of an
+   org, and the gateway never exports to an org's destination. The gateway sends no header of its own. The chart
+   adds a NetworkPolicy route of both gateways to the collector pods (`gateway.traces.collector`).
+3. **Sampled.** The gateway traces a share of the calls, `--trace-sample-ratio` (default 0.1). It reads no trace
+   context from a caller, so each call is the root of its own trace. Export never blocks a call: the batch
+   processor drops a span when its queue (2048 spans) is full.
+4. **The conventions.** The span of a model call is an inference span of the OpenTelemetry GenAI conventions
+   (`chat {model}`, kind client, `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, the
+   usage tokens, `http.response.status_code`, and `error.type` on a failure). The span of an MCP tool call is a
+   server span of the MCP conventions (`tools/call {tool}`, `mcp.method.name`, `gen_ai.operation.name`
+   `execute_tool`, `gen_ai.tool.name`, and `error.type` on a failure). The names follow the commit of the
+   conventions that `internal/tracing/semconv` pins.
+5. **IDs, never names.** A span names the agent (`gen_ai.agent.id`), the run (`koinon.run`, for an actor token
+   bound to a run) and the request (`koinon.request`) by their IDs. It never carries the org slug, the MCP target
+   name or the provider entry name. It keeps the model name and the tool name, as the conventions ask; the tool is
+   the target's own name of it, without the target prefix, and only after the grant check. `gen_ai.provider.name`
+   is the type of the provider entry (`anthropic`, `openai`, `openrouter`, or `other`). A span carries no body,
+   no prompt, no argument and no result.
+6. **The credential scrub.** Each span of both paths passes the credential scrub of the gateway (`CredentialScrub`),
+   which masks every credential the gateway opened, scoped to the org of the call.
+
+**What does not change.** The trace router still makes the model-call spans of a run from the ledger, and the org's
+destinations get only those (ADR 0074). Passing a `traceparent` from the agent through the gateway is not in this
+amendment.
+
+**Prior art.** The OpenTelemetry Collector and the SDKs send OTLP/HTTP to `<endpoint>/v1/traces` and sample by
+trace ID ratio (`TraceIdRatioBased`, the SDK specification). The GenAI inference and MCP span conventions define the
+span names, kinds and attributes above. Envoy and agentgateway export their own spans to an operator's collector,
+off until configured, with a sampling rate. The links are in the pull request of #1838.
 
 ## Prior art
 

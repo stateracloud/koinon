@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/tracing/semconv"
 )
 
 var (
@@ -30,6 +31,10 @@ type agentKey struct{}
 // reqKey carries the snapshot that authenticated a request, so the grants of one request come from
 // the same configuration as its key.
 type reqKey struct{}
+
+// runKey holds the run of an actor token: the run that Koinon's record binds the actor to ("" for none, and for
+// a gateway key). Only the span names it (issue #1838).
+type runKey struct{}
 
 func (g *Gateway) snapOf(ctx context.Context) *snapshot {
 	if s, ok := ctx.Value(reqKey{}).(*snapshot); ok && s != nil {
@@ -95,13 +100,14 @@ func (g *Gateway) Handler() http.Handler {
 		var agent gateway.AgentRef
 		if g.o.Actors != nil && !gateway.IsGatewayKey(token) {
 			// A Substrate guest: atenet-egress put the actor JWT here (issue #1489). No fallback to a key.
-			a, refusal := gateway.IdentifyActor(g.o.Actors, token)
+			a, run, refusal := gateway.IdentifyActorRun(g.o.Actors, token)
 			if refusal != nil {
 				g.o.Logger.Info("refused an MCP request: actor token", "reason", refusal.Reason, "status", refusal.Status)
 				refuseActor(w, refusal)
 				return
 			}
 			agent = a
+			r = r.WithContext(context.WithValue(r.Context(), runKey{}, run))
 		} else {
 			key, ok := snap.authenticate(token)
 			if !ok {
@@ -347,9 +353,21 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	ctx = scrubCtx(ctx, agent)
 	var span trace.Span
 	if g.o.Tracer != nil {
-		ctx, span = g.o.Tracer.Start(ctx, "mcp.tools/call")
+		// A server span of the MCP conventions (issue #1838). Its name gets the tool once the grant check passed. It
+		// names the agent and the run by their IDs, never the org slug or the target's name.
+		kv := []attribute.KeyValue{
+			attribute.String(semconv.MCPMethodName, semconv.MCPMethodToolsCall),
+			attribute.String(semconv.GenAIOperationName, semconv.OperationExecuteTool),
+			attribute.String(semconv.GenAIAgentID, agent.Name),
+		}
+		if run, _ := ctx.Value(runKey{}).(string); run != "" {
+			kv = append(kv, attribute.String(semconv.KoinonRun, run))
+		}
+		ctx, span = g.o.Tracer.Start(ctx, semconv.MCPMethodToolsCall, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(kv...))
 		defer span.End()
 	}
+	// granted: the agent may call the tool, so its name is the target's and not only the caller's text.
+	var granted bool
 	finish := func(o Outcome) {
 		row.Outcome, row.Duration = o, time.Since(start)
 		// A guard reason may quote the text it refused, and the tool name of an "all" grant is the
@@ -360,9 +378,15 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		row.Tool = g.o.Scrub.TextFor(agent.Org, row.Tool)
 		row.Verdict = g.o.Scrub.TextFor(agent.Org, row.Verdict)
 		if span != nil {
-			span.SetAttributes(attribute.String("mcp.target", row.Target), attribute.String("mcp.tool", row.Tool),
-				attribute.String("mcp.outcome", string(o)), attribute.String("mcp.credential", row.CredKind))
+			// The tool is the target's own name of it, without the target prefix, and only once granted: a caller's
+			// text is never recorded.
+			if granted {
+				span.SetName(semconv.SpanName(semconv.MCPMethodToolsCall, row.Tool))
+				span.SetAttributes(attribute.String(semconv.GenAIToolName, row.Tool))
+			}
+			span.SetAttributes(attribute.String(semconv.KoinonOutcome, string(o)), attribute.String("koinon.credential_kind", row.CredKind))
 			if o != OutcomeOK {
+				span.SetAttributes(attribute.String(semconv.ErrorType, string(o)))
 				span.SetStatus(codes.Error, string(o))
 			}
 		}
@@ -384,7 +408,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	tools, all, allowed := s.allowedTools(agent, target)
 	if s.needsGuard(agent, target, tool) {
 		// Granted, but the target serves nothing without a guard: say so, not "not granted".
-		row.Target, row.Tool = target, tool
+		row.Target, row.Tool, granted = target, tool, true
 		row.Verdict = gateway.GuardUnconfiguredReason
 		finish(OutcomeRefusedGuard)
 		return refusedResult(gateway.GuardUnconfiguredReason)
@@ -393,7 +417,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		finish(OutcomeRefusedGrant)
 		return refusedResult("refused: the tool is not granted to this agent")
 	}
-	row.Target, row.Tool = target, tool
+	row.Target, row.Tool, granted = target, tool, true
 	t := s.targets[target]
 	// A replica that has not checked this target's list lately checks it now: the list may have been
 	// served by another replica, and a changed tool must not pass because this one never saw it.
