@@ -275,8 +275,8 @@ the reduced run only.
 All sessions of the load test call one target as one agent, so they share one upstream MCP session. Before
 #1858, a connection inspected at most 64 inbound replies at the same time. At 256 sessions more replies came at
 the same time, so the gateway ended the upstream session, and all calls on it failed ("the MCP server did not
-answer"). Now a reply to a call of the gateway is always inspected. The call caps (#1359) bound the number of these
-replies. A reply that answers no call of the gateway and a request from the target keep the bound of 64.
+answer"). Now a reply to a `tools/call` of the gateway is always inspected. The call caps (#1359) bound the number
+of these replies. Every other reply and a request from the target keep the bound of 64.
 
 A reduced run measured the `tools/call` spec of `koinon-gateway` only: 15 s per level, no direct run, no new
 baseline. Machine: cloud VM, Linux 6.18, 4 vCPU (Intel Xeon 2.30 GHz), 15.7 GiB, Go 1.27.5, Docker 29.9.3.

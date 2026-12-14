@@ -138,3 +138,36 @@ func TestUnmatchedRepliesKeepTheWorkerBound(t *testing.T) {
 		t.Fatal("the connection did not end")
 	}
 }
+
+// A reply to a request of the gateway that has no cap (tools/list, prompts/list, prompts/get, ping)
+// keeps a place in the worker bound: only the call caps bound the replies that pass it (#1858).
+func TestUncappedRepliesKeepTheWorkerBound(t *testing.T) {
+	feed := make(chan jsonrpc.Message)
+	guard := heldReplies{release: make(chan struct{})}
+	tr := &guardTransport{inner: feedTransport{msgs: feed}, guard: guard, target: "t", timeout: 30 * time.Second}
+	conn, err := tr.Connect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	defer close(guard.release)
+	ctx := context.Background()
+	for i := range maxInboundWorkers + 1 {
+		id, _ := jsonrpc.MakeID(float64(i + 1))
+		if err := conn.Write(ctx, &jsonrpc.Request{ID: id, Method: "tools/list"}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case feed <- &jsonrpc.Response{ID: id, Result: json.RawMessage(`{"tools":[]}`)}:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the gateway stopped reading the target")
+		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !tr.dead() {
+		if time.Now().After(deadline) {
+			t.Fatal("a tools/list reply over the bound did not end the connection")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

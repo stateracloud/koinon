@@ -318,7 +318,7 @@ func (c *guardConn) pump() {
 			return
 		}
 		// The guard may block (an ask held for a person), so the reader never runs it. A notification
-		// goes to one queue, which keeps its order. A response to a call of the gateway always gets a
+		// goes to one queue, which keeps its order. A response to a tools/call of the gateway always gets a
 		// goroutine: there is at most one per call in flight, and the call caps bound those (#1858).
 		// Any other response or a server request gets a goroutine from a bounded set; when the set is
 		// full the message fails closed.
@@ -327,7 +327,8 @@ func (c *guardConn) pump() {
 			continue
 		}
 		notesBefore := c.notesIn
-		if p, ok := c.claim(msg); ok {
+		p := c.claim(msg)
+		if p.method == "tools/call" {
 			c.wg.Add(1)
 			go func() {
 				defer c.wg.Done()
@@ -340,7 +341,7 @@ func (c *guardConn) pump() {
 			c.wg.Add(1)
 			go func() {
 				defer func() { <-c.workers; c.wg.Done() }()
-				c.handle(msg, notesBefore, pendingCall{})
+				c.handle(msg, notesBefore, p)
 			}()
 		default:
 			if err := c.overloaded(msg); err != nil {
@@ -415,21 +416,19 @@ func (c *guardConn) noteDone() {
 	c.nmu.Unlock()
 }
 
-// claim takes the pending record of a response to a call of the gateway, once: a second response
-// with the same ID answers no call.
-func (c *guardConn) claim(msg jsonrpc.Message) (pendingCall, bool) {
+// claim takes the pending record of a response to a request of the gateway, once: a second response
+// with the same ID answers no request. It returns the zero record for any other message.
+func (c *guardConn) claim(msg jsonrpc.Message) pendingCall {
 	m, ok := msg.(*jsonrpc.Response)
 	if !ok {
-		return pendingCall{}, false
+		return pendingCall{}
 	}
 	k := idKey(m.ID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p, ok := c.pending[k]
-	if ok {
-		delete(c.pending, k)
-	}
-	return p, ok
+	p := c.pending[k]
+	delete(c.pending, k)
+	return p
 }
 
 // contextFor returns the context a message is judged under: the call's own context for a response
