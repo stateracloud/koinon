@@ -935,16 +935,20 @@ it records a decision that was made, not a request for one.
 3. Any other request with no run gets no passport. A call to a target that wants one is refused with a fixed reason,
    and nothing goes upstream.
 
-### D6. An install that cannot sign passports
+### D6. The issuer of an install
 
-1. koinon-gateway signs a passport only with an issuer (`--passport-issuer`, from `publicUrl`, an ingress or an
-   httpRoute) and a gateway key. The chart refuses to render the MCP path without both, so such an install fails
-   when it is rendered, not at the first call.
-2. Koinon's own tool servers never fall back to the agent header alone. A target that wants a passport and gets
-   none refuses the call (`passport_unavailable`).
+1. The chart gives koinon-gateway and koinon-api the passport issuer: the origin of `publicUrl` (or of the ingress or
+   httpRoute host) when one is set, else the in-cluster URL of koinon-api (`http://<api service>.<namespace>.svc:<port>`).
+   So every install can sign passports. The chart refuses the MCP path only without a gateway key.
+2. Koinon's own tool servers verify a passport against the key table in Postgres (P3.6), so for them the issuer is
+   only a string. They always require a passport and never fall back to the agent header alone. A target that wants a
+   passport and gets none refuses the call (`passport_unavailable`).
+3. An org's server outside the cluster fetches the JWK set from the issuer. In an install with no public URL it cannot
+   reach it. The admin docs say so: such an install sets `publicUrl`, or the admin leaves the passport off for that
+   server.
 
-**Why.** One rule for every install: a passport is either sent or the call stops. A fallback would make the
-unsigned header enough again.
+**Why.** No install breaks, and no value file changes. A required public URL would also change the session cookie
+and the install binding (ADR 0110) of local and test installs.
 
 ### What the delivery does
 
