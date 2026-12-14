@@ -227,7 +227,7 @@ WITH agent AS (
 INSERT INTO agent_versions (org_id, agent_id, version, config, created_by)
 SELECT agent.org_id, agent.id, agent.latest_version, $1, $2
 FROM agent
-RETURNING org_id, id, agent_id, version, config, created_by, created_at
+RETURNING org_id, id, agent_id, version, config, created_by, created_at, fetch_hosts
 `
 
 type CreateAgentVersionParams struct {
@@ -254,6 +254,7 @@ func (q *Queries) CreateAgentVersion(ctx context.Context, arg CreateAgentVersion
 		&i.Config,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.FetchHosts,
 	)
 	return i, err
 }
@@ -412,7 +413,7 @@ func (q *Queries) GetAgentForUpdate(ctx context.Context, arg GetAgentForUpdatePa
 }
 
 const getAgentVersion = `-- name: GetAgentVersion :one
-SELECT org_id, id, agent_id, version, config, created_by, created_at FROM agent_versions
+SELECT org_id, id, agent_id, version, config, created_by, created_at, fetch_hosts FROM agent_versions
 WHERE org_id = $1 AND id = $2
 `
 
@@ -432,8 +433,28 @@ func (q *Queries) GetAgentVersion(ctx context.Context, arg GetAgentVersionParams
 		&i.Config,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.FetchHosts,
 	)
 	return i, err
+}
+
+const getAgentVersionFetchHosts = `-- name: GetAgentVersionFetchHosts :one
+SELECT fetch_hosts FROM agent_versions
+WHERE org_id = $1 AND id = $2
+`
+
+type GetAgentVersionFetchHostsParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+// The fetch hosts one version declares (#1894): the leak guard reads them for the agent's active
+// version. It selects only the columns the gateway's role may read (migrations.go, gatewayGrants).
+func (q *Queries) GetAgentVersionFetchHosts(ctx context.Context, arg GetAgentVersionFetchHostsParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getAgentVersionFetchHosts, arg.OrgID, arg.ID)
+	var fetch_hosts []byte
+	err := row.Scan(&fetch_hosts)
+	return fetch_hosts, err
 }
 
 const hasOrgMembership = `-- name: HasOrgMembership :one
@@ -755,7 +776,7 @@ func (q *Queries) ListAgentSummaries(ctx context.Context, arg ListAgentSummaries
 }
 
 const listAgentVersions = `-- name: ListAgentVersions :many
-SELECT org_id, id, agent_id, version, config, created_by, created_at FROM agent_versions
+SELECT org_id, id, agent_id, version, config, created_by, created_at, fetch_hosts FROM agent_versions
 WHERE org_id = $1 AND agent_id = $2
 ORDER BY version
 `
@@ -782,6 +803,7 @@ func (q *Queries) ListAgentVersions(ctx context.Context, arg ListAgentVersionsPa
 			&i.Config,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.FetchHosts,
 		); err != nil {
 			return nil, err
 		}

@@ -6,7 +6,7 @@ import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgentSchema, AgentService, AgentStatus, type ActivateAgentRequest, type ResumeAgentRequest } from '@/gen/koinon/agent/v1alpha1/agent_pb'
+import { AgentSchema, AgentService, AgentStatus, type ActivateAgentRequest, type ResumeAgentRequest, type UpdateAgentRequest } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { ApprovalScopeSchema, ApprovalService, ScopeKind, type RevokeApprovalScopeRequest } from '@/gen/koinon/approval/v1alpha1/approval_pb'
 import { AuthService, OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { BudgetService, type SetAgentContinuationLimitsRequest, type SetAgentRunLimitsRequest } from '@/gen/koinon/budget/v1alpha1/budget_pb'
@@ -15,7 +15,7 @@ import { CostSchema, RunSchema, RunService, RunState } from '@/gen/koinon/run/v1
 import { ActorKind, TaskEventSchema, TaskSchema, TaskService, TaskState, type AppendMessageRequest } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; waitCause?: string; waitClears?: boolean; waitAppears?: boolean; tab?: string; tasks?: { id: string; title: string; agentId: string; state: TaskState; usd?: string }[]; instructions?: string; runs?: { id: string; taskId: string; state: RunState }[] } = {}) {
+function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; waitCause?: string; waitClears?: boolean; waitAppears?: boolean; tab?: string; tasks?: { id: string; title: string; agentId: string; state: TaskState; usd?: string }[]; instructions?: string; proposedFetchHosts?: string[]; approvedFetchHosts?: string[]; runs?: { id: string; taskId: string; state: RunState }[] } = {}) {
   const appends: AppendMessageRequest[] = []
   const resumes: ResumeAgentRequest[] = []
   const archives: { agentId: string }[] = []
@@ -35,6 +35,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       ]
     : []
   const activates: ActivateAgentRequest[] = []
+  const updates: UpdateAgentRequest[] = []
   const runLimitSets: SetAgentRunLimitsRequest[] = []
   const contSets: SetAgentContinuationLimitsRequest[] = []
   let contOverride: { maxContinuations?: number; taskSpendUsd: string } = { taskSpendUsd: '' }
@@ -56,6 +57,8 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       sandboxArchivedAt: opts.archived ? timestampFromMs(Date.now() - 60_000) : undefined,
       unhealthyAt,
       unhealthyReason: unhealthyAt ? 'its sandbox was recreated three times in a row' : '',
+      proposedFetchHosts: opts.proposedFetchHosts ?? [],
+      approvedFetchHosts: opts.approvedFetchHosts ?? [],
     })
   const runLimitsView = () => ({
     agentId: 'a-1',
@@ -151,6 +154,10 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
         unhealthyAt = undefined
         return { agent: current() }
       },
+      updateAgent: (req) => {
+        updates.push(req)
+        return { agent: current() }
+      },
       activateAgent: (req) => {
         activates.push(req)
         status = AgentStatus.ACTIVE
@@ -159,7 +166,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
     })
   })
   renderApp(transport, `/agents/a-1?tab=${opts.tab ?? 'settings'}`)
-  return { appends, archives, resumes, activates, revokes, runLimitSets, contSets }
+  return { appends, archives, resumes, activates, updates, revokes, runLimitSets, contSets }
 }
 
 describe('AgentPage sandbox wait', () => {
@@ -284,6 +291,45 @@ describe('AgentPage activation', () => {
     await userEvent.click(await screen.findByLabelText(label))
     await userEvent.click(screen.getByRole('button', { name: 'Activate' }))
     expect(await screen.findByRole('status')).toHaveTextContent('1 open task will start a fresh session at their next run.')
+  })
+})
+
+describe('AgentPage declared fetch hosts (#1894)', () => {
+  const term = 'Fetch hosts without the both-legs approval'
+
+  it('shows the hosts a draft proposes in the summary that an admin reviews before activation', async () => {
+    setup({ draft: true, proposedFetchHosts: ['*.api.partner.example', 'docs.partner.example'], approvedFetchHosts: [] })
+    const summary = await screen.findByRole('region', { name: 'Agent summary' })
+    expect(within(summary).getByText(term)).toBeInTheDocument()
+    expect(within(summary).getByText('*.api.partner.example, docs.partner.example')).toBeInTheDocument()
+    expect(within(summary).getByText(/The text match and the byte count still apply/)).toBeInTheDocument()
+  })
+
+  it('shows the hosts in effect for an active agent', async () => {
+    setup({ proposedFetchHosts: ['docs.partner.example'], approvedFetchHosts: ['docs.partner.example'] })
+    const summary = await screen.findByRole('region', { name: 'Agent summary' })
+    expect(within(summary).getByText('docs.partner.example')).toBeInTheDocument()
+  })
+
+  it('says none when the agent declares no fetch host', async () => {
+    setup({})
+    const summary = await screen.findByRole('region', { name: 'Agent summary' })
+    const dt = within(summary).getByText(term)
+    expect(dt.nextElementSibling).toHaveTextContent('None')
+  })
+
+  it('lets a person propose hosts in the draft editor, one per line, as a new version', async () => {
+    const { updates } = setup({ draft: true, tab: 'instructions', instructions: 'Read the docs.', proposedFetchHosts: ['docs.partner.example'] })
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit draft' }))
+    const box = screen.getByLabelText('Fetch hosts (one per line)')
+    expect(box).toHaveValue('docs.partner.example')
+    expect(box).toHaveAccessibleDescription(/An admin or owner makes them take effect by activating the version/)
+    await userEvent.clear(box)
+    await userEvent.type(box, 'docs.partner.example{enter}*.api.partner.example{enter}')
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(updates).toHaveLength(1))
+    expect(updates[0].updateMask?.paths).toEqual(['fetch_hosts'])
+    expect(updates[0].definition?.fetchHosts).toEqual(['docs.partner.example', '*.api.partner.example'])
   })
 })
 

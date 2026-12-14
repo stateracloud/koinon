@@ -81,6 +81,12 @@ INSERT INTO org_settings (org_id, approver_not_requester)
 VALUES (@org_id, @approver_not_requester)
 ON CONFLICT (org_id) DO UPDATE SET approver_not_requester = EXCLUDED.approver_not_requester;
 
+-- name: SetOrgForbidAgentFetchHosts :exec
+-- The org setting that forbids per-agent fetch hosts (#1894). It touches only this column.
+INSERT INTO org_settings (org_id, forbid_agent_fetch_hosts)
+VALUES (@org_id, @forbid_agent_fetch_hosts)
+ON CONFLICT (org_id) DO UPDATE SET forbid_agent_fetch_hosts = EXCLUDED.forbid_agent_fetch_hosts;
+
 -- name: EnsureOrgSettings :exec
 -- Makes sure the org has an org_settings row, so LockOrgSettings has a row to lock.
 INSERT INTO org_settings (org_id) VALUES (@org_id) ON CONFLICT (org_id) DO NOTHING;

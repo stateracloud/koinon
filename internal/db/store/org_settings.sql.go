@@ -74,7 +74,7 @@ func (q *Queries) EnsureOrgSettings(ctx context.Context, orgID pgtype.UUID) erro
 
 const getOrgSettings = `-- name: GetOrgSettings :one
 
-SELECT org_id, idle_timeout_seconds, park_warm_seconds, queue_wait_seconds, created_at, updated_at, max_concurrent_runs, trigger_concurrency, trigger_rate_per_minute, sandbox_wait_cap_seconds, leak_match_threshold, run_content_retention_days, home_backup_retention_days, continuation_task_spend_usd, sandbox_creations_per_minute, approver_not_requester FROM org_settings
+SELECT org_id, idle_timeout_seconds, park_warm_seconds, queue_wait_seconds, created_at, updated_at, max_concurrent_runs, trigger_concurrency, trigger_rate_per_minute, sandbox_wait_cap_seconds, leak_match_threshold, run_content_retention_days, home_backup_retention_days, continuation_task_spend_usd, sandbox_creations_per_minute, approver_not_requester, forbid_agent_fetch_hosts FROM org_settings
 WHERE org_id = $1
 `
 
@@ -101,6 +101,7 @@ func (q *Queries) GetOrgSettings(ctx context.Context, orgID pgtype.UUID) (OrgSet
 		&i.ContinuationTaskSpendUsd,
 		&i.SandboxCreationsPerMinute,
 		&i.ApproverNotRequester,
+		&i.ForbidAgentFetchHosts,
 	)
 	return i, err
 }
@@ -250,6 +251,23 @@ func (q *Queries) SetOrgContinuationTaskSpend(ctx context.Context, arg SetOrgCon
 	return err
 }
 
+const setOrgForbidAgentFetchHosts = `-- name: SetOrgForbidAgentFetchHosts :exec
+INSERT INTO org_settings (org_id, forbid_agent_fetch_hosts)
+VALUES ($1, $2)
+ON CONFLICT (org_id) DO UPDATE SET forbid_agent_fetch_hosts = EXCLUDED.forbid_agent_fetch_hosts
+`
+
+type SetOrgForbidAgentFetchHostsParams struct {
+	OrgID                 pgtype.UUID
+	ForbidAgentFetchHosts bool
+}
+
+// The org setting that forbids per-agent fetch hosts (#1894). It touches only this column.
+func (q *Queries) SetOrgForbidAgentFetchHosts(ctx context.Context, arg SetOrgForbidAgentFetchHostsParams) error {
+	_, err := q.db.Exec(ctx, setOrgForbidAgentFetchHosts, arg.OrgID, arg.ForbidAgentFetchHosts)
+	return err
+}
+
 const setOrgHomeBackupRetention = `-- name: SetOrgHomeBackupRetention :exec
 INSERT INTO org_settings (org_id, home_backup_retention_days)
 VALUES ($1, $2)
@@ -354,7 +372,7 @@ SET idle_timeout_seconds = EXCLUDED.idle_timeout_seconds,
     trigger_rate_per_minute = EXCLUDED.trigger_rate_per_minute,
     sandbox_wait_cap_seconds = EXCLUDED.sandbox_wait_cap_seconds,
     sandbox_creations_per_minute = EXCLUDED.sandbox_creations_per_minute
-RETURNING org_id, idle_timeout_seconds, park_warm_seconds, queue_wait_seconds, created_at, updated_at, max_concurrent_runs, trigger_concurrency, trigger_rate_per_minute, sandbox_wait_cap_seconds, leak_match_threshold, run_content_retention_days, home_backup_retention_days, continuation_task_spend_usd, sandbox_creations_per_minute, approver_not_requester
+RETURNING org_id, idle_timeout_seconds, park_warm_seconds, queue_wait_seconds, created_at, updated_at, max_concurrent_runs, trigger_concurrency, trigger_rate_per_minute, sandbox_wait_cap_seconds, leak_match_threshold, run_content_retention_days, home_backup_retention_days, continuation_task_spend_usd, sandbox_creations_per_minute, approver_not_requester, forbid_agent_fetch_hosts
 `
 
 type UpsertOrgSettingsParams struct {
@@ -399,6 +417,7 @@ func (q *Queries) UpsertOrgSettings(ctx context.Context, arg UpsertOrgSettingsPa
 		&i.ContinuationTaskSpendUsd,
 		&i.SandboxCreationsPerMinute,
 		&i.ApproverNotRequester,
+		&i.ForbidAgentFetchHosts,
 	)
 	return i, err
 }

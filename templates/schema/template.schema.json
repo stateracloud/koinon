@@ -126,6 +126,17 @@
             "maxLength": 128
           }
         },
+        "fetchHosts": {
+          "description": "Hosts the template proposes that its agents may fetch, in a session that holds both legs, without the both-legs approval of the leak guard (ADR 0091 amendment 2026-12-14). Optional. Each entry is a host name such as docs.example.com, or *. and a host name, which matches the subdomains of that host only. The rules of the org's fetch-trusted list apply: no IP address, port, path or public suffix. The text match and the byte count still apply to these hosts. Like grants, they are a proposal: they take effect when an admin or owner activates the agent's version, and an org can forbid them. The agent cannot change them.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
         "grants": {
           "description": "Suggested grants. The template proposes; an admin or owner approves on activation (ADR 0020). Each scope must exist on the connector type, which is checked when the template is synced.",
           "type": "array",

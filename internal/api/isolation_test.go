@@ -948,6 +948,18 @@ var isolationCases = map[string]isolationCase{
 			return c.orgsettings.SetApproverNotRequester(ctx, &orgsettingsv1alpha1.SetApproverNotRequesterRequest{OrgId: org, On: true})
 		},
 	},
+	orgsettingsv1alpha1connect.OrgSettingsServiceGetForbidAgentFetchHostsProcedure: {
+		ownOrgOK: true,
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.orgsettings.GetForbidAgentFetchHosts(ctx, &orgsettingsv1alpha1.GetForbidAgentFetchHostsRequest{OrgId: org})
+		},
+	},
+	orgsettingsv1alpha1connect.OrgSettingsServiceSetForbidAgentFetchHostsProcedure: {
+		ownOrgOK: true,
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.orgsettings.SetForbidAgentFetchHosts(ctx, &orgsettingsv1alpha1.SetForbidAgentFetchHostsRequest{OrgId: org, On: true})
+		},
+	},
 	mcpserverv1alpha1connect.McpServerServiceDeleteServerProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.mcps.DeleteServer(ctx, &mcpserverv1alpha1.DeleteServerRequest{OrgId: org, ServerId: f.mcpServer})

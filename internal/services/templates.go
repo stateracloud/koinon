@@ -83,6 +83,7 @@ func templateProto(row store.Template, t *templates.Template) *templatev1alpha1.
 		DefaultFlavor:  flavorProto(string(t.Spec.Harness.Default)), //nolint:staticcheck // deprecated field, still set for older clients
 		DefaultHarness: string(t.Spec.Harness.Default),
 		Ephemeral:      t.Spec.Ephemeral,
+		FetchHosts:     t.Spec.FetchHosts,
 		Scope:          templatev1alpha1.TemplateScope_TEMPLATE_SCOPE_PLATFORM,
 	}
 	if row.OrgID.Valid {
@@ -290,6 +291,7 @@ func templateFromConfig(cfg agentconfig.Config, a store.Agent, slug, name, descr
 			Triggers:     triggers,
 			Questions:    cfg.Questions,
 			Resources:    res,
+			FetchHosts:   cfg.FetchHosts,
 		},
 	}
 }

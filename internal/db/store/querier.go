@@ -592,6 +592,9 @@ type Querier interface {
 	// gate the gateway key alone (GetAgentReserveSince).
 	GetAgentSpendSince(ctx context.Context, arg GetAgentSpendSinceParams) (string, error)
 	GetAgentVersion(ctx context.Context, arg GetAgentVersionParams) (AgentVersion, error)
+	// The fetch hosts one version declares (#1894): the leak guard reads them for the agent's active
+	// version. It selects only the columns the gateway's role may read (migrations.go, gatewayGrants).
+	GetAgentVersionFetchHosts(ctx context.Context, arg GetAgentVersionFetchHostsParams) ([]byte, error)
 	GetApprovalRequest(ctx context.Context, arg GetApprovalRequestParams) (ApprovalRequest, error)
 	GetApprovalRequestByCall(ctx context.Context, arg GetApprovalRequestByCallParams) (ApprovalRequest, error)
 	// An agent may only read its own requests.
@@ -1931,6 +1934,8 @@ type Querier interface {
 	SetOrgDefaultModel(ctx context.Context, arg SetOrgDefaultModelParams) (string, error)
 	// The org's first model becomes its default; a default that is set stays.
 	SetOrgDefaultModelIfUnset(ctx context.Context, arg SetOrgDefaultModelIfUnsetParams) (int64, error)
+	// The org setting that forbids per-agent fetch hosts (#1894). It touches only this column.
+	SetOrgForbidAgentFetchHosts(ctx context.Context, arg SetOrgForbidAgentFetchHostsParams) error
 	// How long an old home backup repository is kept after a key change (#219); NULL is the platform
 	// default. It touches only this column.
 	SetOrgHomeBackupRetention(ctx context.Context, arg SetOrgHomeBackupRetentionParams) error

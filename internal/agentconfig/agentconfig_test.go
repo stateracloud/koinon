@@ -182,3 +182,25 @@ var _ = Describe("RunLimits", func() {
 		Expect(l.MaxSpend.String()).To(Equal("0.75"))
 	})
 })
+
+// #1894: the fetch hosts a template proposes go into the first version; a later edit adds a version.
+var _ = Describe("The declared fetch hosts", func() {
+	It("copies the template's hosts into the first version and stores them as fetchHosts", func() {
+		t := &templates.Template{Spec: templates.Spec{FetchHosts: []string{"*.api.partner.example", "docs.partner.example"}}}
+		raw, err := agentconfig.FromTemplate(t, "sha256:x").Marshal()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).To(ContainSubstring(`"fetchHosts":["*.api.partner.example","docs.partner.example"]`))
+		cfg, err := agentconfig.Parse(raw)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.FetchHosts).To(Equal(t.Spec.FetchHosts))
+	})
+
+	It("leaves the field out when there is none, and reads an old config as none", func() {
+		raw, err := agentconfig.FromTemplate(&templates.Template{}, "sha256:x").Marshal()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).NotTo(ContainSubstring("fetchHosts"))
+		cfg, err := agentconfig.Parse([]byte(`{"instructions":"x"}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.FetchHosts).To(BeEmpty())
+	})
+})

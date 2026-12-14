@@ -138,6 +138,35 @@ func (s *Server) SetApproverNotRequester(ctx context.Context, req *orgsettingsv1
 	return &orgsettingsv1alpha1.SetApproverNotRequesterResponse{On: on}, nil
 }
 
+// GetForbidAgentFetchHosts implements OrgSettingsService. Admins and owners.
+func (s *Server) GetForbidAgentFetchHosts(ctx context.Context, req *orgsettingsv1alpha1.GetForbidAgentFetchHostsRequest) (*orgsettingsv1alpha1.GetForbidAgentFetchHostsResponse, error) {
+	c, err := authorize(ctx, req.GetOrgId(), store.OrgRoleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	on, err := s.leakGuard.ForbidAgentFetchHosts(ctx, c.org)
+	if err != nil {
+		return nil, s.catalogError(err)
+	}
+	return &orgsettingsv1alpha1.GetForbidAgentFetchHostsResponse{On: on}, nil
+}
+
+// SetForbidAgentFetchHosts implements OrgSettingsService. Admins and owners.
+func (s *Server) SetForbidAgentFetchHosts(ctx context.Context, req *orgsettingsv1alpha1.SetForbidAgentFetchHostsRequest) (*orgsettingsv1alpha1.SetForbidAgentFetchHostsResponse, error) {
+	c, err := authorize(ctx, req.GetOrgId(), store.OrgRoleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.leakGuard.SetForbidAgentFetchHosts(requestCtx(ctx), c.org, c.auditActor(), req.GetOn()); err != nil {
+		return nil, s.catalogError(err)
+	}
+	on, err := s.leakGuard.ForbidAgentFetchHosts(ctx, c.org)
+	if err != nil {
+		return nil, s.catalogError(err)
+	}
+	return &orgsettingsv1alpha1.SetForbidAgentFetchHostsResponse{On: on}, nil
+}
+
 // The org's run limits (issue #492, ADR 0066): the most runs at once, the trigger share of the queue
 // and the sandbox creation rate.
 

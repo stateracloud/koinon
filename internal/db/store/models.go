@@ -1926,13 +1926,14 @@ type AgentSandbox struct {
 }
 
 type AgentVersion struct {
-	OrgID     pgtype.UUID
-	ID        pgtype.UUID
-	AgentID   pgtype.UUID
-	Version   int32
-	Config    []byte
-	CreatedBy pgtype.UUID
-	CreatedAt pgtype.Timestamptz
+	OrgID      pgtype.UUID
+	ID         pgtype.UUID
+	AgentID    pgtype.UUID
+	Version    int32
+	Config     []byte
+	CreatedBy  pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	FetchHosts []byte
 }
 
 type ApiToken struct {
@@ -2787,6 +2788,7 @@ type OrgSetting struct {
 	ContinuationTaskSpendUsd  pgtype.Numeric
 	SandboxCreationsPerMinute pgtype.Int4
 	ApproverNotRequester      bool
+	ForbidAgentFetchHosts     bool
 }
 
 type OrgTraceSetting struct {

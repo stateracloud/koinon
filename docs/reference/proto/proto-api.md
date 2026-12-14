@@ -95,6 +95,8 @@ Agent is an agent and the definition it runs.
 | reports_to | 30 | `koinon.agent.v1alpha1.AgentReportsTo` | singular |  | Whom the agent reports to (SetAgentPlacement); unset for nobody. Holds the stored ID only, also of a person who left the org since; AgentSummary gives the name and leaves out such a person. |
 | created_by | 31 | `string` | singular |  | The user ID of the person who created the agent; empty when no user did. While the agent is a draft that was never activated, this person may change it with the member role (UpdateAgent). |
 | sandbox_wait_cause | 32 | `string` | singular |  | Why the agent's sandbox does not run yet, from the fixed set of sandbox wait causes (ADR 0020 amendment 2026-11-30): "no_nodes" while no worker has room for it ("waiting for a free worker"). Empty when nothing waits. It is not a lifecycle state: `status` never changes for it. The reconciler writes the reason on the sandbox row and the API only reads it. |
+| proposed_fetch_hosts | 33 | `string` | repeated |  | The fetch hosts the latest version declares (AgentDefinition.fetch_hosts); they have no effect until it is activated. |
+| approved_fetch_hosts | 34 | `string` | repeated |  | The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent fetch hosts (OrgSettingsService.GetForbidAgentFetchHosts). |
 
 ### Message AgentDefinition
 
@@ -110,6 +112,7 @@ changes.
 | grants | 5 | `koinon.template.v1alpha1.Grant` | repeated |  | The grants the agent proposes, one per connector type, each with its connection and targets in connection_id and repositories. A grant names a connector type, scopes that the type has, and a preset. targets_min and targets_max are ignored. ActivateAgent approves them. |
 | triggers | 6 | `koinon.template.v1alpha1.Trigger` | repeated |  | The complete list of triggers. They fire nothing until ActivateAgent activates the version. |
 | run_limits | 7 | `koinon.template.v1alpha1.RunLimits` | singular |  | The limits of one run; a zero or empty value takes the platform default. |
+| fetch_hosts | 8 | `string` | repeated |  | The complete list of hosts that the agent may fetch, in a session that holds both legs, without the both-legs approval of the leak guard (ADR 0091 amendment 2026-12-14). Each entry is a host name or "*." and a host name, checked as the org's fetch-trusted list is; at most 32. The text match and the byte count still apply to them. They take effect when ActivateAgent activates the version. Refused with FailedPrecondition while the org forbids per-agent fetch hosts. |
 
 ### Message AgentEnvironment
 
@@ -3814,10 +3817,12 @@ layer the admin API uses. Admins and owners only. Every change is audited.
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | GetApproverNotRequester | `koinon.orgsettings.v1alpha1.GetApproverNotRequesterRequest` | `koinon.orgsettings.v1alpha1.GetApproverNotRequesterResponse` | - |  |
+| GetForbidAgentFetchHosts | `koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsRequest` | `koinon.orgsettings.v1alpha1.GetForbidAgentFetchHostsResponse` | - |  |
 | GetHomeBackupRetention | `koinon.orgsettings.v1alpha1.GetHomeBackupRetentionRequest` | `koinon.orgsettings.v1alpha1.GetHomeBackupRetentionResponse` | - |  |
 | GetRunContentRetention | `koinon.orgsettings.v1alpha1.GetRunContentRetentionRequest` | `koinon.orgsettings.v1alpha1.GetRunContentRetentionResponse` | - |  |
 | GetRunLimits | `koinon.orgsettings.v1alpha1.GetRunLimitsRequest` | `koinon.orgsettings.v1alpha1.GetRunLimitsResponse` | - |  |
 | SetApproverNotRequester | `koinon.orgsettings.v1alpha1.SetApproverNotRequesterRequest` | `koinon.orgsettings.v1alpha1.SetApproverNotRequesterResponse` | - | SetApproverNotRequester turns the optional rule "the approver must not be the requester" on or off (issue #1175, ADR 0005). Audited as org.approver_not_requester.set. |
+| SetForbidAgentFetchHosts | `koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsRequest` | `koinon.orgsettings.v1alpha1.SetForbidAgentFetchHostsResponse` | - | SetForbidAgentFetchHosts turns on or off the setting that forbids per-agent fetch hosts (issue #1894, ADR 0091 amendment 2026-12-14). Audited as org.forbid_agent_fetch_hosts.set. |
 | SetHomeBackupRetention | `koinon.orgsettings.v1alpha1.SetHomeBackupRetentionRequest` | `koinon.orgsettings.v1alpha1.SetHomeBackupRetentionResponse` | - | SetHomeBackupRetention sets how long an old home backup repository is kept after a key change, or returns it to the default (7 days) when days is 0. Audited as org.home_backup_retention.set. |
 | SetRunContentRetention | `koinon.orgsettings.v1alpha1.SetRunContentRetentionRequest` | `koinon.orgsettings.v1alpha1.SetRunContentRetentionResponse` | - | SetRunContentRetention sets how long a finished run's stored content is kept, or returns it to the default (30 days) when days is 0. Audited as org.run_content_retention.set. |
 | SetRunLimits | `koinon.orgsettings.v1alpha1.SetRunLimitsRequest` | `koinon.orgsettings.v1alpha1.SetRunLimitsResponse` | - | SetRunLimits changes some of the org's run limits (issue #492, ADR 0066). A limit that is not set stays as it is; 0 returns it to the default. Runs that are queued but not started get the new limits when they start. Audited as org.run_limits.set. |
@@ -3834,6 +3839,23 @@ host, such as two approvals on a protected branch, stays the org's own code-host
 | org_id | 1 | `string` | singular |  |  |
 
 ### Message GetApproverNotRequesterResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| on | 1 | `bool` | singular |  |  |
+
+### Message GetForbidAgentFetchHostsRequest
+
+The org setting that forbids per-agent fetch hosts (issue #1894, ADR 0091 amendment 2026-12-14). It
+is off by default. When it is on, the leak guard ignores the fetch hosts that an agent's version
+declares (AgentDefinition.fetch_hosts), and UpdateAgent and CreateAgent refuse to propose such
+hosts. The org's fetch-trusted list still applies.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+
+### Message GetForbidAgentFetchHostsResponse
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -3934,6 +3956,19 @@ RunLimits are the org's run limits (DB2, ADR 0066).
 | on | 2 | `bool` | singular |  |  |
 
 ### Message SetApproverNotRequesterResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| on | 1 | `bool` | singular |  |  |
+
+### Message SetForbidAgentFetchHostsRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| on | 2 | `bool` | singular |  |  |
+
+### Message SetForbidAgentFetchHostsResponse
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -5746,6 +5781,7 @@ Template is one version of an agent template.
 | default_harness | 18 | `string` | singular |  | The harness an agent gets when the request names none; one of allowed_harnesses. |
 | scope | 19 | `koinon.template.v1alpha1.TemplateScope` | singular |  | Who owns the template. |
 | org_id | 20 | `string` | singular |  | The owning org of an org template; empty on a platform template. |
+| fetch_hosts | 21 | `string` | repeated |  | The fetch hosts the template proposes for its agents (spec.fetchHosts; ADR 0091 amendment 2026-12-14). Like grants, they take effect when an admin or owner activates the agent's version. |
 
 ### Message Trigger
 

@@ -100,6 +100,8 @@ export function AgentPage() {
   // change, ADR 0020) can have open tasks, so it gets "Apply to open tasks".
   const wasActive = a.activeVersion > 0
   const grants = draft || pendingVersion ? a.proposedGrants : a.approvedGrants
+  // The fetch hosts of ADR 0091 amendment 2026-12-14 (#1894): proposed while a version is reviewed, else in effect.
+  const fetchHosts = draft || pendingVersion ? a.proposedFetchHosts : a.approvedFetchHosts
   // The server's rule (UpdateAgent): an admin or owner edits any draft; a member edits only a draft
   // they created that was never activated. After activation the agent is an admin's to change.
   const ownDraft = draft && !wasActive && org.role >= OrgRole.MEMBER && a.createdBy !== '' && a.createdBy === who.data?.user?.id
@@ -131,6 +133,15 @@ export function AgentPage() {
         <dd>
           {a.latestVersion}
           {a.activeVersion > 0 && a.activeVersion !== a.latestVersion && ` (active: ${a.activeVersion})`}
+        </dd>
+        <dt className="text-muted-foreground">Fetch hosts without the both-legs approval</dt>
+        <dd>
+          {fetchHosts.length === 0 ? 'None' : fetchHosts.join(', ')}
+          {fetchHosts.length > 0 && (
+            <span className="text-muted-foreground block text-xs">
+              {reviewing ? 'Proposed: they take effect when this version is activated. ' : ''}The text match and the byte count still apply to them.
+            </span>
+          )}
         </dd>
         {a.runLimits && (
           <>

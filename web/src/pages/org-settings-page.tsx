@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { AgentFetchHostsSettings } from '@/components/agent-fetch-hosts-settings'
 import { ApproverNotRequesterSettings } from '@/components/approver-not-requester-settings'
 import { HomeBackupRetentionSettings } from '@/components/home-backup-retention-settings'
 import { OrgContinuationCap } from '@/components/org-continuation-cap'
@@ -16,7 +17,7 @@ import { settingsWidth } from '@/lib/layout'
 
 /**
  * OrgSettingsPage is the "Org settings" item of the sidebar (ADR 0126 section 4, issue #1279): every setting of the
- * org in one place. The sections are the default model, the approver rule, the run content and home backup retention,
+ * org in one place. The sections are the default model, the approver rule, the per-agent fetch hosts switch, the run content and home backup retention,
  * the continuation cap, the run limits (#492) and the read-only members list. Admins and owners only; each change is
  * audited by the service behind it. Org rename and identity settings are not here (they wait for the org lifecycle
  * decision).
@@ -42,6 +43,7 @@ export function OrgSettingsPage() {
         </Card>
         <OrgDefaultModel orgId={orgId} />
         <ApproverNotRequesterSettings orgId={orgId} />
+        <AgentFetchHostsSettings orgId={orgId} />
         <RunContentRetentionSettings orgId={orgId} />
         <HomeBackupRetentionSettings orgId={orgId} />
         <OrgContinuationCap orgId={orgId} />

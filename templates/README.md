@@ -75,6 +75,7 @@ when the fixture passes, so a rule that is removed fails its own fixture. The st
 | `trigger-id-slug` | `schema/template.schema.json` | A trigger ID is a lowercase slug. | `testdata/invalid/trigger-id-slug.yaml` |
 | `triggers-over-cap` | `schema/template.schema.json` | A template has at most 16 triggers. | `testdata/invalid/triggers-over-cap.yaml` |
 | `tool-name-bad` | `schema/template.schema.json` | A spec.tools entry is a snake_case tool name. | `testdata/invalid/tool-name-bad.yaml` |
+| `fetch-hosts-over-cap` | `schema/template.schema.json` | spec.fetchHosts holds at most 32 hosts. | `testdata/invalid/fetch-hosts-over-cap.yaml` |
 | `duration-over-cap` | `Template.check` | limits.run.maxDuration is at most 24h. | `testdata/invalid/duration-over-cap.yaml` |
 | `spend-zero` | `Template.check` | limits.spendUSD is above zero. | `testdata/invalid/spend-zero.yaml` |
 | `duplicate-connector` | `Template.check` | A template holds one grant per connector. | `testdata/invalid/duplicate-connector.yaml` |
@@ -87,6 +88,7 @@ when the fixture passes, so a rule that is removed fails its own fixture. The st
 | `trigger-duplicate-id` | `Template.check` | Trigger IDs are unique in a template. | `testdata/invalid/trigger-duplicate-id.yaml` |
 | `trigger-cron-five-fields` | `Template.check` | A schedule's cron has five fields and no timezone prefix. | `testdata/invalid/trigger-cron-five-fields.yaml` |
 | `trigger-timezone-unknown` | `Template.check` | A schedule's timezone is an IANA zone. | `testdata/invalid/trigger-timezone-unknown.yaml` |
+| `fetch-hosts-invalid` | `Template.check` | A spec.fetchHosts entry is a host or a *. entry that the org's fetch-trusted list accepts. | `testdata/invalid/fetch-hosts-invalid.yaml` |
 | `trigger-direct-filter` | `Template.check` | A direct_message trigger has no filter. | `testdata/invalid/trigger-direct-filter.yaml` |
 | `trigger-two-direct` | `Template.check` | A template has one direct_message trigger. | `testdata/invalid/trigger-two-direct.yaml` |
 | `trigger-reserved-type` | `Template.check` | A trigger type reserved for v0.2 is refused. | `testdata/invalid/trigger-reserved-type.yaml` |

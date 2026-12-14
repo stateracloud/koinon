@@ -177,6 +177,9 @@ message Template {
   TemplateScope scope = 19;
   // The owning org of an org template; empty on a platform template.
   string org_id = 20;
+  // The fetch hosts the template proposes for its agents (spec.fetchHosts; ADR 0091 amendment
+  // 2026-12-14). Like grants, they take effect when an admin or owner activates the agent's version.
+  repeated string fetch_hosts = 21;
 }
 
 // ListTemplatesRequest names the org whose templates to list with the platform ones.

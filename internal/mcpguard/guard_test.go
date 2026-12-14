@@ -36,6 +36,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/migrations"
@@ -247,18 +248,19 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 
 	var tracker, wiki, web mcpservers.Server
 
-	BeforeEach(func(ctx SpecContext) {
-		startDB(ctx)
-		org, user, slug = pgtest.NewOrg(ctx, pool)
-		a, err := q.CreateAgent(ctx, store.CreateAgentParams{OrgID: org, DisplayName: "helper", Harness: harness.OpenCode, CreatedBy: user})
+	// runningAgent makes an active agent of the org whose active version holds config, with a ready
+	// sandbox and a running run: what the guard needs to decide its calls out of the org.
+	runningAgent := func(ctx SpecContext, name, config string) store.Agent {
+		GinkgoHelper()
+		a, err := q.CreateAgent(ctx, store.CreateAgentParams{OrgID: org, DisplayName: name, Harness: harness.OpenCode, CreatedBy: user})
 		Expect(err).NotTo(HaveOccurred())
-		v, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{OrgID: org, AgentID: a.ID, Config: []byte(`{"instructions":"x"}`), CreatedBy: user})
+		v, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{OrgID: org, AgentID: a.ID, Config: []byte(config), CreatedBy: user})
 		Expect(err).NotTo(HaveOccurred())
-		agent, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: a.ID, VersionID: v.ID, ActivatedBy: user})
+		a, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: a.ID, VersionID: v.ID, ActivatedBy: user})
 		Expect(err).NotTo(HaveOccurred())
-		t, err := q.CreateTask(ctx, store.CreateTaskParams{OrgID: org, Title: "fix", AgentID: agent.ID, CreatedByKind: store.TaskCreatorKindUser, CreatedByUserID: user})
+		t, err := q.CreateTask(ctx, store.CreateTaskParams{OrgID: org, Title: "fix", AgentID: a.ID, CreatedByKind: store.TaskCreatorKindUser, CreatedByUserID: user})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = q.CreateRun(ctx, store.CreateRunParams{OrgID: org, AgentID: agent.ID, TaskID: t.ID, MaxWallClockSeconds: 1800})
+		_, err = q.CreateRun(ctx, store.CreateRunParams{OrgID: org, AgentID: a.ID, TaskID: t.ID, MaxWallClockSeconds: 1800})
 		Expect(err).NotTo(HaveOccurred())
 		claimed, err := q.ClaimNextRun(ctx, store.ClaimNextRunParams{OrgID: org, OwnerID: "test", LeaseSeconds: 60})
 		Expect(err).NotTo(HaveOccurred())
@@ -266,14 +268,26 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = q.UpsertOrgWorkspace(ctx, store.UpsertOrgWorkspaceParams{OrgID: org, Workspace: "w-" + slug})
 		Expect(err).NotTo(HaveOccurred())
-		names := execution.AgentObjectNames(org.Bytes, agent.ID.Bytes)
+		names := execution.AgentObjectNames(org.Bytes, a.ID.Bytes)
 		_, err = q.CreateAgentSandbox(ctx, store.CreateAgentSandboxParams{
-			OrgID: org, AgentID: agent.ID, Workspace: "w-" + slug,
+			OrgID: org, AgentID: a.ID, Workspace: "w-" + slug,
 			SandboxName: names.Sandbox, ProviderName: names.Provider, KeySecretName: names.KeySecret,
 		})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = q.RecordAgentSandbox(ctx, store.RecordAgentSandboxParams{OrgID: org, AgentID: agent.ID, State: store.SandboxStateReady, HomeGeneration: "gen-" + slug})
+		gen := "gen-" + slug
+		if name != "helper" {
+			gen += "-" + name
+		}
+		_, err = q.RecordAgentSandbox(ctx, store.RecordAgentSandboxParams{OrgID: org, AgentID: a.ID, State: store.SandboxStateReady, HomeGeneration: gen})
 		Expect(err).NotTo(HaveOccurred())
+		return a
+	}
+
+	BeforeEach(func(ctx SpecContext) {
+		startDB(ctx)
+		org, user, slug = pgtest.NewOrg(ctx, pool)
+		agent = runningAgent(ctx, "helper", `{"instructions":"x"}`)
+		var err error
 
 		svc = mcpservers.New(pool, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).
 			WithRecipient(mcpserverstest.NewRecipient(ctx, pool))
@@ -1152,6 +1166,125 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 			r = call(ctx, "tracker", "ping", map[string]any{"channel": "https://docs.example.com/hook"})
 			Expect(passed(r)).To(BeTrue(), reason(r))
 			Expect(approvals(ctx)).To(BeZero())
+		})
+
+		// #1894: the fetch hosts that a person declares in the agent's version join the trusted set of
+		// that agent's sessions once an admin activates the version. They skip only the both-legs
+		// approval: the text match and the byte count still apply.
+		Describe("the fetch hosts an agent's active version declares (#1894)", func() {
+			const declared = `{"instructions":"x","fetchHosts":["docs.partner.example","*.api.partner.example"]}`
+			// propose adds a version with config to the agent; activate makes it the agent's active version.
+			propose := func(ctx SpecContext, a store.Agent, config string) store.AgentVersion {
+				GinkgoHelper()
+				v, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{OrgID: org, AgentID: a.ID, Config: []byte(config), CreatedBy: user})
+				Expect(err).NotTo(HaveOccurred())
+				return v
+			}
+			activate := func(ctx SpecContext, a store.Agent, v store.AgentVersion) {
+				GinkgoHelper()
+				_, err := q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: a.ID, VersionID: v.ID, ActivatedBy: user})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			fetch := func(ctx SpecContext, u string) *mcpRequestResult {
+				GinkgoHelper()
+				return call(ctx, "tracker", "fetch_page", map[string]any{"url": u})
+			}
+
+			It("lets a both-legs fetch to a declared host through, and another agent of the org still goes to approval", func(ctx SpecContext) {
+				activate(ctx, agent, propose(ctx, agent, declared))
+				other := runningAgent(ctx, "other", `{"instructions":"x"}`)
+				bothLegs(ctx)
+				Expect(passed(fetch(ctx, "https://docs.partner.example/guide"))).To(BeTrue(), "an exact entry")
+				Expect(passed(fetch(ctx, "https://eu.api.partner.example/v1/status"))).To(BeTrue(), "a *. entry")
+				Expect(approvals(ctx)).To(BeZero())
+
+				agent = other
+				bothLegs(ctx)
+				r := fetch(ctx, "https://docs.partner.example/guide")
+				Expect(passed(r)).To(BeFalse(), "the hosts are the declaring agent's only")
+				Expect(reason(r)).To(HavePrefix("approval requested: id="))
+				Expect(risk(ctx)).To(ContainSubstring(`"both_legs"`))
+			})
+
+			It("reads the declared hosts as the restricted koinon_gateway role, which reads no other part of the version", func(ctx SpecContext) {
+				activate(ctx, agent, propose(ctx, agent, declared))
+				restricted := restrictedPool(ctx, pool)
+				srv = newShimServer(mcpguard.New(restricted, opts))
+				bothLegs(ctx)
+				Expect(passed(fetch(ctx, "https://docs.partner.example/guide"))).To(BeTrue())
+				var instructions string
+				err := restricted.QueryRow(ctx, `SELECT config->>'instructions' FROM agent_versions WHERE org_id = $1 LIMIT 1`, org).Scan(&instructions)
+				Expect(err).To(MatchError(ContainSubstring("permission denied")))
+			})
+
+			It("trusts a *. entry for subdomains only and an exact entry for that host only", func(ctx SpecContext) {
+				activate(ctx, agent, propose(ctx, agent, declared))
+				bothLegs(ctx)
+				for _, u := range []string{"https://api.partner.example/", "https://sub.docs.partner.example/", "https://partner.example/"} {
+					r := fetch(ctx, u)
+					Expect(passed(r)).To(BeFalse(), u)
+					Expect(reason(r)).To(HavePrefix("approval requested: id="), u)
+				}
+			})
+
+			It("keeps the text match on a declared host: a fetch that carries private text goes to a person", func(ctx SpecContext) {
+				activate(ctx, agent, propose(ctx, agent, declared))
+				bothLegs(ctx)
+				r := fetch(ctx, "https://docs.partner.example/?d="+url.QueryEscape(secretPage[40:140]))
+				Expect(passed(r)).To(BeFalse())
+				Expect(reason(r)).To(HavePrefix("approval requested: id="))
+				Expect(risk(ctx)).To(ContainSubstring(`"taint"`))
+				Expect(risk(ctx)).NotTo(ContainSubstring(`"both_legs"`), "the declared host is in the trusted set")
+			})
+
+			It("keeps the byte count on a declared host: the fetch stays external-low and is charged", func(ctx SpecContext) {
+				activate(ctx, agent, propose(ctx, agent, declared))
+				bothLegs(ctx)
+				Expect(passed(fetch(ctx, "https://docs.partner.example/guide?page=installation-and-upgrade"))).To(BeTrue())
+				var class string
+				Expect(pool.QueryRow(ctx, `SELECT sink_class FROM leak_guard_decisions WHERE org_id = $1 AND tool = 'fetch_page'
+					ORDER BY created_at DESC, id DESC LIMIT 1`, org).Scan(&class)).To(Succeed())
+				Expect(class).To(Equal("external-low"))
+				var charged int
+				Expect(pool.QueryRow(ctx, `SELECT capped_bytes FROM leak_guard_runs WHERE org_id = $1`, org).Scan(&charged)).To(Succeed())
+				Expect(charged).To(BeNumerically(">", 0))
+			})
+
+			It("reads the active version only: hosts that a proposed version declares have no effect until an admin activates it", func(ctx SpecContext) {
+				v := propose(ctx, agent, declared)
+				bothLegs(ctx)
+				r := fetch(ctx, "https://docs.partner.example/guide")
+				Expect(reason(r)).To(HavePrefix("approval requested: id="))
+
+				activate(ctx, agent, v)
+				Expect(passed(fetch(ctx, "https://docs.partner.example/guide"))).To(BeTrue())
+			})
+
+			It("does not trust a host that the agent asked for as an environment network entry (ADR 0129)", func(ctx SpecContext) {
+				value, err := json.Marshal(agentenv.NetworkValue{Host: "docs.partner.example"})
+				Expect(err).NotTo(HaveOccurred())
+				_, err = q.InsertAgentEnvironmentEntry(ctx, store.InsertAgentEnvironmentEntryParams{
+					OrgID: org, AgentID: agent.ID, Kind: "network", Source: "request", State: "active", Value: value,
+					Purpose: "read the partner docs", Scope: "agent",
+				})
+				Expect(err).NotTo(HaveOccurred())
+				bothLegs(ctx)
+				r := fetch(ctx, "https://docs.partner.example/guide")
+				Expect(passed(r)).To(BeFalse(), "an agent's own request is not a declared fetch host")
+				Expect(reason(r)).To(HavePrefix("approval requested: id="))
+			})
+
+			It("ignores the declared hosts while the org forbids per-agent fetch hosts", func(ctx SpecContext) {
+				activate(ctx, agent, propose(ctx, agent, declared))
+				ls := orgsettings.NewService(pool)
+				Expect(ls.SetForbidAgentFetchHosts(ctx, org, audit.System("koinon-test:spec"), true)).To(Succeed())
+				bothLegs(ctx)
+				r := fetch(ctx, "https://docs.partner.example/guide")
+				Expect(reason(r)).To(HavePrefix("approval requested: id="))
+
+				Expect(ls.SetForbidAgentFetchHosts(ctx, org, audit.System("koinon-test:spec"), false)).To(Succeed())
+				Expect(passed(fetch(ctx, "https://docs.partner.example/guide"))).To(BeTrue())
+			})
 		})
 
 		It("leaves a session with one leg as it was: a fetch to any host and searches past the ceiling pass", func(ctx SpecContext) {
