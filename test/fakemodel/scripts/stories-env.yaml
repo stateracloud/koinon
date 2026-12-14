@@ -398,9 +398,11 @@ turns:
             min=without
             [ "${UV_EXCLUDE_NEWER:-}" = P3D ] && min=with
             echo "UV_EXCLUDE_NEWER=${UV_EXCLUDE_NEWER:-unset}"
+            # --default-index, not --index-url: agentd sets UV_DEFAULT_INDEX (the pypi.org route), and uv ranks
+            # the default index above --index-url, so --index-url would ask pypi.org for the package.
             for attempt in $(seq 15); do
               rm -rf /tmp/koinon-e2e-uv
-              uv pip install --no-cache --python python3 --target /tmp/koinon-e2e-uv --index-url "$idx" koinon-e2e-hello >/tmp/koinon-e2e-uv.log 2>&1
+              uv pip install --no-cache --python python3 --target /tmp/koinon-e2e-uv --default-index "$idx" koinon-e2e-hello >/tmp/koinon-e2e-uv.log 2>&1
               rc=$?
               [ "$rc" -eq 0 ] && break
               sleep 3
