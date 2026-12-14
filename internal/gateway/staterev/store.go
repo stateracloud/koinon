@@ -291,11 +291,18 @@ const (
 	// (stateclient.DefaultFreshFor). A copy not yet current for revision R, whose Report read the table before
 	// R committed, is unready S after that Report was sent, so at most S after R committed.
 	CopyFreshFor = 10 * time.Second
+	// ReadinessProbePeriod, ReadinessProbeTimeout and ReadinessProbeFailures are the readinessProbe of
+	// koinon-gateway: periodSeconds, timeoutSeconds and failureThreshold. Two failures in a row, not one, take
+	// the pod out of the Service, so one slow answer of a pod that is only busy does not (#1885). The chart
+	// (templates/gateway-koinon-model.yaml and gateway-koinon-mcp.yaml) must keep these numbers:
+	// hack/chart-check.d/62-gateway-probes.sh compares them.
+	ReadinessProbePeriod   = 1 * time.Second
+	ReadinessProbeTimeout  = 1 * time.Second
+	ReadinessProbeFailures = 2
 	// ReadinessProbeWindow is the time from a failing /readyz to the kubelet marking the pod not ready: the
-	// readinessProbe of koinon-gateway runs every 2 s (periodSeconds), fails at the first failure
-	// (failureThreshold 1) and waits at most 1 s for the answer (timeoutSeconds). The chart
-	// (templates/gateway-koinon-model.yaml and gateway-koinon-mcp.yaml) must keep these numbers.
-	ReadinessProbeWindow = 3 * time.Second
+	// first failing probe starts at most one period after /readyz turns 503, the other failures follow one
+	// period apart, and the last waits at most the timeout for its answer.
+	ReadinessProbeWindow = ReadinessProbeFailures*ReadinessProbePeriod + ReadinessProbeTimeout
 	// EndpointMargin is the time this order leaves for the not-ready pod to leave the EndpointSlices and
 	// for the clients of the Service to see that. Kubernetes gives no bound for that propagation; it is
 	// usually well under a second, so this is a margin, not a guarantee.

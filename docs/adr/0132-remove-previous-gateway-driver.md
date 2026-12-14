@@ -145,6 +145,12 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      (`periodSeconds: 2`, `timeoutSeconds: 1`, `failureThreshold: 1`). The trade-off: one slow answer of `/readyz`
      (it only reads memory) takes a copy out of the Service for one period; the cost of a longer window is a longer
      `LagBound`.
+     _(Changed 2026-12-14: #1885. One slow answer of `/readyz` took a busy pod out of the Service. The probe now runs
+     every 1 s, waits 1 s and takes the pod out after two failures in a row (`periodSeconds: 1`, `timeoutSeconds: 1`,
+     `failureThreshold: 2`), so the window stays 2 × 1 s + 1 s = 3 s and no other constant changes. The Go constants
+     `ReadinessProbePeriod`, `ReadinessProbeTimeout` and `ReadinessProbeFailures` give the window, and
+     `hack/chart-check.d/62-gateway-probes.sh` keeps the chart equal to them. The liveness probe runs every 10 s, waits
+     5 s and restarts the container after six failures in a row.)_
    - `EndpointMargin` (2 s): the pod leaves the EndpointSlices and the clients of the Service see it. Kubernetes gives
      no bound for that; it is usually well under a second, so 2 s is a margin, not a guarantee.
    - `ClockMargin` (1 s): the time from the stamp of `created_at` to the commit, and the drift of the two clocks
