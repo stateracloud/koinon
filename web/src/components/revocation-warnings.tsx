@@ -37,9 +37,9 @@ export function RevocationWarnings({ orgId }: { orgId: string }) {
               className="mt-2"
               disabled={dismiss.isPending}
               onClick={() => dismiss.mutate({ orgId, warningId: w.id })}
-              aria-label={`Dismiss the warning for ${w.serverName}: I revoked Koinon's access at ${w.issuerHost}`}
             >
-              I revoked it at {w.issuerHost}: dismiss
+              {/* The visible text is the whole name, so a person who reads the button can say it (WCAG 2.5.3). */}
+              Dismiss the warning for {w.serverName}: I revoked Koinon's access at {w.issuerHost}
             </Button>
           </AlertDescription>
         </Alert>
