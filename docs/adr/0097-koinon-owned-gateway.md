@@ -8,8 +8,8 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11 and 2026-12-13 (nine amendments,
-  below; one of 2026-12-10 for #1746)
+- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (ten
+  amendments, below; one of 2026-12-10 for #1746)
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (amendment of 2026-12-10: the ledger's fallback price for unpriced models); [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
@@ -1680,7 +1680,9 @@ from a copy while that copy serves the other binding. The spec `internal/cmd/koi
 shows this with two copies, one of them slow to fetch the new envelope, and git requests during the whole change.
 
 Limit: these cases still refuse git requests with 503 `credential_unavailable` during a change. Issue #1775 covers
-them.
+them. _(Changed: a copy fetches again within the apply, a copy reports before its first fetch, and a mint that
+fails keeps the previous credential on the routes that both bindings allow; see the [amendment of 2026-12-14
+(#1775)](#amendment-2026-12-14-a-fetch-or-a-mint-that-fails-during-a-code-host-binding-change-1775) below.)_
 
 - The fetch of the new envelope fails (koinon-api answers with an error). The copy records a fault, it also
   applies the revision, and the routes that name the new credential are refused until a later fetch succeeds (the
@@ -2278,6 +2280,73 @@ calls.
 - sony/gobreaker lets one request through in half-open by default and refuses the others
   ([`gobreaker.go`](https://github.com/sony/gobreaker/blob/fed8e9eb35f9cd3e5c2a67842c924346c3e1fbdd/gobreaker.go#L276-L287)).
   Koinon does the same with its own small type, which also keys by org and doubles the open time.
+
+## Amendment 2026-12-14: a fetch or a mint that fails during a code-host binding change (#1775)
+
+- Status: **Accepted** (2026-12-14).
+- It changes the limit of the [amendment of 2026-12-09 (#1404)](#amendment-2026-12-09-a-code-host-binding-that-changes-during-a-run-1404);
+  the marker there points here. The rules of that amendment stay: a token is never sent to a host or a repository
+  that it was not minted for, and a request in flight keeps the credential that it started with.
+
+1. **A fetch that fails is made again within the apply.** `credfetch.Store.Sync` makes a fetch call again when
+   the call fails (koinon-api answers with an error, or does not answer), before it returns. The State client
+   installs the routes of the revision only after `Sync` returns (`stateclient.Client.handle`), so a fault of
+   one call does not reach the routes. `Sync` makes at most 3 calls for a credential
+   (`credfetch.DefaultSyncAttempts`). It waits 100 ms before the second call and 200 ms before the third
+   (`DefaultSyncBackoff`, doubled for each call). It starts no wait, and lets no fetch again run, past 2 s from
+   the start of the `Sync` (`DefaultSyncRetryWindow`, one tick of the retry of `Store.Run`). So a fault of the
+   call adds at most 2 s to the apply of a revision. An answer for a credential (`not_found`) and a check that
+   fails are not fetched again within `Sync`; the retry of `Store.Run` takes them every 2 s, as before.
+2. **A copy reports before it opens the stream.** `stateclient.Client.Run` opens the State stream only after its
+   first `Report` ended: it succeeded, failed, or timed out after `ReportTimeout` (2 s). koinon-api gives an
+   envelope only to a copy whose `Report` row says which halves it serves
+   (`credentialroute.FetchCredentials`), so the first fetch of a new copy finds its row. When the first `Report`
+   fails, the fetch again of item 1 covers a fetch that comes before the row.
+3. **A mint or a seal that fails keeps the previous credential on the routes that both bindings allow.** When the
+   reconciler cannot mint or seal the token for the binding of an agent, `agentEgress` keeps the previous seal of
+   the agent (`keptForge` in `internal/reconciler/forgecred.go`) on each forge allow route that this pass
+   publishes and that the previous seal was served on (the same host, port, methods, paths and query; only the
+   name of the route can differ). The State then names the previous credential, and koinon-gateway serves those
+   routes as before. Every other forge allow route of the agent names a credential that the State does not hold
+   (the credential name with `/pending` added), so the gateway refuses it with 503 `credential_unavailable`. The
+   route stays, so it still settles its host (ADR 0129 decision 3). The reconciler keeps the previous seal only
+   when all of these are true:
+   - the binding uses the same connection as the previous seal;
+   - the previous token has an expiry, and it is more than 1 minute later (`forgeKeepMargin`);
+   - no gateway copy reported a permanent fault for the previous seal;
+   - at least one route keeps it.
+
+   Otherwise the routes carry no credential, as before. The cause still goes to the forge row of the agent, so a
+   run that starts fails with it (`forgeWant`). The next pass mints again.
+
+Each case has a spec: `internal/gateway/credfetch/credfetch_test.go` and
+`internal/gateway/stateclient/client_test.go` (a fetch that fails for a moment),
+`internal/gateway/stateclient/order_internal_test.go` (the first `Report` before the stream), and
+`internal/reconciler/forgecred_test.go` (a mint that fails at a binding change, another connection, an expired
+token).
+
+Limit: a fetch that keeps failing past the 3 calls still applies the revision, and the routes that name the new
+credential are refused until a later fetch works (the spec in `internal/cmd/koinongateway/bindingchange_test.go`
+shows this). To hold the revision in that case is a change of ADR 0132 decision 6, and this amendment does not
+make it.
+
+Prior art:
+
+- The kubelet's token manager keeps a projected service account token whose refresh failed, and serves it until
+  it expires. It keys each token by the request it was made for (audience, expiry, bound object), so it never
+  serves a token for another request
+  ([`token_manager.go`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/pkg/kubelet/token/token_manager.go)).
+  Item 3 does the same for a scope.
+- consul-template, the template engine of Vault Agent, retries a failed read with an exponential backoff (12
+  attempts from 250 ms by default) and keeps the file that it rendered before
+  ([`config/retry.go`](https://github.com/hashicorp/consul-template/blob/e23dc92225177ba7d9cde6917c0e711e9ad9b10d/config/retry.go)). Item 1 retries
+  less, because the retry of `Store.Run` keeps going after `Sync`.
+- Envoy keeps a listener or a cluster that needs an SDS secret not active until the secret arrives, and keeps the
+  last good config when an update is refused
+  ([`secret.rst`](https://github.com/envoyproxy/envoy/blob/7ea89e9a84f46e018389d135c6c246fdc4b7dc5f/docs/root/configuration/security/secret.rst)).
+  Item 2 orders the start of a copy in the same way: koinon-api knows the copy before the copy asks for a secret.
+- cert-manager renews a certificate before it expires, and the Secret keeps the current certificate until a new
+  one is issued ([Certificate resource](https://cert-manager.io/docs/usage/certificate/)).
 
 ## Links
 
