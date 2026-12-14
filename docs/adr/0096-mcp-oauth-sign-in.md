@@ -1478,7 +1478,7 @@ products write only a log line.
 ## Amendment 2026-12-14: client authentication with private_key_jwt (#1806)
 
 Issue #1806 adds `private_key_jwt` (RFC 7523, OpenID Connect Core section 9) as a client authentication method of
-the token, refresh and revocation requests of the gateway. The maintainer decided items 1 and 2 on 2026-12-14. It
+the token, refresh and revocation requests of the gateway. The maintainer decided items 1, 2 and 4 on 2026-12-14. It
 changes section 3 ("Client identity", item 2: the install's JWKS) and A6.5 (markers there). An OAuth MCP server is
 still refused when it is added, until slice 9.
 
@@ -1494,21 +1494,39 @@ still refused when it is added, until slice 9.
 3. **Where the public keys are.** Not in `/.well-known/jwks.json`. koinon-api serves the published client-assertion
    keys (`next`, `current` and `previous`) at `/oauth/client-jwks.json` under the origin of `publicUrl`, without a
    session, only when that origin is `https`. A DCR registration names that URL as its `jwks_uri`. The OAuth clients
-   page shows it for an admin-entered client, with the JWK set itself for an AS that takes only an inline `jwks`; an
-   inline set must be entered again after a rotation.
-4. **The assertion.** A compact JWS with the header `typ: client-authentication+jwt` and the claims `iss` and `sub`
-   (the client ID), `aud`, `jti` (128 random bits), `iat` and `exp` (60 s after `iat`). The builder takes the
-   audience and the algorithm as inputs. Which audience (the issuer, as the update of RFC 7523 asks, or the token
-   endpoint URL that some servers want) and which algorithms (ES256 only, or also an RSA algorithm for servers that
-   take no EC key) wait for the maintainer's decision; until then the gateway sends the issuer and signs with ES256,
-   and the algorithm check of the key table stays ES256 only.
+   page shows the URL for an admin-entered client. For an AS that takes only an inline `jwks`, an admin copies the set
+   from that URL, and must copy it again after a rotation.
+4. **The assertion.** A compact JWS signed with ES256, with the claims `iss` and `sub` (the client ID), `aud`, `jti`
+   (128 random bits), `iat` and `exp` (60 s after `iat`). The builder takes the audience, the `typ` and the algorithm
+   as inputs.
+   - **The audience.** A DCR client sends the issuer of the AS as `aud`, one string, with the header
+     `typ: client-authentication+jwt` (RFC 10070, OpenID Connect Core, FAPI 2.0). An admin-entered client has one
+     stored setting, `mcp_oauth_clients.assertion_audience`: `issuer` (the default, as for DCR) or `token_endpoint`,
+     for servers that want the token endpoint URL. With `token_endpoint`, `aud` is the token endpoint URL, the header
+     has no `typ`, and the gateway sends no request when the token endpoint does not have the origin (scheme, host
+     and port) of the issuer. `aud` is never an array: some servers refuse one.
+   - **The algorithm.** ES256 only; the algorithm check of the key table stays. When the AS lists
+     `token_endpoint_auth_signing_alg_values_supported` and ES256 is not in the list, the sign-in does not start and a
+     request of a stored client is not sent, with a message that names the cause. An RSA algorithm is #1931.
 5. **DCR.** The gateway asks for `none` when the AS lists it, else `private_key_jwt` when the AS lists it and the
    install has an `https` `publicUrl` (the `jwks_uri` of item 3), else `client_secret_basic`, else
    `client_secret_post`. A key-based method comes before a shared secret: no secret is stored.
 6. **The requests.** The token request, the refresh and the RFC 7009 revocation send `client_id`,
    `client_assertion_type` (`urn:ietf:params:oauth:client-assertion-type:jwt-bearer`) and a new assertion for each
    request. With no `current` client-assertion key, the gateway sends no request for such a client and the sign-in
-   step fails with a fixed reason.
+   step fails with a fixed reason. `golang.org/x/oauth2` has no `private_key_jwt`, so the gateway adds
+   `client_assertion_type` and `client_assertion` to the form itself.
+
+**Prior art.** Read on 2026-12-14 in the source repositories and the specifications.
+
+- MCP TypeScript SDK (`packages/client/src/client/auth.ts` at `afbf9de`): `private_key_jwt` with an audience that each
+  client sets, the issuer by default.
+- oauth4webapi, Spring Security (`NimbusJwtClientAuthenticationParametersConverter`) and Authlib
+  (`PrivateKeyJWT`): the token endpoint URL as the audience.
+- Keycloak (the identity broker): one setting for each provider that chooses the audience of its client assertions.
+
+What Koinon does differently: the issuer is the default and the only audience of a DCR client, as RFC 10070 asks;
+the token endpoint is a setting of an admin-entered client, and only on the origin of the issuer.
 
 ## Upstream verification
 
@@ -1563,6 +1581,10 @@ still refused when it is added, until slice 9.
 - 2026-12-14 (amendment for #1803): Docker MCP Gateway `4b5180c` (`pkg/oauth/revoke.go`, `pkg/oauth/manager.go`);
   LibreChat `e431522` (`packages/api/src/mcp/oauth/cleanup.ts`); mattermost-plugin-agents `f30bb00`
   (`mcp/oauth_revoke.go`).
+- 2026-12-14 (amendment for #1806): MCP TypeScript SDK `afbf9de` (`packages/client/src/client/auth.ts`); go-sdk
+  v1.9.0 module cache (`oauthex/auth_meta.go`, `token_endpoint_auth_signing_alg_values_supported`);
+  golang/oauth2 `0f01e82` (`internal/token.go`, no client assertion). The audience and algorithm research of the
+  maintainer (RFC 10070, Keycloak, Duende, Cloudflare, Okta, Entra ID, Ory Hydra) is on issue #1806.
 
 ## Links
 
@@ -1581,7 +1603,8 @@ still refused when it is added, until slice 9.
 - Amendment 2026-12-10 (the OAuth client API): issue #1827
 - Amendment 2026-12-14 (delivery and refresh): issue #1800
 - Amendment 2026-12-14 (revocation and delete): issue #1803
-- Amendment 2026-12-14 (private_key_jwt): issue #1806; RFC 7523, RFC 8725 section 3.12
+- Amendment 2026-12-14 (private_key_jwt): issue #1806; RFC 7523, RFC 10070, RFC 8725 section 3.12; an RSA
+  algorithm: issue #1931
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),
