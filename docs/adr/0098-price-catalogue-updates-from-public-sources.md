@@ -109,6 +109,11 @@ off (ADR 0068), with no release.
 7. **Past charges never change.** A new version is valid from the moment it is written, or from a
    later time a person sets. Backdating is refused. Ledger entries keep the `price_ref` they were
    priced with (ADR 0056).
+   _(Changed 2026-12-14, #1763: one clock, the writer's. "The moment it is written" is koinon-api's
+   clock, read once after the writer holds the platform lock. It sets the version's `created_at` and its
+   default `valid_from`; the database clock sets neither. So a resolve on the writer's clock finds the
+   version at once, also when the database clock is ahead. Clock sync between koinon-api nodes is out of
+   scope.)_
 
 ### 2. Fetch, normalize, propose
 

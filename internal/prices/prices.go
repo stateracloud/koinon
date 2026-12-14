@@ -270,6 +270,9 @@ type Service struct {
 	log  *slog.Logger
 	src  pricing.ListSource
 	res  Resolver
+	// now is koinon-api's clock. A platform price version takes its times from it, never from the
+	// database clock: one clock, the writer's (#1763).
+	now func() time.Time
 }
 
 // New returns a Service whose default list is src (pricing.Embedded in production). A nil src
@@ -278,7 +281,7 @@ func New(pool *pgxpool.Pool, log *slog.Logger, src pricing.ListSource) *Service 
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{pool: pool, log: log, src: src, res: NewResolver(src)}
+	return &Service{pool: pool, log: log, src: src, res: NewResolver(src), now: time.Now}
 }
 
 // SyncDefaults records the embedded list's version, so admins can later see what an upgrade

@@ -89,9 +89,9 @@ func (r *Reconciler) phaseEnd(phase, id string, created pgtype.Timestamptz, attr
 	if !ok {
 		return
 	}
-	kv := []any{"phase", phase, "ms", d.Milliseconds()}
+	kv := []any{"phase", phase, "ms", phaseMs(d)}
 	if created.Valid {
-		kv = append(kv, "since_create_ms", now.Sub(created.Time).Milliseconds())
+		kv = append(kv, "since_create_ms", phaseMs(now.Sub(created.Time)))
 	}
 	r.log.Info("agent start phase", append(kv, attrs...)...)
 }
@@ -101,9 +101,14 @@ func (r *Reconciler) phasePoint(phase string, since pgtype.Timestamptz, attrs ..
 	if !since.Valid {
 		return
 	}
-	ms := r.cfg.Now().Sub(since.Time).Milliseconds()
+	ms := phaseMs(r.cfg.Now().Sub(since.Time))
 	r.log.Info("agent start phase", append([]any{"phase", phase, "ms", ms, "since_create_ms", ms}, attrs...)...)
 }
+
+// phaseMs is d in whole milliseconds, and 0 for a negative d. A start time from the database clock (the create
+// time of the agent) and an end time from the reconciler's clock give a negative d when the database clock is
+// ahead (#1763): the phase took no measurable time.
+func phaseMs(d time.Duration) int64 { return max(d.Milliseconds(), 0) }
 
 // keyPhaseAttrs are the log attributes of the key_acked line: the agent and the State revision that holds its key.
 func (r *Reconciler) keyPhaseAttrs(w *work) []any {

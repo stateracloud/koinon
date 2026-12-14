@@ -11,6 +11,9 @@ import (
 	"github.com/stateracloud/koinon/pricing"
 )
 
+// SetClockForTest sets the Service clock.
+func (s *Service) SetClockForTest(now func() time.Time) { s.now = now }
+
 // SetPlatformForTest writes a platform version holding exactly the given entries, valid from now
 // or, when validFrom is set, from then (a past time is refused like in production).
 func (s *Service) SetPlatformForTest(ctx context.Context, entries []pricing.Entry, validFrom ...time.Time) (PlatformVersion, error) {
@@ -28,7 +31,7 @@ func (s *Service) SetPlatformForTest(ctx context.Context, entries []pricing.Entr
 			w.Changed = append(w.Changed, e.ID)
 		}
 		var err error
-		out, err = writeVersion(ctx, q, b, w)
+		out, err = writeVersion(ctx, q, b, s.now, w)
 		return err
 	})
 	return out, err

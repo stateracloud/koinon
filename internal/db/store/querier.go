@@ -889,8 +889,10 @@ type Querier interface {
 	// lost the run) is ended as interrupted in the same statement, before the new one starts.
 	InsertOwnedRunTurn(ctx context.Context, arg InsertOwnedRunTurnParams) (RunTurn, error)
 	InsertPlatformPriceEntry(ctx context.Context, arg InsertPlatformPriceEntryParams) error
-	// valid_from NULL means now; a value before created_at violates the no-backdating check. The clock
-	// is read once, after the writer holds the platform lock, so versions are written in time order.
+	// created_at is the writer's clock (koinon-api's), read once after it holds the platform lock: one
+	// clock, the writer's, never the database clock, so a resolve on the writer's clock finds the version
+	// at once (#1763). The version number orders the versions. valid_from NULL means created_at; a value
+	// before created_at violates the no-backdating check.
 	InsertPlatformPriceVersion(ctx context.Context, arg InsertPlatformPriceVersionParams) (PlatformPriceVersion, error)
 	InsertPriceOverride(ctx context.Context, arg InsertPriceOverrideParams) (PriceOverride, error)
 	InsertPriceSourceFetch(ctx context.Context, arg InsertPriceSourceFetchParams) (PriceSourceFetch, error)

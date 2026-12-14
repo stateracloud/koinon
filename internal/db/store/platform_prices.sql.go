@@ -295,15 +295,15 @@ func (q *Queries) InsertPlatformPriceEntry(ctx context.Context, arg InsertPlatfo
 }
 
 const insertPlatformPriceVersion = `-- name: InsertPlatformPriceVersion :one
-WITH t AS (SELECT clock_timestamp() AS ts)
 INSERT INTO platform_price_versions (version, created_at, valid_from, actor, reason, rule_set_version, proposal_ids, restored_from)
-SELECT (SELECT COALESCE(MAX(version), 0) + 1 FROM platform_price_versions), t.ts, COALESCE($1::timestamptz, t.ts),
-       $2, $3, $4, $5::uuid[], $6::bigint
-FROM t
+SELECT COALESCE(MAX(version), 0) + 1, $1::timestamptz, COALESCE($2::timestamptz, $1::timestamptz),
+       $3, $4, $5, $6::uuid[], $7::bigint
+FROM platform_price_versions
 RETURNING version, created_at, valid_from, actor, reason, rule_set_version, proposal_ids, restored_from
 `
 
 type InsertPlatformPriceVersionParams struct {
+	CreatedAt      pgtype.Timestamptz
 	ValidFrom      pgtype.Timestamptz
 	Actor          string
 	Reason         string
@@ -312,10 +312,13 @@ type InsertPlatformPriceVersionParams struct {
 	RestoredFrom   pgtype.Int8
 }
 
-// valid_from NULL means now; a value before created_at violates the no-backdating check. The clock
-// is read once, after the writer holds the platform lock, so versions are written in time order.
+// created_at is the writer's clock (koinon-api's), read once after it holds the platform lock: one
+// clock, the writer's, never the database clock, so a resolve on the writer's clock finds the version
+// at once (#1763). The version number orders the versions. valid_from NULL means created_at; a value
+// before created_at violates the no-backdating check.
 func (q *Queries) InsertPlatformPriceVersion(ctx context.Context, arg InsertPlatformPriceVersionParams) (PlatformPriceVersion, error) {
 	row := q.db.QueryRow(ctx, insertPlatformPriceVersion,
+		arg.CreatedAt,
 		arg.ValidFrom,
 		arg.Actor,
 		arg.Reason,

@@ -187,7 +187,7 @@ func (r *Reconciler) lead(ctx context.Context) (led bool, _ error) {
 
 	for {
 		if t := wakeAt.Swap(0); t != 0 {
-			ms := r.cfg.Now().Sub(time.Unix(0, t)).Milliseconds()
+			ms := phaseMs(r.cfg.Now().Sub(time.Unix(0, t)))
 			r.log.Info("agent start phase", "phase", phaseWakePass, "ms", ms)
 		}
 		pctx, pcancel := context.WithTimeout(fctx, passTimeout)

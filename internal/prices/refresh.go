@@ -592,7 +592,7 @@ func (r *Refresher) autoApply(ctx context.Context, b pricefetch.Bounds, sources 
 				"proposals", len(cands), "entries", a.Dropped)
 			return nil
 		}
-		pv, err := writeVersion(ctx, q, ab, versionWrite{
+		pv, err := writeVersion(ctx, q, ab, r.svc.now, versionWrite{
 			Actor: AutoActor, Action: "platform_price.set", Reason: fmt.Sprintf("%d automatic price update(s) within bounds", len(cands)),
 			RuleSet: pricefetch.RuleSetVersion, ProposalIDs: a.IDs, Entries: a.Entries, Changed: a.Changed,
 		})
@@ -866,7 +866,7 @@ func (r *Refresher) Accept(ctx context.Context, actor audit.Actor, id string, op
 		if err != nil {
 			return err
 		}
-		pv, err := writeVersion(ctx, q, b, versionWrite{
+		pv, err := writeVersion(ctx, q, b, r.svc.now, versionWrite{
 			Actor: actor, Action: "platform_price.set", Reason: reason,
 			ProposalIDs: a.IDs, Entries: a.Entries, Changed: a.Changed, Dropped: a.Dropped,
 		})
