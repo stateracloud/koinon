@@ -41,7 +41,7 @@ scope for its beta. The home volume is therefore the only state that survives
 
 ## Decision
 
-_(Changed by [0119](0119-agent-substrate-execution-layer.md): idempotency records live only in the gateway; phase 2.)_
+_(Changed by [0119](0119-agent-substrate-execution-layer.md): idempotency records belong only in the gateway, but they are not built yet; today only approved calls are deduplicated and the repeat risk is accepted for v0.1 (amendment of 2026-12-14, #1899).)_
 
 - **Resume from the last saved session turn.** When a run continues after a park, a suspend or a
   crash, `agentd` reconnects to the harness and continues from the last turn the harness saved:
