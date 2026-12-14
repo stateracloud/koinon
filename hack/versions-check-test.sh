@@ -4,6 +4,11 @@
 # Tests of hack/versions-check.sh on a copy of the real tree's inputs: the clean copy passes, and
 # each kind of drift (Dockerfile ARG, checksum, setup-helm input, golangci-lint input, a second
 # literal in a workflow or a script, the CONTRIBUTING table, a malformed file) fails.
+#
+# Parity (ADR 0118, group port; #1696): the cases run against the bash form (hack/versions-check.sh) and the Go
+# form (`depcheck versions`, hack/cmd/depcheck), one run of this script for each. Each check logs its exit code
+# and its output; the two logs must agree. VERSIONS_CHECK_FORMS="bash" or "go" runs one form only (no parity
+# check then). Both forms run with LC_ALL=C: the Go form sorts file names by bytes, the bash form by locale.
 # shellcheck disable=SC2016 # the fixtures edit literal workflow text
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -12,8 +17,47 @@
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+
+# The parent run: builds the Go form once, runs this script once per form, then compares the logs.
+if [[ -z ${VERSIONS_CHECK_FORM:-} ]]; then
+	read -ra forms <<<"${VERSIONS_CHECK_FORMS:-bash go}"
+	ptmp=$(mktemp -d "${TMPDIR:-/tmp}/versions-check-parity.XXXXXX") || exit 1
+	trap 'rm -rf "$ptmp"' EXIT
+	go build -C "$repo" -o "$ptmp/depcheck" ./hack/cmd/depcheck || { echo "FAIL: cannot build hack/cmd/depcheck"; exit 1; }
+	declare -A pid
+	for f in "${forms[@]}"; do
+		LC_ALL=C VERSIONS_CHECK_FORM=$f VERSIONS_CHECK_BIN=$ptmp VERSIONS_CHECK_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
+		pid[$f]=$!
+	done
+	rc=0
+	for f in "${forms[@]}"; do
+		frc=0
+		wait "${pid[$f]}" || frc=$?
+		sed "s/^/[$f] /" "$ptmp/log.$f"
+		((frc == 0)) || rc=1
+	done
+	if ((${#forms[@]} == 2)); then
+		if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
+			echo "versions-check-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") calls agree (exit code, output)"
+		else
+			echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
+			diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
+			rc=1
+		fi
+	fi
+	exit "$rc"
+fi
+: "${VERSIONS_CHECK_BIN:?run without VERSIONS_CHECK_FORM}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/versions-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
+calls=0
+log_call() { # log_call <rc> <output file>: one entry of the parity log
+	calls=$((calls + 1))
+	{
+		echo "== rc=$1 call=$calls"
+		sed -E "s#$tmp/w\.[A-Za-z0-9]+#W#g" "$2" # ko-config.sh names the fixture's path in its messages
+	} >>"$VERSIONS_CHECK_PARITY"
+}
 
 fail=0
 check() { # check <name> <expected rc> <rc>
@@ -35,7 +79,19 @@ fresh() { # a copy of the inputs, echoes its path
 	printf '#!/usr/bin/env bash\nko_base_setup\nko build --bare ./cmd/x\n' >"$w/hack/sub/build.sh"
 	echo "$w"
 }
-run() { VERSIONS_CHECK_ROOT=$1 "$repo/hack/versions-check.sh" >"$1/out" 2>&1; }
+run() { # run <dir>: the form under test on that tree; its output is in <dir>/out
+	local rc=0
+	case $VERSIONS_CHECK_FORM in
+	bash) VERSIONS_CHECK_ROOT=$1 "$repo/hack/versions-check.sh" >"$1/out" 2>&1 || rc=$? ;;
+	go) VERSIONS_CHECK_ROOT=$1 "$VERSIONS_CHECK_BIN/depcheck" versions >"$1/out" 2>&1 || rc=$? ;;
+	*)
+		echo "VERSIONS_CHECK_FORM '$VERSIONS_CHECK_FORM' is not bash or go" >&2
+		exit 2
+		;;
+	esac
+	log_call "$rc" "$1/out"
+	return "$rc"
+}
 subst() { # subst <file> <from> <to>: first occurrence, portable (no sed -i)
 	local f=$1 content
 	content=$(cat "$f")
@@ -313,7 +369,10 @@ cp "$repo/hack/dep-age-check.sh" "$w/hack/"
 	printf 'NEWTOOL_VERSION=1.0.0\n' >hack/versions.env && git add -A && git commit -q -m add
 )
 rc=0
-(cd "$w" && hack/dep-age-check.sh HEAD~1 >"$w/out" 2>&1) || rc=$?
+case $VERSIONS_CHECK_FORM in
+bash) (cd "$w" && hack/dep-age-check.sh HEAD~1 >"$w/out" 2>&1) || rc=$? ;;
+go) (cd "$w" && "$VERSIONS_CHECK_BIN/depcheck" age HEAD~1 >"$w/out" 2>&1) || rc=$? ;;
+esac
 check "dep-age-check: an unknown tool fails" 1 "$rc"
 grep -q 'NEWTOOL' "$w/out" || { echo "FAIL dep-age output lacks NEWTOOL"; cat "$w/out"; fail=1; }
 
