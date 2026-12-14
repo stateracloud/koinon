@@ -2615,7 +2615,7 @@ Tier is a scope's risk tier (ADR 0008).
 
 ## koinon.gateway.v1alpha1
 
-Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/credential.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/state.proto`
+Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/credential.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/passport.proto`, `koinon/gateway/v1alpha1/state.proto`
 
 ### Service GatewayApprovalService
 
@@ -2661,6 +2661,21 @@ request for an agent that is not active.
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | RequestEnvironment | `koinon.gateway.v1alpha1.RequestEnvironmentRequest` | `koinon.gateway.v1alpha1.RequestEnvironmentResponse` | - | RequestEnvironment decides one request for a change of the agent's environment: applied, pending (a human decides it in the approval flow) or denied with a fixed reason code. Any error fails the call closed. |
+
+### Service GatewayPassportService
+
+GatewayPassportService is the token service of the agent passport (ADR 0073, amendment of 2026-12-10, P2). A
+gateway copy asks here for the payload of a passport: the claims, as bytes. koinon-api checks the request
+against its own records, writes one mint row and returns the payload. It never signs: koinon-gateway checks
+the payload and signs it unchanged with its current key, so the passport exists only in koinon-gateway and at
+the receiver.
+
+It is internal: only a gateway copy calls it, on the listener of the State stream, with the projected token of
+its pod. Each call binds its copy_id to the pod of the token.
+
+| Method | Request | Response | Streaming | Description |
+| --- | --- | --- | --- | --- |
+| Mint | `koinon.gateway.v1alpha1.MintRequest` | `koinon.gateway.v1alpha1.MintResponse` | - | Mint returns the payload of one passport, or a refusal with a fixed reason and no payload. Each call that returns a payload writes one mint row with a new jti, so it is not idempotent. |
 
 ### Service GatewayStateService
 
@@ -2920,6 +2935,27 @@ where the target's own CA bundle (public certificates) is mounted, empty for the
 | org_id | 16 | `string` | singular |  | org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The gateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in target. |
 | server_id | 17 | `string` | singular |  |  |
 
+### Message MintRequest
+
+MintRequest names the actor (from the State) and one audience and scope (P2.1).
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| copy_id | 1 | `string` | singular |  | copy_id is the id of StreamStateRequest. It must belong to the pod of the token. |
+| org_id | 2 | `string` | singular |  | org_id and agent_id are the UUIDs of the actor's org and agent. |
+| agent_id | 3 | `string` | singular |  |  |
+| run_id | 4 | `string` | singular |  | run_id is the UUID of the actor's run, or empty when the actor has no run. |
+| audience | 5 | `string` | singular |  | audience is exactly one audience: the canonical URL of an MCP server of the org, or one of Koinon's own tool server audiences. Any other value is refused with MINT_REFUSAL_AUDIENCE_REFUSED. |
+| scope | 6 | `string` | singular |  | scope is the scope claim, at most 1 KiB, or empty. |
+| approval_scope_id | 7 | `string` | singular |  | approval_scope_id is the UUID of the approval scope that the call runs under, or empty. |
+
+### Message MintResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| payload | 1 | `bytes` | singular |  | payload is the JSON claims of the passport, set only when refusal is MINT_REFUSAL_UNSPECIFIED. The gateway checks it and signs it unchanged. |
+| refusal | 2 | `koinon.gateway.v1alpha1.MintRefusal` | singular |  | refusal is the reason when no payload is given. |
+
 ### Message Model
 
 | Field | Number | Type | Label | Oneof | Description |
@@ -3132,6 +3168,20 @@ Half is one of the two paths a gateway copy serves.
 | HALF_UNSPECIFIED | 0 |  |
 | HALF_MODEL | 1 |  |
 | HALF_MCP | 2 |  |
+
+### Enum MintRefusal
+
+MintRefusal is the fixed reason of a refusal (P2.2).
+
+| Value | Number | Description |
+| --- | --- | --- |
+| MINT_REFUSAL_UNSPECIFIED | 0 | MINT_REFUSAL_UNSPECIFIED means no refusal: the response holds a payload. |
+| MINT_REFUSAL_AGENT_ARCHIVED | 1 | MINT_REFUSAL_AGENT_ARCHIVED: the agent is archived. |
+| MINT_REFUSAL_AGENT_PAUSED | 2 | MINT_REFUSAL_AGENT_PAUSED: the agent does not run now. |
+| MINT_REFUSAL_OVER_BUDGET | 3 | MINT_REFUSAL_OVER_BUDGET: a budget limit of the run, the agent or the org is reached. |
+| MINT_REFUSAL_RUN_ENDED | 4 | MINT_REFUSAL_RUN_ENDED: the run succeeded, failed or was canceled. |
+| MINT_REFUSAL_SCOPE_REVOKED | 5 | MINT_REFUSAL_SCOPE_REVOKED: the approval scope is revoked or expired, or is not a scope of the agent. |
+| MINT_REFUSAL_AUDIENCE_REFUSED | 6 | MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org. |
 
 ## koinon.leakguard.v1alpha1
 

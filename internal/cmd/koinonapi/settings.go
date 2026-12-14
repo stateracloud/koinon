@@ -92,6 +92,10 @@ var recordedSettings = []platformSetting{
 	setting("gateway-signin-url", kindURL),
 	setting("gateway-signin-key-file", kindRef),
 	setting("github-api-url", kindURL),
+	// The passport's own audiences (ADR 0073 P2.3): the path names the server, so it is kept.
+	setting("github-tools-url", kindURLWithPath),
+	setting("koinon-tools-url", kindURLWithPath),
+	setting("mcp-ask-url", kindURLWithPath),
 	setting("cluster-domain", kindValue),
 
 	// keys and secrets

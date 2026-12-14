@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package koinon.gateway.v1alpha1;
+
+option go_package = "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1;gatewayv1alpha1";
+
+// GatewayPassportService is the token service of the agent passport (ADR 0073, amendment of 2026-12-10, P2). A
+// gateway copy asks here for the payload of a passport: the claims, as bytes. koinon-api checks the request
+// against its own records, writes one mint row and returns the payload. It never signs: koinon-gateway checks
+// the payload and signs it unchanged with its current key, so the passport exists only in koinon-gateway and at
+// the receiver.
+//
+// It is internal: only a gateway copy calls it, on the listener of the State stream, with the projected token of
+// its pod. Each call binds its copy_id to the pod of the token.
+service GatewayPassportService {
+  // Mint returns the payload of one passport, or a refusal with a fixed reason and no payload. Each call that
+  // returns a payload writes one mint row with a new jti, so it is not idempotent.
+  rpc Mint(MintRequest) returns (MintResponse) {}
+}
+
+// MintRequest names the actor (from the State) and one audience and scope (P2.1).
+message MintRequest {
+  // copy_id is the id of StreamStateRequest. It must belong to the pod of the token.
+  string copy_id = 1;
+  // org_id and agent_id are the UUIDs of the actor's org and agent.
+  string org_id = 2;
+  string agent_id = 3;
+  // run_id is the UUID of the actor's run, or empty when the actor has no run.
+  string run_id = 4;
+  // audience is exactly one audience: the canonical URL of an MCP server of the org, or one of Koinon's own tool
+  // server audiences. Any other value is refused with MINT_REFUSAL_AUDIENCE_REFUSED.
+  string audience = 5;
+  // scope is the scope claim, at most 1 KiB, or empty.
+  string scope = 6;
+  // approval_scope_id is the UUID of the approval scope that the call runs under, or empty.
+  string approval_scope_id = 7;
+}
+
+// MintRefusal is the fixed reason of a refusal (P2.2).
+enum MintRefusal {
+  // MINT_REFUSAL_UNSPECIFIED means no refusal: the response holds a payload.
+  MINT_REFUSAL_UNSPECIFIED = 0;
+  // MINT_REFUSAL_AGENT_ARCHIVED: the agent is archived.
+  MINT_REFUSAL_AGENT_ARCHIVED = 1;
+  // MINT_REFUSAL_AGENT_PAUSED: the agent does not run now.
+  MINT_REFUSAL_AGENT_PAUSED = 2;
+  // MINT_REFUSAL_OVER_BUDGET: a budget limit of the run, the agent or the org is reached.
+  MINT_REFUSAL_OVER_BUDGET = 3;
+  // MINT_REFUSAL_RUN_ENDED: the run succeeded, failed or was canceled.
+  MINT_REFUSAL_RUN_ENDED = 4;
+  // MINT_REFUSAL_SCOPE_REVOKED: the approval scope is revoked or expired, or is not a scope of the agent.
+  MINT_REFUSAL_SCOPE_REVOKED = 5;
+  // MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org.
+  MINT_REFUSAL_AUDIENCE_REFUSED = 6;
+}
+
+message MintResponse {
+  // payload is the JSON claims of the passport, set only when refusal is MINT_REFUSAL_UNSPECIFIED. The gateway
+  // checks it and signs it unchanged.
+  bytes payload = 1;
+  // refusal is the reason when no payload is given.
+  MintRefusal refusal = 2;
+}

@@ -10994,6 +10994,7 @@
         "koinon/gateway/v1alpha1/approval.proto",
         "koinon/gateway/v1alpha1/credential.proto",
         "koinon/gateway/v1alpha1/environment.proto",
+        "koinon/gateway/v1alpha1/passport.proto",
         "koinon/gateway/v1alpha1/state.proto"
       ],
       "services": [
@@ -11045,6 +11046,24 @@
               "description": "RequestEnvironment decides one request for a change of the agent's environment: applied, pending (a\nhuman decides it in the approval flow) or denied with a fixed reason code. Any error fails the call\nclosed.",
               "requestType": "koinon.gateway.v1alpha1.RequestEnvironmentRequest",
               "responseType": "koinon.gateway.v1alpha1.RequestEnvironmentResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            }
+          ]
+        },
+        {
+          "name": "GatewayPassportService",
+          "fullName": "koinon.gateway.v1alpha1.GatewayPassportService",
+          "file": "koinon/gateway/v1alpha1/passport.proto",
+          "description": "GatewayPassportService is the token service of the agent passport (ADR 0073, amendment of 2026-12-10, P2). A\ngateway copy asks here for the payload of a passport: the claims, as bytes. koinon-api checks the request\nagainst its own records, writes one mint row and returns the payload. It never signs: koinon-gateway checks\nthe payload and signs it unchanged with its current key, so the passport exists only in koinon-gateway and at\nthe receiver.\n\nIt is internal: only a gateway copy calls it, on the listener of the State stream, with the projected token of\nits pod. Each call binds its copy_id to the pod of the token.",
+          "deprecated": false,
+          "methods": [
+            {
+              "name": "Mint",
+              "description": "Mint returns the payload of one passport, or a refusal with a fixed reason and no payload. Each call that\nreturns a payload writes one mint row with a new jti, so it is not idempotent.",
+              "requestType": "koinon.gateway.v1alpha1.MintRequest",
+              "responseType": "koinon.gateway.v1alpha1.MintResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -12151,6 +12170,105 @@
           ]
         },
         {
+          "name": "MintRequest",
+          "fullName": "koinon.gateway.v1alpha1.MintRequest",
+          "file": "koinon/gateway/v1alpha1/passport.proto",
+          "description": "MintRequest names the actor (from the State) and one audience and scope (P2.1).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "copy_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "copy_id is the id of StreamStateRequest. It must belong to the pod of the token."
+            },
+            {
+              "name": "org_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id and agent_id are the UUIDs of the actor's org and agent."
+            },
+            {
+              "name": "agent_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "run_id",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "run_id is the UUID of the actor's run, or empty when the actor has no run."
+            },
+            {
+              "name": "audience",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "audience is exactly one audience: the canonical URL of an MCP server of the org, or one of Koinon's own tool\nserver audiences. Any other value is refused with MINT_REFUSAL_AUDIENCE_REFUSED."
+            },
+            {
+              "name": "scope",
+              "number": 6,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "scope is the scope claim, at most 1 KiB, or empty."
+            },
+            {
+              "name": "approval_scope_id",
+              "number": 7,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "approval_scope_id is the UUID of the approval scope that the call runs under, or empty."
+            }
+          ]
+        },
+        {
+          "name": "MintResponse",
+          "fullName": "koinon.gateway.v1alpha1.MintResponse",
+          "file": "koinon/gateway/v1alpha1/passport.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "payload",
+              "number": 1,
+              "type": "bytes",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "payload is the JSON claims of the passport, set only when refusal is MINT_REFUSAL_UNSPECIFIED. The gateway\nchecks it and signs it unchanged."
+            },
+            {
+              "name": "refusal",
+              "number": 2,
+              "type": "koinon.gateway.v1alpha1.MintRefusal",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "refusal is the reason when no payload is given."
+            }
+          ]
+        },
+        {
           "name": "Model",
           "fullName": "koinon.gateway.v1alpha1.Model",
           "file": "koinon/gateway/v1alpha1/state.proto",
@@ -13109,6 +13227,57 @@
               "number": 2,
               "deprecated": false,
               "description": ""
+            }
+          ]
+        },
+        {
+          "name": "MintRefusal",
+          "fullName": "koinon.gateway.v1alpha1.MintRefusal",
+          "file": "koinon/gateway/v1alpha1/passport.proto",
+          "description": "MintRefusal is the fixed reason of a refusal (P2.2).",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "MINT_REFUSAL_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_UNSPECIFIED means no refusal: the response holds a payload."
+            },
+            {
+              "name": "MINT_REFUSAL_AGENT_ARCHIVED",
+              "number": 1,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_AGENT_ARCHIVED: the agent is archived."
+            },
+            {
+              "name": "MINT_REFUSAL_AGENT_PAUSED",
+              "number": 2,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_AGENT_PAUSED: the agent does not run now."
+            },
+            {
+              "name": "MINT_REFUSAL_OVER_BUDGET",
+              "number": 3,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_OVER_BUDGET: a budget limit of the run, the agent or the org is reached."
+            },
+            {
+              "name": "MINT_REFUSAL_RUN_ENDED",
+              "number": 4,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_RUN_ENDED: the run succeeded, failed or was canceled."
+            },
+            {
+              "name": "MINT_REFUSAL_SCOPE_REVOKED",
+              "number": 5,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_SCOPE_REVOKED: the approval scope is revoked or expired, or is not a scope of the agent."
+            },
+            {
+              "name": "MINT_REFUSAL_AUDIENCE_REFUSED",
+              "number": 6,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org."
             }
           ]
         }
