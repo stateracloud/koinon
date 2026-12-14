@@ -337,6 +337,11 @@ var _ = Describe("Publisher and acks", Ordered, func() {
 				Expect(staterev.LiveCopyMaxAge).To(BeNumerically("<=", staterev.LagBound))
 				Expect(staterev.LiveCopyMaxAge%time.Second).To(BeZero(), "the queries take whole seconds")
 				Expect(staterev.CopyFreshFor).To(Equal(10 * time.Second))
+				// The probe of the chart: two failures in a row, one second apart, each with a one-second timeout
+				// (#1885). The window is the same 3 s as with one failure every 2 s.
+				Expect(staterev.ReadinessProbeFailures).To(BeNumerically(">=", 2), "one slow probe must not take a busy pod out")
+				Expect(staterev.ReadinessProbeWindow).To(Equal(time.Duration(staterev.ReadinessProbeFailures)*staterev.ReadinessProbePeriod + staterev.ReadinessProbeTimeout))
+				Expect(staterev.ReadinessProbeWindow).To(Equal(3 * time.Second))
 				Expect(staterev.LagBound).To(Equal(20 * time.Second))
 				// The one inequality: no delivery, poll, outage or backoff term is in it. A copy that has not
 				// applied a revision is unready CopyFreshFor after the Report that read the table before the

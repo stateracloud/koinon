@@ -227,18 +227,26 @@ spec:
               containerPort: 15020
             - name: health
               containerPort: 15021
-          # Liveness stays 200 while the pod drains. Readiness turns 503 on SIGTERM, before the first
-          # confirmation, and 10 s after the last State Report that saw the copy current (a freshness
-          # lease). The probe runs every 2 s and fails at the first 503 within 1 s, so the pod leaves the
-          # Service before the reconciler drops the copy: staterev.ReadinessProbeWindow and LagBound use
-          # these numbers (ADR 0132 decision 6).
+          # Liveness stays 200 while the pod drains. It restarts the pod only after 60 s without an answer
+          # (6 failures, 10 s apart, 5 s each), so a pod that is only busy is not restarted (#1885).
+          # Readiness turns 503 on SIGTERM, before the first confirmation, and 10 s after the last State
+          # Report that saw the copy current (a freshness lease). The probe runs every 1 s and takes the pod
+          # out at the second failure in a row (a 503, or no answer within 1 s): one slow answer of a busy
+          # pod does not. The pod leaves the Service within 2 x 1 s + 1 s = 3 s, before the reconciler drops
+          # the copy: staterev.ReadinessProbePeriod, ReadinessProbeTimeout, ReadinessProbeFailures and
+          # LagBound use these numbers (ADR 0132 decision 6), and hack/chart-check.d/62-gateway-probes.sh
+          # checks them.
           livenessProbe:
             httpGet: {path: /healthz, port: health}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+            successThreshold: 1
           readinessProbe:
             httpGet: {path: /readyz, port: health}
-            periodSeconds: 2
+            periodSeconds: 1
             timeoutSeconds: 1
-            failureThreshold: 1
+            failureThreshold: 2
           securityContext:
             {{- include "koinon.containerSecurityContext" . | nindent 12 }}
           resources:
