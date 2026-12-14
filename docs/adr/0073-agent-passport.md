@@ -899,8 +899,8 @@ a projected service account token is a volume that a pod asks for, with an expli
      scope's expiry in seconds since the epoch), left out when there is none;
    - `args_sha256`: the hex hash of D3.2, as `approval_requests.args_sha256` holds it.
 
-   The approval ID is not a claim. The server still gets it as the idempotency key in `_meta`; a server owner binds a
-   passport to a call by `args_sha256`. P4 applies to every ID in `approval` (P4.1 labels below).
+   The approval ID is not a claim, and the server does not get it: koinon-gateway sends no `_meta` of the caller
+   upstream. A server owner binds a passport to a call by `args_sha256`. P4 applies to every ID in `approval` (P4.1 labels below).
 7. The passport cache key includes the approval ID (D4.4), so an approval passport never serves another call.
 
 **Why.** The token service decides from its own records; the caller only names the approval. Only koinon-api uses the
