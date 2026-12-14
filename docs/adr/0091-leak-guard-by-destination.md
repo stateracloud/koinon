@@ -119,7 +119,9 @@ A derived class is decided per call from the address arguments only:
   or IP address, at most 20, kept in `connections.mcp_hosts`. They apply to that connection only and
   on any host. Each add and remove is audited (`connection.mcp_host.add`, `connection.mcp_host.remove`,
   with the actor), and a removal unlinks the servers the connection no longer serves, like a
-  `baseUrl` change (reason `connection_mcp_host_removed`).
+  `baseUrl` change (reason `connection_mcp_host_removed`). _(Changed 2026-12-14, #644: for a
+  declared connection, the `mcpHosts` key of its Secret sets the list, and the Secret wins; see the
+  [#240 amendment](#amendment-2026-11-12-240-extra-mcp-hosts-of-one-connection).)_
 - **Repository visibility** (settled 2026-11-06 by procoduck, #115). The connector reads each
   code-host connection's repositories and their visibility when the connection is created, given a
   new secret or tested, and every 20 minutes after that (one koinon-api replica per round). A reading
@@ -507,6 +509,19 @@ The list stays inside the same rule:
 - **Two lists for a private host.** The list says who may act through the connection. Whether the
   platform may reach a private address stays with `egress.allowedInternalHosts`; the refusal of a
   host that looks private names both.
+- **A declared connection: the Secret wins** (added 2026-12-14, #644; decision by procoduck,
+  2026-11-19). A connection that a labelled Secret declares gets its extra MCP hosts from the
+  Secret's optional `mcpHosts` key: one host per line or comma-separated. At each apply, the
+  Secret's list replaces the stored list; a Secret without the key declares no extra hosts. The
+  importer checks the list with the rules of the API above (plain DNS host names, at most 20, and
+  no host of another connector, of another connection or the connection's own host), under the same org lock. A refused list refuses the whole apply, so the
+  connection keeps its stored state. The API refuses an add or a remove on a declared connection,
+  and the UI shows its list read-only with the name of the Secret. When an apply changes the list,
+  the importer unlinks in the same transaction every server that the connection no longer serves,
+  each audited as `mcp_server.data_class.reset` with the actor of the Secret. The reason is
+  `connection_declared_mcp_hosts_changed` for a server that only a dropped extra host served, and
+  `connection_host_changed` for a server that the new `baseUrl` does not serve with the old or the
+  new list.
 
 ## Amendment (2026-11-16, #51): the open questions, measured
 
