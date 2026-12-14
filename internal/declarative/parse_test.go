@@ -255,3 +255,51 @@ func TestParseMCPServerShowUnreviewedTools(t *testing.T) {
 		t.Errorf("yes: want an error naming showUnreviewedTools, got %v", err)
 	}
 }
+
+// TestParseConnectionMCPHosts covers the optional mcpHosts key of a connection Secret (#644): the extra
+// MCP hosts of the declared connection, one per line or comma-separated, checked by the rules of the
+// API (connectors.ParseMCPHost, at most 20).
+func TestParseConnectionMCPHosts(t *testing.T) {
+	sec := func(hosts string, set bool) *corev1.Secret {
+		data := map[string][]byte{
+			"name": []byte("forge"), "connector": []byte("gitea"), "baseUrl": []byte("https://git.example.com"),
+			"readToken": []byte("koinon_test_not-a-real-read-token"), "writeToken": []byte("koinon_test_not-a-real-write-token"),
+		}
+		if set {
+			data["mcpHosts"] = []byte(hosts)
+		}
+		return &corev1.Secret{Data: data}
+	}
+	d, err := declarative.ParseConnection(sec(" Zeta-MCP.Example.com. \nalpha-mcp, zeta-mcp.example.com,\n", true), "v")
+	if err != nil {
+		t.Fatalf("valid list: %v", err)
+	}
+	if got := strings.Join(d.MCPHosts, " "); got != "alpha-mcp zeta-mcp.example.com" {
+		t.Errorf("want the hosts lower-case, sorted and once each, got %q", got)
+	}
+	for _, v := range []string{"a.example.com, ,b.example.com", "a.example.com\n  \nb.example.com\n\t,"} {
+		d, err := declarative.ParseConnection(sec(v, true), "v")
+		if got := strings.Join(d.MCPHosts, " "); err != nil || got != "a.example.com b.example.com" {
+			t.Errorf("%q: want blank entries skipped, got %q %v", v, got, err)
+		}
+	}
+	for _, s := range []*corev1.Secret{sec("", false), sec(" \n", true), sec(" , \n\t", true)} {
+		d, err := declarative.ParseConnection(s, "v")
+		if err != nil || d.MCPHosts == nil || len(d.MCPHosts) != 0 {
+			t.Errorf("%q: want an empty list, got %v %v", s.Data["mcpHosts"], d.MCPHosts, err)
+		}
+	}
+	many := make([]string, 21)
+	for i := range many {
+		many[i] = "mcp-" + string(rune('a'+i)) + ".example.com"
+	}
+	for name, v := range map[string]string{
+		"a port": "mcp.example.com:8443", "a URL": "https://mcp.example.com/mcp", "a wildcard": "*.example.com",
+		"an IP address": "10.0.0.5", "a number name": "127.1", "an xn-- label": "xn--80ak6aa92e.com", "a non-ASCII name": "mcp.exämple.com",
+		"21 hosts": strings.Join(many, ","),
+	} {
+		if _, err := declarative.ParseConnection(sec(v, true), "v"); err == nil || !strings.Contains(err.Error(), "mcpHosts") {
+			t.Errorf("%s: want an error naming mcpHosts, got %v", name, err)
+		}
+	}
+}

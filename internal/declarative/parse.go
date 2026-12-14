@@ -74,6 +74,10 @@ const (
 	KeyReadToken      = "readToken"  // Gitea: the bot's read token
 	KeyWriteToken     = "writeToken" // Gitea: the bot's write token
 	KeyCIDirs         = "ciDirs"     // optional: directories that run CI on the host, one per line or comma-separated
+	// KeyMCPHosts is optional: the connection's extra MCP hosts (#644, ADR 0091), one per line or
+	// comma-separated, by the rules of the API (connectors.ParseMCPHost, at most 20). The Secret's list
+	// replaces the stored list at each apply; absent or empty, the connection has none.
+	KeyMCPHosts = "mcpHosts"
 )
 
 // KeyInsecureSkipVerify is the optional key of an mcp-server Secret: "true" turns the server's
@@ -284,6 +288,8 @@ type DeclaredConnection struct {
 	Site           codehost.Site // the connection's own host; the zero value is github.com
 	// Gitea (ADR 0063): the bot's two tokens.
 	ReadToken, WriteToken []byte
+	// MCPHosts are the connection's extra MCP hosts (#644), as connectors.ParseMCPHosts returns them.
+	MCPHosts []string
 }
 
 // SecretFields are the connection's secret fields, by setup-guide field ID, for the secret store.
@@ -332,7 +338,7 @@ func ParseConnection(sec *corev1.Secret, version string) (DeclaredConnection, er
 	return d, errors.Join(errs...)
 }
 
-// parseSite reads the host keys common to code-host connections: baseUrl, caBundle and ciDirs.
+// parseSite reads the host keys common to code-host connections: baseUrl, caBundle, ciDirs and mcpHosts.
 func parseSite(d *DeclaredConnection, get func(string) string) []error {
 	var errs []error
 	if t, ok := connectors.Get(d.Connector); ok {
@@ -352,13 +358,24 @@ func parseSite(d *DeclaredConnection, get func(string) string) []error {
 		}
 	}
 	if v := get(KeyCIDirs); v != "" {
-		dirs, err := codehost.CleanCIDirs(strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }))
+		dirs, err := codehost.CleanCIDirs(splitList(v))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", KeyCIDirs, err))
 		}
 		d.Site.CIDirs = dirs
 	}
+	hosts, err := connectors.ParseMCPHosts(splitList(get(KeyMCPHosts)))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", KeyMCPHosts, err))
+	}
+	d.MCPHosts = hosts
 	return errs
+}
+
+// splitList splits a list value of a Secret: one entry per line or comma-separated. Empty entries are
+// dropped here; an entry of only spaces or tabs stays, and the parser of the list skips it.
+func splitList(v string) []string {
+	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' })
 }
 
 // parseGitea reads the keys of a Gitea connection Secret. Errors never quote a token.
