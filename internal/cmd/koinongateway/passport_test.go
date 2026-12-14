@@ -165,6 +165,9 @@ var _ = Describe("startRecipientKeys", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(minter).NotTo(BeNil())
 		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 1))
+		noIssuer := prometheus.NewRegistry()
+		newSignerReady("", noIssuer).keeper.Store(passports)
+		Expect(gaugeValue(noIssuer, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "a current key but no issuer")
 		now := time.Now()
 		tm.m = passportmint.Minted{Payload: fmt.Appendf(nil, `{"iss":%q,"sub":"koinon:o:a","aud":%q,"iat":%d,"exp":%d,"jti":"AAAAAAAAAAAAAAAAAAAAAA"}`,
 			issuer, aud, now.Unix(), now.Add(5*time.Minute).Unix())}

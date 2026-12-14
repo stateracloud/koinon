@@ -200,10 +200,10 @@ var _ = Describe("the mint client", func() {
 		Entry("an exp that is null", passportroute.ReasonLifetime, func() []byte {
 			return fmt.Appendf(nil, `{"iss":%q,"aud":%q,"iat":%d,"exp":null}`, issuer, aud, now.Unix())
 		}),
-		Entry("a negative iat", passportroute.ReasonLifetime, func() []byte {
+		Entry("a negative iat (refused for its lifetime)", passportroute.ReasonLifetime, func() []byte {
 			return fmt.Appendf(nil, `{"iss":%q,"aud":%q,"iat":-1,"exp":%d}`, issuer, aud, now.Unix())
 		}),
-		Entry("an exp past the year 36812", passportroute.ReasonLifetime, func() []byte {
+		Entry("an exp past the year 36812 (refused for its lifetime)", passportroute.ReasonLifetime, func() []byte {
 			return fmt.Appendf(nil, `{"iss":%q,"aud":%q,"iat":%d,"exp":1099511627777}`, issuer, aud, now.Unix())
 		}),
 		Entry("no JSON object", passportroute.ReasonMalformed, func() []byte { return []byte(`[1]`) }),

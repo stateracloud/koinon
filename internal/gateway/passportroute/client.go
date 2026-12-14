@@ -302,7 +302,8 @@ func str(raw json.RawMessage, dst *string) bool {
 }
 
 // numericDate reads a NumericDate (RFC 7519 section 2): a JSON number of seconds since the epoch, maybe with a
-// fraction. null, a string and a negative or huge number are refused.
+// fraction. null, a string and a negative or huge number are refused. The range check keeps the conversion to
+// time.Time from overflowing; the lifetime and iat checks after it refuse such a time too.
 func numericDate(raw json.RawMessage) (time.Time, bool) {
 	var f float64
 	if raw == nil || string(raw) == "null" || json.Unmarshal(raw, &f) != nil || f < 0 || f > 1<<40 {
