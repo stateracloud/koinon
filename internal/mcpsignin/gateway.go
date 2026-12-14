@@ -153,7 +153,7 @@ func (g *Gateway) Redeem(ctx context.Context, in signinroute.RedeemRequest) (sig
 		return signinroute.RedeemResponse{}, refuseAuthServer
 	}
 	sctx, cancel := context.WithTimeout(ctx, storeLimit)
-	id, err := g.store(sctx, q, flow, tok)
+	id, err := g.store(sctx, q, flow, cl.ClientID, tok)
 	cancel()
 	if err != nil {
 		// The tokens are not stored, so they are revoked at the AS (A1.4).
@@ -276,10 +276,11 @@ func authStyle(method string) oauth2.AuthStyle {
 	return oauth2.AuthStyleInParams
 }
 
-// store seals the tokens to the gateway key for the row they go to and stores them with mcp_sign_in_store. The row
+// store seals the tokens to the gateway key for the row they go to and stores them with mcp_sign_in_store, with the
+// client ID of the token request: a refresh authenticates as that client (RFC 6749 section 6). The row
 // is the server's sign-in, or a new one. When a sign-in to the same server stored a row in between, the function
 // refuses (40001), and store seals again for that row once.
-func (g *Gateway) store(ctx context.Context, q *store.Queries, flow store.GetMCPSignInFlowForGatewayRow, tok token) (string, error) {
+func (g *Gateway) store(ctx context.Context, q *store.Queries, flow store.GetMCPSignInFlowForGatewayRow, clientID string, tok token) (string, error) {
 	pub, err := g.recipient.Current()
 	if errors.Is(err, gatewaykeys.ErrNoActiveKey) {
 		return "", refuseNoKey
@@ -314,7 +315,7 @@ func (g *Gateway) store(ctx context.Context, q *store.Queries, flow store.GetMCP
 		}
 		got, err := q.StoreMCPSignIn(ctx, store.StoreMCPSignInParams{
 			ID: id, FlowID: flow.ID, OrgID: flow.OrgID, McpServerID: flow.McpServerID, Issuer: flow.Issuer, Resource: flow.Resource,
-			AccessToken: access, RefreshToken: refresh, ExpiresAt: expires, Scopes: tok.scopes,
+			AccessToken: access, RefreshToken: refresh, ExpiresAt: expires, Scopes: tok.scopes, ClientID: clientID,
 		})
 		var pg *pgconn.PgError
 		switch {
