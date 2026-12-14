@@ -222,11 +222,17 @@ var _ = Describe("dockerfile-lint", func() {
 		DeferCleanup(os.Chdir, cwd)
 		write(outside, "tag", "FROM alpine:3\n")
 		env["HADOLINT"] = "nope" // not installed: nothing then reads the pin or the config
-		d := &dockerLint{getenv: func(k string) string { return env[k] }, stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}}
 		var o, e bytes.Buffer
-		d.stdout, d.stderr = &o, &e
-		Expect(d.main([]string{"tag"})).To(Equal(1))
+		Expect(dockerfileCommand([]string{"tag"}, func(k string) string { return env[k] }, &o, &e)).To(Equal(1))
 		Expect(e.String()).To(Equal("tag:1: digest: base image alpine:3 is not pinned by @sha256:<digest> (or # dockerfile-lint: allow=digest <reason>)\n"))
+	})
+
+	It("the keywords and names are folded as ASCII only, as awk does in the C locale", func() {
+		// U+017F (long s) upper-cases to S in Unicode: a name written with it is no secret name in awk
+		Expect(checkDockerfile("F", "FROM alpine@sha256:"+d64+"\nENV \u017fECRET=x\n")).To(BeEmpty())
+		Expect(checkDockerfile("F", "FROM alpine@sha256:"+d64+"\nENV SECRET=x\n")).To(HaveLen(1))
+		// U+212A (Kelvin sign) lower-cases to k: not the stage name "k"
+		Expect(checkDockerfile("F", "FROM alpine@sha256:"+d64+" AS k\nFROM \u212a\n")).To(HaveLen(1))
 	})
 
 	It("without files, a root that is no git work tree says it found no Dockerfiles, as the bash form does", func() {

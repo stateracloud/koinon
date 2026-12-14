@@ -1205,9 +1205,6 @@ func (p *preflight) scriptLineFP(ctx context.Context, inputs, command, mb, jobFP
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// gateScripts: the CI script checks of hack/paths.rules, selected by their `inputs=` and run
-// KOINON_SCRIPTS_JOBS (4) at a time. Each line's output goes to a file of its own, so parallel lines do
-// not interleave in the gate's log.
 // scriptLabel names a script-check line in the output: its command, or `go tool <name> <subcommand>` for a
 // ported check (the first 4 words), so two lines that run one tool are told apart.
 func scriptLabel(c string) string {
@@ -1218,6 +1215,9 @@ func scriptLabel(c string) string {
 	return first
 }
 
+// gateScripts: the CI script checks of hack/paths.rules, selected by their `inputs=` and run
+// KOINON_SCRIPTS_JOBS (4) at a time. Each line's output goes to a file of its own, so parallel lines do
+// not interleave in the gate's log.
 func (p *preflight) gateScripts(ctx context.Context, log io.Writer) int {
 	mb, err := p.git(ctx, "merge-base", p.base, "HEAD")
 	if err != nil {

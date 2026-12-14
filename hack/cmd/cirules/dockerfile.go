@@ -284,7 +284,7 @@ func (s *dfState) flush() {
 		return
 	}
 	rest := reInstrHead.ReplaceAllString(s.instr, "")
-	kw := strings.ToUpper(reFirstWord.ReplaceAllString(s.instr, ""))
+	kw := asciiUpper(reFirstWord.ReplaceAllString(s.instr, ""))
 	w := awkSplit(rest)
 	switch kw {
 	case "ARG":
@@ -326,8 +326,8 @@ func (s *dfState) flush() {
 			return ""
 		}
 		img, name := at(i), ""
-		if strings.ToUpper(at(i+1)) == "AS" {
-			name = strings.ToLower(at(i + 2))
+		if asciiUpper(at(i+1)) == "AS" {
+			name = asciiLower(at(i + 2))
 		}
 		s.digestCheck(img)
 		s.seenFrom = true
@@ -343,7 +343,7 @@ func (s *dfState) allowed(rule string) bool {
 }
 
 func (s *dfState) secretCheck(k string) {
-	up := strings.ToUpper(k)
+	up := asciiUpper(k)
 	if reSecretName.MatchString(up) && !reFilePath.MatchString(up) && !s.allowed("secret") {
 		s.out = append(s.out, fmt.Sprintf("%s:%d: secret: %s is named like a secret; its value would be in the image history (use a BuildKit secret mount, or # dockerfile-lint: allow=secret <reason>)", s.name, s.start, k))
 	}
@@ -389,7 +389,7 @@ func stagePattern(ref string) *regexp.Regexp {
 }
 
 func (s *dfState) digestCheck(img string) {
-	if lc := strings.ToLower(img); lc == "scratch" || s.stages[lc] {
+	if lc := asciiLower(img); lc == "scratch" || s.stages[lc] {
 		return
 	}
 	ref := img
